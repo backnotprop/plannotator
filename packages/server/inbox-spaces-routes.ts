@@ -65,7 +65,7 @@ export async function spacesRoute(
     if (!isWindowRequest(req, body, deps.serverSession) && deps.farWindow?.(req) !== true) {
       return json({ ...INBOX_WINDOW_ONLY_BODY, error: "A person's space writes come from the Inbox window." }, 403);
     }
-    const by = spaces.actor({ kind: "person", name: deps.personName() });
+    const by = await spaces.actor({ kind: "person", name: deps.personName() });
     const key = typeof body.idempotency_key === "string" && body.idempotency_key ? body.idempotency_key : null;
     if (path === "/api/inbox/spaces") {
       const kind = body.kind === undefined ? undefined : SpaceKind.safeParse(body.kind);
@@ -74,13 +74,13 @@ export async function spacesRoute(
       const thread = threadId ? deps.store.message(threadId) : null;
       if (threadId && !thread) throw new InboxError("not_found", `No thread ${threadId}.`);
       const input = { title: body.title, summary: body.summary, ...(typeof body.repo === "string" ? { repo: body.repo } : {}), ...(kind?.success ? { kind: kind.data } : {}) };
-      const made = spaces.create({ by, ...input, ...(thread ? { threadId: thread.thread_id } : {}), ...(key ? { idempotency: { key, request: spaceRequestHash(input) } } : {}) });
+      const made = await spaces.create({ by, ...input, ...(thread ? { threadId: thread.thread_id } : {}), ...(key ? { idempotency: { key, request: spaceRequestHash(input) } } : {}) });
       return json({ id: made.id, seq: made.state.seq, replayed: made.replayed });
     }
     if (events) {
       const event = Event.safeParse(body.event);
       if (!event.success || event.data.type === "plan.created") throw new InboxError("invalid_request", event.success ? "A space is made with POST /api/inbox/spaces." : event.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
-      const written = spaces.append(events[1]!, { by, event: event.data, ...(key ? { idempotency: { key, request: spaceRequestHash(event.data) } } : {}) });
+      const written = await spaces.append(events[1]!, { by, event: event.data, ...(key ? { idempotency: { key, request: spaceRequestHash(event.data) } } : {}) });
       return json({ ...written.result, replayed: written.replayed });
     }
     return json({ error: "Not found.", code: "not_found" }, 404);

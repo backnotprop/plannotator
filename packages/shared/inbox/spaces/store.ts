@@ -192,7 +192,7 @@ export class SpaceStore {
    * when it is not a valid event, `not_found`, or `idempotency_conflict`. The same key and request again: the first
    * result, `replayed`.
    */
-  append(id: string, write: { by: Actor; event: Event; idempotency?: SpaceIdempotency; extra?: Record<string, unknown> }): { result: Record<string, unknown>; state: PlanState; replayed: boolean; recorded: Recorded | null } {
+  append(id: string, write: { by: Actor; event: Event; idempotency?: SpaceIdempotency; extra?: Record<string, unknown> }): Promise<{ result: Record<string, unknown>; state: PlanState; replayed: boolean; recorded: Recorded | null }> {
     const dir = this.dir(id);
     if (write.event.type !== "plan.created" && !existsSync(join(dir, "events.jsonl"))) throw new InboxError("not_found", "No such space.");
     return withFolderLock(dir, () => {
@@ -220,8 +220,8 @@ export class SpaceStore {
   }
 
   /** A new space: one `plan.created` at seq 1. A create_space key is kept per Inbox (hosted: per team). */
-  create(input: { by: Actor; title: string; summary: string; repo?: string; kind?: SpaceKind; idempotency?: SpaceIdempotency; threadId?: string }): { id: string; state: PlanState; replayed: boolean } {
-    return withFolderLock(this.root, () => {
+  create(input: { by: Actor; title: string; summary: string; repo?: string; kind?: SpaceKind; idempotency?: SpaceIdempotency; threadId?: string }): Promise<{ id: string; state: PlanState; replayed: boolean }> {
+    return withFolderLock(this.root, async () => {
       const created = join(this.root, "created.jsonl");
       const first = input.idempotency ? readJsonLines<CreatedLine>(created).reverse().find((line) => line.key === input.idempotency!.key) : undefined;
       if (first && first.request !== input.idempotency!.request) throw new InboxError("idempotency_conflict", SPACE_IDEMPOTENCY_CONFLICT);
@@ -231,33 +231,33 @@ export class SpaceStore {
       const id = first?.id ?? newSpaceId("pln");
       if (input.idempotency && !first) appendLine(created, JSON.stringify({ ...input.idempotency, id } satisfies CreatedLine));
       const event: Event = { type: "plan.created", title: input.title, summary: input.summary, ...(input.repo === undefined ? {} : { repo: input.repo }), ...(input.kind === undefined ? {} : { kind: input.kind }) };
-      const { state } = this.append(id, { by: input.by, event });
+      const { state } = await this.append(id, { by: input.by, event });
       if (input.threadId) this.linkUnlocked(id, input.threadId);
       return { id, state, replayed: false };
     });
   }
 
   /** Who an actor is here, minted once and kept: the person (`usr_`), or one agent session (`agt_`). */
-  actor(who: { kind: "person"; name: string } | { kind: "agent"; host: string | null; session: string | null; name: string }): Actor {
+  async actor(who: { kind: "person"; name: string } | { kind: "agent"; host: string | null; session: string | null; name: string }): Promise<Actor> {
     const key = who.kind === "person" ? "person" : `agent:${who.host ?? ""}:${who.session ?? ""}`;
     const file = join(this.root, "actors.jsonl");
     const find = () => readJsonLines<{ key: string; id: string }>(file).find((line) => line.key === key)?.id;
     const id =
       find() ??
-      withFolderLock(this.root, () => {
+      (await withFolderLock(this.root, () => {
         const again = find();
         if (again) return again;
         const minted = newSpaceId(who.kind === "person" ? "usr" : "agt");
         appendLine(file, JSON.stringify({ key, id: minted }));
         return minted;
-      });
+      }));
     return { kind: who.kind, id, name: who.name.trim().slice(0, 120) || (who.kind === "person" ? "You" : "Agent") };
   }
 
   /** Link an Inbox thread to a space (local only: never an event). The first link is the space's origin. */
-  link(spaceId: string, threadId: string): void {
+  async link(spaceId: string, threadId: string): Promise<void> {
     this.state(spaceId);
-    withFolderLock(this.root, () => this.linkUnlocked(spaceId, threadId));
+    await withFolderLock(this.root, () => this.linkUnlocked(spaceId, threadId));
   }
 
   private linkUnlocked(spaceId: string, threadId: string): void {

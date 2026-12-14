@@ -2,14 +2,22 @@
  * The space store's file discipline: append-only JSON lines with the Inbox's torn-line rule (a file whose last line
  * was cut short by a crash gets a newline before the next write, and the cut line is never read), whole files
  * written to a temp name and renamed into place, and one lock file per folder so two writers (two processes) take
- * turns. A lock left by a process that is gone is taken over.
+ * turns (`withFolderLock`). A dead lock is taken over.
  */
-import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { appendFileSync, linkSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { InboxError } from "../schema";
 
+/** How long a write waits for a busy lock in all, and between tries. */
 const LOCK_WAIT_MS = 5_000;
-const sleeper = new Int32Array(new SharedArrayBuffer(4));
+const LOCK_RETRY_MS = 10;
+/** A lock this old is dead whatever it says. */
+export const LOCK_STALE_MS = 60_000;
+const HOST = hostname();
+/** This process's start time: with its pid, it tells this process from an earlier one that had the same pid. */
+const STARTED = Math.round(Date.now() - process.uptime() * 1000);
 
 /** Every whole line of a file (the cut last line of a crash left out), whether it ends mid-line, and its size in bytes. */
 export function readLines(path: string): { lines: string[]; torn: boolean; size: number } {
@@ -54,54 +62,133 @@ export function writeWhole(path: string, text: string): void {
   renameSync(temp, path);
 }
 
-function lockHolderGone(path: string): boolean {
-  let pid: number;
+/** A lock as read: its file's identity, age and text. */
+export interface LockSeen {
+  ino: number;
+  mtimeMs: number;
+  content: string;
+}
+
+export function seeLock(path: string): LockSeen | null {
   try {
-    pid = Number(readFileSync(path, "utf8"));
+    const stat = statSync(path);
+    return { ino: stat.ino, mtimeMs: stat.mtimeMs, content: readFileSync(path, "utf8") };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether a lock is dead. Older than `LOCK_STALE_MS`: dead, whatever it says (a holder keeps it for one write, a few
+ * milliseconds). Younger: an empty, unreadable or other host's lock is live; one of this host is dead when its process
+ * is gone, or is an earlier process that had this one's pid (another start time).
+ */
+export function lockDead(lock: LockSeen, now = Date.now()): boolean {
+  if (now - lock.mtimeMs > LOCK_STALE_MS) return true;
+  let holder: Partial<LockHolder>;
+  try {
+    holder = JSON.parse(lock.content);
   } catch {
     return false;
   }
-  if (!Number.isInteger(pid) || pid <= 0) return true;
+  if (!holder || holder.host !== HOST || !Number.isSafeInteger(holder.pid) || holder.pid! <= 0) return false;
+  if (holder.pid === process.pid) return holder.started !== STARTED;
   try {
-    process.kill(pid, 0);
+    process.kill(holder.pid!, 0);
     return false;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ESRCH";
   }
 }
 
-/** Run `work` holding the folder's lock (`.lock`, created with O_EXCL). */
-export function withFolderLock<T>(dir: string, work: () => T): T {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const path = join(dir, ".lock");
-  const deadline = Date.now() + LOCK_WAIT_MS;
-  for (;;) {
+/** Put `content` at `path` only if nothing is there: written whole to a temp name, then hard-linked (atomic, fails on EEXIST). */
+function createWhole(path: string, content: string): boolean {
+  const temp = `${path}.${randomUUID()}.tmp`;
+  writeFileSync(temp, content, { mode: 0o600, flag: "wx" });
+  try {
+    linkSync(temp, path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw error;
+  } finally {
+    unlinkSync(temp);
+  }
+}
+
+/**
+ * Remove the lock only if it is still the one judged (same inode and text): renamed aside first, so a lock taken in
+ * between is never deleted; one that is not the judged one is put back (the update lock's `removeJudgedLock`).
+ */
+function removeJudged(path: string, judged: LockSeen): void {
+  const aside = `${path}.${randomUUID()}.aside`;
+  try {
+    renameSync(path, aside);
+  } catch {
+    return;
+  }
+  const now = seeLock(aside);
+  if (!now || now.ino !== judged.ino || now.content !== judged.content) {
     try {
-      const fd = openSync(path, "wx", 0o600);
-      writeSync(fd, String(process.pid));
-      closeSync(fd);
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      if (lockHolderGone(path)) {
-        try {
-          unlinkSync(path);
-        } catch {
-          // Another writer took it over first.
-        }
-        continue;
-      }
-      if (Date.now() > deadline) throw new InboxError("space_busy", "Another write to this space is still running. Try again.");
-      Atomics.wait(sleeper, 0, 0, 5);
+      linkSync(aside, path);
+    } catch {
+      // A newer lock is in place: the one put aside was released or judged dead meanwhile.
     }
   }
+  unlinkSync(aside);
+}
+
+/**
+ * Take over a dead lock: only under `<lock>.takeover` (itself a lock), re-judged there, so two waiters that both found
+ * it dead never remove the lock the first of them then took. True when the dead lock is gone.
+ */
+function takeOver(path: string, judged: LockSeen, body: string): boolean {
+  const guard = `${path}.takeover`;
+  if (!createWhole(guard, body)) {
+    const other = seeLock(guard);
+    if (other && lockDead(other)) removeJudged(guard, other);
+    return false;
+  }
   try {
-    return work();
+    const now = seeLock(path);
+    if (!now) return true;
+    if (now.ino !== judged.ino || now.content !== judged.content || !lockDead(now)) return false;
+    removeJudged(path, now);
+    return true;
   } finally {
-    try {
-      unlinkSync(path);
-    } catch {
-      // Already gone.
-    }
+    const mine = seeLock(guard);
+    if (mine?.content === body) removeJudged(guard, mine);
+  }
+}
+
+interface LockHolder {
+  pid: number;
+  started: number;
+  host: string;
+  token: string;
+}
+
+/**
+ * Run `work` holding the folder's lock (`.lock`): `{ pid, started, host, token }` in place at once (`createWhole`).
+ * A busy lock is waited for in short sleeps (the Inbox's one thread stays free), up to `LOCK_WAIT_MS`, then
+ * `space_busy`. Released only while it is still this holder's (its token).
+ */
+export async function withFolderLock<T>(dir: string, work: () => T | Promise<T>, waitMs = LOCK_WAIT_MS): Promise<T> {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const path = join(dir, ".lock");
+  const body = JSON.stringify({ pid: process.pid, started: STARTED, host: HOST, token: randomUUID() } satisfies LockHolder);
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    if (createWhole(path, body) && seeLock(path)?.content === body) break;
+    const held = seeLock(path);
+    if (held && lockDead(held) && takeOver(path, held, body)) continue;
+    if (Date.now() >= deadline) throw new InboxError("space_busy", "Another write to this space is still running. Try again.");
+    await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS));
+  }
+  try {
+    return await work();
+  } finally {
+    const mine = seeLock(path);
+    if (mine?.content === body) removeJudged(path, mine);
   }
 }

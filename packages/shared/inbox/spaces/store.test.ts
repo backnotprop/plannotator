@@ -17,19 +17,19 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-function world() {
+async function world() {
   const root = mkdtempSync(join(tmpdir(), "plannotator-spaces-"));
   roots.push(root);
   let t = Date.parse("2026-12-14T10:00:00.000Z");
   const store = new SpaceStore(join(root, "spaces"), () => new Date((t += 1000)));
-  const agent = store.actor({ kind: "agent", host: "claude-code", session: "ses-1", name: "Claude Code" });
-  const person = store.actor({ kind: "person", name: "Ada Novak" });
+  const agent = await store.actor({ kind: "agent", host: "claude-code", session: "ses-1", name: "Claude Code" });
+  const person = await store.actor({ kind: "person", name: "Ada Novak" });
   return { root, store, agent, person };
 }
 
-const refusal = (run: () => unknown): string => {
+const refusal = async (run: () => unknown): Promise<string> => {
   try {
-    run();
+    await run();
   } catch (error) {
     if (error instanceof InboxError) return `${error.code}: ${error.message}`;
     throw error;
@@ -47,9 +47,9 @@ const version = (n: number): Event => ({
 });
 
 describe("a local space", () => {
-  test("a scripted space folds to the state hosted's reducer gives for the same log", () => {
-    const { store, agent, person } = world();
-    const { id } = store.create({ by: agent, title: "Passkeys", summary: "Replace email codes." });
+  test("a scripted space folds to the state hosted's reducer gives for the same log", async () => {
+    const { store, agent, person } = await world();
+    const { id } = await store.create({ by: agent, title: "Passkeys", summary: "Replace email codes." });
     const script: [typeof agent, Event][] = [
       [agent, version(1)],
       [person, { type: "plan.started", version: 1, agent, comments: [] }],
@@ -61,7 +61,7 @@ describe("a local space", () => {
       [agent, { type: "step.updated", stepId: "s2", status: "dropped" }],
       [agent, { type: "plan.done" }],
     ];
-    for (const [by, event] of script) store.append(id, { by, event });
+    for (const [by, event] of script) await store.append(id, { by, event });
 
     // The log on disk is the truth: each line a Recorded, seq 1…10, folded by the contract alone.
     const lines = readFileSync(join(store.root, id, "events.jsonl"), "utf8").trim().split("\n").map((l) => Recorded.parse(JSON.parse(l)));
@@ -78,65 +78,65 @@ describe("a local space", () => {
     expect(Object.keys(folded!.people).sort()).toEqual([agent.id, person.id].sort());
   });
 
-  test("the reducer's refusals reach the caller and write nothing: wrong_version, and out_of_order in a log", () => {
-    const { store, agent } = world();
-    const { id } = store.create({ by: agent, title: "Passkeys", summary: "" });
-    expect(refusal(() => store.append(id, { by: agent, event: version(2) }))).toBe("invalid_transition: wrong_version");
-    expect(refusal(() => store.append(id, { by: agent, event: { type: "plan.done" } }))).toBe("invalid_transition: wrong_stage");
+  test("the reducer's refusals reach the caller and write nothing: wrong_version, and out_of_order in a log", async () => {
+    const { store, agent } = await world();
+    const { id } = await store.create({ by: agent, title: "Passkeys", summary: "" });
+    expect(await refusal(() => store.append(id, { by: agent, event: version(2) }))).toBe("invalid_transition: wrong_version");
+    expect(await refusal(() => store.append(id, { by: agent, event: { type: "plan.done" } }))).toBe("invalid_transition: wrong_stage");
     expect(store.events(id).length).toBe(1);
     // A second writer's line with a seq already taken is out_of_order: never folded, and the next write follows the fold.
     const file = join(store.root, id, "events.jsonl");
     appendFileSync(file, `${JSON.stringify({ seq: 1, at: "2026-12-14T11:00:00.000Z", by: agent, event: { type: "message.posted", text: "stray" } })}\n`);
     expect(store.state(id).seq).toBe(1);
-    expect(store.append(id, { by: agent, event: version(1) }).result).toEqual({ seq: 2, stage: "waiting" });
+    expect((await store.append(id, { by: agent, event: version(1) })).result).toEqual({ seq: 2, stage: "waiting" });
     expect(store.events(id).map((r) => r.event.type)).toEqual(["plan.created", "version.sent"]);
   });
 
-  test("the same key and request replay the first result; the same key with another request is refused", () => {
-    const { store, agent } = world();
+  test("the same key and request replay the first result; the same key with another request is refused", async () => {
+    const { store, agent } = await world();
     const create = { title: "Passkeys", summary: "Replace email codes." };
     const key = (k: string, request: unknown) => ({ key: k, request: spaceRequestHash(request) });
-    const first = store.create({ by: agent, ...create, idempotency: key("mcp-1", create) });
-    const again = store.create({ by: agent, ...create, idempotency: key("mcp-1", create) });
+    const first = await store.create({ by: agent, ...create, idempotency: key("mcp-1", create) });
+    const again = await store.create({ by: agent, ...create, idempotency: key("mcp-1", create) });
     expect([again.id, again.replayed]).toEqual([first.id, true]);
-    expect(refusal(() => store.create({ by: agent, title: "Other", summary: "", idempotency: key("mcp-1", { title: "Other" }) }))).toBe("idempotency_conflict: That idempotency key was used for a different request.");
+    expect(await refusal(() => store.create({ by: agent, title: "Other", summary: "", idempotency: key("mcp-1", { title: "Other" }) }))).toBe("idempotency_conflict: That idempotency key was used for a different request.");
     expect(store.list().length).toBe(1);
 
     const v1 = version(1);
-    const sent = store.append(first.id, { by: agent, event: v1, idempotency: key("v1", v1) });
-    const replay = store.append(first.id, { by: agent, event: v1, idempotency: key("v1", v1) });
+    const sent = await store.append(first.id, { by: agent, event: v1, idempotency: key("v1", v1) });
+    const replay = await store.append(first.id, { by: agent, event: v1, idempotency: key("v1", v1) });
     expect([replay.result, replay.replayed]).toEqual([sent.result, true]);
-    expect(refusal(() => store.append(first.id, { by: agent, event: version(2), idempotency: key("v1", version(2)) }))).toStartWith("idempotency_conflict");
+    expect(await refusal(() => store.append(first.id, { by: agent, event: version(2), idempotency: key("v1", version(2)) }))).toStartWith("idempotency_conflict");
     expect(store.events(first.id).map((r) => r.seq)).toEqual([1, 2]);
   });
 
-  test("a key whose event a crash cut off is no key: the retry records the write once", () => {
-    const { store, agent } = world();
-    const { id } = store.create({ by: agent, title: "Passkeys", summary: "" });
+  test("a key whose event a crash cut off is no key: the retry records the write once", async () => {
+    const { store, agent } = await world();
+    const { id } = await store.create({ by: agent, title: "Passkeys", summary: "" });
     const v1 = version(1);
     const idem = { key: "v1", request: spaceRequestHash(v1) };
     // The key line was written, the event never was.
     appendFileSync(join(store.root, id, "keys.jsonl"), `${JSON.stringify({ ...idem, seq: 2, line: "0".repeat(64), result: { seq: 2, stage: "waiting" } })}\n`);
-    const sent = store.append(id, { by: agent, event: v1, idempotency: idem });
+    const sent = await store.append(id, { by: agent, event: v1, idempotency: idem });
     expect([sent.replayed, store.events(id).length]).toEqual([false, 2]);
-    expect(store.append(id, { by: agent, event: v1, idempotency: idem }).replayed).toBe(true);
+    expect((await store.append(id, { by: agent, event: v1, idempotency: idem })).replayed).toBe(true);
   });
 
-  test("a last line cut short by a crash is not read, and the next write starts on a new line", () => {
-    const { store, agent } = world();
-    const { id } = store.create({ by: agent, title: "Passkeys", summary: "" });
+  test("a last line cut short by a crash is not read, and the next write starts on a new line", async () => {
+    const { store, agent } = await world();
+    const { id } = await store.create({ by: agent, title: "Passkeys", summary: "" });
     const file = join(store.root, id, "events.jsonl");
     appendFileSync(file, '{"seq":2,"at":"2026-12-14T11:00:00.000Z","by":{"kind":"agent"');
     const reopened = new SpaceStore(store.root);
     expect(reopened.state(id).seq).toBe(1);
-    expect(reopened.append(id, { by: agent, event: version(1) }).result).toEqual({ seq: 2, stage: "waiting" });
+    expect((await reopened.append(id, { by: agent, event: version(1) })).result).toEqual({ seq: 2, stage: "waiting" });
     expect(reopened.events(id).map((r) => r.event.type)).toEqual(["plan.created", "version.sent"]);
   });
 
-  test("a cached state from another stateVersion is rebuilt from the log", () => {
-    const { store, agent } = world();
-    const { id } = store.create({ by: agent, title: "Passkeys", summary: "" });
-    store.append(id, { by: agent, event: version(1) });
+  test("a cached state from another stateVersion is rebuilt from the log", async () => {
+    const { store, agent } = await world();
+    const { id } = await store.create({ by: agent, title: "Passkeys", summary: "" });
+    await store.append(id, { by: agent, event: version(1) });
     const cacheFile = join(store.root, id, "state.json");
     const cache = JSON.parse(readFileSync(cacheFile, "utf8"));
     const truth = store.state(id);
@@ -146,8 +146,8 @@ describe("a local space", () => {
   });
 
   test("two processes appending at once: every write lands, seq 1…n with no gap or repeat", async () => {
-    const { root, store, agent } = world();
-    const { id } = store.create({ by: agent, title: "Passkeys", summary: "" });
+    const { root, store, agent } = await world();
+    const { id } = await store.create({ by: agent, title: "Passkeys", summary: "" });
     const script = join(root, "writer.ts");
     writeFileSync(
       script,
@@ -155,7 +155,7 @@ describe("a local space", () => {
 const [root, id, who] = process.argv.slice(2);
 const store = new SpaceStore(root);
 const by = { kind: "agent", id: "agt_" + who.repeat(32), name: "Writer" };
-for (let i = 0; i < 25; i++) store.append(id, { by, event: { type: "message.posted", text: who + " " + i } });
+for (let i = 0; i < 25; i++) await store.append(id, { by, event: { type: "message.posted", text: who + " " + i } });
 `,
     );
     const writers = ["a", "b"].map((who) => Bun.spawn([process.execPath, script, store.root, id, who], { stdout: "ignore", stderr: "pipe" }));
@@ -166,23 +166,23 @@ for (let i = 0; i < 25; i++) store.append(id, { by, event: { type: "message.post
     expect(store.state(id).seq).toBe(51);
   });
 
-  test("ids are hosted's format; actors are minted once and kept; a thread links without touching the log", () => {
-    const { store, agent, person } = world();
-    const { id } = store.create({ by: agent, title: "Passkeys", summary: "", threadId: "msg_thread1" });
+  test("ids are hosted's format; actors are minted once and kept; a thread links without touching the log", async () => {
+    const { store, agent, person } = await world();
+    const { id } = await store.create({ by: agent, title: "Passkeys", summary: "", threadId: "msg_thread1" });
     expect(id).toMatch(/^pln_[0-9a-f]{32}$/);
     expect(agent.id).toMatch(/^agt_[0-9a-f]{32}$/);
     expect(person.id).toMatch(/^usr_[0-9a-f]{32}$/);
     const reopened = new SpaceStore(store.root);
-    expect(reopened.actor({ kind: "agent", host: "claude-code", session: "ses-1", name: "Claude" }).id).toBe(agent.id);
-    expect(reopened.actor({ kind: "person", name: "Ada" }).id).toBe(person.id);
-    expect(reopened.actor({ kind: "agent", host: "claude-code", session: "ses-2", name: "Claude Code" }).id).not.toBe(agent.id);
+    expect((await reopened.actor({ kind: "agent", host: "claude-code", session: "ses-1", name: "Claude" })).id).toBe(agent.id);
+    expect((await reopened.actor({ kind: "person", name: "Ada" })).id).toBe(person.id);
+    expect((await reopened.actor({ kind: "agent", host: "claude-code", session: "ses-2", name: "Claude Code" })).id).not.toBe(agent.id);
 
-    reopened.link(id, "msg_thread2");
-    reopened.link(id, "msg_thread2");
+    await reopened.link(id, "msg_thread2");
+    await reopened.link(id, "msg_thread2");
     expect(reopened.originOf(id)).toBe("msg_thread1");
     expect([reopened.spacesOfThread("msg_thread1"), reopened.spacesOfThread("msg_thread2")]).toEqual([[id], [id]]);
     // The log holds only the space's own events.
     expect(reopened.events(id).map((r) => r.event.type)).toEqual(["plan.created"]);
-    expect(refusal(() => reopened.state("pln_../../etc"))).toBe("not_found: No such space.");
+    expect(await refusal(() => reopened.state("pln_../../etc"))).toBe("not_found: No such space.");
   });
 });

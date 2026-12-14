@@ -35,7 +35,7 @@ const ITEM_ID = Key.optional().describe("The item it is about.");
 
 type Identity = { agent_session?: string; agent_name?: string; agent_host?: string };
 
-function actorOf(spaces: SpaceStore, input: Identity): Actor {
+function actorOf(spaces: SpaceStore, input: Identity): Promise<Actor> {
   const host = input.agent_host?.trim() || null;
   return spaces.actor({ kind: "agent", host, session: input.agent_session?.trim() || null, name: input.agent_name?.trim() || host || "Agent" });
 }
@@ -52,10 +52,10 @@ const result = (structured: Record<string, unknown>, digest?: string): ToolResul
 });
 
 /** The contract's refusal reasons in hosted's outward names. */
-async function spaceGuarded(run: () => ToolResult): Promise<ToolResult> {
-  return guarded(() => {
+async function spaceGuarded(run: () => Promise<ToolResult> | ToolResult): Promise<ToolResult> {
+  return guarded(async () => {
     try {
-      return run();
+      return await run();
     } catch (error) {
       if (error instanceof InboxError && error.code === "invalid_transition") throw new InboxError(error.code, outwardReason(error.message));
       throw error;
@@ -70,9 +70,9 @@ export function registerInboxSpaceTools(server: McpServer, context: InboxSpacesM
 
   /** One write: the event recorded by the calling agent, its result and the digest. */
   const write = (tool: string, input: Record<string, unknown> & Identity & { spaceId: string }, event: Event | (() => Event), extra?: Record<string, unknown>) =>
-    spaceGuarded(() => {
-      const by = actorOf(spaces, input);
-      const written = spaces.append(input.spaceId, { by, event: typeof event === "function" ? event() : event, idempotency: idempotencyOf(tool, input), extra });
+    spaceGuarded(async () => {
+      const by = await actorOf(spaces, input);
+      const written = await spaces.append(input.spaceId, { by, event: typeof event === "function" ? event() : event, idempotency: idempotencyOf(tool, input), extra });
       const seq = Number(written.result.seq);
       return result(written.result, spaceDigest(written.state, spaces.events(input.spaceId), by.id, seq));
     });
@@ -96,12 +96,12 @@ export function registerInboxSpaceTools(server: McpServer, context: InboxSpacesM
       annotations,
     },
     async (input) =>
-      spaceGuarded(() => {
+      spaceGuarded(async () => {
         const threadId = input.threadId?.trim();
         const thread = threadId ? context.store.message(threadId) : null;
         if (threadId && !thread) throw new InboxError("not_found", `No thread ${threadId}.`);
-        const made = spaces.create({
-          by: actorOf(spaces, input),
+        const made = await spaces.create({
+          by: await actorOf(spaces, input),
           title: input.title,
           summary: input.summary,
           ...(input.repo === undefined ? {} : { repo: input.repo }),
@@ -243,12 +243,12 @@ export function registerInboxSpaceTools(server: McpServer, context: InboxSpacesM
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (input) =>
-      spaceGuarded(() => {
+      spaceGuarded(async () => {
         const state = spaces.state(input.spaceId);
         const events = spaces.events(input.spaceId);
         const keep = spaceKinds[state.kind ?? "plan"].keep;
         if (input.since === undefined) return result({ id: input.spaceId, seq: state.seq, keep, state, thread: events.map(outwardEvent) });
-        const by = actorOf(spaces, input);
+        const by = await actorOf(spaces, input);
         return result({ id: input.spaceId, seq: state.seq, events: events.filter((r) => r.seq > input.since!).map(outwardEvent) }, spaceDigest(state, events, by.id, state.seq + 1));
       }),
   );
