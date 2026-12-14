@@ -3,8 +3,11 @@
  *
  * Add starts Claude Code's own sign-in, `claude auth login --claudeai`, in a brand-new folder under
  * `<data dir>/accounts/claude/`, never one that holds a login (a second sign-in there would revoke the first). Claude
- * Code opens the sign-in page itself and prints its link; the window shows it to copy, and passes on a code when the
- * page shows one instead of finishing by itself. Plannotator never sees or stores the login.
+ * Code's `BROWSER` is a small script that keeps the link it would open, so no browser opens by itself (the default
+ * one is likely signed in to Main). For this computer's own window that link is the answer: signed in through it, the
+ * page hands the login back to Claude Code here by itself (`code: false`, as Orca and T3 Code do). Anywhere else (a
+ * phone, a linked machine, Windows, or no such link) the answer is the link Claude Code prints, whose page shows a code
+ * the window passes on (`code: true`). Plannotator never sees or stores the login.
  *
  * Once it exits signed in, the folder's account id (`oauthAccount.accountUuid` in its `.claude.json`, compared only
  * here and never passed on) is checked against Main's and every added folder's. The same account again is not added:
@@ -17,7 +20,8 @@
 
 import { spawn as spawnChild, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { runUntilExit, windowsShimOf, type AgentEnvironment } from "./inbox-agents";
 import { INBOX_ACCOUNTS_HARD_LIMIT_MS } from "./inbox-accounts";
@@ -31,7 +35,8 @@ const NAME_MAX = 80;
 const CODE_MAX = 512;
 
 export type ClaudeSignIn =
-  | { state: "signing_in"; url: string | null }
+  /** `code`: whether the page at `url` shows a code to pass on, or hands the login back by itself. */
+  | { state: "signing_in"; url: string | null; code: boolean }
   | { state: "done" }
   | { state: "duplicate"; sameAs: number }
   | { state: "failed" };
@@ -66,6 +71,19 @@ function accountIdIn(file: string): string | null {
 
 /** The sign-in link Claude Code prints. */
 const LINK = /https:\/\/\S+(?=\s)/;
+/** How long a printed link waits for the link that hands back by itself, before it is the answer. */
+const OPENED_LINK_GRACE_MS = 3_000;
+
+/** A claude.ai sign-in link that hands the login back to Claude Code on this computer (its `redirect_uri` is local). */
+export function handsBackHere(link: string): boolean {
+  try {
+    const url = new URL(link.trim());
+    const back = new URL(url.searchParams.get("redirect_uri") ?? "");
+    return url.protocol === "https:" && /(^|\.)claude\.(ai|com)$/.test(url.hostname) && ["localhost", "127.0.0.1"].includes(back.hostname);
+  } catch {
+    return false;
+  }
+}
 
 export interface ClaudeAccountsOptions {
   environment: AgentEnvironment;
@@ -164,8 +182,8 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
   };
 
   return {
-    /** Start a sign-in; answers once Claude Code printed its link, or after `linkWaitMs` without one. */
-    async add(name: string): Promise<{ id: string } & ClaudeSignIn> {
+    /** Start a sign-in; answers once its link is known, or after `linkWaitMs` without one. `here`: this computer's own window. */
+    async add(name: string, { here = false }: { here?: boolean } = {}): Promise<{ id: string } & ClaudeSignIn> {
       const claude = environment.which("claude");
       const argv = [claude ?? "claude", "auth", "login", "--claudeai"];
       const shim = claude ? windowsShimOf(argv, environment.platform, environment.which) : null;
@@ -176,12 +194,22 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
       mkdirSync(dirname(dir), { recursive: true });
       // A new, empty folder every time: never one that holds a login.
       mkdirSync(dir, { mode: 0o700 });
-      const entry: SignIn = { name, state: { state: "signing_in", url: null }, child: null, cancelled: false, codeSent: false, afterCode: null };
+      const entry: SignIn = { name, state: { state: "signing_in", url: null, code: true }, child: null, cancelled: false, codeSent: false, afterCode: null };
       signIns.set(id, entry);
+      // Windows has no portable stand-in for a browser: there Claude Code opens one as it always did.
+      const opener = environment.platform === "win32" ? null : mkdtempSync(join(tmpdir(), "pn-claude-sign-in-"));
+      const opened = opener ? join(opener, "link") : null;
+      const env: Record<string, string | undefined> = folderEnv(dir);
+      if (opener) {
+        writeFileSync(join(opener, "browser"), `#!/bin/sh\nprintf '%s' "$1" > '${opener}/link.part' && /bin/mv '${opener}/link.part' '${opener}/link'\n`, { mode: 0o700 });
+        env.BROWSER = join(opener, "browser");
+      }
+      const dropOpener = () => opener && rmSync(opener, { recursive: true, force: true });
       let child: ChildProcess;
       try {
-        child = spawnChild(command!, args, { cwd: environment.homeDir, env: folderEnv(dir) as NodeJS.ProcessEnv, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+        child = spawnChild(command!, args, { cwd: environment.homeDir, env: env as NodeJS.ProcessEnv, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
       } catch {
+        dropOpener();
         rmSync(dir, { recursive: true, force: true });
         entry.state = { state: "failed" };
         return { id, ...entry.state };
@@ -195,6 +223,7 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
       gaveUp.unref?.();
       const ended = () => {
         clearTimeout(gaveUp);
+        dropOpener();
         if (entry.afterCode) clearTimeout(entry.afterCode);
         void finish(id, entry, dir);
       };
@@ -202,27 +231,34 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
       child.on("error", ended);
       child.on("close", ended);
       await new Promise<void>((resolve) => {
-        const wait = setTimeout(resolve, linkWaitMs);
+        let printed: string | null = null;
+        let grace: ReturnType<typeof setTimeout> | null = null;
+        const settle = (url: string | null, code: boolean) => {
+          clearTimeout(wait);
+          clearInterval(look);
+          if (grace) clearTimeout(grace);
+          if (url && entry.state.state === "signing_in" && entry.state.url === null) entry.state = { state: "signing_in", url, code };
+          resolve();
+        };
+        const wait = setTimeout(() => settle(printed, true), linkWaitMs);
+        // Only this computer's window can be handed back to, by the link Claude Code tried to open.
+        const look = setInterval(() => {
+          if (!here || !opened || !existsSync(opened)) return;
+          const link = readFileSync(opened, "utf8");
+          if (handsBackHere(link)) settle(link.trim(), false);
+        }, 50);
         let seen = "";
         child.stdout?.on("data", (chunk: Buffer) => {
-          if (seen.length > 64 * 1024 || entry.state.state !== "signing_in" || entry.state.url !== null) return;
+          if (seen.length > 64 * 1024 || printed !== null) return;
           seen += chunk.toString("utf8");
           // Only a whole link: one followed by the end of its line.
-          const url = LINK.exec(seen)?.[0];
-          if (url) {
-            entry.state = { state: "signing_in", url };
-            clearTimeout(wait);
-            resolve();
-          }
+          printed = LINK.exec(seen)?.[0] ?? null;
+          if (printed === null) return;
+          if (!here || !opener) settle(printed, true);
+          else grace = setTimeout(() => settle(printed, true), OPENED_LINK_GRACE_MS);
         });
-        child.on("close", () => {
-          clearTimeout(wait);
-          resolve();
-        });
-        child.on("error", () => {
-          clearTimeout(wait);
-          resolve();
-        });
+        child.on("close", () => settle(null, true));
+        child.on("error", () => settle(null, true));
       });
       return { id, ...entry.state };
     },

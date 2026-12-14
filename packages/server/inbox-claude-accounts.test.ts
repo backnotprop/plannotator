@@ -10,6 +10,7 @@ const roots: string[] = [];
 afterEach(() => roots.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
 const LINK = "https://claude.ai/oauth/authorize?code=true&client_id=stand-in";
+const HANDS_BACK = "https://claude.ai/oauth/authorize?client_id=stand-in&redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback";
 
 /**
  * A fake `claude`, alone on the PATH. `auth login` logs its folder and whether a login variable reached it, prints the
@@ -17,7 +18,8 @@ const LINK = "https://claude.ai/oauth/authorize?code=true&client_id=stand-in";
  * line and saves it only if it is `the-code`; `slow-code <uuid>` takes any code and saves after a pause; `code-hang` takes a code, then hangs;
  * `saved-exit-1 <uuid>` saves, then exits 1; `hang` waits to
  * be stopped; anything else fails. The link comes in two writes, as a pipe may split it. `auth logout` logs its
- * folder and exits with `logout-exit` (default 0).
+ * folder and exits with `logout-exit` (default 0). Before printing, it hands `$BROWSER` the link in `opens` (by
+ * default one that hands back to localhost, as Claude Code's does) and logs what `BROWSER` was.
  */
 function setup(env: Record<string, string> = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "pn-acct-add-")));
@@ -35,6 +37,9 @@ if [ "$1 $2" = "auth logout" ]; then
   /bin/rm -f "$CLAUDE_CONFIG_DIR/.claude.json"; exit 0
 fi
 if [ "$1 $2" = "auth login" ]; then
+  echo "\${BROWSER:-none}" > "$BIN/browser"
+  opens='${HANDS_BACK}'; [ -f "$BIN/opens" ] && opens=$(/bin/cat "$BIN/opens")
+  [ -n "$BROWSER" ] && "$BROWSER" "$opens"
   echo "Opening browser to sign in…"
   echo "If the browser didn't open, visit:"
   printf "%s" "${LINK.slice(0, 30)}"; /bin/sleep 0.1; echo "${LINK.slice(30)}"
@@ -80,6 +85,33 @@ describe("Add", () => {
     expect(readClaudeAccountFolders(t.dataDir)).toEqual([{ id: started.id, name: "Work" }]);
     expect(t.calls()).toEqual([`auth login|${claudeAccountDir(t.dataDir, started.id)}|`]);
     expect(readFileSync(mainFile).equals(before)).toBe(true);
+  });
+
+  test.skipIf(process.platform === "win32")("this computer's window gets the link that hands back by itself, with no code box; no browser opens, and the stand-in goes", async () => {
+    const t = setup();
+    t.mode("hang");
+    const accounts = createClaudeAccounts({ environment: t.environment, dataDir: t.dataDir });
+    const started = await accounts.add("Work", { here: true });
+    expect(started).toMatchObject({ state: "signing_in", url: HANDS_BACK, code: false });
+    const browser = readFileSync(join(t.bin, "browser"), "utf8").trim();
+    expect(browser).toStartWith(tmpdir().replace(/\/$/, ""));
+    expect(await accounts.remove(started.id)).toEqual({ state: "removed" });
+    for (let i = 0; i < 100 && existsSync(browser); i++) await Bun.sleep(20);
+    expect(existsSync(browser)).toBe(false);
+  });
+
+  test("anywhere else, or when the opened link would not hand back here, it is the printed link and its code", async () => {
+    const t = setup();
+    t.mode("hang");
+    const accounts = createClaudeAccounts({ environment: t.environment, dataDir: t.dataDir });
+    const away = await accounts.add("Phone");
+    expect(away).toMatchObject({ state: "signing_in", url: LINK, code: true });
+    if (process.platform === "win32") return;
+    // A link whose redirect is not this computer can't hand back here: after a short wait, the printed one.
+    writeFileSync(join(t.bin, "opens"), "https://claude.ai/oauth/authorize?redirect_uri=https%3A%2F%2Fplatform.claude.com%2Fcallback");
+    const elsewhere = await accounts.add("Work", { here: true });
+    expect(elsewhere).toMatchObject({ state: "signing_in", url: LINK, code: true });
+    await Promise.all([accounts.remove(away.id), accounts.remove(elsewhere.id)]);
   });
 
   test("a code the sign-in page shows is typed where Claude Code asks for it", async () => {

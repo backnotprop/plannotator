@@ -1209,7 +1209,7 @@ describe.skipIf(process.platform === "win32")("Add and Remove on a linked machin
     const send = (path: string, method: string, body: unknown) => fetch(base + path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
     const added = (await (await send("", "POST", { name: "Mini work" })).json()) as { id: string; state: string; url: string };
-    expect(added).toEqual({ id: expect.stringMatching(/^mini-work-[0-9a-f]{8}$/), state: "signing_in", url: "https://claude.ai/oauth/authorize?stand-in" });
+    expect(added).toEqual({ id: expect.stringMatching(/^mini-work-[0-9a-f]{8}$/), state: "signing_in", url: "https://claude.ai/oauth/authorize?stand-in", code: true });
     await waitFor("the far sign-in to finish", async () => ((await (await fetch(`${base}/${added.id}`)).json()) as { state: string }).state === "done");
     expect(JSON.parse(readFileSync(join(far.dataDir, "inbox", "accounts.json"), "utf8")).claude).toEqual([{ id: added.id, name: "Mini work", addedAt: expect.any(String) }]);
     // The far row, read from here, carries the id Remove takes.
