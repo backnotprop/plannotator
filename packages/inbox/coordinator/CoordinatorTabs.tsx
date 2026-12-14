@@ -4,8 +4,8 @@ import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import type { ThreadSlotHost } from '../thread/slotHost';
 import { titleOf } from '../components/rowParts';
+import { Arrows12, ArrowsContract12, Pierre } from '@plannotator/ui/components/space/pierre';
 import { SpaceFileIcon, SpaceTabs, spaceTabPanelProps, type SpaceTab } from '@plannotator/ui/components/space';
-import { Icon } from '../icons';
 import { CoordinatorList } from './CoordinatorList';
 import { coordinatorFaceOf } from './CoordinatorPeek';
 import { CoordinatorWorker, WorkerHistory } from './CoordinatorWorker';
@@ -172,7 +172,7 @@ export function CoordinatorTabs({ coordinator, thread, lines, host, target, show
         <SpaceTabs tabs={strip} active={active} idPrefix={prefix} onOpen={openTab} onClose={closeTab}
           trailing={!compact && onWide ? (
             <button type="button" className="ib-co-wide" aria-label={wide ? 'Exit full screen' : 'Full screen'} aria-pressed={wide} title={wide ? 'Exit full screen' : 'Full screen'} onClick={onWide} data-co-wide-toggle="">
-              <Icon name={wide ? 'collapse' : 'expand'} size={15} />
+              <Pierre icon={wide ? ArrowsContract12 : Arrows12} />
             </button>
           ) : undefined} />
       </nav>
