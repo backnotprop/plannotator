@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { inboxSidebarShown, type InboxSidebarItem } from '@plannotator/core/inbox-sidebar';
 import { useSidebarLayout } from '../sidebarLayout';
 import { drawnSidebarItems } from '../sidebarItems';
@@ -689,8 +689,9 @@ export function Sidebar(props: SidebarProps) {
   /** Starred's heading in a row of its own, as the other sections' are, so they all stick alike. */
   const sheetHeading = (heading: ReactNode): ReactNode => <div className="ib-secrow">{heading}</div>;
   // With coordinators enabled the two lists share a divider below the places. Otherwise keep Agents above Tags.
+  // A keyed sibling keeps an in-progress rename mounted when the switch changes in another window.
   const agents = (
-    <>
+    <Fragment key="agents">
       {agentsShown && (
         <AgentsSection
           machines={props.machines ?? NO_MACHINES}
@@ -734,7 +735,7 @@ export function Sidebar(props: SidebarProps) {
       )}
       {/* Super threads (super/SuperSection.tsx), folded under Agents: nothing while its switch is off. */}
       <SuperSection rows={props.agentRows ?? NO_ROWS} pick={pick} phone={phone} toInbox={props.page !== 'inbox' ? props.onInbox : undefined} />
-    </>
+    </Fragment>
   );
   // The notices (Update, What's new, Can't check, Reload agents) are not items: they head the bottom area, under the
   // Connect agent pill when it leads it, as before.
@@ -964,27 +965,25 @@ export function Sidebar(props: SidebarProps) {
         </>,
         )}
         {coordinators.on && (
-          <>
-            <CoordinatorNav
-              wrap={pick}
-              closed={coordinatorsClosed}
-              labelId={coordinatorsLabelId}
-              bodyId={coordinatorsBodyId}
-              header={
-                <SectionHeader
-                  section="coordinators"
-                  id={coordinatorsLabelId}
-                  controls={coordinatorsBodyId}
-                  label="Coordinators"
-                  open={!coordinatorsClosed}
-                  count={0}
-                  onToggle={() => fold('coordinators')}
-                />
-              }
-            />
-            {agents}
-          </>
+          <CoordinatorNav
+            wrap={pick}
+            closed={coordinatorsClosed}
+            labelId={coordinatorsLabelId}
+            bodyId={coordinatorsBodyId}
+            header={
+              <SectionHeader
+                section="coordinators"
+                id={coordinatorsLabelId}
+                controls={coordinatorsBodyId}
+                label="Coordinators"
+                open={!coordinatorsClosed}
+                count={0}
+                onToggle={() => fold('coordinators')}
+              />
+            }
+          />
         )}
+        {coordinators.on && agents}
       </div>
       <div className="ib-side-foot" data-held={props.footHeld ? '' : undefined}>
         {stack(bottom.slice(0, noticesAfter))}

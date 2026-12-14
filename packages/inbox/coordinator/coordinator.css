@@ -233,7 +233,7 @@
 .pn-inbox .ib-co-btn.ib-co-primary { border-color: var(--foreground); background: var(--foreground); color: var(--background); }
 .pn-inbox .ib-co-btn:disabled { opacity: 0.6; cursor: default; }
 
-/* The sidebar entry: its face in the icon's place; two or more under a quiet "Coordinators" heading (not a fold). */
+/* The coordinator portrait occupies the row icon’s place. */
 .ib-co-navname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-co-nav .ib-co-navn { margin-left: auto; }
 .ib-co-nav > .ib-co-face { margin: 0 -2px; }
