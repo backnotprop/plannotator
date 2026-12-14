@@ -114,6 +114,15 @@ export function createFarCoordinators(peers: () => Iterable<CoordinatorsPeer>, c
       );
       return list.map((peer) => kept.get(peer.id) ?? []);
     },
+    /**
+     * The threads each linked computer's live coordinators hold, by thread id, with that computer: what they last gave,
+     * never a read. The window's list brings their archived ones as it does this computer's (`coordinator_rows`).
+     */
+    held(): Map<string, string> {
+      const out = new Map<string, string>();
+      for (const [machine, list] of kept) for (const c of list) for (const m of c.managed) if (!m.released_at) out.set(m.thread_id, machine);
+      return out;
+    },
     /** That computer said its coordinators changed, or it came online: read it now (`changed` when it brings something new). */
     reread(peer: CoordinatorsPeer): Promise<void> {
       if (peer.state !== "online" || !asked(peer)) return Promise.resolve();

@@ -65,7 +65,7 @@ import type { FarArchived } from "./inbox-archived-merged";
 import { ARTIFACT_PINS_MARK, readFarWall } from "./inbox-artifacts-merged";
 import type { InboxShowArchived } from "./inbox-show-archived";
 import { createFarRoutines } from "./inbox-scheduled-machines";
-import { createFarDecisions } from "./inbox-decisions-merged";
+import { createFarDecisions, FAR_DECISIONS_WAIT_MS } from "./inbox-decisions-merged";
 import { COORDINATORS_MARK, createFarCoordinators } from "./inbox-coordinators-far";
 import { CAPABILITY_SET_MARK, type CapabilitySet } from "./inbox-capability-set";
 import type { SharedReactions } from "./inbox-reactions-shared";
@@ -629,8 +629,14 @@ export function createInboxMachines(context: InboxMachinesContext) {
   const heldOn = (machine: string) => outbox.list(machine, "pending").filter((entry) => !entry.auto);
   /** Each linked computer's routines (mark `routines`), for the Routines page's merged read (inbox-scheduled-machines.ts). */
   const farRoutines = createFarRoutines(() => peers.values(), heldOn);
-  /** Each linked computer's decisions (mark `decisions`), for decision mode's merged read (inbox-decisions-merged.ts). */
-  const farDecisions = createFarDecisions(() => peers.values());
+  /**
+   * Each linked computer's decisions (mark `decisions`), for decision mode's merged read (inbox-decisions-merged.ts).
+   * While this computer's `coordinator` switch is on, the threads that computer's coordinators hold are asked for there,
+   * so a worker snoozed there can still be answered in its coordinator here.
+   */
+  const farDecisions = createFarDecisions(() => peers.values(), FAR_DECISIONS_WAIT_MS, (machine) =>
+    context.coordinatorOn?.() ? [...farCoordinators.held()].flatMap(([thread, on]) => (on === machine ? [thread] : [])) : [],
+  );
   // An agent here reads a linked machine's thread, and saves its files here (inbox-machine-agent-read.ts).
   const agentRead = createMachineAgentRead({ peers: () => peers.values(), nameOf: (id) => links.get(id)?.name ?? "A linked machine" });
   // ...and finds them: its search and read_thread's list ask every linked machine too (inbox-machine-agent-find.ts).
