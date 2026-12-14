@@ -73,8 +73,10 @@ async function startFrom(client: string, hostSession: InboxHostSession | null = 
   return starts;
 }
 
-test("only a chat app's start opens it: never Codex, Qwen Code, Claude Code or a session the shim runs inside", async () => {
+test("only a known chat app's start opens it: never a terminal agent, an unknown client or a session the shim runs inside", async () => {
   expect(await startFrom("claude-ai")).toBe(1);
+  expect(await startFrom("some-terminal-agent")).toBe(0);
+  expect(await startFrom("inbox-sim-1")).toBe(0);
   expect(await startFrom("codex-mcp-client")).toBe(0);
   expect(await startFrom("claude-code")).toBe(0);
   expect(await startFrom("qwen-code-mcp-client")).toBe(0);

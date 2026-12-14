@@ -2,8 +2,8 @@
  * A chat app (the Claude app, an editor) that starts the Inbox through `plannotator inbox mcp` starts it with no
  * window, so the person never sees "Get a desktop notice when an agent needs you". The first time ever on this
  * computer that such a start finds no window open, the window opens once; the mark in the Inbox's own folder
- * (INBOX_MCP_WINDOW_OPENED_FILE) keeps it from opening again. Terminal agents open the window their own way and never
- * get it (`inboxMcpChatApp` in inbox-mcp-shim.ts).
+ * (INBOX_MCP_WINDOW_OPENED_FILE) keeps it from opening again. Only a known chat app gets it (`inboxMcpChatApp` in
+ * inbox-mcp-shim.ts); terminal agents open the window their own way.
  */
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -12,8 +12,8 @@ import { inboxDir } from "@plannotator/shared/inbox/schema";
 
 export const INBOX_MCP_WINDOW_OPENED_FILE = "mcp-window-opened";
 
-/** A tab left open from the Inbox's last run reconnects within this; then the person has the window. */
-const RECONNECT_WAIT_MS = 2_000;
+/** A tab left open from the Inbox's last run reconnects within this (its event stream retries after 2 s): then the person has the window. */
+const RECONNECT_WAIT_MS = 3_000;
 
 /** Opens the Inbox window at `url` the first time ever no window is open after such a start. True when it opened. */
 export async function openInboxWindowOnce(deps: { dataDir: string; url: string; open: (url: string) => unknown; windows?: () => Promise<number | null>; waitMs?: number }): Promise<boolean> {

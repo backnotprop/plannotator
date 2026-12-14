@@ -75,7 +75,6 @@ import {
   INBOX_VIBE_NAME,
   INBOX_VIBE_SESSION_ENV,
   INBOX_WAKING_HOSTS,
-  INBOX_CODEX_MCP_CLIENT,
   codexThreadOfCall,
   inboxId,
   isCodexThreadId,
@@ -445,12 +444,15 @@ export function inboxClaudeCallSession(hostSession: InboxHostSession | null, cla
   return claude;
 }
 
+/** The MCP clients known to be chat apps, by their `initialize` clientInfo name: the Claude app ("claude-ai"). */
+export const INBOX_CHAT_APP_CLIENTS: ReadonlySet<string> = new Set(["claude-ai"]);
+
 /**
- * Whether the shim serves a chat app (the Claude app, an editor): no agent session it knows of, and a client that is
- * not Claude Code's, Codex's or Qwen Code's. Those terminal agents open the Inbox window their own way.
+ * Whether the shim serves a chat app: a client named in INBOX_CHAT_APP_CLIENTS, with no agent session the shim knows
+ * of. Every other client (a terminal agent, a script, an unknown one) opens the Inbox window its own way or not at all.
  */
 export function inboxMcpChatApp(hostSession: InboxHostSession | null, claude: InboxHostSession | null | undefined, clientName: string | null, piParent: InboxHostSession | null): boolean {
-  return hostSession === null && !claude && piParent === null && clientName !== INBOX_CLAUDE_MCP_CLIENT && clientName !== INBOX_CODEX_MCP_CLIENT && !isQwenMcpClient(clientName);
+  return hostSession === null && !claude && piParent === null && INBOX_CHAT_APP_CLIENTS.has(clientName?.trim().toLowerCase() ?? "");
 }
 
 /** The 2026-07-28 per-request envelope's protocol-version key. */
