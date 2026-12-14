@@ -1951,6 +1951,102 @@ export const AGENTS: Agent[] = [
       'Ask your dot to read an agent’s thread and tell you where the work stands.',
     ],
   },
+  // The kind `other` (CL:16,39,49): any agent that runs somewhere else. It pairs and reads cloud-agent.md like every
+  // kind; its wake is the generic one (CL inboxCloudWakeHeaders, inboxCloudWakeBody, inboxCloudTestBody, inboxCloudAnswer).
+  {
+    slug: 'any-cloud-agent',
+    name: 'Any cloud agent',
+    tier: 'cloud',
+    lede: 'Any agent that runs somewhere else and can run a command pairs with your Inbox from Settings. A webhook lets your reply wake it. Without one it checks for your messages itself.',
+    diff: 'Your own harness · a webhook or a check of its own',
+    inbox: {
+      tool: cloudTool('Your agent'),
+      reply: {
+        level: 'part',
+        label: 'With a webhook',
+        detail: 'Once you add its webhook address and key in Settings, your message is posted to the webhook, at most once a minute per thread. Without a webhook it sees your messages when it next checks.',
+        src: 'CL:17,226-232 (headers), inboxCloudWakeBody; NA:304-306; CA:54-68',
+      },
+      start: noStart,
+      permissions: noPermissions,
+    },
+    plannotator: {
+      plan: cloudNo('plan review'),
+      review: cloudNo('code review'),
+      annotate: cloudNo('annotate'),
+      ask: noAsk,
+    },
+    setup: [
+      installCloud,
+      pairStep('Other'),
+      {
+        do: 'Copy the message and send it to your agent.',
+        see: 'Your agent installs `plannotator`, keeps the pairing and tells you it is connected. Settings shows `Connected · last seen` and when.',
+      },
+      {
+        do: 'If your agent has a webhook, press Add wake address in Settings → Cloud agents and paste its address and key.',
+        see: 'Send a test answers `A run started.` when the webhook answers with any 2xx.',
+      },
+    ],
+    other: [
+      {
+        title: 'The wake request',
+        steps: [
+          {
+            do: 'Each time you write to it, your computer sends one POST to the webhook address, with the key as a Bearer token.',
+            file: 'Request',
+            code: 'POST WEBHOOK_ADDRESS\nAuthorization: Bearer KEY\nContent-Type: application/json',
+          },
+          {
+            do: 'The body is JSON. `text` is the whole wake as words for the agent, and the other fields hold the same in parts. Replies sent inside one minute go in one wake, oldest first, so `messages` can hold more than one.',
+            file: 'Body',
+            code: '{\n  "text": "Plannotator Inbox: the person wrote to you (Nightly fixer).\\nThread: Flaky login test\\nThread id: THREAD_ID\\nThread link (opens only on the person\'s computer): THREAD_LINK\\nStill open in the thread: nothing.\\n\\nTheir message:\\n\\nFix the flaky login test.",\n  "source": "plannotator-inbox",\n  "agent": "Nightly fixer",\n  "thread": { "id": "THREAD_ID", "subject": "Flaky login test", "url": "THREAD_LINK" },\n  "still_open": { "questions": 0, "actions": 0 },\n  "messages": [{ "id": "MESSAGE_ID", "at": "2026-12-14T10:00:00.000Z", "body": "Fix the flaky login test.", "files": 0 }]\n}',
+          },
+          {
+            do: 'Send a test posts `"test": true` and no message. The agent has nothing to do.',
+            file: 'Body',
+            code: '{ "text": "Plannotator Inbox: a test from Settings, to check that Nightly fixer can be woken. There is no message and nothing to do. End the run.", "source": "plannotator-inbox", "agent": "Nightly fixer", "test": true }',
+          },
+          {
+            do: 'Any 2xx answer counts as woken. A 429 waits for its `Retry-After`. A 5xx or no connection is tried again later. A 401 or 403 means the key was refused. No answer in 15 seconds, or a connection that breaks mid-request, is never sent again, because a run may have started. Any other answer is not tried again.',
+          },
+        ],
+      },
+      {
+        title: 'Without a webhook',
+        steps: [
+          {
+            do: 'Leave the wake address empty. Your agent checks for your messages itself: `plannotator inbox call whoami` gives it a `signal_url` whose value changes when you write. The thread reads `Saved for … It sees it when it next reads this thread.` and then `Delivered to …` once it reads your message.',
+          },
+        ],
+      },
+    ],
+    check: {
+      do: 'Write to it from New message in the Inbox. To lists it by the name you gave it.',
+      see: 'With a webhook the thread reads `Woke … · run started` under your message. Your agent answers in the same thread.',
+    },
+    trouble: [
+      noCloudSettings,
+      cloudConnectFail('Your agent'),
+      {
+        symptom: 'The thread says `… refused its key. Nothing was started.`',
+        fix: 'The webhook answered 401 or 403. Paste the new key where Settings asks for it. Your waiting replies go when you save it.',
+        src: 'CL:184,213-214; NA:306',
+      },
+      { symptom: 'The thread says `… is at its hourly limit`', fix: 'The webhook answered 429. The Inbox wakes it again at the time the line shows.', src: 'CL:183,211-212; NA:306' },
+      { symptom: 'The thread says `… did not answer in time`', fix: 'The webhook gave no answer in 15 seconds. A run may have started, so the Inbox doesn’t send it again.', src: 'CL:19,207-208; NA:306' },
+      inboxLog,
+    ],
+    limits: [
+      { text: 'The key always goes as `Authorization: Bearer`. A webhook that wants it in another header can’t take it yet.', src: 'CL inboxCloudWakeHeaders' },
+      { text: 'A wake says how many files you attached. Your agent fetches them with `plannotator inbox call fetch_file`.', src: 'CL:126; packages/server/inbox-agent-files.ts; apps/hook/server/cli.ts (fetch_file)' },
+      { text: 'Your computer must be awake for your agent to read. What it sends while the computer sleeps is posted when it is back, within 30 days.', src: 'CA:49,94' },
+    ],
+    examples: [
+      'Write to your agent from New message in the Inbox. It wakes and answers in the thread.',
+      'Ask your agent to send you a question with options and pick one in the Inbox.',
+    ],
+  },
 ];
 
 export const agentHref = (slug: string) => `/inbox/agents/${slug}/`;
