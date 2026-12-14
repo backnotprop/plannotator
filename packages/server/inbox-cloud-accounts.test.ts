@@ -95,3 +95,15 @@ test("refused: plain http from the tailnet, a stale page, a value that is not a 
   await expect(accounts.route(post("boat", "short"), "/api/inbox/cloud-accounts/boat", "local")).rejects.toThrow("doesn't look like an API key");
   expect(await accounts.route(list(), "/api/inbox/cloud-accounts/other", "local")).toBeNull();
 });
+
+test("the rules: the defaults until saved, a saved change kept, anything that is not a choice falls back", async () => {
+  const { accounts } = setup();
+  const rulesPost = (rules: unknown) => new Request("http://127.0.0.1:1/api/inbox/cloud-accounts/rules", { method: "POST", body: JSON.stringify({ serverSession: "s", rules }) });
+  const first = await (await accounts.route(list(), "/api/inbox/cloud-accounts", "local"))!.json();
+  expect(first.rules).toEqual({ long_work: { on: true, minutes: 30 }, busy: { on: true, agents: 4 }, asleep: { on: true }, where: { "claude-code": "boat", codex: "boat" } });
+  const saved = await (await accounts.route(rulesPost({ long_work: { on: false, minutes: 60 }, busy: { on: true, agents: 999 }, where: { codex: "conductor", "claude-code": "elsewhere" } }), "/api/inbox/cloud-accounts/rules", "local"))!.json();
+  expect(saved.rules).toEqual({ long_work: { on: false, minutes: 60 }, busy: { on: true, agents: 4 }, asleep: { on: true }, where: { "claude-code": "boat", codex: "conductor" } });
+  expect(accounts.rules()).toEqual({ linked: [], rules: saved.rules });
+  await accounts.route(post("boat", GOOD), "/api/inbox/cloud-accounts/boat", "local");
+  expect(accounts.rules().linked).toEqual(["boat"]);
+});

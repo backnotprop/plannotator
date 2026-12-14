@@ -8,7 +8,7 @@
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { INBOX_BOAT_LABEL, INBOX_CLOUD_PROVIDERS, type InboxCloudAccount, type InboxCloudAccounts, type InboxCloudProvider } from "@plannotator/core/inbox-cloud-accounts";
+import { INBOX_BOAT_LABEL, INBOX_CLOUD_PROVIDERS, inboxCloudRulesOf, type InboxCloudAccount, type InboxCloudAccounts, type InboxCloudProvider, type InboxCloudRules } from "@plannotator/core/inbox-cloud-accounts";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxSecretVault } from "./inbox-secret-vault";
@@ -16,20 +16,22 @@ import type { InboxSecretVault } from "./inbox-secret-vault";
 export const CLOUD_ACCOUNTS_FILE = join("inbox", "cloud-accounts.json");
 const vaultAccount = (provider: InboxCloudProvider) => `cloud:${provider}:api_key`;
 const KEY_RE = /^[\x21-\x7e]{8,512}$/;
-const ROUTE = /^\/api\/inbox\/cloud-accounts(?:\/(boat|conductor))?$/;
+const ROUTE = /^\/api\/inbox\/cloud-accounts(?:\/(boat|conductor|rules))?$/;
 
 /** Conductor's proxy refuses some default client signatures, so every request names its client. */
 const HEADERS = (key: string) => ({ authorization: `Bearer ${key}`, accept: "application/json", "user-agent": "plannotator-inbox" });
 const ME: Record<InboxCloudProvider, string> = { boat: "https://boat.dev/api/v1/me", conductor: "https://api.conductor.build/me" };
 const BOAT = "https://boat.dev/api/v1";
 
-type Meta = Partial<Record<InboxCloudProvider, { last4: string; store: string; account: string | null }>>;
+type Meta = Partial<Record<InboxCloudProvider, { last4: string; store: string; account: string | null }>> & { rules?: unknown };
 
 /** A service's answer that is not a yes: its words, else the status. */
 class CloudRefused extends Error {}
 
 export interface CloudAccounts {
   view(): Promise<InboxCloudAccounts>;
+  /** The services linked now and the person's rules, for the coordinator (no request is made). */
+  rules(): { linked: InboxCloudProvider[]; rules: InboxCloudRules };
   route(req: Request, path: string, via: string): Promise<Response | null>;
 }
 
@@ -117,7 +119,7 @@ export function createCloudAccounts(options: {
         return { provider, linked: true, account: kept.account, last4: kept.last4, store: kept.store, now, problem };
       }),
     );
-    return { accounts };
+    return { accounts, rules: inboxCloudRulesOf(meta.rules) };
   };
 
   const link = async (provider: InboxCloudProvider, raw: unknown) => {
@@ -142,9 +144,20 @@ export function createCloudAccounts(options: {
 
   return {
     view,
+    rules() {
+      const meta = readMeta();
+      return { linked: INBOX_CLOUD_PROVIDERS.filter((p) => meta[p]), rules: inboxCloudRulesOf(meta.rules) };
+    },
     async route(req, path, via) {
       const match = ROUTE.exec(path);
       if (!match) return null;
+      if (match[1] === "rules") {
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const body = await options.readBody(req);
+        if (checkServerSession(body, options.serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+        writeMeta({ ...readMeta(), rules: inboxCloudRulesOf(body.rules) });
+        return json(await view());
+      }
       const provider = match[1] as InboxCloudProvider | undefined;
       if (!provider) return req.method === "GET" ? json(await view()) : json({ error: "Use GET." }, 405);
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
