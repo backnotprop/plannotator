@@ -240,6 +240,7 @@ import { ArtifactsWall, wallRowRoute } from './components/ArtifactsWall';
 import { readArtifactPins, sayArtifactPinHeld } from './artifactPins';
 import { hearAgentFacesEvent, onAgentFaceRefused, readAgentFaces } from './agents/agentFaces';
 import { DraftsPage, draftThrownAway } from './compose/DraftsPage';
+import { AccountsPage } from './components/AccountsPage';
 import { BoardPage } from './board/BoardPage';
 import { useBoardWrites } from './board/boardWrites';
 import { PullsPage, pullsPageAddress, ReviewsOff } from './pulls/PullsPage';
@@ -5182,6 +5183,8 @@ function Inbox() {
         phone={phone}
       />
     );
+  } else if (route.page === 'accounts') {
+    main = <AccountsPage phone={phone} />;
   } else if (route.page === 'drafts') {
     main = (
       <DraftsPage

@@ -49,7 +49,7 @@ import { ScheduledNav } from '../scheduled/ScheduledNav';
 import { useStickyHeadings } from './stickyHeadings';
 
 export interface SidebarProps {
-  page: 'inbox' | 'settings' | 'whats-new' | 'drafts' | 'board' | 'reviews' | 'prs' | 'artifacts' | 'scheduled' | 'grid';
+  page: 'inbox' | 'settings' | 'whats-new' | 'drafts' | 'board' | 'reviews' | 'prs' | 'artifacts' | 'scheduled' | 'grid' | 'accounts';
   /** Grid (approval "inbox-agent-grid"): the row under Inbox, only while Settings → Capabilities → Deprecated → Grid is on. */
   onGrid?: () => void;
   /**
