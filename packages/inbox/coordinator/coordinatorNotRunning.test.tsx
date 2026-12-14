@@ -131,8 +131,8 @@ test.skipIf(!hasDom)('the top of its chat says it is not running and how many th
   const { COORDINATOR_NOT_RUNNING } = await import('./notRunningWords');
   expect(line.textContent).toContain(COORDINATOR_NOT_RUNNING);
   expect(line.textContent).toContain('2 threads need it.');
-  // Above its presence, not under its messages.
-  expect(line.compareDocumentPosition(host.querySelector('[data-co-presence]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  // Restart remains available without opening the recap.
+  expect(host.querySelector('[data-co-presence]')).toBeNull();
   const button = line.querySelector<HTMLButtonElement>('[data-co-restart]')!;
   expect(button.textContent).toBe('Restart');
   await act(async () => button.click());

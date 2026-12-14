@@ -94,6 +94,7 @@ export interface ThreadSlotHost {
   searchLanding: RefObject<SearchLanding | null>;
   decideLanding: RefObject<{ messageId: string; questionKey: string } | null>;
   landed: () => void;
+  trackLook: (threadId: string, look: Promise<unknown>) => void;
   seenOnSight: (threadId: string, through: number) => void;
   /** A dialog, a guide or New message is over the window. */
   covered: boolean;
