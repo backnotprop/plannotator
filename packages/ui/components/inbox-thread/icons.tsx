@@ -266,6 +266,8 @@ const TAB_GLYPHS: Partial<Record<string, string>> = {
   // Qwen Code: its hexagon around a turned triangle, three bands as one pinwheel.
   qwen: 'M12 2.5 20.23 7.25v9.5L12 21.5 3.77 16.75v-9.5Z M8.97 10.25h6.06L12 15.5Z M8.97 10.25 12 2.5 M15.03 10.25l5.2 6.5 M12 15.5l-8.23 1.25',
   zed: 'M4 4h16v16H4Z M8 8.5h8l-8 7h8',
+  // Grok Build: the plain letter G its host mark draws (ownMark `grok`).
+  grok: 'M17.6 8.4A6.6 6.6 0 1 0 18.6 12H12.6',
   // DeepSeek Harness: a plain letter D over a wave, drawn here (no brand asset in the repo).
   dsh: 'M6 4h5a7 7 0 0 1 0 14H6Z M3 21c2-1.5 4-1.5 6 0s4 1.5 6 0 4-1.5 6 0',
   // Cline: its bot head (the rounded head with a bump on top, pointed sides, two upright eyes), traced from Cline's
