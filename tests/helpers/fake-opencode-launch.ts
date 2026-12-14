@@ -133,6 +133,8 @@ async function turn(session, text, command) {
     if (decision === "reject") { s.busy = false; emit("session.execution.interrupted", { sessionID: session }); return; }
   }
   // "ASK": OpenCode's own question tool shows a form, in the shape OpenCode 2.3 sends (nested under "form").
+  // "WEBSEARCH": web search's own form, to pick a provider (any form that is not a question).
+  if (text.includes("WEBSEARCH")) emit("form.created", { form: { id: "frm_" + Math.random().toString(36).slice(2, 10), sessionID: session, title: "Choose a web search provider", metadata: { kind: "websearch.provider" }, fields: [{ key: "provider", title: "Provider", type: "string", options: [{ value: "exa", label: "Exa" }] }] } });
   if (text.includes("ASK")) emit("form.created", { form: { id: "frm_" + Math.random().toString(36).slice(2, 10), sessionID: session, title: "Questions", metadata: { kind: "question" }, fields: [{ key: "q0", title: "Colour", description: "Which colour?", type: "string", options: [{ value: "Red", label: "Red" }] }] } });
   await sleep(state().turnMs ?? 200);
   const failTurn = state().failTurn;

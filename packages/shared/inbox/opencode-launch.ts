@@ -17,9 +17,7 @@ export function openCodeLaunchWatch(env: Readonly<Record<string, string | undefi
  */
 export function openCodeEventData(type: unknown, data: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
   if (type !== "form.created" || !data || typeof data.form !== "object" || data.form === null) return data;
-  const form = data.form as Record<string, unknown>;
-  const first = Array.isArray(form.fields) && form.fields[0] && typeof form.fields[0] === "object" ? (form.fields[0] as Record<string, unknown>) : null;
-  return { ...form, ...(first && typeof first.description === "string" && first.description ? { question: first.description } : {}) };
+  return { ...(data.form as Record<string, unknown>) };
 }
 
 /**

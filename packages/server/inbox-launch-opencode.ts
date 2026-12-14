@@ -28,6 +28,7 @@ const READY_MS = 30_000;
 const PLUGIN_MS = 60_000;
 const REQUEST_MS = 15_000;
 const STOP_MS = 5_000;
+const NOTE_TITLE_MAX = 80;
 const NOTE_ERROR_MAX = 300;
 
 export function openCodeCause(text: string): string {
@@ -325,6 +326,11 @@ export function openCodeUnread(why: InboxLaunchChoicesUnread): Omit<InboxLaunchC
 export const OPENCODE_CHOICES_READING: Omit<InboxLaunchChoices, "last"> = { models: [], efforts: [], effort_word: "Variant", reading: true };
 
 
+export function openCodeFormNote(title: unknown): string {
+  const shown = launchNoteText(title, NOTE_TITLE_MAX);
+  return shown ? `OpenCode asked something the Inbox can't show yet (“${shown}”); answered Cancel.` : "OpenCode asked something the Inbox can't show yet; answered Cancel.";
+}
+
 export function openCodeTurnErrorNote(error: string): string {
   const shown = launchNoteText(error, NOTE_ERROR_MAX);
   return shown ? `OpenCode's turn ended with an error: ${shown}` : "OpenCode's turn ended with an error.";
@@ -453,13 +459,16 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       case "form.created": {
         const id = data.id ?? data.formID;
         if (typeof id !== "string") return;
-        // Nobody sees OpenCode's own screen here: cancelled with words that send the model to the Inbox, so the turn
-        // goes on and the question comes as an Inbox question (a cancel without them ends the turn).
-        const sent = call(s, "DELETE", `/api/session/${s.session}/form/${encodeURIComponent(id)}?message=${encodeURIComponent(OPENCODE_FORM_ELSEWHERE)}`);
-        void sent.then(
-          (response) => ctx.startLog(s.launchId, `opencode form ${id}: ${response.ok ? "sent to ask in the Inbox" : `could not be cancelled (${response.status})`}`),
+        // Nobody sees OpenCode's own screen here. Its question tool's form is cancelled with words that send the model
+        // to the Inbox, so the turn goes on and the question comes as an Inbox question (a cancel without them ends
+        // the turn). Any other form (web search's provider pick) is cancelled plainly, with a note in the thread.
+        const asks = data.metadata?.kind === "question";
+        const route = `/api/session/${s.session}/form/${encodeURIComponent(id)}${asks ? `?message=${encodeURIComponent(OPENCODE_FORM_ELSEWHERE)}` : ""}`;
+        void call(s, "DELETE", route).then(
+          (response) => ctx.startLog(s.launchId, `opencode form ${id}: ${!response.ok ? `could not be cancelled (${response.status})` : asks ? "sent to ask in the Inbox" : "answered cancelled"}`),
           () => ctx.startLog(s.launchId, `opencode form ${id}: could not be cancelled`),
         );
+        if (!asks) note(s.launchId, s.session, openCodeFormNote(data.title), `opencode-form-${s.launchId}-${id}`);
         return;
       }
     }

@@ -493,13 +493,15 @@ describe.skipIf(!opencodeBin || !tarball)("OpenCode 2 ↔ Plannotator Inbox (the
     worlds.push(w);
     knob(w, true);
     startInbox(w);
+    // The model's step after the answer is held, so "no longer waiting" is the answer's doing, not the turn's end.
+    const after = gate();
     const m = model((request) => {
       const last = lastMessage(request);
       if (last.role === "user" && last.text === "hello") return { text: "Hi." };
       if (last.role === "user" && last.text === "Pick a colour with me.") {
         return { toolCall: { name: "question", arguments: { questions: [{ question: "Red or blue?", header: "Colour", options: [{ label: "Red", description: "r" }, { label: "Blue", description: "b" }] }] } } };
       }
-      if (last.role === "tool") return { text: "Noted." };
+      if (last.role === "tool") return { text: "Noted.", hold: after.promise };
       return null;
     });
     const host = await openOpenCode(w, m);
@@ -527,7 +529,11 @@ describe.skipIf(!opencodeBin || !tarball)("OpenCode 2 ↔ Plannotator Inbox (the
     const form = (created.data as { form: { id: string } }).form;
     await waitFor("the session waiting on a question", async () => ((await blocked()) === "question" ? true : null), 30_000);
     await host.api("POST", `/api/session/${session}/form/${form.id}/reply`, { answer: { q0: "Red" } });
-    await waitFor("no longer waiting", async () => ((await blocked()) === null ? true : null), 30_000);
+    await waitFor("the model's next step, held", () => (m.requests.some((request) => lastMessage(request).role === "tool") ? true : null), 30_000);
+    await waitFor("no longer waiting, while the turn still runs", async () => ((await blocked()) === null ? true : null), 30_000);
+    expect(host.events.some((event) => event.type === "session.execution.succeeded" && event.data?.sessionID === session && host.events.indexOf(event) > host.events.indexOf(created))).toBe(false);
+    after.release();
+    await idle(host, session);
     w.proof(`form ${form.id}: the Inbox showed session ${session} waiting on a question until it was answered`);
   }, 300_000);
 

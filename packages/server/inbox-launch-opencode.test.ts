@@ -317,14 +317,26 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     await until("that server ended", () => !fake.alive(server!.pid));
   });
 
+  const formNotes = (t: ReturnType<typeof setup>, root: { id: string }) =>
+    t.store.threadMessageIds(root.id).map((m) => t.store.message(m)!.body).filter((body) => body.startsWith("OpenCode asked something the Inbox can't show yet"));
+
   test("OpenCode's own question form is sent on to the Inbox: cancelled with words for the model, and no note in the thread", async () => {
     const t = setup();
     const root = await t.send("Please ASK me something.");
     const cancel = await until("the form cancelled", () => t.fake.http("DELETE", /^\/api\/session\/[^/]+\/form\/frm_[^/]+$/)[0] ?? null);
     // With the words, OpenCode gives them to the model as the tool's result and the turn goes on (without, it ends).
     expect(cancel.query?.message).toBe(OPENCODE_FORM_ELSEWHERE);
-    // The old note was written in the same step as the cancel, so it would be there by now.
-    expect(t.store.threadMessageIds(root.id).map((m) => t.store.message(m)!.body).filter((body) => /asked something/.test(body))).toEqual([]);
+    // A note would be written in the same step as the cancel, so it would be there by now.
+    expect(formNotes(t, root)).toEqual([]);
+  });
+
+  test("any other form (web search's provider pick) is cancelled plainly, and the thread says so", async () => {
+    const t = setup();
+    const root = await t.send("Please WEBSEARCH this.");
+    const cancel = await until("the form cancelled", () => t.fake.http("DELETE", /^\/api\/session\/[^/]+\/form\/frm_[^/]+$/)[0] ?? null);
+    expect(cancel.query).toBeUndefined();
+    await until("the note", () => (formNotes(t, root).length ? true : null));
+    expect(formNotes(t, root)).toEqual(["OpenCode asked something the Inbox can't show yet (“Choose a web search provider”); answered Cancel."]);
   });
 
   test("a permission OpenCode asks is the card: Allow once and Deny, and Allow once answers once", async () => {
