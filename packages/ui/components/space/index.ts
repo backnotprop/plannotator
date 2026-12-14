@@ -1,5 +1,6 @@
 export { SpaceState } from "./SpaceState";
 export { SpacePeople, agentLine, initials, peopleOrder } from "./SpacePeople";
+export { spacePopups } from "./lazyPopups";
 export { SpaceText } from "./SpaceText";
 export { SpaceTabs, spaceTabPanelProps, type SpaceTab } from "./SpaceTabs";
 export {

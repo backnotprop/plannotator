@@ -218,9 +218,11 @@ const shownWord = (status: SpaceStep["status"]) => status === "needs_you" || sta
 
 const StepRow = ({ step, labels }: { step: SpaceStep; labels: SpaceLabels }) => (
   <li data-step={step.id} className="pn-space-step" data-status={step.status}>
-    <span className="pn-space-step-icon">
+    <span
+      className="pn-space-step-icon"
+      {...(shownWord(step.status) ? { "aria-hidden": true } : { role: "img", "aria-label": labels.stepStatus[step.status] })}
+    >
       <StepIcon status={step.status} />
-      {!shownWord(step.status) && <span className="pn-space-sr">{labels.stepStatus[step.status]}: </span>}
     </span>
     <span className="pn-space-step-body">
       <span dir="auto" className="pn-space-step-title">

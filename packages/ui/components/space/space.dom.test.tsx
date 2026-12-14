@@ -51,7 +51,12 @@ const view = (over: Partial<SpaceStateView> = {}): SpaceStateView => ({
 
 test.skipIf(!hasDom)('steps read their status, dropped ones fold, and sections replace the steps', () => {
   const host = draw(<space.SpaceState space={view()} />);
-  const rows = () => [...host.querySelectorAll('.pn-space-step')].map((row) => row.textContent);
+  // A step's status is the icon's accessible name (role="img"), read before the title.
+  const rows = () =>
+    [...host.querySelectorAll('.pn-space-step')].map((row) => {
+      const status = row.querySelector('.pn-space-step-icon[role="img"]')?.getAttribute('aria-label');
+      return status === undefined || status === null ? row.textContent : `${status}: ${row.textContent ?? ''}`;
+    });
   expect(rows()).toEqual(['Done: Add the table', 'Doing: Build the routes', 'Test on devicesNeeds you a Pixel']);
 
   const fold = host.querySelector<HTMLButtonElement>('.pn-space-dropped')!;
@@ -582,6 +587,7 @@ test.skipIf(!hasDom)('a failed remove shows its error even where the viewer cann
   expect(host.querySelector('.pn-space-link-input')).toBeNull();
   await act(async () => {
     host.querySelector<HTMLButtonElement>('.pn-space-link-more-button')!.click();
+    await space.spacePopups.get();
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
   const remove = [...document.querySelectorAll<HTMLElement>('.pn-space-link-menu-item')].find((i) => i.textContent === 'Remove link')!;
@@ -764,4 +770,18 @@ test.skipIf(!hasDom)('a live tab tells a screen reader an agent is working on it
   act(() => root!.render(tabs(0)));
 
   expect(host.querySelector('[role="tab"]')?.textContent).toBe('Plan, an agent is working on it');
+});
+
+test.skipIf(!hasDom)("pressing a face opens that person's card, whether or not the popups had loaded", async () => {
+  const people = [person('You', true, []), person('Bo Online', false, [agent('b1', 'online')])];
+  const host = draw(<space.SpacePeople people={people} now={0} />);
+  const bo = () => [...host.querySelectorAll<HTMLButtonElement>('.pn-space-face-button')].find((b) => b.getAttribute('aria-label') === 'Bo Online')!;
+  await act(async () => {
+    bo().click();
+    await space.spacePopups.get();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  const card = document.querySelector('[role="dialog"]');
+  expect(card?.querySelector('.pn-space-card-person')?.textContent).toBe('Bo OnlineOnline');
+  expect(card?.querySelector('.pn-space-card-name')?.textContent).toBe('b1');
 });
