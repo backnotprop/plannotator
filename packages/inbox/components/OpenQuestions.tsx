@@ -178,8 +178,9 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
   const skipCount = skipping ? skipRow.count : null;
   // Every listed question answered in the draft (and no action item): the icon alone, "? ⌄" (approval "reply-bar-pairs").
   const answered = n + a === 0 && questions.length > 0;
-  // "Stopped" or "Holds up 2" beside the count, in amber (not while this Send skips the questions: "6 to skip").
-  const urgency = skipCount === null ? stateWordsOf(openItemsUrgency(questions, actions)) : '';
+  // "Stopped" or "Holds up 2" beside the count, in amber. While this Send skips the questions ("6 to skip") only the
+  // action items, which it never skips, can say it.
+  const urgency = stateWordsOf(openItemsUrgency(skipCount === null ? questions : [], actions));
   /** Said once the skip row's toggle is pressed, in the list's live region: the row's words now. */
   const [said, setSaid] = useState('');
   const reaskTipId = useId();

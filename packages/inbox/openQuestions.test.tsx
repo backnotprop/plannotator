@@ -785,6 +785,20 @@ test.skipIf(!hasDom)('after Skip them the button counts what Skip them counted, 
   const b = host.querySelector<HTMLElement>('[data-open-questions]')!;
   expect(b.querySelector('[data-oq-words]')!.textContent).toBe('2 to skip');
   expect(b.getAttribute('aria-label')).toBe('2 questions skipped when you send, 1 open action item');
+  // An action item that stopped the agent is not skipped: its Stopped stays.
+  const stopped = actions.map((x) => ({ ...x, action: { ...x.action, stopped: 'the publish' } }));
+  act(() => {
+    root!.render(
+      <div data-foot-row="">
+        <div data-foot-buttons="">
+          <OpenQuestionsButton questions={questions} actions={stopped} phone={false} measure={() => new Map()} onPick={() => {}} skip={{ count: 2, keepOpen: false, onToggle: () => {} }} />
+        </div>
+      </div>,
+    );
+  });
+  await settle();
+  expect(b.hasAttribute('data-oq-urgent')).toBe(true);
+  expect(b.getAttribute('aria-label')).toBe('2 questions skipped when you send, 1 open action item, Stopped');
 });
 
 test.skipIf(!hasDom)('only an action item open: the button counts it, and its list holds that item, then Re-ask', async () => {

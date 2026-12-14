@@ -237,6 +237,46 @@ test.skipIf(!hasDom)('a new font (or text size) fits the row again, at the same 
   expect(new Set(shownTops(el)).size).toBe(1);
 });
 
+test.skipIf(!hasDom)('a step name too long for the line ends in "…" rather than cost the row Archive and Send: the first way whose buttons fit is kept', async () => {
+  const { fitPhoneFootRow } = await import('./thread/phoneFootFit');
+  const row = document.createElement('div');
+  row.innerHTML = '<div data-foot-buttons=""><button data-reply-button="">Reply</button><button data-ended-archive="">Archive</button><span class="ib-st-edge"><span class="ib-st-words"></span></span></div>';
+  document.body.appendChild(row);
+  restore.push(() => row.remove());
+  const rect = (left: number, width: number) => () => box(left, 0, width);
+  row.querySelector<HTMLElement>('[data-foot-buttons]')!.getBoundingClientRect = rect(0, 300);
+  row.querySelector<HTMLElement>('[data-reply-button]')!.getBoundingClientRect = rect(0, 100);
+  // Archive overflows the row until the `archive` step hands it to the ⋯ sheet.
+  row.querySelector<HTMLElement>('[data-ended-archive]')!.getBoundingClientRect = () => box(110, 0, (row.getAttribute('data-fit') ?? '').includes('archive') ? 0 : 250);
+  // The step's words never fit whole, at any step.
+  Object.defineProperties(row.querySelector('.ib-st-words')!, { scrollWidth: { value: 400 }, clientWidth: { value: 100 } });
+  expect(fitPhoneFootRow(row)?.tokens).toBe('archive');
+  expect(row.getAttribute('data-fit')).toBe('archive');
+});
+
+test.skipIf(!hasDom)('a group the row wrapped onto its own line is marked (it drops its hairline and gap there); one beside the buttons is not', async () => {
+  const { markFootWraps } = await import('./footFit');
+  const row = document.createElement('div');
+  row.setAttribute('data-foot-row', '');
+  row.innerHTML = '<div data-foot-buttons=""><button data-reply-button="">Reply</button><span class="ib-st-edge"></span></div><div data-foot-status="">Draft</div>';
+  document.body.appendChild(row);
+  restore.push(() => row.remove());
+  const [buttons, reply, edge, status] = ['[data-foot-buttons]', '[data-reply-button]', '.ib-st-edge', '[data-foot-status]'].map((sel) => row.querySelector<HTMLElement>(sel)!);
+  row.getBoundingClientRect = () => box(0, 0, 600);
+  reply!.getBoundingClientRect = () => box(0, 52, 80);
+  buttons!.getBoundingClientRect = () => box(0, 52, 300);
+  // The step line beside Reply; the draft status on the line above the buttons (the row wraps in reverse).
+  edge!.getBoundingClientRect = () => box(96, 52, 200);
+  status!.getBoundingClientRect = () => box(16, 0, 120);
+  markFootWraps(row);
+  expect([edge!.hasAttribute('data-foot-wrapped'), status!.hasAttribute('data-foot-wrapped')]).toEqual([false, true]);
+  // Room again: the status back beside the buttons, the step line on a line under Reply.
+  edge!.getBoundingClientRect = () => box(16, 104, 200);
+  status!.getBoundingClientRect = () => box(316, 52, 120);
+  markFootWraps(row);
+  expect([edge!.hasAttribute('data-foot-wrapped'), status!.hasAttribute('data-foot-wrapped')]).toEqual([true, false]);
+});
+
 // The stylesheet: happy-dom computes the cascade, not the layout.
 test.skipIf(!hasDom)('the stylesheet: each token hides what it names, and a phone never gives the pair a row of its own', async () => {
   const css = await Bun.file(new URL('./inbox.css', import.meta.url)).text();

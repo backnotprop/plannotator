@@ -195,7 +195,7 @@ import { footAck } from '../thread/footAck';
 import { useHoldPress } from '../holdPress';
 import { threadChipName } from '../threadChip';
 import { OpenQuestionsButton } from './OpenQuestions';
-import { fitWholeFootRowForms, footRowOpenQuestionsForm, footRowTokens, laidOutChildren, pillHitsButtons, type OpenQuestionsLabelForm } from '../footFit';
+import { fitWholeFootRowForms, footRowOpenQuestionsForm, footRowTokens, laidOutChildren, markFootWraps, pillHitsButtons, type OpenQuestionsLabelForm } from '../footFit';
 import { useTextUnderFoot } from '../footLine';
 import { usePhoneFootFit } from '../thread/phoneFootFit';
 import { clearPhoneHead, fitPhoneHead } from '../headFit';
@@ -4081,8 +4081,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     const key = `${row.getBoundingClientRect().width}|${footSig}`;
     if (!force && key === rowFittedFor.current) return;
     rowFittedFor.current = key;
-    // Only with the draft status at the row's end (a computer's foot); a phone's buttons fit themselves.
-    const fit = footStatusShown ? fitWholeFootRowForms(row) : null;
+    const fit = footStatusShown ? fitWholeFootRowForms(row) : null; // only with the draft status (a computer's foot)
+    markFootWraps(row);
     setRowFit((current) => (current?.level === fit?.level && current?.max === fit?.max ? current : fit));
   };
   // Every render (after the open questions button drew itself), and whenever the row's width changes.

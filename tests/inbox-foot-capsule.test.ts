@@ -22,13 +22,25 @@ const reached = (selector: string) => /:hover|:focus-visible|:focus-within|\[ari
 const thumb = (selector: string) => selector.includes('.ib-footbtns') && /\.ib-ack\b|\.ib-react\b/.test(selector);
 
 /** Paint only: what a reached or open control may change without moving anything. */
-const PAINT = new Set(['background', 'background-color', 'border-color', 'color', 'outline', 'outline-offset', 'outline-color']);
+const PAINT = new Set(['background', 'background-color', 'border-color', 'color', 'outline', 'outline-offset', 'outline-color', 'z-index']);
+const inHoverMedia = (rule: Rule) => rule.parent?.type === 'atrule' && /\(hover: hover\)/.test((rule.parent as unknown as { params: string }).params);
 
 describe('the uniform foot', () => {
   test('reaching or opening any control in the foot changes paint only, so nothing in the row moves or resizes', () => {
     const reach = rules.filter((r) => r.selectors.some((s) => foot(s) && reached(s) && !s.includes('::')));
     expect(reach.length).toBeGreaterThan(5);
-    for (const rule of reach) expect(props(rule).filter((p) => !PAINT.has(p)), rule.selector).toEqual([]);
+    for (const rule of reach) expect(props(rule).filter((p) => !PAINT.has(p) && decl(rule, p) !== 'position: relative'), rule.selector).toEqual([]);
+  });
+
+  test('a tap leaves no fill behind: every hover fill in the foot holds only where the device can hover', () => {
+    const fills = rules.filter((r) => r.selectors.some((s) => foot(s) && s.includes(':hover')) && props(r).includes('background'));
+    expect(fills.length).toBeGreaterThanOrEqual(3);
+    for (const rule of fills) expect(inHoverMedia(rule), rule.selector).toBe(true);
+  });
+
+  test("a focused segment's ring is drawn over the segments that overlap it", () => {
+    const ring = rules.find((r) => r.selectors.some((s) => foot(s) && s.endsWith('.ib-btn:focus-visible')) && props(r).includes('outline'));
+    expect([decl(ring!, 'position'), decl(ring!, 'z-index')]).toEqual(['position: relative', 'z-index: 2']);
   });
 
   test("the 👍's words are hidden from the eye only; nothing removes them from its name", () => {

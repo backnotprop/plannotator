@@ -219,6 +219,20 @@ function rowMids(row: Element): number[] {
     .map((r) => r.top + r.height / 2);
 }
 
+/**
+ * Marks each group after the answers (an ended session's pair, the step line, the draft status) that the row wrapped
+ * onto a line of its own with `data-foot-wrapped`: there it drops its gap and hairline (inbox.css). Not without layout.
+ */
+export function markFootWraps(row: HTMLElement): void {
+  if (row.getBoundingClientRect().width <= 0) return;
+  for (const group of row.querySelectorAll<HTMLElement>('[data-foot-buttons] > :is(.ib-footended, .ib-st-edge), [data-foot-row] > [data-foot-status]')) {
+    const shown = laidOutChildren(group.parentElement!).map((el) => ({ el, r: el.getBoundingClientRect() })).filter(({ r }) => r.width > 0);
+    const at = shown.findIndex(({ el }) => el === group);
+    const before = shown[at - 1]?.r;
+    group.toggleAttribute('data-foot-wrapped', at >= 0 && (!before || before.bottom <= shown[at]!.r.top || before.top >= shown[at]!.r.bottom));
+  }
+}
+
 /** Draws one form on the open questions button, from the counts it carries (`data-oq-n`, `data-oq-actions`, `data-oq-permission`, `data-oq-label`). */
 export function drawOpenQuestionsForm(button: HTMLElement, fit: FootFit): void {
   const words = button.querySelector<HTMLElement>('[data-oq-words]');

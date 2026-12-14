@@ -6152,11 +6152,13 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 /* The foot (switch --ib-soft-foot): a hairline, and pill buttons (Reply, Looks good, Send) at today's sizes. */
 .ib-pfoot { border-top-color: var(--ib-sep-s, color-mix(in oklch, var(--border) 60%, transparent)); }
 .pn-inbox .ib-pfoot .ib-btn { border-color: var(--ib-ft-line-s, var(--border)); border-radius: var(--ib-ft-r-s, 7px); background: var(--ib-ft-bg-s, var(--card)); color: var(--ib-ft-fg-s); transition: var(--ib-fade-s, var(--ib-ui-fade)); }
-.pn-inbox .ib-pfoot .ib-btn:hover:not(:disabled) { background: var(--ib-ft-hover-s, var(--card)); }
 .pn-inbox .ib-pfoot .ib-btn.ib-pri { border-color: var(--ib-ft-line-s, var(--primary)); background: var(--primary); color: var(--primary-foreground); }
-.pn-inbox .ib-pfoot .ib-btn.ib-pri:hover:not(:disabled) { background: var(--ib-ft-pri-hover-s, var(--primary)); }
 .pn-inbox .ib-pfoot .ib-btn.ib-ghost { border-color: transparent; background: transparent; color: var(--ib-ft-fg-s, var(--muted-foreground)); }
-.pn-inbox .ib-pfoot .ib-btn.ib-ghost:hover:not(:disabled) { background: var(--ib-ft-ghost-hover-s, transparent); color: var(--ib-hb-fg-s, var(--muted-foreground)); }
+@media (hover: hover) {
+  .pn-inbox .ib-pfoot .ib-btn:hover:not(:disabled) { background: var(--ib-ft-hover-s, var(--card)); }
+  .pn-inbox .ib-pfoot .ib-btn.ib-pri:hover:not(:disabled) { background: var(--ib-ft-pri-hover-s, var(--primary)); }
+  .pn-inbox .ib-pfoot .ib-btn.ib-ghost:hover:not(:disabled) { background: var(--ib-ft-ghost-hover-s, transparent); color: var(--ib-hb-fg-s, var(--muted-foreground)); }
+}
 .pn-inbox .ib-pfoot .ib-btn[aria-pressed="true"] { background: var(--ib-ft-pressed-s, color-mix(in srgb, var(--success) 14%, var(--card))); }
 .pn-inbox .ib-pfoot .ib-btn.ib-on { border-color: var(--ib-ft-line-s, color-mix(in oklch, var(--primary) 55%, transparent)); background: var(--ib-ft-on-s, color-mix(in oklch, var(--primary) 10%, var(--card))); color: var(--ib-ft-fg-s, var(--primary)); }
 /* The reply box: the accent's ring and a soft glow; its chips are pills. */
@@ -7050,8 +7052,9 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn { border-color: transparent; background: transparent; box-shadow: none; border-radius: 999px; }
 .pn-inbox .ib-pfoot .ib-footrow .ib-btn.ib-ack[aria-pressed="true"] { background: var(--ib-ft-pressed-s, color-mix(in srgb, var(--success) 14%, var(--card))); }
 .pn-inbox .ib-pfoot .ib-footrow .ib-btn.ib-pri { color: var(--ib-foot-send); font-weight: 600; }
-.pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:not(:disabled, [aria-pressed="true"]):is(:hover, :focus-visible) { background: var(--ib-foot-reach); }
-.pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:not(:disabled, [aria-pressed="true"]):focus-visible { background: var(--ib-foot-reach); }
+@media (hover: hover) { .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:not(:disabled, [aria-pressed="true"]):hover { background: var(--ib-foot-reach); } }
+.pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:focus-visible { position: relative; z-index: 2; outline: 2px solid var(--ring); outline-offset: 1px; }
 .pn-inbox .ib-pfoot .ib-footrow .ib-oq-btn[aria-expanded="true"] { color: var(--ib-ft-fg-s); }
 /* 👍 shows no words, on a phone too (they stay its name, and its tip says them to the keyboard). */
 .pn-inbox .ib-pfoot .ib-footbtns .ib-ack .ib-ack-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
@@ -7082,15 +7085,25 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .pn-inbox .ib-pfoot .ib-footbtns > .ib-pri ~ [data-reply-button]::before,
 .pn-inbox .ib-pfoot .ib-footbtns > .ib-react:has(> .ib-ack:not([aria-pressed="true"]))::before { content: ""; position: absolute; z-index: 1; inset-inline-start: -0.5px; top: 50%; width: 1px; height: 14px; margin-top: -7px; translate: 0 0.04em; background: var(--ib-foot-hair); pointer-events: none; }
 /* Reaching one segment fills the group (`:where`, so the segment under the pointer, below, stays a step lighter). */
-.pn-inbox .ib-pfoot .ib-footbtns:where(:has(> :is(.ib-pri, [data-reply-button], .ib-oq-btn):not(:disabled):is(:hover, :focus-visible), > .ib-react > .ib-ack:not([aria-pressed="true"]):is(:hover, :focus-visible))) > :is(.ib-pri, [data-reply-button], .ib-oq-btn):not(:disabled),
-.pn-inbox .ib-pfoot .ib-footbtns:where(:has(> :is(.ib-pri, [data-reply-button], .ib-oq-btn):not(:disabled):is(:hover, :focus-visible), > .ib-react > .ib-ack:not([aria-pressed="true"]):is(:hover, :focus-visible))) > .ib-react > .ib-ack:not([aria-pressed="true"]) { background: var(--ib-foot-reach); }
-.pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-pri, [data-reply-button], .ib-oq-btn):not(:disabled):hover,
-.pn-inbox .ib-pfoot .ib-footbtns > .ib-react > .ib-ack:not([aria-pressed="true"]):hover { background: var(--ib-foot-reach-on); }
+.pn-inbox .ib-pfoot .ib-footbtns:where(:has(> :is(.ib-pri, [data-reply-button], .ib-oq-btn):not(:disabled):focus-visible, > .ib-react > .ib-ack:not([aria-pressed="true"]):focus-visible)) > :is(.ib-pri, [data-reply-button], .ib-oq-btn):not(:disabled),
+.pn-inbox .ib-pfoot .ib-footbtns:where(:has(> :is(.ib-pri, [data-reply-button], .ib-oq-btn):not(:disabled):focus-visible, > .ib-react > .ib-ack:not([aria-pressed="true"]):focus-visible)) > .ib-react > .ib-ack:not([aria-pressed="true"]) { background: var(--ib-foot-reach); }
+@media (hover: hover) {
+  .pn-inbox .ib-pfoot .ib-footbtns:where(:has(> :is(.ib-pri, [data-reply-button], .ib-oq-btn):not(:disabled):hover, > .ib-react > .ib-ack:not([aria-pressed="true"]):hover)) > :is(.ib-pri, [data-reply-button], .ib-oq-btn):not(:disabled),
+  .pn-inbox .ib-pfoot .ib-footbtns:where(:has(> :is(.ib-pri, [data-reply-button], .ib-oq-btn):not(:disabled):hover, > .ib-react > .ib-ack:not([aria-pressed="true"]):hover)) > .ib-react > .ib-ack:not([aria-pressed="true"]) { background: var(--ib-foot-reach); }
+  .pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-pri, [data-reply-button], .ib-oq-btn):not(:disabled):hover,
+  .pn-inbox .ib-pfoot .ib-footbtns > .ib-react > .ib-ack:not([aria-pressed="true"]):hover { background: var(--ib-foot-reach-on); }
+}
 /* The groups after the answers: a 1 × 14 hairline in the middle of the group gap. */
 .pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-footended, .ib-st-edge),
 .pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus { position: relative; margin-inline-start: var(--ib-foot-group); }
 .pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-footended, .ib-st-edge)::before,
 .pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus::before { content: ""; position: absolute; inset-inline-start: calc(-1 * (var(--ib-foot-group) + 8px) / 2 - 0.5px); top: 50%; width: 1px; height: 14px; margin-top: -7px; translate: 0 0.04em; background: var(--ib-foot-hair); pointer-events: none; }
+/* A group the row wrapped onto a line of its own (footFit.ts `markFootWraps`) starts at the line's start: moved over
+   its gap, not rid of it, so the row breaks where it did. */
+.pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-footended, .ib-st-edge)[data-foot-wrapped],
+.pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus[data-foot-wrapped] { inset-inline-start: calc(-1 * var(--ib-foot-group)); }
+.pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-footended, .ib-st-edge)[data-foot-wrapped]::before,
+.pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus[data-foot-wrapped]::before { content: none; }
 /* Needs the person: a question that holds up work or stopped the agent turns the item amber, its keycap with it. */
 .pn-inbox .ib-pfoot .ib-footrow .ib-oq-btn[data-oq-urgent] { color: var(--ib-st-amber); }
 .pn-inbox .ib-pfoot .ib-footrow .ib-oq-btn[data-oq-urgent] .ib-kbd { color: inherit; border-color: color-mix(in oklch, var(--ib-st-amber) 45%, transparent); }
