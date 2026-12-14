@@ -8,7 +8,7 @@
  * the permission card; the person's `config.toml` is never written. No Inbox server is started.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_PERMISSION_ALLOW_ONCE } from "@plannotator/core/inbox-permission";
@@ -448,6 +448,28 @@ describe("Codex through the launch engine, against the fake codex", () => {
       expect(refused).not.toBe(200);
       await until("the reply delivered", () => (t.retryNow(), t.fake.turnTexts().some((text) => text.includes("Try it now."))));
     }, 20_000);
+
+    test("Stop pressed while Terminal is slow to open, which then fails: it stays stopped, and what waited waits for the next reply", async () => {
+      const t = await failed({ state: { exitMs: 700 } });
+      const pressed = join(t.fake.bin, "osascript-ran");
+      writeFileSync(join(t.fake.bin, "osascript"), `#!/bin/sh\ntouch "${pressed}"\nsleep 3\nexit 1\n`);
+      t.clock.ahead = 120_000;
+      t.store.sendReply(t.root.id, { words: "Try it now.", idempotency_key: "before-open" });
+      await until("the move under way", () => t.fake.calls().some((call) => call.event === "closing"));
+      const opened = t.open().then((response) => response!.status, (error: { code?: string }) => error.code);
+      await until("Terminal asked", () => existsSync(pressed));
+      await t.launch.stopThread(t.root.thread_id);
+      expect(await opened).not.toBe(200);
+      const starts = t.fake.starts().length;
+      for (let i = 0; i < 25; i++) {
+        t.retryNow();
+        await Bun.sleep(100);
+      }
+      expect(t.fake.starts()).toHaveLength(starts);
+      expect(t.fake.turnTexts()).toHaveLength(1);
+      t.store.sendReply(t.root.id, { words: "Go on here.", idempotency_key: "after-stop" });
+      await until("the next reply starts it", () => (t.retryNow(), t.launch.sweep(true), t.fake.turnTexts().some((text) => text.includes("Go on here."))));
+    }, 25_000);
 
     test("the model is refused again: the note names the upgraded version, and the next Try again stays on that process", async () => {
       const t = await failed({ state: { failTurn: refusal } });

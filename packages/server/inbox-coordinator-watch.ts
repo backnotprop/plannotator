@@ -256,7 +256,8 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
    * Its wakes in a row that each ended again (`COORDINATOR_WAKE_CAP`); none once the person wrote in its chat since the
    * first, or once its session did something since: it takes its wakes, and the cap is for one that cannot.
    * `repeats`: all it would hear is workers that crash each time they are started again (`coordinatorCrashRepeats`):
-   * starting them again is not work done, so the cap ends that round too.
+   * starting them again is not work done, so the cap ends that round too. The count also ends once it kept running
+   * for `COORDINATOR_WATCH_GAP_MS` (`runningSince`).
    */
   const streakOf = (c: InboxCoordinator, repeats: boolean): number => {
     const streak = c.watched?.streak;
@@ -266,6 +267,8 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     if (wrote && Date.parse(wrote) > Date.parse(streak.since)) return 0;
     return !repeats && actedAt(c, chat) > Date.parse(streak.since) ? 0 : streak.count;
   };
+  /** Since when each look saw its session running (in memory: an Inbox restart counts anew). */
+  const runningSince = new Map<string, number>();
   let lastForced = Number.NEGATIVE_INFINITY;
   let soon: unknown = null;
   let soonAt = Number.POSITIVE_INFINITY;
@@ -546,8 +549,8 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       const id = t.entry.thread_id;
       const read = readOf(t);
       let was = wasOf(c, t);
-      // Seen at work after a crash told: that crash is over, whoever started it again (by hand in a terminal too).
-      if (was && read.at_work && coordinatorCrashed(was.state)) {
+      // Seen running after a crash told: that crash is over, whoever started it again (by hand in a terminal too).
+      if (was && read.live && coordinatorCrashed(was.state)) {
         startedAgain(c.id, id);
         was = coordinatorToldStarted(was);
       }
@@ -581,6 +584,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     // The person's Restart: everything that waits goes now.
     if (force) return target ? wake(c, at, target, parts, true) : 0;
     if (!chatLive) {
+      runningSince.delete(c.id);
       // Its session ended: urgent news starts it again (coordinator-wake.ts); anything else waits for it, as before.
       const run = deps.chatRun ? deps.chatRun(c) : null;
       const woke = wokeOf(c);
@@ -612,6 +616,10 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     setNotRunning(c.id, null);
     // Running again: its last wake is done with.
     if (wokeOf(c)) setWatched(c, { woke: null });
+    // It kept running past the pace of its wakes: it does not keep ending, so the next end starts a new count.
+    const since = runningSince.get(c.id) ?? at;
+    runningSince.set(c.id, since);
+    if (c.watched?.streak && at - since >= COORDINATOR_WATCH_GAP_MS) setWatched(c, { streak: null });
     if (!target) return 0;
     let written = 0;
     // Its reminders: their own clock, one wake a minute at most for all that are due.
@@ -822,6 +830,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       places.delete(coordinatorId);
       lastSelf.delete(coordinatorId);
       actedHere.delete(coordinatorId);
+      runningSince.delete(coordinatorId);
       setNotRunning(coordinatorId, null);
     },
     restart(coordinatorId) {

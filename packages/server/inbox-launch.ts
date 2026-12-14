@@ -2209,6 +2209,8 @@ ${result.text}`);
     const memo = memoOf(launch);
     // What waits now was written before the Stop: it stays for the person's next reply.
     memo.heldReply = root.to ? (personPending(root.to.session).at(-1)?.id ?? null) : null;
+    // An Open in Terminal under way that then fails leaves this as it is.
+    memo.openReply = null;
     stopping.add(launch.id);
     let result: LaunchHostResult;
     try {
@@ -2569,9 +2571,9 @@ ${result.text}`);
         const result = await e.run([osascript, ...script.flatMap((line) => ["-e", line]), command], { timeoutMs: 15_000 });
         if (result.exitCode !== 0) {
           host.terminalFailed?.(launch, command);
-          // Nothing runs it there: what waited goes on here.
+          // Nothing runs it there: what waited goes on here, unless the person pressed Stop meanwhile (it clears `openReply`).
+          if (memo.openReply) memo.heldReply = held;
           memo.openReply = null;
-          memo.heldReply = held;
         }
         if (result.exitCode !== 0) throw new InboxError("open_unavailable", `Terminal did not open: ${(result.stderr || result.stdout).trim().slice(0, 200)}`);
         return json({ ok: true, command });

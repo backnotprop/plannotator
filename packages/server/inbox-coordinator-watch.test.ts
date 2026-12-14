@@ -1359,6 +1359,45 @@ describe("no crashed or finished worker is lost (2026-12-14: three Codex workers
     expect(w.watch.check()).toBe(1);
   });
 
+  test("a worker started again by hand that comes back to a question or a report told before, and is gone again, is told again", () => {
+    const rests: [Partial<Shape>, number][] = [
+      [{ agent: "idle", agentAt: T0, questions: [{ id: "msg_q", prompt: "Which Node?", at: T0 + MIN }] }, 5 * MIN],
+      [{ agent: "idle", agentAt: T0 + MIN }, 5 * MIN],
+    ];
+    for (const [rest, after] of rests) {
+      const w = setup();
+      shape(w, "msg_fern", rest);
+      later(w, after);
+      expect(w.watch.check()).toBe(1);
+      shape(w, "msg_fern", { run: { state: "stopped" } });
+      later(w, COORDINATOR_WATCH_GAP_MS);
+      expect(w.watch.check()).toBe(1);
+      // Its session runs again, and it only waits there: nothing new to tell.
+      shape(w, "msg_fern", { run: undefined });
+      later(w, COORDINATOR_WATCH_GAP_MS);
+      expect(w.watch.check()).toBe(0);
+      shape(w, "msg_fern", { run: { state: "stopped" } });
+      later(w, COORDINATOR_WATCH_GAP_MS);
+      expect(w.watch.check()).toBe(1);
+    }
+  });
+
+  test("a thread with a question open whose session is still gone is not told again when its run line goes", () => {
+    const w = setup();
+    shape(w, "msg_fern", { agent: "ended", agentAt: T0, questions: [{ id: "msg_q", prompt: "Which Node?", at: T0 + MIN }] });
+    later(w, 5 * MIN);
+    expect(w.watch.check()).toBe(1);
+    const stopped = { state: "stopped" } as const;
+    shape(w, "msg_fern", { run: stopped });
+    later(w, COORDINATOR_WATCH_GAP_MS);
+    expect(w.watch.check()).toBe(1);
+    for (const run of [undefined, stopped]) {
+      shape(w, "msg_fern", { run });
+      later(w, COORDINATOR_WATCH_GAP_MS);
+      expect(w.watch.check()).toBe(0);
+    }
+  });
+
   test("a worker that fails each time it is started again, with nothing done between: told at once the first time, then at the 15-minute pace; an ended coordinator's cap holds for it", () => {
     for (const ended of [false, true]) {
       const w = setup();
@@ -1414,6 +1453,46 @@ describe("no crashed or finished worker is lost (2026-12-14: three Codex workers
     expect(night((w) => w.watch.acted(w.id))).toBe(COORDINATOR_WAKE_CAP + 2);
     expect(night((w) => void w.coordinators.log(w.id, { kind: "status", thread_id: "msg_fern", text: "done" }, new Date(w.state.now)))).toBe(COORDINATOR_WAKE_CAP + 2);
     expect(night((w, i) => void w.state.chat.push({ id: `msg_n${i}`, by: "agent", at: w.state.now, note: true }))).toBe(COORDINATOR_WAKE_CAP);
+  });
+
+  test("a coordinator that kept running after a spent cap starts a new count: a worker that crashes twice later wakes it once it ended", () => {
+    const w = setup();
+    const ends = (live: boolean) => {
+      w.state.chatLive = live;
+      w.state.chatRun = live ? null : { state: "stopped" };
+    };
+    const restart = (id: string) => {
+      w.coordinators.log(w.id, { kind: "restarted", thread_id: id, text: "Started it again" }, new Date(w.state.now + 1000));
+      w.watch.agentStarted(id);
+    };
+    ends(false);
+    shape(w, "msg_fern", crash(w.state.now));
+    for (let i = 0; i < 3 * 60; i++) {
+      later(w, MIN);
+      if (!w.watch.check()) continue;
+      restart("msg_fern");
+      shape(w, "msg_fern", crash(w.state.now));
+    }
+    expect(w.watch.notRunning(w.id)?.why).toBe("keeps_ending");
+    // A look while it runs only a moment does not start a new count.
+    const streak = () => w.coordinators.get(w.id)!.watched?.streak?.count ?? 0;
+    shape(w, "msg_fern", { agent: "working", run: undefined });
+    ends(true);
+    w.watch.check();
+    expect(streak()).toBe(COORDINATOR_WAKE_CAP);
+    for (let i = 0; i < 20; i++) {
+      later(w, MIN);
+      w.watch.check();
+    }
+    shape(w, "msg_quill", crash(w.state.now));
+    later(w, COORDINATOR_WATCH_GAP_MS);
+    expect(w.watch.check()).toBe(1);
+    restart("msg_quill");
+    ends(false);
+    shape(w, "msg_quill", crash(w.state.now));
+    later(w, COORDINATOR_WATCH_GAP_MS);
+    expect(w.watch.check()).toBe(1);
+    expect(w.notes.at(-1)).toContain('Failed: "Thread msg_quill"');
   });
 
   test("an ended coordinator is woken for what looks off 5 minutes after its last wake, not after one", () => {

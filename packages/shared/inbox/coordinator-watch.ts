@@ -98,8 +98,8 @@ export interface CoordinatorWatchRead {
   person: string | null;
   /** The coordinator stopped its agent itself: reads `running`, and is never called working again. */
   own_stop?: true;
-  /** Its agent is at work now (not resting, not waiting to start): a crash told before is over. */
-  at_work?: true;
+  /** Its agent's session runs now, at work or not: a crash told before is over, whatever it came back to. */
+  live?: true;
   /** What a digest shows of it, as words: state, key, steps ("3/5"), PRs ("#318 open, checks passing"), the person's newest message. */
   fields: readonly string[];
   /** What the record keeps of `fields` (state, then each other field hashed), to tell whether it changed since the last digest. */
@@ -151,27 +151,34 @@ export function coordinatorWatchRead(t: CoordinatorThreadIn, run: InboxRun | nul
     const said = finishedBy();
     return said ? finished(said) : result("stopped", `stop@${run.since ?? ""}`, { kind: "stopped" });
   }
-  const asks = asking(t);
-  const newest = asks.at(-1);
-  if (newest) return result("needs_person", questionId(newest), { kind: "needs_person", asks: newest.prompt });
-  if ((t.row?.questions.actions ?? 0) > 0) return result("needs_person", `actions@${t.row?.waiting_since ?? ""}`, { kind: "needs_person", asks: null });
-  const { doing } = doingOf(t);
-  const runs = (run && RUNNING.has(run.state)) || doing === "working" || doing === "blocked";
-  if (!runs) {
-    const said = finishedBy();
-    if (said) return finished(said);
-    if (doing === "ended" || t.row?.session_ended === true) return result("stopped", `ended@${t.agent?.last_seen_at ?? ""}`, { kind: "stopped" });
+  // Not from `doingOf`: an open question reads as blocked there with no session at all.
+  const live = (!!run && RUNNING.has(run.state)) || (!!t.agent?.live && t.agent.state !== "ended");
+  const read = restingOrAtWork();
+  return live && !coordinatorCrashed(read.state) ? { ...read, live } : read;
+
+  function restingOrAtWork(): CoordinatorWatchRead {
+    const asks = asking(t);
+    const newest = asks.at(-1);
+    if (newest) return result("needs_person", questionId(newest), { kind: "needs_person", asks: newest.prompt });
+    if ((t.row?.questions.actions ?? 0) > 0) return result("needs_person", `actions@${t.row?.waiting_since ?? ""}`, { kind: "needs_person", asks: null });
+    const { doing } = doingOf(t);
+    const runs = (run && RUNNING.has(run.state)) || doing === "working" || doing === "blocked";
+    if (!runs) {
+      const said = finishedBy();
+      if (said) return finished(said);
+      if (doing === "ended" || t.row?.session_ended === true) return result("stopped", `ended@${t.agent?.last_seen_at ?? ""}`, { kind: "stopped" });
+    }
+    const moved = coordinatorMovedAt(t);
+    if (now - moved >= GRID_STALE_MS) return result("stale", String(moved), { kind: "stale" });
+    // At work here (not in another of its threads) by its run line or its agent, and not at a prompt it waits on.
+    if (runs && t.agentHere && doing !== "blocked" && run?.state !== "waiting_answer" && run?.state !== "waiting_terminal" && now - moved >= COORDINATOR_SILENT_MS) return result("silent", String(moved), { kind: "silent" });
+    if (!runs && doing === "idle") {
+      const last = [...messages].reverse().find((m) => !isInboxNote(m) && !m.ack_of);
+      const at = ms(last?.created_at);
+      if (last && agentWords(last) && at > reportsFrom && now - at >= COORDINATOR_REPORT_MS) return result("reported", last.id, { kind: "reported" });
+    }
+    return result(stateOf(t, now) === "unknown" ? "unknown" : "running");
   }
-  const moved = coordinatorMovedAt(t);
-  if (now - moved >= GRID_STALE_MS) return result("stale", String(moved), { kind: "stale" });
-  // At work here (not in another of its threads) by its run line or its agent, and not at a prompt it waits on.
-  if (runs && t.agentHere && doing !== "blocked" && run?.state !== "waiting_answer" && run?.state !== "waiting_terminal" && now - moved >= COORDINATOR_SILENT_MS) return { ...result("silent", String(moved), { kind: "silent" }), at_work: true };
-  if (!runs && doing === "idle") {
-    const last = [...messages].reverse().find((m) => !isInboxNote(m) && !m.ack_of);
-    const at = ms(last?.created_at);
-    if (last && agentWords(last) && at > reportsFrom && now - at >= COORDINATOR_REPORT_MS) return result("reported", last.id, { kind: "reported" });
-  }
-  return { ...result(stateOf(t, now) === "unknown" ? "unknown" : "running"), ...(runs ? { at_work: true as const } : {}) };
 }
 
 /** What the watch last told of a thread, as the record keeps it (`InboxCoordinatorThread.told`). */
