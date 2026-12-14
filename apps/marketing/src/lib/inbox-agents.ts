@@ -1804,6 +1804,7 @@ export const AGENTS: Agent[] = [
       },
       {
         do: 'In Devin open Automations → Create automation. Choose a Webhook trigger and the Start session action, and give it this prompt. Save it, then copy the webhook URL and the secret. Devin shows the secret only once.',
+        file: 'Prompt',
         code: 'Follow https://plannotator.ai/inbox/cloud-agent.md, steps 1, 2, 3 and 5. The pairing string is the secret PLANNOTATOR_PAIRING. The webhook payload is my message from my Plannotator Inbox: act on it and answer in its thread.',
       },
       {
