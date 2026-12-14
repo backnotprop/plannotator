@@ -398,8 +398,8 @@ export const openCodeWatchListFile = (dataDir: string, id: string) => join(dataD
 // What of the login env OpenCode runs on (where it finds things, its own settings, sign-ins): a session started
 // after one of these changed gets a new shared server. Not the whole env: a shell's prompt tools export new values each time.
 const keyName = (name: string) =>
-  name === "PATH" ||
-  name === "HOME" ||
+  /^(PATH|HOME|NO_PROXY|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR|OLLAMA_HOST)$/.test(name) ||
+  /^(https?|all|no)_proxy$/i.test(name) ||
   /^(XDG|OPENCODE|AWS|AZURE|GOOGLE|GCP|VERTEX|ANTHROPIC|OPENAI|GEMINI|GROQ|MISTRAL|OPENROUTER|DEEPSEEK|XAI|CLOUDFLARE)_/.test(name) ||
   /_(API_KEY|TOKEN|SECRET|CREDENTIALS?)$/.test(name);
 export const openCodeEnvKey = (env: Readonly<LaunchEnv>) =>
