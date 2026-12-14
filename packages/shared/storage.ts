@@ -129,13 +129,12 @@ export function parseArchiveFilename(filename: string): ArchivedPlan | null {
     return null;
   }
 
-  // Extract date (YYYY-MM-DD) — could be anywhere in the slug
-  const dateMatch = slug.match(/(\d{4}-\d{2}-\d{2})/);
-  const date = dateMatch ? dateMatch[1] : "";
-
-  // Title: remove date, convert hyphens to spaces, trim
-  const title = slug
-    .replace(/\d{4}-\d{2}-\d{2}/, "")
+  // generateSlug appends the decision date. A date in the heading belongs
+  // to the title. Fall back to the old date-first filenames without a suffix.
+  const suffix = /-(\d{4}-\d{2}-\d{2})$/.exec(slug);
+  const date = suffix?.[1] ?? slug.match(/\d{4}-\d{2}-\d{2}/)?.[0] ?? "";
+  const heading = suffix ? slug.slice(0, suffix.index) : slug.replace(date, "");
+  const title = heading
     .replace(/^-+|-+$/g, "")
     .replace(/-+/g, " ")
     .trim() || "Untitled Plan";
@@ -196,6 +195,33 @@ export function getHistoryDir(project: string, slug: string): string {
   const historyDir = join(getPlannotatorDataDir(), "history", project, slug);
   mkdirSync(historyDir, { recursive: true });
   return historyDir;
+}
+
+/**
+ * A denied plan can return in a new process. Keep one port hint beside its
+ * version history, scoped to the same project and resolved history slug.
+ * This neither holds the socket open nor creates a live session entry.
+ */
+export function rememberDeniedPlanPort(project: string, slug: string, port: number): void {
+  try {
+    writeFileSync(join(getHistoryDir(project, slug), "resubmit.port"), String(port));
+  } catch {
+    // A failed hint must never stop the reviewer sending feedback.
+  }
+}
+
+/** Only the next review gets the hint. A missing or malformed hint is harmless. */
+export function takeDeniedPlanPort(project: string, slug: string): number | undefined {
+  try {
+    const file = join(getHistoryDir(project, slug), "resubmit.port");
+    const value = readFileSync(file, "utf8");
+    rmSync(file);
+    const port = Number(value);
+    if (/^\d{1,5}$/.test(value) && port >= 1024 && port <= 65535) return port;
+  } catch {
+    // Most reviews have no previous denial.
+  }
+  return undefined;
 }
 
 /**
