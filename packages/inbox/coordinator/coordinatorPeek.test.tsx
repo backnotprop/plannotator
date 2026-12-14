@@ -359,3 +359,32 @@ test.skipIf(!hasDom)('a completed worker keeps its answer under the chevron. The
   expect(list.getAttribute('aria-pressed')).toBe('true');
   expect(document.querySelectorAll('.ib-co-tabstrip .ib-co-tab')).toHaveLength(0);
 });
+
+test.skipIf(!hasDom)('the first agent reply is tracked on sight, and uncovering a tab does not read new arrivals', async () => {
+  const { useWorkerLook } = await import('./CoordinatorWorker');
+  const looks: number[] = [];
+  const writes: Promise<unknown>[] = [];
+  globalThis.fetch = (async (_input: RequestInfo | URL, init: RequestInit) => {
+    looks.push(JSON.parse(String(init.body)).through_seq);
+    return Response.json({});
+  }) as typeof fetch;
+  const actions = { trackLook: (_id: string, write: Promise<unknown>) => { writes.push(write); }, refreshList: async () => {} };
+  function Watch({ selected = true, active = true, reply = false }) {
+    const messages = [{ author: { kind: 'user' }, seq: 1 }, ...(reply ? [{ author: { kind: 'agent' }, seq: 2 }] : [])];
+    const thread = { messages } as import('@plannotator/core/inbox-types').InboxThread;
+    const { through } = useWorkerLook(actions, 'msg_worker', thread, selected, active);
+    return <span>{through ?? 'none'}</span>;
+  }
+  await render(<Watch />);
+  expect(host!.textContent).toBe('0');
+  await rerender(<Watch active={false} reply />);
+  await rerender(<Watch reply />);
+  expect(looks).toEqual([]);
+  expect(host!.textContent).toBe('0');
+  await rerender(<Watch selected={false} active={false} reply />);
+  await rerender(<Watch reply />);
+  await act(async () => { await Promise.all(writes); });
+  expect(writes).toHaveLength(1);
+  expect(looks).toEqual([2]);
+  expect(host!.textContent).toBe('2');
+});

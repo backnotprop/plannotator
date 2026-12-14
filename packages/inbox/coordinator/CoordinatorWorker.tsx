@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { InboxQuestion } from '@plannotator/core/inbox-types';
+import type { InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
 import { createLookPoster } from '../data/actions/seen';
 import { SEEN_RETRIES, SEEN_RETRY_MS } from '../app/constants';
 import { inboxApi } from '../api';
@@ -79,6 +79,36 @@ export function WorkerHistory({ line, open, visible }: { line: CoordinatorLine; 
   );
 }
 
+/** Opening a worker reads through the loaded messages. Later arrivals are marked on sight by ThreadPane. */
+export function useWorkerLook(host: Pick<ThreadSlotHost, 'trackLook' | 'refreshList'>, id: string,
+  thread: InboxThread | undefined, selected: boolean, active: boolean) {
+  const [through, setThrough] = useState<number | null>(null);
+  const opened = useRef(false);
+  const openingSeq = useRef<number | null>(null);
+  const poster = useMemo(() => createLookPoster({
+    retries: SEEN_RETRIES,
+    retryMs: SEEN_RETRY_MS,
+    track: host.trackLook,
+    send: (key, seq) => inboxApi.seen(key, seq, openingSeq.current === seq),
+    landed: (_, seq) => {
+      setThrough((old) => Math.max(seq, old ?? 0));
+      return host.refreshList(false);
+    },
+  }), [host.trackLook, host.refreshList]);
+  useEffect(() => () => poster.stop(), [poster]);
+  useEffect(() => {
+    // A dialog or another split pane can cover a selected tab. Returning is not a new opening look.
+    if (!selected) opened.current = false;
+    if (!selected || !active || opened.current || !thread) return;
+    opened.current = true;
+    if (thread.messages.every((m) => typeof m.seq === 'number')) setThrough((old) => old ?? 0);
+    const seq = latestAgentSeq(thread);
+    openingSeq.current = seq;
+    if (seq !== null) poster.post(id, seq);
+  }, [selected, active, thread, poster, id]);
+  return { through, poster };
+}
+
 interface WorkerProps {
   host: ThreadSlotHost;
   line: CoordinatorLine;
@@ -98,30 +128,7 @@ export function CoordinatorWorker({ host, line, phone, target, active, visible, 
     ? { messageId: target.messageId, questionKey: target.questionKey ?? null, terms: [], focus: 'prompt' as const } : null, [target, landed]);
   const id = line.id;
   const scope = useMemo(() => ({ paneId: 'coordinator-' + id, active }), [id, active]);
-  // A disclosure is a preview. Only opening a worker tab counts as a look, through the messages actually loaded.
-  const [through, setThrough] = useState<number | null>(null);
-  const opened = useRef(false);
-  const openingSeq = useRef<number | null>(null);
-  const poster = useMemo(() => createLookPoster({
-    retries: SEEN_RETRIES,
-    retryMs: SEEN_RETRY_MS,
-    track: host.trackLook,
-    send: (key, seq) => inboxApi.seen(key, seq, openingSeq.current === seq),
-    landed: (_, seq) => {
-      setThrough((old) => Math.max(seq, old ?? 0));
-      return host.refreshList(false);
-    },
-  }), [host.trackLook, host.refreshList]);
-  useEffect(() => () => poster.stop(), [poster]);
-  useEffect(() => {
-    if (!visible) opened.current = false;
-    if (!visible || !active || opened.current || !held) return;
-    opened.current = true;
-    if (held.thread.messages.every((m) => typeof m.seq === 'number')) setThrough((old) => old ?? 0);
-    const seq = latestAgentSeq(held.thread);
-    openingSeq.current = seq;
-    if (seq !== null) poster.post(id, seq);
-  }, [visible, active, held, poster, id]);
+  const { through, poster } = useWorkerLook(host, id, held?.thread, !!target, active);
   const launched = !!(held?.run || held?.thread.swarm || held?.thread.messages.some((m) => m.launch));
   useEffect(() => {
     if (!visible) return;
