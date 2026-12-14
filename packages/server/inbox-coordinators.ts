@@ -95,6 +95,8 @@ export interface InboxCoordinatorStore {
   setWatched(id: string, watched: { wake_at?: string; digest_at?: string; reports_from?: string; woke?: CoordinatorWoke | null; streak?: CoordinatorWakeStreak | null }): void;
   /** Its chat went to another agent (inbox-coordinator-switch.ts): the note that moved it and a line of activity; what was the former agent's (its wakes of an ended session, a pass under way) goes. */
   setSwitched(id: string, switched: { message_id: string; text: string }, now?: Date): void;
+  /** The folders its ticked projects open by. Nothing for an ended coordinator. */
+  setFolders(id: string, folders: readonly string[]): void;
   /** Its reminders (`remind`): adds one (the caller checks the caps); takes away the named ones (a fired one too). Nothing for an ended coordinator. */
   addReminder(id: string, reminder: Omit<InboxCoordinatorReminder, "id" | "created_at">, now?: Date): InboxCoordinatorReminder | null;
   forgetReminders(id: string, ids: readonly string[]): string[];
@@ -249,7 +251,7 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
   const c = value as Partial<InboxCoordinator> | null;
   if (!c || typeof c !== "object" || !isText(c.id) || !isText(c.thread_id) || !isText(c.created_at) || !Array.isArray(c.managed)) return null;
   if (!isOptionalText(c.name) || !isOptionalText(c.ended_at)) return null;
-  const { ended_at, asks: rawAsks, summary: rawSummary, cleared: rawCleared, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, pass: rawPass, reminders: rawReminders, watched: rawWatched, ...rest } = c;
+  const { ended_at, asks: rawAsks, summary: rawSummary, cleared: rawCleared, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, pass: rawPass, reminders: rawReminders, watched: rawWatched, folders: rawFolders, ...rest } = c;
   const woke = rawWatched && typeof rawWatched === "object" ? wokeOf(rawWatched.woke) : null;
   const streak = rawWatched && typeof rawWatched === "object" ? streakOf(rawWatched.streak) : null;
   const watched = rawWatched && typeof rawWatched === "object" ? { ...(isText(rawWatched.wake_at) ? { wake_at: rawWatched.wake_at } : {}), ...(isText(rawWatched.digest_at) ? { digest_at: rawWatched.digest_at } : {}), ...(isText(rawWatched.reports_from) ? { reports_from: rawWatched.reports_from } : {}), ...(woke ? { woke } : {}), ...(streak ? { streak } : {}) } : {};
@@ -282,6 +284,7 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
     ...(pass ? { pass } : {}),
     ...(reminders.length ? { reminders } : {}),
     ...(Object.keys(watched).length ? { watched } : {}),
+    ...(Array.isArray(rawFolders) ? { folders: rawFolders.filter(isText) } : {}),
   };
 }
 
@@ -588,6 +591,12 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       if (!next.woke) delete next.woke;
       if (!next.streak) delete next.streak;
       c.watched = next;
+      save();
+    },
+    setFolders(id, folders) {
+      const c = find(id);
+      if (!c || c.ended_at || JSON.stringify(c.folders) === JSON.stringify(folders)) return;
+      c.folders = [...folders];
       save();
     },
     setSwitched(id, { message_id, text }, now = new Date()) {
