@@ -315,25 +315,16 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-co-needed { color: var(--ib-st-amber, var(--warning)); font-weight: 600; }
 .ib-co-summary-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
 .ib-co-summary .ib-dlg-in { overflow-y: auto; max-height: 82dvh; }
-.ib-co-tabs, .ib-co-tabstrip, .ib-co-tab { display: flex; min-width: 0; align-items: center; gap: 4px; }
-.ib-co-tabs { flex: none; height: 52px; padding: 0 8px; border-bottom: 1px solid var(--ib-hair); }
-.ib-co-tabstrip { overflow-x: auto; scrollbar-width: thin; }
-.ib-co-tabs button {
-  font: inherit; font-weight: 500; cursor: pointer; border: 0; background: none; color: inherit;
-  white-space: nowrap; padding: 0 8px; height: 32px; border-radius: 6px;
+.ib-co-tabs { flex: none; display: flex; align-items: center; gap: 4px; min-width: 0; height: 52px; padding: 0 8px; border-bottom: 1px solid var(--ib-hair); }
+/* The strip is Spaces' (SpaceTabs, space.css); "‹ Chat" before it, and full screen at its end (Spaces' full screen:
+   the tabs over the chat, the sidebar kept). */
+.ib-co-tabs > .ib-co-btn { flex: none; }
+.ib-co-tabs .ib-co-n { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.pn-inbox .ib-co-tabs .ib-co-wide {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0;
+  border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); cursor: pointer;
 }
-.ib-co-tabs .ib-co-tab { flex: none; gap: 5px; border-radius: 6px; color: var(--muted-foreground); }
-.ib-co-tabstrip .ib-co-tab { flex: 0 1 auto; min-width: 112px; }
-.ib-co-tab > button:last-child { flex: none; }
-.ib-co-tab > button:first-child { min-width: 0; max-width: 135px; overflow: hidden; text-overflow: ellipsis; padding-right: 0; }
-.ib-co-tab > button:last-child { display: flex; align-items: center; justify-content: center; width: 26px; padding: 0; }
-.ib-co-tabs .ib-co-tab:is([aria-pressed=true], :has([aria-pressed=true])) { background: var(--ib-sel); color: var(--foreground); }
-.ib-co-tabs button:hover { background: var(--muted); color: var(--foreground); }
-/* A file's tab: its name after a file mark. */
-.ib-co-filetab > button:first-child { display: inline-flex; align-items: center; gap: 5px; }
-.ib-co-filetab > button:first-child > .ib-ic { flex: none; }
-/* Full screen, at the strip's end: the tabs over the chat (Spaces' full screen), the sidebar kept. */
-.pn-inbox .ib-co-tabs .ib-co-wide { flex: none; margin-left: auto; display: inline-flex; align-items: center; justify-content: center; width: 32px; padding: 0; color: var(--muted-foreground); }
+.pn-inbox .ib-co-tabs .ib-co-wide:hover { background: var(--muted); color: var(--foreground); }
 .ib-co-dock[data-co-wide] { flex: 1; width: auto; border-inline-start: 0; }
 
 /* Files in tabs (CoordinatorTabs.tsx). While a file's tab is in front the dock takes more room, and the file's own
@@ -369,9 +360,7 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-co-question > span[data-pending] { color: var(--co-amber); }
 .ib-co-retry { padding: 6px 8px; color: var(--muted-foreground); }
 @media (max-width: 767px) {
-  .ib-co-tabs button { height: 38px; }
-  .ib-co-tab > button:last-child { width: 32px; }
-  .ib-co-tab > button:first-child { max-width: 110px; }
+  .ib-co-tabs > .ib-co-btn, .ib-co-tabs .pn-space-tab, .ib-co-tabs .pn-space-tab-open { height: 38px; }
   .ib-co-head { gap: 6px; padding-inline: 0; }
   .ib-co-head .ib-co-head-name { font-size: var(--ib-fs-14-5, 14.5px); }
 }

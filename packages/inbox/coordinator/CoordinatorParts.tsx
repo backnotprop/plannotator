@@ -36,11 +36,13 @@ import { closeCoordinatorPage, useCoordinatorPageOpen } from './coordinatorPageO
 import { RecapContext } from './CoordinatorScreen';
 import { useCoordinatorLines } from './useCoordinatorLines';
 import css from './coordinator.css?inline';
+// The tab strip is Spaces' (SpaceTabs, CoordinatorTabs.tsx): its styles, before the coordinator's own.
+import spaceCss from '@plannotator/ui/space.css?inline';
 
 if (typeof document !== 'undefined' && !document.getElementById('ib-co-styles')) {
   const style = document.createElement('style');
   style.id = 'ib-co-styles';
-  style.textContent = css;
+  style.textContent = `${spaceCss}\n${css}`;
   document.head.appendChild(style);
 }
 

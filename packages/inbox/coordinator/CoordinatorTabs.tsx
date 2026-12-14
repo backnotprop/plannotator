@@ -4,14 +4,19 @@ import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import type { ThreadSlotHost } from '../thread/slotHost';
 import { titleOf } from '../components/rowParts';
+import { SpaceFileIcon, SpaceTabs, spaceTabPanelProps, type SpaceTab } from '@plannotator/ui/components/space';
 import { Icon } from '../icons';
 import { CoordinatorList } from './CoordinatorList';
 import { coordinatorFaceOf } from './CoordinatorPeek';
 import { CoordinatorWorker, WorkerHistory } from './CoordinatorWorker';
 import { heldEntries, type CoordinatorLines } from './useCoordinatorLines';
 import type { ChatFileTabs, WorkerTarget } from './CoordinatorScreen';
-import type { CoordinatorFileTab } from './coordinatorFiles';
+import { fileKindOf, type CoordinatorFileTab } from './coordinatorFiles';
 import { COORDINATOR_SPLIT } from './coordinatorRoom';
+
+/** The strip's keys: Threads, a file's (`file:` and the worker's thread id, or `chat`), else a worker's thread id. */
+const THREADS = 'threads';
+const FILE = 'file:';
 
 export interface TabsProps {
   host?: ThreadSlotHost;
@@ -104,8 +109,7 @@ export function CoordinatorTabs({ coordinator, thread, lines, host, target, show
 
   useLayoutEffect(() => {
     if (!viewing) return;
-    const tab = dock.current?.querySelector<HTMLButtonElement>('.ib-co-tabs button[aria-pressed="true"]');
-    tab?.closest('.ib-co-tab')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    const tab = dock.current?.querySelector<HTMLButtonElement>('.ib-co-tabs [role="tab"][aria-selected="true"]');
     if (id || compact || chatOpen) tab?.focus({ preventScroll: true });
   }, [id, fileOf, chatOpen, viewing, compact, tabs.length]);
 
@@ -133,52 +137,49 @@ export function CoordinatorTabs({ coordinator, thread, lines, host, target, show
   };
   const chatTab = chatFile?.tab ?? null;
 
+  // The strip is Spaces' (SpaceTabs): Threads, each worker's thread with its file after it, then the chat's file.
+  const prefix = `co-${coordinator.id}`;
+  const fileTab = (key: string, file: CoordinatorFileTab): SpaceTab => ({ key, label: file.name, mono: true, closable: true, icon: <SpaceFileIcon path={file.name} kind={fileKindOf(file.name)} size={12} /> });
+  const strip: SpaceTab[] = [
+    { key: THREADS, label: 'Threads', name: (className) => <span className={className}>Threads <span className="ib-co-n">{lines.lines.length}</span></span> },
+    ...tabs.flatMap((key) => {
+      const line = lines.byId.get(key);
+      const file = workerFiles.get(key);
+      const thread: SpaceTab = { key, label: line ? titleOf(line.row) : 'Thread', closable: true };
+      return file ? [thread, fileTab(`${FILE}${key}`, file)] : [thread];
+    }),
+    ...(chatTab ? [fileTab(`${FILE}chat`, chatTab)] : []),
+  ];
+  const active = chatOpen ? `${FILE}chat` : id && fileOf ? `${FILE}${id}` : (id ?? THREADS);
+  const openTab = (key: string) => {
+    if (key === THREADS) return show(null);
+    if (key === `${FILE}chat`) return chatFile?.show();
+    if (key.startsWith(FILE)) {
+      const owner = key.slice(FILE.length);
+      const file = workerFiles.get(owner);
+      return file ? show({ id: owner, file: file.file, fileName: file.name }) : undefined;
+    }
+    show({ id: key });
+  };
+  const closeTab = (key: string) => {
+    if (key === `${FILE}chat`) return chatFile?.remove();
+    if (key.startsWith(FILE)) return closeFile(key.slice(FILE.length));
+    close(key);
+  };
+
   return (
     <div ref={dock} className="ib-co-dock" hidden={!visible} data-worker-active={viewing && (compact || workerFocus || chatOpen) || undefined} data-compact={compact || undefined}
       data-co-file={chatOpen ? 'chat' : fileOf ? 'worker' : undefined} data-co-wide={wide || undefined}>
       <nav ref={nav} className="ib-co-tabs" aria-label="Coordinator threads">
         {compact && <button type="button" className="ib-co-btn" onClick={onBack}>‹ Chat</button>}
-        <button type="button" className="ib-co-tab" aria-pressed={!id && !chatOpen} onClick={() => show(null)}>
-          Threads <span className="ib-co-n">{lines.lines.length}</span>
-        </button>
-        <div className="ib-co-tabstrip">
-          {tabs.map((key) => {
-            const line = lines.byId.get(key);
-            const name = line ? titleOf(line.row) : 'Thread';
-            const file = workerFiles.get(key);
-            return (
-              <div key={key} style={{ display: 'contents' }}>
-                <div className="ib-co-tab">
-                  <button type="button" data-worker-tab={key} aria-pressed={id === key && !fileOf} onClick={() => show({ id: key })} title={name}>{name}</button>
-                  <button type="button" aria-label={`Close ${name}`} onClick={() => close(key)}><Icon name="x" size={13} /></button>
-                </div>
-                {file && (
-                  <div className="ib-co-tab ib-co-filetab">
-                    <button type="button" data-file-tab={key} aria-pressed={id === key && !!fileOf} onClick={() => show({ id: key, file: file.file, fileName: file.name })} title={`${file.name}, from ${name}`}>
-                      <Icon name="doc" size={13} />{file.name}
-                    </button>
-                    <button type="button" aria-label={`Close ${file.name}`} onClick={() => closeFile(key)}><Icon name="x" size={13} /></button>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-          {chatTab && (
-            <div className="ib-co-tab ib-co-filetab">
-              <button type="button" data-file-tab="chat" aria-pressed={chatOpen} onClick={() => chatFile?.show()} title={chatTab.name}>
-                <Icon name="doc" size={13} />{chatTab.name}
-              </button>
-              <button type="button" aria-label={`Close ${chatTab.name}`} onClick={() => chatFile?.remove()}><Icon name="x" size={13} /></button>
-            </div>
-          )}
-        </div>
-        {!compact && onWide && (
-          <button type="button" className="ib-co-wide" aria-label={wide ? 'Exit full screen' : 'Full screen'} aria-pressed={wide} title={wide ? 'Exit full screen' : 'Full screen'} onClick={onWide} data-co-wide-toggle="">
-            <Icon name={wide ? 'collapse' : 'expand'} size={15} />
-          </button>
-        )}
+        <SpaceTabs tabs={strip} active={active} idPrefix={prefix} onOpen={openTab} onClose={closeTab}
+          trailing={!compact && onWide ? (
+            <button type="button" className="ib-co-wide" aria-label={wide ? 'Exit full screen' : 'Full screen'} aria-pressed={wide} title={wide ? 'Exit full screen' : 'Full screen'} onClick={onWide} data-co-wide-toggle="">
+              <Icon name={wide ? 'collapse' : 'expand'} size={15} />
+            </button>
+          ) : undefined} />
       </nav>
-      <div className="ib-co-panel" hidden={!!id || chatOpen}>
+      <div className="ib-co-panel" hidden={!!id || chatOpen} {...spaceTabPanelProps(prefix, THREADS)}>
         <CoordinatorList coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk} face={coordinatorFaceOf(thread)} onOpen={(key) => show({ id: key })}
           history={(line) => <WorkerHistory line={line} open={show} visible={viewing && !id} />} />
       </div>
@@ -186,7 +187,7 @@ export function CoordinatorTabs({ coordinator, thread, lines, host, target, show
         const line = lines.byId.get(key);
         const selected = key === id;
         return (
-          <div key={key} className="ib-co-panel ib-co-worker" hidden={!selected} data-co-file={selected && fileOf ? '' : undefined}>
+          <div key={key} className="ib-co-panel ib-co-worker" hidden={!selected} data-co-file={selected && fileOf ? '' : undefined} {...spaceTabPanelProps(prefix, selected && fileOf ? `${FILE}${key}` : key)}>
             {host && line ? (
               <RegionBoundary name="Worker thread" resetKey={key} onClose={() => close(key)} closeLabel="Back to Threads">
                 <CoordinatorWorker host={host} line={line} phone={phone} target={selected ? target : null}

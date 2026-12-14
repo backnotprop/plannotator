@@ -3,6 +3,7 @@
  * tabs"): the chat's own file (the address's `file=`) or a worker's, each drawn by its own thread pane's viewer.
  */
 import type { InboxThread } from '@plannotator/core/inbox-types';
+import type { SpaceFileKind } from '@plannotator/ui/components/space';
 import type { ThreadPaneProps } from '../thread/paneProps';
 
 export type CoordinatorFile = NonNullable<ThreadPaneProps['file']>;
@@ -20,3 +21,14 @@ export function fileNameIn(thread: InboxThread | null | undefined, id: string): 
   }
   return 'File';
 }
+
+const KINDS: [RegExp, SpaceFileKind][] = [
+  [/\.(png|jpe?g|gif|webp|avif|svg|bmp|heic)$/i, 'image'],
+  [/\.html?$/i, 'html'],
+  [/\.(md|markdown|mdx)$/i, 'markdown'],
+  [/\.(mp4|webm|mov|m4v)$/i, 'video'],
+  [/\.pdf$/i, 'pdf'],
+];
+
+/** A file tab's mark (Spaces' SpaceFileIcon): its kind by its name. */
+export const fileKindOf = (name: string): SpaceFileKind => KINDS.find(([re]) => re.test(name))?.[1] ?? 'other';

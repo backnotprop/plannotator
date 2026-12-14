@@ -103,7 +103,10 @@ test.afterAll(async () => {
 
 const chatPane = (page: Page) => page.locator(`section.ib-pane[data-thread-id="${chat}"]`).first();
 const dock = (page: Page) => page.locator('.ib-co-dock');
-const fileTab = (page: Page, owner: string) => page.locator(`[data-file-tab="${owner}"]`);
+const fileTab = (page: Page, owner: string) => page.locator(`.ib-co-tabs [role="tab"][data-key="file:${owner}"]`);
+const threadTab = (page: Page, key: string) => page.locator(`.ib-co-tabs [role="tab"][data-key="${key}"]`);
+/** A tab's ×: Spaces keeps it out of the accessibility tree (Delete closes the focused tab), so by its place. */
+const closeOf = (tab: ReturnType<typeof threadTab>) => tab.locator('xpath=ancestor::*[contains(@class, "pn-space-tab")][1]').locator('.pn-space-tab-close');
 const viewer = (page: Page) => page.locator('.ib-main > .ib-view');
 const route = (page: Page) => decodeURIComponent(new URL(page.url()).hash);
 
@@ -121,7 +124,7 @@ test('the chat\'s picture opens as a tab beside Threads; another tab keeps it, i
     await expect(dock(page)).toBeVisible({ timeout: 30_000 });
     const chatWidth = (await chatPane(page).boundingBox())!.width;
     await chatPane(page).locator('[data-attachment-name="landing.png"]').first().click();
-    await expect(fileTab(page, 'chat')).toHaveAttribute('aria-pressed', 'true');
+    await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
     await expect(fileTab(page, 'chat')).toHaveText('landing.png');
     await expect(viewer(page)).toBeVisible();
     await expect(viewer(page).locator('img').first()).toBeVisible();
@@ -155,15 +158,15 @@ test('the chat\'s picture opens as a tab beside Threads; another tab keeps it, i
     await expect(chatPane(page)).toBeVisible();
     expect(Math.abs((await chatPane(page).boundingBox())!.width - beside)).toBeLessThanOrEqual(1);
 
-    await dock(page).getByRole('button', { name: /^Threads/ }).click();
+    await threadTab(page, 'threads').click();
     await expect(viewer(page)).toHaveCount(0);
-    await expect(fileTab(page, 'chat')).toHaveAttribute('aria-pressed', 'false');
+    await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'false');
     await expect(dock(page).locator('[data-co-row]').first()).toBeVisible();
     await fileTab(page, 'chat').click();
     await expect(viewer(page)).toBeVisible();
     expect(route(page)).toContain(`thread=${chat}`);
 
-    await dock(page).locator('.ib-co-tabs').getByRole('button', { name: 'Close landing.png' }).click();
+    await closeOf(fileTab(page, 'chat')).click();
     await expect(viewer(page)).toHaveCount(0);
     await expect(fileTab(page, 'chat')).toHaveCount(0);
     expect(route(page)).not.toContain('file=');
@@ -180,7 +183,7 @@ test('a file in a worker\'s tab opens as a tab after it, the window still on the
     await dock(page).locator(`[data-co-row="${worker}"]`).click();
     const panel = dock(page).locator('.ib-co-worker:not([hidden])');
     await panel.locator('[data-attachment-name="notes.md"]').first().click();
-    await expect(fileTab(page, worker)).toHaveAttribute('aria-pressed', 'true');
+    await expect(fileTab(page, worker)).toHaveAttribute('aria-selected', 'true');
     await expect(fileTab(page, worker)).toHaveText('notes.md');
     const file = panel.locator('.ib-view');
     await expect(file).toBeVisible();
@@ -189,14 +192,16 @@ test('a file in a worker\'s tab opens as a tab after it, the window still on the
     expect(route(page)).toContain(`thread=${chat}`);
     await page.screenshot({ path: join(shots, '2-worker-file-tab.png') });
 
-    await page.locator(`[data-worker-tab="${worker}"]`).click();
+    await threadTab(page, worker).click();
     await expect(file).toHaveCount(0);
     await expect(panel.locator('section.ib-pane')).toBeVisible();
     await fileTab(page, worker).click();
     await expect(panel.locator('.ib-view')).toContainText('The hero is shorter.');
-    await dock(page).locator('.ib-co-tabs').getByRole('button', { name: 'Close notes.md' }).click();
+    // Delete on the focused tab closes it, as in Spaces.
+    await fileTab(page, worker).focus();
+    await page.keyboard.press('Delete');
     await expect(fileTab(page, worker)).toHaveCount(0);
-    await expect(page.locator(`[data-worker-tab="${worker}"]`)).toHaveAttribute('aria-pressed', 'true');
+    await expect(threadTab(page, worker)).toHaveAttribute('aria-selected', 'true');
   } finally {
     await context.close();
   }
@@ -210,7 +215,7 @@ for (const colorScheme of ['light', 'dark'] as const)
       await page.goto(`${url}#thread=${chat}`);
       await expect(chatPane(page)).toBeVisible({ timeout: 30_000 });
       await chatPane(page).locator('[data-attachment-name="landing.png"]').first().tap();
-      await expect(fileTab(page, 'chat')).toHaveAttribute('aria-pressed', 'true');
+      await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
       const strip = (await dock(page).locator('.ib-co-tabs').boundingBox())!;
       await expect(dock(page).locator('.ib-co-tabs')).toBeInViewport();
       const view = (await viewer(page).boundingBox())!;
