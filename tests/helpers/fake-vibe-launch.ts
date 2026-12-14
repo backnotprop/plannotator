@@ -5,7 +5,7 @@
  * `VIBE_ACTIVE_MODEL`), `session/load`, `session/prompt` (answered when the turn ends; a second prompt during a turn
  * is refused), `session/cancel`, `session/close`. A turn whose text holds `APPROVE` sends a `bash` tool call and asks
  * `session/request_permission` first, waiting for the answer (`ASKOLD`: see `history`; `INBOXTOOL`: an MCP call, see
- * `inboxToolName`); one holding `SLOW` runs until it is cancelled. Every
+ * `inboxToolName`); one holding `SLOW` runs until it is cancelled; one holding `QUIET` sends no update at all. Every
  * start, call, answer and stop goes to `calls.jsonl`. The real Vibe is never run, and nothing reads `~/.vibe`.
  *
  * Runs under Bun and node. POSIX only.
@@ -101,7 +101,8 @@ function finish(turn, result, error) {
 }
 async function runTurn(turn) {
   active = turn;
-  update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "On it." } });
+  // A QUIET turn writes nothing at all (a turn gone silent).
+  if (!turn.text.includes("QUIET")) update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "On it." } });
   const options = [
     { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
     { optionId: "allow_always", name: "Allow for remainder of this session", kind: "allow_always", _meta: { required_permissions: [{ scope: "command_pattern", invocation_pattern: "touch approved.txt", session_pattern: "touch *", label: "touch *" }] } },

@@ -359,6 +359,8 @@ interface OpenCodeServer {
   exitCode: number | null;
   ending: Ending | null;
   busySince: number | null;
+  /** When it last sent an event for its session other than a turn's start (ms): `LaunchLive.lastOutputAt`. */
+  outputAt?: number;
   /** The last turn's failure (its note is in the thread): null once a turn starts or one ends otherwise. */
   failed?: LaunchTurnError | null;
   /**
@@ -422,6 +424,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
   const onEvent = (s: OpenCodeServer, event: { type?: unknown; data?: Record<string, any> }) => {
     const data = event.data ?? {};
     if (!s.session || data.sessionID !== s.session) return;
+    if (event.type !== "session.execution.started") s.outputAt = Date.now();
     switch (event.type) {
       case "session.execution.started":
         s.busySince ??= Date.now();
@@ -900,7 +903,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       const polled = ctx.bridge.runStateOf(session);
       const s = running(session);
       if (!polled || !s) return polled;
-      return { ...polled, busy: s.busySince !== null, busySince: s.busySince };
+      return { ...polled, busy: s.busySince !== null, busySince: s.busySince, lastOutputAt: s.outputAt ?? null };
     },
 
     /** The failure its last turn's `session.execution.failed` said (its note is already in the thread). */

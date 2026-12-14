@@ -197,6 +197,33 @@ describe("Mistral Vibe through the launch engine, against the fake vibe-acp", ()
     expect(t.rpc("session/new")).toHaveLength(1);
   }, 30_000);
 
+  test("liveness: output moves last_output_at; a turn that writes nothing keeps it while its start moves; the person's replies behind the turn are counted", async () => {
+    const t = setup({ state: { turnMs: 1500 } });
+    const root = await t.send("First job.");
+    const session = await until("the session", () => t.store.message(root.id)!.launch!.session_ref && t.store.message(root.id)!.to!.session);
+    const first = await until("working", async () => ((await t.launch.runOf(root.id))?.state === "working" ? t.launch.runOf(root.id) : null));
+    // Its "On it." is output in this turn: at or after the turn began.
+    const said = await until("its output", async () => (await t.launch.runOf(root.id))?.last_output_at);
+    expect(Date.parse(said)).toBeGreaterThanOrEqual(Date.parse(first!.since!));
+    expect(first!.queued).toBeUndefined();
+    await until("the turn ended", async () => (await t.launch.runOf(root.id)) === null);
+    // Not busy: no turn start, and its last output is still known.
+    expect(t.launch.sessionLiveness(session)).toEqual({ busySince: null, lastOutputAt: Date.parse(said) });
+
+    t.store.sendReply(root.id, { words: "A QUIET SLOW job.", idempotency_key: "reply-quiet" });
+    const quiet = await until("the quiet turn", async () => {
+      const run = await t.launch.runOf(root.id);
+      return run?.state === "working" && Date.parse(run.since!) > Date.parse(said) ? run : null;
+    });
+    await Bun.sleep(300);
+    expect((await t.launch.runOf(root.id))!.last_output_at).toBe(said);
+    expect(t.launch.sessionLiveness(session)).toEqual({ busySince: Date.parse(quiet.since!), lastOutputAt: Date.parse(said) });
+
+    const one = t.store.sendReply(root.id, { words: "Also check the tests.", idempotency_key: "reply-1" }).reply!;
+    t.store.sendReply(root.id, { words: "And the readme.", idempotency_key: "reply-2" });
+    expect((await t.launch.runOf(root.id))!.queued).toEqual({ count: 2, oldest_at: one.created_at });
+  }, 30_000);
+
   test("model: Vibe's own list, no effort column; a pick goes on the process env at start and again on load", async () => {
     const t = setup({ state: { models: ["mistral-medium-latest", "devstral-2"] } });
     const choices = await until("the lists", async () => (await t.launch.composeBlock())!.agents.find((a) => a.agent === "mistral-vibe")?.choices);

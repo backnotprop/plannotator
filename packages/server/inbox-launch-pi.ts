@@ -455,6 +455,8 @@ interface PiProcess {
   exited: boolean;
   exitCode: number | null;
   busy: boolean;
+  /** When it last wrote an RPC event other than an answer or a run's start (ms): `LaunchLive.lastOutputAt`. */
+  outputAt?: number;
   ending: PiEnding | null;
   waiters: Map<string, (event: Record<string, unknown>) => void>;
   stderr: string;
@@ -717,6 +719,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       }
       return;
     }
+    if (event.type !== "agent_start") p.outputAt = Date.now();
     if (event.type === "agent_start") {
       p.busy = true;
       // A retry or continuation: its own end decides.
@@ -1130,7 +1133,9 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       const real = ctx.bridge.runStateOf(session);
       if (real) {
         pollsSeen.set(session, Math.max(pollsSeen.get(session) ?? 0, real.polls));
-        return real;
+        // Its output is known only on the Inbox's own process: a Pi open in a terminal can't tell.
+        const p = running(session);
+        return p ? { ...real, lastOutputAt: p.outputAt ?? null } : real;
       }
       if (handingOff(session) || heldElsewhere(session)) return { busy: null, busySince: null, polls: (pollsSeen.get(session) ?? 0) + 1 };
       return null;

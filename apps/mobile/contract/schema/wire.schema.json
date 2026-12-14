@@ -2926,6 +2926,39 @@
             }
           ]
         },
+        "busy_since": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_output_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_tool_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "queued": {
+          "$ref": "#/$defs/InboxQueued"
+        },
         "last_thread": {
           "anyOf": [
             {
@@ -6821,6 +6854,23 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxQueued": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer"
+        },
+        "oldest_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "count",
+        "oldest_at"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
     "InboxReaction": {
       "type": "object",
       "properties": {
@@ -7768,6 +7818,23 @@
               "type": "null"
             }
           ]
+        },
+        "last_output_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "silent": {
+          "type": "boolean",
+          "const": true
+        },
+        "queued": {
+          "$ref": "#/$defs/InboxQueued"
         },
         "made_folder": {
           "type": "string"

@@ -26,7 +26,7 @@
  *   seen live a minute after start → failed ("not connected"); else stopped.
  */
 
-import type { InboxLaunchRecord, InboxRun } from "./inbox-types";
+import type { InboxLaunchRecord, InboxQueued, InboxRun } from "./inbox-types";
 
 /**
  * A launched session's turn that ended in an error (approval "inbox-failed-turn-note"): after the agent's name, on its
@@ -99,6 +99,9 @@ export const INBOX_RUN_IN_T3_STOP = "This agent runs in T3 Code. Stop it in its 
 /** Try again on an agent T3 Code runs that never connected: nothing here starts it again (an older window's press). */
 export const INBOX_RUN_IN_T3_AGAIN = "This agent runs in T3 Code. Look at its thread there.";
 
+/** A working turn whose agent wrote nothing for this long, since its last output or the turn's start, is `silent`. */
+export const INBOX_RUN_SILENT_AFTER_MS = 10 * 60_000;
+
 /** A start that has not connected within this long is not "starting" any more. */
 export const INBOX_RUN_START_GRACE_MS = 60_000;
 
@@ -115,8 +118,10 @@ export interface InboxRunEvidence {
   again: boolean;
   /** The CLI is gone from the login PATH (false), there (true), or not checked (null). */
   cliAvailable: boolean | null;
-  /** The mod's poll: null when not live. */
-  live: { busy: boolean | null; busySince: number | null } | null;
+  /** The mod's poll: null when not live. `lastOutputAt` absent: the host can't tell. */
+  live: { busy: boolean | null; busySince: number | null; lastOutputAt?: number | null } | null;
+  /** The person's messages the session has not taken yet (`InboxRun.queued`); null or absent when none. */
+  queued?: InboxQueued | null;
   /** A message to the agent waits for its turn to begin (not taken, or taken but not yet busy nor answered): the first one, or the reply that respawned it. */
   turnWaiting: boolean;
   /** The session took a message at least once (it connected). */
@@ -250,7 +255,11 @@ export function inboxRunOf(e: InboxRunEvidence): InboxRun | null {
   const starting = () => line("starting", { since: iso(e.startedAt), again: e.again });
   const inGrace = e.now - e.startedAt < INBOX_RUN_START_GRACE_MS;
   if (e.live) {
-    if (e.live.busy === true) return line("working", { since: iso(e.live.busySince) });
+    if (e.live.busy === true) {
+      const output = e.live.lastOutputAt;
+      const silent = output !== undefined && e.live.busySince !== null && e.now - Math.max(e.live.busySince, output ?? 0) >= INBOX_RUN_SILENT_AFTER_MS;
+      return line("working", { since: iso(e.live.busySince), ...(output !== undefined ? { last_output_at: iso(output) } : {}), ...(silent ? { silent: true as const } : {}), ...(e.queued ? { queued: e.queued } : {}) });
+    }
     // Its last turn ended in an error (its note is in the thread): it couldn't answer, with Try again unless that turn
     // was for nothing Try again may send again (`turnErrorNoRetry`).
     if (e.turnErrorAt != null && !e.turnWaiting) return line("failed", { turn_error: true, since: iso(e.turnErrorAt), ...(e.turnErrorNoRetry ? { no_retry: true as const } : {}) });

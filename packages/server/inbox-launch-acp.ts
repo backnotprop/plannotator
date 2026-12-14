@@ -117,6 +117,8 @@ export interface AcpProcess extends AcpTarget {
   turn: { since: number } | null;
   /** The last turn's error, refusal or limit (its note is in the thread): null once a turn starts or one ends well. */
   failed?: LaunchTurnError | null;
+  /** When the agent last sent a `session/update` for its session (ms): `LaunchLive.lastOutputAt`. */
+  outputAt?: number;
   /** Callers waiting for the turn to end, in order: each is told whether it holds the next turn. */
   waiting: ((ok: boolean) => void)[];
   waiters: Map<string, { resolve: (result: AcpRpc) => void; reject: (error: Error) => void }>;
@@ -369,6 +371,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       return;
     }
     if (message.method !== "session/update" || params.sessionId !== p.ref) return;
+    p.outputAt = Date.now();
     const update = (params.update ?? {}) as AcpRpc;
     if (acpRememberCall(p.toolCalls, update, TOOL_CALLS_KEPT)) return;
     spec.onUpdate?.(p, update);
@@ -582,7 +585,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     live(session: string): LaunchLive | null {
       const p = bySession(session);
       if (!p || !p.ready) return null;
-      return { busy: p.turn !== null, busySince: p.turn?.since ?? null, polls: polls.get(session) ?? 0 };
+      return { busy: p.turn !== null, busySince: p.turn?.since ?? null, polls: polls.get(session) ?? 0, lastOutputAt: p.outputAt ?? null };
     },
 
     /** The error, refusal or limit its last `session/prompt` answered (its note is already in the thread). */

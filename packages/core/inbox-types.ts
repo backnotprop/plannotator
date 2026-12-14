@@ -1753,6 +1753,12 @@ export function inboxRunInRex(run: Pick<InboxRun, "rex"> | null | undefined): bo
   return !!run?.rex && !run.rex.unavailable && !run.rex.refused;
 }
 
+/** The person's messages a session has not taken yet: how many, and when the oldest was written. */
+export interface InboxQueued {
+  count: number;
+  oldest_at: string;
+}
+
 /** What a launched thread's run line shows (the thread route's `run`). */
 export interface InboxRun {
   state: InboxRunState;
@@ -1785,6 +1791,12 @@ export interface InboxRun {
   trust?: { warning: string | null };
   /** `claude attach <ref>` from the folder, for Copy; null before the session exists. */
   attach_command: string | null;
+  /** `working`: when the agent last wrote anything (null: nothing since its process started). Absent: its host can't tell. Additive. */
+  last_output_at?: string | null;
+  /** `working`: nothing written for `INBOX_RUN_SILENT_AFTER_MS` or more, since `last_output_at` or the turn's start. Additive. */
+  silent?: true;
+  /** `working`: the person's messages that wait for the turn to end, and since when the oldest. Absent: none. Additive. */
+  queued?: InboxQueued;
   /** `failed`, in a folder the Send made (Create a folder): that folder as the person knows it (`~/…`); the line says it was made and stays (E8). */
   made_folder?: string;
   /** A launch that clones first (E1-E11): the repo, the percent once git says one (after a few seconds), why it failed, and what it brings. */
@@ -4438,6 +4450,14 @@ export interface InboxComposeSession {
   last_seen_at: string;
   busy: boolean | null;
   idle_since: string | null;
+  /** Since when its current turn runs; null while it is not busy or that is not known. Additive. */
+  busy_since?: string | null;
+  /** When its agent last wrote anything, as the Inbox's launch of it saw (null: nothing yet). Absent: no launch here can tell. Additive. */
+  last_output_at?: string | null;
+  /** When it last called an Inbox tool over MCP since this Inbox started; null: not since. Additive. */
+  last_tool_at?: string | null;
+  /** The person's messages it has not taken yet. Absent: none. Additive. */
+  queued?: InboxQueued;
   /** The thread it last wrote in, or null when it has not written in the Inbox. */
   last_thread: { id: string; subject: string | null; at: string } | null;
   /** Where it works, when that is another folder of a combined project than the group's `root`. */

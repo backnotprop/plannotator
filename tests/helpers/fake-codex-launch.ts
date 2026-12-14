@@ -6,7 +6,8 @@
  * `turn/interrupt`, with `turn/started` and `turn/completed` notifications. A turn whose text holds `APPROVE` asks a
  * command approval first and waits for the answer; one holding `ELICIT:<server>` asks `mcpServer/elicitation/request`
  * for a tool of that MCP server; one holding `ASK` asks `item/tool/requestUserInput`; one holding
- * `SLOW` runs until it is interrupted. Every start, call, answer and stop goes to `calls.jsonl`. The real Codex is
+ * `SLOW` runs until it is interrupted. Each turn echoes the person's words as a `userMessage` item, then starts an
+ * `agentMessage` item, except one holding `QUIET`, which says nothing of its own. Every start, call, answer and stop goes to `calls.jsonl`. The real Codex is
  * never run, and nothing reads the person's `~/.codex`.
  *
  * Runs under Bun and node. POSIX only.
@@ -108,6 +109,9 @@ const textOf = (input) => (input || []).map((i) => i.text || "").join("");
 function runTurn(turn) {
   active = turn;
   send({ method: "turn/started", params: { threadId: thread, turn: { id: turn.id, status: "inProgress" } } });
+  send({ method: "item/started", params: { threadId: thread, turnId: turn.id, item: { type: "userMessage", id: "user-" + turn.id } } });
+  // A QUIET turn says nothing of its own (a turn gone silent).
+  if (!turn.text.includes("QUIET")) send({ method: "item/started", params: { threadId: thread, turnId: turn.id, item: { type: "agentMessage", id: "msg-" + turn.id } } });
   (async () => {
     if (turn.text.includes("APPROVE")) {
       const itemId = "item-" + turn.id;

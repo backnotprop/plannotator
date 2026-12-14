@@ -235,6 +235,27 @@ describe("Codex through the launch engine, against the fake codex", () => {
     expect(t.fake.rpc("thread/start")).toHaveLength(1);
   }, 30_000);
 
+  test("liveness: its own items move last_output_at, the person's echoed words do not; a turn that says nothing keeps it old while its start moves", async () => {
+    const t = setup({ state: { turnMs: 1500 } });
+    const root = await t.send("First job.");
+    const run = await until("its output", async () => {
+      const line = await t.launch.runOf(root.id);
+      return line?.state === "working" && line.last_output_at ? line : null;
+    });
+    const said = run.last_output_at!;
+    expect(Date.parse(said)).toBeGreaterThanOrEqual(Date.parse(run.since!));
+    await until("the turn ended", async () => (t.launch.sweep(true), (await t.launch.runOf(root.id)) === null));
+
+    t.store.sendReply(root.id, { words: "A QUIET SLOW job.", idempotency_key: "reply-quiet" });
+    const quiet = await until("the quiet turn", async () => {
+      const line = await t.launch.runOf(root.id);
+      return line?.state === "working" && Date.parse(line.since!) > Date.parse(said) ? line : null;
+    });
+    await Bun.sleep(300);
+    expect(quiet.last_output_at).toBe(said);
+    expect((await t.launch.runOf(root.id))!.last_output_at).toBe(said);
+  }, 30_000);
+
   test("model and effort: Codex's own list with each model's levels; a pick goes on thread/start and again on thread/resume; a level the model lacks is refused", async () => {
     const t = setup();
     const choices = await until("the lists", async () => (await t.launch.composeBlock())!.agents.find((a) => a.agent === "codex")?.choices);

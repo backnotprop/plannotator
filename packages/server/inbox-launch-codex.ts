@@ -500,6 +500,8 @@ interface CodexProcess {
   ready: boolean;
   /** The turn running now, and since when (ms). */
   turn: { id: string; since: number } | null;
+  /** When it last sent an `item/*` notification for its thread (ms): `LaunchLive.lastOutputAt`. */
+  outputAt?: number;
   waiters: Map<string, { resolve: (result: Rpc) => void; reject: (error: Error) => void }>;
   stderr: string;
   ended: Promise<number>;
@@ -648,6 +650,8 @@ export function createCodexLaunchHost(
     }
     // Notifications of another thread (a subagent's) only count as life.
     if (params.threadId !== undefined && params.threadId !== p.thread) return;
+    // Its own items only: the person's words echoed as a turn starts are not its output.
+    if (message.method.startsWith("item/") && params.item?.type !== "userMessage") p.outputAt = Date.now();
     switch (message.method) {
       case "turn/started": {
         const id = params.turn?.id;
@@ -984,7 +988,7 @@ export function createCodexLaunchHost(
     live(session: string): LaunchLive | null {
       const p = running(session);
       if (!p || !p.ready) return null;
-      return { busy: p.turn !== null, busySince: p.turn?.since ?? null, polls: polls.get(session) ?? 0 };
+      return { busy: p.turn !== null, busySince: p.turn?.since ?? null, polls: polls.get(session) ?? 0, lastOutputAt: p.outputAt ?? null };
     },
 
     /** The failure its last turn's `turn/completed` said (its note is already in the thread), on this Inbox's process. */

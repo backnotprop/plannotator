@@ -96,7 +96,7 @@ export function createInboxCompose(options: {
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
   /** Launch (inbox-launch.ts): `to: { launch: { agent, project_id } }` starts the agent. Absent: that form is refused. */
-  launch?: Pick<InboxLaunch, "enabled" | "resumes" | "gone" | "target" | "prepare" | "acceptTrust" | "abandon" | "begin" | "composeBlock">;
+  launch?: Pick<InboxLaunch, "enabled" | "resumes" | "gone" | "target" | "prepare" | "acceptTrust" | "abandon" | "begin" | "composeBlock"> & Partial<Pick<InboxLaunch, "sessionLiveness">>;
   /** New message's own start commands (inbox-own-start.ts): a Send to `start_in: "own:<name>"`, only while launch is on. */
   ownStarts?: Pick<InboxOwnStarts, "target" | "prepare" | "abandon" | "begin" | "composeOwn">;
   now?: () => Date;
@@ -147,6 +147,24 @@ export function createInboxCompose(options: {
     }));
   };
 
+  /**
+   * Whether a session is slow or stuck, for an agent or tool reading the sessions route: its turn's start (its launch's
+   * host first, else its own poll), its last output (only a launch here can tell), its last Inbox tool call, and the
+   * person's messages it has not taken.
+   */
+  const livenessOf = (entry: ReturnType<typeof live.allLive>[number]): Pick<InboxComposeSession, "busy_since" | "last_output_at" | "last_tool_at" | "queued"> => {
+    const launched = options.launch?.sessionLiveness?.(entry.session) ?? null;
+    const busySince = launched ? launched.busySince : entry.busy === true ? (live.runStateOf(entry.session)?.busySince ?? null) : null;
+    const tool = live.lastToolOf(entry.session);
+    const mine = live.pendingOf(entry.session, { tags: entry.tags }).filter((item) => item.message.author.kind === "person");
+    return {
+      busy_since: busySince === null ? null : iso(busySince),
+      ...(launched?.lastOutputAt !== undefined ? { last_output_at: launched.lastOutputAt === null ? null : iso(launched.lastOutputAt) } : {}),
+      last_tool_at: tool === null ? null : iso(tool),
+      ...(mine.length > 0 ? { queued: { count: mine.length, oldest_at: mine.reduce((a, item) => (item.message.created_at < a ? item.message.created_at : a), mine[0]!.message.created_at) } } : {}),
+    };
+  };
+
   const sessionsModel = (): InboxComposeProject[] => {
     const lastThreads = store.lastThreadsBySession();
     const groups = new Map<string, { project: InboxComposeProject["project"]; sessions: (InboxComposeSession & { activity: number })[] }>();
@@ -173,6 +191,7 @@ export function createInboxCompose(options: {
         last_seen_at: iso(entry.lastSeen),
         busy: entry.busy,
         idle_since: entry.idleSince === null ? null : iso(entry.idleSince),
+        ...livenessOf(entry),
         last_thread: last ? { id: last.id, subject: last.subject, at: last.at } : null,
         ...(root !== group.project.root ? { root } : {}),
         ...(entry.label ? { label: entry.label } : {}),

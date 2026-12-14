@@ -33,6 +33,28 @@ describe("inboxRunOf", () => {
     expect(inboxRunOf(evidence({ live: { busy: false, busySince: null }, seenLive: true }))).toBeNull();
   });
 
+  test("a working turn is silent once nothing came for 10 min since its last output or its start, never for a host that can't tell", () => {
+    const busySince = T0;
+    const at = (min: number) => T0 + min * 60_000;
+    const working = (lastOutputAt: number | null | undefined, now: number) => inboxRunOf(evidence({ live: { busy: true, busySince, ...(lastOutputAt !== undefined ? { lastOutputAt } : {}) }, seenLive: true, now }))!;
+    // Output 3 min ago in a 12-min turn: not silent.
+    expect(working(at(9), at(12))).toMatchObject({ state: "working", last_output_at: new Date(at(9)).toISOString() });
+    expect(working(at(9), at(12)).silent).toBeUndefined();
+    // Output before the turn began counts from the turn's start; none since the process started too.
+    expect(working(at(-30), at(9)).silent).toBeUndefined();
+    expect(working(at(-30), at(10)).silent).toBe(true);
+    expect(working(null, at(10))).toMatchObject({ last_output_at: null, silent: true });
+    // A host that can't tell: no last output, never silent.
+    expect(working(undefined, at(60)).last_output_at).toBeUndefined();
+    expect(working(undefined, at(60)).silent).toBeUndefined();
+  });
+
+  test("the person's queued messages ride a working line only", () => {
+    const queued = { count: 2, oldest_at: new Date(T0).toISOString() };
+    expect(inboxRunOf(evidence({ live: { busy: true, busySince: T0 }, seenLive: true, queued }))).toMatchObject({ state: "working", queued });
+    expect(inboxRunOf(evidence({ live: { busy: false, busySince: null }, seenLive: true, queued, turnWaiting: true }))?.queued).toBeUndefined();
+  });
+
   test("connected but not yet on its turn stays starting (the line does not blink out), until the grace runs out", () => {
     const idle = { busy: false, busySince: null };
     expect(inboxRunOf(evidence({ live: idle, turnWaiting: true }))?.state).toBe("starting");

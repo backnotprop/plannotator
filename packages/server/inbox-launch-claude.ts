@@ -902,6 +902,20 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
     /** The mod's bridge poll. */
     live: (session: string) => ctx.bridge.runStateOf(session),
 
+    /** When its transcript was last written: Claude Code appends every message and tool call of a turn to it. */
+    outputAt(launch: InboxLaunchRecord, session: string): number | null {
+      const configDir = claudeConfigDir(claudeFiles());
+      for (const folder of new Set([launch.folder, folderReal(launch.folder)])) {
+        const path = claudeTranscriptPath(configDir, folder, session);
+        try {
+          if (path) return statSync(path).mtimeMs;
+        } catch {
+          // Not written there: the other spelling of the folder.
+        }
+      }
+      return null;
+    },
+
     /**
      * The error the launched session's last turn ended in, from the end of its own transcript (read only; Claude
      * tells the Inbox nothing of it). The folder it started in, as given and as its real path (Claude may write either).
