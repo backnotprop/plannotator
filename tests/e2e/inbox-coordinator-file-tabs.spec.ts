@@ -191,6 +191,7 @@ test('a file in a worker\'s tab opens as a tab after it, the window still on the
   try {
     await page.goto(`${url}#thread=${chat}`);
     await dock(page).locator(`[data-co-row="${worker}"]`).click();
+    await dock(page).locator(`[data-co-peek="${worker}"] .ib-co-open-thread`).click();
     const panel = dock(page).locator('.ib-co-worker:not([hidden])');
     await panel.locator('[data-attachment-name="notes.md"]').first().click();
     await expect(fileTab(page, worker)).toHaveAttribute('aria-selected', 'true');
@@ -246,6 +247,7 @@ test('the chat\'s file over a worker\'s file: each tab closes and stays closed, 
   try {
     await page.goto(`${url}#thread=${chat}`);
     await dock(page).locator(`[data-co-row="${worker}"]`).click();
+    await dock(page).locator(`[data-co-peek="${worker}"] .ib-co-open-thread`).click();
     await dock(page).locator('.ib-co-worker:not([hidden])').locator('[data-attachment-name="notes.md"]').first().click();
     await expect(fileTab(page, worker)).toHaveAttribute('aria-selected', 'true');
     await chatPane(page).locator('[data-attachment-name="landing.png"]').first().click();
