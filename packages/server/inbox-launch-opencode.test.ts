@@ -367,19 +367,39 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
 
   test("on the shared server, a session started after the login env changed gets a server with that env; the old one ends with its last session", async () => {
     const t = setup({ shares: true, state: { turnMs: 60_000 } });
+    t.setLogin({ STARSHIP_SESSION_KEY: "a1" });
     const one = await t.send("A long job.");
     await until("the first session", () => t.store.message(one.id)!.launch!.session_ref);
-    t.setLogin({ LOGIN_ONLY: "rotated" });
+    // A prompt tool's new value per shell: still the same server.
+    t.setLogin({ STARSHIP_SESSION_KEY: "b2" });
+    const same = await t.send("A small job.");
+    await until("the second session", () => t.store.message(same.id)!.launch!.session_ref);
+    expect(t.fake.starts()).toHaveLength(1);
+    expect((await t.stopRoute(t.store.message(same.id)!.launch!.id))!.status).toBe(200);
+    t.setLogin({ ANTHROPIC_API_KEY: "sk-added" });
     const two = await t.send("Another job.");
-    await until("the second session", () => t.store.message(two.id)!.launch!.session_ref);
+    await until("the third session", () => t.store.message(two.id)!.launch!.session_ref);
     const [first, second] = t.fake.starts();
-    expect(first!.env.LOGIN_ONLY).toBe("from-login");
-    expect(second!.env.LOGIN_ONLY).toBe("rotated");
+    expect(first!.env.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(second!.env.ANTHROPIC_API_KEY).toBe("sk-added");
     expect(second!.env.PLANNOTATOR_INBOX_LAUNCHED_WATCH).not.toBe(first!.env.PLANNOTATOR_INBOX_LAUNCHED_WATCH);
     expect(t.fake.alive(first!.pid)).toBe(true);
     expect((await t.stopRoute(t.store.message(one.id)!.launch!.id))!.status).toBe(200);
     await until("the old server ended", () => !t.fake.alive(first!.pid));
     expect(t.fake.alive(second!.pid)).toBe(true);
+  }, 30_000);
+
+  test("a newer login env's server does not end the older one under a start still making its session there", async () => {
+    const t = setup({ shares: true, state: { sessionMs: 1_500, turnMs: 60_000 } });
+    const one = await t.send("A long job.");
+    await until("the first session being made", () => t.fake.http("POST", /^\/api\/session$/).length === 1 || null);
+    t.setLogin({ ANTHROPIC_API_KEY: "sk-added" });
+    const two = await t.send("Another job.");
+    await until("the second server", () => t.fake.starts()[1]);
+    await until("the first session", () => t.store.message(one.id)!.launch!.session_ref);
+    await until("the second session", () => t.store.message(two.id)!.launch!.session_ref);
+    expect(t.fake.alive(t.fake.starts()[0]!.pid)).toBe(true);
+    expect(t.store.message(one.id)!.launch!.error ?? null).toBeNull();
   }, 30_000);
 
   test("on the shared server, Open in Terminal lets that session go at once and the server runs on; the Inbox closing ends it", async () => {

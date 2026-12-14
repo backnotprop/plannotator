@@ -383,6 +383,8 @@ interface OpenCodeServer {
   hidden: string[];
   watchFile?: string;
   envKey?: string;
+  /** The shared server's session records, a start's too before OpenCode named its session. */
+  members?: Set<OpenCodeServer>;
   /** Set on a session that runs on the shared server: ending it only takes it off the watch list. */
   shared?: OpenCodeServer;
   hosts?: Map<string, OpenCodeServer>;
@@ -393,10 +395,15 @@ export const LET_GO_MS = 3_000;
 
 export const openCodeWatchListFile = (dataDir: string, id: string) => join(dataDir, "inbox", `opencode-sessions-${id}.json`);
 
-// The env a shared server was started with, as a key: a session started under another login env gets a new server.
-const VOLATILE_ENV = new Set(["_", "SHLVL", "PWD", "OLDPWD", "OPENCODE_PASSWORD", "OPENCODE_SERVER_PASSWORD"]);
+// What of the login env OpenCode runs on (where it finds things, its own settings, sign-ins): a session started
+// after one of these changed gets a new shared server. Not the whole env: a shell's prompt tools export new values each time.
+const keyName = (name: string) =>
+  name === "PATH" ||
+  name === "HOME" ||
+  /^(XDG|OPENCODE|AWS|AZURE|GOOGLE|GCP|VERTEX|ANTHROPIC|OPENAI|GEMINI|GROQ|MISTRAL|OPENROUTER|DEEPSEEK|XAI|CLOUDFLARE)_/.test(name) ||
+  /_(API_KEY|TOKEN|SECRET|CREDENTIALS?)$/.test(name);
 export const openCodeEnvKey = (env: Readonly<LaunchEnv>) =>
-  JSON.stringify(Object.entries(env).filter(([name]) => !VOLATILE_ENV.has(name)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+  JSON.stringify(Object.entries(env).filter(([name]) => keyName(name) && name !== "OPENCODE_PASSWORD" && name !== "OPENCODE_SERVER_PASSWORD").sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 
 /** A turn's start and its ends: no tool of the turn before is still open. */
 const TURN_EDGES = new Set<unknown>(["session.execution.started", "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"]);
@@ -619,8 +626,14 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
   // The current shared server; one started with an older login env keeps its sessions until they end.
   let shared: OpenCodeServer | null = null;
   let sharing: { key: string; result: Promise<SpawnResult> } | null = null;
+  let wanted: string | null = null;
   const sharesNow = () => installedOpenCodePlugin(cacheHome())?.shares === true;
   const liveHosts = (server: OpenCodeServer) => [...server.hosts!.values()].filter((h) => !h.exited);
+  const listDir = join(ctx.dataDir, "inbox");
+  // Lists of servers an earlier Inbox ran.
+  try {
+    for (const name of readdirSync(listDir)) if (/^opencode-sessions-[0-9a-f]+\.json/.test(name)) rmSync(join(listDir, name), { force: true });
+  } catch {}
   const writeWatchList = (server: OpenCodeServer) => {
     const file = server.watchFile!;
     const sessions = server.exited ? [] : liveHosts(server).flatMap((h) => (h.session ? [h.session] : []));
@@ -634,11 +647,12 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     }
   };
   const retireIfIdle = (server: OpenCodeServer) => {
-    if (server !== shared && !server.exited && liveHosts(server).length === 0) void end(server, "close");
+    if (server !== shared && !server.exited && server.members!.size === 0) void end(server, "close");
   };
   const sharedServer = async (login: Readonly<LaunchEnv>): Promise<SpawnResult> => {
     const base = openCodeSpawnEnv(login.PATH ? login : ((await ctx.environment()).env as LaunchEnv), dataDirArg(), null, "");
     const key = openCodeEnvKey(base);
+    wanted = key;
     if (shared && !shared.exited && shared.envKey === key) return { ok: true, server: shared };
     if (sharing?.key === key) return sharing.result;
     const result = (async (): Promise<SpawnResult> => {
@@ -649,14 +663,18 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       const env = openCodeSpawnEnv(login.PATH ? login : ((await ctx.environment()).env as LaunchEnv), dataDirArg(), null, password, watchFile);
       const started = await boot({ launchId: "", folder: ctx.homeDir, cwd: ctx.homeDir, session: null, env, password, path, log: ctx.log, prepare: (server) => {
         server.hosts = new Map();
+        server.members = new Set();
         server.watchFile = watchFile;
         server.envKey = key;
         writeWatchList(server);
       } });
-      if (!started.ok) return started;
+      if (!started.ok) {
+        for (const file of [watchFile, openCodeWatchSeenFile(watchFile)]) rmSync(file, { force: true });
+        return started;
+      }
       const server = started.server;
       void server.ended.then((code) => {
-        for (const h of server.hosts!.values()) {
+        for (const h of server.members!) {
           if (h.exited) continue;
           h.ending ??= server.ending;
           h.exited = true;
@@ -670,9 +688,12 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
         threads?.onChange();
       });
       if (server.exited) return started;
-      const old = shared;
-      shared = server;
-      if (old) retireIfIdle(old);
+      // Two boots under different envs: the newest env's is the one later starts use.
+      if (!shared || shared.exited || key === wanted) {
+        const old = shared;
+        shared = server;
+        if (old) retireIfIdle(old);
+      }
       return started;
     })().finally(() => {
       if (sharing?.result === result) sharing = null;
@@ -698,6 +719,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     let release!: (code: number) => void;
     const ended = new Promise<number>((done) => (release = done));
     const h: OpenCodeServer = { launchId: launch.id, folder: launch.folder, session, proc: server.proc, url: server.url, auth: server.auth, exited: false, exitCode: null, ending: null, busySince: null, openTools: new Set(), itemsSince: Date.now(), stderr: "", ended, events: server.events, hidden: server.hidden, shared: server, release };
+    if (!server.exited) server.members!.add(h);
     if (session) register(h);
     return h;
   };
@@ -723,6 +745,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     h.exitCode = 0;
     h.busySince = null;
     permissions?.processEnded(h);
+    server.members!.delete(h);
     if (h.session && server.hosts!.get(h.session) === h) server.hosts!.delete(h.session);
     writeWatchList(server);
     h.release?.(0);
@@ -1104,6 +1127,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
         if (mark.cancel) return nothing("cancelled during the restart: nothing started");
         const sharing = sharesNow();
         const result = sharing ? await sharedServer(login) : await spawnServer(launch, session, login, () => mark.cancel !== null);
+        if (sharing && result.ok && mark.cancel) retireIfIdle(result.server);
         if (sharing && result.ok && !mark.cancel) {
           hostOn(result.server, launch, session);
           ctx.startLog(launch.id, `session ${session} on the shared opencode serve at ${result.server.url}`);

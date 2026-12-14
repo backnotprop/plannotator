@@ -75,7 +75,7 @@ if (args[0] !== "serve") { log({ event: "cli", argv: args }); process.exit(0); }
 
 const port = Number(args[args.indexOf("--port") + 1]);
 const env = {};
-for (const name of ["HOME", "PLANNOTATOR_DATA_DIR", "PLANNOTATOR_INBOX_TOOL", "PLANNOTATOR_INBOX_LAUNCHED", "PLANNOTATOR_INBOX_LAUNCHED_SESSION", "PLANNOTATOR_INBOX_LAUNCHED_WATCH", "LOGIN_ONLY", "OPENCODE"]) if (process.env[name] !== undefined) env[name] = process.env[name];
+for (const name of ["HOME", "PLANNOTATOR_DATA_DIR", "PLANNOTATOR_INBOX_TOOL", "PLANNOTATOR_INBOX_LAUNCHED", "PLANNOTATOR_INBOX_LAUNCHED_SESSION", "PLANNOTATOR_INBOX_LAUNCHED_WATCH", "LOGIN_ONLY", "OPENCODE", "ANTHROPIC_API_KEY"]) if (process.env[name] !== undefined) env[name] = process.env[name];
 // A server the Inbox starts only to read OpenCode's lists (no PLANNOTATOR_* name): "list", never a session's "start".
 log({ event: process.env.PLANNOTATOR_INBOX_LAUNCHED === undefined ? "list" : "start", argv: args, cwd: process.cwd(), env });
 // As a real OpenCode serve: no model, no agent and no plugin listed until its plugins have loaded (loadMs after start).
