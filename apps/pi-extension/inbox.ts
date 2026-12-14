@@ -574,8 +574,13 @@ export function registerPiInbox(
 	/** How many times Oh My Pi dropped each reply's message before a turn (`dropped` in `send`). */
 	const laterTries = new Map<string, number>();
 	const prompts = new PiTerminalPrompts();
+	/** How a wake's first line ends, from its id on: the reply's own, or, for several that go in as one turn, the newest one's. */
+	const wakeEnds = (text: string): string => {
+		const firstLine = text.split("\n", 1)[0]!;
+		return firstLine.slice(Math.max(firstLine.lastIndexOf("("), 0));
+	};
 	/** The wake waiting to show up as a user message in the session. */
-	let waiting: { id: string; resolve: () => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> } | null = null;
+	let waiting: { id: string; ends: string; resolve: () => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> } | null = null;
 
 	const endWaiting = (error?: Error) => {
 		const entry = waiting;
@@ -611,7 +616,7 @@ export function registerPiInbox(
 				if (deliverAs === "steer" && current && isCtxAlive(current)) takeOutOfEditor(current, text);
 				endWaiting(new Error("the message did not reach the session"));
 			};
-			waiting = { id: command.id, resolve, reject, timer: setTimeout(watchdog, DELIVERY_WATCHDOG_MS) };
+			waiting = { id: command.id, ends: wakeEnds(text), resolve, reject, timer: setTimeout(watchdog, DELIVERY_WATCHDOG_MS) };
 			const failed = (error: unknown) => {
 				if (waiting?.id === command.id) endWaiting(error instanceof Error ? error : new Error(String(error)));
 			};
@@ -872,7 +877,7 @@ export function registerPiInbox(
 		const message = event?.message as { role?: string; content?: unknown } | undefined;
 		if (message?.role !== "user" || !waiting) return;
 		const firstLine = userText(message).split("\n", 1)[0] ?? "";
-		if (firstLine.startsWith("Plannotator Inbox: ") && firstLine.endsWith(`(${waiting.id})`)) {
+		if (firstLine.startsWith("Plannotator Inbox: ") && firstLine.endsWith(waiting.ends)) {
 			laterTries.delete(waiting.id);
 			endWaiting();
 		}

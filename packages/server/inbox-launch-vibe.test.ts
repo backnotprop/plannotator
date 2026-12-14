@@ -277,6 +277,26 @@ describe("Mistral Vibe through the launch engine, against the fake vibe-acp", ()
     expect((await afterTurn(t, root)).notes).toHaveLength(1);
   });
 
+  test("Try again on a failed turn that took several messages sends all of them again, as one turn", async () => {
+    const t = setup({ state: { turnMs: 1_500 } });
+    const root = await t.send("Do it.");
+    await until("the first turn", () => t.rpc("session/prompt").length === 1);
+    t.store.sendReply(root.id, { words: "Use Parquet.", idempotency_key: "again-1" });
+    const last = t.store.sendReply(root.id, { words: "No, use CSV.", idempotency_key: "again-2" }).reply!;
+    t.fake.set({ failTurn: "Rate limit exceeded." });
+    await until("the failed turn", async () => t.store.message(last.id)!.delivery && (await afterTurn(t, root)).run?.state === "failed");
+    t.fake.set({});
+    const before = t.rpc("session/prompt").length;
+    expect((await t.retryRoute(t.store.message(root.id)!.launch!.id))!.status).toBe(200);
+    await until("it went in again", () => t.rpc("session/prompt").length > before);
+    const again = JSON.stringify(t.rpc("session/prompt").slice(before));
+    expect(again).toContain("Use Parquet.");
+    expect(again).toContain("No, use CSV.");
+    expect(again).not.toContain("Do it.");
+    await Bun.sleep(500);
+    expect(t.rpc("session/prompt")).toHaveLength(before + 1);
+  });
+
   test("a refusal is \"couldn't answer\" with its own note only, never a second one, and no Try again: a press sends nothing", async () => {
     const t = setup({ state: { stopReason: "refusal" } });
     const root = await t.send("Do it.");

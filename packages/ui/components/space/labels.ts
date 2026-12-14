@@ -1,3 +1,4 @@
+import type { SpaceFileKind } from "./marks";
 import type { SpaceStepStatus } from "./types";
 
 /** Every word the space panel draws itself; a host passes its own through `labels`. */
@@ -16,7 +17,31 @@ export interface SpaceLabels {
   readonly offline: string;
   readonly workingOn: (step: string) => string;
   readonly quietFor: (minutes: number) => string;
+  readonly closeTab: (tab: string) => string;
+  readonly thread: string;
+  readonly decisions: string;
+  /** "1 question for you": a list draws as separate runs of text. */
+  readonly questions: (count: number, forYou: boolean) => string | readonly string[];
+  /** Between the questions and "10 new". */
+  readonly separator: string;
+  readonly decisionCount: (count: number, today: number) => string | readonly string[];
+  readonly keyFiles: string;
+  readonly artifacts: string;
+  readonly links: string;
+  readonly showAll: (count: number) => string;
+  readonly openComments: (count: number) => string;
+  /** The word on an artifact with no picture. */
+  readonly fileKinds: Readonly<Record<SpaceFileKind, string>>;
+  readonly linkMenu: (link: string) => string;
+  readonly copyLink: string;
+  readonly removeLink: string;
+  /** Adding or removing a link failed with no reason given. */
+  readonly linkFailed: string;
+  readonly addLink: string;
+  readonly addLinkHelp: string;
 }
+
+const count = new Intl.NumberFormat();
 
 export const defaultSpaceLabels: SpaceLabels = {
   keyDecisions: "Key decisions",
@@ -40,10 +65,33 @@ export const defaultSpaceLabels: SpaceLabels = {
   workingOn: (step) => `Working on ${step}`,
   quietFor: (minutes) =>
     minutes < 60 ? `Quiet for ${String(minutes)} min` : `Quiet for ${String(Math.floor(minutes / 60))} h`,
+  closeTab: (tab) => `Close ${tab}`,
+  thread: "Thread",
+  decisions: "Decisions",
+  questions: (n, forYou) => {
+    const asked = `${count.format(n)} ${n === 1 ? "question" : "questions"}`;
+
+    return forYou ? [asked, " for you"] : asked;
+  },
+  separator: "· ",
+  decisionCount: (n, today) => (today > 0 ? [count.format(n), ` · ${count.format(today)} new today`] : count.format(n)),
+  keyFiles: "Key files",
+  artifacts: "Artifacts",
+  links: "Links",
+  showAll: (n) => `Show all ${String(n)}`,
+  openComments: (n) => `${String(n)} open ${n === 1 ? "comment" : "comments"}`,
+  fileKinds: { markdown: "Markdown", html: "HTML", code: "Code", image: "Image", video: "Video", pdf: "PDF", other: "File" },
+  linkMenu: (link) => `More for ${link}`,
+  copyLink: "Copy link",
+  removeLink: "Remove link",
+  linkFailed: "That didn’t work. Try again.",
+  addLink: "Add link",
+  addLinkHelp: "Add a link to a pull request, issue or ticket",
 };
 
-export type SpaceLabelsInput = Partial<Omit<SpaceLabels, "stepStatus">> & {
+export type SpaceLabelsInput = Partial<Omit<SpaceLabels, "stepStatus" | "fileKinds">> & {
   readonly stepStatus?: Partial<Record<SpaceStepStatus, string>> | undefined;
+  readonly fileKinds?: Partial<Record<SpaceFileKind, string>> | undefined;
 };
 
 const defined = <T extends object>(values: T | undefined) =>
@@ -56,4 +104,5 @@ export const spaceLabels = (labels: SpaceLabelsInput | undefined): SpaceLabels =
         ...defaultSpaceLabels,
         ...defined(labels),
         stepStatus: { ...defaultSpaceLabels.stepStatus, ...defined(labels.stepStatus) },
+        fileKinds: { ...defaultSpaceLabels.fileKinds, ...defined(labels.fileKinds) },
       };

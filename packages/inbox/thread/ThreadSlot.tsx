@@ -115,7 +115,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
           onClose={onClose}
         />
       )}
-      {threadId && thread && ready && withCoordinator({ thread, phone, open: (id) => go({ page: 'inbox', project: null, thread: id }) }, (
+      {threadId && thread && ready && withCoordinator({ thread, phone, host, open: (id) => go({ page: 'inbox', project: null, thread: id }) }, (
         <ThreadPane
           notice={
             <>

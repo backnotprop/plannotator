@@ -4,7 +4,19 @@
  * the store's records, so nothing of it streams to a linked computer. Fields are only ever added.
  */
 
+import type { InboxRun } from "@plannotator/core/inbox-types";
 import type { CoordinatorNotRunning } from "./coordinator-wake";
+
+/** The agent the person picked for a coordinator that has not taken its chat yet (server inbox-coordinator-switch.ts). */
+export interface InboxCoordinatorSwitching {
+  message_id: string;
+  launch_id: string;
+  /** The agent's host id. */
+  agent: string;
+  /** Its start failed: the person presses its own Try again, picks again, or leaves the coordinator as it is. */
+  over: boolean;
+  run: InboxRun | null;
+}
 
 /**
  * The Inbox's last wake of a coordinator whose session had ended (coordinator-wake.ts): when, and what it was for (the
@@ -82,7 +94,7 @@ export interface InboxCoordinatorSettings {
   looks_after: "all" | string[];
 }
 
-export type InboxCoordinatorActivityKind = "started" | "adopted" | "released" | "done" | "status" | "flagged" | "told" | "woke" | "summary" | "note" | "stopped" | "restarted";
+export type InboxCoordinatorActivityKind = "started" | "adopted" | "released" | "done" | "status" | "flagged" | "told" | "woke" | "summary" | "note" | "stopped" | "restarted" | "switched";
 
 /** One line of what the coordinator did. Appended only; the oldest fall off past `COORDINATOR_CAPS.activity`. */
 export interface InboxCoordinatorActivity {
@@ -90,6 +102,14 @@ export interface InboxCoordinatorActivity {
   thread_id: string | null;
   text: string;
   at: string;
+}
+
+/** A request in the coordinator chat. Several requests can point to one message. */
+export interface InboxCoordinatorAsk {
+  key: string;
+  message_id: string;
+  name: string;
+  state: "in-progress" | "open" | "complete";
 }
 
 export interface InboxCoordinator {
@@ -100,6 +120,8 @@ export interface InboxCoordinator {
   /** The person's name for it; null reads as the chat's thread name. */
   name: string | null;
   managed: InboxCoordinatorThread[];
+  /** Independent of worker lifetimes, in the order the coordinator logged them. */
+  asks?: InboxCoordinatorAsk[];
   created_at: string;
   ended_at?: string | null;
   /** The coordinator's "since you were last here" lines, and when it wrote them. */
@@ -136,6 +158,10 @@ export interface InboxCoordinator {
    * `store.threadOwner`), launched by the Inbox or not; the window draws its face. Absent: none, or an older Inbox.
    */
   chat_agent?: { session: string; host: string | null };
+  /** On `GET /api/inbox/coordinators` only (never stored): a switch its new agent has not taken yet. Absent: none, or an older Inbox. */
+  switching?: InboxCoordinatorSwitching;
+  /** The chat's newest switch that was settled (its note), so it is settled once, over a restart too. */
+  switched?: { message_id: string; at: string };
   /** The reminders it set (`remind`), oldest first; one is gone once it fires or is forgotten. */
   reminders?: InboxCoordinatorReminder[];
   /** When the Inbox's watch last woke it with a note or a digest, and when the last digest went (over a restart, the 15-minute gap holds and a digest says since when). */

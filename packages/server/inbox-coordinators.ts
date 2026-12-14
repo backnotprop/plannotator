@@ -20,6 +20,7 @@ import type {
   CoordinatorWakeStreak,
   CoordinatorWoke,
   InboxCoordinator,
+  InboxCoordinatorAsk,
   InboxCoordinatorActivity,
   InboxCoordinatorFlag,
   InboxCoordinatorReminder,
@@ -28,6 +29,7 @@ import type {
 } from "@plannotator/shared/inbox/coordinator-types";
 import { addRefusal, isLiveEntry, makeRefusal, type CoordinatorRefusal } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, COORDINATOR_ACTIVITY_KINDS, COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, passOf, settingsOf } from "@plannotator/shared/inbox/coordinator-fields";
+import { coordinatorAsksOf } from "@plannotator/shared/inbox/coordinator-asks";
 import { boundedCleared, clearedOf, clearedStillIn, withCleared } from "@plannotator/shared/inbox/coordinator-cleared";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 
@@ -64,6 +66,8 @@ export interface InboxCoordinatorStore {
   // The coordinator's parts: its commands' route (inbox-coordinator-agent.ts) calls these.
   /** A held thread's status line; null clears it. Null answer: it does not hold the thread (live or done). Cut at its cap. */
   setStatusLine(id: string, threadId: string, text: string | null, now?: Date): InboxCoordinatorThread | null;
+  /** Record a request or update its state and short name, preserving its position and source. */
+  setAsk(id: string, ask: InboxCoordinatorAsk): InboxCoordinatorAsk;
   /** The summary; null clears it. Cut at its caps. */
   setSummary(id: string, text: string | null, now?: Date): InboxCoordinator;
   /** Flags a question in a held thread (again: its words change and the person's answer is cleared). Past the cap of flags waiting on the person a new one is refused (`flags_full`); past the total, the oldest answered ones fall off, never a waiting one. */
@@ -87,6 +91,8 @@ export interface InboxCoordinatorStore {
   setEnded(id: string, ended: readonly { thread_id: string; ended: { key: string; at: string } }[]): void;
   /** When the watch woke it (`wake_at`), when its last digest went (`digest_at`), its last wake of an ended session (`woke`, null: none). Nothing for an ended coordinator. */
   setWatched(id: string, watched: { wake_at?: string; digest_at?: string; woke?: CoordinatorWoke | null; streak?: CoordinatorWakeStreak | null }): void;
+  /** Its chat went to another agent (inbox-coordinator-switch.ts): the note that moved it and a line of activity; what was the former agent's (its wakes of an ended session, a pass under way) goes. */
+  setSwitched(id: string, switched: { message_id: string; text: string }, now?: Date): void;
   /** Its reminders (`remind`): adds one (the caller checks the caps); takes away the named ones (a fired one too). Nothing for an ended coordinator. */
   addReminder(id: string, reminder: Omit<InboxCoordinatorReminder, "id" | "created_at">, now?: Date): InboxCoordinatorReminder | null;
   forgetReminders(id: string, ids: readonly string[]): string[];
@@ -226,12 +232,13 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
   const c = value as Partial<InboxCoordinator> | null;
   if (!c || typeof c !== "object" || !isText(c.id) || !isText(c.thread_id) || !isText(c.created_at) || !Array.isArray(c.managed)) return null;
   if (!isOptionalText(c.name) || !isOptionalText(c.ended_at)) return null;
-  const { ended_at, summary: rawSummary, cleared: rawCleared, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, pass: rawPass, reminders: rawReminders, watched: rawWatched, ...rest } = c;
+  const { ended_at, asks: rawAsks, summary: rawSummary, cleared: rawCleared, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, pass: rawPass, reminders: rawReminders, watched: rawWatched, ...rest } = c;
   const woke = rawWatched && typeof rawWatched === "object" ? wokeOf(rawWatched.woke) : null;
   const streak = rawWatched && typeof rawWatched === "object" ? streakOf(rawWatched.streak) : null;
   const watched = rawWatched && typeof rawWatched === "object" ? { ...(isText(rawWatched.wake_at) ? { wake_at: rawWatched.wake_at } : {}), ...(isText(rawWatched.digest_at) ? { digest_at: rawWatched.digest_at } : {}), ...(woke ? { woke } : {}), ...(streak ? { streak } : {}) } : {};
   const reminders =Array.isArray(rawReminders) ? rawReminders.map(reminderOf).filter((r): r is InboxCoordinatorReminder => r !== null).slice(-COORDINATOR_REMINDERS_MAX) : [];
   const pass = passOf(rawPass);
+  const asks = coordinatorAsksOf(rawAsks);
   const summary = stampedOf(rawSummary, (t) => cleanLines(t, COORDINATOR_CAPS.summary, COORDINATOR_CAPS.summary_lines));
   const cleared = clearedOf(rawCleared, summary);
   const instructions = stampedOf(rawInstructions, (t) => cleanLines(t, COORDINATOR_CAPS.instructions));
@@ -245,6 +252,7 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
     managed: c.managed.map(entryOf).filter((e): e is InboxCoordinatorThread => e !== null),
     created_at: c.created_at,
     ...(ended_at ? { ended_at } : {}),
+    ...(asks.length ? { asks } : {}),
     ...(summary ? { summary } : {}),
     ...(cleared.length ? { cleared } : {}),
     ...(instructions ? { instructions } : {}),
@@ -428,6 +436,19 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       save();
       return structuredClone(entry);
     },
+    setAsk(id, ask) {
+      const c = live(id);
+      const asks = c.asks ??= [];
+      const current = asks.find((item) => item.key === ask.key);
+      if (current) {
+        if (current.message_id !== ask.message_id) throw new InboxError("validation_error", "This key already points to another message. Use a different key.");
+        if (current.name === ask.name && current.state === ask.state) return { ...current };
+        current.name = ask.name;
+        current.state = ask.state;
+      } else asks.push({ ...ask });
+      save();
+      return { ...ask };
+    },
     setSummary(id, text, now = new Date()) {
       const c = live(id);
       const clean = cleanLines(text, COORDINATOR_CAPS.summary, COORDINATOR_CAPS.summary_lines);
@@ -531,6 +552,18 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       if (!next.woke) delete next.woke;
       if (!next.streak) delete next.streak;
       c.watched = next;
+      save();
+    },
+    setSwitched(id, { message_id, text }, now = new Date()) {
+      const c = live(id);
+      const at = now.toISOString();
+      c.switched = { message_id, at };
+      if (c.watched) {
+        const { woke: _woke, streak: _streak, ...watched } = c.watched;
+        c.watched = watched;
+      }
+      if (c.pass && !c.pass.ended_at) c.pass = { ...c.pass, ended_at: c.pass.last_ended_at ?? at };
+      c.activity = [...(c.activity ?? []), { kind: "switched" as const, thread_id: null, text: cleanLine(text, COORDINATOR_CAPS.activity_text) ?? text, at }].slice(-COORDINATOR_CAPS.activity);
       save();
     },
     addReminder(id, input, now = new Date()) {

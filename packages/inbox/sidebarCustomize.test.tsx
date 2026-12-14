@@ -32,10 +32,10 @@ const { setInboxAgents } = await import('./agentsList');
 const stored = new Map<string, string>();
 const saves: unknown[] = [];
 /**
- * The cookie while Plans and Grid are off (they are, here): their rows are left out (sidebarLayout.ts); the save sends
+ * The cookie while Grid is off (it is, here): its row is left out (sidebarLayout.ts); the save sends
  * the layout whole. Grid's cookie once it is on: grid/gridPage.test.tsx.
  */
-const COOKIE_DEFAULT = { ...INBOX_SIDEBAR_DEFAULT, top: INBOX_SIDEBAR_DEFAULT.top.filter((id) => id !== 'plans' && id !== 'grid') };
+const COOKIE_DEFAULT = { ...INBOX_SIDEBAR_DEFAULT, top: INBOX_SIDEBAR_DEFAULT.top.filter((id) => id !== 'grid') };
 let serverRev = 0;
 const realFetch = globalThis.fetch;
 let root: Root | null = null;
@@ -193,7 +193,7 @@ test.skipIf(!hasDom)('"Customize sidebar…" opens the panel, its focus on the t
 });
 
 test.skipIf(!hasDom)('Routines on: the window\'s panel lists the Routines row the sidebar draws, with its switch; off, neither has it', async () => {
-  const panelItems = (scheduled: boolean) => customizerDrawnItems({ board: true, plans: false, grid: false, scheduled, reviews: false, usage: false, phone: false });
+  const panelItems = (scheduled: boolean) => customizerDrawnItems({ board: true, grid: false, scheduled, reviews: false, usage: false, phone: false });
   draw({ onScheduled: noop }, panelItems(true));
   await act(async () => openSidebarCustomizer(null));
   expect(item('scheduled')).not.toBeNull();
