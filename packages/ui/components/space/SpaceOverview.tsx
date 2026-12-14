@@ -1,5 +1,6 @@
 import { Menu } from "@base-ui/react/menu";
-import { type ReactNode, useState } from "react";
+import { type MouseEvent, type ReactNode, useRef, useState } from "react";
+import { HostTitle } from "../HostTitle";
 import { type SpaceLabels, type SpaceLabelsInput, spaceLabels } from "./labels";
 import { type SpaceFileKind, SpaceFileIcon } from "./marks";
 import { Pierre } from "./pierre";
@@ -67,7 +68,19 @@ export interface SpaceLinkActions {
   readonly onRemove: (url: string) => Promise<string | undefined>;
   /** The add field took focus: load what adding needs. */
   readonly onFocusAdd?: (() => void) | undefined;
+  /** Opens a link the host's way; without it a link opens in a new tab. */
+  readonly onOpen?: ((url: string) => void) | undefined;
+  /** Copies a link the host's way; without it the page's clipboard. */
+  readonly onCopy?: ((url: string) => void) | undefined;
 }
+
+const readOnly: SpaceLinkActions = {
+  signedIn: false,
+  canAdd: false,
+  canRemove: false,
+  onAdd: async () => ({ error: "" }),
+  onRemove: async () => undefined,
+};
 
 const count = new Intl.NumberFormat();
 const firstRows = 48;
@@ -119,22 +132,23 @@ export const SpaceFileCard = ({
   /** A fixed width (264px) rather than its column's. */
   fixed?: boolean | undefined;
 }) => (
-  <button type="button" className="pn-space-file-card" data-fixed={fixed ? "" : undefined} onClick={onOpen} title={file.path}>
-    <span className="pn-space-file-box">
-      <SpaceFileIcon path={file.path} kind={file.kind} size={16} />
-    </span>
-    <span className="pn-space-file-text">
-      <span className="pn-space-file-name">{file.path.split("/").at(-1) ?? file.path}</span>
-      <span className="pn-space-file-sub">{file.subtitle}</span>
-    </span>
-  </button>
+  <HostTitle title={file.path}>
+    <button type="button" className="pn-space-file-card" data-fixed={fixed ? "" : undefined} onClick={onOpen}>
+      <span className="pn-space-file-box">
+        <SpaceFileIcon path={file.path} kind={file.kind} size={16} />
+      </span>
+      <span className="pn-space-file-text">
+        <span className="pn-space-file-name">{file.path.split("/").at(-1) ?? file.path}</span>
+        <span className="pn-space-file-sub">{file.subtitle}</span>
+      </span>
+    </button>
+  </HostTitle>
 );
 
-const Picture = ({ src }: { src: string }) => {
-  const [failed, setFailed] = useState(false);
+const Picture = ({ src, onFail }: { src: string; onFail: () => void }) => {
   const [ready, setReady] = useState(false);
 
-  return failed ? null : (
+  return (
     <img
       src={src}
       alt=""
@@ -146,20 +160,37 @@ const Picture = ({ src }: { src: string }) => {
       onLoad={() => {
         setReady(true);
       }}
-      onError={() => {
-        setFailed(true);
-      }}
+      onError={onFail}
     />
   );
 };
 
+const DocFace = ({ path, kind, label, labels }: { path: string; kind: SpaceFileKind; label: string | undefined; labels: SpaceLabels }) => (
+  <span className="pn-space-art-doc">
+    <span className="pn-space-art-doc-box">
+      <SpaceFileIcon path={path} kind={kind} size={16} />
+    </span>
+    <span className="pn-space-art-doc-word">
+      {/\.pdf$/iu.test(path) ? labels.fileKinds.pdf : (label ?? labels.fileKinds[kind])}
+    </span>
+  </span>
+);
+
 const Face = ({ artifact, labels }: { artifact: SpaceArtifact; labels: SpaceLabels }) => {
+  const [failed, setFailed] = useState(false);
   const { face } = artifact;
+  const fail = () => {
+    setFailed(true);
+  };
+
+  if (face.type === "file") return <DocFace path={artifact.path} kind={face.kind} label={face.label} labels={labels} />;
+
+  if (failed) return <DocFace path={artifact.path} kind={face.type} label={undefined} labels={labels} />;
 
   if (face.type === "video")
     return (
       <>
-        {face.poster !== undefined && <Picture src={face.poster} />}
+        {face.poster !== undefined && <Picture src={face.poster} onFail={fail} />}
         <span className="pn-space-art-play">
           <span>
             <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
@@ -170,18 +201,7 @@ const Face = ({ artifact, labels }: { artifact: SpaceArtifact; labels: SpaceLabe
       </>
     );
 
-  if (face.type === "image") return face.src === undefined ? null : <Picture src={face.src} />;
-
-  return (
-    <span className="pn-space-art-doc">
-      <span className="pn-space-art-doc-box">
-        <SpaceFileIcon path={artifact.path} kind={face.kind} size={16} />
-      </span>
-      <span className="pn-space-art-doc-word">
-        {/\.pdf$/iu.test(artifact.path) ? labels.fileKinds.pdf : (face.label ?? labels.fileKinds[face.kind])}
-      </span>
-    </span>
-  );
+  return face.src === undefined ? null : <Picture src={face.src} onFail={fail} />;
 };
 
 const Artifacts = ({
@@ -196,35 +216,38 @@ const Artifacts = ({
   onWarm: (() => void) | undefined;
 }) => {
   const [all, setAll] = useState(false);
+  const grid = useRef<HTMLUListElement>(null);
   const shown = all || items.length <= capAbove ? items : items.slice(0, firstRows);
 
   return (
     <div className="pn-space-arts">
-      <ul className="pn-space-arts-grid">
+      <ul ref={grid} className="pn-space-arts-grid">
         {shown.map((item) => (
           <li key={item.id} className="pn-space-art">
-            <button
-              type="button"
-              title={item.path}
-              className="pn-space-art-open"
-              onPointerDown={onWarm}
-              onClick={(event) => {
-                onOpen(item.id, event.currentTarget);
-              }}
-            >
-              <span className="pn-space-art-face">
-                <Face artifact={item} labels={labels} />
-                {item.comments > 0 && (
-                  <span aria-label={labels.openComments(item.comments)} className="pn-space-art-badge">
-                    <span className="pn-space-mark" data-tone="icon">
-                      <Pierre name="CommentSolid10" />
+            <HostTitle title={item.path}>
+              <button
+                type="button"
+                className="pn-space-art-open"
+                onPointerDown={onWarm}
+                onClick={(event) => {
+                  onOpen(item.id, event.currentTarget);
+                }}
+              >
+                <span className="pn-space-art-face">
+                  <Face artifact={item} labels={labels} />
+                  {item.comments > 0 && (
+                    <span className="pn-space-art-badge">
+                      <span className="pn-space-mark" data-tone="icon">
+                        <Pierre name="CommentSolid10" />
+                      </span>
+                      <span aria-hidden>{item.comments}</span>
+                      <span className="pn-space-sr">{labels.openComments(item.comments)}</span>
                     </span>
-                    {item.comments}
-                  </span>
-                )}
-              </span>
-              <span className="pn-space-art-name">{item.name}</span>
-            </button>
+                  )}
+                </span>
+                <span className="pn-space-art-name">{item.name}</span>
+              </button>
+            </HostTitle>
           </li>
         ))}
       </ul>
@@ -234,6 +257,9 @@ const Artifacts = ({
           className="pn-space-show-all"
           onClick={() => {
             setAll(true);
+            requestAnimationFrame(() => {
+              grid.current?.children[firstRows]?.querySelector("button")?.focus();
+            });
           }}
         >
           {labels.showAll(items.length)}
@@ -266,21 +292,31 @@ export const RefIcon = ({ provider }: { provider: string }) => {
 
   if (provider === "gitlab" || provider === "bitbucket")
     return (
-      <span className="pn-space-ref-platform">
-        {provider === "gitlab" ? <GitLabMark /> : <BitbucketMark />}
-      </span>
+      <span className="pn-space-ref-platform">{provider === "gitlab" ? <GitLabMark /> : <BitbucketMark />}</span>
     );
 
   return <Pierre name="Link16" className="pn-space-ref-icon" />;
 };
 
+const copy = (url: string) => {
+  try {
+    void navigator.clipboard.writeText(url).catch(() => undefined);
+  } catch {
+    // No clipboard here (an insecure page): nothing to copy to.
+  }
+};
+
 const RowMenu = ({
   link,
   labels,
+  container,
+  onCopy,
   onRemove,
 }: {
   link: SpaceLink;
   labels: SpaceLabels;
+  container: HTMLElement | null | undefined;
+  onCopy: (() => void) | undefined;
   onRemove: (() => void) | undefined;
 }) => (
   <span className="pn-space-link-more">
@@ -290,13 +326,14 @@ const RowMenu = ({
           <Pierre name="EllipsisSolid16" />
         </span>
       </Menu.Trigger>
-      <Menu.Portal>
+      <Menu.Portal container={container}>
         <Menu.Positioner side="bottom" align="end" sideOffset={4} className="pn-space-positioner">
           <Menu.Popup className="pn-space-link-menu">
             <Menu.Item
               className="pn-space-link-menu-item"
               onClick={() => {
-                void navigator.clipboard.writeText(link.url);
+                if (onCopy === undefined) copy(link.url);
+                else onCopy();
               }}
             >
               {labels.copyLink}
@@ -317,127 +354,195 @@ const Links = ({
   links,
   actions,
   labels,
+  container,
 }: {
   links: readonly SpaceLink[];
   actions: SpaceLinkActions;
   labels: SpaceLabels;
+  container: HTMLElement | null | undefined;
 }) => {
   const [text, setText] = useState("");
   const [error, setError] = useState<string>();
+  const typed = useRef("");
+  const busy = useRef(false);
+
+  const type = (value: string) => {
+    typed.current = value;
+    setText(value);
+  };
 
   const add = async () => {
     const pasted = text.trim();
 
-    if (pasted === "") return;
+    if (pasted === "" || busy.current) return;
 
-    const result = await actions.onAdd(pasted);
+    busy.current = true;
 
-    if ("error" in result) {
-      setError(result.error);
+    try {
+      const result = await actions.onAdd(pasted);
 
-      return;
-    }
+      if ("error" in result) {
+        setError(result.error);
 
-    setText("");
-    setError(undefined);
+        return;
+      }
 
-    const failed = await result.sent;
+      type("");
+      setError(undefined);
 
-    if (failed !== undefined) {
-      setText(pasted);
-      setError(failed);
+      const failed = await result.sent;
+
+      if (failed !== undefined) {
+        if (typed.current === "") type(pasted);
+
+        setError(failed);
+      }
+    } catch {
+      setError(labels.linkFailed);
+    } finally {
+      busy.current = false;
     }
   };
 
+  const remove = (url: string) => {
+    setError(undefined);
+
+    actions.onRemove(url).then(
+      (failed) => {
+        if (failed !== undefined) setError(failed);
+      },
+      () => {
+        setError(labels.linkFailed);
+      },
+    );
+  };
+
+  const open =
+    actions.onOpen === undefined
+      ? undefined
+      : (event: MouseEvent<HTMLAnchorElement>, url: string) => {
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+
+          event.preventDefault();
+          actions.onOpen?.(url);
+        };
+
+  const alert =
+    error === undefined ? null : (
+      <HostTitle title={error}>
+        <span role="alert" className="pn-space-link-error">
+          {error}
+        </span>
+      </HostTitle>
+    );
+
   return (
-    <div className="pn-space-links">
-      {links.map((link) => (
-        <div key={link.url} className="pn-space-link-row">
-          <a
-            href={link.url}
-            target="_blank"
-            rel="noreferrer"
-            title={link.url}
-            className="pn-space-link-open"
-            data-menu={actions.signedIn ? "" : undefined}
-          >
-            <RefIcon provider={link.provider} />
-            <span className="pn-space-link-text">
-              <span className="pn-space-link-key">{link.key}</span>
-              {link.title !== undefined && link.title !== "" && <span className="pn-space-link-title"> {link.title}</span>}
-            </span>
-            <span className="pn-space-link-meta">{link.meta}</span>
-          </a>
-          {actions.signedIn && (
-            <RowMenu
-              link={link}
-              labels={labels}
-              onRemove={
-                actions.canRemove
-                  ? () => {
-                      setError(undefined);
-
-                      void actions.onRemove(link.url).then((failed) => {
-                        if (failed !== undefined) setError(failed);
-                      });
+    <>
+      <div className="pn-space-links">
+        {links.length > 0 && (
+          <ul className="pn-space-link-list">
+            {links.map((link) => (
+              <li key={link.url} className="pn-space-link-row">
+                <HostTitle title={link.url}>
+                  <a
+                    href={link.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="pn-space-link-open"
+                    data-menu={actions.signedIn ? "" : undefined}
+                    onClick={
+                      open === undefined
+                        ? undefined
+                        : (event) => {
+                            open(event, link.url);
+                          }
                     }
-                  : undefined
-              }
-            />
-          )}
-        </div>
-      ))}
-      {actions.canAdd && (
-        <form
-          noValidate
-          className="pn-space-link-add"
-          data-after={links.length > 0 ? "" : undefined}
-          onSubmit={(event) => {
-            event.preventDefault();
+                  >
+                    <RefIcon provider={link.provider} />
+                    <span className="pn-space-link-text">
+                      <span className="pn-space-link-key">{link.key}</span>
+                      {link.title !== undefined && link.title !== "" && (
+                        <span className="pn-space-link-title"> {link.title}</span>
+                      )}
+                    </span>
+                    <span className="pn-space-link-meta">{link.meta}</span>
+                  </a>
+                </HostTitle>
+                {actions.signedIn && (
+                  <RowMenu
+                    link={link}
+                    labels={labels}
+                    container={container}
+                    onCopy={
+                      actions.onCopy === undefined
+                        ? undefined
+                        : () => {
+                            actions.onCopy?.(link.url);
+                          }
+                    }
+                    onRemove={
+                      actions.canRemove
+                        ? () => {
+                            remove(link.url);
+                          }
+                        : undefined
+                    }
+                  />
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {actions.canAdd && (
+          <form
+            noValidate
+            className="pn-space-link-add"
+            data-after={links.length > 0 ? "" : undefined}
+            onSubmit={(event) => {
+              event.preventDefault();
 
-            void add();
-          }}
-        >
-          <span className="pn-space-mark" data-tone="icon">
-            <Pierre name="Plus16" />
-          </span>
-          <input
-            value={text}
-            inputMode="url"
-            enterKeyHint="done"
-            autoComplete="off"
-            spellCheck={false}
-            maxLength={2000}
-            placeholder={labels.addLink}
-            aria-label={labels.addLinkHelp}
-            aria-invalid={error !== undefined}
-            onFocus={actions.onFocusAdd}
-            onChange={(event) => {
-              setText(event.target.value);
-              setError(undefined);
+              void add();
             }}
-            className="pn-space-link-input"
-          />
-          {error !== undefined && (
-            <span role="alert" title={error} className="pn-space-link-error">
-              {error}
+          >
+            <span className="pn-space-mark" data-tone="icon">
+              <Pierre name="Plus16" />
             </span>
-          )}
-        </form>
-      )}
-    </div>
+            <input
+              value={text}
+              inputMode="url"
+              enterKeyHint="done"
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={2000}
+              placeholder={labels.addLink}
+              aria-label={labels.addLinkHelp}
+              aria-invalid={error !== undefined}
+              onFocus={actions.onFocusAdd}
+              onChange={(event) => {
+                type(event.target.value);
+                setError(undefined);
+              }}
+              className="pn-space-link-input"
+            />
+            {alert}
+          </form>
+        )}
+      </div>
+      {!actions.canAdd && alert !== null && <div className="pn-space-link-alert">{alert}</div>}
+    </>
   );
 };
 
 /**
  * A space's Overview tab: its people, the way into the thread and its
  * decisions, the key files, every artifact and the links. Draws only what it
- * is given; opening anything goes back to the host.
+ * is given; opening anything goes back to the host. Fills its parent's free
+ * space (a flex row or column) and scrolls itself.
  */
 export const SpaceOverview = ({
   overview,
   people,
-  links,
+  links = readOnly,
   onOpenThread,
   onOpenFile,
   onOpenArtifact,
@@ -445,11 +550,13 @@ export const SpaceOverview = ({
   renderFile,
   labels: given,
   headingLevel = 2,
+  portalContainer,
 }: {
   overview: SpaceOverviewView;
   /** Above the rows: Spaces draws its people row. */
   people?: ReactNode;
-  links: SpaceLinkActions;
+  /** What the viewer may do with links; without it the links are read-only. */
+  links?: SpaceLinkActions | undefined;
   onOpenThread: (filter: "all" | "decisions") => void;
   onOpenFile: (path: string) => void;
   onOpenArtifact: (id: string, from: HTMLElement) => void;
@@ -460,6 +567,8 @@ export const SpaceOverview = ({
   labels?: SpaceLabelsInput | undefined;
   /** The level of the Key files, Artifacts and Links headings. Default 2. */
   headingLevel?: 2 | 3 | 4 | undefined;
+  /** Where a link's menu portals (default: body); pass the element that sets your theme. */
+  portalContainer?: HTMLElement | null | undefined;
 }) => {
   const labels = spaceLabels(given);
   const { thread, decisions, files, artifacts } = overview;
@@ -477,14 +586,11 @@ export const SpaceOverview = ({
             }}
           >
             {thread.questions > 0 && (
-              <span className="pn-space-ov-ask">
-                {labels.questions(thread.questions)}
-                {thread.forYou ? labels.forYou : ""}
-              </span>
+              <span className="pn-space-ov-ask">{labels.questions(thread.questions, thread.forYou)}</span>
             )}
             {thread.fresh !== undefined && (
               <span>
-                {thread.questions > 0 ? "· " : ""}
+                {thread.questions > 0 ? labels.separator : ""}
                 {thread.fresh}
               </span>
             )}
@@ -508,22 +614,25 @@ export const SpaceOverview = ({
               onOpenThread("decisions");
             }}
           >
-            {count.format(decisions.count)}
-            {decisions.today > 0 && ` · ${labels.newToday(decisions.today)}`}
+            {labels.decisionCount(decisions.count, decisions.today)}
           </EntryRow>
         </div>
         {files.length > 0 && (
           <section className="pn-space-ov-section">
             <Heading title={labels.keyFiles} total={files.length} level={headingLevel} />
-            <div className="pn-space-ov-files">
+            <ul className="pn-space-ov-files">
               {files.map((file) => {
                 const open = () => {
                   onOpenFile(file.path);
                 };
 
-                return <FileSlot key={file.path} file={file} open={open} render={renderFile} />;
+                return (
+                  <li key={file.path}>
+                    {renderFile?.(file, open) ?? <SpaceFileCard file={file} onOpen={open} />}
+                  </li>
+                );
               })}
-            </div>
+            </ul>
           </section>
         )}
         {artifacts.length > 0 && (
@@ -539,20 +648,10 @@ export const SpaceOverview = ({
               total={overview.links.length > 0 ? overview.links.length : undefined}
               level={headingLevel}
             />
-            <Links links={overview.links} actions={links} labels={labels} />
+            <Links links={overview.links} actions={links} labels={labels} container={portalContainer} />
           </section>
         )}
       </div>
     </div>
   );
 };
-
-const FileSlot = ({
-  file,
-  open,
-  render,
-}: {
-  file: SpaceFile;
-  open: () => void;
-  render: ((file: SpaceFile, open: () => void) => ReactNode | undefined) | undefined;
-}) => render?.(file, open) ?? <SpaceFileCard file={file} onOpen={open} />;
