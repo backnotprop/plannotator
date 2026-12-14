@@ -95,7 +95,7 @@ describe('the Accounts overview', () => {
     expect(groups[1]!.rows[0]!.problem).toEqual({ text: 'Not signed in', command: 'codex login' });
   });
 
-  test('without claude-swap, Claude Code says its usage is not read, and never asks for an install', () => {
+  test('with no Claude Code found, its usage is not read, and never asks for an install', () => {
     const [group] = overviewGroups(input({ claude: { read: { state: 'not_installed' }, at: NOW } }));
     expect(group!.rows).toEqual([]);
     expect(group!.line).not.toMatch(/claude-swap|install/i);

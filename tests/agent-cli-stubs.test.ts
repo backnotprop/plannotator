@@ -13,6 +13,7 @@ import { AGENT_SPECS, type AgentEnvironment } from "../packages/server/inbox-age
 import { MARKER_ENGINES } from "../packages/server/marker-review";
 import { AGENT_CLIS, agentCliCalls, WINDOW_READS, writeAgentCliStubs } from "./e2e/agent-cli-stubs";
 import { OPENCODE_USAGE_ARGS } from "../packages/server/inbox-opencode-usage";
+import { CLAUDE_USAGE_ARGS } from "../packages/server/inbox-claude-usage";
 import { stubbedAgentClis } from "./helpers/agent-cli-guard";
 import { GH_TRIPWIRE_BIN } from "./setup/gh-tripwire";
 
@@ -103,7 +104,7 @@ describe("the agent CLI stubs cover", () => {
 describe("the e2e guard lets through", () => {
   // A changed read would no longer match, and every spec whose Inbox has the runner's PATH would fail the run.
   test("only the window's usage reads, exactly as the server makes them", () => {
-    expect([...WINDOW_READS].sort()).toEqual(["cswap list --json", ...["opencode2", "opencode"].map((bin) => [bin, ...OPENCODE_USAGE_ARGS].join(" "))].sort());
+    expect([...WINDOW_READS].sort()).toEqual([["claude", ...CLAUDE_USAGE_ARGS].join(" "), ...["opencode2", "opencode"].map((bin) => [bin, ...OPENCODE_USAGE_ARGS].join(" "))].sort());
   });
 });
 

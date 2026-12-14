@@ -246,7 +246,7 @@ async function main(): Promise<void> {
   const src = join(dirname(dataDir), 'src');
   const billing = scratchProject(src, 'billing-svc');
   const docs = scratchProject(src, 'docs-site');
-  // The sandbox gives the Inbox these agents start an empty agent PATH: a window opened on it must not run the person's real `cswap`.
+  // The sandbox gives the Inbox these agents start an empty agent PATH: a window opened on it must not run the person's real `claude` for its Accounts read.
   const home = join(dataDir, 'home');
   mkdirSync(home, { recursive: true });
   const env = { PATH: process.env.PATH ?? '', HOME: home, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_TEST_SANDBOX: dataDir };
