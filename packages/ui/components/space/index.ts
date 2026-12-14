@@ -19,6 +19,7 @@ export {
   type SpaceArtifact,
   type SpaceArtifactFace,
   type SpaceFile,
+  type SpaceFileLive,
   type SpaceLink,
   type SpaceLinkActions,
   type SpaceLinkAdd,
@@ -27,6 +28,7 @@ export {
 } from "./SpaceOverview";
 export { KindIcon, kindTone, type KindTone, type SpaceFileKind, type SpaceKind } from "./marks";
 export { SpaceFileIcon, SpacePlanIcon, SpaceThreadIcon } from "./fileMarks";
+export { SpaceLiveIcon, SpaceLiveName, spaceLiveEffects } from "./live";
 export { defaultSpaceLabels, spaceLabels, type SpaceLabels, type SpaceLabelsInput } from "./labels";
 export type {
   SpaceAgent,

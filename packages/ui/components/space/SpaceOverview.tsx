@@ -1,6 +1,7 @@
 import { Menu } from "@base-ui/react/menu";
-import { type MouseEvent, type ReactNode, useRef, useState } from "react";
+import { type MouseEvent, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { HostTitle } from "../HostTitle";
+import { useSpaceLiveEffects } from "./live";
 import { type SpaceLabels, type SpaceLabelsInput, spaceLabels } from "./labels";
 import { SpaceFileIcon } from "./fileMarks";
 import type { SpaceFileKind } from "./marks";
@@ -21,6 +22,18 @@ export interface SpaceFile {
   /** "Full plan · 3 comments". */
   readonly subtitle: string;
   readonly kind: SpaceFileKind;
+  /** An agent reading or writing this file now (see @plannotator/contract/activity). */
+  readonly live?: SpaceFileLive | undefined;
+}
+
+export interface SpaceFileLive {
+  /** "Claude Code · writing": shown in place of the subtitle. */
+  readonly text: string;
+  /** The agent's mark, after the text. */
+  readonly mark?: ReactNode | undefined;
+  readonly doing: "reading" | "writing";
+  /** Writes so far (`editSeq`): each new one replays the rebuild. */
+  readonly writes: number;
 }
 
 export type SpaceArtifactFace =
@@ -132,7 +145,7 @@ const Mark = ({ icon }: { icon: PierreIcon }) => (
   </span>
 );
 
-/** A file as a card; the default for `renderFile`. */
+/** A file as a card; the default for `renderFile`. While an agent works in it, the card goes live. */
 export const SpaceFileCard = ({
   file,
   onOpen,
@@ -142,19 +155,66 @@ export const SpaceFileCard = ({
   onOpen: () => void;
   /** A fixed width (264px) rather than its column's. */
   fixed?: boolean | undefined;
-}) => (
-  <HostTitle title={file.path}>
-    <button type="button" className="pn-space-file-card" data-fixed={fixed ? "" : undefined} onClick={onOpen}>
-      <span className="pn-space-file-box">
-        <SpaceFileIcon path={file.path} kind={file.kind} size={16} />
-      </span>
-      <span className="pn-space-file-text">
-        <span className="pn-space-file-name">{file.path.split("/").at(-1) ?? file.path}</span>
-        <span className="pn-space-file-sub">{file.subtitle}</span>
-      </span>
-    </button>
-  </HostTitle>
-);
+}) => {
+  const self = useRef<HTMLButtonElement>(null);
+  const { live } = file;
+  const loaded = useSpaceLiveEffects(live !== undefined);
+  const fx = live === undefined ? undefined : loaded;
+  const writes = live?.doing === "writing" ? live.writes : undefined;
+  const seen = useRef(writes ?? 0);
+  const [replay, setReplay] = useState<number>();
+
+  useLayoutEffect(() => {
+    if (live === undefined) {
+      seen.current = 0;
+
+      setReplay(undefined);
+
+      return;
+    }
+
+    if (writes !== undefined && writes > seen.current) {
+      seen.current = writes;
+
+      setReplay(writes);
+    }
+  }, [live, writes]);
+
+  return (
+    <HostTitle title={file.path}>
+      <button ref={self} type="button" className="pn-space-file-card" data-fixed={fixed ? "" : undefined} onClick={onOpen}>
+        <span data-part="" data-box="" className="pn-space-file-box">
+          <span className={fx === undefined ? "pn-space-file-glyph" : "pn-space-file-glyph pn-space-file-glyph-off"}>
+            <SpaceFileIcon path={file.path} kind={file.kind} size={16} />
+          </span>
+          {fx !== undefined && <fx.IconMatrix />}
+        </span>
+        <span data-part="" className="pn-space-file-text">
+          <span data-line="" className="pn-space-file-name">
+            {file.path.split("/").at(-1) ?? file.path}
+          </span>
+          {live === undefined ? (
+            <span className="pn-space-file-sub">{file.subtitle}</span>
+          ) : fx === undefined ? (
+            <span className="pn-space-live-writing">{live.text}</span>
+          ) : (
+            <fx.Writing text={live.text} />
+          )}
+        </span>
+        {fx !== undefined && live !== undefined && (
+          <>
+            {live.mark !== undefined && (
+              <span data-part="" className="pn-space-file-mark">
+                {live.mark}
+              </span>
+            )}
+            {live.doing === "writing" && replay !== undefined && <fx.Rebuild key={replay} card={self} />}
+          </>
+        )}
+      </button>
+    </HostTitle>
+  );
+};
 
 const Picture = ({ src, onFail }: { src: string; onFail: () => void }) => {
   const [ready, setReady] = useState(false);

@@ -420,17 +420,19 @@ describe("the person's parts", () => {
     expect((await add("~/code/notes"))?.json.coordinator.settings.looks_after).toEqual(["prj_a", "prj_b"]);
   });
 
-  test("settings: each field checked, the rest kept, defaults until changed", async () => {
+  test("settings: each field checked, the rest kept, defaults until changed; an earlier window's open limit is taken and ignored", async () => {
     const { call, coordinators } = setup();
     const id = made(coordinators);
-    const one = await call(at(id, "settings"), { body: { settings: { looks_after: ["prj_a"] } } });
+    // An earlier window still sends max_open with the field it changed: the change is saved, the limit is not kept.
+    const one = await call(at(id, "settings"), { body: { settings: { looks_after: ["prj_a"], max_open: 2 } } });
+    expect(one?.status).toBe(200);
     expect(one?.json.coordinator.settings).toEqual({ starts_with: null, looks_after: ["prj_a"], opens: [] });
     const two = await call(at(id, "settings"), { body: { settings: { starts_with: "codex", looks_after: ["prj_a", "prj_a", " prj_b "] } } });
     expect(two?.json.coordinator.settings).toEqual({ starts_with: "codex", looks_after: ["prj_a", "prj_b"], opens: [] });
+    // Its own picker alone, even a value it once refused: answered as saved, nothing changes.
+    const old = await call(at(id, "settings"), { body: { settings: { max_open: 0 } } });
+    expect([old?.status, old?.json.coordinator.settings]).toEqual([200, { starts_with: "codex", looks_after: ["prj_a", "prj_b"], opens: [] }]);
     for (const settings of [
-      // A retired setting is no field any more.
-      { before_start: "proposes" },
-      { max_open: 2 },
       { starts_with: "Claude Code" },
       { starts_with: "x".repeat(41) },
       { looks_after: [] },
@@ -444,7 +446,7 @@ describe("the person's parts", () => {
     ]) {
       expect((await call(at(id, "settings"), { body: { settings } }))?.status).toBe(422);
     }
-    expect(coordinators.get(id)?.settings?.looks_after).toEqual(["prj_a", "prj_b"]);
+    expect(coordinators.get(id)?.settings).toEqual({ starts_with: "codex", looks_after: ["prj_a", "prj_b"], opens: [] });
   });
 
   test("flags: the person dismisses or keeps what the coordinator flagged, by the question's id; an ended coordinator takes no writes", async () => {

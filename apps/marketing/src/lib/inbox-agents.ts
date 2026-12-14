@@ -1540,6 +1540,60 @@ export const AGENTS: Agent[] = [
     limits: [{ text: 'You can run `plannotator review` or `plannotator annotate` in a terminal next to Devin Desktop.', src: 'apps/hook/server/cli.ts' }],
     examples: ['Ask Devin Desktop to send you a question when it needs a decision. Answer it in the Inbox.'],
   },
+  // Grok Build, xAI's coding agent (CLI). Its MCP setup: https://docs.grok.com/build/features/mcp-servers
+  // (`grok mcp add <name> -- <command>`, [mcp_servers.<name>] in ~/.grok/config.toml, /mcps refreshes with r).
+  // Not in AG: another CLI named `grok` takes another `mcp add` syntax, so the Inbox doesn't run it for you.
+  {
+    slug: 'grok-build',
+    name: 'Grok Build',
+    tier: 'mcp',
+    lede: 'Grok Build reaches the Inbox through MCP. It sends you messages and questions and reads your answers when it checks.',
+    diff: 'Inbox only · you add it with one command',
+    inbox: {
+      tool: {
+        level: 'part',
+        label: 'MCP by hand',
+        detail: 'Add the Inbox with `grok mcp add`. The Inbox doesn’t connect Grok Build for you.',
+        src: 'HAR (grok); AG has no entry for it; docs.grok.com/build/features/mcp-servers',
+      },
+      reply: notWoken('WAKE (grok not in it)'),
+      start: noStart,
+      permissions: noPermissions,
+    },
+    plannotator: {
+      plan: noPlan('AG and apps/ have no Grok Build plan hook'),
+      review: { level: 'no', label: 'No', detail: 'There is no review command for Grok Build. You can run `plannotator review` in a terminal.', src: 'apps/ has no Grok Build integration' },
+      annotate: { level: 'no', label: 'No', detail: 'There is no annotate command for Grok Build. You can run `plannotator annotate` in a terminal.', src: 'apps/ has no Grok Build integration' },
+      ask: noAsk,
+    },
+    setup: [
+      { do: 'Install Plannotator.', code: INSTALL },
+      openInbox('The Inbox opens in your browser.'),
+      {
+        do: 'Add the Inbox to Grok Build. In a Grok Build session that is already open, run `/mcps` and press `r` to load it.',
+        code: 'grok mcp add plannotator-inbox -- plannotator inbox mcp',
+        prompt: 'after',
+      },
+    ],
+    other: [
+      {
+        title: 'By hand',
+        steps: [{ do: 'Add this to Grok Build’s config.', file: '~/.grok/config.toml', code: '[mcp_servers.plannotator-inbox]\ncommand = "plannotator"\nargs = ["inbox", "mcp"]' }],
+      },
+      onWindows,
+    ],
+    check: readCheck('Grok Build'),
+    trouble: [
+      {
+        symptom: 'Grok Build doesn’t list `plannotator-inbox`',
+        fix: 'Run `grok mcp doctor plannotator-inbox`. It says why the server didn’t start.',
+        src: 'docs.grok.com/build/features/mcp-servers (troubleshooting: grok mcp doctor)',
+      },
+      neverWoken('Grok Build'),
+    ],
+    limits: [{ text: 'You can run `plannotator review` or `plannotator annotate` in a terminal next to Grok Build.', src: 'apps/hook/server/cli.ts' }],
+    examples: ['Ask Grok Build to send you a question when it needs a decision. Answer it in the Inbox.'],
+  },
   {
     slug: 'other-mcp-agents',
     name: 'Any MCP agent',
