@@ -1,13 +1,4 @@
-/**
- * The coordinator's chat as a message feed (approval "coordinator-chat-feed"; Thread.tsx, coordinator.css), on the real
- * Inbox (compiled binary, fake `claude`, temp HOME and data dir):
- * - no message folds to a one-line row, and the header offers no "Fold the earlier messages";
- * - the person's messages are bubbles on the right, the coordinator's open text on the left;
- * - the person's Reply and More are there on hover, though the bubble has no header;
- * - "Claude Code is working" is the feed's last thing, after the person's waiting reply, never inside a message;
- * - on a phone too.
- * FEED_SHOTS=<dir>: also pictures of it, desktop and phone, light and dark.
- */
+/** The coordinator chat as a message feed (approval "coordinator-chat-feed"). FEED_SHOTS=<dir> also writes pictures. */
 import { expect, test, devices, type Locator, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
@@ -22,7 +13,6 @@ const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
 const shots = process.env.FEED_SHOTS ? resolve(process.env.FEED_SHOTS) : null;
 
-/** The feed's shape, read from the page: what the person sees, not how it is built. */
 async function feedShape(pane: Locator) {
   return pane.evaluate((section) => {
     const body = section.querySelector<HTMLElement>('.ib-pbody')!;
