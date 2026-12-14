@@ -82,8 +82,8 @@ describe("the block", () => {
       expect(inboxNoteBlockWith(null)).toBe(INBOX_NOTE_BLOCK);
       expect(inboxNoteBodyWith(null)).toBe(INBOX_NOTE_BODY);
     }
-    // v10's hash (pinned in inbox-agent-notes-refresh.test.ts too): a note with no rules is today's block.
-    expect(sha(inboxNoteBlockWith(inboxNoteRules("codex", {})))).toBe("9fd4b1fd0e71d047ddcdac3673cf645e0ef8744f533821df439e6fe9de71c8cb");
+    // v11's hash (pinned in inbox-agent-notes-refresh.test.ts too): a note with no rules is today's block.
+    expect(sha(inboxNoteBlockWith(inboxNoteRules("codex", {})))).toBe("8fceba78c9cdbdab7bd6a4a9d7f3f962bb08c9d12ed81de1c8b66f617fb11eed");
     mkdirSync(file(".codex"), { recursive: true });
     expect(addInboxNote("codex", dataDir, e, undefined, { config: {} }).ok).toBe(true);
     expect(read(CODEX_FILE())).toBe(`${INBOX_NOTE_BLOCK}\n`);
@@ -213,7 +213,7 @@ describe("rules a note does not take: past what Settings saves, or past the file
     write(CODEX_FILE(), "Mine.\n");
     expect(addInboxNote("codex", dataDir, e, undefined, { config: shared() })).toMatchObject({ ok: true, action: "added" });
     // The person's text above the note grows (the note with these rules still fits), then longer rules come.
-    const grown = nearlyFull(300);
+    const grown = nearlyFull(400);
     write(CODEX_FILE(), `${grown}\n${inboxNoteBlockWith(RULES)}\n`);
     expect(readAgentFile(CODEX_FILE()).kind).toBe("file");
     const rules = "Only message me when you are blocked or done.\n".repeat(20).trim();
