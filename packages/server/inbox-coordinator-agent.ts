@@ -10,8 +10,7 @@
  *   agents' door does not carry this route (inbox-agent-routes.ts `ROUTES` does not name it);
  * - the caller owns no live coordinator's chat: `403 not_a_coordinator`;
  * - a write names only a thread on that coordinator's own live list (`409 thread_not_managed`), a question waiting on
- *   the person in such a thread (`404 question_not_found`, `409 question_not_open`);
- * - rate caps (`COORDINATOR_AGENT_RATES`): `429 rate_limited`, whose words say when it works again.
+ *   the person in such a thread (`404 question_not_found`, `409 question_not_open`).
  * Every text is cleaned and capped as the record's store does (packages/shared/inbox/coordinator-fields.ts).
  *
  * Verbs: `list` (`state`), `show` (`thread`, `any`), `person` (`thread`), `agent` (`thread`), `status` (`thread`,
@@ -21,15 +20,15 @@
  * `--json` value under `json`.
  */
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
-import { isInboxActionReport, isInboxNote, isInboxSessionId, isT3ThreadId, type InboxAgent, type InboxListRow, type InboxSteps, type InboxThread } from "@plannotator/core/inbox-types";
-import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
+import { inboxHostName, isInboxActionReport, isInboxNote, isInboxSessionId, isT3ThreadId, type InboxAgent, type InboxListRow, type InboxSteps, type InboxThread } from "@plannotator/core/inbox-types";
+import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorSettings, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { ASK_KEY_ERROR, ASK_USAGE, isAskKey, isAskState } from "@plannotator/shared/inbox/coordinator-asks";
 import { isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
-import { cleanLine, cleanLines, COORDINATOR_CAPS, COORDINATOR_PASS_STALE_MS, passOf, passRunning } from "@plannotator/shared/inbox/coordinator-fields";
+import { cleanLine, cleanLines, COORDINATOR_CAPS, COORDINATOR_PASS_STALE_MS, coordinatorStartsWithNow, passOf, passRunning } from "@plannotator/shared/inbox/coordinator-fields";
 import { agentOf, ageWords, chatPersonOf, COORDINATOR_STATES, listLineOf, personOf, questionId, showOf, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
-import type { InboxCoordinatorStore } from "./inbox-coordinators";
+import { coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
 import { COORDINATOR_RUN_VERBS, isCoordinatorRunVerb, type CoordinatorRunAsk } from "./inbox-coordinator-run";
 import { COORDINATOR_REMIND_VERBS, isCoordinatorRemindVerb, type CoordinatorRemindAsk } from "./inbox-coordinator-remind";
 
@@ -38,13 +37,6 @@ export const INBOX_COORDINATOR_AGENT_ROUTE = "/api/inbox/coordinator";
 export const COORDINATOR_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "flag", "unflag", "point", "pass", ...COORDINATOR_RUN_VERBS, ...COORDINATOR_REMIND_VERBS] as const;
 export type CoordinatorVerb = (typeof COORDINATOR_VERBS)[number];
 
-/**
- * Per minute: reads of all kinds per coordinator; status lines per thread; summaries, flags, points and pass marks per
- * coordinator; starts (with sends), adopts, releases, dones, stops and restarts per coordinator (a tell has its own one per thread a
- * minute).
- */
-export const COORDINATOR_AGENT_RATES = { read: 60, ask: 60, status: 6, summary: 6, flag: 10, point: 10, pass: 6, start: 6, adopt: 10, release: 10, done: 10, stop: 10, restart: 6, remind: 10, forget: 10 } as const;
-const WINDOW_MS = 60_000;
 
 export interface CoordinatorAgentDeps {
   /** The experimental switch, read on every request. */
@@ -64,6 +56,10 @@ export interface CoordinatorAgentDeps {
   list: () => { rows: InboxListRow[]; agents: InboxAgent[] };
   /** A thread's latest checklist. */
   steps: (threadId: string) => InboxSteps | null;
+  /** This computer's projects: `person` names the ones the person's "Looks after" holds. */
+  projects: () => { id: string; name: string }[];
+  /** Whether New message offers the agent now (as `createCoordinatorRun`'s): `person` names only an agent `start` can start. Absent: never. */
+  offered?: (agent: string) => boolean;
   /**
    * The thread's agent is stopped now: its newest launch's run line, a session the person started there too (whose
    * thread `stop` and `restart` refuse, `person_took_over`). Absent: never read as stopped.
@@ -91,9 +87,7 @@ const STATUS: Record<string, number> = {
   question_not_open: 409,
   flag_decided: 409,
   flag_not_found: 404,
-  flags_full: 409,
   coordinator_ended: 409,
-  rate_limited: 429,
   folder_untrusted: 409,
   project_not_found: 404,
   ghost_thread: 409,
@@ -118,9 +112,7 @@ const STATUS: Record<string, number> = {
   launch_not_found: 404,
   launch_in_t3: 409,
   launch_in_rex: 409,
-  reminders_full: 409,
   reminder_not_found: 404,
-  wait_replaced: 409,
   wait_interrupted: 503,
 };
 
@@ -232,19 +224,6 @@ const liveEntry = (c: InboxCoordinator, threadId: string): InboxCoordinatorThrea
 
 export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
   const now = deps.now ?? Date.now;
-  const hits = new Map<string, number[]>();
-  /** One more under `key`, at most `max` a minute: else refused, with when it works again. */
-  const take = (key: string, max: number) => {
-    const t = now();
-    const recent = (hits.get(key) ?? []).filter((at) => t - at < WINDOW_MS);
-    if (recent.length >= max) {
-      const wait = Math.ceil((recent[0]! + WINDOW_MS - t) / 1000);
-      throw new InboxError("rate_limited", `Too many in a minute. It works again in ${wait} s.`, { retry_after_s: wait });
-    }
-    recent.push(t);
-    hits.set(key, recent);
-  };
-
   const inOf = (entry: InboxCoordinatorThread, list: ReturnType<CoordinatorAgentDeps["list"]>, managed: readonly string[]) => coordinatorThreadIn(deps, entry, list, managed);
 
   const answer = (ask: Ask, c: InboxCoordinator): Record<string, unknown> => {
@@ -260,11 +239,9 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     if (ask.verb === "asks" || ask.verb === "ask") {
       const row = (item: InboxCoordinatorAsk) => [item.key, item.state, item.message_id, item.name].join("  ");
       if (ask.verb === "asks") {
-        take(`read:${c.id}`, COORDINATOR_AGENT_RATES.read);
         const asks = c.asks ?? [];
         return { text: asks.map(row).join("\n") || "No asks yet.", json: { asks } };
       }
-      take(`ask:${c.id}`, COORDINATOR_AGENT_RATES.ask);
       const existing = c.asks?.find((item) => item.key === ask.key);
       const messageId = ask.from ?? existing?.message_id;
       const name = cleanLine(ask.name ?? existing?.name, COORDINATOR_CAPS.status_line);
@@ -281,7 +258,6 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       return { text: row(item), json: item };
     }
     if (ask.verb === "list") {
-      take(`read:${c.id}`, COORDINATOR_AGENT_RATES.read);
       const list = deps.list();
       const lines = live.map((entry) => listLineOf(inOf(entry, list, ids), t)).filter((line) => !ask.state || line.state === ask.state);
       const json = { open: live.length, person_last_here: chatPersonOf(chat).last_here, threads: lines };
@@ -291,16 +267,26 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       return { text, json };
     }
     if (ask.verb === "show" || ask.verb === "agent" || ask.verb === "person") {
-      take(`read:${c.id}`, COORDINATOR_AGENT_RATES.read);
       const list = deps.list();
       if (ask.verb === "person" && !ask.thread) {
         const threads = live.map((entry) => personOf(inOf(entry, list, ids), chat, t));
         // The summary lines the person cleared, newest first: the window draws none of them, nor the same words written again.
         const cleared = [...(c.cleared ?? [])].reverse();
-        const json = { ...chatPersonOf(chat), cleared, threads };
+        // What the person wrote for it and chose on its page: only this chat's own agent reads them (`coordinatorOfSession`).
+        const instructions = c.instructions ?? null;
+        const { starts_with, looks_after, opens } = coordinatorSettings(c);
+        // What `start` with no --agent would start now (`coordinatorStartsWithNow`, as inbox-coordinator-run.ts reads it).
+        const starts_with_now = coordinatorStartsWithNow(starts_with, deps.threadOwner(c.thread_id)?.host ?? null, (kind) => deps.offered?.(kind) === true);
+        const settings = { starts_with, starts_with_now, looks_after, opens };
+        const json = { ...chatPersonOf(chat), instructions, settings, cleared, threads };
         const head = `In your chat: last here ${json.last_here ? `${ageWords(t - Date.parse(json.last_here))} ago` : "never"}.`;
+        // A saved time the file holds but no clock can read: the words without when.
+        const savedAt = instructions ? Date.parse(instructions.at) : Number.NaN;
+        const wrote = instructions
+          ? [`Their instructions for you${Number.isFinite(savedAt) ? ` (saved ${ageWords(t - savedAt)} ago)` : ""}:`, ...instructions.text.split("\n").map((l) => (l ? `  ${l}` : ""))]
+          : ["They gave you no instructions."];
         const clears = cleared.map((x) => `  summary line they cleared (${x.at}): ${x.text}`);
-        return { text: [head, ...clears, ...threads.map(personText)].join("\n"), json };
+        return { text: [head, ...wrote, settingsText(settings, deps.projects), ...clears, ...threads.map(personText)].join("\n"), json };
       }
       let entry = liveEntry(c, ask.thread!);
       if (!entry) {
@@ -323,7 +309,6 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     }
     if (ask.verb === "status") {
       managedEntry(ask.thread!);
-      take(`status:${c.id}:${ask.thread}`, COORDINATOR_AGENT_RATES.status);
       const was = liveEntry(c, ask.thread!)!.status_line?.text ?? null;
       const line = cleanLine(ask.line, COORDINATOR_CAPS.status_line);
       deps.coordinators.setStatusLine(c.id, ask.thread!, line);
@@ -331,7 +316,6 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       return { text: line ? `Status line set: ${line}` : "Status line cleared.", json: { thread: ask.thread, line, was } };
     }
     if (ask.verb === "summary") {
-      take(`summary:${c.id}`, COORDINATOR_AGENT_RATES.summary);
       const text = ask.clear ? null : cleanLines(ask.text, COORDINATOR_CAPS.summary, COORDINATOR_CAPS.summary_lines);
       const saved = deps.coordinators.setSummary(c.id, text);
       if (saved.summary) deps.coordinators.log(c.id, { kind: "summary", thread_id: null, text: `Summary: ${saved.summary.text.split("\n").length} lines` });
@@ -340,7 +324,6 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     }
     if (ask.verb === "pass") {
       // The window says "checking N threads" while it runs, then "up to date" with its age (coordinator-fields.ts).
-      take(`pass:${c.id}`, COORDINATOR_AGENT_RATES.pass);
       if (ask.pass === "start") {
         const saved = deps.coordinators.setPass(c.id, { threads: live.length }, new Date(t));
         const n = `${live.length} thread${live.length === 1 ? "" : "s"}`;
@@ -361,7 +344,6 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     }
     if (ask.verb === "point") {
       managedEntry(ask.thread!);
-      take(`point:${c.id}`, COORDINATOR_AGENT_RATES.point);
       const pointed = deps.coordinators.point(c.id, ask.thread!);
       return { text: `Pointed the person at ${ask.thread}.`, json: { thread: ask.thread, pointed: true, at: pointed?.pointed?.at ?? null } };
     }
@@ -387,7 +369,6 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     if (flag?.decision) throw new InboxError("flag_decided", `The person already answered your flag on it (${flag.decision === "kept" ? "It still matters" : "dismissed"}).`);
     const why = cleanLine(ask.why, COORDINATOR_CAPS.why);
     if (!why) throw bad("why", "one sentence: why it may no longer matter.");
-    take(`flag:${c.id}`, COORDINATOR_AGENT_RATES.flag);
     const saved = deps.coordinators.flag(c.id, threadId, { question_id: ask.question!, why, question: question.prompt });
     deps.coordinators.log(c.id, { kind: "flagged", thread_id: threadId, text: why });
     return { text: `Flagged ${ask.question}: ${why}`, json: { question: ask.question, flagged: true, why: saved?.why ?? why } };
@@ -407,10 +388,6 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       const c = coordinatorOfSession(deps, ask.session);
       deps.acted?.(c.id);
       if ((isCoordinatorRunVerb(ask.verb) && !deps.run) || (isCoordinatorRemindVerb(ask.verb) && !deps.remind)) throw new InboxError("validation_error", `verb: ${ask.verb} is not taken by this Inbox.`, { field: "verb" });
-      if (ask.verb === "start" || ask.verb === "adopt" || ask.verb === "release" || ask.verb === "done" || ask.verb === "stop" || ask.verb === "restart" || ask.verb === "remind" || ask.verb === "forget") take(`${ask.verb}:${c.id}`, COORDINATOR_AGENT_RATES[ask.verb]);
-      // A send opens a thread as a start does: the same starts a minute.
-      if (ask.verb === "send") take(`start:${c.id}`, COORDINATOR_AGENT_RATES.start);
-      if (ask.verb === "reminders" || ask.verb === "agents" || ask.verb === "projects" || ask.verb === "instructions") take(`read:${c.id}`, COORDINATOR_AGENT_RATES.read);
       const result = isCoordinatorRunVerb(ask.verb) ? await deps.run!({ ...ask, verb: ask.verb }, c, ask.session) : isCoordinatorRemindVerb(ask.verb) ? await deps.remind!({ ...ask, verb: ask.verb }, c, req.signal) : answer(ask, c);
       return Response.json(result);
     } catch (error) {
@@ -418,6 +395,14 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       return Response.json({ code: error.code, error: error.message, ...error.details }, { status: STATUS[error.code] ?? 422 });
     }
   };
+}
+
+/** The person's settings in the words of their page; a project not on this computer reads as its id. */
+function settingsText(s: InboxCoordinatorSettings & { starts_with_now: string | null }, projects: CoordinatorAgentDeps["projects"]): string {
+  const startsWith = s.starts_with_now;
+  const known = s.looks_after === "all" ? [] : projects();
+  const looks = s.looks_after === "all" ? "every project" : s.looks_after.map((id) => known.find((p) => p.id === id)?.name ?? id).join(", ");
+  return `Their settings: ${startsWith ? `start new threads with ${inboxHostName(startsWith)} · ` : ""}look after ${looks}`;
 }
 
 function personText(p: ReturnType<typeof personOf>): string {
