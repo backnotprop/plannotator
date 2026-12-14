@@ -49,7 +49,7 @@
   --ib-soft-nav: ;               /* the sidebar's current page: a lifted card (today's: the accent's tint and text) */
   --ib-soft-quiet: ;             /* quiet text stepped for its surface, on the ground and on raised surfaces (today's: the palette's muted text) */
   /* Everything that is not a colour: Soft (owner, 2026-10-17). */
-  --ib-soft-panes: ;             /* rounded floating panes with 4 px gutters and a shadow, no rules between panes (today's: a flat window, ruled panes) */
+  --ib-soft-panes: ;             /* panes on a ground, round beside the sidebar's 4 px gutter, flush with a hairline between them (today's: a flat window, ruled panes) */
   --ib-soft-labels: ;            /* small labels in sentence case at 12 px (today's: 11 px capitals, spaced out) */
   --ib-soft-shape: ;             /* Soft's rounder corners on rows, controls, menus and surfaces (today's radii) */
   --ib-soft-float: ;             /* floating surfaces (menus, dialogs, popovers, the toast, a row's action): Soft's shadow and no outline (today's: an outline and a drop shadow) */
@@ -84,12 +84,13 @@
   --ib-ground-s: var(--ib-soft-ground) var(--ib-ground-soft);
   --ib-ground-p: var(--ib-soft-panes) var(--ib-ground-panes);
   --ib-ground: var(--ib-ground-s, var(--ib-ground-p, var(--background)));
-  /* Floating panes (--ib-soft-panes): gutters, corners, the panes' shadow, no rules between them. */
+  /* Panes on the ground (--ib-soft-panes): a gutter beside the sidebar and round corners there. The panes themselves
+     wear no shadow now; `--ib-pane-shadow` is the card shadow Decision mode keeps. */
   --ib-gutter-s: var(--ib-soft-panes) 4px;
   --ib-gutter: var(--ib-gutter-s, 0px);
-  /* The gap between two panes side by side (the list and its thread, a thread and its file, threads side by side).
-     The window's right edge has no gutter: the pane against it runs to the edge with square right corners (below). */
-  --ib-pane-gap-s: var(--ib-soft-panes) 6px;
+  /* The gap between two panes side by side (the list and its thread, a thread and its file, threads side by side):
+     none, they sit flush, the full height of the window, and run to its right edge. */
+  --ib-pane-gap-s: var(--ib-soft-panes) 0px;
   --ib-pane-gap: var(--ib-pane-gap-s, 0px);
   --ib-pane-r-s: var(--ib-soft-panes) var(--ib-lr-pane);
   --ib-pane-r: var(--ib-pane-r-s, 0px);
@@ -922,6 +923,14 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-wn-div { width: 1px; height: 16px; background: var(--ib-wn-hair); flex: none; }
 .ib-wn-title { font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .ib-wn-acts { margin-left: auto; display: flex; align-items: center; gap: 4px; flex: none; }
+/* Off a phone, What's new's bar is the other pages' head: 60 px with no line under it (the desktop host's own height
+   is set in its block). Settings with its sidebar shut (as it opens) has no sidebar for the gutter to sit beside, so
+   it runs flush to the window's left edge, square. */
+@media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
+  .ib-wn { --ib-wn-bar-h: 60px; }
+  .ib-wn-bar { border-bottom: 0; }
+  .ib-sb[data-state="collapsed"] ~ .ib-main > .ib-spage.ib-sframe:first-child { margin-left: calc(-1 * var(--ib-gutter)); border-radius: 0; }
+}
 .pn-inbox .ib-wn-gh { display: inline-flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border-radius: 8px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 500; color: var(--ib-wn-t3); text-decoration: none; transition: background-color 150ms var(--ib-wn-ease), color 150ms var(--ib-wn-ease); }
 .pn-inbox .ib-wn-gh:hover { color: var(--ib-wn-t1); background: var(--ib-wn-step); }
 .pn-inbox .ib-wn-acts .ib-btn { height: 28px; gap: 4px; }
@@ -1056,9 +1065,20 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 }
 
 /* main list */
-.ib-main { background: var(--ib-main-bg); display: flex; flex: 1; min-width: 0; height: 100%; padding: var(--ib-gutter) 0 var(--ib-gutter) var(--ib-gutter); gap: var(--ib-pane-gap); }
-/* Each pane is a card on the ground: the list, a thread, a file beside its thread, Settings, Drafts, What's new. */
-.ib-main > :is(.ib-listcol, .ib-pane, .ib-view, .ib-spage, .ib-dpage, .ib-wn, .ib-bpage, .ib-prreview), :where(.ib-main > .ib-panehost) > .ib-panedock > :is(.ib-pane, .ib-view) { border-radius: var(--ib-pane-r); box-shadow: var(--ib-pane-shadow); min-height: 0; }
+.ib-main { background: var(--ib-main-bg); display: flex; flex: 1; min-width: 0; height: 100%; padding: 0 0 0 var(--ib-gutter); gap: var(--ib-pane-gap); }
+/* Each pane is a card on the ground, full height: the list, a thread, a file beside its thread, Settings, Drafts, What's new. */
+.ib-main > :is(.ib-listcol, .ib-pane, .ib-view, .ib-spage, .ib-dpage, .ib-wn, .ib-bpage, .ib-prreview), :where(.ib-main > .ib-panehost) > .ib-panedock > :is(.ib-pane, .ib-view) { min-height: 0; }
+/* Off a phone (a phone shows one pane, edge to edge: its block below) the panes sit flush, so only a hairline parts
+   them, never a shadow; only the pane against the sidebar's gutter rounds its corners: the first, or a thread or a
+   file covering what is under it in a narrow window or full screen. */
+@media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
+  .ib-main { --ib-pane-line: var(--ib-line); }
+  .ib-main > :is(.ib-listcol, .ib-pane, .ib-view, .ib-spage, .ib-dpage, .ib-wn, .ib-bpage, .ib-prreview, .ib-co-side):first-child,
+  :where(.ib-main > .ib-panehost:first-child) > .ib-panedock > .ib-pane,
+  :is(.pn-inbox[data-stack~="thread"][data-view="thread"], .pn-inbox[data-thread-full]) .ib-main > .ib-listcol + .ib-pane,
+  :is(.pn-inbox[data-stack~="thread"][data-view="thread"], .pn-inbox[data-thread-full]) .ib-main > .ib-listcol + .ib-panehost > .ib-panedock > .ib-pane,
+  .pn-inbox[data-stack~="file"][data-view="file"] .ib-main > .ib-pane.ib-withfile + .ib-view:not(.ib-full) { border-radius: var(--ib-pane-r) 0 0 var(--ib-pane-r); }
+}
 /* Each takes the card's colour under the panes switch. Off, today's: the thread pane its own card, a file the
    window's background, and the rest none of their own (an opaque scroller draws its text differently). */
 .ib-main > :is(.ib-listcol, .ib-spage, .ib-dpage, .ib-wn, .ib-bpage) { background: var(--ib-pane-bg-s, transparent); }
@@ -1066,12 +1086,7 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 /* The list keeps its resize edge in the gutter beside it (never clipped); its scroll box follows the card's corners instead.
    Settings, Drafts and What's new scroll themselves, which clips them to their corners already. */
 .ib-main > :is(.ib-pane, .ib-view:not(.ib-full), .ib-prreview), :where(.ib-main > .ib-panehost) > .ib-panedock > :is(.ib-pane, .ib-view:not(.ib-full)) { overflow: var(--ib-clip-s, visible); }
-.ib-main > .ib-listcol > .ib-lbody { border-radius: 0 0 var(--ib-pane-r) var(--ib-pane-r); }
-/* The pane against the window's right edge (the last one drawn: the list alone, a thread, a file beside it, a page) runs
-   to the edge: square right corners, and its ring falls past the edge, so no line doubles the window's. With "Threads
-   side by side" on, the thread's place (panes/paneKeeper.tsx PaneDock) stays last even with no thread in it, and draws
-   nothing then (its pane node is empty): the pane before it, the list or the empty thread panel, is the one at the edge. */
-.ib-main > :last-child, .ib-main > :has(+ .ib-panehost:last-child > .ib-panedock:empty), :where(.ib-main > .ib-panehost:last-child) > .ib-panedock > :last-child, .ib-main > .ib-listcol:is(:last-child, :has(+ .ib-panehost:last-child > .ib-panedock:empty)) > .ib-lbody { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.ib-main > .ib-listcol > .ib-lbody { border-radius: 0 0 0 var(--ib-pane-r); }
 .ib-listcol { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
 .ib-listcol.ib-narrow { flex: none; width: 380px; border-right: 1px solid var(--ib-pane-line); }
 /* Beside a thread, off phones, the column has the sidebar's resize edge
@@ -1557,7 +1572,8 @@ button.ib-band:is(:hover, [data-menu]) { background: var(--ib-band-hover-s, var(
 .ib-pwait-held { width: 100%; max-width: 640px; margin-top: 20px; text-align: left; }
 /* A full-screen file covers the window: no card of its own. */
 .ib-main > .ib-view.ib-full, :where(.ib-main > .ib-panehost) > .ib-panedock > .ib-view.ib-full { border-radius: 0; box-shadow: none; }
-.ib-phead { height: 46px; flex: none; display: flex; align-items: center; gap: 2px; padding: 0 14px 0 max(14px, var(--ib-controls-left, 0px)); border-bottom: 1px solid var(--ib-hair); }
+/* No line under the bar, as the list's has none (a phone keeps its line: its block below). */
+.ib-phead { height: 60px; flex: none; display: flex; align-items: center; gap: 2px; padding: 0 14px 0 max(14px, var(--ib-controls-left, 0px)); }
 .ib-phead .ib-sp { flex: 1; }
 .ib-pbody { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 30px 18px; container: ib-thread / inline-size; }
 .ib-subject { font-size: var(--ib-fs-20, 20px); font-weight: 650; letter-spacing: -0.01em; margin: 0 0 14px; line-height: 1.3; }
@@ -2392,12 +2408,18 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .pn-inbox .ib-pane[data-full] .ib-pfoot { padding-inline: max(30px, calc((100% - 760px) / 2)); }
 .ib-pane.ib-withfile .ib-msg { padding-left: 0; }
 .ib-pane.ib-withfile .ib-att-t { min-width: 0; flex: 1 1 250px; }
-.ib-view { position: relative; z-index: 1; flex: 1; min-width: 0; min-height: 0; display: grid; grid-template-rows: 46px auto minmax(0, 1fr) auto auto; background: var(--background); }
+.ib-view { position: relative; z-index: 1; flex: 1; min-width: 0; min-height: 0; display: grid; grid-template-rows: var(--ib-vhead-h, 46px) auto minmax(0, 1fr) auto auto; background: var(--background); }
 .ib-view.ib-full { position: fixed; inset: 0; z-index: 40; }
 /* A local link to a file the message did not attach: its tooltip says why. */
 [data-local-link="unavailable"] { cursor: help; }
 /* The pane takes focus when a file opens (a region, not a control): no ring. */
 .ib-view:focus { outline: none; }
+/* A file beside its thread, off a phone: its bar (the first row) as tall as the list's and the thread's and, like
+   theirs, with no line under it. Full screen and on a phone it keeps its own. */
+@media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
+  :is(.ib-main > .ib-view, .ib-main .ib-panedock > .ib-view):not(.ib-full) { --ib-vhead-h: 60px; }
+  :is(.ib-main > .ib-view, .ib-main .ib-panedock > .ib-view):not(.ib-full) > .ib-vhead { border-bottom-color: transparent; }
+}
 .ib-vhead { display: flex; align-items: center; gap: 12px; padding: 0 14px 0 16px; background: var(--card); border-bottom: 1px solid color-mix(in oklch, var(--border) 60%, transparent); min-width: 0; }
 .ib-vhead .ib-fn { font-weight: 600; font-size: var(--ib-fs-14, 14px); white-space: nowrap; min-width: 0; overflow: hidden; }
 .ib-vhead .ib-from { font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -3525,8 +3547,9 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 /* the header: its title (the thread's name and heading; with no name, its heading) and
    Expand all / Fold all. `text-align: left` with `dir="auto"`: a short right-to-left title still sits after the icons
    before it, and a long one still cuts at its logical end. */
-/* The thread's title (its h2, in the bar always): `.ib-subject` is the body heading's type elsewhere (a scheduled message, the tour). */
-.ib-phead h2.ib-phsubj { flex: 1; min-width: 0; margin: 0; padding: 0 8px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; line-height: inherit; letter-spacing: normal; overflow-wrap: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+/* The thread's title (its h2, in the bar always), in the list title's type (`.ib-lhead h1`): the two bars' titles read as one system.
+   `.ib-subject` is the body heading's type elsewhere (a scheduled message, the tour). */
+.ib-phead h2.ib-phsubj { flex: 1; min-width: 0; margin: 0; padding: 0 8px; font-size: var(--ib-fs-20, 20px); font-weight: 650; line-height: inherit; letter-spacing: -0.01em; overflow-wrap: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
 /* The title's words, as wide as they are (at most the box): its tooltip's anchor, so the tip opens under the words. */
 .ib-phsubj-t { display: inline-block; max-width: 100%; vertical-align: top; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* After a name, the heading in the same line, muted (thread/ThreadBarTitle.tsx). */
@@ -3534,10 +3557,10 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 /* A cut title is a button: a click or a tap opens it whole. It looks like the title it is. */
 .pn-inbox button.ib-phsubj-t { margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: inherit; cursor: pointer; border-radius: 4px; }
 /* Open: the whole title, wrapped, the bar as tall as it needs up to about five lines, then the title scrolls. */
-.ib-phead:has(> h2.ib-phsubj[data-open]) { height: auto; min-height: 46px; }
+.ib-phead:has(> h2.ib-phsubj[data-open]) { height: auto; min-height: 60px; }
 /* Rename… (thread/ThreadNameField.tsx): the title is the project rename field, in the bar's own height; on a phone
    its text stays 16 px (the phone rule below) so the phone does not zoom into it. */
-.ib-phead h2.ib-phsubj[data-renaming] { overflow: visible; font-weight: 400; padding-inline: 4px; }
+.ib-phead h2.ib-phsubj[data-renaming] { overflow: visible; font-weight: 400; letter-spacing: normal; padding-inline: 4px; }
 .pn-inbox .ib-phead h2.ib-phsubj[data-renaming] .ib-proj-rename { height: 30px; }
 .ib-phead h2.ib-phsubj[data-open] { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; line-height: 1.4; max-height: calc(5 * 1.4em + 16px); overflow-y: auto; padding-block: 8px; }
 .ib-phead h2.ib-phsubj[data-open] .ib-phsubj-t { white-space: normal; text-overflow: clip; }
@@ -4002,13 +4025,13 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   .ib-mrow[data-lit] { animation: ib-lit 3000ms ease-in-out both; }
 
   /* a thread: Back on the left, the actions on the right, the reply at the foot above the keyboard */
-  .ib-phead { height: calc(48px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 4px 0 max(0px, var(--ib-controls-left, 0px)); gap: 0; }
+  .ib-phead { height: calc(48px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 4px 0 max(0px, var(--ib-controls-left, 0px)); gap: 0; border-bottom: 1px solid var(--ib-sep-s, var(--ib-hair)); }
   .pn-inbox .ib-pback { display: inline-flex; align-items: center; gap: 0; flex: 0 1 auto; min-width: 44px; max-width: 46%; height: 44px; padding: 0 10px 0 4px; border-radius: 8px; color: var(--primary); font-size: var(--ib-fs-16-in, 16px); font-weight: 500; }
   .pn-inbox .ib-pback:active { background: color-mix(in oklch, var(--primary) 10%, transparent); }
   .pn-inbox .ib-pback svg.ib-ic { width: 22px; height: 22px; stroke-width: 2; }
   .ib-pback-l { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ib-phead > .ib-sp { flex: 1; }
-  .ib-phead h2.ib-phsubj { padding: 0 4px; }
+  .ib-phead h2.ib-phsubj { padding: 0 4px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; letter-spacing: normal; }
   .ib-phead:has(> h2.ib-phsubj[data-open]) { min-height: calc(48px + env(safe-area-inset-top)); }
   /* The title's line is the bar's height, cut or not: a cut title is a 44 px target like the bar's other controls, and one that fits has its mark and badge whole, the words where they were. */
   .pn-inbox button.ib-phsubj-t { min-height: 44px; }
@@ -5907,7 +5930,6 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
   /* The "·" after "to you" at full quiet text (Soft's quiet text; today's fades it). */
   --ib-tosep-o-s: var(--ib-soft-quiet) 1;
 }
-.ib-phead { border-bottom-color: var(--ib-sep-s, var(--ib-hair)); }
 .pn-inbox .ib-iconbtn { border-radius: var(--ib-r10-s, 7px); transition: var(--ib-fade2-s, var(--ib-ui-fade)); }
 .pn-inbox .ib-iconbtn:hover { background: var(--ib-hb-hover-s, var(--muted)); color: var(--ib-hb-fg-s, var(--muted-foreground)); }
 .pn-inbox .ib-ptool { border-radius: var(--ib-r10-s, 7px); }
@@ -7250,6 +7272,35 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .ib-artbtn-n { font-size: var(--ib-fs-12, 12px); font-weight: 600; font-variant-numeric: tabular-nums; }
 .pn-inbox .ib-iconbtn.ib-artbtn[aria-pressed="true"] { background: color-mix(in oklch, var(--primary) 12%, transparent); color: var(--primary); }
 .ib-phead .ib-artbtn + .ib-iconbtn, .ib-phead .ib-artbtn + span + .ib-iconbtn { margin-left: 2px; }
+/* Off a phone, a thread bar's count rides small on its icon's top-right corner (the owner, 2026-12-13, "Number on
+   the corner"). Every button stays a 30 px square whatever its count, so nothing moves when 9 becomes 10; a ring of the
+   button's own ground cuts the digits out of the icon's stroke. What waits on the person (Work and decisions, open
+   questions, new Ghost messages) bold in full ink; what the thread holds (Artifacts, PRs) lighter, in the button's colour.
+   A phone keeps its count after the icon. */
+@media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
+  .ib-phead { --ib-cnt-ground: var(--card); gap: 6px; }
+  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn { --ib-cnt-ring: var(--ib-cnt-ground); position: relative; width: 30px; min-width: 30px; padding: 0; gap: 0; justify-content: center; }
+  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn:hover { --ib-cnt-ring: var(--ib-hb-hover-s, var(--muted)); }
+  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn:is([aria-pressed="true"], [aria-expanded="true"]) { --ib-cnt-ring: color-mix(in oklch, var(--primary) 12%, var(--ib-cnt-ground)); }
+  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn > :not(.ib-artbtn-n) { flex: none; translate: -2px 0; }
+  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn > .ib-artbtn-n { position: absolute; left: 19px; top: 3px; font-size: var(--ib-fs-10, 10px); line-height: 11px; font-weight: 600; color: inherit; letter-spacing: 0; white-space: nowrap; paint-order: stroke fill; -webkit-text-stroke: 3px var(--ib-cnt-ring); pointer-events: none; }
+  .pn-inbox .ib-phead :is(.ib-tp-btn, .ib-qo-switch, .ib-ghostbtn):not([aria-pressed="true"]) > .ib-artbtn-n { color: var(--foreground); font-weight: 700; }
+  .ib-phead .ib-artbtn + .ib-iconbtn, .ib-phead .ib-artbtn + span + .ib-iconbtn { margin-left: 0; }
+  .ib-phead .ib-vsep { margin: 0; }
+  /* Where its room is short (a thread beside its file, side by side) the title steps down a size, so more of it stays
+     readable; the buttons keep their place. */
+  .ib-phead h2.ib-phsubj { container: ib-bartitle / inline-size; }
+  /* Beside its file the bar is 440 px: the way back shows its chevron alone (its name and tooltip still say where to). */
+  .pn-inbox .ib-main > .ib-pane.ib-withfile > .ib-phead .ib-pback { width: 30px; padding: 0; justify-content: center; }
+  .ib-main > .ib-pane.ib-withfile > .ib-phead .ib-pback-l { display: none; }
+}
+/* `1lh`: the words keep the title's line box, so a smaller title stays centred in the bar. Under 120 px, the bar's type before 2026-12 (13.5 px). */
+@container ib-bartitle (max-width: 240px) {
+  .pn-inbox .ib-phead h2.ib-phsubj > .ib-phsubj-t { font-size: var(--ib-fs-15, 15px); font-weight: 600; letter-spacing: normal; line-height: 1lh; }
+}
+@container ib-bartitle (max-width: 120px) {
+  .pn-inbox .ib-phead h2.ib-phsubj > .ib-phsubj-t { font-size: var(--ib-fs-13-5, 13.5px); }
+}
 
 .ib-art { padding: 2px 0 28px; }
 .ib-art-load { margin: 24px 0; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
@@ -10983,7 +11034,8 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 @media (prefers-reduced-motion: reduce) { .ib-pr-refresh[data-refreshing] .ib-ic { animation: none; opacity: 0.5; } }
 
 .ib-prpane { overflow: hidden; }
-.ib-pr-bar { display: flex; align-items: center; gap: 8px; height: 52px; flex: none; padding: 0 12px 0 18px; border-bottom: 1px solid var(--ib-sep-s, color-mix(in oklch, var(--border) 60%, transparent)); }
+/* As tall as the list's bar beside it and, like it, with no line under it (a phone keeps its line: its block below). */
+.ib-pr-bar { display: flex; align-items: center; gap: 8px; height: 60px; flex: none; padding: 0 12px 0 18px; }
 .pn-inbox .ib-pr-ext { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 8px; margin-left: -8px; border-radius: 7px; color: var(--foreground); font-size: var(--ib-fs-13-5, 13.5px); font-weight: 500; text-decoration: none; }
 .pn-inbox .ib-pr-ext:hover { background: var(--ib-hover-s, var(--muted)); }
 .pn-inbox .ib-pr-ext:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
@@ -11348,7 +11400,7 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
   .ib-pm-pos[data-phone] .ib-pc-menu .ib-pmi { height: 48px; gap: 12px; }
   .ib-pm-pos[data-phone] .ib-pc-menu .ib-pmi .ib-ic { width: 18px; height: 18px; }
   .ib-pm-pos[data-phone] .ib-pc-menu .ib-pmi .ib-pmi-n { font-size: var(--ib-fs-14, 14px); }
-  .ib-pr-bar { height: calc(52px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 8px 0 4px; }
+  .ib-pr-bar { height: calc(52px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 8px 0 4px; border-bottom: 1px solid var(--ib-sep-s, color-mix(in oklch, var(--border) 60%, transparent)); }
   .pn-inbox .ib-pr-bar .ib-iconbtn, .pn-inbox .ib-pr-ext { min-width: 44px; min-height: 44px; justify-content: center; }
   /* Short of room the bar gives way as a thread's header does (headFit.ts, `data-fit`): `‹ Reviews` tightens, then
      shows its chevron alone (its name says where); a subject with no room even then is not drawn. */
@@ -11910,13 +11962,20 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 /* Dragging the window: only in a host that set the variable (a style query, so it also sees a sheet the host injects
    after load). The band over the whole window and blank header space drag; every control and float does not. */
 @container style(--pn-window-controls-height) {
-  /* The heads come up to the thread toolbar's height: one line, gutter + 23, whatever the sidebar does. */
-  .ib-lhead, .ib-bhead, .ib-wn-bar, .ib-dh { height: 46px; }
+  /* The heads come down to the host's height, whatever the sidebar does: their middle is the line its buttons sit on
+     (apps/inbox/index.css `--pn-window-controls-center-y`). */
+  .ib-lhead, .ib-bhead, .ib-wn-bar, .ib-dh { height: var(--ib-host-head-h, 46px); }
+  /* Off a phone the panes' other heads too (60 px outside a host); at a phone's width they keep the phone's bars. */
+  @media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
+    .ib-phead, .ib-co-sidehead, .ib-pr-bar { height: var(--ib-host-head-h, 46px); }
+    :is(.ib-main > .ib-view, .ib-main .ib-panedock > .ib-view):not(.ib-full) { --ib-vhead-h: var(--ib-host-head-h, 46px); }
+    .ib-phead:has(> h2.ib-phsubj[data-open]) { min-height: var(--ib-host-head-h, 46px); }
+  }
   /* What's new's panel sits under its bar. */
-  .ib-wn { --ib-wn-bar-h: 46px; }
+  .ib-wn { --ib-wn-bar-h: var(--ib-host-head-h, 46px); }
   .ib-dpage { padding-top: 0; }
-  /* The tour's bar is at the window's top, with no gutter: twice the line, and its 1 px rule, put its content on it. */
-  .pn-inbox[data-tour] { --ib-tour-bar-h: calc(2 * var(--pn-window-controls-center-y, 27px) + 1px); }
+  /* The tour's bar is at the window's top: the heads' height, and its 1 px rule, put its content on the line. */
+  .pn-inbox[data-tour] { --ib-tour-bar-h: calc(var(--ib-host-head-h, 46px) + 1px); }
   /* In the tour the buttons sit in its bar, so what starts below the bar has nothing to clear. Its viewer covers the bar: it keeps its room. */
   .pn-inbox[data-tour] .ib-side { padding-top: 14px; }
   .pn-inbox[data-tour] .ib-view.ib-full { border-top-width: 0; }
