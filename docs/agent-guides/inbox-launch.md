@@ -72,7 +72,7 @@ A reply to a session that ended can start a new one (the reply box's start row; 
 | State | Line | Row word / tick |
 | --- | --- | --- |
 | `starting` | Starting Claude Code in <project>… (again… only after a reply's respawn; Try again of a start that never ran is a first start) | Starting |
-| `working` | Claude Code is working · N min, Stop | Working |
+| `working` | Claude Code is working · N min, Stop; once `silent`, "· no output for N min" after it (from the last output or the turn's start, whichever is later); while `queued`, "2 of your messages wait for this turn to end" ("1 of your messages waits…") under it. The words: `inboxRunSilenceWords`, `inboxRunQueuedWords` | Working |
 | `waiting_terminal` | Claude Code is waiting on a permission prompt · N min, Open in Terminal, the attach command, Stop (phone or tailnet: no Open). Never from a host read made before an answer from the card settled (it still shows that prompt) | the row goes to Stopped on you, unread |
 | `waiting_answer` | Claude Code is waiting for your permission · N min, Stop: the header of the permission card itself (no separate line) | the row goes to Stopped on you, unread |
 

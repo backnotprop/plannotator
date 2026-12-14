@@ -26,7 +26,24 @@
  *   seen live a minute after start → failed ("not connected"); else stopped.
  */
 
+import { inboxAge } from "./inbox-delivery-line";
 import type { InboxLaunchRecord, InboxQueued, InboxRun } from "./inbox-types";
+
+/**
+ * The working line's "no output for 47 min", once the server found the turn `silent`: counted from the agent's last
+ * output or the turn's start, whichever is later, by the window's own clock. Null otherwise.
+ */
+export function inboxRunSilenceWords(run: Pick<InboxRun, "state" | "since" | "last_output_at" | "silent">, now: number): string | null {
+  if (run.state !== "working" || !run.silent || !run.since) return null;
+  const from = Math.max(Date.parse(run.since), run.last_output_at ? Date.parse(run.last_output_at) : 0);
+  const age = inboxAge(new Date(from).toISOString(), now);
+  return age ? `no output for ${age.long}` : null;
+}
+
+/** The working line's count of the person's messages behind the turn (`InboxRun.queued`). */
+export function inboxRunQueuedWords(count: number): string {
+  return count === 1 ? "1 of your messages waits for this turn to end" : `${count} of your messages wait for this turn to end`;
+}
 
 /**
  * A launched session's turn that ended in an error (approval "inbox-failed-turn-note"): after the agent's name, on its
