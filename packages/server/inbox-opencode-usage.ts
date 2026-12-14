@@ -2,7 +2,9 @@
  * OpenCode's usage, read-only, for Settings → Agents' OpenCode row and the Accounts overview
  * (`GET /api/inbox/opencode/usage`). OpenCode itself is asked: `opencode api --standalone GET
  * /api/experimental/usage/limits`, a private OpenCode server that answers the OpenCode Console workspace its login
- * is signed in to, with OpenCode Go's three windows when the workspace has Go, and exits. No model is asked.
+ * is signed in to, with OpenCode Go's three windows when the workspace has Go, and exits. No model is asked. The
+ * launch host runs it (`usageRun`, inbox-launch-opencode.ts): the binary and env its model lists use, in the home
+ * folder so no project's config or plugins load, and in the list reads' turn.
  *
  * What must stay true here:
  *  - Plannotator never reads, stores or moves credentials, and never signs anyone in or out. OpenCode reads its own
@@ -17,9 +19,10 @@
  *  - One run at a time, and an answer serves for `OPENCODE_USAGE_TTL_MS`, a failure's too. Nothing polls here.
  */
 import type { InboxOpenCodeLimit, InboxOpenCodeUsage } from "@plannotator/core/inbox-types";
-import { runUntilExit, type AgentRunResult } from "./inbox-agents";
-import type { LaunchEnv } from "./inbox-launch-env";
+import type { AgentRunResult } from "./inbox-agents";
 
+/** OpenCode's own usage route, asked of a private server; it answers for the folder it runs in. */
+export const OPENCODE_USAGE_ARGS = ["api", "--standalone", "GET", "/api/experimental/usage/limits"] as const;
 /** How long a person waits. OpenCode asks OpenCode Console behind this, for 15 s at most. */
 export const OPENCODE_USAGE_WAIT_MS = 20_000;
 /** Last resort for a run that is truly stuck; a slow login renewal ends long before this. */
@@ -59,8 +62,11 @@ export function openCodeUsageOf(stdout: string, readAt: Date): InboxOpenCodeUsag
   if (data === null) return { state: "signed_out" };
   if (!data || typeof data !== "object") return { state: "unknown" };
   const go = (data as { go?: unknown }).go;
+  if (go === undefined) return { state: "signed_in", go: false, limits: [], read_at: readAt.toISOString() };
   const limits = go && typeof go === "object" ? WINDOWS.map(([key, window]) => limitOf((go as Record<string, unknown>)[key], window)).filter((limit): limit is InboxOpenCodeLimit => limit !== null) : [];
-  return { state: "signed_in", go: limits.length > 0, limits, read_at: readAt.toISOString() };
+  // A Go answer this build can't read is not "no Go plan".
+  if (limits.length === 0) return { state: "unknown" };
+  return { state: "signed_in", go: true, limits, read_at: readAt.toISOString() };
 }
 
 export interface InboxOpenCodeUsageReader {
@@ -68,26 +74,21 @@ export interface InboxOpenCodeUsageReader {
 }
 
 /**
- * `source`: the binary and env OpenCode's model lists are read with (the launch host's `usageSource`), so the read
- * finds the profile a session would use; null when OpenCode 2 is not found here. `run`: tests' stand-in for
- * `runUntilExit`.
+ * `run`: runs OpenCode's usage route (the launch host's `usageRun`, `OPENCODE_USAGE_ARGS`), never killed before the
+ * hard limit it is given; null when OpenCode 2 is not found here.
  */
 export function createInboxOpenCodeUsage(options: {
-  source: () => Promise<{ bin: string; env: LaunchEnv; home: string } | null> | null;
+  run: (hardLimitMs: number) => Promise<AgentRunResult | null> | null;
   now?: () => number;
   waitMs?: number;
-  run?: (argv: readonly string[], env: Readonly<Record<string, string | undefined>>, hardLimitMs: number) => Promise<AgentRunResult>;
 }): InboxOpenCodeUsageReader {
   const now = options.now ?? Date.now;
   const waitMs = options.waitMs ?? OPENCODE_USAGE_WAIT_MS;
-  const run = options.run ?? runUntilExit;
 
   const readOnce = async (): Promise<InboxOpenCodeUsage> => {
-    const source = await options.source();
-    if (!source) return { state: "missing" };
-    // The home folder as the read's place: no project's config is loaded for it.
-    const path = `/api/experimental/usage/limits?location[directory]=${encodeURIComponent(source.home)}`;
-    const result = await run([source.bin, "api", "--standalone", "GET", path], source.env, OPENCODE_USAGE_HARD_LIMIT_MS);
+    const result = await options.run(OPENCODE_USAGE_HARD_LIMIT_MS);
+    if (!result) return { state: "missing" };
+    // OpenCode's `api` exits 1 on an error answer (measured, 2.3.2).
     if (result.exitCode !== 0 || result.timedOut) return { state: "unknown" };
     return openCodeUsageOf(result.stdout, new Date(now()));
   };

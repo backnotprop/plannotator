@@ -8,7 +8,8 @@ import { getDefaultPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
 import { OPENCODE_LAUNCH_ENV, OPENCODE_LAUNCH_SESSION_ENV, openCodeSessionIdOk } from "@plannotator/shared/inbox/opencode-launch";
 import { stripJsonComments } from "./agent-files";
-import { agentVersionRun, createAgentEnvironmentFor, openCodeGeneration, openCodePluginInstalled, type AgentEnvironment } from "./inbox-agents";
+import { agentVersionRun, createAgentEnvironmentFor, openCodeGeneration, openCodePluginInstalled, runUntilExit, type AgentEnvironment } from "./inbox-agents";
+import { OPENCODE_USAGE_ARGS } from "./inbox-opencode-usage";
 import { launchChoiceCache } from "./inbox-launch-choice";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
 import { LOGIN_ENV_FALLBACKS, launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
@@ -828,11 +829,19 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     /** Every login read the Inbox makes: held for the list reads (not a shell that did not answer). */
     loginRead: holdLogin,
 
-    /** Its usage read's binary and env: the list reads' own (`listSource`, filtered by `openCodeListEnv`), so it reads the profile a session uses. */
-    async usageSource() {
-      const e = await ctx.environment();
-      const bin = binOf(e);
-      return bin ? { bin, env: openCodeListEnv((await listSource()).env), home: e.homeDir } : null;
+    /**
+     * Its usage read: the list reads' binary and env (`listSource`, filtered by `openCodeListEnv`), so it reads the
+     * profile a session uses, in the home folder (no project's config or plugins), and in the list reads' turn, so two
+     * OpenCode starts never slow each other. Never killed before `hardLimitMs`: OpenCode may be renewing its login.
+     */
+    usageRun(hardLimitMs: number) {
+      return oneAtATime(async () => {
+        const e = await ctx.environment();
+        const bin = binOf(e);
+        if (!bin) return null;
+        const env = openCodeListEnv((await listSource()).env);
+        return runUntilExit([bin, ...OPENCODE_USAGE_ARGS], env, hardLimitMs, { cwd: e.homeDir, platform: e.platform, which: e.which });
+      });
     },
     choicesWhileReading: OPENCODE_CHOICES_READING,
 

@@ -7289,7 +7289,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     ...(options.voice?.extraClis ? { extraClis: options.voice.extraClis } : {}),
   });
   // OpenCode's usage (Settings → Agents, the Accounts overview): read with the env its model lists are read with.
-  const openCodeUsage = createInboxOpenCodeUsage({ source: () => launch.usageSourceFor("opencode") });
+  const openCodeUsage = createInboxOpenCodeUsage({ run: (hardLimitMs) => launch.usageRunFor("opencode", hardLimitMs) });
   const voice = createInboxVoice({
     dataDir,
     environment: agentEnvironment,
