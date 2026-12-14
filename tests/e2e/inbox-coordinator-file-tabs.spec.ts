@@ -154,8 +154,9 @@ test('the chat\'s picture opens as a tab beside Threads; another tab keeps it, i
     expect(Math.abs(wide.x + wide.width - (tabs.x + tabs.width))).toBeLessThanOrEqual(1);
     await expect(page.locator('.ib-side').first()).toBeVisible();
     await page.screenshot({ path: join(shots, '1b-chat-picture-full-screen.png') });
-    await page.locator('[data-co-wide-toggle]').click();
+    await dock(page).getByRole('button', { name: '‹ Chat' }).click();
     await expect(chatPane(page)).toBeVisible();
+    await expect(page.locator('[data-co-wide-toggle]')).toHaveAttribute('aria-pressed', 'false');
     expect(Math.abs((await chatPane(page).boundingBox())!.width - beside)).toBeLessThanOrEqual(1);
 
     await threadTab(page, 'threads').click();

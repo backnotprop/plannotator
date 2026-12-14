@@ -163,7 +163,7 @@ export function CoordinatorTabs({ coordinator, thread, lines, host, target, show
     <div ref={dock} className="ib-co-dock" hidden={!visible} data-worker-active={viewing && (compact || workerFocus || chatOpen) || undefined} data-compact={compact || undefined}
       data-co-file={chatOpen ? 'chat' : fileOf ? 'worker' : undefined} data-co-wide={wide || undefined}>
       <nav ref={nav} className="ib-co-tabs" aria-label="Coordinator threads">
-        {compact && <button type="button" className="ib-co-btn" onClick={onBack}>‹ Chat</button>}
+        {(compact || wide) && <button type="button" className="ib-co-btn" onClick={compact ? onBack : onWide}>‹ Chat</button>}
         <SpaceTabs tabs={strip} active={active} idPrefix={prefix} onOpen={openTab} onClose={closeTab}
           trailing={!compact && onWide ? (
             <button type="button" className="ib-co-wide" aria-label={wide ? 'Exit full screen' : 'Full screen'} aria-pressed={wide} title={wide ? 'Exit full screen' : 'Full screen'} onClick={onWide} data-co-wide-toggle="">
