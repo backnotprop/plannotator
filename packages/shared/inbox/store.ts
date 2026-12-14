@@ -159,6 +159,7 @@ import { isNewThreadFromMessageAsk } from "@plannotator/core/inbox-reply-quote";
 import { inboxReplyQuoteExcerpt, inboxReplyQuoteLead, inboxReplyQuoteTime, type InboxReplyQuote, type InboxReplyQuoteWhose } from "@plannotator/core/inbox-reply-quote";
 import { agentWhenTime } from "@plannotator/core/inbox-format";
 import type { QuestionAnswer } from "@plannotator/core/question-block";
+import { answerFileUploads, answerFilesForAgent, sentAnswerFiles, withAnswerFiles } from "./answer-files";
 import { isInboxCloudAuthor, isInboxCloudHost, isInboxCloudSession, type InboxCloudWake } from "@plannotator/core/inbox-cloud";
 import type { InboxT3WaitReason } from "@plannotator/core/inbox-types";
 import { INBOX_ASSISTANT_WAITING_HOST, INBOX_T3_HOST, isInboxT3WaitReason, isT3ThreadId } from "@plannotator/core/inbox-types";
@@ -6231,7 +6232,7 @@ export class InboxStore {
       } else {
         const checked = checkInboxAnswer(record, entry.answer, `${field}.answer`);
         if (!checked.ok) throw refusalError(checked.refusal);
-        answer = checked.answer;
+        answer = withAnswerFiles(checked.answer, record.answer, (images) => this.commentPictures(images, `${field}.answer.images`));
         // Full permissions turns every later prompt off: the first time in a session it is picked only with the
         // person's confirmation (`confirm_full`, the window's "Switch this session to Full permissions?").
         // A consent step, not a control: the window that asks can send it.
@@ -6404,7 +6405,8 @@ export class InboxStore {
     // pick from then on (and a coordinator's answer is the coordinator's).
     const picker = input.picked_by ?? INBOX_PERSON;
     const answered = plan.map(({ record, answer }) => {
-      const nextAnswer = answer === undefined ? record.answer : answer;
+      // A file in the answer names the reply's attachment its upload became.
+      const nextAnswer = sentAnswerFiles(answer === undefined ? record.answer : answer, attachments, this.dir);
       const revision = answer === undefined ? record.revision : record.revision + 1;
       const repicked = answer !== undefined || isInboxCoordinatorPick(record.picked_by);
       return {
@@ -6424,14 +6426,16 @@ export class InboxStore {
     // when it has none), in thread order, for the answers section.
     const order = this.threadMessages(message.thread_id).map((m) => m.id);
     const touched = new Set([message.id, ...updated.map((r) => r.message_id)]);
+    // An answer's files as the agent reads them: by their paths on disk (this reply's attachments, or an earlier one's).
+    const forAgent = (answer: QuestionAnswer) => answerFilesForAgent(answer, (id) => attachments.find((a) => a.id === id) ?? this.attachment(id)?.attachment ?? null);
     const groups = order
       .filter((id) => touched.has(id))
       .map((id) => {
         const all = this.questionRecords(id);
-        const sent = updated.filter((r) => r.message_id === id).map((r) => r.answer as QuestionAnswer);
+        const sent = updated.filter((r) => r.message_id === id).map((r) => forAgent(r.answer as QuestionAnswer));
         const earlier = all
           .filter((r) => !sentIds.has(r.id) && r.answer !== null && r.sent_revision > 0 && r.sent_revision === r.revision)
-          .map((r) => r.answer as QuestionAnswer);
+          .map((r) => forAgent(r.answer as QuestionAnswer));
         return { message_id: id, questions: all, sent, earlier };
       });
     // The reply says which questions stay open: every one the replied-to
@@ -7981,12 +7985,13 @@ export class InboxStore {
       if (record.sent_reply_id !== null || record.removed_at !== null) continue;
       for (const id of inboxCommentPictureUploads(record.annotation)) out.add(id);
     }
+    // A waiting pick's files too (a picture pasted into a question card's answer).
+    for (const id of this.messages.keys()) for (const record of this.questionRecords(id)) if (record.sent_revision !== record.revision) for (const upload of answerFileUploads(record.answer)) out.add(upload);
     return out;
   }
 
-  private commentPictures(images: unknown): { path: string; name: string; kind?: "file" }[] | undefined {
+  private commentPictures(images: unknown, field = "annotation.images"): { path: string; name: string; kind?: "file" }[] | undefined {
     if (images === undefined || images === null || (Array.isArray(images) && images.length === 0)) return undefined;
-    const field = "annotation.images";
     if (!Array.isArray(images) || images.length > INBOX_COMMENT_PICTURES_MAX) {
       throw new InboxError("validation_error", `${field}: at most ${INBOX_COMMENT_PICTURES_MAX} pictures, each { path, name }.`, { field });
     }

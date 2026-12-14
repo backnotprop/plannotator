@@ -10274,6 +10274,12 @@
         },
         "sourceLine": {
           "type": "number"
+        },
+        "images": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QuestionAnswerFile"
+          }
         }
       },
       "required": [
@@ -10282,6 +10288,30 @@
         "kind",
         "prompt",
         "selected"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/question-block.ts"
+    },
+    "QuestionAnswerFile": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "file"
+          ],
+          "x-open": true
+        }
+      },
+      "required": [
+        "path",
+        "name"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/question-block.ts"

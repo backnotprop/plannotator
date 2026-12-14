@@ -29,6 +29,7 @@ import { InboxApiError, InboxHeldError, inboxApi, type OutboxView } from '../api
 import { sendReadMs } from '../apiWrite';
 import { awayThreadRead, farMachine, heldSendLine, outboxNotApplied, type HeldMark } from './farThread';
 import { machineOf } from '../inboxUrl';
+import { answerPictureUploads } from '../commentPictureFiles';
 import { replyKeysToRenew, type SendTarget, type SentContents } from '../sendTargets';
 import { agentName, formatCount } from '../format';
 import { HostMark, Icon } from '../icons';
@@ -595,10 +596,13 @@ export function DecisionMode(props: DecisionModeProps) {
         const renew = !sendKeys.current.has(keyId) || outboxNotApplied(heldBefore) || (last !== undefined && replyKeysToRenew(new Map([[keyId, last]]), new Map([[keyId, contents]])).length > 0);
         if (renew) sendKeys.current.set(keyId, newUuid());
         sendContents.current.set(keyId, contents);
+        // A picture pasted into a question's answer rides its reply, as the thread's Send carries it.
+        const uploads = answerPictureUploads(target, thread.messages);
         const result = await inboxApi.reply(target.message.id, {
           idempotency_key: sendKeys.current.get(keyId)!,
           words: '',
           questions: target.questions,
+          ...(uploads.length > 0 ? { uploads } : {}),
           ...(target.skip.length > 0 ? { skip: target.skip } : {}),
           // The session's Done and Can't do it waiting in the thread's draft go with its answers, as picks do.
           ...(target.actions.length > 0 ? { actions: target.actions } : {}),

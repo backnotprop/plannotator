@@ -2298,9 +2298,34 @@ export interface QuestionAnswer {
   by_reply?: boolean;
   /** Document line of the prompt when answered. */
   sourceLine?: number;
+  /** Files the person put in the answer (a picture pasted into Other or a note); the host gives each `path`. */
+  images?: QuestionAnswerFile[];
 }
 
-const cap = (value: string, max: number): string => (value.length > max ? value.slice(0, max) : value);
+/** A file in an answer, as a comment's `images` entry: `kind: 'file'` for one that is not a picture. */
+export interface QuestionAnswerFile {
+  path: string;
+  name: string;
+  kind?: 'file';
+}
+
+const isAnswerFile = (value: unknown): value is QuestionAnswerFile => {
+  if (!value || typeof value !== 'object') return false;
+  const f = value as Record<string, unknown>;
+  return typeof f.path === 'string' && f.path !== '' && typeof f.name === 'string' && (f.kind === undefined || f.kind === 'file');
+};
+
+/** The lines naming files beside a comment or an answer: `**Attached images:**` then `- [name] \`path\``, files under `**Attached files:**`. */
+export const attachedFileLines = (list: readonly QuestionAnswerFile[] | undefined): string => {
+  const pictures = (list ?? []).filter((f) => f.kind !== 'file');
+  const files = (list ?? []).filter((f) => f.kind === 'file');
+  let out = '';
+  if (pictures.length > 0) out += `**Attached images:**\n${pictures.map((f) => `- [${f.name}] \`${f.path}\`\n`).join('')}`;
+  if (files.length > 0) out += `**Attached files:**\n${files.map((f) => `- [${f.name}] \`${f.path}\`\n`).join('')}`;
+  return out;
+};
+
+const cap =(value: string, max: number): string => (value.length > max ? value.slice(0, max) : value);
 
 /**
  * An answer's copy of its question's prompt, cut at `MAX_QUESTION_PROMPT_CHARS`
@@ -2331,6 +2356,8 @@ export const parseQuestionAnswer = (value: unknown): QuestionAnswer | null => {
   if (v.skipped !== undefined && typeof v.skipped !== 'boolean') return null;
   if (v.by_reply !== undefined && typeof v.by_reply !== 'boolean') return null;
   if (v.sourceLine !== undefined && !(Number.isInteger(v.sourceLine) && (v.sourceLine as number) > 0)) return null;
+  if (v.images !== undefined && !(Array.isArray(v.images) && v.images.every(isAnswerFile))) return null;
+  const images = ((v.images as QuestionAnswerFile[] | undefined) ?? []).map((f) => ({ path: f.path, name: f.name, ...(f.kind ? { kind: f.kind } : {}) }));
 
   const selected = [...new Set((v.selected as string[])
     .map((s) => s.trim())
@@ -2351,6 +2378,7 @@ export const parseQuestionAnswer = (value: unknown): QuestionAnswer | null => {
     ...(v.skipped === true ? { skipped: true } : {}),
     ...(v.skipped === true && v.by_reply === true ? { by_reply: true } : {}),
     ...(typeof v.sourceLine === 'number' ? { sourceLine: v.sourceLine } : {}),
+    ...(images.length > 0 ? { images } : {}),
   };
 };
 
@@ -2430,7 +2458,7 @@ export const isQuestionAnswered = (answer: QuestionAnswer): boolean =>
 /** Nothing worth keeping: not answered, not skipped, no note. The host
  *  removes the answer's annotation when an edit makes it empty. */
 export const isQuestionAnswerEmpty = (answer: QuestionAnswer): boolean =>
-  !isQuestionAnswered(answer) && !answer.skipped && !answer.note?.trim();
+  !isQuestionAnswered(answer) && !answer.skipped && !answer.note?.trim() && !answer.images?.length;
 
 /** How a question reads to the reviewer: `answered` (a pick, Other or free
  *  text), `skipped`, `settled` (the agent marked a choice `[x]` and the
@@ -2592,7 +2620,7 @@ export const formatQuestionAnswerLines = (
       ? `Note:\n> ${note.replace(/\r?\n/g, '\n> ')}\n`
       : `Note: ${note}\n`;
   }
-  return out;
+  return out + attachedFileLines(answer.images);
 };
 
 /** What the export needs to know about one question of the document. */

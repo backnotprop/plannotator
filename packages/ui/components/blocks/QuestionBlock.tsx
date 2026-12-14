@@ -1,6 +1,7 @@
 import { QuestionOtherToolsContext } from '../QuestionOtherTools';
 import { QuestionFootContext } from '../QuestionFoot';
 import React, { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { QuestionFilesContext, type QuestionFilesTake } from './questionAnswerFiles';
 import {
   canonicalQuestionAnswer,
   contextTheCardDraws,
@@ -12,6 +13,7 @@ import {
   type IndexedQuestion,
   type ParsedQuestion,
   type QuestionAnswer,
+  type QuestionAnswerFile,
   type QuestionStatus,
 } from '@plannotator/core/question-block';
 import { InlineMarkdown } from '../InlineMarkdown';
@@ -646,6 +648,23 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     onAnswer(blockId, isQuestionAnswerEmpty(next) ? null : next, question.key);
   };
 
+  // A host's files in the answer (QuestionFilesContext): a paste or drop into the card's fields goes to them.
+  const AnswerFiles = useContext(QuestionFilesContext);
+  const filesTake = useRef<QuestionFilesTake | null>(null);
+  const takesFiles = !!AnswerFiles && !readOnly;
+  const setFiles = (images: QuestionAnswerFile[]) => {
+    const { images: _i, ...rest } = answerRef.current ?? emptyQuestionAnswer(indexed);
+    const next = images.length > 0 ? { ...rest, images } : rest;
+    // Two uploads landing before the host draws the first: the second builds on it.
+    answerRef.current = next;
+    commit(next);
+  };
+  const addFile = (file: QuestionAnswerFile) => {
+    const now = answerRef.current?.images ?? [];
+    if (!now.some((f) => f.path === file.path)) setFiles([...now, file]);
+  };
+  const removeFile = (path: string) => setFiles((answerRef.current?.images ?? []).filter((f) => f.path !== path));
+
   const pick = (label: string, checked: boolean) => {
     lastPickRef.current = { label, before: answer, at: now() };
     const { skipped: _s, ...rest } = base;
@@ -1128,6 +1147,10 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       data-question-status={status}
       onFocus={acceptBehavior?.asideWhileTyping ? (event) => setTyping(isTypingField(event.target)) : undefined}
       onBlur={acceptBehavior?.asideWhileTyping ? (event) => setTyping(isTypingField(event.relatedTarget) && !!cardRef.current?.contains(event.relatedTarget as Node)) : undefined}
+      // Files pasted or dropped into the card's fields go with this answer, not to any box around the card.
+      onPaste={takesFiles ? (event) => { if (isTypingField(event.target) && filesTake.current?.paste(event)) event.stopPropagation(); } : undefined}
+      onDragOver={takesFiles ? (event) => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); event.stopPropagation(); } } : undefined}
+      onDrop={takesFiles ? (event) => { if (event.dataTransfer.files.length === 0 || !filesTake.current) return; event.preventDefault(); event.stopPropagation(); filesTake.current.drop(event.dataTransfer.files); } : undefined}
       aria-labelledby={promptId}
       aria-describedby={describedBy}
       aria-disabled={readOnly || undefined}
@@ -1638,6 +1661,16 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
         </div>
       )}
       {footBelow}
+      {/* Last in the card: a file added while typing moves nothing of the card the person is using. */}
+      {AnswerFiles && (takesFiles || !!answer?.images?.length) && (
+        <AnswerFiles
+          questionKey={question.key}
+          files={answer?.images ?? []}
+          add={takesFiles ? addFile : null}
+          remove={takesFiles ? removeFile : null}
+          take={filesTake}
+        />
+      )}
     </fieldset>
   );
 };
