@@ -15,6 +15,11 @@ describe("parseBackgrounded", () => {
     expect(parseBackgrounded("backgrounded · ad91b9e9 · bgperm")).toEqual({ short: "ad91b9e9", name: "bgperm" });
   });
 
+  test("reads the line when FORCE_COLOR makes Claude Code color it (#4991)", () => {
+    const stdout = "backgrounded · \x1b[36m92527ff9\x1b[39m · My thread\x1b[2m (idle — send a prompt to start)\x1b[22m\n";
+    expect(parseBackgrounded(stdout)).toEqual({ short: "92527ff9", name: "My thread" });
+  });
+
   test("anything else is not a start", () => {
     expect(parseBackgrounded("Error: Workspace not trusted")).toBeNull();
     expect(parseBackgrounded("backgrounded · XYZ · name")).toBeNull();
