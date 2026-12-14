@@ -195,6 +195,7 @@
 /* A flagged question: the question and the person's two answers on the first line, the reason muted beneath the
    question on its left edge (at most two lines). Both are cut after a whole word when short of room. */
 .ib-co-flag {
+  container: ib-co-flag / inline-size;
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "ic q acts" ". why ."; align-items: center;
   column-gap: 10px; row-gap: 2px; padding: 5px 4px 5px 2px; font-size: var(--ib-fs-13, 13px);
 }
@@ -207,6 +208,16 @@
 .ib-co-flagwhy:empty { display: none; }
 .ib-co-flagacts { grid-area: acts; display: inline-flex; gap: 4px; }
 .ib-co-flagdone { grid-area: acts; color: var(--muted-foreground); }
+
+/* A narrow flag gets a full line for the question and another for the actions.
+   Measure the flag itself so a narrow desktop pane behaves like a phone. */
+@container ib-co-flag (max-width: 32rem) {
+  .ib-co-flagt, .ib-co-flagwhy { grid-column: 2 / -1; display: block; -webkit-line-clamp: unset; line-clamp: none; overflow-wrap: anywhere; }
+  .ib-co-flagic { align-self: start; margin-top: 3px; }
+  .ib-co-flagacts, .ib-co-flagdone { grid-area: 3 / 2 / auto / -1; justify-self: start; margin-top: 6px; }
+  .ib-co-flagacts { flex-wrap: wrap; }
+  .pn-inbox .ib-co-flagacts .ib-co-btn { height: auto; min-height: 44px; }
+}
 
 /* Buttons: the Inbox's quiet ones. */
 .pn-inbox .ib-co-btn {
