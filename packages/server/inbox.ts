@@ -4739,6 +4739,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     super: { on: superThreadsOn(), env: parseExperimentalEnv("super") ?? null },
     // The Inbox assistant (inbox-assistant.md): its Settings row; on, its Settings section and New message's To row. This computer's own.
     assistant: { on: assistantOn(), env: parseExperimentalEnv("assistant") ?? null },
+    // Local spaces (inbox-spaces.md): hidden, no Settings row; sent only while on, so a window with it off learns nothing of it.
+    ...(spacesOn() ? { spaces: { on: true, env: parseExperimentalEnv("spaces") ?? null } } : {}),
   });
 
   /**
@@ -5109,6 +5111,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const gridSeenAsked = url.searchParams.get("grid-seen") === "1";
         const onGridSeen = () => (gridSeenAsked || gridOn() ? send(`event: grid-seen\ndata: {}\n\n`) : undefined);
         if (windowId || gridSeenAsked) gridSeenListeners.add(onGridSeen);
+        // A local space took an event (inbox-spaces.md): its page reads what it missed. Windows only, while `spaces` is on.
+        const offSpaces = windowId ? spaceStore.listen((id, seq) => (spacesOn() ? send(`event: spaces\ndata: ${JSON.stringify({ id, seq })}\n\n`) : undefined)) : () => {};
         // A thread's tags changed (any window's, a linked machine's, a rename's marks, or a deletion): the list reads
         // `tags` again. Windows, and a linked machine that asks (`tags=1`, as `pins=1`).
         const onThreadTags = () => send(`event: tags\ndata: {}\n\n`);
@@ -5232,6 +5236,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           pullHiddenListeners.delete(onPullsHidden);
           priorityListeners.delete(onPriority);
           gridSeenListeners.delete(onGridSeen);
+          offSpaces();
           threadTagListeners.delete(onThreadTags);
           artifactPinListeners.delete(onArtifactPins);
           boardColumnListeners.delete(onBoardColumns);

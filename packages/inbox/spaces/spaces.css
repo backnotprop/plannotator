@@ -1,0 +1,36 @@
+/* The Spaces page (SpacesPage.tsx): two panes as hosted Spaces draws a space (its state, then its tabs), each under a
+   bar the height of the Inbox's own heads; the list of spaces beside an empty pane. The parts inside are
+   @plannotator/ui's (space.css). */
+.ib-spc { flex: 1 1 0; min-width: 0; min-height: 0; align-self: stretch; display: flex; height: 100%; background: var(--background); --pn-space-row-hover: color-mix(in oklch, var(--muted) 70%, transparent); }
+.ib-spc-state { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid var(--border); }
+.ib-spc-side { flex: 1.1 1 0; min-width: 0; display: flex; flex-direction: column; }
+.ib-spc-head { flex: none; height: var(--ib-host-head-h, 46px); display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 0 12px; border-bottom: 1px solid var(--border); }
+.ib-spc-tabs { justify-content: flex-start; padding: 0 8px; }
+.ib-spc-scroll { flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 28px 40px 56px; }
+.ib-spc-body[hidden] { display: none; }
+.ib-spc-thread { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; padding: 0 40px 16px; }
+.ib-spc-open { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border-radius: 6px; font-size: 13px; color: var(--foreground); background: transparent; white-space: nowrap; }
+.ib-spc-open:hover { background: color-mix(in oklch, var(--muted) 80%, transparent); }
+.ib-spc-open svg { width: 14px; height: 14px; color: var(--muted-foreground); }
+
+.ib-spc-list { flex: none; width: 360px; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--border); background: var(--background); }
+.ib-spc-list .ib-spc-head { justify-content: flex-start; padding: 0 16px; }
+.ib-spc-h { margin: 0; font-size: 14px; font-weight: 500; color: var(--foreground); }
+.ib-spc-rows { flex: 1 1 0; min-height: 0; overflow: auto; margin: 0; padding: 8px; list-style: none; }
+.ib-spc-rows li { content-visibility: auto; contain-intrinsic-size: auto 36px; }
+.ib-spc-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 0 10px; border-radius: 8px; text-align: left; font-size: 14px; color: var(--foreground); background: transparent; }
+.ib-spc-row:hover { background: color-mix(in oklch, var(--muted) 70%, transparent); }
+.ib-spc-row.ib-on { background: var(--muted); }
+.ib-spc-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-spc-quiet { margin: 16px; font-size: 13px; color: var(--muted-foreground); }
+.ib-spc-none { flex: 1 1 0; min-width: 0; display: grid; place-items: center; font-size: 14px; color: var(--muted-foreground); background: var(--background); }
+
+@media (max-width: 719px) {
+  .ib-spc { flex-direction: column; overflow: auto; }
+  .ib-spc-state, .ib-spc-side { flex: none; border-right: 0; }
+  .ib-spc-scroll { overflow: visible; padding: 20px 16px 32px; }
+  .ib-spc-side { height: 85dvh; border-top: 1px solid var(--border); }
+  .ib-spc-thread { padding: 0 16px 12px; }
+  .ib-spc-list { width: auto; flex: 1 1 0; border-right: 0; }
+  .ib-spc-none { display: none; }
+}

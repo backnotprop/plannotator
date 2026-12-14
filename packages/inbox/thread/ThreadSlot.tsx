@@ -30,6 +30,8 @@ import { fileOpener } from './openFile';
 import { useFocusSubject } from './focusSubject';
 import { withCoordinator } from '../coordinator/CoordinatorScreen';
 import type { ThreadSlotHost } from './slotHost';
+import { useThreadSpace } from '../spaces/ThreadSpaceLink';
+import { spacesOnOf } from '../spaces/spacesOn';
 import { projectPlusOn } from '../compose/model';
 
 export interface ThreadSlotProps {
@@ -90,6 +92,8 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
   const backLabel = fromCard ? 'Board' : route.reviews ? 'Reviews' : listTitle;
   // The thread's canvas (canvas/useThreadCanvas.tsx): over the whole window while open; its pens only while it is on.
   const canvas = useThreadCanvas(thread, host);
+  // Open space (spaces/ThreadSpaceLink.tsx): the local space this thread links to, beside the canvas's pen.
+  const spaceLink = useThreadSpace(thread?.thread_id ?? null, spacesOnOf(settings), (space) => leave({ page: 'spaces', project: null, thread: null, space }));
   // A thread that throws while it draws says so in the pane; the sidebar and the list stay (ui's RegionBoundary). Try
   // again mounts the pane afresh, which reads its reply draft back from the server (replyDraft.ts flushes on unmount).
   // The notice takes the header's Back too, and the address names the thread (a reload opens it again): its own Back, in the header's words, closes the pane (on a phone, back to the list).
@@ -214,7 +218,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
           draftSignal={host.draftSignals.of(thread.thread_id)}
           filesSignal={host.filesSignals.of(thread.thread_id)}
           onReplyOpened={() => host.setReplyFor(null)}
-          onOpenCanvas={canvas.openFromReply} sketchHeader={canvas.header} onReplyPartOutcome={canvas.outcome}
+          onOpenCanvas={canvas.openFromReply} sketchHeader={spaceLink ? <>{canvas.header}{spaceLink}</> : canvas.header} sketchHeaderKey={spaceLink ? 'space' : ''} onReplyPartOutcome={canvas.outcome}
           replyPart={host.canvasReply?.threadId === thread.thread_id ? host.canvasReply : null}
           onReplyPartTaken={() => host.setCanvasReply(null)}
           onSide={side}

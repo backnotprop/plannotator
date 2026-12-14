@@ -20,6 +20,7 @@ export function hashOf(route: Route): string {
   else if (route.page === 'whats-new') hash = new URLSearchParams({ 'whats-new': route.version ?? '' }).toString();
   else if (route.page === 'drafts') hash = 'drafts';
   else if (route.page === 'grid') hash = 'grid';
+  else if (route.page === 'spaces') hash = route.space ? `spaces=${encodeURIComponent(route.space)}` : 'spaces';
   else if (route.page === 'artifacts') hash = route.pinned ? 'artifacts=pinned' : 'artifacts';
   else if (route.page === 'scheduled') hash = route.scheduled ? `routine=${encodeURIComponent(route.scheduled)}${route.routineRuns ? '&runs' : ''}` : 'routines';
   else if (route.page === 'board')

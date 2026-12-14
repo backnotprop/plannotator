@@ -154,6 +154,7 @@ import { feedbackCopiedToast, feedbackPrompt } from './feedbackPrompt';
 import { agentsRead, connectLineNews, noteQuestionRows } from './agents';
 import { RoutineChangedLine, ScheduledRoute, useScheduledOn } from './scheduled/ScheduledPage';
 import { GridRoute, useGridOn } from './grid/GridPage';
+import { SpacesRoute, spacesOnOf } from './spaces/SpacesRoute';
 import { isFirstRun, QuietPane, SuperDialogHost, useExperimentalSwitches, useWorkDecisionsIntro } from './app/experimentalSwitches';
 import { pageLinks } from './app/pageLinks';
 import { SettingsPage } from './components/Settings';
@@ -534,8 +535,7 @@ function Inbox() {
   const pageUpdate = updateForPage(update, settings);
   // What's new only reads release notes.
   const pageWhatsNew = pageOffersWhatsNew(settings);
-  // Checking for updates has failed for hours (packages/server/inbox-updates.ts): the sidebar's quiet row,
-  // About's dot and the General row's line.
+  // Checking for updates has failed for hours (packages/server/inbox-updates.ts): the sidebar's quiet row, About's dot and the General row's line.
   const [checkFailing, setCheckFailing] = useState<UpdateCheckFailing | null>(null);
   const pageCheckFailing = pageOffersUpdates(settings) ? checkFailing : null;
   // The sidebar toggle's dot while the sidebar is closed: an update the Update button offers, or checking failing.
@@ -744,8 +744,7 @@ function Inbox() {
       focusAfterOpen();
     };
   }, []);
-  // Capture: ui's anchors would use the click first. They draw every full URL as a new tab, and a bare `#thread=` as a
-  // heading link that finds no heading.
+  // Capture: ui's anchors would use the click first. They draw every full URL as a new tab, and a bare `#thread=` as a heading link that finds no heading.
   useEffect(() => {
     const onClick = (event: MouseEvent) => {
       if (event.defaultPrevented || !(event.target instanceof Element)) return;
@@ -943,8 +942,7 @@ function Inbox() {
       // as before (an own write's row put back by the read, the open thread's row).
       if (taken === 'same' && held) {
         // Only what moved is set. A set that changes nothing still draws the whole window once whenever the window's
-        // last draw came from its own state (React draws it again to find out), so a read with nothing new drew it
-        // now and then.
+        // last draw came from its own state (React draws it again to find out), so a read with nothing new drew it now and then.
         const drawn = shownRef.current;
         if (drawn !== null && hasRows(drawn) && refreshHeldRows(drawn, listGroups(held), heldOpen()) !== drawn) {
           setShown((current) => (current === null || !hasRows(current) ? current : refreshHeldRows(current, listGroups(held), heldOpen())));
@@ -5170,6 +5168,8 @@ function Inbox() {
     main = <div className="ib-listcol" aria-busy="true" />;
   } else if (route.page === 'grid') {
     main = <GridRoute on={gridOn} settingsKnown={settings !== null} phone={phone} outbox={outbox} bulk={bulk} onOpen={(thread) => go({ page: 'inbox', project: null, thread })} />;
+  } else if (route.page === 'spaces') {
+    main = <SpacesRoute on={spacesOnOf(settings)} settingsKnown={settings !== null} id={route.space ?? null} onOpen={(space) => go({ page: 'spaces', project: null, thread: null, space })} onOpenThread={(thread) => go({ page: 'inbox', project: null, thread })} />;
   } else if (route.page === 'scheduled') {
     main = <ScheduledRoute route={route} settings={settings} rows={windowRows} phone={phone} stacked={stack.thread} onToast={showToast} />;
   } else if (route.page === 'artifacts') {
@@ -5544,7 +5544,7 @@ function Inbox() {
             draftsCount={(drafts?.length ?? 0) + replyDrafts.length}
             onDrafts={() => leave({ page: 'drafts', project: null, thread: null })}
             onArtifacts={() => leave({ page: 'artifacts', project: null, thread: null })}
-            {...pageLinks({ board: Boolean(boardEnabled), grid: gridOn, scheduled: scheduledOn, reviews: Boolean(pullsShown) }, leave)}
+            {...pageLinks({ board: Boolean(boardEnabled), grid: gridOn, scheduled: scheduledOn, reviews: Boolean(pullsShown), spaces: spacesOnOf(settings) }, leave)}
             pullsCount={pullsShown && pulls.reviews ? reviewsOnYou(pulls.reviews) : 0}
             // On the list it shows, Inbox (or a project) refreshes; with a thread open it closes it as before, and refreshes.
             onInbox={() => (route.page === 'inbox' && route.project === null && !route.machine && !route.agent && !route.tag ? void refreshInbox(null, route.thread !== null) : leave({ page: 'inbox', project: null, thread: null }))}

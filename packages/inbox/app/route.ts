@@ -15,7 +15,9 @@ import { viewScopeOf, type PullViewScope } from '../pulls/viewScope';
 import { routeIdWithoutLinkTail } from '@plannotator/core';
 
 export interface Route {
-  page: 'inbox' | 'settings' | 'whats-new' | 'drafts' | 'tour' | 'board' | 'reviews' | 'prs' | 'artifacts' | 'scheduled' | 'grid';
+  page: 'inbox' | 'settings' | 'whats-new' | 'drafts' | 'tour' | 'board' | 'reviews' | 'prs' | 'artifacts' | 'scheduled' | 'grid' | 'spaces';
+  /** Spaces (`#spaces`, behind the hidden switch `spaces`): the local space open (`#spaces=pln_…`); absent: the list. */
+  space?: string | null;
   /** Routines (`#routines`): the one open beside the list (`#routine=sch_…`, `#routine=new` for a new one). */
   scheduled?: string | null;
   /** The open routine's Runs tab (`#routine=sch_…&runs`); absent: its Edit tab. */
@@ -159,7 +161,7 @@ export function readRoute(): Route {
 /**
  * The keys whose value is an id the window looks up: an Inbox id, or a pull request's key.
  */
-const ROUTE_ID_KEYS = ['thread', 'msg', 'file', 'guide', 'card', 'project', 'machine', 'initiative', 'board-project', 'board-initiative', 'in', 'routine', 'stack', 'layer', 'back', 'system', 'local'];
+const ROUTE_ID_KEYS = ['thread', 'msg', 'file', 'guide', 'card', 'project', 'machine', 'initiative', 'board-project', 'board-initiative', 'in', 'routine', 'stack', 'layer', 'back', 'system', 'local', 'spaces'];
 
 /**
  * The ids with the punctuation a sentence put after the link taken off: `#thread=msg_…).` from a link an older
@@ -185,6 +187,8 @@ export function routeOf(fullHash: string): Route {
   if (params.has('drafts')) return { page: 'drafts', project: null, thread: null };
   // Grid (approval "inbox-agent-grid"): `#grid`; with the switch off the page sends the address to the Inbox.
   if (params.has('grid') && !params.get('thread')) return { page: 'grid', project: null, thread: null };
+  // Spaces (spaces/SpacesRoute.tsx): `#spaces`, `#spaces=pln_…`; with the switch off the page sends the address to the Inbox.
+  if (params.has('spaces') && !params.get('thread')) return { page: 'spaces', project: null, thread: null, space: params.get('spaces') || null };
   // The Artifacts wall (the sidebar's Artifacts row). `#thread=…&artifacts` is a thread's own grid, below.
   if (params.has('artifacts') && !params.get('thread')) return { page: 'artifacts', project: null, thread: null, pinned: params.get('artifacts') === 'pinned' };
   if (params.has('routine') || params.has('routines')) {
