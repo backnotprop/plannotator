@@ -86,6 +86,30 @@ function answerWrites(after: (body: Record<string, unknown>, path: string) => In
   return sent;
 }
 
+test.skipIf(!hasDom)('Asks follows worker groups and keeps completed links and separate requests for one source', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const jumped: string[] = [];
+  const worker = line('msg_worker', 'Worker', {});
+  const show = (asks?: InboxCoordinator['asks']) => <CoordinatorList coordinator={coordinator({ managed: [worker.entry], asks })}
+    lines={linesOf([worker])} onOpen={() => { throw new Error('opened a worker'); }} onJumpToAsk={(id) => jumped.push(id)} />;
+  await render(show());
+  expect(document.querySelector('[aria-label="Asks"]')).toBeNull();
+  const asks: InboxCoordinator['asks'] = [
+    { key: 'verify', name: 'Verify', state: 'complete', message_id: 'msg_first' },
+    { key: 'hold', name: 'Hold', state: 'open', message_id: 'msg_last' },
+    { key: 'test', name: 'Test', state: 'in-progress', message_id: 'msg_first' },
+  ];
+  await rerender(show(asks));
+  const panel = document.querySelector('[aria-label="Asks"]')!;
+  expect(panel.previousElementSibling?.hasAttribute('data-co-group-of')).toBe(true);
+  const rows = () => [...panel.querySelectorAll<HTMLButtonElement>('button')];
+  expect(rows().map((r) => r.dataset.coAsk)).toEqual(['test', 'hold', 'verify']);
+  for (const row of rows()) await act(async () => row.click());
+  expect(jumped).toEqual(['msg_first', 'msg_last', 'msg_first']);
+  await rerender(show(asks.map((a) => a.key === 'test' ? { ...a, state: 'complete' } : a)));
+  expect(rows().map((r) => r.dataset.coAsk)).toEqual(['hold', 'verify', 'test']);
+});
+
 test.skipIf(!hasDom)('the list: groups in order with counts; a quiet second line only for needs you and stuck; project and time in the tooltip', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   await render(<CoordinatorList coordinator={coordinator()} lines={linesOf(LINES)} onOpen={() => {}} />);

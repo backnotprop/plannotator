@@ -5,6 +5,7 @@ import { HostMark, Icon } from '../icons';
 import { shortTime } from '../format';
 import { rowTimeIso } from '../rowDelivery';
 import { titleOf } from '../components/rowParts';
+import { CoordinatorAsks } from './CoordinatorAsks';
 import { CoordinatorMark, GROUP_WORDS } from './CoordinatorMark';
 import { coordinatorFocus, linkHandlers, POINT_FRESH_MS, POINT_SHOWN_MS, useCoordinatorMarks } from './coordinatorFocus';
 import { heldEntries, type CoordinatorLine, type CoordinatorLines } from './useCoordinatorLines';
@@ -130,7 +131,7 @@ export function usePointed(coordinator: InboxCoordinator | null, root: React.Ref
   }, [at, thread, root]);
 }
 
-export function CoordinatorList({ coordinator, lines, onOpen, history, face = null }: { coordinator: InboxCoordinator; lines: CoordinatorLines; onOpen: (thread: string) => void; history?: PeekProps['history']; face?: CoordinatorFace | null }) {
+export function CoordinatorList({ coordinator, lines, onOpen, onJumpToAsk, history, face = null }: { coordinator: InboxCoordinator; lines: CoordinatorLines; onOpen: (thread: string) => void; onJumpToAsk?: (message: string) => void; history?: PeekProps['history']; face?: CoordinatorFace | null }) {
   const root = useRef<HTMLElement>(null);
   usePointed(coordinator, root);
   // One peek open at a time: opening another closes the first.
@@ -162,6 +163,7 @@ export function CoordinatorList({ coordinator, lines, onOpen, history, face = nu
             </ul>
           </section>
         ))}
+        {onJumpToAsk && !!coordinator.asks?.length && <CoordinatorAsks asks={coordinator.asks} onJump={onJumpToAsk} />}
       </div>
     </aside>
   );

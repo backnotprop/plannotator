@@ -26,7 +26,7 @@ interface ScreenProps {
   open: (thread: string) => void;
 }
 
-type PaneProps = Pick<ThreadPaneProps, 'notice' | 'sketchHeader' | 'sketchHeaderKey' | 'speakerNames' | 'tagSeam' | 'onToast' | 'coordinatorChat' | 'onPaneFocus' | 'covered' | 'parked'>;
+type PaneProps = Pick<ThreadPaneProps, 'notice' | 'sketchHeader' | 'sketchHeaderKey' | 'speakerNames' | 'tagSeam' | 'onToast' | 'coordinatorChat' | 'onPaneFocus' | 'covered' | 'parked' | 'landing' | 'onLanded'>;
 
 export type WorkerTarget = { id: string; messageId?: string; questionKey?: string };
 
@@ -36,6 +36,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   const [owner, setOwner] = useState(coordinator?.id);
   const [compact, setCompact] = useState(phone);
   const [showSide, setShowSide] = useState(false);
+  const [askMessage, setAskMessage] = useState<string | null>(null);
   const [target, setTarget] = useState<WorkerTarget | null>(null);
   const [workerFocus, setWorkerFocus] = useState(false);
   const [speakers, setSpeakers] = useState<ReadonlyMap<string, string> | null>(null);
@@ -50,6 +51,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     setOwner(coordinator?.id);
     setShowSide(false);
     setTarget(null);
+    setAskMessage(null);
     setSpeakers(null);
     setOnTop(null);
     setWorkerFocus(false);
@@ -57,6 +59,13 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   if (!coordinator) return <StatusOnTop.Provider value={null}><CoordinatorRecap><PaneScopeContext.Provider value={scope}>{pane}</PaneScopeContext.Provider></CoordinatorRecap>{null}</StatusOnTop.Provider>;
   const narrow = phone || compact;
   const covered = narrow && showSide;
+  // Reveal the chat first on narrow screens. The ordinary message landing unfolds earlier messages,
+  // focuses the request, and records a return position without changing the route or worker tabs.
+  const jumpToAsk = (messageId: string) => {
+    setWorkerFocus(false);
+    setShowSide(false);
+    setAskMessage(messageId);
+  };
   const back = () => {
     setShowSide(false);
     setWorkerFocus(false);
@@ -86,13 +95,15 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
           {cloneElement(pane, {
             notice, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}|coordinator|${narrow}`, speakerNames: speakers, tagSeam,
             coordinatorChat: true, onPaneFocus: () => { setWorkerFocus(false); setShowSide(false); },
+            landing: askMessage ? { messageId: askMessage, questionKey: null, terms: [] } : pane.props.landing,
+            onLanded: askMessage ? () => setAskMessage(null) : pane.props.onLanded,
             covered: covered || pane.props.covered, parked: covered || pane.props.parked,
           })}
         </PaneScopeContext.Provider>
       </CoordinatorRecap>
       <CoordinatorBoundary retry={CoordinatorSidePart.retry}>
         <CoordinatorSidePart.Part key={coordinator.id} {...props} host={host} target={target} show={show} compact={narrow} visible={!narrow || showSide} obscured={pane.props.parked || pane.props.covered}
-          onCompact={setCompact} onBack={back} workerFocus={workerFocus && scope.active} onWorkerFocus={setWorkerFocus} openOutside={open} />
+          onJumpToAsk={jumpToAsk} onCompact={setCompact} onBack={back} workerFocus={workerFocus && scope.active} onWorkerFocus={setWorkerFocus} openOutside={open} />
       </CoordinatorBoundary>
     </StatusOnTop.Provider>
   );

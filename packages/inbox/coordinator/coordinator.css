@@ -28,6 +28,32 @@
 .ib-co-gh { margin: 0; padding: 8px 8px 4px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; color: var(--muted-foreground); }
 .ib-co-group ul { list-style: none; margin: 0; padding: 0; }
 
+.ib-co-asks { margin-top: 18px; border-top: 1px solid var(--ib-hair); }
+.ib-co-asks h3 { display: flex; align-items: center; gap: 7px; margin: 0; padding: 14px 8px 8px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 550; }
+.ib-co-asks button {
+  display: flex; gap: 9px; align-items: center; text-align: left; width: 100%; min-height: 35px; padding: 5px 8px;
+  font: inherit; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 450; border: 0; border-radius: 6px;
+  color: var(--foreground); background: none; cursor: pointer; overflow-wrap: anywhere;
+}
+.ib-co-asks button:is(:hover, :focus-visible, [data-selected]) { background: var(--ib-sel); }
+.ib-co-asks button > svg { flex: none; color: var(--muted-foreground); }
+.ib-co-asks [data-state="in-progress"] > .pn-space-icon { color: var(--primary); }
+.ib-co-asks [data-state="complete"] > .pn-space-icon { color: var(--success, #25ac7d); }
+.ib-co-ask-status { margin-left: auto; font-weight: 400; white-space: nowrap; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
+@media (max-width: 767px), (pointer: coarse) {
+  .ib-co-asks h3 { font-size: var(--ib-fs-15, 15px); }
+  .ib-co-asks button { min-height: 46px; font-size: var(--ib-fs-14, 14px); }
+}
+
+/* During an ask jump, highlight the person's words inside the message, leaving the header quiet. */
+.pn-inbox [data-co-chat]:has(+ .ib-co-dock [data-co-ask][data-selected]) [data-message-article].ib-q-target {
+  box-shadow: none; outline: 0;
+}
+[data-co-chat]:has(+ .ib-co-dock [data-co-ask][data-selected]) .ib-q-target .ib-body {
+  --co-ask-fill: color-mix(in oklch, var(--primary) 14%, transparent);
+  background: var(--co-ask-fill); box-shadow: 0 0 0 6px var(--co-ask-fill); border-radius: 3px;
+}
+
 .ib-co-row {
   display: flex; flex-direction: column; justify-content: center; gap: 1px; width: 100%; min-height: 32px; padding: 0 8px;
   border: 0; border-radius: 6px; background: none; color: inherit; text-align: left; cursor: pointer; font: inherit;
