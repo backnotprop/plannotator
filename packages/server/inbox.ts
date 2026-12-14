@@ -9326,8 +9326,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }
       // Local spaces (inbox-spaces-routes.ts): hidden behind experimental.spaces.
       if (path === "/api/inbox/spaces" || path.startsWith("/api/inbox/spaces/")) {
-        const farWindow = (r: Request) => fromDeviceDoor.get(r)?.platform === MACHINE_PLATFORM && fromDeviceDoor.get(r)?.window === true;
-        const answer = await spacesRoute(req, url, path, { on: spacesOn, spaces: spaceStore, store, personName: () => displayNameState() ?? "You", serverSession, json, readBody, farWindow });
+        // The person at the door: a paired phone, or a press in a linked computer's window (`noteSend`'s bar).
+        const personAtDoor = (r: Request) => ((door) => door !== undefined && (door.platform !== MACHINE_PLATFORM || door.window))(fromDeviceDoor.get(r));
+        const answer = await spacesRoute(req, url, path, { on: spacesOn, spaces: spaceStore, store, personName: () => displayNameState() ?? "You", serverSession, json, readBody, personAtDoor });
         if (answer) return answer;
       }
       // The Inbox assistant (inbox-assistant-routes.ts): hidden behind experimental.assistant.
@@ -10809,6 +10810,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       },
       phones: phonesOn,
       machines: () => machines ?? null,
+      spacesOn,
       // A switch an agent on a linked computer turned here: this computer's own line for its person, in this
       // computer's home folder project (inbox-capability-note.ts). Its words are made here, never sent.
       noted: (device, note, written) => {
