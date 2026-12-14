@@ -160,6 +160,49 @@ test.skipIf(!hasDom)("one machine's agents: no caption and no fold, the rows flu
   expect(document.querySelectorAll('[data-sidebar-agent]').length).toBe(1);
 });
 
+// The owner, 2026-12-13: "I can collapse the computers under my agents. But I can't collapse cloud agents."
+test.skipIf(!hasDom)('the Cloud agents group folds as a machine does: its own fold and count, kept by the cookie across a reload, with one computer too', () => {
+  const cloud = (id: string): InboxAgent => ({ ...agent(id), host: 'cloud-grok', project: null });
+  const cloudRows = () => [...document.querySelectorAll<HTMLElement>('[data-agents-cloud] [data-sidebar-agent]')].map((row) => row.dataset.sidebarAgent);
+  setInboxAgents([
+    { ...group(SELF, ['ses_harbor_release_notes']), agents: [agent('ses_harbor_release_notes'), cloud('cloud.aaaaaaaaaaaa')] },
+    { ...group(MINI, ['ses_fern_api_rate_limits']), agents: [agent('ses_fern_api_rate_limits'), cloud('cloud.bbbbbbbbbbbb')] },
+  ]);
+  draw({ machines: two() });
+  expect(cloudRows()).toEqual(['cloud.aaaaaaaaaaaa', 'cloud.bbbbbbbbbbbb']);
+  const cloudFold = fold('cloud')!;
+  expect(cloudFold.tagName).toBe('BUTTON');
+  expect(cloudFold.getAttribute('aria-expanded')).toBe('true');
+  expect(cloudFold.getAttribute('aria-label')).toBe('Cloud agents');
+  expect(document.getElementById(cloudFold.getAttribute('aria-controls')!)?.contains(document.querySelector('[data-sidebar-agent="cloud.aaaaaaaaaaaa"]'))).toBe(true);
+
+  cloudFold.focus();
+  act(() => cloudFold.click());
+  expect(cloudRows()).toEqual([]);
+  expect(rowsOf(SELF)).toEqual(['ses_harbor_release_notes']);
+  expect(rowsOf(MINI)).toEqual(['ses_fern_api_rate_limits']);
+  // Folded, the same summary as a folded machine: the count on the caption and in its name.
+  expect(fold('cloud')!.getAttribute('aria-expanded')).toBe('false');
+  expect(fold('cloud')!.querySelector('.ib-n')!.textContent).toBe('2');
+  expect(fold('cloud')!.getAttribute('aria-label')).toBe('Cloud agents, 2');
+  expectFocusOn(fold('cloud'), 'the Cloud agents fold');
+  act(() => fold(MINI)!.click());
+  expect((storage.getItem(AGENTS_FOLDED_MACHINES_COOKIE) ?? '').split(',')).toEqual(['cloud', MINI]);
+
+  // Reloaded: still folded, the caption still there; with one computer (no machine caption) it keeps its fold.
+  reload({ machines: two() });
+  expect(cloudRows()).toEqual([]);
+  expect(fold('cloud')!.getAttribute('aria-expanded')).toBe('false');
+  act(() => setInboxAgents([{ agents: [agent('ses_harbor_release_notes'), cloud('cloud.aaaaaaaaaaaa')], total: 2, ended_today: 0 }]));
+  reload({ machines: machinesModel(null) });
+  expect(fold(SELF)).toBeNull();
+  expect(cloudRows()).toEqual([]);
+  act(() => fold('cloud')!.click());
+  expect(cloudRows()).toEqual(['cloud.aaaaaaaaaaaa']);
+  expect(fold('cloud')!.querySelector('.ib-n')).toBeNull();
+  expect(storage.getItem(AGENTS_FOLDED_MACHINES_COOKIE)).toBe(MINI);
+});
+
 test.skipIf(!hasDom)('a folded machine stays folded for the agent the list shows, as a closed Agents does', () => {
   storage.setItem(AGENTS_FOLDED_MACHINES_COOKIE, MINI);
   setInboxAgents([group(SELF, ['ses_harbor_release_notes']), group(MINI, ['ses_fern_api_rate_limits'])]);
