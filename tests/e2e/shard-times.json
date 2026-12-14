@@ -392,5 +392,6 @@
   "review-semantic-pool.spec.ts": 9,
   "inbox-thread-picker.spec.ts": 4,
   "inbox-thread-picker-machines.spec.ts": 4,
-  "inbox-desktop-strip.spec.ts": 10
+  "inbox-desktop-strip.spec.ts": 10,
+  "inbox-question-paste.spec.ts": 6
 }
