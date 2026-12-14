@@ -245,6 +245,21 @@ describe("pi port selection", () => {
 });
 
 describe("pi non-range port compatibility", () => {
+	test("a busy preferred port falls back to a random local port", async () => {
+		clearEnv();
+		const { start, servers } = await occupyConsecutivePorts(1);
+		const server = createServer();
+		try {
+			const result = await listenOnPort(server, start);
+			expect(result.portSource).toBe("random");
+			expect(result.port).toBeGreaterThan(0);
+			expect(result.port).not.toBe(start);
+		} finally {
+			await closeServer(server);
+			await closeServer(servers[0]);
+		}
+	});
+
 	test("an occupied fixed port preserves the existing retry error", async () => {
 		clearEnv();
 		const { start, servers } = await occupyConsecutivePorts(1);

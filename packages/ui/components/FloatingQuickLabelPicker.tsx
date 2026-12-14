@@ -128,6 +128,7 @@ export const FloatingQuickLabelPicker: React.FC<FloatingQuickLabelPickerProps> =
   return createPortal(
     <div
       ref={ref}
+      data-pn-portal=""
       data-quick-label-picker
       data-floating-picker="true"
       data-pn-touch-selection-offer={unpainted ? '' : undefined}

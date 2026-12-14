@@ -73,7 +73,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { lstat, open, readdir, type FileHandle } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { INBOX_CODEX_HOST, codexCallWakes, codexCliQueues, codexThreadOfCall, isCodexThreadId, parseCodexCliVersion, type InboxMessage } from "@plannotator/core/inbox-types";
-import { INBOX_TOOL_NAME, inboxWakeCommand, inboxWakeText, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
+import { INBOX_TOOL_NAME, inboxWakeCommand, inboxWakeText, inboxWakeTogetherText, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { INBOX_BOARD_REQUEST_CLOSE, INBOX_BOARD_REQUEST_OPEN, INBOX_DECISION_ASK_CLOSE, INBOX_DECISION_ASK_OPEN } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { ASSISTANT_RELAY_FENCE_END_ROOM, closeAssistantRelayFence, hasAssistantRelayFence } from "@plannotator/core/inbox-cloud";
@@ -339,6 +339,11 @@ export function codexWakeText(command: InboxReplyCommand): string {
   // Worded now and held by the host from here (Codex, Qwen, T3 Code): `queued`, so it never says "nothing open".
   const template = inboxWakeText({ ...command, body: `${lead}${BODY_SLOT}` }, Date.now(), { queued: true }).split(`${INBOX_TOOL_NAME} `).join("");
   return template.replace(BODY_SLOT, () => body.slice(lead.length));
+}
+
+/** Several items of one thread as one turn (`inboxWakeTogetherText`), worded as `codexWakeText`; one alone is unchanged. */
+export function codexWakeTogetherText(commands: readonly InboxReplyCommand[]): string {
+  return inboxWakeTogetherText(commands, Date.now(), codexWakeText);
 }
 
 /** The wake text, cut to INBOX_CODEX_MESSAGE_MAX_BYTES with a pointer to the thread when the reply is longer. */

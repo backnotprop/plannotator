@@ -62,7 +62,8 @@ export function SuperMark({ source, icon, toolkit, name, logo, size = 14 }: Supe
 
 /** The Composio app a super thread record watches, for its mark. */
 export const recordApp = (record: { triggers?: readonly { kind: string; toolkit?: string; toolkit_name?: string }[] } | null | undefined): { toolkit?: string; name?: string } => {
-  const app = record?.triggers?.find((t) => t.kind === 'composio');
+  // A watch of an app shows that app's mark too.
+  const app = record?.triggers?.find((t) => (t.kind === 'composio' || t.kind === 'watch') && !!t.toolkit);
   return app?.toolkit ? { toolkit: app.toolkit, name: app.toolkit_name ?? app.toolkit } : {};
 };
 
@@ -112,6 +113,8 @@ export interface SuperRowStats {
   /** The Composio app it watches (slug, name), for its mark. */
   toolkit?: string;
   toolkit_name?: string;
+  /** The apps it is focused on beside its source's (the record's `apps`), once the records are read. */
+  apps?: readonly { toolkit: string; toolkit_name?: string }[];
   /** Rows of this super thread drawn bold (`unread`). */
   unread: number;
   /** Events in its rows that last changed today. */

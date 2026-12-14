@@ -1,15 +1,3 @@
-/**
- * A Threads row's peek (CoordinatorList.tsx, CoordinatorPeek.tsx), rendered on its own with a stand-in fetch. What this
- * catches: the count not opening and closing the peek (or not saying so to a screen reader), two peeks open at once,
- * Escape not closing it (or dropping focus), a done step drawn as still to do, the events out of order or without their
- * times, a button on a row with nothing to show, the hairline left over when one part is empty, and the steps read for
- * every row (or before a peek opens) instead of once when it opens; also a control with no thread in its name, a control
- * for a row with nothing but its start line, a merge drawn with a time, a steps read left open after the peek closes (or
- * never given up), a bare fill with nothing in it, focus dropped to the page when the count goes, and the row's hover
- * link lost when the pointer moves onto its count.
- *
- * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
- */
 import { afterEach, expect, test } from 'bun:test';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -103,58 +91,49 @@ function watch() {
   return { paths, steps: () => paths.filter((p) => p.includes('/steps')) };
 }
 
-const count = (id: string) => document.querySelector<HTMLButtonElement>(`[data-co-count="${id}"]`);
+const rowButton = (id: string) => document.querySelector<HTMLButtonElement>(`[data-co-row="${id}"]`);
+const openThread = (id: string) => peek(id)!.querySelector<HTMLButtonElement>('.ib-co-open-thread')!;
 const peek = (id: string) => document.querySelector(`[data-co-peek="${id}"]`);
 const li = (id: string) => document.querySelector(`[data-co-row="${id}"]`)!.closest('li')!;
 const settle = () => act(async () => new Promise<void>((r) => setTimeout(r, 0)));
 
-test.skipIf(!hasDom)('the count opens and closes the peek, one row at a time; Escape inside closes it and focus goes back to the count', async () => {
+test.skipIf(!hasDom)('one row opens at a time and Escape inside restores focus to that row', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   watch();
   await render(<CoordinatorList coordinator={coordinator()} lines={linesOf(LINES)} onOpen={() => {}} />);
-  const toggle = count('msg_page')!;
-  // Its name says which thread it opens (the visible label stays the count).
-  expect(toggle.getAttribute('aria-label')).toBe('Show steps and recent activity for Pagination for the list endpoint');
+  const toggle = rowButton('msg_page')!;
+  expect(toggle.textContent).toContain('Pagination for the list endpoint');
   expect(toggle.getAttribute('aria-expanded')).toBe('false');
-  expect(toggle.textContent).toBe('2/4');
+  expect(toggle.textContent).toContain('2/4');
   // Closed: no fill and no peek.
   expect(li('msg_page').hasAttribute('data-co-open')).toBe(false);
   expect(peek('msg_page')).toBeNull();
 
   await act(async () => toggle.click());
   await settle();
+  expectFocusOn(toggle, 'the expanded row');
   expect(toggle.getAttribute('aria-expanded')).toBe('true');
   expect(li('msg_page').hasAttribute('data-co-open')).toBe(true);
   expect(toggle.getAttribute('aria-controls')).toBe(peek('msg_page')!.id);
 
   // Opening another closes the first.
-  await act(async () => count('msg_ledger')!.click());
+  await act(async () => rowButton('msg_ledger')!.click());
   await settle();
   expect(peek('msg_page')).toBeNull();
   expect(peek('msg_ledger')).not.toBeNull();
   expect(document.querySelectorAll('[data-co-open]').length).toBe(1);
 
-  // The count again closes it.
-  await act(async () => count('msg_ledger')!.click());
+  await act(async () => rowButton('msg_ledger')!.click());
   expect(peek('msg_ledger')).toBeNull();
   expect(document.querySelectorAll('[data-co-open]').length).toBe(0);
 
-  // Escape from inside closes it; focus lands on the count.
   await act(async () => toggle.click());
   await settle();
-  const inside = peek('msg_page')!.querySelector('li')!;
+  const inside = openThread('msg_page');
+  inside.focus();
   await act(async () => inside.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   expect(peek('msg_page')).toBeNull();
-  expectFocusOn(toggle, 'the count, after Escape');
-
-  // The row's own press still opens the thread, and does not open the peek.
-  const opened: string[] = [];
-  act(() => root!.unmount());
-  root = null;
-  await render(<CoordinatorList coordinator={coordinator()} lines={linesOf(LINES)} onOpen={(t) => opened.push(t)} />);
-  await act(async () => document.querySelector<HTMLButtonElement>('[data-co-row="msg_page"]')!.click());
-  expect(opened).toEqual(['msg_page']);
-  expect(peek('msg_page')).toBeNull();
+  expectFocusOn(toggle, 'the row, after Escape');
 });
 
 test.skipIf(!hasDom)('the peek: only the steps still to do, with a note after its words; then the two newest events, oldest first, each with its time; the steps read once, only on open', async () => {
@@ -165,7 +144,7 @@ test.skipIf(!hasDom)('the peek: only the steps still to do, with a note after it
   // No peek open: no row's steps are read.
   expect(reads.steps()).toEqual([]);
 
-  await act(async () => count('msg_page')!.click());
+  await act(async () => rowButton('msg_page')!.click());
   await settle();
   expect(reads.steps()).toHaveLength(1);
   expect(reads.steps()[0]).toContain('msg_page');
@@ -184,25 +163,22 @@ test.skipIf(!hasDom)('the peek: only the steps still to do, with a note after it
   // Both parts are there: the hairline sits between them (the events list follows the steps list).
   expect(p.querySelector('.ib-co-pk-steps + .ib-co-pk-evs')).not.toBeNull();
   // Closing and nothing else: no more reads.
-  await act(async () => count('msg_page')!.click());
+  await act(async () => rowButton('msg_page')!.click());
   await settle();
   expect(reads.steps()).toHaveLength(1);
 });
 
-test.skipIf(!hasDom)('nothing to show: no button, the count stays plain text; no steps left: no steps part and so no hairline', async () => {
+test.skipIf(!hasDom)('rows without open steps show plain counts and a merge without a time', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   watch();
   const done = line('msg_done', 'Flaky checkout test', { steps: { done: 4, total: 4, doing: null, at: iso(MIN) } }, { added_at: 'never' });
   const merged = line('msg_merged', 'Webhook retry backoff', { steps: { done: 5, total: 5, doing: null, at: iso(MIN) }, pulls: [{ key: 'gh:o/r#398', label: '#398', state: 'merged', added_at: null, read_at: iso(30 * MIN), checks: 'passing', review: null }] }, { added_at: 'never' });
   await render(<CoordinatorList coordinator={{ ...coordinator(), activity: [] }} lines={linesOf([QUIET, done, merged])} onOpen={() => {}} />);
-  // No steps and no events: no control, nothing in the count's place. Every step done and no events: the count is plain text.
-  expect(count('msg_quiet')).toBeNull();
-  expect(document.querySelector('[data-co-row="msg_quiet"] .ib-co-steps')!.textContent).toBe('');
-  expect(count('msg_done')).toBeNull();
-  expect(document.querySelector('[data-co-row="msg_done"] .ib-co-steps')!.textContent).toBe('4/4');
+  expect(rowButton('msg_quiet')!.querySelector('.ib-co-steps')!.textContent).toBe('');
+  expect(rowButton('msg_done')!.querySelector('.ib-co-steps')!.textContent).toBe('4/4');
   // Every step done, one event: the peek has its events and no steps part, so no hairline.
   globalThis.fetch = (async (_input: RequestInfo | URL) => Response.json({ on: true, steps: [{ ...STEPS[0]!, steps: STEPS[0]!.steps.map((s) => ({ ...s, status: 'done' })) }] })) as typeof fetch;
-  await act(async () => count('msg_merged')!.click());
+  await act(async () => rowButton('msg_merged')!.click());
   await settle();
   const p = peek('msg_merged')!;
   expect(p.querySelector('.ib-co-pk-steps')).toBeNull();
@@ -210,16 +186,6 @@ test.skipIf(!hasDom)('nothing to show: no button, the count stays plain text; no
   expect(p.querySelector('[data-co-who]')!.getAttribute('data-co-who')).toBe('pr');
   // A merge has no time: the only one known is when the Inbox saw it.
   expect(p.querySelector('[data-co-event] time')).toBeNull();
-});
-
-test.skipIf(!hasDom)('a row whose only event is its start line, with no step to do, has no control', async () => {
-  const { CoordinatorList } = await import('./CoordinatorList');
-  watch();
-  const started = line('msg_started', 'Rebuild the search index', { steps: { done: 3, total: 3, doing: null, at: iso(MIN) } });
-  const fresh = line('msg_fresh', 'Fern API retries', {});
-  await render(<CoordinatorList coordinator={{ ...coordinator(), activity: [{ kind: 'started', thread_id: 'msg_fresh', text: 'Started it with Codex on Studio', at: iso(9 * MIN) }] }} lines={linesOf([started, fresh])} onOpen={() => {}} />);
-  expect(count('msg_started')).toBeNull();
-  expect(count('msg_fresh')).toBeNull();
 });
 
 test.skipIf(!hasDom)('the steps read is aborted when the peek closes or the list goes, and given up after the thread PR reads time', async () => {
@@ -241,74 +207,180 @@ test.skipIf(!hasDom)('the steps read is aborted when the peek closes or the list
     return realSetTimeout(fn, ms, ...rest);
   }) as typeof setTimeout;
   try {
-    // Steps to do and no event: while the read is out, the peek draws nothing (no bare fill).
     await render(<CoordinatorList coordinator={{ ...coordinator(), activity: [] }} lines={linesOf([BARE])} onOpen={() => {}} />);
-    await act(async () => count('msg_bare')!.click());
+    await act(async () => rowButton('msg_bare')!.click());
     await settle();
     expect(signals).toHaveLength(1);
-    expect(peek('msg_bare')!.hasAttribute('hidden')).toBe(true);
+    expect(openThread('msg_bare')).not.toBeNull();
     // Closed: the read ends.
-    await act(async () => count('msg_bare')!.click());
+    await act(async () => rowButton('msg_bare')!.click());
     expect(signals[0]!.aborted).toBe(true);
     // Reopened and the list goes: that read ends too.
-    await act(async () => count('msg_bare')!.click());
+    await act(async () => rowButton('msg_bare')!.click());
     await settle();
     expect(signals).toHaveLength(2);
     act(() => root!.unmount());
     root = null;
     expect(signals[1]!.aborted).toBe(true);
-    // A stalled read (a linked computer asleep) is given up at the PR reads' time; with nothing to show, the peek closes itself.
+    // A stalled read (a linked computer asleep) is given up at the PR reads' time; the person can retry without reopening the row.
     await render(<CoordinatorList coordinator={{ ...coordinator(), activity: [] }} lines={linesOf([BARE])} onOpen={() => {}} />);
-    await act(async () => count('msg_bare')!.click());
+    await act(async () => rowButton('msg_bare')!.click());
     await settle();
     expect(signals).toHaveLength(3);
     expect(timers.length).toBeGreaterThan(0);
     await act(async () => timers.at(-1)!());
     await settle();
     expect(signals[2]!.aborted).toBe(true);
-    expect(peek('msg_bare')).toBeNull();
-    expect(count('msg_bare')!.getAttribute('aria-expanded')).toBe('false');
+    expect(rowButton('msg_bare')!.getAttribute('aria-expanded')).toBe('true');
+    await act(async () => peek('msg_bare')!.querySelector<HTMLButtonElement>('.ib-co-retry button')!.click());
+    await settle();
+    expect(signals).toHaveLength(4);
+    expect(signals[3]!.aborted).toBe(false);
   } finally {
     globalThis.setTimeout = realSetTimeout;
   }
 });
 
-test.skipIf(!hasDom)('no empty strip: a read with no step to do, and no event, closes the peek', async () => {
+test.skipIf(!hasDom)('a worker without steps, events or questions still opens in place and offers its thread', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
-  globalThis.fetch = (async (_input: RequestInfo | URL) => Response.json({ on: true, steps: [{ ...STEPS[0]!, steps: STEPS[0]!.steps.map((s) => ({ ...s, status: 'done' })) }] })) as typeof fetch;
-  await render(<CoordinatorList coordinator={{ ...coordinator(), activity: [] }} lines={linesOf([BARE])} onOpen={() => {}} />);
-  await act(async () => count('msg_bare')!.click());
+  const opened: string[] = [];
+  globalThis.fetch = Object.assign(async () => Response.json({ on: true, steps: [] }), { preconnect: realFetch.preconnect });
+  await render(<CoordinatorList coordinator={{ ...coordinator(), activity: [] }} lines={linesOf([QUIET])} onOpen={(t) => opened.push(t)} />);
+  await act(async () => rowButton(QUIET.id)!.click());
   await settle();
-  expect(peek('msg_bare')).toBeNull();
-  expect(li('msg_bare').hasAttribute('data-co-open')).toBe(false);
+  expect(opened).toEqual([]);
+  expect(rowButton(QUIET.id)!.getAttribute('aria-expanded')).toBe('true');
+  await act(async () => openThread(QUIET.id).click());
+  expect(opened).toEqual([QUIET.id]);
 });
 
-test.skipIf(!hasDom)('the count going away while it has focus moves focus to the row, not the page', async () => {
+test.skipIf(!hasDom)('finishing the last step keeps focus on the same row and leaves its actions available', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   watch();
   const c = { ...coordinator(), activity: [] };
   await render(<CoordinatorList coordinator={c} lines={linesOf([LEDGER])} onOpen={() => {}} />);
-  await act(async () => count('msg_ledger')!.focus());
-  expectFocusOn(count('msg_ledger')!, 'the count');
-  // Its last step done: nothing to open, so no count button.
+  const row = rowButton(LEDGER.id)!;
+  await act(async () => { row.focus(); row.click(); });
   const allDone = { ...LEDGER, place: { ...LEDGER.place, steps: { done: 5, total: 5 } } } as CoordinatorLine;
   await rerender(<CoordinatorList coordinator={c} lines={linesOf([allDone])} onOpen={() => {}} />);
-  expect(count('msg_ledger')).toBeNull();
-  expectFocusOn(document.querySelector<HTMLElement>('[data-co-row="msg_ledger"]')!, 'the row, after its count went');
+  expectFocusOn(row, 'the worker row');
+  expect(row.textContent).toContain('5/5');
+  expect(openThread(LEDGER.id)).not.toBeNull();
 });
 
-test.skipIf(!hasDom)("pointing at the count keeps the row's hover link (the count sits over the row, not inside it)", async () => {
-  const { CoordinatorList } = await import('./CoordinatorList');
-  watch();
-  await render(<CoordinatorList coordinator={coordinator()} lines={linesOf(LINES)} onOpen={() => {}} />);
-  const row = document.querySelector<HTMLElement>('[data-co-row="msg_page"]')!;
-  const toggle = count('msg_page')!;
-  await act(async () => row.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body })));
-  expect(row.hasAttribute('data-co-hover')).toBe(true);
-  await act(async () => row.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: toggle })));
-  await act(async () => toggle.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: row })));
-  expect(row.hasAttribute('data-co-hover')).toBe(true);
-  // Leaving the row's place altogether drops it.
-  await act(async () => toggle.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body })));
-  expect(row.hasAttribute('data-co-hover')).toBe(false);
+test.skipIf(!hasDom)('a completed worker keeps its answer and reuses one tab for the question and the full thread', async () => {
+  const { CoordinatorTabs } = await import('./CoordinatorTabs');
+  const { useState } = await import('react');
+  const done = line('msg_done', 'Completed worker', { steps: { done: 4, total: 4, doing: null, at: iso(MIN) } },
+    { status_line: { text: 'Proposed next step: Compare tablet sizes', at: iso(MIN) } });
+  const c = { ...coordinator(), managed: [done.entry, PAGE.entry] };
+  const chat = { thread_id: c.thread_id, messages: [] } as unknown as import('@plannotator/core/inbox-types').InboxThread;
+  const reads: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const path = String(input);
+    reads.push(path);
+    if (path.includes('/steps')) return Response.json({ on: true, steps: [] });
+    const questions = [{ message_id: 'msg_q', key: 'q-one', prompt: 'Which layout?', kind: 'single', state: 'sent', answer: { selected: ['Desktop'] } }];
+    return Response.json({ cursor: 1, thread: { thread_id: done.id, messages: [{ id: 'msg_q', questions, author: { kind: 'agent' } }] } });
+  }) as typeof fetch;
+  const selected: unknown[] = [];
+  function Dock() {
+    const [target, setTarget] = useState<import('./CoordinatorScreen').WorkerTarget | null>(null);
+    return <CoordinatorTabs coordinator={c} thread={chat} phone={false} compact={false} visible lines={linesOf([done, PAGE])}
+      target={target} show={(t) => { selected.push(t); setTarget(t); }} onBack={() => {}} onCompact={() => {}} onWorkerFocus={() => {}}
+      workerFocus={false} openOutside={() => {}} />;
+  }
+  await render(<Dock />);
+  expect(reads).toHaveLength(0);
+  expect(li(done.id).querySelector('.ib-co-suggestion')).toBeNull();
+  expect(li(done.id).querySelector('[data-co-group="needs_you"]')).toBeNull();
+  await act(async () => rowButton(done.id)!.click());
+  await settle();
+  expect(li(done.id).querySelector('.ib-co-suggestion')?.textContent).toContain('Compare tablet sizes');
+  const answer = peek(done.id)!.querySelector<HTMLButtonElement>('.ib-co-question')!;
+  expect(answer.textContent).toContain('Desktop');
+  expect(reads.some((r) => r.includes('/seen') || r.includes(PAGE.id))).toBe(false);
+  await act(async () => answer.click());
+  expect(selected.at(-1)).toEqual({ id: done.id, messageId: 'msg_q', questionKey: 'q-one' });
+  const list = document.querySelector<HTMLButtonElement>('.ib-co-tabs [role="tab"][data-key="threads"]')!;
+  await act(async () => list.click());
+  expect(rowButton(done.id)?.getAttribute('aria-expanded')).toBe('true');
+  await act(async () => openThread(done.id).click());
+  expect(document.querySelectorAll('.ib-co-tabs [role="tab"]:not([data-key="threads"])')).toHaveLength(1);
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Close Completed worker"]')!.click());
+  expect(list.getAttribute('aria-selected')).toBe('true');
+  expect(document.querySelectorAll('.ib-co-tabs [role="tab"]:not([data-key="threads"])')).toHaveLength(0);
+});
+
+test.skipIf(!hasDom)('the first agent reply is tracked on sight, and uncovering a tab does not read new arrivals', async () => {
+  const { useWorkerLook } = await import('./CoordinatorWorker');
+  const looks: number[] = [];
+  const writes: Promise<unknown>[] = [];
+  globalThis.fetch = (async (_input: RequestInfo | URL, init: RequestInit) => {
+    looks.push(JSON.parse(String(init.body)).through_seq);
+    return Response.json({});
+  }) as typeof fetch;
+  const actions = { trackLook: (_id: string, write: Promise<unknown>) => { writes.push(write); }, refreshList: async () => {} };
+  function Watch({ selected = true, active = true, reply = false }) {
+    const messages = [{ author: { kind: 'user' }, seq: 1 }, ...(reply ? [{ author: { kind: 'agent' }, seq: 2 }] : [])];
+    const thread = { messages } as import('@plannotator/core/inbox-types').InboxThread;
+    const { through } = useWorkerLook(actions, 'msg_worker', thread, selected, active);
+    return <span>{through ?? 'none'}</span>;
+  }
+  await render(<Watch />);
+  expect(host!.textContent).toBe('0');
+  await rerender(<Watch active={false} reply />);
+  await rerender(<Watch reply />);
+  expect(looks).toEqual([]);
+  expect(host!.textContent).toBe('0');
+  await rerender(<Watch selected={false} active={false} reply />);
+  await rerender(<Watch reply />);
+  await act(async () => { await Promise.all(writes); });
+  expect(writes).toHaveLength(1);
+  expect(looks).toEqual([2]);
+  expect(host!.textContent).toBe('2');
+});
+
+test.skipIf(!hasDom)('each queued question opens its own card and the worker keeps one thread action across reads', async () => {
+  const { WorkerHistory } = await import('./CoordinatorWorker');
+  const worker = line('msg_wait', 'Sign release', { open: 3, prompt: 'Which build?', section: 'waiting' });
+  const questions = ['sent', 'open', 'picked', 'open'].map((state, i) => ({
+    message_id: 'msg_ask', key: 'q-' + i, prompt: 'Question ' + i, kind: 'single', state,
+  }));
+  const read = Promise.withResolvers<Response>();
+  globalThis.fetch = Object.assign(() => read.promise, { preconnect: realFetch.preconnect });
+  const opened: string[] = [];
+  const decide = {
+    watch: () => () => {},
+    available: (_: string, id: string) => id !== 'msg_ask/q-1', // Waiting for the agent to re-ask.
+    open: (thread: string, id: string) => { opened.push(thread, id); },
+  };
+  const threads: string[] = [];
+  const open = ({ id }: { id: string }) => threads.push(id);
+  await render(<WorkerHistory line={worker} visible open={open} decide={{ ...decide, available: () => false }} />);
+  const thread = document.querySelector<HTMLButtonElement>('.ib-co-open-thread')!;
+  thread.focus();
+  await act(async () => read.resolve(Response.json({ cursor: 1, thread: {
+    thread_id: worker.id, messages: [{ id: 'msg_ask', author: { kind: 'agent' }, questions }],
+  } })));
+  await settle();
+  expectFocusOn(thread, 'open thread when history arrives');
+  const prompts = document.querySelectorAll<HTMLButtonElement>('.ib-co-question');
+  expect(prompts).toHaveLength(4);
+  prompts[1]!.focus();
+  await rerender(<WorkerHistory line={worker} visible open={open} decide={decide} />);
+  expectFocusOn(prompts[1]!, 'the same question when decisions arrive');
+  const buttons = document.querySelectorAll<HTMLButtonElement>('[data-co-decide]');
+  expect(buttons).toHaveLength(2);
+  await act(async () => { for (const button of buttons) button.click(); });
+  expect(opened).toEqual([worker.id, 'msg_ask/q-2', worker.id, 'msg_ask/q-3']);
+  expect(document.querySelectorAll('.ib-co-open-thread')).toHaveLength(1);
+  expect(buttons[0]!.nextElementSibling === thread).toBe(true);
+  await act(async () => thread.click());
+  expect(threads).toEqual([worker.id]);
+  thread.focus();
+  await rerender(<WorkerHistory line={worker} visible open={open} />);
+  expectFocusOn(thread, 'open thread when Decision mode becomes unavailable');
+  expect(document.querySelector('[data-co-decide]')).toBeNull();
+  expect(document.querySelectorAll('.ib-co-question')).toHaveLength(4);
 });

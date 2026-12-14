@@ -18,7 +18,7 @@ function DropdownMenu({ ...props }: MenuPrimitive.Root.Props) {
 }
 
 function DropdownMenuPortal({ ...props }: MenuPrimitive.Portal.Props) {
-  return <MenuPrimitive.Portal {...props} />;
+  return <MenuPrimitive.Portal data-pn-portal="" {...props} />;
 }
 
 function DropdownMenuTrigger({ ...props }: MenuPrimitive.Trigger.Props) {
@@ -39,7 +39,7 @@ function DropdownMenuContent({
 }: MenuPrimitive.Popup.Props &
   Pick<MenuPrimitive.Positioner.Props, "side" | "sideOffset" | "align" | "alignOffset" | "anchor">) {
   return (
-    <MenuPrimitive.Portal>
+    <MenuPrimitive.Portal data-pn-portal="">
       <MenuPrimitive.Positioner
         className="isolate z-50 outline-none"
         side={side}
@@ -224,7 +224,7 @@ function DropdownMenuSubContent({
 }: MenuPrimitive.Popup.Props &
   Pick<MenuPrimitive.Positioner.Props, "side" | "sideOffset" | "align" | "alignOffset">) {
   return (
-    <MenuPrimitive.Portal>
+    <MenuPrimitive.Portal data-pn-portal="">
       <MenuPrimitive.Positioner
         className="isolate z-50 outline-none"
         side={side}

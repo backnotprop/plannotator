@@ -46,7 +46,7 @@ interface Kind {
  * Fields never left out of a delta (small, and every read moves them), besides the lists of
  * rows the delta carries itself.
  */
-const ALWAYS_SENT = new Set(["serverSession", "cursor", "list_version", "sections", "snoozed", "pins"]);
+const ALWAYS_SENT = new Set(["serverSession", "cursor", "list_version", "sections", "snoozed", "pins", "coordinator_rows"]);
 
 export type InboxListAnswer<M> = (M & { list_version: string }) | (Omit<M, keyof InboxListDeltaModel> & { list_version: string; delta: InboxListDelta });
 
@@ -131,7 +131,7 @@ export function createInboxListVersions(options: { hash?: (text: string) => numb
     if (base === null || (changed.length > MIN_CHANGED_FOR_FULL && changed.length > rows.size * MAX_CHANGED_SHARE)) {
       return { ...model, list_version: listVersion };
     }
-    const { sections: _sections, snoozed: _snoozed, pins: _pins, ...rest } = model;
+    const { sections: _sections, snoozed: _snoozed, pins: _pins, coordinator_rows: _coordinatorRows, ...rest } = model;
     // Only for a window that asks (`same`), so an older page never loses a field it reads.
     const same = options.same ? unchanged : [];
     for (const name of same) delete (rest as Record<string, unknown>)[name];

@@ -291,7 +291,7 @@ test.if(hasDom)('"You: …" opens the thread where the person makes the call, a 
   expect(threads.length).toBe(2);
 });
 
-test.if(hasDom)('the opened card: Open thread at the top to the same thread; with no thread, Create thread to the card’s live agent', async () => {
+test.if(hasDom)('the opened card: New thread under Threads and Create thread both open compose to the card’s live agent', async () => {
   scriptFetch([{ project: { id: 'prj_1', name: 'web', root: '/Users/ada/src/web' }, sessions: [{ session: 'ses_claude', host: 'claude-code', started_at: OLD, last_seen_at: NEW, busy: false, idle_since: NEW, last_thread: null }] }]);
   const threads: { card: string; thread: string }[] = [];
   const created: { card: string; session: string | null }[] = [];
@@ -303,6 +303,10 @@ test.if(hasDom)('the opened card: Open thread at the top to the same thread; wit
     onCreateThread: (target, session) => created.push({ card: target.id, session }),
   });
   await settle();
+  const newThread = $('[data-card-panel] [data-card-new-thread]') as HTMLButtonElement;
+  expect(newThread.textContent).toBe('New thread');
+  act(() => newThread.click());
+  expect(created).toEqual([{ card: 'crd_two', session: 'ses_claude' }]);
   const open = $('[data-card-panel] .ib-crdp-top [data-card-open-thread]') as HTMLButtonElement;
   // Named by its own words (no aria-label to drift from them), described by what the person owes.
   expect(open.hasAttribute('aria-label')).toBe(false);
@@ -317,11 +321,17 @@ test.if(hasDom)('the opened card: Open thread at the top to the same thread; wit
   drawn.rerender({ openCard: 'crd_none' });
   await settle();
   expect($('[data-card-open-thread]')).toBeNull();
+  // No thread: Create thread covers it, so no New thread and no empty Threads section.
+  expect($('[data-card-panel] [data-card-new-thread]')).toBeNull();
+  expect($('[data-card-panel] section[aria-label="Threads"]')).toBeNull();
   const create = $('[data-card-panel] .ib-crdp-top [data-card-create-thread]') as HTMLButtonElement;
   expect(create.textContent).toBe('Create thread');
   expect(create.disabled).toBe(false);
   act(() => create.click());
-  expect(created).toEqual([{ card: 'crd_none', session: 'ses_claude' }]);
+  expect(created).toEqual([
+    { card: 'crd_two', session: 'ses_claude' },
+    { card: 'crd_none', session: 'ses_claude' },
+  ]);
   expect(threads.length).toBe(1);
 });
 
@@ -766,4 +776,14 @@ test.if(hasDom)('New card: a lost answer (a 503) is replayed under its key; that
   expect(replay).toEqual(first!);
   expect(fixed).toMatchObject({ title: 'Check refs', refs: [] });
   expect(drawn.changed).toBe(1);
+});
+
+test.if(hasDom)('the opened card: a person’s card with a thread and no live session still shows New thread, disabled', async () => {
+  scriptFetch();
+  const cards = [card('crd_mine', { title: 'My idea', column: 'todo', agent: null, created_by: PERSON, heard_by: PERSON, threads: ['msg_new'] })];
+  draw({ openCard: 'crd_mine', model: { serverSession: 's', cursor: 1, cards, dropped_unseen: 0, seen_seq: LOOK } });
+  await settle();
+  const newThread = $('[data-card-panel] [data-card-new-thread]') as HTMLButtonElement;
+  expect(newThread).not.toBeNull();
+  expect(newThread.disabled).toBe(true);
 });

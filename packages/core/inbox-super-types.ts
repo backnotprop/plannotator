@@ -70,7 +70,35 @@ export interface InboxSuperComposioTrigger {
   poll_seconds?: number;
 }
 
-export type InboxSuperTrigger = InboxSuperGitHubTrigger | InboxSuperComposioTrigger;
+/**
+ * "Check on a schedule": an agent looks every `every_minutes` with whatever it has (the app's tools when it has them,
+ * the person's own computer) and posts into the super thread only what is new or strange (inbox-super-watch.ts).
+ * For any app, triggers or not; `toolkit` names the app, none is "anything".
+ */
+export interface InboxSuperWatchTrigger {
+  kind: "watch";
+  /** The one thing to watch, in the person's words (up to 4,000 characters, newlines kept). */
+  what: string;
+  /** Minutes between checks (5 to 1,440; default 10). */
+  every_minutes: number;
+  toolkit?: string;
+  toolkit_name?: string;
+}
+
+export type InboxSuperTrigger = InboxSuperGitHubTrigger | InboxSuperComposioTrigger | InboxSuperWatchTrigger;
+
+/** An app the person said a super thread is focused on, beside its source (`apps` on the record). */
+export interface InboxSuperApp {
+  toolkit: string;
+  toolkit_name?: string;
+}
+
+/** The apps a super thread is focused on: its source's app (an app trigger or a watch's), then the ones added. */
+export function superFocusApps(record: { triggers?: readonly InboxSuperTrigger[]; apps?: readonly InboxSuperApp[] }): InboxSuperApp[] {
+  const source = record.triggers?.find((t) => (t.kind === "composio" || t.kind === "watch") && t.toolkit) as InboxSuperApp | undefined;
+  const all = [...(source ? [{ toolkit: source.toolkit, ...(source.toolkit_name ? { toolkit_name: source.toolkit_name } : {}) }] : []), ...(record.apps ?? [])];
+  return all.filter((app, i) => all.findIndex((a) => a.toolkit === app.toolkit) === i);
+}
 
 /**
  * Who reads incoming events when `reach === "needs_me"` ("An agent curates", window contract):
@@ -176,6 +204,8 @@ export interface InboxListRowSuper {
   grouping?: InboxSuperGrouping;
   /** Total surfaced event occurrences represented in this thread (>= 1). */
   event_count?: number;
+  /** Its newest event landed as it is: no agent read it (a fail-safe `curated_reason`, no `brought`). */
+  landed?: true;
 }
 
 /** Normalized event produced by every `EventAdapter` (GitHub, Composio, etc.). */
@@ -234,6 +264,8 @@ export interface InboxSuperCountEntry {
   today: number;
   /** Quietly filed events counted for the current local calendar day. */
   quiet_today: number;
+  /** Of `today`, the events the reading agent brought (not those that came as they are, or the person brought). */
+  brought_today?: number;
   /** Events queued for the reading agent: behind the hourly curation cap, or about to go with the next batch. */
   waiting: number;
   /**
@@ -466,6 +498,7 @@ export function emptySuperCounts(): InboxSuperCountEntry {
     deduped: 0,
     today: 0,
     quiet_today: 0,
+    brought_today: 0,
     waiting: 0,
     curating: 0,
     last_event_at: null,

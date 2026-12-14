@@ -1043,15 +1043,28 @@ REM session keeps working from it), then move the new one in. The .old file
 REM from an earlier run is deleted when nothing holds it any more; if it is
 REM still locked the rename-aside is skipped and the move behaves as before.
 if exist "!INSTALL_PATH!.old" del /f /q "!INSTALL_PATH!.old" >nul 2>&1
+REM Another program (antivirus, an indexer) can hold the exe for a moment and
+REM make the rename fail: try three times, about 1 s apart (about 2 s in all,
+REM the same as the app's own config writes).
 set "ASIDE_DONE=0"
-if exist "!INSTALL_PATH!" if not exist "!INSTALL_PATH!.old" (
-    move /y "!INSTALL_PATH!" "!INSTALL_PATH!.old" >nul 2>&1 && set "ASIDE_DONE=1"
+set "ASIDE_FAILED=0"
+set "ASIDE_TRIES=0"
+if exist "!INSTALL_PATH!" if not exist "!INSTALL_PATH!.old" set "ASIDE_FAILED=1"
+:AsideRetry
+if "!ASIDE_FAILED!"=="1" (
+    move /y "!INSTALL_PATH!" "!INSTALL_PATH!.old" >nul 2>&1 && set "ASIDE_DONE=1" && set "ASIDE_FAILED=0"
+    if "!ASIDE_FAILED!"=="1" if !ASIDE_TRIES! lss 2 (
+        set /a "ASIDE_TRIES+=1" >nul
+        ping -n 2 127.0.0.1 >nul 2>&1
+        goto :AsideRetry
+    )
 )
 move /y "!TEMP_FILE!" "!INSTALL_PATH!" >nul
 if errorlevel 1 (
     if "!ASIDE_DONE!"=="1" if not exist "!INSTALL_PATH!" move /y "!INSTALL_PATH!.old" "!INSTALL_PATH!" >nul 2>&1
     if exist "!TEMP_FILE!" del "!TEMP_FILE!" >nul 2>&1
     echo Could not install !INSTALL_PATH!. >&2
+    if "!ASIDE_FAILED!"=="1" echo Close other Plannotator windows or wait a moment and run the update again. >&2
     exit /b 1
 )
 if "!ASIDE_DONE!"=="1" del /f /q "!INSTALL_PATH!.old" >nul 2>&1

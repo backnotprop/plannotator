@@ -9,10 +9,11 @@
  * Open first, in thread order: every question, permission prompt and action item that waits on the person. Then the
  * rest, in thread order: answered, skipped, sent, replaced, or closed by an archive or a Mark read.
  */
+import type { ReactNode } from 'react';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { readInboxQuestionKind } from '@plannotator/core/inbox-types';
 import type { OpenActionItem, OpenQuestion } from '../openQuestions';
-import { hasPlanBlock } from '../plan/planModel';
+import { hasPlanBlock } from '@plannotator/ui/components/plan-card/planModel';
 
 /** One message's cards in one part of the view: its questions (keys, in its order), then its action items. */
 export interface QuestionsOnlyGroup {
@@ -28,6 +29,17 @@ export interface QuestionsOnlyModel {
   done: QuestionsOnlyGroup[];
   openCount: number;
   doneCount: number;
+}
+
+/**
+ * Cards the view draws beside the thread's own: a coordinator's chat draws the questions and plans it passed up to the
+ * person (the person, 2026-12-14: "They should also show whenever I use the question filter"). `open` waits on the
+ * person (the pane adds it to the switch's count); `done` goes behind the fold.
+ */
+export interface QuestionsExtra {
+  open: number;
+  done: number;
+  draw: (part: 'open' | 'done') => ReactNode;
 }
 
 /** Whether a thread holds anything the view would draw (the switch is offered only then). */

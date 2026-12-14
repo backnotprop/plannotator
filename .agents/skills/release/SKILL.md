@@ -261,7 +261,7 @@ If anything is missing, fix it before proceeding to Phase 4. Common fixes:
    - Generates SLSA build provenance attestations for all 12 binaries via `actions/attest-build-provenance` (signed through Sigstore, recorded in Rekor)
    - Uses the separate official `actions/attest` SBOM path to bind the CycloneDX predicate to all 12 binaries and the `@plannotator/opencode`, `@plannotator/pi-extension`, `@plannotator/dsh`, `@plannotator/cline` and `@plannotator/openclaw` tarballs through the same GitHub OIDC/Sigstore service. This is an inventory attestation, not a replacement for SLSA or npm provenance
    - Creates the GitHub Release with all binaries, SHA256 sidecars, the versioned CycloneDX SBOM, and its SHA256 sidecar attached
-   - Publishes `@plannotator/opencode` and `@plannotator/pi-extension` to npm with provenance, then the gated `@plannotator/dsh` and `@plannotator/cline` tarballs, and `@plannotator/openclaw` last; the `@plannotator/dsh` and `@plannotator/openclaw` steps are allowed to fail until their trusted publishing is set up (a failure there shows as a warning; check it with `npm view`)
+   - Publishes `@plannotator/opencode` and `@plannotator/pi-extension` to npm with provenance, then the gated `@plannotator/dsh` and `@plannotator/cline` tarballs, and `@plannotator/openclaw` last; the `@plannotator/dsh` and `@plannotator/openclaw` steps are allowed to fail until their trusted publishing is set up (a failure there shows as a warning; check it with `npm view`). Each step goes through `scripts/npm-publish-once.sh`: it skips a version npm already has and retries a Sigstore transparency log error (`TLOG_CREATE_ENTRY_ERROR`) once, after checking the version did not land anyway. So when `npm-publish` fails halfway, "Re-run failed jobs" finishes it: it skips what went out and publishes the rest with provenance
 
    **SBOM scope:** the public document is a release-wide Syft inventory of the monorepo's locked build inputs and dependencies. It is deliberately not described as exact binary runtime contents. Coverage testing found that Bun standalone executables hide bundled JavaScript dependency metadata from Syft. The OpenCode tarball is similarly opaque; the Pi tarball exposes only a partial view through nested package-lock files. The scope and limitations are also embedded in the CycloneDX metadata.
 
@@ -279,7 +279,7 @@ If anything is missing, fix it before proceeding to Phase 4. Common fixes:
    - All jobs pass, including `heavy-gate`, `release-security`, `viewer-pin-live`, `attest`, `release`, and `npm-publish`
    - `release-security-evidence` records the Syft/Grype versions, active database schema/build/checksum/update status, all Grype matches, and an `ACCEPT` policy decision
    - The GitHub Release was created with all binary artifacts, SHA256 sidecars, the versioned `plannotator-X.Y.Z-release-sbom.cdx.json`, and its `.sha256` sidecar
-   - npm packages published successfully (check with `npm view @plannotator/opencode version`, `npm view @plannotator/dsh version`, `npm view @plannotator/cline version`, `npm view @plannotator/openclaw version` and `npm view @plannotator/pi-extension version`)
+   - npm packages published successfully (check with `npm view @plannotator/opencode version`, `npm view @plannotator/dsh version`, `npm view @plannotator/cline version`, `npm view @plannotator/openclaw version` and `npm view @plannotator/pi-extension version`). If `npm-publish` failed, "Re-run failed jobs" before publishing anything by hand
 
    A pull request proves generation, schema/sentinel validation, database policy, Grype evaluation, least-privilege job wiring, and all report artifacts. GitHub OIDC issuance, publication to the artifact-attestation service, and final release-asset publication only run for a real eligible `v*` tag. For the first release after this control lands, complete this bounded tag-only verification before calling the rollout complete:
 
@@ -315,6 +315,18 @@ If anything is missing, fix it before proceeding to Phase 4. Common fixes:
    gh release edit vX.Y.Z --notes-file RELEASE_NOTES_v<VERSION>.md
    ```
 
+### Publishing by hand
+
+The tag pipeline publishes only `@plannotator/opencode` and `@plannotator/pi-extension` (and `@plannotator/dsh`, `@plannotator/cline`, `@plannotator/openclaw` once their npm trusted publisher is set up; until then their publish step fails with E404). `@plannotator/core`, `@plannotator/diagrams`, `@plannotator/ui` and `@plannotator/references` are never published by CI.
+
+The owner publishes all of these with one command, in their own terminal, from inside any clone on any branch, even one that does not contain the script:
+
+```bash
+git fetch origin && bash <(git show origin/main:scripts/publish-by-hand.sh)
+```
+
+Never type `npm publish` in a package folder: a folder can be at an old version. The script refuses unless the remote is github.com/backnotprop/plannotator (`--remote <name>` names another remote with that URL). It fetches it and builds in a fresh temporary checkout of origin's newest release tag `vX.Y.Z` (guides.show is deployed at release tags only, so the viewer that core pins there is live; `--ref` names another tag, branch or commit that origin has, such as `origin/main` once guides.show is deployed for it; dsh, cline and openclaw always come from origin's tag of their version, and go out without the pipeline's provenance and security gate until their trusted publisher is set up), skips what npm has, refuses a version lower than npm's, checks exact sibling pins, the guides.show viewer pin before core and `check:sibling-deps`, then publishes in order (core, diagrams, ui, references, dsh, cline, openclaw). npm asks for one browser check per package. The packages go out one right after the other, with no wait for npm to serve each; a failed publish does not stop the rest, except the packages that pin it exactly, which it skips; at the end it lists what did and did not go out and exits non-zero. It is safe to run again. `--dry-run` builds and checks everything and publishes nothing; agents run only `--dry-run`.
+
 ---
 
 ## Checklist
@@ -323,7 +335,7 @@ Before tagging, verify:
 - [ ] All 12 version files bumped consistently, `.github/plugin/marketplace.json` included (`bun run check:release-version` passes)
 - [ ] `bun scripts/feedback-search-index.ts` run, and `packages/inbox/feedbackSearch.data.json` in the release commit
 - [ ] The published-package floor guard is green (`bun test tests/published-package-floors.test.ts`), and no `engines.node`/`npm`/`opencode`/`vscode`/`bun`, `os`, `cpu`, `libc` or host peer was added or changed on a published package without an `ALLOWED` entry the owner signed off (`engines.vscode` is pinned at `^1.85.0`: a raise stops updates for Cursor, Windsurf and older VS Code). npm silently installs an older version for anyone whose runtime misses such a field: 0.28.32's Pi Node floor kept older-Node users on 0.28.31
-- [ ] Sibling dependencies resolve: `bun run check:sibling-deps @plannotator/opencode @plannotator/pi-extension` passes (it reads npm). When `@plannotator/core` and `@plannotator/ui` ship, publish core before ui, and run it with every package going out (`bun run check:sibling-deps @plannotator/core @plannotator/ui`): ui pins an exact core, and a ui published first fails to install with ETARGET
+- [ ] Sibling dependencies resolve: `bun run check:sibling-deps @plannotator/opencode @plannotator/pi-extension` passes (it reads npm). When `@plannotator/core` and `@plannotator/ui` ship, the owner runs `scripts/publish-by-hand.sh` (see "Publishing by hand"): it publishes core before ui and runs this check with every package going out; ui pins an exact core, and a ui published first fails to install with ETARGET
 - [ ] Never `npm deprecate` the current `latest`: npm then picks the newest non-deprecated version for bare and range installs, so everyone silently stays behind. Ship a new version instead
 - [ ] Never reuse a version number once its bump commit is on `main`, even if the tag or publish failed: Claude Code caches plugins by version string, so a second build under the same number never reaches users who fetched the first. Bump again
 - [ ] Release notes drafted and reviewed

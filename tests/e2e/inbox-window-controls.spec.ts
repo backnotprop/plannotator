@@ -201,11 +201,11 @@ test('unset: nothing moves and nothing drags', async () => {
   await page.locator('[data-tour-exit="exit"]').click();
   await page.locator('[data-tour-bar]').waitFor({ state: 'detached' });
   await openRoute(page, world, '#drafts');
-  // Drafts has the Inbox list's head: at the card's top, 60 px, as `.ib-lhead` below.
-  expect((await boxOf(page, '.ib-dh')).top).toBe(4);
+  // Drafts has the Inbox list's head: at the window's top (the panes run full height), 60 px, as `.ib-lhead` below.
+  expect((await boxOf(page, '.ib-dh')).top).toBe(0);
   expect((await boxOf(page, '.ib-dh')).height).toBe(60);
   await openRoute(page, world, '#whats-new=');
-  expect((await boxOf(page, '.ib-wn-bar')).height).toBe(52);
+  expect((await boxOf(page, '.ib-wn-bar')).height).toBe(60);
   await openRoute(page, world, '');
   expect(await top(page, '.ib-brand')).toBe(14);
   expect((await boxOf(page, '.ib-lhead')).height).toBe(60);
@@ -320,10 +320,10 @@ test('a file beside its thread: the thread holds the edge, the file stays where 
   await page.locator('.ib-view.ib-full').getByRole('button', { name: 'Side by side' }).click();
   await page.locator('.ib-view:not(.ib-full) .ib-vbody').waitFor();
   await page.waitForTimeout(400);
-  const fileTop = await top(page, '.ib-view .ib-vbody');
   await setControls(page);
   expect(await firstContentLeft(page, '.ib-pane.ib-withfile .ib-phead')).toBeGreaterThanOrEqual(W);
-  expect(await top(page, '.ib-view .ib-vbody')).toBe(fileTop);
+  // In the host every head is the host's height: the file's bar matches its thread's and is not pushed down.
+  expect(await top(page, '.ib-view .ib-vbody')).toBe((await boxOf(page, '.ib-pane.ib-withfile .ib-phead')).bottom);
   expect((await controlsThatDrag(page)).dragging).toEqual([]);
 });
 
@@ -377,7 +377,7 @@ test('the fixed row: the toggle, the title and the toolbar sit on the line the p
   for (const sidebar of ['collapsed', 'open'] as const) {
     await openRoute(page, world, `#thread=${world.thread}`, sidebar);
     await setControls(page);
-    expect(await centerY(page), sidebar).toBe('27px');
+    expect(await centerY(page), sidebar).toBe('23px');
     const line = parseFloat(await centerY(page));
     expect((await boxOf(page, '.ib-lhead')).centre, sidebar).toBe(line);
     expect((await boxOf(page, '.ib-lhead .ib-sb-trigger')).centre, sidebar).toBe(line);
@@ -478,8 +478,8 @@ test('a phone-width window: the header holds the edge and the layer clears the h
 });
 
 /**
- * A float the shared parts render into body, outside the page, moved over the band: its buttons' middle at y 4, above
- * the panes' gutter, where nothing of the page lies over the band. Its entrance (a rise) settles first.
+ * A float the shared parts render into body, outside the page, moved over the band: its buttons' middle at y 4, over
+ * the top of a pane's head, blank header space that drags as the band does. Its entrance (a rise) settles first.
  */
 async function floatOverBand(float: ReturnType<Page['locator']>): Promise<void> {
   await float.waitFor();

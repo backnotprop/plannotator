@@ -406,7 +406,7 @@ export interface HtmlViewerProps {
   /** Opt-in host capability: how that button is drawn (AnnotationToolbar
    *  `sideButton`: an icon-only button with the host's glyph and tooltip).
    *  Absent → the two bubbles and the word "Side": unchanged. */
-  sideButton?: { icon?: ReactNode; label: string };
+  sideButton?: { icon?: ReactNode; label: string; off?: string; offAction?: { label: string; onPress: () => void } };
   /** Opt-in host capability, forwarded to BOTH comment composers this viewer
    *  mounts (the pinpoint/selection composer and the global one): the `@`
    *  mention source for the composer's picker. The picked ids ride onto the
@@ -610,7 +610,76 @@ export interface HtmlViewerProps {
    * `structure` a page posts is dropped.
    */
   structuralAnchors?: boolean;
+  /**
+   * Opt-in: the host owns the comments' markers. A `selected` comment's
+   * marker is drawn in `--pn-marker-selected` (its number in
+   * `--pn-marker-selected-ink`) and its element keeps a ring of that colour
+   * (its words stay highlighted) for as long as it is selected; a `resolved`
+   * one in `--pn-marker-resolved` / `--pn-marker-resolved-ink`; every other
+   * marker in `--pn-marker` / `--pn-marker-ink` (default: the accent and
+   * white). The colours are CSS custom properties read where the viewer sits,
+   * so a host sets them on any ancestor. With it, `annotations` is the whole
+   * set: a comment added after the page loaded is drawn, one removed is taken
+   * away, with no `applySharedAnnotations` or `removeHighlight`. Absent →
+   * unchanged.
+   */
+  markerStates?: Readonly<Record<string, HtmlMarkerState>>;
+  /**
+   * Opt-in: where each comment's marker is and the box of the comment
+   * `markerStates` marks `selected`, in the frame's own pixels, once the page
+   * has drawn and whenever they move (a scroll, a resize, the page
+   * changing), for a host that draws its own card by a marker. Only the
+   * comments in `annotations` with a marker inside the frame are listed, the
+   * box is cut to the frame, and the host hears at most once a frame: the
+   * page reports these numbers, so they are never trusted beyond the frame.
+   * Delivered in readOnly mode too. Absent → the bridge is never asked.
+   */
+  onMarkerLayout?: (layout: HtmlMarkerLayout) => void;
 }
+
+/** `HtmlViewer` `markerStates`: how the host shows one comment's marker. */
+export type HtmlMarkerState = "selected" | "resolved";
+
+/** `HtmlViewer` `onMarkerLayout`, in the frame's own pixels (its viewport, before a host's `frameScale`). */
+export interface HtmlMarkerLayout {
+  /** Each comment's marker, by its centre. */
+  markers: ReadonlyMap<string, { x: number; y: number }>;
+  /** The selected comment's element (or words), while it shows. */
+  selected: { left: number; top: number; width: number; height: number } | null;
+}
+
+/** A page's marker report cut to the frame (`width` × `height`, its own pixels) and to the host's comments. */
+export function clampMarkerLayout(
+  placed: readonly [string, number, number][],
+  selected: HtmlMarkerLayout["selected"],
+  annotations: readonly Annotation[],
+  width: number,
+  height: number,
+): HtmlMarkerLayout {
+  const known = new Set(annotations.map((a) => a.id));
+  const inside = (n: number, max: number) => Number.isFinite(n) && n >= 0 && n <= max;
+  const markers = new Map<string, { x: number; y: number }>();
+  for (const [id, x, y] of placed) if (known.has(id) && inside(x, width) && inside(y, height)) markers.set(id, { x, y });
+  let box: HtmlMarkerLayout["selected"] = null;
+  if (selected && [selected.left, selected.top, selected.width, selected.height].every(Number.isFinite)) {
+    const left = Math.max(0, selected.left);
+    const top = Math.max(0, selected.top);
+    const right = Math.min(width, selected.left + Math.max(0, selected.width));
+    const bottom = Math.min(height, selected.top + Math.max(0, selected.height));
+    if (right > left && bottom > top) box = { left, top, width: right - left, height: bottom - top };
+  }
+  return { markers, selected: box };
+}
+
+/** The colours `markerStates` reads where the viewer sits and hands to the page. */
+const MARKER_TOKENS = [
+  "--pn-marker",
+  "--pn-marker-ink",
+  "--pn-marker-selected",
+  "--pn-marker-selected-ink",
+  "--pn-marker-resolved",
+  "--pn-marker-resolved-ink",
+];
 
 /** `inline`: the pinned element's box, drawn as a ring 2 px off the element instead of a border on its edge. */
 const INLINE_PIN_BOX_CSS = `<style>html [data-plannotator-pinpoint-box][data-pinned]{border-color:transparent;background:transparent;outline:2px solid var(--pn-accent,#d97757);outline-offset:2px}</style>`;
@@ -780,6 +849,8 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       frameStart,
       inline,
       structuralAnchors = false,
+      markerStates,
+      onMarkerLayout,
     },
     ref,
   ) => {
@@ -1170,6 +1241,27 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       () => captureDisplayedContextRef.current && !awaitingReadyRef.current,
       [],
     );
+    const onMarkerLayoutRef = useRef(onMarkerLayout);
+    onMarkerLayoutRef.current = onMarkerLayout;
+    // The page writes these numbers: only what lies inside the frame reaches the host, at most once a frame.
+    const markerLayoutRef = useRef<{ placed: [string, number, number][]; selected: HtmlMarkerLayout["selected"] } | null>(null);
+    const markerLayoutFrameRef = useRef(0);
+    useEffect(() => () => cancelAnimationFrame(markerLayoutFrameRef.current), []);
+    const handleMarkerLayout = useCallback(
+      (placed: [string, number, number][], selected: HtmlMarkerLayout["selected"]) => {
+        markerLayoutRef.current = { placed, selected };
+        if (markerLayoutFrameRef.current) return;
+        markerLayoutFrameRef.current = requestAnimationFrame(() => {
+          markerLayoutFrameRef.current = 0;
+          const report = markerLayoutRef.current;
+          const frame = iframeRef.current;
+          markerLayoutRef.current = null;
+          if (!report || !frame) return;
+          onMarkerLayoutRef.current?.(clampMarkerLayout(report.placed, report.selected, annotationsRef.current, frame.clientWidth, frame.clientHeight));
+        });
+      },
+      [],
+    );
     const hook = useHtmlAnnotation({
       canCaptureDisplayedContext,
       iframeRef,
@@ -1193,6 +1285,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       onContentWidth,
       onPageScrollUp,
       onPageTap,
+      onMarkerLayout: handleMarkerLayout,
       structuralAnchors: structuralAnchors && !liveMode,
       anchorSize: inlineMode,
     });
@@ -1689,6 +1782,41 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       postToBridge({ type: `${PREFIX}set-markers-above`, active: true });
     }, [iframeReadyVersion, inlineMode]);
 
+    // The host's look per comment (`markerStates`). A viewer that never asked posts nothing.
+    const ownsMarkers = markerStates !== undefined;
+    const markerStatesKey = ownsMarkers ? JSON.stringify(markerStates) : null;
+    const markerStatesAskedRef = useRef(false);
+    useEffect(() => {
+      if (iframeReadyVersion === 0 || (!ownsMarkers && !markerStatesAskedRef.current)) return;
+      markerStatesAskedRef.current = ownsMarkers;
+      postToBridge({ type: `${PREFIX}set-marker-states`, states: markerStates ?? null });
+    }, [iframeReadyVersion, markerStatesKey, ownsMarkers]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    // With `markerStates`, `annotations` is the whole set: what came or went since the page drew is drawn or taken
+    // away. A new document (or live page) was drawn whole by the restore above.
+    const drawnRef = useRef<{ load: string; ids: Set<string> }>({ load: "", ids: new Set() });
+    useEffect(() => {
+      if (iframeReadyVersion === 0 || !ownsMarkers) return;
+      const drawable = forCurrentPage(annotations).filter((a) => a.type !== AnnotationType.GLOBAL_COMMENT);
+      const ids = new Set(drawable.map((a) => a.id));
+      const load = `${iframeReadyVersion}|${currentPageUrl ?? ""}`;
+      const drawn = drawnRef.current;
+      drawnRef.current = { load, ids };
+      if (drawn.load !== load) return;
+      for (const id of drawn.ids) if (!ids.has(id)) hook.removeHighlight(id);
+      const added = drawable.filter((a) => !drawn.ids.has(a.id) && !hook.createdAnnotationIds.has(a.id));
+      if (added.length > 0) hook.applyAnnotations(added);
+    }, [iframeReadyVersion, currentPageUrl, annotations, ownsMarkers]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    // Where the markers are (`onMarkerLayout`). A viewer that never asked posts nothing, and the bridge never measures.
+    const wantsMarkerLayout = !!onMarkerLayout;
+    const markerLayoutAskedRef = useRef(false);
+    useEffect(() => {
+      if (iframeReadyVersion === 0 || (!wantsMarkerLayout && !markerLayoutAskedRef.current)) return;
+      markerLayoutAskedRef.current = wantsMarkerLayout;
+      postToBridge({ type: `${PREFIX}set-marker-layout`, active: wantsMarkerLayout });
+    }, [iframeReadyVersion, wantsMarkerLayout]);
+
     // The hidden composer's Escape rung: with focus outside the iframe,
     // Escape closes the hidden draft (its text stays in the draft store) and
     // is used, so the next press reaches the rest of the ladder. Capture
@@ -1793,10 +1921,18 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
     useEffect(() => {
       if (iframeReadyVersion === 0) return;
       function sendTheme() {
+        const tokens = buildThemeTokenPayload(readThemeTokens(), hostTheme);
+        if (ownsMarkers && iframeRef.current) {
+          const style = getComputedStyle(iframeRef.current);
+          for (const key of MARKER_TOKENS) {
+            const value = style.getPropertyValue(key).trim();
+            if (value) tokens[key] = value;
+          }
+        }
         postToBridge(
           {
             type: `${PREFIX}theme`,
-            tokens: buildThemeTokenPayload(readThemeTokens(), hostTheme),
+            tokens,
             isLight: isLightTheme(),
             hostTheme,
           },
@@ -1809,7 +1945,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
         attributeFilter: ["class", "style"],
       });
       return () => observer.disconnect();
-    }, [iframeReadyVersion, hostTheme]);
+    }, [iframeReadyVersion, hostTheme, ownsMarkers]);
 
     useImperativeHandle(ref, () => ({
       removeHighlight: hook.removeHighlight,

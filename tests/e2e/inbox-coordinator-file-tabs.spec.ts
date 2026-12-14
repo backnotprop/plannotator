@@ -1,0 +1,368 @@
+/**
+ * A coordinator's files in its tabs (docs/agent-guides/inbox-coordinator.md, "Files in tabs"), in a real browser against
+ * the compiled binary: a picture in the coordinator's chat opens as a tab beside Threads, drawn where the tabs' panels
+ * are, with the chat beside it; another tab in front keeps it, its × closes it. A file in a worker's tab opens as a tab
+ * after that worker's, the window still on the coordinator. On a phone the file is the tab's screen, "‹ Chat" goes back.
+ *
+ * Pictures: PLANNOTATOR_COORDINATOR_FILE_TABS_SHOTS (default .local/proof/coordinator-file-tabs).
+ */
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { NO_BROWSER } from '../helpers/no-browser';
+import { markTourDecided } from '../helpers/tour-decided';
+import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
+import { expect, test, type Browser, type Page } from './inbox-test';
+
+const repo = resolve(__dirname, '../..');
+const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
+const shots = resolve(process.env.PLANNOTATOR_COORDINATOR_FILE_TABS_SHOTS ?? join(resolve(process.env.PLANNOTATOR_E2E_PROOF_DIR ?? join(repo, '.local/proof')), 'coordinator-file-tabs'));
+const PI = 'ses-pi-coord';
+let port = 0, token = '', url = '', folder = '', chat = '', worker = '';
+const stops: (() => void)[] = [];
+
+async function tool(args: Record<string, unknown>): Promise<{ thread_id: string; message_id: string }> {
+  const res = await fetch(`http://127.0.0.1:${port}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: folder, ...args } } }) });
+  const text = await res.text();
+  const json = JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as any;
+  if (!json.result?.structuredContent) throw new Error(text.slice(0, 400));
+  return json.result.structuredContent;
+}
+function hold(session: string, label: string): void {
+  let stopped = false;
+  const bridge = (path: string, body: object) => fetch(`http://127.0.0.1:${port}${path}`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  void (async () => {
+    while (!stopped) {
+      const a = (await bridge('/api/inbox/bridge/poll', { session, host: 'pi', label, project_path: folder, started_at: Date.now() - 2_400_000, busy: false, waitMs: 3_000, tags: true }).then((r) => r.json(), () => null)) as any;
+      for (const c of a?.commands ?? []) await bridge('/api/inbox/bridge/event', { session, host: 'pi', type: 'delivered', id: c.id }).catch(() => null);
+      if (!a) await new Promise((r) => setTimeout(r, 300));
+    }
+  })();
+  stops.push(() => { stopped = true; });
+}
+const coordinator = (body: object) => fetch(`http://127.0.0.1:${port}/api/inbox/coordinator`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: { host: 'pi', session: PI }, ...body }) }).then((r) => r.json());
+
+const LANDING_HTML = `<!doctype html><html><head><meta name="viewport" content="width=device-width"><style>
+body{margin:0;font:15px/1.5 -apple-system,system-ui,sans-serif;background:#f4f1ea;color:#1d1b16}
+.top{display:flex;justify-content:space-between;padding:18px 28px;border-bottom:1px solid #ddd6c8}
+.top b{font-size:17px}.hero{padding:56px 28px;max-width:720px}h1{font-size:40px;line-height:1.1;margin:0 0 14px}
+.cta{display:inline-block;margin-top:18px;background:#1d1b16;color:#f4f1ea;padding:12px 18px;border-radius:10px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;padding:0 28px 40px}
+.cards div{background:#fff;border:1px solid #e4ddd0;border-radius:12px;padding:16px;min-height:90px}</style></head><body>
+<div class="top"><b>Harbor</b><span>Docs · Pricing · Sign in</span></div>
+<div class="hero"><h1>Ship your docs the day you ship the code.</h1><p>Harbor turns pull requests into release notes, guides and a changelog your users can read.</p><span class="cta">Start free</span></div>
+<div class="cards"><div><b>Release notes</b><p>Written from merged PRs.</p></div><div><b>Guides</b><p>Kept in step with the code.</p></div><div><b>Changelog</b><p>One page, always current.</p></div></div>
+</body></html>`;
+
+test.beforeAll(async ({ browser }: { browser: Browser }) => {
+  expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
+  const root = inboxScratch('inbox-coordinator-file-tabs-');
+  const [home, dataDir] = [join(root, 'home'), join(root, 'data')];
+  for (const d of [home, dataDir]) mkdirSync(d, { recursive: true });
+  markTourDecided(dataDir);
+  const env = { PATH: '/usr/bin:/bin', HOME: home, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_TEST_SANDBOX: root, PLANNOTATOR_EXPERIMENTAL: 'coordinator', PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_INBOX_TAILSCALE: '0', PLANNOTATOR_INBOX_PHONES: '0', PLANNOTATOR_INBOX_NOTES: '0', PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9' };
+  const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
+  expect(started.status, started.stderr).toBe(0);
+  rememberInboxOf(dataDir);
+  ({ port, token } = JSON.parse(readFileSync(join(dataDir, 'inbox', 'inbox.json'), 'utf8')));
+  url = started.stdout.trim();
+  mkdirSync(join(home, 'harbor', 'design'), { recursive: true });
+  folder = realpathSync(join(home, 'harbor'));
+  spawnSync('/usr/bin/git', ['init', '-q'], { cwd: folder, env: { ...env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
+  writeFileSync(join(folder, 'design', 'landing.html'), LANDING_HTML);
+  const p = await browser.newPage({ viewport: { width: 1200, height: 760 } });
+  await p.setContent(LANDING_HTML);
+  await p.screenshot({ path: join(folder, 'design', 'landing.png') });
+  await p.screenshot({ path: join(folder, 'design', 'hero.png'), clip: { x: 0, y: 0, width: 1200, height: 420 } });
+  await p.screenshot({ path: join(folder, 'design', 'cards.png'), clip: { x: 0, y: 380, width: 1200, height: 260 } });
+  await p.close();
+
+  ({ thread_id: chat } = await tool({ subject: 'Release week', body: 'Two threads are moving: the landing page and the docs search.', agent_host: 'pi', agent_session: PI }));
+  const w1 = await tool({ subject: 'Landing page redesign', body: 'The new hero and the three cards are in.', agent_host: 'pi', agent_session: 'ses-pi-landing' });
+  const w2 = await tool({ subject: 'Docs search index', body: 'The index is half the size now.', agent_host: 'pi', agent_session: 'ses-pi-search' });
+  hold(PI, 'Release desk'); hold('ses-pi-landing', 'Landing'); hold('ses-pi-search', 'Search');
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.goto(`${url}#thread=${chat}`);
+  const pane = page.locator(`section.ib-pane[data-thread-id="${chat}"]`);
+  await pane.locator('[data-thread-more]').click();
+  await page.getByRole('menuitem', { name: 'Make this a coordinator' }).click();
+  await page.waitForTimeout(1500);
+  await page.close();
+  for (const thread of [w1.thread_id, w2.thread_id]) expect((await coordinator({ verb: 'adopt', thread })).json?.state).toBe('adopted');
+  worker = w1.thread_id;
+  await tool({ reply_to: chat, body: 'You asked what the new landing page looks like. Here it is, and the page itself if you want to click around.', agent_host: 'pi', agent_session: PI, attachments: ['design/landing.png', 'design/landing.html'] });
+  writeFileSync(join(folder, 'design', 'notes.md'), '# Landing page\n\n- The hero is shorter.\n- Three cards under it.\n');
+  await tool({ reply_to: worker, body: 'My notes on the new hero.', agent_host: 'pi', agent_session: 'ses-pi-landing', attachments: ['design/notes.md'] });
+});
+test.afterAll(async () => {
+  try {
+    for (const stop of stops) stop();
+  } finally {
+    await removeInboxScratch();
+  }
+});
+
+
+const chatPane = (page: Page) => page.locator(`section.ib-pane[data-thread-id="${chat}"]`).first();
+const dock = (page: Page) => page.locator('.ib-co-dock');
+const fileTab = (page: Page, owner: string) => page.locator(`.ib-co-tabs [role="tab"][data-key="file:${owner}"]`);
+const threadTab = (page: Page, key: string) => page.locator(`.ib-co-tabs [role="tab"][data-key="${key}"]`);
+/** A tab's ×: Spaces keeps it out of the accessibility tree (Delete closes the focused tab), so by its place. */
+const closeOf = (tab: ReturnType<typeof threadTab>) => tab.locator('xpath=ancestor::*[contains(@class, "pn-space-tab")][1]').locator('.pn-space-tab-close');
+const viewer = (page: Page) => page.locator('.ib-main > .ib-view');
+const route = (page: Page) => decodeURIComponent(new URL(page.url()).hash);
+
+/** Light, then dark: the same screen in both themes. */
+async function shots2(page: Page, name: string): Promise<void> {
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.waitForTimeout(250);
+    await page.screenshot({ path: join(shots, `${name}-${colorScheme}.png`) });
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
+}
+
+/** Whether `inner` lies inside `outer`'s box (a pixel of rounding allowed). */
+async function inside(inner: { boundingBox(): Promise<{ x: number; y: number; width: number; height: number } | null> }, outer: typeof inner): Promise<boolean> {
+  const [a, b] = [await inner.boundingBox(), await outer.boundingBox()];
+  return !!a && !!b && a.x >= b.x - 1 && a.y >= b.y - 1 && a.x + a.width <= b.x + b.width + 1 && a.y + a.height <= b.y + b.height + 1;
+}
+
+test('the chat\'s picture opens as a tab beside Threads; another tab keeps it, its × closes it', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  try {
+    await page.goto(`${url}#thread=${chat}`);
+    await expect(dock(page)).toBeVisible({ timeout: 30_000 });
+    const chatWidth = (await chatPane(page).boundingBox())!.width;
+    await chatPane(page).locator('[data-attachment-name="landing.png"]').first().click();
+    await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
+    await expect(fileTab(page, 'chat')).toHaveText('landing.png');
+    await expect(viewer(page)).toBeVisible();
+    await expect(viewer(page).locator('img').first()).toBeVisible();
+    // Where the tabs' panels are, under the strip, and the chat keeps its width.
+    const strip = (await dock(page).locator('.ib-co-tabs').boundingBox())!;
+    const view = (await viewer(page).boundingBox())!;
+    const dockBox = (await dock(page).boundingBox())!;
+    expect(Math.round(view.y)).toBe(Math.round(strip.y + strip.height));
+    expect(Math.round(view.x + view.width)).toBe(Math.round(dockBox.x + dockBox.width));
+    expect(Math.abs(view.x - dockBox.x)).toBeLessThanOrEqual(1);
+    // The chat and the tabs fill the row between them: no strip left empty at the window's edge.
+    const row = (await page.locator('.ib-main').boundingBox())!;
+    expect(row.x + row.width - (dockBox.x + dockBox.width)).toBeLessThanOrEqual(16);
+    // The tabs take about half the room while a file is in front (as Spaces' split view); the chat stays readable.
+    const beside = (await chatPane(page).boundingBox())!.width;
+    expect(beside).toBeGreaterThanOrEqual(Math.min(chatWidth, 400));
+    await shots2(page, '1-chat-picture-tab');
+
+    // Full screen (as in Spaces): the tabs over the chat; ‹ Chat brings the chat back as it was.
+    await page.locator('[data-co-wide-toggle]').click();
+    await expect(chatPane(page)).toBeHidden();
+    const main = (await page.locator('.ib-main').boundingBox())!;
+    const tabs = (await dock(page).boundingBox())!;
+    const wide = (await viewer(page).boundingBox())!;
+    expect(tabs.width).toBeGreaterThan(main.width * 0.95);
+    expect(Math.abs(wide.x - tabs.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(wide.x + wide.width - (tabs.x + tabs.width))).toBeLessThanOrEqual(1);
+    await shots2(page, '1b-chat-picture-full-screen');
+    await dock(page).getByRole('button', { name: '‹ Chat' }).click();
+    await expect(chatPane(page)).toBeVisible();
+    await expect(page.locator('[data-co-wide-toggle]')).toHaveAttribute('aria-pressed', 'false');
+    expect(Math.abs((await chatPane(page).boundingBox())!.width - beside)).toBeLessThanOrEqual(1);
+
+    await threadTab(page, 'threads').click();
+    await expect(viewer(page)).toHaveCount(0);
+    await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'false');
+    await expect(dock(page).locator('[data-co-row]').first()).toBeVisible();
+    await fileTab(page, 'chat').click();
+    await expect(viewer(page)).toBeVisible();
+    expect(route(page)).toContain(`thread=${chat}`);
+
+    await closeOf(fileTab(page, 'chat')).click();
+    await expect(viewer(page)).toHaveCount(0);
+    await expect(fileTab(page, 'chat')).toHaveCount(0);
+    expect(route(page)).not.toContain('file=');
+  } finally {
+    await context.close();
+  }
+});
+
+test('a file in a worker\'s tab opens as a tab after it, the window still on the coordinator', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  try {
+    await page.goto(`${url}#thread=${chat}`);
+    await dock(page).locator(`[data-co-row="${worker}"]`).click();
+    await dock(page).locator(`[data-co-peek="${worker}"] .ib-co-open-thread`).click();
+    const panel = dock(page).locator('.ib-co-worker:not([hidden])');
+    await panel.locator('[data-attachment-name="notes.md"]').first().click();
+    await expect(fileTab(page, worker)).toHaveAttribute('aria-selected', 'true');
+    await expect(fileTab(page, worker)).toHaveText('notes.md');
+    const file = panel.locator('.ib-view');
+    await expect(file).toBeVisible();
+    await expect(file).toContainText('The hero is shorter.');
+    expect(await inside(file, panel)).toBe(true);
+    expect(route(page)).toContain(`thread=${chat}`);
+    await shots2(page, '2-worker-file-tab');
+
+    await threadTab(page, worker).click();
+    await expect(file).toHaveCount(0);
+    await expect(panel.locator('section.ib-pane')).toBeVisible();
+    await fileTab(page, worker).click();
+    await expect(panel.locator('.ib-view')).toContainText('The hero is shorter.');
+    // Delete on the focused tab closes it, as in Spaces.
+    await fileTab(page, worker).focus();
+    await page.keyboard.press('Delete');
+    await expect(fileTab(page, worker)).toHaveCount(0);
+    await expect(threadTab(page, worker)).toHaveAttribute('aria-selected', 'true');
+  } finally {
+    await context.close();
+  }
+});
+
+for (const colorScheme of ['light', 'dark'] as const)
+  test(`a phone (${colorScheme}): the picture is the tab's screen, ‹ Chat goes back`, async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme, reducedMotion: 'reduce' });
+    const page = await context.newPage();
+    try {
+      await page.goto(`${url}#thread=${chat}`);
+      await expect(chatPane(page)).toBeVisible({ timeout: 30_000 });
+      await chatPane(page).locator('[data-attachment-name="landing.png"]').first().tap();
+      await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
+      const strip = (await dock(page).locator('.ib-co-tabs').boundingBox())!;
+      await expect(dock(page).locator('.ib-co-tabs')).toBeInViewport();
+      const view = (await viewer(page).boundingBox())!;
+      expect(Math.round(view.y)).toBe(Math.round(strip.y + strip.height));
+      expect(Math.round(view.width)).toBe(390);
+      await page.screenshot({ path: join(shots, `3-phone-picture-tab-${colorScheme}.png`) });
+      await dock(page).getByRole('button', { name: '‹ Chat' }).tap();
+      await expect(chatPane(page)).toBeVisible();
+      await expect(viewer(page)).toHaveCount(0);
+    } finally {
+      await context.close();
+    }
+  });
+
+test('the chat\'s file over a worker\'s file: each tab closes and stays closed, and the viewer keeps its keys', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  try {
+    await page.goto(`${url}#thread=${chat}`);
+    await dock(page).locator(`[data-co-row="${worker}"]`).click();
+    await dock(page).locator(`[data-co-peek="${worker}"] .ib-co-open-thread`).click();
+    await dock(page).locator('.ib-co-worker:not([hidden])').locator('[data-attachment-name="notes.md"]').first().click();
+    await expect(fileTab(page, worker)).toHaveAttribute('aria-selected', 'true');
+    await chatPane(page).locator('[data-attachment-name="landing.png"]').first().click();
+    await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
+    await fileTab(page, worker).focus();
+    await page.keyboard.press('Delete');
+    await expect(fileTab(page, worker)).toHaveCount(0);
+    await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
+    // Full screen, then Escape in the viewer closes the file, as it does beside any thread.
+    await page.locator('[data-co-wide-toggle]').click();
+    await viewer(page).locator('img').first().click();
+    await page.keyboard.press('Escape');
+    await expect(fileTab(page, 'chat')).toHaveCount(0);
+    await expect(threadTab(page, worker)).toHaveCount(1);
+  } finally {
+    await context.close();
+  }
+});
+
+test('an HTML page from the chat opens in its tab, and Full screen and back leave no toast over the box', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  try {
+    await page.goto(`${url}#thread=${chat}`);
+    await chatPane(page).locator('[data-attachment-name="landing.html"]').first().click();
+    await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
+    await expect(viewer(page)).toBeVisible();
+    await expect(viewer(page)).not.toHaveClass(/ib-full/);
+    const strip = (await dock(page).locator('.ib-co-tabs').boundingBox())!;
+    expect(Math.round((await viewer(page).boundingBox())!.y)).toBe(Math.round(strip.y + strip.height));
+    await viewer(page).getByRole('button', { name: 'Full screen' }).first().click();
+    await expect(viewer(page)).toHaveClass(/ib-full/);
+    await viewer(page).getByRole('button', { name: 'Side by side' }).first().click();
+    await expect(viewer(page)).not.toHaveClass(/ib-full/);
+    await expect(page.locator('.ib-toast')).toHaveCount(0);
+    await shots2(page, '6-chat-html-tab');
+  } finally {
+    await context.close();
+  }
+});
+
+test('with Open to the side on, the chat\'s file is still drawn in its tab', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  try {
+    await page.goto(`${url}#settings/appearance`);
+    const toggle = page.locator('[data-settings-split-view] button[role="switch"]');
+    if ((await toggle.getAttribute('aria-checked')) === 'false') await toggle.click();
+    await expect(page.locator('[data-settings-split-view="on"]')).toHaveCount(1);
+    await page.goto(`${url}#thread=${chat}`);
+    await chatPane(page).locator('[data-attachment-name="landing.png"]').first().click();
+    await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
+    const view = page.locator('.ib-view').filter({ has: page.locator('img') }).first();
+    const strip = (await dock(page).locator('.ib-co-tabs').boundingBox())!;
+    const box = (await view.boundingBox())!;
+    expect(Math.abs(box.y - (strip.y + strip.height))).toBeLessThanOrEqual(1);
+    expect(Math.abs(box.x - strip.x)).toBeLessThanOrEqual(9);
+  } finally {
+    await context.close();
+  }
+});
+
+// Last: an `opened` stays fresh for two minutes, and a window loaded in that time opens it again.
+test('the coordinator opens a picture by its path: on a computer its tab opens at once', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  try {
+    // Open to the side back off (the test before turned it on): the chat's viewer is then `.ib-main > .ib-view`.
+    await page.goto(`${url}#settings/appearance`);
+    const toggle = page.locator('[data-settings-split-view] button[role="switch"]');
+    if ((await toggle.getAttribute('aria-checked')) === 'true') await toggle.click();
+    await expect(page.locator('[data-settings-split-view="off"]')).toHaveCount(1);
+    await page.goto(`${url}#thread=${chat}`);
+    await expect(dock(page)).toBeVisible({ timeout: 30_000 });
+    // The person is in the chat: the agent's open does not take their focus.
+    const here = chatPane(page).getByRole('button', { name: 'Recap' });
+    await here.focus();
+    const answer = await coordinator({ verb: 'open', path: join(folder, 'design', 'hero.png') });
+    expect(answer.text).toMatch(/^Opened hero\.png in the tabs beside your chat\./);
+    await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true', { timeout: 15_000 });
+    await expect(here).toBeFocused();
+    await expect(fileTab(page, 'chat')).toHaveText('hero.png');
+    await expect(viewer(page).locator('img').first()).toBeVisible();
+    expect(route(page)).toContain('ref=');
+    const strip = (await dock(page).locator('.ib-co-tabs').boundingBox())!;
+    const view = (await viewer(page).boundingBox())!;
+    expect(Math.round(view.y)).toBe(Math.round(strip.y + strip.height));
+    await shots2(page, '4-open-picture-tab');
+    await closeOf(fileTab(page, 'chat')).click();
+    await expect(viewer(page)).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});
+
+test('the coordinator opens a picture on a phone: the chat stays, "… is open · View" opens it', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  try {
+    await page.goto(`${url}#thread=${chat}`);
+    await expect(chatPane(page)).toBeVisible({ timeout: 30_000 });
+    const line = page.locator('[data-co-opened]');
+    await coordinator({ verb: 'open', path: join(folder, 'design', 'cards.png') });
+    await expect(line).toHaveText('cards.png is open · View', { timeout: 15_000 });
+    await expect(line).toBeInViewport();
+    await expect(viewer(page)).toHaveCount(0);
+    await page.screenshot({ path: join(shots, '5-phone-open-line.png') });
+    await line.getByRole('button', { name: 'View' }).tap();
+    await expect(line).toHaveCount(0);
+    await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
+    await expect(viewer(page).locator('img').first()).toBeVisible();
+    await page.screenshot({ path: join(shots, '5b-phone-open-viewed.png') });
+  } finally {
+    await context.close();
+  }
+});

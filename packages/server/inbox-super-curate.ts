@@ -42,6 +42,7 @@ import {
   sanitizeCurateDraft,
   sanitizeCurateReason,
   sanitizeCurateSummary,
+  superFocusNames,
   type CuratePromptRenderer,
 } from "./inbox-super-curate-prompt";
 import type {
@@ -135,6 +136,11 @@ export interface SuperCurateLauncher {
     curator: Extract<InboxSuperCurator, { kind: "launch" }>;
     promptText: string;
     command: InboxReplyCommand;
+    /**
+     * A scheduled watch's check (inbox-super-watch.ts), with its notes folder: its host may also pre-allow
+     * `plannotator inbox composio` and reading and editing that folder.
+     */
+    watch?: string;
   }): Promise<SuperCurateLaunchStartResult>;
   stopEphemeral?(launchId: string): Promise<void> | void;
 }
@@ -492,6 +498,7 @@ export function createSuperCurator(deps: SuperCurateDeps) {
         const promptText = renderPrompt({
           superName: record.name,
           bringMe: record.prompt,
+          focus: superFocusNames(record),
           events: batch.map((b) => ({ id: b.id, event: b.event, count: b.count })),
           repeatSession,
         });
@@ -568,6 +575,7 @@ export function createSuperCurator(deps: SuperCurateDeps) {
         const promptText = renderPrompt({
           superName: freshRec.name,
           bringMe: freshRec.prompt,
+          focus: superFocusNames(freshRec),
           events: [{ id: item.id, event: item.event, count: item.count }],
         });
         const command = curateCommandOf(freshRec.name, inboxId("sev"), promptText, 1);

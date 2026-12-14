@@ -29,7 +29,7 @@ import { additionalTargetsExportBlock, diagramDocumentBlocks, elementContextExpo
 import { agentWhenTime } from './format';
 import { pictureLines, withPictureFiles } from './commentPictureFiles';
 import type { PrototypeNames } from './prototypes';
-import { planDecisionCommentLine } from './plan/planDecisionsModel';
+import { planDecisionCommentLine } from '@plannotator/ui/components/plan-card/planDecisionsModel';
 
 /** Plannotator's blocks for a file: one diagram block for a diagram source, one code block for code, the markdown pipeline for text, none for HTML or a binary kind. */
 export function attachmentBlocks(kindValue: InboxAttachmentKind | string, text: string, name: string): Block[] {

@@ -519,6 +519,10 @@ export const DecisionControl: React.FC<DecisionControlProps> = ({
         // An empty title (a host that wants no native tip, the Inbox's file approval): none.
         title={spec.primary.muted || !spec.primary.title ? undefined : spec.primary.title}
         aria-describedby={spec.primary.muted ? mutedReasonId : undefined}
+        // Below the breakpoint an icon stands in for the words: the label keeps the name at every width. A name
+        // rather than an sr-only copy of the words: a host that shows the word in a narrow window (the Inbox's
+        // review bar on a phone) would otherwise hold it twice ("Approve Approve").
+        aria-label={hasPrimaryIcon ? spec.primary.label : undefined}
         data-decision-primary="true"
         iconLeft={
           isLoading
@@ -531,14 +535,9 @@ export const DecisionControl: React.FC<DecisionControlProps> = ({
           spec.primary.muted && 'cursor-not-allowed bg-muted text-muted-foreground [@media(hover:hover)_and_(pointer:fine)]:hover:bg-muted',
         )}
       >
-        {/* Below the breakpoint an icon stands in for the words, and an
-            sr-only copy keeps the name. A primary with no icon ('Done') has
-            nothing to stand in, so its words stay at every width. */}
-        {hasPrimaryIcon && (
-          <span className={cn('sr-only', labelBreakpoint === 'lg' ? 'lg:hidden' : 'md:hidden')}>
-            {spec.primary.label}
-          </span>
-        )}
+        {/* Below the breakpoint an icon stands in for the words (the
+            button's aria-label keeps the name). A primary with no icon
+            ('Done') has nothing to stand in, so its words stay at every width. */}
         {spec.primary.shortLabel ? (
           <>
             {/* Responsive spans copied from FeedbackButton so the toolbar

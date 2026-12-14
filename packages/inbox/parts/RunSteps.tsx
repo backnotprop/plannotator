@@ -1,0 +1,101 @@
+import { useEffect, useId, useState } from 'react';
+import { inboxNow } from '../data/runSteps';
+import type { InboxRunStep, InboxRunSteps } from '@plannotator/core/inbox-run-steps';
+
+export function stepTime(ms: number): string {
+  const s = Math.max(1, Math.round(ms / 1000));
+  if (s < 60) return `${s} s`;
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} min`;
+  return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`;
+}
+
+export const stepCount = (n: number): string => `${n} ${n === 1 ? 'step' : 'steps'}`;
+
+function useSecondClock(on: boolean): void {
+  const [, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!on) return;
+    setNow(Date.now());
+    const timer = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') setNow(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [on]);
+}
+
+function StepList({ steps, now, id }: { steps: InboxRunSteps; now: number; id: string }) {
+  const live = steps.ended_at === undefined;
+  return (
+    <ol className="ib-rsl-list" id={id} data-run-steps-list="">
+      {steps.count > steps.steps.length && <li className="ib-rsl-more">{stepCount(steps.count - steps.steps.length)} before these</li>}
+      {steps.steps.map((step, i) => {
+        const current = live && i === steps.steps.length - 1 && step.end === undefined;
+        return (
+          <li key={step.n} data-failed={step.failed ? '' : undefined} data-current={current ? '' : undefined}>
+            <span className="ib-rsl-label">{step.label}</span>
+            {step.detail && <span className="ib-rsl-detail">{step.detail}</span>}
+            <i>{current ? 'now' : stepTime((step.end ?? now) - step.at)}</i>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+export function RunStepsReel({ steps }: { steps: InboxRunSteps }) {
+  const [open, setOpen] = useState(false);
+  const listId = useId();
+  // The clock only redraws once a second; the time itself is read now, so a frame that lands between ticks is current.
+  useSecondClock(steps.ended_at === undefined);
+  const now = inboxNow();
+  const shown = steps.steps.slice(-3);
+  const current: InboxRunStep | undefined = steps.steps[steps.steps.length - 1];
+  const detail = current?.detail;
+  if (!current) return null;
+  return (
+    <div className="ib-rsl" data-run-steps="">
+      {!open && (
+        <button type="button" className="ib-rsl-reel" aria-expanded={false} aria-controls={listId} aria-label={`${current.label}. Show every step`} onClick={() => setOpen(true)} data-run-steps-reel="">
+          {shown.map((step, i) => {
+            const place = i - (shown.length - 1) + 1; // the newest is 1, the one before 0, the one before that -1 (leaving)
+            const running = step === current && step.end === undefined;
+            return (
+              <span key={step.n} className="ib-rsl-row" data-s={place} data-failed={step.failed ? '' : undefined}>
+                <span className="ib-rsl-label">{step.label}</span>
+                {place >= 0 && <i>{stepTime((running ? now : (step.end ?? now)) - step.at)}</i>}
+              </span>
+            );
+          })}
+          {detail && (
+            <span key={`d${current.n}`} className="ib-rsl-row ib-rsl-dt" data-s={2}>
+              <span className="ib-rsl-label">{detail}</span>
+            </span>
+          )}
+        </button>
+      )}
+      {open && (
+        <>
+          <StepList steps={steps} now={now} id={listId} />
+          <button type="button" className="ib-rsl-close" aria-expanded={true} aria-controls={listId} onClick={() => setOpen(false)} data-run-steps-close="">
+            Close steps
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+export function RunStepsDone({ steps, name }: { steps: InboxRunSteps; name: string }) {
+  const [open, setOpen] = useState(false);
+  const listId = useId();
+  if (steps.ended_at === undefined || steps.count === 0) return null;
+  return (
+    <div className="ib-rsl ib-rsl-done" data-run-steps-done="">
+      <button type="button" className="ib-rsl-sum" aria-expanded={open} aria-controls={listId} onClick={() => setOpen((was) => !was)}>
+        {name} worked for {stepTime(steps.ended_at - steps.turn_at)} · {stepCount(steps.count)}
+      </button>
+      {open && <StepList steps={steps} now={steps.ended_at} id={listId} />}
+    </div>
+  );
+}

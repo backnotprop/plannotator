@@ -378,12 +378,19 @@ test.skipIf(!hasDom)('the thread opens at the divider with the last read line ab
       return parent?.classList.contains('ib-pbody') ? [...parent.children].indexOf(this) * 50 : 0;
     },
   });
+  // Each message has its 1 px top line (the folding thread's separator).
+  stub(HTMLElement.prototype, 'clientTop', {
+    get(this: HTMLElement) {
+      return this.hasAttribute('data-message-article') ? 1 : 0;
+    },
+  });
   const el = await render(seven());
   const body = el.querySelector<HTMLElement>('.ib-pbody')!;
   const divider = el.querySelector<HTMLElement>('[data-new-divider]')!;
   const above = divider.previousElementSibling as HTMLElement;
   expect(above.getAttribute('data-message-article')).toBe('msg_P3');
-  expect(body.scrollTop).toBe(above.offsetTop - 6);
+  // Just past its top line: the line never shows as a rule under the bar.
+  expect(body.scrollTop).toBe(above.offsetTop + 1);
 
   act(() => root!.unmount());
   host!.remove();
@@ -502,6 +509,7 @@ test.skipIf(!hasDom)("on a phone the thread opens at its latest message too; a l
   const tall = await render(longRead(), undefined, true);
   const tallBody = tall.querySelector<HTMLElement>('.ib-pbody')!;
   const latest = article(tall, 'msg_12')!;
+  // As before the computer's flush bar: a phone's bar keeps its line, and the thread lands 6 px above the message.
   expect(tallBody.scrollTop).toBe(latest.offsetTop - 6);
   expect(tallBody.scrollTop).toBeLessThan(tallBody.scrollHeight - tallBody.clientHeight);
 });
@@ -1253,7 +1261,7 @@ test.skipIf(!hasDom)('past 20 new, the thread opens on its newest 20; the older 
   const divider = el.querySelector<HTMLElement>('[data-new-divider]')!;
   const above = divider.previousElementSibling as HTMLElement;
   expect(above.getAttribute('data-message-article')).toBe('msg_N2');
-  expect(body.scrollTop).toBe(above.offsetTop - 6);
+  expect(body.scrollTop).toBe(above.offsetTop);
   expect(el.querySelector('[data-thread-meta]')!.textContent).toContain('30 new since you looked');
 
   // Folding marks nothing read: the older new ones come in still New, and the count holds.

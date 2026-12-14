@@ -11,7 +11,8 @@ import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { AGENT_SPECS, type AgentEnvironment } from "../packages/server/inbox-agents";
 import { MARKER_ENGINES } from "../packages/server/marker-review";
-import { AGENT_CLIS, agentCliCalls, writeAgentCliStubs } from "./e2e/agent-cli-stubs";
+import { AGENT_CLIS, agentCliCalls, WINDOW_READS, writeAgentCliStubs } from "./e2e/agent-cli-stubs";
+import { OPENCODE_USAGE_ARGS } from "../packages/server/inbox-opencode-usage";
 import { stubbedAgentClis } from "./helpers/agent-cli-guard";
 import { GH_TRIPWIRE_BIN } from "./setup/gh-tripwire";
 
@@ -99,6 +100,13 @@ describe("the agent CLI stubs cover", () => {
   });
 });
 
+describe("the e2e guard lets through", () => {
+  // A changed read would no longer match, and every spec whose Inbox has the runner's PATH would fail the run.
+  test("only the window's usage reads, exactly as the server makes them", () => {
+    expect([...WINDOW_READS].sort()).toEqual(["cswap list --json", ...["opencode2", "opencode"].map((bin) => [bin, ...OPENCODE_USAGE_ARGS].join(" "))].sort());
+  });
+});
+
 describe("a stub", () => {
   test.skipIf(process.platform === "win32")("records its call and answers no version, so nothing takes it for a usable CLI", () => {
     const dir = writeAgentCliStubs(join(mkdtempSync(join(tmpdir(), "agent-cli-stubs-")), "bin"));
@@ -140,13 +148,16 @@ const OWN_FAKES = new Set([
   "inbox.spec.ts",
   "voice-inbox.ts",
   "inbox-accounts.spec.ts",
-  "inbox-accounts-peek.spec.ts",
+  "inbox-accounts-page.spec.ts",
+  "inbox-coordinator-projects.spec.ts",
   "inbox-launch-claude.spec.ts",
   "inbox-launch-permission.spec.ts",
   "inbox-launch-scratch.spec.ts",
   "inbox-launch-trust.spec.ts",
   "inbox-launch-trust-compose.spec.ts",
   "inbox-launch-pi.spec.ts",
+  "inbox-rolling-lines.spec.ts",
+  "inbox-coordinator-feed.spec.ts",
   "inbox-remote-launch-picker.spec.ts",
 ]);
 

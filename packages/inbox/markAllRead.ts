@@ -93,9 +93,9 @@ export function bandMenuActions(section: InboxListSection): BandMenuAction[] {
 
 /**
  * A group band's menu (RowMenu.tsx `bands`): Mark all as read, Archive all and Re-ask all on that band's threads, each
- * written as its thread is now (bulkWrites.ts). `onOpened`: a band's menu really opened (not a press that only took its look).
+ * written as its thread is now (bulkWrites.ts).
  */
-export function bandMenuOf(sections: readonly InboxListSection[], bulk: Pick<BulkWrites, 'markAllRead' | 'archiveAll' | 'reaskAll'>, onOpened: () => void): BandMenu {
+export function bandMenuOf(sections: readonly InboxListSection[], bulk: Pick<BulkWrites, 'markAllRead' | 'archiveAll' | 'reaskAll'>): BandMenu {
   const bandSection = (id: string) => sections.find((section) => section.id === id);
   return {
     actionsOf: (id) => {
@@ -112,7 +112,6 @@ export function bandMenuOf(sections: readonly InboxListSection[], bulk: Pick<Bul
       if (action === 'archive') void bulk.archiveAll(rows);
       else if (rows.length > 0) void bulk.markAllRead(rows);
     },
-    onOpened,
   };
 }
 

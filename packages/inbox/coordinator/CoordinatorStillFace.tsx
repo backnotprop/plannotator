@@ -12,10 +12,25 @@ import { useShownAgentFace } from '../agents/projectFace';
 import { inboxAgentsFlat, useInboxAgents } from '../agentsList';
 import { useCoordinators } from './coordinatorStore';
 
-/** The agent the Inbox launched for this chat (its face is the coordinator's), once the agents are read. */
+/**
+ * This chat's agent (its face is the coordinator's), once the agents are read: the session that owns the chat now
+ * (`chat_agent`, the record's read), else, for a coordinator never given to another agent, the one the Inbox launched for it.
+ */
 export function useChatAgent(chat: string): InboxAgent | null {
-  const groups = useInboxAgents();
-  return useMemo(() => inboxAgentsFlat(groups).find((a) => a.launch?.thread_id === chat) ?? null, [groups, chat]);
+  const groups = useInboxAgents(true);
+  const coordinator = useCoordinators().live.find((c) => c.thread_id === chat);
+  const owner = coordinator?.chat_agent?.session ?? null;
+  // The chat's launches are also those of a former agent and of one still starting: never its agent by that alone.
+  const launched = !coordinator?.switched && !coordinator?.switching;
+  return useMemo(() => {
+    const agents = inboxAgentsFlat(groups);
+    return (owner && agents.find((a) => a.session === owner || a.continues?.includes(owner))) || (launched && agents.find((a) => a.launch?.thread_id === chat)) || null;
+  }, [groups, chat, owner, launched]);
+}
+
+/** The chat's agent's host until the agents are read: its owner's (`chat_agent`), else the launch's. */
+export function chatAgentHost(coordinator: { chat_agent?: { host: string | null } }, root: { launch?: { agent?: string } | null } | undefined): string | null {
+  return coordinator.chat_agent?.host ?? root?.launch?.agent ?? null;
 }
 
 /** `host`: the chat's agent's host until the agents are read. `big`: a message head's size. */

@@ -16,7 +16,7 @@
  * The diff reader is stubbed to read the props the review hands it.
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { buildGuideSnapshot } from '@plannotator/core/guide-format';
@@ -86,8 +86,12 @@ let pullsGate: Promise<void> = Promise.resolve();
 const PR_KEY = 'github.com/acme/ledger#880';
 let pullsListed: Record<string, unknown>[] = [];
 
+/** The clock, pinned days after the fixtures in the same year: a later year would add the year to every time shown. */
+const NOW = new Date('2026-10-20T12:00:00.000Z');
+
 beforeEach(() => {
   if (!hasDom) return;
+  setSystemTime(NOW);
   savedFetch = globalThis.fetch;
   asked = [];
   annotations = [];
@@ -119,6 +123,7 @@ afterEach(() => {
   root = null;
   host = null;
   globalThis.fetch = savedFetch;
+  setSystemTime();
 });
 
 async function render(review: boolean, codeReview: boolean, threadPatch: Partial<InboxThread> = {}, walkthrough = false) {

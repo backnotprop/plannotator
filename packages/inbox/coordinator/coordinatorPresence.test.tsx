@@ -84,20 +84,69 @@ function linesOf(lines: CoordinatorLine[]): CoordinatorLines {
   return { lines, byId: new Map(lines.map((l) => [l.id, l])), groups: order.map((group) => ({ group, lines: lines.filter((l) => l.place.group === group) })).filter((g) => g.lines.length > 0) };
 }
 
-test.skipIf(!hasDom)("its face is its chat's agent's face; none picked, the agent's own mark", async () => {
+test.skipIf(!hasDom)("one Totman per chat in the header and sidebar until a face is picked", async () => {
   const { CoordinatorFace } = await import('./CoordinatorPresence');
   const c = coordinator('A1', 'Release week');
   setInboxAgents([{ agents: [chatAgent(c.thread_id, 'a1')], total: 1, ended_today: 0 }]);
-  const host = await render(<CoordinatorFace chat={c.thread_id} host="claude-code" name="Release week" size={30} />);
+  const host = await render(
+    <>
+      <CoordinatorFace chat={c.thread_id} host="claude-code" name="Release week" size={30} />
+      <CoordinatorFace chat={c.thread_id} host={null} name="Release week" size={20} />
+    </>,
+  );
   const face = host.querySelector('.ib-co-face')!;
   expect(face.getAttribute('data-co-face')).toBe('lch_a1');
-  // None picked: the agent's own mark, no picture.
-  expect(face.querySelector('.ib-mk')).not.toBeNull();
-  expect(face.querySelector('[data-agent-face]')).toBeNull();
+  const src = face.querySelector('img')!.getAttribute('src');
+  expect(src).toBeTruthy();
+  expect([...host.querySelectorAll('.ib-co-totman')].map((img) => img.getAttribute('src'))).toEqual([src, src]);
 
   // Picked for its agent (anywhere: the Agents list, its picker): the coordinator's face is it.
   await act(async () => faces.hearAgentFacesEvent({ faces: { lch_a1: { face: 'glass-teal', sessions: ['ses_a1'] } }, rev: 1 }));
+  expect(face.querySelector('.ib-co-totman')).toBeNull();
   expect(face.querySelector('[data-agent-face]')?.getAttribute('data-agent-face')).toBe('glass-teal');
+});
+
+test.skipIf(!hasDom)("an agent the Inbox did not launch (a session already running): its face is that session's, found by the record's chat_agent", async () => {
+  const { CoordinatorFace } = await import('./CoordinatorPresence');
+  const c = coordinator('A9', 'Harbor desk', { chat_agent: { session: 'ses_run_old', host: 'codex' } });
+  // Its agent now runs as a later session that continues the one the chat names; another agent launched elsewhere.
+  const running = { id: 'agt_run', session: 'ses_run', continues: ['ses_run_old'], host: 'codex', state: 'idle' } as unknown as InboxAgent;
+  setInboxAgents([{ agents: [chatAgent('msg_other', 'x1'), running], total: 2, ended_today: 0 }]);
+  store.setCoordinatorsForTest(true, [c]);
+  const host = await render(<CoordinatorFace chat={c.thread_id} host="codex" name="Harbor desk" size={30} />);
+  expect(host.querySelector('.ib-co-face')?.getAttribute('data-co-face')).toBe('agt_run');
+});
+
+test.skipIf(!hasDom)("agents past the list's cap: its face and its worker's state are still its own, and the sidebar's agents stay as listed", async () => {
+  const { CoordinatorFace } = await import('./CoordinatorPresence');
+  const { useCoordinatorLines } = await import('./useCoordinatorLines');
+  const { useInboxAgents } = await import('../agentsList');
+  const { QueryClient } = await import('@tanstack/react-query');
+  const entry = { thread_id: 'msg_w', how: 'adopted' as const, from_message_id: null, added_at: iso(60 * MIN) };
+  const c = coordinator('B7', 'Harbor desk', { chat_agent: { session: 'ses_chat', host: 'codex' }, managed: [entry] });
+  const agent = (session: string, state: string) => ({ id: session, session, host: 'codex', state, live: true }) as unknown as InboxAgent;
+  setInboxAgents([{ agents: [agent('ses_new', 'idle')], past_cap: [{ ...agent('ses_chat', 'idle'), continues: ['ses_chat_old'] }, agent('ses_w', 'working')], total: 3, ended_today: 0 }]);
+  store.setCoordinatorsForTest(true, [c]);
+  const codex = { kind: 'agent', host: 'codex', session: 'ses_w', name: 'Codex' };
+  const row = {
+    thread_id: 'msg_w', thread_name: 'Rounding', subject: 'Rounding', project: { id: 'prj_ledger', name: 'ledger' }, section: 'quiet', unread: false, created_at: iso(60 * MIN), last_at: iso(MIN), last_agent_at: iso(MIN),
+    author: codex, participants: [codex], addressee: codex, questions: { open: 0, prompt: null }, sent: null, run: null, resolved_at: null, waiting_since: null,
+  } as unknown as InboxListRow;
+  const client = new QueryClient();
+  client.setQueryData(['inbox', 'list'], { sections: [{ id: 'quiet', threads: [row] }] });
+  const Read = () => (
+    <>
+      <i data-worker={useCoordinatorLines(c).lines[0]?.thread.agentState ?? 'not known'} />
+      <i data-sidebar={useInboxAgents()!.flatMap((group) => group.agents.map((a) => a.session)).join()} />
+    </>
+  );
+  const host = await render(<><CoordinatorFace chat={c.thread_id} host="codex" name="Harbor desk" size={30} /><Read /></>, client);
+  expect(host.querySelector('.ib-co-face')?.getAttribute('data-co-face')).toBe('ses_chat');
+  expect(host.querySelector('[data-worker]')?.getAttribute('data-worker')).toBe('working');
+  expect(host.querySelector('[data-sidebar]')?.getAttribute('data-sidebar')).toBe('ses_new');
+  // Its face picked while it ran as an earlier session.
+  await act(async () => faces.hearAgentFacesEvent({ faces: { ses_chat_old: { face: 'glass-teal', sessions: ['ses_chat_old'] } }, rev: 100 }));
+  expect(host.querySelector('.ib-co-face [data-agent-face]')?.getAttribute('data-agent-face')).toBe('glass-teal');
 });
 
 test.skipIf(!hasDom)('the presence: greeting from its counts, the arc only while a pass runs, its messages under its name', async () => {
@@ -134,12 +183,12 @@ test.skipIf(!hasDom)('the presence: greeting from its counts, the arc only while
     );
   }
   const screen = await render(withCoordinator({ thread: chatThread(resting), phone: false, open: () => {} }, <Pane />));
-  await until(screen, '[data-co-presence]');
+  await until(screen, '[data-coordinator-list]');
   for (let i = 0; i < 20 && !names; i++) await act(() => new Promise((r) => setTimeout(r, 10)));
   expect(names ? Object.fromEntries(names) : null).toEqual({ ses_a2: 'Release week', ses_a2_old: 'Release week' });
 });
 
-test.skipIf(!hasDom)('several coordinators: one group, each with its face and count; the open one alone is current; one coordinator stays under Inbox', async () => {
+test.skipIf(!hasDom)('several coordinators: one group, each with its face and count; the open one alone is current; one coordinator stays in the group', async () => {
   const { Sidebar } = await import('../components/Sidebar');
   const { SidebarProvider } = await import('../shell/sidebar');
   const three = [coordinator('B1', 'Release week'), coordinator('B2', 'ledger'), coordinator('B3', 'quill-docs')];
@@ -149,7 +198,7 @@ test.skipIf(!hasDom)('several coordinators: one group, each with its face and co
     const noop = () => {};
     const host = await render(
       <SidebarProvider>
-        <Sidebar page="inbox" projectId={null} openThreadId={open} inboxCount={0} projects={[]} projectCounts={new Map()} update={null} restarting={false} updated={null} onInbox={noop} onProject={noop} onSettings={noop} onUpdate={noop} onWhatsNew={noop} />
+        <Sidebar rememberSections={false} page="inbox" projectId={null} openThreadId={open} inboxCount={0} projects={[]} projectCounts={new Map()} update={null} restarting={false} updated={null} onInbox={noop} onProject={noop} onSettings={noop} onUpdate={noop} onWhatsNew={noop} />
       </SidebarProvider>,
     );
     await until(host, '[data-coordinator-nav]');
@@ -159,7 +208,13 @@ test.skipIf(!hasDom)('several coordinators: one group, each with its face and co
   store.setCoordinatorsForTest(true, three);
   let host = await sidebar(three[1]!.thread_id);
   const group = host.querySelector('[data-coordinator-group]')!;
-  expect(group.querySelector('h3')?.textContent).toBe('Coordinators');
+  const headings = [...host.querySelectorAll<HTMLButtonElement>('[data-sidebar-section]')];
+  expect(headings.map((h) => h.dataset.sidebarSection)).toEqual(['projects', 'coordinators', 'agents']);
+  const [, crew, agents] = headings;
+  for (const h of [crew!, agents!]) {
+    expect(h.querySelector(':scope > svg')).toBeNull();
+    expect(h.querySelector('.ib-side-sec-chev')).not.toBeNull();
+  }
   const entries = [...host.querySelectorAll('[data-coordinator-nav]')];
   // Every one in the group, none left under Inbox.
   expect(entries.map((e) => [group.contains(e), e.textContent])).toEqual([
@@ -170,13 +225,23 @@ test.skipIf(!hasDom)('several coordinators: one group, each with its face and co
   expect(entries.map((e) => e.querySelector('.ib-co-face')?.getAttribute('data-co-face'))).toEqual(['lch_b1', 'lch_b2', 'lch_b3']);
   expect([...host.querySelectorAll('[aria-current="page"]')].map((e) => e.getAttribute('data-coordinator-nav'))).toEqual([three[1]!.id]);
   expect(host.querySelector('[data-inbox-nav]')?.classList.contains('ib-on')).toBe(false);
+  const portraits = entries.map((e) => e.querySelector('img')?.getAttribute('src'));
+  expect(new Set(portraits).size).toBe(3);
+  act(() => crew!.click());
+  expect(host.querySelector('[data-coordinator-nav]')).toBeNull();
+  expect(agents!.getAttribute('aria-expanded')).toBe('true');
+  act(() => agents!.click());
+  act(() => crew!.click());
+  expect(agents!.getAttribute('aria-expanded')).toBe('false');
+  await until(host, '[data-coordinator-nav]');
+  act(() => agents!.click());
   act(() => root?.unmount());
   document.body.innerHTML = '';
 
-  // One coordinator: its entry under Inbox, no group.
+  // Removing the others leaves this chat with the same face.
   store.setCoordinatorsForTest(true, [three[0]!]);
   host = await sidebar(three[0]!.thread_id);
-  expect(host.querySelector('[data-coordinator-group]')).toBeNull();
+  expect(host.querySelector('[data-coordinator-group] [data-coordinator-nav] img')?.getAttribute('src')).toBe(portraits[0]);
   expect(host.querySelectorAll('[data-coordinator-nav]')).toHaveLength(1);
   expect(host.querySelector('[data-coordinator-nav]')?.getAttribute('aria-current')).toBe('page');
 });
@@ -187,18 +252,25 @@ const listWith = (rows: unknown[]) => ({ sections: [{ id: 'quiet', threads: rows
 test.skipIf(!hasDom)('no greeting before its threads are counted: never "Nothing needs you" while the list is unread', async () => {
   const { QueryClient } = await import('@tanstack/react-query');
   const { putList } = await import('../data/queries/list');
-  const { CoordinatorNotice } = await import('./CoordinatorParts');
+  const { CoordinatorHead } = await import('./CoordinatorParts');
   const held = { thread_id: 'msg_a', how: 'started' as const, from_message_id: null, added_at: iso(60 * MIN) };
   const c = coordinator('C1', 'Release week', { managed: [held], summary: { text: 'harbor is waiting on you.', at: iso(60 * MIN) } });
   const client = new QueryClient();
-  const host = await render(<CoordinatorNotice coordinator={c} thread={chatThread(c)} phone={false} open={() => {}} />, client);
+  const { CoordinatorNotice } = await import('./CoordinatorParts');
+  const { CoordinatorRecap } = await import('./CoordinatorScreen');
+  const host = await render(<CoordinatorRecap owner={c.id}>
+    <CoordinatorHead coordinator={c} thread={chatThread(c)} />
+    <CoordinatorNotice coordinator={c} thread={chatThread(c)} phone={false} open={() => {}} />
+  </CoordinatorRecap>, client);
+  expect(host.querySelector('[data-co-presence]')).toBeNull();
+  await act(async () => host.querySelector<HTMLButtonElement>('.ib-co-recap')!.click());
   // It holds a thread and the list is not read: its summary's lead-in, no sentence about the counts.
-  expect(host.querySelector('[data-co-presence]')).not.toBeNull();
-  expect(host.querySelector('[data-co-greeting] b')).toBeNull();
-  expect(host.querySelector('[data-co-greeting]')?.textContent?.startsWith('Since you were last here, ')).toBe(true);
+  expect(document.querySelector('[data-co-presence]')).not.toBeNull();
+  expect(document.querySelector('[data-co-greeting] b')).toBeNull();
+  expect(document.querySelector('[data-co-greeting]')?.textContent?.startsWith('Since you were last here, ')).toBe(true);
   // The list read: the greeting comes, from the counts.
   await act(async () => putList(client, listWith([{ ...line('msg_a', {}).row, section: 'quiet', author: { kind: 'user' } }])));
-  expect(host.querySelector('[data-co-greeting] b')?.textContent).toBeTruthy();
+  expect(document.querySelector('[data-co-greeting] b')?.textContent).toBeTruthy();
 });
 
 test.skipIf(!hasDom)("its name is one in the sidebar and in its presence: the chat's subject when its thread name is blank", async () => {
@@ -227,30 +299,7 @@ test.skipIf(!hasDom)("its name is one in the sidebar and in its presence: the ch
   expect(host.querySelector('.ib-co-pres-name')?.textContent).toBe('Keep harbor moving');
 });
 
-/** Everything it watches has gone up out of view (the presence's name line: the header carries the face). */
-class GoneUp {
-  constructor(private readonly heard: (entries: unknown[]) => void) {}
-  observe(target: Element) {
-    this.heard([{ target, isIntersecting: false, boundingClientRect: { height: 24, bottom: -40 } }]);
-  }
-  unobserve() {}
-  disconnect() {}
-}
-/** Stands GoneUp in for IntersectionObserver; the returned call puts the real one back, and the status marks' own observer (rexMark.tsx) is made anew from it. */
-async function goneUp(): Promise<() => void> {
-  const { resetRexMarkOnScreenForTest } = await import('../agents/rexMark');
-  const real = globalThis.IntersectionObserver;
-  resetRexMarkOnScreenForTest();
-  (globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver = GoneUp;
-  return () => {
-    (globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver = real;
-    resetRexMarkOnScreenForTest();
-  };
-}
-
-test.skipIf(!hasDom)("scrolled up: the header carries its face and name, the title stays in the page; no state before a pass; no swap while renaming", async () => {
-  // The presence's name line has gone up out of the chat's view.
-  const restore = await goneUp();
+test.skipIf(!hasDom)("the compact identity appears before scrolling and leaves the title accessible and editable", async () => {
   // The chunk's stylesheet as the page gets it (a test's `?inline` import is a stand-in, not the file).
   const { readFileSync } = await import('node:fs');
   const sheet = document.createElement('style');
@@ -300,104 +349,105 @@ test.skipIf(!hasDom)("scrolled up: the header carries its face and name, the tit
     act(() => root?.unmount());
     document.body.innerHTML = '';
 
-    // The screen tells the pane its header changed (a phone's header gives way again: threadHeader.test.tsx).
+    // A phone keeps the same compact identity, with a separate Threads view.
     const { withCoordinator } = await import('./CoordinatorScreen');
     store.setCoordinatorsForTest(true, [c]);
-    const keys: unknown[] = [];
-    function Pane({ notice, sketchHeaderKey }: { notice?: ReactNode; sketchHeaderKey?: string }) {
-      keys.push(sketchHeaderKey);
-      return <section className="ib-pane">{notice}</section>;
+    function Pane({ notice, sketchHeader }: { notice?: ReactNode; sketchHeader?: ReactNode }) {
+      return <section className="ib-pane">{sketchHeader}{notice}</section>;
     }
     host = await render(withCoordinator({ thread: chat, phone: true, open: () => {} }, <Pane />));
-    await until(host, '[data-co-presence]');
-    expect(keys[0]).toBe('');
-    expect(keys.at(-1)).toBe('|coordinator');
+    await until(host, '[data-co-head]');
+    expect(host.querySelector('[data-co-presence]')).toBeNull();
+    expect(host.querySelector('.ib-co-dock')?.hasAttribute('hidden')).toBe(true);
+    const titleButton = host.querySelector<HTMLButtonElement>('button[data-co-head]')!;
+    expect(titleButton.textContent).toContain(c.name!);
+    expect(host.querySelector('.ib-co-recap')).toBeNull();
+    await act(async () => titleButton.click());
+    expect(document.querySelector('[data-co-presence]')).not.toBeNull();
+    await act(async () => document.querySelector<HTMLButtonElement>('.ib-co-summary-top button')!.click());
+    expect(document.querySelector('[data-co-presence]')).toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-co-phone-toggle]')!.click());
+    expect(host.querySelector('.ib-co-dock')?.hasAttribute('hidden')).toBe(false);
+    await act(async () => host.querySelector<HTMLButtonElement>('.ib-co-tabs button')!.click());
+    expect(host.querySelector('.ib-co-dock')?.hasAttribute('hidden')).toBe(true);
   } finally {
-    restore();
     sheet.remove();
   }
 });
 
-test.skipIf(!hasDom)("its agent's status is on its top face (the presence's, and the header's once scrolled), not on its messages' marks; an ordinary thread's as ever", async () => {
-  // The presence has gone up: the header carries its face too.
-  const restore = await goneUp();
-  try {
-    const { withCoordinator } = await import('./CoordinatorScreen');
-    const { HeadMark } = await import('../parts/MessageHead');
-    const other = { thread_id: 'msg_plain', thread_name: 'Fern-api releases', subject: 'Fern-api releases', messages: [{ id: 'msg_plain', author: { kind: 'user' }, launch: { agent: 'claude-code' } }] } as unknown as InboxThread;
-    const message = (session: string, id: string, host = 'claude-code') => ({ id, author: { kind: 'agent', host, name: host === 'codex' ? 'Codex' : 'Claude Code', session }, body: '' }) as unknown as import('@plannotator/core/inbox-types').InboxMessageWire;
-    // A pane as the Inbox draws it: the header with the screen's part, the notice, two messages of its agent (now and an
-    // earlier session it goes on from) and one of another agent tagged into the chat.
-    function Pane({ notice, sketchHeader, thread }: { notice?: ReactNode; sketchHeader?: ReactNode; thread: InboxThread }) {
+test.skipIf(!hasDom)("the coordinator's status is announced once in the header while ordinary threads keep their marks", async () => {
+  const { withCoordinator } = await import('./CoordinatorScreen');
+  const { HeadMark } = await import('../parts/MessageHead');
+  const other = { thread_id: 'msg_plain', thread_name: 'Fern-api releases', subject: 'Fern-api releases', messages: [{ id: 'msg_plain', author: { kind: 'user' }, launch: { agent: 'claude-code' } }] } as unknown as InboxThread;
+  const message = (session: string, id: string, host = 'claude-code') => ({ id, author: { kind: 'agent', host, name: host === 'codex' ? 'Codex' : 'Claude Code', session }, body: '' }) as unknown as import('@plannotator/core/inbox-types').InboxMessageWire;
+  // A pane as the Inbox draws it: the header with the screen's part, the notice, two messages of its agent (now and an
+  // earlier session it goes on from) and one of another agent tagged into the chat.
+  function Pane({ notice, sketchHeader, thread }: { notice?: ReactNode; sketchHeader?: ReactNode; thread: InboxThread }) {
+    return (
+      <section className="ib-pane" data-thread-id={thread.thread_id}>
+        <div className="ib-phead">{sketchHeader}</div>
+        {notice}
+        <article data-m="now">
+          <HeadMark message={message('ses_f1', 'm1')} />
+        </article>
+        <article data-m="before">
+          <HeadMark message={message('ses_f1_old', 'm2')} />
+        </article>
+        <article data-m="other">
+          <HeadMark message={message('ses_other', 'm3', 'codex')} />
+        </article>
+      </section>
+    );
+  }
+  const unsaid = (el: Element) => el.closest('[aria-hidden="true"]') !== null;
+  const cases = [
+    [{ state: 'working' }, 'working', 'Working', coordinator('F1', 'Release week')],
+    [{ state: 'blocked', kind: 'question' }, 'question', 'Asking a question', coordinator('F2', 'Release week')],
+    [{ state: 'error' }, 'error', 'Stopped on an error', coordinator('F3', 'Release week')],
+    // No name yet (none given, its thread's name and subject blank): the same, though its messages carry no name.
+    [{ state: 'working' }, 'working', 'Working', coordinator('F4', '', { name: null })],
+  ] as const;
+  for (const [mark, state, words, c] of cases) {
+    const chat = c.name ? chatThread(c) : ({ ...chatThread(c), thread_name: ' ', subject: ' ' } as InboxThread);
+    const otherAgent = { id: 'lch_other', session: 'ses_other', host: 'codex', state: 'working', rex_mark: mark } as unknown as InboxAgent;
+    setInboxAgents([{ agents: [{ ...chatAgent(c.thread_id, 'f1'), state: 'working', rex_mark: mark } as InboxAgent, otherAgent], total: 2, ended_today: 0 }]);
+    store.setCoordinatorsForTest(true, [c]);
+    const host = await render(withCoordinator({ thread: chat, phone: false, open: () => {} }, <Pane thread={chat} />));
+    await until(host, '[data-co-head] .ib-rxm');
+    expect(host.querySelector('[data-co-presence]')).toBeNull();
+    expect(host.querySelector('[data-co-head] .ib-co-face .ib-rxm')?.getAttribute('data-rx-state')).toBe(state);
+    // Not on its messages' marks, of either session, from the first draw the face carries it; another agent's keeps its own.
+    expect([...host.querySelectorAll('article')].map((a) => [a.getAttribute('data-m'), a.querySelector('.ib-rxm')?.getAttribute('data-rx-state') ?? null])).toEqual([
+      ['now', null],
+      ['before', null],
+      ['other', state],
+    ]);
+    // Said once on the header's face.
+    const heard = [...host.querySelectorAll('.ib-co-face .ib-rxm[role="img"]')].filter((el) => !unsaid(el));
+    expect(heard.map((el) => [el.closest('[data-co-head]') !== null, el.getAttribute('aria-label')])).toEqual([[true, words]]);
+    act(() => root?.unmount());
+    root = null;
+    document.body.innerHTML = '';
+
+    // An ordinary thread with an agent of the same mark: its messages' marks carry it, as before.
+    setInboxAgents([{ agents: [{ id: 'lch_p', session: 'ses_p', host: 'claude-code', state: 'working', rex_mark: mark } as unknown as InboxAgent], total: 1, ended_today: 0 }]);
+    function Plain({ notice, sketchHeader }: { notice?: ReactNode; sketchHeader?: ReactNode }) {
       return (
-        <section className="ib-pane" data-thread-id={thread.thread_id}>
+        <section className="ib-pane" data-thread-id={other.thread_id}>
           <div className="ib-phead">{sketchHeader}</div>
           {notice}
-          <article data-m="now">
-            <HeadMark message={message('ses_f1', 'm1')} />
-          </article>
-          <article data-m="before">
-            <HeadMark message={message('ses_f1_old', 'm2')} />
-          </article>
-          <article data-m="other">
-            <HeadMark message={message('ses_other', 'm3', 'codex')} />
+          <article>
+            <HeadMark message={message('ses_p', 'p1')} />
           </article>
         </section>
       );
     }
-    const unsaid = (el: Element) => el.closest('[aria-hidden="true"]') !== null;
-    const cases = [
-      [{ state: 'working' }, 'working', 'Working', coordinator('F1', 'Release week')],
-      [{ state: 'blocked', kind: 'question' }, 'question', 'Asking a question', coordinator('F2', 'Release week')],
-      [{ state: 'error' }, 'error', 'Stopped on an error', coordinator('F3', 'Release week')],
-      // No name yet (none given, its thread's name and subject blank): the same, though its messages carry no name.
-      [{ state: 'working' }, 'working', 'Working', coordinator('F4', '', { name: null })],
-    ] as const;
-    for (const [mark, state, words, c] of cases) {
-      const chat = c.name ? chatThread(c) : ({ ...chatThread(c), thread_name: ' ', subject: ' ' } as InboxThread);
-      const otherAgent = { id: 'lch_other', session: 'ses_other', host: 'codex', state: 'working', rex_mark: mark } as unknown as InboxAgent;
-      setInboxAgents([{ agents: [{ ...chatAgent(c.thread_id, 'f1'), state: 'working', rex_mark: mark } as InboxAgent, otherAgent], total: 2, ended_today: 0 }]);
-      store.setCoordinatorsForTest(true, [c]);
-      const host = await render(withCoordinator({ thread: chat, phone: false, open: () => {} }, <Pane thread={chat} />));
-      await until(host, '[data-co-head] .ib-rxm');
-      // On the presence's face and the header's, in the existing mark's state.
-      expect(host.querySelector('[data-co-presence] .ib-co-face .ib-rxm')?.getAttribute('data-rx-state')).toBe(state);
-      expect(host.querySelector('[data-co-head] .ib-co-face .ib-rxm')?.getAttribute('data-rx-state')).toBe(state);
-      // Not on its messages' marks, of either session, from the first draw the face carries it; another agent's keeps its own.
-      expect([...host.querySelectorAll('article')].map((a) => [a.getAttribute('data-m'), a.querySelector('.ib-rxm')?.getAttribute('data-rx-state') ?? null])).toEqual([
-        ['now', null],
-        ['before', null],
-        ['other', state],
-      ]);
-      // Said once on its face: the presence's; the header's copy is for the eye.
-      const heard = [...host.querySelectorAll('.ib-co-face .ib-rxm[role="img"]')].filter((el) => !unsaid(el));
-      expect(heard.map((el) => [el.closest('[data-co-presence]') !== null, el.getAttribute('aria-label')])).toEqual([[true, words]]);
-      act(() => root?.unmount());
-      root = null;
-      document.body.innerHTML = '';
-
-      // An ordinary thread with an agent of the same mark: its messages' marks carry it, as before.
-      setInboxAgents([{ agents: [{ id: 'lch_p', session: 'ses_p', host: 'claude-code', state: 'working', rex_mark: mark } as unknown as InboxAgent], total: 1, ended_today: 0 }]);
-      function Plain({ notice, sketchHeader }: { notice?: ReactNode; sketchHeader?: ReactNode }) {
-        return (
-          <section className="ib-pane" data-thread-id={other.thread_id}>
-            <div className="ib-phead">{sketchHeader}</div>
-            {notice}
-            <article>
-              <HeadMark message={message('ses_p', 'p1')} />
-            </article>
-          </section>
-        );
-      }
-      const plain = await render(withCoordinator({ thread: other, phone: false, open: () => {} }, <Plain />));
-      expect(plain.querySelector('article .ib-rxm')?.getAttribute('data-rx-state')).toBe(state);
-      expect(plain.querySelector('[data-co-presence], [data-co-head]')).toBeNull();
-      act(() => root?.unmount());
-      root = null;
-      document.body.innerHTML = '';
-      store.resetCoordinatorsForTest();
-    }
-  } finally {
-    restore();
+    const plain = await render(withCoordinator({ thread: other, phone: false, open: () => {} }, <Plain />));
+    expect(plain.querySelector('article .ib-rxm')?.getAttribute('data-rx-state')).toBe(state);
+    expect(plain.querySelector('[data-co-presence], [data-co-head]')).toBeNull();
+    act(() => root?.unmount());
+    root = null;
+    document.body.innerHTML = '';
+    store.resetCoordinatorsForTest();
   }
 });

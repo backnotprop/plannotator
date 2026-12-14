@@ -30,6 +30,7 @@ import { restoreSelection, sameSelection, saveSelection, type SavedSelection } f
 import type { ShelvedCommentDraft } from '../utils/commentDraftShelf';
 import { onCommentDraftsReset } from '../utils/commentDraftStore';
 import { unionToolbarRect, type ToolbarRect } from '../utils/touchToolbarPlacement';
+import { useCodeMarksAcrossSwaps } from './useCodeMarksAcrossSwaps';
 
 // --- Exported state types ---
 
@@ -1105,6 +1106,23 @@ export function useAnnotationHighlighter({
   /** Paint the shelf's waiting drafts as draft marks (the highlighter has just started). */
   const paintShelvedDraftsRef = useRef<() => void>(() => {});
   const [quickLabelPicker, setQuickLabelPicker] = useState<QuickLabelPickerState | null>(null);
+  const annotationsRef = useRef(annotations);
+  annotationsRef.current = annotations;
+  // Highlights inside fenced code and code documents, painted back after a
+  // syntax-highlight swap replaced the code's contents (the colours arriving
+  // while a selection waits in the comment box, a palette change).
+  const codeMarks = useCodeMarksAcrossSwaps(
+    containerRef,
+    highlighterRef,
+    (id) => pendingSourceRef.current?.id === id
+      || commentDraftsRef.current.some((draft) => draft.source?.id === id)
+      || annotationsRef.current.some((annotation) => annotation.id === id),
+    (id, first) => {
+      setCommentPopover((prev) => (prev?.source?.id === id ? { ...prev, anchorEl: first } : prev));
+      setQuickLabelPicker((prev) => (prev?.source?.id === id ? { ...prev, anchorEl: first } : prev));
+      setToolbarState((prev) => (prev?.source?.id === id ? { ...prev, element: first } : prev));
+    },
+  );
 
   // Ctrl+C / Cmd+C while the highlight stands in for the selection: the
   // toolbar is up (web-highlighter cleared the selection on mouseup), or that
@@ -1925,7 +1943,9 @@ export function useAnnotationHighlighter({
     /** While the touch bridge paints a finger's selection: where its toolbar goes first (ToolbarState.touchSide). */
     let touchSideForCreate: 'above' | undefined;
 
+    highlighter.on(Highlighter.event.REMOVE, ({ ids }: { ids: string[] }) => codeMarks.forget(ids));
     highlighter.on(Highlighter.event.CREATE, ({ sources, type }: { sources: any[]; type?: string }) => {
+      codeMarks.remember(highlighter, sources.map((created) => created?.id));
       if (type === 'from-store') return;
       // Store positions as if a host's `belowTitle` slot were not there, so
       // its contents never renumber a comment's parent element (identity
@@ -2009,7 +2029,8 @@ export function useAnnotationHighlighter({
           } else {
             // Selection mode — show toolbar
             pendingSourceRef.current = source;
-            const marks = [...doms] as HTMLElement[];
+            // Read when used: a syntax-highlight swap paints the marks again (useCodeMarksAcrossSwaps).
+            const liveMarks = (): HTMLElement[] => highlighter.getDoms(source.id);
             const selectionText = source.text;
             setToolbarState({
               element: doms[0] as HTMLElement,
@@ -2019,6 +2040,7 @@ export function useAnnotationHighlighter({
               // highlight's marks still bound the selected words, and the
               // sanitizer drops the marks themselves.
               getRichCopy: () => {
+                const marks = liveMarks();
                 const first = marks[0];
                 const last = marks[marks.length - 1];
                 if (!first?.isConnected || !last?.isConnected) return null;
@@ -2030,7 +2052,7 @@ export function useAnnotationHighlighter({
               // The marks split at every text node: the touch toolbar goes
               // below all of them, not under the first.
               getAnchorRect: () => unionToolbarRect(
-                marks.filter((m) => m.isConnected).flatMap((m) => Array.from(m.getClientRects())),
+                liveMarks().filter((m) => m.isConnected).flatMap((m) => Array.from(m.getClientRects())),
               ),
               ...(touchSideForCreate ? { touchSide: touchSideForCreate } : {}),
             });
