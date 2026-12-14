@@ -251,7 +251,8 @@ export function AgentMark({
   if (picks === 'none') {
     return (
       <>
-        <span className="am-btn" data-agent-icon={id} data-picks="none">
+        {/* Only its status mark takes the pointer (its tooltip, agents.css); a press on it is its row's, as anywhere else here. */}
+        <span className="am-btn" data-agent-icon={id} data-picks="none" onClick={(event) => event.currentTarget.parentElement?.querySelector<HTMLElement>('.ib-proj')?.click()}>
           {/* The project's tile (projectFace.tsx) is a still beside the animated mark, which stays mounted (hidden) so
               its motion and the plain mark's portal are never torn out from under React. */}
           <span ref={ref} className="am" aria-hidden="true" data-agent-mark={id} data-rig={rig ?? 'plain'} data-size={size === 24 ? undefined : size} hidden={tiled} />

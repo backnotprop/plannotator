@@ -7,8 +7,8 @@
  * `RowTip` takes `Tip`'s props. Inside a list (`LazyRowTips`, which InboxList sets around its rows) it draws the
  * trigger alone, with the attribute base-ui's trigger adds, until the pointer enters it or it takes focus; then it
  * mounts the very `Tip` it stands for, so the delay, the 400 ms run of instant tips, `cut`, `when` and Escape are
- * `Tip`'s own. Anywhere else, and wherever `open` is given (a badge's card shows while its row has keyboard focus),
- * it is `Tip` from the start.
+ * `Tip`'s own; given `open` (shown while its row has keyboard focus), it mounts then and stays. Anywhere else it is
+ * `Tip` from the start.
  *
  * The trigger arms in the task after the pointer's entry, never inside it: a press with no hover before it (a pen's
  * first touch) brings its own over events, and an element drawn again there would take the press's down and click
@@ -44,7 +44,7 @@ export interface RowTipProps extends TipProps {
 /** `Tip`, mounted on first use inside a list's rows (`LazyRowTips`). */
 export function RowTip({ armed = false, lazy = false, ...tip }: RowTipProps) {
   const inList = useContext(LazyRowTips);
-  if (!(inList || lazy) || tip.open !== undefined) return <Tip {...tip} />;
+  if (!(inList || lazy)) return <Tip {...tip} />;
   return <LazyTip armed={armed} {...tip} />;
 }
 
@@ -95,7 +95,9 @@ function LazyTip({ armed: armedByRow, children, ...tip }: TipProps & { armed: bo
   const [armedHere, setArmedHere] = useState(false);
   const kept = useRef<Waiting | null>(null);
   const own = (kept.current ??= { entry: null, pressed: false, node: null });
-  if (armedByRow || armedHere) {
+  // Shown by its caller (`open`, while its row has keyboard focus): armed for good, so its trigger is drawn again once.
+  if (tip.open !== undefined && !armedHere) setArmedHere(true);
+  if (armedByRow || armedHere || tip.open !== undefined) {
     return (
       <ArmedTip tip={tip} own={own}>
         {children}
