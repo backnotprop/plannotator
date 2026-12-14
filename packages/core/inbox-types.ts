@@ -4690,6 +4690,12 @@ export interface InboxAgentsGroup {
    * agent's `status_mark`. On this Inbox's own group only; absent when off, and from an older Inbox. Additive.
    */
   status_marks?: true;
+  /**
+   * The agents past the cap that a coordinator works with: its chat's and its threads'. Only in the list this
+   * Inbox's own windows read while the `coordinator` switch is on (never a phone's or a linked computer's), for what
+   * draws a coordinator (agentsList.ts `withPastCap`); never among the sidebar's 40. Absent when none. Additive.
+   */
+  past_cap?: InboxAgent[];
 }
 
 /** A press of Trust and start, on `POST /api/inbox/messages`'s `to.launch.trust`: what the person was offered. The press is the consent. */

@@ -17,7 +17,7 @@ import { useCoordinators } from './coordinatorStore';
  * (`chat_agent`, the record's read), else, for a coordinator never given to another agent, the one the Inbox launched for it.
  */
 export function useChatAgent(chat: string): InboxAgent | null {
-  const groups = useInboxAgents();
+  const groups = useInboxAgents(true);
   const coordinator = useCoordinators().live.find((c) => c.thread_id === chat);
   const owner = coordinator?.chat_agent?.session ?? null;
   // The chat's launches are also those of a former agent and of one still starting: never its agent by that alone.
