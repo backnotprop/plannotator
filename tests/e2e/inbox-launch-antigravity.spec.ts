@@ -210,6 +210,8 @@ test('Send now and Send all reach an Antigravity that is working, and a reply le
     await expect(p.getByRole('textbox', { name: /^Reply to Antigravity/ })).toHaveCount(0);
   };
   const went = (words: string) => agy.promptTexts().some((text) => text.includes(words));
+  // The test above used this fake too: only what this one adds counts.
+  const before = { started: agy.rpc('session/new').length, cancelled: agy.rpc('session/cancel').length };
   // Read from the thread: while the agent works, the line under the last message says that, not "Delivered".
   let threadId = '';
   const deliveryOf = async (words: string) =>
@@ -245,8 +247,9 @@ test('Send now and Send all reach an Antigravity that is working, and a reply le
     await expect(band).toContainText('goes in by itself');
     await waitFor('it went in by itself', () => went('No hurry on this one.'), 60_000);
     await expect.poll(() => deliveryOf('No hurry on this one.')).toMatchObject({ state: 'delivered', into_turn: true });
-    expect(agy.rpc('session/new')).toHaveLength(1);
-    expect(agy.rpc('session/cancel')).toHaveLength(0);
+    // One session, its work never stopped.
+    expect(agy.rpc('session/new')).toHaveLength(before.started + 1);
+    expect(agy.rpc('session/cancel')).toHaveLength(before.cancelled);
   } finally {
     for (const start of agy.starts()) if (agy.alive(start.pid)) process.kill(start.pid, 'SIGKILL'); // inbox-guard: own child (the fake agy)
   }
