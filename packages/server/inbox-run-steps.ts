@@ -62,10 +62,9 @@ export function wordsDetail(text: string): string {
   return inboxStepDetail(sentences?.length ? sentences[sentences.length - 1] : flat);
 }
 
-export function createRunSteps(options: { now?: () => number; frameMs?: number; maxLaunches?: number } = {}): RunSteps {
+export function createRunSteps(options: { now?: () => number; frameMs?: number } = {}): RunSteps {
   const now = options.now ?? Date.now;
   const frameMs = options.frameMs ?? 250;
-  const maxLaunches = options.maxLaunches ?? 200;
   const turns = new Map<string, Turn>();
   const listeners = new Set<(steps: InboxRunSteps) => void>();
 
@@ -91,12 +90,6 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number; 
     turns.delete(launchId);
     const t: Turn = { turn: { launch_id: launchId, turn_at: now(), heard_at: now(), count: 0, steps: [] }, open: new Map(), words: null, timer: null, sentAt: 0 };
     turns.set(launchId, t);
-    while (turns.size > maxLaunches) {
-      const oldest = turns.keys().next().value as string;
-      const gone = turns.get(oldest);
-      if (gone?.timer) clearTimeout(gone.timer);
-      turns.delete(oldest);
-    }
     return t;
   };
   /** The turn steps go into: the open one, else a new one (a host may report a step before its turn's start). */

@@ -148,13 +148,12 @@ describe("a launch's steps", () => {
     expect(heard.at(-1)!.ended_at).toBeDefined();
   });
 
-  test("it keeps a bounded number of launches, dropping the oldest", () => {
-    const steps = createRunSteps({ frameMs: 0, maxLaunches: 2 });
-    for (const id of ["A", "B", "C"]) steps.begin(id, { label: "Read a.ts" });
+  test("a launch's steps are kept until it is forgotten (its launch deleted), and only its own go", () => {
+    const steps = createRunSteps({ frameMs: 0 });
+    for (const id of ["A", "B"]) steps.begin(id, { label: "Read a.ts" });
+    steps.forget("A");
     expect(steps.read("A")).toBeNull();
-    expect(steps.read("C")).not.toBeNull();
-    steps.forget("C");
-    expect(steps.read("C")).toBeNull();
+    expect(steps.read("B")).not.toBeNull();
   });
 });
 

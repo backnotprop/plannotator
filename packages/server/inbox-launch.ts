@@ -2628,6 +2628,8 @@ ${result.text}`);
           memos.delete(launch.id);
           options.onChange();
           // `scratch_removed: false`: the folder was kept (not the one the Inbox made). Still starting: `run` removes it.
+          // Its rolling lines' steps go with it (inbox-run-steps.ts keeps each launch's until then).
+          runSteps.forget(launch.id);
           return { ok: true, ...(launch.scratch && scratchRemoved !== null ? { scratch_removed: scratchRemoved } : {}) };
         })();
         deleting.set(launch.id, done);

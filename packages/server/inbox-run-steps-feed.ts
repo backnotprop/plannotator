@@ -174,7 +174,6 @@ export function createRunStepFeeds(steps: RunSteps): RunStepFeeds {
       if (type === "session.tool.input.started") {
         const name = text(data.name);
         opencodeTools.set(key, name);
-        if (opencodeTools.size > 200) opencodeTools.delete(opencodeTools.keys().next().value as string);
         return steps.begin(launchId, { key, ...inboxToolStepWords({ name }) });
       }
       if (type === "session.tool.called") return steps.update(launchId, key, inboxToolStepWords({ name: opencodeTools.get(key) ?? null, input: data.input }));
