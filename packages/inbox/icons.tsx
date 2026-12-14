@@ -8,13 +8,14 @@
  * otherwise. Only an icon of one agent passes one; a kind of agent (Settings, the tour, "New Claude Code session")
  * keeps its plain mark.
  */
-import { inboxMarkFaceHost, isInboxMarkFace, type InboxAuthor } from '@plannotator/core/inbox-types';
+import { inboxHostName, inboxMarkFaceHost, isInboxMarkFace, type InboxAuthor } from '@plannotator/core/inbox-types';
 import { inboxMarkHost } from '@plannotator/core/agents';
 import { listedMarkHost, useListOhMyPi, useMarkHost } from './agents/ohMyPiMark';
 import { HostMark as UiHostMark, Icon } from '@plannotator/ui/components/inbox-thread/icons';
 import { isScriptAuthor } from './scriptAuthor';
 import { memo, type CSSProperties, type ReactNode } from 'react';
-import { listedRexMark, RexMark, useListRexMarks, useRexMarkOf, type ShownMark } from './agents/rexMark';
+import { listedRexMark, RexMark, rexMarkWords, useListRexMarks, useRexMarkOf, type ShownMark } from './agents/rexMark';
+import { RowTip } from './components/RowTip';
 import { ProjectFaceMark, shownAgentFace, useShownAgentFace } from './agents/projectFace';
 import { agentFaceOf, agentTakesTiles } from './agents/agentFaces';
 import { useListAgentFaces } from './agents/listFaces';
@@ -50,8 +51,12 @@ export function HostMark(asked: HostMarkProps) {
   return <ListedHostMark {...props} rex={asked.noStatus ? null : listedRexMark(marks, agent)} face={face} />;
 }
 
-/** `noStatus`: its agent's status mark is shown elsewhere (a coordinator chat's top face, coordinator/statusOnTop.ts). */
-type HostMarkProps = { host: string | null | undefined; big?: boolean; agent?: string | null; script?: boolean; noStatus?: boolean };
+/**
+ * `noStatus`: its agent's status mark is shown elsewhere (a coordinator chat's top face, coordinator/statusOnTop.ts).
+ * `tip`: with a status mark, the whole icon, mark and all, is one target whose tooltip names the agent and its state;
+ * false where what holds the icon says them already (a row's agent tiles, a thread's session pile).
+ */
+type HostMarkProps = { host: string | null | undefined; big?: boolean; agent?: string | null; script?: boolean; noStatus?: boolean; tip?: boolean };
 
 /**
  * A list icon drawn from its own mark and face: when any agent's mark or face changes, every icon above reads the list's
@@ -61,20 +66,26 @@ const ListedHostMark = memo(function ListedHostMark({ rex, face, ...props }: Hos
   return drawHostMark(props, rex, face);
 });
 
-function OwnHostMark({ host: asked, big, agent, script, noStatus }: HostMarkProps) {
+function OwnHostMark({ host: asked, big, agent, script, noStatus, tip }: HostMarkProps) {
   // A `pi` session that runs in Oh My Pi draws Oh My Pi's mark (agents/ohMyPiMark.ts).
   const host = useMarkHost(asked, agent);
   // An agent started in Rex carries its pane's status on the icon's corner (agents/rexMark.tsx); any other: today's icon.
   const rex = useRexMarkOf(noStatus ? null : agent);
   const face = useShownAgentFace(agent);
-  return drawHostMark({ host, big, agent, script }, rex, face);
+  return drawHostMark({ host, big, agent, script, tip }, rex, face);
 }
 
-function drawHostMark({ host, big, agent, script }: HostMarkProps, rex: ShownMark | null, face: AgentFace) {
+function drawHostMark({ host, big, agent, script, tip = true }: HostMarkProps, rex: ShownMark | null, face: AgentFace) {
   if (script) return <ScriptMark big={big} />;
   return (
     <FaceOfMark host={host} big={big} face={face} agent={agent}>
       {rex && agent ? <RexMark mark={rex} seed={agent} size={big ? 30 : 16} /> : null}
+      {/* Mounted on first use (RowTip.tsx); a press on it is what holds the icon's. */}
+      {rex && agent && tip ? (
+        <RowTip content={`${host ? inboxHostName(host) : 'Agent'}, ${rexMarkWords(rex)}`} lazy>
+          <span className="ib-mk-hit" />
+        </RowTip>
+      ) : null}
     </FaceOfMark>
   );
 }
@@ -195,10 +206,10 @@ export function ScriptMark({ big }: { big?: boolean }) {
 }
 
 /** An author's mark: an agent's is its session's face when it has one; a script's post's is the terminal. */
-export function AuthorMark({ author, big, noStatus }: { author: InboxAuthor | null | undefined; big?: boolean; noStatus?: boolean }) {
+export function AuthorMark({ author, big, noStatus, tip }: { author: InboxAuthor | null | undefined; big?: boolean; noStatus?: boolean; tip?: boolean }) {
   const agent = author?.kind === 'agent' ? author : null;
   // An Oh My Pi session's messages are a `pi` author named "Oh My Pi": its own mark, after the session has gone too.
-  return <HostMark host={inboxMarkHost(agent?.host ?? null, undefined, agent?.name)} big={big} agent={agent?.session ?? null} script={isScriptAuthor(agent)} noStatus={noStatus} />;
+  return <HostMark host={inboxMarkHost(agent?.host ?? null, undefined, agent?.name)} big={big} agent={agent?.session ?? null} script={isScriptAuthor(agent)} noStatus={noStatus} tip={tip} />;
 }
 
 /**

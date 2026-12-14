@@ -113,4 +113,14 @@ describe("a tailnet link opened on this computer", () => {
     const other = new Request("http://127.0.0.1:5555/?a=1", { headers: { Host: "127.0.0.1:5555", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document" } });
     expect(inboxCanonicalRedirect(other, new URL(other.url), LOCAL, "local")?.headers.get("location")).toBe(`${LOCAL}?a=1`);
   });
+
+  test("a Spaces page address keeps its path on the way to the one origin; an API path is never moved", () => {
+    const at = (path: string) => new Request(`http://127.0.0.1:5555${path}`, { headers: { Host: "127.0.0.1:5555", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document" } });
+    const space = at("/spaces/pln_3de1a8f1e2b043cd?a=1");
+    expect(inboxCanonicalRedirect(space, new URL(space.url), LOCAL, "local")?.headers.get("location")).toBe(`${LOCAL}spaces/pln_3de1a8f1e2b043cd?a=1`);
+    const [far, farUrl] = navigation("/spaces");
+    expect(inboxCanonicalRedirect(far, farUrl, LOCAL, "tailnet", true)?.headers.get("location")).toBe(`${LOCAL}spaces`);
+    const api = at("/api/inbox/spaces");
+    expect(inboxCanonicalRedirect(api, new URL(api.url), LOCAL, "local")).toBeNull();
+  });
 });

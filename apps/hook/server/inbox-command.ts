@@ -97,6 +97,7 @@ import { shellLine } from "@plannotator/inbox/harnesses";
 import { getCliVersion, hasHelpFlag } from "./cli";
 import { agyPrintRunAbove } from "./inbox-antigravity-command";
 import { inboxAntigravityStarted, inboxClaudeMcpSessionFromEnv, inboxHostSessionFromEnv, inboxPiParentReader, inboxQwenShimContext, inboxSessionProjectFromEnv, inboxT3EntryIdle, runInboxMcpShim } from "./inbox-mcp-shim";
+import { openInboxWindowOnce } from "./inbox-mcp-first-window";
 import { runPermissionHook } from "./inbox-permission-hook";
 import { runInboxLinkCommand } from "./inbox-link-command";
 import { INBOX_CONNECTION_USAGE, runInboxConnectionCommand, stdinLines } from "./inbox-connection-command";
@@ -916,6 +917,7 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
       t3EntryIdle: inboxT3EntryIdle(args.includes("--t3"), process.env),
       startOff: inboxStartsOff(process.env[INBOX_START_ENV]),
       agyPrint: () => agyPrintRunAbove(process.ppid),
+      chatAppStarted: (entry) => openInboxWindowOnce({ dataDir, url: entry.url, open: (url) => openBrowserDetached(url, { isRemote: isRemoteSession() }) }),
     });
     process.exit(0);
   }

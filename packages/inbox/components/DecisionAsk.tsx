@@ -12,6 +12,7 @@ import { sendThreadName, suggestThreadName } from '../compose/model';
 import { useComposeSessions } from '../compose/useComposeSessions';
 import { HostMark, Icon } from '../icons';
 import { newUuid } from '../uuid';
+import { writeRoute } from '../app/writeRoute';
 
 export function DecisionAsk() {
   const { model, load } = useComposeSessions(true);
@@ -58,7 +59,7 @@ export function DecisionAsk() {
         ...('error' in named ? {} : named),
         decision_ask: true,
       });
-      window.location.hash = `thread=${sent.thread_id}`;
+      writeRoute({ page: 'inbox', project: null, thread: sent.thread_id });
     } catch (cause) {
       // The agent went while this was open: nothing was sent, and the box reads the sessions there are now.
       if (cause instanceof InboxApiError && cause.code === 'session_not_live') await load();

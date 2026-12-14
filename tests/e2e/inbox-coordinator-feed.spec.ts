@@ -324,7 +324,7 @@ test('while the coordinator works, its face moves at the foot with its rolling l
 
   const pane = page.locator('section.ib-pane[data-co-chat]').first();
   const foot = pane.locator('[data-co-run-foot]');
-  await expect(foot.locator('[data-run-steps-reel] .ib-rs-row').filter({ hasText: 'CHANGELOG.md' }).first()).toBeAttached({ timeout: 30_000 });
+  await expect(foot.locator('[data-run-steps-reel] .ib-rsl-row').filter({ hasText: 'CHANGELOG.md' }).first()).toBeAttached({ timeout: 30_000 });
   await expect(foot.locator('.ib-co-face[data-moving] .am')).toBeVisible();
   await expect(foot.locator('.ib-co-arc')).toHaveCount(0);
   await expect(pane.locator('.ib-co-head > .ib-co-face')).toBeHidden();

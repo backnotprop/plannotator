@@ -233,7 +233,7 @@ import { openBrowser } from "./browser";
 import { isAddressInUseError } from "./remote";
 import { createRequestHostGuard } from "./request-host-guard";
 import { markPlannotatorResponse, withPlannotatorServerHeader } from "./plannotator-server-marker";
-import { createInboxMcpServer, INBOX_BOARD_OFF_TEXT, INBOX_STEPS_OFF_TEXT, inboxMcpInitializeClient, resolveInboxMcpReminder, type InboxMcpClient, type InboxMcpContext } from "./inbox-mcp";
+import { createInboxMcpServer, INBOX_BOARD_OFF_TEXT, INBOX_STEPS_OFF_TEXT, inboxMcpInitializeClient, inboxNoticeReaches, resolveInboxMcpReminder, type InboxMcpClient, type InboxMcpContext } from "./inbox-mcp";
 import { withoutOffSteps } from "./inbox-mcp-steps";
 import { guideReviewOf, guidePullKey, inboxGuideFileContents, inboxGuideRoute } from "./inbox-guides";
 import { guideReviewImage, pullReviewImage, reviewImageHttp } from "./inbox-review-image";
@@ -269,7 +269,7 @@ import type { SuperCurateLauncher, SuperCurateSessionDeliverResult } from "./inb
 import type { GitHubFetch, GitHubTokenResolver } from "./inbox-super-github";
 import { superThreadsRoute } from "./inbox-super-routes";
 import { assistantRoute } from "./inbox-assistant-routes";
-import { spacesRoute } from "./inbox-spaces-routes";
+import { isWindowPagePath, spacesRoute } from "./inbox-spaces-routes";
 import { SpaceStore } from "@plannotator/shared/inbox/spaces/store";
 import { wireInboxAssistant } from "./inbox-assistant-wire";
 import { noSignInTerminal, oncePerSignIn, systemSignInTerminal, type SignInTerminal } from "./inbox-super-signin";
@@ -2229,6 +2229,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     sessionName: (session) => live.labelOf(session) ?? live.titleOf(session),
     sessionOff: (session) => live.inboxOff(session) || offHold(session),
     t3WakeReaches: (session) => t3Wake.wakes(INBOX_T3_HOST, session),
+    // A send nothing wakes, with no window open and no push to a paired phone for it, asks the agent to send the person the link.
+    noticeReaches: (messageId) => inboxNoticeReaches(windows.reach(notificationsState().enabled), messageId, relay),
     // The Board: the card tool is listed and served only while the person has it on (never while code review only).
     boardOn: () => boardOn() && reviewOnly.words().action("card"),
     // Thread steps: the steps tool and field are listed and served to every agent, whatever the person's Checklist
@@ -4760,6 +4762,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     super: { on: superThreadsOn(), env: parseExperimentalEnv("super") ?? null },
     // The Inbox assistant (inbox-assistant.md): its Settings row; on, its Settings section and New message's To row. This computer's own.
     assistant: { on: assistantOn(), env: parseExperimentalEnv("assistant") ?? null },
+    // Local spaces (inbox-spaces.md): hidden, no Settings row; sent only while on, so a window with it off learns nothing of it.
+    ...(spacesOn() ? { spaces: { on: true, env: parseExperimentalEnv("spaces") ?? null } } : {}),
   });
 
   /**
@@ -5130,6 +5134,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const gridSeenAsked = url.searchParams.get("grid-seen") === "1";
         const onGridSeen = () => (gridSeenAsked || gridOn() ? send(`event: grid-seen\ndata: {}\n\n`) : undefined);
         if (windowId || gridSeenAsked) gridSeenListeners.add(onGridSeen);
+        // A local space took an event (inbox-spaces.md): its page reads what it missed. Windows only, while `spaces` is on.
+        const offSpaces = windowId ? spaceStore.listen((id, seq) => (spacesOn() ? send(`event: spaces\ndata: ${JSON.stringify({ id, seq })}\n\n`) : undefined)) : () => {};
         // A thread's tags changed (any window's, a linked machine's, a rename's marks, or a deletion): the list reads
         // `tags` again. Windows, and a linked machine that asks (`tags=1`, as `pins=1`).
         const onThreadTags = () => send(`event: tags\ndata: {}\n\n`);
@@ -5255,6 +5261,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           pullHiddenListeners.delete(onPullsHidden);
           priorityListeners.delete(onPriority);
           gridSeenListeners.delete(onGridSeen);
+          offSpaces();
           threadTagListeners.delete(onThreadTags);
           artifactPinListeners.delete(onArtifactPins);
           boardColumnListeners.delete(onBoardColumns);
@@ -10551,7 +10558,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         }
       }
 
-      if (path === "/" && (req.method === "GET" || req.method === "HEAD")) {
+      // `/`, and the Spaces page's own address while the `spaces` switch is on (inbox-spaces-routes.ts).
+      if (isWindowPagePath(path, spacesOn) && (req.method === "GET" || req.method === "HEAD")) {
         // One origin: notification permission is per origin (inbox-canonical.ts). A browser on this computer at the
         // tailnet address (an agent's thread link) is sent to it too.
         const canonical = inboxCanonicalRedirect(req, url, baseUrl, via, fromOwnTailnetNode.has(req));

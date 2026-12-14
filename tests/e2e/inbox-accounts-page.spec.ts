@@ -150,6 +150,36 @@ test('the foot does not move when a slow read answers: the row is there first, a
   await context.close();
 });
 
+test('nothing is read before the window has drawn its first list: then each usage read comes once', async ({ browser }: { browser: Browser }) => {
+  test.setTimeout(60_000);
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1040 } });
+  const page = await context.newPage();
+  await replaceAnswer(page, NORMAL);
+  await page.goto('about:blank');
+  const usage: string[] = [];
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (/^\/api\/inbox\/(accounts|codex\/account|opencode\/usage)$/.test(path)) usage.push(path);
+  });
+  let letList = () => {};
+  const held = new Promise<void>((go) => {
+    letList = go;
+  });
+  await page.route((url) => url.pathname === '/api/inbox/threads', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto(url);
+  await expect(row(page)).toBeVisible();
+  await page.waitForTimeout(1500);
+  expect(usage).toEqual([]);
+  letList();
+  await expect.poll(() => [...usage].sort()).toEqual(['/api/inbox/accounts', '/api/inbox/codex/account', '/api/inbox/opencode/usage']);
+  await page.waitForTimeout(1000);
+  expect(usage).toHaveLength(3);
+  await context.close();
+});
+
 test('desktop: the row sits above Settings with claude-swap or without, plain until 90%, and opens the Accounts page', async ({ browser }: { browser: Browser }) => {
   test.setTimeout(120_000);
   const context: BrowserContext = await browser.newContext({ viewport: { width: 1440, height: 1040 } });
@@ -167,6 +197,9 @@ test('desktop: the row sits above Settings with claude-swap or without, plain un
   await expect(page).toHaveURL(/#accounts$/);
   await expect(overview(page).locator('[data-ov-tool="claude-code"] [data-ov-row]')).toHaveCount(2);
   await expect(overview(page)).not.toContainText('@');
+  // The page fills its pane to the window's edge, as Artifacts does: no grey band on the right.
+  const pane = await overview(page).boundingBox();
+  expect(Math.round(pane!.x + pane!.width)).toBe(1440);
   await shot(page, 'desktop-page');
 
   await open(page, HIGH);
