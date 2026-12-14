@@ -98,7 +98,12 @@ import "@plannotator/ui/sidebar-shell.css"; // outside any cascade layer
 A space's screen, drawn the same in the Spaces app and the Inbox. The left panel is its state as people trust it: what it is, what to know, key decisions, and progress (the status, then the kind's sections or the steps). Beside it are the tabs (Overview, Thread, and a tab per open file), the Overview tab, and the row of people that opens each person's agents on hover or press. Screen code only: no request, no store; the host turns its own data into the view model and draws each tab's body itself.
 
 ```tsx
-import { SpaceState, SpacePeople, SpaceTabs, spaceTabPanelProps, SpaceOverview, SpaceThread, KindIcon } from "@plannotator/ui/components/space";
+import { SpaceState } from "@plannotator/ui/components/space/SpaceState";
+import { SpacePeople } from "@plannotator/ui/components/space/SpacePeople";
+import { SpaceTabs, spaceTabPanelProps } from "@plannotator/ui/components/space/SpaceTabs";
+import { SpaceOverview } from "@plannotator/ui/components/space/SpaceOverview";
+import { SpaceThread } from "@plannotator/ui/components/space/SpaceThread";
+import { KindIcon } from "@plannotator/ui/components/space/marks";
 import "@plannotator/ui/space.css"; // outside any cascade layer
 
 <SpaceState space={view} title={<MyEditableTitle />} notes={<MyNotes />} onOpenFile={open} />
@@ -107,6 +112,8 @@ import "@plannotator/ui/space.css"; // outside any cascade layer
   {active === "overview" ? <SpaceOverview overview={overview} links={linkActions} onOpenThread={openThread} onOpenFile={openFile} onOpenArtifact={openArtifact} /> : active === "thread" ? <SpaceThread filter={filter} onFilter={setFilter} counts={counts} groups={groups} decisions={decisions} composer={composer} onOpenFile={openFile} onOpenAttachment={openAttachment} /> : <MyTabBody tab={active} />}
 </div>
 ```
+
+**Import each part by its file to keep bundles small.** `components/space` re-exports everything, and the package declares no `sideEffects`, so importing from the index can pull in parts a view never draws (a list of spaces importing `KindIcon` that way took the thread, the Overview and Base UI's popover into Spaces' first load). Import parts by file instead, through the `./components/*` export: `components/space/marks` (`KindIcon`, `kindTone`), `components/space/fileMarks` (`SpaceFileIcon`, `SpaceThreadIcon`, `SpacePlanIcon`), `components/space/SpaceState`, `SpaceTabs`, `SpaceOverview`, `SpaceThread`, `SpacePeople`. Type-only imports from the index cost nothing. Icons live one per export in `pierreKinds.ts` (the kinds' marks) and `pierreIcons.ts` (the rest), so a bundle keeps only the icons it draws.
 
 This example draws only the active tab's body, so a body that holds work (a thread's unsent reply) loses it when its tab is left: keep such bodies mounted and hidden instead. `SpaceTabs` and `SpaceOverview` fill their parent's free space: put them in a flex row (the tabs) and a flex column (the Overview).
 
