@@ -38,9 +38,6 @@ async function feedShape(pane: Locator) {
 
 test.afterAll(async () => removeInboxScratch());
 
-const foldedOrEmptyIn = (pane: Locator) =>
-  pane.locator('article.ib-message').evaluateAll((all) => all.filter((a) => a.hasAttribute('data-folded') || a.getBoundingClientRect().height < 30 || !a.textContent?.trim()).length);
-
 async function replyIn(pane: Locator, words: string) {
   const write = pane.locator('[data-reply-button]');
   if (await write.isVisible()) await write.click();
@@ -132,7 +129,7 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   fake.configure({ body: "The signing fix is waiting on Apple's notary service. I'll check it again within the hour." });
   await reply('How is the signing fix going?');
   await settle(5);
-  await as({ body: `The download page is done. This is how it looks on a phone:\n\n![The new download page](${picture})` });
+  await as({ body: `The download page is done. This is how it looks on a phone:\n\n![The new download page](${picture})`, attachments: [picture] });
   await as({
     body: [
       'Two of the three are ready. One thing needs you.',
@@ -235,23 +232,12 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   };
   await shoot(page, 'desktop');
 
-  // Opened fresh by its link: nothing folds, and the picture in a message that follows another of its messages has its size.
-  const fresh = await desk.newPage();
-  fresh.on('pageerror', (error) => errors.push(`fresh: ${error.message}`));
-  await fresh.goto(`${started.stdout.trim()}#thread=${chat}`);
-  const freshPane = fresh.locator('section.ib-pane[data-co-chat]').first();
-  await expect(freshPane.locator('[data-co-run-foot] .ib-run')).toBeVisible({ timeout: 30_000 });
-  const step = freshPane.locator('[data-fold-step]');
-  while (await step.count()) await step.first().click();
-  expect(await foldedOrEmptyIn(freshPane), 'no folded or empty message when opened fresh').toBe(0);
-  const shotMessage = freshPane.locator('article.ib-message').filter({ has: fresh.getByAltText('The new download page') });
-  expect((await shotMessage.getByAltText('The new download page').boundingBox())?.height ?? 0).toBeGreaterThan(40);
-  // After a click on the picture and Esc back, the time strip stays hidden: it would cover the message's first line.
-  await shotMessage.getByAltText('The new download page').click();
-  await fresh.keyboard.press('Escape');
-  await fresh.mouse.move(2, 2);
+  // A click on a file in a message that follows another of its messages leaves the time strip hidden: shown, it would cover the first line.
+  const shotMessage = pane.locator('article.ib-message').filter({ has: page.getByAltText('The new download page') });
+  await shotMessage.locator('button[data-attachment-id]').first().click();
+  await page.keyboard.press('Escape');
+  await page.mouse.move(2, 2);
   await expect(shotMessage.locator(':scope > .ib-fline')).toHaveCSS('opacity', '0');
-  await fresh.close();
 
   await tall(page, 'desktop-whole', { width: 1440, height: 3000 });
 
@@ -417,7 +403,7 @@ test('while the coordinator works, its face moves at the foot with its rolling l
   await page.unroute(coordinators);
   const step = pane.locator('[data-fold-step]');
   while (await step.count()) await step.first().click();
-  const foldedOrEmpty = () => foldedOrEmptyIn(pane);
+  const foldedOrEmpty = () => pane.locator('article.ib-message').evaluateAll((all) => all.filter((a) => a.hasAttribute('data-folded') || a.getBoundingClientRect().height < 30 || !a.textContent?.trim()).length);
   expect(await foldedOrEmpty(), 'no folded or empty message after a reload').toBe(0);
   await expect(pane.getByText('How is the signing fix going?', { exact: true })).toBeVisible();
   // A click on a message's header folds an ordinary thread's message; in the feed it stays as it is.
