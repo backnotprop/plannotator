@@ -1538,6 +1538,56 @@ export function createInboxMachines(context: InboxMachinesContext) {
     }
   };
 
+  /**
+   * Add and Remove on a linked machine's Accounts row (inbox-claude-accounts.ts there): the same four steps as this
+   * computer's, through that machine's door. Not linked, asleep or a version apart answers as the read does; a door
+   * without the route is an older Plannotator, or one whose `experimental.accounts` is off (`needs_update`). Only the
+   * named fields of its answer are passed on.
+   */
+  const claudeAccountOf = async (
+    machine: string,
+    step: { op: "add"; name: string } | { op: "status"; id: string } | { op: "code"; id: string; code: string } | { op: "remove"; id: string },
+  ): Promise<Record<string, unknown>> => {
+    const peer = peers.get(machine);
+    if (!peer) throw new InboxError("machine_not_linked", "That machine is not linked.");
+    if (peer.state === "needs_update") return { state: "needs_update" };
+    if (peer.state === "revoked") return { state: "unreachable" };
+    if (peer.state === "offline") {
+      peer.poke();
+      return { state: "offline" };
+    }
+    const waitMs = context.timings?.accountsMs ?? INBOX_MACHINE_ACCOUNTS_WAIT_MS;
+    const post = (body: Record<string, unknown>) => ({ method: "POST" as const, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const [route, search, init] =
+      step.op === "status"
+        ? (["accounts-claude", `?id=${encodeURIComponent(step.id)}`, { method: "GET" as const, headers: {} }] as const)
+        : step.op === "add"
+          ? (["accounts-claude-add", "", post({ name: step.name })] as const)
+          : step.op === "code"
+            ? (["accounts-claude-code", "", post({ id: step.id, code: step.code })] as const)
+            : (["accounts-claude-remove", "", post({ id: step.id })] as const);
+    try {
+      // Add waits for the far sign-in's link, Remove for its sign-out: as long as a far read may take.
+      const response = await peer.request(route, search, { ...init, timeoutMs: waitMs, signal: AbortSignal.timeout(waitMs) });
+      const raw = await readCapped(response, 64 * 1024);
+      let body: unknown = null;
+      try {
+        body = raw === null ? null : JSON.parse(raw);
+      } catch {
+        // Not JSON: no answer, below.
+      }
+      if (response.status === 404 && (body as { code?: unknown } | null)?.code === "device_route_not_found") return { state: "needs_update" };
+      if (!response.ok || !body || typeof body !== "object") return { state: "unreachable" };
+      const answer = body as Record<string, unknown>;
+      const word = (value: unknown) => (typeof value === "string" && /^[\w-]{1,40}$/.test(value) ? value : undefined);
+      const url = typeof answer.url === "string" && answer.url.startsWith("https://") && answer.url.length <= 4096 ? answer.url : answer.url === null ? null : undefined;
+      const picked: Record<string, unknown> = { state: word(answer.state), id: word(answer.id), url, sameAs: Number.isInteger(answer.sameAs) ? answer.sameAs : undefined, ok: typeof answer.ok === "boolean" ? answer.ok : undefined };
+      return Object.fromEntries(Object.entries(picked).filter(([, value]) => value !== undefined));
+    } catch {
+      return { state: peer.state === "online" ? "unreachable" : "offline" };
+    }
+  };
+
   // ── The window's routes and the CLI's ──
 
   const staleTab = (body: Record<string, unknown>) =>
@@ -1939,6 +1989,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     route,
     control,
     accountsOf,
+    claudeAccountOf,
     linkBack,
     unlinkedBy,
     /** This Inbox's links as its list names them to a linked computer (`link_through`, mark `link-through`). */

@@ -1181,3 +1181,55 @@ test.skipIf(withSwitching)("a switch's credential fields never leave it: not in 
   }
   expect(logged.filter((line) => line.includes(TOKEN))).toEqual([]);
 });
+
+describe.skipIf(process.platform === "win32")("Add and Remove on a linked machine's row (experimental.accounts)", () => {
+  const savedExperimental = process.env.PLANNOTATOR_EXPERIMENTAL;
+  afterEach(() => {
+    if (savedExperimental === undefined) delete process.env.PLANNOTATOR_EXPERIMENTAL;
+    else process.env.PLANNOTATOR_EXPERIMENTAL = savedExperimental;
+  });
+
+  /** A fake `claude` in that machine's folder: its sign-in saves `uuid` at once, its sign-out logs and exits 0. */
+  const fakeClaude = (bin: string, uuid: string) => {
+    writeFileSync(
+      join(bin, "claude"),
+      `#!/bin/sh\nprintf "%s %s|%s\\n" "$1" "$2" "$CLAUDE_CONFIG_DIR" >> "${bin}/claude.log"\nif [ "$1 $2" = "auth login" ]; then echo "visit: https://claude.ai/oauth/authorize?stand-in"; printf '{"oauthAccount":{"accountUuid":"${uuid}"}}' > "$CLAUDE_CONFIG_DIR/.claude.json"; exit 0; fi\nexit 0\n`,
+      { mode: 0o755 },
+    );
+    return () => readFileSync(join(bin, "claude.log"), "utf8").trim().split("\n");
+  };
+
+  test("Add, its progress and Remove run on that machine, in its folder; this machine runs nothing", async () => {
+    process.env.PLANNOTATOR_EXPERIMENTAL = "accounts";
+    const far = await world({ cswap: null });
+    const near = await world({ cswap: null });
+    const farCalls = fakeClaude(far.bin, "far-account");
+    const machine = await link(near, far);
+    const base = `${near.base}/api/inbox/accounts/${machine}/claude`;
+    const send = (path: string, method: string, body: unknown) => fetch(base + path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+    const added = (await (await send("", "POST", { name: "Mini work" })).json()) as { id: string; state: string; url: string };
+    expect(added).toEqual({ id: expect.stringMatching(/^mini-work-[0-9a-f]{8}$/), state: "signing_in", url: "https://claude.ai/oauth/authorize?stand-in" });
+    await waitFor("the far sign-in to finish", async () => ((await (await fetch(`${base}/${added.id}`)).json()) as { state: string }).state === "done");
+    expect(JSON.parse(readFileSync(join(far.dataDir, "inbox", "accounts.json"), "utf8")).claude).toEqual([{ id: added.id, name: "Mini work", addedAt: expect.any(String) }]);
+    // The far row, read from here, carries the id Remove takes.
+    const row = listed((await near.readOf(machine, "?fresh=1")) as InboxAccountsRead).find((account) => account.alias === "Mini work");
+    expect(row?.id).toBe(added.id);
+
+    expect(await (await send(`/${added.id}`, "DELETE", {})).json()).toEqual({ state: "removed" });
+    const farDir = join(far.dataDir, "accounts", "claude", added.id);
+    expect(farCalls().filter((call) => call.startsWith("auth "))).toEqual([`auth login|${farDir}`, `auth logout|${farDir}`]);
+    expect(readdirSync(join(far.dataDir, "accounts", "claude"))).toEqual([]);
+    expect(readdirSync(near.dataDir)).not.toContain("accounts");
+    expect((await send("", "POST", { name: "" })).status).toBe(422);
+  });
+
+  test("a far machine without the routes (older, or its switch off) needs an update; one not linked is 404", async () => {
+    process.env.PLANNOTATOR_EXPERIMENTAL = "accounts";
+    const older = await world({ cswap: null, linkedTo: standInDoor(() => Response.json({ error: "Not a phone route.", code: "device_route_not_found" }, { status: 404 })) });
+    await onlineMachine(older);
+    const add = (machine: string) => fetch(`${older.base}/api/inbox/accounts/${machine}/claude`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Work" }) });
+    expect(await (await add(FAR)).json()).toEqual({ state: "needs_update" });
+    expect((await add("ibx_01K00000000000000000000009")).status).toBe(404);
+  });
+});

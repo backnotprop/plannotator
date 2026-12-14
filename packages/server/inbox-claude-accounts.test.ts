@@ -14,7 +14,8 @@ const LINK = "https://claude.ai/oauth/authorize?code=true&client_id=stand-in";
 /**
  * A fake `claude`, alone on the PATH. `auth login` logs its folder and whether a login variable reached it, prints the
  * link, then does what `login-mode` says: `ok <uuid>` saves that account in its folder; `code <uuid>` waits for a typed
- * line and saves it only if it is `the-code`; `hang` waits to be stopped; anything else fails. `auth logout` logs its
+ * line and saves it only if it is `the-code`; `slow-code <uuid>` takes any code and saves after a pause; `hang` waits to
+ * be stopped; anything else fails. The link comes in two writes, as a pipe may split it. `auth logout` logs its
  * folder and exits with `logout-exit` (default 0).
  */
 function setup(env: Record<string, string> = {}) {
@@ -35,12 +36,13 @@ fi
 if [ "$1 $2" = "auth login" ]; then
   echo "Opening browser to sign in…"
   echo "If the browser didn't open, visit:"
-  echo "${LINK}"
+  printf "%s" "${LINK.slice(0, 30)}"; /bin/sleep 0.1; echo "${LINK.slice(30)}"
   set -- $(/bin/cat "$BIN/login-mode")
   case "$1" in
     ok) save "$2"; exit 0 ;;
     code) printf "Paste code here if prompted > "; read typed; [ "$typed" = "the-code" ] && { save "$2"; exit 0; }; exit 1 ;;
     hang) while :; do /bin/sleep 0.05; done ;;
+    slow-code) read typed; /bin/sleep 0.4; save "$2"; exit 0 ;;
     *) exit 1 ;;
   esac
 fi
@@ -122,6 +124,33 @@ describe("Add", () => {
     expect(readClaudeAccountFolders(t.dataDir)).toEqual([]);
   });
 
+  test("cancelled after a code went in, it is not stopped mid-save, nor by its limit: once it ends, what it saved is signed out and the folder goes", async () => {
+    const t = setup();
+    t.mode("slow-code work-account");
+    const accounts = createClaudeAccounts({ environment: t.environment, dataDir: t.dataDir, signInLimitMs: 300 });
+    const { id } = await accounts.add("Work");
+    expect(accounts.code(id, "any-code")).toBe(true);
+    expect(await accounts.remove(id)).toEqual({ state: "removed" });
+    for (let i = 0; i < 100 && accounts.status(id) !== null; i++) await Bun.sleep(20);
+    expect(accounts.status(id)).toBeNull();
+    expect(t.calls()).toEqual([`auth login|${claudeAccountDir(t.dataDir, id)}|`, `auth logout|${claudeAccountDir(t.dataDir, id)}|`]);
+    expect(t.folders()).toEqual([]);
+    expect(readClaudeAccountFolders(t.dataDir)).toEqual([]);
+  });
+
+  test("a list it cannot read is never overwritten: the sign-in fails, is signed out, and leaves no folder", async () => {
+    const t = setup();
+    mkdirSync(join(t.dataDir, "inbox"));
+    writeFileSync(join(t.dataDir, "inbox", "accounts.json"), "{ not json");
+    t.mode("ok work-account");
+    const accounts = createClaudeAccounts({ environment: t.environment, dataDir: t.dataDir });
+    const { id } = await accounts.add("Work");
+    expect(await settled(accounts, id)).toEqual({ state: "failed" });
+    expect(readFileSync(join(t.dataDir, "inbox", "accounts.json"), "utf8")).toBe("{ not json");
+    expect(t.calls().at(-1)).toBe(`auth logout|${claudeAccountDir(t.dataDir, id)}|`);
+    expect(t.folders()).toEqual([]);
+  });
+
   test("names: one line, at most 80 characters", () => {
     expect(accountName("  Work  ")).toBe("Work");
     expect(accountName("")).toBeNull();
@@ -147,6 +176,21 @@ describe("Remove", () => {
     expect(t.folders()).toEqual([]);
     expect(t.calls().filter((call) => call.startsWith("auth logout"))).toEqual([`auth logout|${claudeAccountDir(t.dataDir, id)}|`, `auth logout|${claudeAccountDir(t.dataDir, id)}|`]);
     expect(await accounts.remove(id)).toEqual({ state: "not_found" });
+  });
+
+  test("with no claude to sign it out, the account is kept; the other tools' lists are kept as they are", async () => {
+    const t = setup();
+    t.mode("ok work-account");
+    const accounts = createClaudeAccounts({ environment: t.environment, dataDir: t.dataDir });
+    const { id } = await accounts.add("Work");
+    await settled(accounts, id);
+    const list = JSON.parse(readFileSync(join(t.dataDir, "inbox", "accounts.json"), "utf8")) as Record<string, unknown>;
+    writeFileSync(join(t.dataDir, "inbox", "accounts.json"), JSON.stringify({ ...list, codex: [{ id: "kept" }] }));
+    const noClaude = createAgentEnvironmentFor({ platform: process.platform, homeDir: t.home, env: { HOME: t.home, PATH: t.home } });
+    expect(await createClaudeAccounts({ environment: noClaude, dataDir: t.dataDir }).remove(id)).toEqual({ state: "failed" });
+    expect(t.folders()).toEqual([id]);
+    expect(await accounts.remove(id)).toEqual({ state: "removed" });
+    expect(JSON.parse(readFileSync(join(t.dataDir, "inbox", "accounts.json"), "utf8"))).toEqual({ claude: [], codex: [{ id: "kept" }] });
   });
 });
 
@@ -175,6 +219,10 @@ describe("the routes", () => {
     expect(t.calls()).toEqual([]);
     writeFileSync(join(t.dataDir, "config.json"), JSON.stringify({ experimental: { accounts: true } }));
     expect((await post("/claude", { name: "" })).status).toBe(422);
+    const crossSite = await fetch(base + "/claude", { method: "POST", headers: { "Content-Type": "application/json", Origin: "https://elsewhere.example" }, body: JSON.stringify({ name: "Work" }) });
+    expect(crossSite.status).toBe(403);
+    expect((await post("/claude", { name: "Work", serverSession: "an-earlier-inbox" })).status).toBe(409);
+    expect(t.calls()).toEqual([]);
     const added = (await (await post("/claude", { name: "Work" })).json()) as { id: string };
     let state = "";
     for (let i = 0; i < 100 && state !== "done"; i++) {

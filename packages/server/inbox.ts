@@ -9384,31 +9384,37 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // computer's read and a linked machine's, which is not forwarded any other way. On the door for a machine only.
       // Add and Remove (experimental.accounts): Claude Code's own sign-in and sign-out, in a folder of this Inbox's.
       // Not there at all while the switch is off. The same two checks as the read, and the server session on writes.
-      const claudeAccount = /^\/api\/inbox\/accounts\/claude(?:\/([a-z0-9][a-z0-9-]{0,39})(\/code)?)?$/.exec(path);
+      const claudeAccount = /^\/api\/inbox\/accounts(?:\/(ibx_[0-9A-HJKMNP-TV-Z]{26}))?\/claude(?:\/([a-z0-9][a-z0-9-]{0,39})(\/code)?)?$/.exec(path);
       if (claudeAccount && accountsOn()) {
         if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
           return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
         }
-        const [, id, code] = claudeAccount;
+        // A linked machine's row: the same step on that machine, through its door (inbox-machines.ts `claudeAccountOf`).
+        const [, machine, id, code] = claudeAccount;
+        const write = async () => {
+          const body = await readBody(req);
+          return checkServerSession(body, serverSession) === "mismatch" ? null : body;
+        };
+        const stale = () => json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
         if (!id) {
           if (req.method !== "POST") return json({ error: "Use POST." }, 405);
-          const body = await readBody(req);
-          if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-          const name = accountName((body as Record<string, unknown> | null)?.name);
+          const body = await write();
+          if (!body) return stale();
+          const name = accountName(body.name);
           if (!name) throw new InboxError("validation_error", "name: the account's name, one line, at most 80 characters.", { field: "name" });
-          return json(await claudeAccounts.add(name));
+          return json(machine ? await machines.claudeAccountOf(machine, { op: "add", name }) : await claudeAccounts.add(name));
         }
         if (code) {
           if (req.method !== "POST") return json({ error: "Use POST." }, 405);
-          const body = await readBody(req);
-          if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-          const given = (body as Record<string, unknown> | null)?.code;
-          return json({ ok: typeof given === "string" && claudeAccounts.code(id, given) });
+          const body = await write();
+          if (!body) return stale();
+          const given = typeof body.code === "string" ? body.code : "";
+          return json(machine ? await machines.claudeAccountOf(machine, { op: "code", id, code: given }) : { ok: claudeAccounts.code(id, given) });
         }
-        if (req.method === "GET") return json(claudeAccounts.status(id) ?? { state: "not_found" });
+        if (req.method === "GET") return json(machine ? await machines.claudeAccountOf(machine, { op: "status", id }) : (claudeAccounts.status(id) ?? { state: "not_found" }));
         if (req.method === "DELETE") {
-          if (checkServerSession(await readBody(req), serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-          return json(await claudeAccounts.remove(id));
+          if (!(await write())) return stale();
+          return json(machine ? await machines.claudeAccountOf(machine, { op: "remove", id }) : await claudeAccounts.remove(id));
         }
         return json({ error: "Use GET or DELETE." }, 405);
       }
@@ -10839,6 +10845,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const devices = createInboxDevices({
       dataDir,
       serverSession,
+      // Add and Remove from a linked computer's window: this Inbox's own accounts, while its switch is on.
+      accountsOn: () => accountsOn(),
+      claudeAccounts,
       port: () => port,
       registry: () => registry,
       readBody,

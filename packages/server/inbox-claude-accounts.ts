@@ -19,7 +19,7 @@ import { spawn as spawnChild, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { runUntilExit, type AgentEnvironment } from "./inbox-agents";
+import { runUntilExit, windowsShimOf, type AgentEnvironment } from "./inbox-agents";
 import { INBOX_ACCOUNTS_HARD_LIMIT_MS } from "./inbox-accounts";
 import { claudeAccountDir, readClaudeAccountFolders, withoutLoginVariables } from "./inbox-claude-usage";
 
@@ -65,7 +65,7 @@ function accountIdIn(file: string): string | null {
 }
 
 /** The sign-in link Claude Code prints. */
-const LINK = /https:\/\/\S+/;
+const LINK = /https:\/\/\S+(?=\s)/;
 
 export interface ClaudeAccountsOptions {
   environment: AgentEnvironment;
@@ -76,26 +76,32 @@ export interface ClaudeAccountsOptions {
   hardLimitMs?: number;
 }
 
+type SignIn = { name: string; state: ClaudeSignIn; child: ChildProcess | null; cancelled: boolean; codeSent: boolean };
+
 export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLAUDE_SIGN_IN_LIMIT_MS, linkWaitMs = CLAUDE_SIGN_IN_LINK_WAIT_MS, hardLimitMs = INBOX_ACCOUNTS_HARD_LIMIT_MS }: ClaudeAccountsOptions) {
   const listFile = join(dataDir, "inbox", "accounts.json");
-  const signIns = new Map<string, { name: string; state: ClaudeSignIn; child: ChildProcess | null; cancelled?: boolean }>();
+  const signIns = new Map<string, SignIn>();
 
-  const readList = (): Record<string, unknown> => {
+  /** The list as it is; null when it is there but not a list this can read, so nothing overwrites what it holds. */
+  const readList = (): Record<string, unknown> | null => {
+    if (!existsSync(listFile)) return {};
     try {
       const parsed = JSON.parse(readFileSync(listFile, "utf8")) as unknown;
-      return isRecord(parsed) ? parsed : {};
+      return isRecord(parsed) ? parsed : null;
     } catch {
-      return {};
+      return null;
     }
   };
   /** Replaced by rename, so a read never meets half a file. Other tools' lists (`codex`) are kept as they are. */
-  const writeClaude = (change: (rows: unknown[]) => unknown[]) => {
+  const writeClaude = (change: (rows: unknown[]) => unknown[]): boolean => {
     const list = readList();
+    if (!list) return false;
     const rows = change(Array.isArray(list.claude) ? list.claude : []);
     mkdirSync(dirname(listFile), { recursive: true });
     const temp = `${listFile}.${process.pid}.tmp`;
     writeFileSync(temp, JSON.stringify({ ...list, claude: rows }, null, 2) + "\n", { mode: 0o600 });
     renameSync(temp, listFile);
+    return true;
   };
 
   /** Main's `.claude.json`: in its config folder when one is set, else in the home folder (as Claude Code keeps it). */
@@ -104,74 +110,100 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
     return dir ? join(dir, ".claude.json") : join(environment.homeDir, ".claude.json");
   };
 
-  const finish = (id: string, name: string, dir: string, exitCode: number | null) => {
-    const entry = signIns.get(id);
-    if (!entry || entry.state.state !== "signing_in") return;
+  const folderEnv = (dir: string) => ({ ...withoutLoginVariables(environment.env), CLAUDE_CONFIG_DIR: dir });
+
+  /** `claude auth logout` in that folder, never killed before the hard limit (it writes the login). */
+  const signOut = async (dir: string): Promise<boolean> => {
+    const claude = environment.which("claude");
+    if (!claude) return false;
+    const run = await runUntilExit([claude, "auth", "logout"], folderEnv(dir), hardLimitMs, { cwd: environment.homeDir, platform: environment.platform, which: environment.which });
+    return !run.timedOut && run.exitCode === 0;
+  };
+
+  const finish = async (id: string, entry: SignIn, dir: string, exitCode: number | null) => {
+    if (signIns.get(id) !== entry || entry.state.state !== "signing_in" || entry.child === null) return;
     entry.child = null;
-    if (entry.cancelled) {
-      // The person cancelled it: whatever it reached, the folder goes and the sign-in is forgotten.
-      rmSync(dir, { recursive: true, force: true });
-      signIns.delete(id);
-      return;
-    }
-    const signedIn = exitCode === 0 ? accountIdIn(join(dir, ".claude.json")) : null;
-    if (!signedIn) {
-      // No login was saved: the folder holds nothing to sign out.
-      rmSync(dir, { recursive: true, force: true });
+    try {
+      const signedIn = accountIdIn(join(dir, ".claude.json"));
+      if (entry.cancelled) {
+        // Cancelled after a code went in, it may have finished signing in: sign that out before the folder goes.
+        if (signedIn) await signOut(dir);
+        rmSync(dir, { recursive: true, force: true });
+        signIns.delete(id);
+        return;
+      }
+      if (exitCode !== 0 || !signedIn) {
+        // No login was saved: the folder holds nothing to sign out.
+        rmSync(dir, { recursive: true, force: true });
+        entry.state = { state: "failed" };
+        return;
+      }
+      // Numbered as the usage read numbers its rows: Main 1, then the list in order.
+      const folders = readClaudeAccountFolders(dataDir);
+      const others = [mainAccountFile(), ...folders.map((folder) => join(claudeAccountDir(dataDir, folder.id), ".claude.json"))];
+      const same = others.findIndex((file) => accountIdIn(file) === signedIn);
+      if (same >= 0) {
+        // Not signed out: that would ask Anthropic to revoke a login of the same account the person keeps.
+        rmSync(dir, { recursive: true, force: true });
+        entry.state = { state: "duplicate", sameAs: same + 1 };
+        return;
+      }
+      if (!writeClaude((rows) => [...rows, { id, name: entry.name, addedAt: new Date().toISOString() }])) throw new Error("accounts.json unreadable");
+      entry.state = { state: "done" };
+    } catch {
+      // Not listed, so not kept: signed out and gone, and the person adds it again.
+      if (accountIdIn(join(dir, ".claude.json"))) await signOut(dir).catch(() => false);
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
       entry.state = { state: "failed" };
-      return;
     }
-    const folders = readClaudeAccountFolders(dataDir);
-    // Numbered as the usage read numbers its rows: Main 1, then the list in order.
-    const others = [mainAccountFile(), ...folders.map((folder) => join(claudeAccountDir(dataDir, folder.id), ".claude.json"))];
-    const same = others.findIndex((file) => accountIdIn(file) === signedIn);
-    if (same >= 0) {
-      // Not signed out: that would ask Anthropic to revoke a login of the same account the person keeps.
-      rmSync(dir, { recursive: true, force: true });
-      entry.state = { state: "duplicate", sameAs: same + 1 };
-      return;
-    }
-    writeClaude((rows) => [...rows, { id, name, addedAt: new Date().toISOString() }]);
-    entry.state = { state: "done" };
   };
 
   return {
     /** Start a sign-in; answers once Claude Code printed its link, or after `linkWaitMs` without one. */
     async add(name: string): Promise<{ id: string } & ClaudeSignIn> {
       const claude = environment.which("claude");
-      if (!claude) return { id: "", state: "failed" };
+      const argv = [claude ?? "claude", "auth", "login", "--claudeai"];
+      const shim = claude ? windowsShimOf(argv, environment.platform, environment.which) : null;
+      if (!claude || (shim && "refused" in shim)) return { id: "", state: "failed" };
+      const [command, ...args] = shim ? shim.argv : argv;
       const id = newId(name);
       const dir = claudeAccountDir(dataDir, id);
       mkdirSync(dirname(dir), { recursive: true });
       // A new, empty folder every time: never one that holds a login.
       mkdirSync(dir, { mode: 0o700 });
-      const entry: { name: string; state: ClaudeSignIn; child: ChildProcess | null; cancelled?: boolean } = { name, state: { state: "signing_in", url: null }, child: null };
+      const entry: SignIn = { name, state: { state: "signing_in", url: null }, child: null, cancelled: false, codeSent: false };
       signIns.set(id, entry);
       let child: ChildProcess;
       try {
-        child = spawnChild(claude, ["auth", "login", "--claudeai"], {
-          cwd: environment.homeDir,
-          env: { ...withoutLoginVariables(environment.env), CLAUDE_CONFIG_DIR: dir } as NodeJS.ProcessEnv,
-          stdio: ["pipe", "pipe", "ignore"],
-          windowsHide: true,
-        });
+        child = spawnChild(command!, args, { cwd: environment.homeDir, env: folderEnv(dir) as NodeJS.ProcessEnv, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
       } catch {
-        finish(id, name, dir, null);
+        rmSync(dir, { recursive: true, force: true });
+        entry.state = { state: "failed" };
         return { id, ...entry.state };
       }
       entry.child = child;
       child.stdin?.on("error", () => {});
+      // Left this long with no code given, it is stopped: no login can be on its way in.
       const gaveUp = setTimeout(() => {
-        if (entry.child === child) child.kill("SIGTERM");
+        if (entry.child === child && !entry.codeSent) child.kill("SIGTERM");
       }, signInLimitMs);
-      const link = new Promise<void>((resolve) => {
+      gaveUp.unref?.();
+      const ended = (code: number | null) => {
+        clearTimeout(gaveUp);
+        void finish(id, entry, dir, code);
+      };
+      // A spawn that fails after starting (not executable, gone since `which`) ends it as a failed sign-in.
+      child.on("error", () => ended(null));
+      child.on("close", ended);
+      await new Promise<void>((resolve) => {
         const wait = setTimeout(resolve, linkWaitMs);
         let seen = "";
         child.stdout?.on("data", (chunk: Buffer) => {
-          if (seen.length > 64 * 1024) return;
+          if (seen.length > 64 * 1024 || entry.state.state !== "signing_in" || entry.state.url !== null) return;
           seen += chunk.toString("utf8");
+          // Only a whole link: one followed by the end of its line.
           const url = LINK.exec(seen)?.[0];
-          if (url && entry.state.state === "signing_in" && entry.state.url === null) {
+          if (url) {
             entry.state = { state: "signing_in", url };
             clearTimeout(wait);
             resolve();
@@ -181,12 +213,11 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
           clearTimeout(wait);
           resolve();
         });
+        child.on("error", () => {
+          clearTimeout(wait);
+          resolve();
+        });
       });
-      child.on("close", (code) => {
-        clearTimeout(gaveUp);
-        finish(id, name, dir, code);
-      });
-      await link;
       return { id, ...entry.state };
     },
 
@@ -198,7 +229,8 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
     code(id: string, code: string): boolean {
       const entry = signIns.get(id);
       const clean = code.trim();
-      if (!entry?.child?.stdin || entry.state.state !== "signing_in" || !clean || clean.length > CODE_MAX || /\s/.test(clean)) return false;
+      if (!entry?.child?.stdin || entry.cancelled || entry.state.state !== "signing_in" || !clean || clean.length > CODE_MAX || /\s/.test(clean)) return false;
+      entry.codeSent = true;
       entry.child.stdin.write(`${clean}\n`);
       return true;
     },
@@ -207,25 +239,19 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
     async remove(id: string): Promise<ClaudeRemove> {
       const entry = signIns.get(id);
       if (entry?.child) {
-        // No login saved yet: stopping it loses nothing. Its close deletes the folder.
         entry.cancelled = true;
-        entry.child.kill("SIGTERM");
+        // With no code given no login can be on its way in, so stopping it loses nothing. With one given it may be
+        // saving the login now: it ends by itself, and its close signs out whatever it saved. Either way the folder goes.
+        if (!entry.codeSent) entry.child.kill("SIGTERM");
         return { state: "removed" };
       }
       if (!readClaudeAccountFolders(dataDir).some((folder) => folder.id === id)) return { state: "not_found" };
+      if (!readList()) return { state: "failed" };
       const dir = claudeAccountDir(dataDir, id);
-      const claude = environment.which("claude");
-      if (claude && existsSync(dir)) {
-        const run = await runUntilExit([claude, "auth", "logout"], { ...withoutLoginVariables(environment.env), CLAUDE_CONFIG_DIR: dir }, hardLimitMs, {
-          cwd: environment.homeDir,
-          platform: environment.platform,
-          which: environment.which,
-        });
-        // Still signed in: keep it, so the person can try again.
-        if (run.timedOut || run.exitCode !== 0) return { state: "failed" };
-      }
-      rmSync(dir, { recursive: true, force: true });
-      writeClaude((rows) => rows.filter((row) => !(isRecord(row) && row.id === id)));
+      // Still signed in (or no `claude` to sign it out): keep it, so the person can try again.
+      if (existsSync(dir) && !(await signOut(dir))) return { state: "failed" };
+      if (!writeClaude((rows) => rows.filter((row) => !(isRecord(row) && row.id === id)))) return { state: "failed" };
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
       signIns.delete(id);
       return { state: "removed" };
     },
