@@ -9,7 +9,8 @@ import type {
   UseAnnotationHighlighterReturn,
 } from "../../hooks/useAnnotationHighlighter";
 import { BRIDGE_PROTOCOL_VERSION } from "./bridge-script";
-import { ARTIFACT_ACTION_MESSAGE, readArtifactAction, type ArtifactAction } from "@plannotator/core/artifact-action";
+import { ARTIFACT_ACTION_MESSAGE, readArtifactAction, type ArtifactAction, type ArtifactActionResult } from "@plannotator/core/artifact-action";
+import { answerArtifactAction, watchFocusIn } from "./artifactPort";
 import {
   MAX_RICH_CLIPBOARD_HTML_LENGTH,
   MAX_RICH_CLIPBOARD_OUTPUT_LENGTH,
@@ -277,7 +278,7 @@ export interface UseHtmlAnnotationOptions {
    *  message. */
   onLinkClick?: (href: string) => void;
   /** A person's action in the page (core artifact-action.ts), on the same port as links, checked by `readArtifactAction`. */
-  onArtifactAction?: (action: ArtifactAction) => void;
+  onArtifactAction?: (action: ArtifactAction) => Promise<ArtifactActionResult> | ArtifactActionResult | void;
   /** scrollIntoView behavior for scroll-to (selecting an annotation).
    *  Absent: smooth, as before; pass 'auto' to honor reduced motion. */
   scrollBehavior?: 'smooth' | 'auto';
@@ -799,7 +800,11 @@ export function useHtmlAnnotation({
   // last, and the key that load's one offer must carry.
   const linkPortRef = useRef<MessagePort | null>(null);
   const linkOfferRef = useRef<{ key: string | null; taken: boolean }>({ key: null, taken: true });
+  // A page that takes actions: the host tells its guard when the person's Tab brings focus in (artifactPort.ts).
+  const stopFocusInRef = useRef<(() => void) | null>(null);
   useEffect(() => () => {
+    stopFocusInRef.current?.();
+    stopFocusInRef.current = null;
     linkPortRef.current?.close();
     linkPortRef.current = null;
     linkOfferRef.current = { key: null, taken: true };
@@ -811,6 +816,8 @@ export function useHtmlAnnotation({
    * (live mode, a blank frame).
    */
   const armLinkOffer = useCallback((key: string | null) => {
+    stopFocusInRef.current?.();
+    stopFocusInRef.current = null;
     linkPortRef.current?.close();
     linkPortRef.current = null;
     linkOfferRef.current = { key, taken: false };
@@ -970,10 +977,13 @@ export function useHtmlAnnotation({
         if (message?.type === `${PREFIX}link-click`) onLinkClickRef.current?.(message.href);
         else if (isRecord(event.data) && event.data.type === ARTIFACT_ACTION_MESSAGE) {
           const action = readArtifactAction(event.data);
-          if (action) onArtifactActionRef.current?.(action);
+          const take = onArtifactActionRef.current;
+          if (action && take) answerArtifactAction(port, action.id, take(action));
         }
       };
       linkPortRef.current = port;
+      const frame = iframeRef.current;
+      if (onArtifactActionRef.current && frame) stopFocusInRef.current = watchFocusIn(frame, port);
     }
 
     function handler(e: MessageEvent<unknown>) {

@@ -6132,6 +6132,9 @@
                   },
                   "at": {
                     "type": "string"
+                  },
+                  "block": {
+                    "type": "number"
                   }
                 },
                 "required": [

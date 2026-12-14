@@ -47,9 +47,9 @@ import { HostTitle } from '../HostTitle';
 import { PopoutDialog } from '../PopoutDialog';
 import { useTheme } from '../ThemeProvider';
 import { acquireEmbedLoad, claimEmbedLive, onEmbedLiveFreed, releaseEmbedLive, useNearViewport } from './loadGate';
-import { readArtifactAction, type ArtifactAction } from '@plannotator/core/artifact-action';
+import { readArtifactAction, type ArtifactAction, type ArtifactActionResult } from '@plannotator/core/artifact-action';
 import { LINK_OFFER_MESSAGE, newLinkKey, withLinkKey } from '../html-viewer/linkGuard';
-import { hostSawGesture } from '../html-viewer/artifactGesture';
+import { answerArtifactAction, watchFocusIn, type ArtifactActionHandler } from '../html-viewer/artifactPort';
 import { sourceLineAttrs } from '../../utils/sourceLineAttrs';
 
 /** A host that can serve embed documents (the Inbox: POST /api/inbox/embeds). */
@@ -69,9 +69,10 @@ export interface HtmlEmbedHost {
   /**
    * Opt-in: a person's action in the page (@plannotator/core/artifact-action), the same in the light frame, the
    * annotatable one and Full screen. The page's address then carries a key for each load (`__pnk`) and a host that
-   * serves the guard for it (`withEmbedActions`) gets one port per load. Absent: the block as before.
+   * serves the guard for it (`withEmbedActions`) gets one port per load. `block` is the block pressed in. What it
+   * answers goes back to the page (nothing: it landed). Absent: the block as before.
    */
-  onArtifactAction?(action: ArtifactAction, frame: HTMLIFrameElement): void;
+  onArtifactAction?(action: ArtifactAction, frame: HTMLIFrameElement, block: Block): Promise<ArtifactActionResult> | ArtifactActionResult | void;
 }
 
 /** What a host that takes comments on a block's elements gives the block (`HtmlEmbedHost.annotate`). */
@@ -181,7 +182,7 @@ export function useEmbedMessages(
     onEscape: (frame: HTMLIFrameElement | null) => void;
     onReady?: () => void;
     /** The key of the load the host started, and where its actions go: the guard's one offer with it is taken. */
-    actions?: { key: string; onAction: (action: ArtifactAction, frame: HTMLIFrameElement) => void };
+    actions?: { key: string; onAction: ArtifactActionHandler };
   },
 ): void {
   const frameOfRef = useRef(frameOf);
@@ -189,14 +190,14 @@ export function useEmbedMessages(
   const handlersRef = useRef(handlers);
   handlersRef.current = handlers;
   const spoke = useRef(false);
-  const taken = useRef<string | null>(null);
+  const taken = useRef<{ key: string; close: () => void } | null>(null);
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       // Only this frame's own page: every other window (another embed, a page it framed) is ignored.
       const frame = frameOfRef.current();
       if (!frame || event.source !== frame.contentWindow) return;
       if ((event.data as { type?: unknown } | null)?.type === LINK_OFFER_MESSAGE) {
-        attachActionPort(event, frame, handlersRef.current.actions, taken);
+        attachActionPort(event, frame, handlersRef, taken);
         return;
       }
       const message = readEmbedMessage(event.data);
@@ -210,32 +211,45 @@ export function useEmbedMessages(
       else handlersRef.current.onEscape(frame);
     };
     window.addEventListener('message', onMessage);
-    return () => window.removeEventListener('message', onMessage);
+    return () => {
+      window.removeEventListener('message', onMessage);
+      taken.current?.close();
+    };
   }, []);
 }
 
 /**
  * The guard's offer (core frame-guard.ts): its port is taken once per key the host gave a load, never for another key
  * or a second offer (a page that navigated or rewrote itself), and only actions arrive on it. The one place a port is
- * attached, so whatever the host sends the page later goes here too.
+ * attached, so whatever the host sends the page later goes here too. A frame that takes no actions leaves the offer
+ * alone: the annotatable frame's own viewer (HtmlViewer) takes that same port for the page's links.
  */
 function attachActionPort(
   event: MessageEvent,
   frame: HTMLIFrameElement,
-  actions: { key: string; onAction: (action: ArtifactAction, frame: HTMLIFrameElement) => void } | undefined,
-  taken: { current: string | null },
+  handlersRef: { current: { actions?: { key: string; onAction: ArtifactActionHandler } } },
+  taken: { current: { key: string; close: () => void } | null },
 ): void {
   const port = event.ports?.[0];
-  if (!port) return;
+  const actions = handlersRef.current.actions;
+  if (!port || !actions) return;
   const key = (event.data as { key?: unknown }).key;
-  if (!actions || key !== actions.key || taken.current === key) {
+  if (key !== actions.key || taken.current?.key === key) {
     port.close();
     return;
   }
-  taken.current = key;
+  const stopFocus = watchFocusIn(frame, port);
+  taken.current = {
+    key: actions.key,
+    close: () => {
+      stopFocus();
+      port.close();
+    },
+  };
   port.onmessage = (message: MessageEvent) => {
     const action = readArtifactAction(message.data);
-    if (action && hostSawGesture()) actions.onAction(action, frame);
+    const onAction = handlersRef.current.actions?.onAction;
+    if (action && onAction) answerArtifactAction(port, action.id, onAction(action, frame));
   };
 }
 
@@ -261,11 +275,12 @@ function EmbedFrame({
   onEscape: (frame: HTMLIFrameElement | null) => void;
   onLoaded?: () => void;
   onReady?: () => void;
-  onAction?: (action: ArtifactAction, frame: HTMLIFrameElement) => void;
+  onAction?: ArtifactActionHandler;
 }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const loaded = useRef(false);
-  // This load's key, when the host takes actions: the guard offers its port with it, once.
+  // This load's key, when the host takes actions: the guard offers its port with it, once. Latched for the frame's
+  // life, so its parent keys the frame on whether it takes actions (the switch may arrive after the first draw).
   const [key] = useState(() => (onAction ? newLinkKey() : null));
   // The theme the page starts with rides in the URL (no flash); later ones go by message.
   const [src] = useState(() => (key ? withLinkKey(url, key, window.location.href) : url) + embedFragment(theme, mode));
@@ -412,9 +427,11 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
     hostRef.current.annotate?.onSelect?.(id);
   }, []);
   const disarm = useCallback(() => setArmed(false), []);
-  // A host that takes the page's actions: every frame of this block hands them over (read through the ref).
-  const actOnPage = useCallback((action: ArtifactAction, frame: HTMLIFrameElement) => hostRef.current.onArtifactAction?.(action, frame), []);
+  // A host that takes the page's actions: every frame of this block hands them over (read through the ref), with
+  // the block pressed in. A frame is keyed on it: the switch can turn on after the block first drew.
+  const actOnPage = useCallback((action: ArtifactAction, frame: HTMLIFrameElement) => hostRef.current.onArtifactAction?.(action, frame, block), [block]);
   const onAction = host.onArtifactAction ? actOnPage : undefined;
+  const actsKey = onAction ? ':acts' : '';
 
   // Near the screen: take a live slot (or wait for one), a load permit, then the page's URL.
   useEffect(() => {
@@ -588,7 +605,7 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
               </Suspense>
             ) : live ? (
               <EmbedFrame
-                key={url}
+                key={url + actsKey}
                 url={url}
                 theme={theme}
                 mode="inline"
@@ -706,7 +723,7 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
         >
           <div className="flex h-9 shrink-0 items-center border-b border-border pl-4 pr-12 text-xs font-medium text-foreground">{title}</div>
           <div className="min-h-0 flex-1">
-            <EmbedFrame url={url} theme={theme} mode="full" title={title} onEscape={() => setFull(false)} onAction={onAction} />
+            <EmbedFrame key={actsKey} url={url} theme={theme} mode="full" title={title} onEscape={() => setFull(false)} onAction={onAction} />
           </div>
         </PopoutDialog>
       )}

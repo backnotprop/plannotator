@@ -4,8 +4,8 @@ import {
   type HtmlDisplayedContextAttribute,
 } from "@plannotator/core/html-anchor";
 import { SERVED_FRAME_GONE } from "@plannotator/core/html-embed";
-import type { ArtifactAction } from "@plannotator/core/artifact-action";
-import { hostSawGesture } from "./artifactGesture";
+import type { ArtifactAction, ArtifactActionResult } from "@plannotator/core/artifact-action";
+import type { ArtifactActionHandler } from "./artifactPort";
 import {
   forwardRef,
   useCallback,
@@ -238,7 +238,7 @@ const REOPEN_ANSWER_MS = 3000;
 
 export interface HtmlViewerProps {
   /** Restrict srcdoc resources to inline code/styles and data images/fonts.
-   * Requires the inline bridge and sandbox="allow-scripts"; conflicts throw.
+   * Requires the inline bridge and sandbox="allow-scripts" (or "allow-scripts allow-forms"); conflicts throw.
    * Changing this option reloads the frame. Navigation is not blocked. */
   resourcePolicy?: HtmlResourcePolicy;
   rawHtml: string;
@@ -284,9 +284,10 @@ export interface HtmlViewerProps {
   /**
    * Opt-in: a person's action in the page (`data-pn-action`, a `<form data-pn-action>`, or `plannotator.send()` in
    * the page's own handler; @plannotator/core/artifact-action), taken on the link guard's port of this load only, and
-   * never while Annotate is on (there a press pins). Absent: the guard has no actions and the page is as before.
+   * never while Annotate is on (there a press pins). What it answers goes back to the page (nothing: it landed).
+   * Absent: the guard has no actions and the page is as before.
    */
-  onArtifactAction?: (action: ArtifactAction, frame: HTMLIFrameElement) => void;
+  onArtifactAction?: ArtifactActionHandler;
   /**
    * Opt-in: the page's own navigation works as in a tab, for a person's
    * click (never in Annotate, where a press pins and a link follows as
@@ -871,8 +872,10 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
         }
       }
       if (hostNavigates) throw new Error("HtmlViewer resourcePolicy is incompatible with hostNavigates");
-      if (sandbox !== undefined && sandbox !== "allow-scripts") {
-        throw new Error('HtmlViewer resourcePolicy requires sandbox="allow-scripts"');
+      // Forms may submit (a page's `<form data-pn-action>`): the self-contained policy's form-action 'none' and the
+      // guard keep a submit from navigating. Never allow-same-origin.
+      if (sandbox !== undefined && sandbox !== "allow-scripts" && sandbox !== "allow-scripts allow-forms") {
+        throw new Error('HtmlViewer resourcePolicy requires sandbox="allow-scripts" or "allow-scripts allow-forms"');
       }
     }
     const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -988,11 +991,11 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
     const actionsOn = onArtifactAction !== undefined;
     const onArtifactActionRef = useRef(onArtifactAction);
     onArtifactActionRef.current = onArtifactAction;
-    const takeArtifactAction = useCallback((action: ArtifactAction) => {
+    const takeArtifactAction = useCallback((action: ArtifactAction): Promise<ArtifactActionResult> | ArtifactActionResult | void => {
       const frame = iframeRef.current;
       // Annotate on: a press pins its element, never acts.
-      if (!frame || annotateModeActiveRef.current || !hostSawGesture()) return;
-      onArtifactActionRef.current?.(action, frame);
+      if (!frame || annotateModeActiveRef.current) return { ok: false, reason: "annotating" };
+      return onArtifactActionRef.current?.(action, frame);
     }, []);
     const framedDocument = useMemo(() => {
       if (liveMode) return undefined; // src mode: the proxy injects the bridge
@@ -2182,7 +2185,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
                 ? { src, ...(liveSandbox ? { sandbox: liveSandbox } : {}) }
                 : servesFrame
                   ? { src: frameSrc, sandbox: srcdocSandbox(sandbox, hostNavigates) }
-                  : { srcDoc: srcdoc, sandbox: resourcePolicy ? "allow-scripts" : srcdocSandbox(sandbox, hostNavigates) })}
+                  : { srcDoc: srcdoc, sandbox: resourcePolicy ? (sandbox ?? "allow-scripts") : srcdocSandbox(sandbox, hostNavigates) })}
               style={{
                 width: "100%",
                 height: fullViewport ? "100%" : `${inlineFrame ? inlineFrame.height : iframeHeight}px`,

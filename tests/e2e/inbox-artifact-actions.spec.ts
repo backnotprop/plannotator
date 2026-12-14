@@ -1,13 +1,18 @@
 /**
  * "Sent from the page" (experimental `views`, #4904), proved in a real browser against the compiled binary: an
- * agent's html block with a button and a form, real clicks, and what reached the thread and the agent.
+ * agent's html block, real input (Playwright's mouse and keyboard, never selectOption or a script's click), and what
+ * reached the thread and the agent.
  *
  * What regresses if this fails:
- * - a person's real click on `data-pn-action`, or a real submit of `<form data-pn-action>`, no longer reaches the
- *   thread; two clicks on one message are not one row (the agent would wake per click); a password field is sent;
+ * - a person's real click on `data-pn-action`, a real submit of `<form data-pn-action>`, a click on a label, Enter on
+ *   a control, or a `<select>` changed from the keyboard no longer reaches the thread, or one gesture sends twice;
+ *   a burst is not one row; a password field is sent;
  * - something a script does gets out as the person: a timer's `plannotator.send`, a script's `.click()`, a
- *   `requestSubmit()` with no press, or an action posted on the window;
- * - with the switch off, an html block gets the guard or the page any way to send.
+ *   `requestSubmit()` with no press, an action posted on the window, or the person's typing after the page took
+ *   focus with its own focus();
+ * - a keyboard-only person who tabs into the page cannot act there;
+ * - with the switch off, an html block gets the guard or the page any way to send, or (H1) an html block that was
+ *   annotated loses its query-only links and GET forms; with it on, the annotated block's actions do not arrive.
  *
  * Build the binary first (see inbox.spec.ts).
  */
@@ -26,9 +31,12 @@ const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/
 const PAGE = [
   '<p id="out">waiting</p>',
   `<button data-pn-action="retry" data-pn-value='{"check":"e2e-webkit"}'>Retry</button>`,
+  '<label for="go">Go label</label> <button id="go" data-pn-action="go">Go</button>',
+  '<select id="sel"><option>one</option><option>two</option></select>',
   '<form data-pn-action="ship"><select name="channel"><option>stable</option><option selected>beta</option></select>',
   '<input name="note" value="after lunch"><input type="password" name="pw" value="hunter2"><button>Ship to channel</button></form>',
   '<script>',
+  "document.getElementById('sel').addEventListener('change', function (e) { plannotator.send('pick', e.target.value); });",
   "setTimeout(function () {",
   "  var out = document.getElementById('out');",
   "  var sent = window.plannotator ? plannotator.send('ship', { channel: 'canary' }) : 'none';",
@@ -40,7 +48,22 @@ const PAGE = [
   '</script>',
 ].join('\n');
 
-async function startWorld(views: boolean) {
+// A page that takes focus with its own focus() once the person has left it, and records whether each letter typed
+// in it got out (Y) or not (N).
+const FOCUS_PAGE = [
+  '<p id="out">script tried: -</p>',
+  '<a id="q" href="?step=2">Next step</a>',
+  '<button id="a" data-pn-action="tabbed">Tab target</button>',
+  '<script>',
+  "var out = document.getElementById('out');",
+  "if (location.search) out.textContent = 'script tried: ' + location.search;",
+  "document.addEventListener('keydown', function (e) { if (e.key.length === 1 && window.plannotator) out.textContent += plannotator.send('key', e.key) ? 'Y' : 'N'; });",
+  "var stole = false;",
+  "window.addEventListener('blur', function () { if (stole) return; stole = true; setTimeout(function () { document.getElementById('a').focus(); }, 300); });",
+  '</script>',
+].join('\n');
+
+async function startWorld(views: boolean, html = PAGE) {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   const scratch = inboxScratch('plannotator-inbox-artifact-actions-e2e-');
   const root = realpathSync(scratch);
@@ -61,7 +84,7 @@ async function startWorld(views: boolean) {
     expect(started.status, started.stderr).toBe(0);
     const url = started.stdout.trim();
     const agent = await SimAgent.connect({ binary, env, name: 'Claude Code', host: 'claude-code' });
-    const sent = await agent.send({ project_path: scratchProject(join(root, 'src'), 'harbor'), subject: 'Release 0.29.3', body: ['Two checks failed. Retry one, or ship:', '', '```html', PAGE, '```'].join('\n') });
+    const sent = await agent.send({ project_path: scratchProject(join(root, 'src'), 'harbor'), subject: 'Release 0.29.3', body: ['Two checks failed. Retry one, or ship:', '', '```html', html, '```'].join('\n') });
     return { url, agent, sent, close: async () => (await agent.close().catch(() => {}), await removeInboxScratch(scratch)) };
   } catch (error) {
     await removeInboxScratch(scratch);
@@ -69,14 +92,34 @@ async function startWorld(views: boolean) {
   }
 }
 
-async function pageFrame(page: Page, messageId: string): Promise<Frame> {
-  const handle = await page.locator(`[data-message-id="${messageId}"] iframe[data-html-embed-frame="inline"]`).first().elementHandle();
+type World = Awaited<ReturnType<typeof startWorld>>;
+
+async function frameOf(page: Page, selector: string): Promise<Frame> {
+  const handle = await page.locator(selector).first().elementHandle();
   const frame = (await handle!.contentFrame())!;
   await expect(frame.locator('#out')).toHaveText(/^script tried: /);
   return frame;
 }
+const pageFrame = (page: Page, messageId: string) => frameOf(page, `[data-message-id="${messageId}"] iframe[data-html-embed-frame="inline"]`);
+const annotatableFrame = (page: Page, messageId: string) => frameOf(page, `[data-message-id="${messageId}"] [data-html-embed-annotatable] iframe`);
 
-test('real clicks in an agent page reach its thread as one row; nothing a script does gets out', async ({ browser }) => {
+/** What the agent was handed from the page: every "Sent from the page" row's words, once settled. */
+async function agentLines(world: World): Promise<string[]> {
+  const thread = (await world.agent.readThread(world.sent.thread_id as string)) as { messages: { author: { kind: string }; body: string; page_actions?: { settled_at?: string } }[] };
+  return thread.messages.filter((m) => m.page_actions?.settled_at).flatMap((m) => m.body.split('\n').filter((line) => line.startsWith('- ')));
+}
+
+/** The pen on, then off: the block's annotatable frame (HtmlViewer) stays, in Interact. */
+async function annotateThenInteract(page: Page, messageId: string): Promise<Frame> {
+  const pen = page.locator(`[data-message-id="${messageId}"] [data-html-embed-annotate]`);
+  await pen.click();
+  await expect(pen).toHaveAttribute('aria-pressed', 'true');
+  await pen.click();
+  await expect(pen).toHaveAttribute('aria-pressed', 'false');
+  return annotatableFrame(page, messageId);
+}
+
+test('real input in an agent page reaches its thread as one burst, once per gesture; nothing a script does gets out', async ({ browser }) => {
   const world = await startWorld(true);
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   try {
@@ -87,23 +130,31 @@ test('real clicks in an agent page reach its thread as one row; nothing a script
     await expect(frame.locator('#out')).toHaveText('script tried: false');
 
     await frame.getByRole('button', { name: 'Retry' }).click();
+    // A label's click and the click it forwards to its control: one gesture, one action.
+    await frame.getByText('Go label').click();
+    // Enter on a control: its keydown and the click it makes are one gesture.
+    await frame.getByRole('button', { name: 'Retry' }).focus();
+    await page.keyboard.press('Enter');
+    // A <select> changed from the keyboard.
+    await frame.locator('#sel').focus();
+    await page.keyboard.press('ArrowDown');
     await frame.getByRole('button', { name: 'Ship to channel' }).click();
     // Still the same page: the form sent, it did not reload.
     await expect(frame.locator('#out')).toHaveText('script tried: false');
 
-    // One row, both actions, in the order pressed; nothing the script tried, no password.
-    const reply = await world.agent.nextReply(world.sent.thread_id as string);
-    await expect.poll(async () => String((await world.agent.nextReply(world.sent.thread_id as string)).body)).toContain('ship "Ship to channel"');
-    const body = String((await world.agent.nextReply(world.sent.thread_id as string)).body);
-    expect(body).toContain('retry "Retry" {"check":"e2e-webkit"}');
-    expect(body).toContain('{"channel":"beta","note":"after lunch"}');
-    expect(body).not.toMatch(/canary|forged|hunter2/);
-    const thread = (await world.agent.readThread(world.sent.thread_id as string)) as { messages: { author: { kind: string } }[] };
-    expect(thread.messages.filter((m) => m.author.kind === 'person')).toHaveLength(1);
-    expect(reply.id).toBeTruthy();
+    await expect.poll(async () => (await agentLines(world)).length, { timeout: 15_000 }).toBe(5);
+    const lines = await agentLines(world);
+    expect(lines[0]).toBe('- "retry" "Retry" {"check":"e2e-webkit"}');
+    expect(lines[1]).toBe('- "go" "Go"');
+    expect(lines[2]).toBe('- "retry" "Retry" {"check":"e2e-webkit"}');
+    expect(lines[3]).toMatch(/^- "pick" ".*" "two"$/);
+    expect(lines[4]).toBe('- "ship" "Ship to channel" {"channel":"beta","note":"after lunch"}');
+    const thread = (await world.agent.readThread(world.sent.thread_id as string)) as { messages: { id: string; author: { kind: string } }[] };
+    const rows = thread.messages.filter((m) => m.author.kind === 'person');
+    expect(rows).toHaveLength(1);
 
-    // The person reads what they pressed under the message.
-    const row = page.locator(`[data-message-id="${reply.id as string}"]`);
+    // The person reads what they pressed under the message, as text.
+    const row = page.locator(`[data-message-id="${rows[0]!.id}"]`);
     await expect(row).toContainText('Sent from the page');
     await expect(row).toContainText('Ship to channel · channel: beta, note: after lunch');
   } finally {
@@ -112,17 +163,68 @@ test('real clicks in an agent page reach its thread as one row; nothing a script
   }
 });
 
-test('with the switch off the page gets no guard and no way to send', async ({ browser }) => {
-  const world = await startWorld(false);
+test("keys count only when the person brought focus in: never after the page's own focus(); a click or a Tab in does", async ({ browser, browserName }) => {
+  const world = await startWorld(true, FOCUS_PAGE);
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   try {
     const page = await context.newPage();
     await page.goto(`${world.url}#thread=${world.sent.thread_id}`);
-    const frame = await pageFrame(page, world.sent.message_id as string);
-    await expect(frame.locator('#out')).toHaveText('script tried: none');
+    const messageId = world.sent.message_id as string;
+    const frame = await pageFrame(page, messageId);
+    const out = frame.locator('#out');
+
+    // The person clicks into the frame (theirs), then into the reply box; the page takes focus back by script.
+    await frame.locator('#out').click();
+    await page.getByRole('textbox', { name: 'Reply to Claude Code' }).click();
+    const stolen = await expect
+      .poll(() => page.evaluate(() => document.activeElement?.tagName === 'IFRAME'), { timeout: 3_000 })
+      .toBe(true)
+      .then(() => true, () => false);
+    // Chromium lets a frame take focus by script; where a browser does not, the typing stays in the reply box.
+    expect(stolen || browserName === 'webkit').toBe(true);
+    await page.keyboard.type('abc');
+    await expect(out).not.toContainText('Y');
+
+    // A real click in the frame: their keys count.
+    await frame.locator('#out').click();
+    await page.keyboard.press('x');
+    await expect(out).toContainText('Y');
+
+    // Tab in from the host (Shift+Tab from the caption's first button, which follows the page): Enter on the control.
+    await page.locator(`[data-message-id="${messageId}"] [data-html-embed-code]`).focus();
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Enter');
+    await expect.poll(async () => (await agentLines(world)).join('\n'), { timeout: 15_000 }).toContain('"tabbed" "Tab target"');
+    const lines = await agentLines(world);
+    expect(lines.filter((line) => line.startsWith('- "key"'))).toEqual(['- "key" "" "x"']);
+
+    // The block annotated, back in Interact (the annotatable frame): its actions arrive too.
+    const annotatable = await annotateThenInteract(page, messageId);
+    await annotatable.getByRole('button', { name: 'Tab target' }).click();
+    await expect.poll(async () => (await agentLines(world)).filter((line) => line.startsWith('- "tabbed"')).length, { timeout: 15_000 }).toBe(2);
+  } finally {
+    await context.close();
+    await world.close();
+  }
+});
+
+test('with the switch off the page gets no guard and no way to send, and an annotated block keeps its query links', async ({ browser }) => {
+  const world = await startWorld(false, FOCUS_PAGE);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  try {
+    const page = await context.newPage();
+    await page.goto(`${world.url}#thread=${world.sent.thread_id}`);
+    const messageId = world.sent.message_id as string;
+    const frame = await pageFrame(page, messageId);
+    expect(await frame.evaluate(() => 'plannotator' in window)).toBe(false);
     expect(frame.url()).not.toContain('__pnk');
-    const answer = await page.evaluate(async (id) => (await fetch(`/api/inbox/messages/${id}/action`, { method: 'POST', body: '{}' })).status, world.sent.message_id as string);
+    const answer = await page.evaluate(async (id) => (await fetch(`/api/inbox/messages/${id}/action`, { method: 'POST', body: '{}' })).status, messageId);
     expect(answer).toBe(404);
+
+    // H1: the annotatable frame's own viewer takes the guard's port for links; nothing else may close it.
+    const annotatable = await annotateThenInteract(page, messageId);
+    await annotatable.getByRole('link', { name: 'Next step' }).click();
+    await expect.poll(async () => (await annotatableFrame(page, messageId)).locator('#out').textContent(), { timeout: 10_000 }).toBe('script tried: ?step=2');
   } finally {
     await context.close();
     await world.close();

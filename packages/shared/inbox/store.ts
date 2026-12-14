@@ -977,6 +977,16 @@ function sendingEndsAt(rows: readonly InboxListRow[]): number {
   return until;
 }
 
+/**
+ * A "Sent from the page" row after a line that adds actions (`added`): its earlier actions, then the new ones. The
+ * earlier list grows in place, so a burst of N actions costs N, never N².
+ */
+function withAddedPageActions(prev: InboxMessage | undefined, line: InboxMessage): InboxMessage {
+  const actions = prev?.page_actions?.actions ?? [];
+  actions.push(...line.page_actions!.actions);
+  return { ...line, page_actions: { actions } };
+}
+
 export class InboxStore {
   readonly dir: string;
   /** The live sessions, for the rows' delivery; null (tests, tools): not known, every session counts as there. */
@@ -1012,6 +1022,10 @@ export class InboxStore {
   private readonly scheduledById = new Map<string, InboxScheduledThread>();
   /** The seq of a message's first line: its place in the event log. */
   private readonly messageSeq = new Map<string, number>();
+  /** Every page action's id and the "Sent from the page" row it is in, taken back or not (`recordPageAction`). */
+  private readonly pageActionRows = new Map<string, string>();
+  /** "Sent from the page" rows whose burst is still going on (`settlePageActions`). */
+  private readonly openPageRows = new Set<string>();
   /**
    * A resolved thread's archive line: the seq of the root line that set its
    * current `resolved_at`. Derived from the log in seq order, so a replay
@@ -1313,7 +1327,15 @@ export class InboxStore {
     this.latest.set(id, line);
     switch (line.kind) {
       case "message": {
+        // A page row's line that adds actions to its earlier ones (recordPageAction): the row in memory has them all.
+        const addedActions = (line.record.page_actions as { added?: boolean } | undefined)?.added ? line.record.page_actions!.actions : null;
+        if (addedActions) line.record = withAddedPageActions(previous?.kind === "message" ? previous.record : undefined, line.record);
         const record = line.record;
+        if (record.page_actions) {
+          for (const a of addedActions ?? record.page_actions.actions) this.pageActionRows.set(a.id, record.id);
+          if (record.page_actions.settled_at || record.taken_back_at) this.openPageRows.delete(record.id);
+          else this.openPageRows.add(record.id);
+        }
         const prev = previous?.kind === "message" ? previous.record : undefined;
         const archive = archiveSeqAfter(prev?.resolved_at, this.resolvedSeq.get(record.id) ?? null, record, line.seq);
         if (archive === null) this.resolvedSeq.delete(record.id);
@@ -4682,53 +4704,81 @@ export class InboxStore {
    * While the thread's newest message is this message's row still in its burst (not settled), the action joins it;
    * else a new row. Nobody is handed a row until `settlePageActions` settles it.
    */
-  recordPageAction(messageId: string, action: ArtifactAction): { row: InboxMessage; replayed: boolean } {
+  recordPageAction(messageId: string, action: ArtifactAction, block?: number): { row: InboxMessage; replayed: boolean } {
     const message = this.targetMessage(messageId);
-    const thread = this.threadMessages(message.thread_id);
-    const had = thread.find((m) => m.page_actions?.actions.some((a) => a.id === action.id));
+    // Only an agent's page, and never a launched session's permission prompt (its hook waits on that one question).
+    if (message.author.kind !== "agent" || isInboxPermissionSession(message.author.session)) {
+      throw new InboxError("validation_error", "A page's action goes to the agent message whose page it is.", { field: "message_id" });
+    }
+    // An action id is used once, for ever: a retry answers what it wrote; the same id on another message (or another
+    // action) is refused. A row taken back keeps its ids, so a late retry never brings it back.
+    const hadId = this.pageActionRows.get(action.id);
+    const had = hadId ? this.messages.get(hadId) : undefined;
     if (had) {
-      // A retry of the same action is a replay; another action under its id is refused.
-      if (!sameArtifactAction(had.page_actions!.actions.find((a) => a.id === action.id)!, action)) {
+      const before = had.page_actions?.actions.find((a) => a.id === action.id);
+      if (had.reply_to !== message.id || !before || !sameArtifactAction(before, action)) {
         throw new InboxError("idempotency_key_reused", "This action id was already used for a different action.", { field: "id" });
       }
       return { row: had, replayed: true };
     }
     const at = this.stamp();
-    const last = thread[thread.length - 1];
-    const open = last?.page_actions && !last.page_actions.settled_at && last.reply_to === message.id ? last : null;
-    const actions = [...(open?.page_actions?.actions ?? []), { ...action, at }];
-    const row: InboxMessage = open
-      ? { ...open, body: artifactActionsAgentText(message.id, actions), page_actions: { actions } }
-      : {
-          id: inboxId("msg"),
-          project_id: message.project_id,
-          thread_id: message.thread_id,
-          reply_to: message.id,
-          author: { kind: "person" },
-          subject: null,
-          body: artifactActionsAgentText(message.id, actions),
-          created_at: at,
-          resolved_at: null,
-          idempotency_key: action.id,
-          page_actions: { actions },
-        };
+    const entry = { ...action, at, ...(block !== undefined && Number.isInteger(block) && block > 0 ? { block } : {}) };
+    // The burst still going on this message: the thread's newest line, not yet settled or taken back.
+    const lastId = this.threadMembers.get(message.thread_id)?.at(-1);
+    const last = lastId ? this.messages.get(lastId) : undefined;
+    const open = last?.page_actions && !last.page_actions.settled_at && !last.taken_back_at && last.reply_to === message.id ? last : null;
+    if (open) {
+      // One more action on the row: its line carries only that action (`added`), so a burst writes each action once.
+      // The agent's words are written once, when the burst settles.
+      this.appendMessage({ ...open, page_actions: { actions: [entry], added: true } as InboxMessage["page_actions"] }, at);
+      return { row: this.messages.get(open.id)!, replayed: false };
+    }
+    const row: InboxMessage = {
+      id: inboxId("msg"),
+      project_id: message.project_id,
+      thread_id: message.thread_id,
+      reply_to: message.id,
+      author: { kind: "person" },
+      subject: null,
+      body: artifactActionsAgentText(message.id, []),
+      created_at: at,
+      resolved_at: null,
+      idempotency_key: action.id,
+      page_actions: { actions: [entry] },
+    };
     this.appendMessage(row, at);
-    return { row, replayed: false };
+    return { row: this.messages.get(row.id)!, replayed: false };
   }
 
-  /** Rows of page actions quiet for `afterMs`: each gets `settled_at`, so its agent is handed it, once. */
+  /** Rows of page actions quiet for `afterMs`: each gets its agent's words and `settled_at`, so its agent is handed it, once. */
   settlePageActions(afterMs: number): InboxMessage[] {
     const now = this.now().getTime();
     const out: InboxMessage[] = [];
-    for (const message of [...this.messages.values()]) {
-      const page = message.page_actions;
-      if (!page || page.settled_at || Date.parse(page.actions[page.actions.length - 1]?.at ?? "") + afterMs > now) continue;
+    for (const id of [...this.openPageRows]) {
+      const message = this.messages.get(id);
+      const page = message?.page_actions;
+      if (!message || !page || page.settled_at) continue;
+      if (Date.parse(page.actions[page.actions.length - 1]?.at ?? "") + afterMs > now) continue;
       const at = this.stamp();
-      const settled: InboxMessage = { ...message, page_actions: { ...page, settled_at: at } };
+      const settled: InboxMessage = { ...message, body: artifactActionsAgentText(message.reply_to ?? "", page.actions), page_actions: { actions: page.actions, settled_at: at } };
       this.appendMessage(settled, at);
       out.push(settled);
     }
     return out;
+  }
+
+  /** How long until the next open burst of page actions is quiet for `afterMs` (null: none open). */
+  pageActionsDueIn(afterMs: number): number | null {
+    const now = this.now().getTime();
+    let due: number | null = null;
+    for (const id of this.openPageRows) {
+      const actions = this.messages.get(id)?.page_actions?.actions;
+      const lastAt = Date.parse(actions?.[actions.length - 1]?.at ?? "");
+      if (!Number.isFinite(lastAt)) continue;
+      const wait = Math.max(0, lastAt + afterMs - now);
+      due = due === null ? wait : Math.min(due, wait);
+    }
+    return due;
   }
 
   /** Settle now every hand-off still held in one thread: the person wrote again in it. */
@@ -4929,6 +4979,9 @@ export class InboxStore {
       const message = this.messages.get(id);
       if (seq > upToSeq || message?.author.kind !== "person") continue;
       if (reader !== undefined && seq > from && this.owedToAnother(message, reader, isNewcomer)) break;
+      // A burst of page actions still going on: its later clicks join this row, so a read never marks it (it is
+      // handed to its agent once it settles, with every click).
+      if (seq > from && message.page_actions && !message.page_actions.settled_at && !message.taken_back_at) break;
       checked = Math.max(checked, seq);
       lastChecked = message;
     }
@@ -8256,6 +8309,8 @@ export class InboxStore {
     this.scheduledKeys.clear();
     this.scheduledById.clear();
     this.messageSeq.clear();
+    this.pageActionRows.clear();
+    this.openPageRows.clear();
     this.resolvedSeq.clear();
     this.unarchivedSeq.clear();
     this.readdressed.clear();

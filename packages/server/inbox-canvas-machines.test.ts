@@ -259,6 +259,13 @@ describe("a thread's canvas across linked computers", () => {
       expect(rowOn(a.store, onB.thread_id)).toBe(0);
       expect([200, 202]).toContain((await press(b.port, aId, onA.id, 2)).status);
       await waitFor("the click from B on A's thread", () => rowOn(a.store, onA.thread_id) === 1, 15_000);
+
+      // The switch off on the computer that owns the thread (here: off for both, as the owner's is what counts): the
+      // click is refused there and the window hears it (the page gets `ok: false`), never a silent success.
+      process.env.PLANNOTATOR_EXPERIMENTAL = "";
+      const refused = await press(a.port, bId, onB.id, 3);
+      expect([404, 409]).toContain(refused.status);
+      expect(rowOn(b.store, onB.thread_id)).toBe(1);
     } finally {
       a.stop();
       b.stop();

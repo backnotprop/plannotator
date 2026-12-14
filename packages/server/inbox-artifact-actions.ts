@@ -2,8 +2,9 @@
  * A person's clicks in an agent's html block reach its thread and its agent (#4904), behind the hidden experimental
  * switch `views` (off: the route is unknown, and html blocks get no guard: inbox-embeds.ts).
  *
- * `POST /api/inbox/messages/:id/action` `{ idempotency_key, v: 1, id, action, value?, label, gesture }`: the page's
- * envelope (core artifact-action.ts) for the agent message `:id` whose page the person pressed in. A person's press
+ * `POST /api/inbox/messages/:id/action` `{ idempotency_key, v: 1, id, action, value?, label, gesture, block? }`: the
+ * page's envelope (core artifact-action.ts) for the agent message `:id` whose page the person pressed in, and the
+ * window's `block` (which html block of the message, from 1; stored, not in the agent's words). A person's press
  * only: a window's (its Origin and this run's serverSession), a phone's, or a linked machine's window through the
  * door (`DOOR_WRITES` holds it as an append, so a press on another machine's thread lands on the machine that owns
  * it). The same action id again answers what it wrote (`replayed`); the same id with another action is 409.
@@ -27,8 +28,8 @@ const ACTION_ROUTE = /^\/api\/inbox\/messages\/([A-Za-z0-9_]+)\/action$/;
  * What an accepted action does in the Inbox: today its "Sent from the page" row, which wakes the agent once per burst.
  * The one place a later slice widens what a page's press may map onto; the page's envelope never changes for it.
  */
-export function applyArtifactAction(store: InboxStore, messageId: string, action: ArtifactAction): { row: InboxMessage; replayed: boolean } {
-  return store.recordPageAction(messageId, action);
+export function applyArtifactAction(store: InboxStore, messageId: string, action: ArtifactAction, block?: number): { row: InboxMessage; replayed: boolean } {
+  return store.recordPageAction(messageId, action, block);
 }
 
 export function createInboxArtifactActions(deps: {
@@ -41,24 +42,29 @@ export function createInboxArtifactActions(deps: {
   personsPress: (req: Request, body: Record<string, unknown>) => boolean;
 }) {
   const { json, store } = deps;
-  const timers = new Set<ReturnType<typeof setTimeout>>();
-  const settle = () => {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let stopped = false;
+  // One timer, set for when the next open burst is quiet; each settle sets it again while a burst stays open
+  // (as hand-offs do), so a burst a restart interrupted still reaches its agent.
+  const settleLater = () => {
+    if (stopped) return;
+    const due = store.pageActionsDueIn(PAGE_ACTIONS_QUIET_MS);
+    if (timer) clearTimeout(timer);
+    timer = null;
+    if (due === null) return;
+    timer = setTimeout(settle, due + 50);
+    (timer as { unref?: () => void }).unref?.();
+  };
+  function settle() {
+    timer = null;
     try {
       store.settlePageActions(PAGE_ACTIONS_QUIET_MS);
     } catch (error) {
       process.stderr.write(`Inbox: page actions were not settled: ${error instanceof Error ? error.message : String(error)}\n`);
     }
-  };
-  // Each action looks again once it could be the last of its burst; the store settles only rows quiet that long.
-  const settleLater = () => {
-    const timer = setTimeout(() => {
-      timers.delete(timer);
-      settle();
-    }, PAGE_ACTIONS_QUIET_MS + 50);
-    (timer as { unref?: () => void }).unref?.();
-    timers.add(timer);
-  };
-  // A burst a stop interrupted goes to its agent now.
+    settleLater();
+  }
+  // A burst a stop interrupted goes to its agent once quiet.
   settle();
 
   const route = async (req: Request, path: string): Promise<Response | null> => {
@@ -70,14 +76,17 @@ export function createInboxArtifactActions(deps: {
     if (!deps.personsPress(req, body)) return json({ error: "A page's action is the person's press in a window.", code: "window_only" }, 403);
     const action = readArtifactAction(body);
     if (!action) throw new InboxError("validation_error", "An action: { v: 1, id: act_<32 hex>, action, value?, label, gesture }.", { field: "action" });
-    const { row, replayed } = applyArtifactAction(store, match[1]!, action);
+    // The html block of the message pressed in (the window knows it; the page does not say): kept with the action.
+    const block = typeof body.block === "number" && Number.isInteger(body.block) && body.block > 0 ? body.block : undefined;
+    const { row, replayed } = applyArtifactAction(store, match[1]!, action, block);
     if (!replayed) settleLater();
     return json({ message: row, replayed });
   };
 
   const stop = () => {
-    for (const timer of timers) clearTimeout(timer);
-    timers.clear();
+    stopped = true;
+    if (timer) clearTimeout(timer);
+    timer = null;
   };
 
   return { route, stop };

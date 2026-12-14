@@ -13,6 +13,18 @@
 /** What the guard sends on its port for one gesture. Additive to bridge protocol 2 (no version bump). */
 export const ARTIFACT_ACTION_MESSAGE = "plannotator-bridge-action";
 
+/**
+ * Host to guard, on the same port, for each action: `{ type, id, ok, reason? }` (whether it landed). The guard hands
+ * it to the page as a `plannotator-ack` event on its window (`detail` `{ id, action, ok, reason }`).
+ */
+export const ARTIFACT_ACK_MESSAGE = "plannotator-bridge-action-ack";
+
+/** Host to guard: focus just came into the frame by the person's own Tab (or Shift+Tab), so their keys are theirs. */
+export const ARTIFACT_FOCUS_MESSAGE = "plannotator-bridge-focus";
+
+/** What a host answers for an action: it landed (`queued`: it waits for the machine that owns it), or why not. */
+export type ArtifactActionResult = { ok: true; reason?: "queued" } | { ok: false; reason: string };
+
 /** An action's id: minted by the guard per gesture, the idempotency key everywhere after. */
 export const ARTIFACT_ACTION_ID = /^act_[0-9a-f]{32}$/;
 
@@ -40,7 +52,7 @@ export function readArtifactAction(data: unknown): ArtifactAction | null {
   const m = data as Record<string, unknown>;
   if (m.v !== 1 || typeof m.id !== "string" || !ARTIFACT_ACTION_ID.test(m.id)) return null;
   const action = typeof m.action === "string" ? m.action.trim() : "";
-  // No length limits (the owner has not chosen any; hosted Spaces' are action 1-100, label 200).
+  // No length limits (the owner's decision).
   if (action === "") return null;
   if (typeof m.label !== "string") return null;
   if (typeof m.gesture !== "string" || !GESTURES.has(m.gesture)) return null;
@@ -70,20 +82,31 @@ function isJson(value: unknown): boolean {
 
 /**
  * What the agent reads for a burst of actions on its message (the row's body, so read_thread and the wake carry the
- * same words). DRAFT agent-facing words: they wait for the owner's approval, and exist only behind the `views` switch.
+ * same words; the owner's approved wording). Every page-made string is JSON-quoted (action, label, value), so no
+ * newline or bracket of the page's can start a line of its own.
  */
 export function artifactActionsAgentText(messageId: string, actions: readonly ArtifactAction[]): string {
-  const lines = actions.map((a) => `- ${a.action} ${JSON.stringify(a.label)}${a.value === undefined ? "" : ` ${JSON.stringify(a.value)}`}`);
+  const lines = actions.map((a) => `- ${JSON.stringify(a.action)} ${JSON.stringify(a.label)}${a.value === undefined ? "" : ` ${JSON.stringify(a.value)}`}`);
   return [`[The person clicked in your page in message ${messageId}. These are clicks on controls your page drew, not words they typed:]`, ...lines].join("\n");
 }
 
-/** The row as the person reads it (markdown, every page-made word escaped): "Sent from the page", then each action. */
-export function artifactActionsShownBody(actions: readonly ArtifactAction[]): string {
-  const lines = actions.map((a) => {
+/** The row's title as the person reads it. */
+export const ARTIFACT_ACTIONS_TITLE = "Sent from the page";
+
+/**
+ * The row's lines as the person reads them, one per action ("Ship to channel · channel: beta"): plain text, drawn as
+ * text (never markdown), each long part folded.
+ */
+export function artifactActionsShownLines(actions: readonly ArtifactAction[]): string[] {
+  return actions.map((a) => {
     const value = artifactValueText(a.value);
-    return `- ${escapeMarkdown(fold(a.label || a.action, 80))}${value ? ` · ${escapeMarkdown(fold(value, 160))}` : ""}`;
+    return `${oneLine(fold(a.label || a.action, 80))}${value ? ` · ${oneLine(fold(value, 160))}` : ""}`;
   });
-  return ["Sent from the page", ...lines].join("\n");
+}
+
+/** The row as plain text: its title, then each action on its own line (copy, and a reader with no row of its own). */
+export function artifactActionsShownBody(actions: readonly ArtifactAction[]): string {
+  return [ARTIFACT_ACTIONS_TITLE, ...artifactActionsShownLines(actions)].join("\n");
 }
 
 /** The row's line in the list: "Sent from the page: Retry, Ship to channel". */
@@ -96,9 +119,9 @@ function fold(text: string, at: number): string {
   return text.length <= at ? text : `${text.slice(0, at - 1).trimEnd()}…`;
 }
 
-/** Page-made text drawn as markdown stays text: no links, pictures, HTML or emphasis of the page's making. */
-function escapeMarkdown(text: string): string {
-  return text.replace(/[\\`*_{}[\]()#+!<>|~&]/g, (c) => `\\${c}`).replace(/\s+/g, " ").trim();
+/** Page-made text on one line: runs of white space are one space; bidi controls and zero-width marks go. */
+function oneLine(text: string): string {
+  return text.replace(/[​-‏‪-‮⁠-⁩﻿]/g, "").replace(/\s+/g, " ").trim();
 }
 
 /**

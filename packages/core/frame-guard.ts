@@ -11,19 +11,23 @@
  * - Every built-in it uses later is read now, before a page script can replace it.
  *
  * Actions (`actions` true: only when the host asked for them for this load):
- * - A person's press is a trusted click or key press, or a trusted change of a `<select>`. It lasts for the task it
- *   was dispatched in and carries ONE send.
+ * - A person's press is a trusted click or key press (not auto-repeat), or a trusted change of a `<select>`, while the
+ *   frame has the person's own focus: a real pointer press in it, or focus that came in by their Tab (the host says
+ *   so on the port). Focus the page took with its own focus() never counts. A press lasts for the task it was
+ *   dispatched in and carries ONE send: a label's forwarded click, or Enter's click, shares it.
  * - A send leaves only while a trusted click, key press, submit or change is being dispatched (its eventPhase is not
  *   0) and the press is unspent. So a timer, `element.click()`, `dispatchEvent`, `requestSubmit()` from a timer and a
  *   window `postMessage` never get out, and a click that submits a form (click, then submit) sends once.
  * - `[data-pn-action]` sends on a person's click (after the page's own handlers; one that cancelled the click wins),
- *   `<form data-pn-action>` on its submit, which the guard always cancels first (nothing reloads or navigates).
- *   Password fields are never sent. `window.plannotator.send(name, value)` sends from the page's own handler and
- *   answers whether it left.
+ *   `<form data-pn-action>` on its submit (after the page's own submit handlers; one that cancelled it wins), which the
+ *   guard always cancels (nothing reloads or navigates). Password fields are never sent.
+ *   `window.plannotator.send(name, value)` sends from the page's own handler and answers whether it left; the host's
+ *   answer (did it land) comes as a `plannotator-ack` event on the window, `detail` `{ id, action, ok, reason }`.
+ * - The envelope has no prototype, and every built-in the guard calls later is captured here, before page script.
  *
  * A dependency-free string, like BRIDGE_SCRIPT and the sandbox shim: no backslashes, backticks or closing script tag.
  */
-import { ARTIFACT_ACTION_MESSAGE } from "./artifact-action";
+import { ARTIFACT_ACK_MESSAGE, ARTIFACT_ACTION_MESSAGE, ARTIFACT_FOCUS_MESSAGE } from "./artifact-action";
 
 /** The frame's one offer per load: `{ type, key }`, with the port the guard keeps the other end of. */
 export const LINK_OFFER_MESSAGE = "plannotator-bridge-link-offer";
@@ -73,6 +77,7 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions) {
     var d = proto && Object.getOwnPropertyDescriptor(proto, name);
     return d && typeof d.get === 'function' ? callOf(d.get) : function(target) { return target[name]; };
   };
+  var Str = String;
   var portPost = callOf(Object.getPrototypeOf(port).postMessage);
   var phaseOf = getterOf(Event.prototype, 'eventPhase');
   var targetOf = getterOf(Event.prototype, 'target');
@@ -98,7 +103,7 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions) {
     return nodeTypeOf(target) === 1 ? target : parentOf(target);
   }
   function follow(kind, msg) {
-    var href = msg && typeof msg.href === 'string' ? String(msg.href) : '';
+    var href = msg && typeof msg.href === 'string' ? Str(msg.href) : '';
     if (!href || href.length > 2048) return false;
     var el = clickedElement();
     if (!el) return false;
@@ -121,49 +126,90 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions) {
   }
   if (actions === true) {
     var ACTION = '${ARTIFACT_ACTION_MESSAGE}';
+    var ACK = '${ARTIFACT_ACK_MESSAGE}';
+    var FOCUS = '${ARTIFACT_FOCUS_MESSAGE}';
     var typeOf = getterOf(Event.prototype, 'type');
     var preventedOf = getterOf(Event.prototype, 'defaultPrevented');
     var preventDefault = callOf(Event.prototype.preventDefault);
+    var repeatOf = getterOf(KeyboardEvent.prototype, 'repeat');
+    var dataOf = getterOf(MessageEvent.prototype, 'data');
+    var listen = callOf(EventTarget.prototype.addEventListener);
+    var dispatch = callOf(window.dispatchEvent);
+    var hasFocus = callOf(Document.prototype.hasFocus);
+    var doc = document;
     var tagOf = getterOf(Element.prototype, 'tagName');
     var hasAttr = callOf(Element.prototype.hasAttribute);
-    var queryAll = callOf(Element.prototype.querySelectorAll);
     var textOf = getterOf(HTMLElement.prototype, 'innerText');
+    var contentOf = getterOf(Node.prototype, 'textContent');
+    var elementsOf = getterOf(HTMLFormElement.prototype, 'elements');
+    var lengthOf = getterOf(HTMLCollection.prototype, 'length');
+    var itemOf = callOf(HTMLCollection.prototype.item);
     var submitterOf = getterOf(typeof SubmitEvent === 'function' ? SubmitEvent.prototype : null, 'submitter');
     var codeAt = callOf(String.prototype.charCodeAt);
     var charAt = callOf(String.prototype.charAt);
+    var lower = callOf(String.prototype.toLowerCase);
     var hex = callOf(Number.prototype.toString);
     var getRandom = callOf(Crypto.prototype.getRandomValues);
     var cryptoRef = crypto;
+    var Bytes = Uint8Array;
     var later = setTimeout;
     var FormDataRef = FormData;
+    var CustomEventRef = CustomEvent;
     var eachField = callOf(FormData.prototype.forEach);
     var stringify = JSON.stringify;
     var parse = JSON.parse;
     var isArray = Array.isArray;
     var push = callOf(Array.prototype.push);
     var objectOf = Object.create;
-    var KINDS = { click: 'click', keydown: 'key', submit: 'submit', change: 'change' };
+    var KINDS = objectOf(null);
+    KINDS.click = 'click'; KINDS.keydown = 'key'; KINDS.submit = 'submit'; KINDS.change = 'change';
+    // The person's own focus in this frame: a real pointer press in it, or the host saying focus came in by their
+    // Tab. Never the page's own focus(): a key the person meant for the host is never theirs here. It ends when the
+    // frame's window loses focus.
+    var mine = false;
+    var pointed = function(e) { if (e.isTrusted) mine = true; };
+    listen(window, 'pointerdown', pointed, true);
+    listen(window, 'mousedown', pointed, true);
+    listen(window, 'blur', function(e) { if (e.isTrusted && targetOf(e) === window) mine = false; }, true);
+    var sent = objectOf(null);
+    port.onmessage = function(m) {
+      var d;
+      // The captured getter; a host whose event is not the window's own kind (a test's) is read plainly.
+      try { d = dataOf(m); } catch (ex) { d = m.data; }
+      if (!d || typeof d !== 'object') return;
+      if (d.type === FOCUS) { if (hasFocus(doc)) mine = true; return; }
+      if (d.type !== ACK || typeof d.id !== 'string' || !(d.id in sent)) return;
+      var detail = objectOf(null);
+      detail.id = d.id; detail.action = sent[d.id]; detail.ok = d.ok === true;
+      if (typeof d.reason === 'string') detail.reason = d.reason;
+      delete sent[d.id];
+      try { dispatch(window, new CustomEventRef('plannotator-ack', { detail: detail })); } catch (ex) {}
+    };
     var happening = null;
     var press = null;
     var startPress = function() {
-      var p = { spent: false };
+      var p = objectOf(null);
+      p.spent = false;
       press = p;
       later(function() { if (press === p) press = null; }, 0);
     };
+    // One press per gesture: a click forwarded from a label, or Enter's click after its keydown, shares the press
+    // still open in that task. Auto-repeat never starts one.
     var watch = function(e) {
       if (!e.isTrusted) return;
       happening = e;
+      if (press || !mine) return;
       var type = typeOf(e);
-      if (type === 'click' || type === 'keydown') startPress();
-      else if (type === 'change' && !press) {
+      if (type === 'click' || (type === 'keydown' && !repeatOf(e))) startPress();
+      else if (type === 'change') {
         var t = targetOf(e);
         if (t && nodeTypeOf(t) === 1 && tagOf(t) === 'SELECT') startPress();
       }
     };
-    window.addEventListener('click', watch, true);
-    window.addEventListener('keydown', watch, true);
-    window.addEventListener('submit', watch, true);
-    window.addEventListener('change', watch, true);
+    listen(window, 'click', watch, true);
+    listen(window, 'keydown', watch, true);
+    listen(window, 'submit', watch, true);
+    listen(window, 'change', watch, true);
     var spend = function() {
       var e = happening;
       if (!e || phaseOf(e) === 0 || !press || press.spent) return null;
@@ -180,13 +226,18 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions) {
       }
       return out;
     };
+    var typeAttr = function(el) { return lower(attr(el, 'type') || ''); };
     var labelOf = function(el) {
       if (!el) return '';
       var raw = '';
-      if (tagOf(el) === 'INPUT') raw = attr(el, 'value') || '';
-      else { try { raw = textOf(el); } catch (ex) { raw = ''; } }
+      if (tagOf(el) === 'INPUT') {
+        var kind = typeAttr(el);
+        if (kind === 'submit' || kind === 'button' || kind === 'reset') raw = attr(el, 'value') || '';
+      } else {
+        try { raw = textOf(el); } catch (ex) { try { raw = contentOf(el); } catch (ex2) { raw = ''; } }
+      }
       if (!raw) raw = attr(el, 'aria-label') || attr(el, 'title') || '';
-      return squash(String(raw));
+      return squash(Str(raw));
     };
     var controlOf = function(e) {
       var t = targetOf(e);
@@ -194,7 +245,7 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions) {
       return t ? closest(t, 'button, a, input, select, textarea, label, summary, [role=button], [data-pn-action]') : null;
     };
     var newId = function() {
-      var b = new Uint8Array(16);
+      var b = new Bytes(16);
       getRandom(cryptoRef, b);
       var s = 'act_';
       for (var i = 0; i < 16; i++) s += (b[i] < 16 ? '0' : '') + hex(b[i], 16);
@@ -208,15 +259,25 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions) {
       if (value !== undefined) { try { json = parse(stringify(value)); } catch (ex) { return false; } }
       var e = spend();
       if (!e) return false;
-      var msg = { type: ACTION, v: 1, id: newId(), action: action, label: labelOf(control || controlOf(e)), gesture: kind || KINDS[typeOf(e)] || 'click' };
+      // No prototype: a setter the page put on Object.prototype never sees or rewrites the envelope.
+      var msg = objectOf(null);
+      msg.type = ACTION; msg.v = 1; msg.id = newId(); msg.action = action;
+      msg.label = labelOf(control || controlOf(e));
+      msg.gesture = kind || KINDS[typeOf(e)] || 'click';
       if (json !== undefined) msg.value = json;
       try { portPost(port, msg); } catch (ex) { return false; }
+      sent[msg.id] = action;
       return true;
     };
     var fieldsOf = function(form, submitter) {
+      // Password fields are never sent: any case of type, and inputs outside the form tag that name it (form="id").
       var secret = objectOf(null);
-      var hidden = queryAll(form, 'input[type=password]');
-      for (var i = 0; i < hidden.length; i++) { var name = attr(hidden[i], 'name'); if (name) secret[name] = true; }
+      var controls = elementsOf(form);
+      var count = controls ? lengthOf(controls) : 0;
+      for (var i = 0; i < count; i++) {
+        var c = itemOf(controls, i);
+        if (c && tagOf(c) === 'INPUT' && typeAttr(c) === 'password') { var name = attr(c, 'name'); if (name) secret[name] = true; }
+      }
       var out = objectOf(null);
       var data;
       try { data = new FormDataRef(form, submitter || undefined); } catch (ex) { data = new FormDataRef(form); }
@@ -228,15 +289,18 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions) {
       });
       return out;
     };
-    // A form that sends is never submitted: cancelled first, before the page's handlers, so nothing reloads.
-    window.addEventListener('submit', function(e) {
+    // A form that sends is never submitted (nothing reloads or navigates), and it sends after the page's own submit
+    // handlers: one that cancelled the submit (its own check failed) sends nothing. Only a submit the browser fired.
+    listen(window, 'submit', function(e) {
       var form = targetOf(e);
       if (!form || nodeTypeOf(form) !== 1 || !hasAttr(form, 'data-pn-action')) return;
+      var cancelled = preventedOf(e);
       preventDefault(e);
+      if (!e.isTrusted || cancelled) return;
       var submitter = submitterOf(e) || null;
       send(attr(form, 'data-pn-action'), fieldsOf(form, submitter), submitter || form, 'submit');
-    }, true);
-    window.addEventListener('click', function(e) {
+    });
+    listen(window, 'click', function(e) {
       if (!e.isTrusted || preventedOf(e)) return;
       var t = targetOf(e);
       if (t && nodeTypeOf(t) !== 1) t = parentOf(t);

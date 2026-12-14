@@ -30,7 +30,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildEmbedDocument, EMBED_SANDBOX, embedFragment, embedThemeMessage, readEmbedMessage, type EmbedTheme } from '@plannotator/core/html-embed';
-import type { ArtifactAction } from '@plannotator/core/artifact-action';
+import type { ArtifactActionHandler } from '../html-viewer/artifactPort';
 import type { Annotation } from '../../types';
 import { HtmlViewer, type HtmlViewerFrame } from '../html-viewer/HtmlViewer';
 import type { ViewerHandle } from '../Viewer';
@@ -77,7 +77,7 @@ export function AnnotatableEmbedFrame({
   onUnanchored: (ids: readonly string[]) => void;
   allowImages: boolean;
   /** The block host's (`HtmlEmbedHost.onArtifactAction`): the same page acts the same with the pen off. */
-  onArtifactAction?: (action: ArtifactAction, frame: HTMLIFrameElement) => void;
+  onArtifactAction?: ArtifactActionHandler;
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<ViewerHandle>(null);

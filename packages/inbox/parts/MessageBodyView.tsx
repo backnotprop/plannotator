@@ -18,7 +18,7 @@ import { BroughtLine } from '../super/BroughtLine';
 import { planCardFor } from '../plan/PlanCard';
 import { hasPlanBlock } from '@plannotator/ui/components/plan-card/planModel';
 import { skillReactionShownBody } from '@plannotator/core/inbox-folding';
-import { artifactActionsShownBody } from '@plannotator/core/artifact-action';
+import { PageActionsBody } from './PageActionsBody';
 import { inboxPlanShownWords } from '@plannotator/core/inbox-actions';
 import type { SentComments } from '../thread/useSentReplies';
 import { sentRowFileVersion, type SentRowJump } from '../thread/sentFeedbackRows';
@@ -84,9 +84,10 @@ export function drawActionItems(d: MessageBodyData, records: readonly InboxQuest
 export function drawMessageBody(d: MessageBodyData) {
   // A skill emoji's reply is a reply like any other whose words read "🦃 /bro" (core inbox-skill-reaction.ts).
   const far = farChangeMessage(d.message, d.farMachine);
+  // "Sent from the page" (experimental `views`): the person reads what they pressed, as text, never the agent's lead line.
+  if (far.page_actions) return <PageActionsBody actions={far.page_actions.actions} />;
   // A plan's Start or Send back: the person's own bubble says what they did, never the lead line the agent reads.
-  // "Sent from the page" (experimental `views`): the person reads what they pressed, never the agent's lead line.
-  const message = far.skill_reaction ? { ...far, body: skillReactionShownBody(far) } : far.page_actions ? { ...far, body: artifactActionsShownBody(far.page_actions.actions) } : far.plan_result && far.author.kind === 'person' ? inboxPlanShownWords(far) : far;
+  const message = far.skill_reaction ? { ...far, body: skillReactionShownBody(far) } : far.plan_result && far.author.kind === 'person' ? inboxPlanShownWords(far) : far;
   // A swarm's plan card (`swarm propose`): the card while Swarm is on and the thread's read has its plan, else its words.
   if (message.swarm_plan && !d.only) return <SwarmPlanSlot message={message} fallback={wordsOf(d, message)} />;
   return wordsOf(d, message);
