@@ -8,6 +8,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { InboxStore } from "@plannotator/shared/inbox/store";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { COORDINATOR_PASS_STALE_MS, coordinatorPassState, passOf } from "@plannotator/shared/inbox/coordinator-fields";
 import { COORDINATOR_CLEARED_MAX, summaryLinesShown } from "@plannotator/shared/inbox/coordinator-cleared";
@@ -114,6 +115,34 @@ describe("the file", () => {
     expect(written.managed[0].later_field).toEqual({ x: 1 });
     expect(written.summary.text).toBe("Shipped the guide links.");
   });
+});
+
+test("compose follows the launched session through a redirect and keeps an active coordinator visible", () => {
+  const dir = dataDir();
+  const store = InboxStore.open(dir);
+  const project_id = store.ensureProject({ name: "ledger", root: dir }).id;
+  const coordinators = createInboxCoordinators(dir);
+  const chat = coordinators.make({ thread_id: "msg_chat", name: null });
+  const start = (session: string, how: "started" | "adopted" | "sent") => {
+    const launch = { id: "lch_" + session, agent: "codex" as const, folder: dir, scratch: false, session_ref: session, session, started_at: new Date().toISOString() };
+    const to = { host: "codex", session };
+    const coordinator_note = how === "started" ? { kind: "start" as const, coordinator: chat.id, name: "Release", host: "codex" } : undefined;
+    const root = store.startPersonThread({ project_id, body: "Check " + session, to, launch, coordinator_note, idempotency_key: session }).message;
+    coordinators.add(chat.id, { thread_id: root.id, how, from_message_id: null });
+    return root.id;
+  };
+  const work = start("ses_worker", "started");
+  start("ses_adopted", "adopted");
+  start("ses_sent", "sent");
+  store.readdressMessage(work, { host: "codex", session: "ses_person" });
+  coordinators.done(chat.id, work);
+  expect(coordinators.workerSessions(store)).toEqual(new Set(["ses_worker"]));
+
+  coordinators.add(chat.id, { thread_id: work, how: "adopted", from_message_id: null });
+  const next = start("ses_lead", "started");
+  coordinators.release(chat.id, next);
+  coordinators.make({ thread_id: next, name: "Lead" });
+  expect(createInboxCoordinators(dir).workerSessions(InboxStore.open(dir))).toEqual(new Set(["ses_worker"]));
 });
 
 describe("make, add, release, done, end", () => {
