@@ -344,7 +344,7 @@ describe("the lease", () => {
       permissions.sweep();
       const follow = store.message(store.threadMessageIds(store.message(body.message_id!)!.thread_id).at(-1)!)!;
       expect(follow.body).toBe("No longer waiting.");
-      expect(openPermissionSince(store, store.message(store.message(body.message_id!)!.thread_id)!.thread_id)).toBeNull();
+      expect(openPermissionSince(store, store.message(store.message(body.message_id!)!.thread_id)!)).toBeNull();
     });
   });
 
