@@ -23,7 +23,9 @@
  *   meanwhile leaves the item waiting in the Inbox, never recorded as delivered and dropped.
  * - Send now (`how.now`), only for an agent whose spec says `steers` (Antigravity): a second `session/prompt` goes into
  *   the running turn. agy 1.5.30, seen: the first prompt is answered `end_turn` at once and the work goes on under the
- *   second, so a turn is over only when every prompt of it is answered (`turn.prompts`). Never while an approval is
+ *   second, so a turn is over only when every prompt of it is answered (`turn.prompts`). That first answer is also the
+ *   only sign it took the second: until it comes the item is not delivered, and a process that ends first never took
+ *   it. Never while an approval is
  *   open (what agy does with it then was not seen). An agent that refuses the second prompt is not asked again on that
  *   process, and the item waits for the turn's end.
  * - Stop: `session/cancel` while a turn runs (its open approvals answered cancelled, 5 s at most), `session/close`
@@ -47,8 +49,6 @@ import { acpRememberCall } from "./inbox-launch-acp-call";
 import type { LaunchEnv } from "./inbox-launch-env";
 import { launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchDelivery, type LaunchTurnText, type LaunchHost, type LaunchHostContext, type LaunchHostPermissions, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
 
-/** A prompt sent into a running turn and not refused for this long is in it. */
-const STEER_REFUSED_MS = 2_000;
 /** How long a new process may take to answer `initialize`, and each start step after it. */
 const READY_MS = 30_000;
 /** One request's answer (a turn's own work comes as notifications). */
@@ -318,10 +318,10 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
   /**
    * One turn: the text as `session/prompt`; when it ends, the next caller waiting gets the turn. `item`: the Inbox item
    * the text is for (the wake's), null for the Inbox's own words (a Deny's reason). `into`: the running turn it goes
-   * into (Send now), else a new one. Resolves to the agent's words when it refuses the prompt while that turn still
-   * runs, null once the prompt is in.
+   * into (Send now), else a new one. Resolves to null once the prompt is in, else to why it never went in: the agent
+   * refused it while that turn still runs, or the process ended (or `signal` aborted: it is about to) before it took it.
    */
-  const prompt = (p: AcpProcess, text: string, item: string | null, into: AcpProcess["turn"] = null): Promise<string | null> => {
+  const prompt = (p: AcpProcess, text: string, item: string | null, into: AcpProcess["turn"] = null, signal?: AbortSignal): Promise<string | null> => {
     const turn: NonNullable<AcpProcess["turn"]> = into ?? { since: Date.now(), prompts: new Set(), latest: null };
     const before = turn.latest;
     p.turn = turn;
@@ -333,17 +333,13 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     turn.latest = turnKey;
     let settle!: (refusal: string | null) => void;
     const settled = new Promise<string | null>((resolve) => (settle = resolve));
-    /** Whether it counts as in: from then on a failure of it is the turn's, told in the thread. */
-    let entered = into === null;
-    const enter = () => {
-      entered = true;
-      settle(null);
-    };
+    /** An answer came. One that came of the process ending (a cancelled turn) is no sign that it took the prompt. */
+    const enter = () => settle(into !== null && (p.exited || p.ending !== null) ? `${name} ended first` : null);
     if (into === null) enter();
     else {
-      // agy answers the prompt before it as it takes this one; one that answers neither has it once this long has passed.
+      // agy answers the prompt before it as it takes this one.
       into.steered = enter;
-      (setTimeout(enter, STEER_REFUSED_MS) as { unref?: () => void }).unref?.();
+      signal?.addEventListener("abort", () => settle(`${name} ended first`), { once: true });
     }
     // The run line's "couldn't answer" (`turnError`) for a turn whose note is in the thread, until the next turn starts.
     const failed = (text: string, again: string | null) => (p.failed = { key: turnKey, text, at: Date.now(), noted: true, item: again });
@@ -361,8 +357,9 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       .catch((error: unknown) => {
         if (p.exited) return enter();
         const text = error instanceof Error ? error.message : String(error);
-        if (!entered && turn.prompts.size > 1) {
-          turn.latest = before;
+        if (into !== null && turn.prompts.size > 1) {
+          // Refused while the turn it was for still runs: that turn's own answer is its answer, as before.
+          if (turn.latest === turnKey) turn.latest = before;
           p.refusedSteer = true;
           return settle(text);
         }
@@ -704,7 +701,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
         if (signal.aborted || !steerable(p)) return "hold";
         const given = typeof text === "string" ? { text, item: item ?? null } : text();
         if (!given) return "hold";
-        const refusal = await prompt(p, given.text, given.item, p.turn);
+        const refusal = await prompt(p, given.text, given.item, p.turn, signal);
         return refusal === null ? "delivered" : { failed: `${name} took no message during its turn: ${refusal}` };
       }
       return (await nextTurn(p, text, item ?? null, signal)) ? "delivered" : "hold";

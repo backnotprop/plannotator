@@ -122,6 +122,8 @@ export function createInboxVibeWake(options: {
   const autoSince = new Map<string, number>();
   /** Sessions with an item on its way into their running turn. */
   const steering = new Set<string>();
+  /** Sessions whose next turn began while an item was still on its way into the one before: looked at again after it. */
+  const turnedAway = new Set<string>();
   /** Sessions whose chain is handing items now. */
   const chains = new Set<string>();
   const retryAt = new Map<string, { at: number; wait: number }>();
@@ -174,10 +176,24 @@ export function createInboxVibeWake(options: {
       retryAt.delete(`${id}.${session}`);
       try {
         store.recordDelivery(id, { host: INBOX_VIBE_HOST, session, together: went.length, intoTurn });
-      } catch {
-        // Gone, or no longer this session's.
+      } catch (error) {
+        // Gone, or no longer this session's: done with. Still waiting (the write failed): it went, so it is never sent again.
+        if ((store.pendingRepliesFor(new Set([session]), { tags: true }).get(session) ?? []).some((item) => store.deliveryIdOf(item, session) === id)) {
+          uncertain.add(`${id}.${session}`);
+          log(`${id} went to ${NAME} in ${session}, but its delivery could not be saved: ${error instanceof Error ? error.message : String(error)}`);
+          continue;
+        }
       }
       dropClaim(id, session);
+    }
+  };
+
+  /** What is marked to go now can't: the marks go, so each reads as waiting for its turn. */
+  const unmark = (session: string) => {
+    try {
+      for (const item of waitingFor(session)) if (sentNow(item, session)) store.clearDeliverNow(item.id, session);
+    } catch (error) {
+      log(`a Send now mark could not be cleared for ${session}: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
 
@@ -213,12 +229,14 @@ export function createInboxVibeWake(options: {
         for (const id of went) dropClaim(id, session);
         if (typeof result === "object") {
           log(`Send now did not reach ${NAME} in ${session} (${"failed" in result ? result.failed : result.uncertain}); it goes in when the turn ends.`);
-          for (const item of waitingFor(session)) if (sentNow(item, session)) store.clearDeliverNow(item.id, session);
+          unmark(session);
         }
         return;
       }
     } finally {
       steering.delete(session);
+      // Once the hand-off it turned away has ended too.
+      if (turnedAway.delete(session)) setTimeout(() => void sweep(), 0);
     }
   };
 
@@ -234,6 +252,11 @@ export function createInboxVibeWake(options: {
     /** The delivery ids that went to the host: none until the turn begins. */
     const went: string[] = [];
     const compose: LaunchTurnText = () => {
+      // An older one may yet come back from the turn that just ended: nothing goes in before it.
+      if (steering.has(session)) {
+        turnedAway.add(session);
+        return null;
+      }
       const waiting = waitingFor(session);
       const head = waiting[0];
       if (!head || !due(head)) return null;
@@ -250,6 +273,7 @@ export function createInboxVibeWake(options: {
       // Not now: it waits in the Inbox, looked at again when the next line lands.
       for (const id of went) dropClaim(id, session);
       retryAt.delete(`${store.deliveryIdOf(first, session)}.${session}`);
+      if (options.steerable && !steering.has(session)) unmark(session);
       return false;
     }
     if ("uncertain" in result) {

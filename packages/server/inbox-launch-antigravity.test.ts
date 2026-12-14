@@ -398,7 +398,7 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
   }, 30_000);
 
   test("an agy that refuses a prompt during its turn: the press is undone, Send now is not offered again, and the reply goes in once when the turn ends", async () => {
-    const t = setup({ state: { refuseSecond: true, turnMs: 2_500 } });
+    const t = setup({ state: { secondPrompt: "refuse", turnMs: 2_500 } });
     const root = await t.send("First job.");
     await until("working", async () => (await t.launch.runOf(root.id))?.state === "working");
     const session = t.store.message(root.id)!.to!.session;
@@ -414,6 +414,38 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
     expect(t.fake.promptTexts().filter((text) => text.includes("Also check the links."))).toHaveLength(2);
     expect((await t.launch.runOf(root.id))?.state).not.toBe("failed");
   }, 30_000);
+
+  for (const [what, secondPrompt] of [["agy ends as it is sent", "exit"], ["the person stops agy before it took it", "ignore"]] as const) {
+    test(`Send now, and ${what}: never recorded as delivered, so it still waits for the next start`, async () => {
+      const t = setup({ state: { secondPrompt } });
+      const root = await t.send("First SLOW job.");
+      await until("working", async () => (await t.launch.runOf(root.id))?.state === "working");
+      const session = t.store.message(root.id)!.to!.session;
+      const id = t.store.sendReply(root.id, { words: "Also check the links.", idempotency_key: "reply-1" }).reply!.id;
+      await until("Send now offered", () => t.wake.waits(session)?.steerable);
+      t.store.requestDeliverNow(id);
+      await until("sent to agy", () => t.fake.rpc("session/prompt").length === 2);
+      if (secondPrompt === "ignore") {
+        await Bun.sleep(300);
+        expect(t.store.message(id)!.delivery ?? null).toBeNull();
+        expect((await t.stopRoute(t.store.message(root.id)!.launch!.id))!.status).toBe(200);
+      }
+      const pid = t.fake.starts()[0]!.pid;
+      await until("the process ended", () => !t.fake.alive(pid));
+      await until("the press undone", () => !t.store.message(id)!.deliver_now_at);
+      expect(t.store.message(id)!.delivery ?? null).toBeNull();
+
+      expect(t.store.pendingReplies(session).map((m) => m.id)).toEqual([id]);
+      // One that ends in its first minute is not started again until that minute is over: only the stopped one goes on here.
+      if (secondPrompt === "exit") return;
+
+      t.fake.set({});
+      t.store.sendReply(root.id, { words: "Please go on.", idempotency_key: "reply-2" });
+      await until("delivered on the next start", () => t.store.message(id)!.delivery);
+      const again = t.fake.rpc("session/prompt").filter((call) => call.pid !== pid && JSON.stringify(call.params.prompt).includes("Also check the links."));
+      expect(again).toHaveLength(1);
+    }, 30_000);
+  }
 
   test("while its approval waits for the person, Send now is not offered", async () => {
     const t = setup();
