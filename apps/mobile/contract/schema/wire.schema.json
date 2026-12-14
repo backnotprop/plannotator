@@ -2776,6 +2776,7 @@
           "enum": [
             "chatgpt-dot",
             "claude-routine",
+            "devin",
             "grok-bot",
             "hermes",
             "muse",

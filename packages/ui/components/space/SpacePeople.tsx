@@ -105,6 +105,14 @@ export const SpacePeople = ({
   const labels = spaceLabels(given);
   const groups = peopleOrder(people);
   const prefix = useId();
+  const room = Math.max(1, Math.floor(max));
+  const fits = groups.length <= room ? groups.length : Math.max(1, room - 1);
+  const rest = groups.slice(fits);
+  const byId = new Map(groups.map((group) => [group.person.id, group]));
+  const idsOf = new Map<string, readonly string[]>([
+    ...groups.slice(0, fits).map((group) => [`${prefix}-${group.person.id}`, [group.person.id]] as const),
+    [`${prefix}-more`, rest.map((group) => group.person.id)] as const,
+  ]);
   const [handle, setHandle] = useState<Handle>();
   const row = useRef<HTMLDivElement>(null);
   const intent = useRef<Intent | undefined>(undefined);
@@ -145,6 +153,7 @@ export const SpacePeople = ({
 
     if (wanted.press) {
       replayed.current = wanted.id;
+      openIds.current = idsOf.get(wanted.id) ?? [];
       handle.open(wanted.id);
 
       return undefined;
@@ -152,7 +161,10 @@ export const SpacePeople = ({
 
     const timer = setTimeout(
       () => {
-        if (document.getElementById(wanted.id)?.matches(":hover") === true) handle.open(wanted.id);
+        if (document.getElementById(wanted.id)?.matches(":hover") !== true) return;
+
+        openIds.current = idsOf.get(wanted.id) ?? [];
+        handle.open(wanted.id);
       },
       Math.max(0, hoverDelay - (performance.now() - wanted.at)),
     );
@@ -173,10 +185,6 @@ export const SpacePeople = ({
 
   if (groups.length === 0) return null;
 
-  const room = Math.max(1, Math.floor(max));
-  const fits = groups.length <= room ? groups.length : Math.max(1, room - 1);
-  const rest = groups.slice(fits);
-  const byId = new Map(groups.map((group) => [group.person.id, group]));
 
   const trigger = (id: string, label: string, shown: readonly Group[], face: ReactNode) =>
     handle !== undefined ? (
@@ -249,13 +257,22 @@ export const SpacePeople = ({
       {handle !== undefined && (
         <Popover.Root
           handle={handle}
-          onOpenChange={(open) => {
-            if (open) setGone(false);
-            else replayed.current = undefined;
+          onOpenChange={(open, details) => {
+            if (!open) {
+              replayed.current = undefined;
+
+              return;
+            }
+
+            const trigger = details.trigger?.id;
+
+            setGone(false);
+            if (trigger !== undefined) openIds.current = idsOf.get(trigger) ?? [];
+            // Another face took the card over: a later press on the replayed face opens it, not closes it.
+            if (trigger !== undefined && trigger !== replayed.current) replayed.current = undefined;
           }}
         >
           {({ payload }) => {
-            openIds.current = payload ?? [];
             const shown = gone ? [] : (payload ?? []).flatMap((id) => byId.get(id) ?? []);
 
             return shown.length === 0 ? null : (

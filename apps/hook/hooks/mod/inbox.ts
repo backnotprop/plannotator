@@ -75,6 +75,9 @@ import {
   INBOX_CONTEXT_POLL_FIELD,
   INBOX_FIRST_STARTED_POLL_FIELD,
   INBOX_BRIDGE_EVENT_PATH,
+  INBOX_BRIDGE_STEPS_EVENT,
+  parseInboxStepsWanted,
+  type InboxBridgeStep,
   INBOX_BRIDGE_POLL_PATH,
   inboxAskBridgeBase,
   inboxReminderFor,
@@ -1715,6 +1718,9 @@ export class InboxLink {
   private folder: Promise<string | null> | null = null
   /** The Ask AI client, from a poll saying a question waits until it stops (`startAskClient`). */
   private askClient: BridgeHandle | null = null
+  private stepsWanted = false
+  private stepQueue: InboxBridgeStep[] = []
+  private stepSending = false
   /** Times the tick fired, and the count and time the self-heal last saw (`ensureTicking`). */
   private fires = 0
   private firesSeen = 0
@@ -2043,6 +2049,7 @@ export class InboxLink {
   }
 
   private async tick(): Promise<void> {
+    void this.sendSteps()
     if (this.disposed || !(await this.ownsSession())) return
     // Silent until an Inbox exists (the first plannotator_inbox call starts one): no HTTP, no files.
     if (this.disposed || !(await this.host.exists(this.registryPath)) || !(await this.ensureDir())) return
@@ -2237,6 +2244,40 @@ export class InboxLink {
     return true
   }
 
+  get wantsSteps(): boolean {
+    return this.stepsWanted && this.leader && !this.disposed
+  }
+
+  // Words gather into one step and go at the tick; anything else goes at once.
+  step(event: InboxBridgeStep): void {
+    if (!this.wantsSteps) {
+      this.stepQueue = []
+      return
+    }
+    const last = this.stepQueue[this.stepQueue.length - 1]
+    if (event.kind === 'words' && last?.kind === 'words' && last.as === event.as) last.text += event.text
+    else this.stepQueue.push(event.kind === 'words' ? { ...event } : event)
+    if (event.kind !== 'words') void this.sendSteps()
+  }
+
+  private async sendSteps(): Promise<void> {
+    if (!this.wantsSteps) this.stepQueue = []
+    if (this.stepSending || this.stepQueue.length === 0) return
+    this.stepSending = true
+    const events = this.stepQueue
+    this.stepQueue = []
+    let taken = false
+    try {
+      const sent = await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: INBOX_BRIDGE_STEPS_EVENT, events })
+      taken = !!sent && sent.status === 200
+    } finally {
+      this.stepSending = false
+      // Kept in order for the next tick: a restarting Inbox must not lose a turn's end.
+      if (!taken) this.stepQueue = [...events, ...this.stepQueue]
+    }
+    if (taken && this.stepQueue.some((event) => event.kind !== 'words')) void this.sendSteps()
+  }
+
   private async bridge(path: string, body: Record<string, unknown>): Promise<HttpResult | null> {
     const registry = await this.registry()
     if (!registry) return null
@@ -2338,6 +2379,7 @@ export class InboxLink {
       // Auto reload: this connection reloads Plannotator itself when the answer says a reload loads a newer one.
       ...(this.options.reload ? { [INBOX_AUTO_RELOAD_POLL_FIELD]: true } : {}),
     })
+    this.stepsWanted = !!response && response.status === 200 && parseInboxStepsWanted(response.text)
     if (!response || response.status !== 200) return null
     if (parseInboxAskWaits(response.text)) void this.startAskClient()
     if (this.options.reload) {

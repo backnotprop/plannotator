@@ -332,6 +332,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     // A new turn starts with no call open; Send now goes into the running turn, whose calls stay open.
     if (into === null) p.openCalls.clear();
     p.failed = null;
+    if (!into) ctx.steps?.turnStart(p.launchId);
     threads?.onChange();
     // Unique across Inbox runs: a note's idempotency key never meets an earlier run's.
     const turnKey = `${p.ref}-${randomUUID()}`;
@@ -384,6 +385,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
           return;
         }
         permissions?.turnEnded(p.ref);
+        ctx.steps?.turnEnd(p.launchId);
         handOn(p);
         threads?.onChange();
       });
@@ -437,6 +439,8 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     p.outputAt = Date.now();
     const update = (params.update ?? {}) as AcpRpc;
     acpTrackOpen(p.openCalls, update);
+    // Only a turn's own updates: `session/load` replays the session's history as updates, with no turn running.
+    if (p.turn) ctx.steps?.acp(p.launchId, update);
     if (acpRememberCall(p.toolCalls, update, TOOL_CALLS_KEPT)) return;
     spec.onUpdate?.(p, update);
   };
@@ -478,6 +482,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       p.exited = true;
       p.exitCode = code;
       p.turn = null;
+      ctx.steps?.turnEnd(p.launchId);
       p.ready = false;
       releaseWaiting(p);
       for (const waiter of p.waiters.values()) waiter.reject(new AcpRpcError(`${name} is not running`));

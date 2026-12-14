@@ -19,8 +19,9 @@
 // - ChatGPT dot: the Dot's face the Inbox draws for host cloud-dot, the same
 //   CHATGPT_DOT_FACE_PATH, stroked in the text colour as the app does.
 // - Mistral Vibe: Mistral's pixel M, VibeIcon's VIBE_MARK_CELLS in their own colours.
+// - Devin: the letter D the Inbox draws for host cloud-devin, DEVIN_D_PATH, stroked in the text colour.
 // inbox-launch.test.ts fails when these files drift from the app's.
-import { CHATGPT_DOT_FACE_PATH, GROK_BOT_CIRCLE_PATH, GROK_BOT_EYES_PATH, VIBE_MARK_CELLS } from '../../../../../packages/ui/components/icons/AgentIcons';
+import { CHATGPT_DOT_FACE_PATH, DEVIN_D_PATH, GROK_BOT_CIRCLE_PATH, GROK_BOT_EYES_PATH, VIBE_MARK_CELLS } from '../../../../../packages/ui/components/icons/AgentIcons';
 
 interface Props {
   slug: string;
@@ -74,6 +75,8 @@ const glyph = glyphs[slug];
     <svg viewBox="16 16 60 60"><path class="ag-gk-body" d={GROK_BOT_CIRCLE_PATH} /><path class="ag-gk-eyes" d={GROK_BOT_EYES_PATH} /></svg>
   ) : slug === 'chatgpt-dot' ? (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" data-mark="chatgpt-dot"><path d={CHATGPT_DOT_FACE_PATH} /></svg>
+  ) : slug === 'devin' ? (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" data-mark="devin"><path d={DEVIN_D_PATH} /></svg>
   ) : slug === 'mistral-vibe' ? (
     <svg viewBox="4 4 56 56" shape-rendering="crispEdges" data-mark="mistral-vibe">{VIBE_MARK_CELLS.map((c) => <path fill={c.fill} d={c.d} />)}</svg>
   ) : image?.light ? (
