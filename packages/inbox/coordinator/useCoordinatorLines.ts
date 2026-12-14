@@ -1,12 +1,10 @@
 /**
- * The threads a coordinator holds, as the screen draws them (docs/agent-guides/inbox-coordinator.md): each one the
- * Inbox list has a row for, read as Grid reads it (grid/gridInput.ts `gridThreads`) and placed in one group
- * (packages/shared/inbox/coordinator-groups.ts). A thread let go of is not drawn; one the list has no row for (not
- * read yet) is left out until it has one.
+ * The coordinator reads regular, snoozed and archived workers together. Their work state still comes from Grid.
+ * Only the two window lists fold work away. A coordinator's commands and watch continue to see its actual state.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { InboxListRow } from '@plannotator/core/inbox-types';
+import { inboxRowArchived, type InboxListRow } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator, InboxCoordinatorThread } from '../../shared/inbox/coordinator-types';
 import { coordinatorGroupsOf, coordinatorPlaceOf, type CoordinatorGroup, type CoordinatorPlace } from '../../shared/inbox/coordinator-groups';
 import type { GridThreadIn } from '../../shared/inbox/grid';
@@ -28,7 +26,7 @@ export interface CoordinatorLine {
 
 export interface CoordinatorLines {
   lines: CoordinatorLine[];
-  groups: { group: CoordinatorGroup; lines: CoordinatorLine[] }[];
+  groups: { group: CoordinatorGroup | 'quiet'; lines: CoordinatorLine[] }[];
   byId: ReadonlyMap<string, CoordinatorLine>;
   /** It holds threads and the Inbox list is not read yet: nothing is counted, so nothing may be said of the counts. */
   pending?: boolean;
@@ -51,28 +49,102 @@ export function heldEntries(coordinator: InboxCoordinator): InboxCoordinatorThre
   return [...byThread.values()];
 }
 
+/** When the thread's agent last took something in it: it wrote there, or a message there reached it. 0: never. */
+function agentTookAt(row: InboxListRow): number {
+  // `sent`: the person's message is the last one, so only its delivery counts; else the last message is the agent's, or a note to it.
+  const times = [row.last_agent_at, row.sent ? row.sent.checked_at : row.last_at];
+  return Math.max(0, ...times.map((at) => (at ? Date.parse(at) : 0)).filter(Number.isFinite));
+}
+
+type LinesFrom = Omit<Parameters<typeof gridThreads>[0], 'rows' | 'seenOf' | 'outbox' | 'hiddenOf'> & {
+  snoozed?: readonly InboxListRow[];
+  coordinator_rows?: readonly InboxListRow[];
+};
+
+/** The lines as the list, the agents and the clock have them now. */
+export function coordinatorLinesOf(coordinator: InboxCoordinator, from: LinesFrom, now: number): CoordinatorLine[] {
+  const rows = gridRows(from.sections);
+  const rowOf = new Map(rows.map((r) => [r.thread_id, r]));
+  // A list read and a local snooze/undo can overlap. Prefer the visible row, and count an id once.
+  for (const extra of [from.snoozed, from.coordinator_rows]) {
+    for (const row of extra ?? []) if (!rowOf.has(row.thread_id)) rowOf.set(row.thread_id, row);
+  }
+  const threads = new Map(gridThreads({ ...from, rows: [...rowOf.values()], seenOf: (row) => row.grid_seen, hiddenOf: () => false }).map((t) => [t.id, t]));
+  // The thread each agent took something in last, of all it has: what it works on now.
+  const current = new Map<string, { id: string; at: number }>();
+  for (const t of threads.values()) {
+    const at = agentTookAt(rowOf.get(t.id)!);
+    if (t.agent && at > (current.get(t.agent.key)?.at ?? 0)) current.set(t.agent.key, { id: t.id, at });
+  }
+  const lines: CoordinatorLine[] = [];
+  for (const entry of heldEntries(coordinator)) {
+    const thread = threads.get(entry.thread_id);
+    const row = rowOf.get(entry.thread_id);
+    if (!thread || !row) continue;
+    const machine = rowMachine(row, from.machines);
+    const place = coordinatorPlaceOf(thread, now, {
+      done: !!entry.done_at,
+      current: row.run === 'starting' || (!!thread.agent && current.get(thread.agent.key)?.id === thread.id),
+      stopped: coordinator.stopped_threads?.includes(entry.thread_id) === true,
+      failed: coordinator.failed_threads?.includes(entry.thread_id) === true,
+    });
+    // Picking is still a draft. Keep the row visible until Send closes the question in the worker.
+    if (row.answered_not_sent && place.group !== 'needs_you') {
+      place.group = 'needs_you';
+      place.mark = 'question';
+      place.why = 'Draft, not sent';
+    }
+    if (place.group !== 'needs_you') {
+      // A worker's archive is separate from a coordinator marking it done. A message after archive
+      // returns it to normal placement. Keep a merged PR's own mark even in the archive.
+      if (inboxRowArchived(row) && row.resolved_at) {
+        if (place.group !== 'merged') {
+          place.group = 'done';
+          place.mark = 'archived';
+          place.why = null;
+        }
+        place.at = Math.max(Date.parse(row.resolved_at), place.group === 'merged' ? place.at : 0);
+      }
+      if ((place.group === 'merged' || place.group === 'done') && entry.done_at) {
+        const done = Date.parse(entry.done_at);
+        if (Number.isFinite(done)) place.at = row.resolved_at || place.group === 'merged' ? Math.max(place.at, done) : done;
+      }
+    }
+    lines.push({ id: entry.thread_id, entry, row, thread, place, machine: machine ? (from.machines.names.get(machine) ?? null) : null });
+  }
+  return lines;
+}
+
+/** Both the main Inbox and the Threads tab must surface a question, even on quiet or finished work. */
+export function panelGroups(lines: CoordinatorLine[]): CoordinatorLines['groups'] {
+  const quiet: CoordinatorLine[] = [];
+  const done: CoordinatorLine[] = [];
+  const active: CoordinatorLine[] = [];
+  for (const line of lines) {
+    if (line.place.group === 'needs_you') active.push(line);
+    else if (line.entry.quiet_at) quiet.push(line);
+    else if (line.place.group === 'done' || line.place.group === 'merged') done.push(line);
+    else active.push(line);
+  }
+  const groups: CoordinatorLines['groups'] = coordinatorGroupsOf(active);
+  if (quiet.length) groups.push({ group: 'quiet', lines: quiet.sort((a, b) => Date.parse(b.entry.quiet_at!) - Date.parse(a.entry.quiet_at!)) });
+  if (done.length) groups.push({ group: 'done', lines: done.sort((a, b) => b.place.at - a.place.at) });
+  return groups;
+}
+
 export function useCoordinatorLines(coordinator: InboxCoordinator | null): CoordinatorLines {
   const list = useListModel(useQueryClient());
-  const groups = useInboxAgents();
+  const groups = useInboxAgents(true);
   const labels = useSessionLabels();
   const now = useMinuteClock();
   const sections = list?.sections ?? null;
+  const snoozed = list?.snoozed;
+  const outside = list?.coordinator_rows;
   const machines = useMemo(() => machinesModel(list?.machines), [list?.machines]);
   return useMemo(() => {
-    const entries = coordinator ? heldEntries(coordinator) : [];
-    if (!sections || entries.length === 0) return { lines: [], groups: [], byId: new Map(), pending: entries.length > 0 };
-    const rows = gridRows(sections);
-    const wanted = new Set(entries.map((e) => e.thread_id));
-    const threads = new Map(gridThreads({ sections, rows, groups, machines, labels, seenOf: (row) => row.grid_seen, hiddenOf: () => false }).filter((t) => wanted.has(t.id)).map((t) => [t.id, t]));
-    const rowOf = new Map(rows.filter((r) => wanted.has(r.thread_id)).map((r) => [r.thread_id, r]));
-    const lines: CoordinatorLine[] = [];
-    for (const entry of entries) {
-      const thread = threads.get(entry.thread_id);
-      const row = rowOf.get(entry.thread_id);
-      if (!thread || !row) continue;
-      const machine = rowMachine(row, machines);
-      lines.push({ id: entry.thread_id, entry, row, thread, place: coordinatorPlaceOf(thread, now, { done: !!entry.done_at, stopped: coordinator?.stopped_threads?.includes(entry.thread_id) === true }), machine: machine ? (machines.names.get(machine) ?? null) : null });
-    }
-    return { lines, groups: coordinatorGroupsOf(lines), byId: new Map(lines.map((l) => [l.id, l])) };
-  }, [coordinator, sections, groups, machines, labels, now]);
+    const held = coordinator ? heldEntries(coordinator).length > 0 : false;
+    if (!coordinator || !sections || !held) return { lines: [], groups: [], byId: new Map(), pending: held };
+    const lines = coordinatorLinesOf(coordinator, { sections, groups, machines, labels, snoozed, coordinator_rows: outside }, now);
+    return { lines, groups: panelGroups(lines), byId: new Map(lines.map((l) => [l.id, l])) };
+  }, [coordinator, sections, groups, machines, labels, snoozed, outside, now]);
 }

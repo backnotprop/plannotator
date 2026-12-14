@@ -57,6 +57,7 @@ let switchRoute: (() => Promise<Response>) | null = null;
 let switches: Record<string, unknown>[] = [];
 /** Every accounts read the window asked for, by URL. */
 let accountReads: string[] = [];
+let usageAsked: string[] = [];
 let readsAnswered = 0;
 /** Set by a test: the machines linked here, and what each one's read answers. The link itself is packages/server/inbox-accounts.test.ts's. */
 let linked: { id: string; name: string; answer: () => unknown }[] = [];
@@ -117,6 +118,7 @@ beforeEach(async () => {
   switches = [];
   settingsRoute = null;
   accountReads = [];
+  usageAsked = [];
   linked = [];
   machineReads = [];
   listNamesNoMachine = false;
@@ -138,6 +140,8 @@ beforeEach(async () => {
     if (String(input) === '/api/inbox/accounts/switch') {
       switches.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
       if (switchRoute) return switchRoute();
+    } else if (/^\/api\/inbox\/(codex\/account|opencode\/usage)/.test(String(input))) {
+      usageAsked.push(String(input));
     } else if (String(input).startsWith('/api/inbox/accounts')) {
       accountReads.push(String(input));
       if (accountsRoute) return accountsRoute();
@@ -202,6 +206,8 @@ function answer(fake: FakeCswapAnswer) {
 }
 
 /** The window has the first read's answer on screen: the row alone no longer says so, since it comes from settings. */
+const pause = (ms: number) => act(() => new Promise<void>((r) => setTimeout(r, ms)));
+
 async function firstReadShown() {
   await until(() => readsAnswered > 0, 'the first read');
   await act(async () => {
@@ -627,25 +633,16 @@ test.skipIf(!hasDom)('Refresh sits beside the page title, not in a list', async 
   expect(refresh(el).closest('[data-machine-key]')).toBeNull();
 });
 
-test.skipIf(!hasDom)('a read happens when the window opens and when this page opens: other sections run nothing, and nothing runs by itself', async () => {
+test.skipIf(!hasDom)('Settings → Accounts reads when it opens; other sections run nothing beyond the window\'s own read', async () => {
   answer({ stdout: LIST });
   window.location.hash = '#settings/general';
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  act(() => {
-    root = createRoot(host!);
-    root.render(<InboxApp />);
-  });
+  await openInbox();
   await firstReadShown();
-  await act(async () => {
-    await new Promise((r) => setTimeout(r, 300));
-  });
+  await pause(300);
   expect(fakeCswapCalls(bin)).toEqual(['list --json']);
   act(() => (host!.querySelector('[data-settings-link="accounts"]') as HTMLAnchorElement).click());
   await until(() => fakeCswapCalls(bin).length === 2 && !refresh(host!)?.disabled, 'the page read');
-  await act(async () => {
-    await new Promise((r) => setTimeout(r, 300));
-  });
+  await pause(300);
   expect(fakeCswapCalls(bin)).toEqual(['list --json', 'list --json']);
 });
 
@@ -678,13 +675,12 @@ test.skipIf(!hasDom)("on a phone it is a row in Settings' list of sections, and 
   expect(host.querySelector('.ib-pback')?.textContent).toContain('Settings');
 });
 
-/** The sidebar's Usage row and its peek (components/Usage.tsx), over the same read as the page. */
+/** The sidebar's Accounts row (components/AccountsPage.tsx), at the foot above Settings: it opens the Accounts page. */
 const limit = (pct: number, clock = '3:40 PM') => ({ pct, resetsAt: '2099-11-05T12:00:00+00:00', countdown: '1h 02m', clock });
-const usageRow = (el: ParentNode) => el.querySelector('[data-usage-nav]') as HTMLButtonElement | null;
-const figure = (el: ParentNode) => usageRow(el)?.querySelector('[data-usage-figure]')?.textContent ?? null;
-const peek = () => document.querySelector('[data-usage-peek]') as HTMLElement | null;
-const peekLines = () => [...peek()!.querySelectorAll('.ib-usage-k')].map((label) => label.textContent);
+const accountsRow = (el: ParentNode) => el.querySelector('[data-accounts-nav]') as HTMLButtonElement | null;
+const figure = (el: ParentNode) => accountsRow(el)?.querySelector('[data-accounts-figure]')?.textContent ?? null;
 const foot = (el: ParentNode) => [...el.querySelector('.ib-side-foot')!.querySelectorAll('button')].map((button) => button.textContent);
+const overview = (el: ParentNode) => el.querySelector('[data-accounts-page]');
 
 async function openInbox() {
   host = document.createElement('div');
@@ -697,30 +693,22 @@ async function openInbox() {
   return host;
 }
 
-async function openPeek(el: ParentNode) {
-  await until(() => usageRow(el) !== null, 'the Usage row');
-  await act(async () => usageRow(el)!.click());
-  await until(() => peek() !== null && !peek()!.textContent!.includes('Reading accounts…'), 'the peek');
-}
-
-test.skipIf(!hasDom)('without cswap the sidebar is what it was: no Usage, no figure, on a desktop and on a phone', async () => {
-  answer({ stdout: listOf({ alias: 'work', active: true, usage: { fiveHour: limit(92) } }) });
-  const withUsage = await openInbox();
-  await until(() => figure(withUsage) !== null, 'the figure');
-  const before = foot(withUsage);
-  act(() => root?.unmount());
-  host?.remove();
-
-  for (const asPhone of [false, true]) {
-    phone = asPhone;
-    removeFakeCswap(bin);
-    window.location.hash = '#settings/accounts';
-    const el = await open('not_installed');
-    await until(() => !el.querySelector('.ib-side-foot')?.hasAttribute('data-held'), 'the foot');
-    expect(usageRow(el)).toBeNull();
-    expect(el.querySelector('[data-usage-figure]')).toBeNull();
-    expect(peek()).toBeNull();
-    if (!asPhone) expect(foot(el)).toEqual(before.filter((label) => !label?.startsWith('Usage')));
+test.skipIf(!hasDom)('the Accounts row sits above Settings with claude-swap or without it, and opens the Accounts page', async () => {
+  for (const installed of [true, false]) {
+    if (installed) answer({ stdout: listOf({ alias: 'work', active: true, usage: { fiveHour: limit(41) } }) });
+    else removeFakeCswap(bin);
+    window.location.hash = '';
+    const el = await openInbox();
+    await until(() => !el.querySelector('.ib-side-foot')!.hasAttribute('data-held') && accountsRow(el) !== null, 'the Accounts row');
+    expect(foot(el).filter(Boolean).slice(-2)).toEqual(['Accounts', 'Settings']);
+    await act(async () => accountsRow(el)!.click());
+    await until(() => overview(el)?.querySelector('[data-ov-tool="claude-code"]') !== null, 'the Accounts page');
+    expect(window.location.hash).toBe('#accounts');
+    expect(accountsRow(el)!.getAttribute('aria-current')).toBe('page');
+    const claude = overview(el)!.querySelector('[data-ov-tool="claude-code"]')!;
+    if (installed) expect(claude.querySelector('[data-ov-row]')?.textContent).toContain('work');
+    // Without claude-swap the page never asks for it: the Inbox's own read replaces it.
+    else expect(claude.textContent).not.toMatch(/claude-swap|install/i);
     act(() => root?.unmount());
     host?.remove();
   }
@@ -737,11 +725,11 @@ test.skipIf(!hasDom)('the foot stays hidden until settings answer, then draws wi
   const el = await openInbox();
   const footer = el.querySelector('.ib-side-foot')!;
   expect(footer.hasAttribute('data-held')).toBe(true);
-  expect(usageRow(el)).toBeNull();
   await act(async () => answerSettings());
   await until(() => !footer.hasAttribute('data-held'), 'the foot');
-  expect(foot(el).filter(Boolean).slice(-2)).toEqual(['Usage', 'Settings']);
-  expect(accountReads).toHaveLength(1);
+  expect(foot(el).filter(Boolean).slice(-2)).toEqual(['Accounts', 'Settings']);
+  // Nothing is read as the window opens.
+  expect(accountReads).toEqual([]);
 });
 
 test.skipIf(!hasDom)('settings that fail never leave the foot hidden', async () => {
@@ -754,187 +742,42 @@ test.skipIf(!hasDom)('settings that fail never leave the foot hidden', async () 
   expect(foot(el).filter(Boolean).at(-1)).toBe('Settings');
 });
 
-test.skipIf(!hasDom)('a peek opened before the first read answers says so, then shows the answer', async () => {
-  answer({ stdout: listOf({ alias: 'work', active: true, usage: { fiveHour: limit(41) } }) });
-  let answerRead = () => {};
-  const reading = new Promise<void>((go) => {
-    answerRead = go;
-  });
-  accountsRoute = async () => {
-    await reading;
-    const { text } = await call('/api/inbox/accounts');
-    return new Response(text, { status: 200, headers: { 'Content-Type': 'application/json' } });
-  };
-  const el = await openInbox();
-  await until(() => usageRow(el) !== null, 'the Usage row');
-  await act(async () => usageRow(el)!.click());
-  await until(() => peek() !== null, 'the peek');
-  expect(peek()!.textContent).toContain('Reading accounts…');
-  await act(async () => answerRead());
-  await until(() => peek()?.querySelector('.ib-usage-nm')?.textContent === 'work', 'the answer');
-  expect(peekLines()).toEqual(['5h']);
-});
-
-test.skipIf(!hasDom)('a read that finds cswap gone closes the peek instead of leaving it empty, and the row goes', async () => {
-  answer({ stdout: listOf({ alias: 'work', active: true, usage: { fiveHour: limit(92) } }) });
-  const el = await openInbox();
-  await until(() => figure(el) !== null, 'the first read');
-  removeFakeCswap(bin);
-  await act(async () => usageRow(el)!.click());
-  await until(() => usageRow(el) === null, 'the row to go');
-  await until(() => peek() === null, 'the peek to close');
-});
-
-test.skipIf(!hasDom)('Escape closes the peek when focus is on the row', async () => {
-  answer({ stdout: listOf({ alias: 'work', active: true, usage: { fiveHour: limit(41) } }) });
-  const el = await openInbox();
-  await openPeek(el);
-  const rowEl = usageRow(el)!;
-  await act(async () => {
-    rowEl.focus();
-    rowEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-  });
-  await until(() => peek() === null, 'the peek to close');
-});
-
-test.skipIf(!hasDom)('the row is plain until the account in use reaches 90%, then shows its highest limit; other accounts never move it', async () => {
-  answer({ stdout: listOf({ alias: 'quiet', active: true, usage: { fiveHour: limit(89.4), sevenDay: limit(40) } }, { alias: 'near', usage: { fiveHour: limit(99) } }) });
-  const el = await openInbox();
-  await firstReadShown();
-  expect(figure(el)).toBeNull();
-  expect(usageRow(el)?.textContent).toBe('Usage');
-  act(() => root?.unmount());
-  host?.remove();
-
-  answer({ stdout: listOf({ alias: 'near', active: true, usage: { fiveHour: limit(90), sevenDay: limit(94), scoped: [{ ...limit(91), name: 'Fable' }] } }) });
-  const high = await openInbox();
-  await until(() => figure(high) !== null, 'the figure');
-  expect(figure(high)).toBe('94%');
-  expect(usageRow(high)?.getAttribute('aria-label')).toBe('Usage: 94 percent used');
-});
-
-test.skipIf(!hasDom)('an old reading or an expired login is no warning: the row stays plain, and the peek mutes what it has', async () => {
-  answer({ stdout: listOf({ alias: 'old', active: true, usageAgeSeconds: 7_200, usage: { fiveHour: limit(95) } }) });
-  const el = await openInbox();
-  await openPeek(el);
-  expect(figure(el)).toBeNull();
-  expect(peek()!.querySelector('[data-high]')).toBeNull();
-  expect(peek()!.querySelector('.ib-usage-lines')?.hasAttribute('data-muted')).toBe(true);
-  act(() => root?.unmount());
-  host?.remove();
-  await call('/api/inbox/accounts'); // The peek's click started a read; the next window's would join it (see beforeEach).
-  answer({ stdout: listOf({ alias: 'gone', active: true, usageStatus: 'relogin_required', usage: { fiveHour: limit(95) } }) });
-  const expired = await openInbox();
-  await openPeek(expired);
-  expect(figure(expired)).toBeNull();
-  // Pinned on purpose: the approval names these words ("Login expired" stays in the peek).
-  expect(peek()!.querySelector('.ib-usage-note')?.textContent).toBe('Login expired');
-});
-
-test.skipIf(!hasDom)('the peek: the account in use and its limits, week last, a reset time only beside a limit at 90%, and no address', async () => {
-  answer({ stdout: listOf({ alias: 'work', email: 'mira@northwind.io', organizationName: 'Northwind', active: true, usage: { fiveHour: limit(92), sevenDay: limit(67, 'Nov 5 12:00'), scoped: [{ ...limit(41), name: 'Fable' }] } }, { alias: 'other' }) });
-  const el = await openInbox();
-  await openPeek(el);
-  expect(peek()!.querySelector('.ib-usage-nm')?.textContent).toBe('work');
-  expect(peekLines()).toEqual(['5h', 'Fable', 'week']);
-  expect([...peek()!.querySelectorAll('.ib-usage-t')].map((time) => time.textContent)).toEqual(['3:40 PM', '', '']);
-  expect([...peek()!.querySelectorAll('.ib-usage-v[data-high]')].map((value) => value.textContent)).toEqual(['92%']);
-  expect(peek()!.textContent).not.toContain('@');
-  expect(peek()!.textContent).not.toContain('other');
-  expect(peek()!.querySelector('input, select, [role="menu"]')).toBeNull();
-});
-
-test.skipIf(!hasDom)('what the peek says with nothing to draw: an API key, no reading, no accounts, a failed read', async () => {
-  const note = () => peek()!.querySelector('.ib-usage-note')?.textContent;
-  const name = () => peek()!.querySelector('.ib-usage-nm')?.textContent;
-  const reopen = async (stdout: string, exit = 0) => {
+test.skipIf(!hasDom)('the row is plain until any account nears a limit, then shows the highest figure; an old reading or a reset since is no warning', async () => {
+  const past = { pct: 97, resetsAt: '2000-01-01T00:00:00+00:00', countdown: null, clock: null };
+  const cases: [Record<string, unknown>[], string | null][] = [
+    [[{ alias: 'quiet', active: true, usage: { fiveHour: limit(89.4), sevenDay: limit(40) } }], null],
+    // Not only the account in use: the overview's point is every account.
+    [[{ alias: 'quiet', active: true, usage: { fiveHour: limit(41) } }, { alias: 'near', usage: { fiveHour: limit(93), sevenDay: limit(96) } }], '96%'],
+    [[{ alias: 'old', active: true, usageAgeSeconds: 7_200, usage: { fiveHour: limit(95) } }], null],
+    [[{ alias: 'reset', active: true, usage: { fiveHour: past } }], null],
+  ];
+  for (const [accounts, shown] of cases) {
+    answer({ stdout: listOf(...accounts) });
+    window.location.hash = '';
+    const el = await openInbox();
+    await firstReadShown();
+    await until(() => accountsRow(el) !== null && (shown === null || figure(el) === shown), 'the Accounts row and its figure');
+    expect(figure(el)).toBe(shown);
+    expect(accountsRow(el)!.getAttribute('aria-label')).toBe(shown ? `Accounts: ${shown.slice(0, -1)} percent used` : null);
     act(() => root?.unmount());
     host?.remove();
-    await call('/api/inbox/accounts'); // The peek's click started a read; the next window's would join it (see beforeEach).
-    answer({ stdout, exit });
-    await openPeek(await openInbox());
-  };
-  answer({ stdout: listOf({ alias: 'build key', active: true, usageStatus: 'api_key' }) });
-  await openPeek(await openInbox());
-  // Pinned on purpose: each state's few words are the owner's rule for this page, and agents must not grow them into sentences.
-  expect(note()).toBe('API key');
-  await reopen(listOf({ alias: 'new', active: true }));
-  expect(note()).toBe('No reading yet');
-  await reopen(listOf());
-  expect(name()).toBe('No accounts yet');
-  await reopen(listOf({ alias: 'saved' }));
-  expect(name()).toBe('No account in use');
-  await reopen('Traceback');
-  expect(name()).toBe('claude-swap gave an unreadable answer.');
+  }
 });
 
-test.skipIf(!hasDom)('the block opens Settings → Accounts and closes the peek', async () => {
+test.skipIf(!hasDom)('nothing is read as the window opens, then every tool once when it is idle; opening the page reads nothing more; only Refresh asks for a fresh read', async () => {
   answer({ stdout: listOf({ alias: 'work', active: true, usage: { fiveHour: limit(41) } }) });
   const el = await openInbox();
-  await openPeek(el);
-  await act(async () => (peek()!.querySelector('[data-usage-block]') as HTMLButtonElement).click());
-  await until(() => stateOf(el) === 'accounts' && peek() === null, 'Settings → Accounts');
-  expect(window.location.hash).toBe('#settings/accounts');
-});
-
-test.skipIf(!hasDom)('the row and the page show one read: opening the peek reads again, and Settings moves the row without a read of its own', async () => {
-  answer({ stdout: listOf({ alias: 'work', active: true, usage: { fiveHour: limit(41) } }) });
-  const el = await openInbox();
-  await firstReadShown();
-  expect(fakeCswapCalls(bin).length).toBe(1);
+  expect([...accountReads, ...usageAsked]).toEqual([]);
+  await until(() => readsAnswered === 1 && usageAsked.length === 2, 'the first read');
   answer({ stdout: listOf({ alias: 'work', active: true, usage: { fiveHour: limit(96) } }) });
-  await openPeek(el);
-  await until(() => figure(el) === '96%', 'the peek to read');
-  expect(fakeCswapCalls(bin).length).toBe(2);
-  await act(async () => (peek()!.querySelector('[data-usage-block]') as HTMLButtonElement).click());
-  await until(() => stateOf(el) === 'accounts' && fakeCswapCalls(bin).length === 3 && !refresh(el).disabled, 'the page read');
-  answer({ stdout: listOf({ alias: 'work', active: true, usage: { fiveHour: limit(12) } }) });
-  act(() => refresh(el).click());
-  await until(() => figure(el) === null && bars(row(el, 1))[0] === '5h 12%', 'Refresh to reach the row');
-  expect(fakeCswapCalls(bin).length).toBe(4);
-  // Only Refresh skips the answer the Inbox keeps.
-  expect(accountReads).toEqual(['/api/inbox/accounts', '/api/inbox/accounts', '/api/inbox/accounts', '/api/inbox/accounts?fresh=1']);
-});
-
-test.skipIf(!hasDom)('Tab past either end of the peek closes it; Tab between its blocks does not', async () => {
-  answer({ stdout: listOf({ alias: 'work', active: true, usage: { fiveHour: limit(41) } }) });
-  linked = [{ id: 'ibx_mini', name: 'Mini', answer: () => farList({ alias: 'far', active: true, usage: { fiveHour: limit(95) } }) }];
-  const el = await openInbox();
-  await openPeek(el);
-  await until(() => nearBlock() !== null, 'the other machine');
-  const tab = (target: Element, shiftKey = false) => act(async () => void target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true })));
-
-  await tab(peek()!.querySelector('[data-usage-block]')!);
-  expect(peek()).not.toBeNull();
-  await tab(nearBlock()!, true);
-  expect(peek()).not.toBeNull();
-  await tab(nearBlock()!);
-  await until(() => peek() === null, 'Tab past the last block');
-
-  await openPeek(el);
-  await tab(peek()!.querySelector('[data-usage-block]')!, true);
-  await until(() => peek() === null, 'Shift+Tab past the first block');
-
-  // Focus on the popup itself, after a click on its padding: it is the first stop going back.
-  await openPeek(el);
-  await tab(peek()!, true);
-  await until(() => peek() === null, 'Shift+Tab from the popup');
-});
-
-test.skipIf(!hasDom)('a far answer that grows an open peek leaves it in place, with focus where it was', async () => {
-  answer({ stdout: listOf({ alias: 'work', active: true, usage: { fiveHour: limit(41) } }) });
-  let letGo = (_read: unknown) => {};
-  linked = [{ id: 'ibx_mini', name: 'Mini', answer: () => new Promise((done) => (letGo = done)) }];
-  const el = await openInbox();
-  await openPeek(el);
-  await until(() => machineReads.length > 0, 'the far read');
-  const popup = peek()!;
-  const block = popup.querySelector('[data-usage-block]') as HTMLButtonElement;
-  await act(async () => block.focus());
-  await act(async () => letGo(farList({ alias: 'far', active: true, usage: { fiveHour: limit(95) } })));
-  await until(() => nearBlock() !== null, 'the machine at 95%');
-  expect(peek()).toBe(popup);
-  expectFocusOn(block, 'the usage block it had');
+  await act(async () => accountsRow(el)!.click());
+  await pause(300);
+  expect([accountReads, usageAsked.length, figure(el)]).toEqual([['/api/inbox/accounts'], 2, null]);
+  const refreshButton = () => overview(el)!.querySelector('[data-ov-refresh]') as HTMLButtonElement;
+  await until(() => !refreshButton().disabled, 'the read to end');
+  await act(async () => refreshButton().click());
+  await until(() => figure(el) === '96%', 'Refresh to reach the row');
+  expect([accountReads, usageAsked.length]).toEqual([['/api/inbox/accounts', '/api/inbox/accounts?fresh=1'], 4]);
 });
 
 /** Linked machines: a `GET accounts/<machine>` answer holding these rows. */
@@ -954,37 +797,6 @@ const farAccount = (row: Record<string, unknown>, i: number) => ({
   ...row,
   ...(row.usage ? { usage: { fiveHour: null, sevenDay: null, scoped: [], ...(row.usage as object) } } : {}),
 });
-const nearBlock = () => document.querySelector('[data-usage-machine]') as HTMLButtonElement | null;
-
-test.skipIf(!hasDom)('the peek shows another machine only at 90% or more, with its name and that limit; the row never moves for it', async () => {
-  answer({ stdout: listOf({ alias: 'work', active: true, usage: { fiveHour: limit(41) } }) });
-  linked = [
-    { id: 'ibx_near', name: 'Mini', answer: () => farList({ alias: 'far', active: true, usage: { fiveHour: limit(41), sevenDay: limit(93) } }) },
-    { id: 'ibx_calm', name: 'Calm', answer: () => farList({ active: true, usage: { fiveHour: limit(89) } }) },
-    { id: 'ibx_old', name: 'Stale', answer: () => farList({ active: true, usageAgeSeconds: 7_200, usage: { fiveHour: limit(99) } }) },
-    { id: 'ibx_expired', name: 'Expired', answer: () => farList({ active: true, usageStatus: 'relogin_required', usage: { fiveHour: limit(99) } }) },
-    { id: 'ibx_spare', name: 'Spare', answer: () => farList({ alias: 'spare', usage: { fiveHour: limit(99) } }) },
-    { id: 'ibx_away', name: 'Away', answer: () => ({ state: 'offline' }) },
-  ];
-  const el = await openInbox();
-  await openPeek(el);
-  await until(() => nearBlock() !== null, 'the machine at 93%');
-  expect([...document.querySelectorAll('[data-usage-machine]')].map((block) => block.textContent)).toEqual(['Miniweek 93%']);
-  expect(nearBlock()!.getAttribute('aria-label')).toBe('Mini, week 93 percent. Open Accounts in Settings.');
-  expect(figure(el)).toBeNull();
-  await act(async () => nearBlock()!.click());
-  await until(() => stateOf(el) === 'accounts' && peek() === null, 'Settings → Accounts');
-});
-
-test.skipIf(!hasDom)('"Login expired" stays in the peek, with another machine at 90% under it', async () => {
-  answer({ stdout: listOf({ alias: 'work', active: true, usageStatus: 'relogin_required', usage: { fiveHour: limit(41) } }) });
-  linked = [{ id: 'ibx_near', name: 'Mini', answer: () => farList({ active: true, usage: { fiveHour: limit(91) } }) }];
-  const el = await openInbox();
-  await openPeek(el);
-  await until(() => nearBlock() !== null, 'the machine at 91%');
-  expect(peek()!.querySelector('.ib-usage-note')?.textContent).toBe('Login expired');
-});
-
 test.skipIf(!hasDom)('one block per machine, this one first, each with its own list; a linked machine reads as its own cswap prints it', async () => {
   answer({ stdout: listOf({ alias: 'work', email: 'w@fake.test', active: true, usage: { fiveHour: limit(41) } }, { alias: 'personal', email: 'p@fake.test', usage: { sevenDay: limit(58) } }) });
   linked = [
@@ -1407,21 +1219,6 @@ test.skipIf(withSwitching)('another login under the same number says so', async 
   await switchTo(el, 3);
   await until(() => switchNote(el)?.getAttribute('data-accounts-switch-failed') === 'renumbered', 'the line');
   expect(switchNote(el)!.querySelector('span')?.textContent).toBe("Couldn't switch to API key. The accounts changed during the switch. The list shows the one in use.");
-});
-
-test.skipIf(withSwitching)('the peek stays read-only: no switch in it, before or after a switch', async () => {
-  writeFakeCswap(bin, { stdout: LIST }, { stdout: SWITCH_OK, listAfter: LIST_AFTER });
-  const el = await open('accounts');
-  await switchTo(el, 1);
-  await until(() => inUseName(el) === 'personal', 'the account now in use');
-  act(() => root?.unmount());
-  host?.remove();
-  window.location.hash = '';
-  const inbox = await openInbox();
-  await openPeek(inbox);
-  expect(shown(peek()!.querySelector('[data-account], [data-accounts-confirm], [role="menu"]'))).toBeNull();
-  expect(peek()!.textContent).not.toContain('Switch');
-  expect(peek()!.textContent).toContain('personal');
 });
 
 test.skipIf(withSwitching)("a later read answers the switch's line: Refresh clears \"Still switching\" once it shows the account in use, and a \"Couldn't switch\" too", async () => {

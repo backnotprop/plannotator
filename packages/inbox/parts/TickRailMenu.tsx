@@ -10,10 +10,11 @@
  *
  * A right-click anywhere else in the thread keeps what it does today: a message's own menu, or the browser's.
  */
-import { useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import { Icon } from '../icons';
 import { setTickRailShown, TICK_RAIL_WORDS, useThreadHasRail, useTickRailShown } from '../thread/tickRailPref';
+import { closeTickRailTip } from '../thread/tickRailTip';
 
 /** A touch (or a long press a tablet turns into `contextmenu`) never opens the menu. */
 const TOUCH_WINDOW_MS = 1500;
@@ -28,8 +29,8 @@ export interface TickRailMenuState {
   portal: HTMLElement | null;
 }
 
-/** The rail's `contextmenu` and where the menu opens. `onOpen`: the tip (if up) is answered as kept. */
-export function useTickRailMenu(nav: RefObject<HTMLElement | null>, onOpen: () => void): TickRailMenuState {
+/** The rail's `contextmenu` and where the menu opens. */
+export function useTickRailMenu(nav: RefObject<HTMLElement | null>): TickRailMenuState {
   const [open, setOpen] = useState<TickRailMenuState['open']>(null);
   const [portal, setPortal] = useState<HTMLElement | null>(null);
   const touched = useRef(0);
@@ -51,7 +52,6 @@ export function useTickRailMenu(nav: RefObject<HTMLElement | null>, onOpen: () =
       const rect = keyboard ? (focused ?? target ?? nav.current)?.getBoundingClientRect() : null;
       const x = rect ? rect.left : event.clientX;
       const y = rect ? rect.top + rect.height / 2 : event.clientY;
-      onOpen();
       setOpen({ anchor: { getBoundingClientRect: () => new DOMRect(x, y, 0, 0) }, opener: focused ?? target });
     },
   };
@@ -87,10 +87,14 @@ export function TickRailMenu({ menu, nav }: { menu: TickRailMenuState; nav: RefO
   );
 }
 
-/** The thread's ⋯ menu: Hide or Show, only on a thread whose rail has ticks to show (a computer, nothing beside it). */
+/**
+ * The thread's ⋯ menu: Hide or Show, only on a thread whose rail has ticks to show (a computer, nothing beside it).
+ * Drawn as the menu opens, by a click or the keyboard: the one-time pointer at ⋯ (thread/tickRailTip.ts) has done its work.
+ */
 export function TickRailMenuItem({ threadId }: { threadId: string }) {
   const has = useThreadHasRail(threadId);
   const shown = useTickRailShown();
+  useEffect(closeTickRailTip, []);
   if (!has) return null;
   const label = shown ? TICK_RAIL_WORDS.hide : TICK_RAIL_WORDS.show;
   return (

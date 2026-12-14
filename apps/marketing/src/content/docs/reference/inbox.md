@@ -348,7 +348,7 @@ claude mcp add --scope user plannotator-inbox -- plannotator inbox mcp
 codex mcp add plannotator-inbox -- plannotator inbox mcp
 ```
 
-The Inbox's first-run screen and **Settings** give the exact command or install link for each client, with the absolute path of your `plannotator` binary filled in. The list covers Claude Code, the Claude app, Codex, Cursor, VS Code, Windsurf / Devin, Gemini CLI, Qwen Code, Goose, Amp, Cline, Pi, OpenCode, Zed, Kiro, Muse Code, JetBrains, and any other MCP client. Apps started from the Dock may not see your shell's `PATH`, which is why the commands use the full path.
+The Inbox's first-run screen and **Settings** give the exact command or install link for each client, with the absolute path of your `plannotator` binary filled in. The list covers Claude Code, the Claude app, Codex, Cursor, VS Code, Windsurf / Devin, Gemini CLI, Qwen Code, Goose, Amp, Cline, Pi, OpenCode, Zed, Kiro, Grok Build, Muse Code, JetBrains, and any other MCP client. Apps started from the Dock may not see your shell's `PATH`, which is why the commands use the full path.
 
 **Codex** needs no plugin: with Codex 0.149 or later, connected through `plannotator inbox mcp`, your reply arrives in the Codex thread that asked as a new turn by itself (in the TUI, the Codex app and the IDE extension; a one-shot `codex exec` run is not woken: your reply stays in the Inbox, and a later run can read it). The Inbox puts it there with `codex queue`: an idle thread starts the turn within about a second, a busy one gets it when its current turn ends (never in the middle of one), and a thread whose Codex is closed gets it when you resume it. The Inbox finds `codex` on its `PATH`, else the ChatGPT or Codex app's own Codex. While it queues, your reply is an argument of the `codex queue` command, so for that moment it shows in the process list. The line under your reply says "Queued for Codex; it gets this as its next turn." until the thread's next turn uses the Inbox; there is no **Send now** for Codex. If Codex does not know the thread (it was deleted, or Codex uses another `CODEX_HOME` than the Inbox), the reply is saved for the next agent, as for a session that has ended. If handing it to Codex took too long (30 seconds), the Inbox does not try again, so it never arrives twice, and the line says the reply is saved for the agent's next read. If the Inbox finds no `codex` at all, the reply waits, and goes the next time something happens in the Inbox once a Codex is there.
 
@@ -384,7 +384,7 @@ No tool answers, approves or sends anything for you.
 
 ## Cloud agents
 
-An agent that runs somewhere else: a Claude Code routine, Grok Bot, Muse, a Hermes Agent or OpenClaw server, or any agent with a webhook (Other). It posts to this Inbox and reads your replies. Each one posts under its own name and can read and write across this Inbox.
+An agent that runs somewhere else: a Claude Code routine, Grok Bot, Muse, a Hermes Agent or OpenClaw server, Devin, or any agent with a webhook (Other). It posts to this Inbox and reads your replies. Each one posts under its own name and can read and write across this Inbox.
 
 To pair one, open **Settings → Cloud agents** and press **Pair a cloud agent**. Pick its kind and a name, then send it the message Plannotator shows you. It sets itself up. A Claude Code routine gets three short pieces for its settings instead.
 
@@ -392,7 +392,7 @@ To pair one, open **Settings → Cloud agents** and press **Pair a cloud agent**
 - **It hears back when you reply.** With a wake address, your computer starts it within a minute of your reply. Without one, it reads your reply when it next checks. A wake goes straight from your computer to the agent's own service, such as Anthropic for a Claude Code routine or xAI for Grok Bot, and carries your reply's words there. It does not pass through the relay.
 - **Settings has no Cloud agents** until this computer has reached the relay. Check that the computer is online and open Settings again.
 
-Grok Bot and Muse by Meta have their own setup pages: [Grok Bot](/inbox/agents/grok-bot/) and [Muse by Meta](/inbox/agents/muse/).
+Grok Bot, Muse by Meta and Devin have their own setup pages: [Grok Bot](/inbox/agents/grok-bot/), [Muse by Meta](/inbox/agents/muse/) and [Devin](/inbox/agents/devin/). For any other agent, [Any cloud agent](/inbox/agents/any-cloud-agent/) shows the wake request your webhook gets.
 
 ## Over your tailnet
 

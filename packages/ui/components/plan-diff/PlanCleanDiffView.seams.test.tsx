@@ -12,8 +12,10 @@ import React from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { PlanCleanDiffView, type PlanDiffBlockRenderer } from './PlanCleanDiffView';
+import { PlanDiffViewer } from './PlanDiffViewer';
 import { computePlanDiff } from '../../utils/planDiffEngine';
 import { ImageResolverContext } from '../ImageResolverContext';
+import { resetImageSrcResolver, setImageSrcResolver } from '../ImageThumbnail';
 import { LocalLinkContext, LocalLinkMatchContext } from '../LocalLinkContext';
 
 const hasDom = typeof document !== 'undefined';
@@ -138,12 +140,12 @@ describe.if(hasDom)('PlanCleanDiffView seams (DOM)', () => {
     expect(el.querySelector('.plan-diff-unchanged')!.className).toBe('plan-diff-unchanged opacity-80');
   });
 
-  test('a host’s image and link rules reach the diff; without them, images and links render as before', async () => {
+  test('a host’s image and link rules reach the diff; without them, links render as before', async () => {
     const changed = 'Intro.\n\n![shot](https://img.example/a.png) [spec](docs/spec.md) [mail](mailto:a@example.com) [site](https://example.com/)\n';
     const { blocks } = computePlanDiff('Intro.\n', changed);
     const plain = await render(<PlanCleanDiffView blocks={blocks} wordLevel={false} />);
     const plainHrefs = Array.from(plain.querySelectorAll('a[href]')).map((a) => a.getAttribute('href'));
-    expect(plainHrefs).toEqual(['https://img.example/a.png', 'docs/spec.md', 'mailto:a@example.com', 'https://example.com/']);
+    expect(plainHrefs).toEqual(['docs/spec.md', 'mailto:a@example.com', 'https://example.com/']);
 
     const ruled = await render(
       <ImageResolverContext.Provider value={(src) => ({ kind: 'unavailable', title: src })}>
@@ -158,5 +160,49 @@ describe.if(hasDom)('PlanCleanDiffView seams (DOM)', () => {
     expect(ruled.querySelector('[data-image-unavailable]')!.textContent).toBe('shot');
     expect(Array.from(ruled.querySelectorAll('a[href]')).map((a) => a.getAttribute('href'))).toEqual(['https://example.com/']);
     expect(Array.from(ruled.querySelectorAll('[data-local-link="unavailable"]')).map((s) => s.textContent)).toEqual(['spec', 'mail']);
+  });
+
+  test('images draw through the image URL seam in both modes, a changed one as old and new images', async () => {
+    setImageSrcResolver((path, base) => `/host/${base}/${path}`);
+    try {
+      const unchangedAndAdded = computePlanDiff('![kept](a.png)\n', '![kept](a.png)\n\n![added](b.png)\n').blocks;
+      const changed = computePlanDiff('Intro.\n\n![shot](old.png)\n', 'Intro.\n\n![shot](new.png)\n').blocks;
+      for (const wordLevel of [true, false]) {
+        for (const blocks of [unchangedAndAdded, changed]) {
+          const el = await render(<PlanCleanDiffView blocks={blocks} wordLevel={wordLevel} imageBaseDir="docs" />);
+          expect(el.textContent).not.toContain('!');
+          expect(el.querySelector('a')).toBeNull();
+        }
+      }
+      const added = await render(<PlanCleanDiffView blocks={unchangedAndAdded} imageBaseDir="docs" />);
+      expect(Array.from(added.querySelectorAll('img')).map((img) => img.getAttribute('src'))).toEqual(['/host/docs/a.png', '/host/docs/b.png']);
+      const inline = await render(<PlanCleanDiffView blocks={changed} imageBaseDir="docs" />);
+      expect(inline.querySelector('del img')!.getAttribute('src')).toBe('/host/docs/old.png');
+      expect(inline.querySelector('ins img')!.getAttribute('src')).toBe('/host/docs/new.png');
+      // A mark that holds only an image drops its own tint (it would draw slivers around the block image); a word mark keeps it.
+      expect(inline.querySelectorAll('del.plan-diff-word-image img, ins.plan-diff-word-image img')).toHaveLength(2);
+      const words = await render(<PlanCleanDiffView blocks={computePlanDiff('Ship it today.\n', 'Ship it tomorrow.\n').blocks} />);
+      expect(words.querySelectorAll('ins, del').length).toBeGreaterThan(0);
+      expect(words.querySelector('.plan-diff-word-image')).toBeNull();
+    } finally {
+      resetImageSrcResolver();
+    }
+  });
+
+  test('the Rendered mode sends an unchanged mermaid fence down the diagram path; a changed one and Classic keep the source', async () => {
+    const fence = (body: string) => '```mermaid\n' + body + '\n```\n';
+    const { blocks, stats } = computePlanDiff(
+      `${fence('flowchart LR\n  A --> B')}\nOld step.\n\n${fence('flowchart LR\n  C --> D')}`,
+      `${fence('flowchart LR\n  A --> B')}\nNew step.\n\n${fence('flowchart LR\n  C --> E')}`,
+    );
+    const viewer = (diffMode: 'clean' | 'classic') => (
+      <PlanDiffViewer diffBlocks={blocks} diffStats={stats} diffMode={diffMode} onDiffModeChange={() => {}} onPlanDiffToggle={() => {}} />
+    );
+    const rendered = await render(viewer('clean'));
+    expect(rendered.querySelectorAll('[data-diagram-block="mermaid"]').length).toBe(1);
+    expect(rendered.querySelector('.plan-diff-unchanged [data-diagram-block="mermaid"]')).not.toBeNull();
+    expect(rendered.querySelector('.plan-diff-added code')!.textContent).toContain('C --> E');
+    const classic = await render(viewer('classic'));
+    expect(classic.querySelector('[data-diagram-block]')).toBeNull();
   });
 });

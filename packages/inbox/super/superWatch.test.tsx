@@ -95,10 +95,13 @@ test.skipIf(!hasDom)('GitHub offers the schedule beside its kinds; a kind ticked
   await click($('[data-super-every="10"]'));
   expect($('[data-super-add-repo]')).toBeNull();
   expect($('[data-super-bring="watch"]')).not.toBeNull();
+  // A watch is one rolling thread: Group into is not offered.
+  expect($('[data-super-value="group"]')).toBeNull();
   await click($('[data-super-value="listen"]'));
   await click($('[data-super-reason="mention"]'));
   expect($('[data-super-bring="watch"]')).toBeNull();
   expect($('[data-super-add-repo]')).not.toBeNull();
+  expect($('[data-super-value="group"]')).not.toBeNull();
   expect($('[data-super-try]')).not.toBeNull();
 });
 

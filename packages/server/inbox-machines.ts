@@ -45,6 +45,7 @@ import { createMachineAgentRead, FAR_READ_REFUSALS } from "./inbox-machine-agent
 import { inboxFarReaderName, inboxMachineRecordName } from "./inbox-sent-from-reader";
 import { createMachineAgentFind } from "./inbox-machine-agent-find";
 import { INBOX_RUN_WINDOW_ONLY_BODY } from "./inbox-run-routes";
+import { doorFieldOutside, doorRouteOf } from "./inbox-devices";
 import { doorWrite, forwardsNow, InboxOutbox, MACHINE_WINDOW_HEADER, OUTBOX_MAX_BODY_BYTES, routeThread, writeOfThread, type OutboxEntry } from "./inbox-outbox";
 import { windowOutboxFiles, type OutboxFile } from "./inbox-outbox-files";
 import { foldCanvasSave } from "./inbox-canvas-fold";
@@ -1270,6 +1271,11 @@ export function createInboxMachines(context: InboxMachinesContext) {
     // it (inbox-reply-drafts.ts `follows`): it is a compare-and-set, so it never writes over newer words.
     const earlierRun = !!draftWrite && !draftWrite[2] && typeof body.serverSession === "string" && (context.follows ?? []).includes(body.serverSession);
     if (!earlierRun && checkServerSession(body, context.serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+    // The fields that computer's door takes (`takes`): a write with another is refused at the press, never held to be refused there.
+    const door = doorRouteOf("POST", route, true);
+    const { serverSession: _session, ...fields } = body;
+    const outside = door?.entry.takes ? doorFieldOutside(door.entry, fields) : null;
+    if (outside) return json({ error: `${outside.field}: not taken there; only ${outside.taken.join(", ")}.`, code: "validation_error", field: outside.field }, 422);
     // A press in this Inbox's window (its own Origin and this run's page session), said to the other machine with the
     // write: it answers a permission prompt, or starts, stops or trusts an agent there, only for one (remote launch).
     // An agent's or a script's bare call is still the owner's for every other write, as before.

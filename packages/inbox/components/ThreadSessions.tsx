@@ -97,7 +97,8 @@ export function ThreadSessions({ sessions, phone = false, agentFilter = null, on
   if (sessions.length < 2) return null;
   const count = `${sessions.length} sessions`;
   const pile = pileSessions(looks);
-  const mark = (i: number) => <HostMark key={sessions[i]!.session} host={sessions[i]!.host} agent={sessions[i]!.session} />;
+  // Its line says each session's name and state: no tooltip on a mark.
+  const mark = (i: number) => <HostMark key={sessions[i]!.session} host={sessions[i]!.host} agent={sessions[i]!.session} tip={false} />;
 
   const enter = (e: PointerEvent) => {
     if (e.pointerType === 'mouse' && !open) setOpen('hover');

@@ -19,6 +19,7 @@ import { agentsGroupKey, useAgentOrderHold, useHeldAgentOrder } from './heldOrde
 import { AGENT_NEW_MESSAGE_LABEL, agentTakesNewMessage } from './agentNewMessage';
 import { useMachineFolds } from './machineFolds';
 import { MachineFold } from './MachineFold';
+import { chatAgentIs, useCoordinators } from '../coordinator/coordinatorStore';
 
 /**
  * The sidebar's Agents section (approval "inbox-agents-section", and the owner's rulings of 2026-11-09), in place
@@ -406,7 +407,13 @@ function RexShowNote({ session }: { session: string }) {
 }
 
 export function AgentsSection(props: AgentsSectionProps) {
-  const groupsRead = useInboxAgents();
+  const read = useInboxAgents();
+  // A coordinator's agent has its row under Coordinators.
+  const { live } = useCoordinators();
+  const groupsRead = useMemo(
+    () => (read && live.length ? read.map((group) => ({ ...group, agents: group.agents.filter((agent) => !live.some((c) => chatAgentIs(c, agent))) })) : read),
+    [read, live],
+  );
   const statusOn = useAgentStatusOn();
   // The pointer on the list holds its order (heldOrder.ts): no row moves under a click.
   const { hold, ...holdHandlers } = useAgentOrderHold();
@@ -500,17 +507,20 @@ export function AgentsSection(props: AgentsSectionProps) {
           const notice = machine && props.onMachineUpdate ? machineNotice(machine) : null;
           // Each row as its machine has it: the group's, else (the cloud agents') the machine it is paired to.
           const rowMachine = (entry: AgentEntry) => (group.cloud ? (props.machines.all.find((view) => view.id === entry.machine) ?? null) : machine);
-          const foldable = captions && !!machine;
-          const folded = foldable && folds.folded(machine.id);
-          const rowsId = `${props.bodyId}-${agentsGroupKey(group)}`;
+          // A machine's fold, and the cloud agents' (key `cloud`): the same fold, kept the same way.
+          const foldKey = agentsGroupKey(group);
+          const foldable = group.cloud === true || (captions && !!machine);
+          const folded = foldable && folds.folded(foldKey);
+          const rowsId = `${props.bodyId}-${foldKey}`;
           return (
-            <div key={agentsGroupKey(group)} className="ib-agents-group" data-agents-machine={machine?.id ?? ''} data-agents-cloud={group.cloud ? '' : undefined}>
-              {/* Cloud agents: their own caption whenever they show, plain words (no machine to filter by). */}
+            <div key={foldKey} className="ib-agents-group" data-agents-machine={machine?.id ?? ''} data-agents-cloud={group.cloud ? '' : undefined}>
+              {/* Cloud agents: their own caption whenever they show, plain words (no machine to filter by), with a fold. */}
               {group.cloud && (
-                <div className="ib-mside ib-agents-cap">
+                <div className="ib-mside ib-agents-cap" data-folds="">
                   <div className="ib-proj ib-proj-quiet">
                     <span className="ib-name">Cloud agents</span>
                   </div>
+                  <MachineFold foldKey={foldKey} label="Cloud agents" open={!folded} count={rows.length} controls={rowsId} onToggle={() => folds.toggle(foldKey)} />
                 </div>
               )}
               {machine && captions && (
@@ -532,7 +542,7 @@ export function AgentsSection(props: AgentsSectionProps) {
                   </Tip>
                   {notice && <MachineSidebarWord notice={notice} name={machine.name} onPress={props.pick(() => props.onMachineUpdate?.(machine.id))} />}
                   {/* Folding is not navigation: the phone sheet stays open, as for a section's heading. */}
-                  <MachineFold machineId={machine.id} name={machine.name} open={!folded} count={rows.length} controls={rowsId} onToggle={() => folds.toggle(machine.id)} />
+                  <MachineFold foldKey={foldKey} label={`Agents on ${machine.name}`} open={!folded} count={rows.length} controls={rowsId} onToggle={() => folds.toggle(foldKey)} />
                 </div>
               )}
               <div className="ib-agents-rows" id={foldable ? rowsId : undefined} data-folded={folded ? '' : undefined}>

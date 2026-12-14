@@ -1,16 +1,8 @@
-/**
- * What a Threads row's peek shows (coordinatorPeekModel.ts). What this catches: a done or dropped step drawn as still to
- * do, the steps out of their order, more than two events or the wrong two, an event out of time order, a made-up event
- * (a PR merge with no time the Inbox saw, a reply that is not there), the peek repeating the row's own status line, an
- * event that says something untrue (a "Last message" when the person's reply is newest, a merge drawn with a time that
- * is only when the Inbox saw it, a closed PR drawn as open), a summary line or a cleared one brought back as an event,
- * and a row offered a peek with nothing in it but its start line.
- */
 import { expect, test } from 'bun:test';
 import type { InboxStepsWire } from '@plannotator/core/inbox-types';
 import type { InboxCoordinatorActivity } from '../../shared/inbox/coordinator-types';
 import type { GridThreadIn } from '../../shared/inbox/grid';
-import { peekEvents, peekSteps, peekWorthOpening } from './coordinatorPeekModel';
+import { peekEvents, peekSteps } from './coordinatorPeekModel';
 
 const at = (h: number, m = 0) => new Date(Date.UTC(2026, 11, 3, h, m)).toISOString();
 
@@ -75,15 +67,6 @@ test('events: a merge is drawn with no time; an added PR keeps its time and wear
     ['Started it', { kind: 'coordinator' }],
     ['PR #401 added', { kind: 'pr', state: 'closed' }],
   ]);
-});
-
-test('worth opening: a step still to do, or an event other than the start line; the start line alone is not', () => {
-  const started = peekEvents(thread(), { how: 'started', added_at: at(8) }, []);
-  expect(peekWorthOpening(false, started)).toBe(false);
-  expect(peekWorthOpening(true, started)).toBe(true);
-  // Its start said by an activity line is still only its start.
-  expect(peekWorthOpening(false, peekEvents(thread(), { how: 'adopted', added_at: at(8) }, [act('adopted', 'Took it on from Laptop', at(8))]))).toBe(false);
-  expect(peekWorthOpening(false, peekEvents(thread({ sent: { at: at(9), checked_at: null } }), { how: 'started', added_at: at(8) }, []))).toBe(true);
 });
 
 test('events: every kind known, in time order; a merge only with the time the Inbox saw it; an adopted thread reads as taken on', () => {

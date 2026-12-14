@@ -988,6 +988,29 @@ ${SANDBOX_SHIM_SCRIPT}
       }
     }
 
+    else if (type === PREFIX + 'set-marker-states') {
+      var rawStates = e.data.states;
+      var nextStates = null;
+      if (rawStates && typeof rawStates === 'object') {
+        nextStates = new Map();
+        var stateIds = Object.keys(rawStates).slice(0, MAX_SYNC_ANNOTATIONS);
+        for (var stateIndex = 0; stateIndex < stateIds.length; stateIndex++) {
+          var stateId = stateIds[stateIndex];
+          var stateValue = rawStates[stateId];
+          if (stateId.length > 256 || (stateValue !== 'selected' && stateValue !== 'resolved')) continue;
+          nextStates.set(stateId, stateValue);
+        }
+      }
+      markerStates = nextStates;
+      renderAnnotationOverlay();
+    }
+
+    else if (type === PREFIX + 'set-marker-layout') {
+      markerLayoutOn = e.data.active === true;
+      lastMarkerLayoutKey = '';
+      renderAnnotationOverlay();
+    }
+
     else if (type === PREFIX + 'find-and-mark') {
       // The host's word that this document is the one the comment was made on (structural anchors).
       if (e.data.structural === true) structuralAnchors = true;
@@ -1852,6 +1875,14 @@ ${SANDBOX_SHIM_SCRIPT}
   // top edge, above it, at the clicked x, so it never covers a small element
   // (a chart's bar). Where that is not shown, the clicked point, as always.
   var markersAbove = false;
+  // The host's look per comment (set-marker-states: 'selected' or 'resolved'):
+  // a selected comment's element keeps a ring while it stays selected.
+  var markerStates = null;
+  var MARKER_RING_GAP = 4;
+  // The host asked where the markers are (set-marker-layout): posted after a
+  // pass whose positions changed.
+  var markerLayoutOn = false;
+  var lastMarkerLayoutKey = '';
   var MAX_HIGHLIGHT_RECTS = 48;    // highlight rects drawn per range target
   var MAX_SYNC_ANNOTATIONS = 512;  // parent-synced numbering entries
 
@@ -1868,8 +1899,13 @@ ${SANDBOX_SHIM_SCRIPT}
     '.pn-marker { position: fixed; width: 25px; height: 25px; border: 0; padding: 0; margin: 0; background: transparent; transform: translate(-50%, -50%); pointer-events: auto; cursor: pointer; display: flex; align-items: center; justify-content: center; animation: pn-marker-in 0.2s ease-out both; }',
     '.pn-marker[data-selected="true"] { transform: translate(-50%, -50%) scale(1.08); }',
     '.pn-marker-icon { pointer-events: none; display: block; position: absolute; top: 0; left: 0; width: 100%; height: 100%; filter: drop-shadow(0 1px 3px rgba(0,0,0,.3)); }',
-    '.pn-marker-icon path { fill: var(--pn-accent, #d97757); stroke: #fff; stroke-width: 1.65; }',
-    '.pn-marker-num { pointer-events: none; position: relative; transform: translate(-0.5px, -1.5px); color: #fff; font: 700 10px/1 system-ui, -apple-system, sans-serif; user-select: none; }',
+    '.pn-marker-icon path { fill: var(--pn-marker, var(--pn-accent, #d97757)); stroke: #fff; stroke-width: 1.65; }',
+    '.pn-marker-num { pointer-events: none; position: relative; transform: translate(-0.5px, -1.5px); color: var(--pn-marker-ink, #fff); font: 700 10px/1 system-ui, -apple-system, sans-serif; user-select: none; }',
+    '.pn-marker[data-state="selected"] .pn-marker-icon path { fill: var(--pn-marker-selected, var(--pn-focus-highlight, #4493f8)); }',
+    '.pn-marker[data-state="selected"] .pn-marker-num { color: var(--pn-marker-selected-ink, #fff); }',
+    '.pn-marker[data-state="resolved"] .pn-marker-icon path { fill: var(--pn-marker-resolved, #8a8a8a); }',
+    '.pn-marker[data-state="resolved"] .pn-marker-num { color: var(--pn-marker-resolved-ink, #fff); }',
+    '.pn-hl-ring { border: 2px solid var(--pn-marker-selected, var(--pn-focus-highlight, #4493f8)); border-radius: 8px; }',
     '@keyframes pn-marker-in { from { opacity: 0; } to { opacity: 1; } }',
     '@media (prefers-reduced-motion: reduce) { .pn-marker { animation: none; } }',
     ':host([data-pn-hittest]) .pn-marker, [data-plannotator-overlay-host][data-pn-hittest] .pn-marker { pointer-events: none !important; }',
@@ -3233,6 +3269,9 @@ ${SANDBOX_SHIM_SCRIPT}
       btn.style.left = marker.x + 'px';
       btn.style.top = marker.y + 'px';
       btn.setAttribute('data-selected', focusedAnnotationId === marker.id ? 'true' : 'false');
+      var markerState = markerStates ? markerStates.get(marker.id) : null;
+      if (markerState) btn.setAttribute('data-state', markerState);
+      else btn.removeAttribute('data-state');
       btn.setAttribute('aria-label', 'Comment ' + marker.number);
       var num = btn.querySelector('.pn-marker-num');
       if (num) num.textContent = String(marker.number);
@@ -3245,6 +3284,27 @@ ${SANDBOX_SHIM_SCRIPT}
     });
   }
 
+  // Each comment's first shown marker and the selected comment's box, in
+  // this window's pixels; posted only when they change.
+  function emitMarkerLayout(markers, selectedBox) {
+    if (!markerLayoutOn) return;
+    var placed = [];
+    var seenIds = new Set();
+    for (var i = 0; i < markers.length && placed.length < MAX_SYNC_ANNOTATIONS; i++) {
+      var m = markers[i];
+      if (m.hidden || seenIds.has(m.id)) continue;
+      seenIds.add(m.id);
+      placed.push([m.id, Math.round(m.x * 100) / 100, Math.round(m.y * 100) / 100]);
+    }
+    var selected = selectedBox
+      ? { left: selectedBox.left, top: selectedBox.top, width: rectRight(selectedBox) - selectedBox.left, height: rectBottom(selectedBox) - selectedBox.top }
+      : null;
+    var key = JSON.stringify([placed, selected]);
+    if (key === lastMarkerLayoutKey) return;
+    lastMarkerLayoutKey = key;
+    postToParent({ type: PREFIX + 'marker-layout', markers: placed, selected: selected });
+  }
+
   function renderAnnotationOverlay() {
     var hasDraftRange = !!(pendingSelection && pendingRange);
     if (!annRecords.length && !hasDraftRange && !overlayHostEl) {
@@ -3252,6 +3312,7 @@ ${SANDBOX_SHIM_SCRIPT}
       // a session whose only annotations failed to restore never builds the
       // overlay host, and silence here would hide exactly that case.
       emitUnanchored([]);
+      emitMarkerLayout([], null);
       return;
     }
     ensureOverlayHost();
@@ -3259,6 +3320,7 @@ ${SANDBOX_SHIM_SCRIPT}
     queuedHighlights.length = 0;
     var unanchoredThisPass = [];
     var markers = [];
+    var selectedBox = null;
     // Fallback numbering by first-seen registration order — used only until
     // the parent's ordered sync arrives. Numbering NEVER derives from target
     // count: every target of one annotation shares one number.
@@ -3289,6 +3351,7 @@ ${SANDBOX_SHIM_SCRIPT}
         ? annNumbers.get(record.id)
         : fallbackNumbers.get(record.id);
       var focused = focusedAnnotationId === record.id;
+      var held = !!markerStates && markerStates.get(record.id) === 'selected';
       // One PLACED marker per resolved element per record: two anchors of
       // one annotation re-resolving to the same element must not render two
       // coincident same-number markers that then spread apart. Dedup runs
@@ -3321,10 +3384,19 @@ ${SANDBOX_SHIM_SCRIPT}
             : (markersAbove && markerViewportPoint(visibleRect, markerX, rect.top - MARKER_ABOVE_LIFT))
               || markerViewportPoint(visibleRect, markerX, rect.top + point.y * (rect.height || 0));
           if (placed && seenRecordElements.indexOf(el) >= 0) placed = null;
+          if (held && !selectedBox && visibleRect) selectedBox = rect;
           if (placed) {
             seenRecordElements.push(el);
             markers.push({ key: markerKey, id: record.id, number: number, x: placed.x, y: placed.y });
-            if (focused) {
+            if (held) {
+              var ringRect = clipRect({
+                left: rect.left - MARKER_RING_GAP,
+                top: rect.top - MARKER_RING_GAP,
+                width: (rect.width || 0) + MARKER_RING_GAP * 2,
+                height: (rect.height || 0) + MARKER_RING_GAP * 2
+              }, clipBoundsFor(el));
+              if (ringRect) takeHighlightRect('pn-hl-ring', ringRect, '');
+            } else if (focused) {
               // The focus flash is a painted rect too: clip-test it like
               // every other highlight so it never flashes over content
               // outside the target's scroll container.
@@ -3348,13 +3420,14 @@ ${SANDBOX_SHIM_SCRIPT}
             }
           }
           var geometry = rangeVisualGeometry(target.range);
+          if (held && !selectedBox && geometry.vis) selectedBox = geometry.vis;
           for (var rectIndex = 0; rectIndex < geometry.paint.length; rectIndex++) {
             takeHighlightRect(
               record.annType === 'deletion' ? 'pn-hl-deletion' : 'pn-hl-comment',
               geometry.paint[rectIndex],
               record.id
             );
-            if (focused) takeHighlightRect('pn-hl-focus', geometry.paint[rectIndex], record.id);
+            if (focused || held) takeHighlightRect('pn-hl-focus', geometry.paint[rectIndex], record.id);
           }
           if (!target.markerless) {
             var rangePlaced = null;
@@ -3393,6 +3466,7 @@ ${SANDBOX_SHIM_SCRIPT}
     // record.
     flushQueuedHighlights();
     placeMarkers(markers);
+    emitMarkerLayout(markers, selectedBox);
     // Budget-starved passes reschedule below and may still revive targets,
     // so only a complete pass may update the unanchored report.
     if (!deadSearchSkipped) emitUnanchored(unanchoredThisPass);

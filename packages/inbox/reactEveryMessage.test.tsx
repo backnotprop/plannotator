@@ -134,6 +134,7 @@ async function render(t: InboxThread, extra: { phone?: boolean } = {}) {
 }
 
 const face = (id: string) => document.querySelector<HTMLButtonElement>(`[data-react-face="${id}"]`);
+const slot = (id: string) => document.querySelector(`[data-react-face-slot="${id}"]`);
 const article = (id: string) => document.querySelector<HTMLElement>(`[data-message-article="${id}"]`)!;
 const menu = () => document.querySelector<HTMLElement>('[data-message-menu][data-context]');
 
@@ -163,6 +164,13 @@ test.skipIf(!hasDom)('every open agent message has a face, an earlier one too; t
   expect(face(M2)).toBeNull();
   // Not a tab stop: the keyboard reaches reactions through ⋯.
   expect(face(M3)!.tabIndex).toBe(-1);
+});
+
+test.skipIf(!hasDom)('an open message of the person keeps the face’s place empty in its head, so the heads’ times line up', async () => {
+  await render(sample([message(M6, { kind: 'person' }, 'Ship it.', 5)]));
+  await until(() => !!article(M6).querySelector('[data-open-head]'), 'the person’s open head');
+  expect(face(M6)).toBeNull();
+  expect(article(M6).querySelector(`[data-react-face-slot="${M6}"]`)).not.toBeNull();
 });
 
 test.skipIf(!hasDom)('the pointer on an earlier message’s face opens it into the emoji; 🎉 reacts on that message', async () => {
@@ -394,6 +402,8 @@ test.skipIf(!hasDom)('while a question waits and no saved emoji has a skill: no 
   await render(sample([asking()]));
   expect(face(M3)).toBeNull();
   expect(face(M4)).toBeNull();
+  expect(slot(M3)).not.toBeNull();
+  expect(slot(M4)).not.toBeNull();
   await rightClick(article(M4).querySelector('.ib-msg')!);
   await until(() => !!menu(), 'the message menu');
   expect(menu()!.querySelector('[data-menu-reactions]')).toBeNull();
@@ -424,6 +434,7 @@ test.skipIf(!hasDom)('a phone, as it ships (`PHONE_HOLD.opensSheet` false): a ho
 test.skipIf(!hasDom)('a phone (no face): “All reactions” in an earlier message’s ⋯ opens the tray, and its emoji reacts on that message', async () => {
   await render(sample(), { phone: true });
   expect(face(M3)).toBeNull();
+  expect(document.querySelector('[data-react-face-slot]')).toBeNull();
   const more = () => document.querySelector<HTMLButtonElement>(`[data-message-more="${M3}"]`);
   await act(async () => more()!.click());
   await until(() => !!document.querySelector(`[data-message-menu="${M3}"] [data-menu-reaction="all"]`), 'the message’s sheet');

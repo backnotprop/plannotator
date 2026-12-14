@@ -59,7 +59,7 @@ export function ReviewAction({ link, onOpen }: { link: PullReviewLink; onOpen: (
       {agent && (
         <Tip content={`with ${agent.name}`}>
           <span className="ib-prpa-agent" aria-hidden="true" data-pr-review-agent={agent.host ?? ''}>
-            <HostMark host={agent.host} agent={agent.session} />
+            <HostMark host={agent.host} agent={agent.session} tip={false} />
           </span>
         </Tip>
       )}

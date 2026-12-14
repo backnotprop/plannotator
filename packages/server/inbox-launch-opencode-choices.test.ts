@@ -40,6 +40,11 @@ const here = (name) => path.join(__dirname, name);
 fs.appendFileSync(here("calls.log"), JSON.stringify({ cwd: process.cwd(), args }) + "\n");
 if (args[0] === "--version") { process.stdout.write("opencode v2.2.7\n"); process.exit(0); }
 const mode = fs.existsSync(here("mode")) ? fs.readFileSync(here("mode"), "utf8").trim() : "good";
+if (args.includes("--standalone") && args.includes("/api/experimental/usage/limits")) {
+  fs.writeFileSync(here("usage-env-names.json"), JSON.stringify(Object.keys(process.env)));
+  process.stdout.write(JSON.stringify({ location: { directory: process.cwd() }, data: null }));
+  process.exit(0);
+}
 if (args.includes("--standalone") && args.includes("api")) {
   process.stdout.write(JSON.stringify({ location: { directory: process.cwd() }, data: args.includes("/api/model/default") ? null : [] }));
   process.exit(0);
@@ -226,6 +231,33 @@ const zen = [
 const local = { providerID: "ollama", id: "qwen2.5-coder:32b" };
 /** A gateway provider's catalog (Vercel's AI Gateway, OpenRouter): hundreds of models. */
 const gateway = Array.from({ length: 400 }, (_, n) => ({ providerID: "vercel", id: `vendor-${n % 20}/model-${n}-instruct` }));
+
+describe("OpenCode's usage read (Settings → Agents, the Accounts overview)", () => {
+  test("runs in the home folder, never a project, with the list reads' env: no PLANNOTATOR_*, OPENCODE or OPENCODE_SERVER_* name", async () => {
+    const { host, calls, bin, home } = setup([], { loginEnv: { OPENCODE: "1", OPENCODE_SERVER_PASSWORD: "x", XDG_DATA_HOME: "/elsewhere/data" } });
+    const result = await host.usageRun!(60_000);
+    expect(result?.exitCode).toBe(0);
+    expect(JSON.parse(result!.stdout).data).toBeNull();
+    const usage = calls().filter((call) => call.args.includes("/api/experimental/usage/limits"));
+    expect(usage).toEqual([{ cwd: home, args: ["api", "--standalone", "GET", "/api/experimental/usage/limits"] }]);
+    const names = JSON.parse(readFileSync(join(bin, "usage-env-names.json"), "utf8")) as string[];
+    expect(names.filter((name) => name.startsWith("PLANNOTATOR_") || name === "OPENCODE" || name.startsWith("OPENCODE_SERVER_"))).toEqual([]);
+    // The profile a session uses: the login shell's data folder reaches the read.
+    expect(names).toContain("XDG_DATA_HOME");
+  });
+
+  test("never waits behind a model list read: a slow list holds the message box's models, not the usage", async () => {
+    const t = setup(zen);
+    expect((await t.host.available()).ok).toBe(true);
+    t.mode("slow");
+    void t.host.choices();
+    // The list's server starts listening only after 8 s; the usage read is a start of its own, well under a second.
+    await until(async () => t.serves().length > 0, 5_000);
+    const started = Date.now();
+    expect((await t.host.usageRun!(60_000))?.exitCode).toBe(0);
+    expect(Date.now() - started).toBeLessThan(4_000);
+  }, 20_000);
+});
 
 describe("OpenCode's model list reaches the picker", () => {
   test("a long list (a gateway provider adds hundreds of models) still lists every model, the person's local one included", async () => {

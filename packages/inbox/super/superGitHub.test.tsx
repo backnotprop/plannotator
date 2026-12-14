@@ -67,6 +67,7 @@ let savedFetch: typeof fetch;
 let calls: { path: string; method: string; body: Record<string, unknown> | null }[] = [];
 let github: Record<string, unknown> = { connected: true, state: 'ok', via: 'gh', retry_at: null, error: null };
 let lastCode: string | null = null;
+let saved: Record<string, unknown> = {};
 let pollAnswer: Record<string, unknown> = { polled: true, queued: 0, deduped: 0, not_modified: false, error: null, error_code: null };
 let dryAnswer: () => Promise<Response> = async () => Response.json({});
 let signInAnswer: () => Response = () => Response.json({ ok: true });
@@ -92,6 +93,7 @@ beforeEach(() => {
   calls = [];
   github = { connected: true, state: 'ok', via: 'gh', retry_at: null, error: null };
   lastCode = null;
+  saved = {};
   pollAnswer = { polled: true, queued: 0, deduped: 0, not_modified: false, error: null, error_code: null };
   adoptSuperOn(false);
   resetSuperStoreForTests();
@@ -108,7 +110,7 @@ beforeEach(() => {
     if (path.endsWith('/poll')) return Response.json(pollAnswer);
     if (path.includes('/sources/github/status')) return Response.json(github);
     if (path.includes('/quiet?')) return Response.json({ items: [], next: null, counts: counts() });
-    if (path.startsWith('/api/inbox/super')) return Response.json({ super: [record(HARBOR, 'harbor PRs')], counts: { [HARBOR]: counts(lastCode) }, sources: { github } });
+    if (path.startsWith('/api/inbox/super')) return Response.json({ super: [{ ...record(HARBOR, 'harbor PRs'), ...saved }], counts: { [HARBOR]: counts(lastCode) }, sources: { github } });
     return Response.json({});
   }) as typeof fetch;
 });
@@ -306,13 +308,14 @@ test.skipIf(!hasDom)('Try it lists up to five matches under the line, and only e
   await draw(<SuperDialogHost />);
   await openEdit();
   await click(document.querySelector('[data-super-try-it]'));
-  expect(document.querySelector('[data-super-tried="loading"]')?.textContent).toBe(W.connectionReading);
+  expect(document.querySelector('[data-super-tried="loading"]')?.textContent).toBe(W.trying('GitHub'));
   await act(async () => release());
   await settle();
   const tried = document.querySelector('[data-super-tried="matched"]')!;
-  expect(tried.textContent).toContain('7 of 30 recent notifications match');
+  // Seven match and five are listed: the line says which five, never a count the list does not show.
   const items = [...tried.querySelectorAll('[data-super-sample]')];
   expect(items.length).toBe(5);
+  expect(tried.querySelector('.sp-note')?.textContent).toBe(W.tryMatched('7', '30', String(items.length)));
   expect(items[0]!.textContent).toContain('Fix flaky upload test 1');
   expect(items[0]!.textContent).toContain('acme/harbor');
   expect(items[0]!.querySelector('time')).not.toBeNull();
@@ -377,16 +380,61 @@ test.skipIf(!hasDom)('a failed last check takes the top line, with one action, a
   await settle(50);
   const top = document.querySelector(`[data-super-top="${HARBOR}"]`)!;
   expect(top.getAttribute('data-super-failed')).toBe('network');
-  expect(top.textContent).toContain(W.lastFailed);
+  expect(top.textContent).toContain(W.lastFailed('GitHub'));
   expect(top.textContent).not.toContain('today');
   expect(top.querySelectorAll('button').length).toBe(1);
   const mark = document.querySelector(`[data-super-row="${HARBOR}"] [data-super-row-failed="network"]`);
-  expect(mark?.getAttribute('aria-label')).toBe(W.lastFailed);
+  expect(mark?.getAttribute('aria-label')).toBe(W.lastFailed('GitHub'));
   await click(top.querySelector('[data-super-top-act="retry"]'));
   await settle(50);
   expect(superCalls().find((c) => c.path.endsWith('/poll'))?.path).toBe(`/api/inbox/super/${HARBOR}/poll`);
   expect(top.textContent).toContain(W.nextCheck(clockTime(inTenMinutes)!));
   expect(top.querySelectorAll('button').length).toBe(0);
+});
+
+test.skipIf(!hasDom)("an app's failed check names that app, never GitHub; an expired connection says so and points to the settings", async () => {
+  adoptSuperOn(true);
+  saved = { triggers: [{ kind: 'composio', toolkit: 'jira', toolkit_name: 'Jira', triggers: ['JIRA_NEW_ISSUE_TRIGGER'] }] };
+  lastCode = 'forbidden';
+  storage.setItem(SUPER_OPEN_COOKIE, '1');
+  await draw(
+    <>
+      <SuperSection rows={ROWS} pick={(go) => go} phone={false} />
+      <TopLine />
+    </>,
+  );
+  await settle(50);
+  expect(document.querySelector(`[data-super-row="${HARBOR}"] [data-super-row-failed]`)?.getAttribute('aria-label')).toBe(W.lastFailed('Jira'));
+  expect(document.querySelector(`[data-super-top="${HARBOR}"]`)?.textContent).toContain(W.lastFailed('Jira'));
+  expect(lastCheckSays('connection_expired', null, 'Jira')).toEqual({ words: W.lastExpired('Jira'), action: 'settings' });
+});
+
+test.skipIf(!hasDom)('the open group with no super threads says in one line what they are, as Agents and Projects do', async () => {
+  adoptSuperOn(true);
+  const live = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => (String(input).startsWith('/api/inbox/super') ? Response.json({ super: [], counts: {}, sources: { github } }) : live(input, init))) as typeof fetch;
+  storage.setItem(SUPER_OPEN_COOKIE, '1');
+  await draw(<SuperSection rows={[]} pick={(go) => go} phone={false} />);
+  await settle(50);
+  expect(document.querySelector('[data-super-section] .ib-side-empty')?.textContent).toBe(W.groupEmpty);
+});
+
+test.skipIf(!hasDom)('a paused one says Paused in the sidebar, dimmed, in place of its count, and in its top line', async () => {
+  adoptSuperOn(true);
+  saved = { enabled: false };
+  storage.setItem(SUPER_OPEN_COOKIE, '1');
+  await draw(
+    <>
+      <SuperSection rows={ROWS} pick={(go) => go} phone={false} />
+      <TopLine />
+    </>,
+  );
+  await settle(50);
+  const row = document.querySelector(`[data-super-row="${HARBOR}"]`)!;
+  expect(row.classList.contains('ib-proj-quiet')).toBe(true);
+  expect(row.querySelector('[data-super-paused]')?.textContent).toBe(W.paused);
+  expect(row.querySelector('.ib-n:not([data-super-paused])')).toBeNull();
+  expect(document.querySelector(`[data-super-top="${HARBOR}"]`)?.textContent).toContain(`· ${W.paused} ·`);
 });
 
 test.skipIf(!hasDom)('a sign-in failure points to the settings; a wait has no action', async () => {

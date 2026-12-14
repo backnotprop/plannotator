@@ -42,6 +42,23 @@ test.skipIf(!hasDom)('Start watching waits for both rows (the grey example is no
   expect('model' in sent).toBe(false);
 });
 
+test.skipIf(!hasDom)('with no project to start in, a new agent starts in a scratch folder and Start watching waits only for the two rows', async () => {
+  const launch = SESSIONS.launch!;
+  SESSIONS.launch = { ...launch, projects: [] };
+  try {
+    await openRunsAs();
+    await click($('[data-super-runs-new="claude-code"]'));
+    expect($('[data-super-value="folder"]')?.textContent).toBe(W.inScratch);
+    await typeBringMe('Only what needs me.');
+    const save = $<HTMLButtonElement>('[data-super-save]')!;
+    expect(save.disabled).toBe(false);
+    await click(save);
+    expect(posted()[0]).toMatchObject({ reach: 'needs_me', reader: { kind: 'new' }, agent: 'claude-code', folder: { scratch: true } });
+  } finally {
+    SESSIONS.launch = launch;
+  }
+});
+
 test.skipIf(!hasDom)('"Starts in" is a group in Runs as’s menu, not another control on the row, and its pick is sent', async () => {
   const launch = SESSIONS.launch!;
   SESSIONS.launch = { ...launch, start_in: { default: 'inbox', places: [{ id: 'orca', agents: ['claude-code'], here: true }, { id: 't3', agents: ['codex'], here: true }] } };

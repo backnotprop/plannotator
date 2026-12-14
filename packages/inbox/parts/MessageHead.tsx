@@ -11,6 +11,7 @@ import { labelledAuthorName } from './AuthorName';
 import { authorMenuName } from './AuthorNameMenu';
 import { OwnStartTile, useOwnStartName } from './ownStartMark';
 import { SuperMessageMark } from '../super/rowLook';
+import { ReactFace } from '../thread/ReactStrip';
 import type { MessageActsRef } from './messageActs';
 
 export type MessageHeadData = {
@@ -38,6 +39,8 @@ export type MessageHeadData = {
   filesOpen: boolean;
   changed: number;
   live: boolean;
+  /** The reaction face in the head's buttons (thread/ReactStrip.tsx): `plain` offers every emoji, `skills` only skill ones; null, none (off a phone its place is still kept). */
+  face: 'plain' | 'skills' | null;
   acts: MessageActsRef;
   copy: { readonly current: CopyMenuHost };
 };
@@ -95,7 +98,8 @@ export function drawMessageHead(d: MessageHeadData) {
           {!one && (
             <button type="button" className="ib-fl-hit" data-fold-head="" aria-expanded={true} aria-label={`${d.nameSaid}, ${time}${isNew ? ', new' : ''}. Fold this message`} onClick={toggle} />
           )}
-          <span className="ib-a11y-skip" aria-hidden={hide}>
+          {/* Only its icon's hover target takes the pointer here (inbox.css): a press on it folds, as the row's does. */}
+          <span className="ib-a11y-skip" aria-hidden={hide} onClick={one ? undefined : toggle}>
             <HeadMark message={message} />
           </span>
           <Tip content={authorLabel || named ? d.nameTip : one ? name : null} cut={!authorLabel && !named}>
@@ -163,6 +167,7 @@ export function drawMessageHead(d: MessageHeadData) {
                 </button>
               </Tip>
             )}
+            {!d.phone && <ReactFace messageId={message.id} face={d.face} />}
             {more}
           </span>
         </div>

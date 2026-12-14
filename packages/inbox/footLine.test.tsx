@@ -327,7 +327,7 @@ test.skipIf(!hasDom)('the stylesheet: no line or shadow without text under the b
   const reply = '<button class="ib-btn" data-reply-button="">Reply</button>';
   const react = '<span class="ib-react"><button class="ib-btn ib-ack" data-ack="">Looks good</button></span>';
   const oq = '<button class="ib-btn ib-oq-btn" data-open-questions="">2 open questions</button>';
-  const steps = '<button class="ib-btn ib-st-btn" data-steps-button="">3/6</button>';
+  const steps = '<span class="ib-st-edge" data-steps-line=""><button class="ib-btn ib-st-line" data-steps-button="">Step 3 of 6</button></span>';
   box.innerHTML = [
     `<div class="ib-pfoot" data-k="end">${row(reply + react)}</div>`,
     `<div class="ib-pfoot" data-under="" data-k="under">${row(reply + react)}</div>`,
@@ -347,13 +347,16 @@ test.skipIf(!hasDom)('the stylesheet: no line or shadow without text under the b
     const ink = /(\d+(?:\.\d+)?)%/.exec(under.boxShadow);
     expect(ink).not.toBeNull();
     expect(Number(ink![1])).toBeLessThanOrEqual(15);
-    // Nothing pushes the open things away from the actions: the buttons do not stretch across the row on a computer,
-    // and no auto margin opens a gap before the open questions or the checklist (the buttons' 8 px gap is the space).
+    // Nothing pushes the open questions away from the actions: the buttons do not stretch across the row on a computer,
+    // and no auto margin opens a gap before them (the buttons' 8 px gap is the space). The checklist is the edge line
+    // (the owner's pick, 2026-12-13): its slot takes the rest of the row, so the line sits at the right end.
     expect(getComputedStyle(at('end').querySelector('[data-foot-buttons]')!).flexGrow).not.toBe('1');
     const startOf = (k: string, sel: string) => getComputedStyle(at(k).querySelector(sel)!).marginInlineStart;
-    for (const [k, sel] of [['both', '[data-open-questions]'], ['both', '[data-steps-button]'], ['steps', '[data-steps-button]']] as const) {
-      expect(startOf(k, sel)).not.toBe('auto');
-      expect(getComputedStyle(at(k).querySelector(sel)!).marginLeft).not.toBe('auto');
+    expect(startOf('both', '[data-open-questions]')).not.toBe('auto');
+    expect(getComputedStyle(at('both').querySelector('[data-open-questions]')!).marginLeft).not.toBe('auto');
+    for (const k of ['both', 'steps']) {
+      expect(getComputedStyle(at(k).querySelector('[data-foot-buttons]')!).flexGrow).toBe('1');
+      expect(getComputedStyle(at(k).querySelector('[data-steps-line]')!).flexGrow).toBe('1');
     }
     expect(getComputedStyle(at('both').querySelector('[data-foot-buttons]')!).getPropertyValue('gap')).toBe('8px');
   } finally {
