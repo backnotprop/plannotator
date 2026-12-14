@@ -7,6 +7,7 @@
 import { useEffect, useState, type ComponentType } from 'react';
 import { writeRoute } from '../app/writeRoute';
 import { whenIdle } from '../fileStage';
+import { SidebarTrigger } from '../shell/sidebar';
 export { spacesOnOf } from './spacesOn';
 
 type PageProps = { id: string | null; onOpen: (id: string) => void; onOpenThread: (threadId: string) => void };
@@ -21,6 +22,19 @@ const load = () =>
       loading = null;
     },
   ));
+
+/** The list's frame as SpacesPage draws it (SpacesList), with no rows yet. */
+export const SpacesFrame = () => (
+  <>
+    <div className="ib-spc-list" aria-busy="true">
+      <div className="ib-spc-head">
+        <SidebarTrigger />
+        <h1 className="ib-spc-h">Spaces</h1>
+      </div>
+    </div>
+    <div className="ib-spc-none">Nothing open</div>
+  </>
+);
 
 /** Fetch the page's chunk once the window is idle. */
 export function warmSpaces(): () => void {
@@ -37,6 +51,8 @@ export function SpacesRoute({ on, settingsKnown, id, onOpen, onOpenThread }: Pag
   useEffect(() => {
     if (on && !Page) void load().then(() => loaded((n) => n + 1));
   }, [on]);
-  if (!on || !Page) return <div className="ib-spc" aria-busy="true" />;
+  // Until the chunk is in, the page's own frame (the list column and "Nothing open" for the list; the two panes' ground
+  // for a space): the same columns at the same widths, so nothing moves or flashes when the page swaps in.
+  if (!on || !Page) return id ? <div className="ib-spc" aria-busy="true" /> : <SpacesFrame />;
   return <Page id={id} onOpen={onOpen} onOpenThread={onOpenThread} />;
 }

@@ -245,6 +245,8 @@ export default function SpacesPage({ id, onOpen, onOpenThread }: { id: string | 
 function SpaceOrList({ id, onOpen, onOpenThread }: { id: string; onOpen: (id: string) => void; onOpenThread: (threadId: string) => void }) {
   const entry = useSpace(id);
   if (entry?.state) return <Space key={id} id={id} entry={entry as SpaceEntry & { state: PlanState }} onOpenThread={onOpenThread} />;
-  if (entry?.error) return <SpacesList open={id} onOpen={onOpen} />;
+  // Not read yet: the list stays (opened from it, the row marked) until the space can draw, then swaps in one frame;
+  // with no list drawn yet (a reload at /spaces/<id>), the panes' ground.
+  if (entry?.error || rows !== null) return <SpacesList open={id} onOpen={onOpen} />;
   return <div className="ib-spc" aria-busy="true" data-space-page={id} />;
 }
