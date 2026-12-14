@@ -13,6 +13,13 @@ test("a project ticked now opens by its root, or by the folder picked of it; an 
   expect(coordinatorFolders({ ids: ["ledger"], before: ["app", "ledger"], picked: [...picked, { folder: "/code/ledger", projects: ["ledger"] }], rootOf })).toEqual(["/code/ledger"]);
 });
 
+test("the chat's own project, ticked again, opens by the folder the chat started in, not its whole repository", () => {
+  const home = { folder: "/code/app-fix", project: "app" };
+  expect(coordinatorFolders({ ids: ["app", "ledger"], before: ["ledger"], picked: [{ folder: "/code/ledger", projects: ["ledger"] }], home, rootOf })).toEqual(["/code/app-fix", "/code/ledger"]);
+  // Another folder of it is open already: the one it started in is not added beside it.
+  expect(coordinatorFolders({ ids: ["app"], before: [], picked: [{ folder: "/code/app-two", projects: ["app"] }], home, rootOf })).toEqual(["/code/app-two"]);
+});
+
 test("a picked folder that is gone closes: its project never opens whole because of it", () => {
   const picked = [{ folder: "/code/app-fix", projects: [] }];
   expect(coordinatorFolders({ ids: ["app", "ledger"], before: ["app"], picked, rootOf })).toEqual(["/code/ledger"]);

@@ -6668,13 +6668,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const open = launch.openFolders(c.thread_id);
       const last = launch.lastFolders(c.thread_id);
       const base = c.folders ?? [...(open?.folders ?? []), ...last];
-      const picked = await coordinatorPicked([...new Set([...base, ...(added ? [added] : [])])]);
+      const root = store.message(c.thread_id);
+      const [picked, [started]] = await Promise.all([coordinatorPicked([...new Set([...base, ...(added ? [added] : [])])]), coordinatorPicked(root?.launch?.folder ? [root.launch.folder] : [])]);
+      const home = started && root?.project_id && (started.unknown || started.projects.includes(root.project_id)) ? { folder: started.folder, project: root.project_id } : null;
       const now = coordinators.get(id);
       if (!now || now.ended_at) return null;
       const ids = coordinatorOpens(coordinatorSettings(now));
       if (tries < 5 && JSON.stringify([c.folders, coordinatorOpens(coordinatorSettings(c))]) !== JSON.stringify([now.folders, ids])) continue;
       const settled = !!c.folders || !!open?.also || last.length > 0;
-      const folders = coordinatorFolders({ ids, before: settled ? (before ?? ids) : [], picked, rootOf: (one) => store.project(one)?.root ?? null });
+      const folders = coordinatorFolders({ ids, before: settled ? (before ?? ids) : [], picked, home, rootOf: (one) => store.project(one)?.root ?? null });
       coordinators.setFolders(id, folders);
       return folders;
     }

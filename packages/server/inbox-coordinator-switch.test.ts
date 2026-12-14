@@ -147,8 +147,8 @@ async function withRunningCoordinator(w: World) {
 }
 
 /** A coordinator whose chat the Inbox launched, its first agent (`session-f1`) connected and resting. */
-async function withLaunchedCoordinator(w: World) {
-  const sent = await w.window("/api/inbox/messages", { idempotency_key: "chat", body: "Keep the release moving.", to: { launch: { agent: FAKE, project_id: w.project.id } } });
+async function withLaunchedCoordinator(w: World, where: Record<string, unknown> = { project_id: w.project.id }) {
+  const sent = await w.window("/api/inbox/messages", { idempotency_key: "chat", body: "Keep the release moving.", to: { launch: { agent: FAKE, ...where } } });
   expect(sent.status).toBe(200);
   const chat = ((await sent.json()) as { thread_id: string }).thread_id;
   await connect(w, chat, "f1");
@@ -316,6 +316,29 @@ describe("to a new agent", () => {
     expect((await w.switchTo({ session: "session-f1" })).code).toBeUndefined();
     await until(() => opened(chat)?.length === 2, "its folders brought up to date");
     expect(opened(chat)).toEqual([harbor.root, realpathSync(inside)]);
+  }, 30_000);
+
+  test("one started in a folder inside its repository never gets the whole repository: not when given back, nor when its project is ticked again", async () => {
+    const w = await world();
+    const mono = join(w.folder, "..", "data", "agents-home", "mono");
+    mkdirSync(join(mono, "packages", "api"), { recursive: true });
+    Bun.spawnSync(["git", "init", "-q"], { cwd: mono });
+    const inside = realpathSync(join(mono, "packages", "api"));
+    const { chat } = await withLaunchedCoordinator(w, { folder: inside });
+    const own = w.store.message(chat)!.project_id!;
+    expect(w.store.message(chat)!.launch!.folder).toBe(inside);
+    const save = async (ids: string[]) => expect((await w.window(`/api/inbox/coordinators/${(await w.record()).id}/settings`, { settings: { looks_after: ids } })).status).toBe(200);
+    const opened = () => w.store.message(chat)!.launch!.also_folders ?? [];
+    await save([own]);
+    await w.poll(NEW);
+    expect((await w.switchTo({ session: NEW })).code).toBeUndefined();
+    await w.poll("session-f1", FAKE);
+    expect((await w.switchTo({ session: "session-f1" })).code).toBeUndefined();
+    await save([own, w.project.id]);
+    expect(opened()).toEqual([w.project.root!]);
+    await save([w.project.id]);
+    await save([own, w.project.id]);
+    expect(opened()).toEqual([w.project.root!]);
   }, 30_000);
 
   test("a start that fails leaves the chat with its agent; Cancel takes the line away, and another pick works", async () => {
