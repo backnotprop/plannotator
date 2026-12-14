@@ -62,6 +62,7 @@ function AgentRunLine({
   canReaddress = false,
   machine = null,
   machineName = null,
+  ofMessage = true,
   onChanged,
   onChangeUrl,
 }: {
@@ -70,6 +71,8 @@ function AgentRunLine({
   canReaddress?: boolean;
   machine?: string | null;
   machineName?: string | null;
+  /** False: the start carries none of the person's words (a coordinator given to a new agent), so none are said to be kept. */
+  ofMessage?: boolean;
   onChanged: () => void;
   onChangeUrl?: (url: string) => void;
 }) {
@@ -165,7 +168,7 @@ function AgentRunLine({
       {words}
     </button>
   );
-  const kept = 'Your message is kept.';
+  const kept = ofMessage ? 'Your message is kept.' : '';
   let bar: number | null = null;
   // Started in Rex (Settings → Agents' "Start new agents in"): its tab is the way in; Stop (when given) closes that tab.
   const inRex = inboxRunInRex(run);
@@ -419,7 +422,7 @@ function AgentRunLine({
             <b>{inboxOrcaNotPassedWords(name)}</b>
           ) : (
             <b>{name} didn't start.</b>
-          )} {run.cause ?? ''} Your message is kept.
+          )} {run.cause ?? ''} {kept}
           {/* Create a folder (E8): the folder the Send made is not taken away when the agent doesn't start. */}
           {run.made_folder ? (
             <span className="ib-run-sub" data-run-made-folder="">

@@ -33,25 +33,28 @@ export function coordinatorFaceOf(thread: { messages: readonly { author?: unknow
 
 type ReadSteps = (threadId: string, signal?: AbortSignal) => Promise<{ on: boolean; steps: InboxStepsWire[] }>;
 
-/** One read when it opens; again only when `count` (the row's done/total) moves. A failed or timed-out read shows no steps. */
+/** One read when it opens; again only when `count` (the row's done/total) moves. A failed or timed-out read keeps prior steps and offers a retry. */
 function usePeekSteps(threadId: string, count: string, read: ReadSteps) {
   const [got, setGot] = useState<{ thread: string; steps: InboxStep[]; presence: string | null } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     let live = true;
     const controller = new AbortController();
+    setFailed(false);
     read(threadId, controller.signal)
       .then((answer) => {
         if (live) setGot({ thread: threadId, ...peekSteps(answer.on ? answer.steps : []) });
       })
       .catch(() => {
-        if (live) setGot({ thread: threadId, steps: [], presence: null });
+        if (live) setFailed(true);
       });
     return () => {
       live = false;
       controller.abort();
     };
-  }, [threadId, count, read]);
-  return got?.thread === threadId ? got : null;
+  }, [threadId, count, read, attempt]);
+  return { got: got?.thread === threadId ? got : null, failed, retry: () => setAttempt((n) => n + 1) };
 }
 
 function Who({ who, face }: { who: PeekEvent['who']; face: CoordinatorFace | null }) {
@@ -68,6 +71,7 @@ export function CoordinatorPeek({
   events,
   face,
   onEmpty,
+  children,
   read = inboxApi.threadSteps,
 }: {
   id: string;
@@ -78,16 +82,19 @@ export function CoordinatorPeek({
   /** The read came back with no step to do and there is no event: nothing to show, so the row closes it. */
   onEmpty: () => void;
   read?: ReadSteps;
+  children?: React.ReactNode;
 }) {
-  const got = usePeekSteps(threadId, count, read);
+  const { got, failed, retry } = usePeekSteps(threadId, count, read);
   const steps = got?.steps ?? [];
-  const empty = steps.length === 0 && events.length === 0;
+  const empty = !children && !failed && steps.length === 0 && events.length === 0;
   const settledEmpty = !!got && empty;
   useEffect(() => {
     if (settledEmpty) onEmpty();
   }, [settledEmpty, onEmpty]);
   return (
     <div className="ib-co-peek" id={id} data-co-peek={threadId} hidden={empty}>
+      {children}
+      {failed && <div className="ib-co-retry" role="status">Couldn’t load steps. <button type="button" className="ib-co-link" onClick={retry}>Retry</button></div>}
       {steps.length > 0 && (
         <ul className={`ib-co-pk-steps ib-st-${got?.presence ?? 'ended'}`}>
           {steps.map((step, i) => (
