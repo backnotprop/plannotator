@@ -9,6 +9,7 @@ import type {
   UseAnnotationHighlighterReturn,
 } from "../../hooks/useAnnotationHighlighter";
 import { BRIDGE_PROTOCOL_VERSION } from "./bridge-script";
+import { ARTIFACT_ACTION_MESSAGE, readArtifactAction, type ArtifactAction } from "@plannotator/core/artifact-action";
 import {
   MAX_RICH_CLIPBOARD_HTML_LENGTH,
   MAX_RICH_CLIPBOARD_OUTPUT_LENGTH,
@@ -275,6 +276,8 @@ export interface UseHtmlAnnotationOptions {
    *  once per load the host started (`armLinkOffer`), never from a window
    *  message. */
   onLinkClick?: (href: string) => void;
+  /** A person's action in the page (core artifact-action.ts), on the same port as links, checked by `readArtifactAction`. */
+  onArtifactAction?: (action: ArtifactAction) => void;
   /** scrollIntoView behavior for scroll-to (selecting an annotation).
    *  Absent: smooth, as before; pass 'auto' to honor reduced motion. */
   scrollBehavior?: 'smooth' | 'auto';
@@ -675,6 +678,7 @@ export function useHtmlAnnotation({
   live,
   onPageChange,
   onLinkClick,
+  onArtifactAction,
   onBridgePointer,
   onUnanchoredChange,
   maxAdditionalTargets,
@@ -789,6 +793,8 @@ export function useHtmlAnnotation({
   onPageChangeRef.current = onPageChange;
   const onLinkClickRef = useRef(onLinkClick);
   onLinkClickRef.current = onLinkClick;
+  const onArtifactActionRef = useRef(onArtifactAction);
+  onArtifactActionRef.current = onArtifactAction;
   // The link guard's port (linkGuard.ts) for the document the host loaded
   // last, and the key that load's one offer must carry.
   const linkPortRef = useRef<MessagePort | null>(null);
@@ -962,6 +968,10 @@ export function useHtmlAnnotation({
       port.onmessage = (event: MessageEvent<unknown>) => {
         const message = parseBridgeMessage(event.data);
         if (message?.type === `${PREFIX}link-click`) onLinkClickRef.current?.(message.href);
+        else if (isRecord(event.data) && event.data.type === ARTIFACT_ACTION_MESSAGE) {
+          const action = readArtifactAction(event.data);
+          if (action) onArtifactActionRef.current?.(action);
+        }
       };
       linkPortRef.current = port;
     }

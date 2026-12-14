@@ -47,6 +47,9 @@ import { HostTitle } from '../HostTitle';
 import { PopoutDialog } from '../PopoutDialog';
 import { useTheme } from '../ThemeProvider';
 import { acquireEmbedLoad, claimEmbedLive, onEmbedLiveFreed, releaseEmbedLive, useNearViewport } from './loadGate';
+import { readArtifactAction, type ArtifactAction } from '@plannotator/core/artifact-action';
+import { LINK_OFFER_MESSAGE, newLinkKey, withLinkKey } from '../html-viewer/linkGuard';
+import { hostSawGesture } from '../html-viewer/artifactGesture';
 import { sourceLineAttrs } from '../../utils/sourceLineAttrs';
 
 /** A host that can serve embed documents (the Inbox: POST /api/inbox/embeds). */
@@ -63,6 +66,12 @@ export interface HtmlEmbedHost {
    * caption). Absent: no pen and no second document, the block as before.
    */
   annotate?: HtmlEmbedAnnotate;
+  /**
+   * Opt-in: a person's action in the page (@plannotator/core/artifact-action), the same in the light frame, the
+   * annotatable one and Full screen. The page's address then carries a key for each load (`__pnk`) and a host that
+   * serves the guard for it (`withEmbedActions`) gets one port per load. Absent: the block as before.
+   */
+  onArtifactAction?(action: ArtifactAction, frame: HTMLIFrameElement): void;
 }
 
 /** What a host that takes comments on a block's elements gives the block (`HtmlEmbedHost.annotate`). */
@@ -167,18 +176,29 @@ export function openEmbedLink(frame: HTMLIFrameElement, url: string): void {
  */
 export function useEmbedMessages(
   frameOf: () => HTMLIFrameElement | null,
-  handlers: { onHeight?: (height: number) => void; onEscape: (frame: HTMLIFrameElement | null) => void; onReady?: () => void },
+  handlers: {
+    onHeight?: (height: number) => void;
+    onEscape: (frame: HTMLIFrameElement | null) => void;
+    onReady?: () => void;
+    /** The key of the load the host started, and where its actions go: the guard's one offer with it is taken. */
+    actions?: { key: string; onAction: (action: ArtifactAction, frame: HTMLIFrameElement) => void };
+  },
 ): void {
   const frameOfRef = useRef(frameOf);
   frameOfRef.current = frameOf;
   const handlersRef = useRef(handlers);
   handlersRef.current = handlers;
   const spoke = useRef(false);
+  const taken = useRef<string | null>(null);
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       // Only this frame's own page: every other window (another embed, a page it framed) is ignored.
       const frame = frameOfRef.current();
       if (!frame || event.source !== frame.contentWindow) return;
+      if ((event.data as { type?: unknown } | null)?.type === LINK_OFFER_MESSAGE) {
+        attachActionPort(event, frame, handlersRef.current.actions, taken);
+        return;
+      }
       const message = readEmbedMessage(event.data);
       if (!message) return;
       if (!spoke.current) {
@@ -194,6 +214,31 @@ export function useEmbedMessages(
   }, []);
 }
 
+/**
+ * The guard's offer (core frame-guard.ts): its port is taken once per key the host gave a load, never for another key
+ * or a second offer (a page that navigated or rewrote itself), and only actions arrive on it. The one place a port is
+ * attached, so whatever the host sends the page later goes here too.
+ */
+function attachActionPort(
+  event: MessageEvent,
+  frame: HTMLIFrameElement,
+  actions: { key: string; onAction: (action: ArtifactAction, frame: HTMLIFrameElement) => void } | undefined,
+  taken: { current: string | null },
+): void {
+  const port = event.ports?.[0];
+  if (!port) return;
+  const key = (event.data as { key?: unknown }).key;
+  if (!actions || key !== actions.key || taken.current === key) {
+    port.close();
+    return;
+  }
+  taken.current = key;
+  port.onmessage = (message: MessageEvent) => {
+    const action = readArtifactAction(message.data);
+    if (action && hostSawGesture()) actions.onAction(action, frame);
+  };
+}
+
 /** One embed frame and its messages. `onLoaded` runs on its load. */
 function EmbedFrame({
   url,
@@ -205,6 +250,7 @@ function EmbedFrame({
   onEscape,
   onLoaded,
   onReady,
+  onAction,
 }: {
   url: string;
   theme: EmbedTheme;
@@ -215,14 +261,17 @@ function EmbedFrame({
   onEscape: (frame: HTMLIFrameElement | null) => void;
   onLoaded?: () => void;
   onReady?: () => void;
+  onAction?: (action: ArtifactAction, frame: HTMLIFrameElement) => void;
 }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const loaded = useRef(false);
+  // This load's key, when the host takes actions: the guard offers its port with it, once.
+  const [key] = useState(() => (onAction ? newLinkKey() : null));
   // The theme the page starts with rides in the URL (no flash); later ones go by message.
-  const [src] = useState(() => url + embedFragment(theme, mode));
+  const [src] = useState(() => (key ? withLinkKey(url, key, window.location.href) : url) + embedFragment(theme, mode));
   const handlers = useRef({ onLoaded });
   handlers.current = { onLoaded };
-  useEmbedMessages(() => ref.current, { onHeight, onEscape, onReady });
+  useEmbedMessages(() => ref.current, { onHeight, onEscape, onReady, actions: key && onAction ? { key, onAction } : undefined });
 
   useEffect(() => {
     if (loaded.current) ref.current?.contentWindow?.postMessage(embedThemeMessage(theme), '*');
@@ -363,6 +412,9 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
     hostRef.current.annotate?.onSelect?.(id);
   }, []);
   const disarm = useCallback(() => setArmed(false), []);
+  // A host that takes the page's actions: every frame of this block hands them over (read through the ref).
+  const actOnPage = useCallback((action: ArtifactAction, frame: HTMLIFrameElement) => hostRef.current.onArtifactAction?.(action, frame), []);
+  const onAction = host.onArtifactAction ? actOnPage : undefined;
 
   // Near the screen: take a live slot (or wait for one), a load permit, then the page's URL.
   useEffect(() => {
@@ -531,6 +583,7 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
                   onSelect={selectComment}
                   onUnanchored={setMissing}
                   allowImages={annotate.allowImages !== false}
+                  onArtifactAction={onAction}
                 />
               </Suspense>
             ) : live ? (
@@ -545,6 +598,7 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
                 onEscape={escapePage}
                 onLoaded={loaded}
                 onReady={ready}
+                onAction={onAction}
               />
             ) : (
               <div aria-hidden="true" style={{ height: height ?? EMBED_FIRST_HEIGHT }} />
@@ -652,7 +706,7 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
         >
           <div className="flex h-9 shrink-0 items-center border-b border-border pl-4 pr-12 text-xs font-medium text-foreground">{title}</div>
           <div className="min-h-0 flex-1">
-            <EmbedFrame url={url} theme={theme} mode="full" title={title} onEscape={() => setFull(false)} />
+            <EmbedFrame url={url} theme={theme} mode="full" title={title} onEscape={() => setFull(false)} onAction={onAction} />
           </div>
         </PopoutDialog>
       )}

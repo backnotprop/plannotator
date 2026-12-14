@@ -4,6 +4,8 @@ import {
   type HtmlDisplayedContextAttribute,
 } from "@plannotator/core/html-anchor";
 import { SERVED_FRAME_GONE } from "@plannotator/core/html-embed";
+import type { ArtifactAction } from "@plannotator/core/artifact-action";
+import { hostSawGesture } from "./artifactGesture";
 import {
   forwardRef,
   useCallback,
@@ -279,6 +281,12 @@ export interface HtmlViewerProps {
    *  nothing in srcdoc mode, which has no URL to carry a query. Hosts that
    *  read only `href` are unchanged. */
   onOpenLink?: (href: string, frame?: HtmlViewerFrame) => void;
+  /**
+   * Opt-in: a person's action in the page (`data-pn-action`, a `<form data-pn-action>`, or `plannotator.send()` in
+   * the page's own handler; @plannotator/core/artifact-action), taken on the link guard's port of this load only, and
+   * never while Annotate is on (there a press pins). Absent: the guard has no actions and the page is as before.
+   */
+  onArtifactAction?: (action: ArtifactAction, frame: HTMLIFrameElement) => void;
   /**
    * Opt-in: the page's own navigation works as in a tab, for a person's
    * click (never in Annotate, where a press pins and a link follows as
@@ -792,6 +800,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       currentPageUrl,
       onPageChange,
       onOpenLink,
+      onArtifactAction,
       initialFragment,
       annotations,
       onAddAnnotation,
@@ -975,6 +984,16 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
     // The frame's document and the key of its link guard (linkGuard.ts), new
     // for every document built: the host takes links only on the port the
     // guard offers with this key, once.
+    // A host that takes the page's actions: the guard sends them on the same port (absent: as before).
+    const actionsOn = onArtifactAction !== undefined;
+    const onArtifactActionRef = useRef(onArtifactAction);
+    onArtifactActionRef.current = onArtifactAction;
+    const takeArtifactAction = useCallback((action: ArtifactAction) => {
+      const frame = iframeRef.current;
+      // Annotate on: a press pins its element, never acts.
+      if (!frame || annotateModeActiveRef.current || !hostSawGesture()) return;
+      onArtifactActionRef.current?.(action, frame);
+    }, []);
     const framedDocument = useMemo(() => {
       if (liveMode) return undefined; // src mode: the proxy injects the bridge
       const linkKey = newLinkKey();
@@ -995,12 +1014,12 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       // Inline path: history and storage are safe before the page's own head
       // scripts run, and the link guard runs before every script (the shim
       // too). The URL path gets both from the bridge asset.
-      const framed = bridgeUrl ? page : injectLinkGuard(injectSandboxShim(page), linkKey);
+      const framed = bridgeUrl ? page : injectLinkGuard(injectSandboxShim(page), linkKey, { actions: actionsOn });
       // The opt-in policy already covers the server marker's connection restrictions.
       const html = resourcePolicy ? applySelfContainedPolicy(framed)
         : hasNoNetworkMarker(rawHtml) ? injectNoNetworkCsp(framed) : framed;
       return { html, linkKey };
-    }, [liveMode, rawHtml, hostTheme, diffActive, bridgeUrl, inlineMode, resourcePolicy]);
+    }, [liveMode, rawHtml, hostTheme, diffActive, bridgeUrl, inlineMode, resourcePolicy, actionsOn]);
     const srcdoc = framedDocument?.html;
 
     useLayoutEffect(() => {
@@ -1275,6 +1294,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       live: liveSession,
       onPageChange,
       onLinkClick: onOpenLink ? openLinkWithFrame : undefined,
+      onArtifactAction: actionsOn ? takeArtifactAction : undefined,
       onBridgePointer: handleBridgePointer,
       onUnanchoredChange: handleBridgeUnanchored,
       maxAdditionalTargets,
