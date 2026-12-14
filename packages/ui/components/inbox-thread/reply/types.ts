@@ -482,6 +482,8 @@ export interface HostMarkProps {
   big?: boolean;
   agent?: string | null;
   script?: boolean;
+  /** False: what holds the mark already names its agent (the Inbox's mark then has no tooltip of its own). */
+  tip?: boolean;
 }
 
 /**
