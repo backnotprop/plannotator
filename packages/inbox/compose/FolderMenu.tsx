@@ -88,6 +88,20 @@ export interface FolderGroup {
   finder?: boolean;
 }
 
+/**
+ * New coordinator and a coordinator's setup page: several projects are ticked, not one picked (coordinatorTicks.ts).
+ * A project's row is a checkbox and the menu stays open; "All projects" leads; the one it sits in says so; "Another
+ * folder…" reads "Add a folder…" and comes back to the list with that folder ticked.
+ */
+export interface FolderTicks {
+  ids: ReadonlySet<string>;
+  /** The one it sits in; null: none is marked. */
+  sits: string | null;
+  all: boolean;
+  onAll: () => void;
+  onToggle: (project: LaunchProject) => void;
+}
+
 /** A clone picked: the URL as pasted, the repo it names, and its own folder on that machine (`~/…`). */
 export interface ClonePick {
   url: string;
@@ -99,6 +113,7 @@ export interface ClonePick {
 
 /** The folder browser's pick key in the keys' walk: never a project id (`prj_…`) or the scratch pick. */
 const OTHER_PICK = '~other';
+const ALL_PICK = '~all';
 /** A machine's clone row, and its "Clone into another folder…", in the keys' walk. */
 const CLONE_PICK = '~clone';
 const CLONE_OTHER_PICK = '~clone-other';
@@ -116,6 +131,7 @@ interface CloneRow {
 }
 
 type Row =
+  | { key: string; kind: 'all'; group: FolderGroup }
   | { key: string; kind: 'project'; project: LaunchProject; group: FolderGroup }
   | { key: string; kind: 'scratch'; scratch: ScratchRow; group: FolderGroup }
   | { key: string; kind: 'other'; group: FolderGroup }
@@ -214,7 +230,9 @@ export function FolderMenu({
   clonePicked = null,
   drives = null,
   finder = false,
+  ticks = null,
 }: {
+  ticks?: FolderTicks | null;
   projects: readonly LaunchProject[];
   selected: string | null;
   /** The machine of the project To names (null: this computer). */
@@ -348,6 +366,7 @@ export function FolderMenu({
   const rows = useMemo<Row[]>(
     () =>
       shown.flatMap((g) => [
+        ...(ticks && query.trim() === '' ? [{ key: rowKey(g.group.machine, ALL_PICK), kind: 'all' as const, group: g.group }] : []),
         ...g.projects.map((project) => ({ key: rowKey(g.group.machine, project.id), kind: 'project' as const, project, group: g.group })),
         ...(g.scratch ? [{ key: rowKey(g.group.machine, SCRATCH_PICK), kind: 'scratch' as const, scratch: g.scratch, group: g.group }] : []),
         ...(g.other ? [{ key: rowKey(g.group.machine, OTHER_PICK), kind: 'other' as const, group: g.group }] : []),
@@ -355,7 +374,8 @@ export function FolderMenu({
         ...(g.clone ? [{ key: rowKey(g.group.machine, CLONE_PICK), kind: 'clone' as const, clone: g.clone, group: g.group }] : []),
         ...(g.cloneOther ? [{ key: rowKey(g.group.machine, CLONE_OTHER_PICK), kind: 'cloneOther' as const, group: g.group }] : []),
       ]),
-    [shown],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [shown, !!ticks, query],
   );
   // The keys walk the projects, then the scratch row, then "Another folder…", group after group.
   const ids = useMemo(() => rows.map((row) => row.key), [rows]);
@@ -437,6 +457,8 @@ export function FolderMenu({
     } else if (row.kind === 'drive') openDrive(row.group.machine, row.drive);
     else if (row.kind === 'clone') pickClone(row.group, row.clone);
     else if (row.kind === 'cloneOther') openCloneOther(row.group);
+    else if (row.kind === 'all') ticks?.onAll();
+    else if (ticks) ticks.onToggle(row.project);
     else onPick(row.project, row.group.machine);
   };
 
@@ -472,9 +494,7 @@ export function FolderMenu({
       setHlId(ids[next]!);
       return;
     }
-    if (event.key === 'Enter') {
-      // The copy button of a machine's line takes its own Enter.
-      if ((event.target as Element).closest?.('[data-compose-folder-copy]')) return;
+    if (event.key === 'Enter' && event.target === inputRef.current) {
       event.preventDefault();
       if (hl >= 0 && rows[hl]) choose(rows[hl]);
     }
@@ -495,6 +515,7 @@ export function FolderMenu({
           key={browseClone ? `clone:${browseClone.url}` : 'folder'}
           machine={{ id: other.machine, name: named, asleep: other.asleep === true, home: other.home, drives: other.drives ?? null, finder: other.finder === true && !phone }}
           phone={phone}
+          adds={!!ticks && !browseClone}
           clone={browseClone ? { url: browseClone.url, repo: browseClone.repo.repo } : null}
           initialPath={
             browseClone
@@ -523,6 +544,8 @@ export function FolderMenu({
           onPick={(folder, name, how) => {
             if (how === 'clone' && browseClone) onClone?.({ url: browseClone.url, repo: browseClone.repo, folder, name, machine: other.machine });
             else onFolder?.(folder, name, other.machine, how === 'create');
+            // Ticked: back to the list, which shows it.
+            if (ticks) setOtherId(undefined);
           }}
         />
       </div>
@@ -536,7 +559,7 @@ export function FolderMenu({
             <Icon name="chevL" size={16} />
             Back
           </button>
-          <span>Start in</span>
+          <span>{ticks ? 'Projects' : 'Start in'}</span>
         </div>
       )}
       <div className="ib-cp-filter">
@@ -558,7 +581,7 @@ export function FolderMenu({
           onPaste={onPaste}
         />
       </div>
-      <div className="ib-cp-list" role="listbox" id={`ib-cp-flist-${uid}`} aria-label="Projects">
+      <div className="ib-cp-list" role="listbox" id={`ib-cp-flist-${uid}`} aria-label="Projects" aria-multiselectable={ticks ? true : undefined}>
         {rows.length === 0 && !shown.some((g) => g.notice) && !git && <div className="ib-cp-none">No project matches.</div>}
         {shown.map((g, gi) => {
           const group = g.group;
@@ -606,8 +629,34 @@ export function FolderMenu({
                   )}
                 </div>
               )}
+              {ticks &&
+                query.trim() === '' &&
+                (() => {
+                  const i = at++;
+                  return (
+                    <>
+                      <div
+                        id={optionId(i)}
+                        role="option"
+                        aria-selected={ticks.all}
+                        className={`ib-cp-opt ib-cp-fopt${hl === i ? ' ib-hl' : ''}`}
+                        data-compose-folder-all=""
+                        onPointerMove={() => hl !== i && setHlId(rowKey(group.machine, ALL_PICK))}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={ticks.onAll}
+                      >
+                        <TickBox on={ticks.all} />
+                        <span className="ib-cp-op">All projects</span>
+                        <span className="ib-cp-of">Starts agents anywhere</span>
+                        <span className="ib-cp-check" aria-hidden="true" />
+                      </div>
+                      <div className="ib-cp-cap-line" role="presentation" />
+                    </>
+                  );
+                })()}
               {g.projects.map((project) => {
                 const i = at++;
+                const sits = ticks?.sits === project.id;
                 const folder = tildePath(project.root, gHome);
                 const last = grouped && project.id === group.last;
                 // Its drive isn't plugged in, or (a network drive) isn't answering: said after its name.
@@ -620,18 +669,18 @@ export function FolderMenu({
                     key={project.id}
                     id={optionId(i)}
                     role="option"
-                    aria-selected={!unplugged && i === hl}
+                    aria-selected={ticks ? ticks.ids.has(project.id) : !unplugged && i === hl}
                     aria-disabled={unplugged ? 'true' : undefined}
-                    aria-label={`${project.name}${last ? ', you started it here last' : ''}, ${folder}${on ? `, on ${on}` : ''}${unplugged ? `, ${unplugged} isn't connected. Connect it to start here.` : project.exists ? (slowDrive ? `, ${slowDrive} isn't responding` : '') : ', not there any more'}`}
+                    aria-label={`${project.name}${sits ? ', sits here' : ''}${last ? ', you started it here last' : ''}, ${folder}${on ? `, on ${on}` : ''}${unplugged ? `, ${unplugged} isn't connected. Connect it to start here.` : project.exists ? (slowDrive ? `, ${slowDrive} isn't responding` : '') : ', not there any more'}`}
                     className={`ib-cp-opt ib-cp-fopt${unplugged ? ' ib-cp-unplugged' : ''}${!unplugged && i === hl ? ' ib-hl' : ''}`}
                     data-compose-folder-option={project.id}
                     data-compose-folder-machine={group.machine ?? undefined}
                     data-missing={project.exists ? undefined : ''}
                     onPointerMove={() => !unplugged && i !== hl && setHlId(rowKey(group.machine, project.id))}
                     onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => !unplugged && onPick(project, group.machine)}
+                    onClick={() => !unplugged && (ticks ? ticks.onToggle(project) : onPick(project, group.machine))}
                   >
-                    <Icon name="folder" size={15} />
+                    {ticks ? <TickBox on={ticks.ids.has(project.id)} /> : <Icon name="folder" size={15} />}
                     {project.exists ? (
                       <span className="ib-cp-op" dir="auto">
                         {project.name}
@@ -652,8 +701,9 @@ export function FolderMenu({
                       </s>
                     )}
                     {unplugged ? <span className="ib-cp-of">Connect it to start here</span> : <FolderPath path={folder} drive={onDrive} />}
-                    <span className="ib-cp-check" aria-hidden="true">
-                      {project.id === selected && group.machine === selectedMachine && <Icon name="check" size={15} />}
+                    <span className="ib-cp-check" aria-hidden="true" data-sits={sits ? '' : undefined}>
+                      {sits && 'Sits here'}
+                      {!ticks && project.id === selected && group.machine === selectedMachine && <Icon name="check" size={15} />}
                     </span>
                   </div>
                 );
@@ -699,7 +749,7 @@ export function FolderMenu({
               {g.other &&
                 (() => {
                   const i = at++;
-                  const words = grouped ? `Another folder on ${group.name}…` : 'Another folder…';
+                  const words = ticks ? 'Add a folder…' : grouped ? `Another folder on ${group.name}…` : 'Another folder…';
                   return (
                     <>
                       {!grouped && !g.scratch && g.projects.length > 0 && <div className="ib-cp-cap-line" role="presentation" />}
@@ -714,7 +764,7 @@ export function FolderMenu({
                         onMouseDown={(event) => event.preventDefault()}
                         onClick={() => openOther(group.machine)}
                       >
-                        <Icon name="folder" size={15} />
+                        <Icon name={ticks ? 'folderPlus' : 'folder'} size={15} />
                         <span className="ib-cp-op" dir="auto">
                           {words}
                         </span>
@@ -847,6 +897,15 @@ export function FolderMenu({
         )}
       </div>
     </div>
+  );
+}
+
+/** A row's checkbox, the Board chip's own box. */
+function TickBox({ on }: { on: boolean }) {
+  return (
+    <span className="ib-cp-board-box ib-cp-tick" data-on={on ? '' : undefined} aria-hidden="true">
+      {on && <Icon name="check" size={11} />}
+    </span>
   );
 }
 

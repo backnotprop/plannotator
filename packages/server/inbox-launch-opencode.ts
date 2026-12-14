@@ -8,7 +8,8 @@ import { getDefaultPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
 import { OPENCODE_FORM_ELSEWHERE, OPENCODE_LAUNCH_ENV, OPENCODE_LAUNCH_SESSION_ENV, openCodeEventData, openCodeSessionIdOk } from "@plannotator/shared/inbox/opencode-launch";
 import { stripJsonComments } from "./agent-files";
-import { agentVersionRun, createAgentEnvironmentFor, openCodeGeneration, openCodePluginInstalled, type AgentEnvironment } from "./inbox-agents";
+import { agentVersionRun, createAgentEnvironmentFor, openCodeGeneration, openCodePluginInstalled, runUntilExit, type AgentEnvironment } from "./inbox-agents";
+import { OPENCODE_USAGE_ARGS } from "./inbox-opencode-usage";
 import { launchChoiceCache } from "./inbox-launch-choice";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
 import { LOGIN_ENV_FALLBACKS, launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
@@ -360,6 +361,12 @@ interface OpenCodeServer {
   exitCode: number | null;
   ending: Ending | null;
   busySince: number | null;
+  /** When it last sent an event for its session other than a turn's start (ms): `LaunchLive.lastOutputAt`. */
+  outputAt?: number;
+  /** This turn's tools called and not yet ended: `LaunchLive.callOpen`. */
+  openTools: Set<string>;
+  /** Its event stream is open: when it ends or fails with the server still up, its output can't be told. */
+  hearing?: boolean;
   /** The last turn's failure (its note is in the thread): null once a turn starts or one ends otherwise. */
   failed?: LaunchTurnError | null;
   /**
@@ -373,6 +380,9 @@ interface OpenCodeServer {
   /** Its env's credential-like values (its own password, the login's keys): never quoted on a line (`openCodeReason`). */
   hidden: string[];
 }
+
+/** A turn's start and its ends: no tool of the turn before is still open. */
+const TURN_EDGES = new Set<unknown>(["session.execution.started", "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"]);
 
 interface Spawning {
   cancel: "stop" | "handoff" | null;
@@ -423,6 +433,11 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
   const onEvent = (s: OpenCodeServer, event: { type?: unknown; data?: Record<string, any> }) => {
     const data: Record<string, any> = openCodeEventData(event.type, event.data) ?? {};
     if (!s.session || data.sessionID !== s.session) return;
+    if (event.type !== "session.execution.started") s.outputAt = Date.now();
+    // A tool runs from its call to its end (a task tool's sub-agent too: its own session's events are not read here).
+    if (typeof data.id === "string" && event.type === "session.tool.called") s.openTools.add(data.id);
+    else if (typeof data.id === "string" && (event.type === "session.tool.success" || event.type === "session.tool.failed")) s.openTools.delete(data.id);
+    else if (TURN_EDGES.has(event.type)) s.openTools.clear();
     switch (event.type) {
       case "session.execution.started":
         s.busySince ??= Date.now();
@@ -479,10 +494,11 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       try {
         const response = await fetch(`${s.url}/api/event`, { headers: { authorization: s.auth }, signal: s.events.signal });
         const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+        s.hearing = true;
         let buffer = "";
         for (;;) {
           const { value, done } = await reader.read();
-          if (done) return;
+          if (done) break;
           buffer += value;
           for (let cut = buffer.indexOf("\n\n"); cut >= 0; cut = buffer.indexOf("\n\n")) {
             const block = buffer.slice(0, cut);
@@ -498,8 +514,8 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
             } catch {}
           }
         }
-      } catch {
-      }
+      } catch {}
+      s.hearing = false;
     })();
   };
 
@@ -519,7 +535,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       const text = error instanceof Error ? error.message : String(error);
       return { ok: false, cancelled: false, missing: false, text: openCodeCause(text), output: text };
     }
-    const s: OpenCodeServer = { launchId: launch.id, folder: launch.folder, session, proc, url: `http://127.0.0.1:${port}`, auth: `Basic ${btoa(`opencode:${password}`)}`, exited: false, exitCode: null, ending: null, busySince: null, itemsSince: Date.now(), stderr: "", ended: null as never, events: new AbortController(), hidden: loginEnvCredentials(env) };
+    const s: OpenCodeServer = { launchId: launch.id, folder: launch.folder, session, proc, url: `http://127.0.0.1:${port}`, auth: `Basic ${btoa(`opencode:${password}`)}`, exited: false, exitCode: null, ending: null, busySince: null, openTools: new Set(), itemsSince: Date.now(), stderr: "", ended: null as never, events: new AbortController(), hidden: loginEnvCredentials(env) };
     s.ended = proc.exited.then((code) => {
       s.exited = true;
       s.exitCode = code;
@@ -835,6 +851,21 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
 
     /** Every login read the Inbox makes: held for the list reads (not a shell that did not answer). */
     loginRead: holdLogin,
+
+    /**
+     * Its usage read: the list reads' binary and env (`listSource`, filtered by `openCodeListEnv`), so it reads the
+     * profile a session uses, in the home folder (no project's config or plugins), and in the list reads' turn, so two
+     * OpenCode starts never slow each other. Never killed before `hardLimitMs`: OpenCode may be renewing its login.
+     */
+    usageRun(hardLimitMs: number) {
+      return oneAtATime(async () => {
+        const e = await ctx.environment();
+        const bin = binOf(e);
+        if (!bin) return null;
+        const env = openCodeListEnv((await listSource()).env);
+        return runUntilExit([bin, ...OPENCODE_USAGE_ARGS], env, hardLimitMs, { cwd: e.homeDir, platform: e.platform, which: e.which });
+      });
+    },
     choicesWhileReading: OPENCODE_CHOICES_READING,
 
     // The key: the binary (path@version), which env the read starts from, and OpenCode's config and sign-in files'
@@ -908,7 +939,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       const polled = ctx.bridge.runStateOf(session);
       const s = running(session);
       if (!polled || !s) return polled;
-      return { ...polled, busy: s.busySince !== null, busySince: s.busySince };
+      return { ...polled, busy: s.busySince !== null, busySince: s.busySince, ...(s.hearing ? { lastOutputAt: s.outputAt ?? null, callOpen: s.openTools.size > 0 } : {}) };
     },
 
     /** The failure its last turn's `session.execution.failed` said (its note is already in the thread). */

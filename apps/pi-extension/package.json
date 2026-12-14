@@ -54,6 +54,7 @@
     "package-version.ts",
     "auto-reload.ts",
     "inbox.ts",
+    "inbox-ask.ts",
     "server.ts",
     "tool-scope.ts",
     "config.ts",
