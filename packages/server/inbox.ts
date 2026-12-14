@@ -349,6 +349,7 @@ import { withRexMark, withRexStatus } from "./inbox-rex-status";
 import { createInboxAgentStatusSetting } from "./inbox-agent-status-setting";
 import { createInboxUsage } from "./inbox-usage";
 import { createInboxCodexAccount } from "./inbox-codex-account";
+import { createInboxOpenCodeUsage } from "./inbox-opencode-usage";
 import type { LaunchHost, LaunchHostContext } from "./inbox-launch-host";
 import { createLoginEnv, launchPlainEnv } from "./inbox-launch-env";
 import { createInboxRunSetup } from "./inbox-run-setup";
@@ -7376,6 +7377,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     dataDir,
     ...(options.voice?.extraClis ? { extraClis: options.voice.extraClis } : {}),
   });
+  // OpenCode's usage (Settings → Agents, the Accounts overview): read with the env its model lists are read with.
+  const openCodeUsage = createInboxOpenCodeUsage({ run: (hardLimitMs) => launch.usageRunFor("opencode", hardLimitMs) });
   const voice = createInboxVoice({
     dataDir,
     environment: agentEnvironment,
@@ -8895,6 +8898,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (req.method !== "GET") return json({ error: "Use GET." }, 405);
         if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);
         return json({ account: await codexAccount.read() });
+      }
+      // OpenCode's usage (Settings → Agents): the person's own login, read by OpenCode.
+      if (path === "/api/inbox/opencode/usage") {
+        if (req.method !== "GET") return json({ error: "Use GET." }, 405);
+        if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);
+        return json({ usage: await openCodeUsage.read() });
       }
       if (path === "/api/inbox/cloud-agents" || path.startsWith("/api/inbox/cloud-agents/")) {
         if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);

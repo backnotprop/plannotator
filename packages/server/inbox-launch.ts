@@ -104,7 +104,7 @@ import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxSectionWhileRoutineRuns } from "@plannotator/shared/inbox/list";
-import { createAgentEnvironmentFor, type AgentEnvironment } from "./inbox-agents";
+import { createAgentEnvironmentFor, type AgentEnvironment, type AgentRunResult } from "./inbox-agents";
 import { createClaudeLaunchHost } from "./inbox-launch-claude";
 import { createPiLaunchHost } from "./inbox-launch-pi";
 import { createOhMyPiLaunchHost } from "./inbox-launch-omp";
@@ -3523,6 +3523,11 @@ ${result.text}`);
     availableFor(agent: string): Promise<LaunchAvailability> | null {
       const host = offeredHost(agent);
       return host ? available(host) : null;
+    },
+
+    /** Runs `agent`'s own usage read (its host's `usageRun`); null for no such host, one not offered, or one with no usage read. */
+    usageRunFor(agent: string, hardLimitMs: number): Promise<AgentRunResult | null> | null {
+      return offeredHost(agent)?.usageRun?.(hardLimitMs) ?? null;
     },
 
     /** Whether `agent` starts in `folder` without a trust prompt (a coordinator's `start` asks first); null for no such host, or one not offered. */
