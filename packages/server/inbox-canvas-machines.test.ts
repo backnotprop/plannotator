@@ -228,7 +228,8 @@ describe("a thread's canvas across linked computers", () => {
  * B's through the forward, B's door and B's own routes.
  *
  * What this catches: B's spaces unreachable from A (no door row, or the forward refusing the write as unclassified); a
- * create from A landing on A; a create's answer trimmed at the door (no id); `since` not reaching B; a field the
+ * create from A landing on A; a create's answer trimmed at the door (no id); `since`, `limit` or a thread's lookup not
+ * reaching B; a reload of B's space at A's address not getting the window; a field the
  * person's write never sends held instead of refused at the press; a bare call through the forward writing as the
  * person; a create pressed while B is away lost, or landing twice, when B is back.
  */
@@ -298,6 +299,17 @@ describe("local spaces across linked computers", () => {
       const read = await get(a.port, `${far}/spaces/${id}?since=1&limit=5`);
       expect((read.events as Json[]).map((e) => [e.seq, e.by.kind, e.event.text])).toEqual([[2, "person", "From the other computer."]]);
       expect(read.state.title).toBe("Passkeys");
+      // The window's paging reaches B: the newest page and how many it left out, then on from the start page by page.
+      const newest = await get(a.port, `${far}/spaces/${id}?limit=1`);
+      expect([(newest.events as Json[]).map((e) => e.seq), newest.earlier_events, newest.state.seq]).toEqual([[2], 1, 2]);
+      const fromStart = await get(a.port, `${far}/spaces/${id}?since=0&limit=1`);
+      expect([(fromStart.events as Json[]).map((e) => e.seq), fromStart.later_events]).toEqual([[1], 1]);
+      // A thread's lookup ("Open space") is answered by B's own links: a thread B does not link has none.
+      expect((await get(a.port, `${far}/spaces?thread_id=msg_not_linked`)).spaces).toEqual([]);
+      // A reload of B's space at A's own address gets A's window page, as `/` does.
+      const [page, home] = await Promise.all([fetch(`${at(a.port)}/spaces/${id}`), fetch(`${at(a.port)}/`)]);
+      expect([page.status, page.headers.get("content-type")]).toEqual([home.status, home.headers.get("content-type")]);
+      expect(page.status).not.toBe(404);
 
       // A bare call through the forward writes nothing.
       expect((await bare(a.port, `${far}/spaces/${id}/events`, { event: { type: "message.posted", text: "Not the person." } })).status).toBe(403);
