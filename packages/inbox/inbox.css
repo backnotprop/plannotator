@@ -1141,21 +1141,25 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-group + .ib-group { margin-top: 12px; }
 .ib-band .ib-n { font-weight: 500; color: var(--muted-foreground); }
 .ib-band .ib-ic { margin-left: auto; color: var(--muted-foreground); }
-/* The one-line row (approval "inbox-row-byline", 2026-10-29; its cells by approval "list-rows-mail-icons",
-   2026-10-30): the agents' marks with the project after them, the title cell (the thread's name, then the grey
-   subject), then right-aligned the count in words, the badge, the open counts and the time, each in a column of its
-   own. Across projects the titles start together. The words take only what they need up to their cap, so a
-   row with no words gives the title all that room. The words' right edge, badge, counts and time still line up.
-   In one project's list each title starts after its own marks (below). The owner's
-   call of 2026-10-29: full-width rows (a list of 1150px or more, `.ib-fullw`) say the full words. The words column
-   is capped at 14% of the row, from 148px to 160px (1440 and wider), where "Draft · Your reply, 2 picks" and "Undelivered 23
-   hours" fit; longer words end in "…" with the full words in the tooltip. The project column holds the marks the
-   old marks column held: 260px at full width, 220px below. The badge column (110px) fits the triangle and "Holds up
-   12". The open counts (approval "inbox-row-action-icon", 2026-10-29) get 84px, as the approved variant drew them:
-   the action pill and `?N` side by side, each drawn at most "99+" (`shownCount`). A wide row in a list under 1150px
-   (no `.ib-fullw`) keeps option A: the short words in up to 124px and the bare triangle in 52px. */
-.ib-row { display: grid; grid-template-columns: 220px minmax(0, 1fr) fit-content(124px) 52px 84px 76px; align-items: center; gap: 0 10px; height: 50px; padding: 0 12px; border-bottom: 1px solid var(--ib-hair); font-size: var(--ib-fs-14, 14px); width: 100%; text-align: left; }
-.ib-fullw .ib-row { grid-template-columns: 260px minmax(0, 1fr) fit-content(clamp(148px, 14%, 160px)) 110px 84px 76px; }
+/* Across projects, titles start together and run to the first visible mark or the time. The words have
+   a cap, the remaining tracks fit their content. An empty track costs nothing, including its gap.
+   Keep the one-project grid below, which also has to fit beside a wide sidebar at 496px. */
+.ib-row { display: grid; align-items: center; gap: 0 10px; height: 50px; padding: 0 12px; border-bottom: 1px solid var(--ib-hair); font-size: var(--ib-fs-14, 14px); width: 100%; text-align: left; }
+.ib-listcol:not(.ib-noproj) .ib-row {
+  grid-template-columns: 220px minmax(0, 1fr) fit-content(124px);
+  grid-auto-flow: column;
+  grid-auto-columns: max-content;
+  column-gap: 0;
+}
+.ib-listcol.ib-fullw:not(.ib-noproj) .ib-row { grid-template-columns: 260px minmax(0, 1fr) fit-content(clamp(148px, 14%, 160px)); }
+/* The gap before a preview shrinks with it, down to zero for a long title. */
+.ib-listcol:not(.ib-noproj) .ib-row > .ib-subj { margin-inline: 10px; gap: 0; }
+.ib-listcol:not(.ib-noproj) .ib-row .ib-pv::before { content: ""; display: inline-block; width: 12px; }
+.ib-listcol:not(.ib-noproj) .ib-row .ib-att { margin-left: 12px; }
+.ib-listcol:not(.ib-noproj) .ib-row > :is(.ib-cw, .ib-bcol):not(:empty) + * { margin-left: 10px; }
+/* Only rows carrying a pin need the shared counts width. All visible counts end at the same edge. */
+.ib-listcol:not(.ib-noproj) .ib-cpin:not(:empty) + .ib-cq { margin-left: 8px; min-width: var(--ib-cq-w, 84px); }
+.ib-listcol:not(.ib-noproj) :is(.ib-cpin, .ib-cq):not(:empty) ~ .ib-t { margin-left: 10px; width: 76px; }
 /* One project's list: the first column holds the agents' tiles alone (InboxList's WideRow), as wide as this row's
    tiles and no wider (the owner, 2026-10-31: no blank before the title), so the title follows its own tiles. The
    list keeps the wide row down to 496px (`ONE_PROJECT_WIDE_ROWS_MIN_LIST_WIDTH`, past the default sidebar at the
@@ -1180,24 +1184,10 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
   .ib-noproj .ib-row .ib-c.ib-cwords:has(.ib-b-wait) { flex: 1 1 100%; min-height: 20px; }
 }
 .ib-noproj.ib-fullw .ib-row { grid-template-columns: max-content minmax(96px, 1fr) clamp(148px, 14%, 160px) 110px 84px 76px; }
-/* The pin's column (the owner, 2026-10-31: the pin beside the counts, as on the three-line row), only in a list with a
-   pinned row (`.ib-pincol`), between the badge and the open counts, so the pins line up next to `?N` and the badge
-   and the counts keep their columns. It takes the pin's 13px plus an 8px gap from the title cell: an 11px track and
-   the grid's 10px gap, the 13px pin starting at the track's left, so it ends 8px before the counts' column. Open
-   counts wider than 84px (a 12 and 12 pair, "[□ 99+] ?99+") would run under the pin, so in such a list the counts'
-   column takes the widest counts' width (`--ib-cq-w`, set by `fitCountsColumn` in InboxList.tsx) and the pins stay one
-   column, 8px before every row's counts. A list without pins keeps the 84px column and its overflow under the badge.
-   The one-project list with Hide agent icons has its own two templates (with the list's look options, below). */
-.ib-pincol .ib-row { grid-template-columns: 220px minmax(0, 1fr) fit-content(124px) 52px 11px var(--ib-cq-w, 84px) 76px; }
-.ib-pincol.ib-fullw .ib-row { grid-template-columns: 260px minmax(0, 1fr) fit-content(clamp(148px, 14%, 160px)) 110px 11px var(--ib-cq-w, 84px) 76px; }
+/* In one project's list, the 13px pin reaches 2px into the 10px gap, leaving 8px to the counts. */
 .ib-pincol.ib-noproj .ib-row { grid-template-columns: max-content minmax(var(--ib-title-min), 1fr) var(--ib-words-track) 52px 11px var(--ib-cq-w, 84px) 76px; }
 .ib-pincol.ib-noproj.ib-fullw .ib-row { grid-template-columns: max-content minmax(96px, 1fr) clamp(148px, 14%, 160px) 110px 11px var(--ib-cq-w, 84px) 76px; }
 .ib-row .ib-cpin { display: flex; align-items: center; min-width: 0; overflow: visible; }
-/* The words, the badge column and the open counts, each right-aligned in its column, so every title starts on one
-   left edge. Open counts wider than their column (two-digit pairs and up, "[□ 99+] ?99+" is 108px at 14px text) run
-   out to the left, never into the time; past the gap they slide under the badge column, whose words (a blocked row
-   in full-width mode, `WaitWords`) paint above them on an opaque ground (the exact counts are in the row's name and
-   the tooltips). The badge column holds nothing else since the one question mark (approval "inbox-question-mark"). */
 .ib-row :is(.ib-cw, .ib-bcol, .ib-cq) { display: inline-flex; justify-content: flex-end; align-items: center; min-width: 0; }
 .ib-row .ib-cq { gap: 8px; }
 .ib-row .ib-bcol { position: relative; z-index: 1; }
@@ -1236,8 +1226,6 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
    icon when the cell is narrow (under 300px). */
 .ib-row .ib-subj { display: flex; align-items: center; gap: 12px; min-width: 0; overflow: hidden; container-type: inline-size; }
 .ib-row .ib-title { flex: 0 1 auto; min-width: 0; font-size: var(--ib-fs-14-5, 14.5px); line-height: 1.35; letter-spacing: -0.006em; color: var(--foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* A subject on its own can use both lines of the 50px row. Keep pills and previews on one line. */
-.ib-listcol:not(.ib-noproj) .ib-subj > .ib-title:only-child { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .ib-row .ib-pv { flex: 0 1000000 auto; min-width: 0; font-size: var(--ib-fs-14, 14px); line-height: 1.35; color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-row .ib-subj > .ib-att { flex: none; }
 @container (max-width: 300px) { .ib-row .ib-att .ib-att-l { display: none; } }
@@ -1293,6 +1281,8 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
    row keeps the read look (`.ib-u` never reaches Sent or Quiet today: inboxRowUnread). */
 .ib-nrow .ib-l2 { min-width: 0; }
 .ib-nrow .ib-title { display: block; font-size: var(--ib-fs-13-5, 13.5px); line-height: 1.35; letter-spacing: 0; font-weight: 400; color: var(--foreground); overflow-wrap: anywhere; }
+/* Keep the main list's subject on one line across the width threshold. The pane beside a thread still wraps. */
+.ib-listcol:not(.ib-narrow) .ib-nrow .ib-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ib-nrow.ib-u:not(.ib-sent) .ib-title { font-size: var(--ib-fs-15, 15px); font-weight: 600; letter-spacing: -0.006em; }
 /* Line 3: the grey preview, cut first, all the way if it must, then the guided review mark after it, and at the
    right end the pin, the badge (when there is one) and the count (when there is one). The badge and the count
@@ -3668,6 +3658,16 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
    with no trackpad) a tap first applies `:hover`, and a button that appears then turns that tap into a hover, so
    the row would need a second tap to open. A touch user has Mark read, Mark unread and Send now in the thread. */
 .ib-rw:has(:focus-visible) .ib-ract, .ib-rw[data-action-focus] .ib-ract { display: inline-flex; }
+/* RowHoverActs mounts up to three 28px buttons with two gaps and a border. When the time stands
+   alone, make room for those buttons only while they are present. A delivery tick stays beside them. */
+.ib-rw:is(:has(:focus-visible), [data-action-focus], [data-menu]):has(> .ib-racts) { --ib-actions-space: 90px; }
+@media (hover: hover) {
+  .ib-rw:hover:has(> .ib-racts) { --ib-actions-space: 90px; }
+}
+.ib-listcol:not(.ib-noproj) .ib-row:not(:has(> .ib-cpin:not(:empty))) > .ib-cq:empty + .ib-t {
+  min-width: calc(var(--ib-actions-space, 0px) + var(--ib-tick-space, 0px));
+}
+.ib-row .ib-t:has(.ib-tick:not([data-tick="queued"])) { --ib-tick-space: 20px; }
 /* The action covers a one-line row's time and `?N` columns only: the words, the marks and the badge stay. */
 .ib-rw:has(:focus-visible):has(.ib-ract) .ib-row :is(.ib-t, .ib-cq) { visibility: hidden; }
 /* On a three-line row the action covers line 1's right end, over the hidden time. It holds no width there: line 1
@@ -13646,6 +13646,9 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-lbody :is(.ib-row, .ib-nrow)[data-thread-combine="arming"]::before { background: color-mix(in oklch, var(--primary) 7%, transparent) !important; }
 .ib-lbody :is(.ib-row, .ib-nrow)[data-thread-combine="on"]::before { background: color-mix(in oklch, var(--primary) 16%, transparent) !important; }
 @media (prefers-reduced-motion: no-preference) { .ib-lbody :is(.ib-row, .ib-nrow)[data-thread-combine="arming"]::before { transition: background-color 500ms linear; } }
+/* Only a drop target needs to keep the rightmost 190px free for the combine label (listDrops.tsx). */
+.ib-listcol:not(.ib-noproj) .ib-row[data-thread-combine="on"] { padding-right: 202px; }
+.ib-listcol:not(.ib-noproj) .ib-row[data-thread-combine="on"] > :is(.ib-cw, .ib-bcol, .ib-cpin, .ib-cq, .ib-t) { display: none; }
 .ib-lbody .ib-nrow[data-thread-combine="on"] > .ib-l3 > *, .ib-lbody .ib-row[data-thread-combine="on"] > :is(.ib-cw, .ib-bcol, .ib-cpin, .ib-cq, .ib-t) { visibility: hidden; }
 /* While a thread is carried a row under the pointer shows no hover action (Mark read, Send now): its time and counts stay. */
 :root[data-thread-drag] .ib-rw > .ib-ract { display: none !important; }

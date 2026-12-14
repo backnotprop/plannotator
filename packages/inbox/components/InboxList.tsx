@@ -322,8 +322,7 @@ function TitleCell({ row, pill = false, noPreview = false }: { row: InboxListRow
 
 /**
  * Below this list width the wide row of every project leaves its title cell
- * too little room (the project and agents, words, badge, open counts and time
- * columns can take 220px, 124px, 52px, 84px and 76px), so the list draws
+ * too little room when all its marks are present, so the list draws
  * the three-line rows instead.
  */
 export const WIDE_ROWS_MIN_LIST_WIDTH = 900;
@@ -349,8 +348,8 @@ export const FULL_WORDS_MIN_LIST_WIDTH = 1150;
  * them out). Six columns: the agents' marks and the project after them, the
  * title cell (the thread's name in bold when unread, then the grey preview),
  * then right-aligned the words, the badge, the open counts (the action pill,
- * `?N`) and the time, each in a column of its own so they line up down the
- * list. In one project's list (`filtered`) the first column holds the marks alone.
+ * `?N`) and the time. Across projects empty columns give their space back to the
+ * title. In one project's list (`filtered`) the first column holds the marks alone.
  * A list with a pinned row adds the pin's column just left of the open counts.
  */
 /** Settings → Rows' choices a row reads beyond the list column's classes (listLook.ts). */
@@ -402,8 +401,7 @@ function WideRow({ row, project, away, selected, filtered, lit, pinned, pinColum
       <span className="ib-subj">
         <TitleCell row={row} pill={pill} noPreview={noPreview} />
       </span>
-      {/* Every column right of the words has a fixed width, so each lines up down the list. The words (a draft,
-          Undelivered, Read …) take the width they need, between the title cell and the badge (a tag's name first). */}
+      {/* The words (a draft, Undelivered, Read …) follow the title cell, a tag's name first. */}
       <span className="ib-cw">
         {tagName}
         <EndedMark row={row} />
@@ -510,11 +508,11 @@ function NarrowRow({ row, project, away, selected, filtered, lit, pinned, keys, 
             {tagName}
             {!timeBelow && time}
           </div>
-          {/* Line 2: the title, never cut: a long one wraps (in its pill, one line cut with "…"). With no preview
-              (`twoLines`) one line cut with "…", the row's end at its right (rowTwoLines.css, `.ib-l2-end`). */}
+          {/* The main list cuts long titles on one line. Beside a thread a plain title with a preview can wrap.
+              With no preview (`twoLines`) the marks share the title line (rowTwoLines.css, `.ib-l2-end`). */}
           {!compact && (
             <div className={twoLines ? 'ib-l2 ib-l2-end' : 'ib-l2'}>
-              <RowTitle row={row} className="ib-title" pill={pill} tip={pill || twoLines} />
+              <RowTitle row={row} className="ib-title" pill={pill} tip />
               {twoLines && lineEnd}
             </div>
           )}
