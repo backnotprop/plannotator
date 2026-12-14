@@ -3,6 +3,7 @@ import { StatusMark } from './StatusMark';
 import { Menu } from '@base-ui/react/menu';
 import {
   INBOX_CARD_COLUMN_LABELS,
+  INBOX_CARD_TITLE_MAX,
   INBOX_SECTIONS,
   inboxAgentName,
   inboxCardLinkLabel,
@@ -24,6 +25,7 @@ import { checksText, useRefHoverCards } from '@plannotator/ui/components/RefHove
 import { fullTime, whenTime } from '../format';
 import { AuthorMark, Icon } from '../icons';
 import { Tip } from '../components/Tip';
+import { ProjectNameField } from '../components/ProjectRow';
 import { inboxUrl } from '../inboxUrl';
 import { useInboxTypeKey } from '../inboxFont';
 import { clearCardTop, fitCardTop } from './cardTopFit';
@@ -69,6 +71,12 @@ export interface CardPanelProps {
   onStart: () => Promise<string | null>;
   onAsk: () => Promise<string | null>;
   onNotes: (notes: string | null) => Promise<boolean>;
+  /**
+   * Rename: the person's new title (one line, trimmed, at most `INBOX_CARD_TITLE_MAX` characters). `saved`; `held`
+   * for a linked machine that is away (sent when it is back; the window's clock toast says so); or not saved, with the
+   * words to say (the Inbox's own reason when it refused the title), which keeps the field open. Absent: no Rename.
+   */
+  onRename?: (title: string) => Promise<'saved' | 'held' | { error: string }>;
   onLink: (ref: string) => Promise<string | null>;
   /** Remove a link (by its URL) from the card: an error to say, or null. Absent: the links have no Remove. */
   onUnlink?: (url: string) => Promise<string | null>;
@@ -96,7 +104,8 @@ export interface CardPanelProps {
  * state read when the card opens and never acted on; history, with a quiet
  * "Ask for an update"; and at the foot Mark done · Cancel… (with a reason),
  * Send to an agent for a Backlog or Todo card nobody was asked about,
- * Restore on a Cancelled card.
+ * Restore on a Cancelled card. A quiet Rename (a pen after the title) turns
+ * the title into the project rename field, as a thread's Rename… does.
  */
 export function CardPanel(props: CardPanelProps) {
   const { card, phone } = props;
@@ -123,6 +132,22 @@ export function CardPanel(props: CardPanelProps) {
     dropFromMenu.current = false;
     setDropping(false);
   };
+  // Rename: the title as a field (the project rename field's keys). Closed with Enter or Escape, focus goes back to the
+  // pen, unless the person moved it elsewhere while a slow save ran; leaving the field leaves focus where it went.
+  const [renaming, setRenaming] = useState(false);
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const titleRow = useRef<HTMLDivElement>(null);
+  const renameButton = useRef<HTMLButtonElement>(null);
+  const refocusRename = useRef(false);
+  const stopRenaming = (refocus: boolean) => {
+    refocusRename.current = refocus;
+    setRenaming(false);
+  };
+  useEffect(() => {
+    if (renaming || !refocusRename.current) return;
+    refocusRename.current = false;
+    renameButton.current?.focus();
+  }, [renaming]);
   // The card's words (You, notes, what was said) render as a thread message's
   // do: refs and URLs link, with hover cards on issue and PR links.
   const body = useRef<HTMLDivElement>(null);
@@ -223,9 +248,67 @@ export function CardPanel(props: CardPanelProps) {
       </div>
       {refCard}
       <div className="ib-crdp-body" ref={body}>
-        <h2 id={headingId} ref={heading} tabIndex={-1} dir="auto" className="ib-crdp-h">
-          {card.title}
-        </h2>
+        <div className="ib-crdp-title" ref={titleRow}>
+          {renaming ? (
+            <h2 id={headingId} ref={heading} tabIndex={-1} dir="auto" className="ib-crdp-h" data-renaming="">
+              <ProjectNameField
+                name={card.title}
+                folder={card.title}
+                others={[]}
+                label="Card title"
+                noun="title"
+                max={INBOX_CARD_TITLE_MAX}
+                prose
+                announce={setSaid}
+                onCancel={(refocus) => {
+                  setRenameError(null);
+                  stopRenaming(refocus);
+                }}
+                onSave={async (title) => {
+                  const outcome = await props.onRename!(title);
+                  if (typeof outcome === 'object') {
+                    setRenameError(outcome.error);
+                    return false;
+                  }
+                  setRenameError(null);
+                  // Said once it is saved; a held write's clock toast says it waits for its machine.
+                  if (outcome === 'saved') setSaid(`Renamed to “${title}”.`);
+                  // The pen takes focus back only from the field: a person who moved on during a slow save keeps their place (a refused save puts it back in the field, ProjectNameField).
+                  stopRenaming(titleRow.current?.contains(document.activeElement) ?? false);
+                  return true;
+                }}
+              />
+            </h2>
+          ) : (
+            <>
+              <h2 id={headingId} ref={heading} tabIndex={-1} dir="auto" className="ib-crdp-h">
+                {card.title}
+              </h2>
+              {props.onRename && (
+                <Tip content="Rename">
+                  <button
+                    ref={renameButton}
+                    type="button"
+                    className="ib-crdp-rename"
+                    aria-label="Rename the card"
+                    onClick={() => {
+                      setRenameError(null);
+                      setRenaming(true);
+                    }}
+                    data-card-rename=""
+                  >
+                    <Icon name="pen" size={15} />
+                  </button>
+                </Tip>
+              )}
+            </>
+          )}
+        </div>
+        {renameError && (
+          <p className="ib-error" role="alert" data-card-rename-error="">
+            {renameError}
+          </p>
+        )}
         <div className="ib-crdp-who">
           {agent ? (
             <>
