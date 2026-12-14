@@ -7044,7 +7044,7 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
    out the same whatever the step says: it never wraps the row, grows it or moves another button. The line sits at the
    slot's start, after the answers ("Uniform A"); the step's words end in "…" first. With no checklist there is no slot. */
 .pn-inbox .ib-footbtns:has(> .ib-st-edge) { flex: 1 1 auto; }
-.ib-st-edge { flex: 1 1 0; min-width: 9rem; contain: inline-size; display: flex; justify-content: flex-start; }
+.ib-st-edge { flex: 1 1 0; min-width: calc(9rem - var(--ib-st-room, 0px)); contain: inline-size; display: flex; justify-content: flex-start; }
 .pn-inbox .ib-btn.ib-st-line { position: relative; min-width: 0; max-width: min(100%, 34rem); gap: 6px; padding: 0 8px 0 10px; font-weight: 450; }
 .ib-st-line[data-popup-open] .ib-oq-chev { transform: none; }
 /* A finger gets 44 px without the row growing. */
@@ -7099,18 +7099,20 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
    chevron go, as on a phone; the name keeps them. */
 .ib-footrow[data-fit~="steps"] .ib-st-line .ib-st-at, .ib-footbtns[data-steps-fit] .ib-st-line .ib-st-at,
 .ib-footrow[data-fit~="steps"] .ib-st-line .ib-oq-chev, .ib-footbtns[data-steps-fit] .ib-st-line .ib-oq-chev { display: none; }
-.ib-footrow[data-fit~="steps"] .ib-st-edge, .ib-footbtns[data-steps-fit] .ib-st-edge { min-width: 6.5rem; }
+.ib-footrow[data-fit~="steps"] .ib-st-edge, .ib-footbtns[data-steps-fit] .ib-st-edge { min-width: calc(6.5rem - var(--ib-st-room, 0px)); }
 /* A phone: the line keeps the step and its time. */
 .ib-st-line[data-phone] { padding: 0 10px; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
-  .ib-st-edge { min-width: 6.5rem; }
+  .ib-st-edge { min-width: calc(6.5rem - var(--ib-st-room, 0px)); }
 }
 /* One centre line for the foot row: every mark (icons, the step mark, the keycap, the 👍's box) sits on the text's
    x-height centre. Flex centring puts a mark on the centre of Inter's content area, which is its cap-height centre;
    the x-height centre is 0.04em lower (measured for Inter at the foot's sizes, 0.53 px at 13.5 px; not exact by
    construction, so another font may sit a few tenths of a pixel off). */
-.pn-inbox .ib-pfoot .ib-footrow :is(.ib-ic, .ib-st-mark, .ib-stg, [data-plan-book], .ib-btn-kbd, .ib-ack-emoji, .ib-oq-chev) { translate: 0 0.04em; }
-.pn-inbox .ib-pfoot .ib-footrow .ib-oq-chev > .ib-ic { translate: none; }
+.pn-inbox .ib-pfoot .ib-footrow :is(.ib-ic, .ib-st-mark, .ib-stg, [data-plan-book], .ib-btn-kbd, .ib-ack-emoji) { translate: 0 0.04em; }
+/* The chevron and Reply's arrow draw their ink low in their box already: moved down too, they sat 0.5-0.8 px under
+   the words' x-height centre (measured 12-15 px at 2x and 3x); unmoved, within 0.3 px. */
+.pn-inbox .ib-pfoot .ib-footrow :is(.ib-oq-chev > .ib-ic, .ib-ic[data-icon="reply"]) { translate: none; }
 /* The thread foot as one system (the owner's picks "Uniform A" and "No pipes, groups set apart", 2026-12-14). At rest
    every control is words on one baseline, packed at the start: no fill, no edge, no line between (a pressed 👍 keeps
    its tint for its undo seconds). Reached (the pointer, or keyboard focus: a mouse click's lingering focus is not a
@@ -7159,10 +7161,16 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
    takes the row's gap back (`--ib-foot-gap`: the literal 8 px gap, 6 px tight; change them together), so neighbours'
    boxes meet and their pills never overlap; where they meet each pads 10 px inside its 1 px edge (the draft note has
    no edge: 11 px), 22 px word to word. A group (the open questions, an ended session's actions, the step line, the
-   draft note) then starts `--ib-foot-group` further on: 12 px, the least that reads as a break, as each pixel of it
-   comes off the step's name when the row is short of room. Padding never depends on the 👍's press. */
+   draft note) then starts `--ib-foot-group` further on: 12 px. Short of room (the step's name cut, footFit.ts
+   `markFootClose`, or the row's fit narrowing the step line or the spacing) it is 6 px, and the step line's least width
+   gives that space back (`--ib-st-room`), so the step name and the open questions' words keep the room they had with
+   hairlines. Padding never depends on the 👍's press. */
 .pn-inbox .ib-pfoot .ib-footrow { --ib-foot-gap: 8px; --ib-foot-group: 12px; }
 .pn-inbox .ib-pfoot .ib-footrow[data-fit~="tight"], .pn-inbox .ib-pfoot .ib-footbtns:has(> [data-fit-tight]) { --ib-foot-gap: 6px; }
+.pn-inbox .ib-pfoot .ib-footrow:is([data-fit~="tight"], [data-fit~="steps"]),
+.pn-inbox .ib-pfoot .ib-footbtns:is([data-foot-close], [data-steps-fit], :has(> [data-fit-tight])) { --ib-foot-group: 6px; }
+.pn-inbox .ib-pfoot .ib-footbtns > .ib-st-edge { --ib-st-room: var(--ib-foot-group); }
+.pn-inbox .ib-pfoot .ib-footbtns:has(> :is(.ib-oq-btn, .ib-footended)) > .ib-st-edge { --ib-st-room: calc(2 * var(--ib-foot-group)); }
 .pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-react, .ib-oq-btn),
 .pn-inbox .ib-pfoot .ib-footbtns > .ib-pri ~ [data-reply-button] { margin-inline-start: calc(-1 * var(--ib-foot-gap)); }
 /* Siblings by `~`, never `+`: an open list puts Base UI's focus guards beside its button, and a rule that read the

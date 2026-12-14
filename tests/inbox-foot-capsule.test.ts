@@ -232,13 +232,57 @@ describe('the uniform foot', () => {
         if (ended) expect(valueOn(ended.kids[0]!, root, 'padding-inline-start'), `${name}: the ended session's first`).toBe('10px');
       }
     const space = rules.flatMap((r) => r.nodes.flatMap((n) => (n.type === 'decl' && n.prop === '--ib-foot-group' ? [n.value] : [])));
-    expect(space.length).toBe(1);
     expect(parseFloat(space[0]!)).toBeGreaterThanOrEqual(8);
     const gap = (selector: string) => rules.filter((r) => r.selectors.includes(selector)).map((r) => decl(r, 'gap') ?? decl(r, 'column-gap') ?? decl(r, '--ib-foot-gap'));
     expect([gap('.ib-footbtns'), gap('.ib-acts'), gap('.pn-inbox .ib-pfoot .ib-footrow')].flat().map((d) => d?.split(': ')[1])).toEqual(['8px', '8px', '8px']);
     const tight = ['.pn-inbox .ib-footrow[data-fit~="tight"]', '.pn-inbox .ib-footrow[data-fit~="tight"] .ib-footbtns', '.pn-inbox .ib-footbtns:has(> [data-fit-tight])'];
     const tightToken = ['.pn-inbox .ib-pfoot .ib-footrow[data-fit~="tight"]', '.pn-inbox .ib-pfoot .ib-footbtns:has(> [data-fit-tight])'];
     expect([...tight, ...tightToken].flatMap(gap).map((d) => d?.split(': ')[1])).toEqual(['6px', '6px', '6px', '6px', '6px']);
+  });
+
+  test('short of room, the groups close up and the step line gives their space back, so no words go sooner than with hairlines', () => {
+    // A custom property inherits: the nearest element (or ancestor) the sheet sets it on.
+    const inherited = (el: El, root: El, prop: string) => {
+      const up = (e: El): El[] => (e.up ? [e, ...up(e.up)] : [e]);
+      for (const e of up(el)) {
+        const v = valueOn(e, root, prop);
+        if (v !== undefined) return v;
+      }
+      return undefined;
+    };
+    const px = (v: string | undefined) => parseFloat(v ?? 'NaN');
+    const row = (rowAttrs: string, btnsAttrs: string, ...groups: ('oq' | 'ended')[]) => {
+      const edge = h('span.ib-st-edge', h('button.ib-btn.ib-st-line'));
+      const kids = [h('button.ib-btn[data-reply-button]'), ...groups.map((g) => (g === 'oq' ? h('button.ib-btn.ib-oq-btn[data-open-questions][data-fit-tight]') : h('div.ib-footended'))), edge];
+      if (btnsAttrs !== 'tight' && groups.includes('oq')) delete kids[1]!.attrs['data-fit-tight'];
+      const root = h('div.pn-inbox', h('div.ib-pfoot', h(`div.ib-footrow[data-foot-row]${rowAttrs}`, h(`div.ib-footbtns[data-foot-buttons]${btnsAttrs === 'tight' ? '' : btnsAttrs}`, ...kids))));
+      return { group: px(inherited(edge, root, '--ib-foot-group')), room: inherited(edge, root, '--ib-st-room') };
+    };
+    const roomy = row('', '', 'oq');
+    expect(roomy.group).toBeGreaterThanOrEqual(8);
+    // The step name cut (footFit.ts markFootClose), the row's fit narrowing the step line, or the tight spacing.
+    for (const [rowAttrs, btnsAttrs] of [['', '[data-foot-close]'], ['', '[data-steps-fit]'], ['', 'tight'], ['[data-fit=steps]', ''], ['[data-fit=tight]', '']]) {
+      const short = row(rowAttrs!, btnsAttrs!, 'oq');
+      expect(short.group, `${rowAttrs}${btnsAttrs}`).toBeLessThan(roomy.group);
+      expect(short.group, `${rowAttrs}${btnsAttrs}`).toBeGreaterThan(0);
+    }
+    // The step line's least width gives back every group space it and the group before it add.
+    expect(row('', '[data-foot-close]').room).toBe('var(--ib-foot-group)');
+    expect(row('', '[data-foot-close]', 'oq').room).toBe('calc(2 * var(--ib-foot-group))');
+    expect(row('', '[data-foot-close]', 'ended').room).toBe('calc(2 * var(--ib-foot-group))');
+    const least = rules.filter((r) => r.selectors.some((s) => s.endsWith('.ib-st-edge')) && decl(r, 'min-width')).map((r) => decl(r, 'min-width'));
+    expect(least.length).toBeGreaterThan(0);
+    for (const d of least) expect(d).toContain('- var(--ib-st-room, 0px)');
+  });
+
+  test("the marks sit on the words' x-height centre: the step mark is moved down to it, Reply's arrow and the chevron (ink already low in their box) are not", () => {
+    const arrow = h('svg.ib-ic[data-icon=reply]');
+    const chev = h('svg.ib-ic');
+    const mark = h('svg.ib-ic[data-icon=pause]');
+    const chevWrap = h('span.ib-oq-chev', chev);
+    const root = h('div.pn-inbox', h('div.ib-pfoot', h('div.ib-footrow', h('div.ib-footbtns', h('button.ib-btn[data-reply-button]', arrow), h('span.ib-st-edge', h('button.ib-btn.ib-st-line', mark, chevWrap))))));
+    expect([arrow, chev, chevWrap].map((e) => valueOn(e, root, 'translate') ?? 'none')).toEqual(['none', 'none', 'none']);
+    expect(valueOn(mark, root, 'translate')).toBe('0 0.04em');
   });
 
   test('beside the open questions, a waiting step drops its whole tail, so no gap is left before its chevron', () => {

@@ -104,6 +104,17 @@ export function drawStepsFit(buttons: HTMLElement, narrow: boolean): void {
   buttons.toggleAttribute('data-steps-fit', narrow);
 }
 
+/**
+ * Marks the buttons `data-foot-close` while the step line's name is cut at the groups' full space: the space between
+ * groups then narrows (inbox.css), so the name and the open questions' words are not cut sooner than with hairlines.
+ * Run before the row's fit. Not without layout.
+ */
+export function markFootClose(buttons: HTMLElement): void {
+  buttons.removeAttribute('data-foot-close');
+  const name = buttons.querySelector<HTMLElement>(':scope > .ib-st-edge .ib-st-name');
+  if (name && name.getBoundingClientRect().width > 0) buttons.toggleAttribute('data-foot-close', name.scrollWidth > name.clientWidth + 0.5);
+}
+
 /** All on one line: every box starts within a pixel of the first. */
 export function onOneLine(tops: readonly number[]): boolean {
   return tops.every((top) => Math.abs(top - tops[0]!) <= 1);
