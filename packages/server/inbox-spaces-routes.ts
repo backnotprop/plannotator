@@ -1,0 +1,91 @@
+/**
+ * Local spaces' routes for the window (docs/agent-guides/inbox-spaces.md), behind the experimental switch `spaces`.
+ * Off: every one answers `404 spaces_off`. They speak the stored names (`plan.*`, `step.updated`): the contract's types.
+ *
+ * - `GET /api/inbox/spaces` (`?thread_id=` the spaces an Inbox thread links to): `{ spaces: [{ id, title, kind, stage, seq, updated_at, origin_thread_id }] }`.
+ * - `GET /api/inbox/spaces/:id` (`?since=<seq>`): `{ id, seq, state, events, origin_thread_id }`, events after `since` (default all).
+ * - `POST /api/inbox/spaces` `{ title, summary, kind?, repo?, thread_id?, idempotency_key? }`: a space made by the person.
+ * - `POST /api/inbox/spaces/:id/events` `{ event, idempotency_key? }`: one event by the person; answers `{ seq, stage, replayed }`.
+ */
+import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
+import { Event, SpaceKind } from "@plannotator/shared/inbox/spaces/contract";
+import { spaceRequestHash, type SpaceStore } from "@plannotator/shared/inbox/spaces/store";
+import { InboxError } from "@plannotator/shared/inbox/schema";
+import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { INBOX_WINDOW_ONLY_BODY, isWindowRequest } from "./inbox-cross-site";
+
+type Json = (body: unknown, status?: number) => Response;
+
+export const SPACES_OFF_BODY = { error: "Spaces are off on this computer.", code: "spaces_off" } as const;
+
+const STATUS: Record<string, number> = { not_found: 404, invalid_request: 400, invalid_transition: 409, idempotency_conflict: 409, space_busy: 503 };
+
+export async function spacesRoute(
+  req: Request,
+  url: URL,
+  path: string,
+  deps: {
+    on: () => boolean;
+    spaces: SpaceStore;
+    store: InboxStore;
+    personName: () => string;
+    serverSession: string;
+    json: Json;
+    readBody: (req: Request) => Promise<Record<string, unknown>>;
+    farWindow?: (req: Request) => boolean;
+  },
+): Promise<Response | null> {
+  const { json, spaces } = deps;
+  if (path !== "/api/inbox/spaces" && !path.startsWith("/api/inbox/spaces/")) return null;
+  if (!deps.on()) return json(SPACES_OFF_BODY, 404);
+  const one = path.match(/^\/api\/inbox\/spaces\/([A-Za-z0-9_]+)$/);
+  const events = path.match(/^\/api\/inbox\/spaces\/([A-Za-z0-9_]+)\/events$/);
+  try {
+    if (req.method === "GET") {
+      if (path === "/api/inbox/spaces") {
+        const threadId = url.searchParams.get("thread_id");
+        const linked = threadId ? new Set(spaces.spacesOfThread(threadId)) : null;
+        const rows = spaces
+          .list()
+          .filter(({ id }) => !linked || linked.has(id))
+          .map(({ id, state }) => ({ id, title: state.title, kind: state.kind ?? "plan", stage: state.stage, seq: state.seq, updated_at: state.updatedAt, origin_thread_id: spaces.originOf(id) }));
+        return json({ spaces: rows });
+      }
+      if (one) {
+        const id = one[1]!;
+        const since = Number(url.searchParams.get("since") ?? 0);
+        const state = spaces.state(id);
+        return json({ id, seq: state.seq, state, events: spaces.events(id, Number.isFinite(since) ? since : 0), origin_thread_id: spaces.originOf(id) });
+      }
+      return json({ error: "Not found.", code: "not_found" }, 404);
+    }
+    if (req.method !== "POST") return json({ error: "Use GET or POST.", code: "method_not_allowed" }, 405);
+    const body = await deps.readBody(req);
+    if (checkServerSession(body, deps.serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+    if (!isWindowRequest(req, body, deps.serverSession) && deps.farWindow?.(req) !== true) {
+      return json({ ...INBOX_WINDOW_ONLY_BODY, error: "A person's space writes come from the Inbox window." }, 403);
+    }
+    const by = spaces.actor({ kind: "person", name: deps.personName() });
+    const key = typeof body.idempotency_key === "string" && body.idempotency_key ? body.idempotency_key : null;
+    if (path === "/api/inbox/spaces") {
+      const kind = body.kind === undefined ? undefined : SpaceKind.safeParse(body.kind);
+      if (typeof body.title !== "string" || typeof body.summary !== "string" || (kind && !kind.success)) throw new InboxError("invalid_request", "title, summary: strings; kind: a space kind.");
+      const threadId = typeof body.thread_id === "string" && body.thread_id ? body.thread_id : null;
+      const thread = threadId ? deps.store.message(threadId) : null;
+      if (threadId && !thread) throw new InboxError("not_found", `No thread ${threadId}.`);
+      const input = { title: body.title, summary: body.summary, ...(typeof body.repo === "string" ? { repo: body.repo } : {}), ...(kind?.success ? { kind: kind.data } : {}) };
+      const made = spaces.create({ by, ...input, ...(thread ? { threadId: thread.thread_id } : {}), ...(key ? { idempotency: { key, request: spaceRequestHash(input) } } : {}) });
+      return json({ id: made.id, seq: made.state.seq, replayed: made.replayed });
+    }
+    if (events) {
+      const event = Event.safeParse(body.event);
+      if (!event.success || event.data.type === "plan.created") throw new InboxError("invalid_request", event.success ? "A space is made with POST /api/inbox/spaces." : event.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
+      const written = spaces.append(events[1]!, { by, event: event.data, ...(key ? { idempotency: { key, request: spaceRequestHash(event.data) } } : {}) });
+      return json({ ...written.result, replayed: written.replayed });
+    }
+    return json({ error: "Not found.", code: "not_found" }, 404);
+  } catch (error) {
+    if (error instanceof InboxError) return json({ error: error.message, code: error.code }, STATUS[error.code] ?? 400);
+    throw error;
+  }
+}
