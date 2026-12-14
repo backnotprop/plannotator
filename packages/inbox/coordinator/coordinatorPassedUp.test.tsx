@@ -16,6 +16,7 @@ import type { InboxCoordinator, InboxCoordinatorPassedUp } from '../../shared/in
 import { coordinatorPlaceOf } from '../../shared/inbox/coordinator-groups';
 import type { GridThreadIn } from '../../shared/inbox/grid';
 import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const NOW = Date.now();
@@ -177,7 +178,7 @@ test.skipIf(!hasDom)('a passed-up question is the thread\'s own card; Send answe
   expect(fold.querySelector('b.ib-co-pu-a')?.textContent).toBe('Everything since January');
   expect(fold.querySelector('.ib-co-pu-at')?.textContent).toBeTruthy();
   expect(w.pane.querySelector('[data-co-passed-up-question]')).toBeNull();
-  expect(document.activeElement).toBe(fold);
+  expectFocusOn(fold);
   await act(async () => fold.click());
   expect(w.opened).toEqual([w.threadId]);
 });
@@ -289,7 +290,7 @@ test.skipIf(!hasDom)('the chat\'s "Only the questions" shows a passed-up questio
     expect(view()!.querySelector('[data-qo-empty]')!.textContent).toBe('Nothing waits on you in this thread.');
     // The card left under the person's hand: focus stays in the view.
     await until(() => document.activeElement === view());
-    expect(document.activeElement).toBe(view());
+    expectFocusOn(view());
     await act(async () => view()!.querySelector<HTMLButtonElement>('[data-qo-done-fold] button')!.click());
     expect(view()!.querySelector(`[data-qo-passed-up="${id}"] [data-co-passed-up-fold] b.ib-co-pu-a`)?.textContent).toBe('Everything since January');
   } finally {
