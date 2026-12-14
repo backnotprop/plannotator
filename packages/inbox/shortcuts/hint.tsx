@@ -110,10 +110,10 @@ export function useShortcutAria(ref: Omit<ShortcutRef, 'binding'> & { only?: num
 }
 
 /** Whether the action's keycap is drawn now (for a note around the keycap that goes with it). */
-export function useShortcutHintShown(ref: ShortcutRef): boolean {
+export function useShortcutHintShown(ref: ShortcutRef, listing = false): boolean {
   const prefs = useShortcutPrefs();
   const phone = usePhone();
-  return hintShown(ref, { prefs, phone }) !== null;
+  return hintShown(ref, { prefs: listing ? { ...prefs, hints: true } : prefs, phone }) !== null;
 }
 
 /**

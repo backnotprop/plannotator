@@ -1050,8 +1050,9 @@ test('J8: Settings, both shortcut settings, and the keys honour them', async () 
   await expect(map()).toHaveCount(0);
   await expect(page.locator('dialog[data-search-palette]')).toBeHidden();
   await expect(page.locator('[data-toast-undo]')).toHaveCount(0);
-  // Single-key keycaps are not drawn; ⌘K's still is.
+  // Single-key keycaps are not drawn; the Search entry names only its chord now (`/` is a single key).
   expect(await keycaps().evaluateAll((caps) => caps.map((c) => c.getAttribute('data-keycap')).filter((k) => k && /^[A-Z?/[\]]$/.test(k)))).toEqual([]);
+  await expect(page.locator('.ib-side .ib-sp-entry')).toHaveAttribute('aria-keyshortcuts', /^(Meta|Control)\+K$/);
   await press('ControlOrMeta+k');
   await expect(searchInput()).toBeFocused();
   await press('Escape');

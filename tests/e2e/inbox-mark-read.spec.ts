@@ -135,6 +135,8 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   expect(started.status, started.stderr).toBe(0);
   const url = started.stdout.trim();
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
+  // Show keys on buttons on (off by default): the toast's Z hint and how it gives way are part of what this checks.
+  await context.addInitScript(() => (document.cookie = 'plannotator-inbox-key-hints=on; path=/'));
   const page = await context.newPage();
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));

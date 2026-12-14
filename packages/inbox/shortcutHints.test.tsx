@@ -117,6 +117,15 @@ test.skipIf(!hasDom)('keycaps on buttons are hidden by default and follow Show k
   expect(shown()).toEqual(['inbox-app.openMap=?']);
 });
 
+test.skipIf(!hasDom)('the route chooser\'s "Esc goes back" is guidance: it shows with Show keys on buttons off', async () => {
+  const { EscNote } = await import('./components/ReplyRoute');
+  const host = mount(<EscNote />);
+  expect(prefs.shortcutPrefs().hints).toBe(false);
+  const note = host.querySelector('[data-esc-note]');
+  expect(note?.textContent?.trim()).toBe('goes back');
+  expect(note?.querySelector('kbd')?.getAttribute('data-shortcut-hint')).toBe('inbox-app.leavePage');
+});
+
 test.skipIf(!hasDom)('Show keys on buttons: a browser that never chose gets off; an earlier "off" is kept; a choice survives a reload', async () => {
   const storageMod = await import('@plannotator/ui/utils/storage');
   const stored = new Map<string, string>();
