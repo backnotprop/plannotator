@@ -320,10 +320,10 @@ test('a file beside its thread: the thread holds the edge, the file stays where 
   await page.locator('.ib-view.ib-full').getByRole('button', { name: 'Side by side' }).click();
   await page.locator('.ib-view:not(.ib-full) .ib-vbody').waitFor();
   await page.waitForTimeout(400);
-  const fileTop = await top(page, '.ib-view .ib-vbody');
   await setControls(page);
   expect(await firstContentLeft(page, '.ib-pane.ib-withfile .ib-phead')).toBeGreaterThanOrEqual(W);
-  expect(await top(page, '.ib-view .ib-vbody')).toBe(fileTop);
+  // In the host every head is the host's height: the file's bar matches its thread's and is not pushed down.
+  expect(await top(page, '.ib-view .ib-vbody')).toBe((await boxOf(page, '.ib-pane.ib-withfile .ib-phead')).bottom);
   expect((await controlsThatDrag(page)).dragging).toEqual([]);
 });
 
