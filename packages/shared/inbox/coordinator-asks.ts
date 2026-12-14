@@ -1,7 +1,7 @@
 import type { InboxCoordinatorAsk } from "./coordinator-types";
 import { cleanLine, COORDINATOR_CAPS } from "./coordinator-fields";
 
-export const ASK_USAGE = 'coordinator ask <key> [--from <message> --name "<request>"] --state <open|in-progress|complete>';
+export const ASK_USAGE = 'coordinator ask <key> --from <message> --name "<request>" --state <open|in-progress|complete>\ncoordinator ask <key> --state <open|in-progress|complete>';
 export const ASK_KEY_ERROR = "Use a short key with letters, digits, hyphens or underscores.";
 export const ASK_STATES = ["in-progress", "open", "complete"] as const;
 export const isAskState = (value: unknown): value is InboxCoordinatorAsk["state"] => ASK_STATES.some((state) => state === value);
