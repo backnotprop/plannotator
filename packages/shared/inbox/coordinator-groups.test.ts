@@ -113,6 +113,16 @@ describe("one group per thread", () => {
     expect(place({ agent: null, agentState: null }).group).toBe("working");
   });
 
+  test("marked done and its agent working on it again: under Working until it stops; a question still comes first", () => {
+    for (const again of [{ running: true }, { agentState: "working" as const, agentHere: false }]) {
+      expect(place(again, { done: true, current: true })).toMatchObject({ group: "working", mark: "working" });
+      // Busy with another thread: this one is still done.
+      expect(place(again, { done: true, current: false })).toMatchObject({ group: "done", mark: "done" });
+    }
+    expect(place({ agentState: "idle" }, { done: true, current: true })).toMatchObject({ group: "done", mark: "done" });
+    expect(place({ running: true, section: "stopped", open: 1, prompt: "Which?" }, { done: true, current: true }).group).toBe("needs_you");
+  });
+
   test("steps: done of total, never past the total; none without a checklist", () => {
     expect(place({ steps: { done: 3, total: 5, doing: "Write tests", at: iso(GRID_MIN) } }).steps).toEqual({ done: 3, total: 5 });
     expect(place({ steps: { done: 7, total: 5, doing: null, at: iso(GRID_MIN) } }).steps).toEqual({ done: 5, total: 5 });

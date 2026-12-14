@@ -148,6 +148,8 @@ export interface CoordinatorWatch {
   agentStarted(threadId: string): void;
   /** Its session ran a command now, one that only reads too: it takes its wakes (`COORDINATOR_WAKE_CAP` is for one that does not). */
   acted(coordinatorId: string): void;
+  /** Its chat went to another agent (inbox-coordinator-switch.ts): the former one's waits end (`wait` exits 3) and what each had read is forgotten, so the new agent's start fresh. */
+  switched(coordinatorId: string): void;
   close(): void;
 }
 
@@ -814,6 +816,13 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       if (c) setNotRunning(c.id, null);
       // A worker: a crash told before is over, so the next one is news.
       if (deps.on()) for (const one of live()) if (one.managed.some((m) => m.thread_id === threadId && isLiveEntry(m))) startedAgain(one.id, threadId);
+    },
+    switched(coordinatorId) {
+      for (const w of [...waiters]) if (w.c === coordinatorId) finishWait(w, { ended: true });
+      places.delete(coordinatorId);
+      lastSelf.delete(coordinatorId);
+      actedHere.delete(coordinatorId);
+      setNotRunning(coordinatorId, null);
     },
     restart(coordinatorId) {
       if (closed || !deps.on()) return false;

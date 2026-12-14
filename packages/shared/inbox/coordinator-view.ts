@@ -242,6 +242,8 @@ function seenUpTo(thread: InboxThread | null): { seq: number; at: string | null 
 export interface CoordinatorChatIn {
   thread: InboxThread | null;
   session: string;
+  /** The sessions that ran it before, after a switch: what they told the person was told. */
+  former?: readonly string[];
   summary: { text: string; at: string } | null;
   activity: readonly InboxCoordinatorActivity[];
 }
@@ -269,7 +271,7 @@ function lastTold(t: CoordinatorThreadIn, chat: CoordinatorChatIn): { told: Told
   const labels = activePulls(t).map((p) => new RegExp(`(?:^|[^\\w#!])${p.label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\w)`));
   const mentions = (text: string) => text.includes(t.entry.thread_id) || (name.length >= 4 && text.toLowerCase().includes(name)) || labels.some((re) => re.test(text));
   const names = (m: InboxMessageWire) => m.id === t.entry.from_message_id || mentions(m.body ?? "");
-  const said = [...(chat.thread?.messages ?? [])].reverse().find((m) => m.author.kind === "agent" && m.author.session === chat.session && words(m) && names(m));
+  const said = [...(chat.thread?.messages ?? [])].reverse().find((m) => m.author.kind === "agent" && (m.author.session === chat.session || chat.former?.includes(m.author.session ?? "")) && words(m) && names(m));
   const boundary = seenUpTo(t.thread).seq;
   const read = [...agentMessages(t)].reverse().find((m) => typeof m.seq === "number" && m.seq <= boundary);
   const summaryLine = chat.summary?.text.split("\n").find(mentions);

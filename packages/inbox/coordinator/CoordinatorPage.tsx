@@ -1,7 +1,7 @@
 /**
  * A coordinator's own page, "Instructions and setup" (docs/agent-guides/inbox-coordinator.md; the owner's yes on the
  * drawn page, 2026-12-03): the person's own instructions (kept in the Inbox, edited in place), how it runs (the agent
- * it starts threads with, how many at once, what it looks after), its recent
+ * that runs it, CoordinatorAgent.tsx; the one it starts threads with, how many at once, what it looks after), its recent
  * activity, and Stop coordinator. Reached from the chat's "…" menu; it takes the chat's place until Back to
  * chat. Reminders are not drawn yet: nothing sets one.
  */
@@ -16,6 +16,7 @@ import { titleOf } from '../components/rowParts';
 import { useListModel } from '../data/queries/list';
 import { gridRows } from '../grid/gridInput';
 import { coordinatorWrites } from './coordinatorStore';
+import { CoordinatorAgentRow } from './CoordinatorAgent';
 import { CoordinatorPick } from './CoordinatorPick';
 import { useCoordinatorOffered } from './coordinatorTags';
 import { closeCoordinatorPage, focusChatMore } from './coordinatorPageOpen';
@@ -35,6 +36,7 @@ const ACTIVITY_ICON: Record<InboxCoordinatorActivity['kind'], Parameters<typeof 
   note: 'comment',
   stopped: 'stop',
   restarted: 'restart',
+  switched: 'swap',
 };
 
 function Instructions({ coordinator }: { coordinator: InboxCoordinator }) {
@@ -90,7 +92,7 @@ function Instructions({ coordinator }: { coordinator: InboxCoordinator }) {
   );
 }
 
-function Settings({ coordinator }: { coordinator: InboxCoordinator }) {
+function Settings({ coordinator, agent, lines }: { coordinator: InboxCoordinator; agent: string | null; lines: CoordinatorLines }) {
   const s: InboxCoordinatorSettings = coordinator.settings ?? COORDINATOR_DEFAULT_SETTINGS;
   const change = (patch: Partial<InboxCoordinatorSettings>) => void coordinatorWrites.settings(coordinator.id, patch).catch(() => {});
   const list = useListModel(useQueryClient());
@@ -106,6 +108,7 @@ function Settings({ coordinator }: { coordinator: InboxCoordinator }) {
   return (
     <section className="ib-co-sec" aria-labelledby="ib-co-runs-h">
       <h3 id="ib-co-runs-h">How it runs</h3>
+      <CoordinatorAgentRow coordinator={coordinator} host={agent} lines={lines} />
       <div className="ib-co-set">
         <span id="ib-co-agent">Starts new threads with</span>
         <CoordinatorPick
@@ -211,7 +214,7 @@ export function CoordinatorPage({ coordinator, name, agent, lines, onOpen }: { c
       <div className="ib-co-pagebody">
         <div className="ib-co-pagemain">
           <Instructions coordinator={coordinator} />
-          <Settings coordinator={coordinator} />
+          <Settings coordinator={coordinator} agent={agent} lines={lines} />
           <div className="ib-co-stop">
             <button type="button" className="ib-co-stopbtn" onClick={() => void stopCoordinator(coordinator)} data-co-stop="">
               {STOP_COORDINATOR}

@@ -90,6 +90,8 @@ export interface InboxCoordinatorStore {
   setEnded(id: string, ended: readonly { thread_id: string; ended: { key: string; at: string } }[]): void;
   /** When the watch woke it (`wake_at`), when its last digest went (`digest_at`), its last wake of an ended session (`woke`, null: none), from when agents' words are reports to tell (`reports_from`). Nothing for an ended coordinator. */
   setWatched(id: string, watched: { wake_at?: string; digest_at?: string; reports_from?: string; woke?: CoordinatorWoke | null; streak?: CoordinatorWakeStreak | null }): void;
+  /** Its chat went to another agent (inbox-coordinator-switch.ts): the note that moved it and a line of activity; what was the former agent's (its wakes of an ended session, a pass under way) goes. */
+  setSwitched(id: string, switched: { message_id: string; text: string }, now?: Date): void;
   /** Its reminders (`remind`): adds one (the caller checks the caps); takes away the named ones (a fired one too). Nothing for an ended coordinator. */
   addReminder(id: string, reminder: Omit<InboxCoordinatorReminder, "id" | "created_at">, now?: Date): InboxCoordinatorReminder | null;
   forgetReminders(id: string, ids: readonly string[]): string[];
@@ -556,6 +558,18 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       if (!next.woke) delete next.woke;
       if (!next.streak) delete next.streak;
       c.watched = next;
+      save();
+    },
+    setSwitched(id, { message_id, text }, now = new Date()) {
+      const c = live(id);
+      const at = now.toISOString();
+      c.switched = { message_id, at };
+      if (c.watched) {
+        const { woke: _woke, streak: _streak, ...watched } = c.watched;
+        c.watched = watched;
+      }
+      if (c.pass && !c.pass.ended_at) c.pass = { ...c.pass, ended_at: c.pass.last_ended_at ?? at };
+      c.activity = [...(c.activity ?? []), { kind: "switched" as const, thread_id: null, text: cleanLine(text, COORDINATOR_CAPS.activity_text) ?? text, at }].slice(-COORDINATOR_CAPS.activity);
       save();
     },
     addReminder(id, input, now = new Date()) {

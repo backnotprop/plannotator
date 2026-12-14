@@ -51,6 +51,43 @@ export function heldEntries(coordinator: InboxCoordinator): InboxCoordinatorThre
   return [...byThread.values()];
 }
 
+/** When the thread's agent last took something in it: it wrote there, or a message there reached it. 0: never. */
+function agentTookAt(row: InboxListRow): number {
+  // `sent`: the person's message is the last one, so only its delivery counts; else the last message is the agent's, or a note to it.
+  const times = [row.last_agent_at, row.sent ? row.sent.checked_at : row.last_at];
+  return Math.max(0, ...times.map((at) => (at ? Date.parse(at) : 0)).filter(Number.isFinite));
+}
+
+type LinesFrom = Omit<Parameters<typeof gridThreads>[0], 'rows' | 'seenOf' | 'outbox' | 'hiddenOf'>;
+
+/** The lines as the list, the agents and the clock have them now. */
+export function coordinatorLinesOf(coordinator: InboxCoordinator, from: LinesFrom, now: number): CoordinatorLine[] {
+  const rows = gridRows(from.sections);
+  const rowOf = new Map(rows.map((r) => [r.thread_id, r]));
+  const threads = new Map(gridThreads({ ...from, rows, seenOf: (row) => row.grid_seen, hiddenOf: () => false }).map((t) => [t.id, t]));
+  // The thread each agent took something in last, of all it has: what it works on now.
+  const current = new Map<string, { id: string; at: number }>();
+  for (const t of threads.values()) {
+    const at = agentTookAt(rowOf.get(t.id)!);
+    if (t.agent && at > (current.get(t.agent.key)?.at ?? 0)) current.set(t.agent.key, { id: t.id, at });
+  }
+  const lines: CoordinatorLine[] = [];
+  for (const entry of heldEntries(coordinator)) {
+    const thread = threads.get(entry.thread_id);
+    const row = rowOf.get(entry.thread_id);
+    if (!thread || !row) continue;
+    const machine = rowMachine(row, from.machines);
+    const place = coordinatorPlaceOf(thread, now, {
+      done: !!entry.done_at,
+      current: row.run === 'starting' || (!!thread.agent && current.get(thread.agent.key)?.id === thread.id),
+      stopped: coordinator.stopped_threads?.includes(entry.thread_id) === true,
+      failed: coordinator.failed_threads?.includes(entry.thread_id) === true,
+    });
+    lines.push({ id: entry.thread_id, entry, row, thread, place, machine: machine ? (from.machines.names.get(machine) ?? null) : null });
+  }
+  return lines;
+}
+
 export function useCoordinatorLines(coordinator: InboxCoordinator | null): CoordinatorLines {
   const list = useListModel(useQueryClient());
   const groups = useInboxAgents();
@@ -59,20 +96,9 @@ export function useCoordinatorLines(coordinator: InboxCoordinator | null): Coord
   const sections = list?.sections ?? null;
   const machines = useMemo(() => machinesModel(list?.machines), [list?.machines]);
   return useMemo(() => {
-    const entries = coordinator ? heldEntries(coordinator) : [];
-    if (!sections || entries.length === 0) return { lines: [], groups: [], byId: new Map(), pending: entries.length > 0 };
-    const rows = gridRows(sections);
-    const wanted = new Set(entries.map((e) => e.thread_id));
-    const threads = new Map(gridThreads({ sections, rows, groups, machines, labels, seenOf: (row) => row.grid_seen, hiddenOf: () => false }).filter((t) => wanted.has(t.id)).map((t) => [t.id, t]));
-    const rowOf = new Map(rows.filter((r) => wanted.has(r.thread_id)).map((r) => [r.thread_id, r]));
-    const lines: CoordinatorLine[] = [];
-    for (const entry of entries) {
-      const thread = threads.get(entry.thread_id);
-      const row = rowOf.get(entry.thread_id);
-      if (!thread || !row) continue;
-      const machine = rowMachine(row, machines);
-      lines.push({ id: entry.thread_id, entry, row, thread, place: coordinatorPlaceOf(thread, now, { done: !!entry.done_at, stopped: coordinator?.stopped_threads?.includes(entry.thread_id) === true, failed: coordinator?.failed_threads?.includes(entry.thread_id) === true }), machine: machine ? (machines.names.get(machine) ?? null) : null });
-    }
+    const held = coordinator ? heldEntries(coordinator).length > 0 : false;
+    if (!coordinator || !sections || !held) return { lines: [], groups: [], byId: new Map(), pending: held };
+    const lines = coordinatorLinesOf(coordinator, { sections, groups, machines, labels }, now);
     return { lines, groups: coordinatorGroupsOf(lines), byId: new Map(lines.map((l) => [l.id, l])) };
   }, [coordinator, sections, groups, machines, labels, now]);
 }
