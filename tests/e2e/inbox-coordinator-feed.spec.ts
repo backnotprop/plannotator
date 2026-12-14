@@ -372,7 +372,7 @@ test('while the coordinator works, its face moves at the foot with its rolling l
   });
   expect(room, 'the chat fits before the send').toBeGreaterThan(20);
   const wide = page.viewportSize()!;
-  await page.setViewportSize({ width: wide.width, height: wide.height - room + 20 });
+  await page.setViewportSize({ width: wide.width, height: Math.round(wide.height - room + 20) });
   await expect.poll(() => pane.locator('.ib-pbody').evaluate((b) => b.scrollHeight <= b.clientHeight)).toBe(true);
   fake.configure({ workMs: 1500, answer: 'Signing still waits on Apple.' });
   await pane.locator('[data-reply-button]').click();
