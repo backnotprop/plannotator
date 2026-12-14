@@ -1033,7 +1033,7 @@ test.describe('a desktop window', () => {
       // The default (approval "inbox-explicit-skip"): the other question stays open; one count for it (approval
       // "reply-bar-pairs"), and this Send's skip is the list's first row.
       await expect(send).toBeVisible();
-      await expect(questions).toHaveAccessibleName('1 open question');
+      await expect(questions).toHaveAccessibleName('1 open question, Holds up 2');
       await expect(foot.locator('[data-skip-chip]')).toHaveCount(0);
       const fits = async () => {
         const [paneBox, footBox, sendBox, questionsBox, notSent] = await Promise.all([
@@ -1067,7 +1067,7 @@ test.describe('a desktop window', () => {
       await row.getByRole('menuitem', { name: /^Keep open/ }).click();
       await expect(row).toHaveAttribute('data-open-questions-skip-row', 'keep');
       await page.keyboard.press('Escape');
-      await expect(questions).toHaveAccessibleName('1 open question');
+      await expect(questions).toHaveAccessibleName('1 open question, Holds up 2');
     }
   });
 
@@ -1134,21 +1134,21 @@ test.describe('a desktop window', () => {
     await expect(rowOf(world.threads.stopped)).toBeFocused();
   });
 
-  test('an iPad on its side (1080 px) keeps the list beside a 458 px thread (a 4 px left gutter, a 6 px gap, none at the right edge)', async ({ page }) => {
+  test('an iPad on its side (1080 px) keeps the list beside a 464 px thread (a 4 px left gutter, flush panes, none at the right edge)', async ({ page }) => {
     await page.setViewportSize({ width: 1080, height: 810 });
     await page.goto(`${world.url}#thread=${world.threads.stopped}`);
     const pane = page.locator('section.ib-pane');
     await expect(pane.getByRole('heading', { name: /Stripe 409/ })).toBeVisible();
     await expect(page.locator('.ib-listcol.ib-narrow')).toBeVisible();
-    expect(Math.round((await pane.boundingBox())!.width)).toBe(1080 - 232 - 380 - 4 - 6);
+    expect(Math.round((await pane.boundingBox())!.width)).toBe(1080 - 232 - 380 - 4);
     await expect(pane.getByRole('button', { name: 'Close the thread' })).toBeVisible();
     // Neither the thread nor a file stacks there.
     expect(await page.evaluate(() => document.querySelector('.pn-inbox')!.getAttribute('data-stack') ?? '')).not.toMatch(/thread|file/);
   });
 
   test('a window just wide enough keeps the list beside the thread, which keeps 480 px', async ({ page }) => {
-    // 232 + 380 + 480, the panes' 4 px left gutter and their 6 px gap.
-    await page.setViewportSize({ width: 1102, height: 800 });
+    // 232 + 380 + 480 and the panes' 4 px left gutter (they sit flush, with no gap).
+    await page.setViewportSize({ width: 1096, height: 800 });
     await page.goto(`${world.url}#thread=${world.threads.stopped}`);
     const pane = page.locator('section.ib-pane');
     await expect(pane.getByRole('heading', { name: /Stripe 409/ })).toBeVisible();

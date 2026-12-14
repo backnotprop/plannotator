@@ -49,7 +49,7 @@
   --ib-soft-nav: ;               /* the sidebar's current page: a lifted card (today's: the accent's tint and text) */
   --ib-soft-quiet: ;             /* quiet text stepped for its surface, on the ground and on raised surfaces (today's: the palette's muted text) */
   /* Everything that is not a colour: Soft (owner, 2026-10-17). */
-  --ib-soft-panes: ;             /* rounded floating panes with 4 px gutters and a shadow, no rules between panes (today's: a flat window, ruled panes) */
+  --ib-soft-panes: ;             /* panes on a ground, round beside the sidebar's 4 px gutter, flush with a hairline between them (today's: a flat window, ruled panes) */
   --ib-soft-labels: ;            /* small labels in sentence case at 12 px (today's: 11 px capitals, spaced out) */
   --ib-soft-shape: ;             /* Soft's rounder corners on rows, controls, menus and surfaces (today's radii) */
   --ib-soft-float: ;             /* floating surfaces (menus, dialogs, popovers, the toast, a row's action): Soft's shadow and no outline (today's: an outline and a drop shadow) */
@@ -84,12 +84,13 @@
   --ib-ground-s: var(--ib-soft-ground) var(--ib-ground-soft);
   --ib-ground-p: var(--ib-soft-panes) var(--ib-ground-panes);
   --ib-ground: var(--ib-ground-s, var(--ib-ground-p, var(--background)));
-  /* Floating panes (--ib-soft-panes): gutters, corners, the panes' shadow, no rules between them. */
+  /* Panes on the ground (--ib-soft-panes): a gutter beside the sidebar and round corners there. The panes themselves
+     wear no shadow now; `--ib-pane-shadow` is the card shadow Decision mode keeps. */
   --ib-gutter-s: var(--ib-soft-panes) 4px;
   --ib-gutter: var(--ib-gutter-s, 0px);
-  /* The gap between two panes side by side (the list and its thread, a thread and its file, threads side by side).
-     The window's right edge has no gutter: the pane against it runs to the edge with square right corners (below). */
-  --ib-pane-gap-s: var(--ib-soft-panes) 6px;
+  /* The gap between two panes side by side (the list and its thread, a thread and its file, threads side by side):
+     none, they sit flush, the full height of the window, and run to its right edge. */
+  --ib-pane-gap-s: var(--ib-soft-panes) 0px;
   --ib-pane-gap: var(--ib-pane-gap-s, 0px);
   --ib-pane-r-s: var(--ib-soft-panes) var(--ib-lr-pane);
   --ib-pane-r: var(--ib-pane-r-s, 0px);
@@ -922,6 +923,14 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-wn-div { width: 1px; height: 16px; background: var(--ib-wn-hair); flex: none; }
 .ib-wn-title { font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .ib-wn-acts { margin-left: auto; display: flex; align-items: center; gap: 4px; flex: none; }
+/* Off a phone, What's new's bar is the other pages' head: 60 px with no line under it (the desktop host's own height
+   is set in its block). Settings with its sidebar shut (as it opens) has no sidebar for the gutter to sit beside, so
+   it runs flush to the window's left edge, square. */
+@media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
+  .ib-wn { --ib-wn-bar-h: 60px; }
+  .ib-wn-bar { border-bottom: 0; }
+  .ib-sb[data-state="collapsed"] ~ .ib-main > .ib-spage.ib-sframe:first-child { margin-left: calc(-1 * var(--ib-gutter)); border-radius: 0; }
+}
 .pn-inbox .ib-wn-gh { display: inline-flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border-radius: 8px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 500; color: var(--ib-wn-t3); text-decoration: none; transition: background-color 150ms var(--ib-wn-ease), color 150ms var(--ib-wn-ease); }
 .pn-inbox .ib-wn-gh:hover { color: var(--ib-wn-t1); background: var(--ib-wn-step); }
 .pn-inbox .ib-wn-acts .ib-btn { height: 28px; gap: 4px; }
@@ -1056,9 +1065,20 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 }
 
 /* main list */
-.ib-main { background: var(--ib-main-bg); display: flex; flex: 1; min-width: 0; height: 100%; padding: var(--ib-gutter) 0 var(--ib-gutter) var(--ib-gutter); gap: var(--ib-pane-gap); }
-/* Each pane is a card on the ground: the list, a thread, a file beside its thread, Settings, Drafts, What's new. */
-.ib-main > :is(.ib-listcol, .ib-pane, .ib-view, .ib-spage, .ib-dpage, .ib-wn, .ib-bpage, .ib-prreview), :where(.ib-main > .ib-panehost) > .ib-panedock > :is(.ib-pane, .ib-view) { border-radius: var(--ib-pane-r); box-shadow: var(--ib-pane-shadow); min-height: 0; }
+.ib-main { background: var(--ib-main-bg); display: flex; flex: 1; min-width: 0; height: 100%; padding: 0 0 0 var(--ib-gutter); gap: var(--ib-pane-gap); }
+/* Each pane is a card on the ground, full height: the list, a thread, a file beside its thread, Settings, Drafts, What's new. */
+.ib-main > :is(.ib-listcol, .ib-pane, .ib-view, .ib-spage, .ib-dpage, .ib-wn, .ib-bpage, .ib-prreview), :where(.ib-main > .ib-panehost) > .ib-panedock > :is(.ib-pane, .ib-view) { min-height: 0; }
+/* Off a phone (a phone shows one pane, edge to edge: its block below) the panes sit flush, so only a hairline parts
+   them, never a shadow; only the pane against the sidebar's gutter rounds its corners: the first, or a thread or a
+   file covering what is under it in a narrow window or full screen. */
+@media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
+  .ib-main { --ib-pane-line: var(--ib-line); }
+  .ib-main > :is(.ib-listcol, .ib-pane, .ib-view, .ib-spage, .ib-dpage, .ib-wn, .ib-bpage, .ib-prreview, .ib-co-side):first-child,
+  :where(.ib-main > .ib-panehost:first-child) > .ib-panedock > .ib-pane,
+  :is(.pn-inbox[data-stack~="thread"][data-view="thread"], .pn-inbox[data-thread-full]) .ib-main > .ib-listcol + .ib-pane,
+  :is(.pn-inbox[data-stack~="thread"][data-view="thread"], .pn-inbox[data-thread-full]) .ib-main > .ib-listcol + .ib-panehost > .ib-panedock > .ib-pane,
+  .pn-inbox[data-stack~="file"][data-view="file"] .ib-main > .ib-pane.ib-withfile + .ib-view:not(.ib-full) { border-radius: var(--ib-pane-r) 0 0 var(--ib-pane-r); }
+}
 /* Each takes the card's colour under the panes switch. Off, today's: the thread pane its own card, a file the
    window's background, and the rest none of their own (an opaque scroller draws its text differently). */
 .ib-main > :is(.ib-listcol, .ib-spage, .ib-dpage, .ib-wn, .ib-bpage) { background: var(--ib-pane-bg-s, transparent); }
@@ -1066,12 +1086,7 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 /* The list keeps its resize edge in the gutter beside it (never clipped); its scroll box follows the card's corners instead.
    Settings, Drafts and What's new scroll themselves, which clips them to their corners already. */
 .ib-main > :is(.ib-pane, .ib-view:not(.ib-full), .ib-prreview), :where(.ib-main > .ib-panehost) > .ib-panedock > :is(.ib-pane, .ib-view:not(.ib-full)) { overflow: var(--ib-clip-s, visible); }
-.ib-main > .ib-listcol > .ib-lbody { border-radius: 0 0 var(--ib-pane-r) var(--ib-pane-r); }
-/* The pane against the window's right edge (the last one drawn: the list alone, a thread, a file beside it, a page) runs
-   to the edge: square right corners, and its ring falls past the edge, so no line doubles the window's. With "Threads
-   side by side" on, the thread's place (panes/paneKeeper.tsx PaneDock) stays last even with no thread in it, and draws
-   nothing then (its pane node is empty): the pane before it, the list or the empty thread panel, is the one at the edge. */
-.ib-main > :last-child, .ib-main > :has(+ .ib-panehost:last-child > .ib-panedock:empty), :where(.ib-main > .ib-panehost:last-child) > .ib-panedock > :last-child, .ib-main > .ib-listcol:is(:last-child, :has(+ .ib-panehost:last-child > .ib-panedock:empty)) > .ib-lbody { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.ib-main > .ib-listcol > .ib-lbody { border-radius: 0 0 0 var(--ib-pane-r); }
 .ib-listcol { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
 .ib-listcol.ib-narrow { flex: none; width: 380px; border-right: 1px solid var(--ib-pane-line); }
 /* Beside a thread, off phones, the column has the sidebar's resize edge
@@ -1557,7 +1572,8 @@ button.ib-band:is(:hover, [data-menu]) { background: var(--ib-band-hover-s, var(
 .ib-pwait-held { width: 100%; max-width: 640px; margin-top: 20px; text-align: left; }
 /* A full-screen file covers the window: no card of its own. */
 .ib-main > .ib-view.ib-full, :where(.ib-main > .ib-panehost) > .ib-panedock > .ib-view.ib-full { border-radius: 0; box-shadow: none; }
-.ib-phead { height: 46px; flex: none; display: flex; align-items: center; gap: 2px; padding: 0 14px 0 max(14px, var(--ib-controls-left, 0px)); border-bottom: 1px solid var(--ib-hair); }
+/* No line under the bar, as the list's has none (a phone keeps its line: its block below). */
+.ib-phead { height: 60px; flex: none; display: flex; align-items: center; gap: 2px; padding: 0 14px 0 max(14px, var(--ib-controls-left, 0px)); }
 .ib-phead .ib-sp { flex: 1; }
 .ib-pbody { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 30px 18px; container: ib-thread / inline-size; }
 .ib-subject { font-size: var(--ib-fs-20, 20px); font-weight: 650; letter-spacing: -0.01em; margin: 0 0 14px; line-height: 1.3; }
@@ -1585,9 +1601,9 @@ button.ib-band:is(:hover, [data-menu]) { background: var(--ib-band-hover-s, var(
 /* The closed foot (approval "thread-foot-status-right", option A): the buttons on the left in today's order,
    the draft status at the row's right end (the skip chip moved into the open questions list, approval
    "reply-bar-pairs"; a phone draws no status, its Edit draft carries the draft's count). Two flex items, so the row breaks only between
-   them: wrap-reverse puts the status's line ABOVE the buttons when the row cannot hold both, and
-   space-between aligns a line holding one item to the start. Direction-aware, so RTL mirrors. */
-.ib-pfoot > .ib-acts.ib-footrow { flex-wrap: wrap-reverse; justify-content: space-between; row-gap: 8px; }
+   them: wrap-reverse puts the status's line ABOVE the buttons when the row cannot hold both. Since "Uniform A"
+   (2026-12-14) the status follows the buttons, packed at the start. Direction-aware, so RTL mirrors. */
+.ib-pfoot > .ib-acts.ib-footrow { flex-wrap: wrap-reverse; justify-content: flex-start; row-gap: 8px; }
 .ib-footbtns { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .ib-footstatus { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
 .ib-footstatus > * { flex: none; max-width: 100%; }
@@ -2392,12 +2408,18 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .pn-inbox .ib-pane[data-full] .ib-pfoot { padding-inline: max(30px, calc((100% - 760px) / 2)); }
 .ib-pane.ib-withfile .ib-msg { padding-left: 0; }
 .ib-pane.ib-withfile .ib-att-t { min-width: 0; flex: 1 1 250px; }
-.ib-view { position: relative; z-index: 1; flex: 1; min-width: 0; min-height: 0; display: grid; grid-template-rows: 46px auto minmax(0, 1fr) auto auto; background: var(--background); }
+.ib-view { position: relative; z-index: 1; flex: 1; min-width: 0; min-height: 0; display: grid; grid-template-rows: var(--ib-vhead-h, 46px) auto minmax(0, 1fr) auto auto; background: var(--background); }
 .ib-view.ib-full { position: fixed; inset: 0; z-index: 40; }
 /* A local link to a file the message did not attach: its tooltip says why. */
 [data-local-link="unavailable"] { cursor: help; }
 /* The pane takes focus when a file opens (a region, not a control): no ring. */
 .ib-view:focus { outline: none; }
+/* A file beside its thread, off a phone: its bar (the first row) as tall as the list's and the thread's and, like
+   theirs, with no line under it. Full screen and on a phone it keeps its own. */
+@media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
+  :is(.ib-main > .ib-view, .ib-main .ib-panedock > .ib-view):not(.ib-full) { --ib-vhead-h: 60px; }
+  :is(.ib-main > .ib-view, .ib-main .ib-panedock > .ib-view):not(.ib-full) > .ib-vhead { border-bottom-color: transparent; }
+}
 .ib-vhead { display: flex; align-items: center; gap: 12px; padding: 0 14px 0 16px; background: var(--card); border-bottom: 1px solid color-mix(in oklch, var(--border) 60%, transparent); min-width: 0; }
 .ib-vhead .ib-fn { font-weight: 600; font-size: var(--ib-fs-14, 14px); white-space: nowrap; min-width: 0; overflow: hidden; }
 .ib-vhead .ib-from { font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -3525,8 +3547,9 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 /* the header: its title (the thread's name and heading; with no name, its heading) and
    Expand all / Fold all. `text-align: left` with `dir="auto"`: a short right-to-left title still sits after the icons
    before it, and a long one still cuts at its logical end. */
-/* The thread's title (its h2, in the bar always): `.ib-subject` is the body heading's type elsewhere (a scheduled message, the tour). */
-.ib-phead h2.ib-phsubj { flex: 1; min-width: 0; margin: 0; padding: 0 8px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; line-height: inherit; letter-spacing: normal; overflow-wrap: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+/* The thread's title (its h2, in the bar always), in the list title's type (`.ib-lhead h1`): the two bars' titles read as one system.
+   `.ib-subject` is the body heading's type elsewhere (a scheduled message, the tour). */
+.ib-phead h2.ib-phsubj { flex: 1; min-width: 0; margin: 0; padding: 0 8px; font-size: var(--ib-fs-20, 20px); font-weight: 650; line-height: inherit; letter-spacing: -0.01em; overflow-wrap: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
 /* The title's words, as wide as they are (at most the box): its tooltip's anchor, so the tip opens under the words. */
 .ib-phsubj-t { display: inline-block; max-width: 100%; vertical-align: top; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* After a name, the heading in the same line, muted (thread/ThreadBarTitle.tsx). */
@@ -3534,10 +3557,10 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 /* A cut title is a button: a click or a tap opens it whole. It looks like the title it is. */
 .pn-inbox button.ib-phsubj-t { margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: inherit; cursor: pointer; border-radius: 4px; }
 /* Open: the whole title, wrapped, the bar as tall as it needs up to about five lines, then the title scrolls. */
-.ib-phead:has(> h2.ib-phsubj[data-open]) { height: auto; min-height: 46px; }
+.ib-phead:has(> h2.ib-phsubj[data-open]) { height: auto; min-height: 60px; }
 /* Rename… (thread/ThreadNameField.tsx): the title is the project rename field, in the bar's own height; on a phone
    its text stays 16 px (the phone rule below) so the phone does not zoom into it. */
-.ib-phead h2.ib-phsubj[data-renaming] { overflow: visible; font-weight: 400; padding-inline: 4px; }
+.ib-phead h2.ib-phsubj[data-renaming] { overflow: visible; font-weight: 400; letter-spacing: normal; padding-inline: 4px; }
 .pn-inbox .ib-phead h2.ib-phsubj[data-renaming] .ib-proj-rename { height: 30px; }
 .ib-phead h2.ib-phsubj[data-open] { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; line-height: 1.4; max-height: calc(5 * 1.4em + 16px); overflow-y: auto; padding-block: 8px; }
 .ib-phead h2.ib-phsubj[data-open] .ib-phsubj-t { white-space: normal; text-overflow: clip; }
@@ -4002,13 +4025,13 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   .ib-mrow[data-lit] { animation: ib-lit 3000ms ease-in-out both; }
 
   /* a thread: Back on the left, the actions on the right, the reply at the foot above the keyboard */
-  .ib-phead { height: calc(48px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 4px 0 max(0px, var(--ib-controls-left, 0px)); gap: 0; }
+  .ib-phead { height: calc(48px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 4px 0 max(0px, var(--ib-controls-left, 0px)); gap: 0; border-bottom: 1px solid var(--ib-sep-s, var(--ib-hair)); }
   .pn-inbox .ib-pback { display: inline-flex; align-items: center; gap: 0; flex: 0 1 auto; min-width: 44px; max-width: 46%; height: 44px; padding: 0 10px 0 4px; border-radius: 8px; color: var(--primary); font-size: var(--ib-fs-16-in, 16px); font-weight: 500; }
   .pn-inbox .ib-pback:active { background: color-mix(in oklch, var(--primary) 10%, transparent); }
   .pn-inbox .ib-pback svg.ib-ic { width: 22px; height: 22px; stroke-width: 2; }
   .ib-pback-l { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ib-phead > .ib-sp { flex: 1; }
-  .ib-phead h2.ib-phsubj { padding: 0 4px; }
+  .ib-phead h2.ib-phsubj { padding: 0 4px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; letter-spacing: normal; }
   .ib-phead:has(> h2.ib-phsubj[data-open]) { min-height: calc(48px + env(safe-area-inset-top)); }
   /* The title's line is the bar's height, cut or not: a cut title is a 44 px target like the bar's other controls, and one that fits has its mark and badge whole, the words where they were. */
   .pn-inbox button.ib-phsubj-t { min-height: 44px; }
@@ -5907,7 +5930,6 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
   /* The "·" after "to you" at full quiet text (Soft's quiet text; today's fades it). */
   --ib-tosep-o-s: var(--ib-soft-quiet) 1;
 }
-.ib-phead { border-bottom-color: var(--ib-sep-s, var(--ib-hair)); }
 .pn-inbox .ib-iconbtn { border-radius: var(--ib-r10-s, 7px); transition: var(--ib-fade2-s, var(--ib-ui-fade)); }
 .pn-inbox .ib-iconbtn:hover { background: var(--ib-hb-hover-s, var(--muted)); color: var(--ib-hb-fg-s, var(--muted-foreground)); }
 .pn-inbox .ib-ptool { border-radius: var(--ib-r10-s, 7px); }
@@ -6152,11 +6174,13 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 /* The foot (switch --ib-soft-foot): a hairline, and pill buttons (Reply, Looks good, Send) at today's sizes. */
 .ib-pfoot { border-top-color: var(--ib-sep-s, color-mix(in oklch, var(--border) 60%, transparent)); }
 .pn-inbox .ib-pfoot .ib-btn { border-color: var(--ib-ft-line-s, var(--border)); border-radius: var(--ib-ft-r-s, 7px); background: var(--ib-ft-bg-s, var(--card)); color: var(--ib-ft-fg-s); transition: var(--ib-fade-s, var(--ib-ui-fade)); }
-.pn-inbox .ib-pfoot .ib-btn:hover:not(:disabled) { background: var(--ib-ft-hover-s, var(--card)); }
 .pn-inbox .ib-pfoot .ib-btn.ib-pri { border-color: var(--ib-ft-line-s, var(--primary)); background: var(--primary); color: var(--primary-foreground); }
-.pn-inbox .ib-pfoot .ib-btn.ib-pri:hover:not(:disabled) { background: var(--ib-ft-pri-hover-s, var(--primary)); }
 .pn-inbox .ib-pfoot .ib-btn.ib-ghost { border-color: transparent; background: transparent; color: var(--ib-ft-fg-s, var(--muted-foreground)); }
-.pn-inbox .ib-pfoot .ib-btn.ib-ghost:hover:not(:disabled) { background: var(--ib-ft-ghost-hover-s, transparent); color: var(--ib-hb-fg-s, var(--muted-foreground)); }
+@media (hover: hover) {
+  .pn-inbox .ib-pfoot .ib-btn:hover:not(:disabled) { background: var(--ib-ft-hover-s, var(--card)); }
+  .pn-inbox .ib-pfoot .ib-btn.ib-pri:hover:not(:disabled) { background: var(--ib-ft-pri-hover-s, var(--primary)); }
+  .pn-inbox .ib-pfoot .ib-btn.ib-ghost:hover:not(:disabled) { background: var(--ib-ft-ghost-hover-s, transparent); color: var(--ib-hb-fg-s, var(--muted-foreground)); }
+}
 .pn-inbox .ib-pfoot .ib-btn[aria-pressed="true"] { background: var(--ib-ft-pressed-s, color-mix(in srgb, var(--success) 14%, var(--card))); }
 .pn-inbox .ib-pfoot .ib-btn.ib-on { border-color: var(--ib-ft-line-s, color-mix(in oklch, var(--primary) 55%, transparent)); background: var(--ib-ft-on-s, color-mix(in oklch, var(--primary) 10%, var(--card))); color: var(--ib-ft-fg-s, var(--primary)); }
 /* The reply box: the accent's ring and a soft glow; its chips are pills. */
@@ -6951,33 +6975,207 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
   /* a dropped step's strike-through */
   --ib-st-faint: color-mix(in oklch, var(--muted-foreground) 60%, transparent);
   --ib-st-line: color-mix(in oklch, var(--border) 80%, transparent);
-  /* waiting on the person: warm, and 4.5:1 or better, so it serves as text too */
+  /* waiting on the person: warm, for marks; under 4.5:1 on some themes' cards (light GitHub: 2.2:1) */
   --ib-st-amber: color-mix(in oklab, var(--warning) 80%, var(--foreground));
+  /* the same as the foot's words: 4.5:1 or better on --card in every built-in theme but dark Solarized (its own
+     foreground is 4.1:1); the largest warning share that does it, per scheme */
+  --ib-st-amber-text: var(--warning);
   /* the spinner's track: decorative, it only shows the circle the arc runs on */
   --ib-st-track: color-mix(in oklab, var(--primary) 24%, transparent);
   --ib-st-turn: 0.9s;
   --ib-st-calm: cubic-bezier(0.25, 0.1, 0.25, 1);
 }
-.pn-inbox .ib-st-btn { gap: 6px; }
+:root.light :is(.pn-inbox, .ib-st-pos) { --ib-st-amber-text: color-mix(in oklab, var(--warning) 25%, var(--foreground)); }
 .ib-st-num { font-variant-numeric: tabular-nums; }
-/* Another session's list too: "+1", quieter than the count. */
-.ib-st-more { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; margin-left: -2px; }
-/* The row's fit (footFit.ts): read only, the checklist gives way first, its chevron gone before the open questions'
-   words shorten (the row's `steps` step; `data-steps-fit` from the buttons' own fit); at a phone's `icon` step,
-   the pie and the count alone, closer together. An ended session's "· as of 2:40 PM" goes at the same step (the
-   button's name keeps it, and the list's head shows it). */
-.pn-inbox .ib-footrow[data-fit~="steps"] .ib-st-btn .ib-oq-chev,
-.pn-inbox .ib-footbtns[data-steps-fit] .ib-st-btn .ib-oq-chev,
-.pn-inbox .ib-footrow[data-fit~="steps"] .ib-st-btn .ib-st-asof,
-.pn-inbox .ib-footbtns[data-steps-fit] .ib-st-btn .ib-st-asof { display: none; }
-.pn-inbox .ib-footrow[data-fit~="icon"] .ib-footbtns .ib-st-btn { padding-left: 8px; padding-right: 8px; gap: 4px; }
-.pn-inbox .ib-st-btn[aria-expanded="true"], .pn-inbox .ib-st-btn[data-popup-open] { background: var(--ib-bt-hover-s, var(--ib-btn-rest, var(--card))); }
-.ib-st-btn[aria-expanded="true"] .ib-oq-chev, .ib-st-btn[data-popup-open] .ib-oq-chev { transform: none; }
+/* The edge line (StepsButton.tsx; the owner's pick "D · Edge line", 2026-12-13): the checklist as one line of text at
+   the Reply row. Its slot takes the room the buttons leave and is sized as if empty (`contain`), so the row is laid
+   out the same whatever the step says: it never wraps the row, grows it or moves another button. The line sits at the
+   slot's start, after the answers ("Uniform A"); the step's words end in "…" first. With no checklist there is no slot. */
+.pn-inbox .ib-footbtns:has(> .ib-st-edge) { flex: 1 1 auto; }
+.ib-st-edge { flex: 1 1 0; min-width: 9rem; contain: inline-size; display: flex; justify-content: flex-start; }
+.pn-inbox .ib-btn.ib-st-line { position: relative; min-width: 0; max-width: min(100%, 34rem); gap: 6px; padding: 0 8px 0 10px; font-weight: 450; }
+.ib-st-line[data-popup-open] .ib-oq-chev { transform: none; }
+/* A finger gets 44 px without the row growing. */
+@media (pointer: coarse) { .ib-st-line::after { content: ""; position: absolute; inset: -6px 0; } }
+/* One line, never a cut letter: the name ends in "…" down to a few letters; short of that, it leaves with its "·"
+   (and the tail with its own) for a second line that is never shown, and "Step 3 of 6" stays whole. */
+.ib-st-words { display: flex; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: 0 6px; line-height: 1.25; height: 1.25em; min-width: 0; overflow: hidden; }
+.ib-st-lead { display: flex; align-items: center; gap: 6px; flex: 1 0 3.5em; min-width: 0; max-width: max-content; }
+.ib-st-trail { display: flex; align-items: center; gap: 6px; flex: none; }
+.ib-st-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground); }
+.ib-st-at, .ib-st-dot, .ib-st-tail { flex: none; color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ib-st-line[data-steps-state="waiting"] .ib-st-name, .ib-st-line[data-steps-state="waiting"] .ib-st-tail { color: var(--ib-st-amber-text); }
+/* Another session's list too: "+1", quieter than the words. */
+.ib-st-more { flex: none; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; }
+/* The mark: a ring and a dot. Working: both primary. Idle: the dot empties, the ring goes grey. Ended: a grey dot. */
+.ib-st-mark { flex: none; display: block; }
+.ib-st-mark .r { fill: none; stroke-width: 1.5; stroke: color-mix(in oklab, var(--primary) 70%, transparent); transition: stroke 200ms ease; }
+.ib-st-mark .d { fill: var(--primary); transform-box: fill-box; transform-origin: center; transition: transform 220ms var(--ib-st-calm), fill 200ms ease; }
+.ib-st-idle .ib-st-mark .r, .ib-st-ended .ib-st-mark .r { stroke: var(--ib-st-ring); }
+.ib-st-idle .ib-st-mark .d { transform: scale(0); }
+.ib-st-ended .ib-st-mark .d { fill: var(--ib-st-ring); }
+/* A new step: its words rise 6 px into place once. */
+.ib-st-words[data-moved] { animation: ib-st-rise 240ms var(--ib-st-calm) both; }
+@keyframes ib-st-rise { from { opacity: 0; transform: translateY(6px); } }
+/* The session working on this very step (`data-steps-live`): a text shimmer, after Motion Primitives' TextShimmer
+   (MIT). Two layers painted into the name's glyphs (background-clip: text): on top a band, transparent, then the
+   foreground, then transparent, its half-width `--ib-st-spread` (2 px per character of the name, set by StepsButton);
+   under it the muted ink (at least 4.5:1). The band's layer is 250% wide and slides from 100% to 0%, 2 s, linear,
+   without end: it crosses left to right with no rest. One change from theirs: the half-width is capped at 10% of the
+   layer (a quarter of the name's box), so the band starts and ends wholly off the name, a cut long name too, and the
+   loop never jumps. None with reduced motion; a hidden tab paints nothing. None in forced colors either: there the
+   paint is dropped and a transparent fill would leave no text. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .ib-st-name[data-steps-live] {
+    --ib-st-band: min(var(--ib-st-spread, 40px), 10%);
+    background-image: linear-gradient(90deg, transparent calc(50% - var(--ib-st-band)), var(--foreground), transparent calc(50% + var(--ib-st-band))), linear-gradient(var(--muted-foreground), var(--muted-foreground));
+    background-size: 250% 100%, auto;
+    background-repeat: no-repeat;
+    background-position: 100% 50%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    animation: ib-st-shimmer 2s linear infinite;
+  }
+}
+@keyframes ib-st-shimmer { from { background-position: 100% 50%; } to { background-position: 0% 50%; } }
+@media (prefers-reduced-motion: reduce) {
+  .ib-st-words[data-moved] { animation: none; }
+  .ib-st-mark .r, .ib-st-mark .d { transition: none; }
+}
+/* Short of room (footFit.ts: the row's `steps` step, or the buttons' own `data-steps-fit`): "Step 3 of 6" and the
+   chevron go, as on a phone; the name keeps them. */
+.ib-footrow[data-fit~="steps"] .ib-st-line .ib-st-at, .ib-footbtns[data-steps-fit] .ib-st-line .ib-st-at,
+.ib-footrow[data-fit~="steps"] .ib-st-line .ib-oq-chev, .ib-footbtns[data-steps-fit] .ib-st-line .ib-oq-chev { display: none; }
+.ib-footrow[data-fit~="steps"] .ib-st-edge, .ib-footbtns[data-steps-fit] .ib-st-edge { min-width: 6.5rem; }
+/* A phone: the line keeps the step and its time. */
+.ib-st-line[data-phone] { padding: 0 10px; }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .ib-st-edge { min-width: 6.5rem; }
+}
+/* One centre line for the foot row: every mark (icons, the step mark, the keycap, the 👍's box) sits on the text's
+   x-height centre. Flex centring puts a mark on the centre of Inter's content area, which is its cap-height centre;
+   the x-height centre is 0.04em lower (measured for Inter at the foot's sizes, 0.53 px at 13.5 px; not exact by
+   construction, so another font may sit a few tenths of a pixel off). */
+.pn-inbox .ib-pfoot .ib-footrow :is(.ib-ic, .ib-st-mark, .ib-stg, [data-plan-book], .ib-btn-kbd, .ib-ack-emoji, .ib-oq-chev) { translate: 0 0.04em; }
+.pn-inbox .ib-pfoot .ib-footrow .ib-oq-chev > .ib-ic { translate: none; }
+/* The thread foot as one system (the owner's pick "Uniform A", 2026-12-14). At rest every control is words on one
+   baseline, packed at the start: no fill, no edge (a pressed 👍 keeps its tint for its undo seconds). Reached (the
+   pointer, or keyboard focus: a mouse click's lingering focus is not a reach) a quiet pill paints behind words that do
+   not move: only colours change. Amber needs the person, the shimmer works, a muted check is done. The answers (Send,
+   Reply or Edit draft, 👍, the open questions, Plan) are one group of segments with a seam between; reaching one fills
+   the group, the segment under the pointer a step lighter. A hairline starts each further group (an ended session's
+   actions, the step line, the draft note). An open list or checklist shows only its turned chevron. */
+.pn-inbox .ib-pfoot {
+  --ib-foot-hair: color-mix(in oklch, var(--muted-foreground) 55%, transparent);
+  --ib-foot-group: 16px;
+  /* The reached pill: a tint of the text over the foot, so it shows on every theme (some themes' --muted is no
+     darker than their --card). Strengths match the default theme's earlier muted pill. */
+  --ib-foot-reach: color-mix(in oklab, var(--foreground) 3%, transparent);
+  --ib-foot-reach-on: color-mix(in oklab, var(--foreground) 4.5%, transparent);
+  --ib-foot-send: color-mix(in oklab, var(--primary) 82%, var(--foreground));
+}
+:root.light .pn-inbox .ib-pfoot {
+  --ib-foot-hair: color-mix(in oklch, var(--muted-foreground) 65%, transparent);
+  --ib-foot-reach: color-mix(in oklab, var(--foreground) 6.5%, transparent);
+  --ib-foot-reach-on: color-mix(in oklab, var(--foreground) 10%, transparent);
+}
+:root:not(.light) .pn-inbox .ib-pfoot { --ib-foot-send: color-mix(in oklab, var(--primary) 70%, white); }
+.pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn { border-color: transparent; background: transparent; box-shadow: none; border-radius: 999px; }
+.pn-inbox .ib-pfoot .ib-footrow .ib-btn.ib-ack[aria-pressed="true"] { background: var(--ib-ft-pressed-s, color-mix(in srgb, var(--success) 14%, var(--card))); }
+.pn-inbox .ib-pfoot .ib-footrow .ib-btn.ib-pri { color: var(--ib-foot-send); font-weight: 600; }
+.pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:not(:disabled, [aria-pressed="true"]):focus-visible { background: var(--ib-foot-reach); }
+@media (hover: hover) { .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:not(:disabled, [aria-pressed="true"]):hover { background: var(--ib-foot-reach); } }
+.pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:focus-visible { position: relative; z-index: 2; outline: 2px solid var(--ring); outline-offset: 1px; }
+.pn-inbox .ib-pfoot .ib-footrow .ib-oq-btn[aria-expanded="true"] { color: var(--ib-ft-fg-s); }
+/* 👍 shows no words, on a phone too (they stay its name, and its tip says them to the keyboard). */
+.pn-inbox .ib-pfoot .ib-footbtns .ib-ack .ib-ack-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
+.pn-inbox .ib-pfoot .ib-footbtns .ib-btn.ib-ack { padding-inline: 10px; justify-content: center; }
+/* The answers' segments. One after another takes the row's gap back (8 px, 6 px tight: `.ib-footbtns`'s literal gaps,
+   change them together) and draws the seam; inner corners are square. Padding never depends on the 👍's press. */
+.pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-react, .ib-oq-btn),
+.pn-inbox .ib-pfoot .ib-footbtns > .ib-pri ~ [data-reply-button] { position: relative; margin-inline-start: -8px; }
+.pn-inbox .ib-footrow[data-fit~="tight"] .ib-footbtns > :is(.ib-react, .ib-oq-btn),
+.pn-inbox .ib-footrow[data-fit~="tight"] .ib-footbtns > .ib-pri ~ [data-reply-button],
+.pn-inbox .ib-footbtns:has(> [data-fit-tight]) > :is(.ib-react, .ib-oq-btn),
+.pn-inbox .ib-footbtns:has(> [data-fit-tight]) > .ib-pri ~ [data-reply-button] { margin-inline-start: -6px; }
+.pn-inbox .ib-pfoot .ib-footbtns > .ib-oq-btn,
+.pn-inbox .ib-pfoot .ib-footbtns > .ib-pri ~ [data-reply-button] { padding-inline-start: 10px; }
+.pn-inbox .ib-pfoot .ib-footbtns > .ib-pri,
+.pn-inbox .ib-pfoot .ib-footbtns > [data-reply-button]:has(+ .ib-react),
+.pn-inbox .ib-pfoot .ib-footbtns > [data-reply-button]:has(~ .ib-oq-btn),
+.pn-inbox .ib-pfoot .ib-footbtns > .ib-oq-btn:not(.ib-pc-chip):has(~ .ib-pc-chip) { padding-inline-end: 10px; }
+.pn-inbox .ib-pfoot .ib-footbtns > .ib-oq-btn,
+.pn-inbox .ib-pfoot .ib-footbtns > .ib-pri ~ [data-reply-button],
+.pn-inbox .ib-pfoot .ib-footbtns > .ib-react > .ib-ack:not([aria-pressed="true"]) { border-start-start-radius: 0; border-end-start-radius: 0; }
+.pn-inbox .ib-pfoot .ib-footbtns > .ib-pri,
+.pn-inbox .ib-pfoot .ib-footbtns > [data-reply-button]:has(+ .ib-react > .ib-ack:not([aria-pressed="true"])),
+.pn-inbox .ib-pfoot .ib-footbtns > [data-reply-button]:has(~ .ib-oq-btn),
+.pn-inbox .ib-pfoot .ib-footbtns > .ib-oq-btn:not(.ib-pc-chip):has(~ .ib-pc-chip) { border-start-end-radius: 0; border-end-end-radius: 0; }
+/* A pressed 👍 is its own green pill: no seam, and Reply keeps its round end. */
+.pn-inbox .ib-pfoot .ib-footbtns > .ib-oq-btn::before,
+.pn-inbox .ib-pfoot .ib-footbtns > .ib-pri ~ [data-reply-button]::before,
+.pn-inbox .ib-pfoot .ib-footbtns > .ib-react:has(> .ib-ack:not([aria-pressed="true"]))::before { content: ""; position: absolute; z-index: 1; inset-inline-start: -0.5px; top: 50%; width: 1px; height: 14px; margin-top: -7px; translate: 0 0.04em; background: var(--ib-foot-hair); pointer-events: none; }
+/* Reaching one segment fills the group (`:where`, so the segment under the pointer, below, stays a step lighter). */
+.pn-inbox .ib-pfoot .ib-footbtns:where(:has(> :is(.ib-pri, [data-reply-button], .ib-oq-btn):not(:disabled):focus-visible, > .ib-react > .ib-ack:not([aria-pressed="true"]):focus-visible)) > :is(.ib-pri, [data-reply-button], .ib-oq-btn):not(:disabled),
+.pn-inbox .ib-pfoot .ib-footbtns:where(:has(> :is(.ib-pri, [data-reply-button], .ib-oq-btn):not(:disabled):focus-visible, > .ib-react > .ib-ack:not([aria-pressed="true"]):focus-visible)) > .ib-react > .ib-ack:not([aria-pressed="true"]) { background: var(--ib-foot-reach); }
+@media (hover: hover) {
+  .pn-inbox .ib-pfoot .ib-footbtns:where(:has(> :is(.ib-pri, [data-reply-button], .ib-oq-btn):not(:disabled):hover, > .ib-react > .ib-ack:not([aria-pressed="true"]):hover)) > :is(.ib-pri, [data-reply-button], .ib-oq-btn):not(:disabled),
+  .pn-inbox .ib-pfoot .ib-footbtns:where(:has(> :is(.ib-pri, [data-reply-button], .ib-oq-btn):not(:disabled):hover, > .ib-react > .ib-ack:not([aria-pressed="true"]):hover)) > .ib-react > .ib-ack:not([aria-pressed="true"]) { background: var(--ib-foot-reach); }
+  .pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-pri, [data-reply-button], .ib-oq-btn):not(:disabled):hover,
+  .pn-inbox .ib-pfoot .ib-footbtns > .ib-react > .ib-ack:not([aria-pressed="true"]):hover { background: var(--ib-foot-reach-on); }
+}
+/* The groups after the answers: a 1 × 14 hairline in the middle of the group gap. */
+.pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-footended, .ib-st-edge),
+.pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus { position: relative; margin-inline-start: var(--ib-foot-group); }
+.pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-footended, .ib-st-edge)::before,
+.pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus::before { content: ""; position: absolute; inset-inline-start: calc(-1 * (var(--ib-foot-group) + 8px) / 2 - 0.5px); top: 50%; width: 1px; height: 14px; margin-top: -7px; translate: 0 0.04em; background: var(--ib-foot-hair); pointer-events: none; }
+/* A group the row wrapped onto a line of its own (footFit.ts `markFootWraps`) starts at the line's start: moved over
+   its gap, not rid of it, so the row breaks where it did. */
+.pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-footended, .ib-st-edge)[data-foot-wrapped],
+.pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus[data-foot-wrapped] { inset-inline-start: calc(-1 * var(--ib-foot-group)); }
+.pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-footended, .ib-st-edge)[data-foot-wrapped]::before,
+.pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus[data-foot-wrapped]::before { content: none; }
+/* Needs the person: a question that holds up work or stopped the agent turns the item amber, its keycap with it. */
+.pn-inbox .ib-pfoot .ib-footrow .ib-oq-btn[data-oq-urgent] { color: var(--ib-st-amber-text); }
+/* Its leading "?" is a mark, not words: the mark amber, which light themes do not darken to near black. */
+.pn-inbox .ib-pfoot .ib-footrow .ib-oq-btn[data-oq-urgent] > svg { color: var(--ib-st-amber); }
+.pn-inbox .ib-pfoot .ib-footrow .ib-oq-btn[data-oq-urgent] .ib-kbd { color: inherit; border-color: color-mix(in oklch, var(--ib-st-amber) 45%, transparent); }
+.pn-inbox .ib-oq-btn[data-label-form="count"] .ib-oq-why { display: none; }
+/* Say it once: beside the open questions (or Plan), a step that waits on the person drops "· Waiting on you". */
+.pn-inbox .ib-footbtns:has(> .ib-oq-btn) .ib-st-line[data-steps-state="waiting"] :is(.ib-st-tail, .ib-st-dot:has(+ .ib-st-tail)) { display: none; }
+/* Settled (quiet, ended, done): muted words. */
+.pn-inbox .ib-st-line:is([data-steps-state="idle"], [data-steps-state="ended"], [data-steps-state="done"]) .ib-st-name { color: var(--muted-foreground); }
+/* The draft note: words on the row's baseline, in the row's type; "Draft" in the ink of the words beside it. */
+.pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus { align-self: stretch; }
+.pn-inbox .ib-pfoot .ib-footrow .ib-draft-foot { align-items: baseline; font-size: var(--ib-fs-13-5, 13.5px); }
+.pn-inbox .ib-pfoot .ib-footrow .ib-draft-foot .ib-draft-pill { height: auto; padding: 0; background: transparent; color: var(--foreground); font-size: inherit; font-weight: 500; }
+.pn-inbox .ib-pfoot .ib-footrow .ib-draft-foot .ib-st { font-size: inherit; }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .pn-inbox .ib-pfoot { --ib-foot-group: 8px; }
+  .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn.ib-pri { flex: none; }
+  .pn-inbox .ib-pfoot .ib-footbtns .ib-btn.ib-ack { min-width: 44px; }
+}
+/* (Not the phone query: written out, as `not (… or …)` does not survive the build's minifier.) */
+@media (width > 767px) and (height > 500px), (width > 1023px), (width > 767px) and (pointer: fine), (width > 767px) and (pointer: none) {
+  /* A wide window: the row keeps a laptop's track and never drifts to the far side. */
+  .pn-inbox .ib-pfoot > .ib-acts.ib-footrow { max-width: 48rem; }
+  /* A finger on a touch computer gets 44 px without the row growing. */
+  @media (pointer: coarse) {
+    .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn[data-reply-button], .pn-inbox .ib-pfoot .ib-footbtns > .ib-react > .ib-btn.ib-ack { position: relative; }
+    .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn[data-reply-button]::after, .pn-inbox .ib-pfoot .ib-footbtns > .ib-react > .ib-btn.ib-ack::after { content: ""; position: absolute; inset: -6px 0; }
+  }
+}
+@media (prefers-reduced-motion: reduce) { .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn { transition: none; } }
+@media (forced-colors: active) {
+  .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:is(:hover, :focus-visible) { border-color: ButtonText; }
+  .pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-react, .ib-oq-btn, .ib-footended, .ib-st-edge)::before,
+  .pn-inbox .ib-pfoot .ib-footbtns > .ib-pri ~ [data-reply-button]::before,
+  .pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus::before { background: ButtonText; }
+}
 .ib-stpie { flex: none; }
 .ib-stpie .o { fill: none; stroke: color-mix(in oklch, var(--foreground) 30%, transparent); stroke-width: 1.3; }
 .ib-stpie .w { fill: color-mix(in oklch, var(--foreground) 55%, transparent); }
-.ib-st-btn .ib-stpie .o { stroke: currentColor; opacity: 0.55; }
-.ib-st-btn .ib-stpie .w { fill: currentColor; opacity: 0.85; }
 
 .ib-stp { display: flex; flex-direction: column; width: min(392px, calc(100vw - 32px)); max-height: min(70vh, 560px); overflow: hidden; border-radius: 10px; border: 1px solid var(--ib-st-line); background: var(--popover); color: var(--popover-foreground); box-shadow: 0 10px 28px -14px color-mix(in oklch, var(--foreground) 45%, transparent); transform-origin: var(--transform-origin, bottom left); animation: ib-st-in 160ms var(--ib-st-calm) both; outline: none; }
 :root:not(.light) .ib-stp { box-shadow: 0 12px 30px -12px oklch(0 0 0 / 0.55); }
@@ -7082,6 +7280,35 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .ib-artbtn-n { font-size: var(--ib-fs-12, 12px); font-weight: 600; font-variant-numeric: tabular-nums; }
 .pn-inbox .ib-iconbtn.ib-artbtn[aria-pressed="true"] { background: color-mix(in oklch, var(--primary) 12%, transparent); color: var(--primary); }
 .ib-phead .ib-artbtn + .ib-iconbtn, .ib-phead .ib-artbtn + span + .ib-iconbtn { margin-left: 2px; }
+/* Off a phone, a thread bar's count rides small on its icon's top-right corner (the owner, 2026-12-13, "Number on
+   the corner"). Every button stays a 30 px square whatever its count, so nothing moves when 9 becomes 10; a ring of the
+   button's own ground cuts the digits out of the icon's stroke. What waits on the person (Work and decisions, open
+   questions, new Ghost messages) bold in full ink; what the thread holds (Artifacts, PRs) lighter, in the button's colour.
+   A phone keeps its count after the icon. */
+@media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
+  .ib-phead { --ib-cnt-ground: var(--card); gap: 6px; }
+  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn { --ib-cnt-ring: var(--ib-cnt-ground); position: relative; width: 30px; min-width: 30px; padding: 0; gap: 0; justify-content: center; }
+  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn:hover { --ib-cnt-ring: var(--ib-hb-hover-s, var(--muted)); }
+  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn:is([aria-pressed="true"], [aria-expanded="true"]) { --ib-cnt-ring: color-mix(in oklch, var(--primary) 12%, var(--ib-cnt-ground)); }
+  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn > :not(.ib-artbtn-n) { flex: none; translate: -2px 0; }
+  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn > .ib-artbtn-n { position: absolute; left: 19px; top: 3px; font-size: var(--ib-fs-10, 10px); line-height: 11px; font-weight: 600; color: inherit; letter-spacing: 0; white-space: nowrap; paint-order: stroke fill; -webkit-text-stroke: 3px var(--ib-cnt-ring); pointer-events: none; }
+  .pn-inbox .ib-phead :is(.ib-tp-btn, .ib-qo-switch, .ib-ghostbtn):not([aria-pressed="true"]) > .ib-artbtn-n { color: var(--foreground); font-weight: 700; }
+  .ib-phead .ib-artbtn + .ib-iconbtn, .ib-phead .ib-artbtn + span + .ib-iconbtn { margin-left: 0; }
+  .ib-phead .ib-vsep { margin: 0; }
+  /* Where its room is short (a thread beside its file, side by side) the title steps down a size, so more of it stays
+     readable; the buttons keep their place. */
+  .ib-phead h2.ib-phsubj { container: ib-bartitle / inline-size; }
+  /* Beside its file the bar is 440 px: the way back shows its chevron alone (its name and tooltip still say where to). */
+  .pn-inbox .ib-main > .ib-pane.ib-withfile > .ib-phead .ib-pback { width: 30px; padding: 0; justify-content: center; }
+  .ib-main > .ib-pane.ib-withfile > .ib-phead .ib-pback-l { display: none; }
+}
+/* `1lh`: the words keep the title's line box, so a smaller title stays centred in the bar. Under 120 px, the bar's type before 2026-12 (13.5 px). */
+@container ib-bartitle (max-width: 240px) {
+  .pn-inbox .ib-phead h2.ib-phsubj > .ib-phsubj-t { font-size: var(--ib-fs-15, 15px); font-weight: 600; letter-spacing: normal; line-height: 1lh; }
+}
+@container ib-bartitle (max-width: 120px) {
+  .pn-inbox .ib-phead h2.ib-phsubj > .ib-phsubj-t { font-size: var(--ib-fs-13-5, 13.5px); }
+}
 
 .ib-art { padding: 2px 0 28px; }
 .ib-art-load { margin: 24px 0; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
@@ -10815,7 +11042,8 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 @media (prefers-reduced-motion: reduce) { .ib-pr-refresh[data-refreshing] .ib-ic { animation: none; opacity: 0.5; } }
 
 .ib-prpane { overflow: hidden; }
-.ib-pr-bar { display: flex; align-items: center; gap: 8px; height: 52px; flex: none; padding: 0 12px 0 18px; border-bottom: 1px solid var(--ib-sep-s, color-mix(in oklch, var(--border) 60%, transparent)); }
+/* As tall as the list's bar beside it and, like it, with no line under it (a phone keeps its line: its block below). */
+.ib-pr-bar { display: flex; align-items: center; gap: 8px; height: 60px; flex: none; padding: 0 12px 0 18px; }
 .pn-inbox .ib-pr-ext { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 8px; margin-left: -8px; border-radius: 7px; color: var(--foreground); font-size: var(--ib-fs-13-5, 13.5px); font-weight: 500; text-decoration: none; }
 .pn-inbox .ib-pr-ext:hover { background: var(--ib-hover-s, var(--muted)); }
 .pn-inbox .ib-pr-ext:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
@@ -11180,7 +11408,7 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
   .ib-pm-pos[data-phone] .ib-pc-menu .ib-pmi { height: 48px; gap: 12px; }
   .ib-pm-pos[data-phone] .ib-pc-menu .ib-pmi .ib-ic { width: 18px; height: 18px; }
   .ib-pm-pos[data-phone] .ib-pc-menu .ib-pmi .ib-pmi-n { font-size: var(--ib-fs-14, 14px); }
-  .ib-pr-bar { height: calc(52px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 8px 0 4px; }
+  .ib-pr-bar { height: calc(52px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 8px 0 4px; border-bottom: 1px solid var(--ib-sep-s, color-mix(in oklch, var(--border) 60%, transparent)); }
   .pn-inbox .ib-pr-bar .ib-iconbtn, .pn-inbox .ib-pr-ext { min-width: 44px; min-height: 44px; justify-content: center; }
   /* Short of room the bar gives way as a thread's header does (headFit.ts, `data-fit`): `‹ Reviews` tightens, then
      shows its chevron alone (its name says where); a subject with no room even then is not drawn. */
@@ -11308,14 +11536,11 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
   .pn-inbox .ib-footended { flex: none; flex-wrap: nowrap; }
   .pn-inbox .ib-footrow[data-fit~="tight"] .ib-footended { gap: 6px; }
 }
-/* `archive`: Archive is in the thread's ⋯ sheet. `ack`: 👍 alone. `send`: "Send to…". The words they drop stay as
-   hidden text, so the names are whole. `nosend`: the pair leaves (Reply's box and a draft's Send both ask who takes
-   the reply), as it does with `archive` when Archive was all it held. */
+/* `archive`: Archive is in the thread's ⋯ sheet. `send`: "Send to…". The words it drops stay as hidden text, so
+   the name is whole. `nosend`: the pair leaves (Reply's box and a draft's Send both ask who takes the reply), as it
+   does with `archive` when Archive was all it held. */
 .ib-footrow[data-fit~="archive"] [data-ended-archive], .ib-footrow[data-fit~="archive"] .ib-footended[data-archive-only], .ib-footrow[data-fit~="nosend"] .ib-footended { display: none; }
-.ib-footrow[data-fit~="ack"] .ib-ack .ib-ack-l,
 .ib-footrow[data-fit~="send"] .ib-ended-more { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
-/* 👍 alone still takes a 44 px wide tap, its emoji in the middle. */
-.pn-inbox .ib-footrow[data-fit~="ack"] .ib-btn.ib-ack { min-width: 44px; justify-content: center; }
 /* The "…" in a box of its own that screen readers skip (EndedActions.tsx), not `content: "…" / ""`, which Safari
    before 17.4 drops. */
 .ib-ended-dots { display: none; }
@@ -11745,13 +11970,20 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 /* Dragging the window: only in a host that set the variable (a style query, so it also sees a sheet the host injects
    after load). The band over the whole window and blank header space drag; every control and float does not. */
 @container style(--pn-window-controls-height) {
-  /* The heads come up to the thread toolbar's height: one line, gutter + 23, whatever the sidebar does. */
-  .ib-lhead, .ib-bhead, .ib-wn-bar, .ib-dh { height: 46px; }
+  /* The heads come down to the host's height, whatever the sidebar does: their middle is the line its buttons sit on
+     (apps/inbox/index.css `--pn-window-controls-center-y`). */
+  .ib-lhead, .ib-bhead, .ib-wn-bar, .ib-dh { height: var(--ib-host-head-h, 46px); }
+  /* Off a phone the panes' other heads too (60 px outside a host); at a phone's width they keep the phone's bars. */
+  @media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
+    .ib-phead, .ib-co-sidehead, .ib-pr-bar { height: var(--ib-host-head-h, 46px); }
+    :is(.ib-main > .ib-view, .ib-main .ib-panedock > .ib-view):not(.ib-full) { --ib-vhead-h: var(--ib-host-head-h, 46px); }
+    .ib-phead:has(> h2.ib-phsubj[data-open]) { min-height: var(--ib-host-head-h, 46px); }
+  }
   /* What's new's panel sits under its bar. */
-  .ib-wn { --ib-wn-bar-h: 46px; }
+  .ib-wn { --ib-wn-bar-h: var(--ib-host-head-h, 46px); }
   .ib-dpage { padding-top: 0; }
-  /* The tour's bar is at the window's top, with no gutter: twice the line, and its 1 px rule, put its content on it. */
-  .pn-inbox[data-tour] { --ib-tour-bar-h: calc(2 * var(--pn-window-controls-center-y, 27px) + 1px); }
+  /* The tour's bar is at the window's top: the heads' height, and its 1 px rule, put its content on the line. */
+  .pn-inbox[data-tour] { --ib-tour-bar-h: calc(var(--ib-host-head-h, 46px) + 1px); }
   /* In the tour the buttons sit in its bar, so what starts below the bar has nothing to clear. Its viewer covers the bar: it keeps its room. */
   .pn-inbox[data-tour] .ib-side { padding-top: 14px; }
   .pn-inbox[data-tour] .ib-view.ib-full { border-top-width: 0; }

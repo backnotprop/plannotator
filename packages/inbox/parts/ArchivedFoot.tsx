@@ -3,7 +3,7 @@ import type { InboxMovedTo } from '@plannotator/core/inbox-types';
 
 export function ArchivedFoot({ movedTo, asker, onUnarchive }: { movedTo: InboxMovedTo | null | undefined; asker: string; onUnarchive: () => void }) {
   return (
-    <div className="ib-acts">
+    <div className="ib-acts" data-foot-archived="">
       {/* An agent moved this thread's questions to another thread and archived it (resolve_message's moved_to). */}
       {movedTo ? (
         <span className="ib-st" data-moved-to={movedTo.thread_id}>

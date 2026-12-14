@@ -508,7 +508,7 @@ export function ReactionTray({ messageId, agent, on, current, phone, onAck, open
       <span className="ib-ack-emoji" aria-hidden="true">
         {shownEmoji}
       </span>
-      {/* Its own box, so a phone's foot short of room can show the emoji alone (thread/phoneFootFit.ts `ack`), the name whole. */}
+      {/* Its own box, so the thread foot can show the emoji alone (inbox.css `.ib-ack-l`), the name whole. */}
       <span className="ib-ack-l">{label}</span>
     </button>
   );
@@ -533,11 +533,10 @@ export function ReactionTray({ messageId, agent, on, current, phone, onAck, open
           modal={false}
           orientation="horizontal"
         >
-          {/* With a mouse, resting on the 👍 opens the tray; a tooltip racing it would cover it. A message's face (`anchor`) draws no button. */}
-          {anchor ? null : !phone && !on ? (
-            main
-          ) : (
-            <Tip content={tip} when={() => !open && !busy()}>
+          {/* Off a phone the foot shows the 👍 without its words: the tip says them to the keyboard. A resting mouse opens the
+              tray instead (its 👍 is named there), so no tip races it. A message's face (`anchor`) draws no button. */}
+          {anchor ? null : (
+            <Tip content={tip} when={(t) => !open && !busy() && (on || (t.matches(':focus-visible') && !t.matches(':hover')))}>
               {main}
             </Tip>
           )}

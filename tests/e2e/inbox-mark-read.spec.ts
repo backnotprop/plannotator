@@ -299,7 +299,7 @@ test('a words-only reply left as it is: the questions stay open, and the agent g
   await expect(pane).toHaveCount(0);
 });
 
-test('the foot after a pick: the buttons on the left, the draft status at the row\'s right end; on a phone no status, the draft\'s count on Edit draft', async () => {
+test('the foot after a pick: the buttons on the left, the draft status right after them; on a phone no status, the draft\'s count on Edit draft', async () => {
   const { page, agents, project } = world;
   const asked = await agents.pi.send({ project_path: project, subject: 'Refunds page: a few calls', thread: 'refunds', body: INVOICES.replace('invoice list', 'refunds page') });
   await page.goto(`${world.url}#thread=${asked.thread_id as string}`);
@@ -315,14 +315,16 @@ test('the foot after a pick: the buttons on the left, the draft status at the ro
   const box = async (sel: string) => (await page.locator(sel).first().boundingBox())!;
   const send = async () => box('.ib-pfoot [data-foot-buttons] .ib-btn.ib-pri');
   const reask = async () => box('.ib-pfoot [data-foot-buttons] [data-open-questions]');
-  // Wide: one line. Send first, the status after the last button ("N open questions", which holds Re-ask), ending at the row's end,
-  // in full words at this width (narrower, the row shortens before it wraps: inbox-thread-foot.spec.ts).
+  // Wide: one line. Send first, the status after the last button ("N open questions", which holds Re-ask), packed
+  // left after a group's hairline ("Uniform A"), in full words at this width (narrower, the row shortens before it
+  // wraps: inbox-thread-foot.spec.ts).
   await page.setViewportSize({ width: 1920, height: 1000 });
   await expect.poll(async () => Math.round((await box('.ib-pfoot [data-foot-status]')).y - (await send()).y)).toBeLessThan(10);
   const wide = { row: await box('.ib-pfoot [data-foot-row]'), status: await box('.ib-pfoot [data-foot-status]'), send: await send(), reask: await reask() };
   expect(Math.abs(wide.status.y + wide.status.height / 2 - (wide.send.y + wide.send.height / 2))).toBeLessThan(2);
   expect(wide.status.x).toBeGreaterThan(wide.reask.x + wide.reask.width);
-  expect(Math.abs(wide.status.x + wide.status.width - (wide.row.x + wide.row.width))).toBeLessThan(2);
+  expect(wide.status.x - (wide.reask.x + wide.reask.width)).toBeLessThan(32);
+  expect(wide.status.x + wide.status.width).toBeLessThan(wide.row.x + wide.row.width + 1);
   await shot('04d-foot-status-right');
   // A phone: no status; Send, then Edit draft carrying the draft's count ("Draft 1"), then the open questions, on one line.
   await page.setViewportSize({ width: 390, height: 844 });

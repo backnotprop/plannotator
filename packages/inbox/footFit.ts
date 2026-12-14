@@ -177,7 +177,7 @@ export function fitFootRow<T>(buttons: HTMLElement, candidates: readonly T[], ap
 //   0. keys   the buttons' keycaps (R): drawn for the eye only, so they go before any words
 //             (approval "inbox-keyboard-shortcuts"; the key stays in aria-keyshortcuts and the map)
 //   1. edit   "Edit draft" → "Edit"
-//   2. steps  the checklist button "◑ 10/12 ⌄" → "◑ 10/12": it is read only, so it gives way
+//   2. steps  the checklist's edge line drops "Step 3 of 6" and its chevron: it is read only, so it gives way
 //             before the open questions' words ("it should say both")
 //   3. oq     "2 open questions ⌄" → the icon, "2" and the chevron
 //   4. draft  the pick words after the Draft pill go; the comment count stays,
@@ -219,6 +219,20 @@ function rowMids(row: Element): number[] {
     .map((r) => r.top + r.height / 2);
 }
 
+/**
+ * Marks each group after the answers (an ended session's pair, the step line, the draft status) that the row wrapped
+ * onto a line of its own with `data-foot-wrapped`: there it drops its gap and hairline (inbox.css). Not without layout.
+ */
+export function markFootWraps(row: HTMLElement): void {
+  if (row.getBoundingClientRect().width <= 0) return;
+  for (const group of row.querySelectorAll<HTMLElement>('[data-foot-buttons] > :is(.ib-footended, .ib-st-edge), [data-foot-row] > [data-foot-status]')) {
+    const shown = laidOutChildren(group.parentElement!).map((el) => ({ el, r: el.getBoundingClientRect() })).filter(({ r }) => r.width > 0);
+    const at = shown.findIndex(({ el }) => el === group);
+    const before = shown[at - 1]?.r;
+    group.toggleAttribute('data-foot-wrapped', at >= 0 && (!before || before.bottom <= shown[at]!.r.top || before.top >= shown[at]!.r.bottom));
+  }
+}
+
 /** Draws one form on the open questions button, from the counts it carries (`data-oq-n`, `data-oq-actions`, `data-oq-permission`, `data-oq-label`). */
 export function drawOpenQuestionsForm(button: HTMLElement, fit: FootFit): void {
   const words = button.querySelector<HTMLElement>('[data-oq-words]');
@@ -232,7 +246,8 @@ export function drawOpenQuestionsForm(button: HTMLElement, fit: FootFit): void {
   button.setAttribute('data-label-form', fit.form);
   button.toggleAttribute('data-fit-tight', fit.tight);
   const label = button.getAttribute('data-oq-label');
-  if ((fit.form === 'full' && !skipping && !answered) || !label) button.removeAttribute('aria-label');
+  const urgent = button.hasAttribute('data-oq-urgent');
+  if ((fit.form === 'full' && !skipping && !answered && !urgent) || !label) button.removeAttribute('aria-label');
   else button.setAttribute('aria-label', label);
 }
 
