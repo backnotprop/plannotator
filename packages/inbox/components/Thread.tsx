@@ -198,7 +198,7 @@ import { footAck } from '../thread/footAck';
 import { useHoldPress } from '../holdPress';
 import { threadChipName } from '../threadChip';
 import { OpenQuestionsButton } from './OpenQuestions';
-import { fitWholeFootRowForms, footRowOpenQuestionsForm, footRowTokens, laidOutChildren, markFootWraps, pillHitsButtons, type OpenQuestionsLabelForm } from '../footFit';
+import { fitWholeFootRowForms, footRowOpenQuestionsForm, footRowTokens, laidOutChildren, markFootClose, markFootWraps, pillHitsButtons, type OpenQuestionsLabelForm } from '../footFit';
 import { useTextUnderFoot } from '../footLine';
 import { usePhoneFootFit } from '../thread/phoneFootFit';
 import { clearPhoneHead, fitPhoneHead } from '../headFit';
@@ -4079,10 +4079,10 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
   const fitRowRef = useRef<(force?: boolean) => void>(() => {});
   fitRowRef.current = (force = false) => {
     const row = footRowRef.current;
-    if (!row) return;
-    const key = `${row.getBoundingClientRect().width}|${footSig}`;
-    if (!force && key === rowFittedFor.current) return;
+    const key = `${row?.getBoundingClientRect().width}|${footSig}`;
+    if (!row || (!force && key === rowFittedFor.current)) return;
     rowFittedFor.current = key;
+    markFootClose(row.querySelector<HTMLElement>('[data-foot-buttons]')!); // fresh each fit: when the row's fit decides, no button's own fit marks it
     const fit = footStatusShown ? fitWholeFootRowForms(row) : null; // only with the draft status (a computer's foot)
     markFootWraps(row);
     setRowFit((current) => (current?.level === fit?.level && current?.max === fit?.max ? current : fit));

@@ -46,7 +46,10 @@ import {
 import { isInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import { openCodeEventData, openCodeWatchSeenFile, parseOpenCodeWatchList } from "@plannotator/shared/inbox/opencode-launch";
 import { INBOX_REMINDER_TEXT, INBOX_REMINDER_TEXT_NO_WAKE, INBOX_TOOL_NAME, inboxAgentTool, inboxAgentWords } from "@plannotator/shared/inbox/connection";
-import { createOpenCodeMessageId, isAskTurnActive } from "./opencode-session-bridge";
+import { SESSION_BRIDGE_EVENT_PATH } from "@plannotator/ai/session-bridge-pull";
+import { directFetchInit } from "@plannotator/shared/loopback-proxy";
+import { runPullSessionBridgeClient } from "@plannotator/ai/session-bridge-pull-client";
+import { createOpenCodeMessageId, createOpenCodeSessionBridge, isAskTurnActive } from "./opencode-session-bridge";
 import type { V2ContextLike } from "./v2-client";
 
 export const OPENCODE_INBOX_HOST = "opencode";
@@ -131,6 +134,9 @@ export const STEER_IDLE_GRACE_MS = 3_000;
 export const STEER_WATCH_MS = 2_000;
 
 export const WATCH_LIST_MS = 250;
+
+/** While an Ask AI answer still runs in a process that let go of the session, how often it looks whether it ended. */
+export const ASK_RELEASE_CHECK_MS = 1_000;
 
 /**
  * The line a fallback queued turn ends with: the steer row it stands in for
@@ -801,6 +807,9 @@ class OpenCode2Wakes {
       notify: (message) => {
         console.error(`[Plannotator] ${message}`);
       },
+      // Ask AI on a thread this session owns: the same session bridge "Ask this session" uses in a review, on the
+      // Inbox's ask bridge for the session, so the question runs as a turn here and its answer streams to the Inbox.
+      ...(typeof this.v2.session?.prompt === "function" ? { ask: (bridge: { baseUrl: string; token: string; signal: AbortSignal }) => this.runAsk(sessionID, bridge) } : {}),
       // The session's folder (its `location.directory`, looked up once), so the Inbox lists it under its project.
       projectPath: () => this.directory(sessionID),
       // The session's own title, nothing for a default one.
@@ -808,6 +817,56 @@ class OpenCode2Wakes {
       // What this service loaded and what is on disk now: the Inbox says `opencode2 reload` when it is behind.
       plugin: () => this.pluginReport(),
     };
+  }
+
+  /**
+   * One Ask AI client for the session, until the Inbox closes its bridge, this plugin unloads, or the wake lets go
+   * (disposed, or another process holds the session now). Letting go waits for an answer still running here, then
+   * says `gone` on the bridge, as the Claude Code mod's `leave` does, so the next question makes a new bridge and goes
+   * to the process that polls. Questions run as turns only: during a plan review the session says `blocked` (as Claude
+   * Code's does) instead of answering with a tool-less one-off.
+   */
+  private async runAsk(sessionID: string, input: { baseUrl: string; token: string; signal: AbortSignal }): Promise<void> {
+    const bridge = createOpenCodeSessionBridge({ ctx: this.v2, sessionID, modes: { turn: true, transient: false } });
+    const stop = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const letGo = () => {
+      if (stop.signal.aborted) return;
+      if (this.controller.signal.aborted || !isAskTurnActive(sessionID)) stop.abort();
+      else timer = setTimeout(letGo, ASK_RELEASE_CHECK_MS);
+    };
+    if (input.signal.aborted) letGo();
+    else input.signal.addEventListener("abort", letGo, { once: true });
+    const unload = () => stop.abort();
+    this.controller.signal.addEventListener("abort", unload, { once: true });
+    try {
+      await runPullSessionBridgeClient({
+        baseUrl: input.baseUrl,
+        token: input.token,
+        bridge,
+        signal: stop.signal,
+        log: (message) => console.error(`[Plannotator] Ask AI: ${message}`),
+        // The Inbox is on this computer: never through a proxy the person's shell sets.
+        fetch: (url, init) => fetch(url, directFetchInit(init ?? {})),
+      });
+    } finally {
+      clearTimeout(timer);
+      input.signal.removeEventListener("abort", letGo);
+      this.controller.signal.removeEventListener("abort", unload);
+      bridge.dispose();
+      // Only when this side let go: after the Inbox closed the bridge, a new one at the same address may be another client's.
+      if (stop.signal.aborted) {
+        await fetch(
+          `${input.baseUrl}${SESSION_BRIDGE_EVENT_PATH}`,
+          directFetchInit({
+            method: "POST",
+            headers: { "content-type": "application/json", authorization: `Bearer ${input.token}` },
+            body: JSON.stringify({ type: "status", status: "gone" }),
+            signal: AbortSignal.timeout(3_000),
+          }),
+        ).catch(() => undefined);
+      }
+    }
   }
 
   private readonly titles = new Map<string, string>();

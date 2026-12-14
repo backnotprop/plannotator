@@ -1,5 +1,5 @@
 /**
- * Settings → Accounts and the Usage peek with linked machines (approval
+ * Settings → Accounts and the Accounts page with linked machines (approval
  * "accounts-page", read-only), in a real browser against real Inboxes linked
  * through the real CLI pairing on loopback, each its own scratch HOME and
  * PLANNOTATOR_DATA_DIR. PLANNOTATOR_TEST_SANDBOX lets a loopback address stand
@@ -16,9 +16,8 @@
  *
  * What only a browser can show: one block per machine on a real page, the
  * "on <machine>" note and the "Most room" hover from real far answers, nothing above a
- * slow machine moving when it answers, an open peek keeping its place and focus
- * through a far answer, the sheet inside a phone's window, and where focus
- * lands when Tab leaves the peek. The rules are
+ * slow machine moving when it answers, and a linked machine's accounts on the
+ * Accounts page, inside a phone's window too. The rules are
  * packages/inbox/accountsSection.test.tsx; the refusals are
  * packages/server/inbox-accounts.test.ts.
  *
@@ -64,7 +63,7 @@ const LAPTOP = list(
   { ...WORK, alias: null, active: true, usageAgeSeconds: 90, usage: { fiveHour: limit(30), sevenDay: limit(50, 'Nov 5 12:00') } },
   { ...SIDE, usageAgeSeconds: 90, usage: { fiveHour: limit(5), sevenDay: limit(9, 'Nov 5 12:00') } },
 );
-/** Calm, so that when Older runs this build its figures say nothing in the peek. */
+/** Calm, so that when Older runs this build its figures raise nothing. */
 const OLDER = list({ ...PERSONAL, active: true, usageAgeSeconds: 200, usage: { fiveHour: limit(10), sevenDay: limit(20, 'Nov 5 12:00') } });
 
 interface Machine {
@@ -160,9 +159,8 @@ const inUseOf = (page: Page, name: string) => rowOf(page, name).locator('[data-i
 const quietOf = (page: Page, name: string) => rowOf(page, name).locator('[data-machine-state]');
 const namesOf = (page: Page, name: string) => rowOf(page, name).locator('.ib-acct-name');
 const notesOf = (page: Page, machine: string, account: string) => rowOf(page, machine).locator('.ib-acct-r').filter({ has: page.locator('.ib-acct-name', { hasText: new RegExp(`^${account}$`) }) }).locator('[data-account-notes]');
-const peek = (page: Page) => page.locator('[data-usage-peek]');
-const usageRow = (page: Page) => page.locator('[data-usage-nav]');
-const nearBlocks = (page: Page) => page.locator('[data-usage-machine]');
+const accountsRow = (page: Page) => page.locator('[data-accounts-nav]');
+const accountsFigure = (page: Page) => page.locator('[data-accounts-figure]');
 /** Every machine's own list, in its own order: in use first, then the most room. */
 async function expectEveryRow(page: Page) {
   await expect(namesOf(page, 'Studio')).toHaveText(['work', 'personal']);
@@ -231,39 +229,17 @@ test('Settings: one block per machine, this one first, each with its own list, a
   await context.close();
 });
 
-test('the peek shows Mini at 92% in amber under this machine, the row stays plain, and Tab out closes it back on the row', async ({ browser }) => {
+test('the Accounts page shows Mini\'s accounts beside this machine\'s, Mini at 92% in amber, and the sidebar row says 92%', async ({ browser }) => {
   test.setTimeout(120_000);
   const { context, page, errors } = await desktop(browser);
   await page.goto(studio.url);
-  await expect(usageRow(page)).toHaveText('Usage');
-  await usageRow(page).click();
-  await expect(nearBlocks(page)).toHaveText(['Mini5h 92%']);
-  await expect(usageRow(page)).toHaveText('Usage');
-  await expect(peek(page).locator('[data-usage-block]')).toHaveCount(1);
-  const amber = await nearBlocks(page).locator('.ib-usage-note').evaluate((el) => getComputedStyle(el).color);
-  const plain = await peek(page).locator('.ib-usage-nm').first().evaluate((el) => getComputedStyle(el).color);
-  expect(amber).not.toBe(plain);
-  const box = (await peek(page).boundingBox())!;
-  expect(box.y + box.height).toBeLessThanOrEqual(1040);
-  await shot(page, 'desktop-near-peek');
-
-  await page.keyboard.press('Tab');
-  await expect(nearBlocks(page)).toBeFocused();
-  await expect(peek(page)).toBeVisible();
-  await page.keyboard.press('Tab');
-  await expect(peek(page)).toHaveCount(0);
-  await expect(usageRow(page)).toBeFocused();
-
-  await usageRow(page).click();
-  await expect(peek(page).locator('[data-usage-block]')).toBeFocused();
-  await page.keyboard.press('Shift+Tab');
-  await expect(peek(page)).toHaveCount(0);
-  await expect(usageRow(page)).toBeFocused();
-
-  await usageRow(page).click();
-  await nearBlocks(page).click();
-  await expect(peek(page)).toHaveCount(0);
-  await expect(page).toHaveURL(/#settings\/accounts$/);
+  await expect(accountsFigure(page)).toHaveText('92%');
+  await accountsRow(page).click();
+  await expect(page).toHaveURL(/#accounts$/);
+  const onMini = page.locator('[data-accounts-page] [data-ov-row]').filter({ hasText: 'on Mini' });
+  await expect(onMini.first()).toBeVisible();
+  await expect(onMini.locator('[data-high]')).toHaveCount(1);
+  await shot(page, 'desktop-accounts-page');
   expect(errors).toEqual([]);
   await context.close();
 });
@@ -293,50 +269,7 @@ test('a slow machine holds up nothing, and moves nothing above it when it answer
   await context.close();
 });
 
-test('a far answer that grows an open peek keeps it on the row, with focus where it was', async ({ browser }) => {
-  test.setTimeout(120_000);
-  const { context, page, errors } = await desktop(browser);
-  let letMini = () => {};
-  const miniHeld = new Promise<void>((go) => {
-    letMini = go;
-  });
-  await page.route(`**/api/inbox/accounts/${mini.id}*`, async (route) => {
-    await miniHeld;
-    await route.continue();
-  });
-  let letLaptop = () => {};
-  const laptopHeld = new Promise<void>((go) => {
-    letLaptop = go;
-  });
-  const near = { number: 1, alias: 'lap', email: 'lap@fake.test', organizationName: null, isOrganization: false, active: true, usageStatus: 'ok', usageError: null, usageRetryAt: null, usage: { fiveHour: limit(95), sevenDay: null, scoped: [] }, usageAgeSeconds: 10 };
-  await page.route(`**/api/inbox/accounts/${laptop.id}*`, async (route) => {
-    await laptopHeld;
-    await route.fulfill({ json: { state: 'accounts', accounts: [near] } });
-  });
-  await page.goto(studio.url);
-  await usageRow(page).click();
-  const block = peek(page).locator('[data-usage-block]');
-  await expect(block.locator('.ib-usage-nm')).toHaveText('work');
-  await expect(block).toBeFocused();
-  const before = (await peek(page).boundingBox())!;
-  letMini();
-  await expect(nearBlocks(page)).toHaveText(['Mini5h 92%']);
-  await expect(block).toBeFocused();
-  const after = (await peek(page).boundingBox())!;
-  expect(after.height).toBeGreaterThan(before.height);
-  expect(Math.abs(after.y + after.height - (before.y + before.height))).toBeLessThanOrEqual(1);
-  // Focus past the first block, where a popup put back together would not leave it.
-  await page.keyboard.press('Tab');
-  const onMini = nearBlocks(page).first();
-  await expect(onMini).toBeFocused();
-  letLaptop();
-  await expect(nearBlocks(page)).toHaveText(['Mini5h 92%', 'Laptop5h 95%']);
-  await expect(onMini).toBeFocused();
-  expect(errors).toEqual([]);
-  await context.close();
-});
-
-test('phone 390: the same machines on the page, and the near machine in the bottom sheet, inside the window', async ({ browser }) => {
+test('phone 390: the same machines in Settings and on the Accounts page, inside the window', async ({ browser }) => {
   test.setTimeout(120_000);
   const { context, page } = await phone(browser);
   await page.goto(`${studio.url}#settings/accounts`);
@@ -348,15 +281,10 @@ test('phone 390: the same machines on the page, and the near machine in the bott
   await shot(page, 'phone-390-settings');
 
   await page.goto('about:blank');
-  await page.goto(studio.url);
-  await page.locator('.ib-lhead .ib-sb-trigger').click();
-  await usageRow(page).click();
-  await expect(nearBlocks(page)).toHaveText(['Mini5h 92%']);
-  const sheet = (await peek(page).boundingBox())!;
-  expect(sheet.x).toBeGreaterThanOrEqual(0);
-  expect(sheet.x + sheet.width).toBeLessThanOrEqual(390);
-  expect(sheet.y + sheet.height).toBeLessThanOrEqual(844);
-  await shot(page, 'phone-390-sheet');
+  await page.goto(`${studio.url}#accounts`);
+  await expect(page.locator('[data-accounts-page] [data-ov-row]').filter({ hasText: 'on Mini' }).first()).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await shot(page, 'phone-390-accounts-page');
   await context.close();
 });
 
