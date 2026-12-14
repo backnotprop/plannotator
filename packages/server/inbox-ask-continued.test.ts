@@ -200,9 +200,15 @@ test("no continuing session, one that did not say it can answer, or one of anoth
   const codex = world("codex");
   await codex.poll("ses-old", "codex", { [INBOX_ASK_POLL_FIELD]: true });
   expect(await codex.read()).toMatchObject({ can_ask: false, ask_reason: "agent_cannot_answer", ask_possible: false });
-  // Pi has a review bridge but its Inbox connection never says `ask`: not connected, and no kind of answer to find.
+  // Pi's extension (Oh My Pi's too, as `pi`) can say `ask`: not connected yet, but its kind can answer.
   const pi = world("pi");
-  expect(await pi.read()).toMatchObject({ can_ask: false, ask_reason: "not_connected", ask_possible: false });
+  expect(await pi.read()).toMatchObject({ can_ask: false, ask_reason: "not_connected", ask_possible: true });
+  // An older Pi extension that never says it: connected, can't be asked, and Debug can find out why.
+  await pi.poll("ses-old", "pi", {});
+  expect(await pi.read()).toMatchObject({ can_ask: false, ask_reason: "agent_cannot_answer", ask_possible: true });
+  const piAsks = world("pi");
+  await piAsks.poll("ses-old", "pi", { [INBOX_ASK_POLL_FIELD]: true });
+  expect(await piAsks.read()).toMatchObject({ can_ask: true });
 
   const asks = world();
   await asks.poll("ses-new", "claude-code", { ...CONTINUES, [INBOX_ASK_POLL_FIELD]: true });
