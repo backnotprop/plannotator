@@ -2254,6 +2254,12 @@
         "status_marks": {
           "type": "boolean",
           "const": true
+        },
+        "past_cap": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InboxAgent"
+          }
         }
       },
       "required": [
@@ -2770,6 +2776,7 @@
           "enum": [
             "chatgpt-dot",
             "claude-routine",
+            "devin",
             "grok-bot",
             "hermes",
             "muse",

@@ -362,6 +362,13 @@ function ownMark(host: string | null | undefined): React.ReactNode | null {
           <path d="M17.6 8.4A6.6 6.6 0 1 0 18.6 12H12.6" />
         </svg>
       );
+    case 'cloud-devin':
+      // Devin in the cloud: a plain letter D, drawn here (no brand asset in the repo).
+      return (
+        <svg className="ib-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false" data-mark="cloud-devin">
+          <path d="M7 5.5h4a6.5 6.5 0 0 1 0 13H7Z" />
+        </svg>
+      );
     default:
       return null;
   }
