@@ -30,7 +30,7 @@
  * the other process defers while it is live.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig, resolveInboxTool } from "@plannotator/shared/config";
@@ -44,7 +44,7 @@ import {
   type InboxWakeTarget,
 } from "@plannotator/shared/inbox/agent-link";
 import { isInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
-import { openCodeEventData } from "@plannotator/shared/inbox/opencode-launch";
+import { openCodeEventData, openCodeWatchSeenFile, parseOpenCodeWatchList } from "@plannotator/shared/inbox/opencode-launch";
 import { INBOX_REMINDER_TEXT, INBOX_REMINDER_TEXT_NO_WAKE, INBOX_TOOL_NAME, inboxAgentTool, inboxAgentWords } from "@plannotator/shared/inbox/connection";
 import { createOpenCodeMessageId, isAskTurnActive } from "./opencode-session-bridge";
 import type { V2ContextLike } from "./v2-client";
@@ -129,6 +129,9 @@ export const STEER_IDLE_GRACE_MS = 3_000;
  * session is busy costs nothing (a queued turn would wait for idle too).
  */
 export const STEER_WATCH_MS = 2_000;
+
+/** How often a shared server's plugin looks whether the Inbox's watch list changed (a stat; read only on a change). */
+export const WATCH_LIST_MS = 250;
 
 /**
  * The line a fallback queued turn ends with: the steer row it stands in for
@@ -324,7 +327,7 @@ export async function registerInboxOpenCode2(
   v2: V2ContextLike,
   connection: InboxAgentConnection,
   resolveRoot: (sessionID: string) => Promise<{ root: string }>,
-  options: { signal?: AbortSignal; plugin?: () => InboxLoadedPluginReport | null; launch?: { created: boolean; session: string | null } } = {},
+  options: { signal?: AbortSignal; plugin?: () => InboxLoadedPluginReport | null; launch?: { created: boolean; session: string | null; watchFile?: string | null } } = {},
 ): Promise<boolean> {
   const transform = toolDomain?.transform;
   const spec = inboxAgentTool(connection.tools, { wakes: typeof v2.session?.prompt === "function", words: inboxAgentWords(loadConfig()) });
@@ -475,9 +478,10 @@ class OpenCode2Wakes {
     private readonly resolveRoot: (sessionID: string) => Promise<{ root: string }>,
     /** What this service loaded and what is on disk now (`plugin` on each poll). */
     private readonly pluginReport: () => InboxLoadedPluginReport | null = () => null,
-    private readonly launch: { created: boolean; session: string | null } = { created: false, session: null },
+    private readonly launch: { created: boolean; session: string | null; watchFile?: string | null } = { created: false, session: null },
   ) {
     if (launch.session) this.watch(launch.session);
+    if (launch.watchFile) this.follow(launch.watchFile);
     const subscribe = v2.event?.subscribe;
     if (typeof subscribe !== "function") return;
     this.eventsAvailable = true;
@@ -666,6 +670,51 @@ class OpenCode2Wakes {
   /** The events' word on a watched session's title (a child session's has no poll to go on). */
   private noteTitle(sessionID: string, title: unknown): void {
     if (this.wakes.has(sessionID)) this.titles.set(sessionID, openCodeSessionLabel(title));
+  }
+
+  /** The sessions the shared server's watch list named at the last read (`follow`). */
+  private readonly listed = new Set<string>();
+
+  /**
+   * An Inbox's shared server: watch every session its list names (`OPENCODE_LAUNCH_WATCH_ENV`), also one that has not
+   * run here yet, and let go of one taken off it (stopped, or opened in Terminal). Read now and whenever it changes.
+   */
+  private follow(file: string): void {
+    let stamp = "";
+    const read = () => {
+      if (this.controller.signal.aborted) return;
+      let text: string | null = null;
+      try {
+        const stat = statSync(file);
+        const now = `${stat.mtimeMs}:${stat.size}`;
+        if (now === stamp) return;
+        stamp = now;
+        text = readFileSync(file, "utf8");
+      } catch {
+        if (stamp === "gone") return;
+        stamp = "gone";
+      }
+      const sessions = new Set(parseOpenCodeWatchList(text));
+      for (const session of sessions) if (!this.listed.has(session)) this.watch(session);
+      for (const session of [...this.listed]) {
+        if (sessions.has(session)) continue;
+        this.wakes.get(session)?.dispose();
+        this.wakes.delete(session);
+        this.seen.delete(session);
+      }
+      this.listed.clear();
+      for (const session of sessions) this.listed.add(session);
+      // Said back, so the Inbox knows no poll of a session let go follows.
+      try {
+        const seen = openCodeWatchSeenFile(file);
+        writeFileSync(`${seen}.${process.pid}.tmp`, JSON.stringify({ sessions: [...sessions] }), { mode: 0o600 });
+        renameSync(`${seen}.${process.pid}.tmp`, seen);
+      } catch {}
+    };
+    read();
+    const timer = setInterval(read, WATCH_LIST_MS);
+    (timer as { unref?: () => void }).unref?.();
+    this.controller.signal.addEventListener("abort", () => clearInterval(timer), { once: true });
   }
 
   /** A session ran here that this process has not seen: watch its root. */
