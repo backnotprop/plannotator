@@ -21,7 +21,7 @@ export interface TabsProps {
   obscured?: boolean;
   onCompact: (compact: boolean) => void;
   onBack: () => void;
-  onJumpToAsk?: (messageId: string) => void;
+  onJumpToAsk?: (messageId: string | null, card?: string) => void;
   workerFocus: boolean;
   onWorkerFocus: (active: boolean) => void;
   openOutside: (id: string) => void;

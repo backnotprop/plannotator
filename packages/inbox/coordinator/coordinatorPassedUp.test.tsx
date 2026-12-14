@@ -1,6 +1,6 @@
 /**
  * A passed-up question or plan in the coordinator's chat, over a real store: the thread's own card, a Send that carries
- * only that item, and the fold once it is answered anywhere.
+ * only that item, and the fold once it is answered anywhere; in the chat's "Only the questions" and its Asks too.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -68,7 +68,7 @@ function lineOf(id: string, name: string): CoordinatorLine {
 }
 
 /** A real store with the worker's thread; the window's thread reads and replies answered from it, each reply noted. */
-async function world(body: string, subject: string) {
+async function world(body: string, subject: string, other: () => Response = () => new Response('{}', { status: 404 })) {
   const dir = mkdtempSync(join(tmpdir(), 'plannotator-passed-up-'));
   dirs.push(dir);
   const store = InboxStore.open(dir);
@@ -87,7 +87,7 @@ async function world(body: string, subject: string) {
       return Response.json({ reply: result.reply, questions: [], replayed: false, thread_read: model() });
     }
     if (url.includes(`/api/inbox/threads/${threadId}`)) return Response.json(model());
-    return new Response('{}', { status: 404 });
+    return other();
   }) as typeof fetch;
   const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
   const { inboxKeys } = await import('../data/keys');
@@ -103,13 +103,16 @@ async function world(body: string, subject: string) {
     created_at: iso(3 * 24 * 60 * MIN),
     managed: [{ ...line.entry, passed_up: [passed] }],
   });
-  const pane = document.createElement('section');
-  pane.className = 'ib-pane pn-inbox';
-  pane.setAttribute('data-thread-id', 'msg_chat');
-  pane.innerHTML = '<article data-message-article="msg_say"></article>';
-  document.body.appendChild(pane);
+  let pane: HTMLElement | null = null;
   const opened: string[] = [];
   const render = async (c: InboxCoordinator) => {
+    if (!pane) {
+      pane = document.createElement('section');
+      pane.className = 'ib-pane pn-inbox';
+      pane.setAttribute('data-thread-id', 'msg_chat');
+      pane.innerHTML = '<article data-message-article="msg_say"></article>';
+      document.body.appendChild(pane);
+    }
     const { CoordinatorUnder } = await import('./CoordinatorChat');
     const node = (
       <QueryClientProvider client={client}>
@@ -124,7 +127,7 @@ async function world(body: string, subject: string) {
     await act(async () => root!.render(node));
     for (let i = 0; i < 20 && !pane.querySelector('[data-co-passed-up]'); i++) await act(() => new Promise((r) => setTimeout(r, 10)));
   };
-  return { store, asked, threadId, replies, coordinatorWith, render, pane, opened, reseed };
+  return { store, asked, threadId, replies, coordinatorWith, render, get pane() { return pane!; }, opened, reseed, client };
 }
 
 test.skipIf(!hasDom)('a passed-up question is the thread\'s own card; Send answers only that question, in the worker\'s thread, and the card folds to its answer', async () => {
@@ -203,4 +206,75 @@ test.skipIf(!hasDom)('a passed-up plan is the thread\'s own plan card; Start ans
   expect(w.replies).toEqual([{ messageId: w.asked.id, body: expect.objectContaining({ words: '', questions: [], plan: { outcome: 'start', message_id: w.asked.id } }) }]);
   const fold = w.pane.querySelector<HTMLElement>(`[data-co-passed-up-fold="${w.asked.id}"]`)!;
   expect(fold.querySelector('b.ib-co-pu-a')?.textContent).toBe('Started');
+});
+
+test.skipIf(!hasDom)('the chat\'s "Only the questions" and its Asks show a passed-up question; Send there answers only it, and it moves to the answered part', async () => {
+  const w = await world(QUESTION, 'Ledger rounding bug', () => Response.json({ files: [], questions: [] }));
+  const [first] = w.store.windowThread(w.threadId)!.messages[0]!.questions!;
+  const id = `${w.asked.id}/${first!.key}`;
+  const c = w.coordinatorWith({ id, kind: 'question', why: null, prompt: first!.prompt, from_message_id: 'msg_say', at: iso(MIN) });
+  const { withCoordinator } = await import('./CoordinatorScreen');
+  const lazy = await import('./coordinatorLazy');
+  await Promise.all([lazy.CoordinatorHeadPart.preload(), lazy.CoordinatorNoticePart.preload(), lazy.CoordinatorSidePart.preload(), lazy.CoordinatorPassedUpPart.preload()]);
+  const { ThreadPane } = await import('../components/Thread');
+  const { setCoordinatorsForTest, resetCoordinatorsForTest } = await import('./coordinatorStore');
+  const { QueryClientProvider } = await import('@tanstack/react-query');
+  const message = (i: number, body: string, author: object) => ({
+    id: i ? 'msg_say' : c.thread_id, thread_id: c.thread_id, project_id: 'prj_1', seq: i + 1, reply_to: i ? c.thread_id : null, subject: null,
+    idempotency_key: null, resolved_at: null, body, author, created_at: iso((5 - i) * MIN), person_seen_seq: 2,
+  });
+  // The chat asks nothing itself: the filter is there for the passed-up question alone.
+  const chat = {
+    thread_id: c.thread_id, subject: 'Release week', thread_name: null, resolved_at: null,
+    project: { id: 'prj_1', key: 'release', name: 'Release', root: '/release', created_at: iso(60 * MIN) },
+    messages: [message(0, 'Watch the ledger fix.', { kind: 'person' }), message(1, 'One question there is yours.', { kind: 'agent', host: 'pi', session: 'ses_co', name: null })],
+  } as unknown as import('@plannotator/core/inbox-types').InboxThread;
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  const until = async (done: () => unknown) => {
+    for (let i = 0; i < 40 && !done(); i++) await act(() => new Promise((r) => setTimeout(r, 10)));
+  };
+  try {
+    setCoordinatorsForTest(true, [c]);
+    await act(async () => root!.render(
+      <QueryClientProvider client={w.client}>
+        <div className="pn-inbox">
+          {withCoordinator({ thread: chat, phone: false, open: () => {} },
+            <ThreadPane thread={chat} sent={null} phone={false} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} />)}
+        </div>
+      </QueryClientProvider>,
+    ));
+    const toggle = () => host.querySelector<HTMLButtonElement>('[data-questions-only-switch]');
+    const asks = () => host.querySelector<HTMLButtonElement>(`[data-co-ask-passed-up="${id}"]`);
+    await until(() => toggle() && asks());
+    expect(toggle()!.getAttribute('aria-label')).toBe('Only questions, 1 open');
+    expect(asks()!.textContent).toContain('Which refunds should the fix correct?');
+    expect(asks()!.getAttribute('data-state')).toBe('open');
+
+    await act(async () => toggle()!.click());
+    const view = () => host.querySelector<HTMLElement>('[data-questions-only]');
+    const card = () => view()?.querySelector<HTMLElement>(`[data-qo-passed-up="${id}"] [data-co-passed-up-question="${id}"]`) ?? null;
+    await until(card);
+    expect(card()!.textContent).toContain('Which refunds should the fix correct?');
+    expect(card()!.textContent).not.toContain('Should the fix ship behind a flag?');
+    expect(view()!.querySelector('[data-qo-empty]')).toBeNull();
+
+    await act(async () => card()!.querySelectorAll<HTMLInputElement>('input[data-question-control]')[1]!.click());
+    const send = view()!.querySelector<HTMLButtonElement>('[data-co-passed-up-send]')!;
+    send.focus();
+    await act(async () => send.click());
+    await until(() => w.replies.length && view()!.querySelector('[data-qo-empty]'));
+    expect(w.replies).toEqual([{ messageId: w.asked.id, body: expect.objectContaining({ words: '', questions: [{ key: first!.key, revision: first!.revision, answer: expect.objectContaining({ selected: ['Everything since January'] }) }] }) }]);
+    expect(view()!.querySelector('[data-qo-empty]')!.textContent).toBe('Nothing waits on you in this thread.');
+    // The card left under the person's hand: focus stays in the view.
+    await until(() => document.activeElement === view());
+    expect(document.activeElement).toBe(view());
+    await until(() => asks()?.getAttribute('data-state') === 'complete');
+    expect(asks()!.getAttribute('data-state')).toBe('complete');
+    await act(async () => view()!.querySelector<HTMLButtonElement>('[data-qo-done-fold] button')!.click());
+    expect(view()!.querySelector(`[data-qo-passed-up="${id}"] [data-co-passed-up-fold] b.ib-co-pu-a`)?.textContent).toBe('Everything since January');
+  } finally {
+    await act(async () => resetCoordinatorsForTest());
+  }
 });

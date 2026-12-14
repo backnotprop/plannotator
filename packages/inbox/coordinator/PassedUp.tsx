@@ -2,12 +2,11 @@
  * A passed-up question or plan, drawn with the worker's own card in the coordinator's chat. Its answer is the person's
  * reply in the worker's thread carrying only this item, never the thread's other drafts.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { inboxPlanStates, parseInboxPlanBlock } from '@plannotator/core/inbox-actions';
 import { isInboxNote, type InboxMessageWire, type InboxQuestion, type InboxThread } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { newUuid } from '@plannotator/ui/utils/uuid';
-import type { InboxCoordinator, InboxCoordinatorPassedUp } from '../../shared/inbox/coordinator-types';
 import { passedUpNow, questionParts } from '../../shared/inbox/coordinator-pass-up';
 import { inboxApi, type ThreadModel } from '../api';
 import { agentName, whenTime } from '../format';
@@ -22,18 +21,9 @@ import { PlanCard } from '../plan/PlanCard';
 import type { PlanDecisionSwitch, SharedPlanThread } from '../plan/planShare';
 import { linkHandlers, useCoordinatorMarks } from './coordinatorFocus';
 import type { CoordinatorLine } from './useCoordinatorLines';
+import { PASSED_UP_READ_MS as READ_MS, type PassedUpItem } from './passedUpItems';
 
 type Open = (thread: string) => void;
-
-export type PassedUpItem = InboxCoordinatorPassedUp & { thread_id: string; from: string | null };
-
-export function passedUpOf(coordinator: InboxCoordinator): PassedUpItem[] {
-  return coordinator.managed
-    .filter((m) => !m.released_at)
-    .flatMap((m) => (m.passed_up ?? []).map((p) => ({ ...p, thread_id: m.thread_id, from: p.from_message_id ?? m.from_message_id })));
-}
-
-const READ_MS = 10_000;
 
 /** Read again when its row moves: it may have been answered in the thread. */
 function useWorkerThread(threadId: string, lastAt: string | null) {
@@ -216,6 +206,16 @@ export function PassedUpView({ item, line, onOpen }: { item: PassedUpItem; line:
     if (folded && hadFocus.current) foldRef.current?.focus();
     hadFocus.current = false;
   }, [folded]);
+  // In "Only the questions" an answered card leaves the open part: focus stays in the view, not on the page. Before
+  // the card's DOM goes (a layout cleanup), so it still knows where focus was.
+  useLayoutEffect(() => () => {
+    const box = boxRef.current;
+    const view = box?.closest<HTMLElement>('[data-questions-only]');
+    const at = document.activeElement;
+    if (!view || !(!at || at === document.body || box!.contains(at))) return;
+    if (!view.hasAttribute('tabindex')) view.setAttribute('tabindex', '-1');
+    view.focus({ preventScroll: true });
+  }, []);
   const onSent = (read: ThreadModel | null) => {
     // Disabling the pressed button for the send drops focus to the page: that counts as in the card.
     const at = document.activeElement;

@@ -7,7 +7,9 @@ import type { ThreadSlotHost } from '../thread/slotHost';
 import type { ThreadPaneProps } from '../thread/paneProps';
 import { coordinatorOfChat, useCoordinators } from './coordinatorStore';
 import { useCoordinatorTags } from './coordinatorTags';
-import { CoordinatorBoundary, CoordinatorHeadPart, CoordinatorNoticePart, CoordinatorSidePart } from './coordinatorLazy';
+import { CoordinatorBoundary, CoordinatorHeadPart, CoordinatorNoticePart, CoordinatorPassedUpPart, CoordinatorSidePart } from './coordinatorLazy';
+import { bringIn } from '../thread/QuestionsOnly';
+import { passedUpOf, usePassedUpStates, type PassedUpItem } from './passedUpItems';
 import { StatusOnTop } from './statusOnTop';
 
 /** The heading opens the recap drawn with the notice's existing worker data. */
@@ -26,9 +28,18 @@ interface ScreenProps {
   open: (thread: string) => void;
 }
 
-type PaneProps = Pick<ThreadPaneProps, 'notice' | 'sketchHeader' | 'sketchHeaderKey' | 'speakerNames' | 'tagSeam' | 'onToast' | 'coordinatorChat' | 'onPaneFocus' | 'covered' | 'parked' | 'landing' | 'onLanded' | 'artifacts' | 'onArtifacts'>;
+type PaneProps = Pick<ThreadPaneProps, 'notice' | 'sketchHeader' | 'sketchHeaderKey' | 'speakerNames' | 'tagSeam' | 'onToast' | 'coordinatorChat' | 'questionsExtra' | 'onPaneFocus' | 'covered' | 'parked' | 'landing' | 'onLanded' | 'artifacts' | 'onArtifacts'>;
 
 export type WorkerTarget = { id: string; messageId?: string; questionKey?: string };
+
+const NO_ITEMS: readonly PassedUpItem[] = [];
+
+/** A passed-up item's card in the chat: the one on screen ("Only the questions" keeps the chat's mounted, hidden). */
+function bringPassedUp(chatId: string, id: string) {
+  const cards = [...document.querySelectorAll<HTMLElement>(`section.ib-pane[data-thread-id="${CSS.escape(chatId)}"] [data-co-passed-up="${CSS.escape(id)}"]`)];
+  const card = cards.find((c) => c.getClientRects().length > 0) ?? cards[0];
+  if (card) bringIn(card);
+}
 
 function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: ReactElement<PaneProps> }) {
   const coordinator = coordinatorOfChat(useCoordinators(), thread.thread_id);
@@ -36,12 +47,14 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   const [owner, setOwner] = useState(coordinator?.id);
   const [compact, setCompact] = useState(phone);
   const [showSide, setShowSide] = useState(false);
-  const [askMessage, setAskMessage] = useState<string | null>(null);
+  // `card`: a passed-up item's, brought into view once its message is.
+  const [askMessage, setAskMessage] = useState<{ message: string; card?: string } | null>(null);
   const [target, setTarget] = useState<WorkerTarget | null>(null);
   const [workerFocus, setWorkerFocus] = useState(false);
   const [speakers, setSpeakers] = useState<ReadonlyMap<string, string> | null>(null);
   const [onTop, setOnTop] = useState<ReadonlySet<string> | null>(null);
   const tagSeam = useCoordinatorTags(coordinator !== null);
+  const passed = usePassedUpStates(coordinator ? passedUpOf(coordinator) : NO_ITEMS);
   const show = useCallback((next: WorkerTarget | null) => {
     setTarget(next);
     setShowSide(true);
@@ -62,11 +75,22 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   // Reveal the chat first on narrow screens. The ordinary message landing unfolds earlier messages,
   // focuses the request, and records a return position without changing the route or worker tabs.
   const landingAsk = !pane.props.artifacts && !pane.props.covered && !pane.props.parked ? askMessage : null;
-  const jumpToAsk = (messageId: string) => {
+  const jumpToAsk = (messageId: string | null, card?: string) => {
     if (pane.props.artifacts) pane.props.onArtifacts?.(false);
     setWorkerFocus(false);
     setShowSide(false);
-    setAskMessage(messageId);
+    if (messageId && thread.messages.some((m) => m.id === messageId)) setAskMessage({ message: messageId, card });
+    else if (card) requestAnimationFrame(() => bringPassedUp(thread.thread_id, card));
+  };
+  const inPart = (part: 'open' | 'done') => passed.filter((p) => (part === 'open' ? p.state === 'waiting' : p.state === 'answered' || p.state === 'replaced')).map((p) => p.item);
+  const questionsExtra = {
+    open: inPart('open').length,
+    done: inPart('done').length,
+    draw: (part: 'open' | 'done') => (
+      <CoordinatorBoundary retry={CoordinatorPassedUpPart.retry}>
+        <CoordinatorPassedUpPart.Part coordinator={coordinator} items={inPart(part)} open={(id) => show({ id })} />
+      </CoordinatorBoundary>
+    ),
   };
   const back = () => {
     setShowSide(false);
@@ -97,8 +121,12 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
           {cloneElement(pane, {
             notice, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}|coordinator|${narrow}`, speakerNames: speakers, tagSeam,
             coordinatorChat: true, onPaneFocus: () => { setWorkerFocus(false); setShowSide(false); },
-            landing: landingAsk ? { messageId: landingAsk, questionKey: null, terms: [] } : pane.props.landing,
-            onLanded: landingAsk ? () => setAskMessage(null) : pane.props.onLanded,
+            questionsExtra,
+            landing: landingAsk ? { messageId: landingAsk.message, questionKey: null, terms: [] } : pane.props.landing,
+            onLanded: landingAsk ? () => {
+              setAskMessage(null);
+              if (landingAsk.card) bringPassedUp(thread.thread_id, landingAsk.card);
+            } : pane.props.onLanded,
             covered: covered || pane.props.covered, parked: covered || pane.props.parked,
           })}
         </PaneScopeContext.Provider>

@@ -14,7 +14,8 @@ import { CoordinatorMark, markWords } from './CoordinatorMark';
 import { linkHandlers, useCoordinatorMarks } from './coordinatorFocus';
 import { lineTip } from './CoordinatorList';
 import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
-import { PassedUpView, passedUpOf } from './PassedUp';
+import { PassedUpView } from './PassedUp';
+import { passedUpOf } from './passedUpItems';
 
 type Open = (thread: string) => void;
 
