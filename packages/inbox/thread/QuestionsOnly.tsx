@@ -39,7 +39,7 @@ const cardSelector = (messageId: string, kind: 'question' | 'action', key: strin
   `[data-qo-message="${CSS.escape(messageId)}"] ${kind === 'action' ? `[data-action-card="${CSS.escape(key)}"]` : `[data-question-key="${CSS.escape(key)}"]`}`;
 
 /** Into view, focused (`focus`: what names it, when asked), ringed. */
-export function bringIn(card: HTMLElement, focus: HTMLElement | null = null) {
+function bringIn(card: HTMLElement, focus: HTMLElement | null = null) {
   card.scrollIntoView?.({ block: 'center', behavior: 'auto' });
   const focused = focus ?? card;
   if (!focused.hasAttribute('tabindex')) focused.setAttribute('tabindex', '-1');

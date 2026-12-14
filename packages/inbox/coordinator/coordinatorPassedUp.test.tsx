@@ -1,6 +1,6 @@
 /**
  * A passed-up question or plan in the coordinator's chat, over a real store: the thread's own card, a Send that carries
- * only that item, and the fold once it is answered anywhere; in the chat's "Only the questions" and its Asks too.
+ * only that item, and the fold once it is answered anywhere; in the chat's "Only the questions" too.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -231,7 +231,7 @@ test.skipIf(!hasDom)('a passed-up plan is the thread\'s own plan card; Start ans
   expect(fold.querySelector('b.ib-co-pu-a')?.textContent).toBe('Started');
 });
 
-test.skipIf(!hasDom)('the chat\'s "Only the questions" and its Asks show a passed-up question; Send there answers only it, and it moves to the answered part', async () => {
+test.skipIf(!hasDom)('the chat\'s "Only the questions" shows a passed-up question; Send there answers only it, and it moves to the answered part', async () => {
   const w = await world(QUESTION, 'Ledger rounding bug', () => Response.json({ files: [], questions: [] }));
   const [first] = w.store.windowThread(w.threadId)!.messages[0]!.questions!;
   const id = `${w.asked.id}/${first!.key}`;
@@ -269,11 +269,8 @@ test.skipIf(!hasDom)('the chat\'s "Only the questions" and its Asks show a passe
       </QueryClientProvider>,
     ));
     const toggle = () => host.querySelector<HTMLButtonElement>('[data-questions-only-switch]');
-    const asks = () => host.querySelector<HTMLButtonElement>(`[data-co-ask-passed-up="${id}"]`);
-    await until(() => toggle() && asks());
+    await until(() => toggle()?.getAttribute('aria-label') === 'Only questions, 1 open');
     expect(toggle()!.getAttribute('aria-label')).toBe('Only questions, 1 open');
-    expect(asks()!.textContent).toContain('Which refunds should the fix correct?');
-    expect(asks()!.getAttribute('data-state')).toBe('open');
 
     await act(async () => toggle()!.click());
     const view = () => host.querySelector<HTMLElement>('[data-questions-only]');
@@ -293,8 +290,6 @@ test.skipIf(!hasDom)('the chat\'s "Only the questions" and its Asks show a passe
     // The card left under the person's hand: focus stays in the view.
     await until(() => document.activeElement === view());
     expect(document.activeElement).toBe(view());
-    await until(() => asks()?.getAttribute('data-state') === 'complete');
-    expect(asks()!.getAttribute('data-state')).toBe('complete');
     await act(async () => view()!.querySelector<HTMLButtonElement>('[data-qo-done-fold] button')!.click());
     expect(view()!.querySelector(`[data-qo-passed-up="${id}"] [data-co-passed-up-fold] b.ib-co-pu-a`)?.textContent).toBe('Everything since January');
   } finally {

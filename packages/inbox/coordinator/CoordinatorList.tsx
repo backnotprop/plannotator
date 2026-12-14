@@ -131,7 +131,7 @@ export function usePointed(coordinator: InboxCoordinator | null, root: React.Ref
   }, [at, thread, root]);
 }
 
-export function CoordinatorList({ coordinator, lines, onOpen, onJumpToAsk, history, face = null }: { coordinator: InboxCoordinator; lines: CoordinatorLines; onOpen: (thread: string) => void; onJumpToAsk?: (message: string | null, card?: string) => void; history?: PeekProps['history']; face?: CoordinatorFace | null }) {
+export function CoordinatorList({ coordinator, lines, onOpen, onJumpToAsk, history, face = null }: { coordinator: InboxCoordinator; lines: CoordinatorLines; onOpen: (thread: string) => void; onJumpToAsk?: (message: string) => void; history?: PeekProps['history']; face?: CoordinatorFace | null }) {
   const root = useRef<HTMLElement>(null);
   usePointed(coordinator, root);
   // One peek open at a time: opening another closes the first.
@@ -163,7 +163,7 @@ export function CoordinatorList({ coordinator, lines, onOpen, onJumpToAsk, histo
             </ul>
           </section>
         ))}
-        {onJumpToAsk && <CoordinatorAsks coordinator={coordinator} onJump={onJumpToAsk} />}
+        {onJumpToAsk && !!coordinator.asks?.length && <CoordinatorAsks asks={coordinator.asks} onJump={onJumpToAsk} />}
       </div>
     </aside>
   );
