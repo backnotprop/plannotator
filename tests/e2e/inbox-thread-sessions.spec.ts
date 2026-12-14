@@ -112,13 +112,15 @@ test('one session: no line of sessions in the header', async ({ page }) => {
 test("with agent status on, the open message's head: its agent's icon, mark included, shows the agent and its state; a click on it folds the message", async ({ page }) => {
   // Its newest message is the billing session's open question: that session waits on you, so its icon has a mark
   // (an idle session has none, server/inbox-agent-mark.ts).
-  await open(page, world!.three);
+  // Turned on from the list with no thread open (the menu's Escape would close a thread).
   const statusOption = async () => {
     await page.locator('[data-tidy-menu]').click();
     await page.locator('[data-tidy-menu-popup] [data-agent-status-option]').click();
     await page.keyboard.press('Escape');
   };
+  await page.goto(url);
   await statusOption();
+  await open(page, world!.three);
   const pane = page.locator('section.ib-pane');
   const article = pane.locator('[data-message-article]').filter({ has: page.locator('[data-open-head] [data-fold-head]') }).last();
   const id = (await article.getAttribute('data-message-article'))!;
@@ -131,6 +133,7 @@ test("with agent status on, the open message's head: its agent's icon, mark incl
   await expect(page.locator('[data-side].bg-popover')).toHaveText(`Claude Code, ${state}`);
   await article.locator('[data-open-head] .ib-mk').click();
   await expect(pane.locator(`[data-message-article="${id}"]`)).toHaveAttribute('data-folded', '');
+  await page.goto(url);
   await statusOption();
 });
 
