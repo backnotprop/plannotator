@@ -1787,8 +1787,10 @@ export interface InboxRun {
   attach_command: string | null;
   /** `working`: when the agent last wrote anything (null: nothing since its process started). Absent: its host can't tell. Additive. */
   last_output_at?: string | null;
-  /** `working`: nothing written for `INBOX_RUN_SILENT_AFTER_MS` or more, since `last_output_at` or the turn's start. Additive. */
+  /** `working`: known silent: the host tells its output, no call is open, and nothing came for `INBOX_RUN_SILENT_AFTER_MS` or more. Additive. */
   silent?: true;
+  /** With `silent`: the moment the quiet began (the later of `last_output_at` and the turn's start), which the line counts N from. Additive. */
+  silent_since?: string;
   /** `failed`, in a folder the Send made (Create a folder): that folder as the person knows it (`~/…`); the line says it was made and stays (E8). */
   made_folder?: string;
   /** A launch that clones first (E1-E11): the repo, the percent once git says one (after a few seconds), why it failed, and what it brings. */

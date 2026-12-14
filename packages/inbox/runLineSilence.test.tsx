@@ -1,7 +1,7 @@
 /**
- * A working run line says when its turn has gone quiet ("· no output for 47 min", only once the server found it
- * `silent`, counted from the last output or the turn's start, whichever is later). What this catches: the words shown
- * while output is recent, counted from the wrong moment, or shown on a line that is not working.
+ * A working run line says when its turn has gone quiet ("· no output for 47 min", only while the server says it is
+ * `silent`, counted from its `silent_since`). What this catches: the words shown without the flag, counted from the
+ * wrong moment, or shown on a line that is not working.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -37,16 +37,13 @@ function render(run: InboxRun): HTMLElement {
 }
 const lineOf = (el: HTMLElement) => el.querySelector('.ib-run-text')!.textContent!;
 
-test.skipIf(!hasDom)('recent output: the working line is as before; a silent turn adds how long since its last output, or since the turn began when it wrote nothing', () => {
-  expect(lineOf(render(runOf({ last_output_at: ago(2) })))).toBe('Antigravity is working · 48 min');
+test.skipIf(!hasDom)('not silent: the working line is as before; silent: it adds how long since the server says the quiet began', () => {
+  expect(lineOf(render(runOf({ last_output_at: ago(47) })))).toBe('Antigravity is working · 48 min');
   act(() => root?.unmount());
-  expect(lineOf(render(runOf({ last_output_at: ago(47), silent: true })))).toBe('Antigravity is working · 48 min · no output for 47 min');
-  act(() => root?.unmount());
-  // Its last output came before this turn: counted from the turn's start.
-  expect(lineOf(render(runOf({ last_output_at: ago(90), silent: true })))).toBe('Antigravity is working · 48 min · no output for 48 min');
+  expect(lineOf(render(runOf({ last_output_at: ago(47), silent: true, silent_since: ago(47) })))).toBe('Antigravity is working · 48 min · no output for 47 min');
 });
 
 test.skipIf(!hasDom)('a line that is not working never says it', () => {
-  const waiting = render(runOf({ state: 'waiting_answer', silent: true }));
+  const waiting = render(runOf({ state: 'waiting_answer', silent: true, silent_since: ago(47) }));
   expect(waiting.querySelector('[data-run-silent]')).toBeNull();
 });

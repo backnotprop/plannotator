@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { INBOX_RUN_START_GRACE_MS, inboxRunOf, type InboxRunEvidence } from "./inbox-run-line";
+import { INBOX_RUN_START_GRACE_MS, inboxRunOf, inboxRunSilenceWords, type InboxRunEvidence } from "./inbox-run-line";
 
 const T0 = Date.parse("2026-10-30T16:51:00.000Z");
 
@@ -42,11 +42,21 @@ describe("inboxRunOf", () => {
     expect(working(at(9), at(12)).silent).toBeUndefined();
     // Output before the turn began counts from the turn's start; none since the process started too.
     expect(working(at(-30), at(9)).silent).toBeUndefined();
-    expect(working(at(-30), at(10)).silent).toBe(true);
+    expect(working(at(-30), at(10))).toMatchObject({ silent: true, silent_since: new Date(T0).toISOString() });
     expect(working(null, at(10))).toMatchObject({ last_output_at: null, silent: true });
+    expect(working(at(2), at(13))).toMatchObject({ silent: true, silent_since: new Date(at(2)).toISOString() });
     // A host that can't tell: no last output, never silent.
     expect(working(undefined, at(60)).last_output_at).toBeUndefined();
     expect(working(undefined, at(60)).silent).toBeUndefined();
+  });
+
+  test("the silence words: only while the server's flag is on, N from its silent_since, hidden when the window's clock is behind", () => {
+    const since = new Date(T0).toISOString();
+    expect(inboxRunSilenceWords({ state: "working", silent: true, silent_since: since }, T0 + 47 * 60_000 + 5_000)).toBe("no output for 47 min");
+    expect(inboxRunSilenceWords({ state: "working", silent_since: since }, T0 + 47 * 60_000)).toBeNull();
+    // The window's clock 4 min behind the server's: 6 min is no age the flag can have.
+    expect(inboxRunSilenceWords({ state: "working", silent: true, silent_since: since }, T0 + 6 * 60_000)).toBeNull();
+    expect(inboxRunSilenceWords({ state: "working", silent: true, silent_since: "not a time" }, T0 + 47 * 60_000)).toBeNull();
   });
 
   test("connected but not yet on its turn stays starting (the line does not blink out), until the grace runs out", () => {

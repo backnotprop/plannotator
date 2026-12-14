@@ -30,13 +30,14 @@ import { inboxAge } from "./inbox-delivery-line";
 import type { InboxLaunchRecord, InboxRun } from "./inbox-types";
 
 /**
- * The working line's "no output for 47 min", once the server found the turn `silent`: counted from the agent's last
- * output or the turn's start, whichever is later, by the window's own clock. Null otherwise.
+ * The working line's "no output for 47 min", only while the server says the turn is `silent`: counted from the
+ * server's `silent_since` by the window's own clock. Null otherwise, and when that clock gives an age the server's
+ * flag can't have (under `INBOX_RUN_SILENT_AFTER_MS`, a clock behind the server's), so N never disagrees with it.
  */
-export function inboxRunSilenceWords(run: Pick<InboxRun, "state" | "since" | "last_output_at" | "silent">, now: number): string | null {
-  if (run.state !== "working" || !run.silent || !run.since) return null;
-  const from = Math.max(Date.parse(run.since), run.last_output_at ? Date.parse(run.last_output_at) : 0);
-  const age = inboxAge(new Date(from).toISOString(), now);
+export function inboxRunSilenceWords(run: Pick<InboxRun, "state" | "silent" | "silent_since">, now: number): string | null {
+  if (run.state !== "working" || !run.silent || !run.silent_since) return null;
+  if (!(now - Date.parse(run.silent_since) >= INBOX_RUN_SILENT_AFTER_MS)) return null;
+  const age = inboxAge(run.silent_since, now);
   return age ? `no output for ${age.long}` : null;
 }
 
@@ -269,8 +270,13 @@ export function inboxRunOf(e: InboxRunEvidence): InboxRun | null {
       // Silent only when known: the host tells its output, nothing is open (a tool call may run, or wait on the person,
       // for as long as it takes), and nothing came for 10 min. When it can't tell, the line says nothing.
       const output = e.live.lastOutputAt;
-      const silent = output !== undefined && !e.live.callOpen && e.live.busySince !== null && e.now - Math.max(e.live.busySince, output ?? 0) >= INBOX_RUN_SILENT_AFTER_MS;
-      return line("working", { since: iso(e.live.busySince), ...(output !== undefined ? { last_output_at: iso(output) } : {}), ...(silent ? { silent: true as const } : {}) });
+      const quietFrom = output !== undefined && !e.live.callOpen && e.live.busySince !== null ? Math.max(e.live.busySince, output ?? 0) : null;
+      const silent = quietFrom !== null && e.now - quietFrom >= INBOX_RUN_SILENT_AFTER_MS;
+      return line("working", {
+        since: iso(e.live.busySince),
+        ...(output !== undefined ? { last_output_at: iso(output) } : {}),
+        ...(silent ? { silent: true as const, silent_since: iso(quietFrom)! } : {}),
+      });
     }
     // Its last turn ended in an error (its note is in the thread): it couldn't answer, with Try again unless that turn
     // was for nothing Try again may send again (`turnErrorNoRetry`).

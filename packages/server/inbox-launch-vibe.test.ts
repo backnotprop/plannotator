@@ -205,7 +205,7 @@ describe("Mistral Vibe through the launch engine, against the fake vibe-acp", ()
     const before = t.launch.signature();
     cleanup.push(() => setSystemTime());
     setSystemTime(new Date(Date.now() + 12 * 60_000));
-    expect(await t.launch.runOf(root.id)).toMatchObject({ state: "working", since, last_output_at: null, silent: true });
+    expect(await t.launch.runOf(root.id)).toMatchObject({ state: "working", since, last_output_at: null, silent: true, silent_since: since });
     expect(t.launch.signature()).not.toBe(before);
     t.fake.set({ speak: true });
     const said = await until("its output", async () => (await t.launch.runOf(root.id))?.last_output_at);

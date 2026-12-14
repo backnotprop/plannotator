@@ -7783,6 +7783,9 @@
           "type": "boolean",
           "const": true
         },
+        "silent_since": {
+          "type": "string"
+        },
         "made_folder": {
           "type": "string"
         },
