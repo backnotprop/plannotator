@@ -157,7 +157,7 @@ export function useDecideSitting({
     workerDock.current = null;
     decideOpener.current = null;
     requestAnimationFrame(() => {
-      const fallback = dock?.querySelector<HTMLElement>('.ib-co-tabs > .ib-co-tab');
+      const fallback = dock?.querySelector<HTMLElement>('.ib-co-tabs [role="tab"]');
       const target = (opener?.isConnected ? opener : null) ?? fallback ?? document.querySelector<HTMLElement>('section.ib-pane [data-open-questions]');
       target?.focus({ preventScroll: true });
     });

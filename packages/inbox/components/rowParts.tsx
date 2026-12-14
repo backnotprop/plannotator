@@ -66,7 +66,7 @@ export function RowMark({ row }: { row: InboxListRow }) {
   const { hideAgents } = useRowMarks();
   if (hideAgents) return null;
   if ((row.participants?.length ?? 0) > 1) return <TagStack participants={row.participants!} />;
-  return <AuthorMark author={rowWho(row, rowAgent(row))} />;
+  return <AuthorMark author={rowWho(row, rowAgent(row))} tip={false} />;
 }
 
 /** A blocked row's hover card (wide and three-line rows), or undefined: its filled marks' tooltip. */
