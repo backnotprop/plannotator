@@ -206,7 +206,7 @@ test('the list edges: shown only while a row is carried; Priority, Archive and Q
 test('two ⌘-picked rows dropped on Archive go together, one toast; a row held on another opens the Combine dialog', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
-  const a = await off.send('Webhook signatures checked');
+  const a = await off.send('Webhook signatures checked for recurring and one-time payments before rolling out the new billing worker');
   const b = await off.send('Queue drain on shutdown');
   const c = await off.send('Retry worker wired');
   await page.goto(off.url);
@@ -217,7 +217,10 @@ test('two ⌘-picked rows dropped on Archive go together, one toast; a row held 
   await pickUp(page, c);
   await carryTo(page, centre(await settledBox(row(page, a))));
   await expect(row(page, a)).toHaveAttribute('data-thread-combine', 'on', { timeout: 3_000 });
-  await expect(page.locator('.ib-tcomb')).toHaveText('Combine with this thread');
+  const label = page.locator('.ib-tcomb');
+  await expect(label).toHaveText('Combine with this thread');
+  const titleRight = await row(page, a).locator('.ib-title').evaluate((el) => el.getBoundingClientRect().right);
+  expect(titleRight, 'the long subject clears the drop label').toBeLessThanOrEqual(await label.evaluate((el) => el.getBoundingClientRect().left));
   await page.mouse.up();
   const dialog = page.locator('[data-dialog="combine"]');
   await expect(dialog.locator('h2')).toHaveText('Combine 2 threads');
