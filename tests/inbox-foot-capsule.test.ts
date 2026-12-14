@@ -42,6 +42,96 @@ const compounds = (selector: string) => {
 /** A seam beside the reached control: the reach sits on a sibling before a `+` or `~`. */
 const besideReached = (selector: string) => /:hover|:focus-visible/.test(selector.split(/\s[+~]\s/).slice(0, -1).join(' '));
 
+/** A small element tree and a matcher for the selector forms the foot's sheet uses, so a rule is judged by what it
+ * matches in the row the components render, not by its text. `state` holds `hover`, `focus-visible`, `disabled`. */
+type El = { tag: string; cls: Set<string>; attrs: Record<string, string>; state: Set<string>; kids: El[]; up: El | null };
+const h = (spec: string, ...kids: El[]): El => {
+  const [, tag, rest] = /^(\w+)(.*)$/.exec(spec)!;
+  const el: El = { tag: tag!, cls: new Set(), attrs: {}, state: new Set(), kids, up: null };
+  for (const [, c, a, v] of rest!.matchAll(/\.([\w-]+)|\[([\w-]+)(?:=([^\]]*))?\]/g)) c ? el.cls.add(c) : (el.attrs[a!] = v ?? '');
+  for (const k of kids) k.up = el;
+  return el;
+};
+const all = (el: El): El[] => [el, ...el.kids.flatMap(all)];
+const before = (el: El) => (el.up ? el.up.kids.slice(0, el.up.kids.indexOf(el)) : []);
+/** Split outside brackets and parentheses. */
+const cut = (text: string, at: RegExp) => {
+  const out = [''];
+  let depth = 0;
+  for (const c of text) {
+    if (c === '(' || c === '[') depth++;
+    else if (c === ')' || c === ']') depth--;
+    if (depth === 0 && at.test(c)) out.push(c, '');
+    else out[out.length - 1] += c;
+  }
+  return out;
+};
+/** `[compound, combinator, compound, …]`, combinators as ' ', '>', '+' or '~'. */
+const chain = (selector: string) => {
+  const out: string[] = [];
+  let comb = '';
+  for (const piece of cut(selector.trim(), /[\s>+~]/)) {
+    if (/^[\s>+~]$/.test(piece)) comb = piece.trim() || comb || ' ';
+    else if (piece) {
+      if (out.length) out.push(comb || ' ');
+      out.push(piece);
+      comb = '';
+    }
+  }
+  return out;
+};
+const list = (text: string) => cut(text, /,/).filter((p) => p !== ',').map((p) => p.trim());
+const simple = (token: string, el: El, root: El): boolean => {
+  const [, kind, name, arg] = /^(::?|\.|\[|)([\w-]*)(?:\((.*)\))?/s.exec(token)!;
+  if (kind === '.') return el.cls.has(name!);
+  if (kind === '[') {
+    const [, a, v] = /^\[([\w-]+)(?:[~]?="([^"]*)")?\]$/.exec(token)!;
+    return a! in el.attrs && (v === undefined || el.attrs[a!] === v);
+  }
+  if (kind === '::') return true;
+  if (kind === ':') {
+    const sibs = el.up?.kids ?? [el];
+    if (name === 'is' || name === 'where') return list(arg!).some((s) => matches(s, el, root));
+    if (name === 'not') return !list(arg!).some((s) => matches(s, el, root));
+    if (name === 'has') return list(arg!).some((rel) => all(root).some((d) => matches(rel, d, root, el)));
+    if (name === 'first-child') return sibs[0] === el;
+    if (name === 'last-child') return sibs.at(-1) === el;
+    if (name === 'nth-last-child') return sibs[sibs.length - Number(arg)] === el;
+    return el.state.has(name!);
+  }
+  return token === '*' || el.tag === token;
+};
+const compound = (text: string, el: El, root: El) => (text.match(/::?[\w-]+(?:\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))?|\.[\w-]+|\[[^\]]*\]|^\*|^\w+/g) ?? []).every((t) => simple(t, el, root));
+/** Does `selector` match `el`? With `anchor`, `selector` is relative (`:has()`'s `> x`, `+ x`) to it. */
+function matches(selector: string, el: El, root: El, anchor?: El): boolean {
+  const text = selector.trim();
+  const lead = anchor ? (/^[>+~]/.test(text) ? text[0]! : ' ') : '';
+  const body = chain(anchor ? text.replace(/^[>+~]\s*/, '') : text);
+  const at = (i: number, e: El): boolean => {
+    if (!compound(body[i]!, e, root)) return false;
+    if (i === 0) {
+      if (!anchor) return true;
+      if (lead === '>') return e.up === anchor;
+      if (lead === '+') return before(e).at(-1) === anchor;
+      if (lead === '~') return before(e).includes(anchor);
+      for (let a = e.up; a; a = a.up) if (a === anchor) return true;
+      return false;
+    }
+    const comb = body[i - 1]!;
+    if (comb === '>') return !!e.up && at(i - 2, e.up);
+    if (comb === '+') return before(e).length > 0 && at(i - 2, before(e).at(-1)!);
+    if (comb === '~') return before(e).some((s) => at(i - 2, s));
+    for (let a = e.up; a; a = a.up) if (at(i - 2, a)) return true;
+    return false;
+  };
+  return at(body.length - 1, el);
+}
+/** Is the line drawn on `host` (its `::before`) showing? Drawn by a `content` rule, hidden by an `opacity: 0` one. */
+const lineShows = (host: El, root: El) => {
+  const on = (r: Rule) => r.selectors.some((s) => s.includes('.ib-pfoot') && s.endsWith('::before') && matches(s.replace(/::before$/, ''), host, root));
+  return rules.some((r) => decl(r, 'content') === 'content: ""' && on(r)) && !rules.some((r) => decl(r, 'opacity') === 'opacity: 0' && on(r));
+};
+
 describe('the uniform foot', () => {
   test('reaching or opening any control in the foot changes paint only, so nothing in the row moves or resizes', () => {
     const reach = rules.filter((r) => r.selectors.some((s) => foot(s) && reached(s)));
@@ -93,11 +183,24 @@ describe('the uniform foot', () => {
     const pads = own('.ib-ack').flatMap((r) => r.nodes.flatMap((n) => (n.type === 'decl' && n.prop.startsWith('padding') ? [n.toString()] : [])));
     expect(pads).toEqual(['padding-inline: 10px']);
     expect(own('.ib-ack-l').map((r) => decl(r, 'position'))).toEqual(['position: absolute']);
-    // Apple's 👍 inks the left ~0.04em to ~0.98em of its 1.27em advance (measured in the window, 2026-12-14).
-    const trim = own('.ib-ack-emoji').map((r) => decl(r, 'margin-inline')).find(Boolean);
-    const [start, end] = (trim ?? '').replace('margin-inline: ', '').split(' ').map(parseFloat);
-    expect(start).toBeLessThan(0);
-    expect(end).toBeLessThan(start!);
+    // Apple's 👍 inks the left ~0.04em to ~0.98em of its 1.27em advance (measured in the window, 2026-12-14), on its
+    // physical right in either direction. Other emoji, and other platforms' 👍, fill their advance: no trim.
+    const emojiIn = (attrs: string) => {
+      const emoji = h(`span.ib-ack-emoji${attrs}`);
+      const root = h('div.pn-inbox', h('div.ib-pfoot', h('div.ib-footbtns', h('span.ib-react', h('button.ib-btn.ib-ack', emoji)))));
+      const mine = rules.filter((r) => r.selectors.some((s) => s.includes('.ib-pfoot') && s.includes('.ib-ack-emoji') && matches(s, emoji, root)));
+      return (prop: string) => mine.map((r) => decl(r, prop)).filter(Boolean);
+    };
+    expect(['margin-inline', 'margin-left', 'margin-right'].flatMap(emojiIn(''))).toEqual([]);
+    const thumbUp = emojiIn('[data-apple-thumb]');
+    expect(thumbUp('margin-inline')).toEqual([]);
+    const [left, right] = [thumbUp('margin-left'), thumbUp('margin-right')].map((d) => parseFloat(d.at(-1)!.split(': ')[1]!));
+    expect(left).toBeLessThan(0);
+    expect(right).toBeLessThan(left!);
+    // A whole-pixel size where the engine has `round()`; an older one keeps the plain 15 px rule.
+    const rounded = rules.filter((r) => /round\(/.test(decl(r, 'font-size') ?? ''));
+    expect(rounded.length).toBeGreaterThan(0);
+    for (const r of rounded) expect(r.parent?.type === 'atrule' && (r.parent as unknown as { name: string; params: string }).name === 'supports' && (r.parent as unknown as { params: string }).params.includes('round('), r.selector).toBe(true);
   });
 
   test('every group hairline has the same room on both sides: the control beside it pads 10 px inside its 1 px edge, like the 👍 and the step line', () => {
@@ -133,19 +236,38 @@ describe('the uniform foot', () => {
     expect([...tight, ...tightToken].flatMap(gap).map((d) => d?.split(': ')[1])).toEqual(['6px', '6px', '6px', '6px', '6px']);
   });
 
-  test('a group hairline steps aside like a seam when the control on either side of it is pointed at or keyboard-focused', () => {
-    const aside = rules.filter((r) => decl(r, 'opacity') === 'opacity: 0').flatMap((r) => r.selectors);
-    for (const how of [':hover', ':focus-visible'])
-      for (const group of ['.ib-footended', '.ib-st-edge', '.ib-footstatus']) {
-        const mine = aside.filter((s) => s.includes(how) && s.endsWith('::before') && compounds(s).at(-1)!.replace(/:has\(.*\)/, '').includes(group));
-        // The control before it (a sibling's reach before the `+`), and the group's own first control (its own `:has`).
-        expect(mine.some(besideReached), `${how} before ${group}`).toBe(true);
-        if (group !== '.ib-footstatus') expect(mine.some((s) => !besideReached(s) && compounds(s).at(-1)!.includes(how)), `${how} after ${group}`).toBe(true);
-        // ReactionTray.tsx renders its live region (`.ib-sr`) right after the 👍's group: a `+` straight from the 👍
-        // never reaches the line after it (the hairline stayed against the 👍's pill).
-        for (const s of mine.filter((s) => /\.ib-react:has/.test(s) && besideReached(s))) expect(s, s).toContain(' + .ib-sr + ');
-        if (group !== '.ib-footstatus') expect(mine.some((s) => s.includes('.ib-react:has') && besideReached(s)), `${how} 👍 before ${group}`).toBe(true);
+  test('every line, seam or group hairline, steps aside while a control beside it is pointed at, keyboard-focused or (the 👍) pressed', () => {
+    // The row as the components render it: ReactionTray.tsx puts its live region (`.ib-sr`) after the 👍's group, and
+    // StepsButton.tsx puts one after the step line inside `.ib-st-edge`, so neither control is its group's last child.
+    const GROUPS: Record<string, () => { nodes: El[]; host: El; controls: El[] }> = {
+      reply: () => ((b) => ({ nodes: [b], host: b, controls: [b] }))(h('button.ib-btn[data-reply-button]')),
+      thumb: () => ((ack) => ((react) => ({ nodes: [react, h('span.ib-sr')], host: react, controls: [ack] }))(h('span.ib-react', ack)))(h('button.ib-btn.ib-ack[aria-pressed=false]')),
+      oq: () => ((b) => ({ nodes: [b], host: b, controls: [b] }))(h('button.ib-btn.ib-oq-btn[data-open-questions]')),
+      ended: () => ((bs) => ((g) => ({ nodes: [g], host: g, controls: bs }))(h('div.ib-footended', ...bs)))([h('button.ib-btn[data-ended-send]'), h('button.ib-btn[data-ended-archive]')]),
+      steps: () => ((b) => ((g) => ({ nodes: [g], host: g, controls: [b] }))(h('span.ib-st-edge', b, h('span.ib-sr'))))(h('button.ib-btn.ib-st-line')),
+    };
+    const LAYOUTS = [['reply', 'thumb', 'oq', 'steps'], ['reply', 'thumb', 'ended', 'steps'], ['reply', 'thumb', 'steps'], ['reply', 'thumb'], ['reply', 'oq', 'ended'], ['reply', 'thumb', 'oq']];
+    for (const layout of LAYOUTS) {
+      const groups = layout.map((g) => GROUPS[g]!());
+      const status = h('div.ib-footstatus[data-foot-status]');
+      const root = h('div.pn-inbox', h('div.ib-pfoot', h('div.ib-footrow[data-foot-row]', h('div.ib-footbtns[data-foot-buttons]', ...groups.flatMap((g) => g.nodes)), status)));
+      const lines = [...groups.slice(1), { host: status, controls: [] as El[] }].map((g, i) => ({ ...g, name: `${layout.join(' ')}: before ${[...layout.slice(1), 'draft note'][i]}`, prev: groups[i]! }));
+      for (const line of lines) {
+        expect(lineShows(line.host, root), `${line.name}, at rest`).toBe(true);
+        for (const control of [line.prev.controls.at(-1)!, ...line.controls.slice(0, 1)]) {
+          const who = `${line.name}, ${control.cls.has('ib-ack') ? '👍' : [...control.cls, ...Object.keys(control.attrs)].join('.')}`;
+          for (const how of ['hover', 'focus-visible']) {
+            control.state.add(how);
+            expect(lineShows(line.host, root), `${who} ${how}`).toBe(false);
+            control.state.delete(how);
+          }
+          if (!control.cls.has('ib-ack')) continue;
+          control.attrs['aria-pressed'] = 'true';
+          expect(lineShows(line.host, root), `${who} pressed`).toBe(false);
+          control.attrs['aria-pressed'] = 'false';
+        }
       }
+    }
   });
 
   test('beside the open questions, a waiting step drops its whole tail, so no gap is left before its chevron', () => {
