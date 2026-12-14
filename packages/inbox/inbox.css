@@ -7069,11 +7069,17 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .pn-inbox .ib-pfoot {
   --ib-foot-hair: color-mix(in oklch, var(--muted-foreground) 55%, transparent);
   --ib-foot-group: 16px;
-  --ib-foot-reach: var(--ib-ft-bg-s, var(--muted));
-  --ib-foot-reach-on: var(--ib-ft-hover-s, color-mix(in oklch, var(--foreground) 12%, var(--muted)));
+  /* The reached pill: a tint of the text over the foot, so it shows on every theme (some themes' --muted is no
+     darker than their --card). Strengths match the default theme's earlier muted pill. */
+  --ib-foot-reach: color-mix(in oklab, var(--foreground) 3%, transparent);
+  --ib-foot-reach-on: color-mix(in oklab, var(--foreground) 4.5%, transparent);
   --ib-foot-send: color-mix(in oklab, var(--primary) 82%, var(--foreground));
 }
-:root.light .pn-inbox .ib-pfoot { --ib-foot-hair: color-mix(in oklch, var(--muted-foreground) 65%, transparent); }
+:root.light .pn-inbox .ib-pfoot {
+  --ib-foot-hair: color-mix(in oklch, var(--muted-foreground) 65%, transparent);
+  --ib-foot-reach: color-mix(in oklab, var(--foreground) 6.5%, transparent);
+  --ib-foot-reach-on: color-mix(in oklab, var(--foreground) 10%, transparent);
+}
 :root:not(.light) .pn-inbox .ib-pfoot { --ib-foot-send: color-mix(in oklab, var(--primary) 70%, white); }
 .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn { border-color: transparent; background: transparent; box-shadow: none; border-radius: 999px; }
 .pn-inbox .ib-pfoot .ib-footrow .ib-btn.ib-ack[aria-pressed="true"] { background: var(--ib-ft-pressed-s, color-mix(in srgb, var(--success) 14%, var(--card))); }
@@ -7132,6 +7138,8 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus[data-foot-wrapped]::before { content: none; }
 /* Needs the person: a question that holds up work or stopped the agent turns the item amber, its keycap with it. */
 .pn-inbox .ib-pfoot .ib-footrow .ib-oq-btn[data-oq-urgent] { color: var(--ib-st-amber-text); }
+/* Its leading "?" is a mark, not words: the mark amber, which light themes do not darken to near black. */
+.pn-inbox .ib-pfoot .ib-footrow .ib-oq-btn[data-oq-urgent] > svg { color: var(--ib-st-amber); }
 .pn-inbox .ib-pfoot .ib-footrow .ib-oq-btn[data-oq-urgent] .ib-kbd { color: inherit; border-color: color-mix(in oklch, var(--ib-st-amber) 45%, transparent); }
 .pn-inbox .ib-oq-btn[data-label-form="count"] .ib-oq-why { display: none; }
 /* Say it once: beside the open questions (or Plan), a step that waits on the person drops "· Waiting on you". */

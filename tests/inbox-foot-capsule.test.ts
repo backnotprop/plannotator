@@ -73,6 +73,13 @@ describe('the uniform foot', () => {
     expect(one('.ib-st-trail')('flex')).toBe('none');
   });
 
+  test("the reached pill is a tint of the text, so it shows on every theme (GitHub light's --muted is paler than its --card)", () => {
+    const tints = rules.flatMap((r) => r.nodes.flatMap((n) => (n.type === 'decl' && /^--ib-foot-reach(-on)?$/.test(n.prop) ? [n.value] : [])));
+    // Both strengths, in the dark and the light scheme.
+    expect(tints.length).toBeGreaterThanOrEqual(4);
+    for (const value of tints) expect(value).toMatch(/^color-mix\(in oklab, var\(--foreground\) [\d.]+%, transparent\)$/);
+  });
+
   test("a mouse click's lingering focus does not fill the group: it fills on keyboard focus (focus-visible) only", () => {
     const fills = rules.filter((r) => r.selectors.some((s) => s.includes('.ib-footbtns')) && /background/.test(props(r).join()));
     expect(fills.length).toBeGreaterThan(0);
