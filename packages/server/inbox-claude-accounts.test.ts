@@ -237,6 +237,19 @@ describe("a sign-in left behind", () => {
     expect(t.folders()).toEqual([]);
   });
 
+  test("cancelled after it showed a link, a sign-in is signed out before its folder goes: a login may be arriving with no code", async () => {
+    const t = setup();
+    t.mode("hang");
+    const accounts = createClaudeAccounts({ environment: t.environment, dataDir: t.dataDir });
+    const started = await accounts.add("Work", { here: true });
+    expect(started).toMatchObject({ code: false });
+    const dir = claudeAccountDir(t.dataDir, started.id);
+    await accounts.remove(started.id);
+    for (let i = 0; i < 100 && existsSync(dir); i++) await Bun.sleep(20);
+    expect(existsSync(dir)).toBe(false);
+    expect(t.calls()).toContain(`auth logout|${dir}|`);
+  });
+
   test("an earlier Inbox's folders no one lists go once past any sign-in's time; Main, listed, recent, linked ones stay", async () => {
     const t = setup();
     const mainFile = join(t.home, ".claude.json");
@@ -258,11 +271,11 @@ describe("a sign-in left behind", () => {
     folder("new-login-1", "stray-account");
     folder("recent-1", "recent-account", false);
     symlinkSync(t.home, join(root, "link-1"));
-    const accounts = createClaudeAccounts({ environment: t.environment, dataDir: t.dataDir, signInLimitMs: 1000, hardLimitMs: 1000 });
+    const accounts = createClaudeAccounts({ environment: t.environment, dataDir: t.dataDir, signInLimitMs: 1000, hardLimitMs: 60_000 });
     await accounts.sweep();
     expect(t.folders().sort()).toEqual(["kept-1", "link-1", "recent-1"]);
-    // Only the new login was signed out; a repeat of an account kept is never signed out.
-    expect(t.calls()).toEqual([`auth logout|${join(root, "new-login-1")}|`]);
+    // A repeat of an account kept is never signed out; anything else is, an empty one too (it may hold a login it doesn't name).
+    expect(t.calls().sort()).toEqual([`auth logout|${join(root, "empty-1")}|`, `auth logout|${join(root, "new-login-1")}|`]);
     expect(readFileSync(mainFile).equals(before)).toBe(true);
   });
 
@@ -277,7 +290,7 @@ describe("a sign-in left behind", () => {
     }
     mkdirSync(join(t.dataDir, "inbox"), { recursive: true });
     writeFileSync(join(t.dataDir, "inbox", "accounts.json"), "{ not json");
-    const accounts = createClaudeAccounts({ environment: t.environment, dataDir: t.dataDir, signInLimitMs: 1000, hardLimitMs: 1000 });
+    const accounts = createClaudeAccounts({ environment: t.environment, dataDir: t.dataDir, signInLimitMs: 1000, hardLimitMs: 60_000 });
     await accounts.sweep();
     expect(t.folders().sort()).toEqual(["empty-1", "stray-1"]);
     rmSync(join(t.dataDir, "inbox", "accounts.json"));

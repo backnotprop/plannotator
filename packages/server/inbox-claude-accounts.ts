@@ -146,10 +146,14 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
   const finish = async (id: string, entry: SignIn, dir: string) => {
     if (signIns.get(id) !== entry || entry.state.state !== "signing_in" || entry.child === null) return;
     entry.child = null;
+    const reachedLink = entry.state.url !== null;
     const signedIn = accountIdIn(join(dir, ".claude.json"));
     const keep = () => writeClaude((rows) => [...rows, { id, name: entry.name, addedAt: new Date().toISOString() }]);
     try {
       if (!signedIn) {
+        // Stopped after it showed a link, it may have been saving a login (the link that hands back brings one in with
+        // no code typed, and the Keychain may hold it before `.claude.json` names it): signed out first, so none stays.
+        if (reachedLink) await signOut(dir).catch(() => false);
         rmSync(dir, { recursive: true, force: true });
         if (entry.cancelled) signIns.delete(id);
         else entry.state = { state: "failed" };
@@ -175,7 +179,7 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
       if (!keep()) throw new Error("accounts.json unreadable");
       entry.state = { state: "done" };
     } catch {
-      // Not listed: signed out and gone, or, if it cannot be signed out, its folder stays where Remove finds it again.
+      // Not listed: signed out and gone, or, if it cannot be signed out, its folder stays for the next sweep to sign out.
       if (!signedIn || (await signOut(dir).catch(() => false))) rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
       entry.state = { state: "failed" };
     }
@@ -192,6 +196,12 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
     (sweeping ??= (async () => {
       const root = join(dataDir, "accounts", "claude");
       if (!existsSync(root) || readList() === null) return;
+      let ids: string[];
+      try {
+        ids = readdirSync(root);
+      } catch {
+        return;
+      }
       const listed = new Set(readClaudeAccountFolders(dataDir).map((folder) => folder.id));
       const known = () => [mainAccountFile(), ...[...listed].map((id) => join(claudeAccountDir(dataDir, id), ".claude.json"))].map(accountIdIn);
       const oldest = Date.now() - (signInLimitMs + hardLimitMs + 60_000);
@@ -203,14 +213,17 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
         }
       };
       const mainDir = real(environment.env.CLAUDE_CONFIG_DIR);
-      for (const id of readdirSync(root)) {
+      for (const id of ids) {
         const dir = join(root, id);
         if (!FOLDER_ID.test(id) || listed.has(id) || signIns.has(id)) continue;
         try {
           const stat = lstatSync(dir);
           if (!stat.isDirectory() || stat.isSymbolicLink() || stat.mtimeMs > oldest || (mainDir !== null && real(dir) === mainDir)) continue;
           const signedIn = accountIdIn(join(dir, ".claude.json"));
-          if (!signedIn || known().includes(signedIn) || (await signOut(dir))) rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+          // A repeat of an account kept is never signed out. Anything else is: a folder whose sign-in died mid-save may
+          // hold a login its `.claude.json` does not name yet. Only one that shows a login stays when that fails.
+          const gone = (signedIn && known().includes(signedIn)) || (await signOut(dir)) || (!signedIn && !existsSync(join(dir, ".credentials.json")));
+          if (gone) rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
         } catch {
           // Left for the next sweep.
         }
@@ -219,6 +232,20 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
       sweeping = null;
     }));
   void sweep();
+
+  /** A temp folder holding the stand-in for a browser, which keeps the link it is given; null if it can't be made. */
+  const makeOpener = (): string | null => {
+    let opener: string | null = null;
+    try {
+      opener = mkdtempSync(join(tmpdir(), "pn-claude-sign-in-"));
+      if (opener.includes("'")) throw new Error("a path the script can't quote");
+      writeFileSync(join(opener, "browser"), `#!/bin/sh\nprintf '%s' "$1" > '${opener}/link.part' && /bin/mv '${opener}/link.part' '${opener}/link'\n`, { mode: 0o700 });
+      return opener;
+    } catch {
+      if (opener) rmSync(opener, { recursive: true, force: true });
+      return null;
+    }
+  };
 
   return {
     /** Folders an earlier Inbox left mid sign-in, cleared (on start and before each Add). */
@@ -231,22 +258,25 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
       const shim = claude ? windowsShimOf(argv, environment.platform, environment.which) : null;
       if (!claude || (shim && "refused" in shim)) return { id: "", state: "failed" };
       const [command, ...args] = shim ? shim.argv : argv;
-      await sweep();
+      // Not waited for: a leftover whose sign-out keeps failing never holds up an Add.
+      void sweep();
       const id = newId(name);
       const dir = claudeAccountDir(dataDir, id);
-      mkdirSync(dirname(dir), { recursive: true });
-      // A new, empty folder every time: never one that holds a login.
-      mkdirSync(dir, { mode: 0o700 });
+      try {
+        mkdirSync(dirname(dir), { recursive: true });
+        // A new, empty folder every time: never one that holds a login.
+        mkdirSync(dir, { mode: 0o700 });
+      } catch {
+        return { id: "", state: "failed" };
+      }
       const entry: SignIn = { name, state: { state: "signing_in", url: null, code: true }, child: null, cancelled: false, codeSent: false, afterCode: null };
       signIns.set(id, entry);
-      // Windows has no portable stand-in for a browser: there Claude Code opens one as it always did.
-      const opener = environment.platform === "win32" ? null : mkdtempSync(join(tmpdir(), "pn-claude-sign-in-"));
+      // Windows has no portable stand-in for a browser: there Claude Code opens one as it always did. Wherever the
+      // stand-in can't be made, it is the printed link and its code.
+      const opener = environment.platform === "win32" ? null : makeOpener();
       const opened = opener ? join(opener, "link") : null;
       const env: Record<string, string | undefined> = folderEnv(dir);
-      if (opener) {
-        writeFileSync(join(opener, "browser"), `#!/bin/sh\nprintf '%s' "$1" > '${opener}/link.part' && /bin/mv '${opener}/link.part' '${opener}/link'\n`, { mode: 0o700 });
-        env.BROWSER = join(opener, "browser");
-      }
+      if (opener) env.BROWSER = join(opener, "browser");
       const dropOpener = () => opener && rmSync(opener, { recursive: true, force: true });
       let child: ChildProcess;
       try {
