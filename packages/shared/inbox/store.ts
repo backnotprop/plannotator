@@ -41,6 +41,7 @@ import {
   type ParsedInboxQuestion,
 } from "@plannotator/core/inbox-questions";
 import type { InboxPictureItPage } from "@plannotator/core/picture-it-page";
+import { artifactActionsAgentText, sameArtifactAction, type ArtifactAction } from "@plannotator/core/artifact-action";
 import { withoutInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
 import { inboxStoredSkips, inboxSupersedeSkipState, type InboxStoredMessage, type InboxSupersedeSkip } from "./supersede-skips";
 import { planInboxAnsweredInReply, type InboxAnsweredView } from "./answered-in-reply";
@@ -4665,6 +4666,61 @@ export class InboxStore {
     return out;
   }
 
+  /**
+   * A person's action in an agent's page ("Sent from the page", experimental `views`, server inbox-artifact-actions.ts):
+   * its own row answering `messageId`, never a typed reply. The same action id again changes nothing (`replayed`).
+   * While the thread's newest message is this message's row still in its burst (not settled), the action joins it;
+   * else a new row. Nobody is handed a row until `settlePageActions` settles it.
+   */
+  recordPageAction(messageId: string, action: ArtifactAction): { row: InboxMessage; replayed: boolean } {
+    const message = this.targetMessage(messageId);
+    const thread = this.threadMessages(message.thread_id);
+    const had = thread.find((m) => m.page_actions?.actions.some((a) => a.id === action.id));
+    if (had) {
+      // A retry of the same action is a replay; another action under its id is refused.
+      if (!sameArtifactAction(had.page_actions!.actions.find((a) => a.id === action.id)!, action)) {
+        throw new InboxError("idempotency_key_reused", "This action id was already used for a different action.", { field: "id" });
+      }
+      return { row: had, replayed: true };
+    }
+    const at = this.stamp();
+    const last = thread[thread.length - 1];
+    const open = last?.page_actions && !last.page_actions.settled_at && last.reply_to === message.id ? last : null;
+    const actions = [...(open?.page_actions?.actions ?? []), { ...action, at }];
+    const row: InboxMessage = open
+      ? { ...open, body: artifactActionsAgentText(message.id, actions), page_actions: { actions } }
+      : {
+          id: inboxId("msg"),
+          project_id: message.project_id,
+          thread_id: message.thread_id,
+          reply_to: message.id,
+          author: { kind: "person" },
+          subject: null,
+          body: artifactActionsAgentText(message.id, actions),
+          created_at: at,
+          resolved_at: null,
+          idempotency_key: action.id,
+          page_actions: { actions },
+        };
+    this.appendMessage(row, at);
+    return { row, replayed: false };
+  }
+
+  /** Rows of page actions quiet for `afterMs`: each gets `settled_at`, so its agent is handed it, once. */
+  settlePageActions(afterMs: number): InboxMessage[] {
+    const now = this.now().getTime();
+    const out: InboxMessage[] = [];
+    for (const message of [...this.messages.values()]) {
+      const page = message.page_actions;
+      if (!page || page.settled_at || Date.parse(page.actions[page.actions.length - 1]?.at ?? "") + afterMs > now) continue;
+      const at = this.stamp();
+      const settled: InboxMessage = { ...message, page_actions: { ...page, settled_at: at } };
+      this.appendMessage(settled, at);
+      out.push(settled);
+    }
+    return out;
+  }
+
   /** Settle now every hand-off still held in one thread: the person wrote again in it. */
   settleHandoffsIn(threadId: string): InboxMessage[] {
     const out: InboxMessage[] = [];
@@ -8315,8 +8371,8 @@ export class InboxStore {
     // They always tag whom they are for, so a session they don't tag is out before the members are read (every poll).
     const ghostOf = this.ghostParents.get(message.thread_id);
     if (ghostOf && (!tagOf(message, session) || !this.isGhostMember(ghostOf, session) || !this.ghostSaidSinceOn(message))) return false;
-    // A hand-off inside its Undo window goes to nobody yet.
-    if (handoffHeld(message) || message.taken_back_at) return false;
+    // A hand-off inside its Undo window goes to nobody yet; nor does a burst of page actions still going on.
+    if (handoffHeld(message) || message.taken_back_at || (message.page_actions && !message.page_actions.settled_at)) return false;
     // The Inbox's own notes (a Mark read's set-aside note, a 👍's) written after the person removed the session from
     // the thread wait while it stays out: only the person writing to it brings it back (inbox-removed.ts).
     // Only a thread someone was removed from is read again (its root's `removed`); every other note skips it.

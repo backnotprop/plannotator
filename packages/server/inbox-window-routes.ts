@@ -40,6 +40,7 @@ export const ROUTE_FILES = [
   'packages/server/inbox-agent-faces.ts',
   'packages/server/inbox-agent-icons.ts',
   'packages/server/inbox-app-icons.ts',
+  'packages/server/inbox-artifact-actions.ts',
   'packages/server/inbox-artifact-pins.ts',
   'packages/server/inbox-assistant-routes.ts',
   'packages/server/inbox-spaces-routes.ts',

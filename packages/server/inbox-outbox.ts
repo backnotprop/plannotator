@@ -363,6 +363,8 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST messages/:id/picks": "set",
   "POST messages/:id/reopen": "set",
   "POST messages/:id/reply": "append",
+  // A person's click in an agent's page (inbox-artifact-actions.ts, experimental `views`): the row on the thread's machine.
+  "POST messages/:id/action": "append",
   "POST messages/:id/resolve": "set",
   "POST messages/:id/to": "set",
   "POST messages/:id/ack": "set",

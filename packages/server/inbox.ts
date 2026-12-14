@@ -430,6 +430,7 @@ import { claimInboxStar, inboxStarAction } from "./inbox-star-ask";
 import { configLaunchShownStore, createLaunchSwitch, launchSwitchEndpointNow } from "@plannotator/shared/launch-switch";
 import { createInboxLaunchQueue } from "./inbox-launch-queue";
 import { createInboxEmbedPages, createInboxEmbeds } from "./inbox-embeds";
+import { createInboxArtifactActions } from "./inbox-artifact-actions";
 import { createInboxPages } from "./inbox-pages";
 import { createInboxFeedback, INBOX_FEEDBACK_PATH } from "./inbox-feedback";
 import { forgeCardRefResolver, resolveInboxCardRefs } from "./inbox-card-refs";
@@ -3984,6 +3985,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const assistantOn = () => resolveExperimental(loadConfig(), "assistant");
   /** `spaces` (docs/agent-guides/inbox-spaces.md), off by default and hidden: local spaces' store, tools and routes. */
   const spacesOn = () => resolveExperimental(loadConfig(), "spaces");
+  // A person's clicks in an agent's html block (inbox-artifact-actions.ts): hidden behind experimental.views.
+  const viewsOn = () => resolveExperimental(loadConfig(), "views");
   /** Super Thread readers and the Inbox assistant's agent are woken through one queue (`superThreads.curateWakes`). */
   const readerWakesOn = () => superThreadsOn() || assistantOn();
   /** The message is in a live coordinator's chat, with the switch on (its replies keep no tags). Off: nothing is read. */
@@ -4759,6 +4762,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     super: { on: superThreadsOn(), env: parseExperimentalEnv("super") ?? null },
     // The Inbox assistant (inbox-assistant.md): its Settings row; on, its Settings section and New message's To row. This computer's own.
     assistant: { on: assistantOn(), env: parseExperimentalEnv("assistant") ?? null },
+    // A person's clicks in an agent's html block (inbox-artifact-actions.ts): hidden, no Settings row. This computer's own.
+    views: { on: viewsOn(), env: parseExperimentalEnv("views") ?? null },
   });
 
   /**
@@ -7281,7 +7286,18 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
   });
   // Live HTML embeds (approval "inbox-inline-html"): the documents the window frames for a message's ```html fences (inbox-embeds.ts).
-  const embeds = createInboxEmbeds({ readBody: (req) => readBody(req), json });
+  const embeds = createInboxEmbeds({ readBody: (req) => readBody(req), json, actionsOn: viewsOn });
+  const artifactActions = createInboxArtifactActions({
+    on: viewsOn,
+    store,
+    serverSession,
+    json,
+    readBody: (req) => readBody(req),
+    personsPress: (req, body) => {
+      const door = fromDeviceDoor.get(req);
+      return door ? door.platform !== MACHINE_PLATFORM || door.window : isWindowRequest(req, body, serverSession);
+    },
+  });
   // The same block while the person comments on it: the window's own build of its page, under the same policy.
   const embedPages = createInboxEmbedPages({ readBody: (req) => readBody(req), json });
   // Attached HTML pages ("Pages only"): the documents the window frames for an attached page, under their own policy (inbox-pages.ts).
@@ -9330,6 +9346,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const answer = await spacesRoute(req, url, path, { on: spacesOn, spaces: spaceStore, store, personName: () => displayNameState() ?? "You", serverSession, json, readBody, farWindow });
         if (answer) return answer;
       }
+      // A person's clicks in an agent's html block (inbox-artifact-actions.ts): hidden behind experimental.views.
+      const pageActed = await artifactActions.route(req, path);
+      if (pageActed) return pageActed;
       // The Inbox assistant (inbox-assistant-routes.ts): hidden behind experimental.assistant.
       if (path === "/api/inbox/assistant" || path.startsWith("/api/inbox/assistant/")) {
         const farWindow = (r: Request) => fromDeviceDoor.get(r)?.platform === MACHINE_PLATFORM && fromDeviceDoor.get(r)?.window === true;
@@ -10988,6 +11007,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     liveSites.stop();
     for (const timer of setAsideTimers) clearTimeout(timer);
     setAsideTimers.clear();
+    artifactActions.stop();
     connectStop.abort();
     updates.stop();
     search.dispose();

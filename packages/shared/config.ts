@@ -3069,6 +3069,8 @@ export const EXPERIMENTAL_FEATURES = {
   assistant: "assistant",
   // Local spaces (docs/agent-guides/inbox-spaces.md): hidden, no Settings row; this computer's own.
   spaces: "spaces",
+  // A person's clicks in an agent's html block reach its thread and its agent (inbox-artifact-actions.ts, #4904): hidden, no Settings row.
+  views: "views",
 } as const;
 
 export type ExperimentalFeature = keyof typeof EXPERIMENTAL_FEATURES;

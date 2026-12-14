@@ -10,6 +10,8 @@ import { CLOUD_MEDIA_NOT_SENT, cloudMediaNotSent, isCloudMediaSender, inboxMessa
 import type { RefObject } from 'react';
 import type { MessageBodyProps } from './types';
 import { inboxEmbedUrl } from '../../data/actions/embed';
+import { postArtifactAction } from '../../data/actions/artifactAction';
+import { useViewsOn } from '../../views/viewsOn';
 import type { OpenFileRefRef } from './useFileRefs';
 import { mediaOpenTarget, syncMediaOpen } from './mediaOpen';
 
@@ -35,7 +37,13 @@ export function useBodyImages({
   const imageBaseDir = imageBase ?? inboxMessageImageBase(message.id);
   // ```html fences draw as live, sandboxed pages, ```svg as images (approval "inbox-inline-html").
   const embedAuthor = message.author.kind === 'agent' ? agentName(message.author) : undefined;
-  const htmlEmbeds = useMemo<HtmlEmbedHost>(() => ({ frameUrl: inboxEmbedUrl, author: embedAuthor }), [embedAuthor]);
+  // Experimental `views`: an agent's page sends the person's clicks to this message's thread (views/viewsOn.ts).
+  const viewsOn = useViewsOn() && message.author.kind === 'agent';
+  const messageId = message.id;
+  const htmlEmbeds = useMemo<HtmlEmbedHost>(
+    () => ({ frameUrl: inboxEmbedUrl, author: embedAuthor, ...(viewsOn ? { onArtifactAction: (action) => postArtifactAction(messageId, action) } : {}) }),
+    [embedAuthor, viewsOn, messageId],
+  );
   // A captured picture wider than a message draws it is loaded as a smaller copy (`?w=`), laid out at its own
   // width: the browser decodes the copy, not a 3840-wide screenshot (a heavy thread's tab died of them). A click
   // still opens the original in the viewer.

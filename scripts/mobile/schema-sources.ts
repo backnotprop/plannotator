@@ -5,6 +5,7 @@
  */
 export const SCHEMA_SOURCES = [
   'packages/core/annotatable.ts',
+  'packages/core/artifact-action.ts',
   'packages/core/code-file.ts',
   'packages/core/diff-files.ts',
   'packages/core/diff-paths.ts',
