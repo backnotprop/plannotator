@@ -7813,6 +7813,23 @@
             }
           ]
         },
+        "last_output_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "silent": {
+          "type": "boolean",
+          "const": true
+        },
+        "silent_since": {
+          "type": "string"
+        },
         "made_folder": {
           "type": "string"
         },
@@ -9612,6 +9629,12 @@
           }
         },
         "snoozed": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InboxListRow"
+          }
+        },
+        "coordinator_rows": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/InboxListRow"

@@ -267,6 +267,8 @@ import type { SuperCurateLauncher, SuperCurateSessionDeliverResult } from "./inb
 import type { GitHubFetch, GitHubTokenResolver } from "./inbox-super-github";
 import { superThreadsRoute } from "./inbox-super-routes";
 import { assistantRoute } from "./inbox-assistant-routes";
+import { spacesRoute } from "./inbox-spaces-routes";
+import { SpaceStore } from "@plannotator/shared/inbox/spaces/store";
 import { wireInboxAssistant } from "./inbox-assistant-wire";
 import { noSignInTerminal, oncePerSignIn, systemSignInTerminal, type SignInTerminal } from "./inbox-super-signin";
 import { execLoginCommand, inboxLoginItem, type InboxLoginItem } from "./inbox-scheduled-login";
@@ -349,6 +351,7 @@ import { withRexMark, withRexStatus } from "./inbox-rex-status";
 import { createInboxAgentStatusSetting } from "./inbox-agent-status-setting";
 import { createInboxUsage } from "./inbox-usage";
 import { createInboxCodexAccount } from "./inbox-codex-account";
+import { createInboxOpenCodeUsage } from "./inbox-opencode-usage";
 import type { LaunchHost, LaunchHostContext } from "./inbox-launch-host";
 import { createLoginEnv, launchPlainEnv } from "./inbox-launch-env";
 import { createInboxRunSetup } from "./inbox-run-setup";
@@ -2184,6 +2187,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const tellFarDelivered = (far: FarWake, session: string) =>
     void machines?.holdWrite(far.machine, FAR_DELIVERED_ROUTE, { idempotency_key: `far-delivered:${far.reply_id}:${session}`, reply_id: far.reply_id, id: far.command.id, session }, far.thread_id, 0);
 
+  // Local spaces (docs/agent-guides/inbox-spaces.md): reads and writes only while experimental.spaces is on.
+  const spaceStore = SpaceStore.open(dataDir);
   const mcpContext: InboxMcpContext = {
     store,
     // The Inbox assistant's runs read without moving anything (`launch` is made below; read only when a call comes).
@@ -2228,6 +2233,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     stepsShown: () => stepsOn(),
     // Routines: the routine tool is listed and served only while the person has them on.
     scheduledOn: () => scheduledCap.on(),
+    // Local spaces: their tools are listed and served only while the experimental switch `spaces` is on.
+    spacesOn: () => spacesOn(),
+    spaces: spaceStore,
     scheduled: () => scheduled,
     routineGrants: () => routineGrants,
     // A thread's PRs: the reader's live checks, and a read of the PRs an agent just added.
@@ -2483,7 +2491,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // `clock`: a linked machine's read, which carries `now` Grid on or off (that machine's `clock_ms`).
   // `agentsRead`: the list's 40 (`listed`); with a coordinator's own past it apart (`held`, this Inbox's own window); or
   // all of them (`every`: what decides a coordinator's wake), never a window's read.
-  const listModel = (projectFilter: string | null, archived: "include" | "exclude", merged = false, snoozedMode: "include" | "exclude" = "include", hidePulls = false, grid = false, clock = false, agentsRead: "listed" | "held" | "every" = "listed") => {
+  const listModel = (projectFilter: string | null, archived: "include" | "exclude", merged = false, snoozedMode: "include" | "exclude" = "include", hidePulls = false, grid = false, clock = false, agentsRead: "listed" | "held" | "every" = "listed", coordinatorRows = false) => {
     // One pass over the store feeds both the folders' counts and the sections.
     // `pinned_at`, `snoozed` and `priority` (additive) on the window's and the phone's rows only: never on anything an agent reads.
     const pinnedAt = new Map(store.pins().map((pin) => [pin.thread_id, pin.pinned_at]));
@@ -2584,6 +2592,21 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const byId = new Map(rows.map((row) => [row.thread_id, row]));
     const unarchived = archived === "exclude" ? scoped.filter((row) => !inboxRowArchived(row)) : scoped;
     const listed = snoozedMode === "exclude" ? inboxSplitSnoozed(unarchived, now) : null;
+    // Reuse the decorated local rows. A coordinator can still open archived work and work hidden by a PR
+    // filter without reading the whole archive or fetching each worker separately. Snoozes already travel below.
+    let outside: InboxListRow[] | undefined;
+    if (coordinatorRows) {
+      const held = new Set<string>();
+      for (const c of coordinators.list()) {
+        if (!c.ended_at) for (const m of c.managed) if (!m.released_at) held.add(m.thread_id);
+      }
+      outside = [];
+      for (const row of allOwn) {
+        if (!held.has(row.thread_id) || (shownProject && row.project.id !== shownProject)) continue;
+        const local = byId.get(row.thread_id);
+        if (!local || inboxRowArchived(row)) outside.push(local ?? { ...row, machine: machines.selfId });
+      }
+    }
     // The sidebar's Agents (inbox-agents-list.ts): this machine's from its own rows, every linked machine's from its list.
     // Its rows before the Hide's filter (the archived set), but a thread left out for its hidden PRs is no wait: a
     // running agent stays listed in its own state, and its waiting count, "Waiting on you" and rank come from the
@@ -2620,6 +2643,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Without it they stay in their sections, each with its `snoozed` field, as an older window and the phone expect.
       sections: inboxListSections(listed ? listed.rows : unarchived),
       ...(listed ? { snoozed: listed.snoozed } : {}),
+      ...(outside ? { coordinator_rows: outside } : {}),
       /** This Inbox keeps snoozes: a linked machine offers Snooze on this machine's rows only when its list says so. Additive. */
       snoozes: true,
       /**
@@ -3954,6 +3978,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const superThreadsOn = () => resolveExperimental(loadConfig(), "super");
   /** `assistant` (docs/agent-guides/inbox-assistant.md), off by default: the Inbox assistant. */
   const assistantOn = () => resolveExperimental(loadConfig(), "assistant");
+  /** `spaces` (docs/agent-guides/inbox-spaces.md), off by default and hidden: local spaces' store, tools and routes. */
+  const spacesOn = () => resolveExperimental(loadConfig(), "spaces");
   /** Super Thread readers and the Inbox assistant's agent are woken through one queue (`superThreads.curateWakes`). */
   const readerWakesOn = () => superThreadsOn() || assistantOn();
   /** The message is in a live coordinator's chat, with the switch on (its replies keep no tags). Off: nothing is read. */
@@ -6371,6 +6397,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     displayFolder: (path) => displayPath(path, agentEnvironment) ?? path,
     readBody: (req) => readBody(req),
     json,
+    lookAgain: () => {
+      for (const wake of [codexWake, vibeWake, qwenWake, antigravityWake, antigravityStartedWake, museStartedWake, t3Wake]) void wake.sweep();
+    },
     onChange: () => {
       // A run line moved: a delivery move to every window, no label change; the Agents section shows the launch's state.
       for (const listener of deliveryListeners) listener(false, true, false, true);
@@ -6804,6 +6833,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     formerAgents: (threadId) => store.coordinatorFormerAgents(threadId),
     arrived: (session) => coordinatorSwitch?.arrived(session),
     threadOfMessage: (messageId) => store.message(messageId)?.thread_id ?? null,
+    projects: () => store.listProjects(),
+    offered: (agent) => launch.offers(agent),
     readBody: (req) => readBody(req),
     // remind, reminders, forget, wait (inbox-coordinator-remind.ts): kept in the record, fired by the watch below.
     remind: createCoordinatorRemind({ coordinators, watch: () => coordinatorWatch, now: () => Date.now() }),
@@ -7371,6 +7402,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     dataDir,
     ...(options.voice?.extraClis ? { extraClis: options.voice.extraClis } : {}),
   });
+  // OpenCode's usage (Settings → Agents, the Accounts overview): read with the env its model lists are read with.
+  const openCodeUsage = createInboxOpenCodeUsage({ run: (hardLimitMs) => launch.usageRunFor("opencode", hardLimitMs) });
   const voice = createInboxVoice({
     dataDir,
     environment: agentEnvironment,
@@ -7932,7 +7965,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // and this computer's own window while the `coordinator` switch is on (its list reads threads as Grid does).
         const gridRead = url.searchParams.get("grid") === "1" && (fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM || gridOn() || (coordinatorOn() && !fromDeviceDoor.get(req)));
         const machineRead = fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM;
-        const rows = perfPhase("rows", () => listModel(projectFilter, archivedMode, merged, snoozedMode, !machineRead, gridRead, machineRead, coordinatorOn() && !fromDeviceDoor.get(req) ? "held" : "listed"));
+        const coordinatorWindow = coordinatorOn() && !fromDeviceDoor.get(req);
+        const coordinatorRows = coordinatorWindow && gridRead && merged && archivedMode === "exclude" && req.headers.get("sec-fetch-site") === "same-origin";
+        const rows = perfPhase("rows", () => listModel(projectFilter, archivedMode, merged, snoozedMode, !machineRead, gridRead, machineRead, coordinatorWindow ? "held" : "listed", coordinatorRows));
         const liveNow = new Set(live.allLive().map((s) => s.session));
         const { labels, titles } = inboxListSessionNames(sessionLabelStore, live, liveNow, merged ? machines.sessionNames() : null);
         // A linked machine's read carries this Inbox's agent faces and given names in its group: they live here
@@ -7992,6 +8027,17 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // Each decision's project carries its repo (as a thread does), so refs on its card link there.
         // A snoozed thread's decisions wait with it (approval "inbox-snooze"): they come back with the thread.
         const snoozedNow = store.snoozedThreads();
+        // A worker expanded in its own coordinator can still be answered there without ending a personal snooze.
+        const requested = new Set(url.searchParams.getAll("worker").filter((id) => snoozedNow.has(id)));
+        const snoozedWorkers: string[] = [];
+        if (requested.size && !fromDeviceDoor.has(req) && req.headers.get("sec-fetch-site") === "same-origin" && coordinatorOn()) {
+          for (const c of coordinators.list()) {
+            if (c.ended_at) continue;
+            for (const m of c.managed) {
+              if (!m.released_at && requested.has(m.thread_id) && snoozedNow.delete(m.thread_id)) snoozedWorkers.push(m.thread_id);
+            }
+          }
+        }
         const open = store.openDecisions({ projectId: projectFilterOf(url) }).filter((decision) => !snoozedNow.has(decision.thread.id));
         await writerReposRead(open.map((decision) => store.message(decision.message.id)?.from_project));
         const decisions = open.map((decision) => {
@@ -8004,7 +8050,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         });
         // `machines=1` (the window's): each linked computer's too, through its door (inbox-decisions-merged.ts).
         const far = url.searchParams.get("machines") === "1" ? await machines.farDecisions.read() : [];
-        return json({ serverSession, cursor: store.cursor(), decisions: mergeDecisions(decisions, far, (id) => !!store.thread(id), projectFilterOf(url)) });
+        return json({ serverSession, cursor: store.cursor(), ...(snoozedWorkers.length ? { snoozed_workers: snoozedWorkers } : {}), decisions: mergeDecisions(decisions, far, (id) => !!store.thread(id), projectFilterOf(url)) });
       }
       if (path === "/api/inbox/projects" && req.method === "GET") return json({ serverSession, cursor: store.cursor(), projects: projectFolders() });
       // Settings → Activity: each thread's messages by hour over `from`..`to` (ISO times; the window sends its local
@@ -8891,6 +8937,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);
         return json({ account: await codexAccount.read() });
       }
+      // OpenCode's usage (Settings → Agents): the person's own login, read by OpenCode.
+      if (path === "/api/inbox/opencode/usage") {
+        if (req.method !== "GET") return json({ error: "Use GET." }, 405);
+        if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);
+        return json({ usage: await openCodeUsage.read() });
+      }
       if (path === "/api/inbox/cloud-agents" || path.startsWith("/api/inbox/cloud-agents/")) {
         if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);
         // An own start's agents are the thread's, never Settings' list.
@@ -9256,6 +9308,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           signInTerminal: superSignInTerminal,
           fromDeviceDoor: fromDeviceDoor.has(req),
         });
+        if (answer) return answer;
+      }
+      // Local spaces (inbox-spaces-routes.ts): hidden behind experimental.spaces.
+      if (path === "/api/inbox/spaces" || path.startsWith("/api/inbox/spaces/")) {
+        const farWindow = (r: Request) => fromDeviceDoor.get(r)?.platform === MACHINE_PLATFORM && fromDeviceDoor.get(r)?.window === true;
+        const answer = await spacesRoute(req, url, path, { on: spacesOn, spaces: spaceStore, store, personName: () => displayNameState() ?? "You", serverSession, json, readBody, farWindow });
         if (answer) return answer;
       }
       // The Inbox assistant (inbox-assistant-routes.ts): hidden behind experimental.assistant.

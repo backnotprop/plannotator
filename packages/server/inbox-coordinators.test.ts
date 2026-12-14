@@ -34,6 +34,17 @@ const codeOf = (fn: () => unknown) => {
 };
 
 describe("the file", () => {
+  test("reading a pre-upgrade history preserves the release after a re-adoption", () => {
+    const dir = dataDir();
+    const c = createInboxCoordinators(dir).make({ thread_id: "msg_chat", name: null });
+    const entry = { thread_id: "msg_work", how: "adopted", added_at: c.created_at, from_message_id: null };
+    const managed = [{ ...entry, done_at: c.created_at }, { ...entry, released_at: c.created_at }];
+    writeFileSync(fileOf(dir), JSON.stringify({ v: 1, coordinators: [{ ...c, managed }] }));
+    const store = createInboxCoordinators(dir);
+    expect(store.get(c.id)!.managed.filter((m) => !m.released_at)).toEqual([]);
+    expect(store.setQuiet(c.id, entry.thread_id, true)).toBeNull();
+  });
+
   test("nothing is written until a coordinator is made; then 0600, and a new store reads it back", () => {
     const dir = dataDir();
     const first = createInboxCoordinators(dir);
@@ -148,6 +159,38 @@ describe("make, add, release, done, end", () => {
     ]);
   });
 
+  test("a long-running coordinator keeps finished work through churn and reload, without reviving a re-released thread", () => {
+    const dir = dataDir();
+    const store = createInboxCoordinators(dir);
+    const { id } = store.make({ thread_id: "msg_chat", name: null });
+    const add = (thread_id: string) => store.add(id, { thread_id, how: "adopted", from_message_id: null });
+    for (let i = 0; i < 102; i++) {
+      add("msg_" + i);
+      store.done(id, "msg_" + i);
+    }
+    add("msg_1");
+    store.release(id, "msg_1");
+    const rows = createInboxCoordinators(dir).get(id)!.managed.filter((row) => !row.released_at);
+    expect(rows).toHaveLength(101);
+    expect(rows[0]?.thread_id).toBe("msg_0");
+    expect(rows.some((row) => row.thread_id === "msg_1")).toBe(false);
+  });
+
+  test("quiet is a reversible coordinator choice, including after completion and restart", () => {
+    const dir = dataDir();
+    const store = createInboxCoordinators(dir);
+    const { id } = store.make({ thread_id: "msg_chat", name: null });
+    store.add(id, { thread_id: "msg_worker", how: "started", from_message_id: null });
+    const first = store.setQuiet(id, "msg_worker", true)!.quiet_at;
+    expect(first).toBeTruthy();
+    expect(store.setQuiet(id, "msg_worker", true, new Date(0))!.quiet_at).toBe(first);
+    store.done(id, "msg_worker");
+    const next = createInboxCoordinators(dir);
+    expect(next.get(id)!.managed[0]?.quiet_at).toBe(first);
+    expect(next.setQuiet(id, "msg_worker", false)!.done_at).toBeTruthy();
+    expect(createInboxCoordinators(dir).get(id)!.managed[0]?.quiet_at).toBeUndefined();
+  });
+
   test("listeners hear each change and nothing else; a copy handed out changes nothing kept", () => {
     const store = createInboxCoordinators(dataDir());
     let heard = 0;
@@ -252,23 +295,16 @@ describe("the coordinator's parts", () => {
     expect(store.get(id)!.managed[0]!.flagged).toBeUndefined();
   });
 
-  test("an 11th flag waiting on the person is refused, and none of them falls off; answered flags do not count", () => {
+  test("no cap on flags waiting on the person: 45 at once are all kept, none falls off", () => {
     const store = createInboxCoordinators(dataDir());
     const id = store.make({ thread_id: "msg_chat", name: null }).id;
     store.add(id, { thread_id: "msg_a", how: "started", from_message_id: null });
-    for (let i = 0; i < 10; i++) store.flag(id, "msg_a", { question_id: `msg_q/q-${i}`, why: "Moved on." });
-    expect(codeOf(() => store.flag(id, "msg_a", { question_id: "msg_q/q-10", why: "One more." }))).toBe("flags_full");
-    expect(store.get(id)!.managed[0]!.flagged!.map((f) => f.question_id)).toEqual(Array.from({ length: 10 }, (_, i) => `msg_q/q-${i}`));
-    // Flagging one already there again still works; taking one back makes room (every counted flag can be taken back).
+    // Once 10 (409 flags_full); past 40 in all a waiting one now never falls off either.
+    for (let i = 0; i < 45; i++) expect(store.flag(id, "msg_a", { question_id: `msg_q/q-${i}`, why: "Moved on." })?.question_id).toBe(`msg_q/q-${i}`);
+    expect(store.get(id)!.managed[0]!.flagged!.map((f) => f.question_id)).toEqual(Array.from({ length: 45 }, (_, i) => `msg_q/q-${i}`));
+    // Flagging one already there again still works.
     expect(store.flag(id, "msg_a", { question_id: "msg_q/q-5", why: "Moved further." })?.why).toBe("Moved further.");
-    expect(store.unflag(id, "msg_a", "msg_q/q-9")).toBe(true);
-    expect(store.flag(id, "msg_a", { question_id: "msg_q/q-10", why: "One more." })?.question_id).toBe("msg_q/q-10");
-    // Once the person answers some, they no longer fill the thread: ten decided flags leave room for new ones.
-    for (let i = 0; i < 10; i++) store.decideFlag(id, "msg_a", store.get(id)!.managed[0]!.flagged![i]!.question_id, i % 2 ? "kept" : "dismissed");
-    for (let i = 11; i < 21; i++) expect(store.flag(id, "msg_a", { question_id: `msg_q/q-${i}`, why: "Moved on." })?.question_id).toBe(`msg_q/q-${i}`);
-    const kept = store.get(id)!.managed[0]!.flagged!;
-    expect([kept.length, kept.filter((f) => f.decision).length]).toEqual([20, 10]);
-    expect(codeOf(() => store.flag(id, "msg_a", { question_id: "msg_q/q-21", why: "One more." }))).toBe("flags_full");
+    expect(store.get(id)!.managed[0]!.flagged).toHaveLength(45);
   });
 
   test("past 40 flags in a thread the oldest answered ones fall off, never one still waiting, and the file stays bounded", () => {

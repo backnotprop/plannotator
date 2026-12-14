@@ -494,9 +494,7 @@ export function FolderMenu({
       setHlId(ids[next]!);
       return;
     }
-    if (event.key === 'Enter') {
-      // The copy button of a machine's line takes its own Enter.
-      if ((event.target as Element).closest?.('[data-compose-folder-copy]')) return;
+    if (event.key === 'Enter' && event.target === inputRef.current) {
       event.preventDefault();
       if (hl >= 0 && rows[hl]) choose(rows[hl]);
     }

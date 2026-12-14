@@ -1555,6 +1555,27 @@ export type InboxCodexAccount =
   | { state: "missing" }
   | { state: "unknown" };
 
+/** One window of OpenCode Go's allowance: `5h` (Go's rolling window), `week` or `month`. */
+export interface InboxOpenCodeLimit {
+  window: "5h" | "week" | "month";
+  used_percent: number;
+  /** Go refuses requests until this window resets. */
+  limited: boolean;
+  /** ISO time, or null. */
+  resets_at: string | null;
+}
+
+/**
+ * Settings → Agents' OpenCode usage line (`GET /api/inbox/opencode/usage`), read from OpenCode itself: signed in to
+ * an OpenCode Console workspace (with Go's limits when the workspace has Go, else none), not signed in to one, no
+ * OpenCode 2 found, or not readable now. `read_at` is when OpenCode answered. Never a workspace id, name or key.
+ */
+export type InboxOpenCodeUsage =
+  | { state: "signed_in"; go: boolean; limits: InboxOpenCodeLimit[]; read_at: string }
+  | { state: "signed_out" }
+  | { state: "missing" }
+  | { state: "unknown" };
+
 /** Why a launch did not start (`InboxLaunchRecord.error`): `untrusted` folder, the CLI `missing`, or anything else. */
 export interface InboxLaunchError {
   code: "untrusted" | "missing" | "failed";
@@ -1823,6 +1844,12 @@ export interface InboxRun {
   trust?: { warning: string | null };
   /** `claude attach <ref>` from the folder, for Copy; null before the session exists. */
   attach_command: string | null;
+  /** `working`: when the agent last wrote anything (null: nothing since its process started). Absent: its host can't tell. Additive. */
+  last_output_at?: string | null;
+  /** `working`: known silent: the host tells its output, no call is open, and nothing came for `INBOX_RUN_SILENT_AFTER_MS` or more. Additive. */
+  silent?: true;
+  /** With `silent`: the moment the quiet began (the later of `last_output_at` and the turn's start), which the line counts N from. Additive. */
+  silent_since?: string;
   /** `failed`, in a folder the Send made (Create a folder): that folder as the person knows it (`~/…`); the line says it was made and stays (E8). */
   made_folder?: string;
   /** A launch that clones first (E1-E11): the repo, the percent once git says one (after a few seconds), why it failed, and what it brings. */
@@ -2320,6 +2347,8 @@ export interface InboxDecision {
 }
 
 export interface InboxDecisionsModel {
+  /** Snoozed workers included only for their coordinator disclosures. Keep them out of ordinary counts. */
+  snoozed_workers?: string[];
   serverSession: string;
   cursor: number;
   /** In queue order: each session's decisions together, a thread at a time, the most blocked session first, Stopped first. */

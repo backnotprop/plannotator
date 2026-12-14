@@ -268,6 +268,7 @@ packages/ui/components/shell/sidebarPeek.test.tsx
 packages/ui/components/shell/sidebarReopen.test.tsx
 packages/ui/components/shell/sidebarShellAlone.test.tsx
 packages/ui/components/space/space.dom.test.tsx
+packages/ui/components/space/space.people.dom.test.tsx
 packages/inbox/fitCountsColumn.test.tsx
 packages/inbox/endedSession.test.tsx
 packages/inbox/savedLineResume.test.tsx
@@ -299,6 +300,7 @@ packages/inbox/openInTerminal.test.tsx
 packages/inbox/runTrustHowto.test.tsx
 packages/inbox/runLineClone.test.tsx
 packages/inbox/runLineOrca.test.tsx
+packages/inbox/runLineSilence.test.tsx
 packages/inbox/sessionLabelPicker.test.tsx
 packages/inbox/toPickerAntigravity.test.tsx
 packages/inbox/sessionLabels.test.tsx
