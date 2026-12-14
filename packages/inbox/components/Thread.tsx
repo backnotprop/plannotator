@@ -56,6 +56,7 @@ import { highlightSearchHits } from '../search/highlight';
 import { HostMark, Icon } from '../icons';
 import { createCountStore, NewPill } from '../parts/NewPill';
 import { HoldingChips, SnippetText } from '../parts/FoldLine';
+import { useOpenNewLast, waitTogether, waitingWith } from '../waitingTogether';
 import { atEnd, followBy, lookThrough, measureFirstLines, unseenArrivals, useSeenOnSight } from '../seenOnSight';
 import { GuideCard } from './GuideCard';
 import { ReviewCard } from './ReviewCard';
@@ -851,6 +852,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
     });
     return true;
   }, []);
+  useOpenNewLast(thread, unfold);
 
   // Each message's `#123` refs, its cards' and the Links view's link into the repo messageRefRepo.ts picks for it.
   const refRepos = useMessageRefRepos(thread, row);
@@ -3490,6 +3492,10 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
     if (tag.handed_away) return { tag, name, line: { state: 'queued' as const, text: `${name} is told to stop when its turn ends.` } };
     return { tag, name, line };
   });
+  const lineInputs = {
+    time: whenTime, sendingNow: !!last.deliver_now_at, connection: recipientConnection, stuck, handed: handedItem(recipientConnection, last.id), together: last.delivery?.together,
+    ...waitInputs(recipientConnection, last.id, { ...last, into_turn: last.delivery?.into_turn ?? null }),
+  };
   const deliveredNow: DeliveryLine | null =
     last.author.kind !== 'person' || inboxTagsOnly(last, askedBy(last))
       ? null
@@ -3497,38 +3503,30 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
         ? deliveryLine({
             name: last.delivery ? toName(last, last.delivery) : last.to ? toName(last, last.to) : (authors.sessionName(lastTo.session) ?? addresseeName(lastTo.host, lastTo.session)),
             deliveredAt: last.delivery?.at ?? (recipientConnection?.polls ? (sent?.checked_at ?? null) : null),
-            time: whenTime,
             // A Codex reply whose `codex queue` ran out of time may not have gone: saved, not queued.
             wakes: !recipientConnection?.polls && !uncertainItem(recipientConnection, last.id),
-            sendingNow: !!last.deliver_now_at,
-            connection: recipientConnection,
             undelivered: undelivered ? { host: authors.sessionName(lastTo.session) ?? addresseeName(lastTo.host, lastTo.session), ...(lastTo.host === INBOX_ASSISTANT_WAITING_HOST ? { assistant: true } : {}) } : null,
-            stuck,
-            handed: handedItem(recipientConnection, last.id),
-            ...waitInputs(recipientConnection, last.id, { ...last, into_turn: last.delivery?.into_turn ?? null }),
+            ...lineInputs,
           })
         : deliveryLine({
             name: recipientName(repliedTo),
             // A reply that tags agents: the owner's own delivery, never another recipient's.
             deliveredAt: lastTags.length > 0 ? (last.delivery?.at ?? sent?.recipients?.find((r) => r.owner)?.delivered_at ?? null) : (sent?.checked_at ?? null),
             readBy: sent?.read_by ? hostName(sent.read_by) : null,
-            time: whenTime,
             wakes: (wakingSession !== null || (askedSession !== null && recipientConnection != null)) && !uncertainItem(recipientConnection, last.id),
-            sendingNow: !!last.deliver_now_at,
-            connection: recipientConnection,
             askerEnded: wordsEnded && wordsAsking && !(repliedTo && inboxSessionlessSend(repliedTo)) ? { name: wordsAsking.name } : null, // never for a reply to a script's post
-            stuck,
-            handed: handedItem(recipientConnection, last.id),
-            ...waitInputs(recipientConnection, last.id, { ...last, into_turn: last.delivery?.into_turn ?? null }),
+            ...lineInputs,
           });
   // A hand-off inside its Undo window (approval "inbox-tag-handoff") goes to nobody yet: its line says when.
   const heldHandoff = last.author.kind === 'person' && !!last.handoff && !last.handoff.settled_at && !last.handoff.undone_at;
   const cloudLast = last.author.kind === 'person' && (!isInboxNote(last) || isInboxAssistantRelay(last)) && (last.cloud_wake != null || (isInboxCloudHost(lastTo?.host) && !recipientConnection?.polls && !last.delivery)) ? last : null;
+  // The earlier messages that wait on the same agent go in with the last one: its line speaks for all (approval "inbox-send-all").
+  const waitingAlso = deliveredNow?.wait && tagLines.length === 0 ? waitingWith(thread.messages, last, recipientConnection) : [];
   const delivered: DeliveryLine | null = cloudLast
     ? null
     : heldHandoff && deliveredNow
       ? { state: 'queued', text: `Goes to ${handoffName(last)} once the Undo window ends.` }
-      : deliveredNow;
+      : waitTogether(deliveredNow, waitingAlso, recipientConnection);
   // A reply the T3 wake cannot put in (its thread's machine says why): one line with the fix, until it is delivered.
   const t3Wait =
     delivered && !last.delivery && !last.taken_back_at && isInboxT3WaitReason(last.t3_wait) && (delivered.state === 'saved' || delivered.state === 'queued') && !handedItem(recipientConnection, last.id)
@@ -4856,6 +4854,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
           if (!open) {
             const holdings = holdingsOf(message, {
               delivered: !coordinatorChat && isDelivered(message, root),
+              waiting: waitingAlso.includes(message),
               picked: (q) => {
                 const id = `${message.id}/${q.key}`;
                 return pending.has(id) ? pending.get(id) !== null : q.state === 'picked';
@@ -5081,9 +5080,9 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
                 {message === last && !shownRun && t3Wait && !delivered?.wait && tagLines.length === 0 && (
                   <T3WaitLine reason={t3Wait}>{takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}</T3WaitLine>
                 )}
-                {!routine && message === last && !shownRun && delivered && !t3Wait && tagLines.length === 0 && (delivered.wait || !savedCard) && (
+                {!routine && message === last && (!shownRun || (shownRun.state === 'working' && delivered?.wait)) && delivered && !t3Wait && tagLines.length === 0 && (delivered.wait || !savedCard) && (
                   <ReplyDelivery name={ownerLineName} delivered={delivered} takeBackLast={takeBackLast} takingBack={takingBack} sendingNow={sendingNow}
-                    sendNow={sendNow} restart={restart} restartName={restartName} />
+                    sendNow={sendNow} restart={restart} restartName={restartName} underRun={!!shownRun} />
                 )}
                 <TakeBackLine state={takeBack.state} id={message.id} held={takeBack.held} />
                 {message === last && sendHeld.now.view(sendNowError, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}

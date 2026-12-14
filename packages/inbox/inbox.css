@@ -3508,6 +3508,7 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 .ib-fline.ib-fl-unread .ib-fl-sn { color: var(--foreground); }
 .ib-fl-chips { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
 .ib-fl-chip { display: inline-flex; align-items: center; gap: 4px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
+.ib-fl-chip[data-holding="waiting"] { color: var(--primary); }
 .ib-fl-chip.ib-fl-open { height: 20px; padding: 0 7px; border-radius: 6px; border: 1px solid color-mix(in oklch, var(--foreground) 35%, transparent); color: var(--foreground); font-weight: 550; }
 .ib-fl-chip.ib-fl-pick { height: 20px; padding: 0 7px; border-radius: 6px; background: color-mix(in oklch, var(--primary) 14%, transparent); color: var(--primary); font-weight: 600; }
 /* the fold in the middle of a long read run */
