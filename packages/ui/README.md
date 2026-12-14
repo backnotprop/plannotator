@@ -93,6 +93,23 @@ import "@plannotator/ui/sidebar-shell.css"; // outside any cascade layer
 - **Parts.** `SidebarProvider`, `Sidebar`, `SidebarTrigger`, `useSidebar` for a host that lays it out itself; `CollapsibleEdge`, `ResizeHandle`, `useResizablePanel` for another resizable edge; `shellSpring` and `useShellProgress` for motion on the same spring.
 - **Styles.** The parts use the Inbox's `ib-sb-*`, `ib-peek*`, `ib-edge*` and `ib-handle*` classes. `sidebar-shell.css` is their bare structure on the theme's tokens (`--sidebar`, `--background`, `--foreground`, `--muted`, `--muted-foreground`, `--primary`, `--popover`, `--ring`), each with a fallback; your navigation brings its own look. It uses no Tailwind class, so it needs no `@source`. The Inbox does not load it: `inbox.css` draws the same classes in its skin, and `packages/inbox/shell/sidebar.tsx` passes the Inbox's ⌘B and width cookie.
 
+### Space panel (`components/space`, `space.css`; next ui)
+
+A space's state as people trust it, drawn the same in the Spaces app and the Inbox: what it is, what to know, key decisions, and progress (the status, then the kind's sections or the steps), plus the row of people that opens each person's agents on hover or press. Screen code only: no request, no store; the host turns its own data into the view model.
+
+```tsx
+import { SpaceState, SpacePeople } from "@plannotator/ui/components/space";
+import "@plannotator/ui/space.css"; // outside any cascade layer
+
+<SpaceState space={view} title={<MyEditableTitle />} notes={<MyNotes />} onOpenFile={open} />
+<SpacePeople people={people} now={Date.now()} size={24} max={12} />
+```
+
+- **`SpaceStateView`.** `stage`, `stageWord` and `stageLine` (the line above the title, shown until the space starts), `title`, `summary`, `goal` (shown until it starts), `facts`, `decisions` (`{ id, text, by? }`), `status` (`{ word, tone, text }`, tone `neutral` | `good` | `risk` | `blocked`), `statusNote` (`{ text, warn }`), `sections` (the kind's sections in order; any entry replaces the steps), `steps` (`{ id, title, status, note?, detail?, started?, doneOn?, pull? }`, status `todo` | `doing` | `done` | `needs_you` | `blocked` | `dropped`; dropped ones fold under "N dropped") and `noSteps`. The host writes the words that need its people or clock ("Ana, today", "Updated 3 min ago · Ana").
+- **Slots.** `title` replaces the heading (Spaces passes its editable one); `notes` draws after the facts.
+- **`SpacePerson`.** `{ id, name, me, agents }`; an agent is `{ id, name, computer?, presence, step?, mark? }` with `presence` `online` | `quiet` (`since`, epoch ms) | `offline`. The row puts you first, then people with an agent online. The card says "Working on <step>", "Quiet for N min · <step>", "Offline · <step>" (`agentLine`). `mark` is the host's agent icon.
+- **Styles.** `space.css` is plain CSS on the theme's tokens (`--foreground`, `--card`, `--border`, `--muted-foreground`, `--primary`, `--primary-foreground`, `--success`, `--warning`, `--destructive`), each with a fallback, through `--pn-space-*` names a host may set on `.pn-space`, `.pn-space-people` and `.pn-space-popup` to use its own palette. It uses no Tailwind class, so it needs no `@source`. The popup portals into `<body>`.
+
 ### Page frame (`components/frame`, `frame.css`)
 
 The rail, edges, versions panel, reading line and phone sheets around a document, with host words, storage and colours passed in. See [`components/frame/README.md`](components/frame/README.md).
