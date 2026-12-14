@@ -17,7 +17,9 @@
  * returns. A filter's place is forgotten once no wait of it has been open for `COORDINATOR_WAIT_KEEP_MS` (2 min): a
  * loop that stopped does not hand old news to a later `wait`. What a wait returned is taken off the Inbox's own notes
  * and digests, and what a note told is taken off every filter's waits (v2 §E: nobody hears an event twice). A wait
- * whose caller went away is dropped at once; a `wait` looks at once. A pending wait is itself proof
+ * whose caller went away is dropped at once; every open wait of a filter gets its event (one a gone caller left open
+ * never starves the loop's next). A `wait` looks at once; a look within a second of the last, with no change since,
+ * reuses its list model (`COORDINATOR_LOOK_REUSE_MS`). A pending wait is itself proof
  * its session lives: its waits end (`ended`, exit 3) only on a definite end (the coordinator ended, the switch off, its
  * chat's run stopped or its session ended), never on a failed turn, a gap in its presence or an agent missing from the
  * list. The Inbox shutting down ends them `interrupted` (exit 4): a watch loop runs them again.

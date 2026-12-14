@@ -667,7 +667,7 @@ describe("reminders and wait", () => {
     const two = w.watch.wait(w.id, asks, 30 * MIN);
     shape(w, "msg_fern", { questions: [first, { id: "msg_q2", prompt: "Second?", at: w.state.now + 1000 }] });
     later(w, 2000);
-    w.watch.check(); // inside the minute: once held by the pace, and told by a note instead
+    w.watch.check(); // inside the minute: returned at once, not held
     expect(await settled(two)).toMatchObject({ event: "asked", thread: "msg_fern", more: 0 });
     later(w, MIN);
     w.watch.check();
@@ -736,7 +736,7 @@ describe("reminders and wait", () => {
     const c = () => w.coordinators.get(w.id)!;
     const remind = createCoordinatorRemind({ coordinators: w.coordinators, watch: () => w.watch, now: () => w.state.now });
     await expect(remind({ verb: "wait", any: true, timeout: "30s" }, c())).rejects.toThrow("at the soonest 1m");
-    // Once at most 4 open (409 wait_replaced, the oldest ended) and one forced look per 15 s.
+    // Any number open, none ended by a newer one, and each call asks for a look at once.
     const first = remind({ verb: "wait", any: true }, c());
     const rest = [1, 2, 3, 4, 5, 6].map(() => w.watch.wait(w.id, any, 30 * MIN));
     for (const one of [first, ...rest]) expect(await settled(one)).toBe("pending");
