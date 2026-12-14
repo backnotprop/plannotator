@@ -7171,6 +7171,7 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .pn-inbox .ib-pfoot .ib-footbtns:is([data-foot-close], [data-steps-fit], :has(> [data-fit-tight])) { --ib-foot-group: 6px; }
 .pn-inbox .ib-pfoot .ib-footbtns > .ib-st-edge { --ib-st-room: var(--ib-foot-group); }
 .pn-inbox .ib-pfoot .ib-footbtns:has(> :is(.ib-oq-btn, .ib-footended)) > .ib-st-edge { --ib-st-room: calc(2 * var(--ib-foot-group)); }
+.pn-inbox .ib-pfoot .ib-footbtns:has(> .ib-oq-btn):has(> .ib-footended) > .ib-st-edge { --ib-st-room: calc(3 * var(--ib-foot-group)); }
 .pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-react, .ib-oq-btn),
 .pn-inbox .ib-pfoot .ib-footbtns > .ib-pri ~ [data-reply-button] { margin-inline-start: calc(-1 * var(--ib-foot-gap)); }
 /* Siblings by `~`, never `+`: an open list puts Base UI's focus guards beside its button, and a rule that read the
