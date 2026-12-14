@@ -25,7 +25,7 @@
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { isInboxCloudHost, isInboxCloudSession } from "@plannotator/core/inbox-cloud";
-import { INBOX_HOST_NAMES, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, type InboxComposeProject, type InboxMessage, type InboxStartInPlace } from "@plannotator/core/inbox-types";
+import { INBOX_HOST_NAMES, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, type InboxComposeProject, type InboxLaunchRecord, type InboxMessage, type InboxStartInPlace } from "@plannotator/core/inbox-types";
 import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { addRefusal, isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, coordinatorStartAgents } from "@plannotator/shared/inbox/coordinator-fields";
@@ -98,6 +98,8 @@ export interface CoordinatorRunDeps {
   tell: (threadId: string, input: { body: string; to: { host: string; session: string } | null; coordinator_note: NonNullable<InboxMessage["coordinator_note"]> }) => InboxMessage | null;
   /** The newest message the coordinator's agent wrote in its chat: a thread it starts hangs under it. */
   newestChatMessage: (chatId: string, session: string) => string | null;
+  /** The launch of the chat's agent now (after a switch, not the root's), or null. Absent: the root's. */
+  chatLaunch?: (chatId: string) => InboxLaunchRecord | null;
   /** The launch engine's Stop, Try again and run line for a thread (inbox-coordinator-stop.ts). Absent: `stop` and `restart` are refused. */
   launches?: CoordinatorLaunches;
   /** A folder's real path (symlinks followed), or null when it is not there. Defaults to the file system's. */
@@ -171,7 +173,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
    * to the background), when that place can run the agent; else none, so "Start new agents in" decides. Never a refusal.
    */
   const ownStartIn = (c: InboxCoordinator, agent: string): { start_in?: InboxStartInPlace } => {
-    const own = deps.root(c.thread_id)?.launch;
+    const own = deps.chatLaunch ? deps.chatLaunch(c.thread_id) : deps.root(c.thread_id)?.launch;
     const place: InboxStartInPlace | null = !own ? null : inboxLaunchInRex(own) ? "rex" : inboxLaunchInT3(own) ? "t3" : inboxLaunchInOrca(own) ? "orca" : null;
     return place && deps.startsIn?.(place, agent) === true ? { start_in: place } : {};
   };

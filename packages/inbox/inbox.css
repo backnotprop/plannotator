@@ -1073,6 +1073,7 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
    file covering what is under it in a narrow window or full screen. */
 @media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
   .ib-main { --ib-pane-line: var(--ib-line); }
+  .ib-main > :is([data-co-chat], .ib-co-dock[data-compact]),
   .ib-main > :is(.ib-listcol, .ib-pane, .ib-view, .ib-spage, .ib-dpage, .ib-wn, .ib-bpage, .ib-prreview, .ib-co-side):first-child,
   :where(.ib-main > .ib-panehost:first-child) > .ib-panedock > .ib-pane,
   :is(.pn-inbox[data-stack~="thread"][data-view="thread"], .pn-inbox[data-thread-full]) .ib-main > .ib-listcol + .ib-pane,

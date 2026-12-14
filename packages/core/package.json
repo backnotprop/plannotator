@@ -117,8 +117,6 @@
     "./inbox-html-blocks": "./inbox-html-blocks.ts",
     "./inbox-list-delta": "./inbox-list-delta.ts",
     "./shape": "./shape.ts",
-    "./plans": "./plans.ts",
-    "./space-share": "./space-share.ts",
     "./create-routine-skill": "./create-routine-skill.ts",
     "./inbox-skills-compose": "./inbox-skills-compose.ts",
     "./skill-references-render": "./skill-references-render.ts",

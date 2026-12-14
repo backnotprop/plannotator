@@ -44,7 +44,7 @@ export function replyLaunchRefusal(input: { door: ReplyLaunchDoor | null; switch
 export function createInboxReplyLaunch(options: {
   store: { replyByKey(messageId: string, key: string): InboxMessage | null; message(id: string): InboxMessage | null | undefined };
   /** The folders a live coordinator's chat opens; none for any other thread. */
-  opens?: (threadId: string) => readonly string[];
+  opens?: (threadId: string) => Promise<readonly string[]>;
   launch: Pick<InboxLaunch, "enabled" | "target" | "prepare" | "abandon" | "begin" | "resumes" | "gone">;
   live: { askerLive(session: string): boolean };
   resolveProject: (path: string) => Promise<InboxProject>;
@@ -90,7 +90,7 @@ export function createInboxReplyLaunch(options: {
       const inOrca = asker?.host === "claude-code" && !!asker.session && !!options.orcaChatOf?.(asker.session);
       const prepared = await options.launch.prepare(target, { name: null, body: typeof body.words === "string" ? body.words : "", resolveProject: options.resolveProject, from, ...(inOrca ? { inOrca: true } : {}) });
       // A coordinator's new session opens the folders the one it replaces did.
-      const also = (options.opens?.(answered.thread_id) ?? []).filter((folder) => folder !== prepared.launch.folder);
+      const also = ((await options.opens?.(answered.thread_id)) ?? []).filter((folder) => folder !== prepared.launch.folder);
       return also.length > 0 ? { ...prepared, launch: { ...prepared.launch, also_folders: also } } : prepared;
     },
 

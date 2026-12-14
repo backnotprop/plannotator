@@ -17,11 +17,14 @@
  * - `POST /api/inbox/coordinators/:id/restart` `{}`: the person's Restart of its own session when it is not running
  *   (coordinator-wake.ts): Try again for a start that never ran, else the watch's note, which starts it again.
  *   `409 not_restarted` when it could not.
+ * - `POST /api/inbox/coordinators/:id/switch` `{ session }`, `{ launch: { agent, model?, effort?, primary_agent? } }` or
+ *   `{ cancel: true }`, with `idempotency_key?`: its chat goes to another agent (inbox-coordinator-switch.ts), one already
+ *   running or a new one; the list's `switching` says one is under way.
  * The coordinator's own writes are its commands' route (inbox-coordinator-agent.ts). Each answers `{ ok, coordinator }`. Writes to an ended coordinator are refused `409 coordinator_ended`.
  *
  * A write is the window's press (`isWindowRequest`): an agent's call is refused `403 window_only`.
  */
-import type { InboxCoordinator, InboxCoordinatorsWire } from "@plannotator/shared/inbox/coordinator-types";
+import type { InboxCoordinator, InboxCoordinatorsWire, InboxCoordinatorSwitching } from "@plannotator/shared/inbox/coordinator-types";
 import type { CoordinatorNotRunning } from "@plannotator/shared/inbox/coordinator-wake";
 import { chatRefusal, isLiveEntry, makeRefusal, type CoordinatorChatRoot } from "@plannotator/shared/inbox/coordinator";
 import { COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, coordinatorOpens, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
@@ -58,6 +61,8 @@ export interface InboxCoordinatorRoutesOptions {
   /** The Inbox's JSON answer (its headers: no-store, nosniff). */
   json: (body: unknown, status?: number) => Response;
   serverSession: string;
+  /** Giving the chat to another agent (inbox-coordinator-switch.ts): the person's press, and the switch still under way. */
+  switching?: { press: (id: string, body: Record<string, unknown>) => Promise<void>; of: (coordinator: InboxCoordinator) => InboxCoordinatorSwitching | null };
   /** After a make that succeeded (the switch on, the window's press), once per coordinator: the Inbox tells the chat's agent (inbox-coordinator-made.ts). */
   onMade?: (coordinator: InboxCoordinator) => void;
   /** After a Save that changed the instructions' text: the Inbox tells the chat's agent. */
@@ -80,11 +85,15 @@ const STATUS: Record<string, number> = {
   coordinator_ended: 409,
   flag_not_found: 404,
   not_restarted: 409,
+  already_its_agent: 409,
+  agent_at_work: 409,
+  session_not_live: 409,
+  launch_off: 409,
 };
 
-const ACTIONS = ["end", "instructions", "settings", "flags", "clear", "restart"] as const;
+const ACTIONS = ["end", "instructions", "settings", "flags", "clear", "restart", "switch"] as const;
 // Written out (not built from ACTIONS), so the route table and the phone's contract read each route from it.
-const ONE_RE = /^\/api\/inbox\/coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/(end|instructions|settings|flags|clear|restart)$/;
+const ONE_RE = /^\/api\/inbox\/coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/(end|instructions|settings|flags|clear|restart|switch)$/;
 // A question's id is `<message id>/<key>`, as the coordinator's `flag` names it.
 const KEY_RE = /^[A-Za-z0-9_-]{1,80}(\/[A-Za-z0-9_-]{1,80})?$/;
 
@@ -132,10 +141,11 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
     const notRunning = c.ended_at ? null : (options.notRunning?.(c.id) ?? null);
     // Its chat's agent now (the thread's owner), so the window draws its face whether the Inbox launched it or not.
     const agent = c.ended_at ? null : (options.owner?.(c.thread_id) ?? null);
+    const switching = c.ended_at ? null : (options.switching?.of(c) ?? null);
     const seen = view(c);
     // Projects deleted since are no longer ticked: the window has no row for one.
     const settings = seen.settings ? { settings: { ...seen.settings, ...(Array.isArray(seen.settings.looks_after) ? { looks_after: seen.settings.looks_after.filter(options.projectExists) } : {}), ...(seen.settings.opens ? { opens: seen.settings.opens.filter(options.projectExists) } : {}) } } : {};
-    return { ...seen, ...settings, ...(stopped.length > 0 ? { stopped_threads: stopped } : {}), ...(notRunning ? { not_running: notRunning } : {}), ...(agent ? { chat_agent: { session: agent.session, host: agent.host } } : {}), ...(options.root(c.thread_id)?.project_id ? { sits_in: options.root(c.thread_id)!.project_id! } : {}) };
+    return { ...seen, ...settings, ...(stopped.length > 0 ? { stopped_threads: stopped } : {}), ...(notRunning ? { not_running: notRunning } : {}), ...(agent ? { chat_agent: { session: agent.session, host: agent.host } } : {}), ...(options.root(c.thread_id)?.project_id ? { sits_in: options.root(c.thread_id)!.project_id! } : {}), ...(switching ? { switching } : {}) };
   };
 
   const turns = new Map<string, Promise<void>>();
@@ -229,6 +239,11 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
         } finally {
           release();
         }
+      }
+      if (action === "switch") {
+        if (!options.switching) throw new InboxError("validation_error", "This Inbox cannot switch a coordinator's agent.");
+        await options.switching.press(id, body);
+        return done(options.coordinators.get(id)!);
       }
       if (action === "clear") return done(options.coordinators.clearLines(id, clearLinesOf(body.lines)));
       if (action === "restart") {

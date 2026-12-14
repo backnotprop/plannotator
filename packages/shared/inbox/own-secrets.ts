@@ -17,7 +17,7 @@
  *  - `inbox/antigravity/links/` (apps/hook/server/inbox-antigravity-command.ts: each running Antigravity CLI
  *    conversation's language server address and its CSRF token, which starts a turn in it)
  *  - `cloudflare-access/` (cf-tunnel.ts, cf-access-door.ts: the tunnel token and door sessions)
- *  - `secrets/` (packages/shared/spaces/credential.ts, sem-diff-opinion.ts)
+ *  - `secrets/` (sem-diff-opinion.ts, and an older build's `secrets/spaces.json`)
  */
 
 import { realpathSync } from "node:fs";

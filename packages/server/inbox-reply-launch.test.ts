@@ -70,7 +70,7 @@ function setup(options: { opens?: string[]; adopts?: boolean; listing?: () => Pr
   restore.push(() => launch.stop());
   /** The sessions the Inbox hears from now: none, so the session that asked has ended. */
   const liveSessions = new Set<string>();
-  const replyLaunch = createInboxReplyLaunch({ store, launch, live: { askerLive: (session) => liveSessions.has(session) }, resolveProject: async () => project, opens: () => options.opens ?? [] });
+  const replyLaunch = createInboxReplyLaunch({ store, launch, live: { askerLive: (session) => liveSessions.has(session) }, resolveProject: async () => project, opens: async () => options.opens ?? [] });
   // The ended session's question: it came through a waking connection, so it can be known to have ended.
   const asked = store.sendMessage({
     project_id: project.id,
