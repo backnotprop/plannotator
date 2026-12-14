@@ -74,7 +74,7 @@ describe("Ask AI through the shared link", () => {
     await until(() => started.length === 2);
   });
 
-  test("a client that fails is reported and does not block the next question", async () => {
+  test("a client that fails does not block the next question, and the person's session shows no line about it", async () => {
     let calls = 0;
     const notes: string[] = [];
     const ask = async () => {
@@ -95,7 +95,8 @@ describe("Ask AI through the shared link", () => {
     wakes.push(wake);
     wake.start();
     await until(() => calls === 2);
-    expect(notes.some((line) => line.includes("bridge refused"))).toBe(true);
+    // The thread shows the question unanswered: no words of their own in the agent's window.
+    expect(notes).toEqual([]);
   });
 
   test("disposing the wake aborts its running client", async () => {
