@@ -6993,7 +6993,8 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
    position moves; the muted ink stays readable (at least 4.5:1). None with reduced motion; a hidden tab paints nothing. */
 @media (prefers-reduced-motion: no-preference) {
   .ib-st-name[data-steps-live] {
-    background: linear-gradient(90deg, var(--muted-foreground) 35%, var(--foreground) 50%, var(--muted-foreground) 65%) 100% 0 / 250% 100% no-repeat;
+    /* 40% to 60% of a 250% wide paint: the band starts and ends wholly off the name, so nothing is lit at rest. */
+    background: linear-gradient(90deg, var(--muted-foreground) 40%, var(--foreground) 50%, var(--muted-foreground) 60%) 100% 0 / 250% 100% no-repeat;
     -webkit-background-clip: text;
     background-clip: text;
     -webkit-text-fill-color: transparent;
