@@ -6953,13 +6953,17 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
   /* a dropped step's strike-through */
   --ib-st-faint: color-mix(in oklch, var(--muted-foreground) 60%, transparent);
   --ib-st-line: color-mix(in oklch, var(--border) 80%, transparent);
-  /* waiting on the person: warm, and 4.5:1 or better, so it serves as text too */
+  /* waiting on the person: warm, for marks; under 4.5:1 on some themes' cards (light GitHub: 2.2:1) */
   --ib-st-amber: color-mix(in oklab, var(--warning) 80%, var(--foreground));
+  /* the same as the foot's words: 4.5:1 or better on --card in every built-in theme but dark Solarized (its own
+     foreground is 4.1:1); the largest warning share that does it, per scheme */
+  --ib-st-amber-text: var(--warning);
   /* the spinner's track: decorative, it only shows the circle the arc runs on */
   --ib-st-track: color-mix(in oklab, var(--primary) 24%, transparent);
   --ib-st-turn: 0.9s;
   --ib-st-calm: cubic-bezier(0.25, 0.1, 0.25, 1);
 }
+:root.light :is(.pn-inbox, .ib-st-pos) { --ib-st-amber-text: color-mix(in oklab, var(--warning) 25%, var(--foreground)); }
 .ib-st-num { font-variant-numeric: tabular-nums; }
 /* The edge line (StepsButton.tsx; the owner's pick "D · Edge line", 2026-12-13): the checklist as one line of text at
    the Reply row. Its slot takes the room the buttons leave and is sized as if empty (`contain`), so the row is laid
@@ -6978,7 +6982,7 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .ib-st-trail { display: flex; align-items: center; gap: 6px; flex: none; }
 .ib-st-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground); }
 .ib-st-at, .ib-st-dot, .ib-st-tail { flex: none; color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.ib-st-line[data-steps-state="waiting"] .ib-st-name, .ib-st-line[data-steps-state="waiting"] .ib-st-tail { color: var(--ib-st-amber); }
+.ib-st-line[data-steps-state="waiting"] .ib-st-name, .ib-st-line[data-steps-state="waiting"] .ib-st-tail { color: var(--ib-st-amber-text); }
 /* Another session's list too: "+1", quieter than the words. */
 .ib-st-more { flex: none; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; }
 /* The mark: a ring and a dot. Working: both primary. Idle: the dot empties, the ring goes grey. Ended: a grey dot. */
@@ -7105,7 +7109,7 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-footended, .ib-st-edge)[data-foot-wrapped]::before,
 .pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus[data-foot-wrapped]::before { content: none; }
 /* Needs the person: a question that holds up work or stopped the agent turns the item amber, its keycap with it. */
-.pn-inbox .ib-pfoot .ib-footrow .ib-oq-btn[data-oq-urgent] { color: var(--ib-st-amber); }
+.pn-inbox .ib-pfoot .ib-footrow .ib-oq-btn[data-oq-urgent] { color: var(--ib-st-amber-text); }
 .pn-inbox .ib-pfoot .ib-footrow .ib-oq-btn[data-oq-urgent] .ib-kbd { color: inherit; border-color: color-mix(in oklch, var(--ib-st-amber) 45%, transparent); }
 .pn-inbox .ib-oq-btn[data-label-form="count"] .ib-oq-why { display: none; }
 /* Say it once: beside the open questions (or Plan), a step that waits on the person drops "· Waiting on you". */
