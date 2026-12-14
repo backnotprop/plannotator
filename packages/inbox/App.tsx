@@ -113,7 +113,7 @@ import { shellLine, type ConnectContext } from './harnesses';
 import { Sidebar } from './components/Sidebar';
 import { ActivityChart } from './components/ActivityChart';
 import { AccountsProvider } from './useAccounts';
-import { OverviewProvider } from './useOverview';
+import { OverviewProvider, useOverview } from './useOverview';
 import { InitiativeTagsContext, LiveInitiativesContext, type InitiativeTags } from './hashtags';
 import { SidebarShell } from './shell/sidebar';
 import { InboxList } from './components/InboxList';
@@ -697,7 +697,9 @@ function Inbox() {
   /** Each pane's thread on screen and whether anything covers it (panes/onScreen.ts). */
   const [panesOnScreen] = useState(createPanesOnScreen);
   const [openThreadCovered, setOpenThreadCovered] = useState(false);
+  const { refresh: readAccounts } = useOverview();
   const notifications = useInboxNotifications({
+    onFailedTurn: readAccounts,
     settings: settings?.notifications ?? null,
     // Agent news rings the doorbell by its rules and the person's choice (sound.ts); notices it rang for are silent.
     onAgentNews: sound.arrived,
