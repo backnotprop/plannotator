@@ -383,24 +383,27 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     return hits.sort((a, b) => a.hit.at - b.hit.at);
   };
 
-  /** Each filter with a wait open gets its oldest event not yet its, now. */
+  /**
+   * Each filter with a wait open gets its oldest event not yet its, now. A filter is one loop, so every wait of it open
+   * gets that same event: the newest (the loop's live call) and any older one a caller left behind, so none is starved.
+   */
   const resolveWaits = (c: InboxCoordinator, threads: CoordinatorThreadIn[], at: number, eventsOf: EventsOf, readOf: (t: CoordinatorThreadIn) => ReturnType<typeof coordinatorWatchRead>) => {
     for (const w of [...waiters]) if (w.c === c.id && w.signal?.aborted) dropWait(w);
     const mine = places.get(c.id);
     const open = [...waiters].filter((x) => x.c === c.id);
     if (!mine || open.length === 0) return;
-    const due: { place: WaitPlace; w: Waiter; hits: ReturnType<typeof pendingOf> }[] = [];
+    const due: { place: WaitPlace; ws: Waiter[]; hits: ReturnType<typeof pendingOf> }[] = [];
     for (const [key, place] of mine) {
-      const w = open.find((x) => x.key === key);
-      if (!w) continue;
+      const ws = open.filter((x) => x.key === key);
+      if (ws.length === 0) continue;
       const hits = pendingOf(place, threads, at, eventsOf);
       // Nothing of its up to this look: later events are all it can still get.
       if (hits.length === 0) raise(place, at);
-      else due.push({ place, w, hits });
+      else due.push({ place, ws, hits });
     }
     // Oldest event first. Each return reads what the one before it told (`wasOf` reads the told kept here).
     due.sort((a, b) => a.hits[0]!.hit.at - b.hits[0]!.hit.at);
-    for (const { place, w, hits } of due) {
+    for (const { place, ws, hits } of due) {
       const first = hits[0]!;
       const thread = first.t.entry.thread_id;
       place.returned.set(eventId(thread, first.hit), first.hit.at);
@@ -408,7 +411,8 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       // What it now heard from its wait is not told again in a note or a digest (v2 §E): exactly what was returned.
       const after = coordinatorToldAfterWait(readOf(first.t), wasOf(c, first.t), first.hit.event, first.hit.key);
       if (after) setTold(c, [{ thread_id: thread, ...after }], at);
-      finishWait(w, { event: first.hit.event, thread, name: coordinatorWatchThread(first.t).name, detail: first.hit.detail, at: coordinatorIsoSeconds(new Date(first.hit.at).toISOString()), more: hits.length - 1 });
+      const result = { event: first.hit.event, thread, name: coordinatorWatchThread(first.t).name, detail: first.hit.detail, at: coordinatorIsoSeconds(new Date(first.hit.at).toISOString()), more: hits.length - 1 };
+      for (const w of ws) finishWait(w, result);
     }
   };
 
@@ -431,7 +435,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     if (place && ![...waiters].some((x) => x.c === w.c && x.key === w.key)) place.idle = now();
     w.resolve(result);
   };
-  /** Its caller went away: gone at once, so it neither takes an event nor the minute's slot. */
+  /** Its caller went away: gone at once, so no event goes to it. */
   const dropWait = (w: Waiter) => finishWait(w, { ended: true });
 
   /** One coordinator's look; answers whether it wrote a note. */
