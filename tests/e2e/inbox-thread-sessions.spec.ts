@@ -110,7 +110,9 @@ test('one session: no line of sessions in the header', async ({ page }) => {
 });
 
 test("with agent status on, the open message's head: its agent's icon, mark included, shows the agent and its state; a click on it folds the message", async ({ page }) => {
-  await open(page, world!.one);
+  // Its newest message is the billing session's open question: that session waits on you, so its icon has a mark
+  // (an idle session has none, server/inbox-agent-mark.ts).
+  await open(page, world!.three);
   const statusOption = async () => {
     await page.locator('[data-tidy-menu]').click();
     await page.locator('[data-tidy-menu-popup] [data-agent-status-option]').click();
