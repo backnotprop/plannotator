@@ -783,6 +783,7 @@ packages/ui/components/MarkdownContentsRail.hover.test.tsx
 packages/ui/components/DeferredMarkdownContentsRail.test.ts
 packages/ui/components/CommentPopover.overlayGutter.test.tsx
 packages/ui/components/ComposerTokenTextarea.perKey.test.tsx
+packages/ui/components/ComposerTokenTextarea.plainGlyphs.test.tsx
 packages/ui/components/CommentPopover.multiTarget.test.tsx
 packages/ui/aiProviderConfigPersistence.test.tsx
 packages/ui/components/sidebar/SidebarContainer.mobile.test.tsx
