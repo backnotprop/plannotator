@@ -15,7 +15,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import { Popover } from '@base-ui/react/popover';
 import type { InboxMessageWire, InboxStepsWire } from '@plannotator/core/inbox-types';
 import { agentName } from '../format';
-import { drawStepsFit, fitFootRow, laidOutChildren } from '../footFit';
+import { drawStepsFit, fitFootRow, laidOutChildren, markFootClose } from '../footFit';
 import { pollWhileShown } from '../data/shownPoll';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
@@ -75,6 +75,7 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
     const key = `${buttons.getBoundingClientRect().width}|${laidOutChildren(buttons).map((el) => el.textContent ?? '').join('|')}`;
     if (key === fittedFor.current) return;
     fittedFor.current = key;
+    markFootClose(buttons);
     drawStepsFit(buttons, fitFootRow(buttons, [false, true], (narrow) => drawStepsFit(buttons, narrow)) ?? false);
   };
   useLayoutEffect(() => fitRef.current());

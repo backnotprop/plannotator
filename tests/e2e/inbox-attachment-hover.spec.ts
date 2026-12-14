@@ -117,6 +117,8 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   await new Promise((r) => setTimeout(r, 15));
   const beside = await claude.send({ project_path: project, subject: 'A plan beside images', thread: 'plan-beside', body: 'The plan, and its images.', attachments: ['docs/retry-plan.md', `shots/${NAMES[0]}`, `shots/${WORST}`] });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
+  // Show keys on buttons on (off by default): the O keycap's place on the tile is part of what this checks.
+  await context.addInitScript(() => (document.cookie = 'plannotator-inbox-key-hints=on; path=/'));
   const page = await context.newPage();
   world = { url, context, page, claude, three: three.thread_id as string, worst: worst.thread_id as string, beside: beside.thread_id as string };
 });
@@ -338,6 +340,7 @@ test('beside an open file (the side-by-side pane): hovering another tile moves n
 test('a screen without hover shows Open with no hover at all', async ({ browser }) => {
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
   try {
+    await phone.addInitScript(() => (document.cookie = 'plannotator-inbox-key-hints=on; path=/'));
     const page = await phone.newPage();
     await page.goto(`${world.url}#thread=${world.three}`);
     await expect(page.locator('.ib-atts.ib-tiles .ib-att-t').first()).toBeVisible();

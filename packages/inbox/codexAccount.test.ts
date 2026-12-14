@@ -1,6 +1,6 @@
 /** Settings → Agents' Codex account line (codexAccount.ts): what the row says for each account the Inbox reads. */
 import { expect, test } from 'bun:test';
-import { codexAccountLine } from './codexAccount';
+import { codexAccountLine, openCodeUsageLine } from './codexAccount';
 
 const now = new Date('2026-11-09T10:00:00');
 
@@ -22,4 +22,22 @@ test('an API key, another provider, signed out, and nothing to show', () => {
   expect(codexAccountLine({ state: 'missing' })).toBeNull();
   expect(codexAccountLine({ state: 'unknown' })).toBeNull();
   expect(codexAccountLine(null)).toBeNull();
+});
+
+test("OpenCode Go's three windows used; one Go refuses now, or at 90% or more, says when it resets", () => {
+  const read_at = '2026-11-09T10:00:00.000Z';
+  expect(
+    openCodeUsageLine({ state: 'signed_in', go: true, read_at, limits: [{ window: '5h', used_percent: 8, limited: false, resets_at: null }, { window: 'week', used_percent: 30, limited: false, resets_at: null }, { window: 'month', used_percent: 41, limited: false, resets_at: null }] }, now),
+  ).toEqual({ value: 'OpenCode Go', limits: '5h 8% · week 30% · month 41%' });
+  // Refused below 90% (Go's 5-hour cap is a share of the month): still says when it comes back.
+  const refused = openCodeUsageLine({ state: 'signed_in', go: true, read_at, limits: [{ window: '5h', used_percent: 60, limited: true, resets_at: '2026-11-09T14:20:00' }] }, now)!;
+  expect(refused.limits).toMatch(/^5h 60% · 5h resets \S/);
+});
+
+test('OpenCode: a Console login without Go says so; no Console login, no OpenCode or no answer shows no row', () => {
+  expect(openCodeUsageLine({ state: 'signed_in', go: false, read_at: '2026-11-09T10:00:00.000Z', limits: [] })).toEqual({ value: 'OpenCode Console', limits: 'No Go plan' });
+  expect(openCodeUsageLine({ state: 'signed_out' })).toBeNull();
+  expect(openCodeUsageLine({ state: 'missing' })).toBeNull();
+  expect(openCodeUsageLine({ state: 'unknown' })).toBeNull();
+  expect(openCodeUsageLine(null)).toBeNull();
 });
