@@ -17,8 +17,8 @@
  * as before. A cloud agent (through the agent door) saves only such a request.
  *
  * A rule is one more line at the end of the "All agents" rules, and of the asking agent kind's own rules when it has
- * them (they replace the shared ones for that agent). Past the room the rules have, it is refused with Settings'
- * own words (inboxRulesFitError).
+ * them (they replace the shared ones for that agent). No length or room refuses it (owner: no limits): the reminder
+ * carries as many whole rules as fit, and the rules-changed paragraph carries them all.
  */
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
@@ -37,12 +37,11 @@ import {
   INBOX_ADD_RULE_REFUSED,
   INBOX_ADD_RULE_REPLACES_FIELD,
   INBOX_ADD_RULE_REPLY_TO_FIELD,
-  INBOX_DONT_ASK_RULE_MAX,
   inboxDontAskAnswered,
   inboxDontAskLine,
   inboxRuleLine,
 } from "@plannotator/shared/inbox/dont-ask";
-import { inboxRulesFitError, inboxRulesModel } from "./inbox-rules";
+import { inboxRulesModel } from "./inbox-rules";
 import type { RulesTold } from "./inbox-rules-told";
 import { noteMarkerIn } from "./inbox-agent-notes";
 import { guarded, okComplete } from "./inbox-mcp-result";
@@ -76,8 +75,9 @@ function hostOf(record: { asker: { author: { kind: string; host?: string | null 
   return promptHost(record.asker.author.kind === "agent" ? (record.asker.author.host ?? null) : null);
 }
 
+const NO_RULE = "rule: one line.";
+
 const ruleRefused = (text: string) => {
-  if (text.length > INBOX_DONT_ASK_RULE_MAX) throw new InboxError("validation_error", `rule: one line, 1-${INBOX_DONT_ASK_RULE_MAX} characters.`, { field: "rule" });
   const marker = noteMarkerIn(text);
   if (marker !== null) throw new InboxError("validation_error", `rule: it cannot hold "${marker}". Word it another way.`, { field: "rule" });
 };
@@ -102,11 +102,8 @@ export function createInboxDontAsk(deps: InboxDontAskDeps) {
     else change.inbox!.runtimes = { ...change.inbox!.runtimes, [slot]: { rules: text } };
   };
 
-  /** Writes the change (refused past the room when `fit`); the saver knows its own change and no other. */
-  async function write(change: InboxPromptsChange, saver: Saver, fit: boolean): Promise<void> {
-    const config = deps.loadConfig();
-    const misfit = fit ? inboxRulesFitError(change, config, deps.wakes()) : null;
-    if (misfit) throw new InboxError("validation_error", misfit.message, { field: misfit.field });
+  /** Writes the change; the saver knows its own change and no other. */
+  async function write(change: InboxPromptsChange, saver: Saver): Promise<void> {
     // No await from here to the save: the saver's "before" is the rules its save changed.
     const told = saver ? deps.saving?.(saver.session, saver.host) : undefined;
     deps.saveRules(change);
@@ -127,7 +124,7 @@ export function createInboxDontAsk(deps: InboxDontAskDeps) {
       const current = slot === "shared" ? rules.shared : rules.runtimes[slot];
       set(change, slot, current ? `${current}\n${text}` : text);
     }
-    if (slots.length > 0) await write(change, saver, true);
+    if (slots.length > 0) await write(change, saver);
     return slots;
   }
 
@@ -146,7 +143,7 @@ export function createInboxDontAsk(deps: InboxDontAskDeps) {
       lines.splice(at, 1);
       set(change, slot, lines.join("\n").trim() || null);
     }
-    if (Object.keys(change.inbox!).length > 0) await write(change, null, false);
+    if (Object.keys(change.inbox!).length > 0) await write(change, null);
   }
 
   /**
@@ -167,7 +164,7 @@ export function createInboxDontAsk(deps: InboxDontAskDeps) {
       set(change, slot, lines.join("\n").trim() || null);
       changed.push(slot);
     }
-    if (changed.length > 0) await write(change, saver, to !== "");
+    if (changed.length > 0) await write(change, saver);
     return changed;
   }
 
@@ -209,7 +206,7 @@ export function createInboxDontAsk(deps: InboxDontAskDeps) {
     }
     if (typeof body.rule === "string") {
       const text = inboxRuleLine(body.rule);
-      if (text === "" || text.length > INBOX_DONT_ASK_RULE_MAX) throw new InboxError("validation_error", `rule: one line, 1-${INBOX_DONT_ASK_RULE_MAX} characters.`, { field: "rule" });
+      if (text === "") throw new InboxError("validation_error", NO_RULE, { field: "rule" });
       if (now?.rule || saving.has(record.id)) throw new InboxError("validation_error", "rule: this question already added one. Undo it first.", { field: "rule" });
       return claimed(record.id, async () => {
         const slots = await addRule(text, hostOf(found));
@@ -252,7 +249,7 @@ export function createInboxDontAsk(deps: InboxDontAskDeps) {
   async function addByAgent(input: { rule: string; reply_to?: string; replaces?: string; agent_session?: string; agent_host?: string }): Promise<{ text: string; question: string | null }> {
     const text = inboxRuleLine(input.rule ?? "");
     const replaces = typeof input.replaces === "string" && input.replaces.trim() !== "" ? inboxRuleLine(input.replaces) : null;
-    if (text === "" && replaces === null) throw new InboxError("validation_error", `rule: one line, 1-${INBOX_DONT_ASK_RULE_MAX} characters.`, { field: "rule" });
+    if (text === "" && replaces === null) throw new InboxError("validation_error", NO_RULE, { field: "rule" });
     ruleRefused(text);
     const session = input.agent_session?.trim() || null;
     const replyTo = input.reply_to?.trim() || null;

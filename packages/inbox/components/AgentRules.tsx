@@ -55,7 +55,7 @@ export function AgentRulesSection({
                   Edit
                 </button>
               </div>
-              <RuleLines slot={slot} text={textOf(slot) ?? ''} onPrompts={onPrompts} />
+              <RuleLines slot={slot} text={textOf(slot) ?? ''} shown={slot === 'shared' ? null : rules.shared} onPrompts={onPrompts} />
               {slot !== 'shared' && rules.dropped.includes(slot) && <DroppedNote hosts={[slot]} />}
               {slot === 'shared' && <DroppedNote hosts={rules.dropped.filter((host) => rules.runtimes[host] === null)} />}
               {slot === 'shared' && rules.mcp && rules.mcp.dropped.length > 0 && <McpDroppedNote mcp={rules.mcp} />}
@@ -72,23 +72,20 @@ export function AgentRulesSection({
 /**
  * A slot's rules, one line each (a rule with indented lines under it is one), each with its remove button: an agent's
  * saves land here and nowhere else on screen (owner, 2026-12-14: "Just create a settings page where they can see all
- * the rules and remove 'em"). Remove writes at once, no confirm, from the slot as the Inbox holds it now.
+ * the rules and remove 'em"). Remove writes at once, no confirm: the Inbox takes that rule out of every list that
+ * holds it, as the lists are then, so an agent's rule saved meanwhile stays. A rule an agent kind's own list shares
+ * with the rules for all agents (`shown` there: add_rule writes both) is listed once, under all agents.
  */
-function RuleLines({ slot, text, onPrompts }: { slot: Slot; text: string; onPrompts?: (next: InboxPromptsSettings) => void }) {
+function RuleLines({ slot, text, shown, onPrompts }: { slot: Slot; text: string; shown: string | null; onPrompts?: (next: InboxPromptsSettings) => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const elsewhere = new Set(ruleLinesOf(shown).map((rule) => rule.trimEnd()));
+  const listed = ruleLinesOf(text).filter((rule) => !elsewhere.has(rule.trimEnd()));
   const remove = async (rule: string) => {
     setBusy(rule);
     setError(null);
     try {
-      const now = await inboxApi.settings().then(
-        (model) => model.prompts?.rules,
-        () => undefined,
-      );
-      const held = (slot === 'shared' ? now?.shared : now?.runtimes[slot]) ?? text;
-      const left = ruleLinesOf(held).filter((line) => line !== rule).join('\n').trim() || null;
-      const change: InboxPromptsChange = slot === 'shared' ? { inbox: { rules: left } } : { inbox: { runtimes: { [slot]: { rules: left } } } };
-      onPrompts?.((await inboxApi.savePrompts(change)).prompts);
+      onPrompts?.((await inboxApi.savePrompts({ inbox: { remove_rule: rule.trimEnd() } })).prompts);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'The rules were not saved.');
     } finally {
@@ -97,18 +94,20 @@ function RuleLines({ slot, text, onPrompts }: { slot: Slot; text: string; onProm
   };
   return (
     <>
-      <ul className="pm-text ar-rules" data-rules-text={slot}>
-        {ruleLinesOf(text).map((rule, index) => (
-          <li className="ar-rule" key={`${index}:${rule}`} data-rule="">
-            <span className="ar-rule-t">{rule.trimEnd()}</span>
-            <button type="button" className="ar-rule-x" disabled={busy !== null} onClick={() => void remove(rule)} aria-label={`Remove the rule: ${rule.trim().split('\n')[0]}`} data-rule-remove="">
-              <Icon name="x" size={13} />
-            </button>
-          </li>
-        ))}
-      </ul>
+      {listed.length > 0 && (
+        <ul className="pm-text ar-rules" data-rules-text={slot}>
+          {listed.map((rule, index) => (
+            <li className="ar-rule" key={`${index}:${rule}`} data-rule="">
+              <span className="ar-rule-t">{rule.trimEnd()}</span>
+              <button type="button" className="ar-rule-x" disabled={busy !== null} onClick={() => void remove(rule)} aria-label={`Remove the rule: ${rule.trim().split('\n')[0]}`} data-rule-remove="">
+                <Icon name="x" size={13} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       {error && (
-        <p className="pm-over" role="alert">
+        <p className="pm-err" role="alert">
           {error}
         </p>
       )}
@@ -213,7 +212,8 @@ function RulesEditor({ rules, first, onClose, onPrompts }: { rules: Rules; first
   // Agents connected through MCP get the rules for all agents; the count is current Claude Code's room, the tightest current client. Never a reason to refuse Save.
   const mcpRoom = slot === 'shared' ? (rules.mcp?.room ?? null) : null;
   const own = saved(slot) !== '';
-  const can = !saving && !over && draft.trim() !== saved(slot).trim() && draft.trim() !== '';
+  // Past the room is never a reason to refuse Save (owner: no limits): the reminder carries as many whole rules as fit.
+  const can = !saving && draft.trim() !== saved(slot).trim() && draft.trim() !== '';
 
   const write = async (typed: string | null) => {
     setSaving(true);
@@ -253,7 +253,6 @@ function RulesEditor({ rules, first, onClose, onPrompts }: { rules: Rules; first
           rows={4}
           placeholder="Write your rules, one per line"
           aria-label={`Rules for ${slotName(slot).toLowerCase()}`}
-          aria-invalid={over || undefined}
           onChange={(event) => setDraft(event.target.value)}
           data-rules-field=""
         />

@@ -2,7 +2,7 @@
  * "Don't ask again" (inbox-dont-ask.ts, shared/inbox/dont-ask.ts). What regresses: a tick that changes the answer's
  * revision (a sent answer reads unsent again); a reply that does not ask the agent, or asks it with the wrong id;
  * `add_rule` from the person's words not saved, a duplicate or a missing `replaces` written, a multi-line rule split, a cloud
- * agent saving without the person's tick, or past the rules' room; the line
+ * agent saving without the person's tick, a rule refused for its length or the rules' room; the line
  * missing from the agent kind's own rules that replace the shared ones; the person's own rule asked of the agent
  * again; Undo leaving the line behind; and the rules written anywhere but the test's own folder. No Inbox runs.
  */
@@ -161,15 +161,21 @@ describe("add_rule", () => {
     expect(w.sharedRules()).toBeUndefined();
   });
 
-  test("past the rules' room it is refused with Settings' words, and the request stays", async () => {
+  test("no limit refuses a rule: past the rules' room and longer than any line, it is saved, replaced and removed", async () => {
     const room = inboxRulesModel({} as PlannotatorConfig, WAKES).room.shared;
-    const w = world({ rules: { shared: "x".repeat(room - 10) } });
+    const full = "x".repeat(room + 10);
+    const w = world({ rules: { shared: full } });
     w.pick();
     await w.tick();
     const reply = w.send();
-    await expect(w.dontAsk.addByAgent({ rule: RULE, reply_to: reply.id, agent_session: "ses-charlie" })).rejects.toThrow("prompts.inbox.rules: at most");
-    expect(w.q().dont_ask?.rule).toBeNull();
-    expect(w.sharedRules()).toBe("x".repeat(room - 10));
+    await w.dontAsk.addByAgent({ rule: RULE, reply_to: reply.id, agent_session: "ses-charlie" });
+    expect(w.q().dont_ask?.rule?.text).toBe(RULE);
+    const long = `Deploys: ${"staging yourself, ".repeat(40)}production ask.`;
+    await w.dontAsk.addByAgent({ rule: long, agent_session: "ses-charlie" });
+    expect(w.sharedRules()).toBe(`${full}\n${RULE}\n${long}`);
+    await w.dontAsk.addByAgent({ rule: `${long} Again.`, replaces: long, agent_session: "ses-charlie" });
+    await w.dontAsk.addByAgent({ rule: "", replaces: RULE, agent_session: "ses-charlie" });
+    expect(w.sharedRules()).toBe(`${full}\n${long} Again.`);
   });
 
   test("goes into the agent kind's own rules too when it has them, and only into the shared ones when not", async () => {

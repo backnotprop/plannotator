@@ -15,6 +15,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { INBOX_AGENT_LABELS, type InboxPromptHost, type InboxPromptsSettings } from '@plannotator/core/inbox-types';
 import { tooltipOf } from './testing/tooltip';
+import { ruleLinesOf } from './agentRules';
 import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
@@ -63,6 +64,12 @@ function server(start: InboxPromptsSettings) {
     if ('guide' in body.prompts) state.guide = { text: clean(body.prompts.guide), max: 12000 };
     if ('reminder' in inbox) state.reminder.shared = clean(inbox.reminder);
     if ('rules' in inbox && state.rules) state.rules.shared = clean(inbox.rules);
+    // Remove: the rule leaves every list that holds it, as the server holds them now.
+    if ('remove_rule' in inbox && state.rules) {
+      const out = (value: string | null) => (value === null ? null : clean(ruleLinesOf(value).filter((rule) => rule.trimEnd() !== inbox.remove_rule).join('\n')));
+      state.rules.shared = out(state.rules.shared);
+      for (const agent of Object.keys(state.rules.runtimes) as InboxPromptHost[]) state.rules.runtimes[agent] = out(state.rules.runtimes[agent]);
+    }
     for (const [agent, entry] of Object.entries(inbox.runtimes ?? {}) as [InboxPromptHost, { reminder?: string | null; rules?: string | null }][]) {
       if ('reminder' in entry) state.reminder.runtimes[agent] = clean(entry.reminder ?? null);
       if ('rules' in entry && state.rules) state.rules.runtimes[agent] = clean(entry.rules ?? null);
@@ -365,19 +372,44 @@ test.skipIf(!hasDom)('Rules for your agents: on top, the reminder folded under i
   expect(q(el, '[data-rules-add]')).not.toBeNull();
 });
 
-test.skipIf(!hasDom)('every rule is its own line with a remove button: one press takes out that rule alone, the others exactly as written', async () => {
+test.skipIf(!hasDom)('every rule is its own line with a remove button: one press asks the Inbox to take out that rule alone, never a whole list from the window', async () => {
   const rules = 'Keep messages short.\nDeploys:\n  - staging yourself\n  - production: ask\n\nMerge when green.';
   const sent = server(withRules({ shared: rules }));
   const el = mount(withRules({ shared: rules }), false);
   const lines = () => [...el.querySelectorAll('[data-rules-text="shared"] [data-rule]')].map((li) => li.textContent);
   expect(lines()).toEqual(['Keep messages short.', 'Deploys:\n  - staging yourself\n  - production: ask', 'Merge when green.']);
   await click(el.querySelectorAll('[data-rules-text="shared"] [data-rule-remove]')[1]!);
-  expect(sent.at(-1)).toEqual({ inbox: { rules: 'Keep messages short.\nMerge when green.' } });
+  // The removal, not the list the window last read: a rule an agent saved since is not written over.
+  expect(sent.at(-1)).toEqual({ inbox: { remove_rule: 'Deploys:\n  - staging yourself\n  - production: ask' } });
   expect(lines()).toEqual(['Keep messages short.', 'Merge when green.']);
   await click(el.querySelectorAll('[data-rules-text="shared"] [data-rule-remove]')[0]!);
   await click(el.querySelectorAll('[data-rules-text="shared"] [data-rule-remove]')[0]!);
-  expect(sent.at(-1)).toEqual({ inbox: { rules: null } });
   expect(q(el, '[data-rules-add]')).not.toBeNull();
+});
+
+test.skipIf(!hasDom)("a rule add_rule wrote to both the rules for all agents and an agent's own is listed once; one remove takes it out of both", async () => {
+  const start = withRules({ shared: 'Keep messages short.\nMerge when green.', runtimes: { 'claude-code': null, pi: 'Pi only.\nMerge when green.', opencode: null } });
+  server(start);
+  const el = mount(start, false);
+  const lines = (slot: string) => [...el.querySelectorAll(`[data-rules-text="${slot}"] [data-rule]`)].map((li) => li.textContent);
+  expect(lines('shared')).toEqual(['Keep messages short.', 'Merge when green.']);
+  expect(lines('pi')).toEqual(['Pi only.']);
+  await click(el.querySelectorAll('[data-rules-text="shared"] [data-rule-remove]')[1]!);
+  expect(lines('shared')).toEqual(['Keep messages short.']);
+  expect(lines('pi')).toEqual(['Pi only.']);
+  await click(q(el, '[data-rules-edit="pi"]'));
+  expect(q<HTMLTextAreaElement>(document.body, '[data-rules-field]')!.value).toBe('Pi only.');
+});
+
+test.skipIf(!hasDom)('rules past the room still save: Save is never refused for length', async () => {
+  const start = withRules({ room: { shared: 100, runtimes: { 'claude-code': 100, pi: 100, opencode: 100 } } });
+  const sent = server(start);
+  const el = mount(start, false);
+  await click(q(el, '[data-rules-add]'));
+  type(q<HTMLTextAreaElement>(document.body, '[data-rules-field]')!, 'a'.repeat(150));
+  expect(q<HTMLButtonElement>(document.body, '[data-rules-save]')!.disabled).toBe(false);
+  await click(q(document.body, '[data-rules-save]'));
+  expect(sent.at(-1)).toEqual({ inbox: { rules: 'a'.repeat(150) } });
 });
 
 test.skipIf(!hasDom)("Rules for one agent: For picks the agent's own box; Save writes only its key", async () => {

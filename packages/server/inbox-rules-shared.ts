@@ -3,8 +3,10 @@
  * `prompts.inbox.runtimes.<host>.rules`), one list on every linked machine. Each Inbox keeps its copy and sends it in
  * its list (`rules`, to a machine only, with the base it holds with that machine); on reading a linked machine's, it
  * merges three ways against what the two last agreed on (`inboxRulesBases`, one per linked machine, by the other
- * Inbox's own id, so a re-link finds it; either side's base counts): every rule either side added since stays, every
- * rule either side took out goes, so nothing the person or an agent wrote on one machine is lost to a save on the other.
+ * Inbox's own id, so a re-link finds it; the newer of the two sides' bases counts): every rule either side added since
+ * stays, every rule either side took out goes, so nothing the person or an agent wrote on one machine is lost to a
+ * save on the other. A side that holds no base with the other (config.json deleted or emptied, or not read yet) takes
+ * nothing out of the other's list, and takes the other's rules back.
  * Both machines arrive at the same list in the same order; a third merges with each the same way.
  *
  * A rule is the unit the list stores: a line at the margin with the indented lines under it, kept as written.
@@ -33,10 +35,11 @@ export interface SharedRules {
   rules: RuleSlots;
   stamp?: number;
   /**
-   * The rules the sender last agreed on with the machine reading this list: the reader merges against both sides'
-   * agreement, so a rule taken out on one side since never comes back from the other. Absent: none yet, or an earlier build.
+   * The rules the sender last agreed on with the machine reading this list, and the `stamp` of the reader's list it
+   * was built from: the reader merges against the newer of the two sides' agreements, so a rule taken out on one side
+   * since never comes back from the other. Absent: none yet, or an earlier build.
    */
-  base?: RuleSlots;
+  base?: RuleSlots & { stamp?: number };
 }
 
 const record = (value: unknown): Record<string, unknown> | null => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null);
@@ -61,7 +64,9 @@ export function readSharedRules(value: unknown): SharedRules | null {
   return {
     rules: slotsOf(rules.shared, record(rules.runtimes), (slot) => slot),
     ...(Number.isSafeInteger(stamp) ? { stamp: stamp as number } : {}),
-    ...(base && (base.shared == null || typeof base.shared === "string") ? { base: slotsOf(base.shared, record(base.runtimes), (slot) => slot) } : {}),
+    ...(base && (base.shared == null || typeof base.shared === "string")
+      ? { base: { ...slotsOf(base.shared, record(base.runtimes), (slot) => slot), ...(Number.isSafeInteger(base.stamp) ? { stamp: base.stamp as number } : {}) } }
+      : {}),
   };
 }
 
@@ -114,28 +119,43 @@ const agreedOf = (theirs: string | null, ...also: (string | null)[]) => {
   return joined(ruleUnits(theirs).filter((unit) => known.has(unit)), theirs);
 };
 
-/** Every rule either base holds. */
-const either = (a: string | null, b: string | null) => joined([...new Set([...ruleUnits(a), ...ruleUnits(b)])], a, b);
-
 const emptySlots = (): RuleSlots => slotsOf(null, null, () => null);
 const same = (a: RuleSlots, b: RuleSlots) => JSON.stringify(a) === JSON.stringify(b);
+const slotsOnly = ({ shared, runtimes }: RuleSlots): RuleSlots => ({ shared, runtimes });
+/** The rules of `base` that `held` holds too, slot by slot. */
+const within = (base: RuleSlots, held: RuleSlots): RuleSlots => ({
+  shared: agreedOf(base.shared, held.shared),
+  runtimes: Object.fromEntries(INBOX_PROMPT_HOSTS.map((host) => [host, agreedOf(base.runtimes[host], held.runtimes[host])])) as Record<InboxPromptHost, string | null>,
+});
 
 /**
- * What this Inbox keeps after reading a linked machine's rules, and the new base with that machine. The merge's base
- * is what either side last agreed on with the other (`theirBase`, the one their list carried), so a rule one side
- * took out cannot come back from the other. The new base: their rules this one holds too, and those this one took out
- * that they still hold (so the removal still reaches them). An agent kind's slot merges where both have one, or where
- * the two had agreed on one and one side emptied it since; never made on a machine that had none.
+ * The base a merge runs against. Both sides hold one: the newer (theirs when it was built from a list of mine at
+ * least as new as this side's own merge, `own`), so one missed read cannot let an older removal win. Only this side:
+ * its rules that they still hold (they keep no record with this one, so they take nothing out). Only theirs: its rules
+ * this side still holds (this side's config.json was deleted or emptied, or it never read them: it takes their rules
+ * back instead of taking them out everywhere).
  */
-export function settleSharedRules(mine: RuleSlots, theirs: RuleSlots, base: RuleSlots | null, theirBase: RuleSlots | null = null): { rules: RuleSlots; base: RuleSlots } {
+export function mergeBase(mine: RuleSlots, theirs: RuleSlots, held: (RuleSlots & { own?: number }) | null, theirBase: (RuleSlots & { stamp?: number }) | null): RuleSlots | null {
+  if (held && theirBase) return slotsOnly((theirBase.stamp ?? -1) >= (held.own ?? 0) ? theirBase : held);
+  if (held) return within(held, theirs);
+  if (theirBase) return within(theirBase, mine);
+  return null;
+}
+
+/**
+ * What this Inbox keeps after reading a linked machine's rules, and the new base with that machine. `base`: the one
+ * the merge runs against (mergeBase). The new base: their rules this one holds too, and those this one took out that
+ * they still hold (so the removal still reaches them). An agent kind's slot merges where both have one, or where the
+ * two had agreed on one and one side emptied it since; never made on a machine that had none.
+ */
+export function settleSharedRules(mine: RuleSlots, theirs: RuleSlots, base: RuleSlots | null): { rules: RuleSlots; base: RuleSlots } {
   const from = base ?? emptySlots();
-  const also = theirBase ?? emptySlots();
-  const sharedFrom = either(from.shared, also.shared);
+  const sharedFrom = from.shared;
   const shared = mergeRuleUnits(sharedFrom, mine.shared, theirs.shared);
   const rules: RuleSlots = { shared, runtimes: { ...mine.runtimes } };
   const agreed: RuleSlots = { shared: agreedOf(theirs.shared, shared, sharedFrom), runtimes: { ...from.runtimes } };
   for (const host of INBOX_PROMPT_HOSTS) {
-    const hostFrom = either(from.runtimes[host], also.runtimes[host]);
+    const hostFrom = from.runtimes[host];
     if ((mine.runtimes[host] === null || theirs.runtimes[host] === null) && hostFrom === null) continue;
     const merged = mergeRuleUnits(hostFrom, mine.runtimes[host], theirs.runtimes[host]);
     rules.runtimes[host] = merged;
@@ -155,8 +175,30 @@ const lost = (before: RuleSlots, after: RuleSlots) =>
     return ruleUnits(slot).some((unit) => !kept.includes(unit));
   });
 
-/** What this Inbox last agreed with a linked machine, and the stamp of that machine's list it last merged. */
-type Base = RuleSlots & { stamp?: number };
+/**
+ * What this Inbox last agreed with a linked machine, the stamp of that machine's list it last merged (`stamp`), and
+ * this Inbox's own stamp just after that merge (`own`).
+ */
+type Base = RuleSlots & { stamp?: number; own?: number };
+
+/**
+ * A prompts change with `remove_rule` (Settings' remove): that rule taken out of every slot that holds it, as the
+ * slots are now, so a rule an agent saved since the window last read them stays.
+ */
+export function withRuleRemoved(change: InboxPromptsChange, now: RuleSlots): InboxPromptsChange {
+  const unit = change.inbox?.remove_rule;
+  if (unit === undefined) return change;
+  const { remove_rule: _gone, ...inbox } = change.inbox!;
+  const [target] = ruleUnits(unit);
+  const out = (slot: string | null) => (ruleUnits(slot).includes(target!) ? { value: joined(ruleUnits(slot).filter((one) => one !== target), slot) } : null);
+  const shared = out(now.shared);
+  if (shared) inbox.rules = shared.value;
+  for (const host of INBOX_PROMPT_HOSTS) {
+    const own = out(now.runtimes[host]);
+    if (own) inbox.runtimes = { ...inbox.runtimes, [host]: { ...inbox.runtimes?.[host], rules: own.value } };
+  }
+  return { ...change, inbox };
+}
 
 export interface RulesSharedHost {
   loadConfig: () => { inboxRulesBases?: unknown; inboxRulesStamp?: unknown };
@@ -182,8 +224,8 @@ export function createRulesShared(host: RulesSharedHost) {
   const state = (peer: string | null = null): SharedRules | null => {
     if (!readable()) return null;
     const agreed = peer ? bases()[peer] : undefined;
-    const { stamp: _stamp, ...base } = agreed ?? ({} as Base);
-    return { rules: rulesOfConfig(host.loadConfig()), stamp: stampNow(), ...(agreed ? { base: base as RuleSlots } : {}) };
+    const base = agreed ? { ...slotsOnly(agreed), ...(agreed.stamp !== undefined ? { stamp: agreed.stamp } : {}) } : null;
+    return { rules: rulesOfConfig(host.loadConfig()), stamp: stampNow(), ...(base ? { base } : {}) };
   };
   /** The rules changed here: the stamp moves past every earlier one (and the clock, so a config restored from before still moves on). */
   const stamped = () => host.saveConfig({ inboxRulesStamp: Math.max(stampNow() + 1, (host.now ?? Date.now)()) });
@@ -196,7 +238,8 @@ export function createRulesShared(host: RulesSharedHost) {
     const all = record(host.loadConfig().inboxRulesBases) ?? {};
     return Object.fromEntries(Object.entries(all).flatMap(([peer, value]) => {
       const read = readSharedRules({ rules: value, stamp: record(value)?.stamp });
-      return read ? [[peer, { ...read.rules, ...(read.stamp !== undefined ? { stamp: read.stamp } : {}) }]] : [];
+      const own = record(value)?.own;
+      return read ? [[peer, { ...read.rules, ...(read.stamp !== undefined ? { stamp: read.stamp } : {}), ...(Number.isSafeInteger(own) ? { own: own as number } : {}) }]] : [];
     }));
   };
   return {
@@ -208,7 +251,7 @@ export function createRulesShared(host: RulesSharedHost) {
     },
     /** Any change of the prompts here (Settings, an agent's `add_rule`, an Undo): linked machines merge it in. */
     save(change: InboxPromptsChange): void {
-      host.savePrompts(change);
+      host.savePrompts(withRuleRemoved(change, rulesOfConfig(host.loadConfig())));
       changed();
     },
     /** A linked machine's rules, read in its list: merged three ways against what the two last agreed on. */
@@ -220,16 +263,17 @@ export function createRulesShared(host: RulesSharedHost) {
       const held = all[peer];
       // Read late, older than a list of that machine already merged: nothing in it is news.
       if (far.stamp !== undefined && held?.stamp !== undefined && far.stamp < held.stamp) return false;
-      const { stamp: _seen, ...base } = held ?? ({} as Base);
-      const next = settleSharedRules(mine, far.rules, held ? base : null, far.base ?? null);
-      const nextBase: Base = { ...next.base, ...(far.stamp !== undefined ? { stamp: far.stamp } : {}) };
-      if (!held || !same(held, nextBase)) host.saveConfig({ inboxRulesBases: { ...all, [peer]: nextBase } });
-      if (same(next.rules, mine)) return false;
-      if (lost(mine, next.rules)) host.saveConfig({ inboxRulesPrevious: { rules: mine, at: new Date().toISOString() } });
-      host.savePrompts(sharedRulesChange(next.rules));
-      changed();
-      void host.refreshNotes().catch(() => {});
-      return true;
+      const next = settleSharedRules(mine, far.rules, mergeBase(mine, far.rules, held ?? null, far.base ?? null));
+      const moved = !same(next.rules, mine);
+      if (moved) {
+        if (lost(mine, next.rules)) host.saveConfig({ inboxRulesPrevious: { rules: mine, at: new Date().toISOString() } });
+        host.savePrompts(sharedRulesChange(next.rules));
+        changed();
+        void host.refreshNotes().catch(() => {});
+      }
+      const nextBase: Base = { ...next.base, ...(far.stamp !== undefined ? { stamp: far.stamp } : {}), own: stampNow() };
+      if (!held || !same(held, nextBase)) host.saveConfig({ inboxRulesBases: { ...bases(), [peer]: nextBase } });
+      return moved;
     },
   };
 }

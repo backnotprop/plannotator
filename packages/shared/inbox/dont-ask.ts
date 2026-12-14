@@ -44,9 +44,6 @@ export const INBOX_ADD_RULE_ALREADY = "add_rule: they already have that rule.";
 /** The "rules changed" paragraph's lines, in the connection contract (a wake's words never pass for them there). */
 export { INBOX_RULES_CHANGED_LINE, INBOX_RULES_CLEARED_LINE } from "./connection";
 
-/** The longest rule line, in characters. */
-export const INBOX_DONT_ASK_RULE_MAX = 500;
-
 /** What the agent reads for one ticked question: ask for a rule, or the rule the person wrote. */
 export function inboxDontAskLine(prompt: string, dontAsk: InboxDontAsk, replyId: string): string {
   if (dontAsk.rule) return `The person added this to their rules for every agent; follow it from now on: ${dontAsk.rule.text}`;

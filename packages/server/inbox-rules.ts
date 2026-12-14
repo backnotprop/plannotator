@@ -1,4 +1,4 @@
-import { INBOX_NOTE_AGENT_IDS, INBOX_PROMPT_HOSTS, type InboxNoteAgentId, type InboxPromptHost, type InboxPromptsChange, type InboxPromptsSettings, type InboxRulesUnsent } from "@plannotator/core/inbox-types";
+import { INBOX_NOTE_AGENT_IDS, INBOX_PROMPT_HOSTS, type InboxNoteAgentId, type InboxPromptHost, type InboxPromptsSettings, type InboxRulesUnsent } from "@plannotator/core/inbox-types";
 import type { InboxNoteRulesState } from "./inbox-agent-notes";
 import type { PlannotatorConfig } from "@plannotator/shared/config";
 import {
@@ -84,19 +84,4 @@ export function inboxRulesModel(config: PlannotatorConfig, wakes: Wakes, deliver
     unsent.push({ agent, slot: host && runtimes[host] !== null ? host : "shared", why: state.why, fix: state.fix });
   }
   return { shared, runtimes, room: { shared: sharedRoom, runtimes: room }, dropped, mcp, unsent };
-}
-
-export function inboxRulesFitError(change: InboxPromptsChange, config: PlannotatorConfig, wakes: Wakes): { field: string; message: string } | null {
-  const rules = inboxRulesModel(config, wakes);
-  const check = (value: string | null | undefined, max: number, field: string) =>
-    typeof value === "string" && value.trim().length > max
-      ? { field, message: `${field}: at most ${max.toLocaleString("en-US")} characters with the reminder it follows (this one has ${value.trim().length.toLocaleString("en-US")}).` }
-      : null;
-  const shared = check(change.inbox?.rules, rules.room.shared, "prompts.inbox.rules");
-  if (shared) return shared;
-  for (const host of INBOX_PROMPT_HOSTS) {
-    const own = check(change.inbox?.runtimes?.[host]?.rules, rules.room.runtimes[host], `prompts.inbox.runtimes.${host}.rules`);
-    if (own) return own;
-  }
-  return null;
 }
