@@ -140,10 +140,15 @@ deleted: `endOpenCodePrompts`), and nothing is said for a session it does not
 think is running. The Inbox's 45 s expiry does not bound a stale word: it
 guards only against a plugin that stops polling, so the plugin itself must stop
 saying it. Only the kind leaves the plugin, never the action, patterns or the
-question's words. Which question events a real OpenCode 2 raises is not yet
-proved on one. The Inbox side: "Status marks for every agent" in
-[inbox-notifications-and-agents.md](inbox-notifications-and-agents.md). Tests:
-`apps/opencode-plugin/inbox-blocked.test.ts`.
+question's words. OpenCode 2.3 raises `form.created` with the form nested
+(`{ form: { id, sessionID, title, metadata: { kind }, fields } }`) and
+`form.replied` / `form.cancelled` flat (`{ id, sessionID }`); every event is
+read through `openCodeEventData` (`packages/shared/inbox/opencode-launch.ts`),
+which flattens `form.created` only. The Inbox side: "Status marks for every
+agent" in [inbox-notifications-and-agents.md](inbox-notifications-and-agents.md).
+Tests: `apps/opencode-plugin/inbox-blocked.test.ts`; on the real OpenCode 2,
+"OpenCode's own question waits on the person" in
+`apps/opencode-plugin/inbox-v2.test.ts`.
 
 ### OpenCode 2: the installer updates a running service's plugin
 

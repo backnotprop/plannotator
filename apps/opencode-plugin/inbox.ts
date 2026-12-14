@@ -44,6 +44,7 @@ import {
   type InboxWakeTarget,
 } from "@plannotator/shared/inbox/agent-link";
 import { isInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
+import { openCodeEventData } from "@plannotator/shared/inbox/opencode-launch";
 import { INBOX_REMINDER_TEXT, INBOX_REMINDER_TEXT_NO_WAKE, INBOX_TOOL_NAME, inboxAgentTool, inboxAgentWords } from "@plannotator/shared/inbox/connection";
 import { SESSION_BRIDGE_EVENT_PATH } from "@plannotator/ai/session-bridge-pull";
 import { directFetchInit } from "@plannotator/shared/loopback-proxy";
@@ -615,7 +616,8 @@ class OpenCode2Wakes {
 
   private onEvent(event: unknown): void {
     if (!event || typeof event !== "object") return;
-    const { type, data } = event as { type?: unknown; data?: Record<string, unknown> };
+    const { type, data: raw } = event as { type?: unknown; data?: Record<string, unknown> };
+    const data = openCodeEventData(type, raw);
     // A steer row Send now sent entered the model context: delivered.
     if (type === "session.inbox.delivered" && typeof data?.inboxID === "string") this.steering.get(data.inboxID)?.settle(true);
     // The steer row turned into a queued row: OpenCode will deliver it, so no fallback is sent.
