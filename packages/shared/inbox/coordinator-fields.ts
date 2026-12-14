@@ -45,6 +45,7 @@ export const COORDINATOR_CAPS = {
 export const COORDINATOR_DEFAULT_SETTINGS: InboxCoordinatorSettings = Object.freeze({
   starts_with: null,
   looks_after: "all",
+  opens: [],
 }) as InboxCoordinatorSettings;
 
 export const COORDINATOR_ACTIVITY_KINDS: readonly InboxCoordinatorActivityKind[] = ["started", "adopted", "released", "done", "status", "flagged", "told", "woke", "summary", "note", "stopped", "restarted", "switched"];
@@ -164,19 +165,33 @@ export function settingsPatchOf(input: unknown): Partial<InboxCoordinatorSetting
   }
   if ("looks_after" in raw) {
     const scope = raw.looks_after;
-    if (scope === "all") patch.looks_after = "all";
-    else if (Array.isArray(scope) && scope.length > 0 && scope.length <= COORDINATOR_CAPS.looks_after) {
-      const ids: string[] = [];
-      for (const id of scope) {
-        const clean = typeof id === "string" ? cleanLine(id, COORDINATOR_CAPS.project + 1) : null;
-        if (!clean || textLength(clean) > COORDINATOR_CAPS.project) return { field: "looks_after", message: `looks_after: "all", or up to ${COORDINATOR_CAPS.looks_after} project ids.` };
-        if (!ids.includes(clean)) ids.push(clean);
-      }
-      patch.looks_after = ids;
-    } else return { field: "looks_after", message: `looks_after: "all", or up to ${COORDINATOR_CAPS.looks_after} project ids.` };
+    const ids = scope === "all" ? scope : projectIdsOf(scope);
+    if (!ids || ids.length === 0) return { field: "looks_after", message: `looks_after: "all", or up to ${COORDINATOR_CAPS.looks_after} project ids.` };
+    patch.looks_after = ids;
+  }
+  if ("opens" in raw) {
+    const ids = projectIdsOf(raw.opens);
+    if (!ids) return { field: "opens", message: `opens: up to ${COORDINATOR_CAPS.looks_after} project ids.` };
+    patch.opens = ids;
   }
   return patch;
 }
+
+/** Project ids, cleaned, each once; null when one is not an id or there are too many. */
+function projectIdsOf(value: unknown): string[] | null {
+  if (!Array.isArray(value) || value.length > COORDINATOR_CAPS.looks_after) return null;
+  const ids: string[] = [];
+  for (const id of value) {
+    const clean = typeof id === "string" ? cleanLine(id, COORDINATOR_CAPS.project + 1) : null;
+    if (!clean || textLength(clean) > COORDINATOR_CAPS.project) return null;
+    if (!ids.includes(clean)) ids.push(clean);
+  }
+  return ids;
+}
+
+/** The projects whose files a coordinator opens: the ones ticked, whether or not it looks after every project. */
+export const coordinatorOpens = (settings: Pick<InboxCoordinatorSettings, "looks_after" | "opens">): readonly string[] =>
+  settings.looks_after === "all" ? settings.opens : settings.looks_after;
 
 export const isFieldRefusal = (value: unknown): value is CoordinatorFieldRefusal =>
   !!value && typeof value === "object" && typeof (value as CoordinatorFieldRefusal).field === "string" && typeof (value as CoordinatorFieldRefusal).message === "string";
