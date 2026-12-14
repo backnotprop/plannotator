@@ -22,6 +22,7 @@ export const SIDE_COMMANDS: readonly { name: string; description: string }[] = [
 
 /** A Send of `/side …` where this thread has no Side at all (the phone layout, a linked computer's thread, Ask off). */
 export const NO_SIDE_HERE = "The side chat isn't available here";
+const SKILL_LIST_WAIT_MS = 3_000;
 
 /** The command a reply starts with (`/side`, `/BTW`: any case), by its name; null for any other reply. */
 function commandOf(reply: string): { name: string; words: string } | null {
@@ -80,7 +81,11 @@ export function useSideCommand(options: SideCommandOptions) {
     if (taking.current) return true;
     taking.current = true;
     // The person's own skills, read if they were not yet: one of theirs by the name is a reply like any other.
-    const skills = await fetchSkillCatalog().catch(() => getCachedSkillCatalog());
+    // A list that never answers must not hold Send: the cached one decides after a short wait.
+    const skills = await Promise.race([
+      fetchSkillCatalog().catch(() => getCachedSkillCatalog()),
+      new Promise<ReturnType<typeof getCachedSkillCatalog>>((done) => setTimeout(() => done(getCachedSkillCatalog()), SKILL_LIST_WAIT_MS)),
+    ]);
     taking.current = false;
     const { options: o, button: side } = live.current;
     const words = sideCommandWords(reply, (name) => skills.some((skill) => skill.name === name && o.filter(skill)));
