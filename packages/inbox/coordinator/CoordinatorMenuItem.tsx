@@ -3,13 +3,14 @@
  * this a coordinator" on a thread that can be one (this computer's, with an agent in it: one the Inbox launched, a
  * session the person wrote to or an agent's own thread; not a routine's run or a Swarm copy; not held by a coordinator:
  * packages/shared/inbox/coordinator.ts `chatRefusal`, `makeRefusal`), and
- * "Instructions and setup" (its page) and "Stop coordinator" (stopCoordinator.ts) on a live coordinator's chat.
+ * "Instructions and setup" (its page), "Switch agent…" (the page with its Agent menu open) and "Stop coordinator" (stopCoordinator.ts) on a live coordinator's chat.
  */
 import { Menu } from '@base-ui/react/menu';
 import { inboxHolderOf, inboxRemovedFrom, type InboxThread } from '@plannotator/core/inbox-types';
 import { chatRefusal, makeRefusal } from '../../shared/inbox/coordinator';
 import { Icon } from '../icons';
 import { machineOf } from '../inboxUrl';
+import { openAgentMenu, SWITCH_AGENT } from './coordinatorAgentAsk';
 import { openCoordinatorPage } from './coordinatorPageOpen';
 import { coordinatorOfChat, coordinatorWrites, useCoordinators } from './coordinatorStore';
 import { STOP_COORDINATOR, stopCoordinator } from './stopCoordinator';
@@ -47,6 +48,12 @@ export function CoordinatorMenuItem({ thread }: { thread: Pick<InboxThread, 'thr
         <Icon name="layers" size={15} />
         {label}
       </Menu.Item>
+      {mine && (
+        <Menu.Item className="ib-pmi" label={SWITCH_AGENT} onClick={() => openAgentMenu(thread.thread_id)} data-coordinator-item="switch">
+          <Icon name="swap" size={15} />
+          {SWITCH_AGENT}
+        </Menu.Item>
+      )}
       {mine && (
         <Menu.Item className="ib-pmi" label={STOP_COORDINATOR} onClick={() => void stopCoordinator(mine)} data-coordinator-item="stop">
           <Icon name="stop" size={15} />

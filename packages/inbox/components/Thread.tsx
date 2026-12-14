@@ -11,7 +11,7 @@ import { noteReviews } from '../contextNotes/model';
 import { INBOX_PERMISSION_FULL, isInboxPermissionSession } from '@plannotator/core/inbox-permission';
 import { inboxLaunchedSession } from '@plannotator/core/inbox-run-line';
 import { ThreadTagLine } from './ThreadTagLine';
-import { INBOX_ASSISTANT_WAITING_HOST, INBOX_UPLOAD_MAX_BYTES, inboxActionInDraft, inboxActionPersonMark, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxLaunchStops, inboxPersonAnsweredSince, inboxSavedResume, inboxSessionlessSend, inboxTagsOnly, isInboxAssistantRelay, isInboxNote, isInboxT3WaitReason, type InboxAnnotationRecord, type InboxAttachmentState, type InboxDraftFile, type InboxInlineImage, type InboxMessageWire, type InboxQuestion, type InboxReplyDraft, type InboxThread, type InboxUpload } from '@plannotator/core/inbox-types';
+import { INBOX_ASSISTANT_WAITING_HOST, INBOX_UPLOAD_MAX_BYTES, inboxActionInDraft, inboxActionPersonMark, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxLaunchStops, inboxPersonAnsweredSince, inboxSessionlessSend, inboxTagsOnly, isInboxAssistantRelay, isInboxNote, isInboxT3WaitReason, type InboxAnnotationRecord, type InboxAttachmentState, type InboxDraftFile, type InboxInlineImage, type InboxMessageWire, type InboxQuestion, type InboxReplyDraft, type InboxThread, type InboxUpload } from '@plannotator/core/inbox-types';
 import { isQuestionAnswerEmpty, type QuestionAnswer } from '@plannotator/core/question-block';
 import { SentBy, StartedBy } from './StartedBy';
 import { earlierRunsLabel, RunDivider, runFolds, ScheduledFoot } from '../scheduled/thread';
@@ -137,7 +137,7 @@ import {
   useEndedSessions, type RouteState
 } from './ReplyRoute';
 import { ReaskNote } from './ReaskNote';
-import { CombineLeftNote, ShipNote, TidyNote } from './Tidy';
+import { CombineLeftNote } from './Tidy';
 import { reaskedIn, reaskNoteAgent, reaskOffered, reaskTargets, reaskTooltip } from '../reask';
 import { ChangedNotice, StaleGuard, replacedBy, replacementOf, type JumpTarget } from './ReplacedQuestion';
 import { ReplyBox } from './reply/ReplyBox';
@@ -223,6 +223,7 @@ import { carriedFile, FilePanePending, fileNamedIn } from '../thread/filePending
 import { FOLD_STEP, isSuperseded, NO_ANNOTATIONS, NO_QUESTIONS, NO_IDS, NO_OUTBOX, NO_SENT_ANSWERS, askingSessionOf, commentTags, emptyAnswerFor, isOtherAgent, isScriptPost, moveMessageFocus, newBelow, otherSendSessions, reducedMotion, replyKeyOf, reviewOutcomesOf, SCRIPT_AUTHOR_NAME, spanWords, stillHidden, threadAskerName, topVisibleMessage, type FoldState } from '../thread/helpers';
 import { ThreadTickRail } from '../parts/ThreadTickRail';
 import { isPermissionPrompt, permissionAnswerReplies, withoutUndrawnNotes } from '../thread/drawnMessages';
+import { isQuietNote, QuietNote } from '../parts/QuietNote'; import { isOthersPrompt, launchedAtOf } from '../thread/switchNotes';
 import { NO_SKILLS_HINT_MS, SHOW_NEW_MESSAGE_BUTTON, SIDE_COMMAND_DESCRIPTION, SIDE_COMMAND_NAME, THREAD_GONE_TEXT, useCanvasReply } from '../thread/replyBox';
 import { AckPill } from '../parts/AckPill';
 import { ThreadBarTitle } from '../thread/ThreadBarTitle';
@@ -269,10 +270,10 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
   const addresseeName = (host: string, session?: string | null) => (isInboxCloudHost(host) && cloudName ? cloudName : addressedHostName(host, session, thread.messages));
   const asker = startedTo ? addresseeName(startedTo.host, startedTo.session) : threadAskerName(thread.messages);
   // Launch: the person started this agent from New message, or a reply started a new session (packages/server/inbox-launch.ts). A saved reply's Resume not taken yet is no launch here: the saved line speaks for it.
-  const launchedAt = [...thread.messages].reverse().find((m) => !!m.launch && !inboxSavedResume(m.launch)) ?? root;
-  const launched = launchedAt.launch ?? null;
+  const { launchedAt, switched, otherPrompts } = launchedAtOf(thread.messages);
+  const [launched, startedAs] = [launchedAt.launch ?? null, (switched ? root : launchedAt).launch ?? null]; // startedAs: the top line's; a coordinator given to another agent says that further down
   // Launch is on for this thread (a launched thread whose read carries a run line).
-  const launchOn = !!launched && runLine !== undefined;
+  const launchOn = !!launched && runLine !== undefined, promptsOn = launchOn || (!launched && otherPrompts.size > 0);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
   const htmlArmed = useThreadArmed(thread.thread_id);
@@ -3412,10 +3413,10 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
   // A launched session's permission prompts (with launch on): each is its own card (PermissionCard), the
   // reply that carried its answer is not shown (the card says it), nor the follow-up that withdrew one
   // (the card says that too). While the session waits on one, the card's header is the run line. The tick rail reads the same rule (thread/drawnMessages.ts).
-  const isPermMessage = (m: InboxMessageWire) => isPermissionPrompt(m, launchOn);
+  const isPermMessage = (m: InboxMessageWire) => isPermissionPrompt(m, promptsOn);
   const permMessages = thread.messages.filter(isPermMessage);
   const permAnswerReplies = permissionAnswerReplies(permMessages);
-  const permWaiting = permMessages.some((m) => (m.questions ?? []).some((q) => q.state === 'open' || q.state === 'picked'));
+  const permWaiting = permMessages.some((m) => !isOthersPrompt(m, otherPrompts) && (m.questions ?? []).some((q) => q.state === 'open' || q.state === 'picked'));
   const runInCard = permWaiting && runLine?.state === 'waiting_answer';
   const newestId = thread.messages.at(-1)?.id ?? null;
   // A card arrived after the open only when the open's first fresh read did not have it (PermissionCard `arrived`).
@@ -4396,7 +4397,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
   /** Who wrote a message, as the thread names them (thread/speaker.ts): its heads and bodies, and the questions view's. */
   const speakerOf = (m: InboxMessageWire) => authors.speakerOf(m, speakerNames, m.author.kind === 'agent' ? (labelOf(sessionLabels, m.author.session) ?? null) : null);
   const sendStrip = <SendStrip outbox={outbox} machine={machine} onDismiss={onDismissOutbox} sends={sendsDrawn} announced={announced} />;
-  const permCard = (message: InboxMessageWire) => <PermissionCard message={message} time={whenTime(message.created_at)} run={runLine ?? null} phone={phone} newest={message.id === newestId} arrived={arrivedAfterOpen(message.id)} followUp={permFollowUp(message)} terminal={launchMenu ? { open: openTerminal, copyAttach: launchMenu.copyAttach } : null} fullUsed={permFullUsed(message)} machine={machine} onChanged={onChanged} />;
+  const permCard = (message: InboxMessageWire) => <PermissionCard message={message} time={whenTime(message.created_at)} run={isOthersPrompt(message, otherPrompts) ? null : (runLine ?? null)} phone={phone} newest={message.id === newestId} arrived={arrivedAfterOpen(message.id)} followUp={permFollowUp(message)} terminal={launchMenu && !isOthersPrompt(message, otherPrompts) ? { open: openTerminal, copyAttach: launchMenu.copyAttach } : null} fullUsed={permFullUsed(message)} machine={machine} onChanged={onChanged} />;
 
   // The view's header: in the phone's bar, in a row below the bar elsewhere. Nothing until the thread's files
   // are known: before that "Links" would stand alone and then turn into the toggle.
@@ -4697,7 +4698,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
         data-session-labels={thread.messages.some((m) => m.author.kind === 'agent' && (labelOf(sessionLabels, m.author.session) || authors.modelOf(m))) ? '' : undefined}
       >
         {/* The tick rail, pinned inside the scroller so the wheel over it scrolls the thread (computers, no file open, not in Artifacts); a new one per thread. */}
-        {!fileOpen && !phone && !artifactsOn && <ThreadTickRail key={thread.thread_id} threadId={thread.thread_id} messages={thread.messages} bodyRef={bodyRef} onJump={jumpTo} launchOn={launchOn} hidden={hiddenEarlier} />}
+        {!fileOpen && !phone && !artifactsOn && <ThreadTickRail key={thread.thread_id} threadId={thread.thread_id} messages={thread.messages} bodyRef={bodyRef} onJump={jumpTo} launchOn={promptsOn} hidden={hiddenEarlier} />}
         {/* A focus target (the way back's fallback, a stacked thread), never a tab stop. Reactions on every message: one host. */}
         <MessageReactHost body={bodyRef} api={reactApi} copy={newestCopyHost} phone={phone} takeBackOf={(m) => acts.current.takeBackOf(m)} />
         {reviewView && <ReviewContextLine view={reviewView} thread={thread} onOpenGuide={onOpenGuide} />}
@@ -4712,7 +4713,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
         )}
         <ThreadMeta machine={machine} cardChip={cardChip} messages={thread.messages} />
         {notice}
-        {launched && !launched.adopted_session && <StartedBy launched={launched} root={thread.messages[0]} project={thread.project.name} />}
+        {startedAs && !startedAs.adopted_session && <StartedBy launched={startedAs} root={thread.messages[0]} project={thread.project.name} />}
         {confirmDelete && launched && (
           <LaunchDeleteConfirm
             launched={launched}
@@ -4732,7 +4733,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
             {launchError}
           </p>
         )}
-        {startedTo && !launched && (root.coordinator_note?.kind === 'send' ? <SentBy root={root} project={thread.project} /> : (
+        {startedTo && !startedAs && (root.coordinator_note?.kind === 'send' ? <SentBy root={root} project={thread.project} /> : (
           <div className="ib-tmeta" data-started-by="">
             <span>You started this thread</span>
             <span className="ib-tdot" aria-hidden="true" />
@@ -4840,9 +4841,8 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
             }
             return before;
           }
-          // A Tidy note, or Ship's note to the shipping agent: one quiet line in place of the message, never "You".
-          if (message.tidy || message.ship_note) {
-            before.push(message.ship_note ? <ShipNote key={message.id} kind={message.ship_note.kind} agent={message.to ? toName(message, message.to) : 'the agent'} time={time} fullWhen={fullWhen} /> : <TidyNote key={message.id} run={message.tidy!.id} agent={message.to ? toName(message, message.to) : 'the agent'} time={time} fullWhen={fullWhen} />);
+          if (isQuietNote(message)) { // the Inbox's own note: one quiet line in place of the message, never "You"
+            before.push(<QuietNote key={message.id} message={message} agent={message.to ? toName(message, message.to) : 'the agent'}>{message === last && shownRun && !runInCard && <RunLine run={shownRun} canOpen={!!openTerminal} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => onRunChanged?.()} />}</QuietNote>);
             return before;
           }
           if (message.scheduled_run) {
