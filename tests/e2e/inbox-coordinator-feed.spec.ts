@@ -573,7 +573,7 @@ test('the coordinator stays in the header through streamed steps and completion'
   await expect(foot.locator('.ib-work-current')).toHaveText('Reading index.html', { timeout: 30_000 });
   const streaming = await geometry(pane);
   expect(streaming.face.visible).toBe(true);
-  await expect(foot.locator('.ib-work-meta')).toContainText('5 actions');
+  await expect(foot.locator('.ib-work-meta')).toHaveText(/^\d+ (s|min)$/);
   await expectStopInBox(pane);
   await expect(page.locator('[data-agents-section]').getByText('Release desk')).toHaveCount(0);
   if (shots) await page.screenshot({ path: join(shots, 'lines-desktop-light.png') });
@@ -594,7 +594,7 @@ test('the coordinator stays in the header through streamed steps and completion'
 
   fake.configure({ steps: STEPS, hold: true, open: ['more'], answer: 'The changelog and download page are ready.' });
   await expect(foot.locator('.ib-work-current')).toHaveText('Thinking', { timeout: 30_000 });
-  await expect(foot.locator('.ib-work-meta')).toContainText('7 actions');
+  await expect(foot.locator('.ib-work-meta')).toHaveText(/^\d+ (s|min)$/);
   expect(await geometry(pane)).toEqual(streaming);
   await page.waitForTimeout(shots ? 4000 : 0);
   fake.configure({ steps: STEPS, hold: false, open: ['more'], answer: 'The changelog and download page are ready.' });
