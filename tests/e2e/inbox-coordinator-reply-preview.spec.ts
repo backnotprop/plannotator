@@ -194,18 +194,14 @@ for (const phone of [false, true]) {
       // Put the reply far enough below its original to need Back.
       for (let i = 0; i < 32; i++) await write(`Check ${i + 1} passed.`, thread);
       await write('The signed build is now live.', ids[0]);
-      const last = pane.locator('article').filter({ hasText: 'The signed build is now live.' });
+      const last = pane.locator('[data-message-article]').filter({ hasText: 'The signed build is now live.' });
       const link = last.locator('[data-sent-quote]');
       await link.scrollIntoViewIfNeeded({ timeout: 30_000 });
-      const stats = async () => console.log("preview jump", phone, await pane.evaluate(el => {
-        const body = el.querySelector('.ib-pbody')!;
-        return {scroll:body.scrollTop, height:body.scrollHeight, view:body.clientHeight, pill:el.querySelector('[data-new-pill]')?.outerHTML?.slice(0,240), last:el.querySelector('article:last-of-type')?.getBoundingClientRect().top, active: document.activeElement?.outerHTML.slice(0,115)};
-      }));
-      await stats();
       await link.click();
       await expect(pane.locator(`[data-message-article="${ids[0]}"]`)).toBeFocused();
-      await pane.getByRole('button', { name: 'Back to where you were' }).click({ timeout: 8_000 }).catch(async err => { await stats(); throw err; });
-      await expect(last).toBeInViewport();
+      await pane.getByRole('button', { name: 'Back to where you were' }).click({ timeout: 8_000 });
+      await expect(link).toBeInViewport();
+      await expect(link).toBeFocused();
     } finally {
       await view.close();
       await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, owner);
