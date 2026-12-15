@@ -24,10 +24,10 @@ export interface BoatAccount {
   remove(id: string): Promise<void>;
 }
 
-async function call(f: BoatFetch, key: string, method: string, path: string, body?: unknown): Promise<any> {
+async function call(f: BoatFetch, key: string, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<any> {
   const res = await f(`${API}${path}`, {
     method,
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", "User-Agent": "plannotator-inbox" },
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", "User-Agent": "plannotator-inbox", ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const json = await res.json().catch(() => null);
@@ -57,8 +57,9 @@ export function boatAccount(key: string, f: BoatFetch = fetch, wait = (ms: numbe
       await this.remove(id).catch(() => {});
       throw new Error("boat: the machine took too long to start.");
     },
+    // boat deletes only with the id repeated in this header.
     async remove(id) {
-      await call(f, key, "DELETE", `/sandboxes/${id}`);
+      await call(f, key, "DELETE", `/sandboxes/${id}`, undefined, { "X-Ascii-Confirm-Delete": id });
     },
   };
 }
