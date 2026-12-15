@@ -100,8 +100,10 @@ function galleryPage(names: readonly string[]): string {
     '<style>',
     ':root { color-scheme: light dark; font: 14px/1.4 system-ui, sans-serif; }',
     'body { margin: 0; padding: 12px; }',
-    '.bar { position: sticky; top: 0; z-index: 1; display: flex; gap: 10px; align-items: center; padding: 8px 0 10px; background: Canvas; }',
-    '.bar b { margin-right: auto; }',
+    // The title takes its own line when the frame is narrow; the count and buttons never break inside.
+    '.bar { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 8px 0 10px; background: Canvas; }',
+    '.bar b { flex: 1 1 14em; }',
+    '.bar span, .bar button { white-space: nowrap; }',
     'button { font: inherit; padding: 6px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, CanvasText 25%, transparent); background: Canvas; color: CanvasText; }',
     'button.send { background: #2563eb; color: white; border-color: #2563eb; }',
     '.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }',
@@ -218,6 +220,12 @@ test('100 attached pictures draw by name as they come near, never another messag
     await expect(frame.locator('#out')).toHaveText(/ghost/);
     await expect(frame.locator('#out')).toHaveText(/foreign/);
     expect(await frame.evaluate(() => ['ghost', 'foreign'].map((id) => (document.getElementById(id) as HTMLImageElement).getAttribute('src')))).toEqual(['harbor-999.png', 'other-001.png']);
+    // The pictures the page draws are not laid out again under it: the attachments line waits closed.
+    const message = page.locator(`[data-message-id="${world.gallery}"]`).first();
+    const filesLine = message.locator('[data-page-drawn-fold]');
+    await expect(filesLine).toHaveAttribute('aria-expanded', 'false');
+    await expect(filesLine).toContainText(`${COUNT} attachments`);
+    expect(await message.locator('.ib-attachments .ib-att-t').count()).toBe(0);
 
     // Full screen: the page scrolls itself; every picture loads as it comes near.
     await page.locator(`[data-message-id="${world.gallery}"] [data-html-embed-full]`).first().click();
@@ -258,6 +266,11 @@ test('100 attached pictures draw by name as they come near, never another messag
     await row.getByRole('button', { name: 'Show all' }).click();
     await expect(row).toContainText(NAMES[COUNT - 1]!);
     await expect(row).not.toContainText('and 97 more');
+    // The reply sits right under the closed line, no cards between; one press lays all 100 out.
+    expect((await row.boundingBox())!.y - (await filesLine.boundingBox())!.y).toBeLessThan(300);
+    await filesLine.click();
+    await expect(filesLine).toHaveAttribute('aria-expanded', 'true');
+    await expect(message.locator('.ib-attachments .ib-att-t')).toHaveCount(COUNT);
   } finally {
     await context.close();
     await world.close();
@@ -310,6 +323,10 @@ test('with the switch off the page gets none of it: no guard, no pictures, nothi
     await page.waitForTimeout(1000);
     expect(await frame.evaluate(() => typeof (window as unknown as { plannotator?: unknown }).plannotator)).toBe('undefined');
     expect(await frame.evaluate(() => [...document.querySelectorAll('img')].filter((i) => i.src.startsWith('blob:') || i.src.startsWith('data:')).length)).toBe(0);
+    // Today's layout: every file laid out under the message, no fold.
+    const message = page.locator(`[data-message-id="${world.gallery}"]`).first();
+    await expect(message.locator('.ib-attachments .ib-att-t')).toHaveCount(4);
+    expect(await message.locator('[data-page-drawn-fold]').count()).toBe(0);
   } finally {
     await context.close();
     await world.close();
@@ -343,11 +360,22 @@ test('the example, for the owner: picks made, the row sent, the row opened, at 1
         const more = page.locator('[data-page-actions-more]').last();
         await expect(more).toBeVisible({ timeout: 15_000 });
         await more.scrollIntoViewIfNeeded();
+        // The closed attachments line and the reply under it, together on screen.
+        await expect(page.locator(`[data-message-id="${world.gallery}"] [data-page-drawn-fold]`).first()).toBeInViewport();
+        await more.hover();
         await shot(page, `${width}-${scheme}-2-row`);
         await more.click();
         await expect(more).toHaveText(/Show less/);
         await page.locator('[data-page-actions]').last().scrollIntoViewIfNeeded();
         await shot(page, `${width}-${scheme}-3-opened`);
+        if (width === 390 && scheme === 'light') {
+          const filesLine = page.locator(`[data-message-id="${world.gallery}"] [data-page-drawn-fold]`).first();
+          await filesLine.click();
+          await expect(filesLine).toHaveAttribute('aria-expanded', 'true');
+          await filesLine.scrollIntoViewIfNeeded();
+          await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+          await shot(page, `${width}-${scheme}-4-files-opened`);
+        }
         await context.close();
       } finally {
         await world.close();

@@ -1626,6 +1626,8 @@ button.ib-band:is(:hover, [data-menu]) { background: var(--ib-band-hover-s, var(
 /* The body lines up with the head row's name: the 24 px mark and its 10 px gap (inbox-polish, item 5). */
 .ib-msg { padding-left: 34px; }
 .ib-attach-h { font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); margin: 16px 0 8px; display: flex; align-items: center; gap: 6px; }
+.ib-attach-h.ib-attach-fold { padding: 2px 0; background: none; border: 0; cursor: pointer; font: inherit; font-size: var(--ib-fs-12-5, 12.5px); }
+.ib-attach-h.ib-attach-fold:hover, .ib-attach-h.ib-attach-fold:focus-visible { color: var(--foreground); }
 .ib-atts { display: flex; flex-wrap: wrap; gap: 8px; }
 .ib-atts.ib-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); }
 .ib-atts.ib-tiles .ib-att-t { min-width: 0; }

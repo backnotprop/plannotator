@@ -5049,7 +5049,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
                     onOpenAs={phone || fileStacked ? undefined : openFromMessage}
                     openId={file && !full && !phone && !fileStacked ? file.id : null}
                     openIn={openIn} pinOf={(a) => ({ threadId: thread.thread_id, key: openArtifactKey(artifactList, a.id) })}
-                    newestId={newestFileId} newestKeycap={!file}
+                    newestId={newestFileId} newestKeycap={!file} pageOf={isAgent ? message : undefined}
                   />
                 )}
                 </>)}
