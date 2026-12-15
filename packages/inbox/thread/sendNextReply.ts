@@ -75,10 +75,10 @@ export function sendNextReply(next: NextReply) {
   let active = false;
   let sent = 0;
   let prepared = false;
-  function submit() {
+  function submit(retry = false) {
     if (active) return;
     active = true;
-    drawing.failure();
+    if (retry) drawing.failure();
     void queueReply(shown.thread_id, async () => {
       let release: (() => void) | null = null;
       try {
@@ -111,11 +111,11 @@ export function sendNextReply(next: NextReply) {
         if (sent === requests.length || (!refused && await replyLanded(shown.thread_id, preview.key) === 'yes')) {
           uploadsWent(uploads.map(f => f.upload_id));
           drawing.went();
-          void next.onChanged().finally(drawing.read);
+          void next.onChanged().then(drawing.read, drawing.read);
           return;
         }
         active = false;
-        drawing.failure({ line: sendFailure(cause).line, retry: submit, dismiss: drawing.stopped });
+        drawing.failure({ line: sendFailure(cause).line, retry: () => submit(true), dismiss: drawing.stopped });
       } finally {
         release?.();
       }

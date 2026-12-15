@@ -143,7 +143,8 @@ import { noteOpenIn, pendingReply, previewPicks, replyTiles } from '../thread/pe
 import { beginReply, carriedBy, replyFeed } from '../thread/replyQueue';
 import { nextEditor } from '../thread/sendNextReply';
 import { useSendsDrawn } from '../data/actions/sendDraw';
-import { FailedReply, SendStatus, SendStrip } from '../thread/SendStrip';
+import { FailedReply } from '../parts/SendingReply';
+import { SendStatus, SendStrip } from '../thread/SendStrip';
 import { ShipItFoot } from '../thread/ShipItFoot';
 import { ShipItPill } from '../thread/ShipItPill';
 import { pickComposerMode } from '../fullScreenComposer';

@@ -41,13 +41,3 @@ export function SendStrip({ outbox, machine, onDismiss, sends, announced }: Send
     </>
   );
 }
-
-export function FailedReply({ failure }: { failure: NonNullable<SendDrawn['failed']> }) {
-  return (
-    <div className="ib-delivered" data-send-failed="" role="alert">
-      <span>{failure.line}</span>
-      <button type="button" className="ib-sendnow" onClick={failure.retry}>Retry</button>
-      <button type="button" className="ib-mut" onClick={failure.dismiss}>Dismiss</button>
-    </div>
-  );
-}

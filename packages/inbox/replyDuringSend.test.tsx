@@ -3,7 +3,7 @@
  * - One press is one Send (the box's controller calls the pane's Send once), and Discard pressed while a Send is on its
  *   way does nothing: when that Send then fails, the words are still in the box and in its draft. The Draft line's
  *   Discard is disabled while it is out, and pressable again when it ends, gone or not.
- * - ⌘/Ctrl+Enter pressed while a Send is out is no press: a later click Send that lands draws no keyboard ring on the
+ * - ⌘/Ctrl+Enter with no new draft while a Send is out does nothing: a later click Send that lands draws no keyboard ring on the
  *   message (only a Send by ⌘/Ctrl+Enter does).
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
@@ -66,7 +66,7 @@ const chord = (el: HTMLElement) =>
 /** The keyboard ring a Send by ⌘/Ctrl+Enter leaves on the message it lands at (Thread.tsx `byChord`). */
 const sentRings = (el: HTMLElement) => el.querySelectorAll('[data-sent-focus]').length;
 
-test.skipIf(!hasDom)('⌘/Ctrl+Enter pressed while a Send is out is no press: when that Send fails and a click Send lands, no keyboard ring is drawn', async () => {
+test.skipIf(!hasDom)('⌘/Ctrl+Enter with no new draft while a Send is out does nothing: when that Send fails and a click Send lands, no keyboard ring is drawn', async () => {
   inbox.replyMode = 'hang';
   const el = await open();
   await pressSend(el);
@@ -565,25 +565,6 @@ test.skipIf(!hasDom)('a coordinator ignores the second click after a fast refusa
   expect(replyPosts).toHaveLength(2);
 });
 
-test.skipIf(!hasDom)('Reply during a coordinator Send keeps the new quote even before the person begins typing', async () => {
-  const release = holdReplies();
-  const el = await mount(false, true);
-  const line = () => el.querySelector('.ib-rbox [data-reply-quote]')?.getAttribute('data-reply-quote');
-  try {
-    await pressSend(el);
-    act(() => el.querySelector<HTMLButtonElement>(`[data-message-reply="${ASKED}"]`)!.click());
-    expect(line()).toBe(ASKED);
-  } finally {
-    release();
-  }
-  await until(() => !sendingNow(el), LIMIT * 6);
-  await settle(3);
-  expect(line()).toBe(ASKED);
-  expect(state(el).words).toBe('');
-  act(() => el.querySelector<HTMLButtonElement>('[data-reply-quote-remove]')!.click());
-  expect(line()).toBeUndefined();
-});
-
 for (const chat of [true, false]) {
   test.skipIf(!hasDom)(`five replies while the first is on its way, one refused in the middle (${chat ? 'chat' : 'ordinary'})`, async () => {
     const requests: { words: string; quote?: { of: string }; uploads?: string[] }[] = [];
@@ -658,4 +639,44 @@ test.skipIf(!hasDom)('a newly picked answer rides only the reply pressed with it
   expect(replyPosts.map(p => [p.words, p.revisions])).toEqual([
     [WORDS, []], ['Start there.', [1]], ['Then check the logs.', []],
   ]);
+});
+
+test.skipIf(!hasDom)('two new drafts with identical words are two replies, even if the first Send is refused', async () => {
+  const release = holdReplies();
+  inbox.replyModes = ['refuse-4xx', 'ok', 'ok'];
+  const el = await mount(false, true);
+  try {
+    await pressSend(el);
+    for (let i = 0; i < 2; i++) {
+      type(el, 'Again');
+      const send = el.querySelector<HTMLButtonElement>('[data-reply-send]')!;
+      act(() => { send.click(); send.click(); });
+      expect(state(el).words).toBe('');
+    }
+  } finally {
+    release();
+  }
+  await until(() => stored.size === 2 && !sendingNow(el), LIMIT * 6);
+  expect(replyPosts.map(p => p.words)).toEqual([WORDS, 'Again', 'Again']);
+  expect(new Set(replyPosts.map(p => p.key)).size).toBe(3);
+  expect(state(el).words).toBe(WORDS);
+});
+
+test.skipIf(!hasDom)('Reply during a coordinator Send keeps the new quote even before the person begins typing', async () => {
+  const release = holdReplies();
+  const el = await mount(false, true);
+  const line = () => el.querySelector('.ib-rbox [data-reply-quote]')?.getAttribute('data-reply-quote');
+  try {
+    await pressSend(el);
+    act(() => el.querySelector<HTMLButtonElement>(`[data-message-reply="${ASKED}"]`)!.click());
+    expect(line()).toBe(ASKED);
+  } finally {
+    release();
+  }
+  await until(() => !sendingNow(el), LIMIT * 6);
+  await settle(3);
+  expect(line()).toBe(ASKED);
+  expect(state(el).words).toBe('');
+  act(() => el.querySelector<HTMLButtonElement>('[data-reply-quote-remove]')!.click());
+  expect(line()).toBeUndefined();
 });
