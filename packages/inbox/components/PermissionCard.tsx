@@ -450,7 +450,8 @@ export function PermissionCard({
     const picked: QuestionAnswer = { v: 1, key: q.key, kind: 'single', prompt: q.prompt, selected: label ? [label] : [], ...(reason ? { other: reason } : {}) };
     const revisionIn = (saved: unknown) => ((saved as { questions?: InboxQuestion[] } | null)?.questions ?? []).find((x) => x.key === q.key)?.revision ?? q.revision;
     const reply = async (revision: number) => {
-      await inboxApi.reply(message.id, { idempotency_key: newUuid(), words: '', questions: [{ key: q.key, revision }] });
+      const result = await inboxApi.reply(message.id, { idempotency_key: newUuid(), words: '', questions: [{ key: q.key, revision }] });
+      if (result.held) throw new InboxHeldError(result.held, null);
       if (label === INBOX_PERMISSION_TERMINAL) showDialog();
       await onChanged();
     };
