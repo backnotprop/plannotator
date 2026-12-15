@@ -152,11 +152,19 @@ export const coordinatorName = (coordinator: InboxCoordinator, chat: { thread_na
 
 /**
  * The name of the coordinator whose chat this thread is (as its header says it), or null when it is no coordinator's
- * chat. The reply box says "Message <name>" with it.
+ * chat. Only a new name draws the caller again, never another change of the record.
  */
 export function useCoordinatorChatName(thread: { thread_id: string; thread_name?: string | null; subject?: string | null } | null | undefined): string | null {
-  const coordinator = coordinatorOfChat(useCoordinators(), thread?.thread_id);
-  return coordinator ? coordinatorName(coordinator, thread) || null : null;
+  const name = () => {
+    const coordinator = coordinatorOfChat(state, thread?.thread_id);
+    return coordinator ? coordinatorName(coordinator, thread) || null : null;
+  };
+  return useSyncExternalStore(subscribe, name, () => null);
+}
+
+/** The session of the coordinator's own agent in this chat, or null (no coordinator's chat, or not said). */
+export function useCoordinatorChatSession(threadId: string | null | undefined): string | null {
+  return useSyncExternalStore(subscribe, () => coordinatorOfChat(state, threadId)?.chat_agent?.session ?? null, () => null);
 }
 
 /** Subscribe the window to a change of layout only, never to every status update. */

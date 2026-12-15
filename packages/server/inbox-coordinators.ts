@@ -61,8 +61,10 @@ export interface InboxCoordinatorStore {
   // The person's parts (the window's routes). Refused for an ended coordinator (`coordinator_ended`).
   /** The person's instructions; null or blank clears them. The text is cleaned; past `COORDINATOR_CAPS.instructions` it is refused (`validation_error`). */
   setInstructions(id: string, text: string | null, now?: Date): InboxCoordinator;
-  /** Its own name; null: its chat's thread name names it again (the person renamed the chat). */
-  setName(id: string, name: string | null): InboxCoordinator;
+  /** The person's name for it (Rename coordinator…). Checked by the caller; never an agent's. */
+  setName(id: string, name: string): InboxCoordinator;
+  /** The live coordinator whose chat is this thread: its id and own name. Nothing is copied, so every thread write may ask. */
+  chat(threadId: string): { id: string; name: string | null } | null;
   /** Changes the named settings (checked by the caller: `settingsPatchOf`); answers them whole. */
   setSettings(id: string, patch: Partial<InboxCoordinatorSettings>): InboxCoordinator;
   /** The Tot the person picked for its face; null goes back to the automatic one. Checked by the caller (`isCoordinatorTot`). */
@@ -437,6 +439,10 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    chat(threadId) {
+      const c = load().find((one) => !one.ended_at && one.thread_id === threadId);
+      return c ? { id: c.id, name: c.name } : null;
     },
     setName(id, name) {
       const c = live(id);

@@ -239,7 +239,7 @@ import { ReviewContextLine } from '../thread/ReviewContextLine';
 import { inboxThreadMentions, replyWordsWithMentions, useMentionBoxOpener } from '../threadMentions';
 import { labelledAuthorName } from '../parts/AuthorName';
 import { MessageBody } from '../parts/MessageBody/MessageBody';
-import { useCoordinatorChatName } from '../coordinator/coordinatorStore';
+import { useCoordinatorReplyNames } from '../coordinator/coordinatorReplyNames';
 
 export { AckPill, MessageBody, routeSendAnnotations, sendTargetsOf, type SendTarget };
 
@@ -1126,8 +1126,6 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
   const { sendMode, handingTo, handedOff, replyName } = replyHandoff(thread, taggedIds, tagOpts, tagMode);
   /** Whom the box's words go to: the hand-off's agent, else the session of the message they answer (wordsMessage). */
   const replyTo = replyName ?? recipientName(wordsMessage(thread));
-  // A coordinator's chat: the box says "Message <its name>" (the name its header shows), unless the words go elsewhere.
-  const coordinatorTitle = useCoordinatorChatName(coordinatorChat ? thread : null);
   // The agent that wrote last after the archive (the archived came-back note): named as a reply to it would be.
   const cameBackName = cameBack ? recipientName(thread.messages.filter((m) => m.author.kind === 'agent' && afterArchive(m)).at(-1)) : asker;
   // The same agents in a file comment's composer (markdown, text and HTML files): a tag there sends the
@@ -1207,7 +1205,8 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
   });
   const rcptNames = namesList(rcptChosen.map((r) => r.label));
   /** Whom the box's words go to, named: the pill's names where it shows, else as before (the field's name, full screen's card). */
-  const replyToNames = pillActive && rcptNames ? rcptNames : replyTo;
+  const coordinatorReply = useCoordinatorReplyNames(coordinatorChat ? thread : null, pillActive ? rcptChosen : [], replyName, rcptDefault); // a coordinator's chat: "Message <its name>"
+  const replyToNames = coordinatorReply ?? (pillActive && rcptNames ? rcptNames : replyTo);
   useEffect(() => {
     setRcptGone(new Map());
     rcptAsked.current = false;
@@ -3804,7 +3803,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
           threadId: thread.thread_id,
           phone,
           reply: {
-            to: replyTo,
+            to: coordinatorReply ?? replyTo,
             value: box.open ? '' : (replyDraft.conflict ?? replyDraft.unsaved ?? replyDraft.draft?.body ?? ''),
             words: box.open ? replyText : undefined, hasWords,
             onChange: (text) => changeReply(text, true),
@@ -4472,7 +4471,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
               onDiscard: discardMine,
             },
       changedNotice: staleQuestions.length > 0 && <ChangedNotice questions={staleQuestions} thread={thread} onJump={jumpTo} />,
-      quote, quotedMessage, onRemoveQuote: removeQuote, scrollRef: replyScrollRef, replyToNames, placeholder: coordinatorTitle && !replyName ? `Message ${coordinatorTitle}` : 'Write a reply. Type / for a skill',
+      quote, quotedMessage, onRemoveQuote: removeQuote, scrollRef: replyScrollRef, replyToNames, placeholder: coordinatorReply ? `Message ${coordinatorReply}` : 'Write a reply. Type / for a skill',
       askerNoteId: showAskerNote ? noteId : null, tags: composerTags, onShowFiles: showReplyFiles, onCanvas: onOpenCanvas, draftAnswers, draftActions, replySkip, dropped: dropped.length,
       comments: takesAnnotations ? { props: commentsListProps, list: commentsList, onList: setCommentsList } : null,
       replySummaryShown, chips: replyChips, fold: replyFold, onFold: setReplyFold, fitKey: replyFitKey, routeChoiceOpen: !!routeChoiceOpen, routeChoice, sendAria,

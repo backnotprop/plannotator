@@ -479,7 +479,7 @@ import { agentFailed, agentStopped } from "./inbox-coordinator-stop";
 import { createCoordinatorWatch, type CoordinatorWatch } from "./inbox-coordinator-watch";
 import { createCoordinatorRemind } from "./inbox-coordinator-remind";
 import { createCoordinatorAnswer } from "./inbox-coordinator-answer";
-import { coordinatorOfChat, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
+import { isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { coordinatorStartAgents } from "@plannotator/shared/inbox/coordinator-fields";
 import { createInboxShipStore } from "./inbox-ship-store";
 import { createInboxShipWatch, shipEndedWaiting } from "./inbox-ship-watch";
@@ -4000,7 +4000,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** Super Thread readers and the Inbox assistant's agent are woken through one queue (`superThreads.curateWakes`). */
   const readerWakesOn = () => superThreadsOn() || assistantOn();
   /** The message is in a live coordinator's chat, with the switch on (its replies keep no tags). Off: nothing is read. */
-  const inCoordinatorChat = (messageId: string) => coordinatorOn() && coordinatorOfChat(coordinators.list(), store.message(messageId)?.thread_id ?? "") !== null;
+  const inCoordinatorChat = (messageId: string) => coordinatorOn() && coordinators.chat(store.message(messageId)?.thread_id ?? "") !== null;
   /**
    * The Board (approval "inbox-board", 2026-10-26): on only when the person
    * turned it on (config.json `inboxBoard`), and only in a build that has the
@@ -6755,9 +6755,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const notRunning = coordinators.list().flatMap((c) => (c.ended_at ? [] : [`${c.id}=${JSON.stringify(coordinatorWatch?.notRunning(c.id) ?? null)}`]));
       // And the agent a coordinator is being given to, while it starts (inbox-coordinator-switch.ts `switching`).
       const switching = coordinators.list().flatMap((c) => (c.ended_at ? [] : [JSON.stringify(coordinatorSwitch?.switching(c) ?? null)]));
-      // And its chat's name, which the record's answer names it by: a Rename… of the chat shows at once.
-      const names = coordinators.list().flatMap((c) => (c.ended_at ? [] : [JSON.stringify(store.message(c.thread_id)?.thread_name ?? null)]));
-      const key = `${held.filter((id) => agentStopped(launch.threadRun(id))).sort().join(",")}|${held.filter((id) => agentFailed(launch.threadRun(id))).sort().join(",")}|${notRunning.join(",")}|${switching.join(",")}|${names.join(",")}`;
+      const key = `${held.filter((id) => agentStopped(launch.threadRun(id))).sort().join(",")}|${held.filter((id) => agentFailed(launch.threadRun(id))).sort().join(",")}|${notRunning.join(",")}|${switching.join(",")}`;
       if (key === heldStoppedKey) return;
       heldStoppedKey = key;
       for (const listener of heldStoppedListeners) listener();
@@ -7044,13 +7042,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   // Stop coordinator while a new agent starts: that start is cancelled (inbox-coordinator-switch.ts `settle`).
   const unsubscribeCoordinatorSwitch = coordinators.subscribe(() => coordinatorSwitch?.changed());
+  const coordinatorChatNames = new Map<string, string | null>();
   const unsubscribeCoordinatorWatch = store.subscribe((line) => {
-    // A coordinator chat's root written again (its Rename…, the person's or its agent's): the record's answer names it anew.
-    if (line.kind === "message" && line.record.id === line.record.thread_id && inCoordinatorChat(line.record.id)) {
-      // The person's Rename coordinator… names it from now on, over a name it was made with.
-      const named = coordinatorOfChat(coordinators.list(), line.record.id);
-      if (named?.name && line.record.named_by?.kind === "person" && line.record.thread_name && line.record.thread_name !== named.name) coordinators.setName(named.id, null);
-      heldStoppedSoon();
+    // A coordinator with no name of its own goes by its chat's thread name: the windows read it again when that moved.
+    if (line.kind === "message" && line.record.id === line.record.thread_id && coordinatorOn() && coordinators.chat(line.record.id)?.name === null) {
+      const name = line.record.thread_name ?? null;
+      if (coordinatorChatNames.get(line.record.id) !== name) {
+        coordinatorChatNames.set(line.record.id, name);
+        for (const listener of heldStoppedListeners) listener();
+      }
     }
     coordinatorWatch?.changed();
     coordinatorMadeNotes?.changed();
@@ -9999,7 +9999,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           return json(store.renameThreadByAgent(threadId, { ...(body.name !== undefined ? { name: body.name } : {}), ...(body.subject !== undefined ? { subject: body.subject } : {}), actor }));
         }
         if (typeof body.name !== "string") throw new InboxError("validation_error", "name: the thread's new name.", { field: "name" });
-        return json(store.renameThread(threadId, body.name));
+        const renamed = store.renameThread(threadId, body.name);
+        // The person's Rename coordinator…: its own name from now on, so what it sends its agents says it too.
+        const chat = coordinatorOn() ? coordinators.chat(threadId) : null;
+        if (chat && chat.name !== renamed.thread_name) coordinators.setName(chat.id, renamed.thread_name);
+        return json(renamed);
       }
 
       // Grid's look (inbox-grid-seen.ts): the lines a window showed the person, kept with this Inbox's threads. A
