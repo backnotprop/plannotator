@@ -21,7 +21,7 @@
  * the image), its tooltip showing Esc; Escape climbs one rung per press (a draft, typed words asked about, the drawer, Annotate, the
  * page's own Escape left to the page) and only then leaves full screen;
  * ⌘⇧X from the window and the page gathers and brings back; `]` keeps full
- * screen with the chip; N/M opens the peek; a changed file keeps its chip and
+ * screen with the chip; N/M opens the peek; a saved copy keeps its chip and
  * dots the corner control; on an iPhone the toolbar sits bottom right with
  * 44 px targets and gathers into a 44 px corner control.
  *
@@ -601,7 +601,7 @@ test('N/M opens the file peek under the toolbar; a pick goes there and full scre
   expect(world.errors).toEqual([]);
 });
 
-test('a file that changed since it was sent: the chip at the top left stays when the tools gather, the corner control carries an amber dot, ⋯ opens the version it sent', async () => {
+test('only the saved copy opened through ⋯ keeps a notice when the tools gather', async () => {
   const page = world.page;
   writeFileSync(join(world.project, 'docs', 'rollout.md'), PLAN.replace('Ship the step log', 'Hold the step log'));
   await page.goto(`${world.url}#thread=${world.threadId}`);
@@ -612,9 +612,14 @@ test('a file that changed since it was sent: the chip at the top left stays when
   await page.keyboard.press(']');
   await expect(pane()).toHaveAttribute('data-attachment-pane', world.ids['rollout.md']!);
   const changed = pane().locator('[data-full-view-changed]');
-  await expect(changed.locator('.ib-fvver-t')).toHaveText('Changed since sent');
+  await expect(changed).toHaveCount(0);
   await expect(pane().locator('.ib-docscroll')).toContainText('Hold the step log');
   await page.waitForTimeout(1800);
+  await bar().locator('[data-full-view-more]').click();
+  await page.locator('[data-full-view-version]').click();
+  await expect(changed.locator('.ib-fvver-t')).toHaveText('Showing the sent version');
+  await expect(pane().locator('.ib-docscroll')).toContainText('Ship the step log');
+  await expect(pane()).toHaveAttribute('data-full-view', '');
   await hide().click();
   await pointerAway();
   await expect(changed).toBeVisible();
@@ -622,11 +627,6 @@ test('a file that changed since it was sent: the chip at the top left stays when
   await expect(handle()).toHaveAccessibleName('Show tools, file changed since sent');
   await shot(page, 'markdown-changed-gathered', ['dark']);
   await handle().click();
-  await bar().locator('[data-full-view-more]').click();
-  await page.locator('[data-full-view-version]').click();
-  await expect(changed.locator('.ib-fvver-t')).toHaveText('Showing the sent version');
-  await expect(pane().locator('.ib-docscroll')).toContainText('Ship the step log');
-  await expect(pane()).toHaveAttribute('data-full-view', '');
 });
 
 test('on an iPhone (WebKit): the same mode, the toolbar bottom right with 44 px targets; » and ⌄ gather into a 44 px corner control; the count opens the sheet with the position; ‹ goes back', async () => {

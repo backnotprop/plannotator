@@ -27,14 +27,14 @@ import { basename, isAbsolute } from "node:path";
 import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorOpenedWhat, InboxCoordinatorSettings, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { ASK_KEY_ERROR, ASK_STATES, ASK_USAGE, isAskKey, isAskState, isAskThreads } from "@plannotator/shared/inbox/coordinator-asks";
 import { isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
-import { cleanLine, cleanLines, COORDINATOR_CAPS, COORDINATOR_PASS_STALE_MS, coordinatorLinked, coordinatorStartsWithNow, linkedProjectName, passOf, passRunning } from "@plannotator/shared/inbox/coordinator-fields";
+import { cleanLine, cleanLines, COORDINATOR_CAPS, COORDINATOR_PASS_STALE_MS, coordinatorLinked, linkedProjectName, passOf, passRunning } from "@plannotator/shared/inbox/coordinator-fields";
 import { agentOf, ageWords, chatPersonOf, COORDINATOR_STATES, listLineOf, personOf, questionId, showOf, threadName, type CoordinatorAgentPlace, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
 import { itemNumber } from "@plannotator/shared/inbox/coordinator-items";
 import { coordinatorPage, coordinatorPageLines, holdsWords, tallyWords } from "@plannotator/shared/inbox/coordinator-pages";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
-import { COORDINATOR_RUN_VERBS, isCoordinatorRunVerb, type CoordinatorRunAsk } from "./inbox-coordinator-run";
+import { COORDINATOR_RUN_VERBS, coordinatorWorkerDefault, isCoordinatorRunVerb, type CoordinatorRunAsk } from "./inbox-coordinator-run";
 import { ghostQuoted } from "@plannotator/shared/inbox/ghost-thread";
 import type { InboxThreadAgents } from "./inbox-thread-agent";
 import { COORDINATOR_REMIND_VERBS, isCoordinatorRemindVerb, type CoordinatorRemindAsk } from "./inbox-coordinator-remind";
@@ -83,6 +83,7 @@ export interface CoordinatorAgentDeps {
   projects: () => { id: string; name: string }[];
   /** Whether New message offers the agent now (as `createCoordinatorRun`'s): `person` names only an agent `start` can start. Absent: never. */
   offered?: (agent: string) => boolean;
+  selfId?: () => string;
   /**
    * The thread's agent is stopped now: its newest launch's run line, a session the person started there too (whose
    * thread `stop` and `restart` refuse, `person_took_over`). Absent: never read as stopped.
@@ -522,10 +523,9 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
         const cleared = [...(c.cleared ?? [])].reverse();
         // What the person wrote for it and chose on its page: only this chat's own agent reads them (`coordinatorOfSession`).
         const instructions = c.instructions ?? null;
-        const { starts_with, looks_after, opens, linked } = coordinatorSettings(c);
-        // What `start` with no --agent would start now (`coordinatorStartsWithNow`, as inbox-coordinator-run.ts reads it).
-        const starts_with_now = coordinatorStartsWithNow(starts_with, deps.threadOwner(c.thread_id)?.host ?? null, (kind) => deps.offered?.(kind) === true);
-        const settings = { starts_with, starts_with_now, looks_after, opens, ...(linked?.length ? { linked } : {}) };
+        const { starts_with, looks_after, opens, linked, workers, cloud } = coordinatorSettings(c);
+        const starts_with_now = coordinatorWorkerDefault(c, deps.selfId?.(), deps.threadOwner(c.thread_id)?.host ?? null, (kind) => deps.offered?.(kind) === true);
+        const settings = { starts_with, starts_with_now, looks_after, opens, ...(linked?.length ? { linked } : {}), ...(workers ? { workers } : {}), ...(cloud ? { cloud } : {}) };
         const json = { ...chatPersonOf(chat), instructions, settings, cleared, threads };
         const head = `In your chat: last here ${json.last_here ? `${ageWords(t - Date.parse(json.last_here))} ago` : "never"}.`;
         // A saved time the file holds but no clock can read: the words without when.

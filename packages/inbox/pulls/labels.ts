@@ -1,4 +1,5 @@
 /** How the Pull requests page names things: repositories, hosts, forges and people's initials. */
+import { FORGE_SPECS } from '@plannotator/core/forge-refs';
 import type { InboxPullStack } from '@plannotator/core/inbox-types';
 
 /** The repository's own name (`billing-svc` for `northwind/billing-svc`). */
@@ -6,9 +7,9 @@ export function repoName(repo: string): string {
   return repo.slice(repo.lastIndexOf('/') + 1);
 }
 
-/** "Open on GitHub" / "Open on GitLab". */
+/** "Open on GitHub" / "Open on GitLab" / "Open on Bitbucket". */
 export function forgeName(stack: Pick<InboxPullStack, 'platform'>): string {
-  return stack.platform === 'gitlab' ? 'GitLab' : 'GitHub';
+  return FORGE_SPECS[stack.platform].name;
 }
 
 /** A host as the list names it: "GitHub" and "GitLab" for github.com and gitlab.com, else the host itself. */

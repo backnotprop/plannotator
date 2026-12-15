@@ -202,9 +202,9 @@ test('desktop: the row sits above Settings with Claude Code or without, plain un
   await open(page, HIGH);
   await expect(figure(page)).toHaveText('92% used');
   await scheme(page, 'dark');
-  // The logo and the figure take the same amber, and it is not the row's own color.
-  const amber = await color(figure(page));
-  expect(await color(figure(page).locator('path'), 'fill')).toBe(amber);
+  // Only the number takes the warning color.
+  const amber = await color(figure(page).locator('strong'));
+  expect(await color(figure(page))).not.toBe(amber);
   expect(amber).not.toBe(await color(row(page)));
   await row(page).click();
   await expect(overview(page).locator('[data-ov-row] [data-high]')).toHaveCount(1);

@@ -317,6 +317,8 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpCo
   quietReaders?: () => ReadonlySet<string>;
   /** The `subagents` switch (inbox-subagents.md): a message says which subagent of its session wrote it. */
   subagentsOn?: () => boolean;
+  /** The thread a session's subagent belongs to; null when its session wrote in none yet. */
+  subagentThread?: (session: string, id: string) => string | null;
   /** The base of the links agents are handed (inbox-agent-links.ts): the set address, else the tailnet's while it works, else `http://localhost:<port>/`. */
   baseUrl: () => string;
   /** The project for a path an agent named (realpath, git toplevel, a linked worktree folding into its main repository), created on first use. */
@@ -425,6 +427,8 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpCo
   projectHost?: ProjectHostOf;
   /** Ship: the shipping agent's `thread_pulls` `ship` (inbox-mcp-pulls.ts). */
   shipStep?: InboxPullsMcpContext["shipStep"];
+  /** Ship it on a thread: the agent's `thread_pulls` `ship` there (inbox-ship-it.ts). */
+  shipItReport?: InboxPullsMcpContext["shipItReport"];
   /**
    * What this Inbox already knows of a project's PRs, read with no forge call (inbox-mcp-hints.ts): for the attach
    * hint's `owner/repo#12` and bare `#12`. Absent: only a PR's URL and a short `group/project!45` count. Its `lookUp`
@@ -496,6 +500,15 @@ export function callerPeeks(ctx: unknown): boolean {
   const meta = (ctx as { mcpReq?: { _meta?: Record<string, unknown> } } | undefined)?.mcpReq?._meta;
   return meta?.[INBOX_PEEK_META_KEY] === true;
 }
+
+/** The caller, when it is a session's subagent and the Inbox shows them: who it is, and the thread its words belong to. */
+export function subagentCaller(context: Pick<InboxMcpContext, "subagentsOn" | "subagentThread">, ctx: unknown, session: string | undefined): { id: string; name: string; thread: string | null } | null {
+  const who = context.subagentsOn?.() ? callerSubagent(ctx) : undefined;
+  return who ? { ...who, thread: (session?.trim() && context.subagentThread?.(session.trim(), who.id)) || null } : null;
+}
+
+/** Where the person's answer to a subagent goes: its session, until the Inbox can reach the subagent itself. */
+export const INBOX_SUBAGENT_REPLY_TEXT = "The person's reply goes to the agent that started you, not to you: go on with what you can.";
 
 /** The subagent that made this call, when its session's connection says so (INBOX_SUBAGENT_META_KEY); else nothing. */
 export function callerSubagent(ctx: unknown): { id: string; name: string } | undefined {
@@ -1505,9 +1518,10 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         }
         // A list that does not read is refused before anything is sent, so a message never lands without its steps.
         const withSteps = (input as { steps?: unknown }).steps;
+        const subagent = subagentCaller(context, ctx, input.agent_session);
         if (withSteps !== undefined) {
           if (!context.stepsOn?.()) throw new InboxError("steps_off", INBOX_STEPS_OFF_TEXT.replace(/^steps_off: /, ""));
-          checkStepsInput(withSteps, stepsAgent(input));
+          checkStepsInput(withSteps, stepsAgent(input, subagent));
         }
         // PRs that do not read are refused before anything is sent, so a message never lands without them.
         // A Forgejo link reads only once its project's host is looked up: such a list is checked with the project (below).
@@ -1533,10 +1547,12 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         const { steps: _steps, pulls: _pulls, branch: _branch, ...message } = input as typeof input & { steps?: unknown; branch?: unknown };
         // A report goes in its branch's thread, or (detached) starts its own: the agent's reply_to and thread then go.
         const placed = branchPlan && (branchPlan.replyTo || branchPlan.detach) ? { reply_to: branchPlan.replyTo ?? undefined, thread: undefined } : {};
+        // A subagent's words go in its session's thread, never in a new one of its own (inbox-subagents.md).
+        const own = subagent?.thread && !branchPlan && !input.reply_to && !(input.thread?.trim() && context.store.threadRoutedBy(project.id, input.thread)) ? { reply_to: subagent.thread, thread: undefined } : {};
         // A report's own new thread with no subject (a detached reply, say) is titled with its branch.
         const startsThread = !!branchPlan && !branchPlan.replyTo && (branchPlan.detach || (!input.reply_to && !input.thread?.trim()));
         const titled = startsThread && !input.subject?.trim() ? { subject: branchPlan!.field.name } : {};
-        const sent = await sendAgentMessage(context, project, { ...message, ...placed, ...titled, working_folder: callerWorkingFolder(ctx), subagent: context.subagentsOn?.() ? callerSubagent(ctx) : undefined }, undefined, wakes);
+        const sent = await sendAgentMessage(context, project, { ...message, ...placed, ...own, ...titled, working_folder: callerWorkingFolder(ctx), ...(subagent ? { subagent: { id: subagent.id, name: subagent.name } } : {}) }, undefined, wakes);
         // The report is kept once it is in its thread (a replay keeps the first one's record).
         let branchLine = "";
         if (branchPlan && context.branches && !sent.replayed) {
@@ -1552,7 +1568,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           withSteps === undefined || sent.replayed
             ? ""
             : (() => {
-                const { record } = store.setThreadSteps({ thread_id: String(sent.structured.thread_id), agent: stepsAgent(input), steps: withSteps });
+                const { record } = store.setThreadSteps({ thread_id: String(sent.structured.thread_id), agent: stepsAgent(input, subagent), steps: withSteps });
                 return record && record.steps.length > 0 ? ` Steps saved: ${stepsProgressText(record)}.` : " Steps cleared.";
               })();
         // The PRs join the thread the message landed in; the sender is in it now. A refusal here (the thread's
@@ -1654,7 +1670,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         }
         return ok(
           // The link ends its line: a terminal links up to the next space, so a `).` after it would be part of the link.
-          `${sent.replayed ? "Already sent" : "Sent"} to the Plannotator Inbox${asked}, thread ${sent.structured.thread_id}: ${sent.structured.url}\n${`${branchLine}${stepsLine}${pullsLine}${priorityLine(sent.priority)}${namingLine(sent.naming)} ${replyNextStepText(wakes, input.agent_host, await t3WokenOnlyWhileRunning(context, wakes, input), antigravityHandsOver(ctx, wakes, input, context.antigravityLinkNeeded), noticeMissed(context, String(sent.structured.message_id)))}`.trimStart()}${hints.join("")}`,
+          `${sent.replayed ? "Already sent" : "Sent"} to the Plannotator Inbox${asked}, thread ${sent.structured.thread_id}: ${sent.structured.url}\n${`${branchLine}${stepsLine}${pullsLine}${priorityLine(sent.priority)}${namingLine(sent.naming)} ${subagent ? INBOX_SUBAGENT_REPLY_TEXT : replyNextStepText(wakes, input.agent_host, await t3WokenOnlyWhileRunning(context, wakes, input), antigravityHandsOver(ctx, wakes, input, context.antigravityLinkNeeded), noticeMissed(context, String(sent.structured.message_id)))}`.trimStart()}${hints.join("")}`,
           stale ? { ...sent.structured, not_read_since: lastContactOf(stale) } : sent.structured,
         );
       }),
@@ -1703,7 +1719,9 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           // So does a script that names no session. A raw MCP client's read that names none settles only the
           // replies to messages sent without a session; any read settles only what is owed to its reader.
           // The Inbox assistant's run reads quieter still: nothing of the person's Inbox moves at all.
-          const quiet = reader !== null && context.quietReaders?.().has(reader) === true;
+          // A subagent's read is not its session's: what the person wrote still reaches the session.
+          const subagent = subagentCaller(context, ctx, input.agent_session);
+          const quiet = subagent !== null || (reader !== null && context.quietReaders?.().has(reader) === true);
           const guest = quiet || store.isTaggedGuest(threadId, reader) || (reader === null && callerPeeks(ctx));
           if (input.format === "full") {
             // Only what this reader is owed: a reply to another session waits for that one (markAgentChecked).
@@ -1746,7 +1764,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
             noteSessionRead(store, reader, threadId, clock());
           }
           // The thread's steps (approval "inbox-thread-steps"), the reader's own first: only while the person has steps on.
-          const steps = context.stepsOn?.() ? threadStepsText(store, threadId, reader, context.sessionName) : [];
+          const steps = context.stepsOn?.() ? threadStepsText(store, threadId, reader, context.sessionName, subagent ? `${reader}.${subagent.id}` : undefined) : [];
           const lists = steps.length > 0 ? { steps: store.threadSteps(threadId).map(({ agent, steps: list, updated_at }) => ({ agent, steps: list, updated_at })) } : {};
           // The thread's PRs (approval "inbox-pr-binding"), after its open questions: with who added each, and what was removed lately.
           const pulls = threadPullsText(context, threadId, reader);
@@ -1873,7 +1891,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
   // INBOX_CARD_ACTION_ON, and served only while the person has the Board on (the server is made per request).
   if (INBOX_CARD_ACTION_ON && (context.boardOn?.() ?? true)) registerInboxCardTool(server, context);
   // Thread steps (approval "inbox-thread-steps"): packages/server/inbox-mcp-steps.ts. Served to every agent (not while code review only).
-  if (context.stepsOn?.()) registerInboxStepsTool(server, context);
+  if (context.stepsOn?.()) registerInboxStepsTool(server, context, (ctx, session) => subagentCaller(context, ctx, session));
   // Routines: packages/server/inbox-mcp-scheduled.ts. Served only while the person has them on.
   if (context.scheduledOn?.()) registerInboxScheduledTool(server, context);
   // Local spaces (inbox-spaces.md): packages/server/inbox-mcp-spaces.ts. Served only while the experimental switch `spaces` is on.

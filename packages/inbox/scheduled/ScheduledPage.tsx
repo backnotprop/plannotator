@@ -10,7 +10,7 @@ import type { Route } from '../app/route';
 import { writeRoute } from '../app/writeRoute';
 import type { InboxToastModel } from '../components/Toast';
 import { errorText, errorToast } from '../toastError';
-import { linkedMachineFacts, machineOf, selfMachineId } from '../inboxUrl';
+import { machineOf, selfMachineId } from '../inboxUrl';
 import { lastLaunchAgent } from '../compose/model';
 import { SidebarTrigger } from '../shell/sidebar';
 import { InboxApiError } from '../apiError';
@@ -20,10 +20,10 @@ import { ScheduledEditor } from './ScheduledEditor';
 import type { RoutineTab } from './RoutineTabs';
 import { THIS_COMPUTER, type RoutineHome } from './RunsOn';
 import { ScheduledTable, type RowActs } from './ScheduledTable';
-import { farRoutinesOn, putScheduled, readScheduled, rowAway, useScheduledPage } from './store';
+import { computerName, farRoutinesOn, putScheduled, readScheduled, routineComputer, rowAway, useScheduledPage } from './store';
 import { timeFrom } from './words';
 
-export { useScheduledOn } from './store';
+export { useRoutinesRow } from './ScheduledNav';
 export { RoutineChangedLine } from './ChangedLine';
 
 /** The capability switch: `loading` until the settings are read; `unsupported` where launch is not (Windows). */
@@ -84,7 +84,7 @@ function lastProject(rows: readonly InboxListRow[], machine: string | null): str
 }
 
 /** A linked computer by its name as the merged list says it. */
-const homeOf = (machine: string | null): RoutineHome => (machine ? { id: machine, name: linkedMachineFacts(machine)?.name ?? 'another computer' } : { id: null, name: THIS_COMPUTER });
+const homeOf = (machine: string | null): RoutineHome => (machine ? { id: machine, name: computerName(machine) } : { id: null, name: THIS_COMPUTER });
 
 export function ScheduledPage(props: ScheduledPageProps) {
   const snap = useScheduledPage();
@@ -131,7 +131,7 @@ export function ScheduledPage(props: ScheduledPageProps) {
     props.onToast?.({ icon: 'check', lead: 'Routine deleted', phoneLead: 'Deleted', detail: row.name, onUndo: () => void undo() });
   };
   const acts: RowActs = {
-    computer: (row) => (row.machine ? (rowAway(snap, row) ? `${homeOf(row.machine).name} · away` : homeOf(row.machine).name) : null),
+    computer: (row) => routineComputer(snap, row),
     away: (row) => rowAway(snap, row),
     open: (row) => props.onOpen(row.id),
     run: (row) => void settle(scheduledApi.run(row.id)),

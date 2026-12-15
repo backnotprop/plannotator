@@ -98,7 +98,7 @@ export function useBoxAway({ persistent, threadId, open, mine, earlier, textRef,
     /**
      * The foot's clicks, as they come down (a key's or a script's has no `detail`): the second of a double click on
      * Send never reaches what took its place, such as Archive. A press anywhere else always counts, and so does one on
-     * Reply in that very place, unless the browser says it is a double click (`detail` 2).
+     * Reply or a reopened Send in that very place, unless the browser says it is a double click (`detail` 2).
      */
     onFootClick: (event: MouseEvent) => {
       if (event.detail === 0) return;
@@ -108,7 +108,7 @@ export function useBoxAway({ persistent, threadId, open, mine, earlier, textRef,
       const target = event.target instanceof Element ? event.target : null;
       // A chat never closes. Stop can still replace Send under a second click.
       // A fresh Send (including an immediate retry) must still work.
-      const onReply = target?.closest(persistent ? '[data-reply-send]' : '[data-reply-button]');
+      const onReply = target?.closest('[data-reply-send], [data-reply-button]');
       if (same && (event.detail > 1 || !onReply)) event.stopPropagation();
       else {
         lastClick.current = click;
