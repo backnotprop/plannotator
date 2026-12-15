@@ -12,14 +12,14 @@ export function commentsLabel(count: number, earlier: number): string {
 /**
  * The number on the comments button. No earlier comments: today's number. With them: `2 · 3`, the 3 muted, or a muted
  * `3` alone with no current comments, so a file you commented on never reads as empty. A phone's toolbar has no room
- * for both: it keeps today's number when there are current comments.
+ * for both, so it shows the total. The accessible name still gives the breakdown.
  */
 export function CommentCount({ count, earlier, phone = false, bump = 0 }: { count: number; earlier: number; phone?: boolean; bump?: number }) {
   if (earlier > 0 && count === 0) return <span className="ib-earlier-cnt">{earlier}</span>;
   return (
     <>
       <span key={bump} className={bump ? 'ib-bump' : undefined}>
-        {count}
+        {phone ? count + earlier : count}
       </span>
       {earlier > 0 && !phone && <span className="ib-earlier-cnt">· {earlier}</span>}
     </>
