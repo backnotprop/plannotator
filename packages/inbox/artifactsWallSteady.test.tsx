@@ -244,3 +244,31 @@ test.skipIf(!hasDom)('resizing across days keeps the current file, including at 
     Element.prototype.getBoundingClientRect = rect;
   }
 });
+
+test.skipIf(!hasDom)('Mini on the phone Wall opens the right file and offers its pin on focus without a player', async () => {
+  const key = 'plannotator-inbox-artifact-size';
+  const saved = localStorage.getItem(key);
+  try {
+    localStorage.setItem(key, 'mini');
+    const reads = heldReads();
+    const opened: string[] = [];
+    const el = mount(reads.read, target => opened.push(target.key), true);
+    const film = {
+      ...row(0), key: 'att_01K7GGGGGGGGGGGGGGGGGGGGGG', type: 'videos', guide: null,
+      attachment: { id: 'att_01K7GGGGGGGGGGGGGGGGGGGGGG', name: 'tour.webm', kind: 'video', duration_ms: 18000 },
+    } as InboxArtifactRow;
+    await reads.answer({ artifacts: [film, row(1)], next_cursor: null, total: 2 });
+    const tile = el.querySelector<HTMLButtonElement>('.ib-wall-tile[data-badge]')!;
+    expect(tile.dataset.badge).toContain('0:18');
+    expect(tile.querySelector('img')?.getAttribute('src')).toContain('poster=1');
+    expect(el.querySelector('video, [data-artifact-pin]')).toBeNull();
+    act(() => tile.focus());
+    expect(el.querySelector('[data-artifact-pin]')?.getAttribute('data-artifact-pin')).toBe(film.key);
+    act(() => tile.click());
+    expect(opened).toEqual([film.key]);
+    expect(wallPlace()?.key).toBe(film.key);
+  } finally {
+    if (saved === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, saved);
+  }
+});
