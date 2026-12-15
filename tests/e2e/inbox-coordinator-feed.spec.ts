@@ -303,18 +303,20 @@ test('the coordinator chat aligns messages in one column with progress at the fo
   await expect(pane.locator('[data-co-run-foot] .ib-co-face')).toHaveCount(0);
   await expect(pane.locator('article[data-author="agent"] .ib-fl-nm:visible')).toHaveCount(0);
   expect(shape.person).toEqual(shape.agent);
-  // Undelivered starts under the band, with Take back.
+  // Undelivered starts under the message, with Take back.
   const waiting = pane.locator('article[data-author="person"]').last();
   await expect(waiting.getByText(/Undelivered/)).toBeVisible();
   await expect(waiting.getByRole('button', { name: 'Take back' })).toBeVisible();
   expect((await waiting.locator('.ib-delivered').boundingBox())!.x).toBe(shape.agent!.left);
-  // No header on the band, yet Reply and More are there on hover.
+  // The speaker and time remain visible. The actions use that same row on hover.
   const mine = pane.locator('article[data-author="person"]').first();
-  await expect(mine.locator('.ib-fl-nm')).toBeHidden();
+  await expect(mine.locator('.ib-fl-nm')).toBeVisible();
+  await expect(mine.locator('.ib-fl-nm')).toHaveText('You');
+  await expect(mine.locator('[data-full-when]')).toBeVisible();
   await page.mouse.move(1, 1);
-  await expect(mine.locator('.ib-fline')).toHaveCSS('opacity', '0');
+  await expect(mine.locator('[data-message-reply]')).toHaveCSS('opacity', '0');
   await mine.locator('.ib-body').hover();
-  await expect(mine.locator('.ib-fline')).toHaveCSS('opacity', '1');
+  await expect(mine.locator('[data-message-reply]')).toHaveCSS('opacity', '1');
   await expect(mine.locator('[data-message-reply]')).toBeVisible();
   await expect(mine.locator('[data-message-more]')).toBeVisible();
 
@@ -387,8 +389,10 @@ test('the coordinator chat aligns messages in one column with progress at the fo
   expect(onPhone.runsInMessages).toBe(0);
   expect(onPhone.footAfterEveryMessage && onPhone.aboveReply).toBe(true);
   expect(onPhone.person).toEqual(onPhone.agent);
-  // On a phone a tap on the band shows its time and More.
+  // On a phone only the actions wait for a tap.
   const phoneMine = phonePane.locator('article[data-author="person"]').first();
+  await expect(phoneMine.locator('.ib-fl-nm')).toBeVisible();
+  await expect(phoneMine.locator('[data-full-when]')).toBeVisible();
   await expect(phoneMine.locator('[data-message-more]')).toBeHidden();
   await phoneMine.locator('.ib-body').tap();
   await expect(phoneMine.locator('[data-message-more]')).toBeVisible();

@@ -36,7 +36,7 @@ const measureChat = (pane: Locator) =>
         words: (body.textContent ?? '').trim().slice(0, 40),
         left: Math.round(bounds.left),
         right: Math.round(bounds.right),
-        gap: previous?.nextElementSibling === article ? Math.round(content.top - previous.querySelector('.ib-msg')!.getBoundingClientRect().bottom) : null,
+        gap: previous?.nextElementSibling === article ? Math.round(box.top - previous.querySelector('.ib-msg')!.getBoundingClientRect().bottom) : null,
         out: out.map((part) => part.tagName + '.' + part.className),
         inset: Math.round(parseFloat(getComputedStyle(body).paddingLeft)),
         bottom: Math.round(box.bottom - content.bottom),
@@ -55,15 +55,16 @@ async function expectColumn(pane: Locator, name: string, touch: boolean) {
   expect(sideways, `${name}: the chat scrolls sideways`).toBeLessThanOrEqual(0);
   rows.forEach((row, i) => {
     const said = `${name}: ${JSON.stringify(row)}`;
-    expect.soft(row.filled, said).toBe(row.who === 'person');
+    expect.soft(row.filled, said).toBe(false);
     if (row.card) expect.soft(row.card, said).toEqual(feed);
     expect.soft(row.out, said).toEqual([]);
     expect.soft({ left: row.left, right: row.right }, said).toEqual(feed);
-    if (row.who !== 'person') expect.soft(row.inset, said).toBe(0);
+    expect.soft(row.inset, said).toBe(0);
     if (row.gap === null) return;
     const last = rows[i - 1]!;
     if (row.who === 'person' && last.who === 'person') {
-      expect.soft(row.gap, said).toBeLessThanOrEqual(touch ? 8 : 28);
+      expect.soft(row.gap, said).toBeGreaterThan(0);
+      expect.soft(row.gap, said).toBeLessThanOrEqual(16);
     } else if (last.who === 'coordinator') {
       // Enough room to separate plain answers, without a second gap after the action row.
       expect.soft(row.gap, said).toBeGreaterThanOrEqual(18);
@@ -73,7 +74,7 @@ async function expectColumn(pane: Locator, name: string, touch: boolean) {
   return rows;
 }
 
-test('plain replies, cards and personal bands share both edges, on a computer and a phone', async ({ browser }) => {
+test('both speakers use plain text aligned with cards, on a computer and a phone', async ({ browser }) => {
   test.setTimeout(240_000);
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   const root = inboxScratch('plannotator-coordinator-bubbles-');
@@ -220,6 +221,26 @@ test('plain replies, cards and personal bands share both edges, on a computer an
   expect(await name.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
   await shoot(page, 'chat-desktop', { width: 1440, height: 900 });
   await shoot(page, 'column-desktop', { width: 1440, height: 2900 });
+
+  // A wide chat keeps prose readable while illustrations and decisions can use the space.
+  await page.setViewportSize({ width: 1900, height: 1100 });
+  await pane.locator('.ib-co-navtoggle').click();
+  await pane.getByRole('button', { name: 'Hide Threads' }).click();
+  await expect(page.locator('.ib-co-dock')).toBeHidden();
+  await settled(page);
+  const prose = articles.filter({ hasText: 'Three threads are going' }).locator('.ib-body p').first();
+  const paragraph = (await prose.boundingBox())!;
+  const decision = (await card.boundingBox())!;
+  expect(paragraph.x).toBe(decision.x);
+  expect(paragraph.width).toBe(800);
+  expect(decision.width).toBe(1080);
+  await shoot(page, 'wide', { width: 1900, height: 1100 });
+  await pane.getByRole('button', { name: 'Show Threads' }).click();
+  await expect(page.locator('.ib-co-dock')).toBeVisible();
+  await settled(page);
+  expect((await prose.boundingBox())!.width).toBe(paragraph.width);
+  await shoot(page, 'wide-threads', { width: 1900, height: 1100 });
+  await pane.locator('.ib-co-navtoggle').click();
 
   // A narrow window, then a phone.
   await page.setViewportSize({ width: 800, height: 900 });

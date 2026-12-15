@@ -74,10 +74,11 @@ interface HeaderProps extends Pick<CoordinatorPartProps, 'thread' | 'coordinator
   obscured?: boolean;
   speakers?: ReadonlyMap<string, string> | null;
   showList?: () => void;
+  threadsVisible?: boolean;
 }
 
 /** The recap is an explicit read. Opening the chat leaves its unread or linked message in place. */
-export function CoordinatorHead({ coordinator, thread, phone, sidebar, compact, run, speakers, obscured, showList }: HeaderProps) {
+export function CoordinatorHead({ coordinator, thread, phone, sidebar, compact, run, speakers, obscured, showList, threadsVisible }: HeaderProps) {
   const last = thread.messages.at(-1);
   const answered = last?.author.kind === 'agent' && !last.coordinator_guest && last.author.session && speakers?.has(last.author.session);
   const prompt = run?.state === 'waiting_answer' || (run?.state === 'waiting_terminal' && run.rex?.waiting !== 'auth');
@@ -85,6 +86,7 @@ export function CoordinatorHead({ coordinator, thread, phone, sidebar, compact, 
   const recap = useContext(RecapContext);
   const lines = useCoordinatorLines(coordinator);
   const waiting = usePassedUpCount(passedUpOf(coordinator));
+  const threadsLabel = compact ? 'Threads' : threadsVisible ? 'Hide Threads' : 'Show Threads';
   const pending = coordinator.says_now ? waiting : (lines.groups.find((g) => g.group === 'needs_you')?.lines.length ?? 0);
   return (
     <>
@@ -102,11 +104,11 @@ export function CoordinatorHead({ coordinator, thread, phone, sidebar, compact, 
           <Icon name="clock" size={15} /><span>Recap</span>
         </button>
       )}
-      {compact && (
-        <Tip content="Threads">
-          <button type="button" className="ib-iconbtn ib-artbtn ib-co-show" aria-label={pending > 0 ? `Threads, ${pending} need${pending === 1 ? 's' : ''} you` : 'Threads'} onClick={showList} data-co-phone-toggle="">
+      {showList && (
+        <Tip content={threadsLabel}>
+          <button type="button" className="ib-iconbtn ib-artbtn ib-co-show" aria-expanded={compact ? undefined : threadsVisible} aria-label={compact && pending > 0 ? `Threads, ${pending} need${pending === 1 ? 's' : ''} you` : threadsLabel} onClick={showList} data-co-phone-toggle={compact ? '' : undefined}>
             <Icon name="contents" size={17} />
-            {pending > 0 && <span className="ib-artbtn-n ib-co-needed" aria-hidden="true">{pending}</span>}
+            {!threadsVisible && pending > 0 && <span className="ib-artbtn-n ib-co-needed" aria-hidden="true">{pending}</span>}
           </button>
         </Tip>
       )}

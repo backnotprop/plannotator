@@ -808,12 +808,12 @@ for (const phone of [false, true]) {
       else await quotes.last().press('Enter');
       await expect(pane.locator(`[data-message-article="${ids[2]}"]`)).toBeFocused();
       // The jump reveals the original even if it was behind “Show earlier”.
-      // Its band, the reply preview and the answer share a left edge in both directions.
+      // The original, the reply preview and the answer share a left edge in both directions.
       const original = pane.locator(`[data-message-article="${ids[2]}"] .ib-body`);
       const answer = pane.locator('article.ib-message').filter({ has: view.locator(`[data-sent-quote="${ids[2]}"]`) }).locator('.ib-body');
-      const band = (await original.boundingBox({ timeout: 5000 }))!;
+      const sourceBox = (await original.boundingBox({ timeout: 5000 }))!;
       const text = (await answer.boundingBox({ timeout: 5000 }))!;
-      expect([text.x, text.width]).toEqual([band.x, band.width]);
+      expect([text.x, text.width]).toEqual([sourceBox.x, sourceBox.width]);
       expect((await quotes.last().boundingBox({ timeout: 5000 }))!.x).toBe(text.x);
       // Put the reply far enough below its original to need Back.
       for (let i = 0; i < 32; i++) await write(`Check ${i + 1} passed.`, thread);

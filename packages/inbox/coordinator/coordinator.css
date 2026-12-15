@@ -647,11 +647,7 @@
 .pn-inbox .ib-co-opened-view:hover { text-decoration-color: currentColor; }
 
 /* The coordinator chat as a message feed (approval "coordinator-chat-feed"). Coordinator chat only. */
-.pn-inbox [data-co-chat] {
-  --co-feed: 760px;
-  --co-mine: color-mix(in srgb, var(--primary) 8%, var(--card));
-}
-.pn-inbox.dark [data-co-chat], .dark .pn-inbox [data-co-chat] { --co-mine: color-mix(in srgb, var(--primary) 13%, var(--card)); }
+.pn-inbox [data-co-chat] { --co-feed: 1080px; --co-prose: 800px; }
 .pn-inbox [data-co-chat] > :is(.ib-pbody, .ib-pfoot) { padding-inline: max(20px, calc((100% - var(--co-feed)) / 2)); }
 .pn-inbox [data-co-chat] .ib-pbody > .ib-tmeta { justify-content: center; text-align: center; }
 /* Its reply box floats over the messages (the owner, 2026-12-14: "like Grokbot here, instead of the shadow and the line
@@ -678,15 +674,15 @@
    message, so `+` alone left it the thread's line until it landed (the owner, 2026-12-14: "a flash of a weird line
    border above the message"). */
 .pn-inbox [data-co-chat] .ib-pbody .ib-message { border-top: 0; }
-/* One reading column for text, pictures, decisions and receipts. Only the person's words get a band. */
+/* One left edge. Limit the length of a line of prose, leaving pictures, cards and tables the full column. */
 .pn-inbox [data-co-chat] .ib-message { padding: 0; }
 .pn-inbox [data-co-chat] .ib-message[data-sending], .pn-inbox [data-co-chat] .ib-message + .ib-message { padding: 0; margin-top: 20px; }
-.pn-inbox [data-co-chat] .ib-message[data-author="person"] + .ib-message[data-author="person"] { margin-top: 6px; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] + .ib-message { margin-top: 22px; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] + .ib-message[data-author="person"] { margin-top: 12px; }
 .pn-inbox [data-co-chat] .ib-message > .ib-msg { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 0; }
 .pn-inbox [data-co-chat] .ib-message > .ib-msg > * { min-width: 0; max-width: 100%; }
-.pn-inbox [data-co-chat] .ib-message[data-author="person"] :is(.ib-body, .ib-held-words, .ib-co-person > summary) {
-  padding: 10px 12px; border-radius: 8px; background: var(--co-mine);
-}
+.pn-inbox [data-co-chat] .ib-message .ib-body [data-print-region="article"] > :is(p, ol, ul, blockquote, h1, h2, h3, h4, h5, h6):not(:has(img, video, iframe)),
+.pn-inbox [data-co-chat] .ib-message :is(.ib-co-excerpt, .ib-held-words) { max-width: var(--co-prose); }
 /* (A message that starts with no heading has an empty spacer first, ui's Viewer.) */
 .pn-inbox [data-co-chat] .ib-message .ib-body [data-print-region="article"] > :is(:first-child, .mt-4:empty:first-child + *) { margin-top: 0; }
 .pn-inbox [data-co-chat] .ib-message .ib-body [data-print-region="article"] > :last-child { margin-bottom: 0; }
@@ -724,24 +720,30 @@
   .ib-co-original button { padding-block: 9px; }
 }
 
-/* Keep the actions below the message and above any threads it started. On desktop
-   the row doubles as the gap between messages, so hover never moves the text. */
-.ib-co-under:empty { display: none; }
-.pn-inbox [data-co-chat] .ib-message:is([data-co-reply], [data-author="person"]) {
-  display: grid; grid-template-columns: minmax(0, 1fr);
+/* The person's name and time stay above their words, including a folded dictation.
+   Reveal actions on the same line without changing its height. */
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] > .ib-fline {
+  display: flex; gap: 9px; width: 100%; height: 25px; min-height: 0; margin: 0; padding: 0; background: none;
 }
-.pn-inbox [data-co-chat] .ib-message:is([data-co-reply], [data-author="person"]) > .ib-msg { grid-row: 1; }
-.pn-inbox [data-co-chat] .ib-message:is([data-co-reply], [data-author="person"]) > .ib-fline {
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] > .ib-fline > :not(.ib-fl-nm, .ib-fl-tm) { display: none; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] > .ib-fline > .ib-fl-nm { color: var(--primary); font-size: var(--ib-fs-13, 13px); }
+@media (hover: hover) {
+  .pn-inbox [data-co-chat] .ib-message[data-author="person"]:not(:hover, :focus-within, :has(.ib-mmore[data-open])) > .ib-fline .ib-fl-tm > button { opacity: 0; pointer-events: none; }
+}
+
+/* Coordinator actions sit below the answer, above any threads it started. The row
+   doubles as the gap between messages so hover never moves the text. */
+.ib-co-under:empty { display: none; }
+.pn-inbox [data-co-chat] .ib-message[data-co-reply] { display: grid; grid-template-columns: minmax(0, 1fr); }
+.pn-inbox [data-co-chat] .ib-message[data-co-reply] > .ib-msg { grid-row: 1; }
+.pn-inbox [data-co-chat] .ib-message[data-co-reply] > .ib-fline {
   display: flex; justify-self: end; width: auto; min-width: 0; height: 26px; min-height: 0; margin: 0; padding: 0 5px;
   opacity: 0; transition: opacity 120ms;
 }
-.pn-inbox [data-co-chat] .ib-message:is([data-co-reply], [data-author="person"]) > .ib-fline > :not(.ib-fl-tm) { display: none; }
-.pn-inbox [data-co-chat] .ib-message[data-co-reply]:is(:hover, :has(> .ib-fline :focus-visible, > .ib-fline [data-open])) > .ib-fline,
-.pn-inbox [data-co-chat] .ib-message[data-author="person"]:is(:hover, :focus-within) > .ib-fline { opacity: 1; }
+.pn-inbox [data-co-chat] .ib-message[data-co-reply]:is(:hover, :has(> .ib-fline :focus-visible, > .ib-fline [data-open])) > .ib-fline { opacity: 1; }
 @media (hover: hover) {
-  .pn-inbox [data-co-chat] .ib-message:is([data-co-reply], [data-author="person"]) + .ib-message { margin-top: 12px; }
+  .pn-inbox [data-co-chat] .ib-message[data-co-reply] + .ib-message { margin-top: 12px; }
   .pn-inbox [data-co-chat] .ib-message[data-co-reply] + .ib-message[data-co-reply] { margin-top: 4px; }
-  .pn-inbox [data-co-chat] .ib-message[data-author="person"] + .ib-message[data-author="person"] { margin-top: 0; }
 }
 
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-co-receipt { display: none; }
@@ -766,8 +768,8 @@
 .pn-inbox [data-co-chat] .ib-message[data-author="agent"]:not([data-co-reply]):is(:hover, :focus-within) > .ib-fline > .ib-fl-tm > * { opacity: 1; }
 @media (hover: none) {
   /* Show the last answer’s actions and reveal the others on tap. */
-  .pn-inbox [data-co-chat] .ib-message:is([data-co-reply], [data-author="person"]) > .ib-fline { display: none; height: 36px; opacity: 1; }
-  .pn-inbox [data-co-chat] .ib-message[data-author="person"]:focus-within > .ib-fline,
+  .pn-inbox [data-co-chat] .ib-message[data-author="person"]:not(:focus-within) > .ib-fline .ib-fl-tm > button { display: none; }
+  .pn-inbox [data-co-chat] .ib-message[data-co-reply] > .ib-fline { display: none; height: 36px; opacity: 1; }
   .pn-inbox [data-co-chat] .ib-message[data-co-reply]:is(:focus, :has(> .ib-fline :focus)) > .ib-fline,
   .pn-inbox [data-co-chat] .ib-message[data-co-reply]:not(:has(+ .ib-message[data-co-reply])) > .ib-fline { display: flex; }
   .pn-inbox [data-co-chat] .ib-message[data-author="agent"]:not([data-co-reply]) > .ib-fline > .ib-fl-tm > :not([data-full-when]) { opacity: 1; }
@@ -877,7 +879,7 @@
 .ib-co-full { display: flex; flex-direction: column; gap: 8px; }
 .ib-co-full > * { min-width: 0; max-width: 100%; }
 .ib-co-person > summary {
-  display: block; list-style: none; cursor: pointer; overflow-wrap: anywhere;
+  display: block; list-style: none; padding: 0; cursor: pointer; overflow-wrap: anywhere;
 }
 .ib-co-person > summary::-webkit-details-marker { display: none; }
 .ib-co-person[open] > summary,
@@ -885,7 +887,7 @@
 .ib-co-excerpt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
 .ib-co-excerpt::before { content: attr(data-words); }
 .ib-co-disclose, .ib-co-less { font: 500 var(--ib-fs-13, 13px)/24px var(--font-sans); }
-.ib-co-disclose { display: flex; flex-wrap: wrap; column-gap: 10px; color: color-mix(in srgb, var(--foreground) 76%, var(--co-mine)); }
+.ib-co-disclose { display: flex; flex-wrap: wrap; column-gap: 10px; color: color-mix(in srgb, var(--foreground) 76%, var(--card)); }
 .ib-co-excerpt + .ib-co-disclose { margin-top: 4px; }
 .ib-co-disclose strong, .ib-co-less { font-weight: 600; color: color-mix(in srgb, var(--primary) 55%, var(--foreground)); }
 .ib-co-less { display: block; margin-left: auto; background: none; border: none; border-radius: 8px; padding: 2px 12px; cursor: pointer; }
