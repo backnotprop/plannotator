@@ -349,7 +349,10 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     const answer = { v: 1, key: q.key, kind: "single", prompt: q.prompt, selected: ["Blue"] };
     const picked = (await (await windowPost(at, `${base}/messages/${card.id}/picks`, { unsent_only: true, questions: [{ key: q.key, revision: q.revision, answer }], idempotency_key: `asks-pick-${n}` })).json()) as Json;
     const revision = picked.questions.find((one: Json) => one.key === q.key).revision;
-    expect((await windowPost(at, `${base}/messages/${card.id}/reply`, { questions: [{ key: q.key, revision }], idempotency_key: `asks-answer-${n}` })).status).toBe(200);
+    // As the window sends it: no words, and how far the person has read.
+    const { cursor } = (await getJson(at, `${base}/threads/${thread_id}`)) as Json;
+    const answeredIt = await windowPost(at, `${base}/messages/${card.id}/reply`, { words: "", seen_through_seq: cursor, questions: [{ key: q.key, revision }], idempotency_key: `asks-answer-${n}` });
+    expect([answeredIt.status, await answeredIt.text()]).toEqual([200, expect.any(String)]);
     await waitFor("the answer reaches it", () => fake.turnTexts().some((text) => text.includes(`Which colour ${n}?`) && text.includes("Blue") && !text.includes("TOOL:")), 20_000);
   }, 60_000);
 
