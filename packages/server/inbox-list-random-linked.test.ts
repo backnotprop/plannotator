@@ -410,7 +410,9 @@ for (let seed = FROM; seed < FROM + SEEDS; seed++) {
             // That thread takes no steps from it.
           }
         }
-        const last = studio.int(6);
+        // An older Inbox never tells of a deletion: its ghost row goes with its next event.
+        const quiet = OTHER && on === studio;
+        const last = quiet ? 1 : studio.int(6);
         if (last === 0 && store.threadIds().length > 3) {
           // Nothing is out on the line, so nothing else brings it.
           await settle(`seed ${seed}, round ${i}: ${did.join(", ")}`);
