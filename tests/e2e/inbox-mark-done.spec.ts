@@ -100,10 +100,13 @@ test('desktop: Mark done moves the row into Done at once; Undo, Not done and a r
   await inDone(page, target).click({ button: 'right' });
   await menu(page).locator('[data-row-action="not-done"]').click();
   await expect(inDone(page, target)).toHaveCount(0);
-  // Back in its group: Quiet, since Mark done read it (Quiet starts folded).
-  const quiet = body(page).locator('.ib-group[data-section-id="quiet"] > button.ib-band');
-  if ((await quiet.getAttribute('aria-expanded')) === 'false') await quiet.click();
-  await expect(body(page).locator(`.ib-group[data-section-id="quiet"] [data-thread-id="${target}"]`)).toBeVisible();
+  // Back in the group it came from, which may start folded (Mark done read it, so often Quiet).
+  const home = (await (await page.request.get(`${world.url}/api/inbox/threads?archived=exclude`)).json()) as { sections: { id: string; threads: { thread_id: string }[] }[] };
+  const homeId = home.sections.find((section) => section.threads.some((thread) => thread.thread_id === target))?.id;
+  expect(homeId && homeId !== 'done').toBeTruthy();
+  const band = body(page).locator(`.ib-group[data-section-id="${homeId}"] > button.ib-band`);
+  if ((await band.getAttribute('aria-expanded')) === 'false') await band.click();
+  await expect(body(page).locator(`.ib-group[data-section-id="${homeId}"] [data-thread-id="${target}"]`)).toBeVisible();
   expect(await markOnServer(page, target)).toBeNull();
 
   // The person writing after the mark brings it back (no wrap-up window for the person's own words).
