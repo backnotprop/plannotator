@@ -4,7 +4,7 @@ import { cloneElement, createContext, type ReactNode, useCallback, useEffect, us
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinatorOpened } from '../../shared/inbox/coordinator-types';
 import type { OpenFileRef } from '../components/ReferencedFilePane';
-import { CHAT_PANE } from '../panes/coordinatorPane';
+import { MAIN_PANE } from '../panes/model';
 import { PaneScopeContext, usePaneScope } from '../panes/scope';
 import type { ThreadSlotHost } from '../thread/slotHost';
 import type { ThreadPaneProps } from '../thread/paneProps';
@@ -67,7 +67,7 @@ const NO_ITEMS: readonly PassedUpItem[] = [];
 function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: ReactElement<PaneProps> }) {
   const coordinator = coordinatorOfChat(useCoordinators(), thread.thread_id);
   const scope = usePaneScope();
-  const away = scope.paneId === CHAT_PANE && pane.props.parked;
+  const away = scope.paneId === MAIN_PANE && pane.props.parked;
   const [owner, setOwner] = useState(coordinator?.id);
   const [compact, setCompact] = useState(phone);
   const [showSide, setShowSide] = useState(false);
