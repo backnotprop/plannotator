@@ -5,6 +5,7 @@ import { shortcutAria, useShortcutAria, withShortcut } from '../shortcuts/hint';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
 import type { InboxListGroupId, InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
+import { formatCount } from '@plannotator/core/inbox-format';
 import { foldedBand } from '../held';
 import { RowTagName, rowTintOf, tintProps, type ListTagColours, type RowTintProps } from '../parts/RowTint';
 import { RowAgents, RowAgentTiles, rowScriptOf } from './RowAgents';
@@ -1052,7 +1053,7 @@ export function InboxList(props: InboxListProps) {
       {!pick.on && !!props.decisionQueue?.count && (
         <button type="button" className="ib-queue-start" data-decide-head="" aria-haspopup="dialog"
           onClick={event => props.decisionQueue?.open(event.currentTarget)}>
-          <span>{props.decisionQueue.count} {props.decisionQueue.count === 1 ? 'decision' : 'decisions'} waiting</span>
+          <span>{formatCount(props.decisionQueue.count)} {props.decisionQueue.count === 1 ? 'decision' : 'decisions'} waiting</span>
           <span>Start <Icon name="chevR" size={15} /></span>
         </button>
       )}
@@ -1138,7 +1139,7 @@ export function InboxList(props: InboxListProps) {
                     groups.toggle(section.id);
                   }}
                 >
-                  {section.label}{' '}
+                  {section.id === 'waiting' && props.decisionQueue?.count ? 'Threads waiting' : section.label}{' '}
                   <span className="ib-n" data-new={fresh ? '' : undefined}>
                     <BandCount section={section} flat={asList} />
                     {fresh && <span className="ib-sr">, new since closed</span>}

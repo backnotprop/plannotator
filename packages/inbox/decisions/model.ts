@@ -443,6 +443,7 @@ export function headLine(state: QueueState): string {
     return reason !== 'replaced' && reason !== 'closed';
   });
   const at = state.current === null ? live.length : Math.max(1, live.indexOf(state.current) + 1);
+  if (state.globalQueue) return `${at} of ${live.length}`;
   const waiting = new Set(
     state.order.filter((id) => !isHandled(state, id)).map((id) => state.cache.get(id)?.session.key).filter((k): k is string => !!k),
   ).size;

@@ -698,7 +698,6 @@ function Inbox() {
     // A click on a notification: the thread opens, and the list on screen catches up, even with a
     // thread open. The one exception to "the list holds still while a thread is open" (settle.ts):
     // the person was away, and the thread notified may not be on screen at all.
-    // Decision mode is thread only (owner, 2026-10-27): a Stopped notification opens its thread too, never the dialog.
     openThread: (threadId) => {
       writeRoute({ page: 'inbox', project: null, thread: threadId });
       void refreshList(true);
@@ -5450,7 +5449,7 @@ function Inbox() {
             machineId={route.page === 'inbox' ? (filterMachine?.id ?? null) : null}
             agentFilter={filterAgent ? { id: filterAgent.id, name: filterAgent.name } : null}
             tags={sidebarTags}
-            inboxCount={decisionQueue?.count ?? waitingCount(mainSections)}
+            inboxCount={decisionModeOn ? decisionQueue?.count ?? 0 : waitingCount(mainSections)}
             onDecide={decisionQueue?.open}
             reviewOnly={reviewOnly}
             // One machine's list: that machine's projects only.

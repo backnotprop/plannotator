@@ -563,7 +563,7 @@ export function Sidebar(props: SidebarProps) {
         <button type="button" className="ib-queue-count" data-decide-nav="" aria-haspopup="dialog"
           aria-label={`Open ${props.inboxCount} ${props.inboxCount === 1 ? 'decision' : 'decisions'}`}
           onClick={event => { setOpenMobile(false); props.onDecide?.(event.currentTarget); }}>
-          {props.inboxCount}
+          {formatCount(props.inboxCount)}
         </button>
       )}
       </div>
