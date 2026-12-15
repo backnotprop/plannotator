@@ -216,6 +216,8 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
     var entering = null;
     var entered = null;
     var tabbedIn = false;
+    // The element the browser itself focused in this task (an engine may focus it before the window's own event).
+    var recent = null;
     var clock = Date.now;
     var TAB_MS = 300;
     var tabAt = -1e9;
@@ -243,7 +245,8 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       if (!e.isTrusted || targetOf(e) !== window) return;
       focusStamp = stampOf(e);
       entering = e;
-      entered = null;
+      entered = recent && recent === activeOf(doc) && edgeStop(recent) ? recent : null;
+      later(function() { if (entering === e) entering = null; }, 0);
       var age = 0;
       try { age = perfNow(perf) - focusStamp; } catch (ex) {}
       focusAt = clock() - (age > 0 ? age : 0);
@@ -539,6 +542,8 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       var w = entering;
       pending = null; entering = null; chosen = null;
       var made = !midEvent() && !(w && phaseOf(w) !== 0);
+      recent = made ? g : null;
+      if (made) later(function() { if (recent === g) recent = null; }, 0);
       // Focus that came in with the window's: its first or last stop, the browser's own, is the person's once the
       // host says their Tab brought it (theirs above), or at once when it already has.
       if (w) {
