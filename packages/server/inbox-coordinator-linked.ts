@@ -22,7 +22,8 @@
  * command still on its way when it gives up or the person ends the coordinator (`op: "cancel"`).
  *
  * While starting agents is off here, no command starts one: no `start` or `restart`, and no words (`tell`, `answer`,
- * `plan`) for an agent that isn't running, which they would start again. One that is running gets them.
+ * `plan`) for an agent that isn't running, which they would start again. One that is running gets them. The same holds for
+ * a coordinator of this computer: the commands themselves check it (`launchOn`, `mayWake`).
  *
  * A start whose answer was lost is not: the thread's root says who started it, so the coordinator's computer asks for
  * those it does not have (`read` with `started`) and takes them on.
@@ -93,8 +94,6 @@ export interface LinkedDoorDeps {
   projects: () => { id: string; name: string; root: string }[];
   /** Whether starting agents is on here. */
   launchOn: () => boolean;
-  /** Whether this agent of a thread here is running now: words for it start nothing. */
-  running: (threadId: string, session: string) => boolean;
   /** The threads here this coordinator of that machine's started. */
   startedBy: (machine: string, coordinator: string) => { thread: string; name: string; agent: string }[];
   now?: () => number;
@@ -109,7 +108,7 @@ export interface LinkedDoorDeps {
 }
 
 /** Why nothing is started, or started again by words, while the person has the switch off there. */
-export const launchOff = () => new InboxError("launch_off", '"Starting agents" is off on that computer, so nothing starts an agent there, or starts a stopped one again. Only the person turns it on, in its Settings → Agents.');
+export const launchOff = () => new InboxError("launch_off", `"Starting agents" is off on the agent's computer, so nothing starts an agent there, or starts a stopped one again. Only the person turns it on, in that computer's Settings → Agents.`);
 
 /** A stand-in record for one call: the coordinator lives on the other computer, which keeps its own. */
 function standIn(who: LinkedCoordinator, threads: readonly string[], done: boolean): { store: InboxCoordinatorStore; c: InboxCoordinator } {
@@ -195,7 +194,8 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
     }
     if (body.op !== "run") throw bad("op", "projects, pass, cancel, run or read.");
     if (!(LINKED_VERBS as readonly unknown[]).includes(body.verb)) throw bad("verb", `one of ${LINKED_VERBS.join(", ")}.`);
-    if ((body.verb === "start" || body.verb === "restart") && !deps.launchOn()) throw launchOff();
+    // A restart, and words for a stopped agent: the commands refuse those themselves, as on this computer (`mayWake`).
+    if (body.verb === "start" && !deps.launchOn()) throw launchOff();
     if (body.verb === "answer" || body.verb === "plan") {
       const ask: CoordinatorAnswerAsk = { verb: body.verb };
       for (const field of ["question", "why", "words", "message", "comments"] as const) if (typeof body[field] === "string") ask[field] = body[field] as string;
@@ -204,8 +204,6 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
       const message = ask.verb === "plan" ? ask.message : questionParts(ask.question ?? "")?.message;
       const threadId = message ? deps.threadOfMessage(message) : null;
       if (!mine(threadId)) throw new InboxError("thread_not_managed", `${ask.question ?? ask.message ?? "That"} is not in a thread this coordinator started there.`);
-      const asker = deps.root(message!)?.author;
-      if (!deps.launchOn() && !(asker?.kind === "agent" && asker.session && deps.running(threadId, asker.session))) throw launchOff();
       const { store, c } = standIn(who, [threadId], false);
       return { ...(await deps.answer(store, who.host)(ask, c)) };
     }

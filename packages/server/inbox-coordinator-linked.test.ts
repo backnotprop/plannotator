@@ -354,13 +354,14 @@ describe("a coordinator's agents on a linked computer", () => {
     }
   }, 60_000);
 
-  test("while starting agents is off there, nothing sets one running: not a tell, not a restart; stop still works", async () => {
-    for (const [here, there] of pairs()) {
+  test("while starting agents is off, there or on its own computer, nothing sets one running: not a tell, not a restart; stop still works", async () => {
+    const both = pairs();
+    for (const [here, there] of [...both, [both[0]![0], both[0]![0]] as const]) {
       const launch = async (enabled: boolean) => {
         const { serverSession } = await getJson(there, "/api/inbox/health");
         expect((await post(there, "/api/inbox/launch/settings", { serverSession, enabled }, true)).status).toBe(200);
       };
-      const thread = (await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "Switched off", body: "Go." })).json.thread as string;
+      const thread = (await command(here, { verb: "start", agent: "claude-code", ...(here === there ? {} : { computer: there.name }), project: there.project.id, name: here === there ? "Switched off here" : "Switched off", body: "Go." })).json.thread as string;
       await waitFor("its first answer", async () => ((await getJson(there, `/api/inbox/threads/${thread}`)).thread.messages as Json[]).some((m) => m.author.kind === "agent"));
       await launch(false);
       // Running there already: words reach it, and start nothing.
