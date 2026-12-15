@@ -1,9 +1,13 @@
+import { inboxUrl } from './inboxUrl';
+
+const listPrefix = inboxUrl('/threads') + '?';
+
 /**
- * Shared by the window and the packed document's first read. Empty since requests a whole list.
+ * The packed document and the window request the same list through this Inbox, including linked rows. Empty since requests a whole list.
  * same=1 allows a delta to omit unchanged fields, apart=1 separates agents beyond the first 40.
  */
 export function listPath(since: string, grid: boolean): string {
-  return `/api/inbox/threads?archived=exclude&snoozed=exclude&machines=1${grid ? '&grid=1' : ''}&same=1&apart=1&since=${encodeURIComponent(since)}`;
+  return `${listPrefix}archived=exclude&snoozed=exclude&machines=1${grid ? '&grid=1' : ''}&same=1&apart=1&since=${encodeURIComponent(since)}`;
 }
 
 export const EVENTS_CHANNEL = 'plannotator-inbox-events';
@@ -37,7 +41,7 @@ export function takeEarlyEvents() {
 /** Only the first list read may use the response. Leave decoding, progress, retries and cursor handling to get(). */
 export function readResponse(path: string, load: string, signal?: AbortSignal): Promise<Response> {
   const first = page.__inboxFirstList;
-  if (first && path.startsWith('/api/inbox/threads?')) {
+  if (first && path.startsWith(listPrefix)) {
     delete page.__inboxFirstList;
     first.events?.channel.close();
     if (path === first.path && !first.events && !signal?.aborted && !first.controller.signal.aborted) {
