@@ -448,7 +448,12 @@ export function createInboxLaunch(options: {
   const waitingJobs = options.waitingJobs ?? createWaitingJobs({ now: options.now });
   const stepFeeds = createRunStepFeeds(runSteps, waitingJobs);
   // A job started or ended: the list's rows say so (`decorate`).
-  waitingJobs.subscribe(() => options.onChange());
+  // Only a launch at rest shows its jobs: a job that starts or ends mid-turn changes nothing on its row (it reads
+  // Working, and the turn's end changes it anyway), so no list change goes out for it, whatever the count of agents.
+  waitingJobs.subscribe((launchId) => {
+    const turn = runSteps.read(launchId);
+    if (!turn || turn.ended_at !== undefined) options.onChange();
+  });
   const now = options.now ?? Date.now;
   /**
    * When this Inbox started: a launch from before it may have been waiting already (`waitedFromBefore`), and a wait

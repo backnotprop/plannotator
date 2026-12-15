@@ -11,7 +11,7 @@ import { heldEntries, type CoordinatorLine, type CoordinatorLines } from './useC
 import { CoordinatorPeek, OpenThread, type CoordinatorFace } from './CoordinatorPeek';
 import { peekEvents } from './coordinatorPeekModel';
 import { inboxWaitingWords } from '@plannotator/core/inbox-waiting';
-import { useMinuteClock } from '../components/Undelivered';
+import { useRelativeClock } from '../relativeTime';
 
 const NO_ACTIVITY: readonly InboxCoordinatorActivity[] = [];
 const NO_CLEARED: readonly InboxCoordinatorCleared[] = [];
@@ -32,9 +32,12 @@ interface PeekProps {
   face: CoordinatorFace | null;
 }
 
-/** "Waiting on <what> · 8 min" while the thread's agent is at rest but background work it started still runs; by the minute. */
+/**
+ * "Waiting on <what> · 8 min" while the thread's agent is at rest but background work it started still runs. On the
+ * window's one shared clock (no timer per row), and only while it waits.
+ */
 export function useWaitingLine(row: CoordinatorLine['row']): string | null {
-  const now = useMinuteClock(!!row.waiting_on);
+  const now = useRelativeClock(!!row.waiting_on);
   return row.waiting_on ? inboxWaitingWords(row.waiting_on, now).long : null;
 }
 
