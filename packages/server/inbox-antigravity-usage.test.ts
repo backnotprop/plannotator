@@ -94,6 +94,33 @@ describe("what agy prints", () => {
     expect(antigravityUsageOf(agyUsage([{ name: "Gemini models", buckets: [] }]))).toEqual({ state: "read", groups: [] });
   });
 
+  test("an unused group, as a real answer gives it: exactly 1 left and no reset time is 0% used with no reset; agy's own words stay out", () => {
+    const bucket = (id: string, name: string, window: string, remaining_fraction: number, over: object = {}) => ({ id, name, window, remaining_fraction, ...over });
+    const answer = {
+      conversation_id: "kept out",
+      status: "SUCCESS",
+      response: "kept out",
+      num_turns: 0,
+      usage: { total_tokens: 0 },
+      command: {
+        name: "usage",
+        data: {
+          description: "kept out",
+          groups: [
+            { name: "Gemini Models", description: "kept out", buckets: [bucket("gemini-weekly", "Weekly Limit Remaining", "weekly", 0.7249, { description: "kept out", reset_time: "2099-12-16T00:00:00Z" }), bucket("gemini-5h", "Five Hour Limit Remaining", "5h", 0.5, { reset_time: "2099-12-10T05:00:00Z" })] },
+            { name: "Claude and GPT models", description: "kept out", buckets: [bucket("3p-weekly", "Weekly Limit Remaining", "weekly", 1), bucket("3p-5h", "Five Hour Limit Remaining", "5h", 1)] },
+          ],
+        },
+      },
+    };
+    const read = antigravityUsageOf(`${JSON.stringify(answer, null, 2)}\n`);
+    expect(read.state === "read" && read.groups.map((group) => [group.name, ...group.limits.map((limit) => [limit.window, limit.used_percent, limit.resets_at])])).toEqual([
+      ["Gemini Models", ["week", 28, RESET], ["5h", 50, "2099-12-10T05:00:00.000Z"]],
+      ["Claude and GPT models", ["week", 0, null], ["5h", 0, null]],
+    ]);
+    expect(JSON.stringify(read)).not.toContain("kept out");
+  });
+
   test("a warning before the answer is skipped; another shape is no answer", () => {
     expect(antigravityUsageOf(`warning: {slow}\n${agyUsage(GROUPS)}\n`).state).toBe("read");
     expect(antigravityUsageOf('{"status":"SUCCESS","response":"Hello"}')).toEqual({ state: "unknown" });
