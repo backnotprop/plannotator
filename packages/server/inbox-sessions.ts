@@ -40,7 +40,7 @@ import { basename } from "node:path";
 import { INBOX_AUTO_SEND_AFTER_MS, INBOX_SENDING_FOR_MS, inboxAgentRuntimeOf, type InboxAgentRuntime, type InboxHostSessions, type InboxMessage, type InboxOpenSession, type InboxProject, type InboxRestartAgents, type InboxSentFrom, type InboxSessionOutdated, type InboxTag, type InboxToolHostId } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { INBOX_BLOCKED_AT_FIELD, INBOX_BLOCKED_FIELD, INBOX_BLOCKED_STALE_MS, parseInboxBlocked, type InboxBlockedKind } from "@plannotator/shared/inbox/connection";
-import { INBOX_ASK_POLL_FIELD, INBOX_AUTO_RELOAD_POLL_FIELD, INBOX_CONTEXT_POLL_FIELD, INBOX_CONTINUES_POLL_FIELD, INBOX_EFFORT_LEVELS, INBOX_EFFORT_POLL_FIELD, INBOX_MODEL_POLL_FIELD, INBOX_PLACE_POLL_FIELD, parseInboxPlace, type InboxPlace, INBOX_ORCA_CHAT_POLL_FIELD, parseInboxOrcaChat, INBOX_FIRST_STARTED_POLL_FIELD, INBOX_HANDED_OVER_POLL_FIELD, INBOX_HELD_POLL_FIELD, INBOX_OFF_POLL_FIELD, INBOX_RELOAD_FIELD, INBOX_SEND_NOW_POLL_FIELD, INBOX_SESSION_LABEL_INPUT_MAX, INBOX_SESSION_LIVE_MS, INBOX_TAGS_POLL_FIELD, INBOX_TITLE_POLL_FIELD } from "@plannotator/shared/inbox/connection";
+import { INBOX_ASK_POLL_FIELD, INBOX_AUTO_RELOAD_POLL_FIELD, INBOX_CONTEXT_POLL_FIELD, INBOX_CONTINUES_POLL_FIELD, INBOX_EFFORT_LEVELS, INBOX_EFFORT_POLL_FIELD, INBOX_MODEL_POLL_FIELD, INBOX_PLACE_POLL_FIELD, parseInboxPlace, type InboxPlace, type InboxSessionPlace, INBOX_ORCA_CHAT_POLL_FIELD, parseInboxOrcaChat, INBOX_FIRST_STARTED_POLL_FIELD, INBOX_HANDED_OVER_POLL_FIELD, INBOX_HELD_POLL_FIELD, INBOX_OFF_POLL_FIELD, INBOX_RELOAD_FIELD, INBOX_SEND_NOW_POLL_FIELD, INBOX_SESSION_LABEL_INPUT_MAX, INBOX_SESSION_LIVE_MS, INBOX_TAGS_POLL_FIELD, INBOX_TITLE_POLL_FIELD } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
 import { graphemesOf, inboxStoredAgentName } from "@plannotator/core/inbox-format";
@@ -258,10 +258,11 @@ interface SeenSession {
   effort: string | null;
   context: number | null;
   /**
-   * Where its latest poll said it lives (INBOX_PLACE_POLL_FIELD: a Rex pane's ids). A hint, never shown as it is:
-   * inbox-rex.ts asks Rex before anything is drawn. Ids only. Absent: none said.
+   * Where its latest poll said it lives (INBOX_PLACE_POLL_FIELD: a Rex or Herdr pane's ids, Conductor, a terminal's
+   * name). A hint: a pane is never shown as it is (inbox-rex.ts asks Rex before anything is drawn), nor closed
+   * (inbox-agent-close.ts asks its app). Ids only. Absent: none said.
    */
-  place?: InboxPlace | null;
+  place?: InboxSessionPlace | null;
   /**
    * What its connection last said it waits on in its terminal (INBOX_BLOCKED_FIELD), and when it said it (ms). The
    * latest poll or `state` event stands: one without it clears it. Read only while said in the last
@@ -492,6 +493,8 @@ export function createInboxLiveSessions(options: {
   /** Each Claude Code poll, with the Orca chat it named (INBOX_ORCA_CHAT_POLL_FIELD) or null: the Orca wake keeps it (inbox-orca-chat-wake.ts). */
   onOrcaChat?: (session: string, chat: string | null) => void;
   onLabel?: (session: string, label: string | null, title: string | null) => void;
+  /** The Rex session that holds a pane its program named by block alone (inbox-rex.ts `heldBy`); null: not known (yet). */
+  rexSessionOf?: (block: string) => string | null;
   /** Where each session's first-seen time is kept across restarts (inbox-first-seen.ts); absent: in memory only. */
   firstSeen?: InboxFirstSeen;
   /** The person's New message was just written (not a replay): inbox.ts's `/create-routine` grant. */
@@ -897,7 +900,7 @@ export function createInboxLiveSessions(options: {
    * `project_path` names. Never over a session whose connection polls. `place`: where it lives (an agy CLI
    * hand-over's Rex pane); absent leaves what was said before.
    */
-  const seenWakeOnly = async (session: string, host: string, projectPath: unknown, said: { place?: InboxPlace | null } = {}): Promise<void> => {
+  const seenWakeOnly = async (session: string, host: string, projectPath: unknown, said: { place?: InboxSessionPlace | null } = {}): Promise<void> => {
     if (!session) return;
     const resolved = await rootOf(projectPath);
     const root = resolved?.root ?? null;
@@ -1749,20 +1752,39 @@ export function createInboxLiveSessions(options: {
     return !!entry && entry.wakeOnly === undefined && !isLive(entry);
   };
 
-  /** Where a live session said it lives (its latest poll's place hint); null when it said none or is not live. */
-  const placeOf = (session: string): InboxPlace | null => {
+  /** When `session` last polled, and whether it holds a poll now; null for one that never polls (only the Inbox wakes it). */
+  const lastPollOf = (session: string): { at: number; holding: boolean } | null => {
+    const entry = sessions.get(session);
+    return entry && entry.wakeOnly === undefined ? { at: entry.lastSeen, holding: entry.holding > 0 } : null;
+  };
+
+  /** Where a live session said it lives (its latest poll's place hint), in any app; null when it said none or is not live. */
+  const saidPlaceOf = (session: string): InboxSessionPlace | null => {
     const entry = sessions.get(session);
     return entry && isLive(entry) ? (entry.place ?? null) : null;
   };
 
+  /**
+   * The Rex pane a live session said it lives in; null when it said none, another app, or is not live. A pane said by
+   * its block alone (Rex 0.1) is placed in the session Rex says holds it (`rexSessionOf`); null until Rex has said.
+   */
+  const placeOf = (session: string): InboxPlace | null => {
+    const place = saidPlaceOf(session);
+    if (place?.kind !== "rex") return null;
+    const held = place.session ?? options.rexSessionOf?.(place.block) ?? null;
+    return held === null ? null : { kind: "rex", session: held, block: place.block };
+  };
+
   /** The live sessions that said where they live (a Rex pane): what the delivery watch keeps Rex's read fresh for. */
-  const placedSessions = (): string[] => [...sessions].flatMap(([session, entry]) => (entry.place && isLive(entry) ? [session] : []));
+  const placedSessions = (): string[] => [...sessions].flatMap(([session, entry]) => (entry.place?.kind === "rex" && isLive(entry) ? [session] : []));
 
   return {
     lastHeardOf,
+    lastPollOf,
     endedOf,
     pollStarted,
     placeOf,
+    saidPlaceOf,
     placedSessions,
     stateChanged,
     seenWakeOnly,

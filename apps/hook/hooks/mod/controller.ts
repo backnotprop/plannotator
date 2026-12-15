@@ -14,7 +14,7 @@ import { isEarlyRunRefusal } from './early-run'
 import { PromptDropped, type Host, type HttpResult } from './host'
 import { inboxAgentProjectEnvValue, InboxLink, inboxSessionProjectEnvValue, sessionProjectFolder, type InboxAgentIdentity, type InboxLaunchReminder, type InboxOwnerAnswer } from './inbox'
 import { isAbsolutePath } from './paths'
-import { inboxCommandBriefing, type InboxPlace, type InboxToolInfo } from './inbox-contract'
+import { inboxCommandBriefing, type InboxSessionPlace, type InboxToolInfo } from './inbox-contract'
 import {
   aliveArgv,
   hostPidArgv,
@@ -346,7 +346,7 @@ export interface SessionInfo {
   /** Which of those Claude Code itself handed over to it, read after them for each poll (`InboxLinkOptions.handedOver`). */
   handedOver?: () => readonly string[]
   /** Where the session lives (a Rex pane), read for each Inbox poll (`InboxLinkOptions.place`). */
-  place?: () => Promise<InboxPlace | null>
+  place?: () => Promise<InboxSessionPlace | null>
   /** The Orca chat the session is, read for each Inbox poll (`InboxLinkOptions.orcaChat`). */
   orcaChat?: () => Promise<string | null>
   /** The Inbox reminder a launched session's first wake carries (`InboxLinkOptions.launchReminder`). */

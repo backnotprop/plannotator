@@ -55,6 +55,13 @@ function takePress(client: QueryClient, save: PickSave): Press | undefined {
   return press;
 }
 
+/** What Undo on a card's Skip saves: the question opens again, keeping the note the person wrote with the skip. */
+export function unskipAnswer(answer: QuestionAnswer | null | undefined): QuestionAnswer | null {
+  if (!answer?.note?.trim()) return null;
+  const { skipped: _s, by_reply: _b, ...rest } = answer;
+  return rest;
+}
+
 /**
  * A card's Skip draws closed at the press, and its Undo open, even while another question's save runs ahead of it in
  * the line; an earlier save landing meanwhile does not draw it back. A plain pick over an Undo still on its way goes as

@@ -94,7 +94,7 @@ export interface InboxCoordinatorSettings {
 }
 
 /** `flagged`: an older build's, still in the log. */
-export type InboxCoordinatorActivityKind = "started" | "adopted" | "released" | "done" | "status" | "flagged" | "told" | "woke" | "summary" | "note" | "stopped" | "restarted" | "switched" | "passed_up" | "answered" | "planned";
+export type InboxCoordinatorActivityKind = "started" | "adopted" | "released" | "done" | "status" | "flagged" | "told" | "woke" | "summary" | "note" | "stopped" | "restarted" | "closed" | "switched" | "passed_up" | "answered" | "planned";
 
 /** One line of what the coordinator did. Appended only; the oldest fall off past `COORDINATOR_CAPS.activity`. */
 export interface InboxCoordinatorActivity {

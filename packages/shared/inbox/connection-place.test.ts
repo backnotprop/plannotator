@@ -2,7 +2,7 @@
  * Where a session lives (INBOX_PLACE_POLL_FIELD): the hint a connection reads
  * from the environment its host started with, and what a poll may carry. The
  * failures these guard: a session in tmux inside Rex claiming tmux's Rex pane;
- * a stray REX_* outside Rex taken as a place; a name, a server or any other
+ * a stray REX_* outside Rex taken as Rex's; a name, a server or any other
  * field riding along on a place; a newer connection's other kind breaking an
  * Inbox that knows only Rex; the shared connection sending a place outside Rex.
  */
@@ -19,10 +19,24 @@ describe("the place hint", () => {
     expect(inboxPlaceFromEnv(REX)).toEqual({ kind: "rex", session: SESSION, block: BLOCK });
   });
 
-  test("tmux (or another terminal) inside Rex sets its own TERM_PROGRAM: nothing", () => {
-    expect(inboxPlaceFromEnv({ ...REX, TERM_PROGRAM: "tmux" })).toBeNull();
+  test("tmux (or another terminal) inside Rex sets its own TERM_PROGRAM: that terminal, never Rex's pane", () => {
+    expect(inboxPlaceFromEnv({ ...REX, TERM_PROGRAM: "tmux" })).toEqual({ kind: "terminal", app: "tmux" });
+    expect(inboxPlaceFromEnv({ ...REX, TERM_PROGRAM: "Apple_Terminal" })).toEqual({ kind: "terminal", app: "Apple_Terminal" });
     expect(inboxPlaceFromEnv({ ...REX, TERM_PROGRAM: undefined })).toBeNull();
-    expect(inboxPlaceFromEnv({ ...REX, TERM_PROGRAM: "Apple_Terminal" })).toBeNull();
+  });
+
+  test("a Rex that gives a pane its block id alone (0.1 preview): the block", () => {
+    expect(inboxPlaceFromEnv({ TERM_PROGRAM: "rex", REX_BLOCK: BLOCK })).toEqual({ kind: "rex", block: BLOCK });
+  });
+
+  test("Herdr's pane, even when Herdr runs in a Rex pane; tmux inside Herdr is tmux, not its pane", () => {
+    const herdr = { ...REX, HERDR_ENV: "1", HERDR_PANE_ID: "w1:p2", HERDR_SOCKET_PATH: "/tmp/h/herdr.sock" };
+    expect(inboxPlaceFromEnv(herdr)).toEqual({ kind: "herdr", pane: "w1:p2", socket: "/tmp/h/herdr.sock" });
+    expect(inboxPlaceFromEnv({ ...herdr, TERM_PROGRAM: "tmux" })).toEqual({ kind: "terminal", app: "tmux" });
+  });
+
+  test("Conductor's workspace, whatever terminal name it passes on", () => {
+    expect(inboxPlaceFromEnv({ TERM_PROGRAM: "Apple_Terminal", CONDUCTOR_WORKSPACE_ID: "w-1" })).toEqual({ kind: "conductor" });
   });
 
   test("an id missing or not Rex's shape: nothing", () => {
@@ -50,7 +64,9 @@ describe("a place on a poll", () => {
 
   test("absent (an older connection), another kind (a newer one) or malformed: none", () => {
     expect(parseInboxPlace(undefined)).toBeNull();
-    expect(parseInboxPlace({ kind: "herdr", session: SESSION, block: BLOCK })).toBeNull();
+    expect(parseInboxPlace({ kind: "warp", session: SESSION, block: BLOCK })).toBeNull();
+    expect(parseInboxPlace({ kind: "herdr", pane: "w1 p1" })).toBeNull();
+    expect(parseInboxPlace({ kind: "terminal", app: "a\nb" })).toBeNull();
     expect(parseInboxPlace([SESSION, BLOCK])).toBeNull();
     expect(parseInboxPlace("rex")).toBeNull();
     expect(parseInboxPlace({ kind: "rex", session: 1, block: BLOCK })).toBeNull();
@@ -78,8 +94,7 @@ describe("the shared connection's poll (Pi, OpenCode and the other hosts on agen
     expect((await pollBody(REX))[INBOX_PLACE_POLL_FIELD]).toEqual({ kind: "rex", session: SESSION, block: BLOCK });
   });
 
-  test("anywhere else, tmux inside Rex included: no such field", async () => {
-    expect(INBOX_PLACE_POLL_FIELD in (await pollBody({ ...REX, TERM_PROGRAM: "tmux" }))).toBe(false);
+  test("no terminal named: no such field", async () => {
     expect(INBOX_PLACE_POLL_FIELD in (await pollBody({}))).toBe(false);
   });
 
