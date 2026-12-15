@@ -26,7 +26,7 @@
 
 import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { INBOX_ACCOUNT_SWITCHING } from '../../packages/core/inbox-types';
 import { writeAccountFolders, writeFakeClaude, type FakeClaudeAnswer } from '../helpers/fake-claude-usage';
@@ -118,6 +118,12 @@ function cli(m: Machine, ...args: string[]) {
   return { status: run.status ?? -1, out: run.stdout ?? '', err: run.stderr ?? '' };
 }
 
+/** What Claude Code keeps beside a login: whose it is (stand-ins). Main's is in the sandbox's agent home. */
+function signedInAs(dir: string, account: string) {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: `acct-${account}`, organizationUuid: 'org', emailAddress: `${account}@fake.test` } }));
+}
+
 const base = (m: Machine) => `http://127.0.0.1:${(JSON.parse(readFileSync(join(m.dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number }).port}`;
 
 const machines = async (m: Machine) => ((await (await fetch(`${base(m)}/api/inbox/machines`)).json()) as { machines: { id: string; name: string; self: boolean; state: string }[] }).machines;
@@ -145,6 +151,10 @@ test.beforeAll(async () => {
   laptop = machine('Laptop', LAPTOP);
   oldOne = machine('Older', OLDER, older ?? binary);
   for (const other of [mini, buildVm, laptop, oldOne]) await link(studio, other);
+  // Studio's "personal" is the login Mini's Main is signed in to, and Laptop's Main is another one.
+  signedInAs(join(studio.dataDir, 'accounts', 'claude', 'personal'), 'shared');
+  signedInAs(join(mini.dataDir, 'agents-home'), 'shared');
+  signedInAs(join(laptop.dataDir, 'agents-home'), 'laptop-only');
 });
 
 test.afterAll(async () => {
@@ -224,6 +234,22 @@ test('Settings: one block per machine, this one first, each with its own list', 
   await shot(page, 'desktop-settings');
   expect(errors).toEqual([]);
   await context.close();
+});
+
+test('a login in use on a linked machine says so on both machines, and no address or account id crosses', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const noteOf = (page: Page, machineName: string, account: RegExp) => rowOf(page, machineName).locator('.ib-acct-r').filter({ has: page.locator('.ib-acct-name', { hasText: account }) }).locator('.ib-acct-on');
+  const { context, page } = await desktop(browser);
+  await page.goto(`${studio.url}#settings/accounts`);
+  await expectEveryRow(page);
+  await expect(noteOf(page, 'Studio', /^personal$/)).toHaveText('on Mini');
+  await expect(page.locator('.ib-acct-on')).toHaveCount(1);
+  await shot(page, 'desktop-shared-login');
+  await page.goto('about:blank');
+  await page.goto(`${mini.url}#settings/accounts`);
+  await expect(noteOf(page, 'Studio', /^personal$/)).toHaveText('on Mini');
+  await context.close();
+  expect(await (await fetch(`${base(studio)}/api/inbox/accounts/${mini.id}`)).text()).not.toMatch(/acct-|fake\.test/);
 });
 
 test('the Accounts page shows Mini\'s accounts beside this machine\'s, Mini at 92% in amber, and the sidebar row says 92%', async ({ browser }) => {

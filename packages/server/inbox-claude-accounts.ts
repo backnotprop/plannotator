@@ -9,8 +9,8 @@
  * phone, a linked machine, Windows, or no such link) the answer is the link Claude Code prints, whose page shows a code
  * the window passes on (`code: true`). Plannotator never sees or stores the login.
  *
- * Once it exits signed in, the folder's account id (`oauthAccount.accountUuid` in its `.claude.json`, compared only
- * here and never passed on) is checked against Main's and every added folder's. The same account again is not added:
+ * Once it exits signed in, the folder's account id (`oauthAccount.accountUuid` in its `.claude.json`, never
+ * passed on) is checked against Main's and every added folder's. The same account again is not added:
  * its new folder is deleted without signing out, so nothing can reach the login it repeats. Otherwise the account is
  * appended to `<data dir>/inbox/accounts.json` and the usage read (inbox-claude-usage.ts) shows it.
  *
@@ -25,7 +25,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { runUntilExit, windowsShimOf, type AgentEnvironment } from "./inbox-agents";
 import { INBOX_ACCOUNTS_HARD_LIMIT_MS } from "./inbox-accounts";
-import { claudeAccountDir, FOLDER_ID, readClaudeAccountFolders, runFolder, withoutLoginVariables } from "./inbox-claude-usage";
+import { accountIdIn, claudeAccountDir, FOLDER_ID, mainAccountFile, readClaudeAccountFolders, runFolder, withoutLoginVariables } from "./inbox-claude-usage";
 
 /** A sign-in the person left: past this, it is stopped and its folder, which holds no login yet, is deleted. */
 export const CLAUDE_SIGN_IN_LIMIT_MS = 15 * 60_000;
@@ -56,17 +56,6 @@ export function accountName(value: unknown): string | null {
 function newId(name: string): string {
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 30) || "account";
   return `${slug}-${randomBytes(4).toString("hex")}`;
-}
-
-/** The account id a signed-in folder's `.claude.json` names, or null. */
-function accountIdIn(file: string): string | null {
-  try {
-    const parsed = JSON.parse(readFileSync(file, "utf8")) as unknown;
-    const account = isRecord(parsed) && isRecord(parsed.oauthAccount) ? parsed.oauthAccount : null;
-    return account && typeof account.accountUuid === "string" && account.accountUuid ? account.accountUuid : null;
-  } catch {
-    return null;
-  }
 }
 
 /** The sign-in link Claude Code prints. */
@@ -122,12 +111,6 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
     return true;
   };
 
-  /** Main's `.claude.json`: in its config folder when one is set, else in the home folder (as Claude Code keeps it). */
-  const mainAccountFile = () => {
-    const dir = environment.env.CLAUDE_CONFIG_DIR;
-    return dir ? join(dir, ".claude.json") : join(environment.homeDir, ".claude.json");
-  };
-
   const folderEnv = (dir: string) => ({ ...withoutLoginVariables(environment.env), CLAUDE_CONFIG_DIR: dir });
 
   /** `claude auth logout` in that folder, never killed before the hard limit (it writes the login). */
@@ -168,7 +151,7 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
       }
       // Numbered as the usage read numbers its rows: Main 1, then the list in order.
       const folders = readClaudeAccountFolders(dataDir);
-      const others = [mainAccountFile(), ...folders.map((folder) => join(claudeAccountDir(dataDir, folder.id), ".claude.json"))];
+      const others = [mainAccountFile(environment), ...folders.map((folder) => join(claudeAccountDir(dataDir, folder.id), ".claude.json"))];
       const same = others.findIndex((file) => accountIdIn(file) === signedIn);
       if (same >= 0) {
         // Not signed out: that would ask Anthropic to revoke a login of the same account the person keeps.
@@ -203,7 +186,7 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
         return;
       }
       const listed = new Set(readClaudeAccountFolders(dataDir).map((folder) => folder.id));
-      const known = () => [mainAccountFile(), ...[...listed].map((id) => join(claudeAccountDir(dataDir, id), ".claude.json"))].map(accountIdIn);
+      const known = () => [mainAccountFile(environment), ...[...listed].map((id) => join(claudeAccountDir(dataDir, id), ".claude.json"))].map(accountIdIn);
       const oldest = Date.now() - (signInLimitMs + hardLimitMs + 60_000);
       const real = (path: string | undefined) => {
         try {

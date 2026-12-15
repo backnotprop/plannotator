@@ -3789,6 +3789,8 @@ export interface InboxAccount {
   plan?: string | null;
   /** An account added here (folder-per-account read): its folder's id, which Remove takes. Absent on Main. */
   id?: string;
+  /** A stand-in for the login, the same on every machine signed in to it (a short hash, never its address). Absent: not known, or no login. */
+  login?: string;
 }
 
 /** Why a read of the accounts failed: a fixed code, never a tool's own words (an older linked machine's claude-swap read). */
