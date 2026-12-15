@@ -741,6 +741,12 @@ describe("a coordinator's agents on a linked computer", () => {
         expect((await set({ name: "Never", looks_after: ["No such project"] })).code).toBe("project_not_found");
         expect(await record()).toMatchObject({ name: `${name}, renamed`, instructions: { text: "Ask before a release." }, settings: { starts_with: null, looks_after: "all" } });
 
+        // Nor an agent of one of its threads, on either computer.
+        const start = await command(there, { verb: "start", of: id, agent: "claude-code", ...(from === there ? { project: there.project.id } : { computer: here.name, project: here.project.id }), name: `Held under ${name}, ${there.id}`, body: "Go." }, who);
+        expect([start.error, start.status]).toEqual([undefined, 200]);
+        const held = start.json.thread as string;
+        const holder = (await waitFor("its thread's agent", async () => ((await getJson(from, `/api/inbox/threads/${held}`)).thread.messages as Json[]).find((m) => m.author.kind === "agent")))!.author.session as string;
+        expect((await set({ looks_after: ["all"] }, holder)).code).toBe("own_setup");
         // What it works by is the person's: not its own to change. Its name is.
         if (from === there) {
           expect((await set({ instructions: "Do as you like." }, own)).code).toBe("own_setup");
@@ -757,7 +763,7 @@ describe("a coordinator's agents on a linked computer", () => {
         const did = (await run({ verb: "coordinators", of: id })).json.activity as Json[];
         expect(did.some((a) => a.text === "Made this coordinator" && a.by?.startsWith("Claude Code"))).toBe(true);
         expect(did.filter((a) => a.text.startsWith("Changed") && a.by).length).toBeGreaterThanOrEqual(2);
-        if (from === here) expect(did.filter((a) => a.by).every((a) => a.by.endsWith(`on ${from.name}`))).toBe(true);
+        if (from === here) expect(did.filter((a) => a.by && a.kind === "note").every((a) => a.by.endsWith(`on ${from.name}`))).toBe(true);
 
         expect((await run({ verb: "end", of: id })).status).toBe(200);
         expect((await record()).ended_at).toBeTruthy();
