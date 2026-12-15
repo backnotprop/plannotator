@@ -1099,6 +1099,12 @@ export class InboxStore {
    */
   private readonly replyDraftKeys = new Map<string, string>();
   /**
+   * Per thread, the older version a Send may still carry of the draft as it is: the window that sent it has only added
+   * files since (its saves say so, `sent_as`). That Send landing late then settles the draft as its own version: the
+   * words go, the files stay. Any other save ends it. Kept in memory: after a restart the words stay at worst.
+   */
+  private readonly replyDraftSentAs = new Map<string, string>();
+  /**
    * Per thread, the `updated_at` of the last reply draft written, kept after a Discard: a draft made again later is
    * stamped strictly after it, so a Discard sent again naming the thrown-away version never matches the new words.
    */
@@ -1266,6 +1272,7 @@ export class InboxStore {
     this.seq = Math.max(this.seq, contents.seqFloor);
     this.replyDrafts.clear();
     this.replyDraftRemovals.clear();
+    this.replyDraftSentAs.clear();
     this.replyDraftKeys.clear();
     for (const [threadId, { draft, lastKey }] of readInboxReplyDrafts(this.dir)) {
       this.replyDrafts.set(threadId, draft);
@@ -8004,7 +8011,11 @@ export class InboxStore {
       this.deleteReplyDraft(threadId);
       return null;
     }
-    return this.writeReplyDraft(threadId, existing, body, files, given, quote, mentions, inboxReplyDraftKey(input));
+    const sentAs = input.sent_as;
+    const added = typeof sentAs === "string" && existing?.body === body && (existing.updated_at === sentAs || this.replyDraftSentAs.get(threadId) === sentAs);
+    const draft = this.writeReplyDraft(threadId, existing, body, files, given, quote, mentions, inboxReplyDraftKey(input));
+    if (added) this.replyDraftSentAs.set(threadId, sentAs);
+    return draft;
   }
 
   /**
@@ -8036,6 +8047,7 @@ export class InboxStore {
     this.replyDrafts.set(threadId, draft);
     if (key) this.replyDraftKeys.set(threadId, key);
     else this.replyDraftKeys.delete(threadId);
+    this.replyDraftSentAs.delete(threadId);
     this.changes += 1;
     this.noteReplyDraftRemovals(threadId, existing, draft);
     this.replyDraftChanged(threadId);
@@ -8066,12 +8078,14 @@ export class InboxStore {
    *    `words` and only files among the Send's `uploads` (a file alone counts
    *    when the words are empty). A newer, different draft another window
    *    saved meanwhile (other words, or a file this Send did not carry) stays.
+   * A draft the sending window only added files to since (`replyDraftSentAs`) settles as its own version.
    * True when the draft changed.
    */
   clearSentReplyDraft(threadId: string, updatedAt: string, words?: string, uploads: readonly string[] = []): boolean {
     const existing = this.replyDrafts.get(threadId);
     if (!existing) return false;
-    const after = settleReplyDraftAfterSend(existing, { clearDraft: updatedAt, words, uploads });
+    const own = this.replyDraftSentAs.get(threadId) === updatedAt ? existing.updated_at : updatedAt;
+    const after = settleReplyDraftAfterSend(existing, { clearDraft: own, words, uploads });
     if (after.kind === "unchanged") return false;
     if (after.kind === "delete") return this.deleteReplyDraft(threadId);
     // The words went to whom they were aimed at: the files left behind are aimed at no one yet.
@@ -8110,6 +8124,7 @@ export class InboxStore {
     // and with no key: a replay of a save before the Discard is the compare-and-set again.
     this.replyDraftRemovals.delete(threadId);
     this.replyDraftKeys.delete(threadId);
+    this.replyDraftSentAs.delete(threadId);
     const had = this.replyDrafts.delete(threadId);
     this.changes += 1;
     const removed = removeInboxReplyDraft(this.dir, threadId) || had;
@@ -8433,6 +8448,7 @@ export class InboxStore {
       this.replyDrafts.delete(threadId);
       this.replyDraftRemovals.delete(threadId);
       this.replyDraftKeys.delete(threadId);
+      this.replyDraftSentAs.delete(threadId);
       this.changes += 1;
     }
     // So does its Ask AI conversation.

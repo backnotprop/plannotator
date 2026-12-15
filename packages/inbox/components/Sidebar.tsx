@@ -231,8 +231,13 @@ export interface SidebarProps {
   onFeedback?: (tab: HelpFeedbackTab) => void;
   /** Opens the Accounts page (#accounts) from its row at the foot, the sidebar item `usage`. Absent: no row. */
   onAccounts?: () => void;
-  /** The foot stays hidden until it knows every row it will hold, so none arrives late and moves the others. */
+  /**
+   * The settings are not read yet: the foot, and the places from Inbox on (a switch adds Board, Grid, Routines or
+   * Reviews among them), stay hidden until every row is known, so none arrives late and moves the others.
+   */
   footHeld?: boolean;
+  /** The first list read has not landed: Agents, Pinned, Tags and Projects stay hidden rather than drawn empty and pushed down. */
+  listHeld?: boolean;
   /**
    * Pinned and Projects open and close as this browser last left them (the
    * cookie in sidebarSections.ts; default true). The onboarding tour's
@@ -243,6 +248,7 @@ export interface SidebarProps {
 
 const NO_MACHINES: MachinesModel = { self: null, all: [], linked: [], names: new Map(), away: new Set() };
 const NO_ROWS: readonly InboxListRow[] = [];
+const SETTINGS_ROWS: ReadonlySet<InboxSidebarItem> = new Set(['grid', 'board', 'scheduled', 'reviews']);
 
 /**
  * Whether a scroll area has more below what it shows: the project list fades
@@ -671,10 +677,11 @@ export function Sidebar(props: SidebarProps) {
   /** A stack's rows, each in a slot that names its item (the right-click menu's aim). */
   const stack = (list: readonly InboxSidebarItem[]) => {
     const drawnList = list.filter(shows);
+    const heldAfter = props.footHeld ? list.findIndex((item) => item === 'inbox' || SETTINGS_ROWS.has(item)) : -1;
     const rows = drawnList.map((item, at) => {
       const row = itemRow(item, drawnList, at);
       return row === null ? null : (
-        <div key={item} className="ib-side-item" data-sidebar-item={item}>
+        <div key={item} className="ib-side-item" data-sidebar-item={item} data-held={heldAfter >= 0 && list.indexOf(item) > heldAfter ? '' : undefined}>
           {row}
         </div>
       );
@@ -786,7 +793,7 @@ export function Sidebar(props: SidebarProps) {
         </div>
       )}
       {!phone && stack(layout.top)}
-      <div className="ib-sidescroll" ref={projsRef} data-more={moreProjects ? '' : undefined}>
+      <div className="ib-sidescroll" ref={projsRef} data-more={moreProjects ? '' : undefined} data-held={props.footHeld || props.listHeld ? '' : undefined}>
         {/* The scroll's first pixel, taking no room: whether it has moved, for the lines under the header (stickyHeadings.ts). */}
         <div className="ib-sidescroll-top" data-scroll-top="" aria-hidden="true" />
         {/* A phone's sheet has one scroll: the places scroll with the sections. */}
@@ -993,7 +1000,7 @@ export function Sidebar(props: SidebarProps) {
                 section="coordinators"
                 id={coordinatorsLabelId}
                 controls={coordinatorsBodyId}
-                label="Projects"
+                label="Coordinators"
                 open={!coordinatorsClosed}
                 count={0}
                 onToggle={() => fold('coordinators')}

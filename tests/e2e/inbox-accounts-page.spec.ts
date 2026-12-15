@@ -140,7 +140,7 @@ test('the foot does not move when a slow read answers: the row is there first, a
   await expect(figure(page)).toHaveCount(0);
   const before = { help: await top(help), accounts: await top(row(page)), foot: await top(page.locator('.ib-side-foot')) };
   answer();
-  await expect(figure(page)).toHaveText('92%');
+  await expect(figure(page)).toHaveText('92% used');
   expect({ help: await top(help), accounts: await top(row(page)), foot: await top(page.locator('.ib-side-foot')) }).toEqual(before);
   await page.waitForTimeout(300);
   expect(await page.evaluate(() => (window as unknown as { footShifts: string[] }).footShifts)).toEqual([]);
@@ -200,7 +200,7 @@ test('desktop: the row sits above Settings with Claude Code or without, plain un
   await shot(page, 'desktop-page');
 
   await open(page, HIGH);
-  await expect(figure(page)).toHaveText('92%');
+  await expect(figure(page)).toHaveText('92% used');
   await scheme(page, 'dark');
   // The logo and the figure take the same amber, and it is not the row's own color.
   const amber = await color(figure(page));
@@ -234,13 +234,14 @@ test('phone 390: the row in the sidebar sheet opens the page, inside the window,
   page.on('pageerror', (error) => errors.push(error.message));
   await open(page, HIGH);
   await page.locator('.ib-lhead .ib-sb-trigger').click();
-  await expect(figure(page)).toHaveText('92%');
+  await expect(figure(page)).toHaveText('92% used');
   await row(page).click();
   await expect(overview(page).locator('[data-ov-row]')).toHaveCount(2);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   const box = (await overview(page).locator('[data-ov-row]').first().boundingBox())!;
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(390);
+  await expect(overview(page).locator('.ib-ov-pct').first()).toHaveText('92% used');
   await shot(page, 'phone-page');
   expect(errors).toEqual([]);
   await context.close();

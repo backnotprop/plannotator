@@ -15,6 +15,8 @@ const account = (over: Partial<InboxAccount>): InboxAccount => ({ number: 1, ali
 const none: CoordinatorUsageReads = { claude: null, codex: null, opencode: null };
 const claude = (...accounts: InboxAccount[]): CoordinatorUsageReads => ({ ...none, claude: { at: NOW, read: { state: "accounts", accounts } } });
 const read = (reads: CoordinatorUsageReads) => coordinatorUsage(reads, null, [], NOW);
+/** Always the last line: the kinds a coordinator starts whose plans the Inbox has no reader for. */
+const NO_READER = "No plan figures for Pi, Oh My Pi, Mistral Vibe, Antigravity: the Inbox can't read them.";
 const text = (reads: CoordinatorUsageReads) => coordinatorUsageText(read(reads), NOW);
 
 describe("coordinator usage", () => {
@@ -28,6 +30,7 @@ describe("coordinator usage", () => {
       "Claude Code · Main (max) · 5 hours 90% used, resets in 1 h (2026-12-14T13:10Z) · week 62% used, resets in 3 d (2026-12-17T12:00Z) · Opus week 30% used, resets in 10 h (2026-12-14T22:00Z) · read 4 min ago",
       "Codex · Main (ChatGPT Pro) · 5 hours 7% used, resets in 3 h (2026-12-14T15:20Z) · week 11% used · read 4 min ago",
       "OpenCode · Main (Go) · 5 hours 40% used, at its limit now, resets in 30 min (2026-12-14T12:30Z) · week not reported · month 5% used · read 1 min ago",
+      NO_READER,
     ]);
     expect(read(reads).accounts[0]).toMatchObject({ agent: "claude-code", five_hour: { used_percent: 90, resets_at: inMinutes(70), reset_since_read: false }, read_at: inMinutes(-4), old: false, in_use: true });
   });
@@ -40,8 +43,8 @@ describe("coordinator usage", () => {
   });
 
   test("not read is said, never a figure", () => {
-    expect(read(none)).toEqual({ computer: null, cloud: [], accounts: [], not_read: ["claude-code", "codex", "opencode"] });
-    expect(text(none)).toBe("Plan usage not read: Claude Code, Codex, OpenCode.");
+    expect(read(none)).toEqual({ computer: null, cloud: [], accounts: [], not_read: ["claude-code", "codex", "opencode"], no_reader: ["Pi", "Oh My Pi", "Mistral Vibe", "Antigravity"] });
+    expect(text(none)).toBe(`Plan usage not read: Claude Code, Codex, OpenCode.\n${NO_READER}`);
     // The reader's own tool missing: nothing is known of Claude Code.
     expect(read({ ...none, claude: { at: NOW, read: { state: "not_installed" } } }).not_read).toContain("claude-code");
     const failed = read({ ...none, claude: { at: NOW, read: { state: "failed", reason: "timed_out" } }, codex: { at: NOW, read: { state: "unknown" } } });

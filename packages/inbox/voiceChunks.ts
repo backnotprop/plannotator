@@ -9,12 +9,12 @@ export interface VoicePart {
 
 const TARGET = 30 * SECOND;
 const FORCE = 45 * SECOND;
-const OVERLAP = 3 * SECOND;
+export const VOICE_OVERLAP_SAMPLES = 3 * SECOND;
 const FRAME = SECOND / 50; // 20 ms
 
 /** Prefer the centre of 400 ms below -52 dB. Leave a second beyond a forced cut so even
  * stopping right there gives the next request something besides the shared audio. */
-export function voiceChunks(rate: number, emit: (part: VoicePart) => void) {
+export function voiceChunks(rate: number, emit: (part: VoicePart, rest: Int16Array, overlaps: boolean) => void, checkpoint?: (block: Int16Array) => void) {
   const input = new Float32Array(rate);
   const pcm = new Int16Array(FORCE + SECOND);
   let filled = 0;
@@ -26,17 +26,19 @@ export function voiceChunks(rate: number, emit: (part: VoicePart) => void) {
 
   function cut(end: number, forced: boolean, voice: boolean) {
     const clip = voice ? pcmWav(pcm.subarray(0, end)) : null;
-    emit({ clip, overlap: prefix > 0, ms: (end - prefix) * 1000 / SECOND });
+    const part = { clip, overlap: prefix > 0, ms: (end - prefix) * 1000 / SECOND };
     first = false;
-    prefix = forced && voice ? OVERLAP : 0;
+    prefix = forced && voice ? VOICE_OVERLAP_SAMPLES : 0;
     pcm.copyWithin(0, end - prefix, length);
     length -= end - prefix;
+    emit(part, pcm.subarray(0, length), prefix > 0);
     heard = false;
     quiet = 0;
   }
 
   function append(block: Int16Array) {
     // All blocks except the last are exactly one second, even at 44.1 kHz.
+    const before = length;
     let at = length;
     pcm.set(block, at);
     length += block.length;
@@ -60,9 +62,18 @@ export function voiceChunks(rate: number, emit: (part: VoicePart) => void) {
         at = 0;
       }
     }
+    // A cut already checkpointed this block's remainder along with the WAV.
+    if (length === before + block.length) checkpoint?.(block);
+  }
+
+  function flush() {
+    if (!filled) return;
+    append(voicePcm(input.subarray(0, filled), rate));
+    filled = 0;
   }
 
   return {
+    flush,
     push(chunk: Float32Array) {
       for (let offset = 0; offset < chunk.length;) {
         const n = Math.min(input.length - filled, chunk.length - offset);
@@ -76,7 +87,7 @@ export function voiceChunks(rate: number, emit: (part: VoicePart) => void) {
       }
     },
     finish(meterHeard: boolean) {
-      if (filled) append(voicePcm(input.subarray(0, filled), rate));
+      flush();
       if (length > prefix) cut(length, false, heard || (first && meterHeard));
     },
   };
