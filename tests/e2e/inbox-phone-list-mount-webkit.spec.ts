@@ -266,6 +266,8 @@ test('Settings’ Inbox button, Usage’s sidebar and keyboard returns preserve 
       await painted();
       await expect(row).toBeInViewport();
       const top = await list.evaluate((el) => el.scrollTop);
+      // WebKit can change the heights of skipped rows above us. Measure where the reader sees the row.
+      const position = await row.evaluate((el) => el.getBoundingClientRect().top);
       expect(top).toBeGreaterThan(10000);
       await desktop.evaluate((hash) => { location.hash = hash; }, settings ? 'settings' : 'accounts');
       await expect(list).toBeHidden();
@@ -281,7 +283,7 @@ test('Settings’ Inbox button, Usage’s sidebar and keyboard returns preserve 
       await painted();
       if (action.endsWith('Escape') || action.endsWith('G I')) await expect(row).toBeFocused();
       await expect(row).toBeInViewport();
-      expect(Math.abs((await list.evaluate((el) => el.scrollTop)) - top), action).toBeLessThanOrEqual(2);
+      expect(Math.abs((await row.evaluate((el) => el.getBoundingClientRect().top)) - position), action).toBeLessThanOrEqual(2);
     }
   } finally {
     await desktop.close();
