@@ -182,6 +182,7 @@ import { foldCheckoutFolderProjects } from "./inbox-checkout-folders";
 import { combineSuggestions, type InboxAgentWork } from "./inbox-combine-suggestions";
 import { createInboxTidy } from "./inbox-tidy";
 import { createInboxListVersions } from "./inbox-list-delta";
+import { inboxAgentsApart } from "@plannotator/core/inbox-list-delta";
 import { debugRoute, INBOX_DEBUG_PATH, pullCloseFields, pullKeyForLog, resolveInboxDebug } from "@plannotator/shared/inbox/debug-log";
 import { perfPhase, retainPerfPhases, syncSection, watchLoopStalls, withServerTiming } from "./inbox-perf";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
@@ -2728,12 +2729,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
        * merged view, this Inbox's first and then each linked machine whose list carried one, each with its `machine`.
        * Labels are stripped for a reader who is not this computer's owner (the route).
        */
-      // Coordinator-only entries travel only on a held read. Boat icons travel on every read.
-      agents: merged ? inboxMergedAgents(machines.selfId, ownAgents, agentsRead === "held" ? machines.agents() : machines.agents().map(({ past_cap, ...group }) => {
-        // Even without a coordinator, rows and phone windows need the place on an older agent's icon.
-        const boats = past_cap?.filter((agent) => agent.boat);
-        return boats?.length ? { ...group, past_cap: boats } : group;
-      })) : [ownAgents],
+      // A linked machine's agents past its cap only for what reads this one's too (never a phone).
+      agents: merged ? inboxMergedAgents(machines.selfId, ownAgents, agentsRead === "held" ? machines.agents() : machines.agents().map(({ past_cap: _, ...group }) => group)) : [ownAgents],
     };
   };
 
@@ -8370,8 +8367,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // the model, the labels too, goes as it is now. Without it, as before.
         const since = url.searchParams.get("since");
         if (since === null) return json(model);
+        // `apart=1`: a window that takes the agents past the list's 40 apart, only those that changed.
+        const apart = url.searchParams.get("apart") === "1";
         // `same=1`: a window that fills the fields left out from the list it holds.
-        return json(listVersions.answer(`${projectFilter ?? ""}|${archivedMode}|${merged ? 1 : 0}|${snoozedMode}|${phone ? 1 : 0}${gridRead ? "|grid" : ""}`, model, since || null, { same: url.searchParams.get("same") === "1" }));
+        return json(listVersions.answer(`${projectFilter ?? ""}|${archivedMode}|${merged ? 1 : 0}|${snoozedMode}|${phone ? 1 : 0}${gridRead ? "|grid" : ""}${apart ? "|apart" : ""}`, apart ? { ...model, ...inboxAgentsApart(agents) } : model, since || null, { same: url.searchParams.get("same") === "1", ...(apart ? { maps: ["agents_more"] } : {}) }));
       }
       // Show in Rex (inbox-rex.ts): Rex's app goes to the pane a live session said it lives in, on the person's click,
       // for any session the list places in Rex (`rexHints`). From this computer's own window: this computer's app (on a

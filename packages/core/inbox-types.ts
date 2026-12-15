@@ -3789,6 +3789,8 @@ export interface InboxAccount {
   plan?: string | null;
   /** An account added here (folder-per-account read): its folder's id, which Remove takes. Absent on Main. */
   id?: string;
+  /** A stand-in for the login, the same on every machine signed in to it (a short hash, never its address). Absent: not known, or no login. */
+  login?: string;
 }
 
 /** Why a read of the accounts failed: a fixed code, never a tool's own words (an older linked machine's claude-swap read). */
@@ -4864,6 +4866,11 @@ export interface InboxAgentsGroup {
    * coordinator (agentsList.ts `withPastCap`); never among the sidebar's 40. Absent when none. Additive.
    */
   past_cap?: InboxAgent[];
+  /**
+   * The ids its agents on boat past the cap are known by (session, earlier sessions, `launch:<id>`): all that boat's
+   * badge on an icon needs, in every window and on a phone, without their records. Absent when none. Additive.
+   */
+  boats?: string[];
 }
 
 /** A press of Trust and start, on `POST /api/inbox/messages`'s `to.launch.trust`: what the person was offered. The press is the consent. */

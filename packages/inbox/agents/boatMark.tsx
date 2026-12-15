@@ -18,6 +18,11 @@ function boatIds(groups: readonly InboxAgentsGroup[] | null) {
   if (kept) return kept;
   const ids = new Set<string>();
   for (const group of groups) {
+    // Past the list's first 40: by id alone.
+    for (const id of group.boats ?? []) {
+      ids.add(id);
+      if (id.startsWith('launch:')) ids.add(id.slice(7));
+    }
     const sessions = new Set(group.agents.map((agent) => agent.session));
     for (const agent of group.agents) {
       if (agentCloudOf(agent) !== 'boat') continue;
