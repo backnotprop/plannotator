@@ -8,9 +8,10 @@ import { ARTIFACT_ACTIONS_TITLE, artifactActionsShownLines, type ArtifactAction 
 
 const asText = (text: string) => text;
 
-export function PageActionsBody({ actions }: { actions: readonly ArtifactAction[] }) {
+export function PageActionsBody({ messageId, actions }: { messageId: string; actions: readonly ArtifactAction[] }) {
+  // `data-message-id` as every message body has it: a jump to the row and its reactions find it.
   return (
-    <div data-page-actions="">
+    <div data-page-actions="" data-message-id={messageId}>
       <p className="relative mb-4 leading-relaxed text-foreground/90 text-[15px] [overflow-wrap:anywhere]" dir="auto">
         {ARTIFACT_ACTIONS_TITLE}
       </p>

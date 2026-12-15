@@ -45,17 +45,28 @@ function watchTab(): void {
   );
 }
 
-/** Tells the frame's guard, on its port, each time the person's Tab (or Shift+Tab) moves focus into the frame. */
+/**
+ * Tells the frame's guard, on its port, each time the person's Tab (or Shift+Tab) moves focus into the frame. Chromium
+ * fires no focus event on the frame element then, only the host window's blur, so both are watched.
+ */
 export function watchFocusIn(frame: HTMLIFrameElement, port: MessagePort): () => void {
   watchTab();
-  const onFocus = () => {
+  const onIn = () => {
     if (!tabbing) return;
-    try {
-      port.postMessage({ type: ARTIFACT_FOCUS_MESSAGE });
-    } catch {
-      // Closed with its frame.
-    }
+    // Where focus went is settled once the Tab's task is done.
+    setTimeout(() => {
+      if (document.activeElement !== frame) return;
+      try {
+        port.postMessage({ type: ARTIFACT_FOCUS_MESSAGE });
+      } catch {
+        // Closed with its frame.
+      }
+    }, 0);
   };
-  frame.addEventListener('focus', onFocus);
-  return () => frame.removeEventListener('focus', onFocus);
+  frame.addEventListener('focus', onIn);
+  window.addEventListener('blur', onIn);
+  return () => {
+    frame.removeEventListener('focus', onIn);
+    window.removeEventListener('blur', onIn);
+  };
 }

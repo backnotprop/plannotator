@@ -205,13 +205,16 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions) {
       later(function() { if (press === p) press = null; }, 0);
     };
     // One press per gesture: a click forwarded from a label, or Enter's click after its keydown, shares the press
-    // still open in that task. Auto-repeat never starts one.
+    // still open in that task. Every key press of the person's is a press of its own (keys typed fast can come before
+    // that task's timer has run); auto-repeat never starts one.
     var watch = function(e) {
       if (!e.isTrusted) return;
       happening = e;
-      if (press || !mine) return;
+      if (!mine) return;
       var type = typeOf(e);
-      if (type === 'click' || (type === 'keydown' && !repeatOf(e))) startPress();
+      if (type === 'keydown') { if (!repeatOf(e)) startPress(); return; }
+      if (press) return;
+      if (type === 'click') startPress();
       else if (type === 'change') {
         var t = targetOf(e);
         if (t && nodeTypeOf(t) === 1 && tagOf(t) === 'SELECT') startPress();

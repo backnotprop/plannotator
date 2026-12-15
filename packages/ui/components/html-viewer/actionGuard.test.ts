@@ -74,6 +74,21 @@ describe.if(hasDom)('the frame guard with actions on', () => {
     expect(sent).toHaveLength(1);
   });
 
+  test("keys typed fast each send: a key that comes before the last one's task ended is still a press of its own", async () => {
+    document.body.innerHTML = `<input id="box">`;
+    const box = document.querySelector('input')!;
+    const tried: boolean[] = [];
+    box.addEventListener('keydown', () => tried.push(api.send('key')));
+    pointIn();
+    // No timer turn between them, as when the browser has input queued ahead of timers.
+    fire(box, 'keydown', true, { key: 'a' });
+    fire(box, 'keydown', true, { key: 'b' });
+    fire(box, 'keydown', true, { key: 'c' });
+    await settle();
+    expect(tried).toEqual([true, true, true]);
+    expect(sent).toHaveLength(3);
+  });
+
   test("a person's click on a marked control sends it once, with what it says and its value", async () => {
     pointIn();
     document.body.innerHTML = `<button data-pn-action="retry" data-pn-value='{"check":"e2e"}'>  Retry

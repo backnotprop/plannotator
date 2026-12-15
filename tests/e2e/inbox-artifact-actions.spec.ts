@@ -176,7 +176,9 @@ test("keys count only when the person brought focus in: never after the page's o
     const frame = await pageFrame(page, messageId);
     const out = frame.locator('#out');
 
-    // The person clicks into the frame (theirs), then into the reply box; the page takes focus back by script.
+    // The reply box open; the person clicks into the frame (theirs), then into the reply box; the page takes focus
+    // back by script.
+    await page.locator('.ib-pfoot').getByRole('button', { name: 'Reply' }).click();
     await frame.locator('#out').click();
     await page.getByRole('textbox', { name: 'Reply to Claude Code' }).click();
     const stolen = await expect
