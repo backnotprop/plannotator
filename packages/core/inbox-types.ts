@@ -2574,6 +2574,8 @@ export interface InboxDontAsk {
  * read-only projection over the store (no record of its own).
  */
 export interface InboxDecision {
+  /** One line for command approvals in the queue and its notices. Older Inboxes' excerpts may contain raw code. */
+  command_preview?: string;
   /** `<message id>/<key>`. */
   id: string;
   /** The question as `GET /api/inbox/threads/:id` serves it (its `revision` is what a pick sends). */
@@ -2607,6 +2609,12 @@ export interface InboxDecision {
   session: { key: string; host: string | null; session: string | null; name: string | null; wakes: boolean };
   /** The linked machine the thread lives on (`?machines=1`, inbox-decisions-merged.ts); absent for this Inbox's own. */
   machine?: string;
+}
+
+// The collapsed queue and its notices need no thread contents. An older linked computer's excerpt
+// may contain the actual script, so never substitute it for the display line.
+export function decisionQueueItem({ id, thread, command_preview }: InboxDecision) {
+  return { id, thread: { id: thread.id }, ...(command_preview ? { command_preview } : {}) };
 }
 
 export interface InboxDecisionsModel {

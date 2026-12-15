@@ -6,7 +6,7 @@
  * through the existing picks route as the person answers (typed words after a pause, as in the thread).
  *
  * Nothing sends by itself (the owner, 2026-11-24). In the Inbox queue Send answers the visible card and advances.
- * In a thread the Send button is always there and sends what is answered so far
+ * Permission buttons send only their own request. In a thread the Send button sends other answers so far
  * through the existing reply route, one reply per agent session per thread (`sendTargetsOf`); what is not answered
  * stays open. Closing at any point keeps every answer as a draft on its card in the thread. After a Send the chip goes
  * Delivered, then Working, then Replied.
@@ -50,6 +50,7 @@ import { usePageLeave } from '../pageLeave';
 import { createDecisionSaves, withPendingAnswers } from './saves';
 import { QUESTION_CHANGED_WORDS, changedCard, changedLeft, questionChanged, sendFailure, sentRevisions, withThreadQuestions } from './questionChanged';
 import { useReasonDrafts } from './reasonDrafts';
+import { ThreadPermissionCard } from '../components/ThreadPermissionCard';
 import { DecisionCard, attachmentPictureUrl, type CardBody, type CardPicture } from './DecisionCard';
 import { DecisionPrototype, useSittingThread } from './sittingThread';
 import {
@@ -66,6 +67,7 @@ import {
   groupSendTargets,
   headLine,
   isActionDecision,
+  isPermissionDecision,
   isHandled,
   leftCount,
   markReplaced,
@@ -1035,6 +1037,22 @@ export function DecisionMode(props: DecisionModeProps) {
     return { message, projectRoot: held.thread.project.root, repo: held.thread.project.repo ?? null, answers, footerFor, threadMessages: held.thread.messages };
   };
 
+  // A permission is answered at its own press, independently of any drafts in this sitting.
+  const permissionCard = (decision: InboxDecision) => {
+    const message = messageOf(decision.message.id);
+    if (!held || !message) return null;
+    if (sentAnswer && message.questions?.[0]?.state !== 'sent') return <p className="ib-dm-sentline">Answered</p>;
+    const sent = () => {
+      const key = sendKey(decision);
+      setCarried((all) => new Map(all).set(key, new Set([...(all.get(key) ?? []), decision.id])));
+      setQueue((before) => sentAndNext(before, decision.id));
+      setFinishSend(true);
+      props.refresh();
+      void readThread(decision.thread.id, sendReadMs()).then((model) => putThread(client, decision.thread.id, model), () => {});
+    };
+    return <ThreadPermissionCard attachCommand={held.attach_command} message={message} thread={held.thread} machine={decision.machine ?? null} onChanged={sent} />;
+  };
+
   /** A picture choice's zoom: the viewer over that question's choices, each named by its choice, on the one zoomed. */
   const openOptionSet = (decision: InboxDecision, key: string, _image: InboxInlineImage, choice: number) => {
     const message = messageOf(decision.message.id);
@@ -1173,6 +1191,7 @@ export function DecisionMode(props: DecisionModeProps) {
               key={current.id}
               decision={current}
               body={isActionDecision(current) ? null : cardBody(current)}
+              permission={isPermissionDecision(current) ? permissionCard(current) : null}
               readFailed={sitting.failed}
               onReadAgain={sitting.retry}
               stamp={stamp?.id === current.id ? stamp.value : null}
@@ -1225,7 +1244,7 @@ export function DecisionMode(props: DecisionModeProps) {
           <div className="ib-dm-loading">Reading what waits on you…</div>
         )}
       </div>
-      {/* Moving and sending: one row, always there (Send too, whatever card is on screen). */}
+      {/* A permission has its own buttons. Keep Send for drafts of other questions. */}
       <div className="ib-dm-nav" data-decision-nav="">
         {current && !overview && (
           <>
@@ -1252,7 +1271,7 @@ export function DecisionMode(props: DecisionModeProps) {
         <span className="ib-dm-navsp" />
         {chips.length > 1 && !overview && !done && <Strip progress={progress} />}
         <span className="ib-dm-navsp" />
-        {(!queue.globalQueue || (current && !overview)) && <button
+        {(!queue.globalQueue || (current && !overview)) && (!current || !isPermissionDecision(current) || answeredCount > 0) && <button
           type="button"
           className="ib-btn ib-pri ib-dm-send"
           data-decision-send=""
@@ -1380,7 +1399,7 @@ function Overview({ queue, onPick }: { queue: QueueState; onPick: (id: string) =
               return (
                 <li key={dot.id}>
                   <button type="button" className="ib-dm-allrow" data-on={dot.state === 'current' ? '' : undefined} onClick={() => onPick(dot.id)}>
-                    <span className="ib-dm-allp">{plainLabel(d.question.prompt)}</span>
+                    <span className="ib-dm-allp">{d.command_preview ?? plainLabel(d.question.prompt)}</span>
                     <span className="ib-dm-alls">{state}</span>
                   </button>
                 </li>
