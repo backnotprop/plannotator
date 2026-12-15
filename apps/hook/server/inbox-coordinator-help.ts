@@ -27,6 +27,7 @@ When a thread's agent asks the person a question or sends a plan, act on it. Ans
 ## What the person sees
 
 - **Your chat**, in the middle. Their messages and yours. Under a message where you start threads, each thread hangs as one line: agent, name, state, a few words, steps.
+- In your messages, name a thread as \`[its name](#thread=msg_…)\` using its thread ID.
 - **"Since you were last here"**, at the top of the chat: a few lines, one per thread that changed. You write it with \`summary\`.
 - **Beside your name**: "checking 5 threads" while you look over your threads, then "up to date 4 min ago". You mark the look with \`pass\`.
 - **The list on the right** shows every thread you coordinate. Needs you, Stuck, Working and In review stay in view. Quiet and Done fold up with counts. Done includes finished, merged and archived threads, newest first. Snoozing a thread in the Inbox leaves it here. A line shows a state icon, the name, your status line, the agent's mark and the step count. Threads in Needs you and Stuck show a quiet second line: the question's first words, or why it is stuck.

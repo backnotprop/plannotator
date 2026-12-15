@@ -14,6 +14,7 @@ import { CoordinatorBoundary, CoordinatorHeadPart, CoordinatorNoticePart, Coordi
 import { passedUpOf, usePassedUpStates, type PassedUpItem } from './passedUpItems';
 import { PassedUpAnswersProvider, usePassedUpAnswers } from './passedUpAnswers';
 import { draftAnswerWords } from '../components/ReplyAnswers';
+import { WorkerLinks } from './workerLinks';
 import { StatusOnTop } from './statusOnTop';
 import { fileNameIn, type CoordinatorFile, type CoordinatorFileTab } from './coordinatorFiles';
 
@@ -135,6 +136,11 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     if (what.thread_id === thread.thread_id) pane.props.onOpenFile?.({ ...file, view: 'side' });
     else showQuiet({ id: what.thread_id, file, fileName: name });
   };
+  const openWorker = useCallback((next: WorkerTarget) => {
+    if (!coordinator?.managed.some((entry) => !entry.released_at && entry.thread_id === next.id)) return false;
+    show(next);
+    return true;
+  }, [coordinator, show]);
   const revealLatest = useRef(reveal);
   revealLatest.current = reveal;
   const opened = coordinator?.opened ?? null;
@@ -171,7 +177,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     <StatusOnTop.Provider value={null}>
       <CoordinatorRecap>
         <PaneScopeContext.Provider value={scope}>
-          {away ? cloneElement(pane, { coordinatorChat: true, tagSeam }) : pane}
+          <WorkerLinks.Provider value={null}>{away ? cloneElement(pane, { coordinatorChat: true, tagSeam }) : pane}</WorkerLinks.Provider>
         </PaneScopeContext.Provider>
       </CoordinatorRecap>
       {null}
@@ -267,6 +273,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
       <CoordinatorRecap owner={coordinator.id}>
         {/* The file lives in the dock but keeps its owning thread’s keys, even when the chat is covered. */}
         <PaneScopeContext.Provider value={workerFocus || (covered && !fileNow && !refNow) ? { ...scope, active: false } : scope}>
+          <WorkerLinks.Provider value={openWorker}>
           {cloneElement(pane, {
             notice, headLine, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}|coordinator|${narrow}`, speakerNames: speakers, tagSeam,
             // A tab only needs 360px for a file. The ordinary thread split reserves 480px.
@@ -276,6 +283,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
             onLanded: landingAsk ? () => setAskMessage(null) : pane.props.onLanded,
             covered: covered || pane.props.covered, parked: covered || pane.props.parked,
           })}
+          </WorkerLinks.Provider>
         </PaneScopeContext.Provider>
       </CoordinatorRecap>
       <CoordinatorBoundary retry={CoordinatorSidePart.retry}>

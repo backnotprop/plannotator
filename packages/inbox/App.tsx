@@ -122,6 +122,7 @@ import { InboxList } from './components/InboxList';
 import { useTidy } from './components/Tidy';
 import { openPaneUnsaved } from './components/AttachmentPane';
 import { isNewTabClick } from '@plannotator/ui/components/LocalLinkContext';
+import { openWorkerLink } from './coordinator/workerLinks';
 import { adoptInboxAddresses, inboxAddresses, inboxLinkHash } from './links';
 import { SearchHost, type SearchLanding } from './components/SearchHost';
 import { onOpenSearchKey } from './search/searchShortcut';
@@ -760,7 +761,7 @@ function Inbox() {
         return;
       }
       event.preventDefault();
-      open();
+      if (!openWorkerLink(link)) open();
     };
     window.addEventListener('click', onClick, true);
     return () => window.removeEventListener('click', onClick, true);

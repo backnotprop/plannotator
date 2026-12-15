@@ -570,6 +570,77 @@ test('Sidebar agents on both computers and phone follow adoption, release and st
   }
 });
 
+test('thread mentions across two Inboxes open a worker tab only from its own chat', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const proof = join(process.env.PLANNOTATOR_E2E_PROOF_DIR ?? join(repo, '.local/proof'), 'thread-mentions');
+  mkdirSync(proof, { recursive: true });
+  for (const [owner, viewer] of [[laptop, studio], [studio, laptop]] as const) {
+    const project = scratchProject(join(owner.root, 'src'), 'fleet');
+    const send = (session: string, title: string, body: string, reply?: string) => say(session, title, body, reply, owner, project);
+    const lead = 'fleet-lead';
+    const task = await send('fleet-costs', 'Compute Ops', 'The estimate covers the next three months.');
+    await send('fleet-costs', '', Array.from({ length: 32 }, (_, i) => `Cluster ${i + 1} is included in the estimate.`).join('\n\n'), task);
+    const personal = await send('fleet-docs', 'Release notes', `The docs shipped. See ${task} for the cost breakdown.`);
+    const root = await send(lead, 'Release desk', `I checked [the estimate](#thread=${task}&msg=${task}). The [release notes](#thread=${personal}) are ready.`);
+    const made = await pressOn('/api/inbox/coordinators', { thread_id: root }, owner);
+    const adopt = await fetch(`${base(owner)}/api/inbox/coordinator`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: { host: 'claude-code', session: lead }, verb: 'adopt', thread: task }),
+    });
+    expect(adopt.status, await adopt.text()).toBe(200);
+    const phone = owner === studio;
+    const on = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }, isMobile: phone, hasTouch: phone, reducedMotion: 'reduce', deviceScaleFactor: 2 });
+    try {
+      const address = `${viewer.url}#thread=${root}`;
+      await on.goto(address);
+      const chat = on.locator(`[data-co-chat][data-thread-id="${root}"]`);
+      const worker = chat.locator(`[data-tref-chip="${task}"]`);
+      await expect(worker).toHaveAttribute('data-tref-state', /^(?!looking|unlisted).+$/, { timeout: 30_000 });
+      const capture = async (name: string, pane: typeof chat) => {
+        if (phone) return;
+        await on.mouse.move(1, 1);
+        for (const colorScheme of ['light', 'dark'] as const) {
+          await on.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+          await on.waitForTimeout(300);
+          await pane.locator('article.ib-message').first().screenshot({ path: join(proof, `${name}-${colorScheme}.png`), animations: 'disabled' });
+        }
+      };
+      await capture('chat', chat);
+      if (!phone) {
+        const [tab] = await Promise.all([on.context().waitForEvent('page'), worker.click({ modifiers: ['ControlOrMeta'] })]);
+        await expect(tab).toHaveURL(new RegExp(`#thread=${task}`));
+        await tab.close();
+        await expect(on.locator('.ib-co-worker:visible')).toHaveCount(0);
+      }
+      const before = await on.evaluate(() => history.length);
+      if (phone) await worker.tap();
+      else await worker.click();
+      const dock = on.locator('.ib-co-dock');
+      await expect(dock.locator(`[role="tab"][data-key="${task}"]`)).toHaveAttribute('aria-selected', 'true');
+      await expect(dock.locator(`[data-message-id="${task}"]`)).toBeInViewport();
+      if (phone) {
+        expect((await dock.boundingBox())!.width).toBeGreaterThan(350);
+        continue;
+      }
+      await expect(on).toHaveURL(address);
+      expect(await on.evaluate(() => history.length)).toBe(before);
+      await chat.locator(`[data-tref-chip="${personal}"]`).click();
+      const ordinary = on.locator(`section.ib-pane[data-thread-id="${personal}"]`);
+      const bare = ordinary.locator(`a[href="#thread=${task}"]`);
+      await expect(bare).toContainText('Compute Ops');
+      await capture('message', ordinary);
+      await on.goBack();
+      await expect(worker).toBeInViewport();
+      await chat.locator(`[data-tref-chip="${personal}"]`).click();
+      await bare.click();
+      await expect(on).toHaveURL(new RegExp(`#thread=${task}`));
+      await expect(on.locator(`section.ib-pane[data-thread-id="${task}"]:visible`)).toHaveCount(1);
+    } finally {
+      await on.close();
+      await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, owner);
+    }
+  }
+});
+
 test('forty waiting workers leave room for a running personal agent and only visible threads count as new', async () => {
   test.setTimeout(120_000);
   const stop = new AbortController();
