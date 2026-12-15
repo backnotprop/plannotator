@@ -2461,7 +2461,7 @@ export class InboxStore {
     const answered = new Set<string>();
     for (const member of this.threadMessages(message.thread_id)) {
       if (!isUnlistedNote(member)) messages += 1;
-      if (session && member.author.kind === "agent" && member.author.session === session) latest = member;
+      if (session && member.author.kind === "agent" && member.author.session === session && !member.author.subagent) latest = member;
       const ids = this.messageQuestions.get(member.id);
       if (!ids) continue;
       const closed = this.closedByArchive(member);
@@ -2477,7 +2477,9 @@ export class InboxStore {
     }
     const own = (id: string | null | undefined) => {
       const target = id ? this.messages.get(id) : undefined;
-      return target && latest && target.id !== latest.id && target.author.kind === "agent" && target.author.session === session ? target : null;
+      if (target?.author.kind !== "agent" || target.author.session !== session) return null;
+      // The session never saw what its subagent wrote: named even as the latest.
+      return target.author.subagent || (latest && target.id !== latest.id) ? target : null;
     };
     const found = (message.reask?.length ?? 0) > 0 ? null : (own(message.reply_to) ?? (answered.size === 1 ? own([...answered][0]) : null));
     // A reply that quotes this very message says so in its own words (approval "inbox-reply-quote"): not twice.
@@ -2488,7 +2490,7 @@ export class InboxStore {
       open_questions,
       open_actions,
       ...(latest ? { last_agent_at: latest.created_at } : {}),
-      ...(target ? { replying_to: { id: target.id, at: target.created_at, ...inboxWakeQuote(target.body, this.questionRecords(target.id)) } } : {}),
+      ...(target ? { replying_to: { id: target.id, at: target.created_at, ...inboxWakeQuote(target.body, this.questionRecords(target.id)), ...(target.author.kind === "agent" && target.author.subagent ? { subagent: target.author.subagent } : {}) } } : {}),
       ...(stillOpen ? { still_open_line: stillOpen.line, still_open_at: stillOpen.at } : {}),
     };
   }

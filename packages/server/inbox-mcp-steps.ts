@@ -128,6 +128,9 @@ export function rowSteps(context: InboxStepsMcpContext, threadId: string, sessio
   return total > 0 ? { done, total } : undefined;
 }
 
+export const INBOX_SUBAGENT_NO_THREAD_TEXT =
+  "Not kept: the agent that started you has no thread in the Inbox yet, so nobody sees a checklist. Go on without one, and don't send a message for it.";
+
 export function registerInboxStepsTool(server: McpServer, context: InboxStepsMcpContext, callerOf: (ctx: unknown, session: string | undefined) => { id: string; name: string; thread: string | null } | null = () => null): void {
   const threadId = z.string().describe("The thread (or a message id in it).");
   server.registerTool(
@@ -153,6 +156,8 @@ export function registerInboxStepsTool(server: McpServer, context: InboxStepsMcp
         if (!context.stepsOn?.()) throw new InboxError("steps_off", INBOX_STEPS_OFF_TEXT.replace(/^steps_off: /, ""));
         const subagent = callerOf(ctx, input.agent_session);
         const named = input.thread_id ?? subagent?.thread;
+        // Its session wrote in no thread yet: an error would have it start one only to hold its list.
+        if (!named && subagent) return okComplete(INBOX_SUBAGENT_NO_THREAD_TEXT, { changed: false });
         if (!named) throw new InboxError("validation_error", "thread_id: name the thread the steps belong to.", { field: "thread_id" });
         const { record, changed } = context.store.setThreadSteps({ thread_id: named, agent: stepsAgent(input, subagent), steps: input.steps });
         // No record: an empty list from a session that never had one here; nothing written.

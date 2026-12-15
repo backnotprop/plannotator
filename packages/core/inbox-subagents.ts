@@ -42,6 +42,8 @@ export interface InboxSubagentWork {
   checklist: InboxStep[];
   /** Oldest first. */
   sent: InboxSubagentSent[];
+  /** What it handed back to the one that started it, once it ended. */
+  report?: string;
 }
 
 export interface InboxThreadSubagents {

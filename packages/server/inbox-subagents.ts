@@ -9,7 +9,7 @@
 import { inboxStepsProgress } from "@plannotator/core/inbox-types";
 import { inboxStepText, type InboxRunSteps } from "@plannotator/core/inbox-run-steps";
 import { inboxSubagentUnfinished, type InboxSubagentView, type InboxSubagentViewState, type InboxSubagentWork, type InboxThreadSubagents } from "@plannotator/core/inbox-subagents";
-import { INBOX_SUBAGENTS_MAX } from "@plannotator/shared/inbox/connection";
+import { INBOX_SUBAGENT_REPORT_MAX, INBOX_SUBAGENTS_MAX } from "@plannotator/shared/inbox/connection";
 import { createRunSteps } from "./inbox-run-steps";
 import { createRunStepFeeds } from "./inbox-run-steps-feed";
 
@@ -52,11 +52,17 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
   const steps = createRunSteps({ now, frameMs });
   const feeds = createRunStepFeeds(steps);
   const sessions = new Map<string, Map<string, Held>>();
+  /** By address, for the ones whose steps are kept. */
+  const reports = new Map<string, string>();
   const listeners = new Set<(threadId: string) => void>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   const toldAt = new Map<string, number>();
 
   const keyOf = (session: string, id: string) => `${session}.${id}`;
+  const forget = (key: string) => {
+    steps.forget(key);
+    reports.delete(key);
+  };
 
   const tell = (thread: string) => {
     if (timers.has(thread)) return;
@@ -122,7 +128,7 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
       changed = true;
     }
     const ended = [...held.values()].filter((one) => !inboxSubagentUnfinished(one.state)).sort((a, b) => (b.ended_at ?? 0) - (a.ended_at ?? 0));
-    for (const one of ended.slice(INBOX_SUBAGENTS_ENDED_KEPT)) steps.forget(keyOf(session, one.id));
+    for (const one of ended.slice(INBOX_SUBAGENTS_ENDED_KEPT)) forget(keyOf(session, one.id));
     return changed;
   };
 
@@ -170,6 +176,11 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
       const changed = Array.isArray(body.agents) ? takeList(session, body.agents) : false;
       const moved = Array.isArray(body.steps) ? takeSteps(session, body.steps) : new Set<string>();
       const held = sessions.get(session);
+      for (const one of (Array.isArray(body.reports) ? body.reports.slice(0, INBOX_SUBAGENTS_MAX) : []) as Record<string, unknown>[]) {
+        if (typeof one?.id !== "string" || typeof one.text !== "string" || !held?.has(one.id)) continue;
+        reports.set(keyOf(session, one.id), one.text.slice(0, INBOX_SUBAGENT_REPORT_MAX));
+        moved.add(one.id);
+      }
       if (!held || (!changed && moved.size === 0)) return;
       place(session, held.values());
       const threads = new Set<string>();
@@ -205,7 +216,9 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
         let ended = 0;
         out = out.filter((one) => inboxSubagentUnfinished(one.state) || one.asked || one.key === open || ++ended <= INBOX_SUBAGENTS_ENDED_KEPT);
       }
-      return { subagents: out, more_finished: all - out.length, open: shown, work: (open && work?.get(open)) || null, now: now() };
+      const made = open ? work?.get(open) : undefined;
+      const report = open && all > 0 ? reports.get(open) : undefined;
+      return { subagents: out, more_finished: all - out.length, open: shown, work: made || report ? { checklist: [], sent: [], ...made, ...(report ? { report } : {}) } : null, now: now() };
     },
 
     /** The thread this one belongs to: where its words go when it names none. Null: not known here. */
@@ -229,7 +242,7 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
     close(): void {
       for (const timer of timers.values()) clearTimeout(timer);
       timers.clear();
-      for (const [session, held] of sessions) for (const id of held.keys()) steps.forget(keyOf(session, id));
+      for (const [session, held] of sessions) for (const id of held.keys()) forget(keyOf(session, id));
       sessions.clear();
       listeners.clear();
     },
