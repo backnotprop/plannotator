@@ -152,6 +152,7 @@ function reminderOf(value: unknown): InboxCoordinatorReminder | null {
   if (r.kind === "at" ? !isText(r.at) : !isText(r.thread_id)) return null;
   if (r.kind === "event" && !COORDINATOR_EVENTS.includes(r.on as CoordinatorEvent)) return null;
   if (r.kind === "quiet" && !(typeof r.quiet_ms === "number" && r.quiet_ms > 0)) return null;
+  if (r.threads !== undefined && !(Array.isArray(r.threads) && r.threads.every(isText))) return null;
   return { ...r, id: r.id, kind: r.kind, note: cleanLine(r.note, COORDINATOR_CAPS.activity_text), created_at: r.created_at } as InboxCoordinatorReminder;
 }
 

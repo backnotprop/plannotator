@@ -5,6 +5,7 @@
  * now (by `threadOwner`, never a stored id) reading or writing; a write to a thread or question not on the
  * coordinator's own live list; a count or rate limit coming back; text kept uncleaned or past its length.
  */
+import { parseCoordinatorCommand } from "../../apps/hook/server/inbox-coordinator-command";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -129,6 +130,62 @@ describe("who may call", () => {
     }
     const res = await call({ verb: "list" }, { session: "" });
     expect(res?.json.field).toBe("by.session");
+  });
+});
+
+describe("long lists", () => {
+  /** 400 more held threads, the last one with an open question. */
+  const many = () => {
+    const ids = Array.from({ length: 400 }, (_, i) => `msg_n${i}`);
+    for (const [i, id] of ids.entries()) THREADS[id] = thread(id, `Batch job ${i}`, [msg(id, id, 100 + i, "Start.", 10), ...(i === 399 ? [msg(id, `${id}q`, 900, "Asked.", 2, [q(`${id}q`, "q-n", "open", "Drop the old table?")])] : [])]);
+    const world = setup();
+    for (const id of ids) world.coordinators.add(world.id, { thread_id: id, how: "started", from_message_id: null });
+    return { ...world, done: () => ids.forEach((id) => delete THREADS[id]) };
+  };
+  /** Reads a list to its end by the command each page names, as the agent would type it. */
+  const readAll = async (call: ReturnType<typeof setup>["call"], argv: string[]) => {
+    const pages: string[] = [];
+    for (let next: string[] | null = argv; next; ) {
+      const parsed = parseCoordinatorCommand(next);
+      if (!parsed.ok) throw new Error(parsed.error);
+      const answered = await call({ ...parsed.call });
+      expect(answered?.status).toBe(200);
+      pages.push(answered!.json.text as string);
+      next = / more: plannotator inbox coordinator (.+)$/.exec(pages.at(-1)!)?.[1]?.split(" ").map((word) => word.replace(/^'|'$/g, "")) ?? null;
+      if (pages.length > 60) throw new Error("no end");
+    }
+    return pages;
+  };
+
+  test("list and person: counts and what needs someone first, then every thread once, a short page at a time", async () => {
+    const { call, done } = many();
+    try {
+      for (const [argv, rowOf] of [[["list"], /^(msg_\w+) · /gm], [["person"], /^(msg_\w+) · /gm], [["list", "--text", "batch"], /^(msg_\w+) · /gm]] as const) {
+        const pages = await readAll(call, [...argv]);
+        expect(pages.length).toBeGreaterThan(3);
+        for (const page of pages) expect(page.length).toBeLessThan(10_000);
+        const ids = pages.flatMap((page) => [...page.matchAll(rowOf)].map((m) => m[1]!));
+        expect(new Set(ids).size).toBe(ids.length);
+        expect(ids).toHaveLength(argv.length > 1 ? 400 : 402);
+        // The question among them is on the first page, though its thread came last.
+        expect(pages[0]).toContain("Drop the old table?");
+      }
+      expect((await call({ verb: "list" }))!.json.text).toStartWith("402 threads: ");
+      // A script gets it whole.
+      expect((await call({ verb: "list" }))!.json.json.threads).toHaveLength(402);
+      expect((await call({ verb: "list", after: "msg_done" }))!).toMatchObject({ status: 404, json: { code: "not_in_list" } });
+    } finally {
+      done();
+    }
+  });
+
+  test("asks: work still to do comes before what is complete, whatever the count, and one state can be read alone", async () => {
+    const { call, coordinators, id } = setup();
+    for (let i = 0; i < 120; i++) coordinators.setAsk(id, { key: `k${i}`, state: i % 40 === 39 ? "open" : "complete", message_id: "msg_chat", name: `Request ${i}` });
+    const pages = await readAll(call, ["asks"]);
+    expect(pages[0]!.split("\n").slice(0, 4)).toEqual(["120 asks: 117 complete, 3 open. Work still to do comes first.", "k39  open  msg_chat  Request 39", "k79  open  msg_chat  Request 79", "k119  open  msg_chat  Request 119"]);
+    expect(pages.join("\n").match(/Request \d+/g)).toHaveLength(120);
+    expect((await call({ verb: "asks", state: "open" }))!.json.text.split("\n")).toHaveLength(3);
   });
 });
 
