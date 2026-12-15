@@ -80,7 +80,7 @@ test.skipIf(!hasDom)('Experimental has Coordinator after Work and decisions, off
   const turns: [boolean, string | undefined][] = [];
   const el = await renderSettings({ ...MODEL, experimental: experimental(OFF) }, 'capabilities', (next, feature) => turns.push([next, feature]));
   const names = [...el.querySelectorAll<HTMLElement>('[data-settings-experimental] .ib-prow')].map((row) => row.querySelector('.ib-l')!.textContent);
-  expect(names.slice(0, 3)).toEqual(['Swarm', 'Work and decisions', 'Projects']);
+  expect(names.slice(0, 3)).toEqual(['Swarm', 'Work and decisions', 'Coordinators']);
   const row = el.querySelector<HTMLElement>('[data-settings-experimental] [data-settings-coordinator]')!;
   expect(row.querySelector('.ib-desc')!.textContent).not.toMatch(/PLANNOTATOR_EXPERIMENTAL/);
   const sw = row.querySelector<HTMLButtonElement>('[role="switch"]')!;
@@ -110,5 +110,5 @@ test.skipIf(!hasDom)('PLANNOTATOR_EXPERIMENTAL deciding it: the row says so and 
   await renderSettings({ ...MODEL, experimental: experimental({ on: true, env: true }) }, 'capabilities', () => {});
   expect(el.querySelector('[data-settings-coordinator] .ib-desc')!.textContent).toBe('PLANNOTATOR_EXPERIMENTAL turns it on.');
   await renderSettings({ ...MODEL, experimental: experimental({ on: true, env: null }) }, null, () => {});
-  expect(el.querySelector('[data-settings-list] [data-settings-link="capabilities"] .ib-v')?.textContent).toBe('Projects');
+  expect(el.querySelector('[data-settings-list] [data-settings-link="capabilities"] .ib-v')?.textContent).toBe('Coordinators');
 });

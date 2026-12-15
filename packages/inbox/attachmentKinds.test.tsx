@@ -269,8 +269,9 @@ test.skipIf(!hasDom)('a PDF has no comments panel or Comments button, unless oth
   expectFocusOn(button, 'the Comments button, after Escape');
 });
 
-// Row 52: a 1×1 image was blown up to a block of one colour; row 51: a panorama became a sliver.
-test.skipIf(!hasDom)('a tiny image draws at its own size in its thumbnail, and a panorama is cropped to 4:1 from the left', async () => {
+// Row 52: a 1×1 image was blown up to a block of one colour. A very wide picture shows whole, with no crop or fade, and
+// never past its own size (the person, 2026-12-15; it was cropped to 4:1).
+test.skipIf(!hasDom)('a tiny image draws at its own size in its thumbnail, and a very wide picture shows whole', async () => {
   const dot = file('att_01K7HHHHHHHHHHHHHHHHHHHHHH', 'dot.png', 'image', { media_type: 'image/png', width: 1, height: 1 });
   const pano = file('att_01K7JJJJJJJJJJJJJJJJJJJJJJ', 'pano.png', 'image', { media_type: 'image/png', width: 8000, height: 300 });
   await render(<AttachmentTiles attachments={[dot, pano, shot]} annotationCounts={new Map()} onOpen={() => {}} />);
@@ -279,7 +280,9 @@ test.skipIf(!hasDom)('a tiny image draws at its own size in its thumbnail, and a
   expect(thumb(shot).hasAttribute('data-small')).toBe(false);
   const frame = (a: InboxAttachmentState) => host!.querySelector<HTMLElement>(`[data-gallery-image="${a.id}"] .ib-gal-frame`)!;
   expect(frame(pano).classList.contains('ib-wide')).toBe(true);
-  expect(frame(pano).getAttribute('style')).toMatch(/aspect-ratio: 4( \/ 1)?;/);
+  expect(Number.parseFloat(frame(pano).style.aspectRatio)).toBeCloseTo(8000 / 300, 1);
+  expect(frame(pano).closest<HTMLElement>('.ib-gal-w')!.style.maxWidth).toBe('min(100%, 8000px)');
+  expect(readFileSync(join(import.meta.dir, 'inbox.css'), 'utf8')).not.toMatch(/ib-gal-frame\.ib-wide( img)?(::after)? \{[^}]*(cover|gradient)/);
   expect(frame(shot).classList.contains('ib-wide')).toBe(false);
 });
 
