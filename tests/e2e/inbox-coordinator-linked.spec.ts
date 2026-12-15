@@ -372,7 +372,7 @@ test("4. Ended on Laptop: the workers are rows again by themselves", async () =>
 
 test('5. The reverse direction on a phone keeps the remote author accessible and the header unique', async ({ browser }) => {
   const thread = await say('ses-studio-docs', 'Docs', 'The index is ready.', undefined, studio, scratchProject(join(studio.root, 'src'), 'docs'));
-  await pressOn('/api/inbox/coordinators', { thread_id: thread, name: 'Docs desk' }, studio);
+  const made = await pressOn('/api/inbox/coordinators', { thread_id: thread, name: 'Docs desk' }, studio);
   const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   try {
     await phone.goto(`${laptop.url}#thread=${thread}`);
@@ -383,6 +383,8 @@ test('5. The reverse direction on a phone keeps the remote author accessible and
     await expect(reply.locator('.ib-fl-nm, .ib-mk')).toHaveCount(0);
   } finally {
     await phone.close();
+    // The tests after this one count the coordinators in the sidebar.
+    await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, studio);
   }
 });
 
