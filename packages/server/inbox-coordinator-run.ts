@@ -9,7 +9,8 @@
  *   launch engine's `prepare` and `begin`), never a field for where or how: it starts where the coordinator's own
  *   session runs (its chat's launch: Rex, T3 Code or Orca, `start_in`) when that place can run its agent; else, and
  *   for a coordinator in the background or one whose own start fell back, where "Start new agents in" says. Never a
- *   refusal for the place. Its permission mode is the person's setting. Refused for a folder its agent does not trust
+ *   refusal for the place. `--in boat` starts it on a machine of the person's boat account instead (refused, with how to
+ *   link it, while boat isn't linked on this computer). Its permission mode is the person's setting. Refused for a folder its agent does not trust
  *   (`folder_untrusted`, asked of the real folder the launch gets, symlinks followed): only the person trusts a
  *   folder. Its first message is marked
  *   `coordinator_note` (the wake and the window say it is the coordinator's, under the name the person gave it).
@@ -65,6 +66,8 @@ export interface CoordinatorRunAsk {
   computer?: string;
   /** A linked computer's own key for its start here, so one it sends twice is one thread. */
   idempotency_key?: string;
+  /** `start`: where it runs, `boat`; absent: where it starts today (the coordinator's own place, else the setting). */
+  in?: string;
 }
 
 export interface CoordinatorRunDeps {
@@ -89,7 +92,9 @@ export interface CoordinatorRunDeps {
   /** Whether New message offers the agent now (its host's `offered()`): a COORDINATOR_WHEN_OFFERED kind is started only then. Absent: never. */
   offered?: (agent: string) => boolean;
   /** Whether `place` can run the agent (inbox-launch-start-in.ts `startInTakes` of its host). Absent: never, so a start goes where the setting says. */
-  startsIn?: (place: InboxStartInPlace, agent: string) => boolean;
+  startsIn?: (place: InboxStartInPlace | "boat", agent: string) => boolean;
+  /** Whether boat is linked on this computer now (Settings → Cloud agents). Absent: never. */
+  boatLinked?: () => boolean;
   /** New message's To list (inbox-compose.ts `sessionsModel`): the live sessions, by project. Absent: none, so `agents` lists none and `send` is refused. */
   sessions?: () => InboxComposeProject[];
   /** The thread a Send with this idempotency key wrote (store `personThreadByKey`), or null: a retried `send` answers it. */
@@ -182,10 +187,20 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
    * `start_in` for a start: the place the coordinator's own session runs in (its chat's launch, which did not fall back
    * to the background), when that place can run the agent; else none, so "Start new agents in" decides. Never a refusal.
    */
-  const ownStartIn = (c: InboxCoordinator, agent: string): { start_in?: InboxStartInPlace } => {
+  const ownStartIn = (c: InboxCoordinator, agent: string): { start_in?: InboxStartInPlace | "boat" } => {
     const own = deps.chatLaunch ? deps.chatLaunch(c.thread_id) : deps.root(c.thread_id)?.launch;
-    const place: InboxStartInPlace | null = !own ? null : inboxLaunchInRex(own) ? "rex" : inboxLaunchInT3(own) ? "t3" : inboxLaunchInOrca(own) ? "orca" : null;
+    const place: InboxStartInPlace | "boat" | null = !own ? null : own.boat ? "boat" : inboxLaunchInRex(own) ? "rex" : inboxLaunchInT3(own) ? "t3" : inboxLaunchInOrca(own) ? "orca" : null;
+    // On boat: only while it is linked still (else where the setting says, never a refusal).
+    if (place === "boat" && deps.boatLinked?.() !== true) return {};
     return place && deps.startsIn?.(place, agent) === true ? { start_in: place } : {};
+  };
+  /** `--in boat`: on a boat machine, refused with why (the agent, or boat not linked). Absent: `ownStartIn`. */
+  const askedStartIn = (ask: CoordinatorRunAsk, c: InboxCoordinator, agent: string): { start_in?: InboxStartInPlace | "boat" } => {
+    if (ask.in === undefined) return ownStartIn(c, agent);
+    if (ask.in.trim().toLowerCase() !== "boat") throw bad("in", "boat, or leave it out to start it where agents start now.");
+    if (deps.startsIn?.("boat", agent) !== true) throw new InboxError("agent_unavailable", `${INBOX_HOST_NAMES[agent as keyof typeof INBOX_HOST_NAMES] ?? agent} can't run on boat. Start it without --in, or pick an agent that runs there: claude-code or codex.`);
+    if (deps.boatLinked?.() !== true) throw new InboxError("boat_not_linked", "boat isn't linked on this computer, so nothing was started. Ask the person to link their boat account in the Inbox: Settings → Cloud agents. Or start it without --in.");
+    return { start_in: "boat" };
   };
 
   /** New message's Send for a start or a send, held as `how` under the coordinator's newest chat message. */
@@ -333,7 +348,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     const t = deps.now();
     const from = deps.newestChatMessage(c.thread_id, session);
     const { verb, name, body, project, folder, model, effort } = ask;
-    const answer = await deps.linked!.ask(machine.id, { op: "run", coordinator: who(c), verb, agent, name, body, project, folder, model, effort, idempotency_key: `coordinator-${c.id}-${t}-${++sends}` });
+    const answer = await deps.linked!.ask(machine.id, { op: "run", coordinator: who(c), verb, agent, name, body, project, folder, model, effort, in: ask.in, idempotency_key: `coordinator-${c.id}-${t}-${++sends}` });
     const json = (answer.json ?? {}) as Record<string, unknown>;
     if (typeof json.thread !== "string" || !/^[A-Za-z0-9_]{1,80}$/.test(json.thread)) throw new InboxError("machine_offline", `${machine.name} did not say which thread it started. Look there before you try again.`);
     const thread = json.thread;
@@ -403,6 +418,8 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
       if (!value) throw bad(field, `the ${field} to start it with, or leave it out.`);
       choice[field] = value;
     }
+    // Where it runs, asked before anything else is: a refusal names what to do.
+    const startIn = askedStartIn(ask, c, agent);
     const t = deps.now();
     let launch: Record<string, unknown>;
     let folder: string;
@@ -411,7 +428,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
       const wanted = ask.project.trim().toLowerCase();
       const found = deps.projects().filter((p) => p.id === ask.project || p.name.toLowerCase() === wanted);
       if (found.length !== 1) throw new InboxError("project_not_found", found.length ? `More than one project is named ${ask.project}. Give its id as --project: ${found.map((p) => `${p.id} (${p.root})`).join(", ")}.` : `No project named ${ask.project} on this computer. Use --folder with its path.`);
-      launch = { agent, project_id: found[0]!.id, ...choice, ...ownStartIn(c, agent) };
+      launch = { agent, project_id: found[0]!.id, ...choice, ...startIn };
       // Where the agent really runs: the trust check asks about that folder, not a link to it.
       folder = real(found[0]!.root) ?? found[0]!.root;
       outside = outsideLooksAfter(c, (p) => p.id === found[0]!.id);
@@ -421,7 +438,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
       // The real folder (symlinks followed) is both what is checked and what is launched; one not there goes on as
       // typed, for the launch's own words.
       folder = real(expanded) ?? expanded;
-      launch = { agent, folder, ...choice, ...ownStartIn(c, agent) };
+      launch = { agent, folder, ...choice, ...startIn };
       outside = outsideLooksAfter(c, (p) => within(folder, real(p.root) ?? p.root));
       // A worktree beside its repository is that project's too, as the Inbox files its threads.
       if (outside !== null && deps.projectRootOf) {
@@ -431,7 +448,8 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     }
     if (outside !== null) throw looksAfterError(outside, ask.project ?? ask.folder!);
     // Only the person trusts a folder (New message's Trust and start): a start there is refused, and nothing is written.
-    if (deps.trusts(agent, folder) === false) throw new InboxError("folder_untrusted", `${agent} does not trust ${ask.project ?? ask.folder} yet. Only the person can trust a folder: ask them to start one thread there from New message once.`);
+    // On boat it works in its machine's own copy: nothing on this computer to trust.
+    if (startIn.start_in !== "boat" && deps.trusts(agent, folder) === false) throw new InboxError("folder_untrusted", `${agent} does not trust ${ask.project ?? ask.folder} yet. Only the person can trust a folder: ask them to start one thread there from New message once.`);
     const sent = await opened(c, session, t, "started", () => deps.start({ to: { launch }, body, thread_name: name, idempotency_key: ask.idempotency_key ?? `coordinator-${c.id}-${t}-${++sends}` }, noteOf(c, "start")));
     deps.coordinators.log(c.id, { kind: "started", thread_id: sent.thread_id, text: `${name} (${agent})` }, new Date(t));
     const after = coordinatorStartsOf(deps.coordinators.get(c.id) ?? c);

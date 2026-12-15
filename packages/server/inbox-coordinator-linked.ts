@@ -33,7 +33,7 @@ export const COORDINATOR_LINKED_ROUTE = "coordinator-linked";
 /** The commands that act on a thread where its agent runs. */
 export const LINKED_VERBS = ["start", "tell", "stop", "restart", "close", "answer", "plan"] as const;
 export type LinkedVerb = (typeof LINKED_VERBS)[number];
-const RUN_FIELDS = ["agent", "model", "effort", "project", "folder", "name", "body", "text", "to", "thread", "idempotency_key"] as const;
+const RUN_FIELDS = ["agent", "model", "effort", "project", "folder", "name", "body", "text", "to", "thread", "in", "idempotency_key"] as const;
 
 /** The coordinator as the computer it starts agents on knows it. */
 export interface LinkedCoordinator {

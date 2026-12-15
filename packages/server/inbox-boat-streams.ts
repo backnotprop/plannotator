@@ -29,8 +29,9 @@ interface Connection {
   usable: boolean;
 }
 
-export function boatStreams(key: string, options: { origin?: string; silentMs?: number } = {}): BoatStreams {
+export function boatStreams(key: string, options: { origin?: string; silentMs?: number; /** Off: nothing stays open and nothing opens; its reader hears what a sleeping machine says. */ on?: () => boolean } = {}): BoatStreams {
   const silentMs = options.silentMs ?? SILENT_MS;
+  const off = () => options.on?.() === false;
   const connections = new Set<Connection>();
   const live = new Map<http2.ClientHttp2Stream, number>();
   let sweep: ReturnType<typeof setInterval> | null = null;
@@ -52,6 +53,10 @@ export function boatStreams(key: string, options: { origin?: string; silentMs?: 
 
   return {
     open(path, on) {
+      if (off()) {
+        queueMicrotask(() => on.end({ status: 409, message: "Agents in the cloud are off." }));
+        return () => void (on = { line: () => {}, end: () => {} });
+      }
       const c = connection();
       c.open++;
       const stream = c.session.request({ ":method": "GET", ":path": path, authorization: `Bearer ${key}`, accept: "application/x-ndjson", "user-agent": "plannotator-inbox" });
@@ -97,7 +102,7 @@ export function boatStreams(key: string, options: { origin?: string; silentMs?: 
       live.set(stream, Date.now());
       sweep ??= setInterval(() => {
         const since = Date.now() - silentMs;
-        for (const [s, heard] of live) if (heard < since) s.destroy();
+        for (const [s, heard] of live) if (heard < since || off()) s.destroy();
       }, Math.ceil(silentMs / 3));
       return () => {
         on = { line: () => {}, end: () => {} };

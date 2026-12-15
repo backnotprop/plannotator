@@ -104,6 +104,43 @@ function guide(i: number): GuideArtifact {
   };
 }
 
+test.skipIf(!hasDom)('3,000 artifacts mount a window and keep focus through scroll, End and Home', () => {
+  const el = mount(<div className="ib-artbody" />);
+  const body = el.firstElementChild as HTMLElement;
+  Object.defineProperty(body, 'clientHeight', { value: 500 });
+  const rect = Element.prototype.getBoundingClientRect;
+  restores.push(() => { Element.prototype.getBoundingClientRect = rect; });
+  Element.prototype.getBoundingClientRect = function () {
+    if (this.matches('li[aria-hidden]')) return new DOMRect(0, 0, 200, 190);
+    if (this.matches('.ib-art-grid')) return new DOMRect(0, -body.scrollTop, 620, 0);
+    return rect.call(this);
+  };
+  const artifacts = Array.from({ length: 3000 }, (_, i) => ({ ...guide(i), at: '2026-11-07T11:05:00.000Z' }));
+  act(() => root!.render(
+    <div className="ib-artbody">
+      <style>{'.ib-art-grid { grid-template-columns: 200px 200px 200px; row-gap: 10px }'}</style>
+      <ArtifactsView artifacts={artifacts} annotationCounts={new Map()} openId={null} onOpen={() => {}} onOpenGuide={() => {}} />
+    </div>,
+  ));
+  const tile = (n: number) => el.querySelector<HTMLElement>(`[aria-posinset="${n}"] [data-artifact-tile]`);
+  const mounted = () => el.querySelectorAll('[data-artifact-tile]').length;
+  expect(mounted()).toBeLessThan(30);
+  expect(tile(1)?.closest('li')?.getAttribute('aria-setsize')).toBe('3000');
+  act(() => tile(1)!.focus());
+  act(() => {
+    body.scrollTop = 100_000;
+    body.dispatchEvent(new Event('scroll'));
+  });
+  expectFocusOn(tile(1), 'wheel scrolling keeps keyboard focus');
+  expect(tile(1501)).toBeTruthy();
+  expect(mounted()).toBeLessThan(30);
+  press(tile(1)!, 'End');
+  expectFocusOn(tile(3000), 'last artifact');
+  press(tile(3000)!, 'Home');
+  expectFocusOn(tile(1), 'first artifact');
+  expect(mounted()).toBeLessThan(30);
+});
+
 test.skipIf(!hasDom)('arrow keys move focus between the Artifacts tiles, and only from a tile', () => {
   const el = mount(<ArtifactsView artifacts={[0, 1, 2, 3, 4].map(guide)} annotationCounts={new Map()} openId={null} onOpen={() => {}} onOpenGuide={() => {}} />);
   const tiles = [...el.querySelectorAll<HTMLElement>('[data-artifact-tile]')];

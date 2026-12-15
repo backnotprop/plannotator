@@ -726,3 +726,55 @@ test('forty waiting workers leave room for a running personal agent and only vis
     await pressOn(`/api/inbox/coordinators/${id}/end`, {});
   }
 });
+
+// One conversation in each direction. The thread's routing address on every plain Send
+// must not turn five messages in a row into five quotes of the same agent.
+for (const phone of [false, true]) {
+  test('coordinator reply previews on the other computer point to the right two of five messages ' + (phone ? 'on phone' : 'on desktop'), async ({ browser }) => {
+    const [owner, reader] = phone ? [studio, laptop] : [laptop, studio];
+    const session = 'ses-release-' + owner.name;
+    const project = scratchProject(join(owner.root, 'src'), 'harbor-release');
+    const write = (body: string, to?: string) => say(session, 'Release desk', body, to, owner, project);
+    const thread = await write('The release candidate is ready.');
+    const made = await pressOn('/api/inbox/coordinators', { thread_id: thread, name: 'Release desk' }, owner);
+    const view = await browser.newPage({
+      viewport: phone ? { width: 390, height: 844 } : { width: 1360, height: 850 },
+      isMobile: phone, hasTouch: phone, deviceScaleFactor: 2, reducedMotion: 'reduce',
+    });
+    try {
+      const words = ['Is the Mac build signed?', 'Move the demo to Friday.', 'Did the import fix make it in?', 'Leave the pricing page alone.', 'Send me the notes when ready.'];
+      for (const [i, text] of words.entries()) {
+        await pressOn(`/api/inbox/messages/${thread}/reply`, { words: text, idempotency_key: `release-${i}` }, owner);
+      }
+      const res = await fetch(`${base(owner)}/api/inbox/threads/${thread}`, { headers: { 'Sec-Fetch-Site': 'same-origin' } });
+      const originals = (await res.json()).thread.messages as { id: string; body: string }[];
+      const ids = words.map(text => originals.find(m => m.body.startsWith(text))!.id);
+      await write('Yes. Apple signed it this morning.', ids[0]);
+      await write('It’s in the build. I tested it with the sample file.', ids[2]);
+      await view.goto(`${reader.url}#thread=${thread}`);
+      const pane = view.locator(`[data-co-chat][data-thread-id="${thread}"]`);
+      const quotes = pane.locator('[data-sent-quote]');
+      await expect(pane.getByText('It’s in the build.', { exact: false }).first()).toBeVisible({ timeout: 30_000 });
+      await expect(quotes).toHaveText([words[0]!, words[2]!]);
+      await expect(quotes.first()).toHaveAccessibleName(/your message.*Mac build/);
+      expect(await pane.locator('.ib-pbody').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      if (phone) await quotes.last().tap();
+      else await quotes.last().press('Enter');
+      await expect(pane.locator(`[data-message-article="${ids[2]}"]`)).toBeFocused();
+      // Put the reply far enough below its original to need Back.
+      for (let i = 0; i < 32; i++) await write(`Check ${i + 1} passed.`, thread);
+      await write('The signed build is now live.', ids[0]);
+      const last = pane.locator('[data-message-article]').filter({ hasText: 'The signed build is now live.' });
+      const link = last.locator('[data-sent-quote]');
+      await link.scrollIntoViewIfNeeded({ timeout: 30_000 });
+      await link.click();
+      await expect(pane.locator(`[data-message-article="${ids[0]}"]`)).toBeFocused();
+      await pane.getByRole('button', { name: 'Back to where you were' }).click({ timeout: 8_000 });
+      await expect(link).toBeInViewport();
+      await expect(link).toBeFocused();
+    } finally {
+      await view.close();
+      await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, owner);
+    }
+  });
+}
