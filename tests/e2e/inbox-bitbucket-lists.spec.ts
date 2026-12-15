@@ -4,6 +4,9 @@
  * reading "+0 −0 · 0 files" while its diff has files; every row's picture answering 404 (asked by display name, never
  * allowed for bitbucket.org); a project whose remote ends in `/` listed as `acme/harbor/`.
  *
+ * The Inbox runs under the test sandbox (PLANNOTATOR_TEST_SANDBOX), as the GitHub and GitLab avatar specs' do: only there does
+ * the avatar route fetch a loopback http picture. Outside it the route fetches https on Atlassian's avatar hosts only.
+ *
  * Screenshots: set PLANNOTATOR_BB_SHOTS to a folder (the checks are soft, so every picture is taken).
  */
 
@@ -51,7 +54,7 @@ test.describe('Bitbucket Cloud in Reviews', () => {
     const started = await startFakeBitbucket();
     fake = started.proc;
     writeFileSync(join(root, 'data', 'config.json'), JSON.stringify({ ...E2E_LAUNCH_OFF }));
-    const env = { ...scratchEnv(root), PATH: process.env.PATH ?? '', PLANNOTATOR_BITBUCKET_API_URL: started.apiUrl, PLANNOTATOR_BITBUCKET_TOKEN: TOKEN };
+    const env = { ...scratchEnv(root), PATH: process.env.PATH ?? '', PLANNOTATOR_TEST_SANDBOX: root, PLANNOTATOR_BITBUCKET_API_URL: started.apiUrl, PLANNOTATOR_BITBUCKET_TOKEN: TOKEN };
     const inbox = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
     expect(inbox.status, inbox.stderr).toBe(0);
     url = inbox.stdout.trim();
@@ -83,8 +86,18 @@ test.describe('Bitbucket Cloud in Reviews', () => {
     // The remote's trailing slash is not part of the repository's name.
     const harbor12 = list.locator('[data-pulls-row="bitbucket.org/acme/harbor#12:pull"]');
     await expect.soft(harbor12).toBeVisible({ timeout: 20_000 });
+    // The avatar route itself answers the author's picture by login (bob-t's nickname), and Ada Novak's (no nickname) by
+    // her display name: a failure here is the route, not the window.
+    for (const login of ['bob-t', 'Ada Novak']) {
+      const picture = await page.request.get(`${url}api/inbox/pulls/avatar?host=bitbucket.org&login=${encodeURIComponent(login)}`);
+      expect.soft(picture.status(), `${login}: ${await picture.text().catch(() => '')}`).toBe(200);
+      expect.soft(picture.headers()['content-type']).toBe('image/png');
+    }
     await harbor12.click();
     await expect.soft(harbor12.locator('[data-pulls-avatar]').first()).toHaveAttribute('data-pulls-avatar', 'shown');
+    // What a person reads is a name, never an account id.
+    await expect.soft(list).not.toContainText('557058:');
+    await expect.soft(page.locator('[data-launchpad]')).not.toContainText('557058:');
     await shot(page, 'list-row');
 
     // A single PR's tile on the board opens its launchpad.
@@ -99,7 +112,9 @@ test.describe('Bitbucket Cloud in Reviews', () => {
 
     await pad.locator('[data-pulls-open-diff]').click();
     await expect.soft(page.locator('[data-pull-review]')).toBeVisible();
-    await page.reload();
+    // A fresh page on the board (a reload would reopen the review it was on).
+    await page.goto('about:blank');
+    await page.goto(`${url}#reviews`);
     await page.locator(tile).click();
     await expect.soft(page.locator('[data-launchpad] .ib-lp-size')).toBeVisible({ timeout: 20_000 });
     await expect.soft(page.locator('[data-launchpad]')).toContainText(/\d+ files?/);

@@ -72,7 +72,7 @@ test("a bitbucket.org project's open pull requests are listed with whose move ea
   expect(out.hosts).toEqual([{ cli: "bitbucket", host: "bitbucket.org", login: "charlie-d" }]);
   const byNumber = new Map(out.pulls.map((p) => [`${p.repo}#${p.number}`, p]));
   // Asked of the person, not yet answered.
-  expect(byNumber.get("acme/harbor#12")).toMatchObject({ key: "bitbucket.org/acme/harbor#12:pull", platform: "bitbucket", url: "https://bitbucket.org/acme/harbor/pull-requests/12", author: "bob-t", mine: false, requested: true, review: "review_required", reviewers: ["charlie-d", "557058:00000000-0000-4000-8000-00000000a0a0"], state: "open", head: "webhook-retry", base: "main" });
+  expect(byNumber.get("acme/harbor#12")).toMatchObject({ key: "bitbucket.org/acme/harbor#12:pull", platform: "bitbucket", url: "https://bitbucket.org/acme/harbor/pull-requests/12", author: "bob-t", mine: false, requested: true, review: "review_required", reviewers: ["charlie-d", "Ada Novak"], state: "open", head: "webhook-retry", base: "main" });
   // Theirs, approved by a teammate.
   expect(byNumber.get("acme/harbor#9")).toMatchObject({ mine: true, requested: false, review: "approved", approved_by: "bob-t", reviewers: [] });
   expect(byNumber.get("acme/harbor#7")).toMatchObject({ mine: false, requested: false, state: "draft", review: null });
@@ -285,14 +285,17 @@ test("a Bitbucket row opens on its own diff, read through the API", async () => 
   expect(diff.head).toBe("feature/smoke");
 });
 
-test("people are named by nickname, else account id, never the display name; the person's own PRs still match", async () => {
+test("people are named by nickname, else display name, never by account id; the person's own PRs still match by UUID", async () => {
   useFake(true);
   const pulls = createInboxPulls({ run: signedOut, bitbucketRuntime: runtime });
   const out = await pulls.list(ACME);
   expect(out.hosts[0]!.login).toBe("charlie-d");
   const twelve = out.pulls.find((p) => p.number === 12)!;
-  // Ada Novak has no nickname: her account id, not "Ada Novak".
-  expect(twelve.reviewers).toEqual(["charlie-d", "557058:00000000-0000-4000-8000-00000000a0a0"]);
+  // Bob Tully goes by his nickname; Ada Novak has none: her display name, never her account id.
+  expect(twelve.author).toBe("bob-t");
+  expect(twelve.reviewers).toEqual(["charlie-d", "Ada Novak"]);
+  const named = out.pulls.flatMap((p) => [p.author, p.approved_by, ...p.reviewers]).filter(Boolean);
+  expect(named.filter((name) => /^\d+:[0-9a-f-]{36}$|^\{/.test(name!))).toEqual([]);
   expect(out.pulls.filter((p) => p.mine).map((p) => `${p.repo}#${p.number}`).sort()).toEqual(["acme/fern-api#3", "acme/harbor#9"]);
 });
 
@@ -302,7 +305,8 @@ test("each person's picture is the Atlassian address Bitbucket gave, served thro
   await pulls.list(ACME);
   const urls = pulls.avatarUrls("bitbucket.org");
   expect(urls["bob-t"]).toBe("https://avatar-management--avatars.us-west-2.prod.public.atl-paas.net/557058:00000000-0000-4000-8000-00000000b0b0/128");
-  expect(urls["557058:00000000-0000-4000-8000-00000000a0a0"]).toBe("https://avatar-management--avatars.us-west-2.prod.public.atl-paas.net/557058:00000000-0000-4000-8000-00000000a0a0/128");
+  // Ada Novak's (no nickname) by the display name the lists show her as: the window asks the route by that name.
+  expect(urls["Ada Novak"]).toBe("https://avatar-management--avatars.us-west-2.prod.public.atl-paas.net/557058:00000000-0000-4000-8000-00000000a0a0/128");
   expect(urls["Bob Tully"]).toBeUndefined();
 });
 

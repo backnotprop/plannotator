@@ -11,13 +11,14 @@
  *   open, its branches. Checks and size cost a read per PR: they are left out (`checks` null, size unknown), never
  *   guessed; a PR's size is filled in once its diff has been read (`sized`). Only open PRs: merged ones are not listed.
  * - The person's own open PRs anywhere in the projects' workspaces (one read per workspace), for the everywhere board.
- * - People are named by nickname, else account id, and their pictures are the addresses Bitbucket gave.
+ * - People are named as a person reads them: nickname, else display name (never an account id, a code nobody knows).
+ *   Their pictures are the addresses Bitbucket gave, by that name. "Mine" and "asked of me" match by UUID, not by name.
  * - No token here: `list` answers null and the host is one the window says has no token.
  */
 
 import { forgeRefKey } from "@plannotator/core/forge-ref-card";
 import type { InboxPull, InboxPullDiffAnswer, InboxPullHost, InboxPullReview } from "@plannotator/core/inbox-types";
-import { bbLogin as accountName, BITBUCKET_TOKEN_COMMAND_TTL_MS, BitbucketApiError, BitbucketTokenCommandError, fetchBbAuthoredPulls, fetchBbOpenPulls, fetchBbViewer, fetchPR, forgetBitbucketCommandTokens, type BbAccount, type BbPullRequest } from "@plannotator/shared/pr-provider";
+import { bbAccountName as accountName, BITBUCKET_TOKEN_COMMAND_TTL_MS, BitbucketApiError, BitbucketTokenCommandError, fetchBbAuthoredPulls, fetchBbOpenPulls, fetchBbViewer, fetchPR, forgetBitbucketCommandTokens, type BbAccount, type BbPullRequest } from "@plannotator/shared/pr-provider";
 import type { PRRuntime } from "@plannotator/shared/pr-types";
 
 export const BITBUCKET_HOST = "bitbucket.org";
@@ -105,7 +106,7 @@ export function patchSize(patch: string): { additions: number; deletions: number
   return { additions, deletions, files };
 }
 
-/** Each person's picture address as Bitbucket gave it, by login. The avatar route fetches only https on Atlassian's avatar hosts. */
+/** Each person's picture address as Bitbucket gave it, by the name the lists show (the window asks the route by it). The avatar route fetches only https on Atlassian's avatar hosts. */
 function avatarsOf(prs: readonly BbPullRequest[]): Record<string, string> {
   const out: Record<string, string> = {};
   for (const pr of prs) {

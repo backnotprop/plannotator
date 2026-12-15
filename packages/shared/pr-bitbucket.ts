@@ -391,11 +391,6 @@ export function accountName(a: BbAccount | undefined | null): string {
   return a?.nickname || a?.display_name || "";
 }
 
-/** Who an account is, as a login (the Inbox's lists and their pictures): its nickname, else its account id; never the display name. */
-export function bbLogin(a: BbAccount | undefined | null): string {
-  return a?.nickname || a?.account_id || "";
-}
-
 function isBbBot(a: BbAccount | undefined | null): boolean {
   return a?.type === "app_user";
 }
