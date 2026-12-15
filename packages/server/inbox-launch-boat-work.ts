@@ -312,8 +312,12 @@ class Folder {
     if (this.repo.mode === "plain") return;
     const names = join(this.dir, "work.secrets");
     writeFileSync(names, `${SECRETS.join("\n")}\n`);
-    const held = (await this.h(["ls-files", "-c", "-i", "-z", `--exclude-from=${names}`], { env })).split("\0").filter(Boolean);
-    if (held.length === 0) return;
+    const matching = async (...more: string[]) => (await this.h(["ls-files", "-c", "-i", "-z", `--exclude-from=${names}`, ...more], { env })).split("\0").filter(Boolean);
+    const named = await matching();
+    if (named.length === 0) return;
+    // One the project's own .gitignore lets through goes, as when it is not staged.
+    const ignored = new Set(await matching("--exclude-per-directory=.gitignore"));
+    const held = named.filter((path) => ignored.has(path));
     const committed = head ? await entriesAt(this, head, held) : new Map();
     const staged = held.filter((path) => !committed.has(path));
     if (staged.length) await this.h(["update-index", "--force-remove", "-z", "--stdin"], { env, input: `${staged.join("\0")}\0` });
