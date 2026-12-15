@@ -94,7 +94,9 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
       const dir = join(studio.data, "inbox", "launch", launchOf(threadId).id);
       const log = readdirSync(dir).filter((name) => name.endsWith(".log")).map((name) => readFileSync(join(dir, name), "utf8").slice(-1500));
       const last = boat.calls.slice(-12).map((c) => `${c.method} ${c.path} ${String(c.body?.command ?? "").slice(0, 70).replaceAll("\n", " ")}`);
-      throw new Error(`${error.message}: ${JSON.stringify({ run, kept: existsSync(join(dir, "boat-process.json")), delivery: studio.server.store.message(threadId)?.delivery ?? null, log, last, rpc: fake.calls().slice(-8) }, null, 1)}`);
+      const m = boat.machines.get(JSON.parse(readFileSync(join(dir, "boat.json"), "utf8")).machine);
+      const wrote = [...(m?.procs ?? [])].map(([id, p]) => ({ id, exit: p.exit, bytes: p.bytes, heard: p.heard.size, last: p.out.slice(-4).map((o) => `${o.type}@${o.at} ${o.data.toString().slice(-160)}`) }));
+      throw new Error(`${error.message}: ${JSON.stringify({ wrote, streams: boat.openStreams(), left: existsSync(join(dir, "boat-process.json")) ? readFileSync(join(dir, "boat-process.json"), "utf8") : null, run, kept: existsSync(join(dir, "boat-process.json")), delivery: studio.server.store.message(threadId)?.delivery ?? null, log, last, rpc: fake.calls().slice(-8) }, null, 1)}`);
     });
     expect(launchOf(threadId).boat).toBe(true);
     // Nothing of this computer ran it: every Codex started in a machine's home.
