@@ -107,7 +107,7 @@ The same menu shows the permission mode Approve sends ("After approval, Claude C
 
 ## Slash commands
 
-Plannotator's slash commands are installed as Claude Code skills in `~/.claude/skills` by the install script (the canonical source is `apps/skills/core/`). Claude Code skills are user-invocable by directory name, so these work like slash commands inside your session:
+Plannotator's slash commands are installed as Claude Code skills in `~/.claude/skills` by the install script when it finds Claude Code (the canonical source is `apps/skills/claude/`). Installed Claude Code after Plannotator? Run the install command again. Claude Code skills are user-invocable by directory name, so these work like slash commands inside your session:
 
 ### `/plannotator-review`
 
