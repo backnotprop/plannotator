@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { Annotation } from '@plannotator/ui/types';
 import { attachmentImageUrl, attachmentVideoUrl } from '../attachments';
@@ -51,6 +51,13 @@ export function ReviewItem({ item, draft, change, thread, later, send, pending, 
   const field = useRef<HTMLTextAreaElement>(null);
   const enlarge = useRef<HTMLButtonElement>(null);
   const index = draft.picture ?? item.start;
+  const context = useRef<HTMLDivElement>(null);
+  // The close control takes space from the view names when a picture opens on a phone.
+  useLayoutEffect(() => {
+    const selected = context.current?.querySelector<HTMLElement>('.ib-goal-switch [aria-pressed=true]');
+    const strip = selected?.parentElement;
+    if (selected && strip && strip.scrollWidth > strip.clientWidth) selected.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  }, [index, zoom]);
   const picture = item.pictures[index];
   const file = picture?.file;
   const marks = draft.marks.filter(m => m.file === file?.id).map(m => m.annotation);
@@ -65,7 +72,7 @@ export function ReviewItem({ item, draft, change, thread, later, send, pending, 
   };
   return <article className="ib-look" aria-label={item.title} data-zoom={zoom || undefined}>
     <div className="ib-look-body">
-      <div className="ib-look-context">
+      <div className="ib-look-context" ref={context}>
         {!zoom && <div className="ib-look-copy">
           <h2 dir="auto">{item.title}</h2>
           <div className="ib-look-status" data-waiting={item.waiting || undefined}>{item.status}</div>

@@ -43,6 +43,7 @@
   .ib-look-media > button img { object-position: top center; }
 }
 @container look (max-width: 560px) {
+  .ib-look[data-zoom] .ib-goal-switch button { padding-inline: 5px; }
   .ib-look-foot { flex-wrap: wrap; padding: 9px; }
   .ib-look-field { order: -1; flex-basis: 100%; }
   .ib-look-field textarea { font-size: 16px; }
