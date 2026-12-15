@@ -79,6 +79,11 @@ export function createInboxVibeWake(options: {
    * log lines and its own claim folder under `inbox/`. Absent: Vibe's.
    */
   agent?: { host: string; name: string; claimDir: string };
+  /**
+   * The agent says what it has, and its host records that after a restart too (Claude Code on boat): an item an earlier
+   * run had claimed and did not record was not taken, and goes again.
+   */
+  confirms?: boolean;
   now?: () => number;
   log?: (line: string) => void;
 }): InboxVibeWake {
@@ -110,6 +115,7 @@ export function createInboxVibeWake(options: {
     uncertain.delete(key);
     rmSync(claimDir(itemId, session), { recursive: true, force: true });
   };
+  if (options.confirms) for (const name of [...claimed]) dropClaim(name.slice(0, name.indexOf(".")), name.slice(name.indexOf(".") + 1));
 
   /** Whether the item goes to `session`: addressed to it (its owner), or a waking tag of it. */
   const wakesItem = (item: InboxMessage, session: string): boolean => {

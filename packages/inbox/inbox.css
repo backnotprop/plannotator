@@ -2334,6 +2334,7 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
   .ib-ov-row { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 12px; column-gap: 18px; padding: 14px 0; }
   .ib-ov-who, .ib-ov-problem { grid-column: 1 / -1; }
   .ib-ov-k { display: block; }
+  .ib-ov-gap { display: none; }
   .ib-ov-act { grid-row: auto; grid-column: 1 / -1; justify-self: start; }
   .ib-ov-add[data-ov-add="signing"] { display: flex; flex-direction: column; align-items: stretch; }
 }
@@ -5557,6 +5558,7 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
 }
 /* Files dragged over the reply box: a dashed outline and "Drop to attach" over the box. */
 .ib-rbox { position: relative; }
+.pn-inbox .ib-pfoot > :is(.ib-rbox, .ib-draft-above)[hidden] { display: none; }
 .pn-inbox .ib-rbox[data-drop-over] { border-style: dashed; border-color: var(--primary); box-shadow: 0 0 0 4px color-mix(in oklch, var(--primary) 22%, transparent); }
 .ib-rdrop { position: absolute; inset: 0; z-index: 5; border-radius: 7px; display: flex; align-items: center; justify-content: center; gap: 8px; background: color-mix(in srgb, color-mix(in srgb, var(--card) 88%, var(--primary)) 88%, transparent); color: var(--primary); font-weight: 600; font-size: var(--ib-fs-13-5, 13.5px); pointer-events: none; }
 /* Files dragged anywhere over the thread: the whole pane is the target ("Drop to attach to your reply"). */
@@ -7522,9 +7524,12 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .ib-art-empty b { font-size: var(--ib-fs-15, 15px); color: var(--foreground); }
 .ib-art-empty-ic { width: 52px; height: 52px; margin-bottom: 6px; display: grid; place-items: center; border-radius: var(--ib-lr-xl); background: var(--muted); color: var(--foreground); }
 /* The view's header: a row under the bar, with no line of its own. The way back, then the switch. */
-.ib-artbar { flex: none; display: flex; align-items: center; gap: 6px; padding: 10px 30px 0 22px; }
+.ib-artbar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 30px 0 22px; }
 .ib-pane.ib-withfile .ib-artbar { padding-left: 12px; padding-right: 20px; }
-.pn-inbox .ib-pane[data-full] .ib-artbar { padding-left: max(22px, calc((100% - 760px) / 2 - 8px)); }
+/* Only prose and Links use the centred reading width. Size cards against the pane. */
+.pn-inbox .ib-pane[data-full] .ib-pbody.ib-artbody[data-size] { padding-inline: 30px; }
+.pn-inbox .ib-pane[data-full] .ib-artbar:not(:has(.ib-wall-size)) { padding-left: max(22px, calc((100% - 760px) / 2 - 8px)); }
+:is(.ib-artbar, .ib-phead, .ib-wall-h) .ib-wall-size { margin-inline-start: auto; flex: none; }
 .pn-inbox .ib-iconbtn.ib-artbar-back { color: var(--muted-foreground); }
 .pn-inbox .ib-iconbtn.ib-artbar-back:hover { color: var(--foreground); }
 .ib-pbody.ib-artbody { padding-top: 12px; }
@@ -13359,7 +13364,25 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-wall-day + .ib-wall-day { margin-top: 22px; }
 .ib-wall-day-h { margin: 0 0 10px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; color: var(--foreground); }
 .ib-wall-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 18px 12px; }
-.ib-wall[data-size='large'] .ib-wall-grid { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 24px 16px; }
+/* Keep the default dimensions on each surface, including the compact pinned row. */
+.ib-artbody[data-size='mini'] .ib-art .ib-art-grid, .ib-wall[data-size='mini'] .ib-wall-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 112px), 1fr)); gap: 9px;
+}
+.ib-artbody[data-size='large'] .ib-art .ib-art-grid, .ib-wall[data-size='large'] .ib-wall-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); gap: 18px;
+}
+/* Mini has the same geometry before a picture arrives and after a row is reused. */
+.pn-inbox :is(.ib-art-tile, .ib-wall-tile).ib-art-mini {
+  display: block; position: relative; width: 100%; padding: 3px; font-size: var(--ib-fs-12, 12px);
+  line-height: 1.5; font-weight: 500; text-align: start; border-radius: 7px;
+}
+.ib-art-mini > :is(img, i) { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; object-position: top; border-radius: 5px; background: var(--muted); }
+.ib-art-mini > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 2px 0; }
+.ib-art-mini::after { content: attr(data-badge); position: absolute; bottom: calc(1.5em + 11px); right: 7px; padding: 1px 4px; color: white; background: rgb(0 0 0 / 65%); border-radius: 4px; }
+.ib-art-mini:not([data-badge])::after { display: none; }
+.pn-inbox .ib-wall-tile.ib-art-mini:focus-visible { outline: 2px solid var(--ring); }
+.ib-artbody[data-size='large'] .ib-art-prev { aspect-ratio: 16 / 10; }
+.ib-artbody[data-size='large'] .ib-art-f-img :is(img, video) { object-fit: contain; object-position: center; }
 .ib-wall-cell { position: relative; min-width: 0; }
 .pn-inbox .ib-wall-tile { position: relative; display: flex; flex-direction: column; gap: 8px; width: 100%; padding: 0; text-align: left; color: inherit; border-radius: 10px; }
 .pn-inbox .ib-wall-tile:focus-visible { outline: none; }
@@ -13426,10 +13449,12 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-wall-cap { display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 0 2px; }
 .ib-wall-cap-nm { font-size: var(--ib-fs-13, 13px); font-weight: 550; color: var(--foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ib-wall-cap-sub { font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ib-wall[data-size='small'] .ib-wall-cap-th { display: none; }
+.ib-wall[data-size='standard'] .ib-wall-cap-th { display: none; }
 .pn-inbox .ib-apin-wall { top: 7px; left: 7px; width: 26px; height: 26px; }
 .ib-wall-cell:is(:hover, :focus-within) .ib-apin-wall, .pn-inbox .ib-apin-wall.ib-apin-on { opacity: 1; }
-.ib-wall-more { display: flex; justify-content: center; padding: 20px 0; }
+/* Reserve the button's row when the last page arrives. Otherwise the browser
+   clamps scrollTop before the grid can measure the additional rows. */
+.ib-wall-more { display: flex; align-items: center; justify-content: center; height: 60px; }
 .pn-inbox .ib-wall-linkbtn { color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); text-decoration: underline; text-underline-offset: 3px; }
 .pn-inbox .ib-wall-linkbtn:hover { color: var(--foreground); }
 /* Show more and Loading… in one cell, the other hidden: the button keeps the wider one's width. */
@@ -13453,8 +13478,16 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
   .ib-wall-bar > * { flex: none; }
   .pn-inbox .ib-wall-type { height: 36px; }
   .ib-wall-day { padding: 0 12px; }
-  .ib-wall-grid, .ib-wall[data-size='large'] .ib-wall-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 10px; }
-  .ib-wall[data-size='small'] .ib-wall-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 6px; }
+  .ib-wall-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 10px; }
+  .ib-artbody[data-size='mini'] .ib-art .ib-art-grid, .ib-wall[data-size='mini'] .ib-wall-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 6px; }
+  .ib-artbody[data-size='large'] .ib-art .ib-art-grid, .ib-wall[data-size='large'] .ib-wall-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .pn-inbox .ib-wall-sizeb { width: 36px; height: 36px; }
+  .ib-phead[data-artifacts-on]:has(.ib-wall-size) .ib-pback-l { display: none; }
+  .pn-inbox .ib-phead[data-artifacts-on]:has(.ib-wall-size) .ib-pback { justify-content: center; padding: 0; flex: none; width: 44px; }
+  .pn-inbox .ib-phead:has(.ib-wall-size) .ib-artswitch .ib-seg-o { padding: 0 6px; font-size: var(--ib-fs-13, 13px); }
+  @media (max-width: 379px) {
+    .ib-phead:has(.ib-wall-size) .ib-artswitch-n { display: none; }
+  }
   .ib-wall-stage { border-radius: 8px; }
   .pn-inbox .ib-wall-tile { gap: 6px; }
   .ib-wall-cap-nm { font-size: var(--ib-fs-12, 12px); }
@@ -13941,6 +13974,26 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .pn-inbox .ib-rsl-sum { margin-top: 2px; padding: 2px 4px; margin-left: -4px; border: 0; background: none; color: inherit; font: inherit; border-radius: 5px; cursor: pointer; }
 .pn-inbox .ib-rsl-sum:hover, .pn-inbox .ib-rsl-sum[data-popup-open] { color: var(--foreground); background: color-mix(in oklch, var(--muted) 70%, transparent); }
 .ib-rsl-done { margin-top: 8px; padding-left: 0; }
+
+/* A Claude Code session's subagents (parts/Subagents.tsx). */
+.ib-sub { min-width: 0; margin-top: 8px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
+.pn-inbox :is(.ib-sub-sum, .ib-sub-more) { padding: 2px 4px; margin-left: -4px; border: 0; background: none; color: inherit; font: inherit; border-radius: 5px; cursor: pointer; }
+.pn-inbox :is(.ib-sub-sum, .ib-sub-more):hover { color: var(--foreground); background: color-mix(in oklch, var(--muted) 70%, transparent); }
+.ib-sub-rows { list-style: none; margin: 4px 0 0; padding: 0; max-height: min(420px, 50vh); overflow: auto; }
+/* The coordinator's panel scrolls as a whole already. */
+.ib-sub[data-subagents="panel"] .ib-sub-rows { max-height: none; }
+.pn-inbox .ib-sub-row { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto auto; align-items: center; gap: 0 8px; width: 100%; padding: 4px 8px; border: 0; background: none; color: inherit; font: inherit; text-align: left; border-radius: 6px; cursor: pointer; }
+.pn-inbox .ib-sub-row:hover { background: color-mix(in oklch, var(--muted) 60%, transparent); }
+.pn-inbox :is(.ib-sub-sum, .ib-sub-row, .ib-sub-more):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.ib-sub-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted-foreground); opacity: .45; }
+[data-state="working"] > .ib-sub-row .ib-sub-dot { background: var(--success); opacity: 1; }
+[data-state="failed"] > .ib-sub-row :is(.ib-sub-dot, .ib-sub-state) { color: var(--destructive); }
+[data-state="failed"] > .ib-sub-row .ib-sub-dot { background: var(--destructive); opacity: 1; }
+.ib-sub-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground); }
+.ib-sub-row i { font-style: normal; font-variant-numeric: tabular-nums; opacity: .75; }
+.ib-sub-doing { grid-column: 2 / -1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-sub-steps { padding: 2px 8px 6px 24px; }
+.ib-co-side .ib-sub { padding: 4px 8px 8px; }
 
 /* ─────────────── Desktop (Plannotator Desktop's window; shell/DesktopRail.tsx) ───────────────
    The person, 2026-12-14, "the Codex way": the window's buttons, then a strip with the sidebar toggle and Back and

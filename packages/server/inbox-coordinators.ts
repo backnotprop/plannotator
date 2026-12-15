@@ -62,7 +62,7 @@ export interface InboxCoordinatorStore {
   /** A new coordinator for chat `thread_id`. Refused: `already_coordinator`, `thread_held`. */
   make(input: { thread_id: string; name: string | null }, now?: Date): InboxCoordinator;
   /** Coordinator `id` holds `thread_id` from now (again, after a release or done). Holding it already changes nothing. */
-  add(id: string, input: { thread_id: string; how: InboxCoordinatorThread["how"]; from_message_id: string | null }, now?: Date): InboxCoordinatorThread;
+  add(id: string, input: { thread_id: string; how: InboxCoordinatorThread["how"]; from_message_id: string | null; machine?: string }, now?: Date): InboxCoordinatorThread;
   /** Coordinator `id` lets go of `thread_id`, or marks it done; null when it did not hold it live. */
   release(id: string, threadId: string, now?: Date): InboxCoordinatorThread | null;
   done(id: string, threadId: string, now?: Date, activityText?: string): InboxCoordinatorThread | null;
@@ -525,7 +525,7 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       const coordinator = find(id)!;
       const there = coordinator.managed.find((m) => m.thread_id === input.thread_id && isLiveEntry(m));
       if (there) return { ...there };
-      const entry: InboxCoordinatorThread = { thread_id: input.thread_id, how: input.how, from_message_id: input.from_message_id, added_at: now.toISOString() };
+      const entry: InboxCoordinatorThread = { thread_id: input.thread_id, how: input.how, from_message_id: input.from_message_id, ...(input.machine ? { machine: input.machine } : {}), added_at: now.toISOString() };
       // Re-adoption supersedes that thread's old Done entry. A later release must not resurrect it.
       coordinator.managed = coordinator.managed.filter((m) => m.thread_id !== input.thread_id || !m.done_at);
       coordinator.managed.push(entry);

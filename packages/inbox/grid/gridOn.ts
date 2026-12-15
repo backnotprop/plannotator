@@ -14,6 +14,7 @@ import type { SettingsModel } from '../api';
 import { listGridAsked, setListGrid } from '../listRead';
 import { setSidebarUnsaved } from '../sidebarLayout';
 import { cloudAgentsOnOf, setCloudAgentsSwitch } from '../cloud/cloudAgentsOn';
+import { setSubagentsSwitch } from '../data/subagents';
 import { setCoordinatorSwitch, useCoordinatorListIds } from '../coordinator/coordinatorStore';
 
 const AGAIN_MS = 150;
@@ -32,6 +33,8 @@ export function useGridOn(settings: Pick<SettingsModel, 'experimental'> | null, 
   useEffect(() => setCoordinatorSwitch(coordinatorOn), [coordinatorOn]);
   const cloudAgentsOn = cloudAgentsOnOf(settings);
   useEffect(() => setCloudAgentsSwitch(cloudAgentsOn), [cloudAgentsOn]);
+  const subagentsOn = settings?.experimental?.subagents?.on === true;
+  useEffect(() => setSubagentsSwitch(subagentsOn), [subagentsOn]);
   useEffect(() => {
     const read = () => refreshList(false);
     reader = read;

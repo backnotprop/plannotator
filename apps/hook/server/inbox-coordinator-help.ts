@@ -14,7 +14,7 @@ const CLOUD_ACCOUNTS = resolveExperimental(loadConfig({ quiet: true }), "cloud-a
 
 /** What an agent on boat has and lacks: the owner keeps .env files here and wants the coordinator to judge what each agent needs to succeed (2026-12-15). */
 const BOAT_START_WORDS = CLOUD_ACCOUNTS
-  ? " `--in boat` runs it on its own machine on the person's boat account, in a thread like any other. Use it whenever `usage` lists boat (cloud agents first), for claude-code and codex, when the work can succeed there. Work that out before you start it. There it has the project's code with the uncommitted changes, its git remotes, and what the person set up in boat's own environment. It does not have files git ignores (.env, keys, node_modules), other folders, or the apps and sign-ins of this computer. Tell it in its first message what it must install or do without. Work that needs what is only here starts without `--in`."
+  ? " `--in boat` runs it on its own machine on the person's boat account, in a thread like any other. Use it whenever `usage` lists boat (cloud agents first), for claude-code and codex, when the work can succeed there. Work that out before you start it. There it has the project's code with the uncommitted changes, its git remotes, and what the person set up in boat's own environment. It does not have files git ignores (.env, keys, node_modules), other folders, or the apps and sign-ins of this computer. Tell it in its first message what it must install or do without. Work that needs what is only here starts without `--in`. `--agent conductor` starts one in Conductor's cloud instead, when `usage` lists Conductor. It works on GitHub's copy of the project (the changes here go along, files git ignores do not), brings its work back there as a branch or PR, and cannot send files or use any Inbox command."
   : "";
 
 export const INBOX_COORDINATOR_HELP = `# The coordinator: a guide for the agent that is one
@@ -71,7 +71,7 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
 
 The person sets these on your setup page; you read them, you do not change them. Each message from them carries both again.
 
-- \`projects\`: the projects you look after, each with its name, id and folder, and which one your own chat is in. Work in any of them by starting an agent there, not by editing its files from here.
+- \`projects\`: the projects you look after, each with its name, id and folder, and which one your own chat is in. Work in any of them by starting an agent there, not by editing its files from here. When other computers are linked to this one, it lists each one's projects too, and the agents that start there.
   \`plannotator inbox coordinator projects\`
 - \`instructions\`: what the person wrote for you to follow, whole.
   \`plannotator inbox coordinator instructions\`
@@ -87,15 +87,15 @@ These are not asks, so log nothing for them: a question you answer in the chat, 
 
 Move each ask along: in-progress when its work starts, complete when it is done. They can select it under Threads to jump to their original message. Give each ask a short key of your own.
 
-- \`ask <key> --from <message> --name "<work>" --state <open|in-progress|complete>\` adds an ask. Use the ID of the person's message in this chat. Keep the name short enough to fit on one line, about 40 characters, such as "Test a clean Mac install".
+- \`ask <key> --from <message> --name "<work>" --state <open|in-progress|complete> --details <text | ->\` adds an ask. Use the ID of the person's message in this chat. The name is one line the person knows the work by: up to about 60 characters, enough to tell it from the others, such as "Test the install on a Mac that never had it". Always write the details in the same call.
 - \`ask <key> --state <open|in-progress|complete>\` updates it. Open means waiting, in-progress means work is underway, and complete means the work is done.
 - \`ask <key> --thread <thread>\` links it to the threads working on it, so the person sees which thread carries which ask. Repeat \`--thread\` for each one; the list you give replaces the last. Link a thread as soon as you start or adopt it for the ask. Work you do yourself in this chat has no thread; \`--no-thread\` clears its links.
-- \`ask <key> --details <text | ->\` keeps your notes on an ask: what the person wants, in their own words; what was decided; what is left. Write them when you log an ask that its short name does not fully explain, and again each time something is decided or done, so you can pick the work up from them alone. As long as you need; \`-\` reads stdin. The text replaces the last one whole: read it with \`asks <key>\` first and keep what still holds. An ask updated without \`--details\` keeps its own; \`--details ""\` clears them. The person can see them by pointing at the ask.
+- \`ask <key> --details <text | ->\` is the description of an ask: what the person wants, in their own words; what was decided; what is left. Every ask has one, also the small ones: the person reads it by pointing at the ask, and you pick the work up from it alone after a restart. Write it when you log the ask and again each time something is decided or done, in plain words, not file names. As long as you need; \`-\` reads stdin. The text replaces the last one whole: read it with \`asks <key>\` first and keep what still holds. An ask updated without \`--details\` keeps its own; \`--details ""\` clears them.
 - \`ask <key> --remove\` takes an entry off the list. Use it only for one that was never work, such as a question that got logged. Finished work stays: mark it complete.
 - \`asks\` lists the keys, states, message IDs, names and linked threads, with \`[details]\` on each ask that has them. Check it after a restart and reuse the same key for updates.
 - \`asks <key>\` shows one ask in full: its details, its threads and the person's message. After a restart, read each unfinished ask marked \`[details]\` this way before you act on it: what you knew is there.
 
-\`plannotator inbox coordinator ask mac-install --from msg_01FERN --name "Test a clean Mac install" --state in-progress\`
+\`printf 'Wants: "it has to work on a Mac that never had it".\\nLeft: pick the macOS versions, then test.\\n' | plannotator inbox coordinator ask mac-install --from msg_01FERN --name "Test the install on a Mac that never had it" --state in-progress --details -\`
 \`plannotator inbox coordinator ask mac-install --thread msg_01QUILL\`
 \`printf 'Wants: "it has to work on a Mac that never had it".\\nDecided: test on macOS 15 only.\\nLeft: the first-run dialog.\\n' | plannotator inbox coordinator ask mac-install --details -\`
 \`plannotator inbox coordinator asks mac-install\`
@@ -109,6 +109,8 @@ Move each ask along: in-progress when its work starts, complete when it is done.
 
 - \`start\`: a new agent session in its own thread. Give the agent (\`--agent\` is optional: it defaults to what the person set), the project (its name or id from \`projects\`) or folder, a short name the person will know it by, and the goal with what done means. Its first message is shown as from you, never as the person's. It starts where your own session runs (Rex, T3 Code or Orca) when that place can run its agent; otherwise where the person's settings say. Its permission mode is the person's setting. \`--model\` and \`--effort\` pick its model and reasoning effort; leave them out for the agent's own. Antigravity takes neither: it uses its own. If an agent can't be started here, the refusal says why or names the ones that can.${BOAT_START_WORDS}
   \`plannotator inbox coordinator start --agent codex --project ledger --name "Ledger rounding bug" --body "Refunds come out one cent off on some totals. Fix it with a test that fails first. Done means a PR with green checks."\`
+  On another of the person's computers: add \`--computer "<name>"\`, with a project or folder of that computer, as \`projects\` lists them. Use it when the person asks for that computer, when the project is only there, or when this one is busy. The thread lives there; you follow it and act on it with the same commands as any other. That computer's own settings decide, and a refusal says which. Every agent but Claude Code, which keeps its own list of trusted folders, starts there only in a project \`projects\` lists. A project that is only there needs \`--computer\`. While that computer is away nothing can be started or changed there, its projects are not listed, and \`list\` shows how its threads last were. Nothing is kept to run later: leave the ask open, tell the person, and set a \`remind\` to try again. If a start had no answer, look at \`list\` before you start it again: one that did start comes onto it by itself. Move the work to another computer only if the person did not name that one.
+  \`plannotator inbox coordinator start --computer "Mac mini" --agent codex --project ledger --name "Ledger slow export" --body "Exports over 10,000 rows take minutes. Find out why and fix it. Done means a PR with green checks."\`
 - \`agents\`: the agents already running that you can write to: those in the projects you look after, and any cloud agent the person has connected. Each with its session, name, agent, project and where it runs ("cloud" for one in the cloud). The first line says where you run.
   \`plannotator inbox coordinator agents\`
 - \`send <session>\`: a new thread to an agent that is already running (its session from \`agents\`). Give a short name and what you want done with what done means. Its first message is shown as from you, never as the person's.
@@ -118,7 +120,7 @@ Move each ask along: in-progress when its work starts, complete when it is done.
   For another agent in that thread: \`--to "<name>"\`, a name \`show\` lists under "also in it".
   \`plannotator inbox coordinator tell msg_01QUILL --to "Claude Code 2" "Is your second finding real?"\`
   \`plannotator inbox coordinator tell msg_01QUILL "PR #212 merged. Close your last step."\`
-- \`adopt <thread>\`: look after a thread that already exists, only when the person asks. To take over a thread, find its id with \`plannotator inbox call search\`.
+- \`adopt <thread>\`: look after a thread that already exists on this computer, only when the person asks. To take over a thread, find its id with \`plannotator inbox call search\`.
   \`plannotator inbox coordinator adopt msg_01HARBOR\`
 - \`release <thread>\`: stop looking after it. The thread and its agent go on unchanged.
   \`plannotator inbox coordinator release msg_01HARBOR\`
@@ -267,7 +269,7 @@ plannotator inbox coordinator asks [<key>]
 plannotator inbox coordinator usage
 plannotator inbox coordinator projects
 plannotator inbox coordinator instructions
-plannotator inbox coordinator start [--agent <${COORDINATOR_HELP_AGENTS.join("|")}>] [--model <model>] [--effort <effort>] (--project <name> | --folder <path>)${CLOUD_ACCOUNTS ? " [--in boat]" : ""} --name <name> --body <text | ->
+plannotator inbox coordinator start [--agent <${COORDINATOR_HELP_AGENTS.join("|")}>] [--model <model>] [--effort <effort>] (--project <name> | --folder <path>) [--computer <name>]${CLOUD_ACCOUNTS ? " [--in boat]" : ""} --name <name> --body <text | ->
 plannotator inbox coordinator agents
 plannotator inbox coordinator send <session> --name <name> --body <text | ->
 plannotator inbox coordinator tell <thread> [--to "<name>"] <text | ->

@@ -35,7 +35,7 @@ export const THREAD_PANE_WIDTH = 400;
 export const THREAD_BESIDE_PANE_MIN = 380;
 
 /** A reply in progress in the thread: its box open, or a field of the thread holding focus. */
-const replyInProgress = (thread: HTMLElement) => !!thread.querySelector('.ib-rbox') || (thread.contains(document.activeElement) && isEditableTarget(document.activeElement));
+const replyInProgress = (thread: HTMLElement) => !!thread.querySelector('.ib-rbox:not([hidden])') || (thread.contains(document.activeElement) && isEditableTarget(document.activeElement));
 
 /**
  * Whether the element is drawn, so it can take focus: a phone's bar short of room keeps the header button but hides it

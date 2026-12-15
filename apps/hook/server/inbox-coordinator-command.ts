@@ -48,6 +48,7 @@ export interface CoordinatorCall {
   effort?: string;
   project?: string;
   folder?: string;
+  computer?: string;
   name?: string;
   body?: string;
   to?: string;
@@ -84,7 +85,7 @@ export const COORDINATOR_ANSWER_USAGE = {
   plan: "coordinator plan takes a message's id, then start or send-back; send-back takes --comments <text | ->.",
 } as const;
 
-const VALUE_FLAGS = ["--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments", "--details", "--to"];
+const VALUE_FLAGS = ["--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments", "--details", "--to"];
 const BOOL_FLAGS = ["--json", "--any", "--clear", "--all", "--no-thread", "--remove"];
 /** Which flags each verb takes (besides --json and --session). */
 const TAKES: Record<Verb, string[]> = {
@@ -104,7 +105,7 @@ const TAKES: Record<Verb, string[]> = {
   projects: [],
   instructions: [],
   usage: [],
-  start: ["--agent", "--model", "--effort", "--project", "--folder", "--name", "--body", "--in"],
+  start: ["--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in"],
   agents: [],
   send: ["--name", "--body"],
   tell: ["--to"],
@@ -182,12 +183,13 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       return done(rest[0] ? { thread: rest[0] } : {});
     case "start": {
       if (rest.length) return { ok: false, error: "coordinator start takes its words as --body; put the goal in quotes, or --body - to read it from stdin." };
-      const [agent, model, effort, project, folder, name, body, where] = ["--agent", "--model", "--effort", "--project", "--folder", "--name", "--body", "--in"].map(value);
+      const [agent, model, effort, project, folder, computer, name, body, where] = ["--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in"].map(value);
       if (where !== undefined && where.trim().toLowerCase() !== "boat") return { ok: false, error: "coordinator start takes --in boat, or leave --in out to start it where agents start now." };
       if (model?.trim() === "" || effort?.trim() === "") return { ok: false, error: "coordinator start takes --model and --effort with a value, or leave them out." };
+      if (computer?.trim() === "") return { ok: false, error: "coordinator start takes --computer with a linked computer's name, or leave it out for this one." };
       if (!project === !folder) return { ok: false, error: "coordinator start takes --project <name> or --folder <path>, one of them." };
       if (!name?.trim() || !body?.trim()) return { ok: false, error: "coordinator start takes --name <short name> and --body <the goal and what done means>." };
-      const call = { ...(agent ? { agent } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(project ? { project } : { folder }), ...(where !== undefined ? { in: "boat" } : {}), name };
+      const call = { ...(agent ? { agent } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(project ? { project } : { folder }), ...(computer ? { computer } : {}), ...(where !== undefined ? { in: "boat" } : {}), name };
       return body === "-" ? done(call, "body") : done({ ...call, body });
     }
     case "projects":

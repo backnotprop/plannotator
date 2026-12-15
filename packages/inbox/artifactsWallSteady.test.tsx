@@ -80,7 +80,7 @@ function heldReads() {
   return { read, answer, queries, pending: () => waiting.length };
 }
 
-function mount(read: typeof import('./api').inboxApi.artifacts, onOpen: (row: InboxArtifactRow) => void = () => {}): HTMLElement {
+function mount(read: typeof import('./api').inboxApi.artifacts, onOpen: (row: InboxArtifactRow) => void = () => {}, phone = false): HTMLElement {
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.append(host);
@@ -88,7 +88,7 @@ function mount(read: typeof import('./api').inboxApi.artifacts, onOpen: (row: In
   act(() =>
     root!.render(
       <SidebarProvider>
-        <ArtifactsWall pinned={false} onPinned={() => {}} onOpen={onOpen} phone={false} read={read} />
+        <ArtifactsWall pinned={false} onPinned={() => {}} onOpen={onOpen} phone={phone} read={read} />
       </SidebarProvider>,
     ),
   );
@@ -168,5 +168,107 @@ test.skipIf(!hasDom)('Back from beyond the first 200 artifacts follows the curso
     expect(wall.querySelectorAll('[data-wall-artifact]').length).toBeLessThan(40);
   } finally {
     Element.prototype.getBoundingClientRect = rect;
+  }
+});
+
+test.skipIf(!hasDom)('the phone can change a previous Larger choice without losing the filter or rereading the wall', async () => {
+  const legacy = 'plannotator-inbox-artifacts-wall-size';
+  const current = 'plannotator-inbox-artifact-size';
+  const saved = [legacy, current].map(key => [key, localStorage.getItem(key)] as const);
+  try {
+    localStorage.setItem(legacy, 'large');
+    localStorage.removeItem(current);
+    const reads = heldReads();
+    const el = mount(reads.read, undefined, true);
+    await reads.answer();
+    const selected = () => el.querySelector('[data-artifact-size][aria-pressed=true]')?.getAttribute('aria-label');
+    expect(selected()).toBe('Large');
+    const images = el.querySelector<HTMLButtonElement>('[data-wall-type="images"]')!;
+    act(() => images.click());
+    await reads.answer();
+    act(() => el.querySelector<HTMLButtonElement>('[data-artifact-size="standard"]')!.click());
+    expect(selected()).toBe('Standard');
+    expect(images.getAttribute('aria-pressed')).toBe('true');
+    expect(reads.pending()).toBe(0);
+    expect(localStorage.getItem(current)).toBe('standard');
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+    }
+  }
+});
+
+test.skipIf(!hasDom)('resizing across days keeps the current file, including at the next day heading', async () => {
+  const key = 'plannotator-inbox-artifact-size';
+  const saved = localStorage.getItem(key);
+  const rect = Element.prototype.getBoundingClientRect;
+  try {
+    localStorage.setItem(key, 'standard');
+    const reads = heldReads();
+    const wall = mount(reads.read).querySelector<HTMLElement>('[data-artifacts-wall]')!;
+    Object.defineProperty(wall, 'clientHeight', { value: 400 });
+    const style = document.createElement('style');
+    style.textContent = '.ib-wall-grid { grid-template-columns: 250px; row-gap: 0px }';
+    wall.appendChild(style);
+    Element.prototype.getBoundingClientRect = function () {
+      const height = wall.dataset.size === 'large' ? 200 : 100;
+      if (this.matches('li[aria-hidden]')) return new DOMRect(0, 0, 250, height);
+      if (this.matches('.ib-wall-day')) return new DOMRect(0, -wall.scrollTop, 250, height * 8);
+      if (this.matches('.ib-wall-grid')) {
+        const second = this.parentElement!.previousElementSibling?.matches('.ib-wall-day');
+        return new DOMRect(0, (second ? height * 8 + 50 : 0) - wall.scrollTop, 250, 0);
+      }
+      return rect.call(this);
+    };
+    const artifacts = Array.from({ length: 16 }, (_, i) => ({ ...row(i), at: i < 8 ? '2026-10-02T12:00:00Z' : '2026-10-01T12:00:00Z' }));
+    await reads.answer({ artifacts, next_cursor: null, total: 16 });
+    const resize = (top: number, size: string) => {
+      act(() => {
+        wall.scrollTop = top;
+        wall.dispatchEvent(new Event('scroll'));
+      });
+      act(() => wall.querySelector<HTMLButtonElement>(`[data-artifact-size="${size}"]`)!.click());
+    };
+    // The sixth file stays at the top even though its new position was in day two.
+    resize(500, 'large');
+    expect(wall.scrollTop).toBe(1000);
+    expect(wall.querySelector('[data-wall-artifact="guide:msg_5"]')).toBeTruthy();
+    // Day two's first file stays 30px below the top when day one shrinks.
+    resize(1620, 'standard');
+    expect(wall.scrollTop).toBe(820);
+    expect(wall.querySelector('[data-wall-artifact="guide:msg_8"]')).toBeTruthy();
+  } finally {
+    if (saved === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, saved);
+    Element.prototype.getBoundingClientRect = rect;
+  }
+});
+
+test.skipIf(!hasDom)('Mini on the phone Wall opens the right file and offers its pin on focus without a player', async () => {
+  const key = 'plannotator-inbox-artifact-size';
+  const saved = localStorage.getItem(key);
+  try {
+    localStorage.setItem(key, 'mini');
+    const reads = heldReads();
+    const opened: string[] = [];
+    const el = mount(reads.read, target => opened.push(target.key), true);
+    const film = {
+      ...row(0), key: 'att_01K7GGGGGGGGGGGGGGGGGGGGGG', type: 'videos', guide: null,
+      attachment: { id: 'att_01K7GGGGGGGGGGGGGGGGGGGGGG', name: 'tour.webm', kind: 'video', duration_ms: 18000 },
+    } as InboxArtifactRow;
+    await reads.answer({ artifacts: [film, row(1)], next_cursor: null, total: 2 });
+    const tile = el.querySelector<HTMLButtonElement>('.ib-wall-tile[data-badge]')!;
+    expect(tile.dataset.badge).toContain('0:18');
+    expect(tile.querySelector('img')?.getAttribute('src')).toContain('poster=1');
+    expect(el.querySelector('video, [data-artifact-pin]')).toBeNull();
+    act(() => tile.focus());
+    expect(el.querySelector('[data-artifact-pin]')?.getAttribute('data-artifact-pin')).toBe(film.key);
+    act(() => tile.click());
+    expect(opened).toEqual([film.key]);
+    expect(wallPlace()?.key).toBe(film.key);
+  } finally {
+    if (saved === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, saved);
   }
 });

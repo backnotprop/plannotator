@@ -55,8 +55,8 @@ const ALLOWED = [`mcp__${CLAUDE_BOAT_MCP_SERVER}`, "Read(~/.plannotator/files/**
 /** How long a start waits for the process to fail at once (a flag refused, a session id taken) before it is started. */
 const START_SETTLE_MS = 300;
 const STOP_MS = 5_000;
-/** The times one message starts an agent again that does not last until it has it. */
-const WAKES = 3;
+/** The times one message wakes or starts an agent that does not last until it has it. */
+const WAKES = 2;
 /** How long a turn's words may be on their way before boat is asked whether the machine is still up, and again. */
 const ASK_MS = 5_000;
 const LINE_MAX = 32 * 1024 * 1024;
@@ -85,14 +85,14 @@ interface Left {
   tookId: string | null;
   tookAt: number | null;
   sending: Sending | null;
+  /** The messages in this turn, by delivery id. */
+  items: string[];
 }
 
 /** A turn's line on its way to Claude Code, until it says it has it. It takes a `uuid` once, so the line can go again. */
 interface Sending {
   uuid: string;
   line: Json;
-  /** The messages in it, by delivery id. */
-  items: string[];
 }
 
 interface ClaudeProcess {
@@ -110,6 +110,8 @@ interface ClaudeProcess {
   idle: Promise<void>;
   wentIdle: () => void;
   sending: Sending | null;
+  /** The messages in the turn it took last, by delivery id. */
+  items: string[];
   /** Claude Code has what was `sending`. */
   has: () => void;
   /** Turns written and not yet ended (one queued behind the running one included). */
@@ -265,7 +267,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
 
   /** It outlives this Inbox: the next one hears its output again from here (`takeUp`), its cards and steps the same ones. */
   const keepTurn = (p: ClaudeProcess) =>
-    p.child.keep?.(p.lines, { since: p.turn!.since, queued: p.queued, run: p.run, mode: p.mode, taken: p.taken, tookId: p.tookId, tookAt: p.tookAt, sending: p.sending } satisfies Left);
+    p.child.keep?.(p.lines, { since: p.turn!.since, queued: p.queued, run: p.run, mode: p.mode, taken: p.taken, tookId: p.tookId, tookAt: p.tookAt, sending: p.sending, items: p.items } satisfies Left);
   const turnBegins = (p: ClaudeProcess) => {
     if (p.turn) return;
     p.turn = { since: Date.now() };
@@ -324,10 +326,10 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     })();
   };
 
-  const recordTaken = (p: ClaudeProcess, items: readonly string[]) => {
-    for (const id of items) {
+  const recordTaken = (p: ClaudeProcess) => {
+    for (const id of p.items) {
       try {
-        threads?.store.recordDelivery(id, { host: CLAUDE, session: p.session, together: items.length });
+        threads?.store.recordDelivery(id, { host: CLAUDE, session: p.session, together: p.items.length });
       } catch {
         // Gone, or no longer this session's.
       }
@@ -346,7 +348,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     if (message.type === "user" && message.isReplay === true) {
       if (!p.sending || p.sending.uuid !== message.uuid) return;
       // The Inbox that sent them is gone: this one says that they are delivered.
-      if (p.takenUp) recordTaken(p, p.sending.items);
+      if (p.takenUp) recordTaken(p);
       p.sending = null;
       if (p.turn) keepTurn(p);
       return p.has();
@@ -389,8 +391,13 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     void p.child.slept?.then(() => {
       // Between turns it only sleeps, and so it does while a turn's words are still on their way (`deliver` sends them
       // again); with a turn under way that turn is lost, as when a process here is killed.
-      if (p.turn && !p.sending) p.child.kill();
-      else p.asleep = true;
+      if (p.turn && !p.sending) return p.child.kill();
+      p.asleep = true;
+      // Words an earlier Inbox sent: no `deliver` waits here to send them again, the wake does.
+      if (p.sending && p.takenUp) {
+        p.sending = null;
+        turnEnds(p);
+      }
     });
     p.ended = p.child.exited.then((code) => {
       p.exited = true;
@@ -451,6 +458,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       procs.set(p.session, p);
       follow(p);
       if (p.sending) write(p, p.sending.line);
+      else recordTaken(p);
     }
   };
 
@@ -476,6 +484,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       idle: Promise.resolve(),
       wentIdle: () => {},
       sending: null,
+      items: [],
       has: () => {},
       queued: 0,
       mode: null,
@@ -548,6 +557,14 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     } finally {
       spawning.delete(session);
     }
+  };
+
+  /** Each start costs the person, so it is not tried without end: it has stopped, and their next reply starts it again. */
+  const gaveUp = async (p: ClaudeProcess): Promise<"hold"> => {
+    p.sending = null;
+    p.child.kill();
+    await Promise.race([p.ended, Bun.sleep(STOP_MS)]);
+    return "hold";
   };
 
   const host = {
@@ -624,7 +641,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
           let p = running(session);
           if (p && !p.asleep && !p.turn && (await Promise.race([p.child.up?.(), aborted])) === "over") await Bun.sleep(0);
           if (p?.asleep && !signal.aborted) {
-            if (wakes++ === WAKES) return { failed: "it does not last on its machine" };
+            if (wakes++ === WAKES) return gaveUp(p);
             const woke = await resumeOn(launch);
             ctx.startLog(launch.id, `Its machine woke: ${woke.failure?.text ?? woke.text}`);
             if (woke.failure) return { failed: woke.failure.text };
@@ -642,9 +659,10 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
           if (p.exited || p.turn) return { failed: "Claude Code is not running" };
           const content = [{ type: "text", text: note ? `${note}\n\n${turn.text}` : turn.text }];
           const uuid = randomUUID();
-          const sending: Sending = { uuid, line: { type: "user", uuid, message: { role: "user", content }, parent_tool_use_id: null, session_id: session }, items: turn.items ?? (turn.item ? [turn.item] : []) };
+          const sending: Sending = { uuid, line: { type: "user", uuid, message: { role: "user", content }, parent_tool_use_id: null, session_id: session } };
           const has = new Promise<void>((resolve) => (p.has = resolve));
           p.sending = sending;
+          p.items = turn.items ?? (turn.item ? [turn.item] : []);
           p.queued += 1;
           p.taken += 1;
           p.tookId = turn.item ?? null;
@@ -655,13 +673,14 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
           const settled = Promise.race([has, refused, p.child.slept ?? has, p.ended, aborted, closed]).then((no) => ({ no }));
           let done: { no: unknown } | null;
           // A machine that falls asleep after it took them says nothing by itself: it is woken, and they go on there.
-          while (!(done = await Promise.race([settled, Bun.sleep(ASK_MS).then(() => null)]))) await Promise.race([settled, p.child.up?.().catch(() => {})]);
+          while (!(done = await Promise.race([settled, Bun.sleep(ASK_MS).then(() => null)])))
+            if ((await Promise.race([settled, p.child.up?.().catch(() => {})])) === "woke" && ++wakes > WAKES) return gaveUp(p);
           const { no } = done;
           // What follows an end is heard by then (`follow`).
           await Bun.sleep(0);
           if (p.sending !== sending) return "delivered";
           // The next Inbox gives them to it again, and it takes them once (`takeUp`).
-          if (closing) return { uncertain: "the Inbox stopped" };
+          if (closing) return { failed: "the Inbox stopped" };
           p.sending = null;
           if (p.asleep && !signal.aborted) {
             between = true;

@@ -10,6 +10,7 @@ import { inboxDir } from "@plannotator/shared/inbox/schema";
 import { OPENCODE_FORM_ELSEWHERE, OPENCODE_LAUNCH_ENV, OPENCODE_LAUNCH_SESSION_ENV, OPENCODE_LAUNCH_WATCH_ENV, openCodeEventData, openCodeSessionIdOk, openCodeWatchSeenFile, parseOpenCodeWatchList } from "@plannotator/shared/inbox/opencode-launch";
 import { stripJsonComments } from "./agent-files";
 import { agentVersionRun, createAgentEnvironmentFor, openCodeGeneration, openCodePluginInstalled, runUntilExit, type AgentEnvironment } from "./inbox-agents";
+import { runFolder } from "./inbox-claude-usage";
 import { OPENCODE_USAGE_ARGS } from "./inbox-opencode-usage";
 import { launchChoiceCache } from "./inbox-launch-choice";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
@@ -1433,7 +1434,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       const bin = binOf(e);
       if (!bin) return null;
       const env = openCodeListEnv((await listSource()).env);
-      return runUntilExit([bin, ...OPENCODE_USAGE_ARGS], env, hardLimitMs, { cwd: e.homeDir, platform: e.platform, which: e.which });
+      return runUntilExit([bin, ...OPENCODE_USAGE_ARGS], env, hardLimitMs, { cwd: runFolder(e), platform: e.platform, which: e.which });
     },
     choicesWhileReading: OPENCODE_CHOICES_READING,
 

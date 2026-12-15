@@ -5,6 +5,7 @@
  * writing into a store it did not read.
  */
 
+import type { InboxExperimentalSettings } from './data/experimentalSettings';
 import type { InboxCloudAgentView, InboxCloudPreset, InboxCloudSetup } from '@plannotator/core/inbox-cloud';
 import type { InboxSidebarLayout } from '@plannotator/core/inbox-sidebar';
 import { inboxCommentPicture, type DecisionDataSummary, type InboxActionOutcome, type InboxAgentFaceChange, type InboxComposeSession, type InboxPriorityBefore, type InboxPullAsk, type InboxPullRiskAuto, type InboxFileContents, type InboxPullDetailsAnswer, type InboxPullDiffAnswer, type InboxPullDiffScope, type InboxPullRiskAnswer, type InboxPullRiskModels, type InboxPullsAnswer, type InboxReviewChanges, type InboxReviewChangesAnswer, type InboxReviewLinkAnswer, type InboxReviewsAnswer, type InboxTidyPlan, type InboxTidyRun, type InboxActivityModel, type InboxAskReasonField } from '@plannotator/core/inbox-types';
@@ -16,6 +17,7 @@ import type { SystemModel } from '@plannotator/system';
 import type { InboxArtifactPin, InboxArtifactsPage, InboxArtifactType } from '@plannotator/core/inbox-artifact-pins';
 import type { CloudflareAccessSettings, TailscaleSettings } from './data/reach';
 import { isActionRecord, questionsOnly, splitThreadActions } from './actions';
+import { earlyLoad, listPath, readResponse } from './earlyList';
 import { createListReader, LIST_READ_MS, listGridAsked, type ListReadAnswer } from './listRead';
 import { attachmentUrl, messageUrl, projectUrl, threadReadUrl, threadUrl, inboxUrl, isContested, localRoute, machineOf, rememberArtifactMachines, rememberDecisionMachines, rememberLocal, rememberMachine, rememberSearchMachines, selfMachineId, setSelfMachine } from './inboxUrl';
 import { farRead, readsServedFor } from './linkedReads';
@@ -132,7 +134,7 @@ export type InboxRevealClaimId = InboxRevealOfferId | 'agent_note' | 'launch_tip
  * This page load's id, sent with every read and write (`X-Plannotator-Load`): the Inbox keeps it with a one-time
  * dialog's stamp, as a record (packages/shared/inbox/reveals.ts; the page-load rule it once served ended 2026-11-09).
  */
-const pageLoad = newUuid();
+const pageLoad = earlyLoad ?? newUuid();
 
 /** The last reply this page sent, and its length in words: voice's moment is a long reply just sent. */
 let lastReply: { at: number; words: number } | null = null;
@@ -462,15 +464,7 @@ export function inboxAskOn(settings: Pick<SettingsModel, 'via'> | null | undefin
   return settings != null && !tourOn;
 }
 
-/** Settings → Capabilities → Experimental: each feature's switch, and whether the env var decides it. */
-export interface InboxExperimentalSettings {
-  /** Decision mode's old place, kept for an older window; read `SettingsModel.decision_mode`. */
-  decision_mode?: { on: boolean; env: boolean | null };
-  /** Grid (approval "inbox-agent-grid"), Swarm (swarm/swarmOn.ts), Work and decisions (threadPane/threadPaneOn.ts), Coordinator and the Inbox assistant (each sent only while on by an older Inbox), Several accounts (components/AccountsSwitchRow.tsx); each absent from an older Inbox. */
-  grid?: { on: boolean; env: boolean | null }; swarm?: { on: boolean; env: boolean | null }; thread_pane?: { on: boolean; env: boolean | null }; coordinator?: { on: boolean; env: boolean | null }; super?: { on: boolean; env: boolean | null }; assistant?: { on: boolean; env: boolean | null }; accounts?: { on: boolean; env: boolean | null };
-  /** Agents in the cloud (cloud/cloudAgentsOn.ts): sent only while on. */
-  cloud_agents?: { on: boolean; env: boolean | null };
-}
+export type { InboxExperimentalSettings };
 
 /** One live agent session of a thread's project (New message, record 5.x). */
 export interface LiveSession extends Pick<InboxComposeSession, 'runtime'> {
@@ -716,7 +710,7 @@ export async function get<T>(path: string, signal?: AbortSignal, arriving?: (res
   refuseContested(path);
   const machine = forwardedTo(path);
   resumeDebugLog();
-  const response = await fetch(path, { headers: { Accept: 'application/json', 'X-Plannotator-Load': pageLoad }, cache: 'no-store', signal });
+  const response = await readResponse(path, pageLoad, signal);
   learnDebugLog(response);
   if (machine && (await localInstead(response))) return get<T>(localRoute(path), signal, arriving);
   const answer = await readJson<T>(arriving ? await arriving(response) : response);
@@ -1131,9 +1125,9 @@ export function saveRecentSearch(input: { q: string } | { clear: true }): Promis
   return post<{ recent_searches: string[] }>(inboxUrl('/search/recent'), input);
 }
 
-/** The window's list reads (listRead.ts): `since` names the list it holds; empty asks for the whole list; `same=1` lets a delta leave out fields unchanged since that list; `apart=1` takes the agents past the first 40 apart; a held one fails after LIST_READ_MS. */
+// List response shape and timeouts are shared with the first read (earlyList.ts, listRead.ts).
 const listReader = createListReader<ListModel>((since) =>
-  getWithin<ListReadAnswer<ListModel>>(inboxUrl(`/threads?archived=exclude&snoozed=exclude&machines=1${listGridAsked() ? '&grid=1' : ''}&same=1&apart=1&since=${encodeURIComponent(since)}`), LIST_READ_MS),
+  getWithin<ListReadAnswer<ListModel>>(listPath(since, listGridAsked()), LIST_READ_MS),
 );
 
 /** Tests only: the next list read is a whole one. */

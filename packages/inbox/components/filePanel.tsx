@@ -1,4 +1,4 @@
-import { createContext, useContext, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 
 // A choice belongs to this window. Opening another file uses it, without toggling
 // a second viewer already open in split view or persisting across reloads.
@@ -9,7 +9,12 @@ export function FilePanels({ children }: { children: ReactNode }) {
   return <FilePanelChoice.Provider value={choice}>{children}</FilePanelChoice.Provider>;
 }
 
-export function useFilePanel(file: string, focus: string | null) {
+export function useFilePanel(file: string, focus: string | null, setToolbar?: (state: 'pinned') => void) {
+  const [selectedId, setSelectedId] = useState(focus);
+  useEffect(() => {
+    setSelectedId(focus);
+    if (focus) setToolbar?.('pinned');
+  }, [file, focus, setToolbar]);
   const local = useRef(false);
   const choice = useContext(FilePanelChoice) ?? local;
   const [panel, setPanel] = useState(() => ({ file, focus, open: !!focus || choice.current }));
@@ -17,10 +22,18 @@ export function useFilePanel(file: string, focus: string | null) {
     // Following a comment reveals that card only. It isn't a new default.
     setPanel({ file, focus, open: !!focus || (panel.file === file ? panel.open : choice.current) });
   }
-  const show = (open: boolean) => setPanel({ file, focus, open });
+  const show = useCallback((open: boolean) => setPanel({ file, focus, open }), [file, focus]);
+  // A mark is a one-time reveal like a link. Saving a drawing only selects it.
+  const selectMark = useCallback((id: string | null) => {
+    setSelectedId(id);
+    if (id) {
+      setToolbar?.('pinned');
+      show(true);
+    }
+  }, [setToolbar, show]);
   const choose = (open: boolean) => {
     choice.current = open;
     show(open);
   };
-  return { open: panel.open, show, choose };
+  return { open: panel.open, show, choose, selectedId, setSelectedId, selectMark };
 }

@@ -196,11 +196,27 @@ export function createLaunchBoat(options: {
     );
   /** Not known (boat doesn't answer): it may be. */
   const isUp = (place: BoatPlace) => stateOf(place).then((state) => !["gone", "error", "cancelled", "archived", "archiving"].includes(state), () => true);
+  /**
+   * An agent stopped while its machine slept, or was falling asleep, is frozen there and would go on at the wake:
+   * whoever wakes the machine ends it first. A file, so the next Inbox knows it too.
+   */
+  const stopFile = (place: BoatPlace) => join(place.dir, STOPPED_ASLEEP);
+  const stopping = new Map<string, Promise<void>>();
+  const stopped = (place: BoatPlace): Promise<void> => {
+    let one = stopping.get(place.launchId);
+    if (one || !existsSync(stopFile(place))) return one ?? Promise.resolve();
+    one = endBoatProcesses(calls, place.machine)
+      .then(() => rmSync(stopFile(place), { force: true }))
+      .finally(() => stopping.delete(place.launchId));
+    stopping.set(place.launchId, one);
+    return one;
+  };
   /** Its machine up, so its work can be read; `BoatGone` when boat has it no more. */
   const wake = async (place: BoatPlace): Promise<void> => {
     const state = await stateOf(place);
     if (state === "gone" || state === "error" || state === "cancelled") throw new BoatGone("its machine is gone");
     await fleet.up(place.machine, basename(place.here));
+    await stopped(place);
   };
   /** boat's calls for an agent's process: what is written to it wakes its machine. */
   const callsOf = (place: BoatPlace): BoatCalls => ({ ...calls, wake: () => wake(place) });
@@ -304,6 +320,8 @@ export function createLaunchBoat(options: {
     });
     const place = placeOf(launch.id)!;
     // An agent this Inbox lost hold of (it was killed) may still run there: one at a time writes the conversation.
+    await stopping.get(launch.id)?.catch(() => {});
+    rmSync(stopFile(place), { force: true });
     await endBoatProcesses(calls, machine);
     await boatMachine(machine, calls.key, calls.fetch).run(`mkdir -p '${place.there}'`);
     await meet(place);
@@ -440,6 +458,7 @@ class BoatGone extends Error {}
 /** There while a turn of the launch has work that is not here yet. */
 export const BOAT_OWED = "boat-owed";
 const LEFT_FILE = "boat-process.json";
+const STOPPED_ASLEEP = "boat-stopped";
 /** What `LaunchChild.keep` wrote for a launch. */
 export function leftIn(dir: string): { ref: BoatProcessRef; state: unknown } | null {
   try {
@@ -496,6 +515,7 @@ async function boatChild(calls: BoatCalls, machine: string, begin: (on: BoatProc
   const exited = new Promise<number>((resolve) => (ended = resolve));
   const slept = new Promise<void>((resolve) => (sleeps = resolve));
   let asleep = false;
+  let detached = false;
   let before: Promise<unknown> = Promise.resolve();
   /** Where the output's lines end, in bytes, from line `first` on; `heard`: how far it has been heard. */
   let ends = [from];
@@ -546,7 +566,16 @@ async function boatChild(calls: BoatCalls, machine: string, begin: (on: BoatProc
     exited,
     slept,
     // One its machine sleeps with is over without its own end.
-    kill: () => (asleep ? ended(143) : void process.stop().then(() => asleep && ended(143), () => {})),
+    kill() {
+      if (asleep) return ended(143);
+      // Before boat is asked: a wake that ends after that finds it (`stopped`).
+      const file = join(folder.dir, STOPPED_ASLEEP);
+      writeFileSync(file, "");
+      void process.stop().then(
+        () => (asleep ? ended(143) : detached || rmSync(file, { force: true })),
+        () => {},
+      );
+    },
     keep(lines, state) {
       const file = join(folder.dir, LEFT_FILE);
       ends = ends.slice(Math.max(0, lines - first));
@@ -554,7 +583,10 @@ async function boatChild(calls: BoatCalls, machine: string, begin: (on: BoatProc
       if (state === null) return rmSync(file, { force: true });
       writeAgentFileAtomic(file, JSON.stringify({ ref: { ...process.ref, stdout: ends[0] }, state }), 0o600);
     },
-    detach: () => process.detach(),
+    detach() {
+      detached = true;
+      process.detach();
+    },
     up: () => process.up(),
   };
 }

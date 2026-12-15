@@ -357,6 +357,7 @@
   "inbox-whats-new-behind.spec.ts": 2,
   "inbox-whats-new-tailnet.spec.ts": 2,
   "inbox-window-controls.spec.ts": 79,
+  "inbox-worker-header.spec.ts": 25,
   "inbox-worst-case.spec.ts": 152,
   "inbox-writes-after-restart.spec.ts": 14,
   "inbox.spec.ts": 100,
