@@ -66,6 +66,12 @@ describe("the width a request asks for", () => {
     expect(at("")).toBeNull();
     expect(at("?w=4000")).toBeNull();
     expect(at("?w=abc")).toBeNull();
+    // A gallery frame's narrower copy rides beside its width, so an older Inbox, which reads `w` alone, sends the 800.
+    expect(at("?w=800&small=480")).toBe(480);
+    expect(at("?w=800&small=640")).toBe(640);
+    expect(at("?w=800&small=5")).toBe(800);
+    expect(at("?w=128&small=480")).toBe(128);
+    expect(at("?small=480")).toBeNull();
   });
 
   test("an animated PNG is told from a still one by its acTL chunk before the first IDAT", () => {

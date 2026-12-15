@@ -19,6 +19,11 @@ import { createConcurrencyLimiter } from "@plannotator/shared/review-image";
 
 /** The widths the window asks for: a tile's icon, the gallery's frames, a message body's pictures. */
 export const INBOX_IMAGE_WIDTHS = [128, 800, 1600] as const;
+/**
+ * Narrower copies a gallery frame asks for beside its `w` (`?w=800&small=480`), where one covers the frame's pixels.
+ * Beside it, not in its place: an older Inbox on a linked machine reads `w` alone and sends the 800, never the original.
+ */
+export const INBOX_SMALL_IMAGE_WIDTHS = [480, 640] as const;
 /** A file past this many bytes is served as it is (scaling it would hold it whole in memory). */
 const SCALE_MAX_BYTES = 32 * 1024 * 1024;
 /** Scaled copies kept in memory, by total bytes (a 1600-wide WebP of a UI screenshot is about 100 KB, 800 wide about 40 KB). */
@@ -42,7 +47,9 @@ export function inboxImageWidth(url: URL): number | null {
   const raw = url.searchParams.get("w");
   if (raw === null) return null;
   const width = Number(raw);
-  return (INBOX_IMAGE_WIDTHS as readonly number[]).includes(width) ? width : null;
+  if (!(INBOX_IMAGE_WIDTHS as readonly number[]).includes(width)) return null;
+  const small = Number(url.searchParams.get("small"));
+  return (INBOX_SMALL_IMAGE_WIDTHS as readonly number[]).includes(small) && small < width ? small : width;
 }
 
 /** An animated PNG (an `acTL` chunk before the first `IDAT`): scaling would keep only its first frame. */

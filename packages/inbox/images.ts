@@ -158,6 +158,25 @@ export const MESSAGE_IMAGE_WIDTH = 1600;
 export const GALLERY_IMAGE_WIDTH = 800;
 export const TILE_IMAGE_WIDTH = 128;
 
+/** The gallery's narrower copies (`&small=`, inbox-image-scale.ts), drawn where one still covers the frame's pixels. */
+const SMALL_GALLERY_WIDTHS = [480, 640] as const;
+/** A gallery frame is at most this many CSS pixels high, so a picture in it is at most its shape times this wide. */
+export const GALLERY_FRAME_PX = 230;
+/** A picture taller than this shape is cut to it in the gallery. */
+export const GALLERY_TALL_RATIO = 0.62;
+
+/** The copy a gallery frame draws a picture of shape `ratio` from, on a screen with `scale` device pixels to a CSS pixel. */
+export function galleryCopyWidth(ratio: number, scale: number): number {
+  const needed = Math.max(ratio, GALLERY_TALL_RATIO) * GALLERY_FRAME_PX * Math.max(1, scale);
+  return SMALL_GALLERY_WIDTHS.find((copy) => copy >= needed) ?? GALLERY_IMAGE_WIDTH;
+}
+
+/** A picture in the gallery, `copy` wide (galleryCopyWidth). One that is no wider than the gallery's own copy loads as it is. */
+export function galleryImageUrl(url: string, width: number | undefined, copy: number): string {
+  const scaled = drawnImageUrl(url, width, GALLERY_IMAGE_WIDTH);
+  return scaled === url || copy >= GALLERY_IMAGE_WIDTH ? scaled : `${scaled}&small=${copy}`;
+}
+
 /**
  * An Inbox image route's URL asking for the picture at most `width` wide. Any other URL (a tour's asset, a
  * `blob:`, a remote picture) comes back as it is.

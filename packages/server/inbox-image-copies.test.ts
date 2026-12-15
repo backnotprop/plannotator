@@ -85,7 +85,7 @@ describe("copies made when a picture is stored", () => {
     expect(stored).toHaveLength(1);
     expect(stored[0]).toMatchObject({ sha256: attachment!.sent_sha256, size: attachment!.size, width: 2000, height: 1250 });
 
-    expect(await makeInboxImageCopies(dir, stored[0]!)).toBe(2);
+    expect(await makeInboxImageCopies(dir, stored[0]!)).toBe(4);
     const copy = readStoredInboxImageCopy(dir, `"${attachment!.sent_sha256}"`, 1600);
     expect(copy).toMatchObject({ contentType: "image/webp", width: 1600, height: 1000 });
     expect(readStoredInboxImageCopy(dir, `"${attachment!.sent_sha256}"`, 800)).toMatchObject({ width: 800, height: 500 });
@@ -95,8 +95,8 @@ describe("copies made when a picture is stored", () => {
 
   test("no copy for a picture too small to gain, a GIF, an SVG, or one past the pixel cap", () => {
     const blob = (width: number, height: number): StoredImageBlob => ({ sha256: "c".repeat(64), size: 500_000, width, height });
-    expect(storedCopyWidths(blob(2880, 1800), "image/png")).toEqual([1600, 800]);
-    expect(storedCopyWidths(blob(1200, 800), "image/jpeg")).toEqual([800]);
+    expect(storedCopyWidths(blob(2880, 1800), "image/png")).toEqual([1600, 800, 640, 480]);
+    expect(storedCopyWidths(blob(1200, 800), "image/jpeg")).toEqual([800, 640, 480]);
     expect(storedCopyWidths(blob(700, 500), "image/png")).toEqual([]);
     expect(storedCopyWidths(blob(2880, 1800), "image/gif")).toEqual([]);
     expect(storedCopyWidths(blob(2880, 1800), "image/svg+xml")).toEqual([]);
@@ -191,7 +191,7 @@ describe("a photo turned a quarter by EXIF", () => {
     expect(p!.media_type).toBe("image/jpeg");
     expect(await makeInboxImageCopies(dir, blob(p!))).toBe(0);
     expect(existsSync(inboxBlobCopyPath(dir, p!.sent_sha256, 1600))).toBe(false);
-    expect(await makeInboxImageCopies(dir, blob(l!))).toBe(2);
+    expect(await makeInboxImageCopies(dir, blob(l!))).toBe(4);
   });
 });
 

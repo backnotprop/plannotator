@@ -16,11 +16,13 @@ import { imageQuarterTurned, readImageDimensions, sniffImageContentType } from "
 import { inboxImageScales, scaleInboxImage, type ScaledImage } from "./inbox-image-scale";
 
 /**
- * The copies made when a picture is stored: the viewer's (a desktop, then a phone). A tile's icon (128 wide) is made
+ * The copies made when a picture is stored: the viewer's (a desktop, then a phone), then the gallery's. A tile's icon (128 wide) is made
  * on its first request and kept on disk too (the route keeps every copy it makes): tiles are the most drawn, a few KB
  * each, and the scaler's memory cache does not outlive a restart.
  */
-export const STORED_COPY_WIDTHS = [1600, 800] as const;
+export const STORED_COPY_WIDTHS = [1600, 800, 640, 480] as const;
+/** A picture no wider than this is drawn from its original everywhere, so it gets no copy. */
+const COPIED_PAST = 800;
 /** How long after the store the copies start: the send's answer goes first. */
 const STORE_DELAY_MS = 250;
 /** The header read to sniff a picture and find its EXIF orientation (APP1 sits at the front, at most 64 KB). */
@@ -74,7 +76,7 @@ export function keepInboxImageCopy(inboxDirPath: string, etag: string, to: numbe
 /** The widths worth making for a stored picture now (none for a small, animated, vector or over-cap one). */
 export function storedCopyWidths(blob: StoredImageBlob, contentType: string | null): number[] {
   if (!contentType || blob.width === undefined || blob.height === undefined) return [];
-  if (blob.width * blob.height > MAX_REVIEW_IMAGE_PREVIEW_PIXELS) return [];
+  if (blob.width <= COPIED_PAST || blob.width * blob.height > MAX_REVIEW_IMAGE_PREVIEW_PIXELS) return [];
   return STORED_COPY_WIDTHS.filter((to) => inboxImageScales(contentType, blob.width, to, blob.size));
 }
 
@@ -129,7 +131,7 @@ export function makeInboxImageCopiesOnStore(): () => void {
   const timers = new Set<ReturnType<typeof setTimeout>>();
   let stopped = false;
   onInboxImageBlobStored((inboxDirPath, blob) => {
-    if (stopped || blob.width === undefined || blob.width <= STORED_COPY_WIDTHS[STORED_COPY_WIDTHS.length - 1]) return;
+    if (stopped || blob.width === undefined || blob.width <= COPIED_PAST) return;
     const timer = setTimeout(() => {
       timers.delete(timer);
       queue = queue.then(() => (stopped ? 0 : makeInboxImageCopies(inboxDirPath, blob))).catch(() => 0);

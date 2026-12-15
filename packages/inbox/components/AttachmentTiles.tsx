@@ -5,7 +5,8 @@ import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import { inboxAttachmentKindLabel, inboxVideoMeta, isInboxAnnotatableKind, isInboxTimedKind, readInboxAttachmentKind, type InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { imageFitsWithin, inboxViewKind, readableVersion, WIDE_IMAGE_RATIO } from '../attachments';
 import { useInboxFileSource } from '../fileSource';
-import { drawnImageUrl, GALLERY_IMAGE_WIDTH, TILE_IMAGE_WIDTH } from '../images';
+import { drawnImageUrl, GALLERY_FRAME_PX, GALLERY_TALL_RATIO, galleryImageUrl, TILE_IMAGE_WIDTH } from '../images';
+import { useGalleryCopy } from '../useGalleryCopy';
 import { formatBytes, plural, shortTime, whenTime } from '../format';
 import { Icon, type IconName } from '../icons';
 import { FileName } from './FileName';
@@ -128,9 +129,6 @@ export function ImageGallery({
 /** A file's pin (its thread and artifact key) for its menu's Pin / Unpin; absent (the tour): none. */
 export type TilePinOf = (attachment: InboxAttachmentState) => { threadId: string; key: string };
 
-/** Tall images are cropped to this width-to-height ratio in the row. */
-const TALL_RATIO = 0.62;
-
 /** A gated file's tile line, in place of its kind (the owner's words, 2026-12-09). */
 export const APPROVAL_LINE: Record<NonNullable<InboxAttachmentState['approval']>, string> = {
   waiting: 'Needs your approval',
@@ -163,20 +161,20 @@ function GalleryImage({
   const width = natural?.width ?? image.width ?? 4;
   const height = natural?.height ?? image.height ?? 3;
   const ratio = width / height;
-  const shown = Math.min(Math.max(ratio, TALL_RATIO), WIDE_IMAGE_RATIO);
-  const tall = ratio < TALL_RATIO;
+  const shown = Math.min(Math.max(ratio, GALLERY_TALL_RATIO), WIDE_IMAGE_RATIO);
+  const tall = ratio < GALLERY_TALL_RATIO;
   const wide = ratio > WIDE_IMAGE_RATIO;
   const source = useInboxFileSource();
   const src = source.imageUrl(image, readableVersion(image));
-  // A frame is at most a few hundred pixels wide: a big screenshot loads as a smaller copy (images.ts).
-  const shownSrc = drawnImageUrl(src, image.width, GALLERY_IMAGE_WIDTH);
+  // A frame is at most a few hundred pixels wide: a big screenshot loads as the smallest copy that covers it (images.ts).
+  const shownSrc = galleryImageUrl(src, image.width, useGalleryCopy(ratio));
   const changed = changedLine(image, true);
   // A changed image keeps its comment count beside the changed line.
   const detail = `${changed ?? sizeLine(image)}${count > 0 ? `, ${plural(count, 'comment')}` : ''}`;
   // A gated image says where it stands under its picture, as its tile does.
   const standing = approvalShown(image);
   const label = `View ${image.name}, ${inboxAttachmentKindLabel(image.kind, image.name, image.media_type)}${standing ? `, ${APPROVAL_LINE[standing]}` : ''}${changed ? `, ${changed.toLowerCase()}` : ''}${count > 0 ? `, ${plural(count, 'comment')}` : ''}`;
-  const frame = { flex: `${shown} 1 ${Math.round(shown * 160)}px`, maxWidth: `min(100%, ${Math.round(shown * 230)}px)` };
+  const frame = { flex: `${shown} 1 ${Math.round(shown * 160)}px`, maxWidth: `min(100%, ${Math.round(shown * GALLERY_FRAME_PX)}px)` };
   const item = (
     <button
       type="button"
