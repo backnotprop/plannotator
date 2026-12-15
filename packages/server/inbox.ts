@@ -39,6 +39,9 @@
  * No CORS headers anywhere, so another site cannot read an answer.
  */
 
+import { inboxHabitParagraph, inboxHabits } from "@plannotator/shared/inbox/habit";
+import { isInboxCloudHost } from "@plannotator/core/inbox-cloud";
+import type { InboxQuestionRecord } from "@plannotator/core/inbox-types";
 import { INBOX_ASSISTANT_WAITING_HOST, INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxTagColoursOf, isInboxCombineRun, type InboxRowsBy } from "@plannotator/core/inbox-types";
 import { inboxDiffOptionsOf, inboxDiffOptionsSaved, parseInboxDiffOptionsChange } from "./inbox-diff-options";
 import { inboxReviewAnalysisOf, parseInboxReviewAnalysisChange } from "./inbox-review-analysis";
@@ -5704,6 +5707,27 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    */
   const replyCommand = (reply: InboxMessage, sendNow = false, session: string | null = null): InboxReplyCommand => withRulesChanged(reply, replyCommandWorded(reply, sendNow, session), session);
   /**
+   * The person keeps answering this kind of question the same way (shared/inbox/habit.ts): what the wake says of it, ""
+   * for none. Never to a cloud agent, whose `add_rule` is refused. Worked out once per reply and session, as a wake can
+   * be handed out again.
+   */
+  const habitSaid = new Map<string, string>();
+  const habitOf = (reply: InboxMessage, session: string, host: string | null): string => {
+    if (isInboxCloudHost(host) || !store.answersQuestionsOf(reply, session)) return "";
+    const key = `${reply.id} ${session}`;
+    const said = habitSaid.get(key);
+    if (said !== undefined) return said;
+    const threadOf = (question: InboxQuestionRecord) => store.message(question.message_id)?.thread_id ?? null;
+    const now = [...store.allQuestionRecords()].filter((question) => {
+      const asker = question.sent_reply_id === reply.id ? store.message(question.message_id)?.author : undefined;
+      return asker?.kind === "agent" && asker.session === session;
+    });
+    const text = inboxHabitParagraph(inboxHabits(now, store.allQuestionRecords(), threadOf, Date.parse(reply.created_at)), reply.id);
+    if (habitSaid.size > 500) habitSaid.clear();
+    habitSaid.set(key, text);
+    return text;
+  };
+  /**
    * The person's rules changed since this session last heard them (inbox-rules-told.ts): the wake's own paragraph,
    * after the words. Never on a command worded here for another machine's session (`commandFor`): that machine adds its own.
    */
@@ -5714,7 +5738,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (!receiver) return command;
     const host = reply.tags?.find((t) => t.session === receiver)?.host ?? (owner?.session === receiver ? owner.host : null);
     const rules = rulesTold.paragraph(receiver, host, reply.id);
-    return rules ? { ...command, rules_changed: rules } : command;
+    // In the rules' own paragraph, which every connection prints already (one started before this build too).
+    const told = [rules, habitOf(reply, receiver, host)].filter(Boolean).join("\n\n");
+    return told ? { ...command, rules_changed: told } : command;
   };
   const replyCommandWorded = (reply: InboxMessage, sendNow = false, session: string | null = null): InboxReplyCommand => {
     // Swarm (inbox-swarm-wake.ts): a ghost thread's words are a notice; a swarm's first message carries its join line.
