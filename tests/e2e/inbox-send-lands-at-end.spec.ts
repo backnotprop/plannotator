@@ -166,10 +166,12 @@ const measure = (pane: Locator, words: string) =>
     const mine = [...body.querySelectorAll<HTMLElement>('article[data-author="person"]')].filter((a) => a.textContent?.includes(words)).at(-1);
     const box = mine?.querySelector('.ib-body')?.getBoundingClientRect();
     const run = [...section.querySelectorAll('.ib-pbody .ib-run')].at(-1)?.getBoundingClientRect();
+    // A coordinator's chat says it works in its header (the ring round the face); its line is not drawn with nothing to say.
+    const ring = section.querySelector('[data-co-head] [data-co-working]')?.getBoundingClientRect();
     return {
       gap: Math.round(body.scrollHeight - body.scrollTop - body.clientHeight),
       sentInView: !!box && box.height > 0 && box.top >= view.top - 1 && box.bottom <= over + 1,
-      workingInView: !!run && run.height > 0 && run.top >= view.top - 1 && run.bottom <= over + 1,
+      workingInView: run && run.height > 0 ? run.top >= view.top - 1 && run.bottom <= over + 1 : !!ring && ring.height > 0,
     };
   }, words);
 
@@ -260,7 +262,7 @@ for (const phone of [false, true]) {
         const from = await body.evaluate((b) => Math.round(b.scrollTop));
         const sent = await watchEnd(pane);
         await sending.press();
-        await expect(pane.locator('.ib-pbody .ib-run[data-run="working"]').last()).toBeVisible({ timeout: 30_000 });
+        await expect(pane.locator(at === 'chat' ? '[data-co-head] [data-co-working]' : '.ib-pbody .ib-run[data-run="working"]').last()).toBeVisible({ timeout: 30_000 });
         await page.waitForTimeout(1200);
         const landed = await measure(pane, first);
         expect(landed, 'at the end, the message and the working line in view').toEqual({ gap: expect.any(Number), sentInView: true, workingInView: true });

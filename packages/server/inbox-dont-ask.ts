@@ -42,6 +42,7 @@ import {
   inboxRuleLine,
 } from "@plannotator/shared/inbox/dont-ask";
 import { inboxRulesModel } from "./inbox-rules";
+import { inboxMcpTierOf, type InboxMcpClient } from "./inbox-mcp-instructions";
 import type { RulesTold } from "./inbox-rules-told";
 import { noteMarkerIn } from "./inbox-agent-notes";
 import { guarded, okComplete } from "./inbox-mcp-result";
@@ -51,7 +52,8 @@ type Slot = "shared" | InboxPromptHost;
 export interface InboxDontAskDeps {
   store: InboxStore;
   loadConfig: () => PlannotatorConfig;
-  saveRules: (change: InboxPromptsChange) => void;
+  /** `saver`: an agent's `add_rule`, recorded as who saved each rule the change adds (inbox-rules-shared.ts `saved_by`). */
+  saveRules: (change: InboxPromptsChange, saver?: { session: string; host: string | null }) => void;
   /** Rewrites every agent note Plannotator wrote, as Settings' Save does. */
   refreshNotes: () => Promise<unknown>;
   wakes: () => Record<InboxPromptHost, boolean>;
@@ -64,7 +66,8 @@ export interface InboxDontAskDeps {
   personPress?: (req: Request, body: Record<string, unknown>) => boolean;
 }
 
-type Saver = { session: string; host: InboxPromptHost | null } | null;
+/** `host`: the agent kind whose own rules it reads; `agent`: its agent host as it said it. */
+type Saver = { session: string; host: InboxPromptHost | null; agent: string | null } | null;
 
 const ROUTE = /^\/api\/inbox\/messages\/([^/]+)\/questions\/([^/]+)\/dont-ask$/;
 
@@ -106,7 +109,7 @@ export function createInboxDontAsk(deps: InboxDontAskDeps) {
   async function write(change: InboxPromptsChange, saver: Saver): Promise<void> {
     // No await from here to the save: the saver's "before" is the rules its save changed.
     const told = saver ? deps.saving?.(saver.session, saver.host) : undefined;
-    deps.saveRules(change);
+    deps.saveRules(change, saver ? { session: saver.session, host: saver.agent } : undefined);
     told?.();
     await deps.refreshNotes();
   }
@@ -253,14 +256,15 @@ export function createInboxDontAsk(deps: InboxDontAskDeps) {
     ruleRefused(text);
     const session = input.agent_session?.trim() || null;
     const replyTo = input.reply_to?.trim() || null;
-    const host = promptHost(input.agent_host?.trim());
+    const agent = input.agent_host?.trim() || null;
+    const host = promptHost(agent);
     // The session is who hears its own change apart from every other's (inbox-rules-told.ts): one is needed.
     if (!session) throw new InboxError("validation_error", INBOX_ADD_RULE_NO_SESSION, { field: "agent_session" });
     // Found and claimed with no await between: a parallel call finds this request taken.
     const open = replaces === null ? openRequest(replyTo, session) : undefined;
     if (open) {
       return claimed(open.record.id, async () => {
-        const slots = await addRule(text, hostOf(open), { session, host: hostOf(open) });
+        const slots = await addRule(text, hostOf(open), { session, host: hostOf(open), agent });
         const at = new Date().toISOString();
         // The record as it is now (a press may have landed meanwhile): the line is in, so the card says so.
         const latest = store.questionRecord(open.record.id)?.dont_ask ?? open.record.dont_ask!;
@@ -269,7 +273,7 @@ export function createInboxDontAsk(deps: InboxDontAskDeps) {
       });
     }
     if (isInboxCloudHost(input.agent_host?.trim())) throw new InboxError("not_allowed", INBOX_ADD_RULE_REFUSED);
-    const saver = { session, host };
+    const saver = { session, host, agent };
     if (replaces === null) {
       if ((await addRule(text, host, saver)).length === 0) throw new InboxError("validation_error", INBOX_ADD_RULE_ALREADY, { field: "rule" });
     } else {
@@ -288,6 +292,8 @@ export interface InboxAddRuleMcpContext {
   dontAsk?: Pick<InboxDontAskSetup, "addByAgent">;
   /** Running sessions hear a change of the rules on their next tool result (inbox-rules-told.ts). */
   rulesTold?: Pick<RulesTold, "paragraph">;
+  /** The connection's MCP client, when it said who it is: a session met first here read the rules in its room. */
+  mcpClient?: InboxMcpClient;
 }
 
 /**
@@ -298,7 +304,8 @@ export function withRulesChanged<T extends { isError?: boolean; content: { type:
   const session = typeof input?.agent_session === "string" ? input.agent_session.trim() : "";
   if (!session || result.isError || !context.rulesTold) return result;
   const host = typeof input.agent_host === "string" ? input.agent_host.trim() : null;
-  const rules = context.rulesTold.paragraph(session, host, null, { cloud: isInboxCloudHost(host) });
+  const tier = context.mcpClient !== undefined ? inboxMcpTierOf(context.mcpClient) : undefined;
+  const rules = context.rulesTold.paragraph(session, host, null, { cloud: isInboxCloudHost(host), tier });
   if (!rules) return result;
   const structured = (result as { structuredContent?: Record<string, unknown> }).structuredContent;
   return { ...result, content: [...result.content, { type: "text", text: rules }], ...(structured ? { structuredContent: { ...structured, rules_changed: rules } } : {}) };
