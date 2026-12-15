@@ -240,13 +240,63 @@ async function asksReadAsRows(page: Page): Promise<void> {
     const ask = page.locator(`[data-co-ask="${key}"]`);
     await expect(ask).toHaveAttribute('title', name);
     expect(Math.round((await ask.boundingBox())!.height)).toBe(rowHeight);
-    await expect(ask).not.toContainText(/In progress|Complete/);
+    // No state word on screen (a screen reader still hears it, in `.ib-sr`).
+    expect(await ask.evaluate((el) => [...el.children].filter((c) => !c.classList.contains('ib-sr')).map((c) => c.textContent).join(''))).toBe(name);
   }
   // The long one is cut on its line, not wrapped.
   const name = page.locator('[data-co-ask="reply-box"] .ib-co-askrow-name');
   expect(await name.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
   const look = (sel: string) => page.locator(sel).first().evaluate((el) => { const st = getComputedStyle(el); return { size: st.fontSize, weight: st.fontWeight, color: st.color }; });
   expect(await look('.ib-co-asks .ib-co-fold')).toEqual(await look('[data-co-group-of] .ib-co-gh'));
+  // One column grid (the person: "aligned fully vertically"): each ask's icon where a worker's mark is, its name where a
+  // worker's title starts, and every heading's words on one left edge.
+  const grid = await page.evaluate(() => {
+    const left = (el: Element | null) => (el ? Math.round(el.getBoundingClientRect().left) : null);
+    const width = (el: Element | null) => (el ? Math.round(el.getBoundingClientRect().width) : null);
+    const words = (el: Element) => { const r = document.createRange(); r.selectNodeContents(el); return Math.round(r.getClientRects()[0]!.left); };
+    const mark = document.querySelector('.ib-co-row .ib-co-mark');
+    const heads = [...document.querySelectorAll('.ib-co-side [data-co-group-of], .ib-co-asks')].map((g) => g.querySelector('.ib-co-fold') ?? g.querySelector('.ib-co-gh')!);
+    return {
+      marks: [...document.querySelectorAll('[data-co-ask] > svg')].map((icon) => [left(icon), width(icon)]),
+      mark: [left(mark), width(mark)],
+      names: [...document.querySelectorAll('.ib-co-askrow-name')].map(left),
+      title: left(document.querySelector('.ib-co-row .ib-co-name')),
+      heads: heads.map(words),
+    };
+  });
+  for (const icon of grid.marks) expect(icon).toEqual(grid.mark);
+  for (const at of grid.names) expect(at).toBe(grid.title);
+  expect(new Set(grid.heads).size).toBe(1);
+}
+
+/** One tall picture of the whole panel (every group open but Done's rows shown too), light and dark, with guide lines on
+ *  the worker marks' and titles' left edges and the headings' left edge. */
+async function guidedShot(page: Page, name: string): Promise<void> {
+  await page.setViewportSize({ width: 1440, height: 1500 });
+  const fold = doneFold(page);
+  if ((await fold.getAttribute('aria-expanded')) !== 'true') await fold.click();
+  await page.evaluate(() => {
+    const left = (el: Element | null) => (el ? el.getBoundingClientRect().left : null);
+    const words = (el: Element) => { const r = document.createRange(); r.selectNodeContents(el); return r.getClientRects()[0]!.left; };
+    const head = document.querySelector('.ib-co-side .ib-co-gh');
+    const xs = [head && words(head), left(document.querySelector('.ib-co-row .ib-co-mark')), left(document.querySelector('.ib-co-row .ib-co-name'))];
+    for (const x of xs) {
+      if (x == null) continue;
+      const line = document.createElement('div');
+      line.setAttribute('data-guide', '');
+      line.style.cssText = `position:fixed;top:0;bottom:0;left:${x}px;width:1px;background:rgba(255,0,128,.75);z-index:99999;pointer-events:none`;
+      document.body.append(line);
+    }
+  });
+  await page.mouse.move(1, 1);
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+    await shot(page, `${name}-${scheme}`, 'dock');
+  }
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  await page.evaluate(() => document.querySelectorAll('[data-guide]').forEach((g) => g.remove()));
+  await fold.click();
+  await page.setViewportSize({ width: 1440, height: 900 });
 }
 
 for (const where of ['Laptop', 'Studio'] as const) {
@@ -279,6 +329,7 @@ for (const where of ['Laptop', 'Studio'] as const) {
         await page.locator('.ib-co-asks').scrollIntoViewIfNeeded();
         await page.mouse.move(1, 1);
         await shot(page, `${tag}-asks`, 'dock');
+        if (where === 'Laptop') await guidedShot(page, `${tag}-whole-panel-guides`);
         return;
       }
 
@@ -361,6 +412,7 @@ for (const where of ['Laptop', 'Studio'] as const) {
       await page.locator('.ib-co-asks').scrollIntoViewIfNeeded();
       await page.mouse.move(1, 1);
       await shot(page, `${tag}-asks`, 'dock');
+      if (where === 'Laptop') await guidedShot(page, `${tag}-whole-panel-guides`);
     } finally {
       await context.close();
     }
