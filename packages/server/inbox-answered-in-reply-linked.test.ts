@@ -12,7 +12,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { COORDINATOR_ASK_GRACE_MS, coordinatorAskCheck } from "@plannotator/shared/inbox/coordinator-asks";
+import { coordinatorAskCheck } from "@plannotator/shared/inbox/coordinator-asks";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { startInboxServer, type InboxServer } from "./inbox";
@@ -172,12 +172,13 @@ describe("answered in the person's reply, on a linked computer's thread", () => 
       const body = (await replied.json()) as Json;
       expect(replied.status, JSON.stringify(body)).toBe(200);
       const id = body.reply.id as string;
-      // What Laptop's watch reads (inbox.ts): when they last wrote, then the chat.
-      expect(Date.parse(laptop.store.personLastSent(chat.thread_id)!.at)).toBeGreaterThan(before);
-      const now = Date.now() + COORDINATOR_ASK_GRACE_MS + 1000;
-      const check = (asks: Parameters<typeof coordinatorAskCheck>[0]["asks"]) => coordinatorAskCheck({ messages: laptop.store.windowThread(chat.thread_id)!.messages, asks, from: before, to: now - COORDINATOR_ASK_GRACE_MS, at: now });
-      expect(check([])).toMatchObject({ unlogged: [id], open: 0 });
-      expect(check([{ key: "footer", name: "Footer year", state: "open", message_id: id }])).toMatchObject({ unlogged: [], open: 1 });
+      // What Laptop's watch reads (inbox.ts): when they last wrote, their words in the window, an ask's message's time.
+      const wrote = Date.parse(laptop.store.personLastSentAt(chat.thread_id)!);
+      expect(wrote).toBeGreaterThan(before);
+      const words = laptop.store.coordinatorPersonWords(chat.thread_id, before, Date.now());
+      const check = (asks: Parameters<typeof coordinatorAskCheck>[0]["asks"]) => coordinatorAskCheck({ words, asks, askedAt: (one) => laptop.store.messageWrittenAt(chat.thread_id, one), at: wrote + 60_000 });
+      expect(check([])).toEqual({ unlogged: [id], open: 0, oldest_ms: null });
+      expect(check([{ key: "footer", name: "Footer year", state: "open", message_id: id }])).toEqual({ unlogged: [], open: 1, oldest_ms: 60_000 });
     } finally {
       studio.stop();
       laptop.stop();
