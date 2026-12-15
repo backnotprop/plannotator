@@ -127,4 +127,13 @@ describe("super threads through the door", () => {
     expect([triedAgain.replayed, JSON.stringify(triedAgain.body).includes("Charlie Dunn")]).toEqual(["true", true]);
     expect(d.made.map((row) => row.turned ?? row.name)).toEqual(["harbor PRs", FERN]);
   });
+
+  test("Try it's dry run goes through the door; the made-up event (test without dry_run) does not", async () => {
+    const d = await door();
+    const dry = await d.ask("POST", `super/${FERN}/test`, { dry_run: true, idempotency_key: "dry-1" });
+    expect([dry.status, dry.body.matches.length]).toEqual([200, 1]);
+    const made = await d.ask("POST", `super/${FERN}/test`, { title: "made up", idempotency_key: "test-1" });
+    expect(made.status).toBe(404);
+    expect(d.made.some((row) => row.test)).toBe(false);
+  });
 });

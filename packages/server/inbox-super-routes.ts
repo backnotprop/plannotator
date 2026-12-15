@@ -246,6 +246,8 @@ export async function superThreadsRoute(
       if (body.dry_run === true) {
         return json(await superThreads.dryRun(id));
       }
+      // The made-up event (agent mode starts a reader for it) is never the door's: no window sends it.
+      if (deps.fromDeviceDoor) return json({ error: "Not found.", code: "not_found" }, 404);
       return json(
         superThreads.sendTestEvent(id, {
           ...(typeof body.title === "string" ? { title: body.title } : {}),
