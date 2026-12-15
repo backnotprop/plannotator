@@ -32,6 +32,7 @@
 import type { ReactNode } from 'react';
 import type { ReplyComposerHost, ReplyComposerSlotsOf } from './replyComposerHost';
 import type { ReplyBoxRecipients, ReplyBoxSkills, ReplyBoxVoice, ReplyDraftEngine, ReplyDraftScope, ReplyFilesEngine } from './types';
+import type { ReplyText } from '../field/replyText';
 
 /** The page a drafts engine makes. */
 export type ReplyDraftPageOf<Drafts extends ReplyDraftEngine> = ReturnType<Drafts['create']>['page'];
@@ -52,13 +53,15 @@ export interface ReplyComposerWiringView<Slots = ReplyComposerSlotsOf<ReplyDraft
   sending: boolean;
   /** The words are drawn in the thread as a sending bubble: the field shows none. */
   sendingWords: boolean;
+  /** Where words typed during that Send go: the field stays open to keys and shows these. Absent: it takes none. */
+  nextWords?: ReplyText;
   slots: Slots;
   recipients?: ReplyBoxRecipients;
   voice?: Voice;
   skills?: ReplyBoxSkills;
   /** The line under the box as the host draws it, from the controller's line (`handle.wired.error`). */
   errorLine: ReactNode;
-  /** The words changed (never called while a Send is out). */
+  /** The words changed (while a Send is out: only with `nextWords`, and they go there). */
   change: (text: string) => void;
   /** ⌘/Ctrl+Enter in the field: true when the host took it (the chord goes elsewhere); false sends. */
   chord: () => boolean;

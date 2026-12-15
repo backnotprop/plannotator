@@ -709,6 +709,8 @@ export interface ReplyBoxProps<Scope extends ReplyMentionsScope = ReplyMentionsS
   replyText: ReplyBoxText;
   /** A Send carries the words now: the field shows none. */
   sendingWords: boolean;
+  /** What the field shows and takes meanwhile: the words typed since the press. Absent: none. */
+  nextWords?: ReplyBoxText;
   textRef: RefObject<HTMLTextAreaElement | null>;
   /** Absent: no microphone, no voice line, no voice code. */
   voice?: ReplyBoxVoice;

@@ -56,6 +56,7 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
   scrollRef,
   replyText,
   sendingWords,
+  nextWords,
   textRef,
   voice,
   replyToNames,
@@ -145,6 +146,7 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
             mentionThread={threadId}
             mentionScope={mentions}
             sendingWords={sendingWords}
+            nextWords={nextWords}
             textareaRef={textRef}
             voice={voice?.handle}
             voiceParts={voice?.parts}

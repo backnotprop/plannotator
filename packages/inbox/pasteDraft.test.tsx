@@ -130,7 +130,7 @@ beforeAll(async () => {
   if (!hasDom) return;
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'plannotator-inbox-paste-draft-dom-')));
   // The DOM server uses the scratch HOME it inherits from the preload: nothing here names one.
-  child = Bun.spawn(['bun', SERVER_SCRIPT, join(dir, 'data'), join(dir, 'projects'), '12'], {
+  child = Bun.spawn(['bun', SERVER_SCRIPT, join(dir, 'data'), join(dir, 'projects'), '14'], {
     env: { ...process.env, DOM_TESTS: '0', PLANNOTATOR_DATA_DIR: join(dir, 'data'), PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_BROWSER: NO_BROWSER },
     stdout: 'pipe',
     stderr: 'inherit',
@@ -643,3 +643,24 @@ test.skipIf(!hasDom)("a long paste here while the phone puts words in front: it 
   await until(() => pastedTiles(el).length === 0, 'the words back');
   expect(replyText(el)!.value).toBe('Oh. Hello ' + LOG + 'world');
 }, 30_000);
+
+for (const left of [false, true]) {
+  test.skipIf(!hasDom)(`a long paste and words while a Send is out are the next reply${left ? "'s draft, the thread left meanwhile" : ', in the box that stayed open'}`, async () => {
+    const el = await renderApp(`#thread=${world.waiting}`);
+    type(await openReply(el), 'First words.');
+    await until(async () => (await serverDraft())?.body === 'First words.', 'the words saved');
+    let release = () => {};
+    gate = { match: (path) => path.endsWith('/reply'), wait: new Promise<void>((done) => (release = done)) };
+    act(() => button(el, 'Send').click());
+    await until(() => posted.some((p) => p.path.endsWith('/reply')), 'the reply on its way');
+    type(replyText(el)!, 'The log:');
+    expect(paste(replyText(el)!, LOG)).toBe(true);
+    expect([replyText(el)!.value, pastedTiles(el).length]).toEqual(['The log:', 1]);
+    await settle(800);
+    if (left) unmount();
+    release();
+    await until(async () => (await serverDraft())?.body === 'The log:' && (await serverDraft())?.files?.length === 1, 'the next draft with its tile');
+    if (!left) expect([replyText(el)!.value, pastedTiles(el).length]).toEqual(['The log:', 1]);
+    expect(posted.filter((p) => p.path.endsWith('/reply')).map((p) => p.body.words)).toEqual(['First words.']);
+  }, 30_000);
+}

@@ -231,7 +231,8 @@ const short = (frames: Frame[]) => frames.filter((f) => f.gap > NEAR).map((f) =>
 /** Reply opened, `words` in the box; the press itself is `press`, so a watch can start before it. */
 async function write(pane: Locator, words: string, phone: boolean): Promise<{ press: () => Promise<void> }> {
   const hit = (target: Locator) => (phone ? target.tap() : target.click());
-  await hit(pane.locator('.ib-pfoot [data-reply-button]'));
+  // The box stays open after a Send: only the first reply opens it.
+  if ((await pane.locator('.ib-rbox').count()) === 0) await hit(pane.locator('.ib-pfoot [data-reply-button]'));
   await pane.locator('.ib-rbox').getByRole('textbox').fill(words);
   return { press: () => hit(pane.locator('.ib-rbox').getByRole('button', { name: /^Send/ }).first()) };
 }
@@ -508,16 +509,24 @@ for (const { what, of, at } of CASES) {
           prior = frame.y;
           if (frame.gap <= 1 && frame.pending) settled = frame.y;
         } else if (Math.abs(frame.y - settled) > 1) {
-          // Once it is there, only the box closing moves it, and once: the agent starting does not. The box closes when the
-          // reply is accepted, a moment before the thread with that reply is drawn, so it can still be marked as sending.
+          // Once it is there nothing moves it: the box stays open, and the agent starting makes its room below the end.
           moves.push(`${settled} to ${frame.y}, box ${frame.open ? 'open' : 'closed'}, ${frame.pending ? 'sending' : 'sent'} (${was} then ${frame.parts})`);
-          expect(frame.open, `it moved with the box still open: ${moves.join('; ')}`).toBe(false);
           settled = frame.y;
         }
         was = frame.parts;
       }
-      expect(moves.length, `moves after it reached its place: ${moves.join('; ')}`).toBeLessThanOrEqual(1);
+      expect(moves.length, `moves after it reached its place: ${moves.join('; ')}`).toBe(0);
       expect(settled).toBeDefined();
+      // The box is open, empty and focused, so a letter is typed; after Escape the same letter is the thread's key again.
+      const field = pane.locator('.ib-rbox textarea');
+      await expect(field).toBeFocused();
+      await page.keyboard.press('e');
+      await expect(field).toHaveValue('e');
+      await page.keyboard.press('Backspace');
+      await page.keyboard.press('Escape');
+      await expect(field).toHaveCount(0);
+      const key = await page.evaluate(() => document.activeElement?.matches('textarea, input') ?? false);
+      expect(key).toBe(false);
     } finally {
       m.fake.configure({ hold: false });
       await context.close();
@@ -567,7 +576,8 @@ test('a refused attachment returns to the field, then a retry and consecutive se
       await write(pane, text, false);
       await field.press('Control+Enter');
       await expect(pending.filter({ hasText: text })).toBeVisible();
-      await expect(field).toHaveCount(0);
+      await expect(field).toHaveValue('');
+      await expect(field).toBeFocused();
     }
     await expect(pending).toHaveCount(0);
     await expect(pane.locator('article[data-author="person"]').filter({ hasText: 'Check the date.' })).toHaveCount(2);

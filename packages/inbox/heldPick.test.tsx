@@ -432,6 +432,7 @@ test.skipIf(!hasDom)('back in a linked computer\'s thread while it still answers
   await act(async () => ([...el.querySelectorAll('section.ib-pane .ib-pfoot button')].find((b) => b.textContent?.trim() === 'Reply') as HTMLButtonElement | undefined)?.click());
   await settle();
   const field = el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea');
-  expect(field === null || field.readOnly).toBe(true);
+  const send = el.querySelector<HTMLButtonElement>('.ib-rbox [data-reply-send]');
+  expect(field === null || (field.value === '' && send!.disabled)).toBe(true);
   expect(replies).toBe(1);
 });

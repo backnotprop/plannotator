@@ -166,6 +166,7 @@ import { addAgentPeople, addedIds } from '../thread/replyAddAgent';
 import { useReplyLaunchBlock } from '../data/replyLaunch';
 import { coverVoice, useThreadVoice } from '../thread/useThreadVoice';
 import { useLateVoice } from '../thread/useLateVoice';
+import { useTypedAhead } from '../thread/useTypedAhead';
 import type { FullScreenComposerValue } from './FullScreenComposer';
 import type { ActionRow } from './ReplyAnswers';
 import { actionSavesPending, actionSavesSettled } from '../actionSaves';
@@ -535,7 +536,9 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
     if (ids.length === 0) setTagMode('ask');
   }, [tagSeam]);
   /** `discarded`: Discard closed it, so a file still uploading stops instead of joining the draft. */
+  const aheadLeaves = useRef<(drop?: boolean) => void>(() => {});
   const closeBox = (discarded = false) => {
+    aheadLeaves.current(discarded);
     // A Send waiting to be confirmed: read back now, so a reply that went leaves no stale "Draft" foot.
     const earlier = unconfirmed.get(thread.thread_id);
     if (earlier) forgetUnconfirmed(earlier, 'closed', discarded);
@@ -2814,6 +2817,11 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
     replyDraft.save(text, files);
   };
 
+  /** A Send carries the open box's words: the field shows what is typed since (thread/useTypedAhead.ts). */
+  const wordsOut = wordsAway === thread.thread_id || sendOutEarlier;
+  const ahead = useTypedAhead({ threadId: thread.thread_id, out: wordsOut, replyText, change: changeReply });
+  aheadLeaves.current = ahead.leave;
+
   const onLateVoice = useLateVoice({ thread, threadRef, boxRef, textRef, boxOpen: box.open, sending, changeReply });
 
   /** The reply box opens behind full screen, without taking focus (full screen's composer writes into it). */
@@ -2936,9 +2944,12 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
     const later = replyFiles.current().some((f) => !sentFiles.has(f.key));
     replyFiles.forget(sentFiles);
     if (!later) ownedFor.current = null;
-    setBox({ open: later, text: '' });
+    // An open box stays open for the next message. Not over another window's draft (the foot shows it), nor behind
+    // full screen's card, which has its own field.
+    setBox({ open: later || (boxRef.current.open && replyDraft.conflict === null && !sendingFromComposer.current), text: '' });
     if (carriedWords) forgetQuote();
-    setTaggedIds([]);
+    // Someone tagged since the press stays: the field has said so already, and drops the ones that went.
+    if (!ahead.next.get().trim()) setTaggedIds([]);
     setTagMode('ask');
     // The pill's choice resets after Send: the next reply follows the last writer until the box holds something or the person aims it.
     rcptAim.forget();
@@ -3078,6 +3089,8 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
       setWordsAway(box.open ? sendThread : null);
       announce(`Sending your reply to ${replyToNames}.`);
       toEnd();
+      // Pressed with the pointer, Send took focus from the field.
+      if (box.open && !options.stayFull) textRef.current?.focus({ preventScroll: true });
     }
     const sendEnds = replySendStarts(thread.thread_id);
     setError(null);
@@ -3329,7 +3342,8 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
       if (!held) drawing.went();
       // Focus goes to the reply once it is in the thread (not to Reply: the box-close effect leaves it be).
       // From full screen's composer it stays in the card, which says the reply went.
-      focusSent.current = !options.stayFull;
+      // An open box keeps it: the next message is typed there, and Escape closes it.
+      focusSent.current = !options.stayFull && !boxRef.current.open;
       if (!held && options.stayFull) {
         setComposerSentAt(Date.now());
         announce(`Sent to ${replyToNames}.`);
@@ -3430,6 +3444,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
       commentWrites.stop();
       releasePicks?.();
       sendingAnywhere.current = false;
+      if (here() && sectionRef.current) ahead.ends((text) => setBox({ open: true, text }));
       setSendingThread(null);
       setWordsAway(null);
       sendEnds();
@@ -3936,7 +3951,8 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
   // (or comes, a save landing late) would move the message being sent.
   const stampAtPress = useRef(stampSavedNow);
   if (!sending) stampAtPress.current = stampSavedNow;
-  const stampSavedAt = sending ? stampAtPress.current : stampSavedNow;
+  // With the box's words out it goes at the press, as the message comes: the box stays, so nothing moves when the Send ends.
+  const stampSavedAt = wordsOut ? null : sending ? stampAtPress.current : stampSavedNow;
   const stampTooLong = replyDraft.conflict === null && replyDraft.tooLong;
   const stampFailed = replyDraft.conflict === null && replyDraft.failed && (boxHasWords || replyFiles.files.length > 0);
   /** Discard: the Draft line's (a phone, above the box) and the bin's (a computer, the row's far right). */
@@ -4519,7 +4535,8 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
   const replyBoxView = (): ReplyComposerWiringView => ({
     open: box.open,
     sending,
-    sendingWords: wordsAway === thread.thread_id || sendOutEarlier,
+    sendingWords: wordsOut,
+    nextWords: ahead.next,
     slots: {
       phone, offerShown, onRestoreDraft: restoreDraft, takeBack: takeBack.state, onJump: jumpTo, draftStamp, draftAboveRef,
       conflict:
@@ -4545,7 +4562,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
     recipients: rcptBox,
     voice: { handle: voice, parts: replyVoiceParts },
     skills: { onOpen: openSkillsFromBox, noneHint: noSkillsHint, filter: skillFilter, commands: replyCommands },
-    errorLine: lineError && errorLine, change: changeReply,
+    errorLine: lineError && errorLine, change: wordsOut ? ahead.next.set : changeReply,
     // ⌘/Ctrl+Enter: with the choice open, the shortcut goes to it; else Send (the thread's own Send key never sees it).
     chord: () => {
       if (route.open) setRoute((current) => ({ ...current, focus: current.focus + 1 }));

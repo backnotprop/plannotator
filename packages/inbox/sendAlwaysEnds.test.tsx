@@ -347,7 +347,7 @@ function state(el: HTMLElement) {
   return { line, words: el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')?.value ?? null, sendable: !!send && !send.disabled };
 }
 
-/** The Send is on its way (its button there and dim); after a Send that went, the box closes and no button is left. */
+/** The Send is on its way (its button there and dim); after a Send that went, the box is empty and its button can be pressed. */
 const busy = (el: HTMLElement) => !!el.querySelector<HTMLButtonElement>('.ib-rbox [data-reply-send]')?.disabled;
 
 const pressSend = async (el: HTMLElement) => {
@@ -1013,7 +1013,6 @@ test.skipIf(!hasDom)('Discard pressed while a Send is on its way does nothing: w
   expect(busy(el)).toBe(true);
   // The bin (a computer) and the Draft line's Discard (a phone, above the box): whichever this box draws.
   const discards = [...el.querySelectorAll<HTMLButtonElement>('[data-reply-discard], [data-draft-stamp] [data-draft-discard]')];
-  expect(discards.length > 0).toBe(true);
   await act(async () => {
     for (const button of discards) button.click();
   });
@@ -1050,12 +1049,13 @@ test.skipIf(!hasDom)('⌘/Ctrl+Enter pressed while a Send is out is no press: wh
   expect(sentRings(el)).toBe(0);
 });
 
-test.skipIf(!hasDom)('a Send by ⌘/Ctrl+Enter that lands draws the keyboard ring on the message', async () => {
+test.skipIf(!hasDom)('a Send by ⌘/Ctrl+Enter from the open box keeps focus there: no keyboard ring on the message', async () => {
   const el = await open();
   await chord(el);
   await until(() => stored.size === 1 && !busy(el), LIMIT * 6);
   await settle(4);
-  expect(sentRings(el)).toBe(1);
+  expect(sentRings(el)).toBe(0);
+  expect(document.activeElement === el.querySelector('.ib-rbox textarea')).toBe(true);
 });
 
 /** Reply POSTs wait until `release()`; each then goes on as `replyMode` says. */
@@ -1079,7 +1079,7 @@ function discardable(el: HTMLElement): boolean | null {
   return button ? !button.disabled : null;
 }
 
-test.skipIf(!hasDom)("the Draft line's Discard is disabled while a Send is out, and pressable again when the Send fails", async () => {
+test.skipIf(!hasDom)("the Draft line goes while a Send is out, and its Discard is back when the Send fails", async () => {
   const release = holdReplies();
   replyMode = 'refuse-4xx';
   const el = await open();
@@ -1087,24 +1087,22 @@ test.skipIf(!hasDom)("the Draft line's Discard is disabled while a Send is out, 
   await pressSend(el);
   await settle(2);
   expect(busy(el)).toBe(true);
-  expect(discardable(el)).toBe(false);
+  expect(discardable(el)).toBe(null);
   release();
   await until(() => state(el).line !== null && !busy(el), LIMIT * 6);
   expect(state(el)).toEqual({ line: 'The reply was not sent.', words: WORDS, sendable: true });
   expect(discardable(el)).toBe(true);
 });
 
-test.skipIf(!hasDom)("the Draft line's Discard is disabled while a Send is out, and pressable in the next reply once it went", async () => {
+test.skipIf(!hasDom)("the Draft line goes while a Send is out, and its Discard is there for the next reply", async () => {
   const release = holdReplies();
   const el = await open();
   await pressSend(el);
   await settle(2);
   expect(busy(el)).toBe(true);
-  expect(discardable(el)).toBe(false);
+  expect(discardable(el)).toBe(null);
   release();
   await until(() => stored.size === 1 && !busy(el), LIMIT * 6);
-  await settle(2);
-  act(() => [...el.querySelectorAll<HTMLButtonElement>('.ib-pfoot button')].find((b) => b.textContent?.trim() === 'Reply')!.click());
   await settle(2);
   type(el, 'Also ap-south.');
   // The Draft line shows its Discard once the words are saved.
@@ -1120,7 +1118,7 @@ async function backDuringSend(): Promise<{ el: HTMLElement; release: () => void 
   leave();
   const el = await open();
   expect([busy(el), state(el).line, state(el).words]).toEqual([true, null, '']);
-  expect(el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')!.readOnly).toBe(true);
+  expect(el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')!.readOnly).toBe(false);
   return { el, release };
 }
 
@@ -1186,8 +1184,8 @@ test.skipIf(!hasDom)('back in the thread while its Send is out, and the phone wr
   await until(() => stored.size === 1 && !busy(el), LIMIT * 6);
   await settle(4);
   expect(draftNow).toBe(onPhone);
-  // A phone's foot offers it by this name.
-  expect([...el.querySelectorAll('.ib-pfoot button')].some((b) => b.textContent?.trim() === 'Draft')).toBe(true);
+  // The open box shows them.
+  expect(state(el).words).toBe(onPhone);
 });
 
 /** Past the pause a draft's save waits (500 ms). */
@@ -1302,3 +1300,64 @@ test.skipIf(!hasDom)('a Send with a file is refused after the person left: the d
     restore();
   }
 });
+
+const field = (el: HTMLElement) => el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea');
+/** Keys typed in the open box. */
+function typeIn(el: HTMLElement, words: string): void {
+  const box = field(el)!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, words);
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+test.skipIf(!hasDom)('after a Send the box stays open, empty and focused; Escape closes it and focus is on the thread, not in a field', async () => {
+  const el = await open();
+  const box = field(el)!;
+  await pressSend(el);
+  await until(() => stored.size === 1 && !busy(el), LIMIT * 6);
+  await settle(4);
+  expect(field(el) === box).toBe(true);
+  expect([box.value, box.readOnly, document.activeElement === box]).toEqual(['', false, true]);
+  act(() => void box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+  await settle(4);
+  expect(field(el)).toBe(null);
+  const focused = document.activeElement as HTMLElement;
+  expect([focused.matches('textarea, input'), !!focused.closest('section.ib-pane')]).toEqual([false, true]);
+});
+
+for (const refused of [false, true]) {
+  test.skipIf(!hasDom)(`words typed while a Send is out ${refused ? 'follow the ones that come back when it is refused' : 'are the next message when it went'}`, async () => {
+    if (refused) replyModes = ['refuse-4xx'];
+    const release = holdReplies();
+    const el = await open();
+    await pressSend(el);
+    await settle(2);
+    expect([field(el)!.value, field(el)!.readOnly]).toEqual(['', false]);
+    typeIn(el, 'And ap-south after.');
+    expect(field(el)!.value).toBe('And ap-south after.');
+    release();
+    await until(() => replyPosts.length === 1 && !busy(el), LIMIT * 6);
+    const now = refused ? `${WORDS}\n\nAnd ap-south after.` : 'And ap-south after.';
+    expect([field(el)!.value, replyPosts[0]!.words]).toEqual([now, WORDS]);
+    await pastSavePause();
+    expect(draftNow).toBe(now);
+  });
+
+  test.skipIf(!hasDom)(`words typed while a Send is out, then the thread left: they are in its draft once the Send ${refused ? 'was refused, after the ones it carried' : 'went'}`, async () => {
+    if (refused) replyModes = ['refuse-4xx'];
+    const release = holdReplies();
+    const el = await open();
+    await pressSend(el);
+    await settle(2);
+    typeIn(el, 'And ap-south after.');
+    leave();
+    await settle(4);
+    expect(draftNow).toBe(WORDS);
+    release();
+    await until(() => !!draftNow?.includes('ap-south'), LIMIT * 6);
+    await pastSavePause();
+    expect(draftNow!.includes(WORDS)).toBe(refused);
+    expect(draftNow!.split('ap-south').length).toBe(2);
+  });
+}

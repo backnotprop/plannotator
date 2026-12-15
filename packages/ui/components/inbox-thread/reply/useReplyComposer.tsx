@@ -216,9 +216,15 @@ export function useReplyComposer(host: ReplyComposerHost | ReplyComposerWiredHos
   };
   const drop = filesEngine.useDrop((list) => addFiles(list));
 
-  /** The words changed: the draft saves them after a pause, with the files beside them. Read-only while a Send is out. */
+  /** A Send is out and the host keeps no words typed meanwhile: the field takes none. */
+  const locked = () => {
+    const view = wiredView();
+    return busy() && !(view?.sendingWords && view.nextWords);
+  };
+
+  /** The words changed: the draft saves them after a pause, with the files beside them. Read-only while a Send is out (`locked`). */
   const change = (text: string) => {
-    if (busy()) return;
+    if (locked()) return;
     const view = wiredView();
     if (view) return view.change(text);
     replyText.set(text);
@@ -454,9 +460,9 @@ export function useReplyComposer(host: ReplyComposerHost | ReplyComposerWiredHos
 
   /** The box shows a Send out (a wired host's own `sending`: read as the box is drawn, never as the hook is called). */
   const sendingNow = () => wiredView()?.sending ?? outFor.includes(threadId);
-  // While a Send is out the field takes no keys (as the Inbox's, Thread.tsx): nothing typed is accepted, then lost.
+  // While a Send is out the field takes no keys, unless the host keeps them (`nextWords`): nothing typed is accepted, then lost.
   useEffect(() => {
-    if (textRef.current) textRef.current.readOnly = sendingNow();
+    if (textRef.current) textRef.current.readOnly = locked();
   });
   // Opened through the handle: the field takes focus once it is drawn.
   useEffect(() => {
@@ -554,6 +560,7 @@ export function useReplyComposer(host: ReplyComposerHost | ReplyComposerWiredHos
       mentions,
       replyText,
       sendingWords: view?.sendingWords ?? false,
+      nextWords: view?.nextWords,
       textRef,
       voice: view ? view.voice : plain().voice,
       skills: view ? view.skills : plain().skills,

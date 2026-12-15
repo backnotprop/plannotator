@@ -56,6 +56,8 @@ export interface ReplyBoxProps {
   replyText: FieldProps['replyText'];
   /** A Send carries the words now: the field shows none. */
   sendingWords: boolean;
+  /** What the field shows and takes meanwhile (thread/useTypedAhead.ts). */
+  nextWords?: FieldProps['nextWords'];
   textRef: RefObject<HTMLTextAreaElement | null>;
   /** The reply's voice and what draws it (reply/replyVoice.ts). Absent: no microphone, no voice line, no voice code. */
   voice?: ReplyBoxVoice;
