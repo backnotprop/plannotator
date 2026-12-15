@@ -98,7 +98,7 @@ export const SessionAskActions: React.FC<{
 export const SessionAskNote: React.FC<{ response: Pick<AIResponse, 'notice'> }> = ({ response }) => {
   if (!response.notice) return null;
   return (
-    <p className="mt-1.5 text-[11px] text-muted-foreground" data-session-ask-note="taken-over">
+    <p className="mt-1.5 text-[11px] text-muted-foreground whitespace-pre-line" data-session-ask-note="taken-over">
       {response.notice}
     </p>
   );

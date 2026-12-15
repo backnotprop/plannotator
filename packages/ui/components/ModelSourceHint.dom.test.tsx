@@ -45,6 +45,10 @@ describe.if(hasDom)('model source hint under the Ask AI model picker', () => {
     const hint = await renderBar({ id: 'codex-sdk', name: 'codex-sdk', models, modelsSource: 'discovered', toolVersion: '0.155.1' });
     expect(hint?.dataset.modelSourceHint).toBe('discovered');
     expect(hint?.textContent).toContain('Codex 0.155.1');
+    act(() => root?.unmount());
+    const agHint = await renderBar({ id: 'antigravity-sdk', name: 'antigravity-sdk', models, modelsSource: 'discovered', toolVersion: '1.0.0' });
+    expect(agHint?.dataset.modelSourceHint).toBe('discovered');
+    expect(agHint?.textContent).toContain('Antigravity 1.0.0');
   });
 
   test('a fallback list says so instead of claiming the installed tool', async () => {

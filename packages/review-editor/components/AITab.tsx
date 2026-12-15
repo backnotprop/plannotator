@@ -496,7 +496,7 @@ const QAPair = memo<{
             <span className="ai-streaming-cursor" /> Thinking...
           </span>
         ) : null}
-        {!response.error && <SessionAskNote response={response} />}
+        <SessionAskNote response={response} />
       </div>
     </div>
   );

@@ -33,13 +33,18 @@
  */
 
 import { EventEmitter } from "node:events";
-import { existsSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
 import { PassThrough } from "node:stream";
-import { fileURLToPath } from "node:url";
 import type { RequestPermissionRequest, RequestPermissionResponse, SessionConfigOption, SessionModeState, SessionNotification } from "@agentclientprotocol/sdk";
-import { ACP_AUTH_REQUIRED_CODE, AcpClient, readEffortSelect, readModeSelect, readModelSelect, realPathInside, type AcpClientInfo } from "@plannotator/acp-client/client";
-import { claudeJobAdmitsPlainCommand } from "./claude-review";
+import { AcpClient, READ_ONLY_MODE_IDS, acpSignedOut, enterReadOnlyMode, readEffortSelect, readModelSelect, type AcpClientInfo } from "@plannotator/acp-client/client";
+import {
+  ACP_IGNORED_REQUEST_FIELDS,
+  acpCommandOf,
+  acpReviewAllows,
+  acpReviewPermission,
+  acpRunRequestOf,
+  type AcpReviewGate,
+  type AcpToolCallSeen,
+} from "@plannotator/acp-client/read-only-gate";
 import type { AcpReviewEvent } from "./marker-review";
 
 const CLIENT_INFO: AcpClientInfo = { name: "plannotator-review", title: "Plannotator", version: "1" };
@@ -54,248 +59,23 @@ export const ACP_REVIEW_CANCEL_GRACE_MS = 1_000;
 /** The run line's error when agy has no sign-in (the review job's words). */
 export const ACP_REVIEW_SIGNED_OUT = "Antigravity isn't signed in. Run agy in Terminal, then try again.";
 
-/** agy's answer for no credentials: ACP's "authentication required" code with words about sign-in (inbox-launch-antigravity.ts antigravitySignedOut). */
-export function acpReviewSignedOut(err: unknown): boolean {
-  const code = (err as { code?: unknown } | null)?.code;
-  const message = err instanceof Error ? err.message : typeof (err as { message?: unknown } | null)?.message === "string" ? String((err as { message: string }).message) : String(err);
-  return code === ACP_AUTH_REQUIRED_CODE && /auth|credential|sign.?in|log.?in/i.test(message);
-}
+/** agy's answer for no credentials: ACP's "authentication required" code with words about sign-in (shared with Ask AI in @plannotator/acp-client/client). */
+export const acpReviewSignedOut = acpSignedOut;
 
 // ---------------------------------------------------------------------------
 // Permissions
 // ---------------------------------------------------------------------------
 
-interface ToolCallSeen {
-  kind?: string | null;
-  title?: string | null;
-  rawInput?: unknown;
-}
-
-/** Kinds allowed only for a path inside the review's folder. */
-const PATH_KINDS: ReadonlySet<string> = new Set(["read", "search"]);
-
-/**
- * Session modes that ask before changing anything, the ids this codebase
- * already knows (packages/acp-client/agents.ts): codex-acp's `read-only` and
- * claude-agent-acp's `plan`. Antigravity's own mode ids are not documented; a
- * review selects one of these only when its session offers it.
- */
-export const READ_ONLY_MODE_IDS: readonly string[] = ["read-only", "plan"];
-
-const COMMAND_FIELDS = ["command", "commandLine", "CommandLine", "cmd"] as const;
-const ARGS_FIELDS = ["args", "argv", "arguments"] as const;
-/** Where a command runs. `path` is one only in a run request. */
-const CWD_FIELDS = ["cwd", "Cwd", "workingDirectory", "WorkingDirectory", "working_directory", "workdir", "dir", "directory", "path"] as const;
-/** The path a read or search names. */
-const PATH_FIELDS = ["path", "file", "filePath", "file_path", "AbsolutePath", "TargetFile", "DirectoryPath", "SearchPath", "SearchDirectory", "uri"] as const;
-
-/**
- * Fields of a run request that cannot change what runs or where: words for
- * the person, how long to wait, the agent's own opinion of the command. Any
- * other field the review does not read refuses the request.
- */
-export const ACP_IGNORED_REQUEST_FIELDS: readonly string[] = [
-  "description", "Description", "explanation", "Explanation", "reason", "title", "Title",
-  "timeout", "timeoutMs", "timeout_ms", "Timeout", "Blocking", "WaitMsBeforeAsync", "SafeToAutoRun",
-];
-
-const has = (list: readonly string[], key: string) => list.includes(key);
-/** Whether a request's input carries a command or argument field (the names acpRunRequestOf reads). */
-const carriesCommand = (input: Record<string, unknown> | null) => !!input && Object.keys(input).some((k) => has(COMMAND_FIELDS, k) || has(ARGS_FIELDS, k));
-const isWord = (v: unknown): v is string => typeof v === "string" && v !== "" && !/\s/.test(v);
-
-/** A run request as the review judges it: the one command, where it runs, and the fields it does not take. */
-interface RunRequest {
-  command: string | null;
-  cwd?: string;
-  unknownKeys: string[];
-}
-
-/**
- * Read an `execute` tool call's raw input. The command is null (so refused)
- * when it names none, more than one different command across its command
- * fields, an argument list that does not agree with the command, working
- * directories that differ, or a field of a type it cannot take. A command or
- * argument list counts only when no word holds whitespace (joined, it reads as
- * the same words). Arguments agree when they are the command's own words, or
- * the words after a command that names only the program.
- */
-export function acpRunRequestOf(rawInput: unknown): RunRequest {
-  if (typeof rawInput === "string") return { command: rawInput.trim() || null, unknownKeys: [] };
-  if (!rawInput || typeof rawInput !== "object" || Array.isArray(rawInput)) return { command: null, unknownKeys: [] };
-  const input = rawInput as Record<string, unknown>;
-  const refuse = (unknownKeys: string[] = []): RunRequest => ({ command: null, unknownKeys });
-  const unknownKeys = Object.keys(input).filter((k) => !has(COMMAND_FIELDS, k) && !has(ARGS_FIELDS, k) && !has(CWD_FIELDS, k) && !has(ACP_IGNORED_REQUEST_FIELDS, k));
-  if (unknownKeys.length) return refuse(unknownKeys);
-  const commands = new Set<string>();
-  for (const key of COMMAND_FIELDS) {
-    const value = input[key];
-    if (value === undefined || value === null || value === "") continue;
-    if (typeof value === "string" && value.trim()) commands.add(value.trim());
-    else if (Array.isArray(value) && value.length > 0 && value.every(isWord)) commands.add(value.join(" "));
-    else return refuse();
-  }
-  const argLists = new Set<string>();
-  for (const key of ARGS_FIELDS) {
-    const value = input[key];
-    if (value === undefined || value === null) continue;
-    if (Array.isArray(value) && value.every(isWord)) argLists.add(value.join(" "));
-    else if (typeof value === "string") argLists.add(value.trim().split(/ +/).filter(Boolean).join(" "));
-    else return refuse();
-  }
-  const cwds = new Set<string>();
-  for (const key of CWD_FIELDS) {
-    const value = input[key];
-    if (value === undefined || value === null || value === "") continue;
-    if (typeof value === "string") cwds.add(value);
-    else return refuse();
-  }
-  if (commands.size > 1 || argLists.size > 1 || cwds.size > 1) return refuse();
-  const [text] = [...commands];
-  const [args] = [...argLists];
-  let command: string | null;
-  if (args === undefined) command = text ?? null;
-  else if (text === undefined) command = args || null;
-  else {
-    const words = text.split(/ +/);
-    if (args === "" || args === words.join(" ")) command = text;
-    else if (words.length === 1) command = `${text} ${args}`;
-    else command = null;
-  }
-  const [cwd] = [...cwds];
-  return { command, ...(cwd !== undefined ? { cwd } : {}), unknownKeys: [] };
-}
-
-/** The shell command an `execute` tool call names (acpRunRequestOf), or null. */
-export function acpCommandOf(rawInput: unknown): string | null {
-  return acpRunRequestOf(rawInput).command;
-}
-
-/** Key names for the job's log: never values, and nothing that could read as more than a name. */
-function keyNames(keys: readonly string[]): string {
-  const names = keys.slice(0, 20).map((k) => k.replace(/[^\w.-]/g, "?").slice(0, 40));
-  return names.join(", ") + (keys.length > 20 ? ", …" : "");
-}
-
-/** A folder between the review's folder (excluded) and `dir` (included) that is a git or jj repository of its own. */
-function holdsOtherRepository(realRoot: string, dir: string): boolean {
-  for (let at = dir; at !== realRoot && at.startsWith(realRoot + sep); at = dirname(at)) {
-    if (existsSync(join(at, ".git")) || existsSync(join(at, ".jj"))) return true;
-    if (existsSync(join(at, "HEAD")) && existsSync(join(at, "objects")) && existsSync(join(at, "refs"))) return true;
-  }
-  return false;
-}
-
-/** The path a read or search request names, as a local path; null when it names none or something that is not a local file. */
-function requestedPath(input: Record<string, unknown>): { paths: string[]; refused: boolean } {
-  const paths: string[] = [];
-  for (const key of PATH_FIELDS) {
-    const value = input[key];
-    if (value === undefined || value === null || value === "") continue;
-    if (typeof value !== "string") return { paths, refused: true };
-    if (/^file:\/\//i.test(value)) {
-      try {
-        paths.push(fileURLToPath(value));
-      } catch {
-        return { paths, refused: true };
-      }
-    } else if (value.includes("://")) return { paths, refused: true };
-    else paths.push(value);
-  }
-  for (const [key, value] of Object.entries(input)) {
-    if (has(PATH_FIELDS, key)) continue;
-    // A path under a name the review does not read, a web address, or anything nested is not judged: refused.
-    if (/path|file|dir|folder|uri|url|root|cwd|location|target/i.test(key)) return { paths, refused: true };
-    const values = Array.isArray(value) ? value : [value];
-    if (values.some((v) => (v !== null && typeof v === "object") || (typeof v === "string" && v.includes("://")))) return { paths, refused: true };
-  }
-  return { paths, refused: false };
-}
-
-export interface AcpReviewGate {
-  /** The reviewed folder: everything a request names must lie inside it. */
-  root: string;
-  /** One line on the job's log (key names only, never values). */
-  log?: (line: string) => void;
-}
-
-/**
- * Whether the review lets this tool call run. Thinking, a read and a search
- * are refused when their input carries a command or argument field. Thinking:
- * yes otherwise. A read or a search: only when it names a local path
- * (PATH_FIELDS) and every path it names lies inside the reviewed folder,
- * symlinks resolved. A shell command:
- * only one Claude's review allowlist admits (claudeJobAdmitsPlainCommand),
- * named in exactly one way (acpRunRequestOf), run in the folder or a folder
- * inside it that is not a git repository of its own, `wc` only on files
- * inside the folder. Everything else is refused. A request refused for fields
- * the review does not read, and a declined read or search, writes one line
- * naming its fields to the job's log.
- */
-export async function acpReviewAllows(call: ToolCallSeen, gate: AcpReviewGate): Promise<boolean> {
-  const kind = typeof call.kind === "string" ? call.kind : "";
-  const input = call.rawInput && typeof call.rawInput === "object" && !Array.isArray(call.rawInput) ? (call.rawInput as Record<string, unknown>) : null;
-  if (kind === "think") return !carriesCommand(input);
-  if (PATH_KINDS.has(kind)) {
-    const { paths, refused } = input && !carriesCommand(input) ? requestedPath(input) : { paths: [], refused: true };
-    let inside = !refused && paths.length > 0;
-    for (const p of inside ? paths : []) {
-      if (p.startsWith("~") || (await realPathInside(gate.root, resolve(gate.root, p), true)) === null) inside = false;
-    }
-    if (!inside) gate.log?.(`Declined a ${kind} that names no path inside the review's folder (fields: ${input ? keyNames(Object.keys(input)) || "none" : "none"})`);
-    return inside;
-  }
-  if (kind !== "execute") return false;
-  const run = acpRunRequestOf(call.rawInput);
-  if (run.unknownKeys.length) {
-    gate.log?.(`Refused a command request with fields the review does not read: ${keyNames(run.unknownKeys)}`);
-    return false;
-  }
-  if (!claudeJobAdmitsPlainCommand(run.command)) return false;
-  let where = gate.root;
-  if (run.cwd !== undefined) {
-    if (run.cwd.startsWith("~")) return false;
-    const realRoot = await realPathInside(gate.root, gate.root, true);
-    const real = await realPathInside(gate.root, resolve(gate.root, run.cwd), true);
-    if (realRoot === null || real === null || holdsOtherRepository(realRoot, real)) return false;
-    where = real;
-  }
-  const words = run.command!.split(/ +/);
-  if (words[0] === "wc") {
-    for (const w of words.slice(1)) {
-      if (!w.startsWith("-") && (await realPathInside(gate.root, resolve(where, w))) === null) return false;
-    }
-  }
-  return true;
-}
-
-/**
- * The answer to a permission request. Allow picks only an option of ACP's
- * `allow_once` kind (never "always"); a request this review refuses, or one it
- * would allow that offers no `allow_once`, picks `reject_once`, else another
- * reject kind, else an option named Deny or Reject. With none of those the
- * request is answered `cancelled`: ACP's RequestPermissionOutcome has only
- * `selected` (one of the offered options) and `cancelled`, so there is no
- * other way to decline. `seen` is what earlier `tool_call` updates said about
- * the same call (a request may carry only its id).
- */
-export async function acpReviewPermission(request: RequestPermissionRequest, seen: ToolCallSeen | undefined, gate: AcpReviewGate): Promise<{ response: RequestPermissionResponse; allowed: boolean; call: ToolCallSeen }> {
-  const call: ToolCallSeen = {
-    kind: request.toolCall.kind ?? seen?.kind ?? null,
-    title: request.toolCall.title ?? seen?.title ?? null,
-    rawInput: request.toolCall.rawInput ?? seen?.rawInput,
-  };
-  const options = request.options;
-  const allowOnce = (await acpReviewAllows(call, gate)) ? options.find((o) => o.kind === "allow_once") : undefined;
-  const option = allowOnce
-    ?? options.find((o) => o.kind === "reject_once")
-    ?? options.find((o) => typeof o.kind === "string" && o.kind.startsWith("reject_"))
-    ?? options.find((o) => !o.kind && /^(deny|reject)\b/i.test(String(o.name ?? o.optionId)));
-  const response: RequestPermissionResponse = option
-    ? { outcome: { outcome: "selected", optionId: option.optionId } }
-    : { outcome: { outcome: "cancelled" } };
-  return { response, allowed: !!allowOnce, call };
-}
+export {
+  ACP_IGNORED_REQUEST_FIELDS,
+  READ_ONLY_MODE_IDS,
+  acpCommandOf,
+  acpReviewAllows,
+  acpReviewPermission,
+  acpRunRequestOf,
+  type AcpReviewGate,
+};
+type ToolCallSeen = AcpToolCallSeen;
 
 // ---------------------------------------------------------------------------
 // The run, as a child process
@@ -435,30 +215,18 @@ export class AcpReviewProcess extends EventEmitter {
    * the agent's own mode. Returns the config options after any change.
    */
   private async enterReadOnlyMode(client: AcpClient, sessionId: string, modes: SessionModeState | null | undefined, configOptions: readonly SessionConfigOption[] | null | undefined): Promise<readonly SessionConfigOption[] | null | undefined> {
-    const select = readModeSelect(configOptions);
-    const current = select?.current ?? modes?.currentModeId;
-    if (current && READ_ONLY_MODE_IDS.includes(current)) {
-      this.emitEvent({ type: "session", note: `Antigravity is in its ${current} mode` });
-      return configOptions;
-    }
-    const viaConfig = select ? READ_ONLY_MODE_IDS.find((id) => select.options.some((o) => o.value === id)) : undefined;
-    const viaModes = !viaConfig && modes ? READ_ONLY_MODE_IDS.find((id) => modes.availableModes.some((m) => m.id === id)) : undefined;
     try {
-      if (select && viaConfig) {
-        const after = await client.setConfigOption(sessionId, select.configId, viaConfig);
-        this.emitEvent({ type: "session", note: `Antigravity is in its ${viaConfig} mode` });
-        return after;
-      }
-      if (viaModes) {
-        await client.setMode(sessionId, viaModes);
-        this.emitEvent({ type: "session", note: `Antigravity is in its ${viaModes} mode` });
+      const result = await enterReadOnlyMode(client, sessionId, modes, configOptions);
+      if (result.status === "none") {
+        this.emitEvent({ type: "session", note: "Antigravity offers no read-only mode; it runs in its own mode and asks before it writes" });
         return configOptions;
       }
-      this.emitEvent({ type: "session", note: "Antigravity offers no read-only mode; it runs in its own mode and asks before it writes" });
+      this.emitEvent({ type: "session", note: `Antigravity is in its ${result.mode} mode` });
+      return result.configOptions;
     } catch (err) {
       this.emitEvent({ type: "session", note: `Antigravity stayed in its own mode: ${err instanceof Error ? err.message : String(err)}` });
+      return configOptions;
     }
-    return configOptions;
   }
 
   /** Choose the requested model and effort when the session offers them; say so when it does not. */

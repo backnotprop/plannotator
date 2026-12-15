@@ -78,6 +78,7 @@ export type {
   PiSDKConfig,
   OpenCodeConfig,
   QwenSDKConfig,
+  AntigravitySDKConfig,
 } from "./types.ts";
 
 // Provider registry

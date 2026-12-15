@@ -1,6 +1,7 @@
 /// <reference path="../globals.d.ts" />
 import type React from 'react';
 import codexPng from '../assets/icon-codex.png';
+import { AntigravityIcon } from './icons/AgentIcons';
 
 /** Claude icon — extracted from apps/marketing/public/assets/icon-claude.svg */
 export const ClaudeIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
@@ -64,6 +65,7 @@ export const PROVIDER_META: Record<string, { label: string; icon: React.FC<{ cla
   'pi-sdk': { label: 'Pi', icon: PiIcon },
   'opencode-sdk': { label: 'OpenCode', icon: OpenCodeIcon },
   'qwen-sdk': { label: 'Qwen Code', icon: QwenIcon },
+  'antigravity-sdk': { label: 'Antigravity', icon: AntigravityIcon },
   'session-bridge': { label: 'Ask this session', icon: SessionIcon },
 };
 

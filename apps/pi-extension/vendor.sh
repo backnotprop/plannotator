@@ -78,7 +78,7 @@ cp -R ../../packages/shared/call-flow-runtime/packs generated/call-flow-runtime/
 for f in agent-review-message codex-review claude-review review-findings marker-review acp-review path-utils review-skill-loader skill-dirs plugin-skill-reads plugin-skills plugin-skills-codex plugin-skills-extensions plugin-skills-opencode agent-files; do
   src="../../packages/server/$f.ts"
   printf '// @generated — DO NOT EDIT. Source: packages/server/%s.ts\n' "$f" | cat - "$src" \
-    | sed 's|from "@plannotator/acp-client/client"|from "./acp-client/client.ts"|' \
+    | sed 's|from "@plannotator/acp-client/\([^"]*\)"|from "./acp-client/\1.ts"|' \
     | sed 's|from "./vcs"|from "./review-core.ts"|' \
     | sed 's|from "./pr"|from "./pr-provider.ts"|' \
     | sed 's|from "./path-utils"|from "./path-utils.ts"|' \
@@ -102,7 +102,7 @@ done
 # Plannotator's ACP client (packages/acp-client), which acp-review.ts drives
 # Antigravity's review with (`agy acp`). Its relative imports stay in the folder.
 mkdir -p generated/acp-client
-for f in client which spawn-plan; do
+for f in client which spawn-plan read-only-gate; do
   printf '// @generated — DO NOT EDIT. Source: packages/acp-client/%s.ts\n' "$f" | cat - "../../packages/acp-client/$f.ts" > "generated/acp-client/$f.ts"
 done
 
@@ -166,11 +166,12 @@ for f in index types provider session-manager endpoints context base-session ses
     > "generated/ai/$f.ts"
 done
 
-for f in claude-agent-sdk codex-app-server opencode-sdk opencode-v2 command-path child-io ask-ai-env pi-sdk pi-sdk-node pi-events pi-version qwen-sdk qwen-events; do
+for f in claude-agent-sdk codex-app-server opencode-sdk opencode-v2 command-path child-io ask-ai-env pi-sdk pi-sdk-node pi-events pi-version qwen-sdk qwen-events antigravity-acp; do
   src="../../packages/ai/providers/$f.ts"
   printf '// @generated — DO NOT EDIT. Source: packages/ai/providers/%s.ts\n' "$f" | cat - "$src" \
     | sed -e "s|from ['\"]@plannotator/core/model-catalog['\"]|from '../model-catalog.ts'|g" \
           -e "s|from ['\"]@plannotator/core/child-input['\"]|from '../child-input.ts'|g" \
+          -e "s|from ['\"]@plannotator/acp-client/\\([^'\"]*\\)['\"]|from '../../acp-client/\\1.ts'|g" \
     > "generated/ai/providers/$f.ts"
 done
 
