@@ -3502,6 +3502,10 @@ function Inbox() {
       openQueue(queueItems[0]!.thread.id, opener);
     },
   }, [decisionModeOn, queueItems, openQueue]);
+  useEffect(() => {
+    const tourVisible = route.page === 'tour' && (route.step ?? 1) < TOUR_STEPS && tourPageInFront();
+    notifications.queueChanged(tourVisible ? undefined : decisionQueue);
+  }, [notifications.queueChanged, decisionQueue, route]);
   const snoozeBack = useSnoozeBack({ thread, route, listedOpenRow, looking, openThreadCovered, lookRef: paneReads.activeLook, trackLook, refreshList, snoozed: latest?.snoozed, refreshSnoozes, seen: inboxApi.seen });
   // The list's Archived group (approval "inbox-archived-group") and Settings → Archived's Unarchive.
   const archivedFilter = useCallback((rows: readonly InboxListRow[]) => filterShown([{ id: 'archived', label: 'Archived', threads: [...rows] }])[0]?.threads ?? rows, [filterShown]);
