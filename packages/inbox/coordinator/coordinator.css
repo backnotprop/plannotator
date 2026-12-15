@@ -53,7 +53,7 @@
 /* Asks read as the worker rows above (the person, 2026-12-14): the heading as Working's (a fold button, as Done's), each
    row one line at a worker row's height, indent and size, cut with an ellipsis, its icon saying its state. */
 .ib-co-asks { margin-top: 10px; border-top: 1px solid var(--ib-hair); padding-top: 3px; }
-.ib-co-asks .ib-co-gh { padding: 0; }
+.ib-co-asks .ib-co-gh { padding: 0; display: flex; align-items: center; }
 .ib-co-asks .ib-co-fold { display: block; min-height: 0; padding: 8px 8px 4px; color: inherit; text-align: start; }
 .ib-co-asks .ib-co-fold:hover { background: none; }
 .ib-co-askrow {
@@ -82,8 +82,20 @@
   flex: none; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center;
   font-size: var(--ib-fs-11-5, 11.5px); font-variant-numeric: tabular-nums; color: var(--muted-foreground); background: var(--co-step, var(--muted));
 }
-/* On the workers' agent column: their steps column and its gap stay empty after it. */
-.ib-co-askrow > .ib-co-agent { margin-inline-end: 42px; }
+/* Align with the workers' agent column. The last activity fits in their steps column. */
+.ib-co-askrow > .ib-co-agent:last-child { margin-inline-end: 42px; }
+.ib-co-askrow [data-co-moved] {
+  flex: none; min-width: 34px; white-space: nowrap; color: var(--muted-foreground); text-align: end;
+  font-size: var(--ib-fs-12, 12px); font-variant-numeric: tabular-nums;
+}
+.ib-co-ask-stuck { flex: none; margin-inline-start: auto; font-size: var(--ib-fs-12, 12px); color: var(--co-amber); }
+.ib-co-ask-stuck + .ib-co-agent { margin-inline-start: 0; }
+.pn-inbox .ib-co-asks [data-co-stuck-asks], .pn-inbox .ib-co-tabs [data-co-jump-asks] { flex: none; white-space: nowrap; padding: 0 8px; }
+.pn-inbox .ib-co-asks .ib-co-btn[data-co-stuck-asks] { color: var(--co-amber); }
+.pn-inbox .ib-co-asks [data-co-stuck-asks][aria-pressed="true"] { background: var(--ib-sel); color: var(--foreground); }
+@media (max-width: 767px), (pointer: coarse) {
+  .pn-inbox .ib-co-asks [data-co-stuck-asks], .pn-inbox .ib-co-tabs [data-co-jump-asks] { height: 44px; }
+}
 :is(.ib-co-row, .ib-co-askrow)[data-co-linked] { background: color-mix(in oklch, var(--primary) 9%, transparent); }
 .ib-co-row:is(:hover, [data-co-hover]) .ib-co-askn { color: var(--primary-foreground); background: var(--primary); }
 .ib-co-side[data-co-thread-links] .ib-co-askrow:not([data-co-linked]),
