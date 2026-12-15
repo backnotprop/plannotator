@@ -287,6 +287,37 @@ for (const destination of ['Terminal', 'Rex']) {
   });
 }
 
+test.skipIf(!hasDom)('a queued handoff shows the linked Rex pane only once its owner has received the reply', async () => {
+  const { publishWindowOutbox } = await import('./windowOutbox');
+  const prompt = terminalOnlyCard();
+  const thread = threadOf({ machine: SELF, name: 'MacBook' }, prompt);
+  thread.messages[0]!.launch!.rex = { line: 'Rex · billing / Claude Code' };
+  rememberMachine([prompt.id], MINI);
+  const fetchNow = globalThis.fetch;
+  const outbox: import('./api').OutboxView = {
+    key: 'k-handoff', machine: MINI, route: `messages/${prompt.id}/reply`, state: 'queued',
+    queued_at: prompt.created_at, settled_at: null, status: null, answer: null, notice: null, dismissed: false,
+  };
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input).endsWith('/reply') ? Response.json({ outbox, machine: MINI_VIEW }, { status: 202 }) : fetchNow(input, init)) as typeof fetch;
+  try {
+    await draw(thread, MINI_VIEW, { ...RUN, state: 'waiting_answer', attach_command: null });
+    const handoff = host!.querySelector<HTMLButtonElement>('[data-perm="terminal"]')!;
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, ARM_MS + 50)); });
+    await act(async () => handoff.click());
+    await settle();
+    expect(picked).toEqual([INBOX_PERMISSION_TERMINAL]);
+    expect(shown).toEqual([]);
+    const delivered = { ...outbox, state: 'delivered' as const };
+    act(() => publishWindowOutbox(new Map([[outbox.key, delivered]])));
+    await settle();
+    expect(shown).toEqual(['ses_a']);
+  } finally {
+    act(() => publishWindowOutbox(undefined));
+    globalThis.fetch = fetchNow;
+  }
+});
+
 test.skipIf(!hasDom)('a local protected prompt keeps its Terminal action', async () => {
   await draw(threadOf(null, terminalOnlyCard()), null);
   expect(host!.querySelector('[data-perm="terminal"]')!.textContent).toContain('Terminal');
