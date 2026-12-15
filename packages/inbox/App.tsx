@@ -5666,7 +5666,7 @@ function Inbox() {
           }}
         />
       )}
-      {routinesDialog}{workDecisionsDialog}<SuperDialogHost onToast={showToast} />
+      {routinesDialog}{workDecisionsDialog}<SuperDialogHost onToast={(next) => (next ? showToast(next) : dismissToast())} />
       {gridNoticeDialog}
       {personalAgentsReveal.stage === 'open' && (
         <PersonalAgentsIntro phone={phone} banner={personalAgentsBanner === true} close={personalAgentsReveal.close} />

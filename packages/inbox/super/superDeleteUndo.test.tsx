@@ -16,9 +16,9 @@ useCurateWorld();
 const HARBOR = { id: 'sch_harbor', name: 'harbor PRs', enabled: true, reach: 'every', grouping: 'per_item', triggers: [{ kind: 'github', repos: ['acme/harbor'] }] };
 const posts = () => server.calls.filter((c) => c.method === 'POST').map((c) => c.path);
 
-test.skipIf(!hasDom)('Delete takes one press, closes the dialog, and the toast’s Undo brings it back', async () => {
+test.skipIf(!hasDom)('Delete takes one press, closes the dialog, and the toast’s Undo brings it back and goes', async () => {
   server.records = [HARBOR];
-  const toasts: Omit<InboxToastModel, 'id'>[] = [];
+  const toasts: (Omit<InboxToastModel, 'id'> | null)[] = [];
   await openSettings('sch_harbor', (toast) => toasts.push(toast));
   await click($('[data-super-more]'));
   await click($('[data-super-act="delete"]'));
@@ -29,4 +29,6 @@ test.skipIf(!hasDom)('Delete takes one press, closes the dialog, and the toast�
   expect(posts()).not.toContain('/api/inbox/super/sch_harbor/restore');
   await act(async () => toasts[0]!.onUndo!());
   expect(posts()).toContain('/api/inbox/super/sch_harbor/restore');
+  // The toast goes with the press, as every Undo's does.
+  expect(toasts[1]).toBeNull();
 });

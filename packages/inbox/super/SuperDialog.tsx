@@ -31,7 +31,7 @@ import { SUPER_WORDS as W } from './words';
 import type { InboxToastModel } from '../components/Toast';
 
 /** The window's one toast (App's): a delete's Undo. */
-type Toast = (toast: Omit<InboxToastModel, 'id'>) => void;
+type Toast = (toast: Omit<InboxToastModel, 'id'> | null) => void;
 
 /** App mounts this once: nothing while the switch is off or no dialog is asked for. */
 export function SuperDialogHost({ onToast }: { onToast?: Toast }) {
@@ -271,5 +271,5 @@ function deleted(record: SuperRecord, onToast?: Toast): void {
   closeSuperDialog();
   const undo = () =>
     restoreSuperThread(record.id).catch((cause: unknown) => onToast?.({ icon: 'warn', wrap: true, lead: W.notRestored(record.name, superErrorWords(cause)) }));
-  onToast?.({ icon: 'check', lead: W.deleted, phoneLead: W.deletedPhone, detail: record.name, onUndo: () => void undo() });
+  onToast?.({ icon: 'check', lead: W.deleted, phoneLead: W.deletedPhone, detail: record.name, onUndo: () => (onToast(null), void undo()) });
 }
