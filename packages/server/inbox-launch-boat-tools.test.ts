@@ -400,6 +400,21 @@ test("answers lost on the way, a dropped stream and an Inbox that restarts: ever
   expect(t.boat.openStreams()).toBe(1);
 }, 30_000);
 
+test("a Codex that speaks the newer protocol, where each message names its version, gets its tools and uses them", async () => {
+  const t = await direct();
+  t.settle();
+  const _meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "codex-mcp-client", version: "0.177.4" }, "io.modelcontextprotocol/clientCapabilities": {} };
+  const ask = async (id: number, method: string, params: object) => {
+    await t.agent.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params: { ...params, _meta } })}\n`);
+    return t.answer(id);
+  };
+  // What Codex 0.177 asks first: an error here and it goes on without the server.
+  expect((await ask(900, "server/discover", {})).error).toBeUndefined();
+  expect((await ask(901, "tools/list", {})).result.tools.map((tool: { name: string }) => tool.name)).toContain("send_message");
+  expect((await ask(902, "tools/call", { name: "send_message", arguments: { body: "Hello from there.", reply_to: t.first.id } })).result.isError).toBeFalsy();
+  expect(t.store.threadMessageIds(t.first.id).map((id) => t.store.message(id)!.body)).toContain("Hello from there.");
+}, 20_000);
+
 test("an idle agent costs nothing: no request while nothing is asked", async () => {
   const t = await direct();
   t.settle();
