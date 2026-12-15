@@ -9,7 +9,8 @@
  *     nothing that happened, no proposed next step.
  *  3. Done reads as Working and In review: no line above it, no chevron before it, folded at first; a press opens it and
  *     a chevron after the count shows while pointed at.
- *  4. Asks read as the worker rows: one line cut with an ellipsis, no state words, a heading like the others.
+ *  4. Asks read as the worker rows, on their column grid: one line cut with an ellipsis, no state words, a heading like
+ *     the others, newest first.
  *
  * On a phone the panel is full width (no edge), and the drop-down and Done are the same.
  *
@@ -110,6 +111,11 @@ const ASKS: [string, string, string][] = [
   ['icon', "Choose the coordinator's icon", 'open'],
   ['tabs', 'Artifacts in tabs in 0.29.32', 'complete'],
 ];
+/** From the person's second, later message: first in the list, though one is complete. */
+const LATER_ASKS: typeof ASKS = [
+  ['asks-order', 'Newest asks at the top', 'in-progress'],
+  ['chevrons', 'No arrows on the left', 'complete'],
+];
 const LONG_ANSWER = 'Keep it in this repo under apps/desktop, as a small shell that copies the good parts. It must never slow the CI down: big desktop builds run only when the desktop folder changes, and on the larger runners only.';
 
 test.describe.configure({ mode: 'serial' });
@@ -168,14 +174,17 @@ test.beforeAll(async () => {
   for (const thread of done) await coordinatorSays({ verb: 'done', thread });
   // The person's requests in the chat, logged as asks: long names too, as agents write them today.
   const chatFirst = (await read<{ thread: { messages: { id: string }[] } }>(laptop, `/api/inbox/threads/${chat}`)).thread.messages[0]!.id;
-  const wrote = await fetch(`${base(laptop)}/api/inbox/messages/${chatFirst}/reply`, {
-    method: 'POST',
-    headers: { Origin: base(laptop), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ serverSession: (await read<{ serverSession: string }>(laptop, '/api/inbox/health')).serverSession, idempotency_key: 'asks', words: 'A few things for this week.' }),
-  });
-  expect(wrote.status, await wrote.clone().text()).toBe(200);
-  const from = ((await wrote.json()) as { reply: { id: string } }).reply.id;
-  for (const [key, name, state] of ASKS) await coordinatorSays({ verb: 'ask', key, from, name, state });
+  const { serverSession } = await read<{ serverSession: string }>(laptop, '/api/inbox/health');
+  for (const [words, asks] of [['A few things for this week.', ASKS], ['Two more for the panel.', LATER_ASKS]] as const) {
+    const wrote = await fetch(`${base(laptop)}/api/inbox/messages/${chatFirst}/reply`, {
+      method: 'POST',
+      headers: { Origin: base(laptop), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ serverSession, idempotency_key: words, words }),
+    });
+    expect(wrote.status, await wrote.clone().text()).toBe(200);
+    const from = ((await wrote.json()) as { reply: { id: string } }).reply.id;
+    for (const [key, name, state] of asks) await coordinatorSays({ verb: 'ask', key, from, name, state });
+  }
 });
 
 test.afterAll(async () => removeInboxScratch());
@@ -229,14 +238,17 @@ async function dropDownShowsOnlyWhatIsOpen(page: Page): Promise<void> {
 
 async function asksReadAsRows(page: Page): Promise<void> {
   const asks = page.locator('[data-co-ask]');
-  await expect(asks).toHaveCount(ASKS.length);
+  // Newest first: the later message's requests, then the earlier one's.
+  const listed = [...LATER_ASKS, ...ASKS];
+  await expect(asks).toHaveCount(listed.length);
+  expect(await asks.evaluateAll((all) => all.map((el) => el.getAttribute('data-co-ask')))).toEqual(listed.map(([key]) => key));
   // A one-line worker row's height (Done's rows have no second line).
   const fold = doneFold(page);
   const wasOpen = (await fold.getAttribute('aria-expanded')) === 'true';
   if (!wasOpen) await fold.click();
   const rowHeight = Math.round((await row(page, done[0]!).boundingBox())!.height);
   if (!wasOpen) await fold.click();
-  for (const [key, name] of ASKS) {
+  for (const [key, name] of listed) {
     const ask = page.locator(`[data-co-ask="${key}"]`);
     await expect(ask).toHaveAttribute('title', name);
     expect(Math.round((await ask.boundingBox())!.height)).toBe(rowHeight);
