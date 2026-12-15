@@ -491,7 +491,7 @@ test.skipIf(!hasDom)('a focused ask stops dimming the remaining workers when its
   expect(document.querySelector('[data-co-linked]')?.getAttribute('data-co-row')).toBe(worker.id);
   // A list refresh reports the PR merged, without a change to the coordinator record.
   await rerender(show(LINES[3]!));
-  expect(document.activeElement).toBe(ask);
+  expectFocusOn(ask);
   expect(document.querySelector('[data-co-row="msg_flaky"]')).toBeNull();
   expect(document.querySelector('[data-co-ask-links]')).toBeNull();
 });
@@ -507,6 +507,6 @@ test.skipIf(!hasDom)('leaving the panel with the mouse restores the keyboard-foc
   await act(async () => ask.focus());
   await act(async () => side.querySelector('h2')!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
   await act(async () => side.dispatchEvent(new MouseEvent('mouseleave')));
-  expect(document.activeElement).toBe(ask);
+  expectFocusOn(ask);
   expect(side.querySelector('[data-co-linked]')?.getAttribute('data-co-row')).toBe(worker.id);
 });
