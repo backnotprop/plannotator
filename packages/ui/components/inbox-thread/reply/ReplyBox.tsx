@@ -92,6 +92,7 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
   onDiscardDraft,
   errorLine,
   aside,
+  away = false,
   parts = NO_PARTS,
   words,
   textSize,
@@ -105,20 +106,21 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
     <>
       {/* Above the box (approval "inbox-reply-recipient"): after a conflict its line and choice, and on a phone the
           Draft line (below). On a computer nothing else. */}
-      {offerShown && DraftOffer && <DraftOffer onRestore={onRestoreDraft} />}
-      {conflict !== null && DraftHead && <DraftHead conflict={conflict} />}
-      {TakeBackNote && <TakeBackNote state={takeBack} />}
-      {changedNotice}
+      {!away && offerShown && DraftOffer && <DraftOffer onRestore={onRestoreDraft} />}
+      {!away && conflict !== null && DraftHead && <DraftHead conflict={conflict} />}
+      {!away && TakeBackNote && <TakeBackNote state={takeBack} />}
+      {!away && changedNotice}
       {/* On a phone "Draft  Saved 4:51 PM  Discard" sits above the box, at the right, once something is saved.
           While the live-session choice stands in for the box's Send it goes, as a computer's bin does, so
           Discard cannot close the box under the choice. */}
       {phone && !routeChoiceOpen && (
-        <div className="ib-draft-above" data-draft-above="" ref={draftAboveRef}>
+        <div className="ib-draft-above" data-draft-above="" hidden={away} ref={draftAboveRef}>
           {draftStamp}
         </div>
       )}
       <div
         className="ib-rbox"
+        hidden={away}
         data-drop-over={dropOver ? '' : undefined}
         {...dropHandlers}
         // A press beside the text (the row of chips under it) puts the caret in the reply.
@@ -265,9 +267,9 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
         )}
       </div>
       <div className="ib-sr" role="status">
-        {replySkip.keepOpen ? '' : w.skipped(replySkip.count)}
+        {away || replySkip.keepOpen ? '' : w.skipped(replySkip.count)}
       </div>
-      {routeChoiceOpen ? routeChoice : errorLine}
+      {!away && (routeChoiceOpen ? routeChoice : errorLine)}
     </>
   );
 }
