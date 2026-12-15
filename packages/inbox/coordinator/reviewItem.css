@@ -1,0 +1,52 @@
+.ib-look {
+  container: look / inline-size; display: flex; flex-direction: column; flex: 1;
+  min-width: 0; min-height: 0; margin: 0; overflow: hidden; border-radius: 14px;
+  background: var(--card); color: var(--foreground); font-size: var(--ib-fs-14, 14px); line-height: 1.45;
+}
+.ib-look-body { display: grid; grid-template-columns: clamp(250px, 23%, 326px) minmax(0, 1fr); flex: 1; min-height: 0; padding: 22px 20px 6px 22px; gap: 24px; }
+.ib-look-context { overflow: auto; min-width: 0; }
+.ib-look-copy { display: flex; flex-direction: column; gap: 10px; overflow-wrap: anywhere; }
+.ib-look-copy h2 { margin: 0; font-size: var(--ib-fs-20, 20px); letter-spacing: -.02em; font-weight: 650; line-height: 1.27; text-wrap: balance; }
+.ib-look-copy p { margin: 0; white-space: pre-wrap; }
+.ib-look-copy .ib-co-btn { align-self: start; padding: 0; }
+.ib-look-status, .ib-look-words, .ib-look-foot, .ib-look-copy .ib-co-btn { font-size: var(--ib-fs-13-5, 13.5px); color: var(--muted-foreground); }
+.ib-look-words strong { color: var(--foreground); font-weight: 550; margin-right: 4px; }
+.ib-look-status[data-waiting] { color: var(--ib-st-amber, var(--warning)); }
+.ib-look .ib-goal-switch { display: flex; gap: 3px; margin-top: 12px; flex-direction: column; }
+.ib-look .ib-goal-switch button { flex: none; height: auto; min-height: 35px; justify-content: start; text-align: start; white-space: normal; overflow-wrap: anywhere; padding: 6px 10px; color: var(--muted-foreground); }
+.ib-look .ib-goal-switch button[aria-pressed=true] { color: var(--foreground); background: var(--muted); font-weight: 600; }
+.ib-look-media { position: relative; min-height: 0; min-width: 0; display: grid; place-items: center; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.ib-look-media > :is(button, video), .ib-look-media > button img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.ib-look-media > button { cursor: zoom-in; }
+.ib-look[data-zoom] .ib-look-body { grid-template-columns: 100%; grid-template-rows: auto minmax(0, 1fr); padding: 6px; gap: 6px; }
+.ib-look[data-zoom] .ib-look-context { display: flex; align-items: center; justify-content: flex-end; }
+.ib-look[data-zoom] .ib-goal-switch { flex: 1; margin: 0; flex-direction: row; overflow-x: auto; }
+.ib-look-foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 12px 12px; }
+.ib-look-field { flex: 1; position: relative; min-width: 0; }
+.ib-look-field textarea { width: 100%; display: block; padding: 11px 42px 11px 18px; border-radius: 22px; background: var(--ib-ground, var(--background)); color: var(--foreground); resize: none; font-size: var(--ib-fs-14, 14px); line-height: 22px; field-sizing: content; max-height: 18dvh; }
+.ib-look-error { color: var(--destructive); padding: 0 16px; }
+.pn-inbox .ib-look-go { padding: 0 20px; min-height: 44px; border-radius: 24px; background: var(--primary); color: var(--primary-foreground); font-size: var(--ib-fs-14, 14px); font-weight: 600; transition: transform 140ms ease-out; }
+.pn-inbox .ib-look-go:disabled { opacity: .6; }
+@media (hover: hover) and (pointer: fine) {
+  .pn-inbox .ib-look-go:hover:enabled { background: color-mix(in oklab, var(--primary) 92%, var(--foreground)); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pn-inbox .ib-look-go:active:enabled { transform: scale(.97); }
+}
+@container look (max-width: 830px) {
+  .ib-look-body { grid-template-columns: 100%; grid-template-rows: auto minmax(180px, 1fr); gap: 10px; padding: 14px 14px 0; overflow-y: auto; }
+  .ib-look-context { overflow: visible; }
+  .ib-look-copy { gap: 5px; }
+  .ib-look-copy h2 { font-size: var(--ib-fs-17, 17px); }
+  .ib-look .ib-goal-switch { flex-direction: row; overflow-x: auto; margin-top: 5px; }
+  .ib-look .ib-goal-switch button { min-height: 40px; }
+  .ib-look-media > button img { object-position: top center; }
+}
+@container look (max-width: 560px) {
+  .ib-look-foot { flex-wrap: wrap; padding: 9px; }
+  .ib-look-field { order: -1; flex-basis: 100%; }
+  .ib-look-field textarea { font-size: 16px; }
+  .ib-look-foot .ib-look-go { flex: 1; }
+  .ib-look-foot .ib-co-btn { min-height: 44px; }
+}
+.ib-look-media > .ib-dm-look-page { height: 100%; }

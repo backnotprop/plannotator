@@ -1,3 +1,4 @@
+@import "./reviewItem.css";
 @import "./chatBox.css";
 /*
  * The `coordinator` switch's screen (packages/inbox/coordinator/; docs/agent-guides/inbox-coordinator.md): the list of
