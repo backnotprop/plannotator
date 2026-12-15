@@ -4,15 +4,28 @@ import { isInboxPersonSend } from "@plannotator/core/inbox-last-sent";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { withoutInboxActionsSection } from "@plannotator/core/inbox-actions";
 import type { InboxCoordinatorAsk } from "./coordinator-types";
-import { cleanLine, COORDINATOR_CAPS } from "./coordinator-fields";
+import { cleanLine, cleanLines, COORDINATOR_CAPS } from "./coordinator-fields";
 
-export const ASK_USAGE = 'coordinator ask <key> --from <message> --name "<request>" --state <open|in-progress|complete> [--thread <thread>]...\ncoordinator ask <key> [--state <open|in-progress|complete>] [--thread <thread>]... [--no-thread]\ncoordinator ask <key> --remove';
+export const ASK_USAGE = 'coordinator ask <key> --from <message> --name "<request>" --state <open|in-progress|complete> [--thread <thread>]... [--details <text | ->]\ncoordinator ask <key> [--state <open|in-progress|complete>] [--thread <thread>]... [--no-thread] [--details <text | ->]\ncoordinator ask <key> --remove';
 const THREAD_ID = /^[a-zA-Z0-9_]{1,80}$/;
 export const isAskThreads = (value: unknown): value is string[] => Array.isArray(value) && value.length > 0 && value.every((t) => typeof t === "string" && THREAD_ID.test(t));
 export const ASK_KEY_ERROR = "Use a short key with letters, digits, hyphens or underscores.";
 export const ASK_STATES = ["in-progress", "open", "complete"] as const;
 export const isAskState = (value: unknown): value is InboxCoordinatorAsk["state"] => ASK_STATES.some((state) => state === value);
 export const isAskKey = (value: unknown): value is string => typeof value === "string" && /^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}$/.test(value);
+
+/** An ask's details, cleaned and whole: no length limit. Null when nothing is left, which clears them. */
+export const askDetailsText = (value: unknown): string | null => cleanLines(value, Number.POSITIVE_INFINITY);
+
+/** The most asks one window read names, and the most characters of each one's details it is given: far past what a tooltip shows. */
+export const ASK_DETAILS_READ_KEYS = 50;
+export const ASK_DETAILS_READ_CHARS = 20_000;
+
+/** The keys a read names (`keys=a,b`), or null when they are not 1 to `ASK_DETAILS_READ_KEYS` keys. */
+export function askDetailsKeysOf(value: string | null): string[] | null {
+  const keys = [...new Set((value ?? "").split(","))];
+  return keys.length <= ASK_DETAILS_READ_KEYS && keys.every(isAskKey) ? keys : null;
+}
 
 /** Old records have no asks. Ignore malformed entries without losing the coordinator or its other requests. */
 export function coordinatorAsksOf(value: unknown): InboxCoordinatorAsk[] {

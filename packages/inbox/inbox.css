@@ -3556,7 +3556,7 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 /* An open head's name as its agent's menu (parts/AuthorNameMenu.tsx): the name as it was, a quiet fill on hover and
    while its menu is open. On one line with the rest of the head; what gives way first is the model after it. */
 .pn-inbox .ib-fl-nm[data-author-named] { display: flex; align-items: baseline; min-width: 0; }
-.pn-inbox .ib-who-btn { min-width: 0; max-width: 100%; margin: 0 -4px; padding: 0 4px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; line-height: inherit; text-align: start; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; pointer-events: auto; }
+.pn-inbox .ib-who-btn { min-width: 0; max-width: calc(100% + 8px); margin: 0 -4px; padding: 0 4px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; line-height: inherit; text-align: start; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; pointer-events: auto; }
 .pn-inbox .ib-who-btn:is(:hover, [data-popup-open]) { background: var(--muted); }
 .pn-inbox .ib-who-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 /* The name does not fold the message: the row's fold fill stays off while the pointer is on it or its menu is open. */

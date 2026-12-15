@@ -264,6 +264,33 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   await expect(list.locator(`[data-co-row="${workers[0]}"]`)).toHaveAttribute('data-co-linked', '');
   await expect(list.locator(`[data-co-row="${workers[1]}"]`)).toHaveCSS('opacity', '0.45');
   await linked.screenshot({ path: join(shots, '02b-laptop-asks-linked-in-studio.png') });
+  // Its details, written by Laptop's coordinator through the real CLI: Studio's list says only that it has them, and on
+  // hover its window reads them from Laptop. Beside the row, and long ones scroll under the pointer.
+  const details = ['Wants: "finish the changelog first", before the announcement.', 'Decided: one line per merged pull request, no internal names.', ...Array.from({ length: 60 }, (_, i) => `Left ${i + 1}: check the entry for pull request ${i + 101}.`)].join('\n');
+  const noted = cli(laptop, 'coordinator', 'ask', 'changelog', '--details', details, '--session', CHAT_SESSION);
+  expect(noted.status, noted.err).toBe(0);
+  expect(cli(laptop, 'coordinator', 'asks', 'changelog', '--session', CHAT_SESSION).out).toContain('Left 60: check the entry for pull request 160.');
+  const merged = async () => (await fetch(`${base(studio)}/api/inbox/coordinators?machines=1`, { headers: { 'Sec-Fetch-Site': 'same-origin' } })).text();
+  await expect.poll(merged, { timeout: 20_000 }).toContain('details_at');
+  expect(await merged()).not.toContain('internal names');
+  const row1 = list.locator('[data-co-ask="changelog"]');
+  await expect(row1).toHaveAccessibleDescription(/^Wants: "finish the changelog first".*Left 60: check the entry for pull request 160\.$/s, { timeout: 20_000 });
+  await linked.mouse.move(1, 1);
+  await row1.hover();
+  const tip = linked.locator('[data-co-asktip]');
+  await expect(tip).toContainText('Decided: one line per merged pull request');
+  await settled(linked);
+  await linked.screenshot({ path: join(shots, '02f-ask-details-in-studio.png') });
+  const [tipBox, rowBox] = [(await tip.boundingBox())!, (await row1.boundingBox())!];
+  expect(tipBox.x + tipBox.width).toBeLessThanOrEqual(rowBox.x);
+  expect(tipBox.height).toBeLessThanOrEqual(541);
+  await linked.mouse.move(tipBox.x + tipBox.width / 2, tipBox.y + 40, { steps: 12 });
+  await linked.mouse.wheel(0, 4000);
+  await expect(tip.getByText('Left 60:')).toBeVisible();
+  await expect.poll(() => tip.evaluate((el) => el.scrollTop)).toBeGreaterThan(100);
+  await linked.screenshot({ path: join(shots, '02g-ask-details-scrolled.png') });
+  await linked.mouse.move(1, 1);
+  await expect(tip).toHaveCount(0);
   // A question that got logged as an ask comes off the list with `ask --remove`, run by Laptop's coordinator through the
   // real CLI: Studio's window and Laptop's own drop that row by themselves (no reload); the real work stays.
   await pressOn(`/api/inbox/messages/${chat}/reply`, { idempotency_key: 'linked-question', words: 'How many agents run on Laptop right now?' });
@@ -294,6 +321,9 @@ test("3. From Studio's window, Laptop's chat replies through the threads' box, a
   await page.locator(`[data-coordinator-nav="${coordinator}"]`).click();
   const chatPane = page.locator(`section.ib-pane[data-thread-id="${chat}"]:not(.ib-co-page)`);
   await expect(chatPane.locator('[data-co-head]')).toBeVisible({ timeout: 20_000 });
+  const remoteReply = chatPane.locator('article[data-author="agent"]').first();
+  await expect(remoteReply).toHaveAccessibleName(/Release week/);
+  await expect(remoteReply.locator('.ib-fl-nm, .ib-mk')).toHaveCount(0);
   // The threads' foot, not a box of its own.
   await expect(chatPane.locator('.ib-co-input')).toHaveCount(0);
   await chatPane.locator('.ib-pfoot [data-reply-button]').click();
@@ -335,7 +365,7 @@ test("3. From Studio's window, Laptop's chat replies through the threads' box, a
   await expect(page.locator(`[data-coordinator-nav="${coordinator}"]`)).toContainText('Harbor desk', { timeout: 20_000 });
   await expect(chatPane.locator('[data-co-head]')).toContainText('Harbor desk');
   // Its messages too, though its agent is not running.
-  await expect(chatPane.locator('article[data-author="agent"]').first()).toContainText('Harbor desk');
+  await expect(chatPane.locator('article[data-author="agent"]').first()).toHaveAccessibleName(/^Harbor desk/);
   await expect
     .poll(async () => {
       const res = await fetch(`${base(laptop)}/api/inbox/coordinators`, { headers: { 'Sec-Fetch-Site': 'same-origin' } });
@@ -365,6 +395,24 @@ test("4. Ended on Laptop: the workers are rows again by themselves", async () =>
   for (const thread of [chat, ...workers, other]) await expect(row(thread)).toBeVisible({ timeout: 20_000 });
   await shot('04-ended-on-laptop-rows-back-in-studio');
   expect(errors).toEqual([]);
+});
+
+test('5. The reverse direction on a phone keeps the remote author accessible and the header unique', async ({ browser }) => {
+  const thread = await say('ses-studio-docs', 'Docs', 'The index is ready.', undefined, studio, scratchProject(join(studio.root, 'src'), 'docs'));
+  const made = await pressOn('/api/inbox/coordinators', { thread_id: thread, name: 'Docs desk' }, studio);
+  const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  try {
+    await phone.goto(`${laptop.url}#thread=${thread}`);
+    const pane = phone.locator(`[data-co-chat][data-thread-id="${thread}"]`);
+    await expect(pane.locator('[data-co-head]')).toHaveText('Docs desk');
+    const reply = pane.locator('article.ib-message').filter({ hasText: 'The index is ready.' });
+    await expect(reply).toHaveAccessibleName(/Docs desk/);
+    await expect(reply.locator('.ib-fl-nm, .ib-mk')).toHaveCount(0);
+  } finally {
+    await phone.close();
+    // The tests after this one count the coordinators in the sidebar.
+    await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, studio);
+  }
 });
 
 test('Back restores a Studio chat on Laptop too', async () => {
@@ -506,5 +554,65 @@ test('Sidebar agents on both computers and phone follow adoption, release and st
     await Promise.all(polls);
     await desktop.close();
     await phone.close();
+  }
+});
+
+test('forty waiting workers leave room for a running personal agent and only visible threads count as new', async () => {
+  test.setTimeout(120_000);
+  const stop = new AbortController();
+  const ordinary = 'ses-personal-live';
+  const polling = poll(laptop, folder, ordinary, false, stop.signal);
+  const lead = 'ses-large-release';
+  const root = await say(lead, 'Large release', 'Keep the release on track.');
+  const id = (await pressOn('/api/inbox/coordinators', { thread_id: root })).coordinator.id;
+  const held = new Set<string>();
+  const change = async (verb: 'adopt' | 'release', thread: string) => {
+    const res = await fetch(`${base(laptop)}/api/inbox/coordinator`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: { host: 'claude-code', session: lead }, verb, thread }),
+    });
+    expect(res.status, await res.text()).toBe(200);
+  };
+  const views = [await context.newPage(), await context.newPage()];
+  try {
+    for (let i = 0; i < 41; i++) {
+      const task = await say(`ses-check-${i}`, `Check ${i}`, ':::question\nShip this change?\n\n- [ ] Yes\n- [ ] No\n:::');
+      await change('adopt', task);
+      held.add(task);
+    }
+    const released = [...held][0]!;
+    for (const [i, m] of [laptop, studio].entries()) {
+      const on = views[i]!;
+      await on.addInitScript(() => {
+        Object.defineProperty(navigator, 'setAppBadge', { value: async (n: number) => { document.documentElement.dataset.badge = String(n); } });
+      });
+      await on.goto(m.url);
+      await expect(on.locator(`[data-coordinator-nav="${id}"]`)).toBeVisible({ timeout: 30_000 });
+      const heading = on.locator('[data-sidebar-section="agents"]');
+      await expect(heading).toBeVisible();
+      if (await heading.getAttribute('aria-expanded') === 'false') await heading.click();
+      await expect(on.locator(`[data-sidebar-agent="${ordinary}"]`)).toBeVisible({ timeout: 20_000 });
+      await expect(on.locator('[data-sidebar-agent^="ses-check-"]')).toHaveCount(0);
+      await expect(on.locator(`.ib-lbody [data-thread-id="${released}"]`)).toHaveCount(0);
+    }
+    type Row = { thread_id: string; unseen: number; resolved_at: string | null; back_from_archive?: boolean };
+    const checkCounts = async () => {
+      for (const [i, m] of [laptop, studio].entries()) {
+        const model = await read<{ sections: { threads: Row[] }[] }>(m, '/api/inbox/threads?machines=1&archived=exclude&snoozed=exclude');
+        const rows = model.sections.flatMap((section) => section.threads);
+        const count = new Set(rows.filter((r) => !held.has(r.thread_id) && r.unseen && (!r.resolved_at || r.back_from_archive)).map((r) => r.thread_id)).size;
+        await expect(views[i]!).toHaveTitle(`(${count}) Plannotator Inbox`);
+        await expect(views[i]!.locator('html')).toHaveAttribute('data-badge', String(count));
+      }
+    };
+    await checkCounts();
+    await change('release', released);
+    held.delete(released);
+    for (const on of views) await expect(on.locator(`.ib-lbody [data-thread-id="${released}"]`)).toBeVisible({ timeout: 20_000 });
+    await checkCounts();
+  } finally {
+    stop.abort();
+    await polling;
+    for (const on of views) await on.close();
+    await pressOn(`/api/inbox/coordinators/${id}/end`, {});
   }
 });

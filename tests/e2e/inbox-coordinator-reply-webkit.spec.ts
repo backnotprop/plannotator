@@ -270,7 +270,7 @@ for (const scheme of ['light', 'dark'] as const) {
       await d.locator('[data-compose-send]').click();
       await expect(d).toHaveCount(0);
       const p = page.locator('section.ib-pane[data-co-chat]').first();
-      await expect(p.locator('[data-co-run-foot] .ib-run[data-run="working"]')).toBeVisible({ timeout: 30_000 });
+      await expect(p.locator('.ib-pfoot [data-run-stop]')).toBeVisible({ timeout: 30_000 });
       const write = async (words: string) => {
         await p.locator('[data-reply-button]').click();
         await p.getByRole('textbox', { name: /^(Reply|Message)/ }).fill(words);
@@ -280,7 +280,7 @@ for (const scheme of ['light', 'dark'] as const) {
       await p.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
       await expect(p.locator('.ib-message[data-author="person"]:not([data-sending])')).toHaveCount(2, { timeout: 15_000 });
       await expect(p.locator('[data-sending]')).toHaveCount(0);
-      await expect(p.locator('[data-co-run-foot] .ib-run[data-run="working"]')).toBeVisible();
+      await expect(p.locator('.ib-pfoot [data-run-stop]')).toBeVisible();
       await slowSend(page);
       await write('Wait for the signing fix, then ship.');
       await watchLines(p);

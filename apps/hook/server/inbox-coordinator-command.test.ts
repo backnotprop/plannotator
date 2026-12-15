@@ -121,6 +121,21 @@ describe("run", () => {
     return { deps, sent, out, err };
   }
 
+  test("ask --details: text, stdin or empty to clear; a pipe that brought nothing changes nothing; asks takes one key", async () => {
+    expect(parseCoordinatorCommand(["ask", "mac", "--details", "Wants: a clean Mac."])).toMatchObject({ ok: true, stdin: false, call: { verb: "ask", key: "mac", details: "Wants: a clean Mac." } });
+    expect(parseCoordinatorCommand(["ask", "mac", "--details", ""])).toMatchObject({ ok: true, call: { key: "mac", details: "" } });
+    expect(parseCoordinatorCommand(["ask", "mac", "--remove", "--details", "x"]).ok).toBe(false);
+    expect(parseCoordinatorCommand(["asks", "mac"])).toMatchObject({ ok: true, call: { verb: "asks", key: "mac" } });
+    for (const argv of [["asks", "mac", "two"], ["asks", "two words"], ["asks", "--details", "x"], ["list", "--details", "x"]]) expect(parseCoordinatorCommand(argv).ok).toBe(false);
+    const piped = harness();
+    const argv = ["ask", "mac", "--state", "complete", "--details", "-", "--session", "claude-code:ses_coord"];
+    expect(await runInboxCoordinatorCommand(argv, { ...piped.deps, readStdin: async () => "Wants: a clean Mac.\n\nLeft: the dialog.\n" })).toBe(0);
+    expect(piped.sent[0]!.body).toMatchObject({ verb: "ask", key: "mac", state: "complete", details: "Wants: a clean Mac.\n\nLeft: the dialog." });
+    const empty = harness();
+    expect(await runInboxCoordinatorCommand(argv, { ...empty.deps, readStdin: async () => "\n" })).toBe(2);
+    expect(empty.sent).toEqual([]);
+  });
+
   test("remind, forget and wait: each way to be woken parses; wait exits 3 once the chat is no longer a coordinator", async () => {
     expect(parseCoordinatorCommand(["remind", "--thread", "msg_1", "--on", "pr_merged", "--note", "tell Charlie"])).toMatchObject({ ok: true, call: { verb: "remind", thread: "msg_1", on: "pr_merged", note: "tell Charlie" } });
     expect(parseCoordinatorCommand(["remind", "--in", "45m", "--at", "2026-12-04T09:00"]).ok).toBe(false);
