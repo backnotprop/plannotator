@@ -182,7 +182,9 @@ test.if(hasDom)('a coordinator’s subagents are workers of its panel: in the th
   answer = [one('a1', 'working', { started_at: 9_000 }), one('a2', 'working', { parent: 's1.a1' }), one('a3', 'paused', { started_at: 9_000 }), ...Array.from({ length: 50 }, (_, n) => one(`d${n}`, 'done', { ended_at: 90_000 - n }))];
   older = Array.from({ length: 70 }, (_, n) => one(`e${n}`, 'done', { ended_at: 60_000 - n }));
   older.push(one('old-failure', 'failed'));
-  const Panel = () => <CoordinatorList coordinator={coordinator} lines={lines} subagents={usePanelSubagents(coordinator, true)} onOpen={() => {}} />;
+  const visits: string[] = [];
+  const Panel = () => <CoordinatorList coordinator={coordinator} lines={lines} subagents={usePanelSubagents(coordinator, true)} onOpen={() => {}}
+    onJumpToAsk={(_, key) => visits.push(`goal ${key}`)} onJumpToMessage={id => visits.push(`message ${id}`)} />;
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);
@@ -207,6 +209,11 @@ test.if(hasDom)('a coordinator’s subagents are workers of its panel: in the th
   await settle();
   expect(asked.slice(before).some((url) => url.includes('every'))).toBe(false);
   expect(groups().at(-1)![0]).toBe('Done 121');
+  // A worker’s file goes to its message in the chat, even when goals open in tabs.
+  work = { checklist: [], sent: [{ message_id: 'msg_F', at: '2026-12-15T10:02:00Z', words: 'Logs.', files: 1 }] };
+  await press(host.querySelector('[data-subagent="a2"] .ib-co-row')!);
+  await press(host.querySelector('[data-subagent="a2"] .ib-sub-sent')!);
+  expect(visits).toEqual(['message msg_F']);
 });
 
 test('the shared line picks the newest action, breaks ties fairly, and ignores unchanged snapshots', () => {
