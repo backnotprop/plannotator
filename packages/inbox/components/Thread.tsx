@@ -4695,7 +4695,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
       onFocusCapture={onPaneFocus}
       onPointerDownCapture={onPaneFocus}
       data-co-chat={coordinatorChat ? '' : undefined} inert={coordinatorChat && parked || undefined}
-      className={`ib-pane${(fileOpen && !coordinatorChat) || swarmUi.beside ? ' ib-withfile' : ''}`}
+      className={`ib-pane${fileOpen || swarmUi.beside ? ' ib-withfile' : ''}`}
       data-full={threadAlone && !fileOpen && !swarmUi.beside ? '' : undefined}
       aria-label={worker ? workerName : thread.subject ?? 'Thread'}
       data-thread-id={thread.thread_id}

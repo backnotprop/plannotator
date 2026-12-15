@@ -67,6 +67,7 @@ jobs:
       - name: Pick the slice
         id: plan
         env:
+          E2E_SLICE_BUDGET: "0.1" # This standalone design branch only runs the edited spec.
           PR_BODY: ${{ github.event.pull_request.body }}
         run: bun run scripts/e2e-slice.ts plan
 
