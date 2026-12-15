@@ -19,13 +19,13 @@ export function AccountsSwitchRow({
   onToggleExperimental?: (next: boolean, feature?: ExperimentalSwitch) => void;
 }) {
   const value = experimental?.accounts;
-  const refresh = useOverviewIfAny()?.refresh;
+  const switched = useOverviewIfAny()?.switched;
   // Turned on or off: the sidebar's figure is read again, or goes, now.
   const shown = useRef(value?.on);
   useEffect(() => {
-    if (shown.current !== undefined && shown.current !== value?.on) refresh?.();
+    if (shown.current !== undefined && shown.current !== value?.on) switched?.();
     shown.current = value?.on;
-  }, [value?.on, refresh]);
+  }, [value?.on, switched]);
   if (!value || !onToggleExperimental) return null;
   return (
     <div className="ib-prow" data-settings-accounts-switch="">

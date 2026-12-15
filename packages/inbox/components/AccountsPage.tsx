@@ -83,7 +83,7 @@ function AccountRow({ row, group, now, onRemoved }: { row: OverviewRow; group: O
 }
 
 export function AccountsPage({ phone, adding = false }: { phone: boolean; adding?: boolean }) {
-  const { groups, busy, newest, now, refresh, readIfNone } = useOverview();
+  const { groups, busy, newest, now, refresh, switched, readIfNone } = useOverview();
   const { machines, view } = useAccounts();
   const [addOpen, setAddOpen] = useState(signInHeld);
   const readAgain = () => refresh(true);
@@ -93,8 +93,8 @@ export function AccountsPage({ phone, adding = false }: { phone: boolean; adding
   // Several accounts turned on or off since the last read: what it answered no longer stands.
   const claudeRead = view ? view.state !== 'off' : null;
   useEffect(() => {
-    if (claudeRead !== null && claudeRead !== adding) refresh();
-  }, [claudeRead, adding, refresh]);
+    if (claudeRead !== null && claudeRead !== adding) switched();
+  }, [claudeRead, adding, switched]);
   const clock = new Date(now);
 
   return (
