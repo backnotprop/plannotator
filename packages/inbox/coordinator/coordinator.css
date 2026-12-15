@@ -813,8 +813,8 @@
 .ib-totpick [role="group"] + [role="group"] { border-top: 1px solid var(--border); margin-top: 6px; padding-top: 6px; }
 .ib-totpick-grid { display: grid; grid-template-columns: repeat(var(--tot-columns), var(--tot-cell)); gap: 4px; }
 .pn-inbox .ib-totpick-one { position: relative; display: grid; place-items: center; width: var(--tot-cell); height: var(--tot-cell); padding: 0; border: 0; border-radius: 12px; background: none; cursor: pointer; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; transition: background-color 120ms ease-out, translate 160ms cubic-bezier(0.23, 1, 0.32, 1); }
-.pn-inbox .ib-totpick-one img { width: 32px; height: 32px; }
-.pn-inbox .ib-totpick[data-touch] .ib-totpick-one img { width: 36px; height: 36px; }
+.pn-inbox .ib-totpick-one > :is(img, .ib-tot) { pointer-events: none; width: 32px; height: 32px; }
+.pn-inbox .ib-totpick[data-touch] .ib-totpick-one > :is(img, .ib-tot) { width: 36px; height: 36px; }
 @media (hover: hover) { .pn-inbox .ib-totpick-one:hover { background: color-mix(in oklch, var(--foreground) 7%, transparent); translate: 0 -1px; } }
 .pn-inbox .ib-totpick-one:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .ib-totpick-one[aria-checked="true"]::after { content: ""; position: absolute; bottom: 2px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--primary); }
@@ -833,3 +833,28 @@
 @media (max-width: 767px) {
   .pn-inbox .ib-co-tabs .ib-co-wide[aria-expanded] { width: 44px; height: 44px; }
 }
+
+/* The v8 tiny rig. HTML layers keep the SVG ink still. 128 units, pupil centre y = 15 + 43 × 1.28. */
+.ib-tot { position: relative; display: block; width: 100%; height: 100%; pointer-events: none; }
+.ib-tot :is(span, svg, img) { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ib-tot-head, .ib-tot-lids { transform-origin: 50% 54.72%; }
+.ib-tot-lip { transform-origin: 50% 75%; }
+.ib-tot-wink, .ib-tot-nap { opacity: 0; }
+.ib-tot[data-mood="idle"] .ib-tot-nap { opacity: 1; }
+.ib-tot[data-mood="idle"] .ib-tot-open:has(+ .ib-tot-nap) { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .ib-tot[data-mood="done"] .ib-tot-head { animation: ib-pride 1550ms ease-in-out; }
+  .ib-tot[data-mood="done"] .ib-tot-open { opacity: 0; }
+  .ib-tot[data-preview] .ib-tot-head { animation: ib-peek 560ms ease-out; }
+  .ib-tot[data-off] *, .ib-tot[data-off] ~ .ib-rxm *, .ib-tot[data-off] + .ib-co-arc { animation-play-state: paused !important; }
+}
+@media (prefers-reduced-motion: reduce) { .ib-tot-head > :not(img) { display: none; } }
+
+@keyframes ib-pride {
+  0%,16%,37%,75%,100% { transform: none; }
+  20% { transform: translateY(1.1%) rotate(-2deg); }
+  25% { transform: translateY(-2.34%) rotate(3.5deg); }
+  31% { transform: translateY(.63%) rotate(1deg); }
+  65% { transform: rotate(-3deg); }
+}
+@keyframes ib-peek { 0%,100% { transform: none; } 36% { transform: translateY(-5%) rotate(6deg); } 68% { transform: rotate(-3deg); } }
