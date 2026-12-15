@@ -10,6 +10,7 @@ import { PanelSteps, usePanelSteps } from './coordinatorStepChanges';
 import { MachineGraph } from './MachineGraph';
 import { machinePlaces } from './machinePlaces';
 import { CoordinatorList } from './CoordinatorList';
+import { DRAW_ALL } from './VisibleRows';
 import { CoordinatorWorker, WorkerHistory } from './CoordinatorWorker';
 import { heldEntries, type CoordinatorLines } from './useCoordinatorLines';
 import type { ChatFileTabs, WorkerTarget } from './CoordinatorScreen';
@@ -143,6 +144,16 @@ export function CoordinatorTabs({ coordinator, lines, host, target, show, compac
   const chatTab = chatFile?.tab ?? null;
 
   const panelSteps = usePanelSteps(lines.byId, viewing && !id && !chatOpen, host?.stepsBus.subscribe);
+  // Give a newly opened chat a paint before measuring a long list. The dock already
+  // reserves its width and listens for steps. Never unmount rows on a later resize or edit.
+  const [listReady, setListReady] = useState(() => phone || !beside || !!target || lines.lines.length <= DRAW_ALL);
+  useLayoutEffect(() => {
+    if (listReady) return;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => setListReady(true));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [listReady]);
   const places = useMemo(() => machinePlaces(lines.lines), [lines.lines]);
   const [filter, setFilter] = useState<string | null>(null);
   const selectedPlace = places.length > 1 ? places.find((p) => p.key === filter) : undefined;
@@ -205,8 +216,8 @@ export function CoordinatorTabs({ coordinator, lines, host, target, show, compac
       </nav>
       <div className="ib-co-panel" hidden={!!id || chatOpen} {...spaceTabPanelProps(prefix, THREADS)}>
         <PanelSteps.Provider value={panelSteps}>
-          <CoordinatorList selectedPlace={selectedPlace} coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk} onOpen={(key) => show({ id: key })}
-            history={(line) => <WorkerHistory line={line} open={show} decide={host?.decideQuestion} visible={viewing && !id} />} />
+          {listReady && <CoordinatorList selectedPlace={selectedPlace} coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk} onOpen={(key) => show({ id: key })}
+            history={(line) => <WorkerHistory line={line} open={show} decide={host?.decideQuestion} visible={viewing && !id} />} />}
         </PanelSteps.Provider>
       </div>
       {tabs.map((key) => {
