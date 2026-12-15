@@ -633,7 +633,8 @@
    `--co-side`: kept beside a bubble for its time and buttons, so they show on hover without moving anything. */
 .pn-inbox [data-co-chat] { --co-mine: color-mix(in srgb, var(--primary) 12%, var(--card)); --co-side: 146px; --co-near: 6px; --co-turn: 20px; }
 .pn-inbox.dark [data-co-chat], .dark .pn-inbox [data-co-chat] { --co-mine: color-mix(in srgb, var(--primary) 20%, var(--card)); }
-.pn-inbox [data-co-chat] .ib-message, .pn-inbox [data-co-chat] .ib-message + .ib-message { padding: 0; margin-top: var(--co-turn); }
+.pn-inbox [data-co-chat] .ib-message { padding: 0; }
+.pn-inbox [data-co-chat] .ib-message[data-sending], .pn-inbox [data-co-chat] .ib-message + .ib-message { padding: 0; margin-top: var(--co-turn); }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] + .ib-message[data-author="person"],
 .pn-inbox [data-co-chat] .ib-message[data-co-reply] + .ib-message[data-co-reply] { margin-top: var(--co-near); }
 
@@ -647,17 +648,18 @@
 /* Grey on grey would hide inline code. */
 .pn-inbox [data-co-chat] .ib-message .ib-body :not(pre) > code { background: color-mix(in oklch, var(--foreground) 9%, transparent); }
 
-/* Beside it: words take the room they need, up to the limit; anything with a shape of its own takes the whole width at once,
-   so it never widens as it loads. */
+/* Words take the room they need, up to the limit. A part with a shape of its own (code, a table, a card, a picture, files)
+   gives the bubble its whole width at once, so it never widens as that part loads. */
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"] { --co-max: calc(100% - var(--co-side)); --co-cols: fit-content(var(--co-max)) minmax(0, 1fr); }
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"]:has(.ib-atts, .ib-rvcard, .ib-msg :is(pre, table, iframe, video, audio, .question-block, [data-block-type="directive"], [data-block-type="html"], [data-block-type="math"], [data-block-type="alert"], [data-diagram-block], [data-print-region="article"] img)) {
+  --co-max: calc(100% - var(--co-side-wide, var(--co-side))); --co-cols: minmax(0, var(--co-max)) minmax(0, 1fr); --co-w: 100%;
+}
 .pn-inbox [data-co-chat] .ib-message:is([data-co-reply], [data-author="person"]) { display: grid; align-items: start; column-gap: 6px; }
-.pn-inbox [data-co-chat] .ib-message[data-co-reply] { grid-template-columns: fit-content(calc(100% - var(--co-side))) minmax(0, 1fr); }
+.pn-inbox [data-co-chat] .ib-message[data-co-reply] { grid-template-columns: var(--co-cols); }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] { grid-template-columns: minmax(0, 1fr) fit-content(min(78%, 560px, calc(100% - var(--co-side)))); }
-.pn-inbox [data-co-chat] .ib-message[data-author="agent"]:has(:is(.ib-body :is(pre, table, iframe, video, audio, .question-block, .action-block, [data-block-type="directive"], [data-block-type="html"], [data-block-type="math"], [data-block-type="alert"], [data-print-region="article"] img), .ib-atts, .ib-hatts:not([hidden]))) > .ib-msg { width: 100%; }
-.pn-inbox [data-co-chat] .ib-message[data-co-reply]:has(:is(.ib-body :is(pre, table, iframe, video, audio, .question-block, .action-block, [data-block-type="directive"], [data-block-type="html"], [data-block-type="math"], [data-block-type="alert"], [data-print-region="article"] img), .ib-atts, .ib-hatts:not([hidden]))) { grid-template-columns: minmax(0, calc(100% - var(--co-side))) minmax(0, 1fr); }
-.pn-inbox [data-co-chat] .ib-message[data-author="agent"] .ib-body:has(:is(pre, table, iframe, video, audio, .question-block, .action-block, [data-block-type="directive"], [data-block-type="html"], [data-block-type="math"], [data-block-type="alert"], [data-print-region="article"] img)) { width: 100%; }
-.pn-inbox [data-co-chat] .ib-message[data-author="agent"] > .ib-msg > .ib-atts { width: 100%; }
-.pn-inbox [data-co-chat] .ib-message[data-author="agent"]:not([data-co-reply]) > .ib-msg { max-width: calc(100% - var(--co-side)); }
-.pn-inbox [data-co-chat] .ib-message[data-author="agent"]:not([data-co-reply], :has(:is(.ib-body :is(pre, table, iframe, video, audio, .question-block, .action-block, [data-block-type="directive"], [data-block-type="html"], [data-block-type="math"], [data-block-type="alert"], [data-print-region="article"] img), .ib-atts, .ib-hatts:not([hidden])))) > .ib-msg { width: fit-content; }
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"]:not([data-co-reply]) > .ib-msg { width: var(--co-w, fit-content); max-width: var(--co-max); }
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"] > .ib-msg > :not(.ib-body) { width: var(--co-w, auto); }
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"] .ib-body:has(pre, table, iframe, video, audio, .question-block, [data-block-type="directive"], [data-block-type="html"], [data-block-type="math"], [data-block-type="alert"], [data-diagram-block], [data-print-region="article"] img) { width: 100%; }
 .pn-inbox [data-co-chat] .ib-message[data-co-reply] > :is(.ib-msg, .ib-fline) { grid-row: 1; }
 .pn-inbox [data-co-chat] .ib-message[data-co-reply] > .ib-msg { grid-column: 1; }
 .pn-inbox [data-co-chat] .ib-message[data-co-reply] > .ib-fline { grid-column: 2; justify-self: start; }
@@ -668,12 +670,14 @@
 .pn-inbox [data-co-chat] .ib-message > .ib-co-under { grid-column: 1 / -1; grid-row: 2; }
 .ib-co-under:empty { display: none; }
 
-/* Its time and buttons: level with the first line, shown on hover or by the keyboard. */
+/* Its time and buttons: level with the first line, shown on hover or by the keyboard. A long time ("Oct 10, 8:22 PM")
+   beside a full-width bubble puts the buttons on a second line, and neither line makes the message taller. */
 .pn-inbox [data-co-chat] .ib-message:is([data-co-reply], [data-author="person"]) > .ib-fline {
-  display: flex; align-items: center; width: auto; height: auto; min-height: 44px; margin: 0; padding: 0; opacity: 0; transition: opacity 120ms;
+  display: flex; align-items: flex-start; width: auto; min-width: 0; height: 44px; min-height: 0; margin: 0; padding: 10px 0 0; opacity: 0; transition: opacity 120ms;
 }
+.pn-inbox [data-co-chat] .ib-message[data-co-reply] > .ib-fline > .ib-fl-tm { flex-wrap: wrap; justify-content: flex-start; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] > .ib-fline > .ib-fl-tm { flex-wrap: wrap; }
 .pn-inbox [data-co-chat] .ib-message:is([data-co-reply], [data-author="person"]) > .ib-fline > :not(.ib-fl-tm) { display: none; }
-.pn-inbox [data-co-chat] .ib-message:is([data-co-reply], [data-author="person"]) .ib-newtag { display: none; }
 .pn-inbox [data-co-chat] .ib-message[data-co-reply]:is(:hover, :has(> .ib-fline :focus-visible)) > .ib-fline,
 .pn-inbox [data-co-chat] .ib-message[data-author="person"]:is(:hover, :focus-within) > .ib-fline { opacity: 1; }
 /* A narrow chat keeps the room for the words: the buttons stay, the time is left to a screen reader. */
@@ -703,7 +707,7 @@
   /* No hover: they sit under the bubble, on its side. The last of the coordinator's messages in a row shows them; any
      other of its messages, and the person's, on a tap. */
   .pn-inbox [data-co-chat] .ib-message { --co-side: 12%; }
-  .pn-inbox [data-co-chat] .ib-message:is([data-co-reply], [data-author="person"]) > .ib-fline { grid-column: 1 / -1; grid-row: 2; min-height: 36px; opacity: 1; display: none; }
+  .pn-inbox [data-co-chat] .ib-message:is([data-co-reply], [data-author="person"]) > .ib-fline { grid-column: 1 / -1; grid-row: 2; height: 36px; padding: 0 4px; align-items: center; opacity: 1; display: none; }
   .pn-inbox [data-co-chat] .ib-message:is([data-co-reply], [data-author="person"]) > .ib-fline [data-full-when] { position: static; width: auto; height: auto; clip-path: none; }
   .pn-inbox [data-co-chat] .ib-message > .ib-co-under { grid-row: 3; }
   .pn-inbox [data-co-chat] .ib-message[data-author="person"]:focus-within > .ib-fline,
@@ -718,9 +722,9 @@
   .pn-inbox [data-co-chat] > .ib-pfoot { padding-inline: 12px; }
   .pn-inbox [data-co-chat] .ib-message[data-author="person"] { grid-template-columns: minmax(0, 1fr) fit-content(86%); }
   /* Cards, code, tables and pictures take the phone's whole width. */
-  .pn-inbox [data-co-chat] .ib-message[data-author="agent"]:has(:is(.ib-body :is(pre, table, iframe, video, audio, .question-block, .action-block, [data-block-type="directive"], [data-block-type="html"], [data-block-type="math"], [data-block-type="alert"], [data-print-region="article"] img), .ib-atts, .ib-hatts:not([hidden]))) { --co-side: 0px; }
-  .pn-inbox [data-co-chat] .ib-message .ib-body:has(:is(pre, table, iframe, video, audio, .question-block, .action-block, [data-block-type="directive"], [data-block-type="html"], [data-block-type="math"], [data-block-type="alert"], [data-print-region="article"] img)) { padding-inline: 12px; }
-  .pn-inbox [data-co-chat] .ib-message[data-co-reply]:has(:is(.ib-body :is(pre, table, iframe, video, audio, .question-block, .action-block, [data-block-type="directive"], [data-block-type="html"], [data-block-type="math"], [data-block-type="alert"], [data-print-region="article"] img), .ib-atts, .ib-hatts:not([hidden]))) { column-gap: 0; }
+  .pn-inbox [data-co-chat] .ib-message { --co-side-wide: 0px; }
+  .pn-inbox [data-co-chat] .ib-message[data-co-reply] { column-gap: 0; }
+  .pn-inbox [data-co-chat] .ib-message[data-author="agent"] .ib-body:has(pre, table, iframe, video, audio, .question-block, [data-block-type="directive"], [data-block-type="html"], [data-block-type="math"], [data-block-type="alert"], [data-diagram-block], [data-print-region="article"] img) { padding-inline: 12px; }
 }
 
 .ib-co-runfoot { margin-top: 22px; }

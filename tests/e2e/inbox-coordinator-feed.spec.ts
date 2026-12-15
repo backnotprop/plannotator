@@ -304,9 +304,9 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   expect(await geometry(pane)).toEqual(initial);
   await expect(pane.locator('[data-co-run-foot] .ib-co-face')).toHaveCount(0);
   await expect(pane.locator('article[data-author="agent"] .ib-fl-nm:visible')).toHaveCount(0);
-  // The person's bubble ends where the coordinator's text ends, and starts well right of it.
+  // The person's bubble starts well right of the coordinator's, and ends past it (its own time and buttons have that room).
   expect(shape.person!.left).toBeGreaterThan(shape.agent!.left + 120);
-  expect(Math.abs(shape.person!.right - shape.agent!.right)).toBeLessThan(40);
+  expect(shape.person!.right).toBeGreaterThan(shape.agent!.right + 60);
   // Its waiting reply says so under the bubble, with Take back.
   const waiting = pane.locator('article[data-author="person"]').last();
   await expect(waiting.getByText(/Undelivered/)).toBeVisible();
@@ -401,7 +401,9 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await phonePane.locator('[data-fold-step]').first().click();
   const phoneGrouped = phonePane.locator('article[data-author="agent"] + article[data-author="agent"]').filter({ hasText: 'Two of the three are ready' });
   await expect(phoneGrouped).toBeVisible({ timeout: 10_000 });
+  await phoneGrouped.locator('.ib-body').first().tap({ position: { x: 4, y: 12 } });
   const phoneTime = phoneGrouped.locator('[data-full-when]').first();
+  await expect(phoneTime).toBeVisible();
   const timeBox = (await phoneTime.boundingBox())!;
   expect(timeBox.x).toBeGreaterThan(0);
   expect(timeBox.x + timeBox.width).toBeLessThanOrEqual(phone.viewportSize()!.width);
