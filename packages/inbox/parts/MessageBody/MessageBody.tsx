@@ -7,6 +7,7 @@ import { useContext, useCallback, useMemo, useRef, type MouseEvent as ReactMouse
 import { createPortal } from 'react-dom';
 import { Viewer } from '@plannotator/ui/components/Viewer';
 import { useRefHoverCards } from '@plannotator/ui/components/RefHoverCard';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { useInitiativePeek } from '../../components/InitiativePeek';
 import type { Block } from '@plannotator/ui/types';
 import { ImageLightbox } from '@plannotator/ui/components/ImageLightbox';
@@ -264,7 +265,7 @@ export function MessageBody({
       </>}
       {receipt !== null && (receipt || sent) ? (
         <details className="ib-co-receipt" onToggle={(e) => { if (raw && !e.currentTarget.open) toggleRaw(); }}>
-          <summary>Message details</summary>
+          <summary data-fold-row="">Message details<FoldChev /></summary>
           {receipt && <span>{receipt}</span>}
           {sent && <AsSentLink agent={sent.agent} raw={raw} onToggle={toggleRaw} />}
         </details>

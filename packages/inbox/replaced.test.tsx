@@ -220,6 +220,10 @@ test.skipIf(!hasDom)('the replaced card: tag, the row naming the new question, t
   expect(old.textContent).not.toContain('Skip');
   expect(old.textContent).not.toContain('Add note');
   expect((old.querySelector('[data-old-options]') as HTMLElement).hidden).toBe(true);
+  // Its chevron comes after the words, never left of them.
+  const fold = button(old, 'Show the old options');
+  expect(fold.querySelectorAll('svg').length).toBe(1);
+  expect(fold.lastElementChild?.matches('.ib-fold-chev')).toBe(true);
   act(() => button(old, 'Show the old options').click());
   expect((old.querySelector('[data-old-options]') as HTMLElement).hidden).toBe(false);
   // The other question of the message is still an answer card.

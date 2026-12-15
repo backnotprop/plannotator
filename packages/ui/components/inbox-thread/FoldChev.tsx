@@ -6,11 +6,11 @@
  *
  * Put `data-fold-row` on the element whose hover should show it (the row's button, or the wrapper around it) and
  * this after its label and count. The look lives in inbox.css (`.ib-fold-chev`). Purely visual: the row's own button
- * carries `aria-expanded`.
+ * carries `aria-expanded`. In a `<details>` put both on its `<summary>` and leave `open` out: the browser holds it.
  */
 import { Icon } from './icons';
 
-export function FoldChev({ open }: { open: boolean }) {
+export function FoldChev({ open }: { open?: boolean }) {
   return (
     <span className="ib-fold-chev" data-open={open ? '' : undefined} aria-hidden="true">
       <Icon name="chevR" />
