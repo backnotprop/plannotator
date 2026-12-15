@@ -9,7 +9,7 @@
  * blames a merge for a flaky spec, or guesses past a commit it could not build.
  */
 import { describe, expect, test } from 'bun:test';
-import { HEAVY_GATE } from './ci-heavy';
+import { HEAVY_GATE, PICK_JOB } from './ci-heavy';
 import { BUILD_JOB, SHARD_JOB, blameOf, failedSpecs, findCulprits, headCovered, lastGreen, prOfSubject, type Job, type ProbeResult, type Run } from './ci-e2e-main';
 import { repoRoot } from './ci-e2e-shard';
 
@@ -33,6 +33,10 @@ describe("the head check of a scheduled run", () => {
     expect(headCovered([run(14, 'A', { status: 'in_progress', conclusion: null })], 'A', 99, jobsOf)?.id).toBe(14);
     // Not itself, and not another commit's run.
     expect(headCovered([run(99, 'A', { status: 'in_progress', conclusion: null }), run(11, 'B')], 'A', 99, jobsOf)).toBeNull();
+    // A partial run (heavy.yml's `lanes`: its pick job ran) never settles main's head, going or passed.
+    const partial = (conclusion: string | null): Job[] => [{ name: PICK_JOB, status: 'completed', conclusion: 'success' }, ...ran, ...(conclusion ? [gate(conclusion)] : [])];
+    const partialJobs = (id: number) => (id === 16 ? partial(null) : id === 17 ? partial('success') : jobsOf(id));
+    expect(headCovered([run(16, 'A', { event: 'workflow_dispatch', status: 'in_progress', conclusion: null }), run(17, 'A', { event: 'workflow_dispatch' })], 'A', 99, partialJobs)).toBeNull();
   });
 });
 

@@ -46,7 +46,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { E2E_CONFIG, fileFilter, repoRoot, shardOf } from './ci-e2e-shard';
-import { HEAVY_GATE, pagedJobs } from './ci-heavy';
+import { HEAVY_GATE, isPartial, pagedJobs } from './ci-heavy';
 import type { Report } from './ci-e2e-reuse';
 
 /** The workflow's build job: a run in which it did not run (a scheduled run that skipped) ran no specs. */
@@ -73,12 +73,14 @@ export interface GitHub {
  * finished green (its `Heavy CI (all green)` job passed). A red run does not:
  * the next scheduled run tries the same commit again, so a flaky red verdict
  * does not stand until the next merge. A cancelled run and a scheduled run
- * that skipped (its heavy-ci job skipped) do not either.
+ * that skipped (its heavy-ci job skipped) do not either, nor a partial run
+ * (heavy.yml's `lanes`), going or passed.
  */
 function settled(run: Run, jobsOf: (id: number) => Job[]): boolean {
-  if (run.status !== 'completed') return true;
+  if (run.status !== 'completed') return !isPartial(jobsOf(run.id));
   if (run.conclusion !== 'success') return false;
-  return jobsOf(run.id).some((job) => job.name === HEAVY_GATE && job.conclusion === 'success');
+  const jobs = jobsOf(run.id);
+  return !isPartial(jobs) && jobs.some((job) => job.name === HEAVY_GATE && job.conclusion === 'success');
 }
 
 /** Whether main's head already had a heavy run: an earlier scheduled or manual run on it that is going or passed (settled). */

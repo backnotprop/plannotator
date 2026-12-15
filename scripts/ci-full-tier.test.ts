@@ -74,8 +74,8 @@ function evaluate(expression: string, ctx: Ctx): unknown {
   if (/[^\w\s.'!=&|(),{}\-\[\]:]/.test(body)) throw new Error(`unsupported expression: ${body}`);
   const contains = (hay: unknown, needle: string) => (Array.isArray(hay) || typeof hay === 'string' ? hay.includes(needle) : false);
   const format = (pattern: string, ...args: unknown[]) => pattern.replace(/\{(\d+)\}/g, (_, i) => String(args[Number(i)]));
-  return new Function('github', 'needs', 'steps', 'inputs', 'contains', 'format', 'cancelled', `return (${body});`)(
-    ctx.github, ctx.needs ?? {}, ctx.steps ?? {}, ctx.inputs ?? {}, contains, format, () => false,
+  return new Function('github', 'needs', 'steps', 'inputs', 'contains', 'format', 'cancelled', 'fromJSON', `return (${body});`)(
+    ctx.github, ctx.needs ?? {}, ctx.steps ?? {}, ctx.inputs ?? {}, contains, format, () => false, (s: string) => JSON.parse(s),
   );
 }
 
@@ -126,7 +126,7 @@ describe('CI tiers', () => {
 
   describe('heavy.yml: the heavy run', () => {
     const wf = workflow('heavy.yml');
-    const { head, 'heavy-ci': gate, ...suites } = wf.jobs;
+    const { head, pick, 'heavy-ci': gate, ...suites } = wf.jobs;
 
     test('runs on main every 3 hours and by hand, never on a PR or a push, and calls every heavy suite', () => {
       expect(wf.on.schedule?.map((s) => s.cron)).toEqual([expect.stringMatching(/^\d+ \*\/3 \* \* \*$/)]);
@@ -162,9 +162,26 @@ describe('CI tiers', () => {
       }
     });
 
+    test('a partial run (`lanes`) runs only the picked suites, and its check never carries the full run\'s name', () => {
+      const dispatch = { event_name: 'workflow_dispatch' };
+      const name = (inputs: Record<string, unknown>, github: Record<string, unknown> = dispatch) => evaluate(gate!.name!, { github, inputs });
+      expect(name({}, { event_name: 'schedule' })).toBe(GATE);
+      expect(name({ lanes: '' })).toBe(GATE);
+      expect(name({ lanes: 'Test / Unit tests (unit-4)' })).not.toBe(GATE);
+      expect(Boolean(evaluate(pick!.if!, { github: { event_name: 'schedule' } })), 'no pick job in a scheduled run').toBe(false);
+      expect(Boolean(evaluate(pick!.if!, { github: dispatch, inputs: { lanes: '' } })), 'nor in a full run by hand').toBe(false);
+      expect(Boolean(evaluate(pick!.if!, { github: dispatch, inputs: { lanes: 'Test' } }))).toBe(true);
+      const needs = { head: { outputs: {} }, pick: { outputs: { suites: '["test"]' } } };
+      for (const [id, job] of Object.entries(suites)) {
+        expect(needsOf(job), id).toContain('pick');
+        expect(Boolean(evaluate(job.if!, { github: dispatch, needs, inputs: { lanes: 'Test / Unit tests (unit-4)' } })), id).toBe(id === 'test');
+        expect(Boolean(evaluate(job.if!, { github: dispatch, needs: { head: { outputs: {} }, pick: { outputs: {} } }, inputs: { lanes: 'x' } })), `${id}, pick failed`).toBe(false);
+      }
+    });
+
     test('its one check waits for every suite and gives the verdict', () => {
-      expect(gate!.name).toBe(GATE);
-      expect([...needsOf(gate!)].sort()).toEqual(['head', ...Object.keys(suites)].sort());
+      expect(evaluate(gate!.name!, { github: { event_name: 'schedule' } })).toBe(GATE);
+      expect([...needsOf(gate!)].sort()).toEqual(['head', 'pick', ...Object.keys(suites)].sort());
       expect(gate!.steps?.some((step) => step.run?.trim() === 'bun run scripts/ci-heavy.ts summary')).toBe(true);
       expect(gate!.permissions).toEqual({ contents: 'read', actions: 'read' });
     });
