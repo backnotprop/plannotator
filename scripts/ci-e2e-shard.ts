@@ -49,7 +49,8 @@ export const SHARD_1_EXTRA_S = 90;
  * Whole files, not single tests: both are serial specs whose tests build on
  * each other.
  */
-export const SMOKE_SPECS = ['tests/e2e/inbox.spec.ts', 'tests/e2e/inbox-message-comments.spec.ts'];
+// PROOF BRANCH ONLY (PR #5283): the throwaway retry proof. Never merge.
+export const SMOKE_SPECS = ['tests/e2e/zz-retry-proof.spec.ts'];
 
 /** Every spec Playwright's testMatch can find, relative to the repo root, sorted. */
 export function specFiles(): string[] {
