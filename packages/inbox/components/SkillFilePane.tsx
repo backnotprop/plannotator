@@ -8,7 +8,8 @@
  * says so calmly, in the referenced file's own words. Only SKILL.md is shown: a link in it to another file of the
  * skill is plain text.
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { FileTools } from '../coordinator/fileTools';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Viewer } from '@plannotator/ui/components/Viewer';
 import type { LocalLinkResolver } from '@plannotator/ui/components/LocalLinkContext';
 import { ScrollViewportProvider } from '@plannotator/ui/hooks/useScrollViewport';
@@ -17,8 +18,7 @@ import { readSkillFile, type SkillFileView, type SkillFileWhere } from '../data/
 import { linkedMachineFacts, machineOf } from '../inboxUrl';
 import { Icon } from '../icons';
 import { holdSkillFile, returnFocusToSkillOpener } from '../skillOpener';
-import { FileName } from './FileName';
-import { Tip } from './Tip';
+import { ReferenceHead } from './ReferenceHead';
 
 const noop = () => {};
 const NO_ANNOTATIONS: [] = [];
@@ -74,6 +74,7 @@ export function SkillFilePane({
     return () => document.removeEventListener('keydown', onKey);
   }, [close]);
 
+  const tools = useContext(FileTools);
   const found = view?.found ? view : null;
   const text = found && !found.tooLarge ? found.text : null;
   const where = found?.machine ? linkedMachineFacts(found.machine)?.name : null;
@@ -84,34 +85,11 @@ export function SkillFilePane({
       ref={sectionRef}
       tabIndex={-1}
       className={`ib-view ib-nopanel ib-refview ib-skillview${full ? ' ib-full' : ''}${phone ? ' ib-phone' : ''}`}
+      data-tab-file={tools !== undefined ? '' : undefined}
       aria-label={name}
       data-skill-file={name}
     >
-      <div className="ib-vhead">
-        {full && (
-          <Tip content="Back to the thread">
-            <button type="button" className="ib-iconbtn" onClick={close} aria-label="Back to the thread" data-ref-back="">
-              <Icon name="chevL" />
-            </button>
-          </Tip>
-        )}
-        <span className="ib-fn" data-header-name="">
-          <FileName name={name} />
-        </span>
-        {from && (
-          <span className="ib-from" data-header-from="">
-            {from}
-          </span>
-        )}
-        <span className="ib-sp" />
-        {!full && (
-          <Tip content="Close">
-            <button type="button" className="ib-iconbtn" onClick={close} aria-label={`Close ${name}`}>
-              <Icon name="x" />
-            </button>
-          </Tip>
-        )}
-      </div>
+      <ReferenceHead slot={tools} name={name} from={from} full={full} close={close} />
       <div />
       <div className="ib-vbody">
         <div className="ib-docarea">

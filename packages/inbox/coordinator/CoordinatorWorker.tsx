@@ -196,6 +196,7 @@ export function CoordinatorWorker({ host, line, phone, target, active, visible, 
           draftSignal={host.draftSignals.of(id)} filesSignal={host.filesSignals.of(id)}
           landing={landing} onLanded={() => setLanded(target)}
           file={file} onOpenFile={(next) => openFile(next, next ? fileNameIn(thread, next.id) : undefined)}
+          onArtifacts={() => host.go({ ...route, artifacts: true })}
           onOpenNamedFile={(ref) => { if (ref) host.go({ ...route, ref }); }}
           onOpenGuide={(guide, guideAt) => host.go({ ...route, guide, guideAt })}
           remote={host.settings ? host.settings.via === 'tailnet' : null}

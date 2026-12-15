@@ -4305,7 +4305,6 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
   const snoozeProps = snoozeBlocked && !resolved ? { snoozed: false, onPick: () => {}, onUnsnooze: () => {}, blocked: snoozeBlocked } : onSnooze && onUnsnooze && !resolved ? { snoozed: !!row?.snoozed, onPick: onSnooze, onUnsnooze } : undefined;
 
   const worker = useContext(WorkerHeader);
-  const foldInMenu = worker && (phone || worker.tight);
   const headSig = [phone, artifactsOn, artifactsButton, artifactList.length, linkList.count, linksOn, one, !!sketchHeader, sketchHeaderKey, markReadOffered, markUnreadOffered, readAt !== null, backLabel, typeKey, sidePane.sig, questionsOnly.sig(openCounts(openQ.questions, openActions).total + (planWaiting ? 1 : 0) + (questionsExtra?.open ?? 0))].join('|');
   const headRef = useThreadHeadFit(headSig, phone, !!worker);
 
@@ -4538,7 +4537,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
   });
   const workerName = thread.thread_name?.trim() || heading;
   const controls = (
-      <div className="ib-phead" ref={headRef} data-worker-tools={worker ? '' : undefined} data-fit={phone && worker ? 'questions' : undefined} data-artifacts-on={artifactsOn ? '' : undefined}>
+      <div className="ib-phead" ref={headRef} data-worker-tools={worker ? '' : undefined} data-artifacts-on={artifactsOn ? '' : undefined}>
         {/* A phone leads with the way back to the list; the ⋯ menu (with Archive) sits at the right, where the close was. */}
         {worker ? null : phone && artifactsOn ? (
           // On a phone Artifacts is a screen of its own: its way back is to the thread (the browser's Back, so the swipe agrees).
@@ -4619,7 +4618,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
                 postOnAdd={postAfterAdd}
                 review={pullReview} phone={phone}
               />
-            )}{artifactsButton && !(phone && coordinatorChat) && (
+            )}{artifactsButton && !worker && !(phone && coordinatorChat) && (
               <Tip content={withShortcut(artifactsOn ? 'Back to the thread' : linksOnly ? 'Links' : 'Artifacts: every file, image and guided review in this thread', { scope: inboxThreadShortcuts, action: 'artifacts' })}>
                 <button
                   ref={artifactsButtonRef}
@@ -4638,7 +4637,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
                 </button>
               </Tip>
             )}
-            {!one && !artifactsOn && !(phone && coordinatorChat) && !foldInMenu && !(coordinatorChat && allOpen) && (
+            {!one && !artifactsOn && !(phone && coordinatorChat) && !worker && !(coordinatorChat && allOpen) && (
               <Tip content={allOpen ? 'Fold the earlier messages' : 'Expand all messages'}>
                 <button type="button" className="ib-iconbtn" data-expand-all="" onClick={expandAll} aria-label={allOpen ? 'Fold the earlier messages' : 'Expand all messages'}>
                   <Icon name={allOpen ? 'fold' : 'unfold'} size={16} />
@@ -4647,11 +4646,10 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
             )}
             <ThreadMore
               {...copyHost}
-              chatActions={foldInMenu ? {
-                artifacts: null, fold: one ? null : { allOpen, toggle: expandAll },
-              } : phone && coordinatorChat ? {
-                artifacts: artifactsButton ? { label: linksOnly ? `Links, ${linkList.count}` : `Artifacts, ${artifactList.length}`, open: () => onArtifacts?.(true) } : null,
-                fold: one || allOpen ? null : { allOpen, toggle: expandAll },
+              chatActions={worker || (phone && coordinatorChat) ? {
+                steps: worker ? { lists: stepLists, pane: sectionRef } : undefined,
+                artifacts: artifactsButton ? { label: linksOnly ? `Links, ${linkList.count}` : `Artifacts, ${artifactList.length}`, open: () => onArtifacts?.(!artifactsOn) } : null,
+                fold: one || (!worker && allOpen) ? null : { allOpen, toggle: expandAll },
               } : undefined}
               pin={onPin ? { pinned: pinShown, onToggle: togglePin } : undefined}
               priority={priority}

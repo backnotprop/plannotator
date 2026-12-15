@@ -505,10 +505,15 @@ test('picture tabs keep the question or message together across keys, buttons an
     await w.far.keyboard.press('ArrowLeft');
     await expect(label).toContainText('A · One by one');
     await w.far.locator(`article[data-message-article="${pictures.message_id}"] img`).first().click();
-    await expect(label).toHaveAccessibleName(/1 of 2, first.png/);
+    const file = w.far.locator('[data-attachment-pane]');
+    await expect(file).toHaveAccessibleName('first.png, file 1 of 2');
     await w.far.keyboard.press('ArrowRight');
-    await expect(label).toHaveAccessibleName(/2 of 2, second.png/);
-    await expect(w.far.locator('[data-step-next]')).toHaveAttribute('aria-disabled', 'true');
+    await expect(file).toHaveAccessibleName('second.png, file 2 of 2');
+    await w.far.locator('.ib-co-tabs [data-full-view-more]').click();
+    const files = w.far.locator('[data-file-list]');
+    await expect(files).toContainText('2 of 2');
+    await files.click();
+    await expect(file.locator('[data-peek-step-next]')).toHaveAttribute('aria-disabled', 'true');
 
     await zoom(w.phone).tap();
     const caption = w.phone.locator('[data-option-caption]');

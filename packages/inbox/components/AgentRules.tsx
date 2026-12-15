@@ -3,6 +3,7 @@ import { INBOX_AGENT_LABELS, INBOX_PROMPT_HOSTS, type InboxMcpTier, type InboxPr
 import { inboxApi } from '../api';
 import { ruleLinesOf, rulesWithLanded, takeRulesEditorWish } from '../agentRules';
 import { HostMark, Icon } from '../icons';
+import { settingsHash } from '../settingsRoute';
 import { usePhone } from '../phone';
 import { Modal } from './Updates';
 import { rulesEvents } from '../coordinator/coordinatorEvents';
@@ -48,7 +49,10 @@ export function AgentRulesSection({
 
   return (
     <section className="ib-sgroup ib-sgroup-first" aria-labelledby={`${id}-h`} data-rules-section="">
-      <h2 id={`${id}-h`}>Rules for your agents</h2>
+      <div className="ib-rules-heading">
+        <h2 id={`${id}-h`}>Rules for your agents</h2>
+        <a href={`#${settingsHash({ section: 'prompts', agentDecisions: true })}`}><Icon name="clock" size={15} />Agent decisions</a>
+      </div>
       <p>Your own words, added to what agents are told. Plannotator's text stays.</p>
       <div className="ib-card">
         {set.length === 0 ? (

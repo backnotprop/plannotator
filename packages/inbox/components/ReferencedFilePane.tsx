@@ -11,7 +11,8 @@
 import { useDiagramQuestionRoutes } from '../ask/DiagramThreadScope';
 import { diagramPartActions } from '../ask/diagramPartActions';
 import { useSideButton } from '../ask/sideButton';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FileTools } from '../coordinator/fileTools';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { NativeDiagramFileReference } from '@plannotator/ui/components/diagram/nativeDiagramDrawing';
 import { Viewer, type ViewerHandle } from '@plannotator/ui/components/Viewer';
@@ -28,12 +29,11 @@ import { attachmentBlocks, codeCommentAnnotation, inboxViewKind } from '../attac
 import { referencedCommentQueue } from '../referencedComments';
 import { InboxFileSourceProvider, useInboxFileSource, type InboxFileSource } from '../fileSource';
 import { Icon } from '../icons';
-import { FileName } from './FileName';
+import { ReferenceHead } from './ReferenceHead';
 import { CopyFileButton } from './CopyFileButton';
 import { ImageAttachmentView } from './ImageAttachmentView';
 import { SkillFilePane } from './SkillFilePane';
 import { VideoAttachmentView } from './VideoAttachmentView';
-import { Tip } from './Tip';
 import type { FileRef } from '../fileRefs';
 import { fileNotFoundSentence, fileNotFoundShort, fileNotFoundWords } from '../fileMissingWords';
 
@@ -198,6 +198,7 @@ function ReferencedFile({
   const save = useCallback((annotation: Annotation | object): Promise<boolean> => comments.add(annotation), [comments]);
 
   const name = view?.name ?? fileRef.path.split('/').pop() ?? fileRef.path;
+  const tools = useContext(FileTools);
   const found = view?.found ? view : null;
   // A PR's version is shown: a comment attaches this computer's file, so it is taken only where that is the same text.
   const writes = !inspect && source.writes && !(found?.pull && !found.local_matches);
@@ -229,34 +230,13 @@ function ReferencedFile({
       ref={sectionRef}
       tabIndex={-1}
       className={`ib-view ib-nopanel ib-refview${full ? ' ib-full' : ''}${phone ? ' ib-phone' : ''}`}
+      data-tab-file={!inspect && tools !== undefined ? '' : undefined}
       aria-label={name}
       data-referenced-file={fileRef.path}
     >
-      <div className="ib-vhead">
-        {inspect && <button type="button" className="ib-vlink" onClick={onClose}>Back to diagram</button>}
-        {full && (
-          <Tip content="Back to the thread">
-            <button type="button" className="ib-iconbtn" onClick={onClose} aria-label="Back to the thread" data-ref-back="">
-              <Icon name="chevL" />
-            </button>
-          </Tip>
-        )}
-        <span className="ib-fn" data-header-name="">
-          <FileName name={name} />
-        </span>
-        <span className="ib-from" data-header-from="">
-          {found?.pull ? `${found.pull.label}${linesLabel(fileRef)}` : `${fileRef.path}${linesLabel(fileRef)}`}
-        </span>
-        <span className="ib-sp" />
+      <ReferenceHead slot={inspect ? undefined : tools} name={name} from={`${found?.pull?.label ?? fileRef.path}${linesLabel(fileRef)}`} full={full} inspect={inspect} close={onClose}>
         {htmlComments && <HtmlSurfaceControls armed={armed} onToggleArmed={() => setArmed((v) => !v)} />}
-        {!full && !inspect && (
-          <Tip content="Close">
-            <button type="button" className="ib-iconbtn" onClick={onClose} aria-label={`Close ${name}`}>
-              <Icon name="x" />
-            </button>
-          </Tip>
-        )}
-      </div>
+      </ReferenceHead>
       <div />
       <div className="ib-vbody">
         <div className={`ib-docarea${kind === 'html' ? ' ib-html' : ''}`}>

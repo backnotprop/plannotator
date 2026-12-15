@@ -192,7 +192,8 @@ test.skipIf(!hasDom)('an HTML file opens full screen with the toolbar showing, e
   await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-hide]')!.click());
   expect(toolbarState()).toBe('tucked');
   await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-handle]')!.click());
-  await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-exit="exit"]')!.click());
+  await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-more]')!.click());
+  await act(async () => document.querySelector<HTMLElement>('[data-view-side]')!.click());
   await until(() => !inFullScreen(), 'beside the thread');
 
   // Full screen again: the toolbar starts showing.
@@ -201,7 +202,8 @@ test.skipIf(!hasDom)('an HTML file opens full screen with the toolbar showing, e
   expect(toolbarState()).toBe('pinned');
 
   // Side by side again, closed and opened again: the page opens side by side (the remembered pick), and Full screen starts showing.
-  await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-exit="exit"]')!.click());
+  await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-more]')!.click());
+  await act(async () => document.querySelector<HTMLElement>('[data-view-side]')!.click());
   await close();
   await until(() => view() === null, 'the file closed');
   await openTile('page.html');

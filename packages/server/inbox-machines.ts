@@ -2221,6 +2221,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
     farRoutines,
     farSupers,
     farDecisions,
+    /** The linked computers, for a read that asks each one now (inbox-decided.ts). */
+    decidedPeers: () => peers.values(),
     farCoordinators,
     /** Pinned artifacts and the Wall on linked machines (mark `artifact-pins`, inbox-artifacts-merged.ts). */
     artifactPins,

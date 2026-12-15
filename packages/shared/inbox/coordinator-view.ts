@@ -76,7 +76,8 @@ export function threadName(t: Pick<CoordinatorThreadIn, "row" | "thread" | "entr
 
 const words = (m: InboxMessageWire) => !isInboxNote(m);
 const agentMessages = (t: CoordinatorThreadIn) => (t.thread?.messages ?? []).filter((m) => m.author.kind === "agent" && words(m));
-export const questionsOf = (t: CoordinatorThreadIn): InboxQuestion[] => (t.thread?.messages ?? []).flatMap((m) => m.questions ?? []);
+/** A message whose alert still waits (do-it.ts) asks nobody yet. */
+export const questionsOf = (t: CoordinatorThreadIn): InboxQuestion[] => (t.thread?.messages ?? []).flatMap((m) => (m.alert_held_until ? [] : (m.questions ?? [])));
 export const questionId = (q: Pick<InboxQuestion, "message_id" | "key">) => `${q.message_id}/${q.key}`;
 export const waiting = (q: InboxQuestion) => q.state === "open" || q.state === "picked";
 
@@ -113,9 +114,12 @@ function gridInOf(t: CoordinatorThreadIn, row: InboxListRow): GridThreadIn {
 }
 
 export function stateOf(t: CoordinatorThreadIn, now: number): CoordinatorStateName {
-  if (t.entry.done_at) return "done";
-  if (!t.row) return "unknown";
-  return STATE_OF[coordinatorPlaceOf(gridInOf(t, t.row), now, { release: null, stopped: t.stopped === true, failed: t.failed === true }).group];
+  if (!t.row) return t.entry.done_at ? "done" : "unknown";
+  if (t.row.answered_not_sent) return "needs_person";
+  const place = coordinatorPlaceOf(gridInOf(t, t.row), now, {
+    done: !!t.entry.done_at, stepsWaiting: t.row.steps_waiting, stopped: t.stopped, failed: t.failed,
+  });
+  return STATE_OF[place.group];
 }
 
 /** What its agent is doing: working, idle, blocked (and on what), stopped, failed, or ended. */
