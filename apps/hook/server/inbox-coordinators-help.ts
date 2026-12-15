@@ -79,7 +79,7 @@ plannotator inbox coordinator --of "<name>" end
 - \`switch\`: gives the coordinator, with its threads and goals, to another agent: a new one, or one already running.
 - \`clear\`: takes lines out of the summary the person sees, each exactly as \`coordinators "<name>"\` prints it.
 - \`wake\`: starts the coordinator's own agent again when it is not running. \`restart <thread>\` is for a thread's agent.
-- \`end\`: the person stops having this coordinator. It cannot be undone. The threads stay, each with its agent.
+- \`end\`: the person stops having this coordinator. It cannot be undone. The threads stay, each with its agent. To read it afterwards, give its id: \`coordinators --all\` shows it.
 
 A coordinator does not change its own setup, nor does an agent of one of its threads.
 

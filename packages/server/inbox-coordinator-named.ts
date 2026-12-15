@@ -175,7 +175,7 @@ export interface CoordinatorInFull extends CoordinatorOverview {
 }
 
 const switchWhy = (s: InboxCoordinatorSwitching): string | null =>
-  !s.over ? null : s.run?.untrusted ? "the person has not trusted its folder: they press Trust folder in its chat" : s.run?.state === "stopped" ? "it was stopped" : (cleanLine(s.run?.cause, 200)?.replace(/\.$/, "") ?? null);
+  !s.over ? null : s.run?.untrusted ? "the person has not trusted its folder. When they press Trust folder in the coordinator's chat, the switch goes on by itself" : s.run?.state === "stopped" ? "it was stopped" : (cleanLine(s.run?.cause, 200)?.replace(/\.$/, "") ?? null);
 
 export function inFull(c: InboxCoordinator, overview: CoordinatorOverview, input: { project: string | null; session: string | null; switching: InboxCoordinatorSwitching | null; settings: Record<string, unknown>; threads: readonly CoordinatorThreadIn[] }): CoordinatorInFull {
   const names = new Map(input.threads.map((t) => [t.entry.thread_id, threadName(t)]));
