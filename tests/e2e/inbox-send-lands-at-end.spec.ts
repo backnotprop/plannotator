@@ -173,20 +173,44 @@ const measure = (pane: Locator, words: string) =>
     };
   }, words);
 
-type Frame = { at: number; top: number; gap: number };
+type Frame = { at: number; top: number; gap: number; after: number };
 
-/** Notes, after every painted frame from now on, where the view is and how far from the end. `stop` gives the frames. */
+/**
+ * Every frame from now on as it was drawn: where the view is and how far from the end. `stop` gives the frames.
+ * An IntersectionObserver's first answer holds the boxes as they are after the frame's own resize observers and right
+ * before its paint. Reading the layout in a task after the frame (`after`) also sees a change the next frame corrects
+ * before it is drawn, so that one is kept for a failure's words only.
+ */
 async function watchEnd(pane: Locator): Promise<() => Promise<Frame[]>> {
   await pane.evaluate((section) => {
     const body = section.querySelector<HTMLElement>('.ib-pbody')!;
     const seen = { on: true, frames: [] as Frame[] };
     (window as unknown as { __end: typeof seen }).__end = seen;
     const t0 = performance.now();
-    const painted = new MessageChannel();
-    painted.port1.onmessage = () => seen.frames.push({ at: Math.round(performance.now() - t0), top: Math.round(body.scrollTop), gap: Math.round(body.scrollHeight - body.scrollTop - body.clientHeight) });
-    const look = () => {
+    const room = () => parseFloat(getComputedStyle(body).paddingBottom) || 0;
+    const look = (now: number) => {
       if (!seen.on) return;
-      painted.port2.postMessage(0);
+      const [first, last] = [body.firstElementChild!, body.lastElementChild!];
+      const before = room();
+      // What turns the first part's place in the view into a scroll position.
+      const base = body.scrollTop + first.getBoundingClientRect().top - body.getBoundingClientRect().top;
+      const drawn = new IntersectionObserver((entries) => {
+        drawn.disconnect();
+        const view = entries.find((e) => e.target === body);
+        const end = entries.find((e) => e.target === last);
+        const start = entries.find((e) => e.target === first);
+        if (!view || !start || !end || !last.isConnected) return;
+        const past = end.boundingClientRect.bottom - view.boundingClientRect.bottom;
+        // The room under the last message can change within the frame (the floating foot): either side of it is the end.
+        const gaps = [past + before, past + room()];
+        seen.frames.push({
+          at: Math.round(now - t0),
+          top: Math.round(base + view.boundingClientRect.top - start.boundingClientRect.top),
+          gap: Math.round(gaps.sort((a, b) => Math.abs(a) - Math.abs(b))[0]!),
+          after: Math.round(body.scrollHeight - body.scrollTop - body.clientHeight),
+        });
+      });
+      for (const el of new Set([body, first, last])) drawn.observe(el);
       requestAnimationFrame(look);
     };
     requestAnimationFrame(look);
@@ -268,6 +292,8 @@ for (const phone of [false, true]) {
         // One move: from where the person was to the end, with no stop on the way, and every frame after it at the end.
         const frames = await sent();
         const there = frames.findIndex((f) => f.gap <= NEAR);
+        const off = frames.slice(Math.max(0, there)).filter((f) => f.gap > NEAR || f.after > NEAR || f.gap < -NEAR);
+        if (off.length > 0) console.log(`OFF ${name}: ${JSON.stringify(off.slice(0, 12))} of ${frames.length}`);
         expect(there, 'it reached the end').toBeGreaterThanOrEqual(0);
         expect(frames.slice(0, there).filter((f) => Math.abs(f.top - from) > 1), 'frames partway to the end').toEqual([]);
         expect(short(frames.slice(there)), 'frames that left the end after Send reached it').toEqual([]);
