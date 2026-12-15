@@ -273,7 +273,11 @@ export const coordinatorEndKey = (read: CoordinatorWatchRead) => (read.state ===
 export function coordinatorEventsSince(t: CoordinatorThreadIn, run: InboxRun | null, since: number, now: number, quietMs = 0, ownStop = false, endAt?: number, reportsFrom = 0): CoordinatorEventHit[] {
   const hits: CoordinatorEventHit[] = [];
   const messages = t.thread?.messages ?? [];
-  const at = (id: string) => ms(messages.find((m) => m.id === id)?.created_at);
+  // A held alert (do-it.ts) dates from when it was let go: by its writing it could be older than the last look.
+  const at = (id: string) => {
+    const m = messages.find((m) => m.id === id);
+    return ms(m?.alerted?.at ?? m?.created_at);
+  };
   for (const q of asking(t)) if (at(q.message_id) > since) hits.push({ event: "asked", at: at(q.message_id), detail: "asked the person something", key: questionId(q) });
   for (const q of questionsOf(t)) {
     const answered = ms(answeredAt(t, q));

@@ -395,6 +395,8 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpCo
   bridgePolls?: (host: string, session: string) => boolean;
   sessionName?: (session: string) => string | null;
   sessionOff?: (session: string) => boolean;
+  /** How long a question its agent could settle waits to alert (inbox-alert-hold.ts lets it go). Absent or 0: it alerts at once. */
+  alertHoldMs?: number;
   /**
    * Whether the Board is on (config.json `inboxBoard`, read on every
    * request). Off: `card` is not in tools/list, and a call (from a session
@@ -1109,6 +1111,7 @@ export async function sendAgentMessage(
       done: input.done ?? null,
       ...(input.answered_in_reply ? { answered_in_reply: input.answered_in_reply } : {}),
       ...(wakes ? { wakes: true } : {}),
+      ...(context.alertHoldMs ? { alert_hold_ms: context.alertHoldMs } : {}),
     });
   } catch (error) {
     await captured?.discard();
@@ -1420,7 +1423,8 @@ export function agentThreadRow(store: InboxStore, row: InboxListRow, caller: str
     // Nor a guided review not answered: that floor is the person's list only, so an agent reads what it read before.
     section: inboxSectionOf({ ...row, unsent: null, guide_unanswered: false }),
     message_count: row.message_count,
-    questions: { open: row.questions.open, actions: Math.min(row.questions.open, row.questions.actions ?? 0), picked: row.questions.picked, prompt: row.questions.prompt },
+    // Its own question whose alert still waits (do-it.ts) is open to the agent that asked it.
+    questions: { open: row.questions.open + store.heldOpen(row.thread_id), actions: Math.min(row.questions.open, row.questions.actions ?? 0), picked: row.questions.picked, prompt: row.questions.prompt },
     last_author: row.last_author,
     last_at: row.last_at,
     last_person_at: person.last?.created_at ?? null,

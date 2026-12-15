@@ -18,6 +18,12 @@ const oneLine = (text: string, most: number): string => {
   return line.length > most ? `${line.slice(0, most - 1).trimEnd()}…` : line;
 };
 
+/**
+ * How long such a message's alert waits for its agent to take the questions back, so a question withdrawn a moment later
+ * never rings (the owner's coordinator, 2026-12-15). In tests agents took one back 4 to 50 seconds after asking.
+ */
+export const INBOX_ALERT_HOLD_MS = 60_000;
+
 type Asked = Pick<InboxQuestion, "key" | "kind" | "prompt" | "choices" | "reversible">;
 
 /** The recommended labels of a question the note is about, or null when it is the person's by its own lines. */
@@ -35,4 +41,12 @@ export function inboxDoItText(messageId: string, questions: readonly Asked[]): s
     return recommended ? [`- "${oneLine(question.prompt, 90)}" (${messageId}/${question.key}): you recommend "${oneLine(recommended.join(", "), 60)}".`] : [];
   });
   return lines.length > 0 ? [...lines, INBOX_DO_IT_TEXT].join("\n") : "";
+}
+
+/**
+ * Whether a message's alert waits a moment: it asks, its agent could settle every question itself, and none stops the
+ * agent. One question that is the person's, an action item, or a review beside them, and it alerts at once.
+ */
+export function inboxAlertWaits(questions: readonly (Asked & Pick<InboxQuestion, "stopped">)[]): boolean {
+  return questions.length > 0 && questions.every((question) => question.stopped === null && inboxCouldDoIt(question) !== null);
 }

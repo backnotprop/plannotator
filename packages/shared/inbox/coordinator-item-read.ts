@@ -89,11 +89,11 @@ export function coordinatorItemsOf(t: CoordinatorThreadIn, look: CoordinatorItem
     items.push({ kind, key, at, thread: t.entry.thread_id, name: named.name, project: named.project, agent: named.agent ?? (host && Object.hasOwn(INBOX_HOST_NAMES, host) ? INBOX_HOST_NAMES[host]! : null), detail, ...(said ? { said } : {}), ...(message ? { message: message.id } : {}) });
   };
   const asked = (q: InboxQuestion, m: InboxMessageWire, action: boolean) => {
-    if (waiting(q)) add(q.stopped ? "blocked" : "question", questionId({ message_id: q.message_id ?? m.id, key: q.key }), ms(m.created_at), `${action ? "to do: " : ""}${q.prompt}`);
+    if (waiting(q)) add(q.stopped ? "blocked" : "question", questionId({ message_id: q.message_id ?? m.id, key: q.key }), ms(m.alerted?.at ?? m.created_at), `${action ? "to do: " : ""}${q.prompt}`);
     else if (!action && (q.state === "sent" || q.state === "answered_in_reply") && !(q.answer?.skipped && q.sent_reply_id === null) && !isInboxCoordinatorPick(q.picked_by)) add("answered", questionId(q), ms(answeredAt(t, q)), q.prompt);
   };
   for (const m of messages) {
-    if (permissionPrompt(m)) continue;
+    if (permissionPrompt(m) || m.alert_held_until) continue;
     for (const q of m.questions ?? []) asked(q, m, false);
     for (const a of m.actions ?? []) asked(a, m, true);
     if (m.machine_note) add("machine", m.id, ms(m.created_at), m.body ?? "");
