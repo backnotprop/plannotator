@@ -141,10 +141,10 @@ export function linkedLaunchBoat(options: {
     },
     async remove(launchId) {
       const one = of.get(launchId) ?? (keptMachine(launchId) ? await current() : null);
-      of.delete(launchId);
       seated.delete(launchId);
-      if (one) await one.boat.remove(launchId);
-      else if (keptMachine(launchId)) options.log?.(`Inbox launch ${launchId}: its boat machine was left: no boat account is linked to delete it with.`);
+      if (!one && keptMachine(launchId)) throw new Error("no boat account is linked to delete it with");
+      of.delete(launchId);
+      await one?.boat.remove(launchId);
     },
   };
 

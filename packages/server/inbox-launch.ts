@@ -739,7 +739,12 @@ export function createInboxLaunch(options: {
   };
   /** A deleted launch's own folder, and its boat machine, which that folder names. */
   const removeLaunchDir = async (id: string) => {
-    await context.boat?.remove(id).catch((error) => log(`Inbox launch ${id}: its boat machine was not deleted: ${error instanceof Error ? error.message : String(error)}`));
+    try {
+      await context.boat?.remove(id);
+    } catch (error) {
+      // Its folder says which machine: kept, so it is tried again (`threadsGone`, at each start).
+      return log(`Inbox launch ${id}: its boat machine was not deleted: ${error instanceof Error ? error.message : String(error)}`);
+    }
     rmSync(launchDir(id), { recursive: true, force: true });
   };
   // A launch with `boat` runs Claude Code on its machine (inbox-launch-claude-boat.ts); every other one as before.
@@ -3679,6 +3684,20 @@ ${result.text}`);
     startsIn(place: InboxStartInPlace | "boat", agent: string): boolean {
       const host = place === "boat" ? (Object.hasOwn(hosts, agent) ? hosts[agent]! : null) : offeredHost(agent);
       return !!host && startInTakes(place, host);
+    },
+
+    /**
+     * A thread, or a project with its threads, was deleted; asked at the Inbox's start too. An agent on boat whose thread
+     * is gone, or that was deleted while boat could not be told, has a machine no one can reach any more: its work comes
+     * back and it goes.
+     */
+    async threadsGone(): Promise<void> {
+      if (!context.boat) return;
+      const root = join(store.dir, "launch");
+      const ids = existsSync(root) ? readdirSync(root).filter((id) => existsSync(join(launchDir(id), "boat.json"))) : [];
+      if (ids.length === 0) return;
+      const kept = new Set(store.launchedRoots().flatMap(({ launch }) => (launch!.deleted_at ? [] : [launch!.id])));
+      await Promise.all(ids.filter((id) => !kept.has(id)).map((id) => removeLaunchDir(id)));
     },
 
     /** Whether boat is linked on this computer now and runs launches here (`boatLinked`). */

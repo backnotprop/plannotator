@@ -81,9 +81,12 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
   /** The launch a thread got, on the computer that has it. */
   const launchOf = (threadId: string) => studio.server.store.message(threadId)!.launch!;
   /** The agent got its words on a boat machine (its cwd is in a machine's home), and its turn ended. */
+  const homesSeen = new Set<string>();
   const answered = async (threadId: string, words: string) => {
     await waitFor(`the turn "${words}" on boat`, () => fake.turnTexts().some((text) => text.includes(words)), 20_000);
-    const homes = [...boat.machines.values()].map((m) => realpathSync(m.home));
+    // Machines deleted since count too.
+    for (const m of boat.machines.values()) homesSeen.add(realpathSync(m.home));
+    const homes = [...homesSeen];
     const thread = fake.rpc("thread/start").find((call) => fake.turnTexts().length > 0 && call.params.cwd && homes.some((home) => realpathSync(call.params.cwd).startsWith(home)));
     expect(thread).toBeDefined();
     await waitFor(`${threadId} is idle after its turn`, async () => (await getJson(studio, `/api/inbox/threads/${threadId}`)).run == null, 20_000);
@@ -242,6 +245,12 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     // Where it runs, for the badge and the machine graph.
     const groups = (await getJson(studio, "/api/inbox/threads?machines=1")).agents as Json[];
     expect(groups.flatMap((g) => [...g.agents, ...(g.past_cap ?? [])]).find((a) => a.launch?.id === id)?.boat).toEqual({ machine });
+
+    // Its thread deleted: what it did last comes back, and its machine, which no one could reach any more, goes.
+    git(there, "echo four > c.txt");
+    expect((await windowPost(studio, `/api/inbox/threads/${thread_id}/delete`, {})).status).toBe(200);
+    await waitFor("its machine is gone", () => !boat.machines.has(machine), 20_000);
+    expect(readFileSync(join(repo, "c.txt"), "utf8")).toBe("four\n");
   }, 90_000);
 
   test("a coordinator's start --in boat: Codex starts on boat and answers; a kind boat doesn't run, or boat unlinked, is refused with why", async () => {

@@ -6741,7 +6741,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         : undefined),
   });
   // A machine an earlier run of this Inbox still owed boat (a create with no answer, a delete not taken): deleted now.
-  void launchBoat.settleLeft();
+  void launchBoat.settleLeft().then(() => launch.threadsGone());
   // Move an agent to the person's boat account and back (inbox-cloud-move.ts), with the key Settings → Cloud agents keeps.
   const cloudMoves = createCloudMoves({
     dataDir,
@@ -11215,7 +11215,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     streamIdleMs: options.streamIdleMs,
     scheduleImageCapture: imageCapture.schedule,
     // A deleted thread or project ends its own start, as archiving does.
-    onThreadsGone: () => ownStarts.threadsGone(),
+    onThreadsGone: () => {
+      ownStarts.threadsGone();
+      void launch.threadsGone();
+    },
   });
   const started = startOnLoopback(loopbackFetch, previous?.port ?? null);
   server = started.server;
