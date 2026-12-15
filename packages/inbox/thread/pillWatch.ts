@@ -65,8 +65,8 @@ function savedTop(body: HTMLElement, saved: SavedPlace): number {
 
 /**
  * Back to where you were: the place on screen before a link within the thread (a quote line, a card's link, the open
- * questions, the tick rail, a link to a message; not decision mode's way into the thread). A second link keeps the
- * first place. An arrival not yet seen, wherever it came from, takes the pill from Back: below the view it is "N new";
+ * questions, the tick rail, a link to a message; not decision mode's way into the thread). Each coordinator preview saves its own reply. Other links
+ * keep the first place. An arrival not yet seen, wherever it came from, takes the pill from Back: below the view it is "N new";
  * in the view the pill stays off until it is seen there, so it is seen as without a place. Pressing Back, "N new" or
  * `n` forgets the place, and so does another thread (the pane's reset, which also forgets what a thread opened on a
  * message saved: it had no place before), and a landing that ends near the place (the link barely moved the thread);
@@ -120,15 +120,15 @@ export function useReturnPlace(threadId: string, bodyRef: RefObject<HTMLElement 
       save: () => {
         const body = bodyRef.current;
         if (!body) return;
-        // A second link keeps the first place, and its landing is waited for too.
-        if (hereRef.current) {
+        // A keyboard jump from a chat preview should return to that button, even halfway down a long message.
+        const focus = body.ownerDocument.activeElement;
+        const quote = focus instanceof HTMLElement && focus.matches('.ib-co-context [data-sent-quote]') ? focus : null;
+        // Back on a new preview belongs to that reply, even when the previous jump still has a saved place.
+        if (!quote && hereRef.current) {
           setSaved((now) => (now ? { ...now, landing: true } : now));
           watchLanding(body);
           return;
         }
-        // A keyboard jump from a chat preview should return to that button, even halfway down a long message.
-        const focus = body.ownerDocument.activeElement;
-        const quote = focus instanceof HTMLElement && focus.matches('.ib-co-context [data-sent-quote]') ? focus : null;
         const place = capturePlace(body, quote);
         if (!place) return;
         const article = place.el === body ? null : place.el.closest<HTMLElement>('[data-message-article]');

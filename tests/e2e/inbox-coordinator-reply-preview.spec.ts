@@ -167,7 +167,6 @@ for (const phone of [false, true]) {
     const write = (body: string, to?: string) => say(session, 'Release desk', body, to, owner, project);
     const thread = await write('The release candidate is ready.');
     const made = await pressOn('/api/inbox/coordinators', { thread_id: thread, name: 'Release desk' }, owner);
-    const device = phone ? 'phone' : 'desktop';
     const view = await browser.newPage({
       viewport: phone ? { width: 390, height: 844 } : { width: 1360, height: 850 },
       isMobile: phone, hasTouch: phone, deviceScaleFactor: 2, reducedMotion: 'reduce',
@@ -177,11 +176,8 @@ for (const phone of [false, true]) {
       for (const [i, text] of words.entries()) {
         await pressOn(`/api/inbox/messages/${thread}/reply`, { words: text, idempotency_key: `release-${i}` }, owner);
       }
-      const messages = async () => {
-        const res = await fetch(`${base(owner)}/api/inbox/threads/${thread}`, { headers: { 'Sec-Fetch-Site': 'same-origin' } });
-        return (await res.json()).thread.messages as { id: string; body: string }[];
-      };
-      const originals = await messages();
+      const res = await fetch(`${base(owner)}/api/inbox/threads/${thread}`, { headers: { 'Sec-Fetch-Site': 'same-origin' } });
+      const originals = (await res.json()).thread.messages as { id: string; body: string }[];
       const ids = words.map(text => originals.find(m => m.body.startsWith(text))!.id);
       await write('Yes. Apple signed it this morning.', ids[0]);
       await write('It’s in the build. I tested it with the sample file.', ids[2]);
@@ -189,47 +185,26 @@ for (const phone of [false, true]) {
       const pane = view.locator(`[data-co-chat][data-thread-id="${thread}"]`);
       const quotes = pane.locator('[data-sent-quote]');
       await expect(pane.getByText('It’s in the build.', { exact: false }).first()).toBeVisible({ timeout: 30_000 });
-      {
-        const step = pane.locator('[data-fold-step]').first();
-        if (await step.isVisible()) await step.click();
-        await view.waitForTimeout(400);
-        await pane.locator('.ib-pbody').evaluate(el => { el.scrollTop = el.scrollHeight; });
-        await view.mouse.move(1, 1);
-        for (const scheme of ['light', 'dark'] as const) {
-          await view.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
-          await view.evaluate(() => document.fonts.ready);
-          await view.waitForTimeout(650);
-          await settled(view);
-          const capture = (letter: string) => view.screenshot({ path: join('.local/proof/replies', `${letter}-${device}-${scheme}.png`) });
-          await capture('A');
-          await pane.screenshot({path:join(shots, `detail-A-${device}-${scheme}.png`)});
-          const other = await view.addStyleTag({ content: `
-            .ib-co-context { padding: 0 0 0 4px; margin-bottom: -6px; }
-            .ib-co-context::before { display:none; }
-            .ib-co-original { background: transparent; }
-            .ib-co-original::before { content: "↩"; font: 17px/1 system-ui; color:var(--muted-foreground); }
-            .ib-co-original button { padding-inline: 6px; }
-          ` });
-          await capture('B');
-          await pane.screenshot({path:join(shots, `detail-B-${device}-${scheme}.png`)});
-          await other.evaluate(el => el.remove());
-        }
-      }
       await expect(quotes).toHaveText([words[0]!, words[2]!]);
       await expect(quotes.first()).toHaveAccessibleName(/your message.*Mac build/);
       expect(await pane.locator('.ib-pbody').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
       if (phone) await quotes.last().tap();
       else await quotes.last().press('Enter');
       await expect(pane.locator(`[data-message-article="${ids[2]}"]`)).toBeFocused();
-      // Far enough for Back, with a long history the first message may be folded into.
+      // Put the reply far enough below its original to need Back.
       for (let i = 0; i < 32; i++) await write(`Check ${i + 1} passed.`, thread);
       await write('The signed build is now live.', ids[0]);
       const last = pane.locator('article').filter({ hasText: 'The signed build is now live.' });
       const link = last.locator('[data-sent-quote]');
       await link.scrollIntoViewIfNeeded({ timeout: 30_000 });
+      const stats = async () => console.log("preview jump", phone, await pane.evaluate(el => {
+        const body = el.querySelector('.ib-pbody')!;
+        return {scroll:body.scrollTop, height:body.scrollHeight, view:body.clientHeight, pill:el.querySelector('[data-new-pill]')?.outerHTML?.slice(0,240), last:el.querySelector('article:last-of-type')?.getBoundingClientRect().top, active: document.activeElement?.outerHTML.slice(0,115)};
+      }));
+      await stats();
       await link.click();
       await expect(pane.locator(`[data-message-article="${ids[0]}"]`)).toBeFocused();
-      await pane.getByRole('button', { name: 'Back to where you were' }).click({ timeout: 8_000 });
+      await pane.getByRole('button', { name: 'Back to where you were' }).click({ timeout: 8_000 }).catch(async err => { await stats(); throw err; });
       await expect(last).toBeInViewport();
     } finally {
       await view.close();

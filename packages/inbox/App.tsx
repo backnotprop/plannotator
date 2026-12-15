@@ -5547,7 +5547,7 @@ function Inbox() {
             onShortcuts={() => setMapOpen(true)} onTour={settings?.tour && !tourOn ? startTour : undefined} version={latest?.version ?? settings?.version ?? 'dev'}
             onFeedback={setFeedbackOpen /* the Help menu's Feedback or Common questions: the dialog on that tab */}
             onAccounts={() => leave({ page: 'accounts', project: null, thread: null })}
-            footHeld={settings === null && !settingsReadFailed && !settingsLate}
+            footHeld={settings === null && !settingsReadFailed && !settingsLate} listHeld={latest === null && loadError === null}
           />
           )
         }

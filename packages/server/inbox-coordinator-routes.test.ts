@@ -171,7 +171,9 @@ describe("a linked computer's window (mark `coordinators`)", () => {
     expect(coordinators.get(live.id)?.instructions?.text).toBe("Propose first.");
     // Its Tot, picked in the linked computer's window, is kept here, on the coordinator's own computer.
     expect((await call(at(live.id, "tot"), { ...window, body: { tot: "artist" } }))?.json.coordinator.tot).toBe("artist");
-    expect((await call("/api/inbox/coordinators", { window: false, machine: { window: false } }))?.json.coordinators[0].tot).toBe("artist");
+    // A newer linked window can offer a Tot this owner does not have. The saved choice survives the refusal.
+    expect(await call(at(live.id, "tot"), { ...window, body: { tot: "future-tot" } })).toMatchObject({ status: 422, json: { field: "tot" } });
+    expect((await call("/api/inbox/coordinators", bare))?.json.coordinators[0].tot).toBe("artist");
     expect((await call(at(live.id, "tot"), { ...bare, body: { tot: "detective" } }))?.json.code).toBe("window_only");
     expect((await call(at(live.id, "instructions"), { ...bare, body: { instructions: "Mine" } }))?.json.code).toBe("window_only");
     expect((await call("/api/inbox/coordinators", { ...window, body: { thread_id: "msg_chat2" } }))?.status).toBe(404);
