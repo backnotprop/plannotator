@@ -24,7 +24,6 @@ import { threadDrawReady } from './threadDrawReady';
 import { QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { probedInboxQueryClient } from './data/heldProbe';
 import { useMachineViews } from './data/machineViews';
-import { runStepsMachineBack } from './data/runSteps';
 import { useArchivedTotal } from './data/archivedTotal';
 import { pruneThreads, readThread, staleMachineThreads, staleThreads } from './data/queries/thread';
 import { putList, readListTaking, useListModel } from './data/queries/list';
@@ -1742,7 +1741,7 @@ function Inbox() {
         },
         onMachines: (next) => {
           machineViewsGate.frame(next);
-          for (const machine of hearMachines(queryClient, next)) (paneReads.machineBack(machine), runStepsMachineBack(machine));
+          for (const machine of hearMachines(queryClient, next)) paneReads.machineBack(machine);
           // A machine's state or its list moved: read the merged list, only while a machine is (or just was) linked (an Inbox that never links reads no more).
           const linked = next.some((m) => !m.self);
           if (linked) {
