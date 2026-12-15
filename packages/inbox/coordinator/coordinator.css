@@ -687,7 +687,7 @@
 }
 
 .ib-co-runfoot { margin-top: 22px; }
-.ib-co-runfoot > .ib-run { margin-top: 0; }
+.ib-co-runfoot > .ib-run { margin-top: 0; min-height: 26px; }
 .ib-co-runfoot .ib-co-face { --f: 26px; }
 .ib-co-face[data-moving] > .am { --am: var(--f); cursor: default; }
 .ib-co-face[data-moving] .am-plain > .ib-co-totman { width: var(--f); height: var(--f); }
@@ -723,3 +723,8 @@
 .ib-totpick-one[aria-checked="true"]::after { content: ""; position: absolute; bottom: 2px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--primary); }
 /* A finger held on a coordinator's entry or header opens the picker: no text selection or the system's own menu. */
 .pn-inbox [data-tot-hold] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+
+/* Reserve the working line from the press, including the interval between a thread read and its run. */
+.pn-inbox [data-co-chat] .ib-message[data-send-tail] .ib-msg > :is(.ib-send-status, .ib-delivered) { margin-top: 22px; min-height: 26px; }
+.pn-inbox [data-co-chat] .ib-pbody:has(.ib-co-runfoot) [data-send-tail] .ib-send-status { display: none; }
+.pn-inbox [data-co-chat] .ib-pbody:not(:has(.ib-co-runfoot)) [data-send-tail] .ib-msg:not(:has(.ib-send-status, .ib-delivered))::after { content: ''; height: 48px; }

@@ -1,57 +1,62 @@
-import { useMutation, useMutationState } from '@tanstack/react-query';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
+import type { OutboxView } from '@plannotator/core/inbox-wire-models';
+import type { SentAnswerGroup } from '../../sentReply';
 import { useInboxQueryClient } from '../client';
 import { inboxKeys } from '../keys';
 
 export interface SendDrawn {
-  threadId: string;
   key: string;
   words: string;
+  message: InboxMessageWire;
+  answers: SentAnswerGroup[];
+  held?: OutboxView;
 }
 
-interface SendDraw extends SendDrawn {
-  until: Promise<void>;
-}
+const NONE: SendDrawn[] = [];
 
-export interface SendDrawing {
-  landed: () => void;
-  stopped: () => void;
-  carries: (idempotencyKey: string | null) => void;
-}
-
-const NOTHING: SendDrawing = { landed: () => {}, stopped: () => {}, carries: () => {} };
-let drawings = 0;
-const carriedBy = new Map<string, string>();
-
-export function useDrawSend(): (drawn: Omit<SendDrawn, 'key'>) => SendDrawing {
+/**
+ * A separate overlay on the thread read. A stream record can beat the POST or the
+ * reverse. Only the read containing this reply takes its place. In particular a
+ * successful mutation is not a reason to remove the message from the screen.
+ * Subscribe synchronously so clearing the field and appending are one paint.
+ */
+export function useSendsDrawn(threadId: string, messages: readonly InboxMessageWire[], outbox: readonly OutboxView[]) {
   const client = useInboxQueryClient();
-  const { mutate } = useMutation<void, Error, SendDraw>({ mutationKey: inboxKeys.sendDraw(), mutationFn: (draw) => draw.until }, client);
-  return useCallback(
-    (drawn) => {
-      if (drawn.words === '') return NOTHING;
-      let landed = () => {};
-      let stopped = () => {};
-      const key = `send-${++drawings}`;
-      const until = new Promise<void>((resolve, reject) => {
-        landed = () => resolve();
-        stopped = () => reject(new Error('send stopped'));
-      }).finally(() => carriedBy.delete(key));
-      mutate({ ...drawn, key, until });
-      const carries = (idempotencyKey: string | null) => {
-        if (idempotencyKey) carriedBy.set(key, idempotencyKey);
-      };
-      return { landed, stopped, carries };
-    },
-    [mutate],
-  );
-}
+  const key = useMemo(() => inboxKeys.sendDraw(threadId), [threadId]);
+  const subscribe = useCallback((notify: () => void) => client.getQueryCache().subscribe(event => {
+    const changed = event.query.queryKey;
+    if (changed[1] === key[1] && changed[2] === threadId) notify();
+  }), [client, key, threadId]);
+  const read = () => client.getQueryData<SendDrawn[]>(key) ?? NONE;
+  const drawn = useSyncExternalStore(subscribe, read, read);
+  // The key of a retried POST can differ from the one allocated at the press.
+  const retries = useRef(new Map<string, string>());
+  const rowKey = (m: InboxMessageWire) => {
+    const id = m.author.kind === 'person' && m.idempotency_key;
+    return id ? 'reply-' + (retries.current.get(id) ?? id) : m.id;
+  };
+  const pending = useMemo(() => drawn.filter(d =>
+    !messages.some(m => m.author.kind === 'person' && m.idempotency_key === d.key)
+    && !outbox.some(entry => entry.key === d.key && entry.notice)), [drawn, messages, outbox]);
+  useLayoutEffect(() => {
+    if (pending.length !== drawn.length && read() === drawn) client.setQueryData(key, pending);
+  }, [client, key, drawn, pending]);
 
-export function useSendsDrawn(threadId: string, messages: readonly InboxMessageWire[]): readonly SendDrawn[] {
-  const client = useInboxQueryClient();
-  const drawn = useMutationState({ filters: { mutationKey: inboxKeys.sendDraw(), status: 'pending' }, select: (m) => m.state.variables as SendDraw }, client);
-  return useMemo(() => {
-    const landedKeys = new Set(messages.map((m) => m.idempotency_key).filter((k): k is string => typeof k === 'string'));
-    return drawn.filter((d) => d.threadId === threadId && !landedKeys.has(carriedBy.get(d.key) ?? ''));
-  }, [drawn, threadId, messages]);
+  function drawSend(draw: SendDrawn) {
+    const update = (change: (all: SendDrawn[]) => SendDrawn[]) =>
+      client.setQueryData<SendDrawn[]>(key, (all = NONE) => change(all));
+    if (draw.words || draw.answers.length || draw.message.attachments?.length) update(all => [...all, draw]);
+    return {
+      held: (held: OutboxView) => update(all => all.map(d => d.message.id === draw.message.id ? { ...d, held } : d)),
+      stopped: () => update(all => all.filter(d => d.message.id !== draw.message.id)),
+      // A retry can carry the earlier request's key.
+      carries: (id: string) => {
+        if (id === draw.key) return;
+        retries.current.set(id, draw.key);
+        update(all => all.map(d => d.message.id === draw.message.id ? { ...d, key: id } : d));
+      },
+    };
+  }
+  return { drawSend, pending, rowKey };
 }

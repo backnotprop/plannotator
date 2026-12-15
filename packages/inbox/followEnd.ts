@@ -3,7 +3,7 @@
  * me down. I don't like the whole half-scroll thing it does"). One scroll at the press and one at the landing left
  * below the view whatever was drawn after them: the working line, the box closing, the delivery line, the reply. So a
  * Send starts following the end: every change of the thread's content, of its view or of the foot puts the view back
- * at the end before it is painted, with no smooth scroll that a later change could cut short.
+ * at the end before it is painted, with one short scroll whose target follows the changing end.
  *
  * Only the press starts it: a Send that lands later never moves anyone (the rule, 2026-12-14). Once the person scrolls
  * up, even a little, nothing moves the view, an arrival neither, until they are back at the end or send again. It also
@@ -62,13 +62,53 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
 
   const end = () => Math.max(0, body.scrollHeight - body.clientHeight);
 
-  const settle = () => {
+  // One clock for the press, including the layout of the cleared composer and new row.
+  // Keep the target live. Restarting a native smooth scroll on each resize stalls it.
+  let frame: number | null = null;
+  let verify: number | null = null;
+  const following = (active: boolean) => {
+    on = active;
+    body.toggleAttribute?.('data-follow-end', active);
+  };
+  let from = 0;
+  let started: number | null = null;
+  const cancel = () => {
+    if (verify !== null) cancelAnimationFrame(verify);
+    verify = null;
+    if (frame !== null) cancelAnimationFrame(frame);
+    frame = null;
+  };
+  const step = () => {
+    frame = null;
+    settle(true);
+  };
+  const settle = (tick: boolean = false) => {
     if (!on || pressing !== null || body.clientHeight === 0) return;
     const to = end();
     const top = first?.isConnected ? Math.max(0, landingTop(first, phone())) : to;
     heldAtFirst = top < to;
-    const want = Math.min(to, top);
-    if (Math.abs(body.scrollTop - want) > 0.5) body.scrollTop = want;
+    let want = Math.min(to, top);
+    if (frame !== null) return;
+    if (tick) {
+      const now = performance.now();
+      started ??= now;
+      const t = Math.min(1, (now - started) / 180);
+      if (t < 1) {
+        want -= (want - from) * (1 - t) ** 3;
+        frame = requestAnimationFrame(step);
+      }
+    }
+    if (Math.abs(body.scrollTop - want) > 0.5) {
+      body.scrollTop = want;
+      // WebKit can apply a pending layout adjustment after this write, even with
+      // unchanged scrollHeight. Check the last write before the next paint.
+      if (frame === null && verify === null && typeof requestAnimationFrame === 'function') {
+        verify = requestAnimationFrame(() => {
+          verify = null;
+          settle();
+        });
+      }
+    }
     last = body.scrollTop;
     lastEnd = to;
   };
@@ -76,21 +116,29 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
   const start = () => {
     if (pressing !== null && pressing !== true) clearTimeout(pressing);
     pressing = null;
-    on = true;
+    following(true);
     sent = true;
     away = false;
     first = null;
     // A hand from before the press is not a scroll away from the end.
     handAt = -Infinity;
-    settle();
+    cancel();
+    if (typeof requestAnimationFrame === 'function' && typeof matchMedia === 'function' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      from = body.scrollTop;
+      started = null;
+      frame = requestAnimationFrame(step);
+    } else settle();
   };
 
   const stop = () => {
-    on = false;
+    cancel();
+    following(false);
     first = null;
   };
 
   const onScroll = () => {
+    // Wheel and touch cancel the frame themselves. A browser adjustment mid-scroll belongs to this move.
+    if ((frame !== null || verify !== null) && pressing === null) return;
     const was = last;
     const now = body.scrollTop;
     // Not a move yet: `last` stays, so a slow scroll of many small steps adds up.
@@ -112,7 +160,7 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
     if (short > BACK_PX) return stop();
     away = false;
     if (!sent) return;
-    on = true;
+    following(true);
     first = null;
   };
 
@@ -140,6 +188,7 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
     release();
   };
   const hand = () => {
+    cancel();
     handAt = performance.now();
   };
   const onWheel = (event: WheelEvent) => {
@@ -153,7 +202,7 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
     if (event.key === 'Enter' || event.key === ' ') pressed();
   };
 
-  const sizes = typeof ResizeObserver === 'function' ? new ResizeObserver(settle) : null;
+  const sizes = typeof ResizeObserver === 'function' ? new ResizeObserver(() => settle()) : null;
   sizes?.observe(body);
   for (const child of body.children) sizes?.observe(child);
   // A part that comes or goes is followed at once, before the frame it is in is painted.
@@ -183,6 +232,7 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
       if (pressing !== null) arrivedInPress = true;
       // One still not seen keeps its place at the top, and so does one the person is reading there.
       if (!first?.isConnected || (!heldAtFirst && first.hasAttribute('data-sighted'))) first = article;
+      settle();
       return true;
     },
     settle,

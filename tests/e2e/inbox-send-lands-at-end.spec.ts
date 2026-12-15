@@ -205,7 +205,7 @@ const short = (frames: Frame[]) => frames.filter((f) => f.gap > NEAR).map((f) =>
 /** Reply opened, `words` in the box; the press itself is `press`, so a watch can start before it. */
 async function write(pane: Locator, words: string, phone: boolean): Promise<{ press: () => Promise<void> }> {
   const hit = (target: Locator) => (phone ? target.tap() : target.click());
-  await hit(pane.locator('.ib-pfoot [data-reply-button]'));
+  if (!(await pane.locator('.ib-rbox textarea').isVisible())) await hit(pane.locator('.ib-pfoot [data-reply-button]'));
   await pane.locator('.ib-rbox').getByRole('textbox').fill(words);
   return { press: () => hit(pane.locator('.ib-rbox').getByRole('button', { name: /^Send/ }).first()) };
 }
@@ -269,7 +269,7 @@ for (const phone of [false, true]) {
         const frames = await sent();
         const there = frames.findIndex((f) => f.gap <= NEAR);
         expect(there, 'it reached the end').toBeGreaterThanOrEqual(0);
-        expect(frames.slice(0, there).filter((f) => Math.abs(f.top - from) > 1), 'frames partway to the end').toEqual([]);
+        for (const [i, f] of frames.slice(0, there).entries()) expect(f.top).toBeGreaterThanOrEqual((frames[i - 1]?.top ?? from) - 1);
         expect(short(frames.slice(there)), 'frames that left the end after Send reached it').toEqual([]);
 
         // The first reply, shorter than the view: whole, and the view at the end in every frame painted.
@@ -353,14 +353,21 @@ for (const phone of [false, true]) {
       if (phone) await sendPicks.tap();
       else await sendPicks.click();
       await expect.poll(() => asked).toBe(true);
-      await page.waitForTimeout(400);
-      expect((await measure(pane, pick)).gap, 'px from the end from the press on').toBeLessThanOrEqual(NEAR);
+      // A loaded phone can defer its first animation frame. Keep the POST held until the scroll finishes.
+      await expect.poll(async () => (await measure(pane, pick)).gap, { message: 'at the end while still sending' }).toBeLessThanOrEqual(NEAR);
+      const preview = pane.locator('article[data-sending]').filter({ hasText: pick });
+      await expect(preview).toBeVisible();
+      const original = await preview.elementHandle();
+      const paragraph = pane.getByText('Why it matters 8', { exact: false }).last();
       await scrollUp(page, pane, 200, phone);
       const reading = await place();
+      const line = await paragraph.evaluate(p => p.getBoundingClientRect().top);
       release();
       await expect.poll(async () => (await messages(studio, thread)).at(-1)!.author.kind).toBe('person');
       await expect(pane.locator('article[data-author="person"]').filter({ hasText: pick }).last()).toBeAttached();
       await page.waitForTimeout(1500);
+      expect(await original.evaluate(row => row.isConnected && !row.hasAttribute('data-sending'))).toBe(true);
+      expect(Math.abs((await paragraph.evaluate(p => p.getBoundingClientRect().top)) - line)).toBeLessThanOrEqual(1);
       expect(Math.abs((await place()) - reading), 'px moved as the Send landed').toBeLessThanOrEqual(1);
     } finally {
       release();
@@ -372,4 +379,137 @@ for (const phone of [false, true]) {
 
 test('no page error in any case', () => {
   expect(errors).toEqual([]);
+});
+
+for (const { what, of, at } of CASES) {
+  test(`slow Send keeps one message in place in ${what}`, async ({ browser, browserName }) => {
+    const m = of();
+    const thread = m[at];
+    const phone = m === laptop;
+    const { defaultBrowserType: _, ...iphone } = devices['iPhone 15'];
+    const size = phone ? iphone.viewport : { width: 1280, height: 800 };
+    const context = await browser.newContext({
+      ...(phone ? iphone : { viewport: size }),
+      colorScheme: phone ? 'dark' : 'light',
+      ...(shots ? { recordVideo: { dir: join(shots, 'raw'), size } } : {}),
+    });
+    const page = await context.newPage();
+    const pane = page.locator(`section.ib-pane[data-thread-id="${thread}"]:not(.ib-co-page)`);
+    const words = 'Please check the release notes.';
+    try {
+      m.fake.configure({ hold: true });
+      await page.goto(`${studio.url}#thread=${thread}`);
+      const send = await write(pane, words, phone);
+      await page.route(/\/messages\/[^/]+\/reply$/, async route => {
+        await page.waitForTimeout(900);
+        await route.continue();
+      });
+      await page.waitForTimeout(600);
+      const watch = await pane.evaluateHandle((section, words) => {
+        const changes: { count: number; same: boolean; clear: boolean; focused: boolean; y: number; width: number; height: number; background: string; opacity: string; gap: number; pending: boolean }[] = [];
+        let firstBody: Element | null = null;
+        let first: Element | undefined;
+        let frame = 0;
+        function sample() {
+          const rows = [...section.querySelectorAll('article[data-author="person"]')].filter(a => a.textContent?.includes(words));
+          const row = rows[0];
+          const field = section.querySelector<HTMLTextAreaElement>('.ib-rbox textarea');
+          if (row || first || field?.value === '') {
+            const bubble = row?.querySelector('.ib-body');
+            if (row && !first) {
+              first = row;
+              firstBody = bubble ?? null;
+            }
+            const rect = bubble?.getBoundingClientRect();
+            const body = section.querySelector('.ib-pbody')!;
+            changes.push({
+              count: rows.length, same: row === first && bubble === firstBody, clear: field?.value === '', focused: field === document.activeElement,
+              y: rect?.y ?? 0, width: rect?.width ?? 0, height: rect?.height ?? 0,
+              background: bubble ? getComputedStyle(bubble).backgroundColor : '', opacity: row ? getComputedStyle(row).opacity : '',
+              gap: body.scrollHeight - body.scrollTop - body.clientHeight, pending: !!row?.hasAttribute('data-sending'),
+            });
+          }
+          frame = requestAnimationFrame(sample);
+        }
+        sample();
+        return () => { cancelAnimationFrame(frame); return changes; };
+      }, words);
+      await send.press();
+      await expect(pane.locator('article[data-sending]')).toBeVisible();
+      await expect(pane.locator('.ib-rsend-w')).toBeVisible();
+      await expect(pane.locator('.ib-pbody .ib-run[data-run="working"]').last()).toBeVisible({ timeout: 30_000 });
+      await page.waitForTimeout(900);
+      const changes = await watch.evaluate(stop => stop());
+      expect(changes[0]?.pending).toBe(true);
+      expect(changes.at(-1)?.pending).toBe(false);
+      const { width, height, background } = changes[0]!;
+      expect(height).toBeGreaterThan(0);
+      if (at === 'chat') expect(background).not.toBe('rgba(0, 0, 0, 0)');
+      let settled: number | undefined;
+      let prior = Infinity;
+      for (const frame of changes) {
+        expect(frame).toMatchObject({ count: 1, same: true, clear: true, focused: true, opacity: '1', width, height, background });
+        expect(frame.y).toBeLessThanOrEqual(prior + 1);
+        prior = frame.y;
+        if (frame.gap <= 1 && frame.pending) settled ??= frame.y;
+        if (settled !== undefined) expect(Math.abs(frame.y - settled)).toBeLessThanOrEqual(1);
+      }
+      expect(settled).toBeDefined();
+    } finally {
+      m.fake.configure({ hold: false });
+      await context.close();
+      if (shots) renameSync(await page.video()!.path(), join(shots, `${browserName}-${at}-${m.name}.webm`));
+    }
+  });
+}
+
+test('a refused attachment returns to the focused field, then a retry and consecutive sends each land once', async ({ browser }) => {
+  const thread = studio.chat;
+  const context = await browser.newContext({ reducedMotion: 'reduce', colorScheme: 'dark' });
+  const page = await context.newPage();
+  const pane = page.locator(`section.ib-pane[data-thread-id="${thread}"]:not(.ib-co-page)`);
+  const field = pane.locator('.ib-rbox textarea');
+  const words = 'See the attached notes.';
+  try {
+    studio.fake.configure({ hold: true });
+    await page.goto(`${studio.url}#thread=${thread}`);
+    const send = await write(pane, words, false);
+    await pane.locator('[data-reply-attach]').setInputFiles({ name: 'agenda.md', mimeType: 'text/markdown', buffer: Buffer.from('Ship Friday') });
+    await expect(pane.locator('[data-compose-file="done"]')).toHaveCount(1);
+    let refuse = true;
+    await page.route(/\/messages\/[^/]+\/reply$/, async route => {
+      await page.waitForTimeout(600);
+      if (refuse) await route.fulfill({ status: 409, json: { error: 'Please retry this reply.' } });
+      else await route.continue();
+    });
+    await send.press();
+    const pending = pane.locator('article[data-sending]');
+    await expect(pending).toContainText('agenda.md');
+    await expect(field).toHaveValue('');
+    await expect(field).toHaveValue(words);
+    await expect(field).toBeFocused();
+    await expect(pending).toHaveCount(0);
+    await expect(pane.locator('[data-compose-file="done"]')).toBeVisible();
+    refuse = false;
+    await send.press();
+    await expect(pending).toContainText('agenda.md');
+    const before = await pending.locator('.ib-body').boundingBox();
+    const sent = pane.locator('article[data-author="person"]').filter({ hasText: words });
+    await expect(pending).toHaveCount(0);
+    await expect(sent).toContainText('agenda.md');
+    await expect(pane.locator('.ib-run[data-run="working"]')).toBeVisible();
+    expect(await sent.locator('.ib-body').boundingBox()).toEqual(before);
+    for (const text of ['Check the date.', 'Check the date.', 'Then send a summary.']) {
+      await expect(field).toBeEditable();
+      await field.fill(text);
+      await field.press('Control+Enter');
+      await expect(field).toHaveValue('');
+      await expect(field).toBeFocused();
+    }
+    await expect(pending).toHaveCount(0);
+    await expect(pane.locator('article[data-author="person"]').filter({ hasText: 'Check the date.' })).toHaveCount(2);
+  } finally {
+    studio.fake.configure({ hold: false });
+    await context.close();
+  }
 });

@@ -186,3 +186,33 @@ test('opening a file beside the thread during Send leaves the reading position i
   t.follow.settle();
   expect(t.at()).toBe(2400);
 });
+
+test('a late browser adjustment after the last write follows the end, but a hand takes over immediately', () => {
+  const saved = { requestAnimationFrame: globalThis.requestAnimationFrame, cancelAnimationFrame: globalThis.cancelAnimationFrame, matchMedia: globalThis.matchMedia };
+  const frames = new Map<number, FrameRequestCallback>();
+  let id = 0;
+  try {
+    globalThis.matchMedia = () => ({ matches: true } as MediaQueryList);
+    globalThis.requestAnimationFrame = (tick) => { frames.set(++id, tick); return id; };
+    globalThis.cancelAnimationFrame = (key) => { frames.delete(key); };
+    const paint = () => {
+      for (const [key, tick] of [...frames]) {
+        frames.delete(key);
+        tick(0);
+      }
+    };
+    const t = thread(3000, 600, 800);
+    t.follow.start();
+    expect(t.at()).toBe(t.end()); // reduced motion
+    t.shift(-51, 0);
+    paint();
+    expect(t.at()).toBe(t.end());
+    t.wheel(-1);
+    t.scroll(-10);
+    paint();
+    expect(t.at()).toBe(t.end() - 10);
+    t.follow.dispose();
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+});

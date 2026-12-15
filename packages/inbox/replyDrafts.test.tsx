@@ -331,7 +331,7 @@ test.skipIf(!hasDom)('the Send that carries the words clears the draft (clear_dr
   type(el, 'Pagefind, thanks.');
   await until(async () => (await serverDraft(world.waiting)) !== null, 'the draft saved');
   act(() => button(el, 'Send').click());
-  await until(() => el.querySelector('textarea:not([data-question-other])') === null, 'the Send');
+  await readyForNext(el);
   const reply = posted.filter((p) => p.path.endsWith('/reply')).at(-1)!;
   // The draft the words were saved as, by its updated_at: the server clears that draft only.
   expect(reply.body).toMatchObject({ words: 'Pagefind, thanks.' });
@@ -348,7 +348,7 @@ test.skipIf(!hasDom)('a Send pressed before the pause in typing, whose answer is
   replyDelay = 800;
   type(el, 'Sent quickly.');
   act(() => button(el, 'Send').click());
-  await until(() => el.querySelector('textarea:not([data-question-other])') === null, 'the Send');
+  await readyForNext(el);
   const reply = posted.filter((p) => p.path.endsWith('/reply')).at(-1)!;
   expect(reply.body.words).toBe('Sent quickly.');
   // Past any save the typing scheduled: the server holds no draft, and the window shows none.
@@ -449,7 +449,7 @@ test.skipIf(!hasDom)('typing during a slow Send never brings back a draft holdin
   type(el, 'First words. And more.');
   expect((el.querySelector('textarea:not([data-question-other])') as HTMLTextAreaElement).value).toBe('');
   expect(el.querySelector('[data-sending]')?.textContent).toContain('First words.');
-  await until(() => el.querySelector('textarea:not([data-question-other])') === null, 'the Send');
+  await readyForNext(el);
   await settle(200);
   expect(await serverDraft(world.waiting)).toBeNull();
   // No save went after the reply.
@@ -525,6 +525,7 @@ async function openWithSaved(words: string) {
   return { el, saved: (await serverDraft(world.waiting))! };
 }
 const box = (el: HTMLElement) => el.querySelector('textarea:not([data-question-other])') as HTMLTextAreaElement | null;
+const readyForNext = (el: HTMLElement) => until(() => box(el)?.value === '' && !box(el)?.readOnly && !el.querySelector('[data-sending]'), 'an empty, editable reply field after Send');
 const liveText = (el: HTMLElement) => [...el.querySelectorAll('[aria-live]')].map((n) => n.textContent).join(' ');
 
 test.skipIf(!hasDom)('event: drafts, sent elsewhere: a box with no edits closes, and the sent words never come back', async () => {
@@ -656,12 +657,12 @@ const personReplies = async (startsWith: string) =>
     (m) => m.author.kind === 'person' && m.body.startsWith(startsWith),
   );
 
-test.skipIf(!hasDom)('a Send whose answer is lost after it went is read back: the box closes, the reply is there once, no draft', async () => {
+test.skipIf(!hasDom)('a Send whose answer is lost after it went is read back: the field clears, the reply is there once, no draft', async () => {
   const { el } = await openWithSaved('Went, answer lost.');
   const real = globalThis.fetch;
   loseReplyAnswers(real);
   act(() => button(el, 'Send').click());
-  await until(() => box(el) === null, 'the box closed');
+  await readyForNext(el);
   globalThis.fetch = real;
   expect(el.textContent).not.toContain('Failed to fetch');
   await until(() => liveText(el).includes('Your reply went.'), 'the went line');
@@ -691,13 +692,13 @@ test.skipIf(!hasDom)('a Send whose answer is lost keeps its "Sending…" reply w
   await settle();
   expect(el.querySelectorAll('[data-sending]').length).toBe(1);
   release();
-  await until(() => box(el) === null, 'the box closed');
+  await readyForNext(el);
   globalThis.fetch = real;
   expect(el.querySelectorAll('[data-sending]').length).toBe(0);
   expect(await personReplies('Lost, still drawn.')).toHaveLength(1);
 }, 30_000);
 
-test.skipIf(!hasDom)('a Send carrying a comment whose answer is lost after it went: the box closes; the reply and its comment went once', async () => {
+test.skipIf(!hasDom)('a Send carrying a comment whose answer is lost after it went: the field clears and the reply and its comment go once', async () => {
   const made = await loopback(
     `/api/inbox/messages/${world.waiting}/annotations`,
     'POST',
@@ -708,7 +709,7 @@ test.skipIf(!hasDom)('a Send carrying a comment whose answer is lost after it we
   const real = globalThis.fetch;
   loseReplyAnswers(real);
   act(() => button(el, 'Send').click());
-  await until(() => box(el) === null, 'the box closed');
+  await readyForNext(el);
   globalThis.fetch = real;
   await settle();
   const replies = posted.filter((p) => p.path.endsWith('/reply'));
@@ -724,7 +725,7 @@ test.skipIf(!hasDom)('after a lost answer, the same words sent later to a new qu
   const real = globalThis.fetch;
   loseReplyAnswers(real);
   act(() => button(el, 'Send').click());
-  await until(() => box(el) === null, 'the box closed');
+  await readyForNext(el);
   globalThis.fetch = real;
   const first = posted.filter((p) => p.path.endsWith('/reply')).at(-1)!;
   // The agent asks something new in the thread; the person answers "Yes." again.
@@ -738,7 +739,7 @@ test.skipIf(!hasDom)('after a lost answer, the same words sent later to a new qu
   await settle();
   type(again, 'Yes.');
   act(() => button(again, 'Send').click());
-  await until(() => box(again) === null, 'the second Send');
+  await readyForNext(again);
   const second = posted.filter((p) => p.path.endsWith('/reply')).at(-1)!;
   expect(second.path).toContain(asked);
   expect(second.body.idempotency_key).not.toBe(first.body.idempotency_key);
@@ -766,7 +767,7 @@ test.skipIf(!hasDom)('a Send the Inbox never got, then a new comment: the next S
   const again = await renderApp(`#thread=${world.waiting}`);
   await until(() => box(again)?.value === 'Words, then a comment.', 'the words back');
   act(() => button(again, 'Send').click());
-  await until(() => box(again) === null, 'the Send');
+  await readyForNext(again);
   const reply = posted.filter((p) => p.path.endsWith('/reply')).at(-1)!;
   expect(reply.body.annotation_ids).toEqual(['ann-after']);
   expect(reply.body.words).toBe('Words, then a comment.');
@@ -789,7 +790,7 @@ test.skipIf(!hasDom)('a Send the Inbox took while its thread could not be read: 
   globalThis.fetch = real;
   const before = posted.filter((p) => p.path.endsWith('/reply')).length;
   act(() => button(el, 'Send').click());
-  await until(() => box(el) === null, 'the box closed');
+  await readyForNext(el);
   expect(posted.filter((p) => p.path.endsWith('/reply')).length).toBe(before);
   expect(await personReplies('Landed while unread.')).toHaveLength(1);
   expect(await serverDraft(world.waiting)).toBeNull();
@@ -810,7 +811,7 @@ test.skipIf(!hasDom)('a Send while the Inbox is down: the draft stays, and the r
   // Nothing reached the Inbox: the draft is still there.
   expect((await serverDraft(world.waiting))?.updated_at).toBe(saved.updated_at);
   act(() => button(el, 'Send').click());
-  await until(() => box(el) === null, 'the retry');
+  await readyForNext(el);
   const reply = posted.filter((p) => p.path.endsWith('/reply')).at(-1)!;
   expect(reply.body.clear_draft).toBe(saved.updated_at);
   await settle(200);
@@ -866,7 +867,7 @@ test.skipIf(!hasDom)('an unconfirmed Send is forgotten when the person leaves: t
   await settle();
   type(again, 'Yes.');
   act(() => button(again, 'Send').click());
-  await until(() => box(again) === null, 'the Send');
+  await readyForNext(again);
   const second = posted.filter((p) => p.path.endsWith('/reply')).at(-1)!;
   expect(second).not.toBe(first);
   expect(second.path).toContain(asked);
@@ -888,7 +889,8 @@ test.skipIf(!hasDom)('Send with only a comment on an earlier agent’s message s
   act(() => button(el, 'Edit draft').click());
   await until(() => box(el)?.value === '', 'the empty reply box');
   act(() => button(el, 'Send').click());
-  await until(() => box(el) === null, 'the box closed after Send');
+  await until(() => posted.some(p => p.path.endsWith('/reply')), 'the comment posted');
+  await readyForNext(el);
 
   const posts = posted.filter((p) => p.path.endsWith('/reply'));
   expect(posts.map((p) => p.path)).toEqual([`/api/inbox/messages/${world.waiting}/reply`]);
@@ -922,7 +924,7 @@ test.skipIf(!hasDom)('a Send that goes as two replies keeps its "Sending…" rep
   await until(() => el.querySelectorAll('article[data-author="person"]:not([data-sending])').length === 1, 'the first reply drawn');
   expect(el.querySelectorAll('[data-sending]').length).toBe(1);
   release();
-  await until(() => box(el) === null, 'the box closed');
+  await readyForNext(el);
   globalThis.fetch = real;
   expect(el.querySelectorAll('[data-sending]').length).toBe(0);
   expect(await personReplies('Two replies.')).toHaveLength(1);
@@ -987,20 +989,15 @@ test.skipIf(!hasDom)('a Send pressed while scrolled up goes to the reply at the 
   const pane = el.querySelector<HTMLElement>('.ib-pbody')!;
   const real = globalThis.fetch;
   const hold = holdReply(real);
-  const scrolled: number[] = [];
-  const scrollTo = pane.scrollTo.bind(pane);
-  pane.scrollTo = ((options: ScrollToOptions) => {
-    scrolled.push(options.top ?? -1);
-    scrollTo(options);
-  }) as typeof pane.scrollTo;
+  Object.defineProperty(pane, 'clientHeight', { configurable: true, get: () => 400 });
   Object.defineProperty(pane, 'scrollHeight', { configurable: true, get: () => 5000 });
   pane.scrollTop = 0;
   act(() => button(el, 'Send').click());
   await until(hold.posting, 'the reply on its way');
   await settle();
-  expect(scrolled).toContain(5000);
+  await until(() => Math.abs(pane.scrollTop - 4600) <= 0.5, 'at the end while still sending');
   hold.release();
-  await until(() => box(el) === null, 'the box closed');
+  await readyForNext(el);
   globalThis.fetch = real;
   expect(await personReplies('Take me down.')).toHaveLength(1);
 }, 30_000);
@@ -1064,7 +1061,7 @@ test.skipIf(!hasDom)('an unconfirmed Send that a thread read shows landed is fin
   globalThis.fetch = real;
   // The Inbox answers again: the stream's next record reads the thread, and the reply is there.
   await act(async () => emit('record', { seq: 1_000_000 + ++emitted }));
-  await until(() => box(el) === null, 'the box closed');
+  await readyForNext(el);
   await until(() => liveText(el).includes('Your reply went.'), 'said in the live region');
   expect(await personReplies('Landed, seen on a read.')).toHaveLength(1);
 }, 30_000);
@@ -1121,7 +1118,7 @@ test.skipIf(!hasDom)('a thread read finds the lost Send landed: what was added s
   act(() => choice.click());
   await until(() => el.textContent!.includes('in your draft'), 'the pick saved');
   await act(async () => emit('record', { seq: 1_000_000 + ++emitted }));
-  await until(() => box(el) === null, 'the box closed');
+  await readyForNext(el);
   await until(() => liveText(el).includes('Your reply went. Not sent yet: 1 pick.'), 'the pick said');
 }, 30_000);
 
@@ -1165,7 +1162,7 @@ test.skipIf(!hasDom)('a Send whose own save lands without its answer leaves no d
     // Send inside the 500 ms pause: the Send's claim saves the words.
     type(el, 'Dictated, sent at once.');
     act(() => button(el, 'Send').click());
-    await until(() => box(el) === null, 'the Send');
+    await readyForNext(el);
   } finally {
     globalThis.fetch = real;
   }
@@ -1213,7 +1210,7 @@ test.skipIf(!hasDom)('a drafts read answered after the Send never writes the sen
     await until(() => replyIssued, 'the reply going');
     // The window's own `drafts` frame (its save just landed) while the Send is in flight.
     await act(async () => emit('drafts', { thread_id: world.waiting }));
-    await until(() => box(el) === null, 'the Send');
+    await readyForNext(el);
     await settle(100);
   } finally {
     globalThis.fetch = real;
@@ -1241,7 +1238,7 @@ test.skipIf(!hasDom)('pagehide then pageshow (back/forward cache) inside the pau
   });
   await settle();
   act(() => button(el, 'Send').click());
-  await until(() => box(el) === null, 'the Send');
+  await readyForNext(el);
   await settle(100);
   expect(await serverDraft(world.waiting)).toBeNull();
   expect(el.querySelector('[data-draft-foot]')).toBeNull();
@@ -1271,9 +1268,7 @@ test.skipIf(!hasDom)('after the keepalive save and pageshow, typing on saves ove
 test.skipIf(!hasDom)('after a Send, another window\'s draft of the same words is never saved over: the conflict shows', async () => {
   const { el } = await openWithSaved('ok');
   act(() => button(el, 'Send').click());
-  await until(() => box(el) === null, 'the Send');
-  await settle();
-  act(() => button(el, 'Reply').click());
+  await readyForNext(el);
   await settle();
   // Another window drafts the same words (no event reaches this one).
   const theirs = await loopback(`/api/inbox/threads/${world.waiting}/draft`, 'POST', JSON.stringify({ body: 'ok', base: null }));
@@ -1311,7 +1306,7 @@ test.skipIf(!hasDom)('a Send whose own save lands without its answer, and whose 
   try {
     type(el, 'Unread, sent at once.');
     act(() => button(el, 'Send').click());
-    await until(() => box(el) === null, 'the Send');
+    await readyForNext(el);
   } finally {
     globalThis.fetch = real;
   }

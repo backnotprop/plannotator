@@ -12282,9 +12282,8 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 .ib-rrow { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; padding: 6px 10px 10px 12px; }
 .ib-rlead { display: flex; align-items: center; gap: 4px; flex: none; }
 .pn-inbox .ib-rsend { position: relative; height: 34px; padding: 0 18px; margin-right: 6px; border-radius: 999px; font-weight: 600; }
-/* While it sends the spinner takes the word's place, and Send keeps its width. */
-.pn-inbox .ib-rsend > .ib-spin { position: absolute; left: 50%; top: 50%; margin: -6px 0 0 -6px; color: var(--primary-foreground); }
-.pn-inbox .ib-rsend:has(> .ib-spin) > .ib-rsend-w { visibility: hidden; }
+/* The thread announces progress on the message. Keep the button label in place. */
+.pn-inbox .ib-rsend > .ib-spin { display: none; }
 .pn-inbox .ib-rrow :is(.ib-rclip, .ib-vmic, .ib-ricon) { width: 32px; height: 32px; border-radius: 8px; }
 .pn-inbox .ib-ricon { display: inline-flex; align-items: center; justify-content: center; flex: none; position: relative; padding: 0; border: 0; background: transparent; color: var(--muted-foreground); font: inherit; cursor: pointer; }
 .pn-inbox .ib-ricon:hover { background: var(--muted); color: var(--foreground); }
@@ -13967,3 +13966,12 @@ html[data-desktop] .ib-brand .ib-brand-desk {
   .ib-place[data-place-alt] :is(.ib-place-status, .ib-place-mark) { animation: none; }
   .ib-place[data-place-alt] :is(.ib-place-mark, .ib-place-hit) { top: -25%; bottom: auto; }
 }
+
+/* The receipt and the run share a baseline. A pending send already occupies that space. */
+.ib-send-status { display: block; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.5; margin-top: 10px; }
+.ib-message[data-send-tail] .ib-msg > :is(.ib-send-status, .ib-run, .ib-delivered) { min-height: 26px; }
+.ib-message[data-sending]:has(.ib-run) .ib-send-status { display: none; }
+.ib-pfoot[data-sending-reply] :is([data-reply-files], [data-reply-files-count]) { display: none; }
+.ib-pane:not([data-co-chat]) [data-send-tail] .ib-msg:not(:has(> :is(.ib-send-status, .ib-run, .ib-delivered, .ib-undl)))::after { content: ''; display: block; height: 36px; }
+/* While the feed follows its end, the browser must not anchor to an earlier paragraph. */
+.ib-pbody[data-follow-end] { overflow-anchor: none; }
