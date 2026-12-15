@@ -39,3 +39,19 @@ test("no instructions: the scope alone", () => {
 test("a changed or cleared instructions note wakes it with the Inbox's plain notice, not the one about threads", () => {
   for (const text of ["Be brief.", null]) expect(coordinatorWakeOf({ coordinator_note: { kind: "watch" } }, coordinatorInstructionsNote(text), "Codex")!.notice).toBe(INBOX_MOVED_WAKE_INSTRUCTION);
 });
+
+test("each worker is named with its computer, and the rule applies only to selected providers", () => {
+  const workers = Array.from({ length: 12 }, (_, i) => ({ agent: "Codex", computer: `Studio ${i}` }));
+  const setup = { workers, instructions: "Reply in German.", projects: null };
+  const off = coordinatorSetupLines(setup);
+  expect(off).toContain("Codex on Studio 11");
+  expect(off).not.toMatch(/cloud|boat|Conductor/i);
+  const linked = coordinatorSetupLines({ ...setup, cloud: { providers: ["boat"], rule: "Only long tests." } });
+  expect(linked).toContain("boat");
+  expect(linked).not.toContain("Conductor");
+  expect(linked).toContain("Only long tests.");
+  expect(linked.match(/Reply in German/g)).toHaveLength(1);
+  const declined = coordinatorSetupLines({ ...setup, projects: ["One", "Two"], workers: [], cloud: { providers: [], rule: "Only long tests." } });
+  expect(declined).not.toMatch(/Only long tests|start an agent|Codex/i);
+  expect(declined).not.toBe(coordinatorSetupLines({ ...setup, workers: "all" }));
+});
