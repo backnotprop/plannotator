@@ -35,10 +35,12 @@ export interface QuestionsOnlyModel {
 /**
  * Cards the view draws beside the thread's own: a coordinator's chat draws the questions and plans it passed up to the
  * person (the person, 2026-12-14: "They should also show whenever I use the question filter"). `open` waits on the
- * person (the pane adds it to the switch's count); `done` goes behind the fold.
+ * person (the pane adds it to the switch's count); `drawn` is every card beside the open ones, one picked and not sent
+ * yet too, so the view stays until it goes; `done` goes behind the fold.
  */
 export interface QuestionsExtra {
   open: number;
+  drawn: number;
   done: number;
   draw: (part: 'open' | 'done') => ReactNode;
   /** The person's picks on them, not sent yet: the reply box lists them and the thread's Send delivers them. */

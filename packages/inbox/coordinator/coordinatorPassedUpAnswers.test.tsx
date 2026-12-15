@@ -422,3 +422,30 @@ test.skipIf(!hasDom)('two answers to one message, one of them sent elsewhere mea
   await until(() => w.state(0, 1).state === 'sent');
   expect(w.state(0, 1)).toMatchObject({ state: 'sent', answer: { selected: ['Red'] } });
 });
+
+test.skipIf(!hasDom)('a pick or a Send held for a linked machine that is away leaves the count at the press', async () => {
+  const { w, press } = await away();
+  await until(() => w.count() === null);
+  expect(w.count()).toBeNull();
+  await press();
+  await until(() => w.held.bodies.some((b) => b.kind === 'reply'));
+  await settle(30);
+  expect(w.count()).toBeNull();
+});
+
+test.skipIf(!hasDom)('"Only questions" stays while its last passed-up question is picked and not sent', async () => {
+  const w = await world(1, { chatAsks: false });
+  await w.open();
+  await until(() => w.count()?.includes('1 open'));
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-questions-only-switch]')!.click());
+  const card = () => document.querySelector<HTMLElement>('[data-questions-only] [data-co-passed-up-question]');
+  await until(card);
+  await act(async () => card()!.querySelectorAll<HTMLInputElement>('input[data-question-control]')[0]!.click());
+  await until(() => w.state(0).state === 'picked');
+  await settle(60);
+  expect(card()).not.toBeNull();
+  expect(document.querySelector('[data-qo-empty]')).toBeNull();
+  await act(async () => card()!.querySelector<HTMLButtonElement>('[data-co-passed-up-send]')!.click());
+  await until(() => w.state(0).state === 'sent');
+  expect(w.state(0)).toMatchObject({ state: 'sent', answer: { selected: ['Yes'] } });
+});
