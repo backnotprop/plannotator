@@ -50,7 +50,7 @@
  * `ReplyDraftStore`); this Inbox's is HTTP (replyDraftHttp.ts).
  */
 import { isRemoteThread, keepRemoteWords, remoteKept, remoteWords, remoteWordsToSave, resetRemoteThreadsForTests, setRemoteThreads } from './remoteReplyWords';
-import { clearLateVoiceMiss, noteLateVoiceMiss } from './lateVoice';
+import { clearLateVoiceMiss, createHeldVoice, noteLateVoiceMiss } from './lateVoice';
 import { resetLostDraftFilesForTests } from './lostDraftFiles';
 import { countUsage } from './usageApi';
 import { heldOffered, heldOfferEnds, heldSettling, offerHeld, resetHeldOffersForTests, settleHeld } from './replyDraftHeldOffer';
@@ -147,8 +147,7 @@ let landing = 0;
 /** Per thread: raised by each Discard here. A file still landing from before one joins no draft (it was thrown away). */
 const discards = new Map<string, number>();
 const discardsOf = (threadId: string) => discards.get(threadId) ?? 0;
-/** A linked computer's thread whose draft is not kept there (machineDrafts.ts): dictated words for its closed box wait in this page for the box. */
-const heldVoice = new Map<string, { words: string; landed?: () => void }[]>();
+const { heldVoice, takeHeldVoiceWords } = createHeldVoice(unsavedChanged);
 /** Words the box shows for the thread that no draft holds: a save that did not land, or a remote thread's kept words. */
 const unsavedOf = (threadId: string): string | null => (isRemoteThread(threadId) ? remoteWords.get(threadId) : undefined) ?? failedWords.get(threadId) ?? null;
 /** Per thread: the `updated_at` of the draft this page last knew (the draft words kept here were typed over). */
@@ -233,14 +232,6 @@ async function takeKeptSlot(threadId: string, remote: boolean): Promise<boolean>
   unsavedChanged();
   dropKept(key);
   return true;
-}
-/** The dictated words waiting for this thread's box (`landWordsInReplyDraft` on another machine's thread), taken once. */
-function takeHeldVoiceWords(threadId: string): string[] {
-  const words = heldVoice.get(threadId) ?? [];
-  heldVoice.delete(threadId);
-  if (words.length > 0) unsavedChanged();
-  for (const item of words) item.landed?.();
-  return words.map(item => item.words);
 }
 function replyDraftUnsaved(): boolean {
   return unsaved > 0 || landing > 0 || heldVoice.size > 0 || conflictWords.size > 0 || offerWords.size > 0 || tooLongThreads.size > 0 || refusedThreads.size > 0 || failedWords.size > 0 || remoteKept() || carriesFiles();
@@ -329,8 +320,7 @@ function replySendStarts(threadId: string): () => void {
 /** This window discarded the thread's draft: a file or words already landing there stop. */
 function replyDraftDiscarded(threadId: string): void {
   discards.set(threadId, discardsOf(threadId) + 1);
-  for (const item of heldVoice.get(threadId) ?? []) item.landed?.();
-  heldVoice.delete(threadId);
+  takeHeldVoiceWords(threadId);
 }
 
 /**

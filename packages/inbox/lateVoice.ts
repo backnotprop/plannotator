@@ -34,3 +34,15 @@ export function useLateVoiceMiss(threadId: string): LateVoiceMiss | null {
   const read = useCallback(() => lateVoiceMissOf(threadId), [threadId]);
   return useSyncExternalStore(subscribe, read, read);
 }
+
+/** Older linked Inboxes cannot save drafts. Keep their words until the box takes or discards them. */
+export function createHeldVoice(unsavedChanged: () => void) {
+  const heldVoice = new Map<string, { words: string; landed?: () => void }[]>();
+  function takeHeldVoiceWords(threadId: string): string[] {
+    const words = heldVoice.get(threadId) ?? [];
+    if (heldVoice.delete(threadId)) unsavedChanged();
+    for (const item of words) item.landed?.();
+    return words.map(item => item.words);
+  }
+  return { heldVoice, takeHeldVoiceWords };
+}

@@ -81,7 +81,8 @@ import { ArmScope, createMessageArms } from '../messageArming';
 import { usePassedNew, useReturnPlace, useWatchNew } from '../thread/pillWatch';
 import { ReplyDraftStamp, ReplyWriting, useDraftLine } from './reply/ReplyDraftStatus';
 import { useReloadFlush } from '../thread/reloadFlush';
-import { clearLateVoiceMiss, LATE_VOICE_MISSED, useLateVoiceMiss } from '../lateVoice';
+import { VoiceRecoveryActions } from '../thread/VoiceRecoveryActions';
+import { LATE_VOICE_MISSED, useLateVoiceMiss } from '../lateVoice';
 import { replyBoxSetAside } from '../floaters/model';
 import { inboxReplyDraftPage, landInReplyDraft, replySendStarts, uploadsGone, uploadsWent, type ReplyBoxTook, type ReplyDraftFiles } from '../replyDraft';
 import { keepsReplyDraft, lostDraftFilesOf, replyDraftHost } from '../machineDrafts';
@@ -3834,23 +3835,8 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
   const composerShown = !!file && shownFull && !resolved;
   const recovery = !box.open && voice.view.kept && !lateMiss;
   const lineError = error ?? (recovery ? 'Unfinished dictation in this browser.' : lateMiss ? LATE_VOICE_MISSED : null);
-  const lateMissActions = recovery ? (
-    <>
-      {' '}<button type="button" className="ib-dtlink ib-vstrong" data-voice-retry="" onClick={voice.session.retry}>Retry</button>{' '}
-      <button type="button" className="ib-dtlink" data-voice-discard="" onClick={voice.session.discard}>Discard</button>
-    </>
-  ) : lateMiss && (
-    <>
-      {' '}
-      {lateMiss.retry && (
-        <button type="button" className="ib-dtlink ib-vstrong" data-late-voice-retry="" onClick={lateMiss.retry}>
-          Retry
-        </button>
-      )}{' '}
-      <button type="button" className="ib-dtlink" data-late-voice-discard="" onClick={() => { lateMiss.discard?.(); clearLateVoiceMiss(thread.thread_id); }}>
-        Discard
-      </button>
-    </>
+  const lateMissActions = (recovery || lateMiss) && (
+    <VoiceRecoveryActions threadId={thread.thread_id} session={voice.session} recovery={recovery} lateMiss={lateMiss} />
   );
   // The card reads the open box's words from `replyText` itself (`words`): a key re-renders the card, never this pane.
   const composer: FullScreenComposerValue | null =
