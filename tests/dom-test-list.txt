@@ -200,6 +200,7 @@ packages/inbox/thread/reconnectFoot.test.tsx
 packages/inbox/thread/reconnectHang.test.tsx
 packages/inbox/thread/questionsOnlySwitch.test.tsx
 packages/inbox/thread/questionsOnlyView.test.tsx
+packages/inbox/thread/shipItFoot.test.tsx
 packages/inbox/thread/questionsOnlyWays.test.tsx
 packages/inbox/fileCommentsUnsaved.test.ts
 packages/inbox/components/FieldVoice.test.tsx
@@ -1313,4 +1314,6 @@ packages/ui/components/CodeFilePopout.lineWidgets.test.tsx
 packages/ui/components/html-viewer/HtmlViewer.markers.test.tsx
 packages/inbox/runLineSteps.test.tsx
 packages/inbox/subagents.test.tsx
+packages/ui/components/html-viewer/pageFilesGuard.test.ts
 packages/inbox/liveAgainWins.test.tsx
+packages/inbox/views/pageDrawnFold.test.tsx

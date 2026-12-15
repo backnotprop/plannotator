@@ -7,7 +7,8 @@
  * person writes (instructions, settings) is refused past its cap, so none of their words is lost unseen; what the
  * coordinator writes (status lines, summary, activity) is cut at its cap.
  */
-import type { CoordinatorLinkedProject, InboxCoordinator, InboxCoordinatorActivityKind, InboxCoordinatorSettings } from "./coordinator-types";
+import { coordinatorStartAgents } from "./coordinator-agents";
+import type { CoordinatorLinkedProject, CoordinatorWelcome, InboxCoordinator, InboxCoordinatorActivityKind, InboxCoordinatorSettings } from "./coordinator-types";
 
 export { COORDINATOR_HELP_AGENTS, COORDINATOR_START_AGENTS, COORDINATOR_WHEN_OFFERED, coordinatorStartAgents, coordinatorStartsWithNow, isCoordinatorStartAgent } from "./coordinator-agents";
 
@@ -155,6 +156,22 @@ export function settingsPatchOf(input: unknown): Partial<InboxCoordinatorSetting
   for (const key of Object.keys(raw)) {
     if (!isSettingsKey(key) && !RETIRED_SETTINGS.has(key)) return { field: key, message: `settings: no field ${JSON.stringify(cut(key, 40))}.` };
   }
+  if ("workers" in raw) {
+    if (raw.workers === null) patch.workers = undefined;
+    else {
+      const workers = workersOf(raw.workers);
+      if (!workers) return { field: "workers", message: "workers: a list of agent and computer pairs." };
+      patch.workers = workers;
+    }
+  }
+  if ("cloud" in raw) {
+    if (raw.cloud === null) patch.cloud = undefined;
+    else {
+      const cloud = cloudOf(raw.cloud);
+      if (!cloud) return { field: "cloud", message: "cloud: choose boat or Conductor and give a rule as text." };
+      patch.cloud = cloud;
+    }
+  }
   if ("starts_with" in raw) {
     const agent = raw.starts_with;
     if (agent === null) patch.starts_with = null;
@@ -180,10 +197,53 @@ export function settingsPatchOf(input: unknown): Partial<InboxCoordinatorSetting
   return patch;
 }
 
-/** `linked` has no default: a record without one ticks none. */
-const isSettingsKey = (key: string) => key in COORDINATOR_DEFAULT_SETTINGS || key === "linked";
+const isSettingsKey = (key: string) => Object.hasOwn(COORDINATOR_DEFAULT_SETTINGS, key) || key === "linked" || key === "workers" || key === "cloud";
 
+const WORKER_AGENTS = new Set(coordinatorStartAgents((agent) => agent !== "conductor"));
 const MACHINE_ID = /^ibx_[0-9A-HJKMNP-TV-Z]{26}$/;
+/** The name of a computer can change. Its Inbox id and the agent kind identify one checkbox. */
+function workersOf(value: unknown): InboxCoordinatorSettings["workers"] | null {
+  if (!Array.isArray(value)) return null;
+  const workers: NonNullable<InboxCoordinatorSettings["workers"]> = [];
+  const seen = new Set<string>();
+  for (const entry of value) {
+    const machine = entry?.machine;
+    const agent = entry?.agent;
+    if (typeof machine !== "string" || !MACHINE_ID.test(machine) || !WORKER_AGENTS.has(agent)) return null;
+    const key = machine + "/" + agent;
+    if (!seen.has(key)) workers.push({ machine, agent });
+    seen.add(key);
+  }
+  return workers;
+}
+
+function cloudOf(value: unknown): InboxCoordinatorSettings["cloud"] | null {
+  if (!value || typeof value !== "object") return null;
+  const { providers, rule } = value as Record<string, unknown>;
+  if (!Array.isArray(providers) || !providers.every((one) => one === "boat" || one === "conductor") || typeof rule !== "string") return null;
+  return { providers: [...new Set(providers)], rule: cleanLine(rule, Number.POSITIVE_INFINITY) ?? "" };
+}
+
+/** For both New coordinator's Send and its kept draft. A welcome can never change project scope. */
+export function coordinatorWelcomeOf(value: unknown): CoordinatorWelcome | CoordinatorFieldRefusal {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return { field: "welcome", message: "welcome: the coordinator's setup choices." };
+  const { instructions, ...choices } = value as Record<string, unknown>;
+  if (Object.keys(choices).some((key) => key !== "workers" && key !== "cloud")) return { field: "welcome", message: "welcome: workers, cloud and instructions only." };
+  const patch = settingsPatchOf(choices);
+  if (isFieldRefusal(patch)) return patch;
+  if (instructions === undefined) return patch;
+  const text = coordinatorInstructionsOf(instructions);
+  return isFieldRefusal(text) ? text : { ...patch, instructions: text };
+}
+
+/** Validate before saving any other part of the same setup. */
+export function coordinatorInstructionsOf(instructions: unknown): string | null | CoordinatorFieldRefusal {
+  if (instructions !== null && typeof instructions !== "string") return { field: "instructions", message: "instructions: text, or null to clear them." };
+  const text = cleanLines(instructions, COORDINATOR_CAPS.instructions + 1);
+  if (text && textLength(text) > COORDINATOR_CAPS.instructions) return { field: "instructions", message: `instructions: up to ${COORDINATOR_CAPS.instructions} characters.` };
+  return text;
+}
+
 /** Linked computers' projects, cleaned, each once; null when one is not one or there are too many. */
 function linkedProjectsOf(value: unknown): CoordinatorLinkedProject[] | null {
   if (!Array.isArray(value) || value.length > COORDINATOR_CAPS.looks_after) return null;

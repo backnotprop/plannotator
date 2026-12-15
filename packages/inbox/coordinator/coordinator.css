@@ -714,7 +714,7 @@
 /* Two bubbles (the person's pick, 2026-12-15, "B · Two bubbles"): the coordinator's and other agents' messages on the left,
    the person's on the right in a tint of the theme's colour. One side's messages in a row sit close, a change of speaker
    gets the larger gap, and nothing hidden adds to either. The bubble holds what was written (words, code, tables,
-   pictures, question cards); files, links to threads and delivery lines sit under it, on its side.
+   pictures); files, links to threads and delivery lines sit under it, on its side.
    `--co-side`: kept beside a bubble for its time and buttons, so they show on hover without moving anything. */
 .pn-inbox [data-co-chat] { --co-mine: color-mix(in srgb, var(--primary) 12%, var(--card)); --co-side: 146px; --co-near: 6px; --co-turn: 20px; }
 .pn-inbox.dark [data-co-chat], .dark .pn-inbox [data-co-chat] { --co-mine: color-mix(in srgb, var(--primary) 20%, var(--card)); }
@@ -725,14 +725,12 @@
 
 .pn-inbox [data-co-chat] .ib-message > .ib-msg { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; padding: 0; }
 .pn-inbox [data-co-chat] .ib-message > .ib-msg > * { min-width: 0; max-width: 100%; }
-.pn-inbox [data-co-chat] .ib-message .ib-body, .pn-inbox [data-co-chat] .ib-message .ib-held-words { min-width: 0; max-width: 100%; padding: 10px 16px; }
-.pn-inbox [data-co-chat] .ib-message[data-author="agent"] .ib-body { border-radius: 4px 20px 20px; background: var(--co-bubble); }
+.pn-inbox [data-co-chat] .ib-message .ib-msg > .ib-body, .pn-inbox [data-co-chat] .ib-message[data-author="person"] :is(.ib-body, .ib-held-words) { min-width: 0; max-width: 100%; padding: 10px 16px; }
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"] > .ib-msg > .ib-body { border-radius: 4px 20px 20px; background: var(--co-bubble); }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] :is(.ib-body, .ib-held-words) { border-radius: 20px 4px 20px 20px; background: var(--co-mine); }
 /* (A message that starts with no heading has an empty spacer first, ui's Viewer.) */
 .pn-inbox [data-co-chat] .ib-message .ib-body [data-print-region="article"] > :is(:first-child, .mt-4:empty:first-child + *) { margin-top: 0; }
 .pn-inbox [data-co-chat] .ib-message .ib-body [data-print-region="article"] > :last-child { margin-bottom: 0; }
-/* A card in a bubble stands on the chat's own ground, or it would not show. */
-.pn-inbox [data-co-chat] .ib-message .ib-body .question-block { background: var(--card); }
 /* In this chat the gallery owns the tile menu. Reserve its space beside the caption, clear of Add to reply. */
 .pn-inbox [data-co-chat] .ib-gallery:last-child { margin-bottom: 0; }
 .pn-inbox [data-co-chat] .ib-gal-cap { padding-inline-end: 44px; min-height: 38px; justify-content: center; }
@@ -769,7 +767,7 @@
   .ib-co-original button { padding-block: 9px; }
 }
 
-/* Words take the room they need, up to the limit. A part with a shape of its own (code, a table, a card, a picture, files)
+/* Words take the room they need, up to the limit. A part with a shape of its own (code, a table, a picture, files)
    gives the bubble its whole width at once, so it never widens as that part loads. */
 .pn-inbox [data-co-chat] .ib-message[data-author="agent"] { --co-max: calc(100% - var(--co-side)); --co-cols: fit-content(var(--co-max)) minmax(0, 1fr); }
 .pn-inbox [data-co-chat] .ib-message[data-author="agent"]:has(.ib-attachments, .ib-rvcard, .ib-msg :is(pre, table, iframe, video, audio, .question-block, [data-block-type="directive"], [data-block-type="html"], [data-block-type="math"], [data-block-type="alert"], [data-diagram-block], [data-print-region="article"] img)) {
@@ -780,7 +778,7 @@
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] { grid-template-columns: minmax(0, 1fr) fit-content(min(78%, 560px, calc(100% - var(--co-side)))); }
 .pn-inbox [data-co-chat] .ib-message[data-author="agent"]:not([data-co-reply]) > .ib-msg { width: var(--co-w, fit-content); max-width: var(--co-max); }
 .pn-inbox [data-co-chat] .ib-message[data-author="agent"] > .ib-msg > :not(.ib-body) { width: var(--co-w, auto); }
-.pn-inbox [data-co-chat] .ib-message[data-author="agent"] .ib-body:has(pre, table, iframe, video, audio, .question-block, [data-block-type="directive"], [data-block-type="html"], [data-block-type="math"], [data-block-type="alert"], [data-diagram-block], [data-print-region="article"] img) { width: 100%; }
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"] > .ib-msg > .ib-body:has(pre, table, iframe, video, audio, .question-block, [data-block-type="directive"], [data-block-type="html"], [data-block-type="math"], [data-block-type="alert"], [data-diagram-block], [data-print-region="article"] img) { width: 100%; }
 .pn-inbox [data-co-chat] .ib-message[data-co-reply] > :is(.ib-msg, .ib-fline) { grid-row: 1; }
 .pn-inbox [data-co-chat] .ib-message[data-co-reply] > .ib-msg { grid-column: 1; }
 .pn-inbox [data-co-chat] .ib-message[data-co-reply] > .ib-fline { grid-column: 2; justify-self: start; }
@@ -847,8 +845,28 @@
   /* Cards, code, tables and pictures take the phone's whole width. */
   .pn-inbox [data-co-chat] .ib-message { --co-side-wide: 0px; }
   .pn-inbox [data-co-chat] .ib-message[data-co-reply] { column-gap: 0; }
-  .pn-inbox [data-co-chat] .ib-message[data-author="agent"] .ib-body:has(pre, table, iframe, video, audio, .question-block, [data-block-type="directive"], [data-block-type="html"], [data-block-type="math"], [data-block-type="alert"], [data-diagram-block], [data-print-region="article"] img) { padding-inline: 12px; }
+  .pn-inbox [data-co-chat] .ib-message[data-author="agent"] > .ib-msg > .ib-body:has(pre, table, iframe, video, audio, .question-block, [data-block-type="directive"], [data-block-type="html"], [data-block-type="math"], [data-block-type="alert"], [data-diagram-block], [data-print-region="article"] img) { padding-inline: 12px; }
 }
+
+/* A decision uses the same column as the composer. Match the card's persistent
+   root, including an answered question or folded plan. Keep mixed Markdown in
+   reading order, with just the card's own border and no second inset. */
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"]:has(> .ib-msg :is([data-question-key], .ib-pc-slot, [data-action-group])) {
+  grid-template-columns: minmax(0, 1fr);
+  & > .ib-msg, & > .ib-msg > .ib-body { width: 100%; max-width: 100%; }
+  & > .ib-msg > .ib-body { padding: 0; background: var(--co-ask-fill, transparent); }
+  /* Touch already puts the controls below. Keep them clear of the choices
+     and any linked threads on desktop too, even in a narrow split view. */
+  @media (hover: hover) {
+    &[data-co-reply] > .ib-fline {
+      grid-column: 1; grid-row: 2; align-items: center; height: 32px; padding: 0; opacity: 1;
+    }
+    &[data-co-reply] > .ib-fline [data-full-when] { position: static; width: auto; height: auto; clip-path: none; }
+    &[data-co-reply] > .ib-co-under { grid-row: 3; }
+  }
+}
+/* Passed-up cards already occupy their own row below the speaker's words. */
+.pn-inbox [data-co-chat] :is(.ib-co-pu-card, .ib-co-pu-fold, .ib-co-pu-skipped) { max-width: none; }
 
 .ib-co-runfoot { margin-top: 22px; }
 .ib-co-runfoot > .ib-run { margin-top: 0; min-height: 26px; }

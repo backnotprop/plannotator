@@ -11,7 +11,9 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { InboxListRow, InboxListSection, InboxListGroupId } from '@plannotator/core/inbox-types';
 import { resetStorageBackend, setStorageBackend } from '@plannotator/ui/utils/storage';
 import { listGroups, refreshHeldRows, settleOwn } from './held';
-import { flatRows, LIST_VIEW_COOKIE, readListView, resetListViewForTests, writeListView, type ListPlaces } from './listView';
+import { flatRows, LIST_VIEW_COOKIE, readListView, resetListViewForTests, shippingPile, writeListView, type ListPlaces } from './listView';
+import { countWords } from './components/rowParts';
+import { doneBandWords } from './components/DoneEnd';
 
 function row(id: string, last_at: string, section: InboxListRow['section'], extra: Partial<InboxListRow> = {}): InboxListRow {
   return { thread_id: id, project: { id: 'prj_a', name: 'a' }, last_at, last_agent_at: last_at, last_author: 'agent', sent: null, section, ...extra } as InboxListRow;
@@ -100,6 +102,55 @@ describe('flatRows', () => {
     const settled = settleOwn(shown, latest);
     const places: ListPlaces = first.places;
     expect(ids(flatRows(settled, places, { epoch: 2, keep: null }).rows)[0]).toBe('new1');
+  });
+});
+
+describe('Ship it in List', () => {
+  const SHIP = { at: T(0), agent: { host: 'claude-code', session: 'ses_a' }, instruction_id: 'ship', stuck: null, shipped: null };
+  const done = { at: T(1), how: { kind: 'pulls' as const, merged: ['acme/harbor#1'], closed: [] } };
+  const asks = (open: number) => ({ open }) as InboxListRow['questions'];
+  const plain = (shipping: InboxListRow | null) =>
+    listGroups({ sections: groups({ new: [row('new', T(9), 'new', { unread: true })], quiet: [row('ended', T(2), 'quiet', { done, questions: asks(0) }), ...(shipping?.section === 'quiet' ? [shipping] : [])], waiting: shipping?.section === 'waiting' ? [shipping] : [] }) });
+  const world = (shipping: InboxListRow | null) => shippingPile(plain(shipping));
+  const band = (sections: readonly InboxListSection[], id: string) => sections.find((s) => s.id === id)?.threads.map((r) => r.thread_id);
+  const main = (sections: readonly InboxListSection[]) => ids(flatRows(sections, null, { epoch: 0, keep: null }).rows);
+  const shipping = (id: string, at: string) => row(id, at, 'quiet', { ship_it: SHIP, resolved_at: null });
+
+  test('a shipping thread leaves the main list for its own Shipping pile, between Snoozed and Done; the grouped view keeps it in Quiet', () => {
+    const sections = shippingPile(listGroups({ sections: groups({ new: [row('new', T(9), 'new', { unread: true })], quiet: [shipping('older', T(5)), shipping('ship', T(8))] }) }));
+    expect(main(sections)).toEqual(['new']);
+    expect(sections.map((s) => s.id).slice(-3)).toEqual(['snoozed', 'shipping', 'done']);
+    expect(band(sections, 'shipping')).toEqual(['ship', 'older']);
+    expect(countWords(shipping('ship', T(8)), Date.parse(T(9)))?.full).toBe('Shipping');
+    expect(band(listGroups({ sections: groups({ quiet: [shipping('ship', T(8))] }) }), 'quiet')).toEqual(['ship']);
+  });
+
+  test('its agent asks the person something, or says it is stuck: back in the main list, no pile', () => {
+    for (const asked of [row('ship', T(8), 'waiting', { ship_it: SHIP, questions: asks(1) }), row('ship', T(8), 'waiting', { ship_it: { ...SHIP, stuck: { at: T(7), text: 'Need a key.' } } })]) {
+      const sections = world(asked);
+      expect(main(sections)).toEqual(['new', 'ship']);
+      expect(band(sections, 'shipping')).toBeUndefined();
+    }
+  });
+
+  test('shipped: archived, so in no pile (the archive holds it), saying "Shipped"', () => {
+    const shipped = row('ship', T(8), 'quiet', { ship_it: { ...SHIP, shipped: { at: T(8), text: 'Merged.' } }, resolved_at: T(8) });
+    expect(band(world(shipped), 'shipping')).toBeUndefined();
+    expect(band(world(shipped), 'done')).toEqual(['ended']);
+    expect(countWords(shipped, Date.parse(T(9)))?.full).toBe('Shipped');
+  });
+
+  test('nothing shipping: no Shipping pile', () => {
+    expect(world(null).map((s) => s.id)).toEqual(plain(null).map((s) => s.id));
+    expect(band(world(null), 'shipping')).toBeUndefined();
+  });
+
+  test('the Done pile holds and counts only finished threads while something ships', () => {
+    const now = new Date(T(9));
+    const before = plain(null).find((s) => s.id === 'done')!;
+    const after = world(shipping('ship', T(8))).find((s) => s.id === 'done')!;
+    expect(after.threads.map((r) => r.thread_id)).toEqual(['ended']);
+    expect(doneBandWords(after.threads, true, now)).toBe(doneBandWords(before.threads, true, now));
   });
 });
 
