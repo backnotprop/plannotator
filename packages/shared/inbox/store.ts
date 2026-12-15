@@ -109,6 +109,7 @@ import {
   isInboxCoordinatorPick,
   isInboxCoordinatorReply,
   isInboxNote,
+  isInboxUndrawnNote,
   inboxSavedResume,
   inboxPersonAnsweredSince,
   isInboxActionReport,
@@ -2660,9 +2661,9 @@ export class InboxStore {
     if (!root || root.thread_id !== threadId || root.taken_back_at) return null;
     // The note carrying a 👍 is not a message of the thread as the person sees it.
     const messages = this.threadMessages(threadId).filter((m) => !isUnlistedNote(m));
-    // A Tidy note never moves the row: its time and author are the message before it. Nor does the Inbox's note that
-    // wakes a coordinator, which no window draws: its chat moves when someone writes in it, as any thread.
-    const last = [...messages].reverse().find((m) => !m.tidy && m.coordinator_note?.kind !== "watch") ?? root;
+    // A Tidy note never moves the row: its time and author are the message before it. Nor does a
+    // coordinator's note that no window draws: its chat moves when something new shows in it, as any thread.
+    const last = [...messages].reverse().find((m) => !m.tidy && !isInboxUndrawnNote(m)) ?? root;
     // The Inbox's own notes are not the person's reply: the last word is the last other message's.
     const lastWord = lastNonNote(messages) ?? root;
     const questions = messages.flatMap((m) => this.questionsOf(m.id));
@@ -3389,7 +3390,8 @@ export class InboxStore {
   /**
    * When the person marked the thread read, while that still holds: the
    * thread is open, and no message came after the Mark read except a
-   * set-aside note it sent. Null otherwise. Derived, so an agent's next
+   * set-aside note it sent or a note no window draws (`isInboxUndrawnNote`).
+   * Null otherwise. Derived, so an agent's next
    * message (or the person's reply) ends it without a write.
    */
   private readAt(root: InboxMessage, messages: readonly InboxMessage[] = this.threadMessages(root.id)): string | null {
@@ -3399,7 +3401,7 @@ export class InboxStore {
     const archiveSeq = this.archiveSeq(root.id);
     if (archiveSeq !== null && readSeq <= archiveSeq) return null;
     for (const message of messages) {
-      if ((message.set_aside || isUnlistedNote(message)) && message.author.kind === "person") continue;
+      if ((message.set_aside || isUnlistedNote(message) || isInboxUndrawnNote(message)) && message.author.kind === "person") continue;
       if ((this.messageSeq.get(message.id) ?? 0) > readSeq) return null;
     }
     return root.person_read_at ?? null;
