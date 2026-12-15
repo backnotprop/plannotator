@@ -305,6 +305,12 @@
   border-inline-start: 1px solid var(--ib-hair); font-size: var(--ib-fs-13, 13px);
 }
 .ib-co-dock[data-compact] { flex: 1; width: auto; border: 0; }
+/* Its resize edge (CoordinatorDockEdge.tsx) on its left: the width dragged, never past the chat's 480 px. */
+.pn-inbox .ib-co-dock:has(> .ib-co-edge) { position: relative; width: min(var(--co-threads-w, 480px), max(360px, 100% - 480px)); }
+.ib-co-dock > .ib-co-edge { position: absolute; top: 0; bottom: 0; left: 0; z-index: 5; display: flex; }
+/* The dock clips what overflows it: the hit area lies inside its left side. */
+.ib-co-edge .ib-handle-hit { left: 0; right: -10px; }
+.ib-co-edge .ib-handle-track { left: 0; right: -3px; pointer-events: none; }
 .ib-co-dock[hidden], .ib-co-panel[hidden] { display: none; }
 .pn-inbox [data-co-chat]:has(~ .ib-co-dock:is([data-compact], [data-co-wide]):not([hidden])) { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
 .ib-co-panel { display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }

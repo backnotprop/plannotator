@@ -40,6 +40,11 @@ export const EDGE_TIP_DELAY_MS = 600;
  * Inbox addition: the tip follows the cursor up and down only and sits on the
  * left, over the panel the edge resizes (the sidebar, the list), never over
  * the rows beside it; it waits 600 ms, and it closes when its edge goes away.
+ *
+ * Inbox addition: `side="right"` (a panel on the right, its edge on its left,
+ * as the resize hook's `side`): ArrowLeft widens it, ArrowRight narrows it,
+ * and the tip sits on the right, over that panel. The default, `left`, is the
+ * edge as it was.
  */
 export function CollapsibleEdge({
 	onCollapse,
@@ -49,6 +54,7 @@ export function CollapsibleEdge({
 	isDragging,
 	resize,
 	tipActions,
+	side = "left",
 	children,
 }: {
 	onCollapse?: () => void;
@@ -63,6 +69,8 @@ export function CollapsibleEdge({
 	resize: EdgeKeyboardResize;
 	/** Inbox addition: closes the tooltip from outside (the list's edge stays drawn, hidden, after its click hides the list). */
 	tipActions?: RefObject<Tooltip.Root.Actions | null>;
+	/** The side of the window the resized panel is on (the resize hook's `side`). Default `left`. */
+	side?: "left" | "right";
 	children: ReactNode;
 }) {
 	const own = useRef<Tooltip.Root.Actions | null>(null);
@@ -82,8 +90,11 @@ export function CollapsibleEdge({
 			return;
 		}
 		let target: number | undefined;
-		if (e.key === "ArrowRight") target = resize.value + KEYBOARD_STEP;
-		else if (e.key === "ArrowLeft") target = resize.value - KEYBOARD_STEP;
+		// The arrow moves the edge: toward its panel narrows it.
+		const wider = side === "right" ? "ArrowLeft" : "ArrowRight";
+		const narrower = side === "right" ? "ArrowRight" : "ArrowLeft";
+		if (e.key === wider) target = resize.value + KEYBOARD_STEP;
+		else if (e.key === narrower) target = resize.value - KEYBOARD_STEP;
 		else if (e.key === "Home") target = resize.min;
 		else if (e.key === "End") target = resize.max;
 		if (target === undefined) return;
@@ -115,7 +126,7 @@ export function CollapsibleEdge({
 				</Tooltip.Trigger>
 				{!isDragging && (
 					<Tooltip.Portal>
-						<Tooltip.Positioner side="left" sideOffset={14} className="ib-edge-tip-pos">
+						<Tooltip.Positioner side={side} sideOffset={14} className="ib-edge-tip-pos">
 							<Tooltip.Popup className="ib-edge-tip">
 								{onCollapse ? collapseTip : "Drag to resize"}
 							</Tooltip.Popup>

@@ -13,6 +13,7 @@ import { heldEntries, type CoordinatorLines } from './useCoordinatorLines';
 import type { ChatFileTabs, WorkerTarget } from './CoordinatorScreen';
 import { fileKindOf, type CoordinatorFileTab } from './coordinatorFiles';
 import { COORDINATOR_SPLIT } from './coordinatorRoom';
+import { CoordinatorDockEdge } from './CoordinatorDockEdge';
 
 const THREADS = 'threads';
 const FILE = 'file:';
@@ -162,8 +163,10 @@ export function CoordinatorTabs({ coordinator, thread, lines, host, target, show
   };
 
   return (
-    <div ref={dock} className="ib-co-dock" hidden={!visible} data-worker-active={viewing && (compact || workerFocus || chatOpen) || undefined} data-compact={compact || undefined}
+    <div ref={dock} id={`${prefix}-dock`} className="ib-co-dock" hidden={!visible} data-worker-active={viewing && (compact || workerFocus || chatOpen) || undefined} data-compact={compact || undefined}
       data-co-file={chatOpen ? 'chat' : fileOf ? 'worker' : undefined} data-co-wide={wide || undefined}>
+      {/* Its left edge resizes it beside the chat; a file's, full screen's and the narrow layout's widths stay the stylesheet's. */}
+      {!phone && !compact && !wide && !chatOpen && !fileOf && <CoordinatorDockEdge controls={`${prefix}-dock`} />}
       <nav ref={nav} className="ib-co-tabs" aria-label="Coordinator threads">
         {(compact || wide) && <button type="button" className="ib-co-btn" onClick={compact ? onBack : () => {
           onWide?.();
