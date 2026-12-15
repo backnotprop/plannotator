@@ -152,6 +152,35 @@ describe("the list's memo", () => {
     expect(JSON.stringify(rowOf().delivery)).not.toBe(waiting);
   });
 
+  for (const live of [false, true]) {
+    for (const action of ["take", "return"]) {
+      test(`an unrelated message preserves the correct delivery state after ${action}, ${live ? "with" : "without"} live sessions`, () => {
+        const dir = dataDir();
+        const store = InboxStore.open(dir);
+        if (live) store.setDeliveryPresence({ connection: () => null, askerLive: () => true });
+        const project = store.ensureProject({ name: "shop", root: join(dir, "shop") });
+        const { message } = store.startPersonThread({
+          project_id: project.id, body: "Check the invoice.", idempotency_key: "invoice",
+          to: { host: "codex", session: "ses_a" },
+        });
+        const listed = () => store.listRows().find(row => row.thread_id === message.id)?.delivery?.reason;
+        const direct = () => store.listRow(message.id)?.delivery?.reason;
+        const take = () => expect(store.handover.hand(message, "ses_a", "codex")).toBe(true);
+        const pending = direct();
+        expect(pending).not.toBe("handed");
+        if (action === "return") take();
+        expect(listed()).toBe(action === "take" ? pending : "handed");
+
+        if (action === "take") take();
+        else store.handover.giveBack(message.id, "ses_a");
+        const other = store.sendMessage({ project_id: project.id, author: agent("ses_b"), body: "Other work" });
+        expect(other.message.thread_id).not.toBe(message.id);
+        expect(direct()).toBe(action === "take" ? "handed" : pending);
+        expect(listed()).toBe(direct());
+      });
+    }
+  }
+
   test("filtered reads are never served from the whole list's memo", () => {
     const dir = dataDir();
     const store = InboxStore.open(dir);

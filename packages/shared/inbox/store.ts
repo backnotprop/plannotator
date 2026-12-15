@@ -1203,7 +1203,7 @@ export class InboxStore {
    * (`InboxDeliveryPresence`, keyed by the call): it is given again while nothing in the store changed and every
    * one of those calls still answers the same, so it is exactly what building it again would give.
    */
-  private rowsMemo: { dirty: Set<string>; changes: number; presence: InboxDeliveryPresence | null; calls: PresenceCalls; rows: InboxListRow[]; at: number; until: number } | null = null;
+  private rowsMemo: { dirty: Set<string>; changes: number; presence: InboxDeliveryPresence | null; handedVersion: number | null; calls: PresenceCalls; rows: InboxListRow[]; at: number; until: number } | null = null;
   /**
    * Each agent session's latest message id (by its first line's seq), kept as each message is first applied, in
    * the order the sessions first wrote: `latestAgentMessages` and `lastThreadsBySession` read it instead of every
@@ -3244,10 +3244,13 @@ export class InboxStore {
     if (filter.projectId || filter.session) return this.buildRows(filter);
     // Every thread: the last answer while nothing it read changed (`rowsMemo`). A copy of the list, the same rows.
     let memo = this.rowsMemo;
+    // Without live sessions, rowDelivery reads handoffs directly and recordingPresence cannot track them.
+    const presence = this.deliveryPresence;
+    const handedVersion = presence ? null : this.handover.handedVersion();
     const seen = new Map<string, unknown>();
     const now = this.now().getTime();
     // Before `at`: the clock was set back, and a tick that turned `queued` may be `sending` again.
-    if (memo && memo.changes === this.changes && memo.presence === this.deliveryPresence && now >= memo.at && now < memo.until) {
+    if (memo && memo.changes === this.changes && memo.presence === presence && memo.handedVersion === handedVersion && now >= memo.at && now < memo.until) {
       let same = true;
       for (const [key, { ask, answer }] of memo.calls) {
         const said = ask();
@@ -3260,7 +3263,6 @@ export class InboxStore {
       if (!same) memo = null;
       else if (!memo.dirty.size) return memo.rows.slice();
     } else memo = null;
-    const presence = this.deliveryPresence;
     // Keep checking every presence dependency of the retained rows, and
     // record dependencies introduced by the new messages as well.
     const calls: PresenceCalls = memo?.calls ?? new Map();
@@ -3285,7 +3287,7 @@ export class InboxStore {
     } else {
       rows = build();
     }
-    this.rowsMemo = { dirty: new Set(), changes, presence, calls, rows, at: this.now().getTime(), until: sendingEndsAt(rows) };
+    this.rowsMemo = { dirty: new Set(), changes, presence, handedVersion, calls, rows, at: this.now().getTime(), until: sendingEndsAt(rows) };
     return rows.slice();
   }
 
