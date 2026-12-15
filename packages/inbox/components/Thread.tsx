@@ -1446,7 +1446,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   const artifactsButtonRef = useRef<HTMLButtonElement>(null);
   const artifactsHeadingRef = useRef<HTMLHeadingElement>(null);
   const linksHeadingRef = useRef<HTMLHeadingElement>(null);
-  const artifactsBodyRef = useRef<HTMLDivElement>(null);
+  const focusArtifact = useRef<((key: string) => void) | null>(null);
   /** The tile last opened from the grid: focus comes back to it when its file or guide closes. */
   const artifactOpened = useRef<string | null>(null);
   const openFile = (attachment: Pick<InboxAttachmentState, 'id' | 'kind' | 'ref'>, version: 'current' | 'sent' = 'current', focus: string | null = null, view: FileView | null = null, set: string | null = null) => {
@@ -1840,7 +1840,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
     const frame = requestAnimationFrame(() => {
       const active = document.activeElement;
       if (active && active !== document.body && active.isConnected) return;
-      artifactsBodyRef.current?.querySelector<HTMLElement>(`[data-artifact-tile="${CSS.escape(key)}"]`)?.focus();
+      focusArtifact.current?.(key);
     });
     return () => cancelAnimationFrame(frame);
   }, [gridCovered, artifactsOn]);
@@ -5174,9 +5174,10 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
         </div>
       )}
       {artifactsOn && (
-        <div className="ib-pbody ib-artbody" ref={artifactsBodyRef} hidden={linksOn}>
+        <div className="ib-pbody ib-artbody" hidden={linksOn}>
           <ArtifactsView
             ref={artifactsHeadingRef}
+            focusTile={focusArtifact}
             threadId={thread.thread_id}
             artifacts={files === null ? null : artifactList}
             annotationCounts={countsByPath}
