@@ -50,13 +50,14 @@ export function replyTiles(message: InboxMessageWire, files: readonly InboxAttac
 const hasWords = (answer: QuestionAnswer | null | undefined) => !!(answer?.other || answer?.text || answer?.note);
 
 /**
- * Collapse a picked card with its reply, so confirmation cannot move the text below it. A card the person was writing
+ * Collapse a picked card as its reply leaves, so confirmation cannot move the text below it; until then (its answers
+ * still saving) every card takes words and picks as before, and they go with the Send. A card the person was writing
  * in (`SendDrawn.writing`) keeps its fields until the reply lands: what they type or dictate right after the press,
  * its first save still running or not, is saved as before.
  */
-export function previewPicks(message: InboxMessageWire, sends: readonly Pick<SendDrawn, 'message' | 'answers' | 'writing'>[]): InboxMessageWire {
+export function previewPicks(message: InboxMessageWire, sends: readonly Pick<SendDrawn, 'message' | 'answers' | 'writing' | 'leaving'>[]): InboxMessageWire {
   if (!message.questions?.length || !sends.length) return message;
-  const groups = sends.flatMap(send => send.answers.filter(group => group.messageId === message.id)
+  const groups = sends.filter(send => send.leaving).flatMap(send => send.answers.filter(group => group.messageId === message.id)
     .map(group => ({ group, id: send.message.id, writing: send.writing })));
   if (!groups.length) return message;
   return { ...message, questions: message.questions.map(q => {

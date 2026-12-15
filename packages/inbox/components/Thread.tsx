@@ -2906,7 +2906,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
     if (sending || voice.busy || voice.others.busyNow() || checkingEnded.current || (!planMark && sideCommand.wants(boxWords()) && (await sideCommand.take(boxWords())))) return;
     // This thread left and opened again while its Send is out: this press waits for that one. The box may hold the same
     // words (their draft): once they went, there is nothing more to send. Other words, or a first one that failed, go now.
-    const out = sendsDrawn.find((d) => !d.held && !d.listed && !d.went);
+    const out = sendsDrawn.find((d) => !d.held && !d.went);
     if (out) {
       const same = boxWords().trim() === out.words.trim();
       setSendingThread(thread.thread_id);

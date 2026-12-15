@@ -1076,3 +1076,17 @@ test.skipIf(!hasDom)('a pick whose note is open keeps the note after the press, 
   }
   expect(saved.get(FIRST)!.answer?.note).toBe('Until the spring.');
 });
+
+test.skipIf(!hasDom)('"Other…" begun after the press on a plain pick, the pick still saving: its words go with the Send', async () => {
+  gate = [];
+  const el = await render();
+  act(() => option(el, 'Pin it').click());
+  await until(() => gate!.length === 1, 'the pick on its way');
+  await sendWithWords(el);
+  type(el, 'both');
+  while (replies.length === 0 || gate!.length > 0) {
+    if (gate!.length > 0) await release();
+    await settle(20);
+  }
+  expect(replies[0]!.saved[FIRST]).toBe('both');
+});

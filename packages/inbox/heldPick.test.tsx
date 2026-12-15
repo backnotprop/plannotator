@@ -382,3 +382,52 @@ test.skipIf(!hasDom)('a held reply in "Only the questions" says what it waits fo
   await settle();
   expect([times(words), times('Will send when MacBook is back')]).toEqual([1, 0]);
 });
+
+/** The thread closed, and opened again. */
+async function closeAndOpen(outbox: OutboxView[]) {
+  act(() => root?.unmount());
+  host?.remove();
+  return render(outbox);
+}
+
+test.skipIf(!hasDom)('a held reply refused and dismissed elsewhere while its thread was closed does not stay looking sent', async () => {
+  changed = () => new Promise<void>(() => {});
+  const words = 'Ship the ledger fix.';
+  await replyHeld(words);
+  act(() => draw([{ ...held(replyKey), route: `messages/${M1}/reply`, words, thread: M1 }]));
+  await settle();
+  const el = await closeAndOpen([]);
+  for (let i = 0; i < 70 && el.querySelector('article[data-sending]'); i += 1) await act(async () => void (await new Promise((done) => setTimeout(done, 100))));
+  expect(el.querySelectorAll('article[data-sending]').length).toBe(0);
+}, 10_000);
+
+test.skipIf(!hasDom)('Send pressed again after leaving and coming back, on a linked computer still answering the first one: one reply', async () => {
+  const inner = globalThis.fetch;
+  let answer = () => {};
+  const out = new Promise<void>((done) => (answer = done));
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const response = inner(input, init);
+    if (String(input).endsWith('/reply')) await out;
+    return response;
+  }) as typeof fetch;
+  const words = 'Ship the ledger fix.';
+  await replyHeld(words);
+  // The held writes list it as soon as it is asked for, before its answer.
+  const entry = { ...held(replyKey, 'sending'), route: `messages/${M1}/reply`, words, thread: M1 };
+  act(() => draw([entry]));
+  await settle();
+  const el = await closeAndOpen([entry]);
+  await act(async () => ([...el.querySelectorAll('section.ib-pane .ib-pfoot button')].find((b) => b.textContent?.trim() === 'Reply') as HTMLButtonElement | undefined)?.click());
+  await settle();
+  const text = el.querySelector('textarea:not([data-question-other])') as HTMLTextAreaElement;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(text, words);
+    text.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await settle();
+  await act(async () => ([...el.querySelectorAll('section.ib-pane button')].find((b) => b.textContent?.trim() === 'Send') as HTMLButtonElement).click());
+  await settle();
+  answer();
+  for (let i = 0; i < 10; i += 1) await settle();
+  expect(replies).toBe(1);
+});

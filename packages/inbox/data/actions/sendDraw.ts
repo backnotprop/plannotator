@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { OutboxView } from '@plannotator/core/inbox-wire-models';
 import type { SentAnswerGroup } from '../../sentReply';
@@ -13,7 +13,9 @@ export interface SendDrawn {
   /** Answers the person was writing words in at the press, as `<message id>/<key>`: their cards stay open. */
   writing: ReadonlySet<string>;
   held?: OutboxView;
-  /** The window's held writes have listed it: from then on they alone say where it is, and gone from them means delivered. */
+  /** Its request is leaving, every answer saved: the cards it answers close. */
+  leaving?: boolean;
+  /** The window's held writes have listed it: from then on they alone say where it is. Gone from them: delivered, or refused and dismissed. */
   listed?: boolean;
   /** The reply's own id, once the Inbox answered the Send. */
   writtenId?: string;
@@ -64,6 +66,17 @@ export function useSendsDrawn(threadId: string, messages: readonly InboxMessageW
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `put` and `read` only name the client and the key
   }, [client, key, drawn, pending, outbox]);
 
+  // Gone from the held writes with no read that brings it: delivered, and the thread's read is close behind; or refused,
+  // and dismissed in another window while this thread was closed. It is not left looking sent.
+  const gone = pending.filter(d => d.listed && !outbox.some(entry => entry.key === d.key)).map(d => d.message.id).join(' ');
+  useEffect(() => {
+    if (!gone) return;
+    const ids = gone.split(' ');
+    const timer = setTimeout(() => put(read().filter(d => !ids.includes(d.message.id))), READ_MS);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- as above
+  }, [client, key, gone]);
+
   function drawSend(reply: Omit<SendDrawn, 'ended'>) {
     let end: (went: boolean) => void = () => {};
     const draw: SendDrawn = { ...reply, ended: new Promise<boolean>(done => (end = done)) };
@@ -82,11 +95,10 @@ export function useSendsDrawn(threadId: string, messages: readonly InboxMessageW
         if (read().some(d => d.message.id === draw.message.id)) setTimeout(() => update(all => all.filter(d => d.message.id !== draw.message.id || !!d.held)), READ_MS);
       },
       stopped: () => { end(false); update(all => all.filter(d => d.message.id !== draw.message.id)); },
-      // A retry can carry the earlier request's key.
+      // The request leaves now, with this key (a retry can carry the earlier one's).
       carries: (id: string) => {
-        if (id === draw.key) return;
-        retries.current.set(id, draw.key);
-        update(all => all.map(d => d.message.id === draw.message.id ? { ...d, key: id } : d));
+        if (id !== draw.key) retries.current.set(id, draw.key);
+        update(all => all.map(d => d.message.id === draw.message.id ? { ...d, key: id, leaving: true } : d));
       },
     };
   }

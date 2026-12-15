@@ -1,5 +1,5 @@
 /**
- * A Send draws its answers as sent at the press (pendingReply.ts). A card the person was writing in keeps its fields until
+ * A Send draws its answers as sent as its request leaves (pendingReply.ts). A card the person was writing in keeps its fields until
  * the reply lands, whatever the Inbox has saved of it so far: the words they type or dictate next are saved as before.
  */
 import { expect, test } from 'bun:test';
@@ -11,7 +11,7 @@ const M = 'msg_1';
 const agent = { kind: 'agent' as const, host: 'claude-code', session: 'ses_a', name: null };
 const answer = (key: string, rest: Partial<QuestionAnswer>): QuestionAnswer => ({ v: 1, key, kind: 'single', prompt: key, selected: [], ...rest }) as QuestionAnswer;
 
-/** The state each question's card is drawn in once Send is pressed. */
+/** The state each question's card is drawn in: once Send is pressed, and once the request leaves. */
 function statesAfterPress(saved: Record<string, QuestionAnswer | null>, unsaved: Record<string, QuestionAnswer>, noteOpen: string[] = []) {
   const questions = Object.entries(saved).map(([key, a], position) => ({ key, position, kind: 'single', prompt: key, state: a ? 'picked' : 'open', answer: a, message_id: M, revision: 1, sent_reply_id: null }) as unknown as InboxQuestion);
   const thread = {
@@ -20,15 +20,19 @@ function statesAfterPress(saved: Record<string, QuestionAnswer | null>, unsaved:
   } as unknown as InboxThread;
   const picks = new Map(Object.entries(unsaved).map(([key, a]) => [`${M}/${key}`, a]));
   const send = pendingReply(thread, '', picks, [], () => 'Claude Code', undefined, (at) => noteOpen.includes(at));
-  return Object.fromEntries(previewPicks(thread.messages[0]!, [send]).questions!.map((q) => [q.key, q.state]));
+  const states = (leaving: boolean) => Object.fromEntries(previewPicks(thread.messages[0]!, [{ ...send, leaving }]).questions!.map((q) => [q.key, q.state]));
+  return { pressed: states(false), left: states(true) };
 }
 
-test('a card with words in it stays open after the press, saved or not; a plain pick shows as sent', () => {
+test('every card stays open until the request leaves; then a plain pick shows as sent, and one with words in it stays open', () => {
   expect(
     statesAfterPress(
       { pick: answer('pick', { selected: ['A'] }), free: answer('free', { text: 'one' }), note: answer('note', { selected: ['A'], note: 'why' }), other: null, opened: answer('opened', { selected: ['A'] }), asked: null },
       { other: answer('other', { other: 'one' }) },
       [`${M}/opened`],
     ),
-  ).toEqual({ pick: 'sent', free: 'picked', note: 'picked', other: 'open', opened: 'picked', asked: 'open' });
+  ).toEqual({
+    pressed: { pick: 'picked', free: 'picked', note: 'picked', other: 'open', opened: 'picked', asked: 'open' },
+    left: { pick: 'sent', free: 'picked', note: 'picked', other: 'open', opened: 'picked', asked: 'open' },
+  });
 });
