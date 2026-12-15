@@ -210,8 +210,8 @@ async function render(t: InboxThread, landing: Landing = null, lookSeq = 4, coor
   await frames();
   return host;
 }
-const rerender = async (t: InboxThread, landing: Landing = null, lookSeq = 4) => {
-  act(() => root!.render(pane(t, landing, lookSeq)));
+const rerender = async (t: InboxThread, landing: Landing = null, lookSeq = 4, coordinatorChat = false) => {
+  act(() => root!.render(pane(t, landing, lookSeq, coordinatorChat)));
   await frames();
 };
 /** A link to a message of this thread, as the window hands it to the pane (`msg=` in the address). */
@@ -578,11 +578,15 @@ test.skipIf(!hasDom)('after another thread in the same pane, a jump in this one 
 
 test.skipIf(!hasDom)('Back from a coordinator reply jump restores the preview and keyboard focus', async () => {
   const chat = thread({ root: { author: { kind: 'person' } } });
+  for (const m of chat.messages) SHORT.add(m.id);
   const el = await render(chat, null, 4, true);
+  // A burst of arrivals is on screen at the destination, not there since the jump.
+  const burst = Array.from({ length: 12 }, (_, i) => message('msg_B' + i, 5 + i, 'Update ' + i));
+  await rerender({ ...chat, messages: [...chat.messages, ...burst] }, null, 4, true);
   scrollTo(columnEnd());
   const start = scrolled();
-  const quote = el.querySelector<HTMLButtonElement>('[data-message-article="msg_A4"] [data-sent-quote]')!;
-  act(() => { quote.focus(); quote.click(); });
+  const quote = el.querySelector<HTMLButtonElement>('[data-message-article="msg_B11"] [data-sent-quote]')!;
+  act(() => quote.click());
   await landed();
   expect(scrolled()).toBe(0);
   expect(pillSays()).toBe('down:Back');
