@@ -63,7 +63,7 @@ export function boatFleet(
 
   // Starts: all at once, none behind a number picked here. Once boat refuses one (429), all wait as long as it asks, and
   // until nothing waits, as many go at once as boat took in the window it refused: its own limit, learned, so a wait
-  // costs a refused call or two and not one per start held. In order; one tried again goes first.
+  // costs a few refused calls and not one per start held. In order; one tried again goes first.
   let notBefore = 0;
   const queue: (() => void)[] = [];
   let out = 0;

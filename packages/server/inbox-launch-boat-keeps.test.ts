@@ -659,6 +659,9 @@ test("24 agents on one folder in a storm (machines boat lost, work that comes la
   ]);
   await until("everyone's work is here", () => ids.every((id) => existsSync(join(t.here, `first-${id}.txt`)) && existsSync(join(t.here, `second-${id}.txt`))), 60_000);
   for (const id of ids) for (const turn of ["first", "second"]) expect(readFileSync(join(t.here, `${turn}-${id}.txt`), "utf8")).toBe(`${id}\n`);
+  // A file comes in a moment before its commit: all is in when nothing waits any more, and nothing is on its way.
+  const place = (id: string) => JSON.parse(readFileSync(join(t.root, "launch", id, "boat.json"), "utf8"));
+  await until("every commit is in", () => [...lost, ...late].every((id) => !existsSync(join(t.root, "launch", id, "boat-owed")) && t.landing.waiting(place(id)) === 0));
   // Each commit is here once, and the person's own file is as it was.
   const log = sh(t.here, "git log --format=%s").split("\n");
   expect(log.filter((line) => line.includes(".txt")).sort()).toEqual([...lost.map((id) => `first-${id}.txt`), ...lost.map((id) => `second-${id}.txt`)].sort());
