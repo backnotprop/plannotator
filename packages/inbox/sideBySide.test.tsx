@@ -187,7 +187,12 @@ const choice = () => document.cookie.split('; ').find((c) => c.startsWith(`${VIE
 const addressView = () => new URLSearchParams(window.location.hash.slice(1)).get('view');
 const toast = () => host!.querySelector<HTMLElement>('.ib-toast');
 const liveSaid = () => [...host!.querySelectorAll<HTMLElement>('[data-inbox-live]')].map((n) => n.textContent ?? '').join(' ');
-const sideButton = () => host!.querySelector<HTMLButtonElement>('.ib-vhead [data-view-side]');
+async function keepSide() {
+  await act(async () => host!.querySelector<HTMLButtonElement>('.ib-vhead [data-full-view-more]')!.click());
+  const side = document.querySelector<HTMLElement>('[data-view-side]')!;
+  expect(side.textContent).toBe('Always open side by side');
+  await act(async () => side.click());
+}
 const fullButton = () => host!.querySelector<HTMLButtonElement>('.ib-vhead [data-full-screen-toggle]');
 const escapeOnPane = async () => {
   const pane = view()!;
@@ -203,20 +208,15 @@ async function tileMenu(name: string): Promise<HTMLElement> {
 }
 const openAsItems = (menu: HTMLElement) => [...menu.querySelectorAll<HTMLElement>('[data-open-as]')].map((i) => `${i.getAttribute('data-open-as')}:${i.textContent?.trim()}`);
 
-test.skipIf(!hasDom)('the header switch: a press on its pressed half saves side by side, the frame unchanged; again, no toast; Full screen saves full screen; Undo puts the old choice and the view back', async () => {
+test.skipIf(!hasDom)('choosing side by side in More saves it, the frame unchanged; again, no toast; Full screen saves full screen; Undo puts the old choice and the view back', async () => {
   const el = await renderThread();
   await openTile('plan.md');
   expect(inFullScreen()).toBe(false);
   expect(choice()).toBeNull();
-  const group = el.querySelector('.ib-vhead [data-view-switch]')!;
-  expect(group.getAttribute('role')).toBe('group');
-  expect(sideButton()!.getAttribute('aria-pressed')).toBe('true');
-  expect(fullButton()!.getAttribute('aria-pressed')).toBe('false');
-  expect(sideButton()!.textContent).toBe('Side by side');
-  expect(fullButton()!.textContent).toBe('Full screen');
+  expect(el.querySelector('[data-view-switch]')).toBeNull();
+  expect(fullButton()!.getAttribute('aria-label')).toBe('Full screen');
 
-  // The pressed half: side by side becomes the choice, with the toast; the file stays where it is.
-  await act(async () => sideButton()!.click());
+  await keepSide();
   await until(() => toast() !== null, 'the side-by-side toast');
   expect(choice()).toBe('side');
   expect(inFullScreen()).toBe(false);
@@ -227,7 +227,7 @@ test.skipIf(!hasDom)('the header switch: a press on its pressed half saves side 
   await until(() => toast() === null, 'the toast gone');
 
   // Picking the view already remembered says nothing a second time.
-  await act(async () => sideButton()!.click());
+  await keepSide();
   await act(async () => {
     await new Promise((r) => setTimeout(r, 200));
   });
@@ -304,7 +304,7 @@ test.skipIf(!hasDom)("Escape's last rung goes back where full screen was opened 
   for (let i = 0; i < 4 && view() !== null; i++) await escapeOnPane();
   await until(() => view() === null, 'closed again');
 
-  // Beside the thread first, then the switch: Escape puts it back beside the thread, focus on Side by side.
+  // Beside the thread first, then the switch: Escape puts it back beside the thread, focus on Full screen.
   await openTile('plan.md');
   expect(inFullScreen()).toBe(false);
   await act(async () => fullButton()!.click());
@@ -313,7 +313,7 @@ test.skipIf(!hasDom)("Escape's last rung goes back where full screen was opened 
   for (let i = 0; i < 4 && inFullScreen(); i++) await escapeOnPane();
   await until(() => !inFullScreen() && view() !== null, 'beside the thread');
   expect(view()!.getAttribute('data-attachment-pane')).toBe(world.openIn.ids['plan.md']!);
-  await until(() => document.activeElement === sideButton(), 'focus on Side by side');
+  await until(() => document.activeElement === fullButton(), 'focus on Full screen');
   // The address carries it, so a reload keeps it beside; Escape itself saved nothing.
   expect(addressView()).toBe('side');
   expect(choice()).toBe(picked);

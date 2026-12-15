@@ -1069,7 +1069,8 @@ export function createInboxRelay(context: InboxRelayContext) {
         for (const id of sent.keys()) void pump(id);
         if (context.agents && mailbox) for (const id of context.agents.signalsFor(line)) void signal(id);
         // A message's first line, by seq (a later line for it can share its millisecond). Its questions are written in the same turn, so they are read after it (as is a permission prompt's end of a snooze).
-        if (line.kind !== "message" || line.record.author.kind !== "agent" || store.messageCursor(line.id) !== line.seq) return;
+        // A held alert (do-it.ts) pushes by the line that lets it go.
+        if (line.kind !== "message" || line.record.author.kind !== "agent" || !store.alertsOn(line)) return;
         const id = line.record.id;
         queueMicrotask(() => void pushFor(id));
       });

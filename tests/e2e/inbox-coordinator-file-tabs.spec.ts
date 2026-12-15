@@ -287,10 +287,22 @@ test('an HTML page from the chat opens in its tab, and Full screen and back leav
     await expect(viewer(page)).not.toHaveClass(/ib-full/);
     const strip = (await dock(page).locator('.ib-co-tabs').boundingBox())!;
     expect(Math.round((await viewer(page).boundingBox())!.y)).toBe(Math.round(strip.y + strip.height));
-    await viewer(page).getByRole('button', { name: 'Full screen' }).first().click();
-    await expect(viewer(page)).toHaveClass(/ib-full/);
-    await viewer(page).getByRole('button', { name: 'Side by side' }).first().click();
-    await expect(viewer(page)).not.toHaveClass(/ib-full/);
+    const tabs = dock(page).locator('.ib-co-tabs');
+    await expect(viewer(page).locator('.ib-vhead, .ib-vfoot')).toHaveCount(0);
+    await expect(tabs.locator('[data-html-annotate-toggle]')).toBeVisible();
+    await expect(tabs.locator('[data-annotations-sheet]')).toBeVisible();
+    await tabs.locator('[data-full-view-more]').click();
+    await page.locator('[data-file-list]').click();
+    const grid = viewer(page).getByRole('grid', { name: 'Files in this thread' });
+    await expect(grid).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(grid).toBeHidden();
+    await expect(tabs.locator('[data-full-view-more]')).toBeFocused();
+    const expand = tabs.locator('[data-co-wide-toggle]');
+    await expand.click();
+    await expect(expand).toHaveAttribute('aria-pressed', 'true');
+    await expand.click();
+    await expect(expand).toHaveAttribute('aria-pressed', 'false');
     await expect(page.locator('.ib-toast')).toHaveCount(0);
     await shots2(page, '6-chat-html-tab');
   } finally {
@@ -309,7 +321,8 @@ test('desktop Back skips closed chat and worker files, including a full-screen v
     const before = await length();
     await chatPane(page).locator('[data-attachment-name="landing.png"]').first().click();
     await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
-    await viewer(page).locator('[data-full-screen-toggle]').click();
+    await viewer(page).focus();
+    await page.keyboard.press('f');
     await expect(viewer(page)).toHaveClass(/ib-full/);
     await page.keyboard.press('Escape');
     await expect(viewer(page)).not.toHaveClass(/ib-full/);
@@ -396,7 +409,7 @@ test('one edge resizes over an iframe and holds across files, Threads, a worker 
   // The accessible separator sits on the zero-width border. Its child is the drag target.
   const handle = edge.locator('.ib-handle-hit');
   const file = viewer(page);
-  const comments = file.locator('[data-annotations-sheet]');
+  const comments = dock(page).locator('.ib-co-tabs [data-annotations-sheet]');
   const panel = file.locator('.ib-apanel');
   const open = async (name: string, content: string) => {
     await chatPane(page).locator(`[data-attachment-name="${name}"]`).first().click();
@@ -417,7 +430,7 @@ test('one edge resizes over an iframe and holds across files, Threads, a worker 
     await expect.poll(width).toBe(360);
     await expect(edge).toHaveAttribute('aria-valuenow', '360');
     await expect(panel).toBeHidden();
-    await file.getByRole('button', { name: /^More:/ }).click();
+    await dock(page).locator('.ib-co-tabs [data-full-view-more]').click();
     await expect(page.getByRole('menuitem', { name: /Download/ }).first()).toBeVisible();
     await page.keyboard.press('Escape');
     for (const [name, content] of [['landing.html', 'iframe'], ['landing.png', '.ib-imgstage img'], ['editor.webm', 'video'], ['layout.ts', '[data-code-view]'], ['outline.md', '.ib-docscroll']] as const) {
@@ -488,12 +501,12 @@ test('empty HTML comments start closed and can always be closed again beside a c
       const file = page.locator('[data-attachment-pane]');
       await expect(file.frameLocator('iframe').first().getByRole('heading')).toBeVisible();
       await expect(file).not.toHaveClass(/ib-full|ib-fold/);
-      const toggle = file.getByRole('button', { name: 'Comments, 0', exact: true });
+      const toggle = (place === 'coordinator' ? dock(page).locator('.ib-co-tabs') : file).getByRole('button', { name: 'Comments, 0', exact: true });
       const column = file.locator('.ib-apanel');
       await expect(toggle).toBeInViewport();
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
       await expect(column).toBeHidden();
-      await file.screenshot({ path: join(shots, `empty-${place}.png`) });
+      await (place === 'coordinator' ? dock(page) : file).screenshot({ path: join(shots, `empty-${place}.png`) });
       await toggle.click();
       await expect(column).toBeVisible();
       await expect(toggle).toHaveAttribute('aria-expanded', 'true');

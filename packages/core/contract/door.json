@@ -1756,6 +1756,22 @@
       "relay": true
     },
     {
+      "name": "GET decided",
+      "method": "GET",
+      "path": "decided",
+      "params": [],
+      "call": "getDecided",
+      "window": "/api/inbox/decided",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "GET coordinators",
       "method": "GET",
       "path": "coordinators",

@@ -508,6 +508,27 @@ describe("who saved each rule", () => {
   const BOB = { session: "ses-bob", host: "claude-code" };
   const who = (m: ReturnType<typeof machine>) => (m.list().saved_by ?? []).map(({ text, session, host }) => ({ text, session, host }));
 
+  test("undo keeps the original saver and another machine’s edits, even on retry", () => {
+    const a = machine("First.", { pi: "Pi only." });
+    const b = machine();
+    a.shared.save({ inbox: { rules: "First.\nShow a preview.", runtimes: { pi: { rules: "Pi only.\nShow a preview." } } } }, ADA);
+    settle({ a, b });
+    const original = a.list().saved_by![0]!;
+    a.shared.save({ inbox: { remove_rule: original.text } });
+    settle({ a, b });
+    expect(who(b)).toEqual([]);
+    b.type("First.\nAdded elsewhere.");
+    settle({ a, b });
+    const undo: InboxPromptsChange = { inbox: { restore_rule: { ...original, slots: ["shared", "pi"] } } };
+    a.shared.save(undo);
+    a.shared.save(undo);
+    settle({ a, b });
+    expect(a.rules()).toBe("First.\nAdded elsewhere.\nShow a preview.");
+    expect(b.rules()).toBe(a.rules());
+    expect(rulesOfConfig(a.config).runtimes.pi).toBe("Pi only.\nShow a preview.");
+    expect(b.list().saved_by).toEqual([original]);
+  });
+
   test("goes with the rule to the linked machine, moves with a replace, and leaves with the rule everywhere", () => {
     const a = machine("Be brief.");
     const b = machine();

@@ -160,3 +160,14 @@ test("the chat: last here is the later of the newest message they had seen and t
   // Never looked past their own message: their message is the last time known.
   expect(chatPersonOf(chat([message("msg_chat", 1, PERSON, "Where are we?", 20), message("msg_c1", 2, COORD, "Here.", 19)]))).toEqual({ last_here: at(20), last_wrote: at(20) });
 });
+
+test("list and show distinguish a merged phase from a finished thread", () => {
+  const states = (done: number, more: Partial<InboxListRow> = {}) => {
+    const t = held([], {}, { pulls: merged(1), steps_progress: { done, total: 8, doing: null, at: at(0) }, ...more });
+    return [listLineOf(t, NOW).state, showOf(t, NOW).state];
+  };
+  expect(states(4, { questions: { ...rowOf("msg_led").questions, open: 3, actions: 3 }, steps_waiting: true })).toEqual(["needs_person", "needs_person"]);
+  expect(states(6)).toEqual(["working", "working"]);
+  expect(states(4, { steps_waiting: true })).toEqual(["needs_person", "needs_person"]);
+  expect(states(8)).toEqual(["merged", "merged"]);
+});

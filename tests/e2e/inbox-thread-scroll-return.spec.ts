@@ -25,6 +25,7 @@
  * PNG frames of two returns land in PLANNOTATOR_SCROLL_RETURN_SHOTS when set.
  */
 
+import { chooseSideBySide } from './file-toolbar';
 import { devices, expect, test, webkit, type Browser, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -180,7 +181,7 @@ async function leave(p: Page, how: Return, narrow: boolean): Promise<void> {
       return;
     }
     // ‹ Inbox leads only beside the thread: Side by side first (a pick, forgotten again).
-    await p.locator('[data-full-view-bar]').getByRole('button', { name: 'Side by side' }).click();
+    await chooseSideBySide(p);
     await expect(pane(p)).not.toHaveClass(/ib-full/);
     await forgetFileViewChoice(p);
   }
