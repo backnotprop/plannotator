@@ -395,5 +395,6 @@
   "inbox-thread-picker.spec.ts": 4,
   "inbox-thread-picker-machines.spec.ts": 4,
   "inbox-desktop-strip.spec.ts": 10,
-  "inbox-question-paste.spec.ts": 6
+  "inbox-question-paste.spec.ts": 6,
+  "inbox-question-skip-now.spec.ts": 5
 }
