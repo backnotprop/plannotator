@@ -288,7 +288,9 @@ test('an attached HTML page in the file pane draws its message’s pictures and 
     await expect.poll(() => frame.locator('.grid img').evaluateAll((imgs) => imgs.filter((i) => (i as HTMLImageElement).src.startsWith('blob:') && (i as HTMLImageElement).naturalWidth > 0).length), { timeout: 30_000 }).toBe(names.length);
     await frame.getByLabel('Pick 2', { exact: true }).click();
     await frame.getByLabel('Pick 5', { exact: true }).click();
-    await frame.getByRole('button', { name: 'Send picks' }).click();
+    // The viewer's floating bar sits over the page's top right: the person sends with the keyboard.
+    await frame.getByRole('button', { name: 'Send picks' }).focus();
+    await page.keyboard.press('Enter');
     await expect.poll(async () => (await agentPicks(agent, sent.thread_id as string)).picked, { timeout: 15_000 }).toEqual([names[1], names[4]]);
     await agent.close().catch(() => {});
   } finally {
@@ -324,6 +326,8 @@ test('the example, for the owner: picks made, the row sent, the row opened, at 1
         const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, deviceScaleFactor: 2 });
         const page = await context.newPage();
         await page.goto(`${world.url}#thread=${world.thread}`);
+        // Earlier rows push the gallery up the thread: its page mounts once it is near the screen.
+        await page.locator(`[data-message-id="${world.gallery}"]`).first().scrollIntoViewIfNeeded();
         const frame = await galleryFrame(page, world.gallery);
         await expect.poll(async () => (await drawn(frame)).blob, { timeout: 30_000 }).toBeGreaterThan(3);
         for (const n of [2, 5, 6]) await frame.getByLabel(`Pick ${n}`, { exact: true }).click();

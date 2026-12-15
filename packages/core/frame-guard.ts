@@ -558,11 +558,32 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
           return;
         }
       };
+      // A page that scrolls itself (Full screen, the file pane): its own viewport is what the person sees, so the
+      // pictures within a screen of it come in, also those an observer reported nothing for (WebKit, a frame that
+      // opened in a dialog). A page as tall as its frame (an html block) has only the observer.
+      var sweeping = false;
+      var sweep = function() {
+        sweeping = false;
+        var root = doc.documentElement;
+        var high = window.innerHeight;
+        if (!root || known === null || !(high > 0) || root.scrollHeight <= high + 1) return;
+        var all = docQueryAll(doc, 'img');
+        for (var i = 0; i < all.length; i++) {
+          var r = weakGet(recs, all[i]);
+          if (!r || r.asked || r.done || !known[r.name]) continue;
+          var box = rectOf(all[i]);
+          if (box.bottom > -high && box.top < 2 * high) ask(r);
+        }
+      };
+      var sweepSoon = function() { if (!sweeping) { sweeping = true; later(sweep, 60); } };
+      listen(window, 'scroll', sweepSoon, true);
+      listen(window, 'resize', sweepSoon, true);
       var place = function(r) {
         var f = known[r.name];
         if (!f) { release(r); return; }
         show(r, boxFor(f));
         if (io) io.observe(r.img); else ask(r);
+        sweepSoon();
       };
       var claim = function(img) {
         var raw = attr(img, 'src');
