@@ -60,7 +60,7 @@ export function TotPicker({ coordinator, name, anchor, shown, touch, finger }: {
             initialFocus={finger ? false : () => items.current[COORDINATOR_TOTS.indexOf(entry)] ?? true}
             finalFocus={false}
             // Drawn inside the face, which sits in the sidebar entry's or the header's button: React hands the popup's
-            // events up to them through the portal, and a choice must neither open the chat nor its recap.
+            // events up to them through the portal, and a choice must not open the chat.
             onClick={(e) => e.stopPropagation()}
             onPointerDown={(e) => e.stopPropagation()}
             onKeyDown={(e) => e.stopPropagation()}

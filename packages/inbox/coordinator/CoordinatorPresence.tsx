@@ -19,7 +19,7 @@ import { useAgentFace } from '../agents/agentFaces';
 import { TOT_ART } from './totman';
 import { automaticTot, pickedTot, type CoordinatorTot } from '../../shared/inbox/coordinator-tot';
 import { coordinatorName, coordinatorOfChat, useCoordinators } from './coordinatorStore';
-import { dropTotPicker, openTotPicker, useTotPicker, type TotPlace } from './totPick';
+import { closeTotPickerOn, dropTotPicker, openTotPicker, useTotPicker, type TotPlace } from './totPick';
 import { useHoldPress } from '../holdPress';
 import { TotPicker } from './TotPicker';
 import { usePhone } from '../phone';
@@ -176,13 +176,15 @@ export function CoordinatorTitle({ coordinator, thread }: { coordinator: InboxCo
   const chat = coordinator.thread_id;
   // A finger held on it opens the Tot picker on its face (the agents' face picker's long press).
   const hold = useHoldPress(true, () => openTotPicker(chat, 'head', document.querySelector<HTMLElement>(`section.ib-pane[data-thread-id="${CSS.escape(chat)}"] [data-thread-more]`), true));
-  // The picker's own clicks come through here too (React's portal): only one on the header itself ends the hold.
-  const endHold = (e: MouseEvent<HTMLElement>) => {
-    if (e.currentTarget.contains(e.target as Node) && hold.swallowClick()) e.stopPropagation();
+  // The click that ends the hold does nothing; a later tap on the header closes the open picker. The picker's own
+  // clicks come through here too (React's portal): only one on the header itself counts.
+  const press = (e: MouseEvent<HTMLElement>) => {
+    if (!e.currentTarget.contains(e.target as Node)) return;
+    if (hold.swallowClick() || closeTotPickerOn(chat)) e.stopPropagation();
   };
   // Its least room on a phone (headFit.ts): the face and about eight letters, so a 360 px bar keeps every button.
   return (
-    <div className="ib-co-head" data-co-head="" data-fit-subject="100" data-tot-hold="" {...hold.props} onClickCapture={endHold}>
+    <div className="ib-co-head" data-co-head="" data-fit-subject="100" data-tot-hold="" {...hold.props} onClickCapture={press}>
       <CoordinatorFace chat={chat} host={chatAgentHost(coordinator, thread.messages[0])} name={name} size={30} checking={checkingNow(coordinator, now)} status place="head" />
       <span className="ib-co-head-name" dir="auto">{name}</span>
     </div>

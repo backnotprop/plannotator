@@ -284,17 +284,13 @@ test("3. From Studio's window, Laptop's chat replies through the threads' box, a
   await shot('03-laptop-chat-from-studio-reply-and-tot');
   await page.reload();
   await expect(page.locator(`[data-coordinator-nav="${coordinator}"] .ib-co-face`)).toHaveAttribute('data-co-tot', 'night-owl', { timeout: 20_000 });
-  // Its lines about a thread, and its words in that thread, carry the Tot too.
+  // Its words in a worker's thread carry the Tot too.
   const told = await fetch(`${base(laptop)}/api/inbox/coordinator`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: { host: 'claude-code', session: CHAT_SESSION }, verb: 'tell', thread: workers[0], text: 'Ask Bob Tully about the three entries today.' }) });
   expect(told.status, await told.clone().text()).toBe(200);
-  await chatPane.locator(`[data-co-row="${workers[0]}"]`).click();
-  const mark = chatPane.locator('[data-co-who="coordinator"] [data-co-tot="night-owl"] img').first();
-  await expect(mark).toBeVisible({ timeout: 20_000 });
-  await shot('03b-its-tot-in-a-peek');
   await page.goto(`${studio.url}#thread=${workers[0]}`);
   const words = page.locator(`section.ib-pane[data-thread-id="${workers[0]}"] .ib-message`).filter({ hasText: 'Ask Bob Tully about the three entries today.' });
   await expect(words.locator('[data-co-tot="night-owl"] img')).toBeVisible({ timeout: 20_000 });
-  await shot('03c-its-tot-on-its-words-in-a-thread');
+  await shot('03b-its-tot-on-its-words-in-a-thread');
 });
 
 test("4. Ended on Laptop: Studio's window unfolds the rows by itself", async () => {

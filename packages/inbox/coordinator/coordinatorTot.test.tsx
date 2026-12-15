@@ -324,3 +324,20 @@ test.skipIf(!hasDom)("a Tot saved, and the read its change brings, work out no c
   expect(host.querySelector<HTMLElement>('i')!.dataset.tot).toBe('artist');
   expect(reads).toBe(0);
 });
+
+test.skipIf(!hasDom)('a tap on the header closes the picker a hold on it opened; the lift that ended the hold does not', async () => {
+  const { CoordinatorTitle } = await import('./CoordinatorPresence');
+  const { HOLD_MS } = await import('../holdPress');
+  store.setCoordinatorsForTest(true, [record()]);
+  const thread = { thread_id: CHAT, messages: [] } as unknown as Parameters<typeof CoordinatorTitle>[0]['thread'];
+  const host = await render(<CoordinatorTitle coordinator={record()} thread={thread} />);
+  const name = host.querySelector('[data-co-head] .ib-co-head-name')!;
+  const touch = (type: string) => act(async () => void name.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'touch', button: 0 })));
+  await touch('pointerdown');
+  await act(() => new Promise((resolve) => setTimeout(resolve, HOLD_MS + 50)));
+  await until(() => radios().length);
+  for (const type of ['pointerup', 'click']) await touch(type);
+  expect(radios()).toHaveLength(12);
+  for (const type of ['pointerdown', 'pointerup', 'click']) await touch(type);
+  expect(radios()).toHaveLength(0);
+});
