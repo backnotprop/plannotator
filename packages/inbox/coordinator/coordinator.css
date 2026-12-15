@@ -248,6 +248,9 @@
   display: flex; align-items: center; gap: 8px; width: 100%; max-width: 640px; min-height: 40px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 10px;
   background: var(--card); color: var(--foreground); font: inherit; font-size: var(--ib-fs-13, 13px); text-align: left; cursor: pointer;
 }
+.ib-co-pu-skipped { display: flex; align-items: center; gap: 10px; max-width: 640px; }
+.ib-co-pu-skipped .ib-co-pu-fold { flex: 1 1 auto; min-width: 0; }
+.ib-co-pu-skipped .ib-co-link { flex: none; font-size: var(--ib-fs-13, 13px); }
 .ib-co-pu-fold:hover { background: var(--muted); }
 .ib-co-pu-fold .ib-mk { flex: none; transform: scale(0.82); }
 .ib-co-pu-q { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -255,7 +258,7 @@
 .ib-co-pu-at { flex: none; margin-left: auto; color: var(--muted-foreground); white-space: nowrap; }
 .ib-co-pu-chev { flex: none; color: var(--muted-foreground); }
 @media (max-width: 640px) {
-  .ib-co-pu-fold { min-height: 44px; }
+  .ib-co-pu-fold, .ib-co-pu-skipped .ib-co-link { min-height: 44px; }
   .pn-inbox .ib-co-pu-foot .ib-btn { min-height: 44px; }
 }
 

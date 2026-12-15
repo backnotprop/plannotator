@@ -83,7 +83,7 @@ async function world(workers: number, options: { readMs?: (index: number) => num
       const messageId = write[1]!;
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       try {
-        if (write[2] === 'picks') return Response.json({ questions: store.savePicks(messageId, body.questions as never) });
+        if (write[2] === 'picks') return Response.json({ questions: store.savePicks(messageId, body.questions as never, { unsentOnly: body.unsent_only === true, skipNow: body.skip_now === true }) });
         replies.push({ messageId, body });
         if (refuse.has(messageId)) return new Response('{}', { status: 502 });
         const result = store.sendReply(messageId, body as never);
@@ -272,4 +272,31 @@ test.skipIf(!hasDom)("a pick sent from another device folds the card here, thoug
   expect(w.count()).toBeNull();
   expect(w.card(0)).toBeNull();
   expect(document.querySelector('[data-co-passed-up-fold] b')?.textContent).toBe('Yes');
+});
+
+test.skipIf(!hasDom)('Skip closes a passed-up question at once, as on any card: out of the count, nothing for the Send, and Undo opens it again', async () => {
+  const w = await world(2, { chatAsks: false });
+  await w.open();
+  await until(() => w.card(0) && w.count() === 'Only questions, 2 open');
+  const skip = [...w.card(0)!.querySelectorAll('button')].find((b) => b.textContent === 'Skip')!;
+  await act(async () => (skip.focus(), skip.click()));
+  await until(() => w.state(0).state === 'sent' && w.count() === 'Only questions, 1 open');
+  expect(w.state(0)).toMatchObject({ state: 'sent', answer: { skipped: true }, sent_reply_id: null });
+  expect(w.count()).toBe('Only questions, 1 open');
+  expect(w.card(0)).toBeNull();
+  expect((document.activeElement as HTMLElement).dataset.coPassedUpFold).toBeTruthy();
+  expect(w.send().disabled).toBe(true);
+  expect(w.replies).toEqual([]);
+
+  const undo = document.querySelector<HTMLButtonElement>('[data-co-passed-up-undo]')!;
+  await act(async () => (undo.focus(), undo.click()));
+  await until(() => w.state(0).state === 'open' && w.card(0) && w.count() === 'Only questions, 2 open');
+  expect(w.state(0)).toMatchObject({ state: 'open', answer: null });
+  expect(w.card(0)!.contains(document.activeElement)).toBe(true);
+  expect(w.count()).toBe('Only questions, 2 open');
+  await w.pick(0, 1);
+  await until(() => w.state(0).state === 'picked' && !w.send().disabled);
+  await act(async () => w.send().click());
+  await until(() => w.state(0).state === 'sent');
+  expect(w.state(0)).toMatchObject({ state: 'sent', answer: { selected: ['No'] } });
 });

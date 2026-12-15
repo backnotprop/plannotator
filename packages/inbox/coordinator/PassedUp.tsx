@@ -45,7 +45,8 @@ function useWorkerThread(item: PassedUpItem, lastAt: string | null) {
   const parts = item.kind === 'question' ? questionParts(item.id) : null;
   const q = parts ? thread?.messages.find((m) => m.id === parts.message)?.questions?.find((x) => x.key === parts.key) : undefined;
   // A Send leaves the revision a pick made, so the state is compared too; a copy newer than what was said is left alone.
-  const behind = item.now
+  const saving = usePassedUpAnswersHere().saving(item.id);
+  const behind = saving ? false : item.now
     ? !!now && (q && item.now.revision !== undefined && q.revision !== item.now.revision ? q.revision < item.now.revision : now.state !== item.now.state)
     : first.current !== moved;
   useEffect(() => {
@@ -93,8 +94,9 @@ function Who({ message, item, line, onOpen }: { message: InboxMessageWire; item:
   );
 }
 
-function Folded({ message, item, answer, at, onOpen, foldRef }: { message: InboxMessageWire; item: PassedUpItem; answer: string; at: string | null; onOpen: Open; foldRef: { current: HTMLButtonElement | null } }) {
-  return (
+function Folded({ message, item, answer, at, skipped, onUndo, onOpen, foldRef }: { message: InboxMessageWire; item: PassedUpItem; answer: string; at: string | null; skipped: InboxQuestion | null; onUndo: () => void; onOpen: Open; foldRef: { current: HTMLButtonElement | null } }) {
+  const here = usePassedUpAnswersHere();
+  const fold = (
     <button type="button" ref={foldRef} className="ib-co-pu-fold" data-co-passed-up-fold={item.id} onClick={() => onOpen(item.thread_id)} {...linkHandlers(item.thread_id)}>
       <HostMark host={message.author.kind === 'agent' ? message.author.host : null} />
       <span className="ib-co-pu-q" dir="auto">
@@ -108,6 +110,15 @@ function Folded({ message, item, answer, at, onOpen, foldRef }: { message: Inbox
         ›
       </span>
     </button>
+  );
+  if (!skipped) return fold;
+  return (
+    <div className="ib-co-pu-skipped">
+      {fold}
+      <button type="button" className="ib-co-link" data-co-passed-up-undo="" onClick={() => (onUndo(), here.reopen(skipped))}>
+        Undo
+      </button>
+    </div>
   );
 }
 
@@ -136,7 +147,12 @@ function QuestionCard({ message, q, thread, line, onSent }: { message: InboxMess
         repo={thread.project.repo ?? null}
         readOnly={sending}
         answers={answers}
-        onPick={(key, next) => key === q.key && here.change(q, next)}
+        onPick={(key, next) => {
+          if (key !== q.key) return;
+          // Skip folds the card at the press: focus goes to its line.
+          if (next?.skipped) onSent();
+          here.change(q, next);
+        }}
         footerFor={() => null}
         onOpenAttachment={() => {}}
       />
@@ -190,7 +206,7 @@ type View =
   | { kind: 'failed' }
   | { kind: 'gone' }
   | { kind: 'waiting'; thread: InboxThread; message: InboxMessageWire; q: InboxQuestion | null }
-  | { kind: 'folded'; message: InboxMessageWire; answer: string; at: string | null };
+  | { kind: 'folded'; message: InboxMessageWire; answer: string; at: string | null; /** Skipped on its card, its agent not told: Undo opens it again. */ skipped: InboxQuestion | null };
 
 function viewOf(item: PassedUpItem, thread: InboxThread | null, failed: boolean): View {
   if (!thread) return failed ? { kind: 'failed' } : { kind: 'loading' };
@@ -200,11 +216,11 @@ function viewOf(item: PassedUpItem, thread: InboxThread | null, failed: boolean)
   const q = parts ? (message?.questions ?? []).find((x) => x.key === parts.key) ?? null : null;
   if (now.state === 'gone' || !message || (item.kind === 'question' && !q)) return { kind: 'gone' };
   if (now.state === 'waiting') return { kind: 'waiting', thread, message, q };
-  if (q) return { kind: 'folded', message, answer: questionAnswer(q), at: questionAt(q, thread) };
+  if (q) return { kind: 'folded', message, answer: questionAnswer(q), at: questionAt(q, thread), skipped: q.state === 'sent' && q.answer?.skipped && !q.sent_reply_id && !q.stopped ? q : null };
   const plan = inboxPlanStates(thread.messages, isInboxNote).get(item.id);
   const inWords = plan?.state === 'open' && plan.replied;
   const answer = now.state === 'replaced' ? 'Replaced' : inWords ? 'Answered in a reply' : plan?.state === 'sent_back' ? 'Sent back' : 'Started';
-  return { kind: 'folded', message, answer, at: planReplyAt(thread, item.id, inWords) };
+  return { kind: 'folded', message, answer, at: planReplyAt(thread, item.id, inWords), skipped: null };
 }
 
 /** A worker's permission prompt: the thread's own card, answered at its press. */
@@ -226,7 +242,7 @@ export function PassedUpView({ item, line, onOpen }: { item: PassedUpItem; line:
   const hadFocus = useRef(false);
   const folded = view.kind === 'folded';
   useEffect(() => {
-    if (folded && hadFocus.current) foldRef.current?.focus();
+    if (hadFocus.current) (folded ? foldRef.current : boxRef.current?.querySelector<HTMLElement>('[data-question-control]'))?.focus();
     hadFocus.current = false;
   }, [folded]);
   // In "Only the questions" an answered card leaves the open part: focus stays in the view, not on the page. Before
@@ -273,7 +289,7 @@ export function PassedUpView({ item, line, onOpen }: { item: PassedUpItem; line:
     case 'folded':
       return (
         <div ref={boxRef} className="ib-co-pu" data-co-passed-up={item.id} data-co-passed-up-state="folded" {...marks}>
-          <Folded message={view.message} item={item} answer={view.answer} at={view.at} onOpen={onOpen} foldRef={foldRef} />
+          <Folded message={view.message} item={item} answer={view.answer} at={view.at} skipped={view.skipped} onUndo={noteFocus} onOpen={onOpen} foldRef={foldRef} />
         </div>
       );
     case 'waiting':
