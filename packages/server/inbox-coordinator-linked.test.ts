@@ -358,8 +358,9 @@ describe("a coordinator's agents on a linked computer", () => {
       const heard = command(here, { verb: "wait", thread, on: "asked", timeout: "1m" });
       // Open before the question: one already read when a wait begins is not news to it.
       await Bun.sleep(300);
+      // No recommendation: with one its agent could settle it alone, and its alert waits a minute first (do-it.ts).
       const asked = (words: string) =>
-        mcp(there, { body: `:::question\n${words}\n\n- [ ] Up\n- [ ] Even\n\nRecommended: Even\n:::`, reply_to: thread, project_path: there.project.root, agent_session: session, agent_host: "claude-code" });
+        mcp(there, { body: `:::question\n${words}\n\n- [ ] Up\n- [ ] Even\n:::`, reply_to: thread, project_path: there.project.root, agent_session: session, agent_host: "claude-code" });
       expect(await asked("Round up or to even?")).toContain("asking 1 question");
       expect((await heard).json).toMatchObject({ event: "asked", thread });
 
