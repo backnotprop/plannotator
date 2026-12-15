@@ -14,9 +14,11 @@
  * - 20 s with no byte on the event stream (the door sends a heartbeat every
  *   15 s) is a dead line, even when TCP says nothing (rule 16).
  * - Its list only moves forward: one fetch in flight at a time, and a list
- *   older (by cursor) than the one held is dropped (rule 5, finding F5). A read
- *   that fails while the line is up is tried again (250 ms doubling to 30 s):
- *   its event came once, and a quiet machine sends no other.
+ *   older (by cursor) than the one held is dropped (rule 5, finding F5). Each
+ *   read names the list held and gets what changed since (inbox-list-delta.ts);
+ *   an older Inbox, a restarted one or a change that does not fit: the whole list.
+ *   A read that fails while the line is up is tried again (250 ms doubling to
+ *   30 s): its event came once, and a quiet machine sends no other.
  * - Records replayed after a reconnect are a resync, not news: they carry
  *   `live: false`, so no notification is raised for them (rule 21).
  * - The outbox is sent when the stream says hello and after any request that
@@ -24,6 +26,7 @@
  */
 
 import { inboxTagColoursRead, isInboxId, isInboxInitiativeRecord, isInboxTagLook, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxTagColours } from "@plannotator/core/inbox-types";
+import { applyInboxListDelta, type InboxListDeltaModel, type InboxListDelta } from "@plannotator/core/inbox-list-delta";
 import { inboxPeerAgentsGroup } from "./inbox-agents-list";
 import { inboxPeerSessionNames } from "./inbox-session-names";
 import type { InboxLinkRecord } from "./inbox-links";
@@ -66,7 +69,7 @@ export interface PeerLinkTimings {
   fileIdleMs: number;
   /** A held answer's file whose try failed: its first pause before the next (doubled each time, up to `backoffMaxMs`). */
   fileRetryMinMs: number;
-  /** How long `deliveries` frames gather before one read of the list: each read is the whole list. */
+  /** How long `deliveries` frames gather before one read of the list: each read builds the whole list there. */
   deliveriesMs: number;
 }
 
@@ -263,8 +266,15 @@ export class PeerLink {
   private running = false;
   private stream: AbortController | null = null;
   private wake: (() => void) | null = null;
+  // Keep the accepted wire model for deltas. PeerList has already flattened sections
+  // and applied local machine ids, so it cannot serve as the base.
+  private listBase: (InboxListDeltaModel & Json) | null = null;
   private listing: Promise<boolean> | null = null;
   private listAgain = false;
+  /** Its whole list passed the size limit with its version on it: asked for without one until the next hello. */
+  private listPlain = false;
+  private lastStepRead = -Infinity;
+  private stepTimer: ReturnType<typeof setTimeout> | null = null;
   /** A list read failed with the line up: the next try, and how long after it the one after that waits. */
   private listRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private listRetryDelay = 0;
@@ -339,6 +349,8 @@ export class PeerLink {
 
   stop(): void {
     this.running = false;
+    if (this.stepTimer) clearTimeout(this.stepTimer);
+    this.stepTimer = null;
     this.stream?.abort();
     this.wake?.();
     if (this.flushTimer) clearTimeout(this.flushTimer);
@@ -529,6 +541,7 @@ export class PeerLink {
             if (this.cursor === null) this.cursor = helloCursor;
             wasOnline = true;
             this.upSince = Date.now();
+            this.listPlain = false;
             this.setState("online");
             void this.refreshList().then(() => this.refreshCards());
             // A file that failed while the line was down goes now, not after its pause.
@@ -540,7 +553,8 @@ export class PeerLink {
             this.cursor = Math.max(this.cursor ?? 0, seq);
             const record = JSON.parse(parsed.data) as Json;
             this.options.onRecord({ machine: this.id, seq, live: helloCursor !== null && seq > helloCursor, record });
-            this.refreshList();
+            if (record?.kind === "steps") this.stepsChanged();
+            else void this.refreshList();
             if (record?.kind === "card" || record?.kind === "initiative") void this.refreshCards();
           } else if (parsed.event === "status") {
             // Its update's state, as its own windows hear it. An ending that needs no restart ends this press here.
@@ -591,6 +605,21 @@ export class PeerLink {
 
   // ── The list: one fetch at a time, never backwards (rule 5). ──
 
+  // Every record reaches the open checklist immediately. For the sidebar and
+  // Grid, read the first step immediately too, then collect a burst for one
+  // window record pause. A continuous stream must still make progress.
+  private stepsChanged(): void {
+    if (this.stepTimer) return;
+    const read = () => {
+      this.stepTimer = null;
+      this.lastStepRead = performance.now();
+      void this.refreshList();
+    };
+    const remaining = 80 - (performance.now() - this.lastStepRead);
+    if (remaining <= 0) read();
+    else this.stepTimer = setTimeout(read, remaining);
+  }
+
   /** Reads its list, then tells the windows; when that read failed and is tried again, they are told again once one is taken. */
   private listThen(event: string, tell: (refreshed: boolean) => void): void {
     void this.refreshList().then((refreshed) => {
@@ -612,6 +641,9 @@ export class PeerLink {
 
   /** True when the last read of this run was taken (a failed read, or one older than the list held, is not). */
   refreshList(): Promise<boolean> {
+    // A message, a mark or a reconnect already pays for the pending step.
+    if (this.stepTimer) clearTimeout(this.stepTimer);
+    this.stepTimer = null;
     if (this.listing) {
       this.listAgain = true;
       return this.listing;
@@ -629,7 +661,12 @@ export class PeerLink {
         try {
           // `grid=1` only while Grid or the coordinator is on here: that machine adds Grid's fields to its rows only then.
           const gridFields = this.options.gridOn?.() === true || this.options.coordinatorOn?.() === true;
-          const response = await this.options.transport.request("threads", gridFields ? "?grid=1" : "", { method: "GET", headers: this.auth(), signal: AbortSignal.timeout(this.t.requestMs) });
+          const base = this.listBase;
+          // Not `apart=1`, as a window asks: agents past the first 40 would come back in another order after a change,
+          // and what they are sorted by is not sent. Its agents come whole when one of them moved, else not at all.
+          const query = `?${gridFields ? "grid=1&" : ""}same=1&since=${encodeURIComponent(base?.list_version ?? "")}`;
+          const plain = this.listPlain;
+          const response = await this.options.transport.request("threads", plain ? (gridFields ? "?grid=1" : "") : query, { method: "GET", headers: this.auth(), signal: AbortSignal.timeout(this.t.requestMs) });
           if (!response.ok) {
             void response.body?.cancel().catch(() => {});
             continue;
@@ -638,11 +675,30 @@ export class PeerLink {
           if (text === null) {
             // The same list would come again: the next event asks for it, not a retry.
             failed = false;
-            this.listTooLarge();
+            // The version itself can be what takes it past the limit: once more without one, as an older Inbox asks.
+            if (!plain) {
+              this.listPlain = true;
+              this.listBase = null;
+              this.listAgain = true;
+            } else this.listTooLarge();
             continue;
           }
-          accepted = this.acceptList(JSON.parse(text) as Json, asked);
+          const wire = JSON.parse(text) as Json;
+          let model = wire;
+          if (wire.delta) {
+            const delta: InboxListDelta = wire.delta;
+            const full = base && delta.since === base.list_version ? applyInboxListDelta(base, { ...wire, delta }) : null;
+            if (!full) {
+              // Try once without a version. Never replace the visible list with a partial one.
+              this.listBase = null;
+              if (base) this.listAgain = true;
+              continue;
+            }
+            model = full;
+          }
+          accepted = this.acceptList(model, asked);
           failed = false;
+          if (accepted) this.listBase = typeof model.list_version === "string" ? model as InboxListDeltaModel & Json : null;
         } catch {
           // The stream's own failure handling marks the line.
         }
