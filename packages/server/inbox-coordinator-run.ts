@@ -107,6 +107,10 @@ export interface CoordinatorRunDeps {
   linkedHolder?: (root: InboxMessage) => Promise<{ name: string | null; computer: string; away: boolean } | null>;
   /** Whether New message offers the agent now (its host's `offered()`): a COORDINATOR_WHEN_OFFERED kind is started only then. Absent: never. */
   offered?: (agent: string) => boolean;
+  /** This Inbox's id. Worker choices are relative to the computer that runs each agent. */
+  selfId?: () => string;
+  /** The person's local runtime for this agent, when the coordinator must not use boat. */
+  localStartIn?: (agent: string) => InboxStartInPlace | "inbox";
   /** Whether `place` can run the agent (inbox-launch-start-in.ts `startInTakes` of its host). Absent: never, so a start goes where the setting says. */
   startsIn?: (place: InboxStartInPlace | "boat", agent: string) => boolean;
   /** Whether boat is linked on this computer now (Settings → Cloud agents). Absent: never. */
@@ -184,6 +188,23 @@ const hostAgentName = (host: string) => (Object.hasOwn(INBOX_HOST_NAMES, host) ?
 /** How many threads it opened (a start, or a send to an agent already running) are still open, from the record. */
 export const coordinatorStartsOf = (c: InboxCoordinator) => ({ open: c.managed.filter((m) => m.how !== "adopted" && isLiveEntry(m)).length });
 
+/** Conductor has its own cloud choice. Other workers are selected separately on each computer. */
+function workerAllowed(c: InboxCoordinator, machine: string | undefined, agent: string): boolean {
+  const { workers, cloud } = coordinatorSettings(c);
+  if (agent === "conductor") return !cloud || cloud.providers.includes("conductor");
+  return !workers || workers.some((w) => w.machine === machine && w.agent === agent);
+}
+
+/** Shared by `start` and `person`. Only an explicit worker selection supplies a fallback after the chat agent. */
+export function coordinatorWorkerDefault(c: InboxCoordinator, machine: string | undefined, chat: string | null, offered: (agent: string) => boolean): string | null {
+  const { starts_with, workers } = coordinatorSettings(c);
+  const selected = (agent: string | null) => agent && workerAllowed(c, machine, agent) ? agent : null;
+  const usual = coordinatorStartsWithNow(selected(starts_with), selected(chat), offered);
+  if (usual || !workers) return usual;
+  const startable = coordinatorStartAgents(offered);
+  return workers.find((w) => w.machine === machine && w.agent !== "conductor" && startable.includes(w.agent))?.agent ?? null;
+}
+
 export function createCoordinatorRun(deps: CoordinatorRunDeps) {
   const noteOf = (c: InboxCoordinator, kind: "start" | "send" | "tell") => ({ coordinator: c.id, name: coordinatorNoteName(c), host: deps.threadOwner(c.thread_id)?.host ?? null, kind });
   const real = (folder: string) => (deps.realFolder ?? realOrNull)(folder);
@@ -219,8 +240,16 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     return place && deps.startsIn?.(place, agent) === true ? { start_in: place } : {};
   };
   /** `--in boat`: on a boat machine, refused with why (the agent, or boat not linked). Absent: `ownStartIn`. */
-  const askedStartIn = (ask: CoordinatorRunAsk, c: InboxCoordinator, agent: string): { start_in?: InboxStartInPlace | "boat" } => {
-    if (ask.in === undefined) return ownStartIn(c, agent);
+  const askedStartIn = (ask: CoordinatorRunAsk, c: InboxCoordinator, agent: string): { start_in?: InboxStartInPlace | "boat" | "inbox" } => {
+    // A linked owner sends "local" when its coordinator may not use boat. We choose the runtime here.
+    const local = deps.fromLinked && ask.in === "local";
+    if (ask.in === undefined || local) {
+      const own = ownStartIn(c, agent);
+      // An absent start_in also falls back to boat if the agent is unavailable locally. Make the local choice explicit.
+      if ((local || coordinatorSettings(c).cloud?.providers.includes("boat") === false) && (!own.start_in || own.start_in === "boat"))
+        return { start_in: deps.localStartIn?.(agent) ?? "inbox" };
+      return own;
+    }
     if (ask.in.trim().toLowerCase() !== "boat") throw bad("in", "boat, or leave it out to start it where agents start now.");
     if (deps.startsIn?.("boat", agent) !== true) throw new InboxError("agent_unavailable", `${INBOX_HOST_NAMES[agent as keyof typeof INBOX_HOST_NAMES] ?? agent} can't run on boat. Start it without --in, or pick an agent that runs there: claude-code or codex.`);
     if (deps.boatLinked?.() !== true) throw new InboxError("boat_not_linked", "boat isn't linked on this computer, so nothing was started. Ask the person to link their boat account in the Inbox: Settings → Cloud agents. Or start it without --in.");
@@ -372,15 +401,16 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
   };
 
   /** A start on a linked computer: its own Inbox checks and starts it there; this one holds the thread. */
-  const startLinked = async (ask: CoordinatorRunAsk, c: InboxCoordinator, session: string, agent: string) => {
-    const machine = machineNamed(ask.computer!);
+  const startLinked = async (ask: CoordinatorRunAsk, c: InboxCoordinator, session: string, agent: string, machine: { id: string; name: string }) => {
     // With a list of projects, only that computer's ticked ones: it checks the start against them itself (`only`).
     const only = coordinatorSettings(c).looks_after === "all" ? undefined : coordinatorLinked(coordinatorSettings(c)).filter((one) => one.machine === machine.id).map((one) => one.project);
     if (only?.length === 0) throw looksAfterError(looksNames(c), machine.name);
     const t = deps.now();
     const from = deps.newestChatMessage(c.thread_id, session);
     const { verb, name, body, project, folder, model, effort } = ask;
-    const asked = deps.linked!.ask(machine.id, { op: "run", coordinator: who(c), verb, agent, name, body, project, folder, model, effort, in: ask.in, only, idempotency_key: `coordinator-${c.id}-${t}-${++sends}` });
+    // A previous Inbox refuses an unfamiliar place instead of silently starting on boat.
+    const place = ask.in ?? (coordinatorSettings(c).cloud?.providers.includes("boat") === false ? "local" : undefined);
+    const asked = deps.linked!.ask(machine.id, { op: "run", coordinator: who(c), verb, agent, name, body, project, folder, model, effort, in: place, only, idempotency_key: `coordinator-${c.id}-${t}-${++sends}` });
     const answer = await asked.catch((error) => {
       // No answer: it may have started, and is then taken on as that computer says so.
       if (error instanceof InboxError && error.code === "machine_offline") deps.linked!.look(c.id, machine.id);
@@ -424,8 +454,8 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
         try {
           const { projects: list, agents: kinds } = await deps.linked!.ask(m.id, { op: "projects" });
           const there = (Array.isArray(list) ? list : []).filter((p): p is { id: string; name: string; folder: string } => !!p && [p.id, p.name, p.folder].every((v) => typeof v === "string")).filter((p) => all || ticked.some((one) => one.machine === m.id && one.project === p.id));
-          const agents = (Array.isArray(kinds) ? kinds : []).filter((k): k is string => typeof k === "string");
-          const head = agents.length ? `On ${m.name} (start there with --computer ${ghostQuoted(m.name)}; it takes ${agents.join(", ")}):` : `On ${m.name} (starting agents is off there):`;
+          const agents = (Array.isArray(kinds) ? kinds : []).filter((k): k is string => typeof k === "string" && workerAllowed(c, m.id, k));
+          const head = agents.length ? `On ${m.name} (start there with --computer ${ghostQuoted(m.name)}; it takes ${agents.join(", ")}):` : `On ${m.name} (no workers available there):`;
           return { lines: [head, ...there.map((p) => `${p.name} · ${p.id} · ${p.folder}`)], computer: { name: m.name, id: m.id, agents, projects: there } };
         } catch (error) {
           const why = error instanceof InboxError && error.code === "machine_needs_update" ? error.message : `${m.name} is away now, so its projects are not listed.`;
@@ -446,12 +476,21 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
   const start = async (ask: CoordinatorRunAsk, c: InboxCoordinator, session: string) => {
     // The fixed kinds, and Antigravity only while New message offers it (unless its off switch is set): read per start.
     const offered = (kind: string) => deps.offered?.(kind) === true;
-    const startable = coordinatorStartAgents(offered);
-    // No --agent: what `person` names (the chat's agent is the host of the chat's owner now, as the page's Agent row shows).
-    const agent = ask.agent ?? coordinatorStartsWithNow(coordinatorSettings(c).starts_with, deps.threadOwner(c.thread_id)?.host ?? null, offered) ?? undefined;
+    const there = ask.computer !== undefined ? machineNamed(ask.computer) : null;
+    const machine = there?.id ?? deps.selfId?.();
+    const startable = coordinatorStartAgents(offered).filter((kind) => workerAllowed(c, machine, kind));
+    // A linked computer checks its own offers. A kind selected there need not also be offered here.
+    const available = (kind: string) => !!(there && c.settings?.workers) || startable.includes(kind);
+    const agent = ask.agent ?? coordinatorWorkerDefault(c, machine, deps.threadOwner(c.thread_id)?.host ?? null, available);
+    if (agent && !workerAllowed(c, machine, agent)) throw new InboxError("agent_unavailable", "The person did not select this worker on that computer. Choose a worker from this coordinator’s settings.");
+    if (!agent && !startable.length) throw new InboxError("agent_unavailable", "No worker is selected on that computer for this coordinator.");
     if (!agent) throw bad("agent", `which agent to start: ${startable.join(", ")}.`);
-    // A linked computer offers its own agents, and says so itself.
-    if (ask.computer !== undefined) return startLinked(ask, c, session, agent);
+    if (ask.in?.trim().toLowerCase() === "boat" && coordinatorSettings(c).cloud?.providers.includes("boat") === false)
+      throw new InboxError("agent_unavailable", "The person turned off boat for this coordinator. Start the worker without --in.");
+    if (there) {
+      if (ask.in === "local") throw bad("in", "boat, or leave it out to start it where agents start now.");
+      return startLinked(ask, c, session, agent, there);
+    }
     if (!startable.includes(agent)) throw bad("agent", `one of ${startable.join(", ")}.`);
     if ((ask.project === undefined) === (ask.folder === undefined)) throw bad("project", "a project (--project) or a folder (--folder), one of them.");
     const name = cleanLine(ask.name, COORDINATOR_RUN_LIMITS.name);

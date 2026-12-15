@@ -272,6 +272,45 @@ describe("a coordinator's agents on a linked computer", () => {
   const pairs = () => [[all[0]!, all[1]!], [all[1]!, all[0]!]] as [Machine, Machine][];
   const words = (m: Machine) => m.fake.wakes().length;
 
+  test("welcome lists workers from the coordinator's own computer first, seen from either window", async () => {
+    const path = "/api/inbox/coordinators/projects";
+    for (const [here, there] of pairs()) {
+      const computers = await waitFor("both computers' workers", async () => {
+        const list = (await getJson(here, path)).computers as Json[];
+        return list.length === 2 && list.every((one) => one.workers && !one.workersPending) ? list : null;
+      });
+      expect(computers.map((c) => c.machine)).toEqual([here.id, there.id]);
+      for (const one of computers) {
+        expect(one.workers).toContainEqual({ agent: "claude-code", name: expect.any(String) });
+      }
+      const remote = (await getJson(there, path + "?machine=" + here.id)).computers as Json[];
+      expect(remote.map((c) => [c.machine, c.self === true, c.workers])).toEqual([[here.id, false, computers[0]!.workers], [there.id, true, computers[1]!.workers]]);
+    }
+  }, 60_000);
+
+  test("welcome choices allow a worker only on its selected computer and block boat from both windows", async () => {
+    for (const [here, there] of pairs()) {
+      const save = async (settings: Json) => {
+        const { serverSession } = await getJson(here, "/api/inbox/health");
+        expect((await post(here, `/api/inbox/coordinators/${here.coordinator}/settings`, { serverSession, settings }, true)).status).toBe(200);
+      };
+      const start = (extra: Json) => command(here, { verb: "start", agent: "claude-code", project: here.project.id, name: "Welcome choice", body: "Check.", ...extra });
+      const thereOnly = { computer: there.name, project: there.project.id };
+      const workers = [{ machine: there.id, agent: "claude-code" }];
+      await save({ workers, cloud: { providers: [], rule: "" } });
+      try {
+        expect((await start({})).code).toBe("agent_unavailable");
+        expect((await start({ ...thereOnly, agent: "codex" })).code).toBe("agent_unavailable");
+        expect((await start({ ...thereOnly, in: "boat" })).code).toBe("agent_unavailable");
+        expect((await command(here, { verb: "projects" })).json.computers[0].agents).toEqual(["claude-code"]);
+        // The selected worker reaches its computer and uses that Inbox's own trust check.
+        expect((await start({ ...thereOnly, project: there.untrusted.id })).code).toBe("folder_untrusted");
+      } finally {
+        await save({ workers: null, cloud: null });
+      }
+    }
+  }, 60_000);
+
   test("it starts an agent there, reads it, tells, stops, restarts and closes it; nothing starts here", async () => {
     for (const [here, there] of pairs()) {
       const listed = await command(here, { verb: "projects" });
@@ -439,6 +478,31 @@ describe("a coordinator's agents on a linked computer", () => {
     }
   }, 180_000);
 
+  test("a plan's limit its agents there are near is one line here, with the computer's name", async () => {
+    const resets = new Date(Date.now() + 2 * 3_600_000).toISOString();
+    for (const [here, there] of pairs()) {
+      const sessions: string[] = [];
+      for (const name of ["Limit one", "Limit two"]) {
+        const { thread } = (await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name, body: "Go." })).json;
+        sessions.push((await waitFor("its agent", async () => ((await getJson(there, `/api/inbox/threads/${thread}`)).thread.messages as Json[]).find((m) => m.author.kind === "agent")?.author.session as string | undefined))!);
+      }
+      // As Plannotator's mod says it with each poll.
+      const poll = (session: string) =>
+        fetch(`${base(there)}/api/inbox/bridge/poll`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${registry(there.w).token}` },
+          body: JSON.stringify({ session, host: "claude-code", waitMs: 0, plan_limits: [{ window: "five_hour", used_percent: 83, resets_at: resets }] }),
+        });
+      expect((await Promise.all(sessions.map(poll))).map((r) => r.status)).toEqual([200, 200]);
+      const told = await waitFor("the limit, read here", async () => {
+        const { text } = await command(here, { verb: "inbox", kind: "limit" });
+        return text.includes("2 of your agents run on it") ? text : null;
+      });
+      expect(told).toContain(`Claude limit on ${there.name}, 5 hours: 83% used, back`);
+      expect((await command(here, { verb: "inbox", kind: "limit", state: "open" })).json.matched).toBe(1);
+    }
+  }, 120_000);
+
   test("limited to certain projects, it starts agents in the ones ticked there, and nowhere else there", async () => {
     for (const [here, there] of pairs()) {
       const press = async (settings: Json) => {
@@ -503,6 +567,8 @@ describe("a coordinator's agents on a linked computer", () => {
       const thread = (await command(here, { verb: "start", agent: "claude-code", ...(here === there ? {} : { computer: there.name }), project: there.project.id, name: here === there ? "Switched off here" : "Switched off", body: "Go." })).json.thread as string;
       await waitFor("its first answer", async () => ((await getJson(there, `/api/inbox/threads/${thread}`)).thread.messages as Json[]).some((m) => m.author.kind === "agent"));
       await launch(false);
+      const computers = (await getJson(here, "/api/inbox/coordinators/projects")).computers as Json[];
+      expect(computers.filter((c) => c.launchOff).map((c) => [c.machine, c.workers])).toEqual([[there.id, []]]);
       // Running there already: words reach it, and start nothing.
       const told = words(there);
       expect((await command(here, { verb: "tell", thread, text: "While you run." })).status).toBe(200);

@@ -236,6 +236,12 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
     const others = pages.filter((p) => p !== page);
     await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([3, 3, 3]);
 
+    // Passing up and then folding a question keeps both edges on the chat column.
+    const checkWidth = async (p: Page, selector: string) => {
+      const gap = await card(p, a).locator(selector).evaluate(el => el.closest('[data-co-passed-up]')!.clientWidth - el.getBoundingClientRect().width);
+      expect(Math.abs(gap), selector).toBeLessThanOrEqual(1);
+    };
+    for (const p of pages) await checkWidth(p, '.question-block');
     await choice(page, a, 'Yes, ship it').click();
     await choice(page, b, 'No, next week').click();
     await page.locator(`article[data-message-article="${r.own.message}"] label[data-question-option]`, { hasText: 'Thursday' }).first().click();
@@ -267,6 +273,7 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
     expect(replies[0]!.body).toContain('Yes, ship it');
     await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([0, 0, 0]);
     for (const p of pages) await expect(card(p, a)).toHaveAttribute('data-co-passed-up-state', 'folded', { timeout: 15_000 });
+    for (const p of pages) await checkWidth(p, '[data-co-passed-up-fold]');
     await shot(w.far, `2-${from}-cleared-on-studio`);
     // The coordinator's own list says the same.
     expect(await r.verb({ verb: 'person', thread: a.thread })).toContain('answered');

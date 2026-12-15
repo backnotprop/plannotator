@@ -210,6 +210,7 @@
     "./inbox/coordinator-item-rows": "./inbox/coordinator-item-rows.ts",
     "./inbox/coordinator-item-words": "./inbox/coordinator-item-words.ts",
     "./inbox/coordinator-pages": "./inbox/coordinator-pages.ts",
+    "./inbox/coordinator-limits": "./inbox/coordinator-limits.ts",
     "./inbox/coordinator-inbox-prefs": "./inbox/coordinator-inbox-prefs.ts",
     "./inbox/coordinator-items": "./inbox/coordinator-items.ts",
     "./inbox/coordinator-view": "./inbox/coordinator-view.ts",

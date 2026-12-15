@@ -248,7 +248,7 @@ import {
   type InboxCardPr,
   type InboxCardWire,
 } from "@plannotator/core/inbox-types";
-import { isInboxStepsRecord, normalizeInboxSteps, sameInboxSteps, type InboxSteps } from "@plannotator/core/inbox-types";
+import { inboxStepsAddress, isInboxStepsRecord, normalizeInboxSteps, sameInboxSteps, type InboxSteps } from "@plannotator/core/inbox-types";
 import {
   INBOX_THREAD_PULLS_MAX,
   isInboxThreadPullRecord,
@@ -2499,7 +2499,7 @@ export class InboxStore {
     const answered = new Set<string>();
     for (const member of this.threadMessages(message.thread_id)) {
       if (!isUnlistedNote(member)) messages += 1;
-      if (session && member.author.kind === "agent" && member.author.session === session) latest = member;
+      if (session && member.author.kind === "agent" && member.author.session === session && !member.author.subagent) latest = member;
       const ids = this.messageQuestions.get(member.id);
       if (!ids) continue;
       const closed = this.closedByArchive(member);
@@ -2515,7 +2515,9 @@ export class InboxStore {
     }
     const own = (id: string | null | undefined) => {
       const target = id ? this.messages.get(id) : undefined;
-      return target && latest && target.id !== latest.id && target.author.kind === "agent" && target.author.session === session ? target : null;
+      if (target?.author.kind !== "agent" || target.author.session !== session) return null;
+      // The session never saw what its subagent wrote: named even as the latest.
+      return target.author.subagent || (latest && target.id !== latest.id) ? target : null;
     };
     const found = (message.reask?.length ?? 0) > 0 ? null : (own(message.reply_to) ?? (answered.size === 1 ? own([...answered][0]) : null));
     // A reply that quotes this very message says so in its own words (approval "inbox-reply-quote"): not twice.
@@ -2526,7 +2528,7 @@ export class InboxStore {
       open_questions,
       open_actions,
       ...(latest ? { last_agent_at: latest.created_at } : {}),
-      ...(target ? { replying_to: { id: target.id, at: target.created_at, ...inboxWakeQuote(target.body, this.questionRecords(target.id)) } } : {}),
+      ...(target ? { replying_to: { id: target.id, at: target.created_at, ...inboxWakeQuote(target.body, this.questionRecords(target.id)), ...(target.author.kind === "agent" && target.author.subagent ? { subagent: target.author.subagent } : {}) } } : {}),
       ...(stillOpen ? { still_open_line: stillOpen.line, still_open_at: stillOpen.at } : {}),
     };
   }
@@ -10315,8 +10317,17 @@ export class InboxStore {
     return id ? (this.stepsById.get(id) ?? null) : null;
   }
 
-  /** A thread's lists that hold steps, one per agent session, the latest first. */
+  /** A thread's lists that hold steps, one per agent session, the latest first; its subagents' own are `subagentSteps`. */
   threadSteps(threadId: string): InboxSteps[] {
+    return this.stepsIn(threadId).filter((record) => !record.agent.subagent);
+  }
+
+  /** The lists a thread's subagents keep of their own (inbox-subagents.md): never their session's, nor judged as one. */
+  subagentSteps(threadId: string): InboxSteps[] {
+    return this.stepsIn(threadId).filter((record) => !!record.agent.subagent);
+  }
+
+  private stepsIn(threadId: string): InboxSteps[] {
     const root = this.messages.get(threadId)?.thread_id ?? threadId;
     const out: InboxSteps[] = [];
     for (const id of this.stepsIdsByThread.get(root) ?? []) {
@@ -10353,11 +10364,11 @@ export class InboxStore {
     return false;
   }
 
-  /** Every list that holds steps, in threads that still exist (Tidy reads them). */
+  /** Every session's list that holds steps, in threads that still exist (Tidy reads them). */
   allSteps(): InboxSteps[] {
     const out: InboxSteps[] = [];
     for (const record of this.stepsById.values()) {
-      if (record.steps.length > 0 && this.messages.get(record.thread_id)?.thread_id === record.thread_id) out.push(record);
+      if (record.steps.length > 0 && !record.agent.subagent && this.messages.get(record.thread_id)?.thread_id === record.thread_id) out.push(record);
     }
     return out;
   }
@@ -10380,7 +10391,7 @@ export class InboxStore {
     if (!message) throw new InboxError("thread_not_found", `No thread or message ${input.thread_id}.`, { field: "thread_id" });
     const root = this.messages.get(message.thread_id);
     if (!root) throw new InboxError("thread_not_found", `No thread ${message.thread_id}.`, { field: "thread_id" });
-    const session = agent.session.trim();
+    const session = inboxStepsAddress(agent)!;
     const previous = this.stepsOf(root.id, session);
     const at = this.now().toISOString();
     const checked = normalizeInboxSteps(input.steps, previous?.steps ?? [], at);
@@ -10392,7 +10403,7 @@ export class InboxStore {
       id: previous?.id ?? inboxId("stp"),
       project_id: root.project_id,
       thread_id: root.id,
-      agent: { kind: "agent", host: agent.host, session, name: agent.name },
+      agent: { kind: "agent", host: agent.host, session, name: agent.name, ...(agent.subagent ? { subagent: agent.subagent } : {}) },
       steps: checked.steps,
       updated_at: at,
     };
