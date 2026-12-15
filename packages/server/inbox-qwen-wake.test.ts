@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { INBOX_TIDY_INSTRUCTION, type InboxThread, type InboxTidyPlan } from "@plannotator/core/inbox-types";
-import { INBOX_WAKE_INSTRUCTION } from "@plannotator/shared/inbox/connection";
+import { INBOX_BRIDGE_POLL_PATH, INBOX_TAGS_POLL_FIELD, INBOX_WAKE_INSTRUCTION } from "@plannotator/shared/inbox/connection";
 import { createFakeAgents, type FakeAgents } from "../../tests/helpers/fake-agents";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { startInboxServer, type InboxServer } from "./inbox";
@@ -677,6 +677,56 @@ test("a wake Qwen holds never says nothing open, since the agent may ask first; 
   expect(text.split("nothing open")).toHaveLength(2);
   expect(text).toContain("Keep going, nothing open on my side.");
 });
+
+test("a swarm (ghost thread) message queued for a Qwen session keeps its claim when the other agent stops polling and comes back: never sent twice", async () => {
+  const PEER = "peer-session-1";
+  const clock = { now: Date.now() };
+  const w = await world({ sessionsNow: () => clock.now });
+  const sent = await qwenSends(w.client, w.project, "Hello from Qwen.");
+  const peerPoll = () =>
+    fetch(`${base(w.server)}${INBOX_BRIDGE_POLL_PATH}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${w.server.token}` },
+      body: JSON.stringify({ session: PEER, host: "pi", waitMs: 0, [INBOX_TAGS_POLL_FIELD]: true }),
+    });
+  expect((await peerPoll()).status).toBe(200);
+  const peerHello = await w.client.callTool({
+    name: "send_message",
+    arguments: { reply_to: sent.message_id, body: "Hello from Peer.", project_path: w.project, agent_session: PEER, agent_host: "pi", agent_name: "Pi" },
+  });
+  expect(peerHello.isError).not.toBe(true);
+  const said = await fetch(`${base(w.server)}/api/inbox/ghost`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${w.server.token}` },
+    body: JSON.stringify({ thread: sent.thread_id, text: "Check the diff.", to: SESSION, by: { session: PEER, host: "pi", name: "Pi" } }),
+  });
+  expect(said.status).toBe(200);
+  const ghostId = ((await said.json()) as { message_id: string }).message_id;
+  await w.server.qwenWake.sweep();
+  await until(() => w.session.received.length > 0);
+  expect(w.session.received).toHaveLength(1);
+  expect(claims(w)).toEqual([`${ghostId}.${SESSION}`]);
+  // Qwen's `delivered` receipt has landed: queued in Qwen, no receipt still awaited.
+  const state = join(w.dataDir, "inbox", "qwen-wake", `${ghostId}.${SESSION}`, "state.json");
+  await until(() => existsSync(state) && readFileSync(state, "utf8").includes('"delivered"'));
+  expect(readFileSync(state, "utf8")).toContain('"delivered"');
+
+  // The other agent is away past the restart grace: the message is hidden for a moment.
+  clock.now += INBOX_ASKER_RESTART_GRACE_MS + 1;
+  await w.server.qwenWake.sweep();
+  expect(claims(w)).toEqual([`${ghostId}.${SESSION}`]);
+  expect((await peerPoll()).status).toBe(200);
+  await w.server.qwenWake.sweep();
+  await Bun.sleep(100);
+  expect(w.session.received).toHaveLength(1);
+  expect(claims(w)).toEqual([`${ghostId}.${SESSION}`]);
+
+  // The woken turn calls the Inbox: delivered, and the claim goes.
+  await qwenSends(w.client, w.project, "Checked.");
+  await w.server.qwenWake.sweep();
+  expect(claims(w)).toEqual([]);
+  expect(w.session.received).toHaveLength(1);
+}, 30_000);
 
 test("a reply moved back to the Qwen session told to stop goes in as its own send, and a later tool call delivers it", async () => {
   const WORDS = "Yours again: use the ARM runner.";

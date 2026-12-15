@@ -9,10 +9,26 @@ OFFLOAD_SESSION=my-session scripts/inbox-bench/compare.sh v0.29.32 origin/main
 Use a public upstream base and a compatible candidate commit. Boat downloads
 the base and applies the binary Git diff for the candidate. One Linux machine
 uses the same local driver for both. It builds both production Inbox
-windows with their own lockfiles, then runs three pairs in sequence. Keep
+windows with their own lockfiles, then runs three pairs in sequence. The
+second pair runs the candidate first to expose ordering effects. Keep
 the machine's output.txt and host.json. Report the median of the three
 RESULT lines per revision and size with the hashes and browser version.
 Repeat small or inconsistent differences before attributing them to a patch.
+
+For a navigation bisect, add `--navigation-only` after the two revisions.
+It stops each pass when both the coordinator chat and a worker counter
+have appeared, skipping the panel change, idle minute and memory samples.
+Keep the same release as the first revision on each machine. Compare the
+paired differences, including the range and direction across passes.
+When a change appears, repeat on its immediate parent and the merge.
+
+The default is a coordinator with 1,000 workers. Append `--workers=20`
+for a smaller coordinator. Use `--ordinary` for the default Inbox with
+Projects off, 1,000 ordinary threads and one connected agent per thread.
+That case measures the same interaction through Back, then spends its
+idle minute on the Inbox list. The server checks the row count before
+the run and `ordinaryRows` counts mounted rows after Back. All flags
+also work with the single-pass driver below.
 
 For one pass inside the Linux image with Bun, Node 24 and the pinned Playwright Chromium installed, run
 
@@ -27,7 +43,7 @@ home, data store, Bun Inbox server and headless Chromium profile. Both use
 loopback at native CPU speed. This exercises the responsive window without
 simulating touch, a mobile CPU, a paired device or a mobile network.
 
-The coordinator holds 1,000 threads with 20 messages and two checklist steps
+By default the coordinator holds 1,000 threads with 20 messages and two checklist steps
 each. There are also its chat and one ordinary thread from the last worker
 so there is always an Inbox row to open and return to. The coordinator and
 each worker poll the real bridge once. Only the session clock is fixed so
@@ -40,6 +56,12 @@ measures a populated window. Concurrent agent throughput needs a separate test.
   Inbox starts at navigation to the running server. Thread and coordinator
   require a rendered message. Back uses browser history and requires the
   original list row and the thread pane gone.
+- `coordinatorMs` ends at the reachable chat message. `rowsAtChat` counts
+  mounted worker rows on that frame, including any offscreen rows.
+  `chatAndRowMs` ends after the same chat and the first visible worker
+  counter. On phone this includes opening Threads. `rowsAtWorker` is the
+  mounted count at that point. Compare both times when the order of
+  rendering changes.
 - Typing uses Chromium text insertion, one character at a time in the reply
   field, with a 60 ms pause between samples. P50 and P95 are nearest ranks
   over 20 insertions. The draft is never sent.
@@ -51,11 +73,13 @@ measures a populated window. Concurrent agent throughput needs a separate test.
   On phone the sidebar opens before timing coordinator navigation. The
   message must be reachable through the closing drawer. Threads opens
   before timing the panel update.
-- The minute idle leaves Threads visible. Busy ms is the renderer main
+- The coordinator runs leave Threads visible during idle. Busy ms is the renderer main
   thread's TaskDuration delta. Memory is retained JS heap in MiB after two
   forced collections before and after idle, plus DOM node count before idle.
   Collections are outside the idle interval. This excludes native memory,
   GPU and server processes. Raw CDP keeps Network disabled to avoid retaining
   copies of every response.
 
-[Recorded measurements](results/2026-12-15.md) include the release baseline.
+[Freeze results and raw samples](results/2026-12-15-freeze.md) cover all
+three cases against v0.29.32. The [first pass](results/2026-12-15.md)
+precedes the render and panel changes.

@@ -692,8 +692,16 @@ test.skipIf(!hasDom)('a Send whose answer is lost keeps its "Sending…" reply w
   expect(el.querySelectorAll('[data-sending]').length).toBe(1);
   release();
   await until(() => box(el) === null, 'the box closed');
+  // The bubble stays until the thread is read with the reply in it: its words are drawn once, before and after.
+  const drawn = () => [...el.querySelectorAll('article.ib-message')].filter((article) => article.textContent?.includes('Lost, still drawn.')).length;
+  const counts = [drawn()];
+  await until(() => {
+    counts.push(drawn());
+    return el.querySelectorAll('[data-sending]').length === 0;
+  }, 'the reply itself drawn');
+  counts.push(drawn());
   globalThis.fetch = real;
-  expect(el.querySelectorAll('[data-sending]').length).toBe(0);
+  expect([...new Set(counts)]).toEqual([1]);
   expect(await personReplies('Lost, still drawn.')).toHaveLength(1);
 }, 30_000);
 

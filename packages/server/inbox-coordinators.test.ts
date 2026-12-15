@@ -12,7 +12,7 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { COORDINATOR_PASS_STALE_MS, coordinatorPassState, passOf } from "@plannotator/shared/inbox/coordinator-fields";
 import { COORDINATOR_CLEARED_MAX, summaryLinesShown } from "@plannotator/shared/inbox/coordinator-cleared";
-import { createInboxCoordinators, INBOX_ASK_DETAILS_FILE, INBOX_COORDINATORS_FILE } from "./inbox-coordinators";
+import { coordinatorOwners, createInboxCoordinators, INBOX_ASK_DETAILS_FILE, INBOX_COORDINATORS_FILE } from "./inbox-coordinators";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -440,4 +440,30 @@ describe("the summary lines the person cleared", () => {
     const again = createInboxCoordinators(dir).get(id)!.cleared!.map((c) => c.text);
     expect(again).toEqual(Array.from({ length: 40 }, (_, i) => `Old ${i + 20}`));
   });
+});
+
+test("the list rechecks only changed owners and follows release and adoption", () => {
+  const c = createInboxCoordinators(dataDir());
+  const chat = c.make({ thread_id: "msg_chat", name: null });
+  const worker = { thread_id: "msg_worker", how: "adopted" as const, from_message_id: null };
+  c.add(chat.id, worker);
+  let workerSession = "old";
+  const reads: string[] = [];
+  const read = coordinatorOwners(c, {
+    threadVersion: id => id === worker.thread_id ? workerSession : "chat",
+    threadOwner: id => {
+      reads.push(id);
+      return { host: "pi", session: id === worker.thread_id ? workerSession : "chat" };
+    },
+  });
+  expect(read().sessions).toEqual(new Set(["chat", "old"]));
+  workerSession = "new";
+  expect(read().sessions).toEqual(new Set(["chat", "new"]));
+  expect(reads).toEqual(["msg_chat", "msg_worker", "msg_worker"]);
+  c.release(chat.id, worker.thread_id);
+  expect(read().sessions).toEqual(new Set(["chat"]));
+  c.add(chat.id, worker);
+  expect(read().sessions).toEqual(new Set(["chat", "new"]));
+  c.done(chat.id, worker.thread_id);
+  expect(read().threads.has(worker.thread_id)).toBe(true);
 });

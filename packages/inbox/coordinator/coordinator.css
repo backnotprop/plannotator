@@ -761,10 +761,11 @@
 }
 
 .ib-co-runfoot { margin-top: 22px; }
-.ib-co-runfoot > .ib-run { margin-top: 0; }
-/* The header's ring says it works and Stop is in the reply box: with no words, steps or error the line takes no room. */
+.ib-co-runfoot > .ib-run { margin-top: 0; min-height: 26px; }
+/* The header's ring says it works and Stop is in the reply box: with no words, steps or error the line takes no room.
+   Right under a message the person sent it keeps its room (the rules for `data-send-tail` below): taking it away as the agent starts would move that message. */
 .ib-co-runfoot .ib-run-main:has(> .ib-run-text:empty), .ib-co-runfoot .ib-run-acts:empty { display: none; }
-.ib-co-runfoot:has(.ib-run-text:empty):not(:has(.ib-run > :not(.ib-run-main, .ib-run-acts:empty))) { display: none; }
+.ib-pbody:not(:has([data-send-tail])) .ib-co-runfoot:has(.ib-run-text:empty):not(:has(.ib-run > :not(.ib-run-main, .ib-run-acts:empty))) { display: none; }
 
 /* Stop's one place (components/RunStop.tsx): the right end of the reply box. Its room is always kept, so nothing moves
    when it comes or goes: at the closed row's end, and in the open box before the bin (a phone: before the mic and Send). */
@@ -812,6 +813,12 @@
 .ib-totpick-one[aria-checked="true"]::after { content: ""; position: absolute; bottom: 2px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--primary); }
 /* A finger held on a coordinator's entry or header opens the picker: no text selection or the system's own menu. */
 .pn-inbox [data-tot-hold] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+
+/* Reserve the working line from the press, including the interval between a thread read and its run: its 22px and 26px
+   (`.ib-co-runfoot`), less the 8px `gap` of the message's own column, which the line at the foot does not have. */
+.pn-inbox [data-co-chat] .ib-message[data-send-tail] .ib-msg > :is(.ib-send-status, .ib-delivered) { margin-top: 14px; min-height: 26px; }
+.pn-inbox [data-co-chat] .ib-pbody:has(.ib-co-runfoot) [data-send-tail] .ib-send-status { display: none; }
+.pn-inbox [data-co-chat] .ib-pbody:not(:has(.ib-co-runfoot)) [data-send-tail] .ib-msg:not(:has(.ib-send-status, .ib-delivered))::after { content: ''; height: 40px; }
 
 .pn-inbox .ib-co-tabs .ib-co-wide:is([aria-expanded="true"], [data-on]) { background: var(--muted); color: var(--foreground); }
 /* A place is chosen: the button alone says so. */
