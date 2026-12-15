@@ -10310,6 +10310,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
       const threadMatch = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)$/.exec(path);
       if (threadMatch && req.method === "GET") {
+        if (url.searchParams.get("machines") === "1" && !fromDeviceDoor.has(req)) {
+          const linked = await machines.route(req, url, via);
+          if (linked) return linked;
+        }
         const read = await windowThreadRead(threadMatch[1]!);
         if (!read) return json({ error: "No such thread.", code: "thread_not_found" }, 404);
         return json(read);
