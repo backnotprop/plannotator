@@ -6,6 +6,9 @@ import { wordsMessage } from '../sendTargets';
 import { whenTime } from '../format';
 import { newUuid } from '../uuid';
 
+/** A reply drawn before the Inbox gave it its id: its `id` is this window's own, for its row and its answers only. */
+export const isPendingReply = (message: Pick<InboxMessageWire, 'id'>): boolean => message.id.startsWith('send-');
+
 /** The same reply body, answer groups and tiles as a read, without changing the thread used for routing or drafts. */
 export function pendingReply(thread: InboxThread, words: string, picks: ReadonlyMap<string, QuestionAnswer | null>,
   uploads: readonly InboxUpload[], nameOf: (m: InboxMessageWire) => string, quote: InboxMessageWire['quote'], noteOpen: (at: string) => boolean = () => false): Omit<SendDrawn, 'ended'> {
