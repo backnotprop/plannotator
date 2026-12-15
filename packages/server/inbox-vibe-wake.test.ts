@@ -5,15 +5,17 @@
  * never handed again (it may have gone); `hold` leaves the item for a later look.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { sayInGhost, setGhostReach } from "@plannotator/shared/inbox/ghost-thread";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import type { LaunchDelivery } from "./inbox-launch-host";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
 
 const A = "7c2d9e10-4b3a-4f6e-8d21-0a1b2c3d4e5f";
 const B = "0b6f3c1e-1d2a-4c3b-9e8f-7a6b5c4d3e2f";
+const PEER = { kind: "agent" as const, host: "pi", session: "ses_peer", name: "Pi" };
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -123,6 +125,34 @@ describe("the Mistral Vibe wake", () => {
     expect(t.store.message(names.id)!.delivery).toMatchObject({ together: 3 });
     expect(t.store.message(gone.id)!.delivery ?? null).toBeNull();
     expect(t.wake.waits(A)).toBeNull();
+  });
+
+  test("a swarm message kept claimed is not handed twice when the other agent stops polling and comes back", async () => {
+    let answer: LaunchDelivery = "delivered";
+    const t = setup(async () => answer);
+    const root = t.send(A, "Plan the release.");
+    await until("root delivered", () => t.store.message(root.id)!.delivery);
+    t.store.sendMessage({ project_id: root.project_id, author: PEER, body: "I took the changelog.", reply_to: root.id });
+    let peerThere = true;
+    setGhostReach(t.store, (session) => session !== PEER.session || peerThere);
+    answer = { uncertain: "no answer" };
+    const said = sayInGhost(t.store, root.thread_id, { session: PEER.session }, "Check the diff.").message;
+    await until("handed, outcome unknown", () => t.wake.uncertain(A, said.id));
+    const claim = join(t.store.dir, "vibe-deliver", `${said.id}.${A}`);
+    // The other agent is away past the restart grace: the message is hidden for a moment.
+    peerThere = false;
+    await t.wake.sweep();
+    expect(existsSync(claim)).toBe(true);
+    peerThere = true;
+    answer = "delivered";
+    await t.wake.sweep();
+    await Bun.sleep(50);
+    expect(t.calls.filter((call) => call.text.includes("Check the diff."))).toHaveLength(1);
+    expect(existsSync(claim)).toBe(true);
+    // The agent reads it later: the claim goes.
+    t.store.recordDelivery(said.id, { host: "mistral-vibe", session: A });
+    await t.wake.sweep();
+    expect(existsSync(claim)).toBe(false);
   });
 
   test("a claim an earlier run left is never handed again (it may have gone)", async () => {

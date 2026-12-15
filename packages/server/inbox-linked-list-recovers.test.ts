@@ -9,6 +9,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { INBOX_BRIDGE_POLL_PATH, INBOX_SESSION_LIVE_MS } from "@plannotator/shared/inbox/connection";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { PeerLink } from "./inbox-peer-link";
 
@@ -45,9 +46,10 @@ async function until(what: string, check: () => boolean | Promise<boolean>, ms =
   }
 }
 
-async function open(root: string, name: string) {
+async function open(root: string, name: string, sessionsNow?: () => number) {
   const server = await startInboxServer({
     dataDir: join(root, name),
+    sessionsNow,
     binaryPath: null,
     phones: false,
     readProjectRepo: async () => null,
@@ -60,7 +62,7 @@ async function open(root: string, name: string) {
   return { server, project, thread: server.store.sendMessage({ project_id: project, author: agent, body: "First", thread: name }).message.id };
 }
 
-async function linkedPair() {
+async function linkedPair(sessionsNow?: () => number) {
   const root = mkdtempSync(join(tmpdir(), "plannotator-list-recovers-"));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   const peers: PeerLink[] = [];
@@ -68,8 +70,8 @@ async function linkedPair() {
     peers.push(this);
     return start.call(this);
   };
-  const desk = await open(root, "desk");
-  const laptop = await open(root, "laptop");
+  const desk = await open(root, "desk", sessionsNow);
+  const laptop = await open(root, "laptop", sessionsNow);
   const offered = await post(laptop.server, "machines/offer", {});
   await post(desk.server, "machines/link", { link: offered.link, address: at(laptop.server), back: at(desk.server) });
   await until("both lists", async () => peers.length === 2 && (await count(desk.server, laptop.thread)) === 1 && (await count(laptop.server, desk.thread)) === 1);
@@ -82,8 +84,33 @@ async function linkedPair() {
     await Bun.sleep(1200);
     return false;
   });
-  return { desk, laptop, toLaptop: peers.find((peer) => peer.id === offered.machine.id)! };
+  const toLaptop = peers.find((peer) => peer.id === offered.machine.id)!;
+  return { desk, laptop, toLaptop, toDesk: peers.find((peer) => peer !== toLaptop)! };
 }
+
+test("a session returning between presence checks clears the other computer's ended badge both ways", async () => {
+  let now = Date.now();
+  const { desk, laptop, toLaptop, toDesk } = await linkedPair(() => now);
+  const poll = async (server: InboxServer) => {
+    const res = await fetch(at(server) + INBOX_BRIDGE_POLL_PATH, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` },
+      body: JSON.stringify({ session: "ses_return", host: agent.host, waitMs: 0, tags: true }),
+    });
+    expect(res.ok).toBe(true);
+    await res.text();
+  };
+  const states = () => [toLaptop, toDesk].map(peer => peer.list?.agents?.agents.find(a => a.session === "ses_return")?.state);
+  await Promise.all([poll(desk.server), poll(laptop.server)]);
+  await until("the first polls", () => states().every(state => state === "idle"));
+
+  // Both peers see the brief expiry. The next timer check sees the same live sessions as the last one.
+  now += INBOX_SESSION_LIVE_MS + 1;
+  await Promise.all([toLaptop.refreshList(), toDesk.refreshList()]);
+  expect(states()).toEqual(["ended", "ended"]);
+  await Promise.all([poll(desk.server), poll(laptop.server)]);
+  await until("both peers see the return without a manual refresh", () => states().every(state => state === "idle"));
+}, 30_000);
 
 test("the one list read after a linked computer's message fails: its row follows anyway, with nothing else happening there", async () => {
   const { desk, laptop, toLaptop } = await linkedPair();
