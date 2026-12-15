@@ -147,8 +147,6 @@ test('every message sits in its bubble, with even gaps, on a computer and a phon
   await expect(articles).toHaveCount(10, { timeout: 30_000 });
 
   const send = async (words: string) => {
-    // The box closes once a message is sent: the next one opens it again.
-    await pane.locator('[data-reply-button]').click();
     await pane.getByRole('textbox', { name: /^(Reply|Message)/ }).fill(words);
     await pane.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
     // Landed, not only on its way: what is written next comes after it.

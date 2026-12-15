@@ -96,6 +96,7 @@ export function coordinatorItemsOf(t: CoordinatorThreadIn, look: CoordinatorItem
     if (permissionPrompt(m)) continue;
     for (const q of m.questions ?? []) asked(q, m, false);
     for (const a of m.actions ?? []) asked(a, m, true);
+    if (m.machine_note) add("machine", m.id, ms(m.created_at), m.body ?? "");
     if (personWords(m)) add("person", m.id, ms(m.created_at), m.body ?? "");
   }
   for (const p of pulls) {
