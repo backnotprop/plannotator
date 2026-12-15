@@ -13824,16 +13824,20 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 /* Rolling lines (parts/RunSteps.tsx). */
 .ib-rsl { flex: 1 0 100%; min-width: 0; padding-left: 18px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
 .pn-inbox .ib-rsl-reel { position: relative; display: block; width: 100%; max-width: 560px; height: 63px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; overflow: hidden; cursor: pointer; border-radius: 5px; }
+.pn-inbox .ib-rsl-reel[data-lines="1"] { height: 21px; }
+.pn-inbox .ib-rsl-reel[data-lines="2"] { height: 42px; }
 .pn-inbox .ib-rsl-reel:focus-visible, .pn-inbox .ib-rsl-close:focus-visible, .pn-inbox .ib-rsl-sum:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.ib-rsl-row { position: absolute; left: 0; right: 0; top: 0; height: 21px; line-height: 21px; display: flex; gap: 10px; white-space: nowrap; transition: transform .34s cubic-bezier(.22, 1, .36, 1), opacity .34s ease-out; }
+/* The newest line sits on the bottom row (data-y 0); older ones roll up and fade (1, 2); 3 has left. */
+.ib-rsl-row { position: absolute; left: 0; right: 0; bottom: 0; height: 21px; line-height: 21px; display: flex; gap: 10px; white-space: nowrap; opacity: .55; transition: transform .34s cubic-bezier(.22, 1, .36, 1), opacity .34s ease-out; }
 .ib-rsl-row .ib-rsl-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ib-rsl-row i, .ib-rsl-list i { flex: none; margin-left: auto; font-style: normal; font-variant-numeric: tabular-nums; opacity: .75; }
-.ib-rsl-row[data-s="-1"] { transform: translateY(-21px); opacity: 0; }
-.ib-rsl-row[data-s="0"] { transform: translateY(0); opacity: .55; }
-.ib-rsl-row[data-s="1"] { transform: translateY(21px); opacity: 1; color: var(--foreground); animation: ib-rsl-in .34s cubic-bezier(.22, 1, .36, 1); }
-.ib-rsl-row.ib-rsl-dt { transform: translateY(42px); opacity: .55; animation: ib-rsl-dt .5s ease-out; }
+.ib-rsl-row[data-y="1"] { transform: translateY(-21px); }
+.ib-rsl-row[data-y="2"] { transform: translateY(-42px); opacity: .35; }
+.ib-rsl-row[data-y="3"] { transform: translateY(-63px); opacity: 0; }
+.ib-rsl-row[data-s="1"] { opacity: 1; color: var(--foreground); animation: ib-rsl-in .34s cubic-bezier(.22, 1, .36, 1); }
+.ib-rsl-row.ib-rsl-dt { animation: ib-rsl-dt .5s ease-out; }
 .ib-rsl-row[data-failed] .ib-rsl-label { color: var(--destructive); }
-@keyframes ib-rsl-in { from { transform: translateY(42px); opacity: 0; } }
+@keyframes ib-rsl-in { from { transform: translateY(21px); opacity: 0; } }
 @keyframes ib-rsl-dt { 0%, 60% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
   .ib-rsl-row { transition: opacity .2s; }
@@ -13888,7 +13892,7 @@ html[data-desktop] .ib-brand .ib-brand-desk {
 /* ── Place badge (@plannotator/ui components/inbox-thread/PlaceBadge.tsx; Paper "Agent mark · status and place").
    Over its icon's box: the place's disc on the corner, 62.5% of the icon and a quarter past its edge. With a status
    mark: 10 s, the status first, each fading in 200 ms (2%); opacity only, paused off screen (data-place-off). */
-.ib-mk:has(> .ib-place) { position: relative; isolation: isolate; }
+.ib-mk:has(> .ib-place), .am-btn:has(> .ib-place) { position: relative; isolation: isolate; }
 .ib-place { position: absolute; inset: 0; pointer-events: none; }
 .ib-place-status { position: absolute; inset: 0; }
 .ib-place-mark, .ib-place-hit { position: absolute; right: -25%; bottom: -25%; width: 62.5%; height: 62.5%; }

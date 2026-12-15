@@ -17,7 +17,7 @@
  * Build the binary first (see inbox.spec.ts), then
  * `bunx playwright test -c tests/e2e/playwright.config.ts inbox-rolling-lines.spec.ts`.
  */
-import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -67,6 +67,13 @@ async function page(browser: Browser, phone: boolean): Promise<Page> {
 }
 
 const lines = (p: Page) => p.locator('[data-run-steps-reel] .ib-rsl-row');
+/** Pixels between the newest line's bottom (the step now, or its detail) and the reel's: 0 is where the eye lands. */
+const newestGap = (reel: Locator) =>
+  reel.evaluate((el) => {
+    const newest = el.querySelector('.ib-rsl-dt') ?? el.querySelector('.ib-rsl-row[data-s="1"]');
+    return newest ? Math.round(el.getBoundingClientRect().bottom - newest.getBoundingClientRect().bottom) : null;
+  });
+
 const shot = async (p: Page, name: string) => {
   mkdirSync(shotsDir, { recursive: true });
   await p.waitForTimeout(500);
@@ -148,17 +155,21 @@ test('working and finished: Pi’s own steps under its run line, on a desktop an
   await expect(desk.locator('.ib-rsl-row[data-s="0"] i')).toHaveText(/^\d+ s$/);
   await expect(desk.locator('.ib-rsl-row[data-s="-1"]')).toContainText('Read projectTicks.ts');
   await expect(run.locator('.ib-run-text')).toHaveText(/^Pi is working( · \d+ min)? · 4 steps$/);
+  // The newest line sits on the reel's bottom row, never in the middle with a blank row under it.
+  await expect.poll(() => newestGap(desk.locator('[data-run-steps-reel]'))).toBe(0);
   await shot(desk, 'desktop-1-working');
   fake.configure({ steps: STEPS, hold: true, open: ['more'], answer: 'Ticks now merge by project id' });
   // The thinking it ends on: its last whole sentence under it.
   await expect(desk.locator('.ib-rsl-row[data-s="1"]')).toContainText('Thinking', { timeout: 15_000 });
   await expect(desk.locator('.ib-rsl-row.ib-rsl-dt')).toHaveText('Two windows can tick at once, so the store has to merge them by id.');
   await expect(run.locator('.ib-run-text')).toContainText(' · 6 steps');
+  await expect.poll(() => newestGap(desk.locator('[data-run-steps-reel]'))).toBe(0);
   await shot(desk, 'desktop-2-working-thinking');
 
   const phone = await page(browser, true);
   await phone.goto(`${url}#thread=${threadId}`);
   await expect(phone.locator('.ib-rsl-row[data-s="1"]')).toContainText('Thinking', { timeout: 15_000 });
+  await expect.poll(() => newestGap(phone.locator('[data-run-steps-reel]'))).toBe(0);
   await shot(phone, 'phone-1-working');
 
   // Every step: the failed command marked.
