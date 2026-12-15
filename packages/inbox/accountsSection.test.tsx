@@ -724,7 +724,11 @@ test.skipIf(!hasDom)('the row is plain until any account nears a limit, then sho
     await firstReadShown();
     await until(() => accountsRow(el) !== null && (shown === null || figure(el) === shown), 'the Accounts row and its figure');
     expect(figure(el)).toBe(shown);
-    expect(accountsRow(el)!.getAttribute('aria-label')).toBe(shown ? `Usage: ${parseInt(shown, 10)} percent used` : null);
+    const label = accountsRow(el)!.getAttribute('aria-label');
+    if (shown) {
+      expect(label).toContain('Claude Code');
+      expect(label).toContain(`${parseInt(shown, 10)} percent used`);
+    } else expect(label).toBeNull();
     act(() => root?.unmount());
     host?.remove();
   }
