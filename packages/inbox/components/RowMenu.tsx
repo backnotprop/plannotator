@@ -6,6 +6,7 @@ import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-typ
 import { focusAfterSwap, SnoozeTimes, type SnoozeView } from '@plannotator/ui/components/inbox-thread/SnoozeMenu';
 import { Icon, type IconName } from '../icons';
 import { rowMenuActions, type RowMenuAction } from '../rowMenu';
+import { DONE_LABELS } from '../doneMenu';
 import { useThreadTags } from '../threadTags';
 import { AddTagItem, AddTagList } from './AddTagMenu';
 import { useContextMenuTrigger } from './useContextMenuTrigger';
@@ -112,6 +113,8 @@ const LABELS: Record<RowMenuAction, { label: string; icon: IconName; iconClass?:
   read: { label: 'Mark read', icon: 'checkCircle' },
   'mark-unread': { label: 'Mark unread', icon: 'envelope' },
   'hide-pulls': { label: 'Hide pull request', icon: 'eyeOff' },
+  done: { label: DONE_LABELS.done, icon: 'check' },
+  'not-done': { label: DONE_LABELS['not-done'], icon: 'inbox' },
   archive: { label: 'Archive', icon: 'archive' },
   unarchive: { label: 'Unarchive', icon: 'archive' },
 };
@@ -199,7 +202,7 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
   const picked = target && props.picks?.has(target.thread_id) ? props.picks : null;
   const pinning = actions.filter((a) => a === 'pin' || a === 'unpin' || a === 'priority-add' || a === 'priority-remove');
   const copies = actions.filter((a) => a === 'copy-thread' || a === 'copy-link' || a === 'copy-id');
-  const writes = actions.filter((a) => a === 'snooze' || a === 'unsnooze' || a === 'read' || a === 'mark-unread' || a === 'hide-pulls' || a === 'archive' || a === 'unarchive');
+  const writes = actions.filter((a) => a === 'snooze' || a === 'unsnooze' || a === 'read' || a === 'mark-unread' || a === 'hide-pulls' || a === 'done' || a === 'not-done' || a === 'archive' || a === 'unarchive');
   // Snooze swaps the menu in place for its times (approval "inbox-snooze"), and Add tag for its tags; the next menu
   // opens as the menu again.
   const [snoozeView, setSnoozeView] = useState<SnoozeView | null>(null);

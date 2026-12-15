@@ -197,3 +197,36 @@ describe("the band's order and counts", () => {
     expect(inboxDoneCounts(rows, now)).toEqual({ today: 2, week: 4 });
   });
 });
+
+describe("Mark done and Not done", () => {
+  const mark = (done: boolean, minutes = 0, by: "person" | "agent" = "person") => ({ done, at: at(minutes), by });
+
+  test("Mark done ends a thread with no PRs or checklist, or with a PR still open, at the mark", () => {
+    expect(inboxDoneOf([], null, NOBODY, mark(true))).toEqual({ at: T, how: { kind: "marked", by: "person" } });
+    expect(inboxDoneOf([pull(1, "open")], [{ status: "todo", at: at(-9) }], NOBODY, mark(true, 0, "agent"))?.how).toEqual({ kind: "marked", by: "agent" });
+  });
+
+  test("Not done sets aside an end at or before it; a later end counts again", () => {
+    expect(inboxDoneOf([pull(1, "merged", at(-5))], null, NOBODY, mark(false))).toBeNull();
+    expect(inboxDoneOf([pull(1, "merged", at(5))], null, NOBODY, mark(false))?.at).toBe(at(5));
+  });
+
+  test("the person writing after a mark brings it back at once; an agent's wrap-up within the window does not", () => {
+    expect(inboxDoneOf([], null, { agent: null, person: at(1) }, mark(true))?.back).toBe(true);
+    expect(inboxDoneOf([], null, { agent: at(5), person: null }, mark(true, 0, "agent"))?.back).toBeUndefined();
+    expect(inboxDoneOf([], null, { agent: at(5), person: null }, mark(true))?.back).toBeUndefined();
+  });
+
+  test("the person's own Mark done answers their last word; an agent's does not", () => {
+    const sent = { section: "sent" as const, sent: { at: at(-60), checked_at: null } };
+    expect(inboxRowInDone(row({ ...sent, done: { at: T, how: { kind: "marked", by: "person" } } }))).toBe(true);
+    expect(inboxRowInDone(row({ ...sent, done: { at: T, how: { kind: "marked", by: "agent" } } }))).toBe(false);
+  });
+
+  test("a question, Priority or a snooze still wins over a person's mark", () => {
+    const done: InboxRowDone = { at: T, how: { kind: "marked", by: "person" } };
+    expect(inboxRowInDone(row({ done, questions: { open: 1, picked: 0, stopped: false, holds_up: [], prompt: "Which?" } }))).toBe(false);
+    expect(inboxRowInDone(row({ done, priority: { person: true, at: T, ask: null } }))).toBe(false);
+    expect(inboxRowInDone(row({ done, snoozed: { until: at(600), at: T } }))).toBe(false);
+  });
+});

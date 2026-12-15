@@ -1,7 +1,8 @@
 /**
  * Plannotator Inbox: the Done pile. A thread is done when its work ended: every pull request on it is merged or
- * closed, and every step of its checklist is done or dropped (at least one of the two; both when it has both). Never
- * by age. The server
+ * closed, and every step of its checklist is done or dropped (at least one of the two; both when it has both), or the
+ * person or an agent marked it done
+ * (`InboxDoneMark`), which "Not done" undoes. Never by age. The server
  * works out how it ended and when (`inboxDoneOf`, the row's `done`); the window draws the thread in the folded Done
  * band under the list's groups while nothing else claims it (`inboxRowInDone`): an open question or action item,
  * news, Priority, a snooze or the archive always win. A message from anyone after it ended brings it back to its
@@ -24,7 +25,7 @@ export interface InboxRowDone {
   /** When it ended: the last PR's merge or close as the Inbox saw it, or the checklist's last step. ISO. */
   at: string;
   /** Its merged and closed PRs (keys, in the order they were put on), or its checklist's steps. */
-  how: { kind: "pulls"; merged: string[]; closed: string[] } | { kind: "steps"; done: number; total: number };
+  how: { kind: "pulls"; merged: string[]; closed: string[] } | { kind: "steps"; done: number; total: number } | { kind: "marked"; by: "person" | "agent" };
   /** Someone wrote in the thread after it ended: it is back in its place. Absent otherwise. */
   back?: true;
   /**
@@ -46,6 +47,17 @@ export interface InboxDonePull {
   state: InboxThreadPullState;
   added_at: string;
   read_at: string | null;
+}
+
+/**
+ * Mark done or Not done on a thread, by the person (the row's and the thread's menu) or an agent (resolve_message
+ * `done`). Done: the thread is done from `at`, whatever its PRs and checklist. Not done: an end from its PRs or
+ * checklist at or before `at` is set aside (a later one counts again).
+ */
+export interface InboxDoneMark {
+  done: boolean;
+  at: string;
+  by: "person" | "agent";
 }
 
 /** A checklist step as the rule reads it. */
@@ -72,17 +84,24 @@ function stepsEnd(steps: readonly InboxDoneStep[] | null): Pick<InboxRowDone, "a
   return { at, how: { kind: "steps", done: counted.length, total: counted.length } };
 }
 
-/**
- * The row's `done`: how and when the thread's work ended, from its PRs and its newest checklist, or null. Every signal
- * the thread has must have ended (a PR still open, or a step still to do, keeps it out); both ended: the later end.
- * `last`: the latest agent message (`last_agent_at`) and the person's latest send (`last_sent.at`); either after the
- * end brings it back (`back`), an agent's within `INBOX_DONE_WRAP_UP_MS` aside.
- */
-export function inboxDoneOf(pulls: readonly InboxDonePull[], steps: readonly InboxDoneStep[] | null, last: { agent: string | null; person: string | null }): InboxRowDone | null {
+/** How the PRs and the checklist ended, or null (a PR open or a step to do holds it back; both ended: the later end). */
+function workEnd(pulls: readonly InboxDonePull[], steps: readonly InboxDoneStep[] | null): Pick<InboxRowDone, "at" | "how"> | null {
   const byPulls = pullsEnd(pulls);
   const bySteps = stepsEnd(steps);
   if ((pulls.length > 0 && !byPulls) || steps?.some((step) => step.status !== "done" && step.status !== "dropped")) return null;
-  const end = byPulls && bySteps ? (bySteps.at > byPulls.at ? bySteps : byPulls) : (byPulls ?? bySteps);
+  return byPulls && bySteps ? (bySteps.at > byPulls.at ? bySteps : byPulls) : (byPulls ?? bySteps);
+}
+
+/**
+ * The row's `done`: how and when the thread's work ended, from its PRs and its newest checklist, or from a mark, or
+ * null. Every signal the thread has must have ended (a PR still open, or a step still to do, keeps it out); both
+ * ended: the later end. A Mark done ends it then; a Not done sets aside an end at or before it. `last`: the latest
+ * agent message (`last_agent_at`) and the person's latest send (`last_sent.at`); either after the end brings it back
+ * (`back`), an agent's within `INBOX_DONE_WRAP_UP_MS` aside.
+ */
+export function inboxDoneOf(pulls: readonly InboxDonePull[], steps: readonly InboxDoneStep[] | null, last: { agent: string | null; person: string | null }, mark: InboxDoneMark | null = null): InboxRowDone | null {
+  const work = workEnd(pulls, steps);
+  const end = mark?.done ? (work && work.at > mark.at ? work : { at: mark.at, how: { kind: "marked" as const, by: mark.by } }) : work && mark && work.at <= mark.at ? null : work;
   if (!end) return null;
   const ended = Date.parse(end.at);
   const back = (last.person !== null && last.person > end.at) || (last.agent !== null && Date.parse(last.agent) > ended + INBOX_DONE_WRAP_UP_MS);
@@ -112,12 +131,15 @@ type InDoneRow = Pick<
  * The row is drawn in the Done band: it ended and nobody wrote since, and nothing else claims it. Never with an open
  * question or action item, news or anything in New or above (the list's "needs you" rules win), in Priority, snoozed
  * or archived, with a checklist step waiting on the person, while its agent runs (starting, working, cloning), or
- * while the person's last word waits on an answer (queued, not delivered, or never answered by an agent).
+ * while the person's last word waits on an answer (queued, not delivered, or never answered by an agent) unless the
+ * person marked it done after.
  */
 export function inboxRowInDone(row: InDoneRow): boolean {
   if (!row.done || row.done.back) return false;
   if (claimedElsewhere(row) || row.run != null) return false;
-  if (row.unread || row.questions.open > 0 || inboxRowWaitsOnPerson(row) || personAwaitsAnswer(row)) return false;
+  // The person's own Mark done answers their last word: it no longer waits on an agent.
+  const markedByPerson = row.done.how.kind === "marked" && row.done.how.by === "person";
+  if (row.unread || row.questions.open > 0 || inboxRowWaitsOnPerson(row) || (!markedByPerson && personAwaitsAnswer(row))) return false;
   return row.section === "quiet" || row.section === "sent";
 }
 

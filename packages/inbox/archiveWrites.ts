@@ -4,6 +4,7 @@ import { archivedRowPatch, shownRowOf } from './rowActions';
 import type { ArchiveLeave } from './archiveLeave';
 import type { RowWrites } from './data/actions/rows';
 import type { InboxToastModel } from './components/Toast';
+import { doneHost, doneWrites } from './doneWrites';
 
 interface ArchiveHost {
   rowOf: (threadId: string) => InboxListRow | undefined;
@@ -22,7 +23,7 @@ interface ArchiveHost {
 }
 
 /**
- * Archive (the MCP's resolve) or Unarchive one thread, with Undo: the thread's ⋯ and its foot, a row's menu and its
+ * Archive (the MCP's resolve) or Unarchive one thread, with Undo (and Mark done, doneWrites.ts): the thread's ⋯ and its foot, a row's menu and its
  * swipe, Shift+E, an Archived row's "Back in your Inbox" Undo. The row leaves the list at once and the open thread
  * closes once the write lands (archiveLeave.ts); Undo brings the row back where it was and opens nothing. Resolves
  * whether the write was made.
@@ -80,5 +81,8 @@ export function archiveWrites(host: ArchiveHost) {
     });
     return true;
   };
-  return { archive };
+  // Mark done and Not done (doneWrites.ts) close the open thread and toast as Archive does.
+  const { markDone } = doneWrites({ routeRef, closeOpen: leave.closeOpen, afterWrite, showError, showToast, say });
+  doneHost.current = { markDone, rowOf };
+  return { archive, markDone };
 }

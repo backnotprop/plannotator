@@ -93,6 +93,7 @@ import {
   type InboxReplyDraft,
   type InboxPin,
   type InboxPriorityBefore,
+  type InboxDoneMark,
   type InboxSupersededBy,
   type InboxListRow,
   type InboxListRowSuper,
@@ -211,6 +212,7 @@ import { isInboxArtifactKey, readInboxArtifactPins, writeInboxArtifactPins } fro
 import { inboxThreadArtifactRefs, type InboxArtifactPin, type InboxArtifactRef } from "@plannotator/core/inbox-artifact-pins";
 import { readInboxSnoozes, refuseInboxSnoozeUntil, writeInboxSnoozes } from "./snoozes";
 import { checkInboxPriorityRestore, readInboxPriority, writeInboxPriority, type InboxPriorityState } from "./priority";
+import { doneMarkOf, readInboxDoneMarks, writeInboxDoneMarks } from "./done-marks";
 import { readInboxTagColours, readInboxThreadTags, writeInboxTagColours, writeInboxThreadTags, type InboxTagColoursFile, type InboxThreadTagMark } from "./thread-tags";
 import { inboxSnoozeRefusal, inboxSnoozeRunning, type InboxSnooze } from "@plannotator/core/inbox-snooze";
 import { INBOX_CARD_PR_HINT } from "./cards";
@@ -1157,6 +1159,8 @@ export class InboxStore {
   private priorityState: InboxPriorityState = { threads: [], off: [] };
   /** Told when the person's Priority changes (no store line is written for it). */
   private readonly priorityListeners = new Set<() => void>();
+  /** Mark done and Not done (done-marks.ts), by thread: a file outside the event log, read at load. */
+  private doneMarkState = new Map<string, InboxDoneMark>();
   private readonly deletionListeners = new Set<() => void>();
   /** The Board's cards, by id (approval "inbox-board"). Read by nothing that routes or lists threads. */
   private readonly cards = new Map<string, InboxCard>();
@@ -1303,6 +1307,7 @@ export class InboxStore {
     this.loadArtifactPins();
     this.loadSnoozes();
     this.loadPriority();
+    this.doneMarkState = new Map([...readInboxDoneMarks(this.dir)].filter(([id]) => this.isThreadRoot(id)));
     this.loadThreadTags();
   }
 
@@ -2091,6 +2096,31 @@ export class InboxStore {
     } catch {
       // See above.
     }
+  }
+
+  /** Every thread's Mark done or Not done (core inbox-done.ts `InboxDoneMark`). */
+  doneMarks(): ReadonlyMap<string, InboxDoneMark> {
+    return this.doneMarkState;
+  }
+
+  /**
+   * Mark done (`done`) or Not done on the thread a message belongs to, by the person or an agent; `restore` (Undo):
+   * the mark exactly as it was (null: none). Answers the mark before. Writes no store line; the windows and linked
+   * machines read the list again, as for a pin.
+   */
+  markDone(messageId: string, change: { done: boolean; by: "person" | "agent" } | { restore: unknown }): InboxDoneMark | null {
+    const threadId = this.messages.get(messageId)?.thread_id;
+    if (!threadId || !this.isThreadRoot(threadId)) throw new InboxError("message_not_found", `No message ${messageId}.`);
+    const before = this.doneMarkState.get(threadId) ?? null;
+    const next = "restore" in change ? doneMarkOf(change.restore) : { done: change.done, at: this.now().toISOString(), by: change.by };
+    if ("restore" in change && change.restore !== null && !next) throw new InboxError("validation_error", "restore: { done, at, by } or null.", { field: "restore" });
+    const marks = new Map(this.doneMarkState);
+    if (next) marks.set(threadId, next);
+    else marks.delete(threadId);
+    writeInboxDoneMarks(this.dir, marks);
+    this.doneMarkState = marks;
+    this.pinsChanged();
+    return before;
   }
 
   /** A thread's reply draft was saved or deleted: its row's `unsent` (and section) changed with no store line. */

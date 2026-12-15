@@ -7930,6 +7930,28 @@
                 "total"
               ],
               "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "marked"
+                },
+                "by": {
+                  "type": "string",
+                  "enum": [
+                    "agent",
+                    "person"
+                  ],
+                  "x-open": true
+                }
+              },
+              "required": [
+                "kind",
+                "by"
+              ],
+              "additionalProperties": true
             }
           ]
         },

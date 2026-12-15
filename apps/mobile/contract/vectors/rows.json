@@ -275,6 +275,7 @@
         "copy-id",
         "snooze",
         "read",
+        "done",
         "archive"
       ],
       "swipe": {
@@ -310,6 +311,7 @@
         "copy-id",
         "snooze",
         "mark-unread",
+        "done",
         "archive"
       ],
       "swipe": {
@@ -344,6 +346,7 @@
         "copy-link",
         "copy-id",
         "snooze",
+        "done",
         "archive"
       ],
       "swipe": {
@@ -379,6 +382,7 @@
         "copy-id",
         "snooze",
         "mark-unread",
+        "done",
         "archive"
       ],
       "swipe": {
@@ -445,7 +449,8 @@
         "copy-link",
         "copy-id",
         "snooze",
-        "read"
+        "read",
+        "done"
       ],
       "swipe": {
         "lead": "read",
@@ -515,6 +520,7 @@
         "copy-link",
         "copy-id",
         "snooze",
+        "done",
         "archive"
       ],
       "swipe": {
@@ -619,6 +625,7 @@
         "copy-id",
         "snooze",
         "mark-unread",
+        "done",
         "archive"
       ],
       "swipe": {
@@ -655,6 +662,7 @@
         "snooze",
         "read",
         "mark-unread",
+        "done",
         "archive"
       ],
       "swipe": {
@@ -726,6 +734,7 @@
         "snooze",
         "mark-unread",
         "hide-pulls",
+        "done",
         "archive"
       ],
       "swipe": {
@@ -903,6 +912,7 @@
         "snooze",
         "read",
         "mark-unread",
+        "done",
         "archive"
       ],
       "swipe": {

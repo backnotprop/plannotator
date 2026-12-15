@@ -7,9 +7,10 @@
 import { inboxRowArchived, type InboxListGroupId, type InboxListRow } from '@plannotator/core/inbox-types';
 import { canMarkUnread, offersRowMarkRead } from './markRead';
 import { priorityAction } from './priority';
+import { doneMenuAction } from './doneMenu';
 
 /** `rename` is not one of `rowMenuActions`: RowMenu.tsx offers Rename… where the thread's machine takes it. */
-export type RowMenuAction = 'pin' | 'unpin' | 'priority-add' | 'priority-remove' | 'rename' | 'copy-thread' | 'copy-link' | 'copy-id' | 'snooze' | 'unsnooze' | 'read' | 'mark-unread' | 'hide-pulls' | 'archive' | 'unarchive';
+export type RowMenuAction = 'pin' | 'unpin' | 'priority-add' | 'priority-remove' | 'rename' | 'copy-thread' | 'copy-link' | 'copy-id' | 'snooze' | 'unsnooze' | 'read' | 'mark-unread' | 'hide-pulls' | 'done' | 'not-done' | 'archive' | 'unarchive';
 
 /**
  * The thread's address: the Inbox's one address on this computer
@@ -46,7 +47,8 @@ export function threadLink(threadId: string, base: { url?: string | null; via?: 
  * offers only Remove. A row of the Archived group (`drawn` "archived", approval "inbox-archived-group") offers
  * Unarchive where Archive goes, and none of the read actions. Hide pull request (or Hide N pull requests) comes before
  * Archive on a thread not archived with open PRs not hidden (`hide_pulls`, the server's inbox-pull-hidden.ts): the
- * thread leaves the list while they stay hidden; nothing is done on the forge or to the thread.
+ * thread leaves the list while they stay hidden; nothing is done on the forge or to the thread. Mark done (Not done on
+ * a row in Done) comes right before Archive where doneMenu.ts offers it.
  */
 export function rowMenuActions(row: InboxListRow, canMarkRead: boolean, pinned: boolean | null = null, drawn: InboxListGroupId | null = null, canSnooze = false, canPrioritize = true): RowMenuAction[] {
   const actions: RowMenuAction[] = [];
@@ -61,6 +63,9 @@ export function rowMenuActions(row: InboxListRow, canMarkRead: boolean, pinned: 
     if (canMarkUnread(row)) actions.push('mark-unread');
   }
   if (row.resolved_at === null && (row.hide_pulls?.length ?? 0) > 0) actions.push('hide-pulls');
+  // Mark done (Not done on a row in Done), beside Archive (doneMenu.ts).
+  const done = drawn === 'archived' ? null : doneMenuAction(row);
+  if (done) actions.push(done);
   if (row.resolved_at === null) actions.push('archive');
   else if (drawn === 'archived') actions.push('unarchive');
   return actions;
