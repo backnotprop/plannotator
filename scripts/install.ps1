@@ -120,19 +120,6 @@ if ($hostArch -eq "ARM64") {
 $platform = "win32-$arch"
 $binaryName = "plannotator-$platform.exe"
 
-# Clean up old install locations that may take precedence in PATH
-$oldLocations = @(
-    "$env:USERPROFILE\.local\bin\plannotator.exe",
-    "$env:USERPROFILE\.local\bin\plannotator"
-)
-
-foreach ($oldPath in $oldLocations) {
-    if (Test-Path $oldPath) {
-        Write-Host "Removing old installation at $oldPath..."
-        Remove-Item -Force $oldPath -ErrorAction SilentlyContinue
-    }
-}
-
 if ($Version -eq "latest") {
     Write-Host "Fetching latest version..."
 
@@ -931,6 +918,20 @@ try {
 }
 if ($asideExe) { Remove-Item -Force $asideExe -ErrorAction SilentlyContinue }
 
+# Clean up old install locations that may take precedence in PATH. Only now that the
+# new binary is in place: a download that fails leaves the old one working.
+$oldLocations = @(
+    "$env:USERPROFILE\.local\bin\plannotator.exe",
+    "$env:USERPROFILE\.local\bin\plannotator"
+)
+
+foreach ($oldPath in $oldLocations) {
+    if (Test-Path $oldPath) {
+        Write-Host "Removing old installation at $oldPath..."
+        Remove-Item -Force $oldPath -ErrorAction SilentlyContinue
+    }
+}
+
 Write-Host ""
 Write-Host "plannotator $latestTag installed to $installDir\plannotator.exe"
 
@@ -939,7 +940,7 @@ Write-Host "plannotator $latestTag installed to $installDir\plannotator.exe"
 # print_path_advice).
 function Show-PathAdvice {
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-    if ($userPath -notlike "*$installDir*") {
+    if (($userPath -split ';' | ForEach-Object { $_.Trim().TrimEnd('\') }) -notcontains $installDir) {
         Write-Host ""
         Write-Host "$installDir is not in your PATH. Adding it..."
         [Environment]::SetEnvironmentVariable("Path", "$userPath;$installDir", "User")

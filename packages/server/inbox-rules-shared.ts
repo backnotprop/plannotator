@@ -324,6 +324,9 @@ export function createRulesShared(host: RulesSharedHost) {
    * deleted: its stamp is below the highest ever written), or null.
    */
   const restoreSeen = (): { from: number; to: number } | null => {
+    // A config.json that cannot be read right now (half-written by an editor) says nothing about a restore: its stamp
+    // reads as 0, and recording that as a lost range would later bring back a rule the person removed.
+    if (!readable()) return null;
     const now = stampNow();
     const file = stamps.load();
     const highest = Number.isSafeInteger(file.highest) ? (file.highest as number) : null;
