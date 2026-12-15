@@ -409,7 +409,7 @@ test('the phone walk (390×844, light): the same, on a phone', async () => {
   }
 });
 
-test('a named thread with one picture keeps the choices in view and opens from the title', async () => {
+test('a named thread centers its question, keeps the choices in view and opens from the title', async () => {
   const { page, harbor, codex } = world;
   const thread = 'Harbor export preview';
   const asked = await codex.send({
@@ -421,6 +421,14 @@ test('a named thread with one picture keeps the choices in view and opens from t
   const dialog = dialogOf(page);
   const picture = card(page).locator('img[data-image-src]');
   await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  // The introduction and question share the center of the pane when they fit.
+  const { pane, intro, question } = await card(page).evaluate(el => ({
+    pane: el.getBoundingClientRect().toJSON(),
+    intro: el.querySelector('.ib-dm-excerpt')!.getBoundingClientRect().toJSON(),
+    question: el.querySelector('[data-decision-question]')!.getBoundingClientRect().toJSON(),
+  }));
+  expect(question.left - pane.left).toBeCloseTo(pane.right - question.right, 0);
+  expect(intro.top - pane.top).toBeCloseTo(pane.bottom - question.bottom, 0);
   const last = option(page, 'JSON');
   await expect(last).toBeInViewport({ ratio: 1 });
   expect((await last.boundingBox())!.x).toBeGreaterThan((await picture.boundingBox())!.x + (await picture.boundingBox())!.width);
