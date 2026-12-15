@@ -305,6 +305,13 @@ describe("a coordinator's agents on a linked computer", () => {
       expect((await heard).json).toMatchObject({ event: "asked", thread });
 
       const question = (await command(here, { verb: "show", thread })).json.questions[0].id as string;
+      // The queue only sees what the coordinator brought up, on either computer. The unfiltered
+      // thread read still has the question so the person can open it explicitly in the worker.
+      const queued = async (m: Machine, queue = true) => ((await getJson(m, "/api/inbox/decisions?machines=1" + (queue ? "&queue=1" : ""))).decisions as Json[])
+        .filter((d) => d.thread.id === thread).map((d) => [d.id, d.machine ?? null]);
+      expect(await queued(there, false)).toEqual([[question, null]]);
+      expect(await queued(here)).toEqual([]);
+      expect(await queued(there)).toEqual([]);
       // In the coordinator's own inbox too, named by its computer; its id there stands for the question from here on.
       const inbox = async (state: string) => ((await command(here, { verb: "inbox", state, thread })).json.events as Json[]).find((e) => e.key === question);
       const item = await inbox("open");
@@ -317,12 +324,16 @@ describe("a coordinator's agents on a linked computer", () => {
         ((await getJson(m, "/api/inbox/coordinators?machines=1")).coordinators as Json[]).find((c) => c.id === here.coordinator)?.managed.find((e: Json) => e.thread_id === thread) as Json | undefined;
       await waitFor("waiting, in both windows", async () => (await Promise.all([here, there].map(entryIn))).every((e) => e?.machine === there.id && e.passed_up?.[0]?.now?.state === "waiting"));
 
+      expect(await queued(here)).toEqual([[question, there.id]]);
+      expect(await queued(there)).toEqual([[question, null]]);
       const answered = await command(here, { verb: "answer", question: item!.id, pick: ["Even"] });
       expect(await inbox("handled")).toMatchObject({ id: item!.id });
       expect(await inbox("open")).toBeUndefined();
       expect(answered).toMatchObject({ status: 200, json: { thread, question } });
       expect((await worker()).flatMap((m) => m.questions ?? []).find((q: Json) => question.endsWith(q.key))).toMatchObject({ state: "sent", picked_by: { id: here.coordinator } });
       await waitFor("answered, in both windows", async () => (await Promise.all([here, there].map(entryIn))).every((e) => e?.passed_up?.[0]?.now?.state === "answered"));
+      expect(await queued(here)).toEqual([]);
+      expect(await queued(there)).toEqual([]);
     }
   }, 120_000);
 

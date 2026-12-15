@@ -121,7 +121,7 @@ export function createFarCoordinators(peers: () => Iterable<CoordinatorsPeer>, c
   };
   return {
     /** Each computer that takes the mark, in link order: what it last gave, read again behind; only a first read waits, at most `waitMs`. */
-    async read(): Promise<InboxCoordinator[][]> {
+    async read(fresh = false): Promise<InboxCoordinator[][]> {
       const list = [...peers()].filter(asked);
       const known = new Set(list.map((peer) => peer.id));
       for (const id of kept.keys()) if (!known.has(id)) kept.delete(id);
@@ -129,7 +129,7 @@ export function createFarCoordinators(peers: () => Iterable<CoordinatorsPeer>, c
         list.map(async (peer) => {
           if (peer.state !== "online") return;
           const read = refresh(peer);
-          if (!kept.has(peer.id)) await Promise.race([read, new Promise((done) => setTimeout(done, waitMs))]);
+          if (fresh || !kept.has(peer.id)) await Promise.race([read, new Promise((done) => setTimeout(done, waitMs))]);
         }),
       );
       return list.map((peer) => kept.get(peer.id) ?? []);

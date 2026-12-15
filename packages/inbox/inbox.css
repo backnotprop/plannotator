@@ -474,6 +474,20 @@ button.ib-mut { border-radius: 6px; }
 .ib-brand b { font-weight: 650; font-size: var(--ib-fs-15, 15px); letter-spacing: -0.005em; }
 .ib-brand span { color: var(--muted-foreground); font-weight: 500; font-size: var(--ib-fs-15, 15px); margin-left: -4px; }
 .ib-nav { display: flex; align-items: center; gap: 9px; height: 32px; padding: 0 9px; border-radius: var(--ib-rl-sm-s, 7px); color: var(--foreground); font-size: var(--ib-fs-14, 14px); width: 100%; text-align: left; transition: var(--ib-fade-s, var(--ib-ui-fade)); }
+.ib-inbox-entry { display: flex; align-items: center; }
+.ib-inbox-entry .ib-nav { flex: 1 1 0%; width: auto; min-width: 0; }
+.ib-queue-count, .ib-queue-start { font-size: var(--ib-fs-14, 14px); font-weight: 550; font-variant-numeric: tabular-nums; color: var(--primary); }
+.ib-queue-count { flex: none; min-width: 36px; height: 32px; border-radius: var(--ib-rl-sm-s, 7px); padding-inline: 6px; }
+.ib-queue-start { display: flex; flex: none; align-items: center; justify-content: space-between; padding: 0 20px; min-height: 40px; border-bottom: 1px solid var(--ib-hair); }
+.ib-queue-start > span:first-child { color: var(--foreground); }
+.ib-queue-start > span:last-child { display: flex; gap: 4px; align-items: center; }
+.ib-queue-start, .ib-queue-count { background: color-mix(in oklch, var(--primary) 5%, transparent); }
+@media (hover: hover) {
+  .ib-queue-start:hover, .ib-queue-count:hover { background: color-mix(in oklch, var(--primary) 10%, transparent); }
+}
+@media (max-width: 700px), (pointer: coarse) {
+  .ib-queue-start, .ib-queue-count { min-height: 44px; min-width: 44px; padding-inline: 16px; }
+}
 .ib-nav .ib-n { margin-left: auto; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 /* The page shown: a lifted card on the ground (the panes' own surface), its icon in the accent; the words stay the text colour. */
 .ib-nav:hover:not(.ib-on):not(:disabled) { background: var(--ib-side-hover-h, transparent); }
@@ -7071,7 +7085,7 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .ib-oq-reask[data-highlighted] { background: var(--ib-hover-s, var(--ib-hover)); }
 .ib-oq-reask:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .ib-oq-reask[data-disabled] { opacity: 0.55; }
-/* Decision mode's one way in (experimental, thread only): "Decide these N", the list's first row, quiet like Re-ask. */
+/* Decision mode's thread entry: "Decide these N", the list's first row, quiet like Re-ask. */
 .ib-oq-decide { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 6px 8px; border-radius: var(--ib-lr-sm, 8px); font-size: var(--ib-fs-13, 13px); font-weight: 500; color: var(--foreground); cursor: default; outline: none; user-select: none; flex: none; }
 .ib-oq-decide > svg { color: var(--muted-foreground); flex: none; }
 .ib-oq-decide > span { flex: 1 1 auto; min-width: 0; }
