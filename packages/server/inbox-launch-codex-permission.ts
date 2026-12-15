@@ -145,6 +145,8 @@ export function createCodexPermissions(
     steer: (target: CodexTarget, turnId: string, text: string) => void;
     /** An app-server of this Inbox runs the thread now. */
     running: (thread: string) => boolean;
+    /** Its turn was taken up from an earlier Inbox: the request behind an open question may still be on its way again. */
+    hearingAgain?: (thread: string) => boolean;
   },
 ): LaunchHostPermissions & {
   asked(target: CodexTarget, id: number | string, method: string, params: Record<string, any>): void;
@@ -218,7 +220,7 @@ export function createCodexPermissions(
       // A question with no request behind it (an earlier Inbox's, whose process ended with it): no longer waiting.
       const held = new Set([...pending.values()].map((p) => p.messageId));
       for (const root of options.roots()) {
-        if (root.launch!.agent !== INBOX_CODEX_HOST) continue;
+        if (root.launch!.agent !== INBOX_CODEX_HOST || (root.launch!.session_ref && options.hearingAgain?.(root.launch!.session_ref))) continue;
         for (const { message } of openPermissionQuestions(store, root)) if (!held.has(message.id)) questions.withdraw(message.id, INBOX_PERMISSION_NO_LONGER_WAITING);
       }
     },

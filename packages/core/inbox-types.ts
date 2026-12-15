@@ -4514,8 +4514,11 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * shows none on its threads.
  * `cloud-linked`: its door says which of boat and Conductor are linked there (`cloud-accounts/linked`, server
  * inbox-cloud-accounts.ts), for its coordinator's page.
+ * `side-chat`: its door answers a linked machine's window the side chat of its threads (`threads/:id/ask`, its chats,
+ * and Ask AI's session routes under `ask/ai/`), and its stream says `ask` when one changes (server inbox-machine-ask.ts).
+ * A window offers Side on a linked machine's thread only with it.
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";
@@ -4523,6 +4526,8 @@ export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";
 export const INBOX_RULES_MARK: InboxLinkedMark = "rules";
 /** The mark of an Inbox whose door serves a linked machine's window its launched agents' steps (`run-steps` above). */
 export const INBOX_RUN_STEPS_MARK: InboxLinkedMark = "run-steps";
+/** The mark of an Inbox whose door serves a linked machine's window the side chat of its threads (`side-chat` above). */
+export const INBOX_SIDE_CHAT_MARK: InboxLinkedMark = "side-chat";
 /** Whether a linked machine's list marks say it takes `mark` (none known: it does not). */
 export const inboxMarksHave = (marks: readonly string[] | null | undefined, mark: InboxLinkedMark): boolean => marks?.includes(mark) === true;
 
@@ -5017,7 +5022,7 @@ export interface InboxComposeLaunch {
  * message's "Starts in" for one message (`POST /api/inbox/messages` `to.launch.start_in`; a draft's `start_in`).
  * `inbox`: in the background.
  */
-export type InboxStartIn = "inbox" | InboxStartInPlace | InboxStartInOwn;
+export type InboxStartIn = "inbox" | InboxStartInPlace | "boat" | InboxStartInOwn;
 export type InboxStartInPlace = "orca" | "rex" | "t3";
 export type { InboxStartInOwn } from "./inbox-own-start";
 // The own start commands' names, limits and words, through this module (no export of their own in core's map).
@@ -5040,7 +5045,7 @@ export const INBOX_BOAT_AGENTS: readonly InboxLaunchAgent[] = ["claude-code", "c
 /** The places besides the background, in the order New message lists them: a new runtime is one more entry here. */
 export const INBOX_START_IN_PLACES: readonly InboxStartInPlace[] = ["orca", "rex", "t3"];
 /** `own:<name>`: an entry of config.json's `inboxStarts` (inbox-own-start.ts), never Settings → Agents' setting. */
-export const isInboxStartIn = (value: unknown): value is InboxStartIn => value === "inbox" || (INBOX_START_IN_PLACES as readonly unknown[]).includes(value) || isInboxStartInOwn(value);
+export const isInboxStartIn = (value: unknown): value is InboxStartIn => value === "inbox" || value === "boat" || (INBOX_START_IN_PLACES as readonly unknown[]).includes(value) || isInboxStartInOwn(value);
 
 /**
  * `InboxComposeLaunch.start_in`: the machine's own choice in Settings → Agents (`default`), and each place with the
@@ -5055,6 +5060,13 @@ export interface InboxComposeStartIn {
   lists?: true;
   /** config.json's `inboxStarts` (issue #4209): the person's own start commands, by name, for any agent. Absent: none. */
   own?: { id: InboxStartInOwn; name: string }[];
+  /**
+   * `boat`: a machine of the person's boat account (server inbox-launch-boat.ts), offered only while that computer has
+   * boat linked, for `agents` (`INBOX_BOAT_AGENTS`). `only`: of those, the ones that can't start on that computer itself
+   * (not installed or not signed in there): they start on boat, and nowhere else. Absent: boat isn't linked there (or
+   * an older Inbox).
+   */
+  boat?: { agents: InboxLaunchAgent[]; only?: InboxLaunchAgent[] };
 }
 
 /**

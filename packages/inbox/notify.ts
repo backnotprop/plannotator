@@ -360,12 +360,17 @@ export interface InboxNotifications {
   setEnabled: (next: boolean) => Promise<TurnOnResult | void>;
 }
 
+let asking = 0;
+/** The browser's prompt from Turn on is out: no one-time dialog opens over it. */
+export const askingBrowser = (): boolean => asking > 0;
+
 /**
  * Ask the browser for notifications. Settles with its answer once `onAnswer` has run, `unavailable` when the
  * ask throws or fails, or `default` after `TURN_ON_WAIT_MS` with none: a quiet prompt (Edge's default, Chrome's
  * quiet chip) waits in the address bar with no answer, maybe forever. A later answer still runs `onAnswer`.
  */
 function askBrowser(onAnswer: (answer: NotificationPermission) => Promise<void>): Promise<TurnOnResult> {
+  asking++;
   // The answer comes through the promise, or through the callback: an old Safari takes only the callback and returns
   // nothing, so nothing is known until it calls back (still within the wait below). The first answer counts; a
   // request that throws rejects, which is `unavailable`.
@@ -384,7 +389,10 @@ function askBrowser(onAnswer: (answer: NotificationPermission) => Promise<void>)
   const waited = new Promise<TurnOnResult>((settle) => {
     timer = setTimeout(() => settle('default'), turnOnWait.ms);
   });
-  return Promise.race([answered, waited]).finally(() => clearTimeout(timer));
+  return Promise.race([answered, waited]).finally(() => {
+    clearTimeout(timer);
+    asking--;
+  });
 }
 
 export function useInboxNotifications(options: {
