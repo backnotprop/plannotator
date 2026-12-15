@@ -5,6 +5,7 @@
  * writing into a store it did not read.
  */
 
+import type { InboxExperimentalSettings } from './data/experimentalSettings';
 import type { InboxCloudAgentView, InboxCloudPreset, InboxCloudSetup } from '@plannotator/core/inbox-cloud';
 import type { InboxSidebarLayout } from '@plannotator/core/inbox-sidebar';
 import { inboxCommentPicture, type DecisionDataSummary, type InboxActionOutcome, type InboxAgentFaceChange, type InboxComposeSession, type InboxPriorityBefore, type InboxPullAsk, type InboxPullRiskAuto, type InboxFileContents, type InboxPullDetailsAnswer, type InboxPullDiffAnswer, type InboxPullDiffScope, type InboxPullRiskAnswer, type InboxPullRiskModels, type InboxPullsAnswer, type InboxReviewChanges, type InboxReviewChangesAnswer, type InboxReviewLinkAnswer, type InboxReviewsAnswer, type InboxTidyPlan, type InboxTidyRun, type InboxActivityModel, type InboxAskReasonField } from '@plannotator/core/inbox-types';
@@ -463,15 +464,7 @@ export function inboxAskOn(settings: Pick<SettingsModel, 'via'> | null | undefin
   return settings != null && !tourOn;
 }
 
-/** Settings → Capabilities → Experimental: each feature's switch, and whether the env var decides it. */
-export interface InboxExperimentalSettings {
-  /** Decision mode's old place, kept for an older window; read `SettingsModel.decision_mode`. */
-  decision_mode?: { on: boolean; env: boolean | null };
-  /** Grid (approval "inbox-agent-grid"), Swarm (swarm/swarmOn.ts), Work and decisions (threadPane/threadPaneOn.ts), Coordinator and the Inbox assistant (each sent only while on by an older Inbox), Several accounts (components/AccountsSwitchRow.tsx); each absent from an older Inbox. */
-  grid?: { on: boolean; env: boolean | null }; swarm?: { on: boolean; env: boolean | null }; thread_pane?: { on: boolean; env: boolean | null }; coordinator?: { on: boolean; env: boolean | null }; super?: { on: boolean; env: boolean | null }; assistant?: { on: boolean; env: boolean | null }; accounts?: { on: boolean; env: boolean | null };
-  /** Agents in the cloud (cloud/cloudAgentsOn.ts): sent only while on. */
-  cloud_agents?: { on: boolean; env: boolean | null };
-}
+export type { InboxExperimentalSettings };
 
 /** One live agent session of a thread's project (New message, record 5.x). */
 export interface LiveSession extends Pick<InboxComposeSession, 'runtime'> {
@@ -808,7 +801,7 @@ export function replyDraftSaveBody(
   baseBody: string | null,
   files: ReplyDraftFileOps,
   recipients?: readonly string[],
-  quote?: InboxReplyQuote | null, mentions?: readonly InboxReplyMention[],
+  quote?: InboxReplyQuote | null, mentions?: readonly InboxReplyMention[], sentAs?: string,
 ): Record<string, unknown> {
   // The box's file changes (the Inbox applies them to the draft's files as they are), always sent, even empty:
   // a save without them is an older page's, which names long pastes only. `recipients` (the recipient pill) only
@@ -823,7 +816,7 @@ export function replyDraftSaveBody(
     ...(files.order ? { files_order: files.order } : {}),
     ...(recipients !== undefined ? { recipients } : {}),
     // The message the reply quotes (approval "inbox-reply-quote"): null takes it away; absent, the draft keeps its own.
-    ...(quote !== undefined ? { quote } : {}), ...(mentions !== undefined ? { mentions } : {}), // the threads mentioned (absent: the draft's own stay)
+    ...(quote !== undefined ? { quote } : {}), ...(mentions !== undefined ? { mentions } : {}), ...(sentAs ? { sent_as: sentAs } : {}), // the threads mentioned (absent: the draft's own stay); the version a Send not confirmed carries
   };
 }
 
@@ -1636,8 +1629,8 @@ export const inboxApi = {
     baseBody: string | null = null,
     files: ReplyDraftFileOps = NO_FILE_OPS,
     recipients?: readonly string[],
-    quote?: InboxReplyQuote | null, mentions?: readonly InboxReplyMention[],
-  ) => post<{ draft: InboxReplyDraft | null }>(threadUrl(threadId, `/draft`), replyDraftSaveBody(body, base, baseBody, files, recipients, quote, mentions), WITHIN),
+    quote?: InboxReplyQuote | null, mentions?: readonly InboxReplyMention[], sentAs?: string,
+  ) => post<{ draft: InboxReplyDraft | null }>(threadUrl(threadId, `/draft`), replyDraftSaveBody(body, base, baseBody, files, recipients, quote, mentions, sentAs), WITHIN),
   /** A pending pasted-text upload's words (Put back after a reload, or in another window); `machine`: another machine's thread. */
   uploadText: (uploadId: string, machine: string | null = null) =>
     get<{ text: string }>(inboxUrl(`/uploads/${encodeURIComponent(uploadId)}/text`, undefined, machine)),
@@ -1935,13 +1928,13 @@ export const inboxApi = {
   /** The connect line showed: the report it said (`at`, null for none) and the notes written by themselves it listed; only those are marked said. */
   agentsSeen: (reportAt: string | null, notes: readonly InboxNoteAutoAdd[]) =>
     post<InboxAgentsModel>(inboxUrl('/agents/seen'), { report_at: reportAt, notes: notes.map(({ agent, path }) => ({ agent, path })) }),
-  /** Ask AI (packages/server/inbox-ask.ts): the chat list, one thread's chat, a question, and what the window saw. */
-  askChats: () => get<{ chats: InboxAskChat[] }>(inboxUrl('/ask')),
-  askRead: (threadId: string) => get<InboxAskModel>(inboxUrl(`/threads/${threadId}/ask`)),
+  /** Ask AI (packages/server/inbox-ask.ts), on the thread's machine: the chat list, one thread's chat, a question, what the window saw. */
+  askChats: (machine?: string | null) => get<{ chats: InboxAskChat[] }>(inboxUrl('/ask', undefined, machine)),
+  askRead: (threadId: string) => get<InboxAskModel>(threadUrl(threadId, '/ask')),
   askSend: (threadId: string, turnId: string, question: string, source?: string) =>
-    post<InboxAskPosted>(inboxUrl(`/threads/${threadId}/ask`), { turn_id: turnId, question, ...(source ? { source } : {}) }),
-  askSeen: (threadId: string, seenAt: string) => post<unknown>(inboxUrl(`/threads/${threadId}/ask/seen`), { seen_at: seenAt }),
-  askStop: (threadId: string, turnId: string) => post<{ stopped: boolean }>(inboxUrl(`/threads/${threadId}/ask/stop`), { turn_id: turnId }),
+    post<InboxAskPosted>(threadUrl(threadId, '/ask'), { turn_id: turnId, question, ...(source ? { source } : {}) }),
+  askSeen: (threadId: string, seenAt: string) => post<unknown>(threadUrl(threadId, '/ask/seen'), { seen_at: seenAt }),
+  askStop: (threadId: string, turnId: string) => post<{ stopped: boolean }>(threadUrl(threadId, '/ask/stop'), { turn_id: turnId }),
   deleteProject: (projectId: string) => post<{ store: InboxStorageModel }>(inboxUrl(`/projects/${encodeURIComponent(projectId)}/delete`), {}),
 };
 

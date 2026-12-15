@@ -13,7 +13,7 @@ export function stepTime(ms: number): string {
 
 export const stepCount = (n: number): string => `${n} ${n === 1 ? 'step' : 'steps'}`;
 
-function useSecondClock(on: boolean): void {
+export function useSecondClock(on: boolean): void {
   const [, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!on) return;
@@ -25,7 +25,7 @@ function useSecondClock(on: boolean): void {
   }, [on]);
 }
 
-function StepList({ steps, now, id }: { steps: InboxRunSteps; now: number; id: string }) {
+export function StepList({ steps, now, id }: { steps: InboxRunSteps; now: number; id: string }) {
   const live = steps.ended_at === undefined;
   return (
     <ol className="ib-rsl-list" id={id} data-run-steps-list="">

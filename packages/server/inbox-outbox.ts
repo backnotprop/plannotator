@@ -428,6 +428,13 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   // Show in Rex for an agent on another machine (inbox-rex-far.ts): a press that moves Rex's app now; held for later it
   // would move it when nobody asked.
   "POST rex/show": "now",
+  // A thread's side chat (inbox-machine-ask.ts): sent now from this window, never held; the route keeps its own turns.
+  "POST threads/:id/ask": "now",
+  "POST threads/:id/ask/seen": "now",
+  "POST threads/:id/ask/stop": "now",
+  "POST ask/ai/session": "now",
+  "POST ask/ai/query": "now",
+  "POST ask/ai/abort": "now",
   // Tag an agent on another computer (inbox-far-tags.ts), each sent by the Inbox itself, never the person and never
   // through the forward: a wake kept once per reply and session, an answer written under its idempotency key (its
   // files sent to `uploads` just before it, by the sender loop: inbox-outbox-files.ts), a delivery.
@@ -437,6 +444,9 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   // A coordinator's `close` for an agent there (inbox-machines.ts `closeAgent`): now or not at all, never held, so a late
   // one can never end an agent that has new work since.
   "POST agent-close": "now",
+  // A coordinator's start, act or read there (inbox-coordinator-linked.ts): now or not at all, as a late start would
+  // begin work with nobody looking.
+  "POST coordinator-linked": "now",
   // Swarm (inbox-swarm-route.ts): a linked computer's agent's swarm command, never forwarded (the forward's kind). That
   // computer holds its own `say` while this one is away, written here once under its key (inbox-swarm-far.ts).
   "POST swarm": "now",

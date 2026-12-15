@@ -16,6 +16,7 @@ import { CoordinatorPeek, OpenThread } from './CoordinatorPeek';
 import { VisibleRows, type RowPlace } from './VisibleRows';
 import { inboxWaitingWords } from '@plannotator/core/inbox-waiting';
 import { useRelativeClock } from '../relativeTime';
+import { Subagents } from '../parts/Subagents';
 
 const NO_ASKS: readonly InboxCoordinatorAsk[] = [];
 const NO_NAMES: readonly string[] = [];
@@ -32,7 +33,7 @@ interface PeekProps {
   onPeek: (thread: string | null) => void;
 }
 
-/** Its second line: why it waits or is stuck, when its status line does not say it. */
+/** In the open details and the row’s accessible name: why it waits or is stuck, when its status line does not say it. */
 function reasonOf(line: CoordinatorLine): string | null {
   const why = line.place.group === 'needs_you' || line.place.group === 'stuck' ? line.place.why : null;
   return why !== (line.entry.status_line?.text ?? null) ? why : null;
@@ -52,7 +53,6 @@ function useWaitingLine(row: CoordinatorLine['row']): string | null {
 const Row = memo(function Row({ line, onOpen, history, peekOpen, onPeek, asks, links, place }: { line: CoordinatorLine; onOpen: (thread: string) => void; asks: readonly string[]; links: AskLinks; place: RowPlace } & PeekProps) {
   const marks = useCoordinatorMarks(line.id);
   const status = line.entry.status_line?.text ?? null;
-  const reason = reasonOf(line);
   const agent = line.thread.agent;
   const count = line.place.steps ? `${line.place.steps.done}/${line.place.steps.total}` : '';
   const progress = useRowSteps(line.id, count, peekOpen);
@@ -62,8 +62,9 @@ const Row = memo(function Row({ line, onOpen, history, peekOpen, onPeek, asks, l
   const title = titleOf(line.row);
   // A long list takes the row away once it is far out of view; the pointer is not over it then.
   useEffect(() => () => coordinatorFocus.leave(line.id), [line.id]);
-  // Its agent is at rest but still waits on background work it started: said quietly under the title.
   const waiting = useWaitingLine(line.row);
+  const reason = reasonOf(line);
+  const detail = reason ?? waiting;
   return (
     <li
       ref={place.ref}
@@ -115,16 +116,7 @@ const Row = memo(function Row({ line, onOpen, history, peekOpen, onPeek, asks, l
           <span className="ib-co-agent"><PlacedHostMark agent={agent} machine={line.machine} /></span>
           <span className="ib-co-steps">{progress.count}</span>
         </span>
-        {!peekOpen && reason && (
-          <span className="ib-co-l2" dir="auto">
-            {reason}
-          </span>
-        )}
-        {!peekOpen && !reason && waiting && (
-          <span className="ib-co-l2" data-co-waiting="" dir="auto">
-            {waiting}
-          </span>
-        )}
+        {detail && <span className="ib-sr" data-co-waiting={!reason ? '' : undefined} dir="auto">{detail}</span>}
       </button>
       {peekOpen && (
         <CoordinatorPeek
@@ -132,8 +124,8 @@ const Row = memo(function Row({ line, onOpen, history, peekOpen, onPeek, asks, l
           threadId={line.id}
           progress={progress}
         >
-          {!history && <OpenThread onOpen={() => onOpen(line.id)} />}
-          {reason && <div className="ib-co-reason" dir="auto">{reason}</div>}
+          {detail && <div className="ib-co-reason" dir="auto">{detail}</div>}
+          {!history && <div className="ib-co-actions"><OpenThread line={line} onOpen={() => onOpen(line.id)} /></div>}
           {history?.(line)}
         </CoordinatorPeek>
       )}
@@ -212,8 +204,7 @@ export function CoordinatorList({ selectedPlace, coordinator, lines, onOpen, onJ
   usePointed(coordinator, root);
   // One peek open at a time: opening another closes the first.
   const [peek, setPeek] = useState<string | null>(null);
-  // Rows of a kind are equally high: one line, two, and the open one its own.
-  const kindOf = useCallback((line: CoordinatorLine) => (line.id === peek ? 'open' : reasonOf(line) || line.row.waiting_on ? 'two' : 'one'), [peek]);
+  const kindOf = useCallback((line: CoordinatorLine) => (line.id === peek ? 'open' : 'one'), [peek]);
   const groups = useMemo(() => selectedPlace ? lines.groups.flatMap(({ group, lines }) => {
     const matches = lines.filter((line) => selectedPlace.threads.has(line.id));
     return matches.length ? [{ group, lines: matches }] : [];
@@ -249,6 +240,8 @@ export function CoordinatorList({ selectedPlace, coordinator, lines, onOpen, onJ
             </VisibleRows>
           </WorkerGroup>
         ))}
+        {/* Its own subagents: workers with no thread of their own (parts/Subagents.tsx). */}
+        <Subagents threadId={coordinator.thread_id} machine={coordinator.machine ?? null} place="panel" />
         {!selectedPlace && onJumpToAsk && asks.length > 0 && <CoordinatorAsks coordinator={coordinator.id} asks={asks} threads={lines.byId} links={links} onJump={onJumpToAsk} />}
       </div></div>
     </aside>

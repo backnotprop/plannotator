@@ -11,7 +11,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { HEAVY_GATE, PICK_JOB } from './ci-heavy';
-import { BUILD_JOB, SHARD_JOB, blameOf, failedSpecs, findCulprits, headCovered, huntOf, lastGreen, readHunt, prOfSubject, type Job, type ProbeResult, type Run } from './ci-e2e-main';
+import { BUILD_JOB, SHARD_JOB, blameOf, failedSpecs, findCulprits, headCovered, huntOf, lastGreen, probeArgs, readHunt, prOfSubject, type Job, type ProbeResult, type Run } from './ci-e2e-main';
 import { repoRoot } from './ci-e2e-shard';
 
 const run = (id: number, sha: string, over: Partial<Run> = {}): Run => ({ id, event: 'schedule', head_branch: 'main', head_sha: sha, status: 'completed', conclusion: 'success', ...over });
@@ -145,9 +145,17 @@ describe('failed specs from a Playwright report', () => {
         { file: 'a.spec.ts', specs: [{ tests: [{ status: 'expected' }] }, { tests: [{ status: 'unexpected' }] }] },
         { file: 'b.spec.ts', specs: [{ tests: [{ status: 'expected' }, { status: 'skipped' }] }] },
         { file: 'c.spec.ts', suites: [{ specs: [{ tests: [{ status: 'unexpected' }] }] }] },
+        // Failed, then passed on its retry: the hunt's probes run once, so a flake there would blame a merge.
+        { file: 'd.spec.ts', specs: [{ tests: [{ status: 'flaky' }] }] },
       ],
     };
     expect(failedSpecs(report)).toEqual(['tests/e2e/a.spec.ts', 'tests/e2e/c.spec.ts']);
+  });
+
+  test("the hunt's probe runs each spec once: no retry, whatever the config or the full run's shards do", () => {
+    const args = probeArgs('scripts/ci-e2e-in-image.sh', '/w', ['tests/e2e/a.spec.ts']);
+    expect(args.filter((a) => a.startsWith('--retries'))).toEqual(['--retries=0']);
+    expect(args.slice(3, 6)).toEqual(['bunx', 'playwright', 'test']);
   });
 });
 

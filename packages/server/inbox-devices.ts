@@ -49,6 +49,7 @@ import { INBOX_CAPABILITY_SWITCH_KEYS, isInboxRecipientSessionId } from "@planno
 import { CAPABILITY_NOTE_FIELD } from "./inbox-capability-note";
 import { computerName } from "./computer-name";
 import { accountName } from "./inbox-claude-accounts";
+import type { PlanUsageTool } from "./inbox-usage-reader";
 import { encodeInboxResponse } from "./inbox-encoding";
 import { randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
@@ -246,6 +247,11 @@ interface DoorRoute {
   logs?: "rev";
   /** Body fields it must name (`422` without; null counts): a Discard names the version it throws away, `base`. */
   requires?: readonly string[];
+  /**
+   * A linked machine's window's request answered as the window route answers it, its body streamed back: no key, never
+   * recorded nor replayed. A side chat's (inbox-machine-ask.ts): the route keeps its own turns, and the answer streams.
+   */
+  live?: true;
 }
 
 const ALLOWLIST: readonly DoorRoute[] = [
@@ -482,6 +488,13 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // Inbox's stream to it carries their steps alone (a read: in memory, the whole set each time, never logged).
   { method: "GET", route: /^launch\/steps-watch$/, window: () => "/api/inbox/launch/steps-watch", machineOnly: true },
   { method: "GET", route: /^launch\/([^/]+)\/steps$/, window: (m) => `/api/inbox/launch/${m[1]}/steps`, machineOnly: true },
+  // A thread's side chat for a linked machine's window (mark `side-chat`, inbox-machine-ask.ts): the chats, a thread's
+  // chat, a question, what was seen, Stop, and Ask AI's session routes, whose answer streams. `live`: never recorded.
+  { method: "GET", route: /^ask$/, window: () => "/api/inbox/ask", machineOnly: true },
+  { method: "GET", route: /^threads\/([^/]+)\/ask$/, window: (m) => `/api/inbox/threads/${m[1]}/ask`, machineOnly: true },
+  { method: "POST", route: /^threads\/([^/]+)\/ask$/, window: (m) => `/api/inbox/threads/${m[1]}/ask`, machineOnly: true, live: true },
+  { method: "POST", route: /^threads\/([^/]+)\/ask\/(seen|stop)$/, window: (m) => `/api/inbox/threads/${m[1]}/ask/${m[2]}`, machineOnly: true, live: true },
+  { method: "POST", route: /^ask\/ai\/(session|query|abort)$/, window: (m) => `/api/ai/${m[1]}`, machineOnly: true, live: true },
   // The saved line's Resume (inbox-resume-saved.ts): starts an agent there, so a linked machine's window only, as Try again.
   { method: "POST", route: /^messages\/([^/]+)\/resume$/, window: (m) => `/api/inbox/messages/${m[1]}/resume`, machineOnly: true },
   // Show in Rex for one of this Inbox's agents, from a linked machine's window (inbox-rex-far.ts): the Rex apps
@@ -540,6 +553,9 @@ const DOOR_OWN_ROUTES = [
   { method: "POST", route: "pair", grant: "phone" },
   { method: "POST", route: "revoke", grant: "phone" },
   { method: "GET", route: "accounts", grant: "machine" },
+  // This Inbox's Antigravity and OpenCode plan usage (inbox-antigravity-usage.ts, inbox-opencode-usage.ts), for a linked computer's Usage page.
+  { method: "GET", route: "accounts-antigravity", grant: "machine", needs: "machines" },
+  { method: "GET", route: "accounts-opencode", grant: "machine", needs: "machines" },
   // A linked machine's agent reads this Inbox's threads and fetches the files they list (inbox-far-read.ts, mark `agent-read`).
   { method: "GET", route: "agent-read", grant: "machine", needs: "machines" },
   { method: "GET", route: "agent-file", grant: "machine", needs: "machines" },
@@ -554,6 +570,8 @@ const DOOR_OWN_ROUTES = [
   { method: "POST", route: "far-delivered", grant: "machine", needs: "machines" },
   // A coordinator there closes an agent here that finished its thread (inbox-agent-close.ts, whose checks run here).
   { method: "POST", route: "agent-close", grant: "machine", needs: "machines" },
+  // A coordinator there starts agents here, and acts on and reads the threads it started (inbox-coordinator-linked.ts).
+  { method: "POST", route: "coordinator-linked", grant: "machine", needs: "machines" },
   // One agent as that computer asks about it: this computer's own (its list row), and what one of theirs owes in threads here.
   { method: "GET", route: "agent-look", grant: "machine", needs: "machines" },
   // Swarm (inbox-swarm-route.ts): a linked computer's agent's `plannotator inbox swarm` for a thread here.
@@ -849,6 +867,8 @@ export interface InboxDevicesContext {
     close?: (machine: string, body: Record<string, unknown>) => Promise<unknown>;
     /** `GET agent-look?session=…`: that agent as this computer lists it (null: not its), and what it owes in threads here. */
     look?: (sessions: string[]) => unknown;
+    /** A coordinator there: its starts here, and its threads here (inbox-coordinator-linked.ts). */
+    coordinator?: (machine: string, body: Record<string, unknown>) => Promise<unknown>;
     /** Swarm: that computer's agent's swarm command for a thread here (inbox-swarm-route.ts `farSwarmAnswer`). */
     swarm?: (machine: string, body: Record<string, unknown>) => unknown;
   };
@@ -865,6 +885,8 @@ export interface InboxDevicesContext {
     code: (id: string, code: string) => boolean;
     remove: (id: string) => Promise<unknown>;
   };
+  /** This Inbox's own plan usage by agent, for a linked computer's window. */
+  planUsage?: Record<PlanUsageTool, () => Promise<unknown>>;
   /** Tests: the door's look-again clock (`INBOX_DOOR_REPUBLISH`). Default: unref'd timers. */
   doorTimers?: InboxDoorTimers;
   /** The door was published again by itself (Tailscale came back, or its mapping was lost): the windows hear it. */
@@ -1564,6 +1586,8 @@ export function createInboxDevices(context: InboxDevicesContext) {
   const machineOwn: Record<MachineOwnName, (req: Request, url: URL, device: InboxDevice, here: boolean) => Promise<Response>> = {
     // Only this Inbox's own read, so it never passes on a third machine's. Of the query, only Refresh's `fresh`.
     "GET accounts": (req, url, device) => toWindow(req, device, "/api/inbox/accounts", url.searchParams.get("fresh") === "1" ? "?fresh=1" : "", null, req.signal),
+    "GET accounts-antigravity": async (_req, _url, device) => (context.planUsage ? json({ usage: await context.planUsage.antigravity() }) : routeNotFound(device)),
+    "GET accounts-opencode": async (_req, _url, device) => (context.planUsage ? json({ usage: await context.planUsage.opencode() }) : routeNotFound(device)),
     // read_thread's read of one of this Inbox's threads, and a file it lists: reads only, as a guest's.
     "GET agent-read": async (_req, url, device) => context.agentRead?.read(url, device) ?? routeNotFound(device),
     "GET agent-file": async (_req, url, device) => (context.agentRead ? await context.agentRead.file(url) : routeNotFound(device)),
@@ -1595,6 +1619,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
     "POST far-delivered": async (req, _url, device) => (context.farTags ? await farTagWrite(device, () => context.readBody(req), context.farTags.delivered) : routeNotFound(device)),
     "GET agent-look": async (_req, url, device) => (context.farTags?.look ? json(context.farTags.look(url.searchParams.getAll("session").filter(isInboxRecipientSessionId).slice(0, 50))) : routeNotFound(device)),
     "POST agent-close": async (req, _url, device) => (context.farTags?.close ? await farTagWrite(device, () => context.readBody(req), context.farTags.close) : routeNotFound(device)),
+    "POST coordinator-linked": async (req, _url, device) => (context.farTags?.coordinator ? await farTagWrite(device, () => context.readBody(req), context.farTags.coordinator) : routeNotFound(device)),
     "POST swarm": async (req, _url, device) => (context.farTags?.swarm ? await farTagWrite(device, () => context.readBody(req), context.farTags.swarm) : routeNotFound(device)),
     // Loopback is taken only when this request and its device's pairing both came from this computer (inbox-same-computer.ts).
     "POST link-back": async (req, _url, device, here) => context.machines?.()?.linkBack(device.id, await context.readBody(req), here && pairedHere.has(device.id)) ?? routeNotFound(device),
@@ -1643,6 +1668,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
     const door = doorRouteOf(req.method, route, device.platform === MACHINE_PLATFORM, hasOwn);
     if (door) {
       const { entry, windowPath } = door;
+      if (req.method === "POST" && entry.live) return await toWindow(req, device, windowPath, "", await req.text(), req.signal);
       if (req.method === "POST") return await command(req, device, url, windowPath, entry);
       if (route !== "events") return await toWindow(req, device, windowPath, url.search, null, req.signal);
       // The event stream lives until the phone leaves or is removed.

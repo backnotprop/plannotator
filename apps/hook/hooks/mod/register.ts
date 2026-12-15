@@ -93,7 +93,7 @@
  * logic lives behind `Host` in controller.ts.
  */
 
-import { stepTap, stepThrough } from './run-steps'
+import { stepTap, stepThrough, type StepSink } from './run-steps'
 import { AUTO_RELOAD_ARGS, AUTO_RELOAD_COMMAND, hidesReloadOutput } from './auto-reload'
 import { PlannotatorMod } from './controller'
 import {
@@ -332,6 +332,7 @@ function hostOf($: Engine, debugPath: string | null, dataDir: string | null = nu
         return false
       }
     },
+    listSubagents: () => $.agent.list(),
     // Beside PLANNOTATOR_SESSION_TAG: the session's Inbox project folder (INBOX_SESSION_PROJECT_ENV in inbox.ts).
     setSessionProject: async (value) => {
       await $.env.set('PLANNOTATOR_SESSION_PROJECT', value)
@@ -1655,10 +1656,15 @@ export function register(on: On) {
   // companion plugin's hook reports through openForCompanion, 2.1.326+) or settles. No other tool's permission prompt
   // is seen, so none is told.
   // The body stays inline: Claude Code's check of this module follows `$` only into functions at the top of the file.
-  // Rolling lines: main-loop steps only; a subagent is the one step of its call.
+  // Rolling lines: the main loop's steps, where a subagent is the one step of its call; a subagent has lines of its
+  // own while the Inbox shows subagents (subagents.ts).
   const stepLink = () => (allowed && mod && !mod.isDisposed && mod.inbox?.wantsSteps ? mod.inbox : null)
+  const subagentLink = (id: unknown): StepSink | null => {
+    const feed = allowed && mod && !mod.isDisposed && typeof id === 'string' && id ? mod.inbox?.subagents : null
+    return feed?.on ? { step: (event) => feed.step(id as string, event) } : null
+  }
   on('tool.call', async ($: Engine, e: any, passOn: Next) => {
-    const step = stepThrough(e?.agentId ? null : stepLink(), e, passOn)
+    const step = stepThrough(e?.agentId ? subagentLink(e.agentId) : stepLink(), e, passOn)
     const next = step.next
     const callId = typeof e?.tool_use_id === 'string' && e.tool_use_id ? e.tool_use_id : null
     const candidate = allowed && callId && (e.tool === ASK_QUESTION_TOOL || e.tool === SHELL_TOOL) ? mod : null
@@ -1678,7 +1684,7 @@ export function register(on: On) {
       if (allowed && inboxToolName && e.tool === inboxToolName) {
         const instance = await currentMod($)
         if (!instance?.inbox) return { deny: 'The Plannotator Inbox is not connected in this session; use the plannotator inbox mcp server instead.' }
-        const answer = await instance.inbox.callTool(toolArgsOf(e), String(await $.session.cwd()))
+        const answer = await instance.inbox.callTool(toolArgsOf(e), String(await $.session.cwd()), typeof e.agentId === 'string' ? e.agentId : undefined)
         return 'deny' in answer ? { deny: answer.deny } : { result: answer.text }
       }
       // Claude running `plannotator annotate|review|last` in Bash on the main
@@ -1916,7 +1922,7 @@ export function register(on: On) {
 
   on('turn.start', async ($: Engine, e: any, next: Next) => {
     if (!e.agentId) await plainReminderAgain($)
-    if (!e.agentId) stepLink()?.step({ kind: 'turn_start' })
+    ;(e.agentId ? subagentLink(e.agentId) : stepLink())?.step({ kind: 'turn_start' })
     // A main turn no prompt.submit of ours saw start (our own plugin turns):
     // the conversation is classified here, before its first answer exists,
     // whatever session.start has decided yet.
@@ -1947,7 +1953,7 @@ export function register(on: On) {
     if (instance && !instance.isDisposed) instance.onLoopStep(typeof e.agentId === 'string' ? e.agentId : undefined)
     // A main-loop model request is going out: a reply Send now put into the turn is in it (inbox.ts).
     if (instance && !instance.isDisposed && !e.agentId && typeof e.turnId === 'string') instance.onMainStep(e.turnId)
-    const tap = stepTap(e.agentId ? null : stepLink())
+    const tap = stepTap(e.agentId ? subagentLink(e.agentId) : stepLink())
     if (!instance || !instance.turns.ownsTurn(e.turnId)) return yield* tap(next(e))
     // A question's turn that someone else's prompt entered settles here: this
     // request carries their prompt, so nothing it says is the question's answer.
@@ -1967,7 +1973,7 @@ export function register(on: On) {
   })
 
   on('turn.complete', async ($: Engine, e: any, next: Next) => {
-    if (!e.agentId) stepLink()?.step({ kind: 'turn_end' })
+    ;(e.agentId ? subagentLink(e.agentId) : stepLink())?.step({ kind: 'turn_end' })
     if (allowed && mod && !mod.isDisposed && !e.agentId && typeof e.turnId === 'string') {
       mod.onTurnComplete(e.turnId, typeof e.answer === 'string' ? e.answer : '', e.isAborted === true)
     }

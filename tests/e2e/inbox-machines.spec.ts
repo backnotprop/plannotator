@@ -340,7 +340,7 @@ test("2c. a fresh load of another machine's thread opens it: a reload, and a new
   }
 });
 
-test("2c. cold links in both directions read from the owner once, with side chat only for a local thread", async () => {
+test("2c. cold links in both directions read from the owner once, and the side chat is asked of the thread's own computer", async () => {
   const refund = 'Refund webhook: retry or alert on a 409?';
   for (const [viewer, owner, id, subject, width] of [
     [studio, macbook, macThread, 'Ledger export: keep the CSV columns stable?', 1440],
@@ -382,7 +382,9 @@ test("2c. cold links in both directions read from the owner once, with side chat
       if (viewer === owner) await expect.poll(() => chat).toContain(`${path}/ask`);
       else {
         await expect(tab.locator('section.ib-pane [data-thread-machine]')).toHaveText(`On ${owner.name}`);
-        expect(chat).toEqual([]);
+        // Its chat is read there, never from this Inbox (a phone has no side chat).
+        if (width > 390) await expect.poll(() => chat).toContain(`/api/inbox/m/${owner.id}/threads/${id}/ask`);
+        expect(chat).not.toContain(`${path}/ask`);
       }
       expect(failures).toEqual([]);
     } finally {
@@ -514,7 +516,9 @@ test('4. MacBook asleep: greyed rows under "MacBook asleep since"; an answer wai
   await reply('Split it per account first; index after if it is still slow.');
   const held = pane.locator('[data-outbox]');
   await expect(held.locator('[data-outbox-line]')).toHaveText('Will send when MacBook is back');
-  await expect(held.locator('.ib-held-words')).toHaveText('Split it per account first; index after if it is still slow.');
+  // Drawn as the message it becomes, once.
+  await expect(held.locator('.ib-body')).toHaveText('Split it per account first; index after if it is still slow.');
+  await expect(held).toHaveCount(1);
   await expect(pane).not.toContainText(/Delivered/);
   await shot('03-asleep-held');
   await phoneShot('03-asleep', '');

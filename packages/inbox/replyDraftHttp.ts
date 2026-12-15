@@ -9,6 +9,7 @@
  */
 import type { DraftFileUploader, ReplyDraftNotLanded, ReplyDraftSaveInput, ReplyDraftStore } from '@plannotator/core/inbox-reply-draft';
 import { inboxApi, pageServerSession, replyDraftSaveBody, reuseAttachment, uploadFile } from './api';
+import { sentDraftOf } from './data/actions/unconfirmedSends';
 import { inboxUrl, machineOf } from './inboxUrl';
 import { noteLostDraftFiles } from './lostDraftFiles';
 
@@ -33,7 +34,7 @@ export function keepaliveBody(full: Record<string, unknown>): { body: string; ke
   return { body: lean, keepalive: fits(lean) };
 }
 
-const saveBody = (input: ReplyDraftSaveInput) => replyDraftSaveBody(input.body, input.base, input.baseBody, input.files, input.recipients, input.quote, input.mentions);
+const saveBody = (threadId: string, input: ReplyDraftSaveInput) => replyDraftSaveBody(input.body, input.base, input.baseBody, input.files, input.recipients, input.quote, input.mentions, sentDraftOf(threadId, input.body));
 
 /** Reply drafts on this computer's Inbox. */
 export const httpReplyDraftStore: ReplyDraftStore = {
@@ -45,7 +46,7 @@ export const httpReplyDraftStore: ReplyDraftStore = {
   },
   notLanded: (threadId) => notLandedSeen.get(threadId) ?? null,
   save: async (threadId, input, options) => {
-    if (!options.keepalive) return inboxApi.saveReplyDraft(threadId, input.body, input.base, input.baseBody, input.files, input.recipients, input.quote, input.mentions);
+    if (!options.keepalive) return inboxApi.saveReplyDraft(threadId, input.body, input.base, input.baseBody, input.files, input.recipients, input.quote, input.mentions, sentDraftOf(threadId, input.body));
     // As the page goes: its answer is never read (the window reads the draft back when it comes back). A linked
     // machine's thread goes through the forward, keyed and named as every write there is.
     const session = pageServerSession();
@@ -53,7 +54,7 @@ export const httpReplyDraftStore: ReplyDraftStore = {
     void fetch(inboxUrl(`/threads/${encodeURIComponent(threadId)}/draft`, undefined, machine), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(machine ? { 'X-Plannotator-Thread': threadId } : {}) },
-      ...keepaliveBody({ ...saveBody(input), ...(session ? { serverSession: session } : {}), ...(machine ? { idempotency_key: crypto.randomUUID() } : {}) }),
+      ...keepaliveBody({ ...saveBody(threadId, input), ...(session ? { serverSession: session } : {}), ...(machine ? { idempotency_key: crypto.randomUUID() } : {}) }),
     }).catch(() => {});
     return { draft: null };
   },

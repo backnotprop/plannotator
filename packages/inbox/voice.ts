@@ -10,6 +10,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import type { InboxVoiceSettings, InboxVoiceStatus } from '@plannotator/core/inbox-types';
 import { inboxApi } from './api';
 import { debugNote } from './debugLog';
+import { clearVoiceRecovery, refreshVoiceRecovery } from './voiceRecovery';
 import { useTouchScreen } from './phone';
 import { microphoneUsable, microphoneWillPrompt, openVoiceRecorder } from './voiceRecorder';
 import { createVoiceSession, type VoiceDeps, type VoiceLate, type VoiceSession, type VoiceView } from './voiceSession';
@@ -19,6 +20,7 @@ import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 const RECHECK_MS = 30_000;
 
 let settings: InboxVoiceSettings | null = null;
+let savedOn: boolean | undefined;
 let status: InboxVoiceStatus | null = null;
 let checking = false;
 let checkedAt = 0;
@@ -32,9 +34,14 @@ const subscribe = (listener: () => void) => {
 };
 
 /** What the Inbox says about voice now, from any read or save. */
-export function adoptVoiceSettings(next: InboxVoiceSettings | null | undefined): void {
+export function adoptVoiceSettings(next: InboxVoiceSettings | null | undefined, optimistic = false): void {
   const was = settings;
   settings = next ?? null;
+  if (!optimistic && next) {
+    if (next.on && !savedOn) refreshVoiceRecovery();
+    if (!next.on && savedOn !== false) clearVoiceRecovery();
+    savedOn = next.on;
+  }
   // Another engine, or back on, or another key: what was known no longer holds.
   if (was?.on !== settings?.on || was?.engine !== settings?.engine || was?.key.source !== settings?.key.source) {
     status = null;
@@ -114,7 +121,6 @@ export const browserDeps: VoiceDeps = {
   },
   now: () => performance.now(),
   every: (ms, run) => {
-    // Not an animation frame: the 2:00 cap must hold in a hidden tab.
     const timer = setInterval(run, ms);
     return () => clearInterval(timer);
   },
@@ -139,7 +145,7 @@ export interface VoiceHandle {
  * thread). The old one's take, or one whose host goes, is stopped rather than dropped: what was said is transcribed
  * into `late`.
  */
-export function useVoiceSession(ownsEscape = true, late?: (outcome: VoiceLate, key?: string) => void, key?: string): VoiceHandle {
+export function useVoiceSession(ownsEscape = true, late?: (outcome: VoiceLate, key?: string) => void, key?: string, recovery = key ? `reply:${key}` : 'field'): VoiceHandle {
   const lateRef = useRef(late);
   lateRef.current = late;
   const make = () => ({ key, session: createVoiceSession(browserDeps, late && ((outcome) => lateRef.current?.(outcome, key))) });
@@ -151,6 +157,17 @@ export function useVoiceSession(ownsEscape = true, late?: (outcome: VoiceLate, k
   useLayoutEffect(() => (key === undefined ? undefined : () => session.stop()), [session, key]);
   const view = useSyncExternalStore(session.subscribe, session.view, session.view);
   const busy = view.phase !== 'idle';
+  const enabled = useVoiceSettings()?.on;
+  useEffect(() => {
+    if (enabled) return session.recovery?.(recovery);
+    if (enabled === false && (session.view().kept || session.view().phase !== 'idle')) session.discard();
+  }, [enabled, session, recovery]);
+  useEffect(() => {
+    if (view.phase !== 'listening') return;
+    const flush = () => { if (document.hidden) session.checkpoint?.(); };
+    document.addEventListener('visibilitychange', flush);
+    return () => document.removeEventListener('visibilitychange', flush);
+  }, [session, view.phase]);
   // Esc belongs to the voice control only while it is running, and this press only cancels: it does not also close
   // the box or the dialog. A plain capture listener, so no shortcut registry entry, as approved.
   useEffect(() => {

@@ -45,6 +45,8 @@ export interface InboxCoordinatorThread {
   thread_id: string;
   /** `started`: a new agent it started; `sent`: a new thread it opened to an agent already running; `adopted`: an existing thread it took on. */
   how: "started" | "sent" | "adopted";
+  /** The linked computer the thread lives on (inbox-coordinator-linked.ts). Absent: this one. */
+  machine?: string;
   /** The coordinator's message this thread hangs under, when there is one. */
   from_message_id: string | null;
   added_at: string;
@@ -172,7 +174,7 @@ export interface InboxCoordinator {
   thread_id: string;
   /** The person's name for it; null reads as the chat's thread name. */
   name: string | null;
-  /** The Tot the person picked for its face (coordinator-tot.ts). Absent: the automatic one, from the chat's id. */
+  /** The Tot the person picked for its face (coordinator-tot.ts). Absent: follow its agent, falling back to the chat's id. */
   tot?: CoordinatorTot;
   managed: InboxCoordinatorThread[];
   /** Only in the Inbox's answer to a window: every `passed_up` item carries its `now`, and the permission prompts are there. Absent from an older linked computer. */

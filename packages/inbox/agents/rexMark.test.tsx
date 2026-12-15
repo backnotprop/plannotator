@@ -45,6 +45,7 @@ const { TooltipProvider } = (hasDom ? await import('@plannotator/ui/components/T
 const { openTooltips } = await import('../testing/tooltip');
 const { CoordinatorMark } = (hasDom ? await import('../coordinator/CoordinatorMark') : {}) as typeof import('../coordinator/CoordinatorMark');
 const { SwarmToButton } = (hasDom ? await import('../swarm/SwarmToButton') : {}) as typeof import('../swarm/SwarmToButton');
+const { sideButtonFor } = (hasDom ? await import('../ask/sideButton') : {}) as typeof import('../ask/sideButton');
 const { SentQuoteLine } = (hasDom ? await import('../components/ReplyQuote') : {}) as typeof import('../components/ReplyQuote');
 
 let root: Root | null = null;
@@ -455,4 +456,15 @@ test.skipIf(!hasDom)("a row's pile with a '+N' chip: a mark that stays on its ti
   // Nobody waits: no spread; the first stays put, the second clears the chip by 1 px.
   expect(chip.style.left).toBe('');
   expect(marks.map((m) => m.style.getPropertyValue('--rx-dx'))).toEqual(['', '-9px']);
+});
+
+test.skipIf(!hasDom)("the selection bar's Ask icon never shows its agent's state", () => {
+  act(() => setInboxAgents(list([agent('ses_busy', { state: 'working' } as InboxRexMark)])));
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  act(() => root!.render(<><i id="row"><HostMark host="claude-code" agent="ses_busy" /></i><i id="bar">{sideButtonFor('claude-code', 'ses_busy').icon}</i></>));
+  expect(host.querySelector('#row .ib-rxm')).not.toBeNull();
+  expect(host.querySelector('#bar .ib-mk')).not.toBeNull();
+  expect(host.querySelector('#bar .ib-rxm')).toBeNull();
 });

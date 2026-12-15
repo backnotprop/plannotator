@@ -1,10 +1,12 @@
 // Figures are used, not left (approval "accounts-page", 2026-11-01). A limit whose reset has passed shows no figure.
-import type { InboxAccount, InboxAgentsGroup, InboxCodexAccount, InboxOpenCodeUsage, InboxUsageWindow } from '@plannotator/core/inbox-types';
+import type { InboxAccount, InboxAgentsGroup, InboxAntigravityLimit, InboxAntigravityUsage, InboxCodexAccount, InboxOpenCodeUsage, InboxRunsOn, InboxUsageWindow } from '@plannotator/core/inbox-types';
 import { clockTime, monthDay, weekdayName } from '@plannotator/core/inbox-format';
+import { openCodeBudgetName, openCodeBudgetPercent, openCodeBudgetSpend } from '@plannotator/core/inbox-opencode-budget';
+import { piPlansOf } from '@plannotator/core/inbox-pi-plan';
 import type { AccountsView, MachineAccounts } from './useAccounts';
 import { rowName } from './components/Accounts';
 
-export type OverviewTool = 'claude-code' | 'codex' | 'opencode';
+export type OverviewTool = 'claude-code' | 'codex' | 'antigravity' | 'opencode' | 'pi';
 
 export const OVERVIEW_HIGH_PCT = 90;
 export const STALE_AFTER_MS = 15 * 60_000;
@@ -16,7 +18,8 @@ export interface OverviewMeter {
   expired: boolean;
 }
 
-export type OverviewCell = OverviewMeter | { none: string };
+/** Null: a limit of another length, with nothing to say here (an OpenCode budget is monthly). */
+export type OverviewCell = OverviewMeter | { none: string } | null;
 
 export interface OverviewRow {
   key: string;
@@ -50,15 +53,19 @@ export interface Timed<T> {
 /** Agents not ended, by machine (`self`: this Inbox) and tool. */
 export type RunningAgents = ReadonlyMap<string, Partial<Record<OverviewTool, number>>>;
 
-export function runningAgents(groups: readonly InboxAgentsGroup[] | null): RunningAgents {
+/** This Inbox's own group has no machine, or, once computers are linked, its own id (`self`). */
+const machineOf = (group: InboxAgentsGroup, self: string | null): string | null => (!group.machine || group.machine === self ? null : group.machine);
+
+export function runningAgents(groups: readonly InboxAgentsGroup[] | null, self: string | null = null): RunningAgents {
   const out = new Map<string, Partial<Record<OverviewTool, number>>>();
   for (const group of groups ?? []) {
-    const counts = out.get(group.machine ?? 'self') ?? {};
+    const machine = machineOf(group, self) ?? 'self';
+    const counts = out.get(machine) ?? {};
     for (const agent of group.agents) {
       if (agent.state === 'ended' || (agent.host !== 'claude-code' && agent.host !== 'codex' && agent.host !== 'opencode')) continue;
       counts[agent.host] = (counts[agent.host] ?? 0) + 1;
     }
-    out.set(group.machine ?? 'self', counts);
+    out.set(machine, counts);
   }
   return out;
 }
@@ -106,7 +113,7 @@ function claudeRow(accounts: InboxAccount[], account: InboxAccount, answeredAt: 
   const usage = account.usage;
   if (!usage) return { ...base, readAt: null, stale: false, cells: [], problem: { text: 'No reading yet' } };
   const cell = (window: InboxUsageWindow | null): OverviewCell => (window ? meter(window.pct, window.resetsAt, now) : { none: 'Not reported' });
-  const extra = usage.scoped.map((window) => `${window.name} ${Math.round(window.pct)}%`).join(' · ') || null;
+  const extra = usage.scoped.map((window) => `${window.name} ${Math.round(window.pct)}% used`).join(' · ') || null;
   return { ...base, cells: [cell(usage.fiveHour), cell(usage.sevenDay)], extra, problem: null };
 }
 
@@ -153,27 +160,94 @@ function codexGroup(codex: Timed<InboxCodexAccount> | null, now: number, running
   return { tool: 'codex', name: 'Codex', columns: CODEX_COLUMNS, rows: [row], line: null };
 }
 
+/** What a linked machine last answered of its own plans; null: nothing yet, or it is too old to ask. */
+export interface LinkedUsage {
+  id: string;
+  name: string;
+  antigravity: Timed<InboxAntigravityUsage> | null;
+  opencode: Timed<InboxOpenCodeUsage> | null;
+}
+
+const ANTIGRAVITY_COLUMNS = ['5 hours', 'Week'];
+
+/** One row per group of models, each with limits of its own: `agy` does not say which group an agent is on, so no agents are counted. */
+function antigravityRows({ read, at }: Timed<InboxAntigravityUsage>, now: number, machine: LinkedUsage | null): OverviewRow[] {
+  // Not signed in with Google: Antigravity may run on an API key, billed per use, with no limits to show.
+  if (read.state === 'missing' || read.state === 'signed_out') return [];
+  const base = { key: `antigravity:${machine?.id ?? 'self'}`, name: 'Main', plan: null, note: machine ? `on ${machine.name}` : null, cells: [], extra: null, agents: 0 };
+  const said = (text: string): OverviewRow[] => [{ ...base, problem: { text }, readAt: null, stale: false }];
+  if (read.state === 'unknown') return said('Couldn’t read usage just now');
+  if (read.state === 'old') return said('Update Antigravity to see its limits.');
+  if (read.groups.length === 0) return said('This plan doesn’t report limits.');
+  const cell = (limit: InboxAntigravityLimit | undefined): OverviewCell =>
+    !limit ? { none: 'Not reported' } : limit.used_percent === null ? { none: `${limit.left} left` } : meter(limit.used_percent, limit.resets_at, now);
+  return read.groups.map((group, index) => ({
+    ...base,
+    key: `${base.key}:${index + 1}`,
+    name: group.name,
+    cells: [cell(group.limits.find((limit) => limit.window === '5h')), cell(group.limits.find((limit) => limit.window === 'week'))],
+    extra: group.limits.filter((limit) => limit.window === 'other').map((limit) => `${limit.name ?? 'Other limit'} ${limit.used_percent === null ? `${limit.left} left` : `${Math.round(limit.used_percent)}% used`}`).join(' · ') || null,
+    problem: null,
+    readAt: at,
+    stale: stale(at, now),
+  }));
+}
+
+function antigravityGroup({ antigravity, linked, now }: OverviewInput): OverviewGroup | null {
+  const rows = [...(antigravity ? antigravityRows(antigravity, now, null) : []), ...(linked ?? []).flatMap((machine) => (machine.antigravity ? antigravityRows(machine.antigravity, now, machine) : []))];
+  return rows.length > 0 ? { tool: 'antigravity', name: 'Antigravity', columns: ANTIGRAVITY_COLUMNS, rows, line: null } : null;
+}
+
 const OPENCODE_COLUMNS = ['5 hours', 'Week', 'Month'];
 
-function openCodeGroup(opencode: Timed<InboxOpenCodeUsage> | null, now: number, running: RunningAgents): OverviewGroup | null {
-  if (!opencode) return null;
-  const { read } = opencode;
+/** Go's three windows on one row, then a row per monthly budget its workspace sets: OpenCode reports no balance. */
+function openCodeRows({ read, at }: Timed<InboxOpenCodeUsage>, now: number, machine: LinkedUsage | null, running: RunningAgents): OverviewRow[] {
   // Signed out of OpenCode Console: OpenCode may use other providers, with no account to show.
-  if (read.state === 'missing' || read.state === 'signed_out') return null;
-  const base = { key: 'opencode:self:main', name: 'Main', note: null, extra: null, agents: running.get('self')?.opencode ?? 0 };
-  let row: OverviewRow;
-  if (read.state === 'unknown') row = { ...base, plan: null, cells: [], problem: { text: 'Couldn’t read usage just now' }, readAt: null, stale: false };
-  else {
-    const readAt = Date.parse(read.read_at);
-    const cell = (window: '5h' | 'week' | 'month'): OverviewCell => {
-      const limit = read.limits.find((l) => l.window === window);
-      return limit ? meter(limit.used_percent, limit.resets_at, now, limit.limited) : { none: 'Not reported' };
-    };
-    row = read.go
-      ? { ...base, plan: 'Go', cells: [cell('5h'), cell('week'), cell('month')], problem: null, readAt, stale: stale(readAt, now) }
-      : { ...base, plan: null, note: 'OpenCode Console, no Go plan', cells: [], problem: null, readAt, stale: stale(readAt, now) };
-  }
-  return { tool: 'opencode', name: 'OpenCode', columns: OPENCODE_COLUMNS, rows: [row], line: null };
+  if (read.state === 'missing' || read.state === 'signed_out') return [];
+  const on = machine?.id ?? 'self';
+  // A linked machine's clock is its own: its reading is as old as its answer here.
+  const readAt = read.state === 'signed_in' ? (machine ? at : Date.parse(read.read_at)) : null;
+  const base = { name: 'Main', plan: null, note: machine ? `on ${machine.name}` : null, cells: [], extra: null, problem: null, readAt, stale: stale(readAt, now), agents: 0 };
+  const agents = running.get(on)?.opencode ?? 0;
+  const main = { ...base, key: `opencode:${on}:main`, agents };
+  if (read.state === 'unknown') return [{ ...main, problem: { text: 'Couldn’t read usage just now' } }];
+  const budgets = read.budgets.map((budget, index): OverviewRow => ({
+    ...base,
+    key: `opencode:${on}:budget:${index + 1}`,
+    name: openCodeBudgetName(budget),
+    cells: [null, null, meter(openCodeBudgetPercent(budget), budget.resets_at, now, budget.spent >= budget.limit)],
+    extra: openCodeBudgetSpend(budget),
+    agents: read.go || index > 0 ? 0 : agents,
+  }));
+  if (!read.go) return budgets.length > 0 ? budgets : [{ ...main, problem: { text: 'Pay as you go, no limit set.' } }];
+  const cell = (window: '5h' | 'week' | 'month'): OverviewCell => {
+    const limit = read.limits.find((l) => l.window === window);
+    return limit ? meter(limit.used_percent, limit.resets_at, now, limit.limited) : { none: 'Not reported' };
+  };
+  return [{ ...main, plan: 'Go', cells: [cell('5h'), cell('week'), cell('month')] }, ...budgets];
+}
+
+function openCodeGroup({ opencode, linked, now }: OverviewInput, running: RunningAgents): OverviewGroup | null {
+  const rows = [...(opencode ? openCodeRows(opencode, now, null, running) : []), ...(linked ?? []).flatMap((machine) => (machine.opencode ? openCodeRows(machine.opencode, now, machine, running) : []))];
+  return rows.length > 0 ? { tool: 'opencode', name: 'OpenCode', columns: OPENCODE_COLUMNS, rows, line: null } : null;
+}
+
+/** What each machine's Pi sessions run on now, by machine (`self`: this Inbox), from the agents list: a linked machine's too. */
+export function piRuns(groups: readonly InboxAgentsGroup[] | null, self: string | null = null): PiRuns[] {
+  return (groups ?? []).map((group) => ({ machine: machineOf(group, self), runs: group.agents.flatMap((agent) => (agent.host === 'pi' && agent.state !== 'ended' && agent.runs_on ? [agent.runs_on] : [])) })).filter(({ runs }) => runs.length > 0);
+}
+export interface PiRuns {
+  machine: string | null;
+  runs: InboxRunsOn[];
+}
+
+/** Pi has no plan of its own: a row per plan or provider its sessions run on now, saying whose limit that is. Never a figure, so nothing is counted twice. */
+function piGroup({ pi, machines }: OverviewInput): OverviewGroup | null {
+  const rows = (pi ?? []).flatMap(({ machine, runs }) => {
+    const name = machine === null ? null : (machines.find(({ id }) => id === machine)?.name ?? 'another computer');
+    return piPlansOf(runs).map((plan): OverviewRow => ({ key: `pi:${machine ?? 'self'}:${plan.name}`, name: plan.name, plan: null, note: name && `on ${name}`, cells: [], extra: null, problem: { text: `${plan.text}.` }, readAt: null, stale: false, agents: plan.agents }));
+  });
+  return rows.length > 0 ? { tool: 'pi', name: 'Pi', columns: [], rows, line: null } : null;
 }
 
 export interface OverviewInput {
@@ -182,13 +256,16 @@ export interface OverviewInput {
   machinesAt: number;
   codex: Timed<InboxCodexAccount> | null;
   opencode: Timed<InboxOpenCodeUsage> | null;
+  antigravity?: Timed<InboxAntigravityUsage> | null;
+  linked?: LinkedUsage[];
+  pi?: PiRuns[];
   running?: RunningAgents;
   now: number;
 }
 
 export function overviewGroups(input: OverviewInput): OverviewGroup[] {
   const running = input.running ?? new Map();
-  return [claudeGroup(input.claude, input.machines, input.machinesAt, input.now, running), codexGroup(input.codex, input.now, running), openCodeGroup(input.opencode, input.now, running)].filter((group): group is OverviewGroup => group !== null);
+  return [claudeGroup(input.claude, input.machines, input.machinesAt, input.now, running), codexGroup(input.codex, input.now, running), antigravityGroup(input), openCodeGroup(input, running), piGroup(input)].filter((group): group is OverviewGroup => group !== null);
 }
 
 // An old reading, or a limit reset since, is no warning.
@@ -198,7 +275,7 @@ export function overviewNearLimit(groups: OverviewGroup[]): { tool: OverviewTool
     for (const row of group.rows) {
       if (row.stale) continue;
       for (const cell of row.cells) {
-        if ('none' in cell || cell.expired || !cell.high) continue;
+        if (!cell || 'none' in cell || cell.expired || !cell.high) continue;
         if (!top || cell.pct > top.pct) top = { tool: group.tool, pct: cell.pct };
       }
     }

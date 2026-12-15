@@ -1,0 +1,120 @@
+/**
+ * A Claude Code session's subagents in a real window (docs/agent-guides/inbox-subagents.md): a hundred told by the
+ * session's connection show as one line under its thread and as rows in a coordinator's Threads panel, move live, add no
+ * row to the list, read paused when nothing runs them, and their messages carry their name. SUBAGENT_SHOTS=<dir> also writes pictures.
+ */
+import { expect, test } from './inbox-test';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { NO_BROWSER } from '../helpers/no-browser';
+import { refuseRealClaudeConfig } from '../helpers/real-data-dir';
+import { markTourDecided } from '../helpers/tour-decided';
+import { installFakeClaude } from '../helpers/fake-claude';
+import { E2E_GROUP_TIP_SEEN, inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
+
+const repo = resolve(__dirname, '../..');
+const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
+const shots = process.env.SUBAGENT_SHOTS ? resolve(process.env.SUBAGENT_SHOTS) : null;
+
+test.afterAll(async () => removeInboxScratch());
+
+test('a hundred subagents stay under their session’s thread, live', async ({ browser }) => {
+  expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
+  if (shots) mkdirSync(shots, { recursive: true });
+  const root = inboxScratch('plannotator-subagents-');
+  const bin = join(root, 'bin');
+  const dataDir = join(root, 'data');
+  const configDir = refuseRealClaudeConfig(join(root, 'claude-config'), 'inbox-subagents.spec');
+  for (const dir of [join(root, 'home'), bin, dataDir, configDir]) mkdirSync(dir, { recursive: true });
+  const home = realpathSync(join(root, 'home'));
+  writeFileSync(join(configDir, 'settings.json'), JSON.stringify({ enabledPlugins: { 'plannotator@plannotator': true } }));
+  writeFileSync(join(configDir, '.claude.json'), '{}');
+  const fake = installFakeClaude({ bin, state: join(root, 'fake-claude'), config: { workMs: 300, body: 'On it.' } });
+  markTourDecided(dataDir);
+  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ experimental: { coordinator: true, subagents: true }, inboxLaunch: { enabled: true, fullPermissions: false }, inboxReveals: { ...E2E_GROUP_TIP_SEEN } }));
+  const env = {
+    PATH: `${bin}:/usr/bin:/bin`, HOME: home, SHELL: fake.shell, CLAUDE_CONFIG_DIR: configDir, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_TEST_SANDBOX: root,
+    PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_INBOX_TAILSCALE: '0', PLANNOTATOR_INBOX_PHONES: '0',
+    PLANNOTATOR_INBOX_NOTES: '0', PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_FEEDBACK_URL: 'http://127.0.0.1:9/feedback',
+  };
+  const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
+  expect(started.status, started.stderr).toBe(0);
+  rememberInboxOf(dataDir);
+  const url = started.stdout.trim();
+  const { port, token } = JSON.parse(readFileSync(join(dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number; token: string };
+  const harbor = join(home, 'code', 'harbor');
+  mkdirSync(harbor, { recursive: true });
+  spawnSync('/usr/bin/git', ['init', '-q'], { cwd: harbor, env: { PATH: process.env.PATH, HOME: home } });
+
+  const send = async (args: Record<string, unknown>, subagent?: { id: string; name: string }) => {
+    const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: harbor, agent_host: 'claude-code', ...args }, ...(subagent ? { _meta: { 'ai.plannotator/subagent': subagent } } : {}) } }),
+    });
+    expect(res.ok).toBe(true);
+  };
+  const bridge = (path: string, session: string, body: object) =>
+    fetch(`http://127.0.0.1:${port}/api/inbox/bridge/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ session, host: 'claude-code', ...body }) }).then((res) => res.json() as Promise<Record<string, unknown>>);
+  const live = (session: string) => bridge('poll', session, { waitMs: 0, project_path: harbor, started_at: Date.now(), busy: true });
+  const NAMES = ['Find where the download page loads its fonts', 'Write the changelog for 2.4', 'Check every link on the site', 'Reproduce the signing failure'];
+  const crew = (working: number, total: number) => Array.from({ length: total }, (_, n) => ({ id: `a${n}`, name: NAMES[n] ?? `Check page ${n + 1}`, type: 'general-purpose', state: n < working ? 'working' : 'done' }));
+  const step = (n: number, id: string, name: string, input: object) => ({ id: `a${n}`, events: [{ kind: 'tool', id, name, input }] });
+
+  // The person's own Claude Code session, which one of its subagents wrote from.
+  await send({ body: 'I split the release check into parts and gave each to a subagent.', agent_session: 'ses-own', thread: 'Release check' });
+  expect(typeof (await live('ses-own')).subagents_wanted).toBe('string');
+  await send({ body: 'The fonts load twice: once from the old stylesheet.', agent_session: 'ses-own', thread: 'Release check' }, { id: 'a0', name: NAMES[0]! });
+  await bridge('event', 'ses-own', { type: 'subagents', agents: crew(4, 100), steps: [step(0, 't1', 'Read', { file_path: '/w/fonts.css' }), step(1, 't2', 'Bash', { command: 'git log v2.3..main' })] });
+
+  const desk = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: 'light' });
+  const page = await desk.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto(url);
+  const rows = page.locator('[data-row]');
+  await expect(rows).toHaveCount(1);
+  // The thread's row, not its agent in the sidebar.
+  await rows.filter({ hasText: 'Release check' }).first().click();
+  const pane = page.locator('section.ib-pane').first();
+  const block = pane.locator('[data-subagents="thread"]');
+  await expect(block.locator('.ib-sub-sum')).toHaveText('4 subagents working · 96 finished');
+  // Named on its message, with room to read it (the head cuts a long name in the middle).
+  const label = pane.locator('article.ib-message').last().locator('[data-author-label]');
+  await expect(label).toHaveText(/^Find where .*its fonts$/);
+  expect(await label.evaluate((el) => el.parentElement!.clientWidth)).toBeGreaterThan(120);
+  if (shots) await page.screenshot({ path: join(shots, '1-thread.png') });
+  await block.locator('.ib-sub-sum').click();
+  await expect(block.locator('[data-state="working"]')).toHaveCount(4);
+  await expect(block.locator('[data-subagent="a0"] .ib-sub-doing')).toContainText('fonts.css');
+  // Live: the next step lands with nothing pressed.
+  await bridge('event', 'ses-own', { type: 'subagents', steps: [{ id: 'a0', events: [{ kind: 'tool_end', id: 't1' }, { kind: 'tool', id: 't3', name: 'Bash', input: { command: 'bun test fonts' } }] }] });
+  await expect(block.locator('[data-subagent="a0"] .ib-sub-doing')).toContainText('bun test fonts');
+  await block.locator('[data-subagent="a0"] .ib-sub-row').click();
+  await expect(block.locator('[data-subagent="a0"] .ib-rsl-list li')).toHaveCount(2);
+  await block.scrollIntoViewIfNeeded();
+  if (shots) await page.screenshot({ path: join(shots, '2-thread-open.png') });
+  const listed = (await (await fetch(`http://127.0.0.1:${port}/api/inbox/threads`)).json()) as { sections: { threads: unknown[] }[] };
+  expect(listed.sections.flatMap((section) => section.threads)).toHaveLength(1);
+  // The session came back without them: unfinished, so paused, and never finished by guess.
+  await bridge('event', 'ses-own', { type: 'subagents', agents: [] });
+  await expect(block.locator('[data-state="paused"]')).toHaveCount(4);
+  if (shots) await page.screenshot({ path: join(shots, '3-paused.png') });
+
+  // A coordinator's own subagents: in its Threads panel.
+  await page.locator('[data-coordinator-new]').first().click();
+  const compose = page.locator('dialog[data-compose]');
+  await compose.getByRole('textbox', { name: 'Message' }).fill('Look after the 2.4 release.');
+  await compose.getByRole('textbox', { name: 'Thread name' }).fill('Release desk');
+  await compose.locator('[data-compose-send]').click();
+  await expect.poll(() => fake.wakes().length, { timeout: 30_000 }).toBeGreaterThan(0);
+  const first = fake.wakes()[0]!;
+  await expect(page.locator('section.ib-pane[data-co-chat] article.ib-message')).toHaveCount(2, { timeout: 30_000 });
+  await live(first.sessionId);
+  await bridge('event', first.sessionId, { type: 'subagents', agents: crew(4, 12), steps: [step(0, 't1', 'Read', { file_path: '/w/fonts.css' }), step(3, 't2', 'Bash', { command: 'codesign --verify Harbor.app' })] });
+  const panel = page.locator('[data-coordinator-list] [data-subagents="panel"]');
+  await expect(panel.locator('[data-state="working"]')).toHaveCount(4);
+  if (shots) await page.screenshot({ path: join(shots, '4-coordinator.png') });
+  expect(errors).toEqual([]);
+});

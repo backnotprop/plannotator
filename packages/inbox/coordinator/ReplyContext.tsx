@@ -1,0 +1,74 @@
+import { useState } from 'react';
+import { firstWords } from '@plannotator/core/inbox-folding';
+import { isInboxNote, type InboxMessageWire, type InboxReplyQuote } from '@plannotator/core/inbox-types';
+import { attachmentImageUrl } from '../attachments';
+import { inboxMessageImageUrl, scaledImageUrl } from '../images';
+import { quoteLineText, REPLY_QUOTE_WORDS } from '../replyQuote';
+import { whenTime } from '../format';
+import type { SentAnswerGroup } from '../sentReply';
+import { replyGroups } from '../replyGroups';
+
+type Original = { message: InboxMessageWire; text: string; picture?: string; words?: string };
+
+/** Index the whole read, including the messages behind "Show earlier". Never resolve a quote by scanning a row's history. */
+export function replyContexts(messages: readonly InboxMessageWire[], answers: ReadonlyMap<string, SentAnswerGroup[]>) {
+  const groups = replyGroups(messages);
+  const seen = new Map<string, InboxMessageWire>();
+  const previews = new Map<string, Original[]>();
+  const original = (message: InboxMessageWire, words?: string): Original => {
+    const text = words === undefined && message.own_words !== undefined ? firstWords(message.own_words) : quoteLineText(message, words);
+    if (text) return { message, text, words };
+    const inline = message.inline_images?.find(file => file.kind === 'image');
+    const file = message.attachments?.find(file => file.kind === 'image');
+    const picture = inline ? inboxMessageImageUrl(message.id, inline.ref) : file ? attachmentImageUrl(file, 'sent') : undefined;
+    const label = answers.get(message.id)?.[0]?.answers[0]?.answer || message.questions?.[0]?.prompt || message.attachments?.[0]?.name;
+    return { message, picture, text: picture ? 'Picture' : label || 'Message' };
+  };
+  let previous: InboxMessageWire | undefined;
+  for (const reply of messages) {
+    // A plain Send is addressed to an agent for routing. Only the person's explicit quote names an original.
+    const person = reply.author.kind === 'person';
+    const id = person ? reply.quote?.of : reply.reply_to;
+    const source = id && seen.get(id);
+    if (source && !isInboxNote(source) && source.thread_id === reply.thread_id && (person || source.author.kind === 'person')) {
+      const group = groups.get(reply.id);
+      if (group) previews.set(reply.id, group.map(m => original(m)));
+      else if (source !== previous || reply.quote?.words) previews.set(reply.id, [original(source, reply.quote?.words)]);
+    }
+    seen.set(reply.id, reply);
+    previous = reply;
+  }
+  return previews;
+}
+
+export function ReplyContext({ originals, name, jump }: {
+  originals: Original[];
+  name: (message: InboxMessageWire) => string;
+  jump: (quote: InboxReplyQuote) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const newest = originals[originals.length - 1]!;
+  const more = originals.length - 1;
+  return (
+    <div className="ib-co-context">
+      {(open ? originals : [newest]).map(({ message, text, picture, words }) => (
+        <div className="ib-co-original" key={message.id}>
+          <button type="button" data-sent-quote={message.id}
+            aria-label={`${REPLY_QUOTE_WORDS.label(name(message), whenTime(message.created_at), words !== undefined)}. ${text}. ${REPLY_QUOTE_WORDS.goTo}`}
+            onClick={event => {
+              // Safari does not focus a tapped button. Give Back the same anchor on touch and keyboard.
+              event.currentTarget.focus({ preventScroll: true });
+              jump({ of: message.id, words });
+            }}>
+            {picture ? <img src={scaledImageUrl(picture, 96)} alt="" loading="lazy" /> : <span dir="auto">{text}</span>}
+          </button>
+          {message === newest.message && more > 0 && (
+            <button type="button" aria-expanded={open} aria-label={open ? 'Hide earlier messages' : `Show ${more} more delivered together`} onClick={() => setOpen(!open)}>
+              {open ? 'Show less' : `and ${more} more`}
+            </button>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}

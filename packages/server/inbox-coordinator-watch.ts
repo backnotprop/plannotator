@@ -76,6 +76,8 @@ export interface CoordinatorWatchDeps<L = unknown> {
   run: (threadId: string) => InboxRun | null;
   /** The launch record says the coordinator stopped the thread's agent (`stopped_by_coordinator_at`). Absent: never. */
   ownStop?: (threadId: string) => boolean;
+  /** A thread on a linked computer: when this one heard of something dated `at` there (inbox-coordinator-linked.ts). Null: its own date. */
+  heardAt?: (threadId: string, at: number) => number | null;
   /** The person took the thread over with a session of their own (`launch.rootRun(…).taken_over`). */
   takenOver: (threadId: string) => boolean;
   /** The session that owns a thread now (`store.threadOwner`). */
@@ -634,7 +636,14 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
         deps.log(`[coordinator watch] when ${c.id}'s threads ended could not be saved: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    const eventsOf: EventsOf = (t, since, quietMs = 0) => coordinatorEventsSince(t, runOf(t.entry.thread_id), since, at, quietMs, ownStop(t.entry.thread_id), endAt.get(t.entry.thread_id), from).filter((hit) => hit.event !== "stopped" || !held.has(t.entry.thread_id));
+    const datedEventsOf: EventsOf = (t, since, quietMs = 0) => coordinatorEventsSince(t, runOf(t.entry.thread_id), since, at, quietMs, ownStop(t.entry.thread_id), endAt.get(t.entry.thread_id), from).filter((hit) => hit.event !== "stopped" || !held.has(t.entry.thread_id));
+    // One on a linked computer is dated by when it was heard of here; a stop or finish is already dated by this watch.
+    const eventsOf: EventsOf = (t, since, quietMs = 0) => {
+      if (!deps.heardAt || !t.entry.machine) return datedEventsOf(t, since, quietMs);
+      const heardHere = (hit: CoordinatorEventHit) => hit.event !== "stopped" && hit.event !== "finished" && hit.event !== "quiet";
+      const late = datedEventsOf(t, 0).filter(heardHere).map((hit) => ({ ...hit, at: deps.heardAt!(t.entry.thread_id, hit.at) ?? hit.at }));
+      return [...late.filter((hit) => hit.at > since), ...datedEventsOf(t, since, quietMs).filter((hit) => !heardHere(hit))].sort((a, b) => a.at - b.at);
+    };
     resolveWaits(c, threads, at, eventsOf, readOf);
     const to = deps.owner(c.thread_id);
     const seed: CoordinatorTold[] = [];
