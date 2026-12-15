@@ -192,20 +192,20 @@ const landed = () => frames(LANDED_QUIET_MS * 2 + 80);
 
 type Landing = { messageId: string; terms: readonly string[]; questionKey: string | null; focus?: 'prompt' } | null;
 
-function pane(t: InboxThread, landing: Landing = null, lookSeq = 4) {
+function pane(t: InboxThread, landing: Landing = null, lookSeq = 4, coordinatorChat = false) {
   return (
     <div className="pn-inbox">
-      <ThreadPane thread={t} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} lookSeq={lookSeq} seenThrough={4} onSeen={() => {}} landing={landing} onLanded={() => {}} />
+      <ThreadPane coordinatorChat={coordinatorChat} thread={t} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} lookSeq={lookSeq} seenThrough={4} onSeen={() => {}} landing={landing} onLanded={() => {}} />
     </div>
   );
 }
 
-async function render(t: InboxThread, landing: Landing = null, lookSeq = 4) {
+async function render(t: InboxThread, landing: Landing = null, lookSeq = 4, coordinatorChat = false) {
   host = document.createElement('div');
   document.body.appendChild(host);
   act(() => {
     root = createRoot(host!);
-    root.render(pane(t, landing, lookSeq));
+    root.render(pane(t, landing, lookSeq, coordinatorChat));
   });
   await frames();
   return host;
@@ -574,4 +574,19 @@ test.skipIf(!hasDom)('after another thread in the same pane, a jump in this one 
   await landed();
   expect(scrolled()).toBe(0);
   expect(pillSays()).toBe('down:Back');
+});
+
+test.skipIf(!hasDom)('Back from a coordinator reply jump restores the preview and keyboard focus', async () => {
+  const chat = thread({ root: { author: { kind: 'person' } } });
+  const el = await render(chat, null, 4, true);
+  scrollTo(columnEnd());
+  const start = scrolled();
+  const quote = el.querySelector<HTMLButtonElement>('[data-message-article="msg_A4"] [data-sent-quote]')!;
+  act(() => { quote.focus(); quote.click(); });
+  await landed();
+  expect(scrolled()).toBe(0);
+  expect(pillSays()).toBe('down:Back');
+  act(() => pill()!.click());
+  expect(scrolled()).toBe(start);
+  expectFocusOn(quote, 'the preview that opened the original');
 });

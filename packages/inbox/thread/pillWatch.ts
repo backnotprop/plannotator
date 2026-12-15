@@ -124,7 +124,10 @@ export function useReturnPlace(threadId: string, bodyRef: RefObject<HTMLElement 
           watchLanding(body);
           return;
         }
-        const place = capturePlace(body, null);
+        // A keyboard jump from a chat preview should return to that button, even halfway down a long message.
+        const focus = body.ownerDocument.activeElement;
+        const quote = focus instanceof HTMLElement && focus.matches('.ib-co-context [data-sent-quote]') ? focus : null;
+        const place = capturePlace(body, quote);
         if (!place) return;
         const article = place.el === body ? null : place.el.closest<HTMLElement>('[data-message-article]');
         const articleOffset = article ? article.getBoundingClientRect().top - body.getBoundingClientRect().top : 0;
@@ -160,7 +163,9 @@ export function useReturnPlace(threadId: string, bodyRef: RefObject<HTMLElement 
         forget();
         if (!body || !place) return;
         body.scrollBy?.({ top: savedTop(body, place) - body.scrollTop, behavior: reducedMotion() ? 'auto' : 'smooth' });
-        articleIn(body, place.messageId)?.querySelector<HTMLElement>('[data-fold-head]')?.focus({ preventScroll: true });
+        const source = place.place.el;
+        if (source.matches('.ib-co-context [data-sent-quote]') && body.contains(source)) source.focus({ preventScroll: true });
+        else articleIn(body, place.messageId)?.querySelector<HTMLElement>('[data-fold-head]')?.focus({ preventScroll: true });
       },
     };
   }, [bodyRef, threadRef]);
