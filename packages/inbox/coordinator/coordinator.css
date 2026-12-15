@@ -671,14 +671,8 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
   .pn-inbox [data-co-chat] .ib-message > .ib-fline, .pn-inbox [data-co-chat] .ib-message > .ib-fline > .ib-fl-tm > *, .pn-inbox [data-co-chat] .ib-co-head > .ib-co-face { transition: none; }
 }
 
-/* Where it starts agents (CoordinatorCloudRules.tsx): an agent's mark before its name, a service's mark in its choice. */
+/* Where it starts agents (CoordinatorWhere.tsx): a service's mark before its name. */
 .ib-co-setl { display: inline-flex; align-items: center; gap: 8px; }
 .ib-co-cmark { display: inline-grid; place-items: center; width: 16px; height: 16px; flex: none; }
 .ib-co-cmark > svg, .ib-co-cmark > img { width: 100%; height: 100%; border-radius: 3px; }
 :root:not(.light) .ib-co-cmark:has(> svg) { border-radius: 3px; background: #ededed; }
-/* What it has learned: the person's rules this coordinator saved, each a line that wraps, its date and Delete after. */
-.ib-co-subh { margin: 14px 0 2px; font-size: inherit; font-weight: 600; }
-.ib-co-set.ib-co-rule { align-items: baseline; gap: 12px; padding: 8px 0; }
-.ib-co-set.ib-co-rule > .ib-co-rulet { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-.ib-co-rule > .ib-co-hint, .ib-co-rule > .ib-co-link { flex: none; }
-.ib-co-rule + .ib-co-hint { padding: 4px 0 12px; }
