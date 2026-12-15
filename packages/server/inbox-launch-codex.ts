@@ -45,7 +45,7 @@ import { codexFullParams, codexFullRefusedNote, codexInboxToolElicitation, codex
 import { createCodexPermissions, CODEX_APPROVALS } from "./inbox-launch-codex-permission";
 import { createInboxCodexAccount } from "./inbox-codex-account";
 import { launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
-import { LAUNCH_TURN_ERROR_MAX, launchNoteText, launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchAvailability, type LaunchHostDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError, type LaunchTurnText } from "./inbox-launch-host";
+import { LAUNCH_TURN_ERROR_MAX, launchNoteText, launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchAvailability, type LaunchChild, type LaunchHostDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError, type LaunchTurnText } from "./inbox-launch-host";
 
 /** The first Codex CLI a launch starts: the Codex wake's floor (`codex queue`), so every Codex reply path is there. */
 export const CODEX_LAUNCH_MIN_VERSION = INBOX_CODEX_QUEUE_MIN_VERSION;
@@ -529,8 +529,10 @@ type Rpc = Record<string, any>;
 interface CodexProcess {
   launchId: string;
   thread: string;
-  proc: ReturnType<typeof Bun.spawn>;
+  proc: LaunchChild;
   exited: boolean;
+  /** Its boat machine fell asleep between turns: still this idle agent, and the next turn wakes it (`deliver`). */
+  asleep?: boolean;
   exitCode: number | null;
   ending: CodexEnding | null;
   /** The thread is loaded on this process (started or resumed): turns may go in. */
@@ -612,6 +614,12 @@ export function createCodexLaunchHost(
   /** The launches whose thread already says Codex refused full permissions (one note each). */
   const fullRefusedNoted = new Set<string>();
 
+  const turnTo = (p: CodexProcess, turn: CodexProcess["turn"]) => {
+    // Its boat machine, if it has one, stays up while a turn runs.
+    if (!p.turn !== !turn) ctx.boat?.turn(p.launchId, turn !== null);
+    p.turn = turn;
+  };
+
   const running = (thread: string): CodexProcess | null => {
     const p = procs.get(thread);
     return p && !p.exited ? p : null;
@@ -622,7 +630,7 @@ export function createCodexLaunchHost(
    * recorded by `ended`).
    */
   const write = (p: CodexProcess, message: Rpc, onGone?: () => void): boolean =>
-    writeToChild(p.proc.stdin as ChildInput, `${JSON.stringify(message)}\n`, onGone);
+    writeToChild(p.proc.stdin, `${JSON.stringify(message)}\n`, onGone);
   const request = (p: CodexProcess, method: string, params: Rpc, ms = requestMs): Promise<Rpc> =>
     new Promise((resolveRpc, rejectRpc) => {
       if (p.exited) return rejectRpc(new RpcError("Codex is not running"));
@@ -707,7 +715,7 @@ export function createCodexLaunchHost(
     switch (message.method) {
       case "turn/started": {
         const id = params.turn?.id;
-        if (typeof id === "string") p.turn = { id, since: p.turn?.id === id ? p.turn.since : Date.now() };
+        if (typeof id === "string") turnTo(p, { id, since: p.turn?.id === id ? p.turn.since : Date.now() });
         p.turnError = null;
         p.failed = null;
         threads?.onChange();
@@ -715,7 +723,7 @@ export function createCodexLaunchHost(
       }
       case "turn/completed": {
         const turn = params.turn ?? {};
-        if (!p.turn || p.turn.id === turn.id) p.turn = null;
+        if (!p.turn || p.turn.id === turn.id) turnTo(p, null);
         permissions?.turnEnded(p.thread);
         p.failed = null;
         // A turn not begun through `deliver` (none recorded) was for nothing Try again may send.
@@ -756,6 +764,8 @@ export function createCodexLaunchHost(
    * for the MCP entry; with `own` (unless Codex refused it), its Inbox tools need no approval (inbox-launch-codex-full.ts).
    */
   const threadConfig = (launch: InboxLaunchRecord, own = true): Rpc | null => {
+    // A machine of its own: nothing of this computer's config or folders is there to read.
+    if (launch.boat) return { projects: { [launch.folder]: { trust_level: "trusted" } }, ...(own ? codexInboxToolsConfig() : {}), ...codexThreadChoice(launch).config };
     const text = configText();
     const real = realPathOr(launch.folder);
     const data = dataDirArg();
@@ -778,23 +788,31 @@ export function createCodexLaunchHost(
    * resolves once the thread is loaded on it (or it could not be). Nothing is spawned once `cancelled()`.
    */
   const spawnCodex = async (launch: InboxLaunchRecord, thread: string | null, name: string, login: Readonly<LaunchEnv>, cancelled: () => boolean): Promise<SpawnResult> => {
-    const { env, path } = await codexOf(login);
+    const { env, path } = launch.boat ? { env: {}, path: "codex" } : await codexOf(login);
     if (!path) return { ok: false, cancelled: false, missing: true, text: "codex is not on the login PATH.", output: "codex not found" };
     if (cancelled()) return { ok: false, cancelled: true, missing: false, text: "", output: "" };
     const argv = [path, "app-server"];
-    let proc: ReturnType<typeof Bun.spawn>;
+    let proc: LaunchChild;
     try {
-      proc = Bun.spawn(argv, { cwd: launch.folder, env, stdin: "pipe", stdout: "pipe", stderr: "pipe", windowsHide: true });
+      if (launch.boat) {
+        if (!ctx.boat) throw new Error("boat is not linked. Link it in Settings → Cloud agents, then try again.");
+        proc = await ctx.boat.spawn(launch, argv);
+      } else proc = Bun.spawn(argv, { cwd: launch.folder, env, stdin: "pipe", stdout: "pipe", stderr: "pipe", windowsHide: true }) as LaunchChild;
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
       return { ok: false, cancelled: false, missing: false, text: codexCause(text), output: text };
     }
     const key = thread ?? `pending-${launch.id}`;
-    const p: CodexProcess = { launchId: launch.id, thread: key, proc, exited: false, exitCode: null, ending: null, ready: false, turn: null, openItems: new Set(), waiters: new Map(), stderr: "", ended: null as never, turnError: null, ran: { path, version: checked?.path === path ? checked.version : null, file: codexFileOf(path) } };
+    const p: CodexProcess = { launchId: launch.id, thread: key, proc, exited: false, exitCode: null, ending: null, ready: false, turn: null, openItems: new Set(), waiters: new Map(), stderr: "", ended: null as never, turnError: null, ...(launch.boat ? {} : { ran: { path, version: checked?.path === path ? checked.version : null, file: codexFileOf(path) } }) };
+    void proc.slept?.then(() => {
+      // Between turns it only sleeps; with a turn under way that turn is lost, as when a process here is killed.
+      if (p.turn || !p.ready) proc.kill();
+      else p.asleep = true;
+    });
     p.ended = proc.exited.then((code) => {
       p.exited = true;
       p.exitCode = code;
-      p.turn = null;
+      turnTo(p, null);
       ctx.steps?.turnEnd(p.launchId);
       p.ready = false;
       for (const waiter of p.waiters.values()) waiter.reject(new RpcError("Codex is not running"));
@@ -811,7 +829,7 @@ export function createCodexLaunchHost(
       const decoder = new TextDecoder();
       let buffer = "";
       try {
-        for await (const chunk of proc.stdout as ReadableStream<Uint8Array>) {
+        for await (const chunk of proc.stdout) {
           buffer += decoder.decode(chunk, { stream: true });
           for (let at = buffer.indexOf("\n"); at >= 0; at = buffer.indexOf("\n")) {
             const line = buffer.slice(0, at).replace(/\r$/, "");
@@ -835,7 +853,7 @@ export function createCodexLaunchHost(
     void (async () => {
       const decoder = new TextDecoder();
       try {
-        for await (const chunk of proc.stderr as ReadableStream<Uint8Array>) p.stderr = `${p.stderr}${decoder.decode(chunk, { stream: true })}`.slice(-8000);
+        for await (const chunk of proc.stderr) p.stderr = `${p.stderr}${decoder.decode(chunk, { stream: true })}`.slice(-8000);
       } catch {
         // Closed.
       }
@@ -844,7 +862,7 @@ export function createCodexLaunchHost(
     const fail = async (why: string): Promise<SpawnResult> => {
       const endedItself = p.exited;
       if (!p.exited) {
-        closeChildInput(p.proc.stdin as ChildInput);
+        closeChildInput(p.proc.stdin);
         p.proc.kill("SIGTERM");
       }
       await Promise.race([p.ended, Bun.sleep(2_000)]);
@@ -907,6 +925,7 @@ export function createCodexLaunchHost(
         });
       }
       p.ready = true;
+      if (launch.boat && !p.turn) ctx.boat?.turn(launch.id, false);
       ctx.startLog(launch.id, `codex app-server in ${launch.folder}\nready: thread ${id}${thread ? " (resumed)" : ""}${launch.full_permissions && refusedFull === undefined ? ", full permissions" : ""}`);
       // Said once per launch: a refused resume records the launch not full (`resume`), so later ones never ask again.
       if (refusedFull !== undefined && !fullRefusedNoted.has(launch.id)) {
@@ -955,7 +974,7 @@ export function createCodexLaunchHost(
         ctx.startLog(p.launchId, `turn/interrupt: ${error instanceof Error ? error.message : String(error)}`);
       });
     }
-    closeChildInput(p.proc.stdin as ChildInput);
+    closeChildInput(p.proc.stdin);
     const code = await Promise.race([p.ended, Bun.sleep(STOP_MS).then(() => null)]);
     if (code !== null) return code;
     p.proc.kill("SIGTERM");
@@ -1123,11 +1142,11 @@ export function createCodexLaunchHost(
       if (under) await under.done;
       const before = running(thread);
       let opened = false;
-      if (before?.ready && before.failed && !before.turn && (await upgraded(before)) && running(thread) === before && !before.ending && !before.turn && !spawning.has(thread) && !signal.aborted) {
+      if (before?.ready && !before.turn && (before.asleep || (before.failed && (await upgraded(before)))) && running(thread) === before && !before.ending && !before.turn && !spawning.has(thread) && !signal.aborted) {
         upgrading.add(thread);
         try {
           const moved = await resumeOn(launch, true);
-          ctx.startLog(launch.id, `Codex was upgraded: ${moved.failure?.text ?? moved.text}`);
+          ctx.startLog(launch.id, `${before.asleep ? "Its machine woke" : "Codex was upgraded"}: ${moved.failure?.text ?? moved.text}`);
           opened = moved.handoff === true;
           // As after a start: the record stops saying Full permissions.
           const root = moved.notFull ? threads?.rootOf(launch.id) : null;
@@ -1156,7 +1175,7 @@ export function createCodexLaunchHost(
         const started = await request(p, "turn/start", { threadId: thread, input });
         const id = started.turn?.id;
         forTurn(id);
-        if (typeof id === "string" && id !== p.endedTurn && !p.turn && started.turn?.status === "inProgress" && started.turn?.startedAt !== null) p.turn = { id, since: Date.now() };
+        if (typeof id === "string" && id !== p.endedTurn && !p.turn && started.turn?.status === "inProgress" && started.turn?.startedAt !== null) turnTo(p, { id, since: Date.now() });
         threads?.onChange();
         return "delivered";
       } catch (error) {
@@ -1196,10 +1215,10 @@ export function createCodexLaunchHost(
     /** Codex keeps its sessions by date, not by folder: nothing of a scratch folder's to purge. */
     purge: async (): Promise<LaunchHostResult & { skipped?: string }> => ({ exitCode: 0, text: "", skipped: "Codex keeps its sessions by date, not by folder" }),
 
-    /** Only while no app-server of this Inbox runs the thread (one Codex writes it at a time). */
+    /** Only while no app-server of this Inbox runs the thread (one Codex writes it at a time), and never one on boat: no Codex here has it. */
     attach(launch: InboxLaunchRecord): string | null {
       const thread = launch.session_ref;
-      if (!thread || running(thread) || spawning.has(thread)) return null;
+      if (!thread || launch.boat || running(thread) || spawning.has(thread)) return null;
       return codexAttachCommand(launch.folder, thread);
     },
     /**
@@ -1214,7 +1233,7 @@ export function createCodexLaunchHost(
       const p = running(thread);
       if (!p) return codexAttachCommand(launch.folder, thread);
       void end(p, "handoff");
-      return codexHandoffCommand(launch.folder, thread, p.proc.pid);
+      return codexHandoffCommand(launch.folder, thread, p.proc.pid!);
     },
 
     /** No app-server of this Inbox runs the thread (it ended, or never ran here), and no restart is under way. */
@@ -1254,7 +1273,7 @@ export function createCodexLaunchHost(
       for (const p of procs.values()) {
         if (p.exited) continue;
         p.ending ??= "close";
-        closeChildInput(p.proc.stdin as ChildInput);
+        closeChildInput(p.proc.stdin);
         const timer = setTimeout(() => {
           if (!p.exited) p.proc.kill("SIGTERM");
         }, 2_000);

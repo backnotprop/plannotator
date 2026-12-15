@@ -109,6 +109,7 @@ import { createAgentEnvironmentFor, type AgentEnvironment, type AgentRunResult }
 import { createClaudeLaunchHost } from "./inbox-launch-claude";
 import { createPiLaunchHost } from "./inbox-launch-pi";
 import { createOhMyPiLaunchHost } from "./inbox-launch-omp";
+import type { LaunchBoat } from "./inbox-launch-boat";
 import { createCodexLaunchHost } from "./inbox-launch-codex";
 import { createOpenCodeLaunchHost } from "./inbox-launch-opencode";
 import { createVibeLaunchHost } from "./inbox-launch-vibe";
@@ -389,6 +390,8 @@ export function createInboxLaunch(options: {
   onStart?: (threadId: string) => void;
   /** The argv that runs this Plannotator (the permission hook's command): the Inbox's own `selfCommand`. */
   selfCommand: readonly string[];
+  /** Runs the process of a launch with `boat` on the person's boat account (inbox-launch-boat.ts). Absent: none has it. */
+  boat?: (launchDir: (id: string) => string) => LaunchBoat;
   /** More agents beside Claude Code, made with the engine's context (a test's fake host). Each is held by its own `agent`. */
   hosts?: (context: LaunchHostContext) => LaunchHost[];
   /**
@@ -691,6 +694,7 @@ export function createInboxLaunch(options: {
     displayFolder: options.displayFolder,
     bridge: options.live,
     steps: stepFeeds,
+    ...(options.boat ? { boat: options.boat(launchDir) } : {}),
     sessionElsewhere: (session, launchId) => sessionElsewhere(session, launchId),
     sessionHeld: (session, launchId) => sessionHeld(session, launchId),
     branchThere: (folder, branch) => gitBranchThere(gitRuntime, folder, branch, START_PLACES_WAIT_MS),
@@ -700,6 +704,11 @@ export function createInboxLaunch(options: {
         return other.id !== launchId && starting.has(other.id) && !other.session_ref && !other.deleted_at && other.folder === folder && inboxLaunchInT3(other) && t3TitleOf(launchNameOf(m)) === title;
       }),
     log,
+  };
+  /** A deleted launch's own folder, and its boat machine, which that folder names. */
+  const removeLaunchDir = async (id: string) => {
+    await context.boat?.remove(id).catch((error) => log(`Inbox launch ${id}: its boat machine was not deleted: ${error instanceof Error ? error.message : String(error)}`));
+    rmSync(launchDir(id), { recursive: true, force: true });
   };
   const claude = createClaudeLaunchHost(context);
   /** The agents the Inbox can start, one per line. */
@@ -1659,7 +1668,7 @@ export function createInboxLaunch(options: {
           log(`Inbox launch ${launch.id}: deleted while starting; ${rm ? "removed" : "stopped"} ${result.ref} (stop ${stop.exitCode}${rm ? `, rm ${rm.exitCode}` : ""})`);
         }
         await removeScratch(used, launch);
-        rmSync(launchDir(launch.id), { recursive: true, force: true });
+        await removeLaunchDir(launch.id);
         return;
       }
       // The saved line's Resume, and the reply moved or taken back while it started: the move or take-back stands (it
@@ -2676,7 +2685,7 @@ ${result.text}`);
           // project). A scratch folder the Inbox made: purged and removed, by `run` when it still starts.
           // In Rex the agent may still run there: its scratch folder stays.
           const scratchRemoved = starting.has(launch.id) ? null : inRex ? false : await removeScratch(host, launch);
-          rmSync(launchDir(launch.id), { recursive: true, force: true });
+          await removeLaunchDir(launch.id);
           // A saved reply's Resume a move or a take-back dropped meanwhile has no launch left to mark.
           if (store.message(root.id)?.launch?.id === launch.id) store.settleLaunch(root.id, { deleted_at: new Date(now()).toISOString() });
           memos.delete(launch.id);

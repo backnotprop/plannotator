@@ -4478,6 +4478,10 @@
         "t3": {
           "$ref": "#/$defs/InboxLaunchT3"
         },
+        "boat": {
+          "type": "boolean",
+          "const": true
+        },
         "orca": {
           "$ref": "#/$defs/InboxLaunchOrca"
         }

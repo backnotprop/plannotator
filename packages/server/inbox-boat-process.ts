@@ -24,6 +24,9 @@ wait $p; code=$?
 kill "$(cat "$d/reader")" 2>/dev/null
 exit $code`;
 
+/** The end of its input, as a local child's stdin closes. */
+const END = `kill "$(cat "${DIR}/$1/reader")" 2>/dev/null; true`;
+
 /** `ln` makes a name once, whoever else tries: only the first of two sends of one write goes on to the input. */
 const WRITE = `cd "${DIR}/$1" || exit 1
 cat > "t.$$"
@@ -58,6 +61,8 @@ export interface BoatProcess {
   /** As it is now: keep it to go on after a restart. */
   readonly ref: Readonly<BoatProcessRef>;
   write(text: string): Promise<void>;
+  /** No more input, once what was written is there. */
+  end(): Promise<void>;
   stop(): Promise<void>;
   /** Stops listening; the process goes on. */
   detach(): void;
@@ -163,6 +168,10 @@ export function attachBoatProcess(calls: BoatCalls, from: BoatProcessRef, on: Bo
       pending += text;
       sending ??= send().finally(() => (sending = null));
       return sending;
+    },
+    async end() {
+      await sending?.catch(() => {});
+      if (!over) await boatCall(calls.fetch, calls.key, "POST", base, { command: `bash -c ${quote(END)} _ ${ref.name}` }).catch(() => {});
     },
     async stop() {
       if (over) return;
