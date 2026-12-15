@@ -14,6 +14,7 @@
  * A screen reader hears a closed row once, in this order: "Docket" when in it ("Docket · Reviewed" or "Docket · New
  * commits" when marked too), else Reviewed or New commits when marked, its mark's state, the title, the risk, failing checks, the agent, the status words, the number and repository, the age.
  */
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import type { InboxPull, InboxPullLink, InboxPullRiskAutoRun, InboxPullRiskJudgment, InboxPullStack, InboxReviewRow } from '@plannotator/core/inbox-types';
 import { formatCount } from '@plannotator/core/inbox-format';
 import { inboxPullIsOpen, inboxPullLabel } from '@plannotator/core/inbox-types';
@@ -345,7 +346,7 @@ export function ReviewRowItem({ row, links, place, selected, phone, now, judgmen
           {count !== undefined && (
             <span className="ib-rvr-cnt ib-rvr-cnt-room" aria-hidden="true">
               {formatCount(count)}
-              <Icon name="chevD" size={12} />
+              <FoldChev />
             </span>
           )}
           {/* Not open, on a desktop: the second line's words, for a screen reader only, before the age. */}
@@ -552,10 +553,11 @@ export function ReviewStack(props: ReviewRowProps & { open: boolean; onToggle: (
         onClick={onToggle}
         aria-expanded={open}
         aria-label={`${open ? 'Hide' : 'Show'} the stack's ${formatCount(n)} ${noun}s`}
+        data-fold-row=""
         data-reviews-stack-toggle={row.id}
       >
         {formatCount(n)}
-        <Icon name={open ? 'chevD' : 'chevR'} size={12} />
+        <FoldChev open={open} />
       </button>
       {open && (
         <div className="ib-rvr-layers" role="group" aria-label={`The stack's ${noun}s`}>

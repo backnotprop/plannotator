@@ -565,6 +565,14 @@ button.ib-mut { border-radius: 6px; }
 @media (prefers-reduced-motion: reduce) {
   .pn-inbox .ib-fold-chev > svg.ib-ic { transition: none; }
 }
+/* A composer's "Includes skill instructions" (SkillReferenceMenu.tsx) is plan review's and code review's too, where its
+   chevron leads the words. In the Inbox the same mark follows them by the rules above, and its sentence starts where they
+   do. On the page's mark, not .pn-inbox: a comment's popover is drawn outside it. */
+html[data-pn-inbox] [data-skill-human-only-notice] > summary > svg.ib-fold-chev { order: 1; width: 10px; height: 10px; margin: 0; visibility: hidden; }
+html[data-pn-inbox] [data-skill-human-only-notice] > summary:focus-visible > svg.ib-fold-chev { visibility: visible; }
+@media (hover: hover) { html[data-pn-inbox] [data-skill-human-only-notice] > summary:hover > svg.ib-fold-chev { visibility: visible; } }
+@media (hover: none) { html[data-pn-inbox] [data-skill-human-only-notice][open] > summary > svg.ib-fold-chev { visibility: visible; } }
+html[data-pn-inbox] [data-skill-human-only-notice] > p { padding-left: 0; }
 /* Pinned and Projects share one scroll area (approval "inbox-pinned-threads": no limit on pins, so a long
    Pinned section scrolls with the projects instead of pushing them and the foot off the window). */
 .ib-sidescroll { overflow-y: auto; min-height: 0; display: flex; flex-direction: column; }
@@ -3425,8 +3433,7 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 .pn-inbox .ib-hcount:hover { background: var(--muted); color: var(--foreground); }
 .pn-inbox .ib-hcount[aria-expanded="true"] { background: color-mix(in oklch, var(--primary) 12%, transparent); color: var(--primary); }
 .pn-inbox .ib-hcount svg.ib-ic { stroke-width: 1.6; }
-.ib-hcount .ib-hchev { transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1); }
-.ib-hcount[aria-expanded="true"] .ib-hchev { transform: rotate(180deg); }
+.ib-hcount .ib-fold-chev { margin-inline-start: -2px; color: inherit; }
 .ib-hcount .ib-hflag { color: var(--warning); font-weight: 550; }
 .ib-hatts { margin: 0 0 16px; padding: 10px; border-radius: 10px; background: color-mix(in oklch, var(--muted) 45%, transparent); }
 .ib-hatts[hidden] { display: none; }
@@ -3436,7 +3443,6 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 .ib-a11y-skip { display: contents; }
 @media (prefers-reduced-motion: reduce) {
   .ib-hatts:not([hidden]) { animation: none; }
-  .ib-hcount .ib-hchev { transition: none; }
 }
 /* "New": a word in a tinted pill, never only a colour */
 .ib-newtag { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 7px; border-radius: 6px; background: color-mix(in oklch, var(--primary) 15%, transparent); color: var(--primary); font-size: var(--ib-fs-11-5, 11.5px); font-weight: 650; letter-spacing: 0.01em; white-space: nowrap; flex: none; }
@@ -6601,9 +6607,6 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .ib-rl-fold .ib-rw-sess { margin: 0; }
 .pn-inbox .ib-rw-lnk { color: var(--primary); font: inherit; font-weight: 550; background: none; border: 0; padding: 0; cursor: pointer; display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; vertical-align: baseline; }
 .pn-inbox .ib-rw-lnk:hover { text-decoration: underline; text-underline-offset: 2px; }
-.pn-inbox .ib-rw-lnk .ib-rw-chev { width: 12px; height: 12px; transition: transform 150ms ease-out; }
-.pn-inbox .ib-rw-lnk[aria-expanded="true"] .ib-rw-chev { transform: rotate(180deg); }
-@media (prefers-reduced-motion: reduce) { .pn-inbox .ib-rw-lnk .ib-rw-chev { transition: none; } }
 .ib-rw-steps { flex-basis: 100%; margin: 2px 0 0 20px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: color-mix(in oklch, var(--muted) 35%, var(--card)); font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.5; color: var(--foreground); max-width: 640px; min-width: 0; box-sizing: border-box; }
 .ib-rw-steps[hidden] { display: none; }
 .ib-rw-steps ol { margin: 0; padding-left: 18px; list-style: decimal; display: flex; flex-direction: column; gap: 6px; }
@@ -6746,14 +6749,16 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 /* Hovering a skipped dot (it takes the skip back) never turns it Done's green: this outranks the tick's hover rule. */
 @media (hover: hover) { .pn-inbox .ib-chk-row[data-action-outcome="skip"] button.ib-chk-tick:hover .ib-chk-dot { border-color: color-mix(in oklch, var(--muted-foreground) 55%, transparent); background: transparent; } }
 .pn-inbox .ib-chk-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 6px 10px 6px 2px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: 8px; }
-.pn-inbox .ib-chk-do { flex: 1; min-width: 0; font-weight: 550; font-size: var(--ib-fs-14, 14px); line-height: 1.4; overflow-wrap: anywhere; }
-.pn-inbox .ib-chk-toggle > .ib-ic { width: 14px; height: 14px; flex: none; color: var(--muted-foreground); }
+.pn-inbox .ib-chk-do { flex: 0 1 auto; min-width: 0; font-weight: 550; font-size: var(--ib-fs-14, 14px); line-height: 1.4; overflow-wrap: anywhere; }
+/* The fold chevron right after the task; the chip keeps the row's end. */
+.pn-inbox .ib-chk-toggle > .ib-fold-chev { margin-inline-start: -6px; }
+.pn-inbox .ib-chk-toggle > .ib-fold-chev + span { margin-inline-start: auto; }
 .pn-inbox .ib-chk-toggle .ib-badge { flex: none; }
 /* The toggle button fills the line under the task's words (ActionChecklist.tsx), which stay selectable above it; the chevron lets clicks through. */
 .pn-inbox .ib-chk-toggle { position: relative; }
 .pn-inbox .ib-chk-hit { position: absolute; inset: 0; margin: 0; padding: 0; border: 0; background: transparent; border-radius: inherit; cursor: inherit; appearance: none; }
 .pn-inbox .ib-chk-toggle > :not(.ib-chk-hit) { position: relative; }
-.pn-inbox .ib-chk-toggle > .ib-ic { pointer-events: none; }
+.pn-inbox .ib-chk-toggle > .ib-fold-chev { pointer-events: none; }
 .pn-inbox .ib-chk-row:not([data-action-state="open"]) .ib-chk-do { color: var(--muted-foreground); font-weight: 500; }
 .pn-inbox .ib-chk-row:is([data-action-state="done"], [data-action-state="seen"], [data-action-state="pending"][data-action-outcome="done"]) .ib-chk-do { text-decoration: line-through; text-decoration-color: color-mix(in oklch, var(--muted-foreground) 70%, transparent); }
 .pn-inbox .ib-chk-under { margin: -3px 10px 7px 38px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); line-height: 1.45; overflow-wrap: anywhere; }
@@ -7267,15 +7272,13 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .ib-st-asof { color: var(--ib-st-mut); font-size: var(--ib-fs-12, 12px); opacity: 0.85; white-space: nowrap; }
 .ib-st-asof::before { content: "·"; margin: 0 6px 0 1px; }
 .ib-st-grow { flex: 1; }
-/* An ended session's list beside a live one (#4271): its whole head is the button that opens and folds it, and its
-   arrow points down while folded, up while open. The button reaches the head's edges, so its hover meets the rows'. */
+/* An ended session's list beside a live one (#4271): its whole head is the button that opens and folds it, the
+   shared chevron after its count. The button reaches the head's edges, so its hover meets the rows'. */
 .pn-inbox .ib-st-fold { flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center; gap: 7px; margin: 0 -8px; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .pn-inbox .ib-st-fold:not(:last-child) { margin-right: 0; }
 @media (hover: hover) { .pn-inbox .ib-st-fold:hover { background: var(--ib-hover); } }
 .ib-st-fold:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
-.ib-st-fold-arrow { flex: none; color: var(--ib-st-mut); transition: transform 160ms var(--ib-st-calm); }
-.ib-st-fold[aria-expanded="true"] .ib-st-fold-arrow { transform: rotate(180deg); }
-@media (prefers-reduced-motion: reduce) { .ib-st-fold-arrow { transition: none; } }
+.pn-inbox .ib-st-fold .ib-fold-chev { margin-inline-start: -5px; }
 .ib-st-x { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 8px; color: var(--muted-foreground); margin-right: -6px; }
 @media (hover: hover) { .ib-st-x:hover { background: var(--ib-hover); color: var(--foreground); } }
 .ib-st-x:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
@@ -11048,6 +11051,8 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 /* Its hit area: the row's full height and a little to each side, drawn as it was. */
 .pn-inbox .ib-rvr-stkbtn::after { content: ""; position: absolute; inset: calc((22px - var(--ib-rvr-h)) / 2) -4px; }
 .pn-inbox .ib-rvr-stkbtn:focus-visible { outline: 2px solid var(--ring); outline-offset: -1px; }
+/* The count's chevron (FoldChev) shows with its row pointed at too, not only the count. */
+@media (hover: hover) { .pn-inbox .ib-rvr-stk:has(> .ib-prrow:hover) > .ib-rvr-stkbtn .ib-fold-chev { visibility: visible; } }
 .ib-rvr-stk:has(> .ib-rvr-stkbtn:hover) > .ib-nrow.ib-prrow:not(.ib-sel)::before { background: var(--ib-hover) !important; }
 .ib-rvr-stk:has(> .ib-rvr-stkbtn:hover) > .ib-nrow.ib-prrow.ib-sel::before { background: var(--ib-sel-hover) !important; }
 .ib-rvr-layers { grid-row: 2; grid-column: 1; }

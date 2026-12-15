@@ -243,6 +243,7 @@ test.skipIf(!hasDom)('everything at once on one line: High, failing checks, the 
   // The count is its own button beside the row, never one inside it.
   const toggle = $('[data-reviews-stack-toggle="thr_all"]')!;
   expect(toggle.textContent).toBe('120');
+  expect(toggle.lastElementChild?.matches('.ib-fold-chev')).toBe(true);
   expect(toggle.closest('[data-reviews-row]')).toBeNull();
   expect(row('thr_all').querySelector('button')).toBeNull();
   opened.length = 0;
