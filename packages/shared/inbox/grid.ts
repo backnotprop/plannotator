@@ -148,6 +148,8 @@ export interface GridThreadIn {
   machine: string | null;
   /** `app`: the app it runs in when not its host's own (Oh My Pi); `runsIn`: what it is known to run in ("Rex · Release / checks", "Herdr"); `inConductor`: that is the Conductor app. */
   agent: { key: string; name: string; host: string | null; cloud?: GridAgentCloud; app?: string; runsIn?: string; inConductor?: true } | null;
+  /** Its computer's list has the agent, and its session is connected now. */
+  agentLive?: boolean;
   /** The agent's state now (null: not known), and whether this thread is the one it last worked in. */
   agentState: "working" | "idle" | "ended" | "waiting" | null;
   agentHere: boolean;

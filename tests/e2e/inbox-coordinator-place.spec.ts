@@ -270,3 +270,117 @@ for (const where of ['Laptop', 'Studio'] as const) {
     }
   });
 }
+
+// Real linked coordinator and adoption. Supply running sessions in the list, as above, without starting agent CLIs.
+const graphShots = resolve(process.env.PLANNOTATOR_GRAPH_SHOTS ?? join(repo, '.local/proof/machine-graph'));
+const extra = new Map<string, string>();
+async function runningAgents(context: BrowserContext, count: number) {
+  await context.route(/\/api\/inbox\/threads(\?|$)/, async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const response = await route.fetch();
+    const list = await response.json();
+    const group = list.agents?.find((g: { machine?: string }) => (g.machine ?? laptop.id) === laptop.id);
+    if (!group) return route.fulfill({ response, json: list });
+    for (const section of list.sections) for (const row of section.threads) {
+      const id = row.thread_id;
+      if (!Object.values(ids).includes(id) && !extra.has(id)) continue;
+      const session = row.author.session;
+      const agent = group.agents.find((a: { session: string }) => a.session === session);
+      const moved = count > 1 && (id === ids.boat || id === ids.cloud || extra.get(id) === 'Conductor');
+      const live = { id: session, session, host: 'claude-code', project: null, state: id === ids.asks ? 'waiting' : 'idle', waiting: 0, live: true,
+        started_at: null, last_seen_at: null, ...(moved ? { moved: { to: extra.has(id) ? 'conductor' : 'boat', state: 'there', thread_id: id } } : {}) };
+      if (agent) Object.assign(agent, live);
+      else group.agents.push(live);
+      row.session_ended = false;
+      if (count > 2 && (id === ids.here || extra.has(id))) {
+        row.addressee = null;
+        row.author.machine = id === ids.here ? studio.id : 'ibx_' + session;
+        row.author.machine_name = extra.get(id) ?? studio.name;
+      }
+    }
+    await route.fulfill({ response, json: list });
+  });
+}
+
+async function graphShot(page: Page, name: string, phone: boolean) {
+  if (name !== 'button') await page.mouse.move(1, 1);
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+    await expect(page.locator('html')).toHaveClass(colorScheme === 'light' ? /\blight\b/ : /^(?!.*\blight\b)/);
+    await settled(page);
+    const clip = phone ? undefined : { x: 920, y: 0, width: 520, height: name === 'eight' ? 630 : 430 };
+    await page.screenshot({ path: join(graphShots, `${name}-${colorScheme}.png`), clip });
+  }
+}
+
+for (const mode of ['single', 'two', 'local', 'linked', 'phone', 'eight'] as const) {
+  test(`machine graph in Threads: ${mode}`, async ({ browser }) => {
+    test.skip(before, 'pictures only');
+    const phone = mode === 'phone';
+    const far = mode === 'linked' || phone;
+    const count = mode === 'single' ? 1 : mode === 'two' ? 2 : mode === 'eight' ? 8 : 3;
+    if (count === 8) {
+      for (const [i, name] of ['Office', 'Build server', 'Workstation', 'Notebook', 'Conductor'].entries()) {
+        const { thread_id } = await say('ses-extra-' + i, { subject: ['Check mobile spacing', 'Test Linux packages', 'Review translations', 'Update release notes', 'Run smoke tests'][i], body: 'In progress.' });
+        extra.set(thread_id, name);
+        await coordinatorSays({ verb: 'adopt', thread: thread_id });
+      }
+    }
+    const context = await browser.newContext({ ...(phone ? devices['Pixel 7'] : { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 }), colorScheme: 'light', reducedMotion: 'reduce' });
+    try {
+      await runningAgents(context, count);
+      const page = await context.newPage();
+      await page.goto(`${(far ? studio : laptop).url}#thread=${chat}`);
+      if (phone) await page.locator('[data-co-phone-toggle]').first().click();
+      await expect(row(page, ids.asks)).toBeVisible();
+      const trigger = page.getByRole('button', { name: 'Where agents are running' });
+      const graph = page.getByRole('dialog', { name: 'Where agents are running' });
+      if (count === 1) {
+        await expect(trigger).toHaveCount(0);
+        return;
+      }
+      await expect(trigger).toBeVisible();
+      if (mode === 'local') {
+        await trigger.hover();
+        await expect(page.locator('[data-pn-tooltip]')).toHaveText('Where agents are running');
+        await graphShot(page, 'button', false);
+      }
+      await trigger.click();
+      const nodes = graph.getByRole('button');
+      await expect(nodes).toHaveCount(count);
+      await expect(nodes.first()).toHaveAccessibleName((count === 2 ? 'This computer, 2 agents' : 'This computer, 1 agent') + (far ? '' : ', 1 needs you'));
+      if (count === 3) await expect(nodes.nth(1)).toHaveAccessibleName(far ? LAPTOP_NAME + ', 1 agent, 1 needs you' : 'Studio, 1 agent');
+      if (count === 8) {
+        await expect(nodes.locator('bdi')).toHaveText(['This computer', 'Build server', 'Notebook', 'Office', 'Studio', 'Workstation', 'boat', 'Conductor']);
+      }
+      if (mode !== 'linked') await graphShot(page, mode === 'local' ? 'three' : mode, phone);
+      await page.keyboard.press('Escape');
+      await expect(graph).toBeHidden();
+      await trigger.click();
+      if (phone) await page.touchscreen.tap(12, 100);
+      else if (far) await page.locator('.ib-co-scroll').click({ position: { x: 200, y: 450 } });
+      else await trigger.click();
+      await expect(graph).toBeHidden();
+      await trigger.click();
+      if (mode === 'linked') {
+        await nodes.first().click();
+        await expect(page.locator('[data-co-row]')).toHaveCount(1);
+        await expect(row(page, ids.here)).toBeVisible();
+      } else {
+        await graph.getByRole('button', { name: 'boat, 2 agents' }).click();
+        await expect(page.locator('[data-co-row]')).toHaveCount(2);
+        await expect(row(page, ids.boat)).toBeVisible();
+        await expect(row(page, ids.cloud)).toBeVisible();
+      }
+      await expect(graph).toBeHidden();
+      if (mode === 'local') await graphShot(page, 'filtered', false);
+      // The coordinator points at a thread the choice hides: all threads again. Otherwise the person presses All threads.
+      if (mode === 'local') await coordinatorSays({ verb: 'point', thread: ids.asks });
+      else await page.locator('.ib-co-filter button').click();
+      await expect(row(page, ids.asks)).toBeVisible();
+      await expect(page.locator('.ib-co-filter')).toHaveCount(0);
+    } finally {
+      await context.close();
+    }
+  });
+}
