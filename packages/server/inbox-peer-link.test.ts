@@ -394,6 +394,19 @@ describe("the list (rule 5)", () => {
     expect(peer.list!.rules).toMatchObject({ rules: { shared: "Be brief." }, stamp: 7 });
   });
 
+  test("a checklist burst delivers every record and a trailing list refresh without waiting for another event", async () => {
+    let cursor = 0;
+    const d = door({
+      later: [1, 2, 3].map(seq => `id: ${seq}\nevent: record\ndata: {"seq":${seq},"kind":"steps"}\n\n`),
+      threads: () => Response.json({ cursor: ++cursor, sections: [] }),
+    });
+    const { peer, records } = link(d.url);
+    peer.start();
+    await until("hello, first step and trailing snapshot", () => peer.list?.cursor === 3);
+    expect(records.map(r => r.seq)).toEqual([1, 2, 3]);
+    expect(d.stats.threads).toBe(3);
+  });
+
   test("the peer requests changes from its accepted version and restores rows, pins and held agents", async () => {
     const kept = { thread_id: "msg_keep", latest_preview: "unchanged" };
     const agent = { id: "agt_1", session: "ses_1", state: "idle" };

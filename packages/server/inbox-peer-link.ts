@@ -267,6 +267,8 @@ export class PeerLink {
   private listBase: (InboxListDeltaModel & Json) | null = null;
   private listing: Promise<boolean> | null = null;
   private listAgain = false;
+  private lastStepRead = -Infinity;
+  private stepTimer: ReturnType<typeof setTimeout> | null = null;
   /** The stream is ended on purpose to ask again for what this Inbox wants (Grid turned on or off): dial at once, still online. */
   private redial = false;
   private cardsWanted = false;
@@ -336,6 +338,8 @@ export class PeerLink {
 
   stop(): void {
     this.running = false;
+    if (this.stepTimer) clearTimeout(this.stepTimer);
+    this.stepTimer = null;
     this.stream?.abort();
     this.wake?.();
     if (this.flushTimer) clearTimeout(this.flushTimer);
@@ -534,7 +538,8 @@ export class PeerLink {
             this.cursor = Math.max(this.cursor ?? 0, seq);
             const record = JSON.parse(parsed.data) as Json;
             this.options.onRecord({ machine: this.id, seq, live: helloCursor !== null && seq > helloCursor, record });
-            this.refreshList();
+            if (record?.kind === "steps") this.stepsChanged();
+            else void this.refreshList();
             if (record?.kind === "card" || record?.kind === "initiative") void this.refreshCards();
           } else if (parsed.event === "status") {
             // Its update's state, as its own windows hear it. An ending that needs no restart ends this press here.
@@ -585,8 +590,26 @@ export class PeerLink {
 
   // ── The list: one fetch at a time, never backwards (rule 5). ──
 
+  // Every record reaches the open checklist immediately. For the sidebar and
+  // Grid, read the first step immediately too, then collect a burst for one
+  // window record pause. A continuous stream must still make progress.
+  private stepsChanged(): void {
+    if (this.stepTimer) return;
+    const read = () => {
+      this.stepTimer = null;
+      this.lastStepRead = performance.now();
+      void this.refreshList();
+    };
+    const remaining = 80 - (performance.now() - this.lastStepRead);
+    if (remaining <= 0) read();
+    else this.stepTimer = setTimeout(read, remaining);
+  }
+
   /** True when the last read of this run was taken (a failed read, or one older than the list held, is not). */
   refreshList(): Promise<boolean> {
+    // A message, a mark or a reconnect already pays for the pending step.
+    if (this.stepTimer) clearTimeout(this.stepTimer);
+    this.stepTimer = null;
     if (this.listing) {
       this.listAgain = true;
       return this.listing;
