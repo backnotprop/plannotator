@@ -5558,6 +5558,7 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
 }
 /* Files dragged over the reply box: a dashed outline and "Drop to attach" over the box. */
 .ib-rbox { position: relative; }
+.pn-inbox .ib-pfoot > :is(.ib-rbox, .ib-draft-above)[hidden] { display: none; }
 .pn-inbox .ib-rbox[data-drop-over] { border-style: dashed; border-color: var(--primary); box-shadow: 0 0 0 4px color-mix(in oklch, var(--primary) 22%, transparent); }
 .ib-rdrop { position: absolute; inset: 0; z-index: 5; border-radius: 7px; display: flex; align-items: center; justify-content: center; gap: 8px; background: color-mix(in srgb, color-mix(in srgb, var(--card) 88%, var(--primary)) 88%, transparent); color: var(--primary); font-weight: 600; font-size: var(--ib-fs-13-5, 13.5px); pointer-events: none; }
 /* Files dragged anywhere over the thread: the whole pane is the target ("Drop to attach to your reply"). */
@@ -13451,7 +13452,9 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-wall[data-size='standard'] .ib-wall-cap-th { display: none; }
 .pn-inbox .ib-apin-wall { top: 7px; left: 7px; width: 26px; height: 26px; }
 .ib-wall-cell:is(:hover, :focus-within) .ib-apin-wall, .pn-inbox .ib-apin-wall.ib-apin-on { opacity: 1; }
-.ib-wall-more { display: flex; justify-content: center; padding: 20px 0; }
+/* Reserve the button's row when the last page arrives. Otherwise the browser
+   clamps scrollTop before the grid can measure the additional rows. */
+.ib-wall-more { display: flex; align-items: center; justify-content: center; height: 60px; }
 .pn-inbox .ib-wall-linkbtn { color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); text-decoration: underline; text-underline-offset: 3px; }
 .pn-inbox .ib-wall-linkbtn:hover { color: var(--foreground); }
 /* Show more and Loading… in one cell, the other hidden: the button keeps the wider one's width. */
@@ -13977,6 +13980,8 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .pn-inbox :is(.ib-sub-sum, .ib-sub-more) { padding: 2px 4px; margin-left: -4px; border: 0; background: none; color: inherit; font: inherit; border-radius: 5px; cursor: pointer; }
 .pn-inbox :is(.ib-sub-sum, .ib-sub-more):hover { color: var(--foreground); background: color-mix(in oklch, var(--muted) 70%, transparent); }
 .ib-sub-rows { list-style: none; margin: 4px 0 0; padding: 0; max-height: min(420px, 50vh); overflow: auto; }
+/* The coordinator's panel scrolls as a whole already. */
+.ib-sub[data-subagents="panel"] .ib-sub-rows { max-height: none; }
 .pn-inbox .ib-sub-row { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto auto; align-items: center; gap: 0 8px; width: 100%; padding: 4px 8px; border: 0; background: none; color: inherit; font: inherit; text-align: left; border-radius: 6px; cursor: pointer; }
 .pn-inbox .ib-sub-row:hover { background: color-mix(in oklch, var(--muted) 60%, transparent); }
 .pn-inbox :is(.ib-sub-sum, .ib-sub-row, .ib-sub-more):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
