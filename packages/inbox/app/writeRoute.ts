@@ -138,8 +138,8 @@ export function writeRoute(route: Route, options: { replace?: boolean; fullMark?
   } else if (moves && hash === currentHash()) {
     window.history.replaceState(window.history.state, '', next);
   } else {
-    // Leaving the coordinator dismisses its desktop tabs. A previous visit
-    // must not bring one back after it has been closed on a later visit.
+    // The coordinator remembers its own tabs. An older history entry must
+    // never reopen a file the person has since closed.
     if (chat && (from.file || from.ref) && !isPhone() && route.thread !== chat) {
       window.history.replaceState(withFullMark(window.history.state, null), '', hashOf(withoutFile(from)));
     }

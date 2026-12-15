@@ -430,6 +430,28 @@ test.skipIf(!hasDom)('a reply to a computer that sleeps says, as its held line, 
   expect(document.querySelector('[data-fold-live]')?.textContent).toBe('Will send when MacBook is back');
 });
 
+test.skipIf(!hasDom)('a delivered reply stays visible when the linked thread takes longer than five seconds to arrive', async () => {
+  const inner = globalThis.fetch;
+  const words = 'Send the release notes.';
+  const entry = () => ({ ...held(replyKey), route: `messages/${M1}/reply`, thread: M1, words });
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (replyKey && String(input).endsWith('/outbox/' + replyKey)) {
+      return Response.json({ entry: { ...entry(), state: 'delivered', answer: { reply: { id: 'msg_reply' } } } });
+    }
+    const response = await inner(input, init);
+    if (!String(input).endsWith('/reply')) return response;
+    return Response.json({ outbox: entry(), machine: MACBOOK }, { status: 202 });
+  }) as typeof fetch;
+  const el = await replyHeld(words);
+  act(() => draw([entry()]));
+  await settle();
+  // The stream's outbox frame arrived first. The whole list now has no waiting
+  // writes or notices. The read of the linked thread is still on the wire.
+  act(() => draw([]));
+  await act(async () => void (await new Promise(done => setTimeout(done, 5500))));
+  expect(el.querySelector('article[data-sending] .ib-body')?.textContent).toContain(words);
+}, 12_000);
+
 test.skipIf(!hasDom)('back in a linked computer\'s thread while it still answers the Send: the Send is on its way there too, so it cannot go twice', async () => {
   const inner = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {

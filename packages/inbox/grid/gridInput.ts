@@ -56,8 +56,8 @@ export interface GridInputs {
   groups: readonly InboxAgentsGroup[] | null;
   machines: MachinesModel;
   labels?: Readonly<Record<string, string>>;
-  /** `AgentsInputs.ownComputer` (a coordinator's Threads panel). */
-  ownComputer?: boolean;
+  /** The Threads panel looks on the agent's own computer and uses the same session facts as list and show. */
+  coordinator?: boolean;
   /** The look this sitting compares with, per thread (the page keeps the first it read; grid/gridSeen.ts). */
   seenOf: (row: InboxListRow) => InboxListRow['grid_seen'] | undefined;
   /** The writes this Inbox holds for other machines (the window's outbox): a held nudge counts as nudged. */
@@ -103,9 +103,9 @@ export function outboxNudges(outbox: ReadonlyMap<string, OutboxView> | undefined
   return out;
 }
 
-export function gridThreads({ sections, rows: given, groups, machines, labels, ownComputer, seenOf, outbox, hiddenOf = (row) => row.grid_hidden === true }: GridInputs): GridThreadIn[] {
+export function gridThreads({ sections, rows: given, groups, machines, labels, coordinator, seenOf, outbox, hiddenOf = (row) => row.grid_hidden === true }: GridInputs): GridThreadIn[] {
   const rows = given ?? gridRows(sections);
-  const find = agentFinder({ sections, groups, machines, labels, ownComputer });
+  const find = agentFinder({ sections, groups, machines, labels, ownComputer: coordinator });
   const nudgeAgentOf = nudgeAgents(groups, machines);
   const outboxOf = outboxNudges(outbox, machines);
   const agents = rows.map((row) => find(row));
@@ -146,7 +146,9 @@ export function gridThreads({ sections, rows: given, groups, machines, labels, o
         machine,
         agent: agent ? { key: agent.key, name: agent.name, host: agent.host, ...(agent.cloud ? { cloud: agent.cloud } : {}), ...(agent.ref.boat ? { boatLaunch: true as const } : {}), ...(agent.app ? { app: agent.app } : {}), ...(agent.runsIn ? { runsIn: agent.runsIn } : {}), ...(agent.inConductor ? { inConductor: true as const } : {}) } : null,
         agentLive: agent?.listed && (agent.ref as InboxAgent).live,
-        agentState: agent?.state ?? null,
+        // agentFinder rebuilds an unlisted agent as ended for Grid. Absence alone doesn't
+        // end a coordinator worker. An explicit session_ended on the row still applies.
+        agentState: coordinator && !agent?.listed ? null : agent?.state ?? null,
         agentHere: agent ? latest.get(agent.key)?.thread === row.thread_id : false,
         agentEndedAt: local(agent?.endedAt ?? null),
         terminal: terminalOf(agent),

@@ -52,6 +52,8 @@ export const COORDINATOR_RUN_LIMITS = {
 
 export interface CoordinatorRunAsk {
   verb: CoordinatorRunVerb;
+  /** Another agent that runs this on the coordinator, by every id its conversation had: a tell never goes back to it. */
+  asker?: string[];
   thread?: string;
   agent?: string;
   /** `start`: the model and effort, as New message's pickers name them; absent: the agent's own (or the person's last choice). */
@@ -436,7 +438,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     if (!entry) return null;
     const name = deps.linked?.machines().find((m) => m.id === entry.machine)?.name;
     if (!name) throw new InboxError("machine_offline", `${ask.thread} is on a computer that is not linked to this one any more. Nothing was done.`);
-    const answer = await deps.linked!.ask(entry.machine!, { op: "run", coordinator: who(c), verb: ask.verb, thread: ask.thread, text: ask.text, to: ask.to, ...(entry.done_at ? { done: true } : {}) });
+    const answer = await deps.linked!.ask(entry.machine!, { op: "run", coordinator: who(c), verb: ask.verb, thread: ask.thread, text: ask.text, to: ask.to, ...(ask.asker ? { asker: ask.asker } : {}), ...(entry.done_at ? { done: true } : {}) });
     const text = typeof answer.text === "string" ? answer.text : "Done.";
     const json = (answer.json ?? {}) as Record<string, unknown>;
     const kind = ask.verb === "tell" ? "told" : ask.verb === "stop" && json.stopped === true ? "stopped" : ask.verb === "restart" && json.restarted === true ? "restarted" : ask.verb === "close" && json.closed === true ? "closed" : null;
@@ -569,6 +571,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     if (!body) throw bad("text", "your words for the thread.");
     const t = deps.now();
     const agent = toldAgent(threadId, ask.to, session);
+    if (ask.asker?.some((me) => deps.agents.isMe(agent.session, me))) throw new InboxError("own_session", `You are ${threadId}'s own agent, so a tell would come back to you. Nothing was sent.`);
     // A note starts a stopped agent again: never one the person stopped.
     const stopped = personStoppedRefusal(deps.launches?.run(threadId, agent.session) ?? null);
     if (stopped) throw stopped;

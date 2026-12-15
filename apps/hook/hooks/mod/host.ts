@@ -113,6 +113,10 @@ export interface Host {
   sessionAppendAvailable?(): Promise<boolean>
   /** `$.agent.list()`: this session's subagents. Rejects, or absent, on an engine without it. */
   listSubagents?(): Promise<readonly EngineSubagent[]>
+  /** Write to one subagent: read at its next step; a finished or cut-off one goes on with its memory. Rejects when it could not. */
+  tellSubagent?(id: string, text: string): Promise<void>
+  /** Stop one that is at work. Rejects when it could not. */
+  stopSubagent?(id: string): Promise<void>
   /**
    * The plugin this process loaded: its plugin.json version, its folder
    * (`$.plugin.root`) and when the module loaded (ms). Read once per process.
