@@ -52,6 +52,13 @@ const footInView = (pane: Locator) =>
     return !!run && run.bottom <= body.bottom + 1 && run.top >= body.top;
   });
 
+/** Pixels between the newest line's bottom (the step now, or its detail) and the reel's: 0 is where the eye lands. */
+const newestGap = (reel: Locator) =>
+  reel.evaluate((el) => {
+    const newest = el.querySelector('.ib-rsl-dt') ?? el.querySelector('.ib-rsl-row[data-s="1"]');
+    return newest ? Math.round(el.getBoundingClientRect().bottom - newest.getBoundingClientRect().bottom) : null;
+  });
+
 test('the coordinator chat is a message feed: the person on the right, the coordinator on the left, nothing folded, and its work at the foot', async ({ browser }) => {
   test.setTimeout(240_000);
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
@@ -278,6 +285,39 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await expect(pane.locator('.ib-co-head > .ib-co-face')).toBeVisible();
   // The title stays where it was when the face comes back.
   expect(Math.abs((await title.boundingBox())!.x - titleAt)).toBeLessThanOrEqual(1);
+
+  // The Recap, with a summary whose lines the agent wrote as a Markdown list (one long enough to wrap), on a desktop
+  // and a phone: its pictures in .local/test-results/coordinator-recap/. Passes before and after the bullets were fixed,
+  // so its pictures compare the two.
+  const recapLines = [
+    'Done: changelog for 2.4',
+    'Waiting: signing fix, on Apple notarization. The notary service has been slow all week, so this may take until tomorrow morning before we can tag and publish',
+    'Done: download page, on desktop and phone',
+  ];
+  await fetch(`http://127.0.0.1:${port}/api/inbox/coordinator`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ verb: 'summary', text: recapLines.map((line) => `- ${line}`).join('\n'), by: { host: 'claude-code', session, name: 'Claude Code' } }),
+  });
+  const recapShots = join(repo, '.local/test-results/coordinator-recap');
+  mkdirSync(recapShots, { recursive: true });
+  const recapIn = async (p: Page, name: string, whole: boolean) => {
+    // A desktop's Recap button; a phone's header (its name) opens it.
+    await p.locator('section.ib-pane[data-co-chat] :is(button.ib-co-recap, button[data-co-head])').first().click();
+    const recap = p.locator('dialog[data-dialog="coordinator-recap"]');
+    await expect(recap.locator('.ib-co-since-t')).toHaveCount(recapLines.length, { timeout: 30_000 });
+    await expect(recap.locator('.ib-co-since-t').nth(1)).toContainText('until tomorrow morning');
+    for (const scheme of ['light', 'dark'] as const) {
+      await p.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+      await p.mouse.move(1, 1);
+      await p.waitForTimeout(400);
+      await (whole ? p : recap).screenshot({ path: join(recapShots, `recap-${name}-${scheme}.png`) });
+    }
+    await recap.getByRole('button', { name: 'Close recap' }).click();
+    await expect(recap).toHaveCount(0);
+  };
+  await recapIn(page, 'desktop', false);
+  await recapIn(phone, 'phone', true);
   expect(errors).toEqual([]);
   fake.stopAll();
   await phoneCtx.close();
@@ -358,6 +398,8 @@ test('while the coordinator works, its face moves at the foot with its rolling l
   const faceBox = await foot.locator('.ib-co-face').boundingBox();
   expect(Math.abs(faceBox!.y - (await lineTop())) < 16).toBe(true);
   await expect(foot.locator('.ib-run-text')).toContainText('4 steps', { timeout: 30_000 });
+  // At the foot too, the newest line is on the reel's bottom row.
+  await expect.poll(() => newestGap(foot.locator('[data-run-steps-reel]'))).toBe(0);
   await expect(page.locator('[data-agents-section]').getByText('Release desk')).toHaveCount(0);
   if (shots) await page.screenshot({ path: join(shots, 'lines-desktop-light.png') });
 
@@ -368,6 +410,7 @@ test('while the coordinator works, its face moves at the foot with its rolling l
   const phoneFoot = phone.locator('section.ib-pane[data-co-chat] [data-co-run-foot]').first();
   await expect(phoneFoot.locator('[data-run-steps-reel]')).toBeVisible({ timeout: 30_000 });
   await expect(phoneFoot.locator('.ib-co-face[data-moving] .am')).toBeVisible();
+  await expect.poll(() => newestGap(phoneFoot.locator('[data-run-steps-reel]'))).toBe(0);
   if (shots) {
     await phone.waitForTimeout(400);
     await phone.screenshot({ path: join(shots, 'lines-phone-light.png') });
