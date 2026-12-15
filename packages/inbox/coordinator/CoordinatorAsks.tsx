@@ -24,7 +24,7 @@ interface Props {
   asks: readonly InboxCoordinatorAsk[];
   threads: CoordinatorLines['byId'];
   links: AskLinks;
-  onJump: (message: string) => void;
+  onJump: (message: string, key: string) => void;
   jumpToAsks?: React.Ref<() => void>;
 }
 
@@ -96,13 +96,15 @@ export function GoalsDone({ asks }: { asks: readonly InboxCoordinatorAsk[] }) {
 /**
  * What is unfinished on top (open and in progress alike), what is done under it, each newest first by when the person
  * asked (the person, 2026-12-15: "the primary sort is, is it done yet or is it still open? Open at the top"), so an ask
- * that finishes moves down to its place among the done ones. These are links to chat, never task toggles. Each reads as a worker row
+ * that finishes moves down to its place among the done ones. Each opens a goal tab. Each reads as a worker row
  * above it: one line cut with an ellipsis, its icon and no state word; the heading as Working's, folding on a press as Done does, but open at first: these are the person's own requests.
  */
 export function CoordinatorAsks({ jumpToAsks, coordinator, asks, threads, links, onJump }: Props) {
   const [selected, select] = useState<InboxCoordinatorAsk | null>(null);
   const [open, setOpen] = useState(true);
   const [onlyStuck, setOnlyStuck] = useState(false);
+  const [query, setQuery] = useState('');
+  const [doneOnly, setDoneOnly] = useState(false);
   const heading = useRef<HTMLButtonElement>(null);
   useImperativeHandle(jumpToAsks, () => () => {
     setOpen(true);
@@ -121,10 +123,14 @@ export function CoordinatorAsks({ jumpToAsks, coordinator, asks, threads, links,
   }, [asks]);
   const activity = useMemo(() => new Map(asks.map(ask => [ask.key, workerActivity(ask, threads)])), [asks, threads]);
   const stuck = useMemo(() => listed.filter(ask => activity.get(ask.key)?.stuck), [listed, activity]);
+  const filtered = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    return (onlyStuck ? stuck : listed).filter(a => (!doneOnly || a.state === 'complete') && a.name.toLowerCase().includes(term));
+  }, [onlyStuck, stuck, listed, doneOnly, query]);
   // The same function for every row and draw, so a change of one ask draws that row alone.
   const jump = useRef(onJump);
   useEffect(() => { jump.current = onJump; }, [onJump]);
-  const press = useCallback((ask: InboxCoordinatorAsk) => { select(ask); jump.current(ask.message_id); }, []);
+  const press = useCallback((ask: InboxCoordinatorAsk) => { select(ask); jump.current(ask.message_id, ask.key); }, []);
   useEffect(() => {
     if (!selected) return;
     const timer = setTimeout(() => select(null), 1800);
@@ -141,17 +147,22 @@ export function CoordinatorAsks({ jumpToAsks, coordinator, asks, threads, links,
         {(onlyStuck || stuck.length > 0) && (
           <button type="button" className="ib-co-btn ib-co-quiet" aria-pressed={onlyStuck} data-co-stuck-asks=""
             aria-label={`All workers stuck, ${plural(stuck.length, 'goal')}`}
-            onClick={() => { setOnlyStuck(!onlyStuck); setOpen(true); }}>
+            onClick={() => { setDoneOnly(false); setOnlyStuck(!onlyStuck); setOpen(true); }}>
             All workers stuck <span className="ib-co-n">{stuck.length}</span>
           </button>
         )}
       </h3>
-      {open && onlyStuck && !stuck.length && <p className="ib-co-empty">No goals have all workers stuck.</p>}
+      {open && (asks.length > 10 || query || doneOnly) && <div className="ib-goal-find">
+        <input type="search" aria-label="Find goals" placeholder="Find goals" value={query} onChange={e => setQuery(e.target.value)} />
+        <button type="button" className="ib-co-btn ib-co-quiet" aria-pressed={doneOnly}
+          onClick={() => { setOnlyStuck(false); setDoneOnly(!doneOnly); }}>Done</button>
+      </div>}
+      {open && !filtered.length && <p className="ib-co-empty">{onlyStuck && !stuck.length ? 'No goals have all workers stuck.' : 'No matching goals.'}</p>}
       {/* The window's tooltips close as the pointer leaves the row; these stay while it is on them, so long details scroll. */}
       <TooltipProvider delayDuration={TIP_DELAY_MS} skipDelayDuration={TOOLTIP_SKIP_DELAY_MS}>
         {open && (
           <ul>
-            <VisibleRows items={onlyStuck ? stuck : listed} idOf={keyOf} listed={links.asksListed}>
+            <VisibleRows items={filtered} idOf={keyOf} listed={links.asksListed}>
               {(ask, place) => <AskRow coordinator={coordinator} ask={ask} activity={activity.get(ask.key) ?? null} threads={threads} links={links} selected={selected?.key === ask.key} onPress={press} place={place} />}
             </VisibleRows>
           </ul>
