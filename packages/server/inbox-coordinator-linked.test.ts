@@ -356,13 +356,14 @@ describe("a coordinator's agents on a linked computer", () => {
     }
   }, 60_000);
 
-  test("while starting agents is off there, nothing sets one running: not a tell, not a restart; stop still works", async () => {
-    for (const [here, there] of pairs()) {
+  test("while starting agents is off, there or on its own computer, nothing sets one running: not a tell, not a restart; stop still works", async () => {
+    const both = pairs();
+    for (const [here, there] of [...both, [both[0]![0], both[0]![0]] as const]) {
       const launch = async (enabled: boolean) => {
         const { serverSession } = await getJson(there, "/api/inbox/health");
         expect((await post(there, "/api/inbox/launch/settings", { serverSession, enabled }, true)).status).toBe(200);
       };
-      const thread = (await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "Switched off", body: "Go." })).json.thread as string;
+      const thread = (await command(here, { verb: "start", agent: "claude-code", ...(here === there ? {} : { computer: there.name }), project: there.project.id, name: here === there ? "Switched off here" : "Switched off", body: "Go." })).json.thread as string;
       await waitFor("its first answer", async () => ((await getJson(there, `/api/inbox/threads/${thread}`)).thread.messages as Json[]).some((m) => m.author.kind === "agent"));
       await launch(false);
       // Running there already: words reach it, and start nothing.
@@ -381,6 +382,27 @@ describe("a coordinator's agents on a linked computer", () => {
       await waitFor("told once it is on", async () => words(there) === wakes + 1);
     }
   }, 120_000);
+
+  test("while starting agents is off, words for an agent the Inbox never launched, not connected now, are still saved for it", async () => {
+    const [m] = pairs()[0]!;
+    const { serverSession } = await getJson(m, "/api/inbox/health");
+    const launch = async (enabled: boolean) => expect((await post(m, "/api/inbox/launch/settings", { serverSession, enabled }, true)).status).toBe(200);
+    const session = "ses-unlaunched";
+    const { thread, project } = await agentThread(m, join(m.w.root, "unlaunched"), session);
+    await mcp(m, { body: ":::question\nShip it?\n\n- [ ] Yes\n- [ ] No\n:::", reply_to: thread, project_path: project.root, agent_session: session, agent_host: "claude-code" });
+    const messages = async () => (await getJson(m, `/api/inbox/threads/${thread}`)).thread.messages as Json[];
+    expect((await command(m, { verb: "adopt", thread })).status).toBe(200);
+    await launch(false);
+    const starts = m.fake.starts().length;
+    expect((await command(m, { verb: "tell", thread, text: "When you next look." })).json.to.session).toBe(session);
+    const asked = (await messages()).find((one) => one.questions?.length)!;
+    expect((await command(m, { verb: "answer", question: `${asked.id}/${asked.questions[0].key}`, pick: ["Yes"] })).status).toBe(200);
+    expect((await messages()).some((one) => one.body === "When you next look.")).toBe(true);
+    await Bun.sleep(1_000);
+    expect(m.fake.starts()).toHaveLength(starts);
+    await launch(true);
+    expect((await command(m, { verb: "release", thread })).status).toBe(200);
+  }, 60_000);
 
   test("only the coordinator that started a thread there reaches it, and an agent's bare call through the forward still starts nothing", async () => {
     for (const [here, there] of pairs()) {
