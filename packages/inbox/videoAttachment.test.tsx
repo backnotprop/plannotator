@@ -170,7 +170,8 @@ test.skipIf(!hasDom)('the pane plays the film from its Range route; a dot per co
   expect(video.getAttribute('src')).toBe(`/api/inbox/attachments/${film.id}/video#t=0.001`);
   expect(video.hasAttribute('controls')).toBe(true);
   expect(video.getAttribute('preload')).toBe('metadata');
-  expect(host!.querySelector('.ib-vhead .ib-from')!.textContent).toBe('7:41 · 1920 × 1080');
+  await act(async () => host!.querySelector<HTMLButtonElement>('.ib-vhead [data-full-view-more]')!.click());
+  expect(document.querySelector('[data-header-from]')!.textContent).toBe('7:41 · 1920 × 1080');
   const dots = [...host!.querySelectorAll<HTMLButtonElement>('[data-video-dot]')];
   expect(dots.map((d) => d.getAttribute('data-video-dot'))).toEqual(['ann-vid-a', 'ann-vid-b']);
   expect(dots[0]!.style.left).toBe(`${(102.4 / 461) * 100}%`);

@@ -916,6 +916,9 @@ for (const phone of [false, true]) {
       await view.locator('[data-co-ask="date"]').click({ timeout: 30_000 });
       const goal = view.locator('[data-goal="date"]');
       await expect(goal).toContainText(words);
+      const strip = view.locator('.ib-co-tabs:visible');
+      await expect(strip.locator('[role="tab"][data-key="goal:date"]')).toHaveAttribute('aria-selected', 'true');
+      await expect(strip.locator('[data-worker-tools], [data-file-actions]')).toHaveCount(0);
       await view.screenshot({ path: join(shots, `uncurated-${owner.name}.png`) });
       const finished = cli(owner, 'coordinator', 'ask', 'date', '--state', 'complete', '--result', 'The date and title share one line.',
         '--show', `${proof}/1,${proof}/2`, '--details', 'Keep the title on one line.', '--thread', worker, '--session', session);
@@ -931,6 +934,13 @@ for (const phone of [false, true]) {
         await expect(comparison.first()).toBeHidden();
       }
       await expect.poll(() => comparison.last().evaluate(i => (i as HTMLImageElement).naturalWidth)).toBe(440);
+      await comparison.last().click();
+      const picture = view.locator('[data-image-lightbox]');
+      await expect(picture).toBeVisible();
+      await view.keyboard.press('Escape');
+      await expect(picture).toHaveCount(0);
+      await expect(goal).toBeVisible();
+      await expect(strip.locator('[data-key="goal:date"]')).toHaveAttribute('aria-selected', 'true');
       await expect(goal.getByRole('textbox', { name: 'Reply about this goal' })).toHaveCSS('resize', 'none');
       for (const label of ['Goal details', 'The work']) {
         const section = goal.locator('details').filter({ hasText: label });
@@ -955,10 +965,16 @@ for (const phone of [false, true]) {
       }
       await expect(goal.locator('.ib-goal-release')).toContainText('v1.2.0', { timeout: 30_000 });
       const followup = 'The date is too close to the title.';
-      await goal.getByRole('textbox', { name: 'Reply about this goal' }).fill(followup);
-      await goal.getByRole('button', { name: 'Reply and reopen' }).click();
+      const field = goal.getByRole('textbox', { name: 'Reply about this goal' });
+      await field.fill(followup);
+      const reopen = goal.getByRole('button', { name: 'Reply and reopen' });
+      if (phone) await reopen.tap();
+      else await reopen.click();
+      await view.keyboard.type('Also check the links.');
       await expect(goal.locator('.ib-goal-state')).toHaveText('Open', { timeout: 30_000 });
       await expect(goal.locator('.ib-goal-turn').filter({ hasText: followup })).toHaveCount(1);
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue('Also check the links.');
       const sent = (await messages()).filter(m => m.body.includes(followup));
       expect(sent).toHaveLength(1);
       expect(sent[0]).toMatchObject({ goal_key: 'date', quote: { of: from } });

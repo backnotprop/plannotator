@@ -259,10 +259,23 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
 
     const send = pane(page, r.chat).locator('.ib-pfoot').getByRole('button', { name: 'Send 3 answers', exact: true });
     await expect(send).toBeEnabled({ timeout: 10_000 });
-    await send.click();
+    const field = pane(page, r.chat).locator('.ib-pfoot .ib-rbox textarea').first();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    await page.route(/\/messages\/[^/]+\/reply$/, async route => { await gate; await route.continue(); });
+    try {
+      if (from === 'phone') await send.tap();
+      else await send.click();
+      await page.keyboard.type('One more thing.');
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue('One more thing.');
+    } finally {
+      release();
+    }
     await expect.poll(async () => (await questionOf(r.own)).state, { timeout: 15_000 }).toBe('sent');
     await page.waitForTimeout(1500);
     await shot(page, `2-${from}-after-send`);
+    await expect(field).toHaveValue('One more thing.');
     await expect.poll(async () => [(await questionOf(a)).state, (await questionOf(b)).state], { timeout: 15_000 }).toEqual(['sent', 'sent']);
     expect((await questionOf(a)).answer?.selected).toEqual(['Yes, ship it']);
     expect((await questionOf(b)).answer?.selected).toEqual(['No, next week']);
@@ -505,10 +518,15 @@ test('picture tabs keep the question or message together across keys, buttons an
     await w.far.keyboard.press('ArrowLeft');
     await expect(label).toContainText('A · One by one');
     await w.far.locator(`article[data-message-article="${pictures.message_id}"] img`).first().click();
-    await expect(label).toHaveAccessibleName(/1 of 2, first.png/);
+    const file = w.far.locator('[data-attachment-pane]');
+    await expect(file).toHaveAccessibleName('first.png, file 1 of 2');
     await w.far.keyboard.press('ArrowRight');
-    await expect(label).toHaveAccessibleName(/2 of 2, second.png/);
-    await expect(w.far.locator('[data-step-next]')).toHaveAttribute('aria-disabled', 'true');
+    await expect(file).toHaveAccessibleName('second.png, file 2 of 2');
+    await w.far.locator('.ib-co-tabs [data-full-view-more]').click();
+    const files = w.far.locator('[data-file-list]');
+    await expect(files).toContainText('2 of 2');
+    await files.click();
+    await expect(file.locator('[data-peek-step-next]')).toHaveAttribute('aria-disabled', 'true');
 
     await zoom(w.phone).tap();
     const caption = w.phone.locator('[data-option-caption]');

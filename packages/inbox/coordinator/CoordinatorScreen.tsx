@@ -1,9 +1,9 @@
 /** A coordinator augments the ordinary thread pane without remounting it. Its worker tabs
  * have their own focus and reading positions. The window route stays on the coordinator. */
+import { FileTools } from './fileTools';
 import { cloneElement, createContext, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinatorOpened } from '../../shared/inbox/coordinator-types';
-import type { OpenFileRef } from '../components/ReferencedFilePane';
 import { backTo } from '../history';
 import { readRoute } from '../app/route';
 import { hashOf, writeRoute } from '../app/writeRoute';
@@ -20,7 +20,7 @@ import { PassedUpAnswersProvider, usePassedUpAnswers } from './passedUpAnswers';
 import { draftAnswerWords } from '../components/ReplyAnswers';
 import { WorkerLinks } from './workerLinks';
 import { StatusOnTop } from './statusOnTop';
-import { fileNameIn, type CoordinatorFile, type CoordinatorFileTab } from './coordinatorFiles';
+import { fileNameIn, tabsByCoordinator, type ChatFile, type CoordinatorFile } from './coordinatorFiles';
 
 /** The heading opens the recap drawn with the notice's existing worker data. */
 export const RecapContext = createContext<{ open: boolean; setOpen: (open: boolean) => void } | null>(null);
@@ -44,8 +44,12 @@ type PaneProps = Pick<ThreadPaneProps, 'notice' | 'sketchHeader' | 'sketchHeader
 export type WorkerTarget = { id: string; messageId?: string; questionKey?: string; file?: CoordinatorFile; fileName?: string };
 
 /** The chat's file tab: none; open (the route's `file` or `ref`, in front); behind (closed by another tab coming to the front, its tab kept). */
-type ChatFile = CoordinatorFileTab | { ref: OpenFileRef; name: string };
 type ChatFileState = { state: 'none' } | ({ state: 'open' | 'behind' } & ChatFile);
+
+function previousChatFile(id?: string): ChatFileState {
+  const tab = id && tabsByCoordinator.get(id)?.chat;
+  return tab ? { ...tab, state: 'behind' } : { state: 'none' };
+}
 
 /** What `open` opened is opened once per `at`, in this window; one older than this when first seen (a reload) is not. */
 const OPENED_FRESH_MS = 2 * 60_000;
@@ -63,8 +67,9 @@ function keepFocus(): void {
 }
 
 export interface ChatFileTabs {
+  tools?: (node: HTMLDivElement | null) => void;
   mount?: (node: HTMLDivElement | null) => void;
-  tab: { name: string } | null;
+  tab: ChatFile | null;
   open: boolean;
   show: () => void;
   remove: () => void;
@@ -76,7 +81,8 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   const coordinator = coordinatorOfChat(useCoordinators(), thread.thread_id);
   const scope = usePaneScope();
   const away = scope.paneId === MAIN_PANE && pane.props.parked;
-  const [owner, setOwner] = useState(coordinator?.id);
+  const dockOwner = away ? undefined : coordinator?.id;
+  const [owner, setOwner] = useState(dockOwner);
   const [compact, setCompact] = useState(phone);
   const [showSide, setShowSide] = useState(false);
   const [askMessage, setAskMessage] = useState<string | null>(null);
@@ -93,8 +99,9 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   const refNow = fileNow ? null : (pane.props.namedFile ?? null);
   const fileKey = fileNow ? JSON.stringify(fileNow) : refNow ? `ref:${JSON.stringify(refNow)}` : '';
   const [seenFile, setSeenFile] = useState('');
+  const [tools, setTools] = useState<HTMLDivElement | null>(null);
   const [fileHost, setFileHost] = useState<HTMLDivElement | null>(null);
-  const [chatFileTab, setChatFileTab] = useState<ChatFileState>({ state: 'none' });
+  const [chatFileTab, setChatFileTab] = useState<ChatFileState>(() => previousChatFile(dockOwner));
   const [showWorkers, setShowWorkers] = useState(0);
   const [phoneOpened, setPhoneOpened] = useState<InboxCoordinatorOpened | null>(null);
   const latest = useRef({ file: fileNow, ref: refNow, onOpenFile: pane.props.onOpenFile, onOpenNamedFile: pane.props.onOpenNamedFile });
@@ -106,7 +113,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     if (file) onOpenFile?.(null);
     else onOpenNamedFile?.(null);
   }, []);
-  if (fileKey !== seenFile) {
+  if (!away && fileKey !== seenFile) {
     setSeenFile(fileKey);
     if (fileNow || refNow) {
       const said = coordinator?.opened?.name;
@@ -185,18 +192,17 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
       revealLatest.current(opened);
     }
   }, [coordinator?.id, opened?.at, scope.active]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Leaving the workspace closes its worker tabs, even when the chat itself stays parked.
-  if (owner !== coordinator?.id || (away && (target || showSide || wideTabs || chatFileTab.state !== 'none'))) {
-    setOwner(coordinator?.id);
+  // Park the live panels. A returning file is a background tab unless the
+  // address itself opens it. Closing a tab updates the saved set immediately.
+  if (owner !== dockOwner) {
+    setOwner(dockOwner);
     setShowSide(false);
     setTarget(null);
     setAskMessage(null);
-    if (owner !== coordinator?.id) {
-      setSpeakers(null);
-      setOnTop(null);
-    }
+    setSpeakers(null);
+    setOnTop(null);
     setWorkerFocus(false);
-    setChatFileTab({ state: 'none' });
+    setChatFileTab(previousChatFile(dockOwner));
     setPhoneOpened(null);
     setSeenFile('');
     setWideTabs(false);
@@ -208,7 +214,8 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     <StatusOnTop.Provider value={null}>
       <CoordinatorRecap>
         <PaneScopeContext.Provider value={scope}>
-          <WorkerLinks.Provider value={null}>{away ? cloneElement(pane, { coordinatorChat: true, tagSeam }) : pane}</WorkerLinks.Provider>
+          <WorkerLinks.Provider value={null}><FileTools.Provider value={undefined}>{away ? cloneElement(pane, { coordinatorChat: true, tagSeam }) : pane}</FileTools.Provider>
+          </WorkerLinks.Provider>
         </PaneScopeContext.Provider>
       </CoordinatorRecap>
       {null}
@@ -269,7 +276,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   };
   const props = { coordinator, thread, phone, open: (id: string) => show({ id }) };
   const chatFile: ChatFileTabs = {
-    mount: setFileHost,
+    mount: setFileHost, tools: setTools,
     tab: chatFileTab.state === 'none' ? null : chatFileTab,
     open: chatFileTab.state === 'open',
     show: () => {
@@ -311,15 +318,18 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
         {/* The file lives in the dock but keeps its owning thread’s keys, even when the chat is covered. */}
         <PaneScopeContext.Provider value={workerFocus || (covered && !fileNow && !refNow) ? { ...scope, active: false } : scope}>
           <WorkerLinks.Provider value={openWorker}>
-            {cloneElement(pane, {
-              notice, headLine, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}|coordinator|${narrow}`, speakerNames: speakers, tagSeam,
-              // A tab only needs 360px for a file. The ordinary thread split reserves 480px.
-              coordinatorChat: true, showSubagents: () => { show(null); setShowWorkers(n => n + 1); }, fileHost, fileStacked: narrow && pane.props.fileStacked, onPaneFocus: () => { setWorkerFocus(false); setShowSide(false); },
-              questionsExtra,
-              landing: landingAsk ? { messageId: landingAsk, questionKey: null, terms: [] } : pane.props.landing,
-              onLanded: landingAsk ? () => setAskMessage(null) : pane.props.onLanded,
-              covered: covered || pane.props.covered, parked: covered || pane.props.parked,
-            })}
+            <FileTools.Provider value={tools}>
+              {cloneElement(pane, {
+                notice, headLine, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}|coordinator|${narrow}`, speakerNames: speakers, tagSeam,
+                // A tab only needs 360px for a file. The ordinary thread split reserves 480px.
+                coordinatorChat: true, showSubagents: () => { show(null); setShowWorkers(n => n + 1); },
+                fileHost, fileStacked: narrow && pane.props.fileStacked, onPaneFocus: () => { setWorkerFocus(false); setShowSide(false); },
+                questionsExtra,
+                landing: landingAsk ? { messageId: landingAsk, questionKey: null, terms: [] } : pane.props.landing,
+                onLanded: landingAsk ? () => setAskMessage(null) : pane.props.onLanded,
+                covered: covered || pane.props.covered, parked: covered || pane.props.parked,
+              })}
+            </FileTools.Provider>
           </WorkerLinks.Provider>
         </PaneScopeContext.Provider>
       </CoordinatorRecap>

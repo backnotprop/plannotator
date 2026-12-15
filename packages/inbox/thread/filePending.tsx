@@ -1,17 +1,16 @@
 import { createPortal } from 'react-dom';
-import { HtmlSurfaceControls } from '@plannotator/ui/components/HtmlSurfaceControls';
+import { useFileTools } from '../coordinator/fileTools';
 import { useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
 import { inboxVideoMeta, type InboxAttachment, type InboxAttachmentState, type InboxInlineImage } from '@plannotator/core/inbox-attachments';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { inboxViewKind } from '../attachments';
-import { ArtifactPinButton } from '../components/ArtifactPinButton';
 import { useFilePanel } from '../components/filePanel';
 import { FOLD_PANEL_BELOW } from '../components/AttachmentPane';
 import { AttachmentStepper } from '../components/AttachmentStepper';
 import { FullScreenComposer, type FullScreenComposerValue } from '../components/FullScreenComposer';
 import { FullViewBar } from '../components/FullViewBar';
 import { FullScreenMore, type OpenInSurface } from '../components/OpenIn';
-import { FileActions, ViewHead } from '../components/ViewHead';
+import { ViewHead } from '../components/ViewHead';
 import { fileDraftKey } from '../fileCommentDrafts';
 import { whenTime } from '../format';
 import { useNarrowerThan } from '../narrower';
@@ -19,7 +18,6 @@ import { optionOf, optionSetOf, parseOptionSetId } from '../optionSets';
 import { markImageComposer } from '../pageMarks';
 import { useShortcutScope } from '../panes/scope';
 import { PaneCommentsButton } from '../parts/PaneCommentsButton';
-import { ReuseButton } from '../reuse';
 import { inboxFileViewerShortcuts } from '../shortcuts/fileViewer.shortcuts';
 import { inOverlay, isComposingKey, isEditableTarget, keyTarget, modalOpen } from '../shortcuts/guards';
 import { attachmentSequence, stepIndexOf } from '../stepping';
@@ -119,6 +117,7 @@ export function FilePanePending(props: FilePanePendingProps) {
   const { full, phone, locked, messages, fileId } = props;
   // Reserve exactly the room the loaded viewer will give comments.
   const [sectionRef, narrow] = useNarrowerThan<HTMLElement>(FOLD_PANEL_BELOW, false);
+  const tabSlot = useFileTools(full, locked);
   const folded = !full && (phone || narrow);
   const { open } = useFilePanel(fileId, props.focus ?? null);
   const commentsRef = useRef<HTMLButtonElement>(null);
@@ -170,6 +169,7 @@ export function FilePanePending(props: FilePanePendingProps) {
   const state = asState(record, message.id);
   const position = { index, total: steps.length };
   const multi = position.total > 1;
+  const stepper = multi ? { steps, index: position.index, menuOpen: false, onMenuOpenChange: noop, onStep: noop, onGo: noop, endNote: null, annotationCounts: NO_COUNTS } : null;
   const waiting = (node: ReactNode) => (
     <span style={{ display: 'contents' }} inert>
       {node}
@@ -177,7 +177,6 @@ export function FilePanePending(props: FilePanePendingProps) {
   );
   // The head's from line, as AttachmentPane words it (a tight head shrinks its controls around it: the same width now).
   const fromWords = (timed && inboxVideoMeta(record)) || ('ref' in record ? `${message.author.kind === 'person' ? 'You' : props.agent} · ${whenTime(record.sent_at)}` : `from ${props.agent} in ${props.projectName}`);
-  const pin = <ArtifactPinButton threadId={props.pin.threadId} artifactKey={props.pin.key} name={record.name} surface="bar" big={phone && full} />;
   // The picture's or the film's comment row, where its view draws it: in full screen's composer (AttachmentPane gives
   // the composer to an image, a film and a recording in full screen), else at the file's foot.
   const commentRow = (kind === 'image' || timed) && (() => {
@@ -196,6 +195,7 @@ export function FilePanePending(props: FilePanePendingProps) {
       aria-label={record.name}
       aria-busy="true"
       data-file-pending=""
+      data-tab-file={tabSlot !== undefined ? '' : undefined}
       data-count-unknown={countUnknown ? '' : undefined}
       data-full-view={full ? '' : undefined}
     >
@@ -211,12 +211,7 @@ export function FilePanePending(props: FilePanePendingProps) {
           handleCount={0}
           changed={false}
           position={multi ? { index: position.index, total: position.total, name: record.name, noun: set && option ? 'option' : 'file', open: false, peekId: '', onOpenChange: noop } : null}
-          reuse={waiting(
-            <>
-              {!(phone && kind === 'html') && pin}
-              <ReuseButton file={state} surface="bar" big={phone} />
-            </>,
-          )}
+          name={record.name} tabSlot={tabSlot}
           more={waiting(<FullScreenMore attachment={state} version="current" surface={props.openIn} phone={phone} open={false} onOpenChange={noop} versionAction={null} />)}
           moreOpen={false}
           leave={locked ? { kind: 'back', onLeave: props.onClose } : { kind: 'exit', onLeave: props.onSide }}
@@ -226,16 +221,10 @@ export function FilePanePending(props: FilePanePendingProps) {
           pending
         />
       ) : (
-        <ViewHead name={record.name} showName={!multi} from={fromWords} folded={folded} fullLocked={locked} onKeepView={props.onSide} onFull={props.onFull} onClose={props.onClose}>
-          {/* The file's own controls, in their places from the first frame (AttachmentPane's head), inert until it comes. */}
-          {waiting(
-            <>
-              {kind === 'html' && !readOnly && <HtmlSurfaceControls armed={false} onToggleArmed={noop} />}
-              <FileActions attachment={state} version="current" surface={props.openIn} folded={folded}
-                pin={props.pin} open={false} onOpenChange={noop} />
-              {takesComments && <PaneCommentsButton buttonRef={commentsRef} open={open} count={0} earlier={0} controls="" onToggle={noop} onEscape={noop} />}
-            </>,
-          )}
+        <ViewHead file={state} version="current" from={fromWords} pin={props.pin} open={false} onOpenChange={noop}
+          stepper={set ? null : stepper} pending surface={props.openIn} onKeepView={props.onSide} onFull={props.onFull}
+          onClose={props.onClose} annotate={kind === 'html' && !readOnly ? { armed: false, onToggleArmed: noop } : null}>
+          {takesComments && <PaneCommentsButton buttonRef={commentsRef} open={open} count={0} earlier={0} controls="" onToggle={noop} onEscape={noop} />}
         </ViewHead>
       )}
       {!full && <div />}
@@ -265,15 +254,7 @@ export function FilePanePending(props: FilePanePendingProps) {
         {column && <div className="ib-apanel" />}
       </div>
       {!full && <div />}
-      {!full &&
-        (multi ? (
-          // The step strip under the file (AttachmentPane's), from the first frame: the content above never shrinks when it comes.
-          <div className="ib-vfoot" data-view-foot="" inert>
-            <AttachmentStepper steps={steps} index={position.index} menuOpen={false} onMenuOpenChange={noop} onStep={noop} onGo={noop} endNote={null} annotationCounts={NO_COUNTS} />
-          </div>
-        ) : (
-          <div />
-        ))}
+      {!full && (set && stepper ? <div className="ib-vfoot" data-view-foot="" inert><AttachmentStepper {...stepper} /></div> : <div />)}
     </section>
   );
 }

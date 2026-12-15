@@ -368,6 +368,9 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST messages/:id/resolve": "set",
   "POST messages/:id/to": "set",
   "POST messages/:id/ack": "set",
+  // Review's Looks good (mark `looks`): a state on the message; a second copy changes nothing.
+  "POST messages/:id/look": "set",
+  "POST looks": "set",
   "POST messages/:id/send-now": "set",
   "POST messages/:id/take-back": "set",
   // The saved line's Resume: a launch put on the saved reply there; a second copy finds it under way and starts nothing.

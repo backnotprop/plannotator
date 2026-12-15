@@ -11,6 +11,8 @@
  * MCP tools share them. See schema.ts for the layout.
  */
 
+import { INBOX_LOOK_SHIP_WORDS, type InboxLooked, type InboxLookMark } from "@plannotator/core/inbox-looks";
+import { lookShipFate, lookShipKey, lookShips, lookShipStanding, threadLooks } from "./looks";
 import type { InboxAgentMove } from "@plannotator/core/inbox-cloud-accounts";
 import { appendFileSync, chmodSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -45,6 +47,7 @@ import {
 import type { InboxPictureItPage } from "@plannotator/core/picture-it-page";
 import { artifactActionsAgentText, sameArtifactAction, type ArtifactAction, type ArtifactAnswered } from "@plannotator/core/artifact-action";
 import { withoutInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
+import { inboxAlertWaits } from "./do-it";
 import { inboxStoredSkips, inboxSupersedeSkipState, type InboxStoredMessage, type InboxSupersedeSkip } from "./supersede-skips";
 import { planInboxAnsweredInReply, type InboxAnsweredView } from "./answered-in-reply";
 import { composeInboxAnsweredReopenedBody, composeInboxNotMarkedBody, normalizeInboxAnsweredRequests } from "./answered-words";
@@ -310,6 +313,8 @@ export interface InboxSendInput {
    * No agent's own call sets it.
    */
   turn_error?: boolean;
+  /** Its questions may be ones its agent can settle: hold its alert this long when they all are (do-it.ts). */
+  alert_hold_ms?: number;
   /** Server only (launch's notes): `InboxMessage.machine_note`. */
   machine_note?: boolean;
   /** Server only (launch's notes, `writeLaunchNote`): one of the Inbox's own launch notes (`InboxMessage.launch_note`). */
@@ -362,6 +367,8 @@ export interface InboxSendInput {
    * left as it is (`InboxSendResult.skipped`).
    */
   supersedes?: readonly string[] | null;
+  /** The agent's word on the pictures it shows (send_message's `look`, read by `readInboxLook`). */
+  look?: InboxLookMark | null;
   /**
    * Action items (`:::action` blocks) of the same thread the agent saw done by
    * itself: `<message id>` (each open action item of it) or `<message id>/<key>`.
@@ -2285,9 +2292,50 @@ export class InboxStore {
     return this.messageSeq.get(id) ?? null;
   }
 
+  /** The message's alert waits a moment (do-it.ts): it is no news and waits on nobody yet, wherever it is read. */
+  alertHeld(id: string): boolean {
+    return this.messages.get(id)?.alert_held_until !== undefined;
+  }
+
+  /** Whether this line is the one that tells people of its message: its first, or the one that let a held alert go. */
+  alertsOn(line: InboxLine): boolean {
+    if (line.kind !== "message" || line.record.alert_held_until) return false;
+    return line.seq === (line.record.alerted?.seq ?? this.messageSeq.get(line.id));
+  }
+
+  /** The thread's open questions whose alert waits: the person's list leaves them out, an agent's own list does not. */
+  heldOpen(threadId: string): number {
+    return this.threadMessages(threadId).reduce((n, m) => n + (m.alert_held_until ? this.questionsOf(m.id).filter((q) => q.state === "open").length : 0), 0);
+  }
+
+  /** The messages whose alert waits, oldest first. */
+  heldAlerts(): InboxMessage[] {
+    return [...this.messages.values()].filter((message) => message.alert_held_until !== undefined);
+  }
+
+  /**
+   * Let a held alert go: the message is written again without the hold, then its questions still open, so every reader
+   * of the log (windows, phones, linked computers, coordinators) hears of them as of a message that just came. A
+   * question taken back meanwhile is not written again: nobody hears of it.
+   */
+  releaseAlert(id: string): boolean {
+    const message = this.messages.get(id);
+    if (!message || message.alert_held_until === undefined) return false;
+    const { alert_held_until: _held, ...rest } = message;
+    const at = this.stamp();
+    this.appendMessage({ ...rest, alerted: { at, seq: this.seq + 1 } }, at);
+    for (const record of this.questionRecords(id)) if (inboxQuestionState(record, false) === "open") this.appendQuestion(record, at);
+    return true;
+  }
+
   /** A thread's messages in seq order (a message's thread never changes, so the index only grows). */
   private threadMessages(threadId: string): InboxMessage[] {
     return (this.threadMembers.get(threadId) ?? []).map((id) => this.messages.get(id)!).filter((message) => !message.taken_back_at);
+  }
+
+  /** Every message kept, in no promised order. */
+  everyMessage(): Iterable<InboxMessage> {
+    return this.messages.values();
   }
 
   private questionRecords(messageId: string): InboxQuestionRecord[] {
@@ -2747,7 +2795,7 @@ export class InboxStore {
     const last = [...messages].reverse().find((m) => !m.tidy && !isInboxUndrawnNote(m)) ?? root;
     // The Inbox's own notes are not the person's reply: the last word is the last other message's.
     const lastWord = lastNonNote(messages) ?? root;
-    const questions = messages.flatMap((m) => this.questionsOf(m.id));
+    const questions = messages.flatMap((m) => (this.alertHeld(m.id) ? [] : this.questionsOf(m.id)));
     // A file the agent asked to approve waits as an open question does (counted in `open`, named in `approvals`).
     const approvals = this.approvalsWaiting(threadId);
     const summary = summarizeInboxQuestions(questions);
@@ -2855,7 +2903,7 @@ export class InboxStore {
     }
     // A reply of the person's is a look at everything before it.
     const seenSeq = Math.max(root.person_seen_seq ?? 0, lastPersonSeq);
-    const unseen = messages.filter((m) => m.author.kind === "agent" && seqOf(m) > seenSeq).length;
+    const unseen = messages.filter((m) => m.author.kind === "agent" && seqOf(m) > seenSeq && !m.alert_held_until).length;
     // A reply that tags agents is read for each recipient by its own delivery:
     // it stays Sent until every session a connection wakes has it (an agent
     // that only reads the Inbox never holds it there).
@@ -2893,7 +2941,7 @@ export class InboxStore {
         : null;
     const participants = this.participantsOf(messages);
     const waits = summary.questions.stopped || summary.questions.holds_up.length > 0
-      ? inboxRowWaits(messages.filter((m) => !isUnlistedNote(m)).flatMap((m) => this.questionsOf(m.id)))
+      ? inboxRowWaits(messages.filter((m) => !isUnlistedNote(m) && !m.alert_held_until).flatMap((m) => this.questionsOf(m.id)))
       : [];
     // An agent wrote after the person archived the thread (mail apps' rule):
     // it comes back to the list while something there waits (an agent
@@ -2914,7 +2962,7 @@ export class InboxStore {
       !lastReal.delivery;
     const backFromArchive =
       agentAfterArchive &&
-      (messages.some((m) => m.author.kind === "agent" && seqOf(m) > archiveSeq! && seqOf(m) > seenSeq) ||
+      (messages.some((m) => m.author.kind === "agent" && seqOf(m) > archiveSeq! && seqOf(m) > seenSeq && !m.alert_held_until) ||
         summary.questions.open > 0 ||
         summary.questions.picked > 0 ||
         replyUnread);
@@ -3426,7 +3474,7 @@ export class InboxStore {
   /**
    * Decision mode's projection (approval "inbox-decision-mode", brief §10):
    * every question and action item that waits on the person (core's
-   * `inboxQuestionWaitsOnPerson`) in a live agent message, across threads, in
+   * `inboxQuestionWaitsOnPerson`) plus staged marks awaiting Send, across threads, in
    * queue order. What a waiting Re-ask note lists is left out, since the
    * agent is about to ask it again (per note, so a thread where one session
    * was asked to re-ask still shows another session's questions); a thread
@@ -3443,11 +3491,13 @@ export class InboxStore {
       // What a waiting Re-ask note lists is about to be asked again: left out, per note (so per session).
       const reasked = this.reaskListedIds(threadId);
       for (const message of this.threadMessages(threadId)) {
-        if (message.author.kind !== "agent" || this.closedByArchive(message)) continue;
+        if (message.author.kind !== "agent" || message.alert_held_until || this.closedByArchive(message)) continue;
         for (const question of this.questionsOf(message.id)) {
           // A listed question the person picked since still waits for their Send (as the list's rule 2a reads it).
           const reask = question.state === "open" && reasked.has(`${message.id}/${question.key}`);
-          if (inboxQuestionWaitsOnPerson(question) && !reask) waiting.push({ message, question });
+          // A staged Done or Can't do it still needs Send. A mark in the automatic Undo window does not.
+          const staged = !question.orphaned && question.state === "picked" && inboxActionInDraft(question);
+          if (!reask && (inboxQuestionWaitsOnPerson(question) || staged)) waiting.push({ message, question });
         }
       }
       if (waiting.length === 0) continue;
@@ -4352,6 +4402,64 @@ export class InboxStore {
   }
 
   /**
+   * Review's Looks good on an agent's message, or its Undo (docs/agent-guides/inbox-review.md). Unlike 👍 it takes no
+   * notice of open questions and marks nothing read. With something left to merge the agent is told once the Undo
+   * window passed (`settleLooks`); otherwise nothing is sent and nobody is woken. Refused on a version that was replaced.
+   */
+  markLook(messageId: string, good: boolean): InboxLooked | null {
+    const message = this.messages.get(messageId);
+    if (!message) throw new InboxError("message_not_found", `No message ${messageId}.`);
+    const look = threadLooks(this, message.thread_id).find((l) => l.newest.id === messageId || l.earlier.some((e) => e.message.id === messageId));
+    if (!look) throw new InboxError("validation_error", "This message shows nothing to review.");
+    if (look.newest.id !== messageId) throw new InboxError("look_replaced", "A newer version took its place.", { message_id: look.newest.id });
+    const now = look.state === "good" ? (message.looked ?? null) : null;
+    if (good === !!now) return now;
+    if (now?.note_id) throw new InboxError("look_sent", "Its agent was told already.");
+    const at = this.stamp();
+    const looked: InboxLooked | null = good ? { at, ...(lookShips(this, message.thread_id) ? { ship: true as const, note_id: null } : {}) } : null;
+    this.appendMessage({ ...message, looked }, at);
+    return looked;
+  }
+
+  /** Looks good still inside its Undo window, or a stop interrupted it there. */
+  looksPending(): boolean {
+    for (const { looked } of this.messages.values()) if (looked?.ship && !looked.note_id) return true;
+    return false;
+  }
+
+  /** The person's replies in a thread that carried comments on its files. */
+  repliesWithComments(threadId: string): Set<string> {
+    const out = new Set<string>();
+    for (const r of this.annotations.values()) if (r.thread_id === threadId && r.removed_at === null && r.sent_reply_id !== null) out.add(r.sent_reply_id);
+    return out;
+  }
+
+  /**
+   * Tells the agent of each unmerged look the person said is good, once its Undo window (`afterMs`) passed: the
+   * person's reply, once until the agent writes again (`lookShipStanding`), and only while it still stands (`lookShipFate`).
+   */
+  settleLooks(afterMs: number): void {
+    const now = this.now().getTime();
+    for (const message of [...this.messages.values()]) {
+      const looked = message.looked;
+      if (!looked?.ship || looked.note_id || Date.parse(looked.at) + afterMs > now) continue;
+      // Merged, or the thread archived, inside the window: nothing is left to say.
+      if (!lookShips(this, message.thread_id)) {
+        const at = this.stamp();
+        this.appendMessage({ ...message, looked: { at: looked.at } }, at);
+        continue;
+      }
+      const fate = lookShipFate(this, message);
+      if (fate !== "tell") {
+        this.appendMessage({ ...message, looked: fate === "keep" ? { at: looked.at } : null }, this.stamp());
+        continue;
+      }
+      const note = lookShipStanding(this, message.thread_id) ?? this.sendReply(message.id, { words: INBOX_LOOK_SHIP_WORDS, questions: [], idempotency_key: lookShipKey(message.id, looked.at) }).reply.id;
+      this.appendMessage({ ...this.messages.get(message.id)!, looked: { ...looked, note_id: note } }, this.stamp());
+    }
+  }
+
+  /**
    * Whether the note carrying a 👍 still stands for it: the message it marks
    * still carries that ack. A 👍 taken back (Undo, the pressed button, Move
    * back) leaves its note in the log, never delivered.
@@ -5058,6 +5166,11 @@ export class InboxStore {
           const { nudge: _nudge, ...rest } = out;
           out = rest as InboxMessageWire;
         }
+        // Looks good reaches an agent as the person's reply once its Undo is over; the mark is the window's.
+        if (message.looked !== undefined) {
+          const { looked: _looked, ...rest } = out;
+          out = rest as InboxMessageWire;
+        }
         if (message.ack !== undefined) {
           const { ack, ...rest } = out;
           out = { ...rest, ack: ack && ack.settled_seq != null && !ack.not_sent ? { label: ack.label, at: ack.at, reaction: ack.reaction ?? { emoji: "👍", label: INBOX_ACK_LABEL } } : null } as InboxMessageWire;
@@ -5714,6 +5827,12 @@ export class InboxStore {
     const doneIds = this.planDone(threadId, done, superseding, input.author);
     const answering = planInboxAnsweredInReply(this.answeredView(), threadId, answered, input.author, new Set(superseding.keys()), id, at, replyTo);
     const agentSubject = subjectCheck.subject;
+    const holdsAlert =
+      !!input.alert_hold_ms &&
+      !input.guide &&
+      actions.length === 0 &&
+      fileQuestions.length === 0 &&
+      inboxAlertWaits(parsed.map((q) => ({ key: q.key, kind: q.kind, prompt: q.prompt, stopped: q.stopped, choices: q.parsed.choices, reversible: q.parsed.reversible })));
     const message: InboxStoredMessage = {
       id,
       project_id: projectId,
@@ -5738,6 +5857,7 @@ export class InboxStore {
       ...(input.inline_images !== undefined ? { inline_images: input.inline_images.map((image) => ({ ...image, sent_at: at })) } : {}),
       ...(input.live_sites && input.live_sites.length > 0 ? { live_sites: input.live_sites.map((site) => ({ ...site, opened_at: at })) } : {}),
       ...(input.picture_it && input.attachments?.some((attachment) => attachment.id === input.picture_it!.attachment_id) ? { picture_it: input.picture_it } : {}),
+      ...(input.look ? { look: input.look } : {}),
       ...(input.guide ? { guide: input.guide } : {}),
       ...(basePath ? { base_path: basePath } : {}),
       // Only into another project's thread: a send that landed in its own project (or one combined with it) is from there.
@@ -5754,6 +5874,7 @@ export class InboxStore {
       ...(replyThread !== null ? { reply_thread: replyThread } : {}),
       ...(naming ? { thread_naming: naming } : {}),
       ...(skipped.length > 0 ? { supersede_skipped: skipped } : {}),
+      ...(holdsAlert ? { alert_held_until: new Date(Date.parse(at) + input.alert_hold_ms!).toISOString() } : {}),
     };
     this.appendMessage(message, at);
     for (const question of parsed) {
@@ -10246,7 +10367,7 @@ export class InboxStore {
    * a comments-only reply's row line). Inside `buildRows`, from one index of every sent comment built on first need
    * (`rowCommentWords`), so a list of comments-only rows reads the records once, not once per row.
    */
-  private sentCommentWords(threadId: string, replyId: string): string[] {
+  sentCommentWords(threadId: string, replyId: string): string[] {
     if (this.rowCommentWords !== undefined) {
       this.rowCommentWords ??= this.sentCommentWordsByReply();
       return this.rowCommentWords.get(replyId) ?? [];

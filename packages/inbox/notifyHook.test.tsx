@@ -100,6 +100,8 @@ let armed = true;
 let otherTabInFront = false;
 /** Settings → General's notifications switch. */
 let enabled = true;
+/** The page has read its settings. */
+let settingsRead = true;
 /** What a click on a notice does to the route. */
 let onOpenThread: (threadId: string) => void = () => {};
 let onOpenList: () => void = () => {};
@@ -107,7 +109,7 @@ let failedTurns = 0;
 
 function Probe({ index }: { index: number }) {
   tabs[index] = useInboxNotifications({
-    settings: { enabled, dismissed: false, allowed_origin: null },
+    settings: settingsRead ? { enabled, dismissed: false, allowed_origin: null } : null,
     onSettings: () => {},
     openThread: (threadId) => onOpenThread(threadId),
     openList: () => onOpenList(),
@@ -228,6 +230,7 @@ describe.if(hasDom)('useInboxNotifications', () => {
     armed = true;
     otherTabInFront = false;
     enabled = true;
+    settingsRead = true;
     onOpenThread = () => {};
     onOpenList = () => {};
     failedTurns = 0;
@@ -324,6 +327,38 @@ describe.if(hasDom)('useInboxNotifications', () => {
     expect(raised[0]!.title.startsWith('billing-svc: Claude Code')).toBe(true);
     expect(raised[0]!.body).toBe('Subject t1');
     expect(heard).toEqual([false]);
+  });
+
+  // What regresses: a message that came before the settings were read was dropped, with no notice and no sound.
+  test('what arrives before the settings are read notifies and rings once they are, and only once', async () => {
+    const remount = async (on: boolean) => {
+      act(() => root!.unmount());
+      host!.remove();
+      settingsRead = false;
+      enabled = on;
+      heard = [];
+      raised = [];
+      mountTabs(1);
+      await batch([], list([{ id: 'old', section: 'waiting' }]));
+      await batch([message('early', 'early'), question('early', 'q-1')], list([{ id: 'early', section: 'waiting' }, { id: 'old', section: 'waiting' }]));
+      await batch([], list([{ id: 'early', section: 'waiting' }, { id: 'old', section: 'waiting' }]));
+      expect(raised).toHaveLength(0);
+      expect(heard).toEqual([]);
+      settingsRead = true;
+      await act(async () => {
+        root!.render(<Probe key={0} index={0} />);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    };
+    await remount(true);
+    expect(raised).toHaveLength(1);
+    expect(heard).toEqual([true]);
+    await batch([], list([{ id: 'early', section: 'waiting' }, { id: 'old', section: 'waiting' }]));
+    expect(raised).toHaveLength(1);
+    // Turned off in Settings: the sound still hears it, and no notice is raised.
+    await remount(false);
+    expect(raised).toHaveLength(0);
+    expect(heard).toEqual([true]);
   });
 
   test('an Unarchive of a thread archived before the page loaded is not a new thread', async () => {
