@@ -88,6 +88,8 @@
   "inbox-coordinator-linked.spec.ts": 15,
   "inbox-coordinator-asks-linked.spec.ts": 5,
   "inbox-coordinator-place.spec.ts": 30,
+  "inbox-coordinator-rename.spec.ts": 30,
+  "inbox-send-lands-at-end.spec.ts": 60,
   "inbox-coordinator-threads-panel.spec.ts": 30,
   "inbox-copy-file.spec.ts": 28,
   "inbox-copy-highlight.spec.ts": 4,

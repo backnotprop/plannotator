@@ -30,6 +30,8 @@ export interface FakeCodexLaunchState {
   plan?: string;
   /** `account/rateLimits/read`'s `rateLimits`, or "fail". */
   rateLimits?: Record<string, unknown> | "fail";
+  /** How long that answer takes (ms). */
+  rateLimitsMs?: number;
   /** How long a turn runs (ms). */
   turnMs?: number;
   /** Every turn fails with this error message. */
@@ -209,7 +211,8 @@ function handle(msg) {
     }
     case "account/rateLimits/read": {
       if (now.rateLimits === "fail" || (now.login || "chatgpt") !== "chatgpt") return fail("chatgpt authentication required to read rate limits");
-      return reply({ rateLimits: now.rateLimits || { limitId: "codex", primary: { usedPercent: 21, windowDurationMins: 300, resetsAt: 1900000000 }, secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: 1900500000 }, planType: now.plan || "plus" }, rateLimitsByLimitId: null });
+      const limits = ({ rateLimits: now.rateLimits || { limitId: "codex", primary: { usedPercent: 21, windowDurationMins: 300, resetsAt: 1900000000 }, secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: 1900500000 }, planType: now.plan || "plus" }, rateLimitsByLimitId: null });
+      return now.rateLimitsMs ? setTimeout(() => reply(limits), now.rateLimitsMs) : reply(limits);
     }
     case "thread/start": if (now.refuseNever && p.approvalPolicy === "never") return fail("approval policy never is not allowed here");
       thread = uuid7(); reply({ thread: { id: thread, cwd: p.cwd } }); return send({ method: "thread/started", params: { thread: { id: thread } } });

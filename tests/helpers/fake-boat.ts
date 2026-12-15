@@ -27,7 +27,7 @@ export interface FakeMachine {
   procs: Map<number, Proc>;
 }
 
-export async function fakeBoat(options: { answer?: (command: string) => string; startsAMinute?: number; clock?: () => number; /** What a command waits before it begins, after boat said it started. */ beginsAfterS?: number } = {}) {
+export async function fakeBoat(options: { answer?: (command: string) => string; startsAMinute?: number; clock?: () => number; path?: string; /** What a command waits before it begins, after boat said it started. */ beginsAfterS?: number } = {}) {
   const root = mkdtempSync(join(tmpdir(), "fake-boat-"));
   const machines = new Map<string, FakeMachine>();
   const calls: { method: string; path: string; body: any }[] = [];
@@ -53,7 +53,7 @@ export async function fakeBoat(options: { answer?: (command: string) => string; 
     m.state = "provisioning";
     setTimeout(() => m.state === "provisioning" && (m.state = "ready"), 5);
   };
-  const env = (m: FakeMachine, extra: Record<string, string> = {}) => ({ PATH: process.env.PATH!, HOME: m.home, ...extra });
+  const env = (m: FakeMachine, extra: Record<string, string> = {}) => ({ PATH: options.path ?? process.env.PATH!, HOME: m.home, ...extra });
 
   const spawn = (m: FakeMachine, command: string, extra?: Record<string, string>): number => {
     const id = ++proc;

@@ -20,6 +20,8 @@
  * outside a host names its CLI.
  */
 
+import type { ChildInput } from "./child-input";
+import type { LaunchBoat } from "./inbox-launch-boat";
 import type { RunStepFeeds } from "./inbox-run-steps-feed";
 import { join } from "node:path";
 import type { INBOX_ORCA_HOST } from "@plannotator/core/inbox-launch-choice";
@@ -243,6 +245,18 @@ export interface LaunchLive {
 export type LaunchSessions = (ref: string) => InboxRunHostState;
 
 /** What the engine gives a host when it makes it (one per Inbox). */
+/** An agent's process as its host uses it: a child of this one, or one on a boat machine (inbox-launch-boat.ts). */
+export interface LaunchChild {
+  readonly stdin: ChildInput;
+  readonly stdout: AsyncIterable<Uint8Array>;
+  readonly stderr: AsyncIterable<Uint8Array>;
+  readonly exited: Promise<number>;
+  readonly pid?: number;
+  /** Its machine fell asleep or went, and it with it: `exited` is then only an end its host asks for. */
+  readonly slept?: Promise<void>;
+  kill(signal?: NodeJS.Signals): void;
+}
+
 export interface LaunchHostContext {
   dataDir: string;
   homeDir: string;
@@ -271,6 +285,8 @@ export interface LaunchHostContext {
   /** The mod's bridge poll (createInboxLaunch's `live`), for a host whose sessions connect through the mod. */
   bridge: { runStateOf(session: string): LaunchLive | null };
   steps?: RunStepFeeds;
+  /** Where a launch with `boat` runs its process. Absent: no launch has it. */
+  boat?: LaunchBoat;
   /**
    * Whether an agent session belongs elsewhere than launch `launchId`: another launch (deleted or not) started it, or
    * its first message in this Inbox (one it wrote, or a person's that went to it) is in another thread than that

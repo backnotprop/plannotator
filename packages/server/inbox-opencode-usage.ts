@@ -71,6 +71,10 @@ export function openCodeUsageOf(stdout: string, readAt: Date): InboxOpenCodeUsag
 
 export interface InboxOpenCodeUsageReader {
   read(): Promise<InboxOpenCodeUsage>;
+  /** The last answer that did not fail, else the kept one, and when it came; starts nothing. */
+  last(): { at: number; read: InboxOpenCodeUsage } | null;
+  /** When it last read, failed or not. */
+  readAt(): number | null;
 }
 
 /**
@@ -94,6 +98,7 @@ export function createInboxOpenCodeUsage(options: {
   };
 
   let kept: { at: number; usage: InboxOpenCodeUsage } | null = null;
+  let good: { at: number; usage: InboxOpenCodeUsage } | null = null;
   /** The run under way: a later ask joins it, also after an earlier one stopped waiting. */
   let running: Promise<InboxOpenCodeUsage> | null = null;
   return {
@@ -103,6 +108,7 @@ export function createInboxOpenCodeUsage(options: {
         .catch((): InboxOpenCodeUsage => ({ state: "unknown" }))
         .then((usage) => {
           kept = { at: now(), usage };
+          if (usage.state !== "unknown") good = kept;
           return usage;
         })
         .finally(() => {
@@ -114,5 +120,10 @@ export function createInboxOpenCodeUsage(options: {
       });
       return Promise.race([running, waited]).finally(() => clearTimeout(timer));
     },
+    last: () => {
+      const answer = good ?? kept;
+      return answer && { at: answer.at, read: answer.usage };
+    },
+    readAt: () => kept?.at ?? null,
   };
 }

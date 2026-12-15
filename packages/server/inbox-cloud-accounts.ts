@@ -8,7 +8,7 @@
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { INBOX_BOAT_LABEL, INBOX_CLOUD_PROVIDERS, type InboxCloudAccount, type InboxCloudAccounts, type InboxCloudProvider } from "@plannotator/core/inbox-cloud-accounts";
+import { INBOX_BOAT_LABEL, INBOX_CLOUD_PROVIDERS, type InboxCloudAccount, type InboxCloudAccounts, type InboxCloudLinked, type InboxCloudProvider } from "@plannotator/core/inbox-cloud-accounts";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxSecretVault } from "./inbox-secret-vault";
@@ -16,7 +16,7 @@ import type { InboxSecretVault } from "./inbox-secret-vault";
 export const CLOUD_ACCOUNTS_FILE = join("inbox", "cloud-accounts.json");
 const vaultAccount = (provider: InboxCloudProvider) => `cloud:${provider}:api_key`;
 const KEY_RE = /^[\x21-\x7e]{8,512}$/;
-const ROUTE = /^\/api\/inbox\/cloud-accounts(?:\/(boat|conductor))?$/;
+const ROUTE = /^\/api\/inbox\/cloud-accounts(?:\/(boat|conductor|linked))?$/;
 
 /** Conductor's proxy refuses some default client signatures, so every request names its client. */
 const HEADERS = (key: string) => ({ authorization: `Bearer ${key}`, accept: "application/json", "user-agent": "plannotator-inbox" });
@@ -30,6 +30,13 @@ class CloudRefused extends Error {}
 
 export interface CloudAccounts {
   view(): Promise<InboxCloudAccounts>;
+  /** What is linked, by name, from this computer's file alone (no request is made): the coordinator's page. */
+  linked(): InboxCloudLinked;
+  /**
+   * Each linked account's room now, one line each, for the coordinator to spread work by (`coordinator usage`):
+   * boat's running machines against its plan's cap and its starts left today, read from boat; Conductor's, linked.
+   */
+  room(): Promise<string[]>;
   route(req: Request, path: string, via: string): Promise<Response | null>;
   /** The linked account's key, for a move (inbox-cloud-move.ts); null when it is not linked. Never sent anywhere else. */
   keyOf(provider: InboxCloudProvider): Promise<string | null>;
@@ -95,11 +102,14 @@ export function createCloudAccounts(options: {
     const now = options.now?.() ?? new Date();
     const midnight = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
     const asleep = (state: string) => state === "archived" || state === "archiving" || state === "cancelled" || state === "error";
-    const today = machines.filter((m) => !asleep(m.state) || (m.stoppedAt && Date.parse(m.stoppedAt) >= midnight.getTime()));
-    const costs = await Promise.all(today.map((m) => get(`${BOAT}/sandboxes/${encodeURIComponent(m.id)}/usage?since=${encodeURIComponent(midnight.toISOString())}`, key)));
-    const dollars = costs.reduce((sum, usage) => sum + (typeof usage.dollars === "number" ? usage.dollars : 0), 0);
+    // Today's cost of all of them in one request, whatever their number (boat sums it per value of the label).
+    const usage = await get(`${BOAT}/usage?groupBy=${encodeURIComponent(`label:${INBOX_BOAT_LABEL.key}`)}&since=${encodeURIComponent(midnight.toISOString())}`, key);
+    // `value` is null for machines without the label. Past 1,000 values boat says `hasMore` and offers no next page:
+    // ours missing then is unknown, not $0.
+    const ours = (usage.groups as { value: string | null; dollars?: unknown }[] | undefined)?.find((g) => g.value === INBOX_BOAT_LABEL.value);
+    const dollars = typeof ours?.dollars === "number" ? ours.dollars : usage.hasMore === true ? null : 0;
     const working = machines.filter((m) => !asleep(m.state)).length;
-    return { working, asleep: machines.length - working, dollars_today: Math.round(dollars * 100) / 100 };
+    return { working, asleep: machines.length - working, dollars_today: dollars === null ? null : Math.round(dollars * 100) / 100 };
   };
 
   const view = async (): Promise<InboxCloudAccounts> => {
@@ -145,14 +155,49 @@ export function createCloudAccounts(options: {
     await vault.remove(vaultAccount(provider));
   };
 
+  const linked = (): InboxCloudLinked => {
+    const meta = readMeta();
+    return { linked: INBOX_CLOUD_PROVIDERS.flatMap((provider) => (meta[provider] ? [{ provider, account: meta[provider]!.account }] : [])) };
+  };
+
+  const NOT_ON = "the Inbox can't start new agents there yet";
+  const room = async (): Promise<string[]> =>
+    Promise.all(
+      linked().linked.map(async ({ provider, account }) => {
+        const name = `${provider === "boat" ? "boat" : "Conductor"}${account ? ` (${account})` : ""}`;
+        if (provider === "conductor") return `${name}: linked; ${NOT_ON}.`;
+        try {
+          const key = await vault.get(vaultAccount("boat"));
+          if (!key) return `${name}: the key is no longer kept here; link boat again.`;
+          const limits = await get(`${BOAT}/limits`, key);
+          const up = typeof limits.activeSandboxes === "number" ? limits.activeSandboxes : null;
+          const cap = typeof limits.maxActiveSandboxes === "number" ? limits.maxActiveSandboxes : null;
+          const starts = limits.starts as { unlimited?: unknown; day?: { remaining?: unknown } } | undefined;
+          const left = starts?.unlimited === true ? null : starts?.day?.remaining;
+          const parts = [
+            up !== null ? `${up}${cap !== null ? ` of ${cap}` : ""} machines running` : null,
+            typeof left === "number" ? `${left} starts left today` : null,
+            limits.canStart === false ? "it can start no machine now" : null,
+          ].filter(Boolean);
+          return `${name}: ${parts.length ? parts.join(", ") : "linked"}; ${NOT_ON}.`;
+        } catch (error) {
+          return `${name}: ${error instanceof CloudRefused ? error.message : "could not be reached"}`;
+        }
+      }),
+    );
+
   return {
     view,
+    linked,
+    room,
     fetch: request,
     isLinked: (provider) => !!readMeta()[provider],
     keyOf: async (provider) => (readMeta()[provider] ? await vault.get(vaultAccount(provider)) : null),
     async route(req, path, via) {
       const match = ROUTE.exec(path);
       if (!match) return null;
+      // The coordinator's page: what is linked, from this computer's file alone, no request to either service.
+      if (match[1] === "linked") return req.method === "GET" ? json(linked()) : json({ error: "Use GET." }, 405);
       const provider = match[1] as InboxCloudProvider | undefined;
       if (!provider) return req.method === "GET" ? json(await view()) : json({ error: "Use GET." }, 405);
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);

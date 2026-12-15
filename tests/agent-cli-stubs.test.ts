@@ -154,6 +154,8 @@ const OWN_FAKES = new Set([
   "inbox-linked-live-steps.spec.ts",
   "inbox-coordinator-feed.spec.ts",
   "inbox-coordinator-rename.spec.ts",
+  "inbox-send-lands-at-end.spec.ts",
+  "inbox-waiting-on.spec.ts",
   "inbox-remote-launch-picker.spec.ts",
 ]);
 

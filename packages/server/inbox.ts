@@ -363,6 +363,9 @@ import { createInboxAgentStatusSetting } from "./inbox-agent-status-setting";
 import { createInboxUsage } from "./inbox-usage";
 import { createInboxCodexAccount } from "./inbox-codex-account";
 import { createInboxOpenCodeUsage } from "./inbox-opencode-usage";
+import { readComputerLoad } from "./inbox-computer-load";
+import { createUsageRefresh } from "./inbox-usage-refresh";
+import { COORDINATOR_USAGE_OLD_MS } from "@plannotator/shared/inbox/coordinator-usage";
 import type { LaunchHost, LaunchHostContext } from "./inbox-launch-host";
 import { createLoginEnv, launchPlainEnv } from "./inbox-launch-env";
 import { createInboxRunSetup } from "./inbox-run-setup";
@@ -7132,6 +7135,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     threadOfMessage: (messageId) => store.message(messageId)?.thread_id ?? null,
     projects: () => store.listProjects(),
     offered: (agent) => launch.offers(agent),
+    // The Accounts page's readers: what they last heard, after a new read of any that is 15 minutes old.
+    refreshUsage: () => refreshUsage(),
+    usage: () => ({ claude: claudeUsage.last(), codex: codexAccount.last(), opencode: openCodeUsage.last() }),
+    computerLoad: readComputerLoad,
+    // The person's linked boat and Conductor accounts, with boat's room now.
+    cloud: () => cloudAccounts.room(),
     // `open <path>`: what the window's file view would show.
     fileHere: async (path) => {
       const file = await checkInboxReadableFile([path], inboxViewRefusal(inboxDataDirs(store.dir, options.openInHome ?? homedir())));
@@ -7740,6 +7749,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   // OpenCode's usage (Settings → Agents, the Accounts overview): read with the env its model lists are read with.
   const openCodeUsage = createInboxOpenCodeUsage({ run: (hardLimitMs) => launch.usageRunFor("opencode", hardLimitMs) });
+  const refreshUsage = createUsageRefresh({
+    claude: { readAt: () => claudeUsage.readAt(), read: () => claudeUsage.read({ keepMs: COORDINATOR_USAGE_OLD_MS }) },
+    codex: { readAt: () => codexAccount.readAt(), read: () => codexAccount.read() },
+    opencode: { readAt: () => openCodeUsage.readAt(), read: () => openCodeUsage.read() },
+  });
   const voice = createInboxVoice({
     dataDir,
     environment: agentEnvironment,

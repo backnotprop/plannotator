@@ -397,7 +397,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
    * back as its end was, or later where a note already named them or a look found them all logged.
    */
   const asksFrom = (c: InboxCoordinator) =>
-    Math.max((kept(c, lastDigest.get(c.id), "digest_at") ?? (Date.parse(c.created_at) || 0)) - COORDINATOR_ASK_GRACE_MS, asksTold.get(c.id) ?? Number.NEGATIVE_INFINITY);
+    Math.max((kept(c, lastDigest.get(c.id), "digest_at") ?? (Date.parse(c.created_at) || 0)) - COORDINATOR_ASK_GRACE_MS, asksTold.get(c.id) ?? Number.NEGATIVE_INFINITY, Date.parse(c.watched?.asks_to ?? "") || Number.NEGATIVE_INFINITY);
   /** The person wrote in the chat since its last check: their words may hold a request it has not logged. */
   const wroteSince = (c: InboxCoordinator) => (deps.personWroteAt?.(c) ?? Number.NEGATIVE_INFINITY) > asksFrom(c);
   const watched = (c: InboxCoordinator) => c.managed.some(isLiveEntry) || (c.reminders?.length ?? 0) > 0 || [...waiters].some((w) => w.c === c.id) || wroteSince(c);
@@ -483,7 +483,11 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     coordinatorAsksLine(coordinatorAskCheck({ words: asks.unlogged, asks: c.asks ?? [], askedAt: (id) => deps.messageAt?.(c, id) ?? null, at: asks.at }), ageWords);
   /** A note that carried the asks line was written: the messages it named are told, so the next check starts after them. */
   const toldAsks = (c: InboxCoordinator, asks: AskWindow) => {
-    if (asks.unlogged.length > 0 && asks.to > asksFrom(c)) asksTold.set(c.id, asks.to);
+    if (asks.unlogged.length > 0 && asks.to > asksFrom(c)) {
+      asksTold.set(c.id, asks.to);
+      // Kept with the record too, so an Inbox restart never names the same message twice.
+      setWatched(c, { asks_to: new Date(asks.to).toISOString() });
+    }
   };
   /** Due reminders' lines, then the asks line when there is one. */
   const reminderNote = (due: readonly { line: string }[], line: string | null) => [...due.map((d) => d.line), ...(line ? [line] : [])].join("\n");
