@@ -36,6 +36,13 @@ async function feedShape(pane: Locator) {
   });
 }
 
+async function replyIn(pane: Locator, words: string) {
+  const write = pane.locator('[data-reply-button]');
+  if (await write.isVisible()) await write.click();
+  await pane.getByRole('textbox', { name: /^(Reply|Message)/ }).fill(words);
+  await pane.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
+}
+
 test.afterAll(async () => removeInboxScratch());
 
 test('PROBE webkit: a tap on the coordinator chat box with picks', async ({ browser }) => {
