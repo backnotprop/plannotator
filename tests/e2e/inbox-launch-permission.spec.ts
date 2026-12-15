@@ -739,7 +739,7 @@ test('Full permissions, with the person\'s bypass consent: the launch record dec
     await expect(c.locator('.pc-head .pc-sub')).toHaveText('is waiting on a safety check');
     await expect(c.locator('.pc-row button')).toHaveText(['Open Terminal', 'Deny', 'Deny with a reason']);
     await expect(c.locator('[data-perm-mode], [data-perm="once"]')).toHaveCount(0);
-    await expect(c.locator('[data-perm-note]')).toContainText('within 2 minutes');
+    await expect(c.locator('[data-perm-note]')).toContainText('2 minutes');
     await page.mouse.move(0, 0);
     await shot(page, 'full-launch-safety-check');
     // The same card on a phone (390 wide).

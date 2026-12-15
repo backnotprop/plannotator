@@ -588,7 +588,7 @@ export function PermissionCard({
               </button>
             </div>
             <p className="pc-modes" data-perm-note="">
-              <span>Confirm in Claude Code{!terminal?.open && !machine ? ' on your computer' : ''}{read.handoff?.includes('within 2 minutes') ? ' within 2 minutes of continuing' : ''}.</span>
+              <span>Confirm in Claude Code{!terminal?.open && !machine && (phone || !rex) ? ' on your computer' : ''}. This check may time out in 2 minutes.</span>
               {!terminal?.open && terminal?.copyAttach && (
                 <button type="button" className="pc-link" onClick={terminal.copyAttach} data-perm="copy-attach">Copy attach command</button>
               )}
