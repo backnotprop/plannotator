@@ -20,6 +20,7 @@ import { gridRows } from '../grid/gridInput';
 import { coordinatorWrites } from './coordinatorStore';
 import { CoordinatorAgentRow } from './CoordinatorAgent';
 import { CoordinatorPick } from './CoordinatorPick';
+import { CoordinatorCloudRules } from './CoordinatorCloudRules';
 import { CoordinatorProjects } from './CoordinatorProjects';
 import { useCoordinatorOffered } from './coordinatorTags';
 import { closeCoordinatorPage, focusChatMore } from './coordinatorPageOpen';
@@ -231,6 +232,7 @@ export function CoordinatorPage({ coordinator, name, agent, lines, onOpen }: { c
         <div className="ib-co-pagemain">
           <Instructions coordinator={coordinator} />
           <Settings coordinator={coordinator} agent={agent} lines={lines} />
+          <CoordinatorCloudRules coordinator={coordinator} />
           <div className="ib-co-stop">
             <button type="button" className="ib-co-stopbtn" onClick={() => void stopCoordinator(coordinator)} data-co-stop="">
               {STOP_COORDINATOR}

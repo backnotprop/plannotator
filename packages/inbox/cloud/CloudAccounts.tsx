@@ -9,7 +9,6 @@ import type { InboxCloudAccount, InboxCloudAccounts, InboxCloudProvider } from '
 import { get, post } from '../api';
 import { inboxUrl } from '../inboxUrl';
 import { CloudAccountMark } from './accountMarks';
-import { CloudRulesSection } from './CloudRules';
 
 const NAME: Record<InboxCloudProvider, string> = { boat: 'boat', conductor: 'Conductor' };
 const WHAT: Record<InboxCloudProvider, string> = {
@@ -53,7 +52,6 @@ export function CloudAccountsSection() {
           ))}
         </div>
       </section>
-      {model.accounts.some((account) => account.linked) && <CloudRulesSection model={model} onModel={setModel} />}
     </>
   );
 }

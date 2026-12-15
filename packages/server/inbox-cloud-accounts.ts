@@ -8,7 +8,7 @@
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { INBOX_BOAT_LABEL, INBOX_CLOUD_PROVIDERS, inboxCloudRulesOf, type InboxCloudAccount, type InboxCloudAccounts, type InboxCloudProvider, type InboxCloudRules } from "@plannotator/core/inbox-cloud-accounts";
+import { INBOX_BOAT_LABEL, INBOX_CLOUD_PROVIDERS, inboxCloudRulesOf, type InboxCloudAccount, type InboxCloudAccounts, type InboxCloudProvider, type InboxCloudRulesView } from "@plannotator/core/inbox-cloud-accounts";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxSecretVault } from "./inbox-secret-vault";
@@ -31,7 +31,7 @@ class CloudRefused extends Error {}
 export interface CloudAccounts {
   view(): Promise<InboxCloudAccounts>;
   /** The services linked now and the person's rules, for the coordinator (no request is made). */
-  rules(): { linked: InboxCloudProvider[]; rules: InboxCloudRules };
+  rules(): InboxCloudRulesView;
   route(req: Request, path: string, via: string): Promise<Response | null>;
 }
 
@@ -119,7 +119,7 @@ export function createCloudAccounts(options: {
         return { provider, linked: true, account: kept.account, last4: kept.last4, store: kept.store, now, problem };
       }),
     );
-    return { accounts, rules: inboxCloudRulesOf(meta.rules) };
+    return { accounts };
   };
 
   const link = async (provider: InboxCloudProvider, raw: unknown) => {
@@ -142,21 +142,25 @@ export function createCloudAccounts(options: {
     await vault.remove(vaultAccount(provider));
   };
 
+  const rules = (): InboxCloudRulesView => {
+    const meta = readMeta();
+    return { linked: INBOX_CLOUD_PROVIDERS.filter((p) => meta[p]), rules: inboxCloudRulesOf(meta.rules) };
+  };
+
   return {
     view,
-    rules() {
-      const meta = readMeta();
-      return { linked: INBOX_CLOUD_PROVIDERS.filter((p) => meta[p]), rules: inboxCloudRulesOf(meta.rules) };
-    },
+    rules,
     async route(req, path, via) {
       const match = ROUTE.exec(path);
       if (!match) return null;
+      // The coordinator's page reads and saves them: from this computer's file alone, no request to either service.
       if (match[1] === "rules") {
-        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        if (req.method === "GET") return json(rules());
+        if (req.method !== "POST") return json({ error: "Use GET or POST." }, 405);
         const body = await options.readBody(req);
         if (checkServerSession(body, options.serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
         writeMeta({ ...readMeta(), rules: inboxCloudRulesOf(body.rules) });
-        return json(await view());
+        return json(rules());
       }
       const provider = match[1] as InboxCloudProvider | undefined;
       if (!provider) return req.method === "GET" ? json(await view()) : json({ error: "Use GET." }, 405);

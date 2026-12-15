@@ -1663,6 +1663,38 @@
       "relay": true
     },
     {
+      "name": "GET cloud-accounts/rules",
+      "method": "GET",
+      "path": "cloud-accounts/rules",
+      "params": [],
+      "call": "getCloudAccountsRules",
+      "window": "/api/inbox/cloud-accounts/rules",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST cloud-accounts/rules",
+      "method": "POST",
+      "path": "cloud-accounts/rules",
+      "params": [],
+      "call": "postCloudAccountsRules",
+      "window": "/api/inbox/cloud-accounts/rules",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST coordinators/:id/end",
       "method": "POST",
       "path": "coordinators/{coordinator}/end",

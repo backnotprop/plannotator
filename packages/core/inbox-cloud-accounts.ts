@@ -74,5 +74,10 @@ export function inboxCloudRulesOf(value: unknown): InboxCloudRules {
 
 export interface InboxCloudAccounts {
   accounts: InboxCloudAccount[];
+}
+
+/** Where the coordinator starts agents (`GET`/`POST /api/inbox/cloud-accounts/rules`): the rules, and what is linked. */
+export interface InboxCloudRulesView {
+  linked: InboxCloudProvider[];
   rules: InboxCloudRules;
 }

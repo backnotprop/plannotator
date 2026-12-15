@@ -80,7 +80,7 @@ function answerWrites(after: (body: Record<string, unknown>, path: string) => In
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
-    sent.push({ path, body });
+    if (init?.method === 'POST') sent.push({ path, body });
     return Response.json({ serverSession: 's', ok: true, coordinator: after(body, path) });
   }) as typeof fetch;
   return sent;
@@ -418,3 +418,26 @@ for (const phone of [false, true]) {
     }
   });
 }
+
+test.skipIf(!hasDom)('the page: where it starts agents shows once boat or Conductor is linked, read from the rules alone', async () => {
+  const { CoordinatorPage } = await import('./CoordinatorPage');
+  const { INBOX_CLOUD_RULES_DEFAULT } = await import('@plannotator/core/inbox-cloud-accounts');
+  for (const linked of [[], ['boat']]) {
+    const asked: string[] = [];
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        asked.push(String(input));
+        return Response.json({ linked, rules: INBOX_CLOUD_RULES_DEFAULT });
+      },
+      { preconnect: realFetch.preconnect },
+    );
+    await render(<CoordinatorPage coordinator={coordinator()} name="Coordinator" agent="claude-code" lines={linesOf(LINES)} onOpen={() => {}} />);
+    await act(async () => new Promise<void>((r) => setTimeout(r, 0)));
+    expect(asked).toEqual(['/api/inbox/cloud-accounts/rules']);
+    const section = document.querySelector('[data-co-cloud-rules]');
+    if (linked.length === 0) expect(section).toBeNull();
+    else expect([...section!.querySelectorAll('.ib-co-pick')].map((p) => p.getAttribute('aria-label'))).toEqual(['Work longer than: 30 min', 'More agents running here than: 4', 'While this computer sleeps: On', 'Claude Code starts on: boat', 'Codex starts on: boat']);
+    act(() => root?.unmount());
+    root = null;
+  }
+});

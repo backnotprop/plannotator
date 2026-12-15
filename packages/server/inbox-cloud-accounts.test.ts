@@ -99,7 +99,7 @@ test("refused: plain http from the tailnet, a stale page, a value that is not a 
 test("the rules: the defaults until saved, a saved change kept, anything that is not a choice falls back", async () => {
   const { accounts } = setup();
   const rulesPost = (rules: unknown) => new Request("http://127.0.0.1:1/api/inbox/cloud-accounts/rules", { method: "POST", body: JSON.stringify({ serverSession: "s", rules }) });
-  const first = await (await accounts.route(list(), "/api/inbox/cloud-accounts", "local"))!.json();
+  const first = await (await accounts.route(new Request("http://127.0.0.1:1/api/inbox/cloud-accounts/rules"), "/api/inbox/cloud-accounts/rules", "local"))!.json();
   expect(first.rules).toEqual({ long_work: { on: true, minutes: 30 }, busy: { on: true, agents: 4 }, asleep: { on: true }, where: { "claude-code": "boat", codex: "boat" } });
   const saved = await (await accounts.route(rulesPost({ long_work: { on: false, minutes: 60 }, busy: { on: true, agents: 999 }, where: { codex: "conductor", "claude-code": "elsewhere" } }), "/api/inbox/cloud-accounts/rules", "local"))!.json();
   expect(saved.rules).toEqual({ long_work: { on: false, minutes: 60 }, busy: { on: true, agents: 4 }, asleep: { on: true }, where: { "claude-code": "boat", codex: "conductor" } });
