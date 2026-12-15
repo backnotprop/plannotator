@@ -138,3 +138,32 @@ test('a jump elsewhere lets go', () => {
   expect(t.at()).toBe(2400);
   expect(t.follow.arrived(t.message(3000))).toBe(false);
 });
+
+test('slow upward scrolling in one-pixel steps keeps the reading position as content grows', () => {
+  const t = thread(3000, 600, 2400);
+  t.follow.start();
+  for (let i = 0; i < 60; i++) t.scroll(-1);
+  const reading = t.at();
+  t.grow(120);
+  expect(t.at()).toBe(reading);
+});
+
+test('finishing Send preserves the first line of a long reply that arrived during the send', () => {
+  const t = thread(3000, 600, 2400);
+  t.follow.start();
+  t.follow.arrived(t.message(3000));
+  t.grow(1500);
+  expect(t.at()).toBe(3000);
+  t.follow.landed();
+  expect(t.at()).toBe(3000);
+});
+
+test('opening a file beside the thread during Send leaves the reading position in the narrower pane', () => {
+  const t = thread(3000, 600, 2400);
+  t.follow.start();
+  t.follow.stop();
+  // Rewrapping makes the thread taller without changing the scroll offset.
+  t.grow(400);
+  t.follow.landed();
+  expect(t.at()).toBe(2400);
+});
