@@ -508,6 +508,57 @@ test("a conflict from before boat lost the machine: the agent on the new one has
   expect([read(join(t.there(), "a.txt")), read(join(/kept in (\S+)\./.exec(note)![1]!, "a.txt"))]).toEqual(["person\n", "agent\n"]);
 }, 30_000);
 
+test("told of a conflict and not done with it when boat loses the machine: on the new one the agent has its own version, not the person's", async () => {
+  const t = await world();
+  await owing(t, "printf 'agent\\n' > a.txt");
+  writeFileSync(join(t.here, "a.txt"), "person\n");
+  t.launchBoat.turn("lnc_r", false);
+  await until("it is said", () => t.said.length > 0);
+  expect(await t.launchBoat.beforeTurn(t.launch)).toContain("`a.txt`");
+  t.launchBoat.turn("lnc_r", true);
+  t.boat.machines.delete(t.launchBoat.machineOf("lnc_r")!);
+  t.launchBoat.turn("lnc_r", false);
+  await until("it is known", () => t.said.some((words) => words.includes("is gone")));
+  await t.launchBoat.open(t.launch);
+  const note = (await t.launchBoat.beforeTurn(t.launch))!;
+  expect(read(join(/kept in (\S+)\./.exec(note)![1]!, "a.txt"))).toBe("agent\n");
+}, 30_000);
+
+/** Answers of the machine's commands, changed on their way. */
+const between = (t: Awaited<ReturnType<typeof world>>, change: (res: Response) => Response | Promise<Response>) => {
+  const whole = t.calls.fetch;
+  t.calls.fetch = async (url, init) => (url.endsWith("/commands") && String(init.body).includes("out.pack") ? change(await whole(url, init)) : whole(url, init));
+  return () => void (t.calls.fetch = whole);
+};
+
+test("a key boat refuses for a while, and answers cut in the middle, are no fault of the machine's: the work comes by itself after", async () => {
+  for (const change of [() => Response.json({ ok: false, code: "unauthorized", message: "unauthorized" }, { status: 401 }), async (res: Response) => new Response((await res.text()).slice(0, 40))]) {
+    const t = await world();
+    const file = `work-${Math.random().toString(36).slice(2)}.txt`;
+    await owing(t, `printf 'work\\n' > ${file}`);
+    let refused = 0;
+    const right = between(t, (res) => (refused++, change(res)));
+    t.launchBoat.turn("lnc_r", false);
+    await until("many tries", () => refused > 12);
+    right();
+    await until("it is in", () => read(join(t.here, file)) === "work\n");
+    expect(t.said.join(" ")).not.toContain("stays on its machine");
+  }
+}, 60_000);
+
+test("a deleted agent's machine that can't give the work is asked once more, awake, and then really sleeps", async () => {
+  const t = await world();
+  const machine = await owing(t);
+  between(t, () => Response.json({ exitCode: 1, stdout: "", stderr: "no space left", timedOut: false }));
+  for (let i = 0; i < 5; i++) await t.launchBoat.remove("lnc_r").catch(() => {});
+  await Bun.sleep(100);
+  const from = t.boat.calls.length;
+  for (let i = 0; i < 5; i++) (await t.launchBoat.remove("lnc_r").catch(() => {}), await Bun.sleep(20));
+  expect(t.boat.calls.slice(from).filter((c) => c.method === "PATCH" || c.path.endsWith("/resume"))).toEqual([]);
+  expect(t.boat.machines.has(machine)).toBe(true);
+  expect(t.said.at(-1)).toContain("asleep");
+}, 30_000);
+
 test("the folder is no repository any more: the machine is not kept for it, nor woken again, and a living agent works on and is told", async () => {
   const t = await world();
   const machine = await owing(t);
@@ -538,6 +589,10 @@ test("its machine can't give the work: after a few tries it is left to sleep, an
   t.boat.sleep(machine);
   await Bun.sleep(300);
   expect(t.boat.machines.get(machine)!.state).toBe("archived");
+  // A delete asks it once more, awake; after that it is left to sleep.
+  await expect(t.launchBoat.remove("lnc_r")).rejects.toThrow();
+  await until("it may sleep", () => t.boat.machines.get(machine)!.ttlSeconds === 600);
+  t.boat.sleep(machine);
   await expect(t.launchBoat.remove("lnc_r")).rejects.toThrow();
   expect(t.boat.machines.get(machine)!.state).toBe("archived");
   expect(t.said.at(-1)).toContain(machine);

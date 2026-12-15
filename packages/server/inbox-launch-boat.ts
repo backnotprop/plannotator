@@ -160,10 +160,10 @@ export function createLaunchBoat(options: {
   };
   const working = new Set<string>();
   /**
-   * A dropped line, a busy boat, a machine asleep or gone: the same again may well go through, or says so. Whatever else
-   * it is (the machine can't give it, this computer can't take it, a fault nobody thought of) fails again.
+   * A dropped line, a busy boat, a machine asleep or gone, an account that says no (its key was changed): the same again
+   * may well go through, or says so. Whatever else it is (the machine can't give it, this computer can't take it, a fault nobody thought of) fails again.
    */
-  const ofTheLine = (error: unknown) => error instanceof BoatLineError || (error instanceof BoatError && (error.status >= 500 || [404, 408, 409, 429].includes(error.status)));
+  const ofTheLine = (error: unknown) => error instanceof BoatLineError || (error instanceof BoatError && (error.status >= 500 || [401, 402, 403, 404, 408, 409, 429].includes(error.status)));
   /** A dropped connection is no reason for the person's folder to wait for the next turn. */
   const bring = async (place: BoatPlace): Promise<void> => {
     for (const ms of [1_000, 5_000, 0]) {
@@ -202,8 +202,11 @@ export function createLaunchBoat(options: {
     if (state === "gone" || state === "error" || state === "cancelled") throw new BoatGone("its machine is gone");
     await fleet.up(place.machine, basename(place.here));
   };
-  /** One round: the work asked for, a dropped line tried again. Nothing is owed once it is here. */
-  const round = (place: BoatPlace, wakes: boolean): Promise<void> => {
+  /**
+   * One round: the work asked for, a dropped line tried again. Nothing is owed once it is here. `rests`: its machine was
+   * up for this, or for the turn before it, and may sleep after; another's time is left as it is.
+   */
+  const round = (place: BoatPlace, wakes: boolean, rests = wakes): Promise<void> => {
     const id = place.launchId;
     const run = (wakes ? wake(place).then(() => bring(place)) : bring(place)).then(
       () => void here(id),
@@ -218,7 +221,7 @@ export function createLaunchBoat(options: {
         // Another turn may run by now: that one says when it is over.
         if (bringing.get(id) !== held) return;
         bringing.delete(id);
-        fleet.idle(place.machine);
+        if (rests) fleet.idle(place.machine);
       });
     bringing.set(id, held);
     return run;
@@ -227,6 +230,8 @@ export function createLaunchBoat(options: {
   /** Those whose thread was told that their work is late: it is told when it came, too. */
   const told = new Set<string>();
   const stuckWhy = new Map<string, string>();
+  /** The stuck ones whose delete asked their machine once more, awake: then it is left alone. */
+  const lastAsked = new Set<string>();
   let tries = 0;
   let chasing = false;
   let closed = false;
@@ -339,7 +344,7 @@ export function createLaunchBoat(options: {
         return void (working.add(launchId), bringing.delete(launchId), fleet.working(place.machine));
       }
       if (!working.delete(launchId)) return fleet.idle(place.machine);
-      round(place, false).catch((error) => {
+      round(place, false, true).catch((error) => {
         options.log?.(`Inbox launch ${launchId}: its work did not come back: ${error instanceof Error ? error.message : String(error)}`);
         if (working.has(launchId) || placeOf(launchId) !== place) return;
         behind(place);
@@ -377,7 +382,9 @@ export function createLaunchBoat(options: {
         // turn's work (one asleep is not woken), and so is one that has the only sure copy of what waits here.
         if (!owes(launchId) && (work?.landing?.doubtful(place) || (await isUp(place)))) writeFileSync(owedFile(launchId), "");
         if (owes(launchId)) {
-          const back = (bringing.get(launchId) ?? Promise.resolve()).then(() => (owes(launchId) ? round(place, !stuck(launchId)) : undefined));
+          const wakes = !stuck(launchId) || !lastAsked.has(launchId);
+          if (stuck(launchId)) lastAsked.add(launchId);
+          const back = (bringing.get(launchId) ?? Promise.resolve()).then(() => (owes(launchId) ? round(place, wakes) : undefined));
           const tooLong = Bun.sleep(15_000).then(() => Promise.reject(new Error("what its agent did is not here yet")));
           tooLong.catch(() => {});
           try {
@@ -398,6 +405,7 @@ export function createLaunchBoat(options: {
       late.delete(launchId);
       told.delete(launchId);
       stuckWhy.delete(launchId);
+      lastAsked.delete(launchId);
       if (place) await work?.landing?.finish(place);
       places.delete(launchId);
     },

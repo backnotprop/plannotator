@@ -390,6 +390,8 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     })();
   };
 
+  /** `takeUp` once more, for those that could not be reached (boat was not linked). */
+  let again = () => {};
   /** The turns an earlier Inbox left running, taken up where they began: each goes on as if nothing had happened. */
   const takeUp = (roots: readonly InboxMessage[]) => {
     for (const { launch } of roots) {
@@ -602,6 +604,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     purge: async (): Promise<LaunchHostResult & { skipped?: string }> => ({ exitCode: 0, text: "", skipped: "its machine goes with the launch" }),
     /** No Claude Code on this computer has the session: no command for a terminal (as Codex on boat). */
     attach: () => null,
+    takeUpAgain: () => again(),
     terminal: (launch: InboxLaunchRecord) => `cd '${launch.folder.replace(/'/g, `'\\''`)}'`,
     processEnded: (ref: string) => !running(ref) && !spawning.has(ref),
 
@@ -610,6 +613,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       threads = context;
       questions = createLaunchQuestions({ store: context.store, name: CLAUDE_NAME, displayFolder: context.displayFolder, onChange: context.onChange, log: context.log ?? ctx.log });
       takeUp(context.roots());
+      again = () => takeUp(context.roots());
       /** Its turn was taken up: the request behind an open question may still be on its way again. */
       const hearingAgain = (root: InboxMessage) => {
         const p = root.launch?.session_ref ? running(root.launch.session_ref) : null;
@@ -697,6 +701,7 @@ export function claudeWithBoat<L extends LaunchHost>(local: L, boat: ReturnType<
     stop: (ref: string) => (onBoat(ref) ? boat.stop(ref) : local.stop(ref)),
     remove: (ref: string) => (onBoat(ref) ? boat.remove() : local.remove(ref)),
     attach: (launch: InboxLaunchRecord) => pick(launch).attach(launch),
+    takeUpAgain: () => boat.takeUpAgain(),
     terminal: (launch: InboxLaunchRecord, untrusted: boolean) => (launch.boat ? boat.terminal(launch) : local.terminal(launch, untrusted)),
     processEnded: (ref: string) => (onBoat(ref) ? boat.processEnded(ref) : (local.processEnded?.(ref) ?? false)),
     permissions(ctx: LaunchPermissionContext): LaunchHostPermissions {

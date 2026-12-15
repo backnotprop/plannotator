@@ -3725,6 +3725,12 @@ ${result.text}`);
       if (!goneAgain) goneTries = 0;
     },
 
+    /** A boat account was linked: what waited for one goes on. */
+    async boatIsLinked(): Promise<void> {
+      for (const host of hostList) host.takeUpAgain?.();
+      await this.threadsGone();
+    },
+
     /** Whether boat is linked on this computer now and runs launches here (`boatLinked`). */
     boatLinked(): boolean {
       return !!options.boat && options.boatLinked?.() === true;
