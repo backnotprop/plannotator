@@ -27,6 +27,7 @@ import {
   INBOX_PERMISSION_SESSION_PREFIX,
   INBOX_PERMISSION_TERMINAL,
   inboxPermissionCodeSpans,
+  inboxPermissionCommandSummary,
   readInboxPermissionBody,
   type InboxPermissionBody,
 } from '@plannotator/core/inbox-permission';
@@ -40,6 +41,7 @@ import { whenTime } from '../format';
 import { newUuid } from '../uuid';
 import { useMinuteClock } from './Undelivered';
 import { useHeldWrite } from './heldWrite';
+import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 /** How long the answers ignore activation after the card appears or takes focus (not from a pointer). */
@@ -147,8 +149,44 @@ function Link({ text }: { text: string }) {
   );
 }
 
+/** Only the request unfolds. Reading or copying never touches the answer. */
+function Command({ read, expanded }: { read: InboxPermissionBody; expanded: boolean }) {
+  const [open, setOpen] = useState(expanded);
+  const [copied, setCopied] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (copied === null) return;
+    const timer = setTimeout(() => setCopied(null), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  const { summary, effects } = inboxPermissionCommandSummary(read);
+  const command = read.detail?.text ?? '';
+  return (
+    <>
+      {!expanded && (
+        <button type="button" className="pc-command" data-perm-command="" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <Icon name={open ? 'chevD' : 'chevR'} size={15} />
+          <span className="pc-title" dir="auto">{summary}</span>
+          {effects.length > 0 && <span className="pc-effects" data-perm-unsandboxed={read.unsandboxed || undefined}>{effects.join(' · ')}</span>}
+        </button>
+      )}
+      {open && (
+        <div className="pc-file pc-script">
+          <div className="pc-file-head">
+            <span className="pc-path">{read.folder || 'Command'}</span>
+            <button type="button" className="pc-copy" aria-label="Copy command" onClick={async () => setCopied(await copyTextToClipboard(command))}>
+              <Icon name={copied ? 'check' : 'copy'} size={14} />
+              <span aria-live="polite">{copied === null ? 'Copy' : copied ? 'Copied' : 'Copy failed'}</span>
+            </button>
+          </div>
+          <pre className="pc-code" data-perm-detail="" tabIndex={0}><code>{command}</code></pre>
+        </div>
+      )}
+    </>
+  );
+}
+
 /** The exact request: a command with its purpose and folder, a file's content or change, a link and what Claude looks for, and anything else in the input. */
-function RequestBody({ read, kind, phone }: { read: InboxPermissionBody; kind: Kind; phone: boolean }) {
+function RequestBody({ read, kind, phone, expanded = false }: { read: InboxPermissionBody; kind: Kind; phone: boolean; expanded?: boolean }) {
   const [all, setAll] = useState(false);
   const { detail, preview, purpose, folder, leftover, unsandboxed, linksTo } = read;
   // The path is a symbolic link: the write goes where it points.
@@ -210,6 +248,7 @@ function RequestBody({ read, kind, phone }: { read: InboxPermissionBody; kind: K
     );
   }
   if (!detail) return rest || null;
+  if (kind === 'bash') return <><Command read={read} expanded={expanded} />{rest}</>;
   if (kind === 'fetch' && detail.on === 'line') {
     return (
       <>
@@ -234,16 +273,6 @@ function RequestBody({ read, kind, phone }: { read: InboxPermissionBody; kind: K
         <code>{detail.on === 'line' && kind === 'file' ? rel(detail.text, folder) : detail.text}</code>
       </pre>
       {link}
-      {kind === 'bash' && (
-        <p className="pc-why">
-          {purpose && <span>{purpose.replace(/\.$/, '')}. </span>}
-          {folder && (
-            <span>
-              Runs in <span className="pc-path">{folder}</span>
-            </span>
-          )}
-        </p>
-      )}
       {rest}
     </>
   );
@@ -309,6 +338,7 @@ function Record({ message, q, outcome, read, title, time, kind, followUp, run, t
     : (followUp ?? 'No longer waiting').replace(/\.$/, '');
   const copyHere = outcome === 'terminal' && !terminal?.open && run?.state !== 'waiting_terminal' ? terminal?.copyAttach : null;
   const reason = outcome === 'deny' ? (q.answer?.other?.trim() || q.answer?.note?.trim() || null) : null;
+  const command = kind === 'bash' ? inboxPermissionCommandSummary(read) : null;
   const allowed = outcome === 'once' || outcome === 'session' || outcome === 'auto' || outcome === 'full';
   return (
     <section className="pc-card pc-rec" data-perm-record={outcome} aria-label={`${agentNameOf(message.author)}: ${title}`}>
@@ -318,7 +348,7 @@ function Record({ message, q, outcome, read, title, time, kind, followUp, run, t
           <Icon name={allowed ? 'check' : outcome === 'deny' ? 'x' : 'minus'} size={14} />
         </span>
         <span className="pc-rec-verb">{verb}</span>{' '}
-        <span className="pc-rec-what">{whatOf(read, title)}</span>
+        <span className="pc-rec-what">{command?.summary ?? whatOf(read, title)}</span>
         <span className="pc-sp" />
         <span className="pc-time">{q.picked_at && q.state === 'sent' ? whenTime(q.picked_at) : time}</span>
       </button>
@@ -333,8 +363,8 @@ function Record({ message, q, outcome, read, title, time, kind, followUp, run, t
           {reason && <p className="pc-title">You said: “{reason}”</p>}
           {outcome === 'session' && <p className="pc-title"><Ticks text={sessionLabelOf(labels) ?? ''} /></p>}
           {outcome === 'terminal' && <p className="pc-title" data-perm-handoff="">Confirmation was left to Claude Code{rex ? ' in Rex' : ' in Terminal'}.</p>}
-          <p className="pc-title">{title}</p>
-          <RequestBody read={read} kind={kind} phone={false} />
+          <p className="pc-title">{command ? [command.summary, ...command.effects].join(' · ') : title}</p>
+          <RequestBody read={read} kind={kind} phone={false} expanded />
         </div>
       )}
     </section>
@@ -551,9 +581,7 @@ export function PermissionCard({
         )}
       </header>
       <div className="pc-body" data-question-key={q.key}>
-        <p className="pc-title">
-          <Ticks text={title} />
-        </p>
+        {kind !== 'bash' && <p className="pc-title"><Ticks text={title} /></p>}
         <RequestBody read={read} kind={kind} phone={phone} />
       </div>
       <footer className="pc-foot">
