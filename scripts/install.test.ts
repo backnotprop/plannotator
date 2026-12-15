@@ -168,8 +168,8 @@ describe("install.sh", () => {
     expect(script).toContain("copy_commands_if_present");
     expect(script).toContain('copy_commands_if_present apps/opencode-plugin/commands "$OPENCODE_COMMANDS_DIR"');
     expect(script).toContain('copy_commands_if_present apps/gemini/commands "$GEMINI_COMMANDS_DIR"');
-    // Gemini commands only when ~/.gemini exists.
-    expect(script).toContain('if [ -d "$HOME/.gemini" ]; then');
+    // Gemini commands only when Gemini is found.
+    expect(script).toContain('if [ "$gemini_available" -eq 1 ]; then');
     // The old command heredocs must be gone entirely.
     expect(script).not.toContain("COMMAND_EOF");
     expect(script).not.toContain("GEMINI_CMD_EOF");
@@ -178,7 +178,7 @@ describe("install.sh", () => {
   test("auto-installs Kiro skills when ~/.kiro is detected (no flag)", () => {
     // Auto-detected like Codex/Gemini — never gated behind a bespoke flag.
     expect(script).toContain("kiro_available=0");
-    expect(script).toContain('[ -d "$HOME/.kiro" ]');
+    expect(script).toContain('app_home_found "$HOME/.kiro"');
     expect(script).toContain("KIRO_SKILLS_DIR");
     expect(script).toContain("$HOME/.kiro/skills");
     expect(script).toContain('if [ "$kiro_available" -eq 1 ]');
@@ -206,7 +206,7 @@ describe("install.sh", () => {
     // Vibe (Mistral's TUI coding agent) is auto-detected like Kiro/Codex:
     // PATH executable or an existing ~/.vibe, never gated behind a bespoke flag.
     expect(script).toContain("vibe_available=0");
-    expect(script).toContain('[ -d "$VIBE_HOME" ]');
+    expect(script).toContain('app_home_found "$VIBE_HOME"');
     expect(script).toContain('VIBE_HOME="${VIBE_HOME:-$HOME/.vibe}"');
     expect(script).toContain("VIBE_SKILLS_DIR");
     expect(script).toContain('$VIBE_HOME/skills');
@@ -334,7 +334,7 @@ describe("install.sh", () => {
     // skills checkout actually runs (see the --skip-skills test below), but
     // the ordering invariant this test guards is unchanged.
     const gitGateIndex = script.indexOf(
-      'if [ "$skip_skills" -eq 0 ] && ! command -v git &>/dev/null; then',
+      'if [ "$skip_skills" -eq 0 ] && [ "$skills_fetch_needed" -eq 1 ] && ! command -v git &>/dev/null; then',
     );
     expect(gitGateIndex).toBeGreaterThan(0);
     const pluginHooksIndex = script.indexOf('repair_legacy_plugin_hooks "$PLUGIN_MARKETPLACE_DIR" || true');
@@ -376,7 +376,6 @@ describe("install.sh", () => {
       'mv -f "$staged_file" "$INSTALL_DIR/plannotator"',
     );
     const minimalExit = script.indexOf('if [ "$minimal" -eq 1 ]; then');
-    const agentTerminal = script.indexOf("install_agent_terminal_runtime\n");
     const callFlow = script.indexOf("install_call_flow_runtime\n");
     const codexBlock = script.indexOf(
       "# --- Codex CLI / Desktop app support",
@@ -388,7 +387,6 @@ describe("install.sh", () => {
     expect(binaryInstalled).toBeGreaterThan(0);
     expect(minimalExit).toBeGreaterThan(binaryInstalled);
     // Everything the reporter called "trash" runs strictly after the exit gate.
-    expect(agentTerminal).toBeGreaterThan(minimalExit);
     expect(callFlow).toBeGreaterThan(minimalExit);
     expect(codexBlock).toBeGreaterThan(minimalExit);
     expect(skillsCheckout).toBeGreaterThan(minimalExit);
@@ -508,7 +506,7 @@ describe("install.sh", () => {
     // The bail sits INSIDE the checkout subshell but BEFORE the clone, and
     // exits 0 - an opt-out is not a fetch failure, so checkout_failed stays 0.
     const subshellIdx = script.indexOf("checkout_failed=0");
-    const skipExit = script.indexOf('    if [ "$skip_skills" -eq 1 ]; then\n        exit 0');
+    const skipExit = script.indexOf('    if [ "$skip_skills" -eq 1 ] || [ "$skills_fetch_needed" -eq 0 ]; then\n        exit 0');
     const cloneIdx = script.indexOf("git clone --depth 1 --filter=blob:none --sparse");
     expect(subshellIdx).toBeGreaterThan(0);
     expect(skipExit).toBeGreaterThan(subshellIdx);
@@ -671,7 +669,7 @@ describe("install.ps1", () => {
   test("detects Vibe only by its home and writes nothing under it", () => {
     // A `vibe` binary on PATH alone must not count as Vibe detected
     // (install.sh parity).
-    expect(script).toContain("$vibeAvailable = [bool](Test-Path $vibeHome)");
+    expect(script).toContain("$vibeAvailable = Test-AppHomeFound $vibeHome");
     expect(script).not.toContain("Get-Command vibe");
     // The apps/vibe skills use a POSIX env-prefix that Vibe's PowerShell
     // fallback cannot run, so Windows never copies them (or anything else)
@@ -741,7 +739,7 @@ describe("install.ps1", () => {
     const resolvedEnd = "if ($NoMinimal) { $minimalResolved = $false }";
     const headEnd = script.indexOf(resolvedEnd);
     const flagsStart = script.indexOf("function Write-InstallFlags {");
-    const flagsEnd = script.indexOf("function Install-AgentTerminalRuntime");
+    const flagsEnd = script.indexOf("function Install-CallFlowRuntime");
     expect(headEnd).toBeGreaterThan(0);
     expect(flagsEnd).toBeGreaterThan(flagsStart);
 
@@ -853,8 +851,8 @@ describe("install.ps1", () => {
   test("-SkipSkills skips the clone without tripping the guard (#1201)", () => {
     // No clone is attempted, and the skip arm precedes the Test-Path leg so
     // $checkoutFailed stays $false: an opt-out is not a fetch failure.
-    expect(script).toContain("if (-not $skipSkillsResolved) {");
-    const skipArm = script.indexOf('if ($skipSkillsResolved) {\n        # Opt-out: no clone was attempted');
+    expect(script).toContain("if ((-not $skipSkillsResolved) -and $skillsFetchNeeded) {");
+    const skipArm = script.indexOf('if ($skipSkillsResolved -or -not $skillsFetchNeeded) {\n        # Opt-out, or no app that needs the checkout: no clone was attempted');
     const elseIfTestPath = script.indexOf('} elseif (Test-Path "$skillsTmp\\repo") {');
     expect(skipArm).toBeGreaterThan(0);
     expect(elseIfTestPath).toBeGreaterThan(skipArm);
@@ -862,7 +860,7 @@ describe("install.ps1", () => {
     expect(script).toContain("if ($checkoutFailed) {");
     expect(script).toContain("Error: unable to fetch $repo at $latestTag (network or git error).");
     // git stops being a hard requirement, and the hard-fail names the flag.
-    expect(script).toContain("} elseif (-not (Get-Command git -ErrorAction SilentlyContinue)) {");
+    expect(script).toContain("} elseif ($skillsFetchNeeded -and -not (Get-Command git -ErrorAction SilentlyContinue)) {");
     expect(script).toContain("To install without them, re-run with -SkipSkills.");
   });
 
@@ -984,7 +982,7 @@ describe("install.cmd", () => {
   test("detects Vibe only by its home and writes nothing under it", () => {
     // A vibe executable on PATH alone must not count as Vibe detected
     // (install.sh parity).
-    expect(script).toContain('if exist "!VIBE_HOME!" set "VIBE_AVAILABLE=1"');
+    expect(script).toContain('call :AppHomeFound "!VIBE_HOME!"');
     expect(script).not.toContain("where vibe");
     // Windows never copies the POSIX-only apps/vibe skills into the Vibe home.
     expect(script).not.toContain("apps\\vibe\\skills\\");
@@ -1210,7 +1208,7 @@ describe("install.cmd", () => {
     expect(script).toContain('if /i "%%~D"=="!KIRO_SKILLS_DIR!" if "!SKIP_KIRO!"=="1" set "SCOPE_OK=0"');
     // Gated install sites for the mirrored opt-outs.
     expect(script).toContain('if "!KIRO_AVAILABLE!"=="1" if "!SKIP_KIRO!"=="0" if exist "apps\\kiro-cli\\skills"');
-    expect(script).toContain('if exist "%USERPROFILE%\\.gemini" if "!SKIP_GEMINI!"=="0"');
+    expect(script).toContain('if "!GEMINI_AVAILABLE!"=="1" if "!SKIP_GEMINI!"=="0"');
   });
 
   test("--skip-skills: flag, env var, config key, precedence (#1201)", () => {
@@ -1750,25 +1748,6 @@ describe("install shared behavior", () => {
     expect(cmdScript).toContain("predates");
   });
 
-  test("all installers install agent terminal runtime as a non-fatal optional dependency", () => {
-    const cmdScript = readScript("install.cmd");
-
-    expect(sh).toContain("install_agent_terminal_runtime");
-    expect(sh).toContain('"$INSTALL_DIR/plannotator" install-runtime agent-terminal');
-    expect(sh).toContain("Skipping agent terminal runtime install");
-    expect(sh).toContain("PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL=1");
-
-    expect(ps).toContain("function Install-AgentTerminalRuntime");
-    expect(ps).toContain("& $plannotatorPath install-runtime agent-terminal");
-    expect(ps).toContain("Skipping agent terminal runtime install");
-    expect(ps).toContain("PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL");
-
-    expect(cmdScript).toContain("call :InstallAgentTerminalRuntime");
-    expect(cmdScript).toContain('"!INSTALL_PATH!" install-runtime agent-terminal');
-    expect(cmdScript).toContain("Skipping agent terminal runtime install");
-    expect(cmdScript).toContain("PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL");
-  });
-
   test("the CallDiff runtime is strictly opt-in: default sequence never installs it", () => {
     const cmdScript = readScript("install.cmd");
 
@@ -2279,8 +2258,8 @@ fi
 exit 0
 `;
 
-// git shim whose clone copies this checkout's real apps/skills and
-// apps/qwen-code (so the installer copies the files that ship), and whose
+// git shim whose clone copies this checkout's real apps/skills, the OpenCode
+// commands and apps/qwen-code (so the installer copies the files that ship), and whose
 // sparse-checkout succeeds and records its paths in $HOME/git-sparse.log.
 // GIT_SHIM_NO_QWEN=1 leaves apps/qwen-code out, like a tag from before it.
 const GIT_REPO_COPY_SHIM = `#!/bin/bash
@@ -2290,6 +2269,8 @@ if [ "$1" = "clone" ]; then
   dest="\${dest//\\\\//}"
   mkdir -p "$dest/apps"
   cp -R "${join(scriptsDir, "..", "apps", "skills")}" "$dest/apps/skills"
+  mkdir -p "$dest/apps/opencode-plugin"
+  cp -R "${join(scriptsDir, "..", "apps", "opencode-plugin", "commands")}" "$dest/apps/opencode-plugin/commands"
   if [ -n "$GIT_SHIM_KIRO_VIBE" ]; then
     cp -R "${join(scriptsDir, "..", "apps", "kiro-cli")}" "$dest/apps/kiro-cli"
     cp -R "${join(scriptsDir, "..", "apps", "vibe")}" "$dest/apps/vibe"
@@ -2337,6 +2318,8 @@ function setupInstallSandbox(opts: {
   gh: GhBehavior;
   git?: GitBehavior;
   codexHome?: boolean;
+  /** A Claude Code config folder, so Claude Code counts as installed. */
+  claudeHome?: boolean;
   plannotatorConfig?: string;
   binary?: string;
 }) {
@@ -2428,6 +2411,10 @@ exit 1`
     mkdirSync(join(home, ".codex"), { recursive: true });
     writeFileSync(join(home, ".codex", "config.toml"), 'model = "gpt-5"\n');
   }
+  if (opts.claudeHome) {
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    writeFileSync(join(home, ".claude", "settings.json"), "{}\n");
+  }
   if (opts.plannotatorConfig) {
     mkdirSync(join(home, ".plannotator"), { recursive: true });
     writeFileSync(join(home, ".plannotator", "config.json"), opts.plannotatorConfig);
@@ -2453,7 +2440,6 @@ function runInstallSh(
         STUB_CHECKSUM: sandbox.binaryChecksum ?? FAKE_BINARY_SHA256,
         STUB_BINARY_SOURCE: sandbox.binarySource ?? "",
         STUB_ATT_JSON: ATTESTATION_FIXTURE,
-        PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL: "1",
         // Tests never show a real notification: the alert tests turn it back
         // on with a fake notifier first on PATH.
         PLANNOTATOR_INSTALL_NOTIFY: "0",
@@ -2468,6 +2454,26 @@ function runInstallSh(
     out: r.stdout.toString() + r.stderr.toString(),
   };
 }
+
+describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
+  "install.sh legacy runtime cleanup",
+  () => {
+    test("obsolete flags succeed without being saved, and vendor links are left alone", () => {
+      const sandbox = setupInstallSandbox({ gh: "pass-all" });
+      const data = join(sandbox.home, "data");
+      const target = join(sandbox.home, "elsewhere");
+      mkdirSync(data);
+      mkdirSync(join(target, "agent-terminal"), { recursive: true });
+      symlinkSync(target, join(data, "vendor"));
+      const result = runInstallSh(sandbox, ["--version", "v99.9.9", "--skip-agent-terminal", "--skip-agent-terminal-install", "--minimal"], {
+        PLANNOTATOR_DATA_DIR: data,
+      });
+      expect(result.code).toBe(0);
+      expect(JSON.parse(readFileSync(join(data, "install-flags.json"), "utf8")).flags).toEqual(["minimal"]);
+      expect(existsSync(join(target, "agent-terminal"))).toBe(true);
+    });
+  },
+);
 
 describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
   "install.sh latest version without the GitHub API (#1994)",
@@ -2975,7 +2981,7 @@ describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
   "install.sh functional (stubbed PATH, sandbox HOME)",
   () => {
     test("diagram is installed for supported skill hosts and a separately installed copy survives", () => {
-      const sandbox = setupInstallSandbox({ gh: "pass-all", git: "repo-copy" });
+      const sandbox = setupInstallSandbox({ gh: "pass-all", git: "repo-copy", claudeHome: true, codexHome: true });
       mkdirSync(join(sandbox.home, ".kiro"), { recursive: true });
       mkdirSync(join(sandbox.home, ".vibe"), { recursive: true });
       const args = ["--version", "v99.9.9", "--non-interactive", "--no-extras"];
@@ -3067,7 +3073,7 @@ describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
       // that from the captured stderr, retry as a plain shallow clone, skip
       // `git sparse-checkout set` (equally missing on that git — the shim
       // hard-fails it to prove it is never run), and complete the install.
-      const sandbox = setupInstallSandbox({ gh: "pass-all", git: "sparse-unsupported" });
+      const sandbox = setupInstallSandbox({ gh: "pass-all", git: "sparse-unsupported", claudeHome: true, codexHome: true });
       const { code, out } = runInstallSh(sandbox, [
         "--version", "v99.9.9", "--non-interactive", "--no-extras",
       ]);
@@ -3091,7 +3097,7 @@ describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
     });
 
     test("#1238: a genuine clone failure surfaces git's captured stderr next to the generic message", () => {
-      const sandbox = setupInstallSandbox({ gh: "pass-all", git: "network-error" });
+      const sandbox = setupInstallSandbox({ gh: "pass-all", git: "network-error", claudeHome: true });
       const { code, out } = runInstallSh(sandbox, [
         "--version", "v99.9.9", "--non-interactive", "--no-extras",
       ]);
@@ -3109,13 +3115,165 @@ describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
 );
 
 // ---------------------------------------------------------------------------
-// Closing summary: agent-specific sections print only for agents the run
-// detected (existing detection legs: `pi` on PATH, ~/.gemini, Codex home or
-// CLI, ~/.kiro or kiro-cli). OpenCode (no detection leg) and Claude Code stay
-// universal. Every run is a full install into a temp HOME with a stubbed PATH;
-// the git shim supplies a local checkout, so nothing reaches the network.
+// Install only what the person's own apps need: Claude Code skills only with
+// Claude Code, ~/.agents/skills only with an app that reads it, OpenCode
+// commands only with OpenCode. Folders that already hold Plannotator's files
+// keep updating, and nothing of the person's is removed. Temp HOME, stubbed
+// PATH, and a git shim that copies this checkout's skills.
 // ---------------------------------------------------------------------------
-type SummaryAgent = "pi" | "omp" | "gemini" | "codex" | "kiro";
+function filesUnder(home: string): string[] {
+  const out: string[] = [];
+  const walk = (dir: string, rel: string) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      if (rel === "" && e.name === "tmp") continue;
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) walk(join(dir, e.name), r);
+      else out.push(r);
+    }
+  };
+  walk(home, "");
+  return out.sort();
+}
+
+/** The top two path levels of every file, so a skill folder shows once. */
+function writtenScopes(home: string): string[] {
+  return [...new Set(filesUnder(home).map((f) => f.split("/").slice(0, 3).join("/")))];
+}
+
+describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
+  "install.sh writes only what the person's apps need",
+  () => {
+    const ARGS = ["--version", "v99.9.9", "--non-interactive", "--no-extras"];
+    const OPENCODE_COMMANDS = ".config/opencode/commands";
+
+    function sandboxWith(app: "none" | "claude" | "codex" | "opencode") {
+      const sandbox = setupInstallSandbox({ gh: "pass-all", git: "repo-copy", claudeHome: app === "claude" });
+      if (app === "codex") writeFileSync(join(sandbox.stub, "codex"), "#!/bin/bash\nexit 1\n", { mode: 0o755 });
+      if (app === "opencode") writeFileSync(join(sandbox.stub, "opencode"), "#!/bin/bash\nexit 1\n", { mode: 0o755 });
+      return sandbox;
+    }
+
+    test("no apps: only the binary and Plannotator's own files, and no git fetch", () => {
+      const sandbox = sandboxWith("none");
+      // A git that fails every call: nothing may need it.
+      writeFileSync(join(sandbox.stub, "git"), gitShimBody("fail"), { mode: 0o755 });
+      const { code, out } = runInstallSh(sandbox, ARGS);
+      expect(code).toBe(0);
+      expect(filesUnder(sandbox.home)).toEqual([
+        ".local/bin/plannotator",
+        ".plannotator/install-flags.json",
+        ".plannotator/install-prefs",
+        ".plannotator/migrations/2026-06-extras-default-install-removed",
+      ]);
+      expect(out).toContain("Claude Code: not found, so no skills were written.");
+      expect(out).toContain("Shared agent skills: no app that reads ~/.agents/skills was found, so none were written.");
+      expect(out).toContain("OpenCode: not found, so no commands were written.");
+    });
+
+    test("only Claude Code: Claude skills and nothing in ~/.agents or OpenCode", () => {
+      const sandbox = sandboxWith("claude");
+      const { code } = runInstallSh(sandbox, ARGS);
+      expect(code).toBe(0);
+      const scopes = writtenScopes(sandbox.home);
+      for (const skill of [...CORE_SKILLS, "plannotator", "diagram"]) expect(scopes).toContain(`.claude/skills/${skill}`);
+      expect(scopes.filter((p) => p.startsWith(".agents") || p.startsWith(".config"))).toEqual([]);
+    });
+
+    test("only Codex: ~/.agents/skills and the Codex hook, no Claude skills or OpenCode commands", () => {
+      const sandbox = sandboxWith("codex");
+      const { code, out } = runInstallSh(sandbox, ARGS);
+      expect(code).toBe(0);
+      const scopes = writtenScopes(sandbox.home);
+      for (const skill of [...CORE_SKILLS, "plannotator", "diagram"]) expect(scopes).toContain(`.agents/skills/${skill}`);
+      expect(scopes).toContain(".codex/hooks.json");
+      expect(scopes.filter((p) => p.startsWith(".claude") || p.startsWith(".config"))).toEqual([]);
+      expect(out).toContain("(for Codex)");
+    });
+
+    test("only an app found by its command alone (Copilot CLI): ~/.agents/skills and nothing else", () => {
+      const sandbox = sandboxWith("none");
+      writeFileSync(join(sandbox.stub, "copilot"), "#!/bin/bash\nexit 1\n", { mode: 0o755 });
+      const { code, out } = runInstallSh(sandbox, ARGS);
+      expect(code).toBe(0);
+      const scopes = writtenScopes(sandbox.home);
+      expect(scopes).toContain(".agents/skills/plannotator-review");
+      expect(scopes.filter((p) => p.startsWith(".claude") || p.startsWith(".config"))).toEqual([]);
+      expect(out).toContain("(for Copilot CLI)");
+    });
+
+    test("only OpenCode: its commands and ~/.agents/skills, no Claude skills", () => {
+      const sandbox = sandboxWith("opencode");
+      const { code } = runInstallSh(sandbox, ARGS);
+      expect(code).toBe(0);
+      const files = filesUnder(sandbox.home);
+      expect(files).toContain(`${OPENCODE_COMMANDS}/plannotator-review.md`);
+      expect(files.some((f) => f.startsWith(".agents/skills/plannotator-review/"))).toBe(true);
+      expect(files.filter((f) => f.startsWith(".claude"))).toEqual([]);
+    });
+
+    test("an old install whose apps are gone keeps every file and keeps updating", () => {
+      const sandbox = sandboxWith("none");
+      const home = sandbox.home;
+      const seed = (rel: string, body: string) => {
+        mkdirSync(join(home, rel, ".."), { recursive: true });
+        writeFileSync(join(home, rel), body);
+      };
+      seed(".claude/skills/plannotator-review/SKILL.md", "old\n");
+      seed(".claude/skills/my-own-skill/SKILL.md", "mine\n");
+      seed(".agents/skills/plannotator-last/SKILL.md", "old\n");
+      seed(`${OPENCODE_COMMANDS}/plannotator-review.md`, "old\n");
+      seed(`${OPENCODE_COMMANDS}/my-command.md`, "mine\n");
+      const before = filesUnder(home);
+      const { code } = runInstallSh(sandbox, ARGS);
+      expect(code).toBe(0);
+      const after = filesUnder(home);
+      for (const f of before) expect(after).toContain(f);
+      expect(readFileSync(join(home, ".claude/skills/my-own-skill/SKILL.md"), "utf-8")).toBe("mine\n");
+      expect(readFileSync(join(home, OPENCODE_COMMANDS, "my-command.md"), "utf-8")).toBe("mine\n");
+      // Plannotator's copies were replaced by this release's.
+      expect(readFileSync(join(home, ".claude/skills/plannotator-review/SKILL.md"), "utf-8")).toBe(
+        readFileSync(join(scriptsDir, "..", "apps/skills/claude/plannotator-review/SKILL.md"), "utf-8"),
+      );
+      expect(readFileSync(join(home, ".agents/skills/plannotator-last/SKILL.md"), "utf-8")).toBe(
+        readFileSync(join(scriptsDir, "..", "apps/skills/core/plannotator-last/SKILL.md"), "utf-8"),
+      );
+      expect(readFileSync(join(home, OPENCODE_COMMANDS, "plannotator-review.md"), "utf-8")).not.toBe("old\n");
+    });
+
+    test("folders made only by a skills installer do not count as the app", () => {
+      const sandbox = sandboxWith("none");
+      for (const dir of [".claude", ".gemini", ".kiro", ".vibe", ".config/opencode"]) {
+        mkdirSync(join(sandbox.home, dir, "skills", "someone-elses"), { recursive: true });
+        writeFileSync(join(sandbox.home, dir, "skills", "someone-elses", "SKILL.md"), "x\n");
+      }
+      const before = filesUnder(sandbox.home);
+      const { code } = runInstallSh(sandbox, ARGS);
+      expect(code).toBe(0);
+      expect(filesUnder(sandbox.home).filter((f) => !before.includes(f) && !f.startsWith(".local/") && !f.startsWith(".plannotator/"))).toEqual([]);
+    });
+
+    test("the shared Bun cache is cleared only when OpenCode or Pi is found", () => {
+      const cached = (home: string) => join(home, ".bun", "install", "cache", "@plannotator", "pi-extension", "package.json");
+      for (const app of ["none", "opencode"] as const) {
+        const sandbox = sandboxWith(app);
+        mkdirSync(join(cached(sandbox.home), ".."), { recursive: true });
+        writeFileSync(cached(sandbox.home), "{}\n");
+        expect(runInstallSh(sandbox, [...ARGS, "--skip-skills"]).code).toBe(0);
+        expect({ app, kept: existsSync(cached(sandbox.home)) }).toEqual({ app, kept: app === "none" });
+      }
+    });
+  },
+);
+
+// ---------------------------------------------------------------------------
+// Closing summary: agent-specific sections print only for agents the run
+// detected (`pi` on PATH, ~/.gemini, Codex home or CLI, ~/.kiro or kiro-cli,
+// `opencode` on PATH, a Claude Code config folder). With no Claude Code, one
+// "PLANNOTATOR INSTALLED" banner ends the run instead. Every run is a full
+// install into a temp HOME with a stubbed PATH; the git shim supplies a local
+// checkout, so nothing reaches the network.
+// ---------------------------------------------------------------------------
+type SummaryAgent = "pi" | "omp" | "gemini" | "codex" | "kiro" | "opencode" | "claude";
 
 const SUMMARY_HEADERS: Record<SummaryAgent, string> = {
   pi: "  PI USERS",
@@ -3123,6 +3281,8 @@ const SUMMARY_HEADERS: Record<SummaryAgent, string> = {
   gemini: "  GEMINI CLI USERS",
   codex: "  CODEX USERS",
   kiro: "  KIRO CLI USERS",
+  opencode: "  OPENCODE USERS",
+  claude: "  CLAUDE CODE USERS:",
 };
 
 function runSummaryInstall(detected: SummaryAgent[], extraArgs: string[] = []) {
@@ -3130,7 +3290,9 @@ function runSummaryInstall(detected: SummaryAgent[], extraArgs: string[] = []) {
     gh: "pass-all",
     git: "sparse-unsupported",
     codexHome: detected.includes("codex"),
+    claudeHome: detected.includes("claude"),
   });
+  if (detected.includes("opencode")) writeFileSync(join(sandbox.stub, "opencode"), "#!/bin/bash\nexit 1\n", { mode: 0o755 });
   if (detected.includes("gemini")) mkdirSync(join(sandbox.home, ".gemini"), { recursive: true });
   if (detected.includes("kiro")) mkdirSync(join(sandbox.home, ".kiro"), { recursive: true });
   // A no-op `pi` on PATH is exactly what the Pi detection leg checks; the
@@ -3146,13 +3308,11 @@ function runSummaryInstall(detected: SummaryAgent[], extraArgs: string[] = []) {
 function expectOnlySections(out: string, detected: SummaryAgent[]) {
   for (const agent of Object.keys(SUMMARY_HEADERS) as SummaryAgent[]) {
     const lines = out.split("\n");
-    const present = lines.includes(SUMMARY_HEADERS[agent]);
+    const present = lines.some((l) => l === SUMMARY_HEADERS[agent] || (agent === "claude" && l.startsWith(SUMMARY_HEADERS.claude)));
     expect({ agent, present }).toEqual({ agent, present: detected.includes(agent) });
   }
-  // Universal sections are unaffected by detection.
-  expect(out).toContain("  OPENCODE USERS");
-  expect(out).toContain("CLAUDE CODE USERS:");
-  expect(out).toContain("/plugin marketplace add backnotprop/plannotator");
+  // Without Claude Code the run ends with the plain banner instead.
+  expect(out.split("\n").includes("  PLANNOTATOR INSTALLED")).toBe(!detected.includes("claude"));
   // An undetected agent is represented by absence, never by a nag.
   expect(out).not.toContain("was not detected");
 }
@@ -3160,10 +3320,20 @@ function expectOnlySections(out: string, detected: SummaryAgent[]) {
 describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
   "install.sh closing summary shows only detected agents",
   () => {
-    test("nothing detected: only the universal OpenCode and Claude Code sections", () => {
+    test("nothing detected: no app sections, one line each for what was left out", () => {
       const { code, out } = runSummaryInstall([]);
       expect(code).toBe(0);
       expectOnlySections(out, []);
+      expect(out).toContain("Claude Code: not found, so no skills were written.");
+      expect(out).toContain("OpenCode: not found, so no commands were written.");
+      expect(out).not.toContain("commands are ready");
+    });
+
+    test("Claude Code detected: its section says the commands are ready", () => {
+      const { code, out } = runSummaryInstall(["claude"]);
+      expect(code).toBe(0);
+      expectOnlySections(out, ["claude"]);
+      expect(out).toContain("/plugin marketplace add backnotprop/plannotator");
       expect(out).toContain("The /plannotator-review, /plannotator-annotate, and /plannotator-last commands are ready to use after you restart Claude Code!");
     });
 
@@ -3176,11 +3346,11 @@ describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
     }
 
     test("all detected: every agent section prints, in the original order", () => {
-      const all: SummaryAgent[] = ["pi", "omp", "gemini", "codex", "kiro"];
+      const all: SummaryAgent[] = ["opencode", "pi", "omp", "gemini", "codex", "kiro", "claude"];
       const { code, out } = runSummaryInstall(all);
       expect(code).toBe(0);
       expectOnlySections(out, all);
-      const order = ["  OPENCODE USERS", ...all.map((a) => SUMMARY_HEADERS[a]), "CLAUDE CODE USERS:"].map((h) =>
+      const order = all.map((a) => SUMMARY_HEADERS[a]).map((h) =>
         out.indexOf(h),
       );
       expect([...order].sort((a, b) => a - b)).toEqual(order);
@@ -3199,9 +3369,9 @@ describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
     });
 
     test("--skip-skills: detected sections report the skip, undetected ones stay hidden", () => {
-      const { code, out } = runSummaryInstall(["kiro"], ["--skip-skills"]);
+      const { code, out } = runSummaryInstall(["kiro", "claude"], ["--skip-skills"]);
       expect(code).toBe(0);
-      expectOnlySections(out, ["kiro"]);
+      expectOnlySections(out, ["kiro", "claude"]);
       expect(out).toContain("Kiro was detected, but skills were skipped (--skip-skills)");
       expect(out).toContain("  CLAUDE CODE USERS: BINARY INSTALLED");
     });
@@ -3479,6 +3649,12 @@ function runPs1SkillsCheckout(git: GitBehavior): { code: number; out: string; ho
     `$skipOpencodeResolved = $true`,
     `$skipGeminiResolved = $true`,
     `$kiroAvailable = $false`,
+    `$geminiAvailable = $false`,
+    `$skillsFetchNeeded = $true`,
+    `$installClaudeSkills = $true`,
+    `$installAgentsSkills = $true`,
+    `$agentsSkillReaders = @("Codex")`,
+    `$installOpencodeCommands = $false`,
     `$claudeSkillsDir = Join-Path "${home}" ".claude/skills"`,
     `$agentsSkillsDir = Join-Path "${home}" ".agents/skills"`,
     extractPs1SkillsCheckoutRegion(),
@@ -3540,7 +3716,7 @@ describe.skipIf(!pwshBin || process.platform === "win32")(
 
 function extractPs1ClosingSummaryRegion(): string {
   const ps = readScript("install.ps1");
-  const start = ps.indexOf('Write-Host "  OPENCODE USERS"');
+  const start = ps.indexOf("if ($opencodeAvailable -or $installOpencodeCommands -or $skipOpencodeResolved) {");
   const end = ps.indexOf("# Warn if plannotator is configured in both settings.json hooks");
   if (start < 0 || end < 0 || end <= start) {
     throw new Error("could not locate the closing summary region in install.ps1");
@@ -3582,7 +3758,8 @@ describe("closing summary sections are gated on detection (Windows installers)",
   });
 });
 
-function runPs1ClosingSummary(opts: { pi: boolean; kiro: boolean; omp?: boolean; skipKiro?: boolean; skipSkills?: boolean }) {
+function runPs1ClosingSummary(opts: { pi: boolean; kiro: boolean; omp?: boolean; skipKiro?: boolean; skipSkills?: boolean; noClaudeOrOpencode?: boolean }) {
+  const found = opts.noClaudeOrOpencode ? "$false" : "$true";
   const root = mkdtempSync(join(tmpdir(), "plannotator-ps1-summary-test-"));
   const home = join(root, "home");
   const stub = join(root, "stub-bin");
@@ -3592,6 +3769,10 @@ function runPs1ClosingSummary(opts: { pi: boolean; kiro: boolean; omp?: boolean;
   if (opts.omp) writeFileSync(join(stub, "omp"), "#!/bin/bash\nexit 1\n", { mode: 0o755 });
   const driver = [
     `$ErrorActionPreference = "Stop"`,
+    `$claudeAvailable = ${found}`,
+    `$installClaudeSkills = ${found}`,
+    `$opencodeAvailable = ${found}`,
+    `$installOpencodeCommands = ${found}`,
     `$skipOpencodeResolved = $false`,
     `$skipSkillsResolved = $${opts.skipSkills ? "true" : "false"}`,
     `$skipSkillsSource = "-SkipSkills"`,
@@ -3623,20 +3804,23 @@ function runPs1ClosingSummary(opts: { pi: boolean; kiro: boolean; omp?: boolean;
 describe.skipIf(!pwshBin || process.platform === "win32")(
   "install.ps1 closing summary under PowerShell",
   () => {
-    test("nothing detected: no PI or KIRO section, universal sections intact", () => {
-      const { code, out } = runPs1ClosingSummary({ pi: false, kiro: false });
+    test("nothing detected: no app's section, only the plain banner", () => {
+      const { code, out } = runPs1ClosingSummary({ pi: false, kiro: false, noClaudeOrOpencode: true });
       expect(code).toBe(0);
       expect(out).not.toContain("PI USERS");
       expect(out).not.toContain("OH MY PI (OMP) USERS");
       expect(out).not.toContain("KIRO CLI USERS");
       expect(out).not.toContain("was not detected");
-      expect(out).toContain("OPENCODE USERS");
-      expect(out).toContain("CLAUDE CODE USERS: YOU ARE ALL SET!");
+      expect(out).not.toContain("OPENCODE USERS");
+      expect(out).not.toContain("CLAUDE CODE USERS");
+      expect(out).toContain("PLANNOTATOR INSTALLED");
     }, PWSH_SCANNER_TIMEOUT_MS);
 
-    test("pi and kiro detected: both sections print", () => {
+    test("everything detected: each app's section prints", () => {
       const { code, out } = runPs1ClosingSummary({ pi: true, kiro: true });
       expect(code).toBe(0);
+      expect(out).toContain("OPENCODE USERS");
+      expect(out).toContain("CLAUDE CODE USERS: YOU ARE ALL SET!");
       expect(out).toContain("  PI USERS");
       // Install and update are different Pi commands (#902).
       expect(out).toContain("  pi install npm:@plannotator/pi-extension\n");
@@ -4041,6 +4225,52 @@ describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
     });
   },
 );
+
+// The Windows installers cannot run on Linux/macOS CI hosts without
+// PowerShell; these scans pin the same "only what the person's apps need"
+// gates the install.sh sandbox tests above exercise for real.
+describe("Windows installers write only what the person's apps need (source scan)", () => {
+  const ps = readScript("install.ps1");
+  const cmd = readScript("install.cmd");
+
+  test("install.ps1 gates each skill folder and the shared caches on detection", () => {
+    // A folder holding only skills\ is not the app.
+    expect(ps).toContain('$names = @("skills", ".DS_Store") + $Ignore');
+    expect(ps).toContain("$claudeAvailable = [bool](Get-Command claude -ErrorAction SilentlyContinue) -or (Test-DirHasOtherThan $claudeConfigDir)");
+    expect(ps).toContain('(Test-DirHasOtherThan $opencodeConfigDir @("commands"))');
+    // Existing copies keep updating.
+    expect(ps).toContain("$installClaudeSkills = $claudeAvailable -or (Test-HasPlannotatorSkills $claudeSkillsDir)");
+    expect(ps).toContain("$installAgentsSkills = ($agentsSkillReaders.Count -gt 0) -or (Test-HasPlannotatorSkills $agentsSkillsDir)");
+    // Each copy sits behind its gate.
+    const claudeGate = ps.indexOf("if (-not $installClaudeSkills) {");
+    expect(claudeGate).toBeGreaterThan(0);
+    expect(ps.indexOf("Copy-SkillIfPresent \"apps\\skills\\claude\\$skill\" $claudeSkillsDir")).toBeGreaterThan(claudeGate);
+    expect(ps).toContain("if (-not $installAgentsSkills) {");
+    expect(ps).toContain('if ($installOpencodeCommands -and (Test-Path "apps\\opencode-plugin\\commands")) {');
+    // No app: no clone and no git requirement.
+    expect(ps).toContain("if ((-not $skipSkillsResolved) -and $skillsFetchNeeded) {");
+    // Shared caches only with OpenCode or Pi.
+    const cacheGate = ps.indexOf("if ($opencodeAvailable -or $piAvailable) {");
+    expect(cacheGate).toBeGreaterThan(0);
+    expect(ps.indexOf('Remove-Item -Recurse -Force "$env:TEMP\\jiti"')).toBeGreaterThan(cacheGate);
+  });
+
+  test("install.cmd gates each skill folder and the shared caches on detection", () => {
+    expect(cmd).toContain('if /i not "%%E"=="skills" if /i not "%%E"==".DS_Store" if /i not "%%E"=="%~2" set "DIR_HAS_OTHER=1"');
+    expect(cmd).toContain('call :DirHasOtherThan "!CLAUDE_HOME_DIR!"');
+    expect(cmd).toContain('call :DirHasOtherThan "!OPENCODE_CONFIG_DIR!" commands');
+    expect(cmd).toContain('call :HasPlannotatorSkills "!CLAUDE_SKILLS_DIR!"');
+    expect(cmd).toContain('call :HasPlannotatorSkills "!AGENTS_SKILLS_DIR!"');
+    expect(cmd).toContain('if "!INSTALL_CLAUDE_SKILLS!"=="1" if exist "apps\\skills\\claude" (');
+    expect(cmd).toContain('if "!INSTALL_AGENTS_SKILLS!"=="1" if exist "apps\\skills\\core" (');
+    expect(cmd).toContain('if "!INSTALL_OPENCODE_COMMANDS!"=="1" if exist "apps\\opencode-plugin\\commands" (');
+    expect(cmd).toContain('if "!SKILLS_FETCH_NEEDED!"=="0" goto skills_checkout_done');
+    expect(cmd).toContain(') else if "!SKILLS_FETCH_NEEDED!"=="1" (');
+    expect(cmd).toContain('if "!CLEAR_SHARED_CACHES!"=="1" if exist "%USERPROFILE%\\.bun\\install\\cache\\@plannotator"');
+    // The routines live after the main flow's exit, so control never falls into them.
+    expect(cmd.indexOf("\n:DirHasOtherThan\n")).toBeGreaterThan(cmd.indexOf("exit /b 0\n\nREM ======"));
+  });
+});
 
 describe("Windows installers clear the OpenCode 2 plugin cache (source scan)", () => {
   test("install.ps1 roots the cache at XDG_CACHE_HOME and removes only opencode@* under npm\\@plannotator", () => {
@@ -6792,7 +7022,8 @@ describe.skipIf(process.platform === "win32")("Qwen Code integration (install.sh
     expect(r.out).toContain("To try again by hand: qwen extensions update plannotator");
     expect(r.out).toContain("The plan-review extension could not be installed");
     expect(q.installedVersion()).toBe("0.0.1");
-    expect(r.out).toContain("YOU'RE ALL SET!");
+    // The install still runs to its end (no Claude Code in this sandbox).
+    expect(r.out).toContain("  PLANNOTATOR INSTALLED");
   });
 
   test("a linked extension (qwen extensions link) is left alone, quietly", () => {

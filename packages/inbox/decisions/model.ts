@@ -51,12 +51,14 @@ export function threadDecisions(decisions: readonly InboxDecision[], threadId: s
 export interface DecisionWatch {
   on: boolean;
   threads: Set<string>;
+  /** Expanded worker disclosures and their single-card sittings can overlap in split panes. */
+  workers: Map<string, number>;
   counts: ReadonlyMap<string, number>;
   readFor: ReadonlySet<string>;
 }
 
 export function newDecisionWatch(): DecisionWatch {
-  return { on: false, threads: new Set(), counts: new Map(), readFor: new Set() };
+  return { on: false, threads: new Set(), workers: new Map(), counts: new Map(), readFor: new Set() };
 }
 
 /**
@@ -64,15 +66,17 @@ export function newDecisionWatch(): DecisionWatch {
  * thread (`watch.counts` and `watch.readFor`, replaced). The read lists every open decision in the store (a large
  * store: thousands, megabytes); held whole, it was memory every window paid all day, decision mode opened or not.
  */
-export function keepWatched(all: readonly InboxDecision[], watch: DecisionWatch): InboxDecision[] {
+export function keepWatched(all: readonly InboxDecision[], watch: DecisionWatch, snoozed?: readonly string[]): InboxDecision[] {
+  // The ordinary pane cache can rotate. Keep every visible Coordinator disclosure and sitting independently.
+  const readFor = new Set([...watch.threads, ...watch.workers.keys()]);
   const kept: InboxDecision[] = [];
   const counts = new Map<string, number>();
   for (const decision of all) {
-    counts.set(decision.thread.id, (counts.get(decision.thread.id) ?? 0) + 1);
-    if (watch.threads.has(decision.thread.id)) kept.push(decision);
+    if (!snoozed?.includes(decision.thread.id)) counts.set(decision.thread.id, (counts.get(decision.thread.id) ?? 0) + 1);
+    if (readFor.has(decision.thread.id)) kept.push(decision);
   }
   watch.counts = counts;
-  watch.readFor = new Set(watch.threads);
+  watch.readFor = readFor;
   return kept;
 }
 
@@ -266,8 +270,15 @@ export function groupKeys(state: QueueState): string[] {
  * stages them as the thread does). Words, files and comments wait for the
  * thread's own Send.
  */
-export function groupSendTargets(thread: InboxThread, sessionKey: string): SendTarget[] {
-  return sendTargetsOf(thread).filter((t) => sessionKeyOfMessage(t.message) === sessionKey && (t.questions.length > 0 || t.skip.length > 0 || t.actions.length > 0));
+export function groupSendTargets(thread: InboxThread, sessionKey: string, only?: string): SendTarget[] {
+  // A single card opened from Coordinator sends only that answer. Narrow before grouping so a later draft
+  // in the same session cannot become the reply target or carry another pick or staged action with it.
+  const messages = only ? thread.messages.flatMap((m) => {
+    const questions = m.questions?.filter((q) => `${m.id}/${q.key}` === only);
+    return questions?.length ? [{ ...m, questions, actions: [] }] : [];
+  }) : thread.messages;
+  if (!messages.length) return [];
+  return sendTargetsOf({ ...thread, messages }).filter((t) => sessionKeyOfMessage(t.message) === sessionKey && (t.questions.length > 0 || t.skip.length > 0 || t.actions.length > 0));
 }
 
 // ─────────────────────────────── Chips ───────────────────────────────
@@ -290,7 +301,7 @@ export type GroupSend =
  * Whether a batch of records can have changed the decisions a window draws: it touched a thread whose decisions are
  * drawn (`watched`), or a record named no thread. Any other batch leaves `GET /api/inbox/decisions` unread.
  */
-export function batchTouches(records: { any: boolean; threads: ReadonlySet<string>; applied: ReadonlySet<string>; own: ReadonlySet<string> }, watched: ReadonlySet<string>): boolean {
+export function batchTouches(records: { any: boolean; threads: ReadonlySet<string>; applied: ReadonlySet<string>; own: ReadonlySet<string> }, watched: Pick<ReadonlySet<string>, 'has'>): boolean {
   if (records.any) return true;
   return [records.threads, records.applied, records.own].some((ids) => [...ids].some((id) => watched.has(id)));
 }
@@ -340,6 +351,7 @@ export function chipDomKey(key: string): string {
 
 /** One chip of the progress strip: an agent session, a dot per decision. */
 export interface SessionChip {
+  session: string | null;
   key: string;
   host: string | null;
   name: string;
@@ -364,6 +376,7 @@ export function sessionChips(state: QueueState): SessionChip[] {
       ({
         key,
         host: decision.session.host,
+        session: decision.session.session,
         name: inboxAgentName(decision.message.author),
         label: decision.thread.project.name,
         dots: [],

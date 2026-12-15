@@ -11,7 +11,7 @@ import type { CommentAskAIContext } from '../components/CommentPopover';
 /**
  * Ask AI from a diagram comment: the question rides the same
  * `CommentAskAIContext` the markdown and html composers send, so the host's
- * one Ask AI path (an SDK provider, "Ask this session", the agent terminal)
+ * one Ask AI path (an SDK provider or "Ask this session")
  * carries it unchanged. `text` is the part's label (what the chat shows under
  * the question); `detail` is the agent-facing identity, which
  * `buildDefaultPrompt` puts on the USER message before the question, never in

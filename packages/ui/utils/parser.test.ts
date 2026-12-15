@@ -799,6 +799,35 @@ describe("parseMarkdownToBlocks — ordered lists", () => {
     expect(blocks[1].orderedStart).toBe(6);
   });
 
+  test("a `)` marker is ordered too (`1) step`), as on GitHub", () => {
+    const md = "1) first\n2) second";
+    const blocks = parseMarkdownToBlocks(md);
+    expect(blocks).toHaveLength(2);
+    expect(blocks.map((b) => b.type)).toEqual(["list-item", "list-item"]);
+    expect(blocks[0].ordered).toBe(true);
+    expect(blocks[0].orderedStart).toBe(1);
+    expect(blocks[0].content).toBe("first");
+    expect(blocks[1].orderedStart).toBe(2);
+    expect(blocks[1].content).toBe("second");
+  });
+
+  test("a `+` bullet is an unordered item, checkbox included", () => {
+    const md = "+ one\n+ [x] two";
+    const blocks = parseMarkdownToBlocks(md);
+    expect(blocks).toHaveLength(2);
+    expect(blocks.map((b) => b.type)).toEqual(["list-item", "list-item"]);
+    expect(blocks[0].ordered).toBeUndefined();
+    expect(blocks[0].content).toBe("one");
+    expect(blocks[1].checked).toBe(true);
+    expect(blocks[1].content).toBe("two");
+  });
+
+  test("`+1` and `1)x` with no space after the marker stay text", () => {
+    const blocks = parseMarkdownToBlocks("+1 from me\n1)x");
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].type).toBe("paragraph");
+  });
+
   test("bullet markers stay unordered (no ordered flag)", () => {
     const md = "- a\n* b";
     const blocks = parseMarkdownToBlocks(md);
@@ -889,10 +918,53 @@ describe("parseMarkdownToBlocks — heading rule (CommonMark ATX)", () => {
     expect(types("###")).toEqual([["heading", "", 3]]);
   });
 
+  test("a closing run of `#` after a space is dropped", () => {
+    expect(types("# Title #")).toEqual([["heading", "Title", 1]]);
+    expect(types("## Title ##")).toEqual([["heading", "Title", 2]]);
+    expect(types("### Title #####")).toEqual([["heading", "Title", 3]]);
+    expect(types("# Title #\t ")).toEqual([["heading", "Title", 1]]);
+    expect(types("## #")).toEqual([["heading", "", 2]]);
+  });
+
+  test("a `#` that is part of the text stays", () => {
+    expect(types("# C#")).toEqual([["heading", "C#", 1]]);
+    expect(types("# Issue #42")).toEqual([["heading", "Issue #42", 1]]);
+    expect(types("# Title #a")).toEqual([["heading", "Title #a", 1]]);
+    expect(types("# Title \\#")).toEqual([["heading", "Title \\#", 1]]);
+  });
+
   test("inside a quote the same rule applies", () => {
     const [quote] = parseMarkdownToBlocks("> #123 fixed\n> # Title");
     const inner = parseMarkdownToBlocks(quote.content, { frontmatter: false });
     expect(inner.map((b) => [b.type, b.content])).toEqual([["paragraph", "#123 fixed"], ["heading", "Title"]]);
+  });
+});
+
+describe("parseMarkdownToBlocks — horizontal rules (CommonMark thematic break)", () => {
+  const types = (md: string) => parseMarkdownToBlocks(md).map((b) => b.type);
+
+  test("three or more `-`, `*` or `_` are a rule", () => {
+    for (const md of ["---", "***", "___", "----", "*****", "______"]) {
+      expect(types(md)).toEqual(["hr"]);
+    }
+  });
+
+  test("spaces or tabs between the characters still make a rule", () => {
+    for (const md of ["- - -", "* * *", "_ _ _", "-  -  -", "*\t*\t*", " ** * ** "]) {
+      expect(types(md)).toEqual(["hr"]);
+    }
+  });
+
+  test("`- - -` and `* * *` are a rule, not a list item", () => {
+    expect(types("- a\n- - -\n- b")).toEqual(["list-item", "hr", "list-item"]);
+    expect(types("* * *\ntext")).toEqual(["hr", "paragraph"]);
+  });
+
+  test("mixed characters, two characters or other text are not a rule", () => {
+    expect(types("-*-")).toEqual(["paragraph"]);
+    expect(types("__")).toEqual(["paragraph"]);
+    expect(types("___a")).toEqual(["paragraph"]);
+    expect(types("- - a")).toEqual(["list-item"]);
   });
 });
 

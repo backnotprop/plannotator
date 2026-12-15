@@ -5,7 +5,8 @@
  * A send is a message the person wrote: a reply or a New message, a Re-ask, a reply with answers. These are not:
  * the Inbox's own notes (`isInboxNote`: Mark read's note, the note that carries a 👍, a Tidy note, …), an action
  * item's report (`isInboxActionReport`), a routine's run divider (`isInboxRunDivider`), the Inbox's report of a
- * `:::run` or note of a saved `:::secret` (`run_note`) and a reaction (a 👍 is `ack` on the agent's message, never a
+ * `:::run` or note of a saved `:::secret` (`run_note`), the person's coordinator's answer or plan reply
+ * (`isInboxCoordinatorReply`) and a reaction (a 👍 is `ack` on the agent's message, never a
  * message; a skill emoji's reply, `skill_reaction`, is a press in the reaction tray).
  *
  * Only the rows the window and the phone read carry it (packages/server/inbox.ts `withLastSent`), never anything an
@@ -15,18 +16,18 @@
 import { cutAtWord, firstWords, inboxBeforeSendSections, replyWords } from './inbox-folding';
 import { inboxPlanDidWords, withoutInboxActionsSection } from './inbox-actions';
 import { INBOX_ROW_PREVIEW_MAX } from './inbox-row-preview';
-import { isInboxActionReport, isInboxNote, isInboxRunDivider, type InboxMessage, type InboxRowLastSent } from './inbox-types';
+import { isInboxActionReport, isInboxCoordinatorReply, isInboxNote, isInboxRunDivider, type InboxMessage, type InboxRowLastSent } from './inbox-types';
 
 export type { InboxRowLastSent };
 
 type SendFields = Pick<
   InboxMessage,
-  'author' | 'created_at' | 'body' | 'attachments' | 'reask' | 'skill_reaction' | 'set_aside' | 'moved_note' | 'reopened' | 'not_marked' | 'ack_of' | 'tidy' | 'scheduled_run' | 'ship_note' | 'action_report' | 'run_note' | 'plan_result'
+  'author' | 'created_at' | 'body' | 'attachments' | 'reask' | 'skill_reaction' | 'set_aside' | 'moved_note' | 'reopened' | 'not_marked' | 'ack_of' | 'tidy' | 'scheduled_run' | 'ship_note' | 'action_report' | 'run_note' | 'plan_result' | 'coordinator_note'
 >;
 
 /** The message is a send of the person's (see the file's comment). */
 export function isInboxPersonSend(message: SendFields): boolean {
-  return message.author.kind === 'person' && !isInboxNote(message) && !isInboxActionReport(message) && !isInboxRunDivider(message) && !message.skill_reaction && !message.run_note;
+  return message.author.kind === 'person' && !isInboxNote(message) && !isInboxActionReport(message) && !isInboxRunDivider(message) && !message.skill_reaction && !message.run_note && !isInboxCoordinatorReply(message);
 }
 
 /** The cut at a Send's own sections lives beside `replyWords`, which makes it (inbox-folding.ts); importable here as before. */

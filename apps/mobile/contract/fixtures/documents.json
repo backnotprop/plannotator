@@ -23,8 +23,8 @@
     },
     {
       "name": "edges.md",
-      "note": "Tabs, numbered items past nine, a table at the end, trailing spaces, carriage returns",
-      "text": "\t- tabbed item\n\t\t- deeper\n10. ten\n11. eleven\n- bullet breaks the run\n3. three again\n\nPara one  \nsame para\r\n\r\nPara two\n***\n####### seven hashes\n#\n## \n-not a bullet\n1.no space\n| a | b |\n| 1 \\| 2 | `x|y` |"
+      "note": "Tabs, numbered items past nine, `1)` and `+` markers, a table at the end, trailing spaces, carriage returns",
+      "text": "\t- tabbed item\n\t\t- deeper\n10. ten\n11. eleven\n- bullet breaks the run\n3. three again\n1) paren one\n2) paren two\n+ plus bullet\n\nPara one  \nsame para\r\n\r\nPara two\n***\n####### seven hashes\n#\n## \n-not a bullet\n1.no space\n| a | b |\n| 1 \\| 2 | `x|y` |"
     },
     {
       "name": "empty.md",

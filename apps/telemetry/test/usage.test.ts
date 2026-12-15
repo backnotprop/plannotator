@@ -16,7 +16,6 @@ import {
   handleRequest,
   type PingDb,
   type PingStatement,
-  type TotalsCache,
   USAGE_MAX_BODY_BYTES,
   USAGE_REPORTS_UPSERT_SQL,
   USAGE_UPSERT_SQL,
@@ -64,10 +63,6 @@ function fakeDb() {
           else reports.set(key, { day, grp, n: 1 });
         } else throw new Error(`unexpected write: ${sql}`);
         return {};
-      },
-      async all<T>(): Promise<{ results: T[] }> {
-        calls.push(call);
-        throw new Error(`unexpected read: ${sql}`);
       },
     };
   };
@@ -383,23 +378,9 @@ describe("POST /usage", () => {
   });
 });
 
-function fakeCache() {
-  const store = new Map<string, Response>();
-  const cache: TotalsCache = {
-    async match(key) {
-      return store.get(key.url)?.clone();
-    },
-    async put(key, res) {
-      store.set(key.url, res);
-    },
-  };
-  return { cache, store };
-}
-
 describe("no public usage totals", () => {
-  test("GET /usage-totals is an unknown path (404): it reads nothing, caches nothing and allows no other site", async () => {
+  test("GET /usage-totals is an unknown path (404): it reads nothing and allows no other site", async () => {
     const { db, calls } = fakeDb();
-    const { cache, store } = fakeCache();
     // Stored reports, even on a day no report can still arrive for, are never served.
     for (let i = 0; i < 6; i++) await handleRequest(post(report(["plan"], { "plan.comment": "2-5" })), { DB: db }, NOW);
     const writes = calls.length;
@@ -409,12 +390,11 @@ describe("no public usage totals", () => {
       new Request("https://ping.plannotator.ai/usage-totals?x=1"),
       new Request("https://ping.plannotator.ai/usage-totals", { method: "POST", body: "{}" }),
     ]) {
-      const res = await handleRequest(req, { DB: db }, later, cache);
+      const res = await handleRequest(req, { DB: db }, later);
       expect({ url: req.url, method: req.method, status: res.status }).toEqual({ url: req.url, method: req.method, status: 404 });
       expect(res.headers.get("access-control-allow-origin")).toBeNull();
       expect(await res.text()).toBe("");
     }
     expect(calls.length).toBe(writes);
-    expect([...store.keys()]).toEqual([]);
   });
 });

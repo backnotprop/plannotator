@@ -4,16 +4,20 @@
  * "You removed … from this thread" where the person removed an agent (approval "inbox-remove-agent-from-thread"):
  * after the thread's last message at that time, so before the next one, or at the thread's end.
  */
+import type { InboxAgentMove } from '@plannotator/core/inbox-cloud-accounts';
 import type { InboxRemoval, InboxThread } from '@plannotator/core/inbox-types';
+import { isSwitchNote } from './switchNotes';
 import { agentName, handoffName, messageTags, namesList } from '../tags';
 
 export interface ThreadMove {
-  kind: 'handoff' | 'added' | 'removed';
+  kind: 'handoff' | 'added' | 'removed' | 'moved' | 'back';
   names: string;
   host: string | null;
-  /** A removal's own time and session (a hand-off or an add takes its reply's time). */
+  /** A removal's or a move's own time and session (a hand-off or an add takes its reply's time). */
   at?: string;
   session?: string;
+  /** A move to boat (`moved`) or back: what went with it (core `InboxAgentMove`). */
+  cloud?: Pick<InboxAgentMove, 'branch' | 'uncommitted' | 'commits' | 'aside' | 'computer'>;
 }
 
 /**
@@ -38,15 +42,25 @@ export function threadMovesOf(
     if (next) put(next.id, move);
     else end.push(move);
   }
+  // Each move to boat and back (server inbox-cloud-move.ts), after the message that was last when it happened.
+  for (const m of (root?.moves ?? []) as InboxAgentMove[]) {
+    const kind = m.to === 'boat' ? 'moved' : 'back';
+    const move: ThreadMove = { kind, names: nameOf(m.session, agentName(m.host, m.name), kind), host: m.host, at: m.at, session: m.session, cloud: { branch: m.branch, uncommitted: m.uncommitted, commits: m.commits, aside: m.aside, computer: m.computer } };
+    const after = index.get(m.after);
+    const next = after === undefined ? thread.messages.find((x) => x.created_at > m.at) : thread.messages[after + 1];
+    if (next) put(next.id, move);
+    else end.push(move);
+  }
   const joined = new Set<string>();
   for (const m of thread.messages) {
-    if (m.author.kind !== 'person') continue;
+    // A coordinator's chat given to another agent says so in its own line (parts/SwitchLine.tsx).
+    if (m.author.kind !== 'person' || isSwitchNote(m)) continue;
     const handed = !!(m.handoff && !m.handoff.undone_at && m.to);
-    if (handed) put(m.id, { kind: 'handoff', names: nameOf(m.to!.session, handoffName(m), 'handoff'), host: m.to!.host });
+    if (handed) put(m.id, { kind: 'handoff', names: nameOf(m.to!.session, handoffName(m), 'handoff'), host: m.to!.host, session: m.to!.session });
     const added = messageTags(m).filter((t) => t.joined && !joined.has(t.session));
     for (const t of added) joined.add(t.session);
     // One line per reply: a hand-off's says it, an add's only when it handed nothing.
-    if (added.length > 0 && !handed) put(m.id, { kind: 'added', names: namesList(added.map((t) => nameOf(t.session, t.label || agentName(t.host, t.name), 'added'))), host: added[0]!.host });
+    if (added.length > 0 && !handed) put(m.id, { kind: 'added', names: namesList(added.map((t) => nameOf(t.session, t.label || agentName(t.host, t.name), 'added'))), host: added[0]!.host, session: added[0]!.session });
   }
   return { byMessage, end };
 }

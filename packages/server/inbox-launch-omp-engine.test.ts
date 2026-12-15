@@ -99,7 +99,8 @@ describe("Oh My Pi through the launch engine, against the fake omp", () => {
     const { launch } = setup();
     const agents = (await launch.composeBlock())!.agents;
     expect(agents).toContainEqual({ agent: "pi", name: "Pi", scratch_trusted: true });
-    expect(agents).toContainEqual({ agent: "oh-my-pi", name: "Oh My Pi", scratch_trusted: true });
+    // With its model and thinking lists (the next test).
+    expect(agents).toContainEqual(expect.objectContaining({ agent: "oh-my-pi", name: "Oh My Pi", scratch_trusted: true }));
 
     const absent = setup();
     absent.fake.setInstalled(false);
@@ -133,6 +134,32 @@ describe("Oh My Pi through the launch engine, against the fake omp", () => {
     expect(bridge.polls.has(session)).toBe(true);
     await until("the root marked delivered to that session", () => store.message(root.id)!.delivery);
     expect(store.message(root.id)!.delivery).toMatchObject({ host: "pi", session });
+  });
+
+  test("model and thinking: Oh My Pi's own lists in To; a pick goes on argv as --model and --thinking, a field left unset passes no flag, a level the model lacks is refused", async () => {
+    const { store, project, fake, launch } = setup();
+    fake.configure({ hold: true });
+    const choices = await until("the lists", async () => (await launch.composeBlock())!.agents.find((a) => a.agent === "oh-my-pi")?.choices);
+    expect(choices).toMatchObject({ models: ["openai-codex/gpt-5.5", "openrouter/meta/llama-4"], efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"], effort_word: "Thinking" });
+    expect(choices.model_efforts!["openai-codex/gpt-5.5"]).toEqual(["off", "low", "medium", "high", "xhigh", "auto"]);
+
+    const refused = launch.target({ launch: { agent: "oh-my-pi", project_id: project.id, model: "openai-codex/gpt-5.5", effort: "max" } })!;
+    await expect(launch.prepare(refused, { name: "Tidy", body: "Hi", resolveProject: async () => project })).rejects.toThrow("openai-codex/gpt-5.5 takes thinking off, low, medium, high, xhigh, auto. Nothing was sent.");
+
+    const send = async (choice: { model?: string; effort?: string }, n: number) => {
+      const target = launch.target({ launch: { agent: "oh-my-pi", project_id: project.id, ...choice } })!;
+      const prepared = await launch.prepare(target, { name: `Tidy ${n}`, body: "Tidy the readme.", resolveProject: async () => project });
+      const root = store.startPersonThread({ project_id: project.id, body: "Tidy the readme.", to: prepared.to, idempotency_key: `send-choice-${n}`, thread_name: `Tidy ${n}`, launch: prepared.launch }).message;
+      launch.begin(root);
+      await until("the session", () => store.message(root.id)!.launch!.session_ref);
+      return { root, start: fake.starts().at(-1)! };
+    };
+    const picked = await send({ model: "openai-codex/gpt-5.5", effort: "high" }, 1);
+    expect(store.message(picked.root.id)!.launch).toMatchObject({ model: "openai-codex/gpt-5.5", effort: "high" });
+    expect(picked.start.argv).toEqual(["--mode", "rpc", "--allow-home", "--model", "openai-codex/gpt-5.5", "--thinking", "high", "--config", ompConfigOf(store, picked.root)]);
+    // Thinking left unset: Oh My Pi's own default, no `--thinking`.
+    const modelOnly = await send({ model: "openrouter/meta/llama-4" }, 2);
+    expect(modelOnly.start.argv).toEqual(["--mode", "rpc", "--allow-home", "--model", "openrouter/meta/llama-4", "--config", ompConfigOf(store, modelOnly.root)]);
   });
 
   test("a reply Oh My Pi resumes as a newer copy of its conversation: the thread moves to that session, which takes the reply", async () => {

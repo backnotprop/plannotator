@@ -505,7 +505,7 @@ test.skipIf(!hasDom)('Shift+R runs the page’s refresh from the list and from a
   expect(refreshes).toBe(3);
 });
 
-test.skipIf(!hasDom)('the list’s ↻: its tooltip reads Refresh with the two keys ⇧ R, just Refresh with single keys or keycaps off; the button keeps its words and key name', () => {
+test.skipIf(!hasDom)('the list’s ↻: its tooltip reads Refresh with the two keys ⇧ R, keycaps on buttons off too; just Refresh with single keys off; the button keeps its words and key name', () => {
   let refreshed = 0;
   const el = mount(
     <SidebarProvider>
@@ -544,18 +544,15 @@ test.skipIf(!hasDom)('the list’s ↻: its tooltip reads Refresh with the two k
   drawTip();
   expect(tipHost.textContent?.replace(/\s+/g, ' ').trim()).toMatch(/^Refresh ?(⇧|Shift) ?R$/);
   expect(tipHost.querySelectorAll('kbd').length).toBe(2);
-  for (const off of [() => prefs.setSingleKeys(false), () => prefs.setKeyHints(false)]) {
-    act(off);
-    try {
-      drawTip();
-      expect(tipHost.querySelectorAll('kbd').length).toBe(0);
-      expect(tipHost.textContent?.trim()).toBe('Refresh');
-    } finally {
-      act(() => {
-        prefs.setSingleKeys(true);
-        prefs.setKeyHints(true);
-      });
-    }
+  // Show keys on buttons is off by default: the tooltip still names the key. Single keys off: just Refresh.
+  expect(prefs.shortcutPrefs().hints).toBe(false);
+  act(() => prefs.setSingleKeys(false));
+  try {
+    drawTip();
+    expect(tipHost.querySelectorAll('kbd').length).toBe(0);
+    expect(tipHost.textContent?.trim()).toBe('Refresh');
+  } finally {
+    act(() => prefs.setSingleKeys(true));
   }
   // Single keys off: the button's key name goes too.
   act(() => prefs.setSingleKeys(false));

@@ -1,10 +1,10 @@
 /**
  * The small parts of reactions on every agent message (approval "inbox-reactions-every-message", items 3, 4, 5, 6, 9):
- * - `ReactFace`: each agent message's face at the end of the text's first line. Drawn always and shown by CSS alone
+ * - `ReactFace`: each agent message's face in its head's buttons (parts/MessageHead.tsx). Shown by CSS alone
  *   (hover or focus inside the message, `inbox.css` `.ib-rface`), so a message adds no listener that measures and no
  *   layout read; React's own delegated handlers tell the one shared host which face the pointer reached.
  * - `FaceStrip`: what the face opens into once the pointer rests on it (`faceHover`): 👍, the person's saved emoji, then the face
- *   again, which opens the full tray. Drawn by the host into the face's own slot (a portal, no positioning).
+ *   again, which opens the full tray. Drawn by the host into the face's own slot (a portal); CSS opens it under the head.
  * - `MenuEmojiRow`: the same emoji as the first row of the message's menu; on a phone a skill emoji has its name under it.
  * - `SkillMark`: the small "/" at a skill emoji's lower right.
  */
@@ -13,7 +13,7 @@ import { Menu } from '@base-ui/react/menu';
 import type { InboxMessageWire, InboxReaction } from '@plannotator/core/inbox-types';
 import { useSavedReactions } from '../reactions';
 import { machineOf } from '../inboxUrl';
-import { deliberatePress, faceHover, hasSkill, skillPreview, skillSaid, skillTip, type MessageReactApi } from './messageReact';
+import { faceHover, hasSkill, skillPreview, skillSaid, skillTip, type MessageReactApi } from './messageReact';
 
 const LOOKS_GOOD = 'Looks good';
 
@@ -71,12 +71,16 @@ export function previewHandlers(
 export const offeredCells = (saved: readonly InboxReaction[], plain: boolean): (InboxReaction | null)[] => (plain ? [null, ...saved] : saved.filter(hasSkill));
 
 /**
- * Each agent message's face: hidden at rest, shown by CSS on hover; the pointer resting on it opens it (no click
- * needed). `plain` false (a question waits): drawn only when a saved emoji carries a skill. The message draws it last,
- * so its opened strip comes after the message's words in reading order; CSS places it at the end of the first line.
+ * The face's place in a message head, between Reply and ⋯, kept on every message (empty when it offers none), so the
+ * head's time and Reply line up and never move. The face: hidden at rest, shown by CSS on hover; the pointer resting
+ * on it opens it (no click needed). `skills` (a question waits): drawn only when a saved emoji carries a skill.
  */
-export function ReactFace({ messageId, plain }: { messageId: string; plain: boolean }) {
-  return plain ? <FaceButton messageId={messageId} /> : <SkillsOnlyFace messageId={messageId} />;
+export function ReactFace({ messageId, face }: { messageId: string; face: 'plain' | 'skills' | null }) {
+  return (
+    <span className="ib-rface-slot" data-react-face-slot={messageId}>
+      {face === 'plain' ? <FaceButton messageId={messageId} /> : face === 'skills' && <SkillsOnlyFace messageId={messageId} />}
+    </span>
+  );
 }
 
 function SkillsOnlyFace({ messageId }: { messageId: string }) {
@@ -87,28 +91,24 @@ function SkillsOnlyFace({ messageId }: { messageId: string }) {
 function FaceButton({ messageId }: { messageId: string }) {
   const at = (slot: HTMLElement | null) => (slot ? { messageId, slot } : null);
   return (
-    <span className="ib-rface-slot" data-react-face-slot={messageId}>
-      <button
-        type="button"
-        className="ib-rface"
-        tabIndex={-1}
-        aria-hidden="true"
-        data-react-face={messageId}
-        onPointerEnter={(e) => {
-          const where = e.pointerType === 'mouse' ? at(e.currentTarget.parentElement) : null;
-          if (where) faceHover.enter(where);
-        }}
-        onPointerLeave={(e) => e.pointerType === 'mouse' && faceHover.leave()}
-        onClick={(e) => {
-          // A double-click or Shift-click here is the words' (thread/facePress.ts): it opens nothing.
-          if (e.detail > 1 || e.shiftKey) return;
-          const where = at(e.currentTarget.parentElement);
-          if (where) faceHover.openNow(where);
-        }}
-      >
-        <FaceIcon />
-      </button>
-    </span>
+    <button
+      type="button"
+      className="ib-rface"
+      tabIndex={-1}
+      aria-hidden="true"
+      data-react-face={messageId}
+      onPointerEnter={(e) => {
+        const where = e.pointerType === 'mouse' ? at(e.currentTarget.parentElement) : null;
+        if (where) faceHover.enter(where);
+      }}
+      onPointerLeave={(e) => e.pointerType === 'mouse' && faceHover.leave()}
+      onClick={(e) => {
+        const where = at(e.currentTarget.parentElement);
+        if (where) faceHover.openNow(where);
+      }}
+    >
+      <FaceIcon />
+    </button>
   );
 }
 
@@ -143,7 +143,6 @@ export function FaceStrip({ message, api }: { message: InboxMessageWire; api: Me
             aria-label={said}
             {...previewHandlers(reaction, agent, () => ref.current, message.id)}
             onClick={(e) => {
-              if (!deliberatePress(e)) return;
               close();
               api.react(message, reaction, e.currentTarget.querySelector('.ib-react-e'));
             }}
@@ -160,8 +159,7 @@ export function FaceStrip({ message, api }: { message: InboxMessageWire; api: Me
           aria-label="All reactions"
           data-react-all=""
           onPointerEnter={() => skillPreview.set(null)}
-          onClick={(e) => {
-            if (!deliberatePress(e)) return;
+          onClick={() => {
             close();
             api.openTray(message);
           }}

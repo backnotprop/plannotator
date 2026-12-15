@@ -759,13 +759,12 @@ test.skipIf(!hasDom)('ended, another live: Send to another session and Archive s
   expect(inFoot(el, 'Reply')).toBe(true);
   expect(inFoot(el, 'Send to another session')).toBe(true);
   expect(inFoot(el, 'Archive')).toBe(true);
-  // The actions first, then what is open, right after them (the owner, 2026-11-08: "I want them next to the button").
+  // What is open sits right after Reply, in its group (the owner, 2026-11-08: "I want them next to the button";
+  // "Uniform A"); the ended pair is the next group.
   const order = [...el.querySelectorAll('[data-foot-buttons] button')];
-  const archiveAt = order.findIndex((b) => b.hasAttribute('data-ended-archive'));
-  expect(archiveAt).toBeGreaterThan(order.findIndex((b) => b.hasAttribute('data-reply-button')));
-  expect(order.findIndex((b) => b.hasAttribute('data-open-questions'))).toBe(archiveAt + 1);
-  // The open questions are the ended pair's next neighbour in the row: nothing sits between them to push them away.
-  expect(el.querySelector('[data-foot-buttons] > [data-foot-ended]')!.nextElementSibling!.hasAttribute('data-open-questions')).toBe(true);
+  const replyAt = order.findIndex((b) => b.hasAttribute('data-reply-button'));
+  expect(order.findIndex((b) => b.hasAttribute('data-open-questions'))).toBe(replyAt + 1);
+  expect(el.querySelector('[data-foot-buttons] > [data-open-questions]')!.nextElementSibling!.hasAttribute('data-foot-ended')).toBe(true);
 
   act(() => button(el, 'Send to another session').click());
   await settle();
@@ -782,15 +781,15 @@ test.skipIf(!hasDom)('ended, another live: Send to another session and Archive s
 });
 
 // A phone keeps the pair on the row's one line, as a computer does (phoneFootOneRow.test.tsx: no second row of
-// buttons): after Reply, before the open questions, in the markup too, so Tab goes in the order on screen.
-test.skipIf(!hasDom)('ended, on a phone: Send to another session and Archive sit after Reply, before the open questions; the first opens the box with the sheet of who gets the reply', async () => {
+// buttons): after Reply and the open questions, in the markup too, so Tab goes in the order on screen.
+test.skipIf(!hasDom)('ended, on a phone: Send to another session and Archive sit after Reply and the open questions; the first opens the box with the sheet of who gets the reply', async () => {
   sessions = { sessions: [live('ses_other', 'claude-code')], asker: { session: 'ses_asker', live: false } };
   const el = await render(threadOf(asking()), null, undefined, { phone: true });
   const parts = [...el.querySelector('[data-foot-buttons]')!.children];
   const at = (sel: string) => parts.findIndex((p) => p.matches(sel));
   expect(at('[data-reply-button]')).toBeGreaterThanOrEqual(0);
-  expect(at('[data-foot-ended]')).toBeGreaterThan(at('[data-reply-button]'));
-  expect(at('[data-open-questions]')).toBe(at('[data-foot-ended]') + 1);
+  expect(at('[data-open-questions]')).toBeGreaterThan(at('[data-reply-button]'));
+  expect(at('[data-foot-ended]')).toBe(at('[data-open-questions]') + 1);
   const pair = [...parts[at('[data-foot-ended]')]!.querySelectorAll('button')].map((b) => b.textContent?.trim());
   expect(pair).toEqual(['Send to another session', 'Archive']);
   // The first opens the box with who gets the reply open: on a phone that is the bottom sheet (approval
@@ -1243,7 +1242,8 @@ test.skipIf(!hasDom)('picked, the start\'s POST never answers: Send ends with th
   const base = globalThis.fetch;
   let hang = true;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const path = String(input);
+    // A thread's first read may ask for its owner (`?machines=1`): matched by pathname.
+    const path = String(input).replace('?machines=1', '');
     // The read back by key: the thread as the Inbox holds it (the hung reply not in it).
     if (!init?.method && path.endsWith(`/threads/${M1}`)) return Response.json({ serverSession: 's', thread });
     if (path.endsWith('/reply') && hang) {

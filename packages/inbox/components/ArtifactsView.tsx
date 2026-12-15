@@ -336,7 +336,7 @@ function FileFace({ artifact, near }: { artifact: FileArtifact; near: boolean })
 /**
  * An html block's face: its page drawn small as an attached page's is (`PageFrame`: no script, nothing from the web),
  * only once the tile is near; until then, and on the Wall (no source there), the typed face of an HTML file. A
- * dns-prefetch hint is not covered by the policy, so the page is told first not to prefetch (as plans/planContent.tsx).
+ * dns-prefetch hint is not covered by the policy, so the page is told first not to prefetch.
  */
 const NO_PREFETCH = '<meta http-equiv="x-dns-prefetch-control" content="off">';
 export function HtmlBlockFace({ source, near }: { source: string | null; near: boolean }) {
@@ -438,7 +438,7 @@ function Tile({
               <Icon name="reply" />
             </span>
           ) : (
-            <HostMark host={artifact.host} />
+            <HostMark host={artifact.host} agent={artifact.session} />
           )}
           <Tip content={fullTime(artifact.at)}>
             <span className="ib-art-when">

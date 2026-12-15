@@ -1,50 +1,243 @@
-/**
- * The coordinator screen (docs/agent-guides/inbox-coordinator.md): a coordinator's chat is the ordinary thread view
- * (`ThreadPane`, unchanged), with its presence and summary above its messages (and, scrolled past, its face, name and
- * state in the header's title place: the pane's `sketchHeader`), its own messages under its name (`speakerNames`), its
- * threads under the messages they came from, and its list beside it; or, while open, its own page in the chat's place.
- * Wired in thread/ThreadSlot.tsx by `withCoordinator` around the pane.
- *
- * Small and loaded with the window: the switch off, or any thread that is not a coordinator's chat, gets the pane as it
- * is, with no hook of the coordinator's (no lines, no clock, no subscription but the record's, which reads nothing while
- * off). A coordinator's chat draws its pieces from the coordinator's chunk (coordinatorLazy.tsx). The pane keeps its
- * place in both shapes, so it is never drawn anew when a chat becomes a coordinator's.
- *
- * Beside the coordinator's list the Inbox list steps aside (drawn and hidden, as full screen keeps it; the sidebar
- * stays). A phone has no room beside the chat: the list is behind a "Threads" toggle above the messages instead.
- */
-import { cloneElement, useState, type ReactElement, type ReactNode } from 'react';
+/** A coordinator augments the ordinary thread pane without remounting it. Its worker tabs
+ * have their own focus and reading positions. The window route stays on the coordinator. */
+import { cloneElement, createContext, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import type { InboxThread } from '@plannotator/core/inbox-types';
-import type { InboxToastModel } from '../components/Toast';
+import type { InboxCoordinatorOpened } from '../../shared/inbox/coordinator-types';
+import type { OpenFileRef } from '../components/ReferencedFilePane';
+import { MAIN_PANE } from '../panes/model';
+import { PaneScopeContext, usePaneScope } from '../panes/scope';
+import type { ThreadSlotHost } from '../thread/slotHost';
+import type { ThreadPaneProps } from '../thread/paneProps';
 import { coordinatorOfChat, useCoordinators } from './coordinatorStore';
-import { useCoordinatorUp } from './coordinatorUp';
 import { useCoordinatorTags } from './coordinatorTags';
-import type { TagOption } from '../tags';
-import { CoordinatorBoundary, CoordinatorHeadPart, CoordinatorNoticePart, CoordinatorSidePart } from './coordinatorLazy';
+import { CoordinatorBoundary, CoordinatorHeadPart, CoordinatorNoticePart, CoordinatorPassedUpPart, CoordinatorSidePart } from './coordinatorLazy';
+import { passedUpOf, usePassedUpStates, type PassedUpItem } from './passedUpItems';
+import { PassedUpAnswersProvider, usePassedUpAnswers } from './passedUpAnswers';
+import { draftAnswerWords } from '../components/ReplyAnswers';
 import { StatusOnTop } from './statusOnTop';
+import { fileNameIn, type CoordinatorFile, type CoordinatorFileTab } from './coordinatorFiles';
+
+/** The heading opens the recap drawn with the notice's existing worker data. */
+export const RecapContext = createContext<{ open: boolean; setOpen: (open: boolean) => void } | null>(null);
+
+export function CoordinatorRecap({ children, owner }: { children: ReactNode; owner?: string }) {
+  const [shown, setShown] = useState<string | null>(null);
+  if (shown && shown !== owner) setShown(null);
+  const value = owner ? { open: shown === owner, setOpen: (open: boolean) => setShown(open ? owner : null) } : null;
+  return <RecapContext.Provider value={value}>{children}</RecapContext.Provider>;
+}
 
 interface ScreenProps {
   thread: InboxThread;
   phone: boolean;
-  /** Opens a thread in the Inbox. */
+  host?: ThreadSlotHost;
   open: (thread: string) => void;
 }
 
-type PaneProps = { notice?: ReactNode; sketchHeader?: ReactNode; sketchHeaderKey?: string; speakerNames?: ReadonlyMap<string, string> | null; tagSeam?: ((options: TagOption[]) => TagOption[]) | null; onToast?: (toast: Omit<InboxToastModel, 'id'>) => void };
+type PaneProps = Pick<ThreadPaneProps, 'notice' | 'sketchHeader' | 'sketchHeaderKey' | 'speakerNames' | 'tagSeam' | 'onToast' | 'coordinatorChat' | 'run' | 'questionsExtra' | 'onPaneFocus' | 'covered' | 'parked' | 'landing' | 'onLanded' | 'artifacts' | 'onArtifacts' | 'file' | 'onOpenFile' | 'namedFile' | 'onOpenNamedFile' | 'headLine'>;
 
-function Screen({ pane, thread, phone, open }: ScreenProps & { pane: ReactElement<PaneProps> }) {
+export type WorkerTarget = { id: string; messageId?: string; questionKey?: string; file?: CoordinatorFile; fileName?: string };
+
+/** The chat's file tab: none; open (the route's `file` or `ref`, in front); behind (closed by another tab coming to the front, its tab kept). */
+type ChatFile = CoordinatorFileTab | { ref: OpenFileRef; name: string };
+type ChatFileState = { state: 'none' } | ({ state: 'open' | 'behind' } & ChatFile);
+
+/** What `open` opened is opened once per `at`, in this window; one older than this when first seen (a reload) is not. */
+const OPENED_FRESH_MS = 2 * 60_000;
+const openedHandled = new Map<string, string>();
+
+/** The viewers focus themselves as they open; an agent's open hands focus back to wherever the person had it. */
+function keepFocus(): void {
+  const before = document.activeElement;
+  if (!(before instanceof HTMLElement) || before === document.body) return;
+  const back = (event: FocusEvent) => {
+    if (event.target instanceof Element && event.target.closest('.ib-view, .ib-co-tabs') && before.isConnected) before.focus({ preventScroll: true });
+  };
+  document.addEventListener('focusin', back);
+  setTimeout(() => document.removeEventListener('focusin', back), 1500);
+}
+
+export interface ChatFileTabs {
+  tab: { name: string } | null;
+  open: boolean;
+  show: () => void;
+  remove: () => void;
+}
+
+const NO_ITEMS: readonly PassedUpItem[] = [];
+
+function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: ReactElement<PaneProps> }) {
   const coordinator = coordinatorOfChat(useCoordinators(), thread.thread_id);
-  // Its agent's sessions with the coordinator's name, set by its notice (no hook reads anything for a plain pane).
+  const scope = usePaneScope();
+  const away = scope.paneId === MAIN_PANE && pane.props.parked;
+  const [owner, setOwner] = useState(coordinator?.id);
+  const [compact, setCompact] = useState(phone);
+  const [showSide, setShowSide] = useState(false);
+  const [askMessage, setAskMessage] = useState<string | null>(null);
+  const [target, setTarget] = useState<WorkerTarget | null>(null);
+  const [workerFocus, setWorkerFocus] = useState(false);
   const [speakers, setSpeakers] = useState<ReadonlyMap<string, string> | null>(null);
-  // Its agent's sessions, named or not: their status mark is on its top face (statusOnTop.ts).
   const [onTop, setOnTop] = useState<ReadonlySet<string> | null>(null);
-  // Its presence gone up: the header carries its face and name, so a phone's header gives way again. A plain pane: no subscription.
-  const up = useCoordinatorUp(thread.thread_id, coordinator !== null);
-  // `@` names the agent to use; the message goes to the coordinator only (coordinatorTags.ts). A plain pane: no read.
+  const [wideTabs, setWideTabs] = useState(false);
   const tagSeam = useCoordinatorTags(coordinator !== null);
-  // The same shape for every pane (the pane keeps its place); only a coordinator's chat names its agent's sessions.
-  if (!coordinator) return <StatusOnTop.Provider value={null}>{pane}{null}</StatusOnTop.Provider>;
-  const props = { coordinator, thread, phone, open };
+  const items = useMemo(() => (coordinator && !away ? passedUpOf(coordinator) : NO_ITEMS), [coordinator, away]);
+  const passed = usePassedUpStates(items);
+  const answers = usePassedUpAnswers(items);
+  const fileNow = pane.props.file ?? null;
+  const refNow = fileNow ? null : (pane.props.namedFile ?? null);
+  const fileKey = fileNow ? JSON.stringify(fileNow) : refNow ? `ref:${JSON.stringify(refNow)}` : '';
+  const [seenFile, setSeenFile] = useState('');
+  const [chatFileTab, setChatFileTab] = useState<ChatFileState>({ state: 'none' });
+  const [phoneOpened, setPhoneOpened] = useState<InboxCoordinatorOpened | null>(null);
+  const latest = useRef({ file: fileNow, ref: refNow, onOpenFile: pane.props.onOpenFile, onOpenNamedFile: pane.props.onOpenNamedFile });
+  latest.current = { file: fileNow, ref: refNow, onOpenFile: pane.props.onOpenFile, onOpenNamedFile: pane.props.onOpenNamedFile };
+  const closeChatFile = useCallback((next: 'behind' | 'none') => {
+    const { file, ref, onOpenFile, onOpenNamedFile } = latest.current;
+    if (!file && !ref) return;
+    setChatFileTab((tab) => (next === 'behind' && tab.state === 'open' ? { ...tab, state: 'behind' } : { state: 'none' }));
+    if (file) onOpenFile?.(null);
+    else onOpenNamedFile?.(null);
+  }, []);
+  if (fileKey !== seenFile) {
+    setSeenFile(fileKey);
+    if (fileNow || refNow) {
+      const said = coordinator?.opened?.name;
+      const named = fileNow ? fileNameIn(thread, fileNow.id) : refNow!.path.split(/[\\/]/).pop() || refNow!.path;
+      const fromOpen = fileNow ? coordinator?.opened?.what.kind === 'file' && coordinator.opened.what.attachment_id === fileNow.id : coordinator?.opened?.what.kind === 'path' && coordinator.opened.what.path === refNow!.path;
+      const name = fromOpen && said && named === 'File' ? said : named;
+      setChatFileTab(fileNow ? { state: 'open', file: fileNow, name } : { state: 'open', ref: refNow!, name });
+      setShowSide(true);
+      setTarget(null);
+      setWorkerFocus(false);
+      setPhoneOpened(null);
+    } else if (chatFileTab.state === 'open') setChatFileTab({ state: 'none' });
+  }
+  const show = useCallback((next: WorkerTarget | null) => {
+    closeChatFile('behind');
+    setPhoneOpened(null);
+    setTarget(next);
+    setShowSide(true);
+    setWorkerFocus(next !== null);
+  }, [closeChatFile]);
+  // An agent's open: never the person's focus or keys.
+  const showQuiet = (next: WorkerTarget) => {
+    closeChatFile('behind');
+    setPhoneOpened(null);
+    setTarget(next);
+    setShowSide(true);
+  };
+  const reveal = ({ what, name }: InboxCoordinatorOpened) => {
+    if (what.kind === 'thread') return showQuiet({ id: what.thread_id });
+    if (what.kind === 'path') return pane.props.onOpenNamedFile?.({ path: what.path, messageId: what.message_id });
+    const file = { id: what.attachment_id, version: 'current' as const, focus: null };
+    if (what.thread_id === thread.thread_id) pane.props.onOpenFile?.({ ...file, view: 'side' });
+    else showQuiet({ id: what.thread_id, file, fileName: name });
+  };
+  const revealLatest = useRef(reveal);
+  revealLatest.current = reveal;
+  const opened = coordinator?.opened ?? null;
+  useEffect(() => {
+    if (!coordinator || !opened || !scope.active || openedHandled.get(coordinator.id) === opened.at) return;
+    openedHandled.set(coordinator.id, opened.at);
+    if (!(Date.now() - Date.parse(opened.at) <= OPENED_FRESH_MS)) return;
+    if (phone) setPhoneOpened(opened);
+    else {
+      keepFocus();
+      revealLatest.current(opened);
+    }
+  }, [coordinator?.id, opened?.at, scope.active]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Leaving the workspace closes its worker tabs, even when the chat itself stays parked.
+  if (owner !== coordinator?.id || (away && (target || showSide || wideTabs || chatFileTab.state !== 'none'))) {
+    setOwner(coordinator?.id);
+    setShowSide(false);
+    setTarget(null);
+    setAskMessage(null);
+    if (owner !== coordinator?.id) {
+      setSpeakers(null);
+      setOnTop(null);
+    }
+    setWorkerFocus(false);
+    setChatFileTab({ state: 'none' });
+    setPhoneOpened(null);
+    setSeenFile('');
+    setWideTabs(false);
+  }
+  // Keep the transcript at the same React position, without the header, notice
+  // (including its native Recap dialog), worker projections or dock off the page.
+  if (!coordinator || away) return (
+    <PassedUpAnswersProvider value={answers}>
+    <StatusOnTop.Provider value={null}>
+      <CoordinatorRecap>
+        <PaneScopeContext.Provider value={scope}>
+          {away ? cloneElement(pane, { coordinatorChat: true, tagSeam }) : pane}
+        </PaneScopeContext.Provider>
+      </CoordinatorRecap>
+      {null}
+    </StatusOnTop.Provider>
+    </PassedUpAnswersProvider>
+  );
+  const narrow = phone || compact;
+  const wide = !narrow && wideTabs;
+  const covered = (narrow && showSide) || wide;
+  // Reveal the chat first on narrow screens. The ordinary message landing unfolds earlier messages,
+  // focuses the request, and records a return position without changing the route or worker tabs.
+  const landingAsk = !pane.props.artifacts && !pane.props.covered && !pane.props.parked ? askMessage : null;
+  const jumpToAsk = (messageId: string) => {
+    if (pane.props.artifacts) pane.props.onArtifacts?.(false);
+    setWorkerFocus(false);
+    setShowSide(false);
+    setAskMessage(messageId);
+  };
+  const inPart = (part: 'open' | 'done') => passed.filter((p) => (part === 'open' ? p.state === 'waiting' : p.state === 'answered' || p.state === 'replaced' || p.state === 'closed')).map((p) => p.item);
+  const questionsExtra = {
+    open: inPart('open').filter(answers.waits).length,
+    drawn: inPart('open').length,
+    done: inPart('done').length,
+    draw: (part: 'open' | 'done') => (
+      <CoordinatorBoundary retry={CoordinatorPassedUpPart.retry}>
+        <CoordinatorPassedUpPart.Part coordinator={coordinator} items={inPart(part)} open={(id) => show({ id })} />
+      </CoordinatorBoundary>
+    ),
+    picks: answers.picks.map((p) => ({ id: p.item.id, messageId: p.messageId, key: p.key, number: p.number, prompt: p.item.prompt, answer: draftAnswerWords(p.answer), messageName: p.item.now?.thread_name ?? p.item.prompt })),
+    sending: answers.sending,
+    send: () => answers.send(),
+    // On screen: to its card. Folded away with the message it stands under: to that message, which unfolds.
+    jump: (id: string) => {
+      const item = items.find((i) => i.id === id);
+      const card = document.querySelector<HTMLElement>(`[data-co-passed-up="${CSS.escape(id)}"]`);
+      if (card) {
+        card.scrollIntoView({ block: 'center' });
+        card.querySelector<HTMLElement>('input, textarea, button')?.focus({ preventScroll: true });
+      } else if (item?.from) jumpToAsk(item.from);
+      return !!item;
+    },
+  };
+  const back = () => {
+    closeChatFile('behind');
+    setShowSide(false);
+    setWorkerFocus(false);
+    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(`[data-thread-id="${CSS.escape(thread.thread_id)}"] [data-co-phone-toggle]`)?.focus());
+  };
+  const props = { coordinator, thread, phone, open: (id: string) => show({ id }) };
+  const chatFile: ChatFileTabs = {
+    tab: chatFileTab.state === 'none' ? null : chatFileTab,
+    open: chatFileTab.state === 'open',
+    show: () => {
+      if (chatFileTab.state !== 'behind') return;
+      if ('file' in chatFileTab) pane.props.onOpenFile?.({ ...chatFileTab.file, view: 'side' }, { replace: true });
+      else pane.props.onOpenNamedFile?.(chatFileTab.ref);
+    },
+    remove: () => (fileNow || refNow ? closeChatFile('none') : setChatFileTab({ state: 'none' })),
+  };
+  const headLine = phoneOpened ? (
+    <p className="ib-co-opened" data-co-opened="">
+      <span dir="auto">{phoneOpened.name}</span> is open ·{' '}
+      <button type="button" className="ib-co-opened-view" onClick={() => {
+        setPhoneOpened(null);
+        reveal(phoneOpened);
+      }}>View</button>
+    </p>
+  ) : pane.props.headLine;
   const notice = (
     <>
       {pane.props.notice}
@@ -53,25 +246,43 @@ function Screen({ pane, thread, phone, open }: ScreenProps & { pane: ReactElemen
       </CoordinatorBoundary>
     </>
   );
+  const run = pane.props.run;
+  const last = thread.messages.at(-1);
+  const answered = last?.author.kind === 'agent' && !last.coordinator_guest && last.author.session && speakers?.has(last.author.session);
+  const turn = run?.state === 'working' || run?.state === 'starting' ? 'working' : !run && answered ? 'done' : undefined;
   const sketchHeader = (
     <>
       <CoordinatorBoundary retry={CoordinatorHeadPart.retry}>
-        <CoordinatorHeadPart.Part coordinator={coordinator} thread={thread} />
+        <CoordinatorHeadPart.Part {...props} compact={narrow} turn={turn} showList={() => show(null)} sidebar={!!host && !phone} onToast={pane.props.onToast} />
       </CoordinatorBoundary>
       {pane.props.sketchHeader}
     </>
   );
   return (
+    <PassedUpAnswersProvider value={answers}>
     <StatusOnTop.Provider value={onTop}>
-      {cloneElement(pane, { notice, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}${up ? '|coordinator' : ''}`, speakerNames: speakers, tagSeam })}
+      <CoordinatorRecap owner={coordinator.id}>
+        {/* The chat's viewer is in its pane: while its file is in front, the pane keeps its keys though it is covered. */}
+        <PaneScopeContext.Provider value={workerFocus || (covered && !fileNow && !refNow) ? { ...scope, active: false } : scope}>
+          {cloneElement(pane, {
+            notice, headLine, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}|coordinator|${narrow}`, speakerNames: speakers, tagSeam,
+            coordinatorChat: true, onPaneFocus: () => { setWorkerFocus(false); setShowSide(false); },
+            questionsExtra,
+            landing: landingAsk ? { messageId: landingAsk, questionKey: null, terms: [] } : pane.props.landing,
+            onLanded: landingAsk ? () => setAskMessage(null) : pane.props.onLanded,
+            covered: covered || pane.props.covered, parked: covered || pane.props.parked,
+          })}
+        </PaneScopeContext.Provider>
+      </CoordinatorRecap>
       <CoordinatorBoundary retry={CoordinatorSidePart.retry}>
-        <CoordinatorSidePart.Part {...props} />
+        <CoordinatorSidePart.Part key={coordinator.id} {...props} host={host} target={target} show={show} compact={narrow} visible={!narrow || showSide} obscured={pane.props.parked || pane.props.covered}
+          chatFile={chatFile} wide={wide} onWide={() => setWideTabs(!wide)} onJumpToAsk={jumpToAsk} onCompact={setCompact} onBack={back} workerFocus={workerFocus && scope.active} onWorkerFocus={setWorkerFocus} openOutside={open} />
       </CoordinatorBoundary>
     </StatusOnTop.Provider>
+    </PassedUpAnswersProvider>
   );
 }
 
-/** The pane, as a coordinator's screen when its thread is a coordinator's chat (and the switch is on). */
 export function withCoordinator(props: ScreenProps, pane: ReactElement<PaneProps>): ReactElement {
   return <Screen {...props} pane={pane} />;
 }

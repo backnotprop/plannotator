@@ -290,7 +290,7 @@ export const FullViewBar = forwardRef<FullViewBarHandle, FullViewBarProps>(funct
           data-full-view-handle=""
         >
           <span className="ib-fvhandle-arrows">
-            <Icon name="chevsU" size={phone ? 18 : 14} />
+            <Icon name="chevU" size={phone ? 18 : 14} />
             {props.commentDraft && <span className="ib-fvhandle-cdot" aria-hidden="true" data-full-view-comment-dot="" />}
           </span>
           {props.draft && <span className="ib-fvhandle-w">Draft</span>}
@@ -421,7 +421,7 @@ export const FullViewBar = forwardRef<FullViewBarHandle, FullViewBarProps>(funct
             aria-description={props.chord ? `Shortcut: ${formatShortcutBindingText(props.chord)}` : undefined}
             data-full-view-hide="hide"
           >
-            <Icon name="chevsR" size={iconSize} />
+            <Icon name="chevR" size={iconSize} />
           </button>
         </Tip>
       </div>

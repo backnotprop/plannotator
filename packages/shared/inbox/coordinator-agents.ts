@@ -22,3 +22,11 @@ export const isCoordinatorStartAgent = (agent: string): agent is (typeof COORDIN
  * COORDINATOR_WHEN_OFFERED that `offered` says New message offers now. With none offered: COORDINATOR_START_AGENTS.
  */
 export const coordinatorStartAgents = (offered: (agent: string) => boolean): string[] => [...COORDINATOR_START_AGENTS, ...COORDINATOR_WHEN_OFFERED.filter((agent) => offered(agent))];
+/**
+ * The agent `start` uses with no `--agent`, and the one `person` names: the person's "Starts new threads with" when
+ * it can be started now, else the chat's own agent ("The chat's agent") when it can, else none.
+ */
+export const coordinatorStartsWithNow = (startsWith: string | null, chatHost: string | null, offered: (agent: string) => boolean): string | null => {
+  const startable = coordinatorStartAgents(offered);
+  return [startsWith, chatHost].find((agent): agent is string => !!agent && startable.includes(agent)) ?? null;
+};

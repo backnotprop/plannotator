@@ -9,7 +9,7 @@
  *   started, and its own session: never a session the person started later in the thread with a reply. Once they did
  *   (it is the thread's newest launch), the thread is theirs: both refused (`person_took_over`).
  * - `stop` is the run line's Stop, read on the line as not the person's ("<agent> stopped. Your reply starts it
- *   again."). The thread stays. The launch record keeps it over an Inbox restart, as not the person's, so a reply that
+ *   again."). One whose last turn ended in an error is stopped too: its session is still open. The thread stays. The launch record keeps it over an Inbox restart, as not the person's, so a reply that
  *   was waiting at the stop does not start the agent again by itself.
  * - `restart` starts the same session again, never a new one: a stopped one by the coordinator's note to that session,
  *   as the person's reply does (the coordinator's words, or `RESTART_WORDS`; a tell, counted as one); a failed start, a
@@ -21,6 +21,7 @@
  */
 import type { InboxRun } from "@plannotator/core/inbox-types";
 import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
+import { coordinatorRunFailed } from "@plannotator/shared/inbox/coordinator-watch";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 
 /**
@@ -58,6 +59,11 @@ export function agentStopped(newest: ReturnType<CoordinatorLaunches["run"]>): bo
   return newest?.run?.state === "stopped";
 }
 
+/** The thread's agent failed now (its start, its clone, its last turn, or its CLI is gone): the list's `failed_threads`. */
+export function agentFailed(newest: ReturnType<CoordinatorLaunches["run"]>): boolean {
+  return coordinatorRunFailed(newest?.run);
+}
+
 export interface CoordinatorStopDeps {
   launches: CoordinatorLaunches;
   /** The coordinator's live entry for the thread (else `thread_not_managed`). */
@@ -84,8 +90,10 @@ export function createCoordinatorStop(deps: CoordinatorStopDeps) {
   };
 
   const stop = async (c: InboxCoordinator, threadId: string) => {
-    const { run } = started(c, threadId);
-    if (run && !RUNNING.has(run.state)) {
+    const { run, to } = started(c, threadId);
+    // A last turn that failed leaves its session open: stopping it ends that process, so a restart goes on in a new one.
+    const failedTurn = run?.state === "failed" && run.turn_error === true && !!to;
+    if (run && !RUNNING.has(run.state) && !failedTurn) {
       return { text: `The agent of ${threadId} is not running (${run.state}). Nothing was stopped.`, json: { thread: threadId, stopped: false, run: run.state } };
     }
     const after = await deps.launches.stop(threadId);

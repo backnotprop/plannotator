@@ -509,7 +509,11 @@ test('no snooze: "New since you looked" still opens at the top of the message ab
     await page.goto(`${world.url}/#thread=${t.id}`);
     const divider = page.locator('[data-new-divider]');
     await expect(divider).toHaveText('New since you looked');
-    const { scrollTop, wanted } = await divider.evaluate((el) => ({ scrollTop: el.closest('.ib-pbody')!.scrollTop, wanted: (el.previousElementSibling as HTMLElement).offsetTop - 6 }));
+    // Just past the top line of the message above (threadPlace.ts landingTop): that line stays out of view under the bar.
+    const { scrollTop, wanted } = await divider.evaluate((el) => {
+      const above = el.previousElementSibling as HTMLElement;
+      return { scrollTop: el.closest('.ib-pbody')!.scrollTop, wanted: above.offsetTop + above.clientTop };
+    });
     expect(Math.abs(scrollTop - wanted)).toBeLessThanOrEqual(1);
     await close(page);
   }

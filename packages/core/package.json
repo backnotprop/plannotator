@@ -1,6 +1,6 @@
 {
   "name": "@plannotator/core",
-  "version": "0.25.43",
+  "version": "0.25.44",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
@@ -29,13 +29,13 @@
     "./annotation-threads": "./annotation-threads.ts",
     "./agent-jobs": "./agent-jobs.ts",
     "./agent-switch": "./agent-switch.ts",
-    "./agent-terminal": "./agent-terminal.ts",
     "./browser-paths": "./browser-paths.ts",
     "./code-file": "./code-file.ts",
     "./compress": "./compress.ts",
     "./crypto": "./crypto.ts",
     "./embed-insert": "./embed-insert.ts",
     "./html-embed": "./html-embed.ts",
+    "./html-diff": "./html-diff.ts",
     "./external-annotation": "./external-annotation.ts",
     "./extract-code-paths": "./extract-code-paths.ts",
     "./favicon": "./favicon.ts",
@@ -79,6 +79,7 @@
     "./inbox-link-through": "./inbox-link-through.ts",
     "./inbox-answers": "./inbox-answers.ts",
     "./inbox-cloud": "./inbox-cloud.ts",
+    "./inbox-cloud-accounts": "./inbox-cloud-accounts.ts",
     "./inbox-personal-agents": "./inbox-personal-agents.ts",
     "./inbox-hermes": "./inbox-hermes.ts",
     "./inbox-project-labels": "./inbox-project-labels.ts",
@@ -98,6 +99,9 @@
     "./inbox-thread-mention": "./inbox-thread-mention.ts",
     "./inbox-delivery-line": "./inbox-delivery-line.ts",
     "./inbox-run-line": "./inbox-run-line.ts",
+    "./inbox-waiting": "./inbox-waiting.ts",
+    "./inbox-run-steps": "./inbox-run-steps.ts",
+    "./inbox-run-step-words": "./inbox-run-step-words.ts",
     "./inbox-scheduled": "./inbox-scheduled.ts",
     "./inbox-scheduled-types": "./inbox-scheduled-types.ts",
     "./inbox-scheduled-words": "./inbox-scheduled-words.ts",
@@ -116,8 +120,6 @@
     "./inbox-html-blocks": "./inbox-html-blocks.ts",
     "./inbox-list-delta": "./inbox-list-delta.ts",
     "./shape": "./shape.ts",
-    "./plans": "./plans.ts",
-    "./space-share": "./space-share.ts",
     "./create-routine-skill": "./create-routine-skill.ts",
     "./inbox-skills-compose": "./inbox-skills-compose.ts",
     "./skill-references-render": "./skill-references-render.ts",
@@ -165,7 +167,8 @@
     "prepack": "bun run --cwd ../.. build:viewer-pin"
   },
   "dependencies": {
-    "croner": "11.0.0"
+    "croner": "11.0.0",
+    "diff": "^8.0.4"
   },
   "devDependencies": {
     "typescript": "~5.8.2"

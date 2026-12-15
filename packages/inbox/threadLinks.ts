@@ -276,6 +276,7 @@ const NOT_OWNERS: Record<ForgePlatform, ReadonlySet<string>> = {
   github: new Set(['about', 'apps', 'codespaces', 'collections', 'contact', 'customer-stories', 'enterprise', 'explore', 'features', 'issues', 'join', 'login', 'marketplace', 'new', 'notifications', 'orgs', 'pricing', 'pulls', 'readme', 'search', 'security', 'settings', 'sponsors', 'stars', 'topics', 'trending', 'users', 'watching']),
   gitlab: new Set(['admin', 'dashboard', 'explore', 'groups', 'help', 'projects', 'search', 'users']),
   bitbucket: new Set(['account', 'blog', 'dashboard', 'product', 'repo', 'site', 'snippets', 'socialauth', 'support', 'workspace']),
+  forgejo: new Set(['admin', 'api', 'explore', 'issues', 'milestones', 'notifications', 'org', 'pulls', 'repo', 'user']),
 };
 
 /** Readable, and never a way to turn text around (a bidi override written into a url). */

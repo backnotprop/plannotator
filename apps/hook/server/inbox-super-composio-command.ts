@@ -1,8 +1,8 @@
 /**
- * `plannotator inbox composio <run> list [--search "<words>"]`
+ * `plannotator inbox composio <run> list [--app <app>] [--search "<words>"]`
  * `plannotator inbox composio <run> run <TOOL_SLUG> ['<json arguments>']`
  *
- * A scheduled watch's agent uses its app's tools through the Inbox (`POST /api/inbox/super/watch/composio`,
+ * A super thread's agent (a scheduled watch's, or the one reading a curated event) uses the connected apps' tools through the Inbox (`POST /api/inbox/super/watch/composio`,
  * packages/server/inbox-super-watch-tools.ts): the Inbox holds the Composio key and runs the tool on the person's own
  * connection. Told only in the watch's own words, never in `plannotator inbox --help`. Inert while `experimental.super`
  * is off.
@@ -17,14 +17,14 @@ const REQUEST_TIMEOUT_MS = 60_000;
 
 export const INBOX_SUPER_COMPOSIO_USAGE = [
   "Usage:",
-  '  plannotator inbox composio <run> list [--search "<words>"]',
+  '  plannotator inbox composio <run> list [--app <app>] [--search "<words>"]',
   "  plannotator inbox composio <run> run <TOOL_SLUG> ['<json arguments>']",
   "",
-  "A scheduled watch's app tools, run by the Inbox on the person's own connection. Only tools that look.",
+  "The connected apps' tools, run by the Inbox on the person's own connection. Only tools that look.",
 ].join("\n");
 
 export type ParsedSuperComposioCommand =
-  | { ok: true; body: { run: string; action: "list"; search?: string } }
+  | { ok: true; body: { run: string; action: "list"; search?: string; app?: string } }
   | { ok: true; body: { run: string; action: "run"; tool: string; arguments: Record<string, unknown> } }
   | { ok: false; error: string };
 
@@ -32,18 +32,16 @@ export function parseSuperComposioCommand(argv: readonly string[]): ParsedSuperC
   const [run, action, ...rest] = argv;
   if (!run || run.startsWith("-")) return { ok: false, error: "Expected the check's id: plannotator inbox composio <run> list" };
   if (action === "list") {
-    let search: string | undefined;
+    const flags: { search?: string; app?: string } = {};
     for (let i = 0; i < rest.length; i++) {
       const arg = rest[i]!;
-      if (arg === "--search" || arg.startsWith("--search=")) {
-        const value = arg === "--search" ? rest[++i] : arg.slice("--search=".length);
-        if (value === undefined || !value.trim()) return { ok: false, error: "--search requires words." };
-        search = value.trim();
-        continue;
-      }
-      return { ok: false, error: `Unexpected argument: ${arg}` };
+      const flag = (["search", "app"] as const).find((f) => arg === `--${f}` || arg.startsWith(`--${f}=`));
+      if (!flag) return { ok: false, error: `Unexpected argument: ${arg}` };
+      const value = arg === `--${flag}` ? rest[++i] : arg.slice(`--${flag}=`.length);
+      if (value === undefined || !value.trim()) return { ok: false, error: flag === "search" ? "--search requires words." : "--app requires an app." };
+      flags[flag] = value.trim();
     }
-    return { ok: true, body: { run: run.trim(), action: "list", ...(search ? { search } : {}) } };
+    return { ok: true, body: { run: run.trim(), action: "list", ...flags } };
   }
   if (action === "run") {
     const [tool, json, extra] = rest;

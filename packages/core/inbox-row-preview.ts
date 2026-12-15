@@ -13,7 +13,7 @@
  * Pure, and bounded: the text is cut at a word near `INBOX_ROW_PREVIEW_MAX` characters, whatever the body's size.
  */
 
-import { answerWords, carriesSendSections, cleanInline, cutAtWord, firstWords, replyWords, SENT_COMMENTS } from './inbox-folding';
+import { answerWords, carriesSendSections, cleanInline, cutAtWord, firstWords, joinAnswers, replyWords, SENT_COMMENTS } from './inbox-folding';
 import type { InboxMessage, InboxQuestion } from './inbox-types';
 import { skillReactionText } from './inbox-skill-reaction';
 import { inboxPlanDidWords, parseInboxPlanBlock } from './inbox-plan-block';
@@ -74,8 +74,10 @@ export function inboxRowPreview(input: InboxRowPreviewInput): string | null {
     if (words) return cut(`You: ${words}`);
     const answers = (input.answered ?? []).filter((q) => q.answer !== null && q.kind !== 'action');
     const picked = answers.filter((q) => q.answer!.skipped !== true);
-    if (picked.length > 0) return cut(`You answered: ${picked.map((q) => answerWords(q.answer!)).join('; ')}`);
-    if (answers.length > 0) return `You skipped ${answers.length} ${answers.length === 1 ? 'question' : 'questions'}`;
+    // A note-only answer reads as its note, the sent reply's "Note: …" (no empty part between the semicolons).
+    const said = picked.map((q) => answerWords(q.answer!) || (q.answer!.note?.trim() ? `Note: ${q.answer!.note.trim()}` : '')).filter(Boolean);
+    if (said.length > 0) return cut(`You answered: ${joinAnswers(said)}`);
+    if (answers.length > 0 && picked.length === 0) return `You skipped ${answers.length} ${answers.length === 1 ? 'question' : 'questions'}`;
     // Only comments: they are the person's words (the Last sent view reads them the same way, inbox-last-sent.ts).
     const commented = firstWords((input.comments?.() ?? []).join('\n\n'), INBOX_ROW_PREVIEW_MAX, INBOX_ROW_PREVIEW_MAX * 2);
     if (commented) return cut(`You: ${commented}`);

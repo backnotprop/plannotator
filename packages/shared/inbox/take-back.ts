@@ -1,6 +1,6 @@
 import { withoutInboxActionsSection } from "@plannotator/core/inbox-actions";
 import { splitInboxReplyBody } from "@plannotator/core/inbox-questions";
-import { inboxSavedResume, isInboxNote, type InboxMessage, type InboxQuestionRecord } from "@plannotator/core/inbox-types";
+import { inboxSavedResume, isInboxCoordinatorPick, isInboxNote, type InboxMessage, type InboxQuestionRecord } from "@plannotator/core/inbox-types";
 
 export interface InboxHolder {
   by: "delivered" | "read" | "handed" | "handing";
@@ -93,10 +93,14 @@ export function inboxSentLinkBefore(index: InboxSentBefore, record: InboxQuestio
  * holding the sent card answers again from this one. `earlier`: the Send before it (`inboxSentLinkBefore`), whose
  * answer the agent may have: the record names it again, as it did before the taken-back Send. The same record a
  * take-back writes and a start reads for a record still naming a taken-back reply (the process stopped between the
- * two writes).
+ * two writes). The person's coordinator's answer is not kept: the question is open again.
  */
 export function inboxUnsentRecord(record: InboxQuestionRecord, earlier: InboxSentLink = NOT_SENT): InboxQuestionRecord {
   const skippedByReply = record.answer?.skipped === true && record.answer.by_reply === true;
+  // A card skip (closed with no reply) the reply only carried: closed and untold again, so the next Send carries it.
+  if (record.answer?.skipped && !skippedByReply && earlier.sent_reply_id === null && earlier.sent_revision === record.revision) {
+    return { ...record, revision: record.revision + 1, sent_revision: record.revision + 1, sent_reply_id: null };
+  }
   // A mark the timer sent (the phone door, an older window) waits in the draft now, as a staged mark does: the timer
   // (`settleActions`) never sends it again, only the person's next Send.
   const timed = record.action_result?.by === "person" && !record.action_result.staged;
@@ -107,7 +111,9 @@ export function inboxUnsentRecord(record: InboxQuestionRecord, earlier: InboxSen
     revision: record.revision + 1,
     sent_revision: earlier.sent_revision,
     sent_reply_id: earlier.sent_reply_id,
-    ...(skippedByReply ? { answer: null, picked_by: null, picked_at: null } : {}),
+    // A skip the reply made, or the person's coordinator's answer (`isInboxCoordinatorPick`): taking it back opens the
+    // question again, so neither stands as the person's pick nor holds the coordinator's.
+    ...(skippedByReply || isInboxCoordinatorPick(record.picked_by) ? { answer: null, picked_by: null, picked_at: null } : {}),
     ...(timed ? { action_result: { ...record.action_result!, staged: true } } : {}),
     ...(told ? { dont_ask: { ...record.dont_ask!, reply_id: null } } : {}),
   };

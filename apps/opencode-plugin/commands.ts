@@ -455,7 +455,6 @@ export async function handleAnnotateCommand(
   let isFolder = false;
   let sourceInfo: string | undefined;
   let sourceConverted = false;
-  const agentCwd = directory || process.cwd();
 
   // --- URL annotation ---
   const isUrl = !bundleFiles && /^https?:\/\//i.test(filePath);
@@ -481,7 +480,7 @@ export async function handleAnnotateCommand(
     absolutePath = filePath;
     sourceInfo = filePath;
   } else {
-    const projectRoot = agentCwd;
+    const projectRoot = directory || process.cwd();
     const resolvedArg = resolveUserPath(filePath, projectRoot);
 
     try {
@@ -572,7 +571,6 @@ export async function handleAnnotateCommand(
     pasteApiUrl: getPasteApiUrl(),
     gate,
     approvalNotesSupported: Boolean(sessionId),
-    agentCwd,
     htmlContent,
     onReady: async (url, isRemote, port) => {
       // announce: false. The embedded runtime shares stderr with OpenCode's

@@ -4,9 +4,10 @@
  *
  * - Urgent news (`coordinatorWakeUrgent`) wakes it: a held thread now needs the person (a question or an action item),
  *   its agent failed, or it stopped by itself (its session ended, crashed or exited: never the person's own Stop on that
- *   thread, and never the coordinator's own stop, which the watch never reads as news). A due reminder wakes it too.
- *   Everything else (progress, a finish, three quiet hours, the person's words in a thread) waits for its next live
- *   moment, as before.
+ *   thread, and never the coordinator's own stop, which the watch never reads as news). So does what looks off in the
+ *   5-minute check (the owner, 2026-12-14): an agent that finished, reported and is idle, or went silent at work. A due
+ *   reminder wakes it too. Everything else (progress, three quiet hours, the person's words in a thread) waits for its
+ *   next live moment, as before.
  * - The chat's own run line (`coordinatorChatWake`) says whether a wake may start it: a session that stopped by itself
  *   or failed is started again (the launch engine's respawn, as a person's reply starts it); the person's own Stop is
  *   theirs and is never undone by the Inbox; an agent CLI gone cannot start; one starting or running needs nothing.
@@ -76,8 +77,8 @@ export type CoordinatorWakeStep =
  * - `chat`: `coordinatorChatWake` of its chat's run line; `run`: that line (for its cause and agent);
  * - `urgent`: the held threads with urgent news it was not told; `due`: its reminders due now;
  * - `woke`: the Inbox's last wake of it, and whether that note still waits untaken (`wokePending`);
- * - `gapLeft`: how long until the watch's pace allows another wake (0: now; the watch's own 15-minute gap, so at most
- *   4 an hour); `target`: its chat has a session to write to; `waiting`: a `wait` of its is open (proof it lives);
+ * - `gapLeft`: how long until the watch's pace allows another wake (0: now; a minute after its last wake, or 15 once
+ *   a wake of its ended session was followed by another end, so a session that keeps ending is woken at most 4 times an hour); `target`: its chat has a session to write to; `waiting`: a `wait` of its is open (proof it lives);
  * - `streak`: its wakes in a row that each ended again with no word from the person (`COORDINATOR_WAKE_CAP` stops them).
  * Never a wake on news it was told: what a wake delivered is `told`, so it is not urgent again.
  */
@@ -126,7 +127,7 @@ export function coordinatorWakeStep(input: {
 
 /** A held thread's state (`coordinatorWatchRead`) that wakes an ended coordinator. */
 export function coordinatorWakeUrgent(state: string, run: Pick<InboxRun, "stopped_by_person"> | null): boolean {
-  if (state === "needs_person" || state === "failed") return true;
+  if (state === "needs_person" || state === "failed" || state === "finished" || state === "reported" || state === "silent") return true;
   // Stopped by itself: the person's own Stop on that thread is theirs, not news that must wake anyone.
   return state === "stopped" && run?.stopped_by_person !== true;
 }

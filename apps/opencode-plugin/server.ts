@@ -46,7 +46,7 @@ import type { SessionBridge } from "@plannotator/ai/session-bridge";
 import { createOpenCodeSessionBridge, markPlanReviewPending } from "./opencode-session-bridge";
 import type { PlanEdit } from "./plan-edits";
 import { getPlanningPrompt } from "./planning-prompt";
-import { openCodeLaunchWatch } from "@plannotator/shared/inbox/opencode-launch";
+import { openCodeLaunchWatch, openCodeWatchFile } from "@plannotator/shared/inbox/opencode-launch";
 import { openCodeInboxOff, openCodeInboxSilent } from "./inbox-off";
 import { readInboxStartOff } from "@plannotator/shared/inbox/session-start-off";
 import { dropInboxDuplicates, findInboxConnection, inboxReminderAlreadyAdded, registerInboxOpenCode2, type InboxToolDomainLike } from "./inbox";
@@ -229,7 +229,7 @@ const serverPlugin = {
           inboxFound = true;
           await registerInboxOpenCode2(ctx.tool as unknown as InboxToolDomainLike, v2, inbox, (sessionID) => resolveRootSession(v2, sessionID), {
             signal: lifetime.signal,
-            launch: openCodeLaunchWatch(process.env),
+            launch: { ...openCodeLaunchWatch(process.env), watchFile: openCodeWatchFile(process.env) },
           });
         }
       } catch (error) {

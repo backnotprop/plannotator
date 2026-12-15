@@ -19,7 +19,8 @@
  * The model's other fields (session labels, tags, agents...) are hashed the
  * same way. A read that also asks `same=1` gets a delta without the fields
  * unchanged since its version, named in `delta.same`, and takes them from the
- * list it holds; without `same=1` every field is sent, as before.
+ * list it holds; without `same=1` every field is sent, as before. A field that is
+ * a record by id (`maps`, the agents past the list's 40) goes entry by entry, as the rows do.
  */
 
 import { randomBytes } from "node:crypto";
@@ -40,13 +41,15 @@ interface Kind {
   rows: Map<string, { hash: number | bigint; at: number }>;
   /** The same for every other field of the model (the labels, the tags, the agents...). */
   fields: Map<string, { hash: number | bigint; at: number }>;
+  /** Each entry of a field that is a record by id; `hash` null: gone since `at`. */
+  maps: Map<string, Map<string, { hash: number | bigint | null; at: number }>>;
 }
 
 /**
  * Fields never left out of a delta (small, and every read moves them), besides the lists of
  * rows the delta carries itself.
  */
-const ALWAYS_SENT = new Set(["serverSession", "cursor", "list_version", "sections", "snoozed", "pins"]);
+const ALWAYS_SENT = new Set(["serverSession", "cursor", "list_version", "sections", "snoozed", "pins", "coordinator_rows"]);
 
 export type InboxListAnswer<M> = (M & { list_version: string }) | (Omit<M, keyof InboxListDeltaModel> & { list_version: string; delta: InboxListDelta });
 
@@ -66,7 +69,7 @@ export function createInboxListVersions(options: { hash?: (text: string) => numb
       kinds.set(key, kind);
       return kind;
     }
-    kind = { id: ++kindIds, from: version + 1, rows: new Map(), fields: new Map() };
+    kind = { id: ++kindIds, from: version + 1, rows: new Map(), fields: new Map(), maps: new Map() };
     kinds.set(key, kind);
     while (kinds.size > MAX_KINDS) kinds.delete(kinds.keys().next().value!);
     return kind;
@@ -85,7 +88,7 @@ export function createInboxListVersions(options: { hash?: (text: string) => numb
    * `model`: the model, or only what changed since `since`. Every answer
    * carries `list_version`, the version to name next time.
    */
-  const answer = <M extends InboxListDeltaModel>(key: string, model: M, since: string | null, options: { same?: boolean } = {}): InboxListAnswer<M> => {
+  const answer = <M extends InboxListDeltaModel>(key: string, model: M, since: string | null, options: { same?: boolean; maps?: readonly string[] } = {}): InboxListAnswer<M> => {
     const kind = kindOf(key);
     const now = ++version;
     const listVersion = `${run}.${kind.id}.${now}`;
@@ -102,6 +105,7 @@ export function createInboxListVersions(options: { hash?: (text: string) => numb
       // again, so no later change is measured from rows the window may hold either way.
       kind.rows.clear();
       kind.fields.clear();
+      kind.maps.clear();
       kind.from = now + 1;
       return { ...model, list_version: listVersion };
     }
@@ -118,9 +122,29 @@ export function createInboxListVersions(options: { hash?: (text: string) => numb
     for (const id of kind.rows.keys()) if (!rows.has(id)) kind.rows.delete(id);
     // Every other field's hash and the version it last changed at, kept on every read (a
     // whole answer too), so the next delta can leave out the ones the window's list already has as they are.
+    const maps: Record<string, string[]> = {};
+    const entries: Record<string, Record<string, unknown>> = {};
+    for (const name of options.maps ?? []) {
+      const value = ((model as Record<string, unknown>)[name] ?? {}) as Record<string, unknown>;
+      let held = kind.maps.get(name);
+      if (!held) kind.maps.set(name, (held = new Map()));
+      maps[name] = [];
+      entries[name] = {};
+      for (const [id, entry] of Object.entries(value)) {
+        const h = hash(JSON.stringify(entry));
+        let was = held.get(id);
+        if (!was || was.hash !== h) held.set(id, (was = { hash: h, at: now }));
+        if (base !== null && was.at > base) entries[name]![id] = entry;
+      }
+      for (const [id, was] of held) {
+        if (Object.hasOwn(value, id)) continue;
+        if (was.hash !== null) held.set(id, { hash: null, at: now });
+        if (base !== null && (was.hash !== null || was.at > base)) maps[name]!.push(id);
+      }
+    }
     const unchanged: string[] = [];
     for (const [name, value] of Object.entries(model)) {
-      if (ALWAYS_SENT.has(name) || value === undefined) continue;
+      if (ALWAYS_SENT.has(name) || name in maps || value === undefined) continue;
       const h = hash(JSON.stringify(value));
       const held = kind.fields.get(name);
       const fresh = !held || held.hash !== h;
@@ -131,11 +155,11 @@ export function createInboxListVersions(options: { hash?: (text: string) => numb
     if (base === null || (changed.length > MIN_CHANGED_FOR_FULL && changed.length > rows.size * MAX_CHANGED_SHARE)) {
       return { ...model, list_version: listVersion };
     }
-    const { sections: _sections, snoozed: _snoozed, pins: _pins, ...rest } = model;
+    const { sections: _sections, snoozed: _snoozed, pins: _pins, coordinator_rows: _coordinatorRows, ...rest } = model;
     // Only for a window that asks (`same`), so an older page never loses a field it reads.
     const same = options.same ? unchanged : [];
     for (const name of same) delete (rest as Record<string, unknown>)[name];
-    return { ...rest, list_version: listVersion, delta: { since: since!, rows: changed, ...inboxListDeltaShape(model), ...(same.length > 0 ? { same } : {}) } } as InboxListAnswer<M>;
+    return { ...rest, ...entries, list_version: listVersion, delta: { since: since!, rows: changed, ...inboxListDeltaShape(model), ...(same.length > 0 ? { same } : {}), ...(options.maps?.length ? { maps } : {}) } } as InboxListAnswer<M>;
   };
 
   return { answer };

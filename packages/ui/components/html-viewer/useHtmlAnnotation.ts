@@ -184,6 +184,7 @@ type BridgeMessage =
   | { type: `${typeof PREFIX}keytype`; key: string }
   | { type: `${typeof PREFIX}mark-click`; id: string }
   | { type: `${typeof PREFIX}unanchored`; ids: string[] }
+  | { type: `${typeof PREFIX}marker-layout`; markers: [string, number, number][]; selected: BridgeRect | null }
   | { type: `${typeof PREFIX}resize`; height: number }
   | { type: `${typeof PREFIX}content-width`; width: number; viewport: number }
   | { type: `${typeof PREFIX}page-scroll-up` }
@@ -303,6 +304,10 @@ export interface UseHtmlAnnotationOptions {
    *  (converted through `frameScale`). Delivered in readOnly mode too.
    *  Absent: ignored. */
   onPageTap?: (clientY: number) => void;
+  /** Where each comment's marker is and the selected comment's box (the
+   *  bridge's `marker-layout`, in the page's own pixels), each time they
+   *  change. Delivered in readOnly mode too. Absent: ignored. */
+  onMarkerLayout?: (markers: [string, number, number][], selected: BridgeRect | null) => void;
   /**
    * The host vouches that the document is, byte for byte, the one every
    * annotation given was made on (`HtmlViewer` `structuralAnchors`). Then an
@@ -599,6 +604,22 @@ export function parseBridgeMessage(value: unknown): BridgeMessage | null {
       }
       return { type: value.type, ids: unanchoredIds };
     }
+    case `${PREFIX}marker-layout`: {
+      // Bounded like the bridge's emission (512 markers, ids of 256 chars);
+      // anything out of contract rejects the whole report.
+      if (!Array.isArray(value.markers) || value.markers.length > 512) return null;
+      const near = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && Math.abs(n) <= 1_000_000;
+      const markers: [string, number, number][] = [];
+      for (const entry of value.markers) {
+        if (!Array.isArray(entry) || entry.length !== 3) return null;
+        const [id, x, y] = entry as unknown[];
+        if (typeof id !== "string" || id.length > 256 || !near(x) || !near(y)) return null;
+        markers.push([id, x, y]);
+      }
+      const selected = value.selected === null ? null : parseBridgeRect(value.selected);
+      if (value.selected !== null && !selected) return null;
+      return { type: value.type, markers, selected };
+    }
     case `${PREFIX}resize`:
       return typeof value.height === "number" && Number.isFinite(value.height)
         ? { type: value.type, height: value.height }
@@ -664,6 +685,7 @@ export function useHtmlAnnotation({
   onContentWidth,
   onPageScrollUp,
   onPageTap,
+  onMarkerLayout,
   structuralAnchors = false,
   anchorSize = false,
 }: UseHtmlAnnotationOptions): Omit<
@@ -796,6 +818,8 @@ export function useHtmlAnnotation({
   onPageScrollUpRef.current = onPageScrollUp;
   const onPageTapRef = useRef(onPageTap);
   onPageTapRef.current = onPageTap;
+  const onMarkerLayoutRef = useRef(onMarkerLayout);
+  onMarkerLayoutRef.current = onMarkerLayout;
   onHostDraftRef.current = onHostDraft;
   // The id of the draft the host holds, so a stale cancel cannot drop a newer one.
   const hostDraftIdRef = useRef<string | null>(null);
@@ -968,6 +992,7 @@ export function useHtmlAnnotation({
         !enabledRef.current
         && type !== `${PREFIX}mark-click`
         && type !== `${PREFIX}unanchored`
+        && type !== `${PREFIX}marker-layout`
         && type !== `${PREFIX}resize`
         && type !== `${PREFIX}content-width`
         // Scrolling and tapping are reading, reported for a host's own controls.
@@ -1271,6 +1296,10 @@ export function useHtmlAnnotation({
 
       if (type === `${PREFIX}unanchored`) {
         onUnanchoredChangeRef.current?.(message.ids);
+      }
+
+      if (type === `${PREFIX}marker-layout`) {
+        onMarkerLayoutRef.current?.(message.markers, message.selected);
       }
 
       if (type === `${PREFIX}resize`) {

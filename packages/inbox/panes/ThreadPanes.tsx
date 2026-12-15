@@ -15,6 +15,8 @@ import { landAfterPaneClose, liveHost, quietDigest, quietHost, sameDigest, withP
 import { createPaneKeeper, PaneDock, PaneKeeperContext } from './paneKeeper';
 import { PaneMenuContext, type PaneMenu } from './PaneMenu';
 import type { WindowPanes } from './useRoutePanes';
+import { VISIT_PANE } from './coordinatorPane';
+import { MAIN_PANE } from './model';
 import { usePublishWindowOutbox } from '../windowOutbox';
 
 export { paneRoute } from './paneHosts';
@@ -57,10 +59,11 @@ function titleOf(host: ThreadPanesHost, thread: string | undefined): string {
  * when what they show changes (paneHosts.ts).
  */
 export function ThreadPanes({ windowPanes, held, host }: ThreadPanesProps) {
-  const { panes, layout } = windowPanes;
+  const { panes, layout, coordinator } = windowPanes;
+  const visiting = panes.active === VISIT_PANE;
   const { route } = host;
   usePublishWindowOutbox(host.outbox);
-  const engine = windowPanes.allowed && !host.phone && !host.stack.thread && !host.fromCard && route.page === 'inbox' && !route.reviews && !route.full && !!layout.root;
+  const engine = !coordinator && windowPanes.allowed && !host.phone && !host.stack.thread && !host.fromCard && route.page === 'inbox' && !route.reviews && !route.full && !!layout.root;
   const roomHidden = useRoomHidden(layout, engine && !host.fileOpen, (ids) => host.showToast(roomShrankToast(ids.flatMap((id) => layout.threads[id] ?? []), host.rowOf)));
   const ids = useMemo(() => L.panesOf(layout.root).map((pane) => pane.id), [layout.root]);
   const shownAlone = (panes.panes.find((entry) => entry.id === panes.active) ?? panes.panes[0]!).id;
@@ -69,8 +72,12 @@ export function ThreadPanes({ windowPanes, held, host }: ThreadPanesProps) {
     () => (!engine ? new Set(ids.filter((id) => id !== shownAlone)) : host.fileOpen ? new Set(ids.filter((id) => id !== layout.active)) : stillAside(roomHidden, ids, layout.active)),
     [engine, host.fileOpen, ids, layout.active, roomHidden, shownAlone],
   );
-  // A pane off the page reads nothing until it is back (paneReads.ts `park`). Without the switch none is.
-  useEffect(() => host.paneReads.park(windowPanes.allowed ? hidden : new Set()), [host.paneReads, hidden, windowPanes.allowed]);
+  // A pane off the page reads nothing until it is back (paneReads.ts `park`).
+  useEffect(() => {
+    const parked = new Set(windowPanes.allowed ? hidden : []);
+    if (visiting) parked.add(MAIN_PANE);
+    host.paneReads.park(parked);
+  }, [host.paneReads, hidden, windowPanes.allowed, visiting]);
   const multi = engine && ids.length - hidden.size > 1;
   const title = useCallback((id: L.PaneId) => titleOf(host, windowPanes.layout.threads[id]), [host, windowPanes]);
   usePaneDrop({ enabled: engine && !host.fileOpen, multi, windowPanes, title, holdSidebar: (columns) => host.holdSidebarIfTight(columns) });
@@ -86,13 +93,14 @@ export function ThreadPanes({ windowPanes, held, host }: ThreadPanesProps) {
     ? panes.panes.map((pane) => pane.thread && <GoneWatch key={pane.id} paneId={pane.id} threadId={pane.thread} restored={windowPanes.restored.has(pane.id)} host={host} recording={keeper.recording} onGone={gone} />)
     : null;
   const view = { windowPanes, held, host, hidden, multi, first: L.firstPane(layout.root) };
-  const tree = useMemoTree(layout.root, hidden);
-  if (!windowPanes.allowed) {
+  const tree = useMemoTree(engine ? layout.root : null, hidden);
+  if (coordinator || !windowPanes.allowed) {
     const pane = panes.panes.find((entry) => entry.id === panes.active) ?? panes.panes[0]!;
     return (
       <>
         {watches}
-        <ThreadSlot key={pane.id} paneId={pane.id} threadId={pane.thread} active held={held} host={host} />
+        {visiting && pane.thread && <ThreadSlot paneId={pane.id} threadId={pane.thread} active held={held} host={host} />}
+        <PrimarySlot id={coordinator ?? pane.thread} active={!visiting} host={host} held={held} />
       </>
     );
   }
@@ -109,6 +117,15 @@ export function ThreadPanes({ windowPanes, held, host }: ThreadPanesProps) {
       </PanesViewContext.Provider>
     </PaneKeeperContext.Provider>
   );
+}
+
+/** The same quiet host and parked lifecycle as a split pane outside the available room. */
+function PrimarySlot({ id, active, host, held }: Pick<ThreadPanesProps, 'host' | 'held'> & { id: string | null; active: boolean }) {
+  const own = active ? host : quietHost(host, id);
+  const ref = useRef(own);
+  ref.current = own;
+  if (!id) return null;
+  return <PaneBody paneId={MAIN_PANE} threadId={id} active={active} shown={active} held={held} hostRef={ref} digest={active ? null : quietDigest(own, MAIN_PANE, id)} />;
 }
 
 /**

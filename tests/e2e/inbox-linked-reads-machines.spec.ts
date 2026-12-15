@@ -163,7 +163,7 @@ const steps = (agent: SimAgent, thread: string, list: { step: string; status: st
 
 const CHECKLIST = (second: 'doing' | 'done') => [
   { step: 'Read the berth schedule', status: 'done' },
-  { step: 'Retry the tide sync', status: second },
+  { step: 'Retry the tide sync with the harbor disconnected and verify the cached readings', status: second },
   { step: 'Write the release note for Charlie Dunn', status: 'todo' },
 ];
 
@@ -304,22 +304,29 @@ test("1. Laptop's checklist on its thread in Studio's window, by Laptop's switch
   await openFromList(page, far.harbor.thread, `thread=${far.harbor.thread}`);
   const button = page.locator('[data-steps-button]');
   await expect(button).toBeVisible({ timeout: 20_000 });
-  // A step in progress: the button's spinner and its count (the pie shows only when none is worked on).
-  await expect(button).toContainText('1/3');
-  await expect(button.locator('[data-step-mark="doing"]')).toHaveCount(1);
+  // A step in progress: the edge line names it.
+  await expect(button).toContainText('Step 2 of 3');
+  await expect(button).toContainText('Retry the tide sync');
   // Read on Laptop, through the forward: Studio's own Steps switch is off.
   expect(requests).toContain(`GET /api/inbox/m/${laptop.id}/threads/${far.harbor.thread}/steps`);
   await button.click();
   const panel = page.locator('[data-steps-panel]');
   await expect(panel.locator('[data-step-status]')).toHaveCount(3);
-  await expect(panel.locator('[data-step-status="doing"]')).toContainText('Retry the tide sync');
+  const active = panel.locator('[data-step-status="doing"] .ib-st-t');
+  await expect(active).toContainText('Retry the tide sync');
+  // The foot is a preview. Opening it must reveal even the end of a long step.
+  const layout = await active.evaluate((el) => ({
+    wraps: el.clientHeight > parseFloat(getComputedStyle(el).lineHeight),
+    fits: el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight,
+  }));
+  expect(layout).toEqual({ wraps: true, fits: true });
   await shoot(page, '01-steps');
   await page.keyboard.press('Escape');
 
   // Laptop's agent moves a step: the open thread's checklist follows with no reload.
   await steps(far.agent, far.harbor.thread, CHECKLIST('done'));
-  await expect(button).toContainText('2/3', { timeout: 20_000 });
-  await expect(button.locator('[data-steps-pie="2/3"]')).toHaveCount(1);
+  await expect(button).toContainText('Step 3 of 3', { timeout: 20_000 });
+  await expect(button).toContainText('Write the release note for Charlie Dunn');
   await button.click();
   await expect(panel.locator('[data-step-status="done"]')).toHaveCount(2);
   await page.keyboard.press('Escape');
@@ -475,7 +482,7 @@ test("6. A phone at 390: Laptop's checklist and its review, the same way", async
     const on = await phone.newPage();
     watch(on);
     await openFromList(on, far.harbor.thread, `thread=${far.harbor.thread}`);
-    await expect(on.locator('[data-steps-button] [data-steps-pie="2/3"]')).toBeVisible({ timeout: 20_000 });
+    await expect(on.locator('[data-steps-button]')).toContainText('Write the release note for Charlie Dunn', { timeout: 20_000 });
     await shoot(on, '07-phone-steps');
     await on.goto(`${studio.url}#thread=${far.review.thread}&guide=${far.review.message}`);
     await expect(pane(on)).toBeVisible({ timeout: 20_000 });

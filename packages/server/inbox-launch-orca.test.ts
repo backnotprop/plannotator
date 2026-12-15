@@ -231,6 +231,19 @@ describe("Start new agents in Orca", () => {
     expect(t.background).toHaveLength(0);
   });
 
+  // Seen in use: 35 projects, some with uploaded icons (data: URLs), made `repo list` 68–900 KB, past the 64 Ki
+  // every other call keeps; the cut JSON read as "Orca didn't list its projects" and the agent started in the background.
+  test("a project list past 64 KB (projects with uploaded icons) is read whole: the chat starts in Orca", async () => {
+    const t = setup();
+    const icon = `data:image/png;base64,${"A".repeat(30_000)}`;
+    const others = Array.from({ length: 5 }, (_, i) => ({ id: `repo-${i + 2}`, displayName: `other-${i}`, path: join(t.root, `other-${i}`), repoIcon: { type: "image", source: "upload", src: icon } }));
+    t.orca!.set({ repos: [...others, { id: "repo-1", displayName: "shop", path: t.shop }] });
+    const root = await t.send("Fix the checkout total.", "claude-code", "Checkout copy");
+    expect(await until("the chat", () => t.store.message(root.id)!.launch!.session_ref)).toBe(FAKE_ORCA_SESSION);
+    expect(adds(t.orca!)).toHaveLength(0);
+    expect(t.background).toHaveLength(0);
+  });
+
   test("a git repository's top is added as a git project", async () => {
     const t = setup();
     mkdirSync(join(t.shop, ".git"));
