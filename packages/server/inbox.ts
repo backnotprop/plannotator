@@ -7005,7 +7005,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return launch.threadRun(c.thread_id)?.run?.state === "stopped" || agent?.state === "ended";
     },
     chat: (c) => ({ thread: store.windowThread(c.thread_id), session: store.threadOwner(c.thread_id)?.session ?? "", former: store.coordinatorFormerAgents(c.thread_id).map((a) => a.session), summary: c.summary ?? null, activity: c.activity ?? [] }),
-    personWroteAt: (c) => Date.parse(store.personLastSent(c.thread_id)?.at ?? "") || null,
+    personWroteAt: (c) => Date.parse(store.personLastSentAt(c.thread_id) ?? "") || null,
+    personWords: (c, from, to) => store.coordinatorPersonWords(c.thread_id, from, to),
+    messageAt: (c, id) => store.messageWrittenAt(c.thread_id, id),
     note: (c, to, body) => !!store.tellAsCoordinator(c.thread_id, { body, to, coordinator_note: { coordinator: c.id, name: coordinatorNoteName(c), host: to.host, kind: "watch" } }),
     // Its session ended: urgent news starts it again through the launch engine's respawn (coordinator-wake.ts).
     chatRun: (c) => launch.threadRun(c.thread_id)?.run ?? null,

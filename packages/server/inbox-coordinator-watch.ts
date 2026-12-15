@@ -38,7 +38,7 @@
 import { isInboxActionReport, isInboxNote, type InboxRun } from "@plannotator/core/inbox-types";
 import type { CoordinatorEvent, InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { coordinatorOfChat, isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
-import { COORDINATOR_ASK_GRACE_MS, coordinatorAskCheck } from "@plannotator/shared/inbox/coordinator-asks";
+import { COORDINATOR_ASK_GRACE_MS, coordinatorAskCheckOf } from "@plannotator/shared/inbox/coordinator-asks";
 import { ageWords, chatPersonOf, listLineOf, personOf, showOf, stateOf, type CoordinatorChatIn, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
 import { COORDINATOR_OFF, COORDINATOR_TOLD_NEW, COORDINATOR_URGENT, coordinatorCrashed, coordinatorCrashRepeats, coordinatorDigestChange, coordinatorEndKey, coordinatorEventsSince, coordinatorMovedAt, coordinatorPersonReplied, coordinatorToldAfterWait, coordinatorToldOf, coordinatorToldStarted, coordinatorWatchNews, coordinatorWatchRead, coordinatorWatchThread, type CoordinatorEventHit } from "@plannotator/shared/inbox/coordinator-watch";
 import { coordinatorAsksLine, coordinatorDigest, coordinatorDurationWords, coordinatorIsoSeconds, coordinatorRecap, coordinatorReminderLine, coordinatorWatchLine, coordinatorWatchNote, type CoordinatorDigestThread } from "@plannotator/shared/inbox/coordinator-watch-words";
@@ -90,10 +90,17 @@ export interface CoordinatorWatchDeps<L = unknown> {
   /** The chat as the commands read it (the person's view). */
   chat: (c: InboxCoordinator) => CoordinatorChatIn;
   /**
-   * When the person last wrote their own words in the chat (store.personLastSent), in ms, or null. A cheap read: the
-   * watch reads the chat (`chat`) for its asks only when the person wrote since its last check. Absent: never.
+   * When the person last sent in the chat (store.personLastSentAt), in ms, or null. A cheap read: the watch reads their
+   * words (`personWords`) only when they wrote since its last check. Absent: never.
    */
   personWroteAt?: (c: InboxCoordinator) => number | null;
+  /**
+   * The person's own words in the chat (`isCoordinatorPersonWords`) written in (from, to] ms, oldest first
+   * (store.coordinatorPersonWords): the asks check's only read of the chat, never the whole of it. Absent: none.
+   */
+  personWords?: (c: InboxCoordinator, from: number, to: number) => readonly string[];
+  /** When a message of the chat was written, in ms, or null (store.messageWrittenAt): an open ask's age. Absent: unknown. */
+  messageAt?: (c: InboxCoordinator, messageId: string) => number | null;
   /** Writes the note in the chat to its agent; false when it could not. */
   note: (c: InboxCoordinator, to: { host: string; session: string }, body: string) => boolean;
   /**
@@ -193,6 +200,14 @@ interface WaitPlace {
 /** One line of news in a look. `urgent`: a live coordinator's at-once note; `wake`: starts one whose session ended. */
 type News = { thread_id: string; line: string; /** Its place in a note: a question first, then a failure, then the rest. */ rank: number; urgent: boolean; wake: boolean; /** How long after the last wake it goes. */ gap: number; /** A crash with nothing done since the last one told. */ repeat: boolean; told: CoordinatorTold; events: CoordinatorEvent[] };
 /** What one look of a coordinator read, for its note, its digest or its wake. */
+/** An asks check's window of the person's messages, (from, to] at the look's time `at`, and those in it no ask points at. */
+interface AskWindow {
+  at: number;
+  from: number;
+  to: number;
+  unlogged: string[];
+}
+
 interface LookParts {
   threads: CoordinatorThreadIn[];
   news: News[];
@@ -244,6 +259,8 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
   const clearTimer = deps.clearTimer ?? ((handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>));
   /** Per coordinator: where the asks line reads the person's messages from (the end of the last window told, or found all logged). */
   const asksTold = new Map<string, number>();
+  /** The last asks check of each coordinator record a look read (`askCheckOf`), with the look's time and window start. */
+  const askChecks = new WeakMap<InboxCoordinator, AskWindow>();
   /** Per coordinator: its last Inbox wake and its last digest (also in the record, `watched`), its last self-wake, where each of its wait filters reads from. */
   const lastWake = new Map<string, number>();
   const lastDigest = new Map<string, number>();
@@ -444,18 +461,32 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     };
   };
 
-  /** The chat's asks at `at`: the person's messages from `asksFrom` to `at` less the grace that no ask points at, and the asks not complete. */
-  const askCheckOf = (c: InboxCoordinator, at: number, chat?: CoordinatorChatIn) => {
+  /**
+   * The check's window at `at`: the person's messages from `asksFrom` to `at` less the grace that no ask points at. Reads
+   * their words in that window only when they wrote since (`wroteSince`), never the whole chat, so a look costs the same
+   * however long the chat or big the Inbox; the open asks are dated only for a note that goes (`asksLineOf`).
+   */
+  const askCheckOf = (c: InboxCoordinator, at: number) => {
     const to = at - COORDINATOR_ASK_GRACE_MS;
-    const check = coordinatorAskCheck({ messages: (chat ?? deps.chat(c)).thread?.messages ?? [], asks: c.asks ?? [], from: asksFrom(c), to, at });
-    return { to, check, line: coordinatorAsksLine(check, ageWords) };
+    const from = asksFrom(c);
+    // One read a look: its reminder and digest reuse the look's check while nothing was told in between.
+    const kept = askChecks.get(c);
+    if (kept && kept.at === at && kept.from === from) return kept;
+    const words = to > from && wroteSince(c) ? (deps.personWords?.(c, from, to) ?? []) : [];
+    const logged = new Set((c.asks ?? []).map((ask) => ask.message_id));
+    const made = { at, from, to, unlogged: words.filter((id) => !logged.has(id)) };
+    askChecks.set(c, made);
+    return made;
   };
+  /** The asks line of a note about to go: the check's messages with no ask, and the open asks dated by their messages (read only now). */
+  const asksLineOf = (c: InboxCoordinator, asks: AskWindow) =>
+    coordinatorAsksLine(coordinatorAskCheckOf({ words: asks.unlogged, asks: c.asks ?? [], askedAt: (id) => deps.messageAt?.(c, id) ?? null, at: asks.at }), ageWords);
   /** A note that carried the asks line was written: the messages it named are told, so the next check starts after them. */
-  const toldAsks = (c: InboxCoordinator, asks: { to: number; check: { unlogged: readonly string[] } }) => {
-    if (asks.check.unlogged.length > 0 && asks.to > asksFrom(c)) asksTold.set(c.id, asks.to);
+  const toldAsks = (c: InboxCoordinator, asks: AskWindow) => {
+    if (asks.unlogged.length > 0 && asks.to > asksFrom(c)) asksTold.set(c.id, asks.to);
   };
   /** Due reminders' lines, then the asks line when there is one. */
-  const reminderNote = (due: readonly { line: string }[], asks: { line: string | null }) => [...due.map((d) => d.line), ...(asks.line ? [asks.line] : [])].join("\n");
+  const reminderNote = (due: readonly { line: string }[], line: string | null) => [...due.map((d) => d.line), ...(line ? [line] : [])].join("\n");
 
   /** The reminders of `c` due now, each with what fired it; one on a thread it no longer holds says it was dropped. */
   const dueReminders = (c: InboxCoordinator, threads: CoordinatorThreadIn[], at: number, eventsOf: EventsOf) => {
@@ -642,8 +673,9 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     // The person's words since the last check that no ask points at: a check goes for them alone (the person, 2026-12-15:
     // the coordinator should "get reminders if it needs them"). The chat is read only when they wrote since.
     const asked = wroteSince(c) ? askCheckOf(c, at) : null;
-    if (asked && asked.check.unlogged.length === 0 && asked.to > asksFrom(c)) asksTold.set(c.id, asked.to);
-    const unlogged = asked?.check.unlogged.length ?? 0;
+    if (asked && asked.unlogged.length === 0 && asked.to > asksFrom(c)) asksTold.set(c.id, asked.to);
+    // Messages with no ask that no note has named yet: a reminder that carried them told them, so no digest goes for them.
+    const asksOwed = () => !!asked && asked.unlogged.length > 0 && asked.to > asksFrom(c);
     const parts: LookParts = { threads, news, due, changes, wases, readOf, eventsOf };
     // The person's Restart: everything that waits goes now.
     if (force) return target ? wake(c, at, target, parts, true) : 0;
@@ -695,14 +727,14 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       else {
         lastSelf.set(c.id, at);
         const asks = askCheckOf(c, at);
-        if (deps.note(c, target, reminderNote(due, asks))) {
+        if (deps.note(c, target, reminderNote(due, asksLineOf(c, asks)))) {
           deps.coordinators.forgetReminders(c.id, due.map((d) => d.id));
           toldAsks(c, asks);
           written += 1;
         } else deps.log(`[coordinator watch] a reminder for ${c.id} could not be written; tried again in a minute`);
       }
     }
-    if (news.length === 0 && changes.size === 0 && unlogged === 0) return written;
+    if (news.length === 0 && changes.size === 0 && !asksOwed()) return written;
     const last = kept(c, lastWake.get(c.id), "wake_at");
     const gap = Math.min(COORDINATOR_WATCH_GAP_MS, ...news.map((n) => n.gap));
     // A digest shows every thread, so it waits for those not back yet.
@@ -731,14 +763,14 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
   const digest = (c: InboxCoordinator, at: number, target: { host: string; session: string }, { threads, changes, wases, readOf, eventsOf }: LookParts): boolean => {
     const chat = deps.chat(c);
     const lastHere = Date.parse(chatPersonOf(chat).last_here ?? "");
-    const asks = askCheckOf(c, at, chat);
+    const asks = askCheckOf(c, at);
     const body = coordinatorDigest({
       threads: threads.map((t) => digestThread(t, chat, changes.get(t.entry.thread_id) ?? null, at)),
       since: clock(kept(c, lastDigest.get(c.id), "digest_at") ?? (Date.parse(c.created_at) || at), at),
       last_here: Number.isFinite(lastHere) ? ageWords(at - lastHere) : null,
       // The changed threads that moved since the person was last in the chat.
       unseen: Number.isFinite(lastHere) ? threads.filter((t) => changes.has(t.entry.thread_id) && coordinatorMovedAt(t) > lastHere).length : 0,
-      asks: asks.line,
+      asks: asksLineOf(c, asks),
     });
     if (!deps.note(c, target, body)) {
       deps.log(`[coordinator watch] a digest for ${c.id} could not be written; tried again at its next time`);
@@ -776,7 +808,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     if (due.length) {
       lastSelf.set(c.id, at);
       const asks = askCheckOf(c, at);
-      if (deps.note(c, target, reminderNote(due, asks))) {
+      if (deps.note(c, target, reminderNote(due, asksLineOf(c, asks)))) {
         deps.coordinators.forgetReminders(c.id, due.map((d) => d.id));
         toldAsks(c, asks);
         written += 1;
