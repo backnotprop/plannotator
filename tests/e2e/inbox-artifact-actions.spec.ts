@@ -86,6 +86,8 @@ const RELEASE_PAGE = [
   '<script>',
   "document.getElementById('b').addEventListener('pointerup', function () { document.getElementById('f').requestSubmit(); });",
   "document.getElementById('r').addEventListener('change', function (e) { plannotator.send('range', e.target.value); });",
+  // One letter per action that landed, so a test can wait for each gesture before the next.
+  "addEventListener('plannotator-ack', function (e) { document.getElementById('out').textContent += e.detail.ok ? 'Y' : 'N'; });",
   '</script>',
 ].join('\n');
 
@@ -338,15 +340,19 @@ test('a tap whose release the page already sent from is one action; a second tap
       await cdp.send('Input.synthesizeTapGesture', { x: box.x + box.width / 2, y: box.y + box.height / 2, gestureSourceType: 'touch' });
     };
     // Each tap on #b: its release submits the form (one action); the click that follows the tap is that same gesture.
+    const out = frame.locator('#out');
     await tap('#b');
-    await page.waitForTimeout(400);
+    await expect(out).toHaveText('script tried: -Y');
     await tap('#b');
+    await expect(out).toHaveText('script tried: -YY');
     // Two buttons tapped one right after the other: two actions.
     await tap('#c');
     await tap('#d');
+    await expect(out).toHaveText('script tried: -YYYY');
     // A click made by the keyboard after a tap's spent release: its own action.
     await frame.locator('#b').focus();
     await page.keyboard.press(' ');
+    await expect(out).toHaveText('script tried: -YYYYY');
     const expected = ['released', 'released', 'c', 'd', 'tap'];
     if (browserName === 'chromium') {
       // A range dragged by touch still sends (Playwright has no touch drag; Chromium's own input does).
