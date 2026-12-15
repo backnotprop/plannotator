@@ -173,6 +173,8 @@ export interface PeerLinkOptions {
   onReread?: (event: PeerRereadEvent) => void;
   /** A canvas of one of its threads changed (`canvas`), or it asks a window to draw for its agent (`canvas-job`). */
   onCanvas?: (event: "canvas" | "canvas-job", data: Record<string, unknown>) => void;
+  /** A launched agent's steps there, for a launch this Inbox asked it to watch (inbox-machine-run-steps.ts). */
+  onRunSteps?: (data: Record<string, unknown>) => void;
   /** Its Board was read again (`cards`): the windows read the merged Board. */
   onCards?: () => void;
   /**
@@ -192,6 +194,8 @@ export interface PeerLinkOptions {
   onDraftsKept?: () => void;
   /** Grid is on here (experimental): only then does this Inbox ask that machine for Grid's fields and looks. */
   gridOn?: () => boolean;
+  /** The `coordinator` switch is on here: its Threads panel draws that machine's rows with Grid's fields (the step counts), so the list asks for them, Grid on or off. */
+  coordinatorOn?: () => boolean;
   /** The canvas is on here (Settings → Capabilities): only then does this Inbox ask that machine for its canvas frames and drawing jobs. */
   canvasOn?: () => boolean;
   /** Where a link problem nobody sees in the window is written (the Inbox's stderr, as its other link lines). */
@@ -358,8 +362,8 @@ export class PeerLink {
   }
 
   /**
-   * Grid was turned on or off here: its list is read again with or without Grid's fields, and its stream asks again
-   * with or without `grid-seen` (a quiet redial: the line stays online).
+   * Grid (or the coordinator) was turned on or off here: its list is read again with or without Grid's fields, and its
+   * stream asks again with or without `grid-seen` (a quiet redial: the line stays online).
    */
   gridChanged(): void {
     void this.refreshList();
@@ -467,7 +471,9 @@ export class PeerLink {
       // Inbox ignores the ask). Only while the canvas is on here: off, no window here could draw for its agents, and
       // that machine would wait out each job for an answer that never comes.
       const canvasOn = this.options.canvasOn?.() === true;
-      const asks = [...PEER_REREAD_EVENTS.filter((event) => event !== "grid-seen" || gridOn), "deliveries", "drafts", ...(canvasOn ? ["canvas"] : [])].map((event) => `${event}=1`).join("&");
+      // `run-steps`: its launched agents' steps, only those this Inbox names (`launch/steps-watch`; none until it does).
+      // An older Inbox ignores the ask.
+      const asks = [...PEER_REREAD_EVENTS.filter((event) => event !== "grid-seen" || gridOn), "deliveries", "drafts", "run-steps", ...(canvasOn ? ["canvas"] : [])].map((event) => `${event}=1`).join("&");
       response = await this.options.transport.events(headers, this.cursor === null ? `?${asks}` : `?cursor=${this.cursor}&${asks}`, abort.signal);
     } catch (error) {
       if (this.stream === abort) this.stream = null;
@@ -548,6 +554,9 @@ export class PeerLink {
             // A canvas there changed, or it asks a window to draw for its agent: the windows here hear it, said to be its.
             const data = JSON.parse(parsed.data) as Json;
             if (data && typeof data === "object" && !Array.isArray(data)) this.options.onCanvas?.(parsed.event, data);
+          } else if (parsed.event === "run-steps") {
+            const data = JSON.parse(parsed.data) as Json;
+            if (data && typeof data === "object" && !Array.isArray(data)) this.options.onRunSteps?.(data);
           }
         }
       }
@@ -582,8 +591,9 @@ export class PeerLink {
         accepted = false;
         const asked = ++this.listAsked;
         try {
-          // `grid=1` only while Grid is on here: that machine adds Grid's fields to its rows only then.
-          const response = await this.options.transport.request("threads", this.options.gridOn?.() === true ? "?grid=1" : "", { method: "GET", headers: this.auth(), signal: AbortSignal.timeout(this.t.requestMs) });
+          // `grid=1` only while Grid or the coordinator is on here: that machine adds Grid's fields to its rows only then.
+          const gridFields = this.options.gridOn?.() === true || this.options.coordinatorOn?.() === true;
+          const response = await this.options.transport.request("threads", gridFields ? "?grid=1" : "", { method: "GET", headers: this.auth(), signal: AbortSignal.timeout(this.t.requestMs) });
           if (!response.ok) {
             void response.body?.cancel().catch(() => {});
             continue;

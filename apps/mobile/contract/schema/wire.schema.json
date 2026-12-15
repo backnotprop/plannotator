@@ -623,6 +623,10 @@
           "type": "boolean",
           "const": true
         },
+        "skip_now": {
+          "type": "boolean",
+          "const": true
+        },
         "idempotency_key": {
           "type": "string"
         }

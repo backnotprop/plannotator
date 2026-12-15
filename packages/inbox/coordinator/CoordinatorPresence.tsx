@@ -154,19 +154,14 @@ export function CoordinatorPresence({ coordinator, thread, lines, onOpen, phone 
   );
 }
 
-export function CoordinatorTitle({ coordinator, thread, onRecap }: { coordinator: InboxCoordinator; thread: InboxThread; onRecap?: () => void }) {
+export function CoordinatorTitle({ coordinator, thread }: { coordinator: InboxCoordinator; thread: InboxThread }) {
   const now = useMinuteClock();
   const name = coordinatorName(coordinator, thread);
-  const identity = (
-    <>
+  // Its least room on a phone (headFit.ts): the face and about eight letters, so a 360 px bar keeps every button.
+  return (
+    <div className="ib-co-head" data-co-head="" data-fit-subject="100">
       <CoordinatorFace chat={coordinator.thread_id} host={chatAgentHost(coordinator, thread.messages[0])} name={name} size={30} checking={checkingNow(coordinator, now)} status />
       <span className="ib-co-head-name" dir="auto">{name}</span>
-    </>
+    </div>
   );
-  if (onRecap) return (
-    <button type="button" className="ib-co-head" data-co-head="" data-fit-subject="128" aria-label={`Recap for ${name}`} aria-haspopup="dialog" onClick={onRecap}>
-      {identity}<Icon name="chevD" size={12} />
-    </button>
-  );
-  return <div className="ib-co-head" data-co-head="" data-fit-subject="">{identity}</div>;
 }
