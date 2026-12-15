@@ -35,7 +35,7 @@ export function SuperRunsHere({ machine }: { machine: string | null }) {
   if (computers.length === 0) return null;
   const home: RoutineHome = machine ? { id: machine, name: superComputerName(machine) } : { id: null, name: THIS_COMPUTER };
   return (
-    <p className="sp-hd" data-super-runs-here={machine ?? ''}>
+    <p className="sp-conn" data-super-runs-here={machine ?? ''}>
       <RunsOn home={home} homes={[home]} onPick={null} />
     </p>
   );
