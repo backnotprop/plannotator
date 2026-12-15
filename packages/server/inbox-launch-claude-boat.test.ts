@@ -260,3 +260,16 @@ test("a process started again on the session asks its own card, though its reque
   expect(cards.map((m) => m.questions[0]!.state)).toEqual(["sent", "sent"]);
   expect(threadOf(w, first.id).at(-1)!.body).toEndWith("[Bash ran]");
 }, 60_000);
+
+test("its own question and plan dialogs, which no one can open there, send it to the Inbox at once; its Inbox tools never ask", async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push });
+  w.set({ prompts: [{ tool_name: "AskUserQuestion", tool_input: { questions: [] } }, { tool_name: "ExitPlanMode", tool_input: { plan: "1. Tidy" } }] });
+  const first = w.begin();
+  await answered(w, first.id, 1);
+  expect(threadOf(w, first.id).at(-1)!.body).toEndWith("[AskUserQuestion denied, ExitPlanMode denied]");
+  const said = w.stream.inputs().filter((line) => line.type === "control_response").map((line) => line.response.response.message);
+  expect(said).toHaveLength(2);
+  for (const message of said) expect(message).toContain("send_message");
+  const argv = w.stream.starts()[0]!.argv;
+  expect(JSON.parse(argv[argv.indexOf("--settings") + 1]!).permissions.allow).toContain("mcp__plannotator");
+}, 60_000);

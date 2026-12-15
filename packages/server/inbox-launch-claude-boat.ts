@@ -38,7 +38,6 @@ import {
 } from "@plannotator/core/inbox-permission";
 import { launchChoiceArgs } from "@plannotator/core/inbox-launch-choice";
 import type { InboxLaunchRecord, InboxMessage } from "@plannotator/core/inbox-types";
-import { INBOX_TOOL_NAME } from "@plannotator/shared/inbox/connection";
 import { closeChildInput, writeToChild } from "./child-input";
 import type { BoatSeat } from "./inbox-launch-boat";
 import { CLAUDE_NAME, claudePermissionTerms } from "./inbox-launch-claude-permission";
@@ -46,9 +45,13 @@ import type { LaunchChild, LaunchHost, LaunchHostContext, LaunchHostDelivery, La
 import { createLaunchQuestions, openPermissionQuestions } from "./inbox-launch-permission";
 
 const CLAUDE = "claude-code" as const;
-/** The MCP server's name in the agent's config: the plugin's, so the Inbox's own call is allowed as it is here. */
+/** The MCP server's name in the agent's config, the plugin's. */
 export const CLAUDE_BOAT_MCP_SERVER = "plannotator";
-const INBOX_TOOL_PERMISSION = `mcp__${CLAUDE_BOAT_MCP_SERVER}__${INBOX_TOOL_NAME}`;
+/**
+ * What it may do without asking, as here: every tool of the Inbox's server (there each has its own name, where the
+ * plugin has one tool for all), and reading the files the person sent (inbox-launch-boat-files.ts).
+ */
+const ALLOWED = [`mcp__${CLAUDE_BOAT_MCP_SERVER}`, "Read(~/.plannotator/files/**)"];
 /** How long a start waits for the process to fail at once (a flag refused, a session id taken) before it is started. */
 const START_SETTLE_MS = 300;
 const STOP_MS = 5_000;
@@ -170,7 +173,7 @@ export function claudeBoatArgv(launch: InboxLaunchRecord, session: string, resum
   const mode = inboxLaunchFullPermissions(launch) ? "bypassPermissions" : launch.own_mode ? null : "auto";
   const settings = {
     ...(model ? { model } : {}),
-    permissions: { allow: [INBOX_TOOL_PERMISSION], ...(mode === "auto" ? { defaultMode: "default" } : {}) },
+    permissions: { allow: ALLOWED, ...(mode === "auto" ? { defaultMode: "default" } : {}) },
     enableAllProjectMcpServers: true,
   };
   return [
@@ -265,7 +268,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     // ExitPlanMode and AskUserQuestion: the hook leaves them to Claude Code's own dialog here. No one can open it there.
     if (isPassThroughTool(event)) {
       const how = event.tool_name === "ExitPlanMode" ? "Send them the plan" : "Ask them";
-      return respond(p, requestId, { behavior: "deny", message: `The person can't see this dialog. ${how} with the ${INBOX_TOOL_NAME} tool's send_message instead; their reply comes as your next turn.` });
+      return respond(p, requestId, { behavior: "deny", message: `The person can't see this dialog. ${how} with the Plannotator Inbox's send_message tool instead; their reply comes as your next turn.` });
     }
     void (async () => {
       const target = await questions!.targetNow(root, event);

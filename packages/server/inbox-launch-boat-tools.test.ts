@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { inboxBlobPath, recordInboxAttachments } from "@plannotator/shared/inbox/attachments";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { inboxAttachedLines, inboxUploadAttachments, receiveInboxUpload } from "@plannotator/shared/inbox/uploads";
 import { installFakeCodexLaunch } from "../../tests/helpers/fake-codex-launch";
 import { fakeBoat, FAKE_BOAT_KEY } from "../../tests/helpers/fake-boat";
 import { createAgentEnvironmentFor } from "./inbox-agents";
@@ -20,6 +21,7 @@ import { boatStreams } from "./inbox-boat-streams";
 import { createInboxCodexWake } from "./inbox-codex-wake";
 import { createInboxLaunch } from "./inbox-launch";
 import { createLaunchBoat } from "./inbox-launch-boat";
+import { boatFiles } from "./inbox-launch-boat-files";
 import { createLaunchBoatTools, SCRIPT } from "./inbox-launch-boat-tools";
 import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
 import { createInboxSearchRoutes } from "./inbox-search";
@@ -98,7 +100,9 @@ async function one(m) {
   const wait = () => Bun.sleep(5);
   const fleet = boatFleet(FAKE_BOAT_KEY, boat.fetch, { wait });
   cleanup.push(boat.stop, streams.close, fleet.close);
-  const tools = createLaunchBoatTools({ calls: { key: FAKE_BOAT_KEY, fetch: boat.fetch, wait }, mcp, home: (id) => boat.machines.get(id)!.home });
+  const homeOf = (id: string) => boat.machines.get(id)!.home;
+  const files = boatFiles({ key: FAKE_BOAT_KEY, fetch: boat.fetch, dir: store.dir, home: homeOf });
+  const tools = createLaunchBoatTools({ calls: { key: FAKE_BOAT_KEY, fetch: boat.fetch, wait }, mcp, home: homeOf, files });
   const project = store.ensureProject({ name: "project", root: folder });
   const launch = createInboxLaunch({
     store,
@@ -116,13 +120,13 @@ async function one(m) {
     onChange: () => {},
     log: () => {},
     selfCommand: ["plannotator"],
-    boat: (launchDir) => createLaunchBoat({ calls: { key: FAKE_BOAT_KEY, fetch: boat.fetch, streams, wait }, fleet, launchDir, tools, home: (id) => boat.machines.get(id)!.home }),
+    boat: (launchDir) => createLaunchBoat({ calls: { key: FAKE_BOAT_KEY, fetch: boat.fetch, streams, wait }, fleet, launchDir, tools, files, home: homeOf }),
   });
   cleanup.push(() => launch.stop());
   const wake = createInboxCodexWake({
     store,
     environment: createAgentEnvironmentFor({ platform: process.platform, homeDir: home, env: { HOME: home, PATH: path } }),
-    commandOf: (item) => ({ type: item.reply_to ? "reply" : "message", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: item.subject ?? null, body: item.body, url: "" }),
+    commandOf: (item) => ({ type: item.reply_to ? "reply" : "message", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: item.subject ?? null, body: [item.body, inboxAttachedLines(item)].filter(Boolean).join("\n\n"), url: "" }),
     deliver: (session, text, item) => launch.deliver("codex", session, text, item),
     launched: (session) => launch.launched("codex", session),
     extraClis: [],
@@ -206,9 +210,12 @@ test("a question with a picture from its machine, and the person's answer back: 
       .replaceAll(t.first.launch!.id, "LAUNCH")
       .replaceAll(t.agentFolder(), "FOLDER")
       .replaceAll(t.folder, "FOLDER")
+      // A message's own file, where this agent can open it.
+      .replaceAll(`${t.boat.machines.size > 0 ? t.machine().home : "-"}/.plannotator/files/`, "FILES/")
+      .replaceAll(/[^"(\s]*\/inbox\/(uploads|blobs)\//g, "FILES/")
       .replaceAll(/(msg|prj|att)_\w+/g, "ID")
       .replaceAll(/[0-9a-f]{4}[0-9a-f-]{20,}/g, "ID")
-      .replaceAll(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, "TIME");
+      .replaceAll(/\d{4}-\d\d-\d\d[T ][\d:.]+Z/g, "TIME");
   expect(plain(b, there)).toBe(plain(a, here));
 
   // It is the agent's own message, with its picture shown from the machine: the person's folder never had it.
@@ -400,3 +407,54 @@ test("an idle agent costs nothing: no request while nothing is asked", async () 
   expect(t.boat.calls.length).toBe(calls);
   expect(t.boat.openStreams()).toBe(1);
 }, 20_000);
+
+test("a file it names is its machine's: one that is only on this computer is never read, shown or attached", async () => {
+  const t = await setup(true);
+  await t.said("Hello.");
+  await t.idle();
+  const elsewhere = join(t.dataDir, "..", "private.png");
+  for (const path of [join(t.folder, "only-here.png"), elsewhere]) writeFileSync(path, PNG);
+  const sent = await t.tool({ name: "send_message", arguments: { reply_to: t.first.id, body: "Look:\n\n![a](only-here.png)" } });
+  expect(sent.result.isError ?? false).toBe(false);
+  await t.idle();
+  for (const path of ["only-here.png", join(t.folder, "only-here.png")]) {
+    const refused = await t.tool({ name: "send_message", arguments: { reply_to: t.first.id, body: "This one.", attachments: [path] } });
+    expect(refused.result.isError).toBe(true);
+    expect(JSON.stringify(refused)).toContain("no such file");
+    await t.idle();
+  }
+  const all = t.store.threadMessageIds(t.first.id).map((id) => t.store.message(id)!);
+  expect(all.some((m) => m.body.includes("only-here.png"))).toBe(true);
+  expect(all.flatMap((m) => [...(m.inline_images ?? []), ...(m.attachments ?? [])])).toEqual([]);
+  // Outside its folder too it is the machine that reads it (the fake's disk is this one, so here it finds it).
+  await t.tool({ name: "send_message", arguments: { reply_to: t.first.id, body: "Another.", attachments: [elsewhere] } });
+  expect(t.boat.calls.some((c) => c.path.endsWith("/commands") && String(c.body?.command).includes("base64 < ") && String(c.body.command).includes(elsewhere))).toBe(true);
+}, 40_000);
+
+test("a file the person sends is on its machine, small or large, where the words it gets say it is; nothing else of the Inbox's goes", async () => {
+  const t = await setup(true);
+  await t.said("Hello.");
+  await t.idle();
+  const big = Buffer.alloc(1_500_000, "log line\n");
+  const at = new Date().toISOString();
+  const take = async (name: string, bytes: Uint8Array) => (await receiveInboxUpload(t.store.dir, name, new Blob([bytes as BlobPart]).stream(), { at })).upload_id;
+  const attachments = await inboxUploadAttachments(t.store.dir, [await take("the screen (2).png", PNG), await take("app.log", big)], at);
+  const secret = join(t.store.dir, "secrets", "key");
+  mkdirSync(join(t.store.dir, "secrets"), { recursive: true });
+  writeFileSync(secret, "made-up-secret");
+  t.store.sendReply(t.first.id, { idempotency_key: "files", words: `Here they are, not ${secret}.`, attachments });
+  const turn = await until("the files reach it", () => (t.look(), t.fake.turnTexts().find((text) => text.includes("Here they are"))));
+  for (const [name, bytes] of [["the screen (2).png", PNG], ["app.log", big]] as const) {
+    const path = turn.match(new RegExp(`\\((${t.machine().home}/[^\\n]*?${name.replace(/[()]/g, "\\$&")})\\)`))?.[1];
+    expect(path).toBeDefined();
+    expect(readFileSync(path!).equals(bytes)).toBe(true);
+  }
+  expect(turn).not.toContain(`${t.store.dir}/uploads`);
+  await t.idle();
+  // A thread it reads names them there too, and they are not sent a second time.
+  const puts = t.boat.calls.filter((c) => c.path.includes("upload-url")).length;
+  const read = JSON.stringify(await t.tool({ name: "read_thread", arguments: { thread_id: t.first.id } }));
+  expect(read).toContain(`${t.machine().home}/.plannotator/files/`);
+  expect(t.boat.calls.filter((c) => c.path.includes("upload-url")).length).toBe(puts);
+  expect(t.boat.calls.some((c) => JSON.stringify(c.body ?? "").includes(Buffer.from("made-up-secret").toString("base64")))).toBe(false);
+}, 40_000);
