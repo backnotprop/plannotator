@@ -202,3 +202,31 @@ test('Back from Settings and Usage restores the last screen of a long list', asy
     expect(Math.abs((await body().evaluate((el) => el.scrollTop)) - before)).toBeLessThanOrEqual(2);
   }
 });
+
+test('keyboard Back from Settings restores the focused row without scrolling to the first one', async () => {
+  const row = quietRows().nth(QUIET - 3);
+  await row.focus();
+  await page.keyboard.press('Shift');
+  const top = await body().evaluate((el) => el.scrollTop);
+  expect(top).toBeGreaterThan(0);
+  await page.evaluate(() => { location.hash = 'settings'; });
+  await page.locator('[data-settings-list] [data-settings-link]').first().focus();
+  await page.goBack();
+  await expect(body()).toBeVisible();
+  await expect(row).toBeFocused();
+  expect(Math.abs((await body().evaluate((el) => el.scrollTop)) - top)).toBeLessThanOrEqual(2);
+});
+
+test('Back without a chosen row gives focus to a visible row at the current scroll position', async () => {
+  const top = await body().evaluate((el) => {
+    el.scrollTop = 1650;
+    return el.scrollTop;
+  });
+  await page.locator('[data-list-refresh]').focus();
+  await page.keyboard.press('Shift');
+  await page.evaluate(() => { location.hash = 'accounts'; });
+  await expect(page.locator('[data-ov-refresh]')).toBeVisible();
+  await page.goBack();
+  await expect(body().locator('[data-thread-id]:focus')).toBeInViewport();
+  expect(Math.abs((await body().evaluate((el) => el.scrollTop)) - top)).toBeLessThanOrEqual(2);
+});

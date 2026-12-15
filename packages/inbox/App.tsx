@@ -779,7 +779,9 @@ function Inbox() {
   }, [inboxLink]);
 
   useEffect(() => {
+    let listRow: string | null = null;
     const onHash = () => {
+      if (routeRef.current.page === 'inbox') listRow = listFocus.current;
       // A Back this window started: its rewrite of the entry it landed on comes first (history.ts settleLanding).
       settleLanding();
       stripClickSignal();
@@ -790,11 +792,10 @@ function Inbox() {
       const oldExperimental = settleOldExperimental();
       setRoute(oldExperimental ? { ...readRoute(), experimental: true } : readRoute());
     };
-    // Back and Forward (finding F1): focus where the page's key would put it (app/traverseFocus.ts).
     const onTraverse = () => {
       const from = routeRef.current;
       onHash();
-      placeFocusAfterTraverse(from);
+      placeFocusAfterTraverse(from, listRow);
     };
     stripClickSignal();
     settleReviewsAlias();
@@ -5359,7 +5360,6 @@ function Inbox() {
       </>
     );
   }
-  // Shift+R refreshes the page on screen (keyboard/appKeys.ts refreshKind).
   const refreshOpen = route.page === 'inbox' ? (windowPanes.allowed ? paneThread(panes, panes.active) : route.thread) : null;
   refreshRef.current = refreshAction(
     refreshKind({
