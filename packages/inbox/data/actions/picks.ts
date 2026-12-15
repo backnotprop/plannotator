@@ -13,6 +13,8 @@ export interface PickSave {
   revision: number;
   answer: QuestionAnswer | null;
   keepalive?: boolean;
+  /** Pressed on the question's card: `skip` closes the question at once (`skip_now`); `reopen` takes back a skip already closed. */
+  card?: 'skip' | 'reopen';
 }
 
 export function keepSavedQuestions(client: QueryClient, messageId: string, questions: readonly InboxQuestion[]): void {
@@ -30,7 +32,7 @@ export function usePickSave() {
   return useMutation(
     {
       mutationKey: inboxKeys.pickSave(),
-      mutationFn: (save: PickSave) => inboxApi.pick(save.messageId, save.key, save.revision, save.answer, { unsentOnly: true, keepalive: save.keepalive }),
+      mutationFn: (save: PickSave) => inboxApi.pick(save.messageId, save.key, save.revision, save.answer, { unsentOnly: save.card !== 'reopen', keepalive: save.keepalive, skipNow: save.card === 'skip' }),
       onSuccess: (result, save) => keepSavedQuestions(client, save.messageId, result.questions),
     },
     client,

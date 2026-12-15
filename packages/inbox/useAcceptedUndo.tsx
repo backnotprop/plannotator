@@ -3,9 +3,12 @@ import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { IndexedQuestion, QuestionAnswer } from '@plannotator/core/question-block';
 import { sameAnswerParts, type QuestionAcceptBehavior } from '@plannotator/ui/components/blocks/QuestionBlock';
 
-export function useAcceptedUndo(message: InboxMessageWire, readOnly: boolean, answers: ReadonlyMap<string, QuestionAnswer>, footerFor: (key: string) => string | null) {
+/** `onReopenSkip`: a skipped card (closed by its Skip, or sent) offers Undo in its foot, which opens the question again. */
+export function useAcceptedUndo(message: InboxMessageWire, readOnly: boolean, answers: ReadonlyMap<string, QuestionAnswer>, footerFor: (key: string) => string | null, onReopenSkip?: (key: string) => void) {
   const footerRef = useRef(footerFor);
   footerRef.current = footerFor;
+  const reopenRef = useRef({ onReopenSkip, questions: message.questions });
+  reopenRef.current = { onReopenSkip, questions: message.questions };
   const [acceptedUndo, setAcceptedUndo] = useState<{ key: string; answer: QuestionAnswer; undo: () => void } | null>(null);
   const undoState = acceptedUndo ? message.questions?.find((q) => q.key === acceptedUndo.key)?.state : undefined;
   const undoCurrent =
@@ -19,28 +22,32 @@ export function useAcceptedUndo(message: InboxMessageWire, readOnly: boolean, an
   }, [acceptedUndo, undoCurrent]);
   const renderFooter = useCallback(
     (question: IndexedQuestion) => {
-      const text = footerRef.current(question.question.key);
-      const undo = undoCurrent && acceptedUndo?.key === question.question.key ? acceptedUndo : null;
+      const key = question.question.key;
+      const text = footerRef.current(key);
+      const accepted = undoCurrent && acceptedUndo?.key === key ? acceptedUndo : null;
+      const { onReopenSkip: reopen, questions } = reopenRef.current;
+      const wire = questions?.find((q) => q.key === key);
+      const undo = accepted
+        ? () => {
+            setAcceptedUndo(null);
+            accepted.undo();
+          }
+        : reopen && wire?.state === 'sent' && wire.answer?.skipped
+          ? () => reopen(key)
+          : null;
       if (!text && !undo) return null;
       return (
         <span className="ib-qfoot-st">
           {text}
           {undo && (
-            <button
-              type="button"
-              className="ib-qfoot-undo"
-              onClick={() => {
-                setAcceptedUndo(null);
-                undo.undo();
-              }}
-            >
+            <button type="button" className="ib-qfoot-undo" onClick={undo}>
               Undo
             </button>
           )}
         </span>
       );
     },
-    [footerFor, acceptedUndo, undoCurrent],
+    [footerFor, acceptedUndo, undoCurrent, !!onReopenSkip, message.questions],
   );
   const acceptBehavior = useMemo<QuestionAcceptBehavior>(
     () => ({
