@@ -5459,6 +5459,8 @@ export interface InboxPromptsChange {
     runtimes?: Partial<Record<InboxPromptHost, { reminder?: string | null; rules?: string | null }>>;
     /** One rule (Settings' remove), taken out of every slot that holds it, as the slots are when the change lands. */
     remove_rule?: string;
+    /** Undo an agent rule removal without writing back a stale list of other rules. */
+    restore_rule?: InboxRuleSavedBy & { slots: ("shared" | InboxPromptHost)[] };
     /**
      * One rule reworded by the person (a coordinator's page), in every slot that holds `from` when the change lands;
      * who saved it (`saved_by`) stays. Nothing changes when `from` is gone.

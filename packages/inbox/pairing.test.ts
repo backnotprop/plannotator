@@ -93,3 +93,11 @@ describe("Settings' addresses", () => {
     expect(settingsHash({ section: null })).toBe('settings');
   });
 });
+
+test('agent decisions have their own address under Prompts', () => {
+  const lookup = parseSettingsHash('settings/prompts/agent-decisions')!;
+  expect(lookup).toMatchObject({ section: 'prompts', agentDecisions: true });
+  expect(settingsHash(lookup)).toBe('settings/prompts/agent-decisions');
+  expect(settingsHash({ ...lookup, section: 'devices' })).toBe('settings/devices');
+  expect(parseSettingsHash('settings/prompts')?.agentDecisions).toBeFalsy();
+});

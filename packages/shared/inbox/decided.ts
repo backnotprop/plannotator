@@ -48,6 +48,10 @@ export interface InboxDecided {
   thread: { id: string; subject: string | null };
   project: { id: string; name: string };
   machine?: string;
+  /** A coordinator's answer links to the worker's thread. Change goes to the coordinator's own chat. */
+  coordinator?: string;
+  /** A shared rule's source, joined to the current saved rule by text, session and time. */
+  rule?: true;
 }
 
 const kept = new WeakMap<InboxMessage, string[]>();
@@ -69,7 +73,7 @@ export function inboxDecided(
   const out: InboxDecided[] = [];
   for (const { message, lines } of found) {
     // A message's lines are never split between two pages: the next one starts before its time.
-    if (out.length >= limit) break;
+    if (out.length >= limit && out.at(-1)?.at !== message.created_at) break;
     const where = place(message);
     if (!where || message.author.kind !== "agent") continue;
     const { host, name, session } = message.author;

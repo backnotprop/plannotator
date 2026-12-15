@@ -7,7 +7,7 @@
  */
 import { inboxDecided, type InboxDecided } from "@plannotator/shared/inbox/decided";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-import { isInboxId } from "@plannotator/core/inbox-types";
+import { isInboxId, type InboxMessage, type InboxRuleSavedBy } from "@plannotator/core/inbox-types";
 import { FAR_READ_MAX_BYTES, readCapped } from "./inbox-far-read-cap";
 import type { DecisionsPeer } from "./inbox-decisions-merged";
 
@@ -34,17 +34,55 @@ export function decidedQueryOf(url: URL, project: string | null): DecidedQuery {
 }
 
 /** This Inbox's own lines. A swarm's ghost thread is no thread a person opens, so it has none. */
-export function ownDecided(store: InboxStore, query: DecidedQuery): InboxDecided[] {
-  return inboxDecided(
-    store.everyMessage(),
-    (message) => {
-      if (store.ghostParentOf(message.thread_id)) return null;
-      if (query.project && !store.sameProject(message.project_id, query.project)) return null;
-      const project = store.project(message.project_id);
-      return project && { thread: { id: message.thread_id, subject: store.threadSubject(message.thread_id) }, project: { id: project.id, name: project.name } };
-    },
-    query,
-  );
+export function ownDecided(store: InboxStore, query: DecidedQuery, rules: readonly InboxRuleSavedBy[] = []): InboxDecided[] {
+  const place = (message: InboxMessage) => {
+    if (store.ghostParentOf(message.thread_id)) return null;
+    if (query.project && !store.sameProject(message.project_id, query.project)) return null;
+    const project = store.project(message.project_id);
+    return project && { thread: { id: message.thread_id, subject: store.threadSubject(message.thread_id) }, project: { id: project.id, name: project.name } };
+  };
+  const rows = inboxDecided(store.everyMessage(), place, query);
+  const older = (at: string) => !query.before || at < query.before;
+  // A rule saved outside a question has no message id. Link its agent's thread only when unambiguous.
+  const sessions = new Map<string, InboxMessage | null>();
+  const sought = new Set(rules.filter(rule => older(rule.at)).map(rule => rule.session));
+  const exact = new Map<string, InboxMessage>();
+  for (const message of store.everyMessage()) {
+    if (message.taken_back_at) continue;
+    const { author, coordinator_note: note, reply_to: ask } = message;
+    if (author.kind === "agent" && author.session && sought.has(author.session)) {
+      const last = sessions.get(author.session);
+      if (!sessions.has(author.session)) sessions.set(author.session, message);
+      else if (last && last.thread_id !== message.thread_id) sessions.set(author.session, null);
+      for (const q of store.questionsOf(message.id)) {
+        const rule = q.dont_ask?.rule;
+        if (rule?.by === "agent") exact.set(rule.text, message);
+      }
+    }
+    if (author.kind !== "person" || note?.kind !== "answer" || !ask || !older(message.created_at)) continue;
+    const where = place(message);
+    if (!where) continue;
+    for (const q of store.questionsOf(ask)) {
+      if (q.sent_reply_id !== message.id || !q.answer || q.sent_revision !== q.revision || q.answer.skipped) continue;
+      const answer = [...q.answer.selected, q.answer.other, q.answer.text].filter(Boolean).join(", ");
+      if (answer) rows.push({
+        id: message.id + "/" + q.key, at: message.created_at, text: q.prompt + " " + answer,
+        coordinator: note.coordinator, agent: { host: note.host, name: note.name, session: null },
+        message_id: message.id, ...where,
+      });
+    }
+  }
+  for (const rule of rules) {
+    if (!older(rule.at)) continue;
+    const message = exact.get(rule.text) ?? sessions.get(rule.session);
+    if (message?.author.kind !== "agent" || message.author.session !== rule.session || message.created_at > rule.at) continue;
+    const where = place(message);
+    if (where) rows.push({
+      id: "rule/" + rule.text, rule: true, text: rule.text, at: rule.at,
+      agent: { host: rule.host, name: message.author.name, session: rule.session }, message_id: message.id, ...where,
+    });
+  }
+  return rows;
 }
 
 const textOrNull = (value: unknown): value is string | null => value === null || typeof value === "string";
@@ -59,6 +97,8 @@ export function farDecidedOf(machine: string, body: unknown): InboxDecided[] {
     if (!isInboxId("msg", d.message_id) || !d.thread || !isInboxId("msg", d.thread.id) || !textOrNull(d.thread.subject)) return [];
     if (!d.project || typeof d.project.id !== "string" || typeof d.project.name !== "string") return [];
     if (!d.agent || !textOrNull(d.agent.host) || !textOrNull(d.agent.name) || !textOrNull(d.agent.session)) return [];
+    if (d.coordinator !== undefined && typeof d.coordinator !== "string") return [];
+    if (d.rule !== undefined && d.rule !== true) return [];
     return [{ ...(d as InboxDecided), machine }];
   });
 }
@@ -68,6 +108,7 @@ export async function mergedDecided(
   store: InboxStore,
   query: DecidedQuery,
   peers: Iterable<DecisionsPeer>,
+  rules: readonly InboxRuleSavedBy[] = [],
   waitMs = WAIT_MS,
 ): Promise<{ decided: InboxDecided[]; more: boolean; away: string[] }> {
   const away: string[] = [];
@@ -86,7 +127,7 @@ export async function mergedDecided(
     }
   };
   const far = (await Promise.all([...peers].map(read))).flat().filter((d) => !store.message(d.message_id) && (query.project === null || d.project.id === query.project));
-  const all = [...ownDecided(store, query), ...far].sort((a, b) => (a.at === b.at ? 0 : a.at < b.at ? 1 : -1));
+  const all = [...ownDecided(store, query, rules), ...far].sort((a, b) => (a.at === b.at ? 0 : a.at < b.at ? 1 : -1));
   // A message's lines stay on one page, as the next page starts before its time.
   let end = Math.min(query.limit, all.length);
   while (end > 0 && end < all.length && all[end]!.at === all[end - 1]!.at) end += 1;

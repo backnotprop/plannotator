@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { startInboxServer, type InboxServer } from "./inbox";
+import { ownDecided } from "./inbox-decided";
 
 type Json = Record<string, any>;
 const envWas = { sandbox: process.env.PLANNOTATOR_TEST_SANDBOX, home: process.env.HOME };
@@ -51,7 +52,13 @@ test("each computer lists the other's lines by name, newest first, page by page,
     const offered = (await (await post(`${at(laptop)}/api/inbox/machines/offer`, {})).json()) as Json;
     expect((await post(`${at(studio)}/api/inbox/machines/link`, { link: offered.link, address: at(laptop), back: at(studio) })).status).toBe(201);
     const first = await send(laptop, "Done.\n\nDecided: Moved 74 customers to an archive file.\nDecided: Dates read 20 December.");
+    const query = { limit: 10, before: null, project: null };
+    const rule = { text: "Keep a backup.", at: new Date().toISOString(), host: "codex", session: "ses_a" };
+    const sources = () => ownDecided(laptop.store, query, [rule]).filter(entry => entry.rule);
+    expect(sources()).toMatchObject([{ message_id: first.id, thread: { id: first.thread_id } }]);
     await send(laptop, "Nothing decided here.");
+    // A session alone no longer identifies a thread. The rule stays in the shared list without a guessed link.
+    expect(sources()).toEqual([]);
     laptop.store.sendReply(first.id, { words: "Decided: these are the person's own words.", questions: [], idempotency_key: "r1" } as never);
     await send(studio, "Decided: Kept the old header.");
     const texts = (answer: Json) => (answer.decided as Json[]).map((d) => d.text);
