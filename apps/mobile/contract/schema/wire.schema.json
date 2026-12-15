@@ -5617,6 +5617,64 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-attachments.ts"
     },
+    "InboxLookMark": {
+      "type": "object",
+      "properties": {
+        "word": {
+          "type": "string",
+          "enum": [
+            "different",
+            "new",
+            "picked",
+            "redone"
+          ],
+          "x-open": true
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "word",
+        "name"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-looks.ts"
+    },
+    "InboxLooked": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "ship": {
+          "type": "boolean",
+          "const": true
+        },
+        "note_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "at"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-looks.ts"
+    },
     "InboxMessageCommentTarget": {
       "type": "object",
       "properties": {
@@ -5716,6 +5774,19 @@
               "items": {
                 "$ref": "#/$defs/InboxRemoval"
               }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "look": {
+          "$ref": "#/$defs/InboxLookMark"
+        },
+        "looked": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InboxLooked"
             },
             {
               "type": "null"

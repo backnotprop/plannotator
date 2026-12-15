@@ -11,6 +11,8 @@
  * MCP tools share them. See schema.ts for the layout.
  */
 
+import { INBOX_LOOK_SHIP_WORDS, type InboxLooked, type InboxLookMark } from "@plannotator/core/inbox-looks";
+import { lookShipKey, lookShips, threadLooks } from "./looks";
 import type { InboxAgentMove } from "@plannotator/core/inbox-cloud-accounts";
 import { appendFileSync, chmodSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -365,6 +367,8 @@ export interface InboxSendInput {
    * left as it is (`InboxSendResult.skipped`).
    */
   supersedes?: readonly string[] | null;
+  /** The agent's word on the pictures it shows (send_message's `look`, read by `readInboxLook`). */
+  look?: InboxLookMark | null;
   /**
    * Action items (`:::action` blocks) of the same thread the agent saw done by
    * itself: `<message id>` (each open action item of it) or `<message id>/<key>`.
@@ -4396,6 +4400,43 @@ export class InboxStore {
   }
 
   /**
+   * Review's Looks good on an agent's message, or its Undo (docs/agent-guides/inbox-review.md). Unlike 👍 it takes no
+   * notice of open questions and marks nothing read. With something left to merge the agent is told once the Undo
+   * window passed (`settleLooks`); otherwise nothing is sent and nobody is woken. Refused on a version that was replaced.
+   */
+  markLook(messageId: string, good: boolean): InboxLooked | null {
+    const message = this.messages.get(messageId);
+    if (!message) throw new InboxError("message_not_found", `No message ${messageId}.`);
+    const look = threadLooks(this, message.thread_id).find((l) => l.newest.id === messageId || l.earlier.some((e) => e.message.id === messageId));
+    if (!look) throw new InboxError("validation_error", "This message shows nothing to review.");
+    if (look.newest.id !== messageId) throw new InboxError("look_replaced", "A newer version took its place.", { message_id: look.newest.id });
+    const now = message.looked ?? null;
+    if (good === !!now) return now;
+    if (now?.note_id) throw new InboxError("look_sent", "Its agent was told already.");
+    const at = this.stamp();
+    const looked: InboxLooked | null = good ? { at, ...(lookShips(this, message.thread_id) ? { ship: true as const, note_id: null } : {}) } : null;
+    this.appendMessage({ ...message, looked }, at);
+    return looked;
+  }
+
+  /** Tells the agent of each unmerged look the person said is good, once its Undo window (`afterMs`) passed: the person's reply, once. */
+  settleLooks(afterMs: number): void {
+    const now = this.now().getTime();
+    for (const message of [...this.messages.values()]) {
+      const looked = message.looked;
+      if (!looked?.ship || looked.note_id || Date.parse(looked.at) + afterMs > now) continue;
+      // Merged, or the thread archived, inside the window: nothing is left to say.
+      if (!lookShips(this, message.thread_id)) {
+        const at = this.stamp();
+        this.appendMessage({ ...message, looked: { at: looked.at } }, at);
+        continue;
+      }
+      const { reply } = this.sendReply(message.id, { words: INBOX_LOOK_SHIP_WORDS, questions: [], idempotency_key: lookShipKey(message.id) });
+      this.appendMessage({ ...this.messages.get(message.id)!, looked: { ...looked, note_id: reply.id } }, this.stamp());
+    }
+  }
+
+  /**
    * Whether the note carrying a 👍 still stands for it: the message it marks
    * still carries that ack. A 👍 taken back (Undo, the pressed button, Move
    * back) leaves its note in the log, never delivered.
@@ -5758,6 +5799,7 @@ export class InboxStore {
       ...(input.inline_images !== undefined ? { inline_images: input.inline_images.map((image) => ({ ...image, sent_at: at })) } : {}),
       ...(input.live_sites && input.live_sites.length > 0 ? { live_sites: input.live_sites.map((site) => ({ ...site, opened_at: at })) } : {}),
       ...(input.picture_it && input.attachments?.some((attachment) => attachment.id === input.picture_it!.attachment_id) ? { picture_it: input.picture_it } : {}),
+      ...(input.look ? { look: input.look } : {}),
       ...(input.guide ? { guide: input.guide } : {}),
       ...(basePath ? { base_path: basePath } : {}),
       // Only into another project's thread: a send that landed in its own project (or one combined with it) is from there.

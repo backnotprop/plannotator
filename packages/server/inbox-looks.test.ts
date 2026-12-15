@@ -1,0 +1,146 @@
+/**
+ * Review's items and the person's Looks good (inbox-looks.ts), on two real Inboxes linked both ways. Starts two
+ * Inboxes: CI runs it.
+ *
+ * What regresses if this fails: a thing made on the other computer missing from Review, or answered only there; Looks
+ * good on merged work waking its agent; on unmerged work never reaching it, or reaching it twice; "All look good"
+ * merging something the person never looked at.
+ */
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { InboxLookWord } from "@plannotator/core/inbox-looks";
+import { waitFor } from "../../tests/helpers/inbox-world";
+import { startInboxServer, type InboxServer } from "./inbox";
+
+type Json = Record<string, any>;
+const envWas = { sandbox: process.env.PLANNOTATOR_TEST_SANDBOX, home: process.env.HOME };
+let root = "";
+beforeAll(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-looks-")));
+  process.env.PLANNOTATOR_TEST_SANDBOX = root;
+  process.env.HOME = join(root, "home");
+  mkdirSync(process.env.HOME, { recursive: true });
+});
+afterAll(() => {
+  for (const [name, was] of [["PLANNOTATOR_TEST_SANDBOX", envWas.sandbox], ["HOME", envWas.home]] as const) {
+    if (was === undefined) delete process.env[name];
+    else process.env[name] = was;
+  }
+  rmSync(root, { recursive: true, force: true });
+});
+
+const at = (server: InboxServer) => `http://127.0.0.1:${server.port}`;
+const start = (name: string, setAsideDelayMs: number) => {
+  const dataDir = join(root, name);
+  mkdirSync(dataDir, { recursive: true });
+  writeFileSync(join(dataDir, "config.json"), "{}");
+  return startInboxServer({ dataDir, binaryPath: null, phones: false, setAsideDelayMs, threadPullFixture: () => ({}), tailscale: () => ({ status: 1, stdout: "", stderr: "" }) });
+};
+const post = async (url: string, body: Json) => {
+  const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  return { status: response.status, json: (await response.json()) as Json };
+};
+const looks = async (server: InboxServer, search = "?machines=1") => (await (await fetch(`${at(server)}/api/inbox/looks${search}`)).json()) as Json;
+const states = (answer: Json) => (answer.items as Json[]).map((i) => [i.id, i.state]);
+
+/** An agent's message with pictures in it, as the store keeps one. Each picture is its own bytes. */
+let shot = 0;
+const send = async (server: InboxServer, folder: string, args: { body: string; subject?: string; reply_to?: string; look: InboxLookWord; look_name?: string }, pictures: string[]): Promise<string> => {
+  const project = server.store.ensureProject({ name: folder, root: `/work/${folder}` });
+  const { look, look_name, ...rest } = args;
+  const images = pictures.map(() => {
+    const n = ++shot;
+    return { ref: `${n}.png`, id: `att_${String(n).padStart(26, "0")}`, path: `/work/${folder}/${n}.png`, named_path: null, name: `${n}.png`, kind: "image" as const, sent_sha256: String(n).padStart(64, "0"), size: 1, sent_mtime: new Date().toISOString() };
+  });
+  const body = [args.body, ...pictures.map((label, i) => `![${label}](${images[i]!.ref})`)].join("\n\n");
+  const { message } = server.store.sendMessage({ ...rest, body, project_id: project.id, author: { kind: "agent", host: "codex", session: `ses_${folder}`, name: null }, look: { word: look, name: look_name ?? null }, inline_images: images } as never);
+  await Bun.sleep(3);
+  return message.id;
+};
+const pull = (server: InboxServer, message: string, number: number, state: "open" | "merged") => {
+  const thread = server.store.message(message)!.thread_id;
+  const key = `github.com/acme/shop#${number}`;
+  server.store.changeThreadPulls({ thread_id: thread, add: [{ key, url: `https://github.com/acme/shop/pull/${number}` }], by: { kind: "person" } });
+  server.store.setThreadPullState(thread, server.store.threadPulls(thread)[0]!.pull, { state, title: null, base: null, head: null });
+};
+const repliesTo = (server: InboxServer, message: string) =>
+  server.store.threadMessageIds(server.store.message(message)!.thread_id).map((id) => server.store.message(id)!).filter((m) => m.author.kind === "person" && m.reply_to === message);
+
+test("a thing made on either computer is in Review on both, and Looks good there is the same here", async () => {
+  const studio = await start("studio", 60_000);
+  const laptop = await start("laptop", 60_000);
+  try {
+    const offered = await post(`${at(laptop)}/api/inbox/machines/offer`, {});
+    expect((await post(`${at(studio)}/api/inbox/machines/link`, { link: offered.json.link, address: at(laptop), back: at(studio) })).status).toBe(201);
+    const there = await send(laptop, "phone", { body: "The list fits now.", subject: "Phone list", look: "new", look_name: "The list" }, ["List before", "List after"]);
+    const here = await send(studio, "desk", { body: "The menu is in.", subject: "Menu", look: "picked" }, ["Menu now"]);
+    for (const [server, far] of [[studio, there], [laptop, here]] as const) {
+      await waitFor("the other computer's thing", async () => (await looks(server)).items.length === 2, 15_000);
+      const item = ((await looks(server)).items as Json[]).find((i) => i.id === far)!;
+      expect(typeof item.machine).toBe("string");
+      // Looks good, pressed on the computer that does not hold the thread, then its Undo.
+      expect(await post(`${at(server)}/api/inbox/m/${item.machine}/messages/${far}/look`, { good: true, idempotency_key: `good-${far}` })).toMatchObject({ status: 200 });
+      for (const each of [studio, laptop]) expect((await looks(each)).items.map((i: Json) => i.id)).not.toContain(far);
+      expect(states(await looks(server, "?machines=1&good=1"))).toContainEqual([far, "good"]);
+      expect((await post(`${at(server)}/api/inbox/m/${item.machine}/messages/${far}/look`, { good: false, idempotency_key: `undo-${far}` })).json).toEqual({ look: null });
+      expect((await looks(server)).items).toHaveLength(2);
+    }
+    const item = ((await looks(studio)).items as Json[]).find((i) => i.id === there)!;
+    expect(item).toMatchObject({ title: "The list", word: "new", state: "finished", ships: false, agent: { host: "codex" } });
+    expect(item.views.map((v: Json) => v.side)).toEqual(["before", "after"]);
+    laptop.stop();
+    await waitFor("Studio alone", async () => (await looks(studio)).away.length === 1, 15_000);
+    expect(states(await looks(studio))).toEqual([[here, "picked"]]);
+  } finally {
+    studio.stop();
+    laptop.stop();
+  }
+}, 60_000);
+
+test("sent back, it waits again as the new version; the old one takes no more looks", async () => {
+  const server = await start("back", 60_000);
+  try {
+    const first = await send(server, "a", { body: "Here.", subject: "The list", look: "new" }, ["List"]);
+    server.store.sendReply(first, { words: "Too dense.", questions: [], idempotency_key: "r1" } as never);
+    expect(states(await looks(server))).toEqual([[first, "sent_back"]]);
+    // A coordinator's words to its agent are not the person's.
+    const managed = await send(server, "m", { body: "Here.", subject: "The menu", look: "new" }, ["Menu"]);
+    server.store.sendReply(managed, { words: "Go on.", questions: [], idempotency_key: "c1", coordinator_note: { coordinator: "coo_x", name: "Tot", host: null, kind: "send" } } as never);
+    expect(states(await looks(server))).toContainEqual([managed, "finished"]);
+    server.store.markLook(managed, true);
+    const second = await send(server, "a", { body: "Roomier.", reply_to: first, look: "redone" }, ["List"]);
+    const { items } = await looks(server);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ id: second, state: "waiting", asked: { text: "Too dense.", sent_back: true }, earlier: [{ id: first, said: "Too dense." }] });
+    expect(await post(`${at(server)}/api/inbox/messages/${first}/look`, { good: true })).toMatchObject({ status: 409, json: { code: "look_replaced" } });
+  } finally {
+    server.stop();
+  }
+}, 60_000);
+
+test("Looks good tells the agent to merge what is not merged, once, after Undo; merged work wakes nobody", async () => {
+  const server = await start("ship", 300);
+  try {
+    const open = await send(server, "b", { body: "Ready.", subject: "One", look: "new" }, ["One"]);
+    const undone = await send(server, "c", { body: "Ready.", subject: "Two", look: "new" }, ["Two"]);
+    const merged = await send(server, "d", { body: "Shipped.", subject: "Three", look: "new" }, ["Three"]);
+    pull(server, open, 1, "open");
+    pull(server, undone, 2, "open");
+    pull(server, merged, 3, "merged");
+    // All look good never merges: only what is merged already goes.
+    expect((await post(`${at(server)}/api/inbox/looks`, { good: [open, merged, "msg_nope"] })).json).toEqual({ done: [merged], skipped: [open, "msg_nope"] });
+    for (const id of [open, undone]) await post(`${at(server)}/api/inbox/messages/${id}/look`, { good: true });
+    await post(`${at(server)}/api/inbox/messages/${undone}/look`, { good: false });
+    await waitFor("the agent told", async () => repliesTo(server, open).length === 1, 10_000);
+    await Bun.sleep(700);
+    server.store.settleLooks(0);
+    expect([open, undone, merged].map((id) => repliesTo(server, id).length)).toEqual([1, 0, 0]);
+    // Their yes is not read as words sending it back, and cannot be undone once the agent has it.
+    expect(states(await looks(server, "?good=1"))).toContainEqual([open, "good"]);
+    expect((await post(`${at(server)}/api/inbox/messages/${open}/look`, { good: false })).json.code).toBe("look_sent");
+  } finally {
+    server.stop();
+  }
+}, 60_000);
