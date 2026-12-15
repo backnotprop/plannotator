@@ -623,6 +623,8 @@ for (const phone of [false, true]) test(`answers: pick several pictures, then pr
     const page = await context.newPage();
     await page.goto(`${world.url}#thread=${world.sent.thread_id}`);
     const frame = await pageFrame(page, world.sent.message_id as string);
+    // The page is taller than the text shows it (its Send sits under the fade): the person opens it whole first.
+    await page.locator(`[data-message-id="${world.sent.message_id}"]`).getByRole('button', { name: 'Show more' }).click();
     const press = (name: string) => (phone ? frame.getByRole('button', { name }).tap() : frame.getByRole('button', { name }).click());
     for (const name of ['Lighthouse', 'Pier at dawn', 'Night ferry', 'Gulls']) await press(name);
     await press('Send 4 pictures');
