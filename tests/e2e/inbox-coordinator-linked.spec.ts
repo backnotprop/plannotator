@@ -258,6 +258,29 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   await expect(list.locator(`[data-co-row="${workers[0]}"]`)).toHaveAttribute('data-co-linked', '');
   await expect(list.locator(`[data-co-row="${workers[1]}"]`)).toHaveCSS('opacity', '0.45');
   await linked.screenshot({ path: join(shots, '02b-laptop-asks-linked-in-studio.png') });
+  // A question that got logged as an ask comes off the list with `ask --remove`, run by Laptop's coordinator through the
+  // real CLI: Studio's window and Laptop's own drop that row by themselves (no reload); the real work stays.
+  await pressOnLaptop(`/api/inbox/messages/${chat}/reply`, { idempotency_key: 'linked-question', words: 'How many agents run on Laptop right now?' });
+  const later = (await (await fetch(`${base(laptop)}/api/inbox/threads/${chat}`, { headers: { 'Sec-Fetch-Site': 'same-origin' } })).json()) as { thread: { messages: { id: string; author: { kind: string } }[] } };
+  const question = later.thread.messages.filter((m) => m.author.kind === 'person').at(-1)!.id;
+  const logged = await fetch(`${base(laptop)}/api/inbox/coordinator`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: { host: 'claude-code', session: CHAT_SESSION }, verb: 'ask', key: 'count', from: question, name: 'How many agents run right now', state: 'complete' }) });
+  expect(logged.status, await logged.clone().text()).toBe(200);
+  const own = await context.newPage();
+  await own.goto(`${laptop.url}#thread=${chat}`);
+  const ownList = own.locator('[data-coordinator-list]').first();
+  for (const where of [list, ownList]) await expect(where.locator('[data-co-ask="count"]')).toBeVisible({ timeout: 30_000 });
+  await linked.mouse.move(1, 1);
+  await linked.screenshot({ path: join(shots, '02c-question-logged-as-ask-in-studio.png') });
+  const removed = cli(laptop, 'coordinator', 'ask', 'count', '--remove', '--session', CHAT_SESSION);
+  expect(removed.status, removed.err).toBe(0);
+  expect(removed.out).toContain('Removed count');
+  for (const where of [list, ownList]) {
+    await expect(where.locator('[data-co-ask="count"]')).toHaveCount(0, { timeout: 20_000 });
+    await expect(where.locator('[data-co-ask="changelog"]')).toBeVisible();
+  }
+  await linked.screenshot({ path: join(shots, '02d-question-removed-in-studio.png') });
+  await own.screenshot({ path: join(shots, '02e-question-removed-in-laptop.png') });
+  await own.close();
   await linked.close();
 });
 
