@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { inboxMarkFaceHost, isInboxMarkFace, type InboxAgent } from '@plannotator/core/inbox-types';
 import { HostMark } from '../icons';
@@ -9,7 +9,9 @@ import { FAN_DWELL_MS, FAN_PRESS_MS, FaceFan, type FaceSources, type FanOpenedBy
 import { AgentIconDialog, type AgentIconPlace } from './AgentIconDialog';
 import { agentFaceArtReady, agentRigOf, mountAgentMark, showAgentFace, unmountAgentMark } from './motion';
 import { ProjectTile, keptAgentFace, shownAgentFace, useAgentProjectTile, useProjectDefault } from './projectFace';
-import { RexMark, useRexMarkOf } from './rexMark';
+import { RexMark, useRexMarkOf, type ShownMark } from './rexMark';
+import { AgentPlaceBadge, placeSuffix, type AgentPlace } from './placeMark';
+import { useKeyboardOn } from '../components/keyboardOn';
 import { useMarkHost } from './ohMyPiMark';
 
 export { loadAgentFaceArt } from './faceArtLoad';
@@ -38,6 +40,13 @@ export type AgentMarkPicks = 'all' | 'shared' | 'none';
  */
 export type AgentMarkSize = 24 | 44;
 
+const onStatusMark = (event: PointerEvent) => event.target instanceof Element && event.target.closest('.ib-rxm') !== null;
+
+/** The sidebar's status mark: its words show while its face button has keyboard focus too (keyboardOn.ts). */
+function SideRexMark({ mark, seed, button }: { mark: ShownMark; seed: string; button: RefObject<HTMLButtonElement | null> }) {
+  return <RexMark mark={mark} seed={seed} size={24} side open={useKeyboardOn(button)} />;
+}
+
 export function AgentMark({
   id,
   host: ownHost,
@@ -46,6 +55,7 @@ export function AgentMark({
   picks = 'all',
   statusMarks = false,
   size = 24,
+  place,
 }: {
   id: string;
   host: string | null;
@@ -55,6 +65,8 @@ export function AgentMark({
   /** The sidebar's Agents list: the "Agent status" marks too, while the setting is on (rexMark.tsx `useRexMarkOf`). */
   statusMarks?: boolean;
   size?: AgentMarkSize;
+  /** The place badge on the corner takes turns with the status. */
+  place?: AgentPlace | null;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -63,7 +75,8 @@ export function AgentMark({
   // Started in Rex: its pane's status on the mark's corner (rexMark.tsx); any other agent: none.
   const rexMark = useRexMarkOf(agent?.session ?? id, statusMarks);
   // Its corner mark is drawn for the 24 px mark only.
-  const rex = rexMark && size === 24 ? <RexMark mark={rexMark} seed={id} size={24} side /> : null;
+  const status = rexMark && size === 24 ? <SideRexMark mark={rexMark} seed={id} button={button} /> : null;
+  const corner = <AgentPlaceBadge place={place}>{status}</AgentPlaceBadge>;
   // Agent icons "From the project name" (Settings → Rows): no face picked draws the project's tile (projectFace.tsx).
   const projectDefault = useProjectDefault(id);
   const shown = shownAgentFace(kept, projectDefault);
@@ -188,8 +201,11 @@ export function AgentMark({
     clearTimeout(dwell.current);
     dwell.current = setTimeout(() => openFan('hover'), FAN_DWELL_MS);
   };
+  // The pointer on the status mark (rexMark.tsx) reads its tooltip: no picker until it moves onto the face.
+  const onMark = useRef(false);
   const onPointerEnter = (event: PointerEvent) => {
-    if (event.pointerType === 'touch' || fan?.open || dialog || quiet.current) return;
+    onMark.current = onStatusMark(event);
+    if (event.pointerType === 'touch' || fan?.open || dialog || quiet.current || onMark.current) return;
     rest();
   };
   const onPointerLeave = () => {
@@ -214,7 +230,13 @@ export function AgentMark({
     };
   };
   const onPointerMove = (event: PointerEvent) => {
-    if (quiet.current && !held.current && event.pointerType !== 'touch' && !fan?.open && !dialog) {
+    const mark = onStatusMark(event);
+    if (mark !== onMark.current && event.pointerType !== 'touch') {
+      onMark.current = mark;
+      if (mark) clearTimeout(dwell.current);
+      else if (!fan?.open && !dialog && !quiet.current) rest();
+    }
+    if (quiet.current && !held.current && event.pointerType !== 'touch' && !fan?.open && !dialog && !mark) {
       quiet.current = false;
       rest();
     }
@@ -234,7 +256,8 @@ export function AgentMark({
   if (picks === 'none') {
     return (
       <>
-        <span className="am-btn" data-agent-icon={id} data-picks="none">
+        {/* Only its status mark takes the pointer (its tooltip, agents.css); a press on it is its row's, as anywhere else here. */}
+        <span className="am-btn" data-agent-icon={id} data-picks="none" onClick={(event) => event.currentTarget.parentElement?.querySelector<HTMLElement>('.ib-proj')?.click()}>
           {/* The project's tile (projectFace.tsx) is a still beside the animated mark, which stays mounted (hidden) so
               its motion and the plain mark's portal are never torn out from under React. */}
           <span ref={ref} className="am" aria-hidden="true" data-agent-mark={id} data-rig={rig ?? 'plain'} data-size={size === 24 ? undefined : size} hidden={tiled} />
@@ -243,7 +266,7 @@ export function AgentMark({
               <ProjectTile tile={project} host={host} />
             </span>
           )}
-          {rex}
+          {corner}
         </span>
         {plain && createPortal(<HostMark host={host} />, plain)}
       </>
@@ -255,7 +278,7 @@ export function AgentMark({
         ref={button}
         type="button"
         className="am-btn"
-        aria-label={`${name}: icon`}
+        aria-label={`${name}: icon${placeSuffix(place)}`}
         aria-haspopup="dialog"
         aria-expanded={fan?.open ?? false}
         data-agent-icon={id}
@@ -283,7 +306,7 @@ export function AgentMark({
               <ProjectTile tile={project} host={host} />
             </span>
           )}
-          {rex}
+          {corner}
       </button>
       {plain && createPortal(<HostMark host={host} />, plain)}
       {fan && button.current && (

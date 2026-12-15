@@ -60,10 +60,9 @@ export interface InboxAskParts {
    */
   sideButton: SideButton;
   /**
-   * The reply box's `/side` (the owner, 2026-11-09: "Similar to draw, I want a baked in command for side chat"): the
-   * words typed in the reply go to the thread's chat, in its box after any words already there, unquoted, and the box
-   * takes focus; `taken` is called once they are in the box, so the reply clears only then. No words: the chat just
-   * opens. Undefined exactly where `side` is: the command is listed only where it works.
+   * The reply box's `/side` and `/btw` (ask/sideCommand.tsx): the words are asked in the thread's chat, which opens
+   * showing them; `taken` is called once the chat has them, so the reply clears only then. Defined exactly where the
+   * thread can ask (`side` without `sideButton.off`).
    */
   sideWords: ((words: string, taken?: () => void) => void) | undefined;
   /** The window. Outside the thread's section: see AskChat. */
@@ -133,7 +132,7 @@ export function useInboxAsk({ on, codeReview, threadId, phone, openThread, reply
   const [focusRequest, setFocusRequest] = useState(0);
   /** SideChatCorner draws the circle (not hidden for want of a pane to cut, or for something else's corner). */
   const [drawn, setDrawn] = useState(false);
-  const [seed, setSeed] = useState<{ threadId: string; words: string; token: number; source?: string; taken?: () => void } | null>(null);
+  const [seed, setSeed] = useState<{ threadId: string; words: string; token: number; source?: string; taken?: () => void; send?: true } | null>(null);
   /** The thread whose box takes focus once it can: only after a press here, never when the list moves to a thread. */
   const wantsFocus = useRef<string | null>(null);
   const askForFocus = (threadId: string) => {
@@ -207,17 +206,16 @@ export function useInboxAsk({ on, codeReview, threadId, phone, openThread, reply
 
   // One function for the window's life (a review's selection actions hold it): the thread on screen through its ref.
   const askWith = useCallback(
-    (words: string, source?: string, taken?: () => void) => {
+    (words: string, source?: string, taken?: () => void, send?: true) => {
       const thread = onScreen.current;
       if (!thread) return;
       noteOpener();
       reopenSideCircle(thread);
       openChats.current.add(thread);
       store.setMinimized(false);
-      // No words (a bare `/side`): the chat opens with its box as it was.
       if (words.trim()) {
         seedCount += 1;
-        setSeed({ threadId: thread, words, token: seedCount, ...(source ? { source } : {}), ...(taken ? { taken } : {}) });
+        setSeed({ threadId: thread, words, token: seedCount, ...(source ? { source } : {}), ...(taken ? { taken } : {}), ...(send ? { send } : {}) });
       }
       wantsFocus.current = thread;
       setFocusRequest((count) => count + 1);
@@ -274,13 +272,13 @@ export function useInboxAsk({ on, codeReview, threadId, phone, openThread, reply
 
   const canAsk = model?.can_ask === true;
   const side = useCallback((selected: string, source?: string) => askWith(sideQuote(selected), source), [askWith]);
-  const sideWords = useCallback((words: string, taken?: () => void) => askWith(words, undefined, taken), [askWith]);
+  const sideWords = useCallback((words: string, taken?: () => void) => askWith(words, undefined, taken, true), [askWith]);
 
   const sideHost = model?.agent?.host ?? null;
   // The owner can't be asked now, and the Inbox says why: Side stays in the bar, disabled, its tooltip the reason.
   const sideOff = !canAsk && !phone ? sideOffWords(model?.ask_reason, sideHost) : null;
   const debug = useSideDebug({ from: debugFrom, threadId: askFor, host: sideHost, reason: model?.ask_reason, askPossible: model?.ask_possible, words: sideOff, subject: model?.subject ?? null, openThread });
-  const sideButton = useMemo(() => ({ ...sideButtonFor(sideHost), ...(sideOff ? { off: sideOff, ...(debug.shown ? { offShown: debug.shown } : {}), ...(debug.action ? { offAction: debug.action } : {}) } : {}) }), [sideHost, sideOff, debug]);
+  const sideButton = useMemo(() => ({ ...sideButtonFor(sideHost, model?.agent?.session), thread: askFor, ...(sideOff ? { off: sideOff, ...(debug.shown ? { offShown: debug.shown } : {}), ...(debug.action ? { offAction: debug.action } : {}) } : {}) }), [sideHost, sideOff, debug, askFor, model?.agent?.session]);
 
   // The minimized chat's circle (the owner, 2026-11-20): this thread has a chat, on a computer (no Ask on phones).
   const flight = useRef<SideFlight | null>(null);
@@ -324,7 +322,7 @@ export function useInboxAsk({ on, codeReview, threadId, phone, openThread, reply
         {region.window}
         {showCircle && (
           <ChatFrameLauncher store={store}>
-            <SideChatCorner host={corner.host} unseen={corner.unseen} answering={corner.answering} onOpen={corner.open} flight={flight} opener={opener} onShown={setDrawn} onClose={() => askFor && closeSideCircle(askFor, chat.newest)} />
+            <SideChatCorner host={corner.host} session={model?.agent?.session} unseen={corner.unseen} answering={corner.answering} onOpen={corner.open} flight={flight} opener={opener} onShown={setDrawn} onClose={() => askFor && closeSideCircle(askFor, chat.newest)} />
           </ChatFrameLauncher>
         )}
       </div>

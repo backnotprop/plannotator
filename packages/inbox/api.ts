@@ -17,7 +17,7 @@ import type { InboxArtifactPin, InboxArtifactsPage, InboxArtifactType } from '@p
 import type { CloudflareAccessSettings, TailscaleSettings } from './data/reach';
 import { isActionRecord, questionsOnly, splitThreadActions } from './actions';
 import { createListReader, LIST_READ_MS, listGridAsked, type ListReadAnswer } from './listRead';
-import { attachmentUrl, messageUrl, projectUrl, threadUrl, inboxUrl, isContested, localRoute, machineOf, rememberArtifactMachines, rememberDecisionMachines, rememberLocal, rememberMachine, rememberSearchMachines, selfMachineId, setSelfMachine } from './inboxUrl';
+import { attachmentUrl, messageUrl, projectUrl, threadReadUrl, threadUrl, inboxUrl, isContested, localRoute, machineOf, rememberArtifactMachines, rememberDecisionMachines, rememberLocal, rememberMachine, rememberSearchMachines, selfMachineId, setSelfMachine } from './inboxUrl';
 import { farRead, readsServedFor } from './linkedReads';
 import { threadPullsOf } from './threadPulls/model';
 import { learnPullMachines, pullMachine, pullUrl } from './pulls/pullMachines';
@@ -26,6 +26,7 @@ import { learnDefaultRefHost } from './defaultRefHost';
 import { learnWhatsNewSeen } from './whatsNewSeen';
 import type { ReplyViewing } from './replyViewing';
 import type { InboxLaunchSettings } from './launchSettingsModel';
+import { inboxAgentsTogether } from '@plannotator/core/inbox-list-delta';
 import type { ArchivedModel, ListModel, MachineUpdateView, MachineView, OutboxView, ProjectFolder, ReplyResult, ThreadModel, UpdateCheckFailing } from '@plannotator/core/inbox-wire-models';
 // The read envelopes live in core, so the native app's contract reads them without the window.
 export type { ArchivedModel, ListModel, MachineUpdateView, MachineView, OutboxView, ProjectFolder, ReplyResult, ThreadModel, UpdateCheckFailing } from '@plannotator/core/inbox-wire-models';
@@ -111,6 +112,7 @@ import type {
 } from '@plannotator/core/inbox-types';
 
 import { newUuid } from './uuid';
+import type { CloneReach, CloneTargetAnswer, HomeFoldersAnswer } from './data/launchFolders';
 import { annotationBody, trackCommentWrite } from './commentSaves';
 import { InboxHeldError, outboxResult, waitForPinReceipt } from './outboxReceipt';
 export { InboxHeldError, heldWords } from './outboxReceipt';
@@ -350,8 +352,6 @@ export interface SettingsModel {
   phones: boolean;
   /** Ask AI is on for this reader: always true now (Ask has no switch), kept for older windows. Absent from an older Inbox. */
   ask_ai?: true;
-  /** `cswap` is on this computer: the sidebar's Usage row is there before the first read. Absent from an older Inbox. */
-  cswap?: boolean;
   /**
    * Plannotator's appearance in config.json (`theme`), the value plan review
    * reads too: null when never chosen. Absent from an Inbox that predates it.
@@ -466,8 +466,10 @@ export function inboxAskOn(settings: Pick<SettingsModel, 'via'> | null | undefin
 export interface InboxExperimentalSettings {
   /** Decision mode's old place, kept for an older window; read `SettingsModel.decision_mode`. */
   decision_mode?: { on: boolean; env: boolean | null };
-  /** Grid (approval "inbox-agent-grid"), Swarm (swarm/swarmOn.ts), Work and decisions (threadPane/threadPaneOn.ts), Coordinator and the Inbox assistant (each sent only while on by an older Inbox); each absent from an older Inbox. */
-  grid?: { on: boolean; env: boolean | null }; swarm?: { on: boolean; env: boolean | null }; thread_pane?: { on: boolean; env: boolean | null }; coordinator?: { on: boolean; env: boolean | null }; super?: { on: boolean; env: boolean | null }; assistant?: { on: boolean; env: boolean | null };
+  /** Grid (approval "inbox-agent-grid"), Swarm (swarm/swarmOn.ts), Work and decisions (threadPane/threadPaneOn.ts), Coordinator and the Inbox assistant (each sent only while on by an older Inbox), Several accounts (components/AccountsSwitchRow.tsx); each absent from an older Inbox. */
+  grid?: { on: boolean; env: boolean | null }; swarm?: { on: boolean; env: boolean | null }; thread_pane?: { on: boolean; env: boolean | null }; coordinator?: { on: boolean; env: boolean | null }; super?: { on: boolean; env: boolean | null }; assistant?: { on: boolean; env: boolean | null }; accounts?: { on: boolean; env: boolean | null };
+  /** Agents in the cloud (cloud/cloudAgentsOn.ts): sent only while on. */
+  cloud_agents?: { on: boolean; env: boolean | null };
 }
 
 /** One live agent session of a thread's project (New message, record 5.x). */
@@ -718,9 +720,9 @@ export async function get<T>(path: string, signal?: AbortSignal, arriving?: (res
   learnDebugLog(response);
   if (machine && (await localInstead(response))) return get<T>(localRoute(path), signal, arriving);
   const answer = await readJson<T>(arriving ? await arriving(response) : response);
-  // Local ids come only from this Inbox's own records (list rows, the archived list, thread reads, its own
-  // events): any other answer can echo another machine's id (a kept draft names its project).
-  if (machine) rememberMachine(idsIn(answer), machine);
+  // A cold read names its owner in this Inbox's header. Learn its ids before threadModelOf can claim them here.
+  const owner = machine ?? (path.endsWith('?machines=1') ? response.headers.get('X-Plannotator-Thread-Owner') : null);
+  if (owner) rememberMachine(idsIn(answer), owner);
   return answer;
 }
 
@@ -919,11 +921,10 @@ const remoteThreadCursor = new Map<string, number>();
 /** The merged list names each row's and project's machine: their routes go there from now on (inboxUrl.ts). */
 function learnMachines(model: ListModel): void {
   setSelfMachine(model.self, model.machines);
-  // Starred rows too: another machine's archived star is in no section here.
-  const rows = [...model.sections.flatMap((section) => section.threads), ...(model.snoozed ?? []), ...(model.pins ?? [])];
-  // This Inbox's own rows and projects first, every id in them (a row's delivery and message ids too): a linked
-  // machine's row with the same id never takes one over. Two linked machines naming one id leave it contested.
-  rememberLocal(localIdsIn(model));
+  // Archived stars and coordinator workers can be outside the ordinary sections.
+  const rows = [...model.sections.flatMap((section) => section.threads), ...(model.snoozed ?? []), ...(model.pins ?? []), ...(model.coordinator_rows ?? [])];
+  // Restore each agent's machine before claiming local ids. In agents_more only the map key says whose first thread and project these are.
+  rememberLocal(localIdsIn(model.agents_more ? { ...model, agents_more: undefined, agents: inboxAgentsTogether(model) } : model));
   for (const row of rows) rememberMachine([row.thread_id], row.machine);
   for (const project of model.projects) rememberMachine([project.id], project.machine);
   // Letter marks (letterMarks.tsx): the projects' names, their pictures' keys, and each agent session's project.
@@ -1035,45 +1036,6 @@ export interface ComposeTrustPick {
   project: string;
 }
 
-/** `GET /api/inbox/launch/folders`: the folder names in one folder under home, and the path as the server read it (`~/…`). */
-export interface HomeFoldersAnswer {
-  path: string;
-  exists: boolean;
-  /** What the path is: a folder, one that can't be opened, a file, or nothing (absent from an older Inbox). */
-  state?: 'folder' | 'locked' | 'file' | 'missing';
-  folders: string[];
-  /** Of `folders`, the ones that can't be opened (absent from an older Inbox). */
-  locked?: string[];
-  /** A folder can be made in it (absent from an older Inbox, and for a path that isn't a folder). */
-  writable?: boolean;
-  /** A path that isn't there: the nearest folder above it that is, and its folders (absent from an older Inbox). */
-  nearest?: { path: string; folders: string[] };
-  /** A missing path under a file or a folder that can't be opened. */
-  blocked?: { path: string; state: 'file' | 'locked' };
-  /** The folder itself is never started in (home, a folder above it, `/`, the folder drives are in). Absent: it can be. */
-  start?: false;
-  /** Of `folders`, the ones listed but never started in (absent from an older Inbox). */
-  nostart?: string[];
-}
-
-/** Clone from a git URL: where that machine would clone it (`GET /api/inbox/launch/clone`), each path as `~/…`. */
-export interface CloneTargetAnswer {
-  /** The folder the clone goes in. */
-  into: string;
-  /** The clone's own folder: the repo's name, or the next free `-2`, `-3` (C10). */
-  path: string;
-  name: string;
-  /** `already`: that folder is a clone of the same repo, so it starts there (C9). */
-  state: 'clone' | 'already';
-  /** The repo's name was another folder's (C10). */
-  taken: string | null;
-  /** A clone can be made in `into` (C15c). */
-  writable: boolean;
-}
-
-/** The quiet check after a paste (C11): whether that machine's git can read the repo. */
-export type CloneReach = 'ok' | 'auth' | 'not_found' | 'network' | 'failed';
-
 /** What compose sends: a new thread to one live session. */
 export interface StartThreadInput {
   /** A live session, or (launch on) a new session of `agent` started in the project, a new scratch folder, or a folder under home (`~/…`); `trust`: Trust and start, on this reading. */
@@ -1169,9 +1131,9 @@ export function saveRecentSearch(input: { q: string } | { clear: true }): Promis
   return post<{ recent_searches: string[] }>(inboxUrl('/search/recent'), input);
 }
 
-/** The window's list reads (listRead.ts): `since` names the list it holds; empty asks for the whole list; `same=1` lets a delta leave out fields unchanged since that list; a held one fails after LIST_READ_MS. */
+/** The window's list reads (listRead.ts): `since` names the list it holds; empty asks for the whole list; `same=1` lets a delta leave out fields unchanged since that list; `apart=1` takes the agents past the first 40 apart; a held one fails after LIST_READ_MS. */
 const listReader = createListReader<ListModel>((since) =>
-  getWithin<ListReadAnswer<ListModel>>(inboxUrl(`/threads?archived=exclude&snoozed=exclude&machines=1${listGridAsked() ? '&grid=1' : ''}&same=1&since=${encodeURIComponent(since)}`), LIST_READ_MS),
+  getWithin<ListReadAnswer<ListModel>>(inboxUrl(`/threads?archived=exclude&snoozed=exclude&machines=1${listGridAsked() ? '&grid=1' : ''}&same=1&apart=1&since=${encodeURIComponent(since)}`), LIST_READ_MS),
 );
 
 /** Tests only: the next list read is a whole one. */
@@ -1230,7 +1192,7 @@ export const inboxApi = {
   // A thread's action items move out of `questions` into `actions` here (actions.ts), so nothing that picks or sends answers meets one.
   /** `signal`: the person moved on to another thread before it answered; the read is given up (an AbortError). */
   thread: (threadId: string, timeoutMs?: number, signal?: AbortSignal) =>
-    (timeoutMs === undefined ? get<ThreadModel>(threadUrl(threadId), signal) : getWithin<ThreadModel>(threadUrl(threadId), timeoutMs, signal)).then((model) => threadModelOf(threadId, model)),
+    (timeoutMs === undefined ? get<ThreadModel>(threadReadUrl(threadId), signal) : getWithin<ThreadModel>(threadReadUrl(threadId), timeoutMs, signal)).then((model) => threadModelOf(threadId, model)),
   /** `store=0`: without the Storage sizes (the server sends them only to a page older than `storage()`). */
   settings: () => settingsRead(() => get<SettingsModel>(inboxUrl('/settings', 'store=0'))),
   /** Settings → Storage's sizes, asked for only while that panel is shown (the server walks every file for them). Given up after STORAGE_READ_MS. */
@@ -1367,7 +1329,7 @@ export const inboxApi = {
   combineProject: (projectId: string, into: string | null) =>
     post<{ project: ProjectFolder | null }>(projectUrl(projectId, `/combine`), { into }),
   /** `unsentOnly`: refused (`question_already_sent`) when a reply already sent the question (decision mode, where a pick can race a Send). */
-  pick: (messageId: string, key: string, revision: number, answer: QuestionAnswer | null, options: { unsentOnly?: boolean; confirmFull?: boolean; keepalive?: boolean } = {}) =>
+  pick: (messageId: string, key: string, revision: number, answer: QuestionAnswer | null, options: { unsentOnly?: boolean; confirmFull?: boolean; keepalive?: boolean; skipNow?: boolean } = {}) =>
     post<{ questions: InboxQuestion[] }>(messageUrl(messageId, `/picks`), inboxPickBody(key, revision, answer, options), { keepalive: options.keepalive, within: true }).then((result) => ({ ...result, questions: questionsOnly(result.questions) })),
   /**
    * An action item's Done (with an optional note) or Can't do it (with the reason),
@@ -1515,7 +1477,7 @@ export const inboxApi = {
    * restarted under this tab (whose serverSession is new) so the count of
    * windows that may notify is right again.
    */
-  reportWindow: async (report: { window: string; permission: Exclude<InboxWindowPermission, 'unknown'>; origin: string; served_by?: string | null; used?: boolean; thread_tab?: string | null }) =>
+  reportWindow: async (report: { window: string; permission: Exclude<InboxWindowPermission, 'unknown'>; origin: string; served_by?: string | null; used?: boolean; thread_tab?: string | null; at?: number }) =>
     readJson<{ notify_reach: InboxNotifyReach }>(
       await fetch(inboxUrl('/window'), {
         method: 'POST',
@@ -1955,7 +1917,7 @@ export const inboxApi = {
   setTailnet: (on: boolean) => post<{ tailnet: TailnetState }>(inboxUrl('/tailnet'), { on }),
   lan: () => get<{ lan: LanState }>(inboxUrl('/lan')),
   setLan: (on: boolean) => post<{ lan: LanState }>(inboxUrl('/lan'), { on }),
-  /** Settings → Accounts (packages/server/inbox-accounts.ts): this computer's Claude accounts, read through `cswap`. */
+  /** The Accounts page (packages/server/inbox-claude-usage.ts): this computer's Claude accounts, each read by Claude Code itself. */
   /** `fresh`: skip the answer the Inbox keeps 30 s (Refresh). */
   accounts: (fresh = false) => get<InboxAccountsRead>(inboxUrl('/accounts', fresh ? 'fresh=1' : undefined)),
   /** Switch this computer's Claude Code account (step 3). The answer has no address; a read after it shows the account in use. */
@@ -2019,7 +1981,7 @@ export interface InboxAskModel extends InboxAskReasonField {
   running: string | null;
   /** The icons show: an open thread whose owner's connection can answer now (else `ask_reason` says why not). */
   can_ask: boolean;
-  agent: { host: string | null; name: string };
+  agent: { host: string | null; name: string; session?: string };
 }
 
 /** `POST /api/inbox/threads/:id/ask`. */

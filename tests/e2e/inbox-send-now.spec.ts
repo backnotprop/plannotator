@@ -231,9 +231,19 @@ test('Claude Code at work: the reply reads "Undelivered · … is working" with 
   // row's name still says it is queued.
   await expect(actions.locator('[data-row-snooze]')).toBeVisible();
   await expect(tick).toHaveCSS('opacity', '0');
+  // A visibility:hidden ancestor drops the clock from WebKit's native button name even when the tick is visible.
+  await expect(row.locator('.ib-t')).toHaveCSS('visibility', 'visible');
   await expect(row).toHaveAccessibleName(/Queued for Claude Code,/);
+  await expect(row).not.toHaveAccessibleName(/Undelivered/);
   await page.mouse.move(0, 0);
   await expect(tick).toHaveCSS('opacity', '1');
+  // Keyboard focus also puts the actions over the clock, with no pointer on the row.
+  await page.keyboard.press('Tab');
+  await row.focus();
+  await expect(tick).toHaveCSS('opacity', '0');
+  await expect(row.locator('.ib-t')).toHaveCSS('visibility', 'visible');
+  await expect(row).toHaveAccessibleName(/Queued for Claude Code,/);
+  await expect(row).not.toHaveAccessibleName(/Undelivered/);
   // Focus on the row that no key gave (a click's, a menu's close) draws the actions unshown: the tick stays.
   await pane.getByRole('heading', { name: 'Migration shipped' }).click();
   await row.evaluate((el) => (el as HTMLElement).focus());

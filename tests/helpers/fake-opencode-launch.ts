@@ -23,6 +23,10 @@ export interface FakeOpenCodeLaunchState {
   turnMs?: number;
   /** An `OPENCALL` turn's tool call ends once this is set. */
   speak?: boolean;
+  /** A `BGSHELL` turn's background shell exits once its session is listed here. */
+  shellsDone?: string[];
+  /** Every event stream ends, the server and its sessions go on (asked while a `BGSHELL` shell runs). */
+  dropStreams?: boolean;
   /** How long making a session takes (`POST /api/session`). */
   sessionMs?: number;
   /**
@@ -30,6 +34,10 @@ export interface FakeOpenCodeLaunchState {
    * `{PASSWORD}` in it become the server's HOME and its own password, as an error that quotes them would.
    */
   sessionRefusal?: { status: number; body: unknown };
+  /** `GET /api/info` never answers (a hung server): every server's, or the one with this pid. */
+  infoHangs?: boolean | number;
+  /** How long listing a session's pending permissions takes. */
+  pendingListMs?: number;
 }
 
 export type FakeOpenCodeLaunchCall =
@@ -37,7 +45,7 @@ export type FakeOpenCodeLaunchCall =
   | { event: "http"; pid: number; method: string; path: string; body: any; query?: Record<string, string> }
   | { event: "turn"; pid: number; session: string; text: string }
   | { event: "stop"; pid: number; why: string }
-  | { event: "cli"; pid: number; argv: string[] }
+  | { event: "cli"; pid: number; argv: string[]; password?: string | null }
   | { event: "listed" | "unlisted"; pid: number; session: string };
 
 export interface FakeOpenCodeLaunch {
@@ -71,7 +79,13 @@ if (args.includes("--standalone") && args.includes("api")) {
   process.stdout.write(JSON.stringify({ location: { directory: process.cwd() }, data: args.includes("/api/model/default") ? null : [] }));
   process.exit(0);
 }
-if (args[0] !== "serve") { log({ event: "cli", argv: args }); process.exit(0); }
+// OpenCode's own screen on a running server (--server): open until it is closed, as a person's Terminal.
+if (args.includes("--server")) {
+  log({ event: "cli", argv: args, password: process.env.OPENCODE_PASSWORD || null });
+  const tick = new Int32Array(new SharedArrayBuffer(4));
+  for (;;) { Atomics.wait(tick, 0, 0, 200); if (!fs.existsSync(dir)) process.exit(0); }
+}
+else if (args[0] !== "serve") { log({ event: "cli", argv: args }); process.exit(0); }
 
 const port = Number(args[args.indexOf("--port") + 1]);
 const env = {};
@@ -144,8 +158,9 @@ async function turn(session, text, command) {
   const tool = /APPROVE:([\w-]+)/.exec(text);
   if (text.includes("APPROVE")) {
     const id = "per_" + Math.random().toString(36).slice(2, 12);
-    const decided = new Promise((resolve) => permissions.set(id, resolve));
-    emit("permission.asked", tool ? { id, sessionID: session, action: tool[1], resources: ["*"], save: ["*"] } : { id, sessionID: session, action: "shell", resources: ["touch approved.txt"], save: ["touch *"] });
+    const asked = tool ? { id, sessionID: session, action: tool[1], resources: ["*"], save: ["*"] } : { id, sessionID: session, action: "shell", resources: ["touch approved.txt"], save: ["touch *"] };
+    const decided = new Promise((resolve) => permissions.set(id, Object.assign(resolve, { asked })));
+    emit("permission.asked", asked);
     const decision = await decided;
     if (decision === "reject") { s.busy = false; emit("session.execution.interrupted", { sessionID: session }); return; }
   }
@@ -158,6 +173,19 @@ async function turn(session, text, command) {
     emit("session.text.delta", { sessionID: session, delta: "Reading" });
     await sleep(100);
     for (const res of streams) res.end();
+  }
+  // "BGSHELL": a background shell that outlives the turn (its exit names only the shell, as OpenCode 2.3's).
+  if (text.includes("BGSHELL")) {
+    const id = "sh_" + session;
+    emit("shell.created", { info: { id, status: "running", command: "bun run build", metadata: { sessionID: session }, time: { started: Date.now() } } });
+    void (async () => {
+      for (;;) {
+        const now = state();
+        if (now.dropStreams) { for (const res of streams) res.end(); return; }
+        if ((now.shellsDone || []).includes(session)) { emit("shell.exited", { id, exit: 0, status: "exited" }); return; }
+        await sleep(50);
+      }
+    })();
   }
   // "OPENCALL": a tool call that waits (a Plannotator review on the person) until the test sets "speak".
   if (text.includes("OPENCALL")) {
@@ -187,6 +215,7 @@ const server = http.createServer(async (req, res) => {
   const body = req.method === "GET" ? null : await readBody(req);
   if (url.pathname !== "/api/event" && url.pathname !== "/api/info") log({ event: "http", method: req.method, path: url.pathname, body, ...(url.search ? { query: Object.fromEntries(url.searchParams) } : {}) });
   const now = state();
+  if (url.pathname === "/api/info" && (now.infoHangs === true || now.infoHangs === process.pid)) return;
   if (url.pathname === "/api/info") return send(200, { version: now.version || "2.2.7", pid: process.pid });
   if (url.pathname === "/api/event") { res.writeHead(200, { "content-type": "text/event-stream" }); res.write("data: " + JSON.stringify({ type: "server.connected", data: {} }) + "\n\n"); streams.add(res); req.on("close", () => streams.delete(res)); return; }
   if (url.pathname === "/api/plugin") {
@@ -234,9 +263,14 @@ const server = http.createServer(async (req, res) => {
     return send(204);
   }
   if ((m = /^\/api\/session\/([^/]+)\/form\/([^/]+)$/.exec(url.pathname)) && req.method === "DELETE") return send(204);
+  // What waits on the person, as OpenCode lists it: the same objects as the events.
+  if ((m = /^\/api\/session\/([^/]+)\/permission$/.exec(url.pathname)) && req.method === "GET") return setTimeout(() => send(200, { data: [...permissions.values()].map((p) => p.asked).filter((a) => a.sessionID === m[1]) }), now.pendingListMs || 0);
+  if ((m = /^\/api\/session\/([^/]+)\/form$/.exec(url.pathname)) && req.method === "GET") return send(200, { data: [] });
   return send(404, {});
 });
 server.listen(port, "127.0.0.1");
+// The shared server outlives the Inbox that started it, so it ends with the test instead: once the test's folder is gone.
+setInterval(() => { if (!fs.existsSync(dir)) process.exit(0); }, 200).unref();
 const resumed = process.env.PLANNOTATOR_INBOX_LAUNCHED_SESSION;
 if (resumed) { sessions.set(resumed, { busy: false }); void watch(resumed); }
 // The Inbox's shared server: watch every session its list names, let go of one taken off it (as the plugin does).

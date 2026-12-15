@@ -15,7 +15,9 @@ import type { InboxCoordinator, InboxCoordinatorThread } from '../../shared/inbo
 import { panelGroups } from './useCoordinatorLines';
 import { coordinatorPlaceOf } from '../../shared/inbox/coordinator-groups';
 import type { GridThreadIn } from '../../shared/inbox/grid';
+import { ASK_DETAILS_READ_KEYS } from '../../shared/inbox/coordinator-asks';
 import { expectFocusOn } from '../../../tests/helpers/focus';
+import { hover, openTooltips, settle, tooltipOf, unhover } from '../testing/tooltip';
 import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
 
 const hasDom = typeof document !== 'undefined';
@@ -80,7 +82,7 @@ function answerWrites(after: (body: Record<string, unknown>, path: string) => In
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
-    sent.push({ path, body });
+    if (init?.method === 'POST') sent.push({ path, body });
     return Response.json({ serverSession: 's', ok: true, coordinator: after(body, path) });
   }) as typeof fetch;
   return sent;
@@ -95,19 +97,173 @@ test.skipIf(!hasDom)('Asks follows worker groups and keeps completed links and s
   await render(show());
   expect(document.querySelector('[aria-label="Asks"]')).toBeNull();
   const asks: InboxCoordinator['asks'] = [
-    { key: 'verify', name: 'Verify', state: 'complete', message_id: 'msg_first' },
-    { key: 'hold', name: 'Hold', state: 'open', message_id: 'msg_last' },
-    { key: 'test', name: 'Test', state: 'in-progress', message_id: 'msg_first' },
+    { key: 'test', name: 'Test', state: 'in-progress', message_id: 'msg_01KBZ0000000000000000000A1' },
+    { key: 'hold', name: 'Hold', state: 'open', message_id: 'msg_01KBZ0000000000000000000A1' },
+    { key: 'verify', name: 'Verify', state: 'complete', message_id: 'msg_01KC00000000000000000000A2' },
   ];
   await rerender(show(asks));
   const panel = document.querySelector('[aria-label="Asks"]')!;
   expect(panel.previousElementSibling?.hasAttribute('data-co-group-of')).toBe(true);
-  const rows = () => [...panel.querySelectorAll<HTMLButtonElement>('button')];
-  expect(rows().map((r) => r.dataset.coAsk)).toEqual(['test', 'hold', 'verify']);
+  const rows = () => [...panel.querySelectorAll<HTMLButtonElement>('button[data-co-ask]')];
+  // Newest message first, even when its request is already complete; one message's requests keep log order.
+  expect(rows().map((r) => r.dataset.coAsk)).toEqual(['verify', 'test', 'hold']);
+  // Each reads as a worker row (the person, 2026-12-14): its name on one line, the full name on hover, and no state word
+  // on screen (the icon says it; a screen reader still hears it).
+  expect(rows().map((r) => r.querySelector('.ib-co-askrow-name')!.textContent)).toEqual(['Verify', 'Test', 'Hold']);
+  expect(rows().map((r) => [...r.children].filter((c) => !c.classList.contains('ib-sr')).map((c) => c.textContent).join(''))).toEqual(['Verify', 'Test', 'Hold']);
+  expect(rows().map((r) => r.querySelector('.ib-sr')!.textContent)).toEqual([', Complete', ', In progress', ', Open']);
+  expect(panel.querySelector('.ib-co-ask-status, [data-co-ask] .ib-ic')).toBeNull();
+  // Its heading is Working's: a fold button with no chevron before it, open at first, folding on a press.
+  const fold = panel.querySelector<HTMLButtonElement>('.ib-co-gh > .ib-co-fold')!;
+  expect(fold.textContent).toBe('Asks 3');
+  expect(fold.firstChild!.nodeType).toBe(Node.TEXT_NODE);
+  expect(fold.getAttribute('aria-expanded')).toBe('true');
+  await act(async () => fold.click());
+  expect(rows()).toHaveLength(0);
+  await act(async () => fold.click());
+  expect(rows()).toHaveLength(3);
   for (const row of rows()) await act(async () => row.click());
-  expect(jumped).toEqual(['msg_first', 'msg_last', 'msg_first']);
+  expect(jumped).toEqual(['msg_01KC00000000000000000000A2', 'msg_01KBZ0000000000000000000A1', 'msg_01KBZ0000000000000000000A1']);
   await rerender(show(asks.map((a) => a.key === 'test' ? { ...a, state: 'complete' } : a)));
-  expect(rows().map((r) => r.dataset.coAsk)).toEqual(['hold', 'verify', 'test']);
+  // A state change moves nothing.
+  expect(rows().map((r) => r.dataset.coAsk)).toEqual(['verify', 'test', 'hold']);
+});
+
+test.skipIf(!hasDom)('asks and threads link both ways: a worker counts the asks on it, and either side lights the other', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const one = line('msg_one', 'Reply box', {}), two = line('msg_two', 'Threads panel', {}), idle = line('msg_idle', 'Audit', {});
+  const merged = LINES[3]!;
+  const asks: InboxCoordinator['asks'] = [
+    { key: 'box', name: 'Reply box on the phone', state: 'in-progress', message_id: 'msg_01KC00000000000000000000A3', threads: ['msg_one'] },
+    { key: 'both', name: 'Add account works', state: 'in-progress', message_id: 'msg_01KC00000000000000000000A2', threads: ['msg_one', 'msg_two'] },
+    { key: 'icon', name: 'Change the icon', state: 'complete', message_id: 'msg_01KC00000000000000000000A1' },
+    { key: 'flaky', name: 'Fix the flaky test', state: 'complete', message_id: 'msg_01KC00000000000000000000A0', threads: [merged.id] },
+  ];
+  await render(<CoordinatorList coordinator={coordinator({ managed: [one.entry, two.entry, idle.entry, merged.entry], asks })}
+    lines={linesOf([one, two, idle, merged])} onOpen={() => {}} onJumpToAsk={() => {}} />);
+  const side = document.querySelector<HTMLElement>('[data-coordinator-list]')!;
+  const row = (id: string) => side.querySelector<HTMLButtonElement>(`[data-co-row="${id}"]`)!;
+  const ask = (key: string) => side.querySelector<HTMLButtonElement>(`[data-co-ask="${key}"]`)!;
+  const lit = () => [...side.querySelectorAll('[data-co-linked]')].map((el) => el.getAttribute('data-co-row') ?? el.getAttribute('data-co-ask'));
+  expect(['msg_one', 'msg_two', 'msg_idle'].map((id) => row(id).querySelector('.ib-co-askn')?.textContent ?? null)).toEqual(['2', '1', null]);
+  // A screen reader hears which asks are on a worker, not only how many.
+  expect(['msg_one', 'msg_two'].map((id) => row(id).querySelector('.ib-co-askn + .ib-sr')!.textContent)).toEqual([', Asks: Reply box on the phone, Add account works', ', Asks: Add account works']);
+  expect(await tooltipOf(ask('both'))).toBe('Add account works · Reply box, Threads panel');
+  unhover(ask('both'));
+  expect(ask('icon').querySelector('.ib-co-agent .ib-mk, .ib-co-agent svg')).toBeNull();
+  // A worker under focus (the pointer does the same) lights its asks; the others step back.
+  await act(async () => row('msg_one').focus());
+  expect(lit()).toEqual(['box', 'both']);
+  expect(side.hasAttribute('data-co-thread-links')).toBe(true);
+  await act(async () => row('msg_idle').focus());
+  expect([lit(), side.hasAttribute('data-co-thread-links')]).toEqual([[], false]);
+  // An ask lights the threads working on it, and only an ask with threads steps the other workers back.
+  await act(async () => ask('both').focus());
+  expect(lit()).toEqual(['msg_one', 'msg_two']);
+  expect(side.hasAttribute('data-co-ask-links')).toBe(true);
+  await act(async () => ask('icon').focus());
+  expect([lit(), side.hasAttribute('data-co-ask-links')]).toEqual([[], false]);
+  // Its thread folded away under Done: nothing to light, so nothing steps back.
+  await act(async () => ask('flaky').focus());
+  expect([lit(), side.hasAttribute('data-co-ask-links')]).toEqual([[], false]);
+  await act(async () => ask('flaky').blur());
+});
+
+test.skipIf(!hasDom)("an ask's details show on hover and to a screen reader: read once, again when they change, and a read that failed again at the next look", async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const reads: string[] = [];
+  let details: Record<string, { text: string; at: string }> | null = null;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    reads.push(String(input));
+    return details ? Response.json({ serverSession: 's', details }) : Response.json({ error: 'That computer cannot be reached now.', code: 'machine_offline' }, { status: 503 });
+  }) as typeof fetch;
+  const ID = 'coo_01KBZ0000000000000000000DT';
+  const show = (at?: string) => <CoordinatorList coordinator={coordinator({ id: ID, managed: [], asks: [
+    { key: 'mac', name: 'Clean Mac install', state: 'open', message_id: 'msg_01KC00000000000000000000A2', ...(at ? { details_at: at } : {}) },
+    // None, or an older linked computer that does not say: its name alone, and nothing is asked.
+    { key: 'old', name: 'Older ask', state: 'open', message_id: 'msg_01KC00000000000000000000A1' },
+  ] })} lines={linesOf([])} onOpen={() => {}} onJumpToAsk={() => {}} />;
+  const ask = (key: string) => document.querySelector<HTMLButtonElement>(`[data-co-ask="${key}"]`)!;
+  const heard = (key: string) => document.getElementById(ask(key).getAttribute('aria-describedby') ?? '-')?.textContent ?? null;
+  await render(show(iso(5 * MIN)));
+  expect(await tooltipOf(ask('old'))).toBe('Older ask');
+  unhover(ask('old'));
+  await settle(200);
+  expect(reads).toEqual([]);
+
+  expect(await tooltipOf(ask('mac'))).toBe('Clean Mac install');
+  expect(heard('mac')).toBeNull();
+  unhover(ask('mac'));
+  await settle(200);
+  details = { mac: { text: 'Wants: a clean Mac.\nLeft: the dialog.', at: iso(5 * MIN) } };
+  hover(ask('mac'));
+  await settle();
+  expect(openTooltips()).toEqual(['Clean Mac installWants: a clean Mac.\nLeft: the dialog.']);
+  expect(heard('mac')).toBe('Wants: a clean Mac.\nLeft: the dialog.');
+  expect(reads).toEqual(Array(2).fill(`/api/inbox/coordinators/${ID}/asks?keys=mac`));
+  // The row itself says only what it said: no words of the details, no mark.
+  expect(ask('mac').textContent).toBe('Clean Mac install, Open');
+
+  unhover(ask('mac'));
+  await act(async () => ask('mac').focus());
+  expect(reads).toHaveLength(2);
+  details = { mac: { text: 'Left: nothing.', at: iso(MIN) } };
+  await rerender(show(iso(MIN)));
+  await act(async () => ask('old').focus());
+  await act(async () => ask('mac').focus());
+  await settle(50);
+  expect([reads.length, heard('mac')]).toEqual([3, 'Left: nothing.']);
+  // Cleared: none, at once.
+  await rerender(show());
+  expect(heard('mac')).toBeNull();
+});
+
+test.skipIf(!hasDom)("asks' details are read ahead for the rows near view, together, and a text that changed while its read was out is read again", async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const realObserver = globalThis.IntersectionObserver;
+  const observers: { root: Element | Document | null; near: (rows: Element[]) => void; rows: Set<Element> }[] = [];
+  globalThis.IntersectionObserver = class {
+    rows = new Set<Element>();
+    constructor(callback: (entries: { target: Element; isIntersecting: boolean }[]) => void, options?: IntersectionObserverInit) {
+      observers.push({ root: options?.root ?? null, rows: this.rows, near: (rows) => callback(rows.map((target) => ({ target, isIntersecting: true }))) });
+    }
+    observe(el: Element) { this.rows.add(el); }
+    unobserve(el: Element) { this.rows.delete(el); }
+    disconnect() { this.rows.clear(); }
+  } as unknown as typeof IntersectionObserver;
+  try {
+    const reads: { keys: string[]; answer: (at: string) => void }[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const keys = new URL(String(input), 'http://x').searchParams.get('keys')!.split(',');
+      return new Promise<Response>((done) => reads.push({ keys, answer: (at) => done(Response.json({ serverSession: 's', details: Object.fromEntries(keys.map((key) => [key, { text: `${key} at ${at}`, at }])) })) }));
+    }) as typeof fetch;
+    const asks = Array.from({ length: 60 }, (_, i) => ({ key: `a${i}`, name: `Ask ${i}`, state: 'open' as const, message_id: 'msg_01KC00000000000000000000A2', ...(i < 55 ? { details_at: 'T1' } : {}) }));
+    const show = (list = asks) => <CoordinatorList coordinator={coordinator({ id: 'coo_01KBZ0000000000000000000NR', managed: [], asks: list })} lines={linesOf([])} onOpen={() => {}} onJumpToAsk={() => {}} />;
+    await render(show());
+    const ask = (key: string) => document.querySelector<HTMLButtonElement>(`[data-co-ask="${key}"]`)!;
+    const heard = (key: string) => document.getElementById(ask(key).getAttribute('aria-describedby') ?? '-')?.textContent ?? null;
+    // One observer, on the panel that scrolls, and only the asks that have details.
+    expect(observers.map((o) => [o.root === document.querySelector('.ib-co-scroll'), o.rows.size])).toEqual([[true, 55]]);
+    expect(reads).toEqual([]);
+    await act(async () => observers[0]!.near([...observers[0]!.rows]));
+    await settle(20);
+    expect(reads.map((r) => r.keys.length)).toEqual([50, 5]);
+    expect(Math.max(...reads.map((r) => r.keys.length))).toBeLessThanOrEqual(ASK_DETAILS_READ_KEYS);
+    // a0 changes while its read is out: the older answer never stands for the newer text.
+    await rerender(show(asks.map((a) => (a.key === 'a0' ? { ...a, details_at: 'T2' } : a))));
+    await act(async () => observers[0]!.near([ask('a0')]));
+    await settle(20);
+    expect(reads[2]!.keys).toEqual(['a0']);
+    await act(async () => { reads[2]!.answer('T2'); reads[0]!.answer('T1'); reads[1]!.answer('T1'); });
+    await settle(20);
+    expect([heard('a0'), heard('a1'), heard('a54'), heard('a55')]).toEqual(['a0 at T2', 'a1 at T1', 'a54 at T1', null]);
+    // Read once: near view again asks for nothing.
+    await act(async () => observers[0]!.near([ask('a0'), ask('a1')]));
+    await settle(20);
+    expect(reads).toHaveLength(3);
+  } finally {
+    globalThis.IntersectionObserver = realObserver;
+  }
 });
 
 test.skipIf(!hasDom)('the list: groups in order with counts; a quiet second line only for needs you and stuck; project and time in the tooltip', async () => {
@@ -126,6 +282,20 @@ test.skipIf(!hasDom)('the list: groups in order with counts; a quiet second line
   expect(row('msg_export').querySelector('[data-co-mark="working"] .ib-co-ring')).not.toBeNull();
   expect(row('msg_retry').getAttribute('title')).toStartWith('fern-api · ');
   expect(document.querySelector('[data-coordinator-list] h2')?.textContent).toBe('Threads');
+});
+
+test.skipIf(!hasDom)('a thread whose agent is at rest but still waits on background work it started: what and how long on its quiet second line; a needs-you reason wins', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const waiting_on = { what: 'Run the boat tests', since: iso(8 * MIN + 5_000), more: 0 };
+  const waiting = line('msg_wait', 'Boat tests', { agentState: 'idle' });
+  waiting.row = { ...waiting.row, waiting_on };
+  const asks = line('msg_ask', 'Retry policy', { open: 1, prompt: 'Retry on 429?' });
+  asks.row = { ...asks.row, waiting_on };
+  await render(<CoordinatorList coordinator={coordinator({ managed: [waiting.entry, asks.entry] })} lines={linesOf([waiting, asks])} onOpen={() => {}} />);
+  const row = (id: string) => document.querySelector(`[data-co-row="${id}"]`)!;
+  expect(row('msg_wait').querySelector('[data-co-waiting]')?.textContent).toBe('Waiting on Run the boat tests · 8 min');
+  expect(row('msg_ask').querySelector('.ib-co-l2')?.textContent).toBe('Retry on 429?');
+  expect(row('msg_ask').querySelector('[data-co-waiting]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('the list holding no thread says what will show there; one thread held, and the line goes', async () => {
@@ -340,32 +510,195 @@ test.skipIf(!hasDom)('a quiet worker resurfaces above both folds for a question,
   expect(header('done').getAttribute('aria-expanded')).toBe('true');
 });
 
-test.skipIf(!hasDom)('main Inbox keeps a pending question clickable while the coordinator and its Quiet group are folded', async () => {
-  const { CoordinatorInbox } = await import('./CoordinatorInbox');
-  const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
-  const { putList } = await import('../data/queries/list');
-  const client = new QueryClient();
-  const opened: string[] = [];
-  const workers = ['waiting', 'active'].map((name) => line('msg_' + name, name, {}, { quiet_at: name === 'waiting' ? iso(MIN) : undefined }));
-  const c = coordinator({ managed: workers.map((w) => w.entry) });
-  const update = (open: boolean) => putList(client, { sections: [{ id: 'quiet', threads: workers.map(({ row }, i) => ({
-    ...row, section: 'quiet', created_at: iso(MIN), resolved_at: null, participants: [], sent: null, waiting_since: null,
-    author: { kind: 'agent', host: 'codex', session: 'ses_worker' },
-    questions: { open: open && i === 0 ? 1 : 0, prompt: open && i === 0 ? 'Which build?' : null },
-  })) }] } as unknown as Parameters<typeof putList>[1]);
-  update(false);
-  await render(<QueryClientProvider client={client}><CoordinatorInbox live={[c]} onOpen={(row) => opened.push(row.thread_id)} /></QueryClientProvider>);
-  expect(host!.querySelector('[data-co-child]')).toBeNull();
-  await act(async () => update(true));
-  const child = () => host!.querySelector<HTMLButtonElement>('[data-co-child="msg_waiting"]');
-  expect(child()?.textContent).toContain('Which build?');
-  await act(async () => child()!.click());
-  expect(opened).toEqual(['msg_waiting']);
-  await act(async () => update(false));
-  expect(child()).toBeNull();
-  await act(async () => host!.querySelector<HTMLButtonElement>('.ib-co-inbox-head [aria-expanded]')!.click());
-  expect(host!.querySelector('[data-co-child="msg_active"]')).not.toBeNull();
-  expect(child()).toBeNull();
-  await act(async () => host!.querySelector<HTMLButtonElement>('[data-co-group-of="quiet"] button')!.click());
-  expect(child()).not.toBeNull();
+for (const phone of [false, true]) {
+  test.skipIf(!hasDom)(`the coordinator's open: ${phone ? 'a phone stays in the chat with "… is open · View"' : 'a desktop opens it in a tab at once'}`, async () => {
+    const { withCoordinator } = await import('./CoordinatorScreen');
+    const { CoordinatorHeadPart, CoordinatorNoticePart, CoordinatorSidePart } = await import('./coordinatorLazy');
+    await Promise.all([CoordinatorHeadPart.preload(), CoordinatorNoticePart.preload(), CoordinatorSidePart.preload()]);
+    const { ThreadPane } = await import('../components/Thread');
+    const { setCoordinatorsForTest, resetCoordinatorsForTest } = await import('./coordinatorStore');
+    const { useState } = await import('react');
+    type Ref = import('../components/ReferencedFilePane').OpenFileRef;
+    const opened = { what: { kind: 'path' as const, path: '/work/site/design/landing.png', message_id: 'msg_chat' }, name: 'landing.png', at: new Date(Date.now() - (phone ? 1_000 : 2_000)).toISOString() };
+    const c = coordinator({ managed: [], opened });
+    const thread = {
+      thread_id: c.thread_id, subject: 'Release checks', thread_name: null, resolved_at: null,
+      project: { id: 'prj_1', key: 'release', name: 'Release', root: '/release', created_at: iso(MIN) },
+      messages: [{ id: c.thread_id, thread_id: c.thread_id, project_id: 'prj_1', seq: 1, reply_to: null, subject: null, idempotency_key: null, resolved_at: null, body: 'What does the landing page look like?', author: { kind: 'person' }, created_at: iso(MIN), person_seen_seq: 1 }],
+    } as unknown as import('@plannotator/core/inbox-types').InboxThread;
+    globalThis.fetch = Object.assign(async () => Response.json({ files: [], questions: [] }), { preconnect: realFetch.preconnect });
+    const asked: (Ref | null)[] = [];
+    function Chat() {
+      const [ref, setRef] = useState<Ref | null>(null);
+      return withCoordinator({ thread, phone, open: () => {} },
+        <ThreadPane thread={thread} sent={null} phone={phone} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}}
+          namedFile={ref} onOpenNamedFile={(next) => { asked.push(next); setRef(next); }} />);
+    }
+    const tab = () => [...host!.querySelectorAll<HTMLElement>('.ib-co-tabs [role="tab"]')].find((t) => t.textContent?.includes('landing.png'));
+    const line = () => host!.querySelector<HTMLElement>('[data-co-opened]');
+    try {
+      setCoordinatorsForTest(true, [c]);
+      await render(<div className="pn-inbox"><Chat /></div>);
+      if (phone) {
+        expect(asked).toEqual([]);
+        expect(line()?.textContent).toBe('landing.png is open · View');
+        await act(async () => line()!.querySelector('button')!.click());
+        expect(line()).toBeNull();
+      }
+      expect(asked).toEqual([{ path: '/work/site/design/landing.png', messageId: 'msg_chat' }]);
+      expect(tab()?.getAttribute('aria-selected')).toBe('true');
+      expect(host!.querySelector('.ib-co-dock')!.getAttribute('data-co-file')).toBe('chat');
+      expect(host!.querySelector('.ib-refview')).not.toBeNull();
+      // Leaving the chat and coming back with the same `at` still on the record: nothing opens twice.
+      await rerender(<div className="pn-inbox" />);
+      await rerender(<div className="pn-inbox"><Chat /></div>);
+      expect(asked.length).toBe(1);
+    } finally {
+      await act(async () => resetCoordinatorsForTest());
+    }
+  });
+}
+
+test.skipIf(!hasDom)('the page: where it starts agents shows once boat or Conductor is linked, read from what is linked alone', async () => {
+  const { CoordinatorPage } = await import('./CoordinatorPage');
+  const { setCloudAgentsSwitch } = await import('../cloud/cloudAgentsOn');
+  // Off (the hidden switch `cloud-agents`), nothing is asked and nothing shows, whatever is linked.
+  for (const [on, linked] of [[false, [{ provider: 'boat', account: 'dana-reyes' }]], [true, []], [true, [{ provider: 'boat', account: 'dana-reyes' }]]] as const) {
+    setCloudAgentsSwitch(on);
+    const asked: string[] = [];
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        if (/^\/api\/inbox\/(settings|coordinators)/.test(String(input))) return Response.json({ coordinators: [] });
+        asked.push(String(input));
+        return Response.json({ linked });
+      },
+      { preconnect: realFetch.preconnect },
+    );
+    await render(<CoordinatorPage coordinator={coordinator()} name="Coordinator" agent="claude-code" lines={linesOf(LINES)} onOpen={() => {}} />);
+    await act(async () => new Promise<void>((r) => setTimeout(r, 0)));
+    expect(asked).toEqual(on ? ['/api/inbox/cloud-accounts/linked'] : []);
+    const section = document.querySelector('[data-co-where]');
+    if (!on || linked.length === 0) expect(section).toBeNull();
+    else expect([...section!.querySelectorAll('[data-co-where-account]')].map((row) => row.textContent)).toEqual(['boatLinked · dana-reyes', 'ConductorLink in Settings → Cloud agents']);
+    act(() => root?.unmount());
+    root = null;
+  }
+  setCloudAgentsSwitch(false);
+});
+
+test.skipIf(!hasDom)('the page: the rules this coordinator saved, from any session of its chat, with Edit and Delete; another agent\'s are not its, and none draws nothing', async () => {
+  const { CoordinatorPage } = await import('./CoordinatorPage');
+  const { rulesEvents } = await import('./coordinatorEvents');
+  const by = (text: string, session: string, ago: number) => ({ text, session, host: 'claude-code', at: iso(ago) });
+  let saved = [by('Saved by another agent.', 'ses_other', 9 * MIN)];
+  let refuse = false;
+  let answer: Promise<void> = Promise.resolve();
+  const posted: unknown[] = [];
+  const model = () => ({ prompts: { rules: { shared: saved.map((rule) => rule.text).join('\n'), runtimes: {}, saved_by: saved } } });
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (path.startsWith('/api/inbox/coordinators')) return Response.json({ coordinators: [] });
+    if (!path.startsWith('/api/inbox/settings')) return Response.json({ linked: [] });
+    if (init?.method === 'POST') {
+      const { inbox } = (JSON.parse(String(init.body)) as { prompts: { inbox: { remove_rule?: string; replace_rule?: { from: string; to: string } } } }).prompts;
+      posted.push(inbox);
+      await answer;
+      if (refuse) return Response.json({ error: 'config.json could not be saved.' }, { status: 500 });
+      saved = saved.filter((rule) => rule.text !== inbox.remove_rule).map((rule) => (rule.text === inbox.replace_rule?.from ? { ...rule, text: inbox.replace_rule.to } : rule));
+    }
+    return Response.json(model());
+  }) as typeof fetch;
+  const settle = () => act(async () => new Promise<void>((r) => setTimeout(r, 0)));
+  await render(<CoordinatorPage coordinator={coordinator({ chat_agent: { session: 'ses_now', host: 'claude-code' }, chat_sessions: ['ses_now', 'ses_before'] })} name="Coordinator" agent="claude-code" lines={linesOf(LINES)} onOpen={() => {}} />);
+  await settle();
+  const section = () => document.querySelector('[data-co-learned]');
+  expect(section()).toBeNull();
+
+  // It saves two while the page is open: drawn by themselves, newest first.
+  saved = [...saved, by('Keep long test runs off this Mac.', 'ses_before', 5 * MIN), by('Codex reviews can run here.', 'ses_now', MIN)];
+  await act(async () => rulesEvents.emit());
+  await settle();
+  const rules = () => [...section()!.querySelectorAll('.ib-co-rulet')].map((el) => el.textContent);
+  expect(rules()).toEqual(['Codex reviews can run here.', 'Keep long test runs off this Mac.']);
+
+  const edit = (rule: string) => section()!.querySelector<HTMLButtonElement>(`[aria-label="Edit the rule: ${rule}"]`)!;
+  const type = (words: string) => act(async () => {
+    const area = section()!.querySelector('textarea')!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, words);
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => edit('Codex reviews can run here.').click());
+  expectFocusOn(section()!.querySelector('textarea')!, 'the rule being edited');
+  await type('Codex reviews run in the cloud.');
+  // Refused: the words stay in the field, and the list is as it was.
+  refuse = true;
+  await act(async () => section()!.querySelector<HTMLButtonElement>('[data-co-rule-save]')!.click());
+  await settle();
+  expect(section()!.querySelector('textarea')!.value).toBe('Codex reviews run in the cloud.');
+  expect(section()!.querySelector('[role="alert"]')!.textContent).toBe('The rule was not saved.');
+  refuse = false;
+  await act(async () => section()!.querySelector<HTMLButtonElement>('[data-co-rule-save]')!.click());
+  await settle();
+  expect(posted.at(-1)).toEqual({ replace_rule: { from: 'Codex reviews can run here.', to: 'Codex reviews run in the cloud.' } });
+  expect(rules()).toEqual(['Codex reviews run in the cloud.', 'Keep long test runs off this Mac.']);
+  expectFocusOn(edit('Codex reviews run in the cloud.'), 'Edit, after Save');
+
+  // Saved as the Inbox keeps it (a joined emoji's joiner goes): no error over a rule that was saved. The words are held
+  // while the save is out, and a field the person went to meanwhile keeps focus.
+  await act(async () => edit('Codex reviews run in the cloud.').click());
+  await type('Codex reviews: ask 👩\u200d💻 first.');
+  let land = () => {};
+  answer = new Promise((resolve) => (land = resolve));
+  await act(async () => section()!.querySelector<HTMLButtonElement>('[data-co-rule-save]')!.click());
+  expect(section()!.querySelector('textarea')!.readOnly).toBe(true);
+  await act(async () => document.querySelector<HTMLElement>('[data-co-stop]')!.focus());
+  await act(async () => land());
+  await settle();
+  expect(rules()).toEqual(['Codex reviews: ask 👩💻 first.', 'Keep long test runs off this Mac.']);
+  expect(section()!.querySelector('[role="alert"]')).toBeNull();
+  expectFocusOn(document.querySelector<HTMLElement>('[data-co-stop]')!, 'where the person went during the save');
+  await act(async () => document.querySelector<HTMLElement>('[data-co-stop]')!.blur());
+
+  for (const rule of ['Codex reviews: ask 👩💻 first.', 'Keep long test runs off this Mac.']) {
+    await act(async () => section()!.querySelector<HTMLButtonElement>(`[aria-label="Delete the rule: ${rule}"]`)!.click());
+    await settle();
+    expect(posted.at(-1)).toEqual({ remove_rule: rule });
+  }
+  expect(section()).toBeNull();
+  expectFocusOn(document.querySelector<HTMLElement>('[data-co-back]')!, 'Back, after the last rule went');
+});
+
+test.skipIf(!hasDom)('a focused ask stops dimming the remaining workers when its worker moves under Done', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const worker = line('msg_flaky', 'Flaky checkout test', { running: true });
+  const other = line('msg_other', 'Other work', {});
+  const record = coordinator({ managed: [worker.entry, other.entry], asks: [
+    { key: 'fix', name: 'Repair checkout', message_id: 'msg_person', state: 'in-progress', threads: [worker.id] },
+  ] });
+  const show = (current: CoordinatorLine) => <CoordinatorList coordinator={record} lines={linesOf([current, other])}
+    onOpen={() => {}} onJumpToAsk={() => {}} />;
+  await render(show(worker));
+  const ask = document.querySelector<HTMLButtonElement>('[data-co-ask="fix"]')!;
+  await act(async () => ask.focus());
+  expect(document.querySelector('[data-co-linked]')?.getAttribute('data-co-row')).toBe(worker.id);
+  // A list refresh reports the PR merged, without a change to the coordinator record.
+  await rerender(show(LINES[3]!));
+  expectFocusOn(ask);
+  expect(document.querySelector('[data-co-row="msg_flaky"]')).toBeNull();
+  expect(document.querySelector('[data-co-ask-links]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('leaving the panel with the mouse restores the keyboard-focused ask link', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const worker = line('msg_worker', 'Checkout', {});
+  await render(<CoordinatorList coordinator={coordinator({ managed: [worker.entry], asks: [
+    { key: 'fix', name: 'Repair checkout', message_id: 'msg_person', state: 'open', threads: [worker.id] },
+  ] })} lines={linesOf([worker])} onOpen={() => {}} onJumpToAsk={() => {}} />);
+  const ask = document.querySelector<HTMLButtonElement>('[data-co-ask]')!;
+  const side = document.querySelector('[data-coordinator-list]')!;
+  await act(async () => ask.focus());
+  await act(async () => side.querySelector('h2')!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
+  await act(async () => side.dispatchEvent(new MouseEvent('mouseleave')));
+  expectFocusOn(ask);
+  expect(side.querySelector('[data-co-linked]')?.getAttribute('data-co-row')).toBe(worker.id);
 });

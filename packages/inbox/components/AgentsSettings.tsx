@@ -5,8 +5,6 @@ import {
   type InboxAgentId,
   type InboxAgentRow,
   type InboxAgentsModel,
-  type InboxCodexAccount,
-  type InboxOpenCodeUsage,
   type InboxHostSessions,
   type InboxNoteAgentId,
   type InboxOpenSession,
@@ -15,6 +13,7 @@ import {
 import { inboxApi, type InboxLaunchSettings } from '../api';
 import { CURSOR_RULES_PLACE, noteCopiedByHand, noteWithoutMarkers } from '../agents';
 import { HARNESSES, type ConnectContext } from '../harnesses';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { HostMark, Icon } from '../icons';
 import { ConnectPicker } from './ConnectPicker';
 import { LaunchSettingsFile } from './LaunchSettingsFile';
@@ -22,7 +21,8 @@ import { T3AgentGroup } from './T3AgentGroup';
 import { CommandLine, CopyCommand, Fold, OpenCodeQuiet, OpenCodeWords, openCodeCommand, ReloadCopy, ReloadLead, type ReloadSpec } from './RestartNote';
 import type { InboxReloadRuntime } from '@plannotator/core/inbox-types';
 import { clockTime, dateTime, dayWords, formatCount } from '../format';
-import { codexAccountLine, openCodeUsageLine, readOpenCodeUsage } from '../codexAccount';
+import { codexAccountLine, openCodeUsageLine } from '../codexAccount';
+import { useUsageReads } from '../usageReads';
 import { hostLabel } from '../compose/model';
 import { launchStartIn } from '../data/actions/launchStartIn';
 import { INBOX_REX_SERVER_AWAY_SETTINGS, INBOX_REX_SHARED_AGAIN, INBOX_T3_NOT_HERE_SETTINGS } from '@plannotator/core/inbox-run-line';
@@ -395,22 +395,12 @@ export function Row({
 }
 
 /**
- * Codex's account, read-only (`GET /api/inbox/codex/account`, asked once when the row shows): the plan or API key and
- * how much of its limits is used, or that Codex is not signed in and the command that signs in. Plannotator never
- * signs in for the person. No row until the read answers, nor when it could not be read.
+ * Codex's account, read-only, as the window last read it (usageReads.ts; the row asks nothing itself): the plan or
+ * API key and how much of its limits is used, or that Codex is not signed in and the command that signs in.
+ * Plannotator never signs in for the person. No row until a read answers, nor when it could not be read.
  */
 function CodexAccountRow() {
-  const [account, setAccount] = useState<InboxCodexAccount | null>(null);
-  useEffect(() => {
-    let live = true;
-    inboxApi
-      .codexAccount()
-      .then((read) => live && setAccount(read.account))
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, []);
+  const account = useUsageReads().codex?.read ?? null;
   const line = codexAccountLine(account);
   if (!line) return null;
   return (
@@ -432,21 +422,12 @@ function CodexAccountRow() {
 }
 
 /**
- * OpenCode's usage, read-only (`GET /api/inbox/opencode/usage`, asked once when the row shows): OpenCode Go and how
- * much of its windows is used. No row until the read answers, nor without a Console login: OpenCode may well use other
- * providers, and has nothing to say here then.
+ * OpenCode's usage, read-only, as the window last read it (usageReads.ts): OpenCode Go and how much of its windows is
+ * used. No row until a read answers, nor without a Console login: OpenCode may well use other providers, and has
+ * nothing to say here then.
  */
 function OpenCodeUsageRow() {
-  const [usage, setUsage] = useState<InboxOpenCodeUsage | null>(null);
-  useEffect(() => {
-    let live = true;
-    readOpenCodeUsage()
-      .then((read) => live && setUsage(read.usage))
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, []);
+  const usage = useUsageReads().opencode?.read ?? null;
   const line = openCodeUsageLine(usage);
   if (!line) return null;
   return <Row k="Usage" v={line.value} sub={line.limits} data={{ 'data-opencode-usage': usage?.state === 'signed_in' && usage.go ? 'go' : 'console' }} />;
@@ -1058,12 +1039,12 @@ export function AgentsSettings({
             <span className="ib-agk">No agent found on this computer</span>
           </div>
         )}
-        <button type="button" className="ib-amore" aria-expanded={more} aria-controls="ib-aundet" onClick={() => setMore((open) => !open)}>
-          <Icon name="chevR" />
+        <button type="button" className="ib-amore" aria-expanded={more} aria-controls="ib-aundet" onClick={() => setMore((open) => !open)} data-fold-row="">
           Not found on this computer
           <span className="ib-mut">
             {undetected.length} agent{undetected.length === 1 ? '' : 's'} · connect one yourself
           </span>
+          <FoldChev open={more} />
         </button>
         {more && context && (
           <div className="ib-aundet" id="ib-aundet">

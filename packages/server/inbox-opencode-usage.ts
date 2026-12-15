@@ -4,14 +4,14 @@
  * /api/experimental/usage/limits`, a private OpenCode server that answers the OpenCode Console workspace its login
  * is signed in to, with OpenCode Go's three windows when the workspace has Go, and exits. No model is asked. The
  * launch host runs it (`usageRun`, inbox-launch-opencode.ts): the binary and env its model lists use, in the home
- * folder so no project's config or plugins load, and in the list reads' turn.
+ * folder so no project's config or plugins load, never in the list reads' turn (the message box's models go first).
  *
  * What must stay true here:
  *  - Plannotator never reads, stores or moves credentials, and never signs anyone in or out. OpenCode reads its own
  *    login, and may renew it, inside that run.
  *  - So a run is never killed for being slow: the person waits `OPENCODE_USAGE_WAIT_MS`, the run goes on, and only
  *    one still going at `OPENCODE_USAGE_HARD_LIMIT_MS` is killed, as truly stuck (`runUntilExit`, the same rule as
- *    the Accounts page's claude-swap read). The Inbox stopping leaves it to finish.
+ *    the Accounts page's Claude Code read). The Inbox stopping leaves it to finish.
  *  - `--standalone`, never OpenCode's background service: that service listens on one port for the whole computer,
  *    so a second OpenCode profile could never start its own, and a read must not lean on a server the person runs.
  *  - Named fields only: each Go window's used percent, whether Go refuses requests now, and when it resets. Never the
@@ -71,6 +71,10 @@ export function openCodeUsageOf(stdout: string, readAt: Date): InboxOpenCodeUsag
 
 export interface InboxOpenCodeUsageReader {
   read(): Promise<InboxOpenCodeUsage>;
+  /** The last answer that did not fail, else the kept one, and when it came; starts nothing. */
+  last(): { at: number; read: InboxOpenCodeUsage } | null;
+  /** When it last read, failed or not. */
+  readAt(): number | null;
 }
 
 /**
@@ -94,6 +98,7 @@ export function createInboxOpenCodeUsage(options: {
   };
 
   let kept: { at: number; usage: InboxOpenCodeUsage } | null = null;
+  let good: { at: number; usage: InboxOpenCodeUsage } | null = null;
   /** The run under way: a later ask joins it, also after an earlier one stopped waiting. */
   let running: Promise<InboxOpenCodeUsage> | null = null;
   return {
@@ -103,6 +108,7 @@ export function createInboxOpenCodeUsage(options: {
         .catch((): InboxOpenCodeUsage => ({ state: "unknown" }))
         .then((usage) => {
           kept = { at: now(), usage };
+          if (usage.state !== "unknown") good = kept;
           return usage;
         })
         .finally(() => {
@@ -114,5 +120,10 @@ export function createInboxOpenCodeUsage(options: {
       });
       return Promise.race([running, waited]).finally(() => clearTimeout(timer));
     },
+    last: () => {
+      const answer = good ?? kept;
+      return answer && { at: answer.at, read: answer.usage };
+    },
+    readAt: () => kept?.at ?? null,
   };
 }

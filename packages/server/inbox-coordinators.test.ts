@@ -12,7 +12,7 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { COORDINATOR_PASS_STALE_MS, coordinatorPassState, passOf } from "@plannotator/shared/inbox/coordinator-fields";
 import { COORDINATOR_CLEARED_MAX, summaryLinesShown } from "@plannotator/shared/inbox/coordinator-cleared";
-import { createInboxCoordinators, INBOX_COORDINATORS_FILE } from "./inbox-coordinators";
+import { coordinatorOwners, createInboxCoordinators, INBOX_ASK_DETAILS_FILE, INBOX_COORDINATORS_FILE } from "./inbox-coordinators";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -44,6 +44,23 @@ describe("the file", () => {
     const store = createInboxCoordinators(dir);
     expect(store.get(c.id)!.managed.filter((m) => !m.released_at)).toEqual([]);
     expect(store.setQuiet(c.id, entry.thread_id, true)).toBeNull();
+  });
+
+  test("asks' details are a file of their own, 0600: the record never holds them, and one that cannot be read is moved aside without the record", () => {
+    const dir = dataDir();
+    const store = createInboxCoordinators(dir);
+    const c = store.make({ thread_id: "msg_chat", name: null });
+    const details = join(dir, "inbox", INBOX_ASK_DETAILS_FILE);
+    store.setAsk(c.id, { key: "mac", state: "open", message_id: "msg_chat", name: "Clean Mac" });
+    expect(existsSync(details)).toBe(false);
+    store.setAsk(c.id, { key: "mac", state: "open", message_id: "msg_chat", name: "Clean Mac" }, "Wants: a clean Mac.");
+    expect(statSync(details).mode & 0o777).toBe(0o600);
+    expect(readFileSync(fileOf(dir), "utf8")).not.toContain("a clean Mac.");
+    expect(JSON.stringify(store.list())).not.toContain("a clean Mac.");
+    writeFileSync(details, "{ not json");
+    const next = createInboxCoordinators(dir);
+    expect(next.get(c.id)!.asks).toEqual([{ key: "mac", state: "open", message_id: "msg_chat", name: "Clean Mac" }]);
+    expect(readdirSync(join(dir, "inbox")).some((name) => name.startsWith(`${INBOX_ASK_DETAILS_FILE}.unreadable-`))).toBe(true);
   });
 
   test("nothing is written until a coordinator is made; then 0600, and a new store reads it back", () => {
@@ -423,4 +440,30 @@ describe("the summary lines the person cleared", () => {
     const again = createInboxCoordinators(dir).get(id)!.cleared!.map((c) => c.text);
     expect(again).toEqual(Array.from({ length: 40 }, (_, i) => `Old ${i + 20}`));
   });
+});
+
+test("the list rechecks only changed owners and follows release and adoption", () => {
+  const c = createInboxCoordinators(dataDir());
+  const chat = c.make({ thread_id: "msg_chat", name: null });
+  const worker = { thread_id: "msg_worker", how: "adopted" as const, from_message_id: null };
+  c.add(chat.id, worker);
+  let workerSession = "old";
+  const reads: string[] = [];
+  const read = coordinatorOwners(c, {
+    threadVersion: id => id === worker.thread_id ? workerSession : "chat",
+    threadOwner: id => {
+      reads.push(id);
+      return { host: "pi", session: id === worker.thread_id ? workerSession : "chat" };
+    },
+  });
+  expect(read().sessions).toEqual(new Set(["chat", "old"]));
+  workerSession = "new";
+  expect(read().sessions).toEqual(new Set(["chat", "new"]));
+  expect(reads).toEqual(["msg_chat", "msg_worker", "msg_worker"]);
+  c.release(chat.id, worker.thread_id);
+  expect(read().sessions).toEqual(new Set(["chat"]));
+  c.add(chat.id, worker);
+  expect(read().sessions).toEqual(new Set(["chat", "new"]));
+  c.done(chat.id, worker.thread_id);
+  expect(read().threads.has(worker.thread_id)).toBe(true);
 });

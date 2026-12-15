@@ -13,7 +13,7 @@
  * side (which rows changed since a version) is `packages/server/inbox-list-delta.ts`.
  */
 
-import type { InboxListRow, InboxListSection } from "./inbox-types";
+import type { InboxAgent, InboxAgentsGroup, InboxListRow, InboxListSection } from "./inbox-types";
 
 /** The model's lists of rows besides the sections: kept in order by id in a delta. */
 export const INBOX_LIST_DELTA_LISTS = ["snoozed", "pins", "coordinator_rows"] as const;
@@ -36,6 +36,60 @@ export interface InboxListDelta {
    * session labels, the tags, the agents...): taken from that list. Only to a read that asks (`same=1`).
    */
   same?: string[];
+  /**
+   * Fields that are a record by id, sent entry by entry: the answer has the entries that are new or different since
+   * then, and here are the ids gone since. Only to a read that asks (`apart=1`).
+   */
+  maps?: Record<string, string[]>;
+}
+
+/**
+ * The agents past the list's first 40, apart from the groups (`apart=1`): with 1,000 of them a read would else carry
+ * every one's record whenever one moved. `agents_more`: a coordinator's, by machine and id, sent as `delta.maps` has it;
+ * `boats` and `places`: the ids for place badges, left out while they are the same.
+ */
+export interface InboxAgentsApart {
+  agents?: InboxAgentsGroup[];
+  agents_more?: Record<string, InboxAgent>;
+  boats?: string[];
+  places?: InboxAgentsGroup["places"];
+}
+
+export function inboxAgentsApart(groups: readonly InboxAgentsGroup[]): Required<InboxAgentsApart> {
+  const agents_more: Record<string, InboxAgent> = {};
+  for (const group of groups) for (const agent of group.past_cap ?? []) agents_more[`${group.machine ?? ""}\n${agent.id}`] = agent;
+  const places: NonNullable<InboxAgentsGroup["places"]> = {};
+  for (const badge of ["conductor-app", "conductor"] as const) {
+    const ids = groups.flatMap((group) => group.places?.[badge] ?? []).sort();
+    if (ids.length) places[badge] = ids;
+  }
+  return {
+    agents: groups.map(({ past_cap: _past, boats: _boats, places: _places, ...group }) => group),
+    agents_more,
+    boats: groups.flatMap((group) => group.boats ?? []).sort(),
+    places,
+  };
+}
+
+/** The groups as they were before `inboxAgentsApart` (all badge ids on the first). */
+export function inboxAgentsTogether(model: InboxAgentsApart): InboxAgentsGroup[] | undefined {
+  if (!model.agents || !model.agents_more) return model.agents;
+  const more = new Map<string, InboxAgent[]>();
+  for (const [key, agent] of Object.entries(model.agents_more)) {
+    const machine = key.slice(0, key.indexOf("\n"));
+    const list = more.get(machine);
+    if (list) list.push(agent);
+    else more.set(machine, [agent]);
+  }
+  return model.agents.map((group, i) => {
+    const past = more.get(group.machine ?? "");
+    return {
+      ...group,
+      ...(past ? { past_cap: past } : {}),
+      ...(i === 0 && model.boats?.length ? { boats: model.boats } : {}),
+      ...(i === 0 && model.places && Object.keys(model.places).length ? { places: model.places } : {}),
+    };
+  });
 }
 
 /** What a list model needs for a delta: its sections, and the other lists of rows when it has them. */
@@ -94,6 +148,13 @@ export function applyInboxListDelta<M extends InboxListDeltaModel>(base: M, answ
   for (const name of delta.same ?? []) {
     if (!(name in base)) return null;
     kept[name] = (base as unknown as Record<string, unknown>)[name];
+  }
+  for (const [name, gone] of Object.entries(delta.maps ?? {})) {
+    const held = (base as unknown as Record<string, object | undefined>)[name];
+    if (!held) return null;
+    const map: Record<string, unknown> = { ...held, ...((rest as Record<string, unknown>)[name] as object) };
+    for (const id of gone) delete map[id];
+    (rest as Record<string, unknown>)[name] = map;
   }
   const model = { ...kept, ...rest, sections: delta.sections.map((section) => ({ ...section, threads: take(section.threads) })) } as Record<string, unknown>;
   for (const list of INBOX_LIST_DELTA_LISTS) {

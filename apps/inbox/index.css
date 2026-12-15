@@ -39,6 +39,8 @@
 @source "../../packages/inbox/super/**/*.tsx";
 /* The thread pane, "Work and decisions": its header button, the pane and its tabs (packages/inbox/threadPane/). */
 @source "../../packages/inbox/threadPane/**/*.tsx";
+/* A local space's page, its list and a thread's Open space (packages/inbox/spaces/). */
+@source "../../packages/inbox/spaces/**/*.tsx";
 /* Settings → Reviews (packages/inbox/reviewSettings/), and code review's page it hosts (packages/ui/components/settings/). */
 @source "../../packages/inbox/reviewSettings/**/*.tsx";
 /* The shared page frame a plan is drawn in (packages/ui/components/frame: its .tsx and its .ts class recipes, not its
@@ -58,6 +60,7 @@
 @import "../../packages/ui/comment-card.css";
 /* The guide reader's line comments: the review app's comment cards, toolbar and suggestion styles. */
 @import "../../packages/review-editor/comments.css";
+@import "../../packages/ui/components/space/space.css";
 @import "../../packages/review-editor/pierreTree.css";
 @import "../../packages/review-editor/semantic-colors.css";
 @import "../../packages/inbox/inbox.css";
@@ -143,6 +146,8 @@
 @import "../../packages/inbox/inboxFont.css";
 /* An agent's links to threads as chips and cards (packages/inbox/threadRefs/). */
 @import "../../packages/inbox/threadRefs/threadRefs.css";
+/* A local space's page frame (packages/inbox/spaces/); the shared space parts' styles come with its chunk (SpacesPage.tsx). */
+@import "../../packages/inbox/spaces/spaces.css";
 
 /* Window controls (inbox-window.md): read-only, for a desktop host, the line the panes' heads centre on while it has
    set its variables; its buttons go there. A length once computed, so a host reads a number. Here and not in inbox.css:

@@ -97,7 +97,9 @@ import { shellLine } from "@plannotator/inbox/harnesses";
 import { getCliVersion, hasHelpFlag } from "./cli";
 import { agyPrintRunAbove } from "./inbox-antigravity-command";
 import { inboxAntigravityStarted, inboxClaudeMcpSessionFromEnv, inboxHostSessionFromEnv, inboxPiParentReader, inboxQwenShimContext, inboxSessionProjectFromEnv, inboxT3EntryIdle, runInboxMcpShim } from "./inbox-mcp-shim";
+import { openInboxWindowOnce } from "./inbox-mcp-first-window";
 import { runPermissionHook } from "./inbox-permission-hook";
+import { runWaitingHook } from "./inbox-waiting-hook";
 import { runInboxLinkCommand } from "./inbox-link-command";
 import { INBOX_CONNECTION_USAGE, runInboxConnectionCommand, stdinLines } from "./inbox-connection-command";
 import { runInboxProjectsCommand } from "./inbox-projects-command";
@@ -877,6 +879,11 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
     if (args.length > 1) usageError(`Unknown inbox permission-hook option: ${args[1]}`);
     return runPermissionHook(dataDir);
   }
+  // Its Stop hook (inbox-waiting-hook.ts), the same way.
+  if (args[0] === "waiting-hook") {
+    if (args.length > 1) usageError(`Unknown inbox waiting-hook option: ${args[1]}`);
+    return runWaitingHook(dataDir);
+  }
   // Only a person's `plannotator inbox` connects agents, never a detached start.
   // An Inbox older than DETACHED_ENV (0.28.17 and before) spawns its detached
   // starts (its Restart into an updated binary, --background, a connection)
@@ -916,6 +923,7 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
       t3EntryIdle: inboxT3EntryIdle(args.includes("--t3"), process.env),
       startOff: inboxStartsOff(process.env[INBOX_START_ENV]),
       agyPrint: () => agyPrintRunAbove(process.ppid),
+      chatAppStarted: (entry) => openInboxWindowOnce({ dataDir, url: entry.url, open: (url) => openBrowserDetached(url, { isRemote: isRemoteSession() }) }),
     });
     process.exit(0);
   }

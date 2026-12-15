@@ -1,6 +1,8 @@
+import { FoldChev } from '../inbox-thread/FoldChev';
 import { QuestionOtherToolsContext } from '../QuestionOtherTools';
 import { QuestionFootContext } from '../QuestionFoot';
 import React, { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { QuestionFilesContext, type QuestionFilesTake } from './questionAnswerFiles';
 import {
   canonicalQuestionAnswer,
   contextTheCardDraws,
@@ -12,6 +14,7 @@ import {
   type IndexedQuestion,
   type ParsedQuestion,
   type QuestionAnswer,
+  type QuestionAnswerFile,
   type QuestionStatus,
 } from '@plannotator/core/question-block';
 import { InlineMarkdown } from '../InlineMarkdown';
@@ -139,12 +142,6 @@ const Tag: React.FC<{ tone: 'rec' | 'ok' | 'skip' | 'open' | 'warn'; children: R
 const CheckGlyph = () => (
   <svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
     <path d="m3.5 8.5 3 3 6-7" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);
-
-const ChevronRightGlyph = () => (
-  <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true" className="shrink-0 transition-transform duration-150 ease-out group-aria-expanded:rotate-90 motion-reduce:transition-none">
-    <path d="m6 3.5 4.5 4.5L6 12.5" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
 
@@ -646,6 +643,24 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     onAnswer(blockId, isQuestionAnswerEmpty(next) ? null : next, question.key);
   };
 
+  // A host's files in the answer (QuestionFilesContext): a paste or drop into the card's fields goes to them.
+  const AnswerFiles = useContext(QuestionFilesContext);
+  const filesTake = useRef<QuestionFilesTake | null>(null);
+  // A skipped question carries no files: a paste into its note pastes as anywhere else.
+  const takesFiles = !!AnswerFiles && !readOnly && !answer?.skipped;
+  const setFiles = (images: QuestionAnswerFile[]) => {
+    // `[]` when the last one goes: a host that keeps files for an answer without the field must hear it.
+    const next = { ...(answerRef.current ?? emptyQuestionAnswer(indexed)), images };
+    // Two uploads landing before the host draws the first: the second builds on it.
+    answerRef.current = next;
+    commit(next);
+  };
+  const addFile = (file: QuestionAnswerFile) => {
+    const now = answerRef.current?.images ?? [];
+    if (!now.some((f) => f.path === file.path)) setFiles([...now, file]);
+  };
+  const removeFile = (path: string) => setFiles((answerRef.current?.images ?? []).filter((f) => f.path !== path));
+
   const pick = (label: string, checked: boolean) => {
     lastPickRef.current = { label, before: answer, at: now() };
     const { skipped: _s, ...rest } = base;
@@ -719,8 +734,9 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       commit(rest);
       return;
     }
-    const { other: _o, text: _t, ...rest } = base;
-    commit({ ...rest, selected: [], skipped: true });
+    // A skip carries no files: any on the card go with the words.
+    const { other: _o, text: _t, images, ...rest } = base;
+    commit({ ...rest, selected: [], skipped: true, ...(images?.length ? { images: [] } : {}) });
   };
 
   const acceptRecommended = () => {
@@ -1128,9 +1144,13 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       data-question-status={status}
       onFocus={acceptBehavior?.asideWhileTyping ? (event) => setTyping(isTypingField(event.target)) : undefined}
       onBlur={acceptBehavior?.asideWhileTyping ? (event) => setTyping(isTypingField(event.relatedTarget) && !!cardRef.current?.contains(event.relatedTarget as Node)) : undefined}
+      // Files pasted or dropped into the card's fields go with this answer, not to any box around the card.
+      onPaste={takesFiles ? (event) => { if (isTypingField(event.target) && filesTake.current?.paste(event)) event.stopPropagation(); } : undefined}
+      // A drop on one of those fields too; anywhere else on the card stays the host's (the Inbox: its pane-wide drop to the reply).
+      onDragOver={takesFiles ? (event) => { if (filesTake.current && isTypingField(event.target) && event.dataTransfer.types.includes('Files')) { event.preventDefault(); event.stopPropagation(); } } : undefined}
+      onDrop={takesFiles ? (event) => { if (!isTypingField(event.target) || event.dataTransfer.files.length === 0 || !filesTake.current) return; event.preventDefault(); event.stopPropagation(); filesTake.current.drop(event.dataTransfer.files); } : undefined}
       aria-labelledby={promptId}
       aria-describedby={describedBy}
-      aria-disabled={readOnly || undefined}
       data-question-decision={question.decision ? 'recorded' : question.decisionOnAnswer ? 'on-answer' : undefined}
       data-question-decision-recording={recordingAttr}
       {...sourceLineAttrs(sourceBlock)}
@@ -1261,7 +1281,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       ) : (
         <>
           {grouped && (ledger
-            ? <div className="mt-3.5 pb-1" aria-hidden="true" data-question-divider="" />
+            ? <div className={ridesOn && !showTiles ? 'mt-2.5' : 'mt-3.5 pb-1'} aria-hidden="true" data-question-divider="" />
             : <div className="mt-3.5"><QuestionGroupCaption part="options">Your options</QuestionGroupCaption></div>)}
           <TrayIf on={hasAfterChoices} after={afterChoices}>
           <div
@@ -1269,6 +1289,8 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
             data-question-rows={ledger && !showTiles ? '' : undefined}
             role={choicesRole}
             aria-labelledby={promptId}
+            // On the choices, not the card: a locked card's foot (the Inbox's Undo of a skip) still takes a press.
+            aria-disabled={readOnly || undefined}
           >
             {showTiles ? (
               <QuestionPictureTiles
@@ -1470,9 +1492,10 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
             aria-controls={tradeoffsId}
             onClick={() => setTradeoffsOpen((open) => !open)}
             data-question-tradeoffs-toggle=""
+            data-fold-row=""
           >
-            <ChevronRightGlyph />
             Trade-offs
+            <FoldChev open={tradeoffsOpen} />
           </button>
           <div
             id={tradeoffsId}
@@ -1638,6 +1661,17 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
         </div>
       )}
       {footBelow}
+      {/* Last in the card: a file added while typing moves nothing of the card the person is using. */}
+      {/* Kept through a Skip, so the host stops that answer's uploads rather than handing them on. */}
+      {AnswerFiles && (takesFiles || !!answer?.images?.length || !!answer?.skipped) && (
+        <AnswerFiles
+          questionKey={question.key}
+          files={answer?.images ?? []}
+          add={takesFiles ? addFile : null}
+          remove={takesFiles ? removeFile : null}
+          take={filesTake}
+        />
+      )}
     </fieldset>
   );
 };

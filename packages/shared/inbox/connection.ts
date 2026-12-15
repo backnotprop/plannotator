@@ -28,7 +28,7 @@
  * language) because the Claude Code mod can import only its own folder: it
  * keeps a byte-for-byte copy in `apps/hook/hooks/mod/inbox-contract.ts`, and
  * `inbox-contract.test.ts` there fails when the two differ (edit here, then
- * paste). The server imports the path constants from here.
+ * run `bun scripts/regen.ts`). The server imports the path constants from here.
  */
 
 /** The folder name of one session's claim on one delivery (`inbox/claims/`): a moved reply is a new delivery for the next session. */
@@ -50,7 +50,7 @@ export function inboxStopNoticeReply(id: string): string | null {
   return id.length > '-stop'.length && id.endsWith('-stop') ? id.slice(0, -'-stop'.length) : null;
 }
 
-// --- CONTRACT (copied byte for byte into apps/hook/hooks/mod/inbox-contract.ts; edit packages/shared/inbox/connection.ts, then paste) ---
+// --- CONTRACT (copied byte for byte into apps/hook/hooks/mod/inbox-contract.ts; edit packages/shared/inbox/connection.ts, then run bun scripts/regen.ts) ---
 
 /** The agent tool every connection registers. */
 export const INBOX_TOOL_NAME = 'plannotator_inbox'
@@ -364,6 +364,13 @@ export const INBOX_USE_RULE =
  * `/plannotator-inbox` briefing (tests/inbox-guidance-parity.test.ts).
  */
 export const INBOX_THREAD_RULE = "One thread per work stream, unless the person says otherwise."
+
+/**
+ * Saving the person's preferences as their rules (the owner's words, 2026-12-14): the reminder, the note and the
+ * `plannotator` skill, never the agent tool's lead. `add_rule` saves one (packages/server/inbox-dont-ask.ts).
+ */
+export const INBOX_PREFERENCES_RULE =
+  "When the person tells you how they want something handled from now on, or keeps answering the same kind of question the same way, save it as one of their rules with add_rule, then act on it instead of asking."
 
 /**
  * Follow through, without pinging (the owner, 2026-10-27: an agent promised
@@ -1009,14 +1016,14 @@ export const INBOX_AGENT_FIELDS_PER_ACTION: readonly string[] = ['name', 'subjec
  * the send, before anything about the chat, so it reads as about the Inbox.
  */
 export const INBOX_REMINDER_TEXT =
-  `Plannotator Inbox is on: when you finish long work, or need a decision only the person can make, send it with plannotator_inbox send_message (each decision as a \`:::question\` block) and keep going. ${INBOX_FOLLOW_THROUGH_RULE} ${INBOX_THREAD_RULE} Their reply comes back here. A decision in the Inbox stays there: when the person writes here, say what waits and link its thread, but never also ask it in the chat with a blocking question tool (AskUserQuestion or similar). Run \`plannotator inbox --help\` for how it works.`
+  `Plannotator Inbox is on: when you finish long work, or need a decision only the person can make, send it with plannotator_inbox send_message (each decision as a \`:::question\` block) and keep going. ${INBOX_FOLLOW_THROUGH_RULE} ${INBOX_THREAD_RULE} ${INBOX_PREFERENCES_RULE} Their reply comes back here. A decision in the Inbox stays there: when the person writes here, say what waits and link its thread, but never also ask it in the chat with a blocking question tool (AskUserQuestion or similar). Run \`plannotator inbox --help\` for how it works.`
 
 /**
  * The same line for a host without the wake (OpenCode 1): the reply does not
  * come back by itself there, so it says to read the thread.
  */
 export const INBOX_REMINDER_TEXT_NO_WAKE =
-  `Plannotator Inbox is on: when you finish long work, or need a decision only the person can make, send it with plannotator_inbox send_message (each decision as a \`:::question\` block) and keep going. ${INBOX_FOLLOW_THROUGH_RULE} ${INBOX_THREAD_RULE} Their reply does not come back here by itself: read the thread later with read_thread. A decision in the Inbox stays there: when the person writes here, say what waits and link its thread, but never also ask it in the chat with a blocking question tool (AskUserQuestion or similar). Run \`plannotator inbox --help\` for how it works.`
+  `Plannotator Inbox is on: when you finish long work, or need a decision only the person can make, send it with plannotator_inbox send_message (each decision as a \`:::question\` block) and keep going. ${INBOX_FOLLOW_THROUGH_RULE} ${INBOX_THREAD_RULE} ${INBOX_PREFERENCES_RULE} Their reply does not come back here by itself: do what the send result says. A decision in the Inbox stays there: when the person writes here, say what waits and link its thread, but never also ask it in the chat with a blocking question tool (AskUserQuestion or similar). Run \`plannotator inbox --help\` for how it works.`
 
 /**
  * The reminder naming the tool as the host registered it. Claude Code defers
@@ -1059,7 +1066,7 @@ export const INBOX_COMMAND_BRIEFING = [
   `- ${INBOX_USE_RULE}`,
   `- ${INBOX_THREAD_RULE}`,
   '- Send with a `plannotator_inbox` tool when you have one (it can be listed with a prefix and may need loading through tool search first): `action` `send_message`, with a markdown `body`. Otherwise call `send_message` on the Inbox\'s MCP server, `plannotator inbox mcp`.',
-  "- send_message's result says whether the person's reply arrives in this session by itself. When it does, do not wait or poll for it: end your turn or go on with other work. When it does not, go on with your work and read the thread later with read_thread.",
+  "- send_message's result says whether the person's reply arrives in this session by itself. When it does, do not wait or poll for it: end your turn or go on with other work. When it does not, do what the send result says.",
   `- ${INBOX_CHANNEL_RULE}`,
   `- ${INBOX_FOLLOW_THROUGH_RULE}`,
   `- ${INBOX_BRIEFING_NEVER_RUN}`,
@@ -1108,7 +1115,25 @@ function withToolName(text: string, toolName: string): string {
 }
 
 export const INBOX_RULES_LEAD =
-  "The person's own rules for how you use the Plannotator Inbox. They come from the person, so where they differ from the lines above (being proactive included), follow these:"
+  "The person's own rules for how you work with them and use the Plannotator Inbox. They come from the person, so where they differ from the lines above (being proactive included), follow these. When one lets you skip a question, act, and say which rule you followed:"
+
+/** The first line of the paragraph a session's next wake or tool result carries after the person's rules changed. */
+export const INBOX_RULES_CHANGED_LINE = 'Their rules changed since this session started. These replace the ones you had:'
+
+/** The same paragraph when the rules were cleared. */
+export const INBOX_RULES_CLEARED_LINE = 'The person cleared their rules; the ones you had no longer hold.'
+
+/**
+ * A wake's words with any line of the "rules changed" paragraph in them (an agent's message quoted in a reply, a
+ * coordinator's answer) quoted with `> `: only the Inbox's own paragraph, after the words, reads as one.
+ */
+export function inboxWakeWordsUnframed(words: string): string {
+  const framing = [INBOX_RULES_CHANGED_LINE, INBOX_RULES_CLEARED_LINE, INBOX_RULES_LEAD]
+  return words
+    .split('\n')
+    .map((line) => (framing.includes(line.trim()) ? `> ${line}` : line))
+    .join('\n')
+}
 
 export const INBOX_RULES_MARGIN = 100
 
@@ -1125,10 +1150,28 @@ export function inboxRulesRoom(reminder: string): number {
   return Math.max(0, INBOX_REMINDER_MAX_CHARS - reminder.length - INBOX_RULES_LEAD.length - 3 - INBOX_RULES_MARGIN)
 }
 
+/** After the rules that fit in the reminder, when some did not. */
+export const INBOX_RULES_MORE_LINE = 'Some of their rules did not fit here.'
+
 export function inboxReminderWithRules(reminder: string, rules: string | null | undefined, toolName: string = INBOX_TOOL_NAME): string {
   if (typeof rules !== 'string' || rules.trim() === '') return reminder
-  const text = `${reminder}\n\n${INBOX_RULES_LEAD}\n${withToolName(rules.trim(), toolName)}`
-  return text.length <= INBOX_REMINDER_MAX_CHARS ? text : reminder
+  const head = `${reminder}\n\n${INBOX_RULES_LEAD}\n`
+  const all = withToolName(rules.trim(), toolName)
+  if (head.length + all.length <= INBOX_REMINDER_MAX_CHARS) return head + all
+  // Past the room: as many whole rules as fit (a line at the margin with the indented lines under it), picked from the
+  // newest (the latest an agent saved is the one the session is least likely to know), shown in their own order, then
+  // a line that more exist. The session's first wake or tool result then carries them all (inbox-rules-told.ts).
+  const units = all.split(/\n(?=\S)/)
+  const room = INBOX_REMINDER_MAX_CHARS - head.length - 1 - INBOX_RULES_MORE_LINE.length
+  const picked = new Set<number>()
+  let used = -1
+  for (let i = units.length - 1; i >= 0; i--) {
+    if (used + units[i]!.length + 1 > room) continue
+    used += units[i]!.length + 1
+    picked.add(i)
+  }
+  const kept = units.filter((_, i) => picked.has(i)).join('\n')
+  return kept ? `${head}${kept}\n${INBOX_RULES_MORE_LINE}` : reminder
 }
 
 /**
@@ -1588,6 +1631,28 @@ export function mcpAnswerOf(text: string): { result?: unknown; error?: { message
  */
 export const INBOX_MAX_REQUEST_BYTES = 128 * 1024 * 1024
 
+/**
+ * The header `plannotator inbox mcp` puts on each request after `initialize`: the client's `clientInfo` name and
+ * version, so on a tool call the Inbox knows how much of the server instructions that client kept (a session whose
+ * instructions had no room for the person's rules is given them on its first tool result).
+ */
+export const INBOX_MCP_CLIENT_HEADER = "X-Plannotator-Mcp-Client";
+
+export function inboxMcpClientHeaderValue(name: string, version: string | null): string {
+  return `${encodeURIComponent(name)}/${encodeURIComponent(version ?? "")}`;
+}
+
+/** The header's client, or undefined when there is none or it does not read. */
+export function inboxMcpClientOfHeader(value: string | null): { name: string; version: string } | undefined {
+  const at = value?.indexOf("/") ?? -1;
+  if (!value || at <= 0) return undefined;
+  try {
+    return { name: decodeURIComponent(value.slice(0, at)), version: decodeURIComponent(value.slice(at + 1)) };
+  } catch {
+    return undefined;
+  }
+}
+
 /** The refusal for a request over {@link INBOX_MAX_REQUEST_BYTES}, naming the bound. */
 export function inboxRequestTooLargeMessage(bytes?: number): string {
   const size = bytes === undefined ? '' : ` (${bytes} bytes)`
@@ -1845,6 +1910,12 @@ export interface InboxReplyCommand {
    */
   steps_start?: true
   /**
+   * The person's rules changed since the receiving session last heard them
+   * (server inbox-rules-told.ts): the wake adds this paragraph after the
+   * person's words, as its own, before the closing line.
+   */
+  rules_changed?: string
+  /**
    * What the wake's details line says about the thread (approval
    * "inbox-wake-context"). Absent on a Tidy, a 👍, a hand-off notice and a
    * brand new thread; an older connection ignores it and delivers `body` as
@@ -2000,6 +2071,13 @@ export const INBOX_HELD_POLL_FIELD = 'held'
  */
 export const INBOX_UNDELIVERABLE_POLL_FIELD = 'undeliverable'
 
+/**
+ * Poll field (additive): `true` from a connection that puts a wake's `rules_changed` paragraph into the words it
+ * delivers. The Inbox attaches the paragraph to a poll's wakes only for a session whose polls say so; for an older
+ * connection it stays untold and goes with that session's next Inbox tool result.
+ */
+export const INBOX_RULES_CHANGED_POLL_FIELD = 'rules_changed'
+
 /** The `undeliverable` poll field read, or null when absent or malformed. */
 export function parseInboxUndeliverable(value: unknown): { id: string; reason: string; since: number } | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
@@ -2079,17 +2157,20 @@ export const INBOX_CONTINUES_POLL_FIELD = 'continues'
 export const INBOX_HANDED_OVER_POLL_FIELD = 'handed_over'
 
 /**
- * The poll field by which a connection says where its session lives: the ids
- * of the terminal pane it runs in, read from the environment the session
- * started with (`inboxPlaceFromEnv`). Set by the host, never by the model.
- * One kind today, Rex (superlogical.com/rex): `{ kind: 'rex', session, block }`.
- * A hint only: the Inbox checks it against Rex on its own computer before it
- * shows anything, and shows nothing when Rex does not confirm it. Ids only,
- * never a name. An older Inbox ignores it; an older connection never sends it.
+ * The poll field by which a connection says where its session lives, read from
+ * the environment the session started with (`inboxPlaceFromEnv`). Set by the
+ * host, never by the model. Four kinds: a Rex pane (superlogical.com/rex)
+ * `{ kind: 'rex', block, session? }`, a Herdr pane (herdr.dev)
+ * `{ kind: 'herdr', pane, socket? }`, Conductor `{ kind: 'conductor' }`, and
+ * any other terminal by its app's name `{ kind: 'terminal', app }`.
+ * A hint only: the Inbox checks a Rex or Herdr pane against that app on its own
+ * computer before it shows its place line or closes anything. Ids only, never
+ * a name the person gave. An older Inbox knows only Rex and ignores the rest;
+ * an older connection sends only Rex, or nothing.
  */
 export const INBOX_PLACE_POLL_FIELD = 'place'
 
-/** Where a session lives (INBOX_PLACE_POLL_FIELD): a Rex pane, by its server's ids. */
+/** A Rex pane a session lives in (INBOX_PLACE_POLL_FIELD), by its server's ids. */
 export interface InboxPlace {
   kind: 'rex'
   /** `session:<uuid>`, Rex's REX_SESSION. */
@@ -2098,36 +2179,78 @@ export interface InboxPlace {
   block: string
 }
 
+/**
+ * A Rex pane as its program knows it. Rex 0.1.0-preview.23 gives a pane its
+ * block id only (no REX_SESSION): the Inbox asks Rex which session holds it.
+ */
+export interface InboxRexPane {
+  kind: 'rex'
+  block: string
+  session?: string
+}
+
+/** A Herdr pane: its id on the Herdr server that listens at `socket` (absent: Herdr's own default). */
+export interface InboxHerdrPlace {
+  kind: 'herdr'
+  /** Herdr's HERDR_PANE_ID (`w1:p1`). */
+  pane: string
+  /** Herdr's HERDR_SOCKET_PATH. */
+  socket?: string
+}
+
+/** Where a session lives, as its connection says (INBOX_PLACE_POLL_FIELD). */
+export type InboxSessionPlace = InboxRexPane | InboxHerdrPlace | { kind: 'conductor' } | { kind: 'terminal'; app: string }
+
 const REX_ID_UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
 const REX_SESSION_ID = new RegExp(`^session:${REX_ID_UUID}$`)
 const REX_BLOCK_ID = new RegExp(`^block:${REX_ID_UUID}$`)
+const HERDR_PANE = /^[A-Za-z0-9][A-Za-z0-9:_.-]{0,79}$/
+const HERDR_SOCKET = /^\/[^\u0000-\u001f\u007f]{1,1000}$/
+const TERMINAL_APP = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/
 
-/** A place as a poll carried it: exactly the two Rex ids, else null. */
-export function parseInboxPlace(value: unknown): InboxPlace | null {
+/** A place as a poll carried it, by its kind's own fields and nothing else; else null. */
+export function parseInboxPlace(value: unknown): InboxSessionPlace | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const place = value as Record<string, unknown>
-  if (place.kind !== 'rex' || typeof place.session !== 'string' || typeof place.block !== 'string') return null
-  if (!REX_SESSION_ID.test(place.session) || !REX_BLOCK_ID.test(place.block)) return null
-  return { kind: 'rex', session: place.session, block: place.block }
+  if (place.kind === 'herdr') {
+    if (typeof place.pane !== 'string' || !HERDR_PANE.test(place.pane)) return null
+    return { kind: 'herdr', pane: place.pane, ...(typeof place.socket === 'string' && HERDR_SOCKET.test(place.socket) ? { socket: place.socket } : {}) }
+  }
+  if (place.kind === 'conductor') return { kind: 'conductor' }
+  if (place.kind === 'terminal') return typeof place.app === 'string' && TERMINAL_APP.test(place.app) ? { kind: 'terminal', app: place.app } : null
+  if (place.kind !== 'rex' || typeof place.block !== 'string' || !REX_BLOCK_ID.test(place.block)) return null
+  if (place.session === undefined) return { kind: 'rex', block: place.block }
+  return typeof place.session === 'string' && REX_SESSION_ID.test(place.session) ? { kind: 'rex', session: place.session, block: place.block } : null
 }
 
 /**
- * Where the session lives, from the environment it started with: a Rex pane
- * when Rex's terminal runs it directly (TERM_PROGRAM is `rex`; a tmux or
- * another terminal inside Rex sets its own, and then nothing is said), with
- * REX_SESSION and REX_BLOCK. REX_SERVER is never read. Null otherwise, and
- * always under test (NODE_ENV `test`, or PLANNOTATOR_TEST_SANDBOX): a test
- * run from a Rex pane never sends the person's pane.
+ * Where the session lives, from the environment it started with. A Herdr pane
+ * (HERDR_ENV is 1) comes first: Herdr may itself run in a Rex pane, and its
+ * panes then carry that pane's ids. A Rex pane when Rex's terminal runs it
+ * directly (TERM_PROGRAM is `rex`; REX_SERVER is never read). A tmux inside
+ * either sets its own TERM_PROGRAM, and then it is that terminal, never their
+ * pane: closing the pane would not end what runs in tmux. Then Conductor, and
+ * any other terminal by the name it gives itself. Null when nothing says, and
+ * always under test (NODE_ENV `test`, or PLANNOTATOR_TEST_SANDBOX): a test run
+ * from a pane never sends the person's pane.
  */
 export function inboxPlaceFromEnv(env: {
   TERM_PROGRAM?: string | undefined
   REX_SESSION?: string | undefined
   REX_BLOCK?: string | undefined
+  HERDR_ENV?: string | undefined
+  HERDR_PANE_ID?: string | undefined
+  HERDR_SOCKET_PATH?: string | undefined
+  CONDUCTOR_WORKSPACE_ID?: string | undefined
   NODE_ENV?: string | undefined
   PLANNOTATOR_TEST_SANDBOX?: string | undefined
-}): InboxPlace | null {
-  if (env.TERM_PROGRAM !== 'rex' || env.NODE_ENV === 'test' || env.PLANNOTATOR_TEST_SANDBOX) return null
-  return parseInboxPlace({ kind: 'rex', session: env.REX_SESSION, block: env.REX_BLOCK })
+}): InboxSessionPlace | null {
+  if (env.NODE_ENV === 'test' || env.PLANNOTATOR_TEST_SANDBOX) return null
+  const app = env.TERM_PROGRAM
+  if (app !== 'tmux' && env.HERDR_ENV === '1' && env.HERDR_PANE_ID) return parseInboxPlace({ kind: 'herdr', pane: env.HERDR_PANE_ID, socket: env.HERDR_SOCKET_PATH })
+  if (app === 'rex') return parseInboxPlace({ kind: 'rex', session: env.REX_SESSION, block: env.REX_BLOCK })
+  if (env.CONDUCTOR_WORKSPACE_ID) return { kind: 'conductor' }
+  return parseInboxPlace({ kind: 'terminal', app })
 }
 
 /**
@@ -2679,7 +2802,8 @@ export function inboxWakeCommand<T extends { body: string; thread_id?: unknown; 
  * saying so under it; on a launched session's first wake, `inboxLaunchedLines`
  * after the naming line), the details and Replying to lines when the Inbox sent
  * their data (`inboxWakeDetailsLine`, `inboxWakeReplyingLine`), then the words
- * verbatim, then INBOX_WAKE_CLOSING_LINE. Never the thread re-sent. A 👍 Looks
+ * verbatim (a line of the "rules changed" paragraph in them quoted: `inboxWakeWordsUnframed`), then
+ * INBOX_WAKE_CLOSING_LINE. Never the thread re-sent. A 👍 Looks
  * good (`ack_of`) is the first line and `inboxAckLine`, closed by
  * `[thread <id>]` alone. The note that a session's questions moved (`moved`)
  * is the first line, INBOX_MOVED_WAKE_INSTRUCTION and the note, closed by
@@ -2710,6 +2834,7 @@ export function inboxWakeText(
     steps?: unknown
     pulls_changed?: unknown
     steps_start?: unknown
+    rules_changed?: unknown
     context?: unknown
   },
   now: number = Date.now(),
@@ -2738,9 +2863,11 @@ export function inboxWakeText(
   // What the person changed in the thread's PRs (approval "inbox-pr-binding"), its own paragraph too.
   const pulls = wakePullsChanged(command.pulls_changed)
   const stepsLine = steps ? inboxStepsWakeLine(steps) : command.steps_start === true ? INBOX_STEPS_START_WAKE_LINE : ''
-  const { body, context } = inboxWakeCommand(command)
+  const { body: words, context } = inboxWakeCommand(command)
+  const body = inboxWakeWordsUnframed(words)
   const answers = command.type !== 'message' && /^## Answers to your questions$/m.test(body)
-  const closing = `${answers ? `\n\n${INBOX_ANSWERS_WAKE_LINE}` : ''}${pulls ? `\n\n${inboxPullsWakeLine(pulls)}` : ''}${stepsLine ? `\n\n${stepsLine}` : ''}\n\n${INBOX_WAKE_CLOSING_LINE}`
+  const rules = typeof command.rules_changed === 'string' && command.rules_changed.trim() !== '' ? `\n\n${command.rules_changed.trim()}` : ''
+  const closing = `${answers ? `\n\n${INBOX_ANSWERS_WAKE_LINE}` : ''}${pulls ? `\n\n${inboxPullsWakeLine(pulls)}` : ''}${stepsLine ? `\n\n${stepsLine}` : ''}${rules}\n\n${INBOX_WAKE_CLOSING_LINE}`
   const details = inboxWakeDetailsLine(command.thread_id, context, { now, reask: command.reask === true, queued: wording.queued === true })
   const target = details ? inboxWakeReplyingLine((context as { replying_to?: unknown }).replying_to, now) : ''
   // No details (a brand new thread, a hand-off notice, an older Inbox): the wake still names its thread.

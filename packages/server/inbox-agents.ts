@@ -223,7 +223,7 @@ export function runWithTimeout(
 
 /**
  * For a CLI that must not be stopped partway, because it may be holding
- * something only it can save (`cswap` with a one-time token it just spent).
+ * something only it can save (Claude Code renewing a login it just spent).
  * This process ending, however it ends, leaves the run to finish by itself.
  * While this process lives, the group is killed only at `hardLimitMs`, a last
  * resort for one that is truly stuck. Its stderr is not piped: a pipe with
@@ -234,17 +234,18 @@ export function runUntilExit(
   env: Readonly<Record<string, string | undefined>>,
   hardLimitMs: number,
   /** `cwd`: the folder it runs in (default: this process's). `platform` with `which`: a Windows `.cmd` CLI runs through cmd.exe (`windowsShimOf`), as `AgentEnvironment.run` does. */
-  options: { cwd?: string; platform?: NodeJS.Platform; which?: (command: string) => string | null } = {},
+  /** `stdin`: written, then closed. `outputCap`: the most of stdout kept (default 64 KiB). */
+  options: { cwd?: string; platform?: NodeJS.Platform; which?: (command: string) => string | null; stdin?: string; outputCap?: number } = {},
 ): Promise<AgentRunResult> {
   const shim = options.platform && options.which ? windowsShimOf(argv, options.platform, options.which) : null;
   if (shim && "refused" in shim) return Promise.resolve({ exitCode: 127, timedOut: false, stdout: "", stderr: shim.refused });
-  return spawnRun(shim ? shim.argv : argv, env, hardLimitMs, undefined, options.cwd, true, true, shim !== null);
+  return spawnRun(shim ? shim.argv : argv, env, hardLimitMs, undefined, options.cwd, true, true, shim !== null, options.stdin, options.outputCap);
 }
 
 /**
  * `runUntilExit` with no limit at all: never killed, however long it takes,
  * and left to finish if this process stops. For a run that writes a login
- * (`cswap switch`), where a kill at any moment could land mid-write.
+ * (`claude auth logout`), where a kill at any moment could land mid-write.
  */
 export function runToExit(argv: readonly string[], env: Readonly<Record<string, string | undefined>>): Promise<AgentRunResult> {
   return spawnRun(argv, env, Number.POSITIVE_INFINITY, undefined, undefined, true);

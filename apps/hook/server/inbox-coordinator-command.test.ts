@@ -17,6 +17,13 @@ describe("parse", () => {
     expect(parseCoordinatorCommand(args)).toMatchObject({ ok: true, json: true, call: { verb: "ask", key: "mac", from: "msg_one", name: "Clean install", state: "in-progress" } });
     expect(parseCoordinatorCommand(["ask", "mac", "--state", "complete"])).toMatchObject({ ok: true, call: { key: "mac", state: "complete" } });
     expect(parseCoordinatorCommand(["asks"])).toMatchObject({ ok: true, call: { verb: "asks" } });
+    expect(parseCoordinatorCommand(["ask", "mac", "--thread", "msg_a", "--thread", "msg_b"])).toEqual({ ok: true, session: null, json: false, stdin: false, call: { verb: "ask", key: "mac", threads: ["msg_a", "msg_b"] } });
+    expect(parseCoordinatorCommand(["ask", "mac", "--no-thread"])).toMatchObject({ ok: true, call: { verb: "ask", key: "mac", threads: [] } });
+    expect(parseCoordinatorCommand(["ask", "mac", "--no-thread", "--thread", "msg_a"])).toMatchObject({ ok: false });
+    expect(parseCoordinatorCommand(["ask", "mac", "--remove"])).toEqual({ ok: true, session: null, json: false, stdin: false, call: { verb: "ask", key: "mac", remove: true } });
+    for (const extra of [["--state", "complete"], ["--name", "x"], ["--from", "msg_a"], ["--thread", "msg_a"], ["--no-thread"], ["other"]]) expect(parseCoordinatorCommand(["ask", "mac", "--remove", ...extra])).toMatchObject({ ok: false });
+    expect(parseCoordinatorCommand(["ask", "two words", "--remove"])).toMatchObject({ ok: false });
+    expect(parseCoordinatorCommand(["asks", "--remove"])).toMatchObject({ ok: false });
     for (const argv of [["ask", "mac"], ["ask", "a b", "--state", "open"], ["ask", "mac", "--state", "working"], ["asks", "--from", "msg_one"], ["list", "--state", "complete"]]) {
       expect(parseCoordinatorCommand(argv).ok).toBe(false);
     }
@@ -43,15 +50,28 @@ describe("parse", () => {
     expect(call(["start", "--agent", "codex", "--model", "gpt-6.2-astra", "--effort", "high", "--project", "ledger", "--name", "n", "--body", "b"])).toEqual({ verb: "start", agent: "codex", model: "gpt-6.2-astra", effort: "high", project: "ledger", name: "n", body: "b" });
     expect(call(["tell", "msg_01QUILL", "PR", "#212", "merged."])).toEqual({ verb: "tell", thread: "msg_01QUILL", text: "PR #212 merged." });
     expect(call(["tell", "msg_01QUILL", "-"])).toEqual({ verb: "tell", thread: "msg_01QUILL", stdin: true });
+    // Another agent there, by a name with a space; the flag in either place, and never read as words.
+    for (const argv of [["tell", "msg_01QUILL", "--to", "Claude Code 2", "Look again."], ["tell", "--to", "Claude Code 2", "msg_01QUILL", "Look again."]]) expect(call(argv)).toEqual({ verb: "tell", thread: "msg_01QUILL", to: "Claude Code 2", text: "Look again." });
+    expect(parseCoordinatorCommand(["tell", "msg_01QUILL", "--to", " ", "Look again."]).ok).toBe(false);
     for (const verb of ["adopt", "release", "done", "stop"]) expect(call([verb, "msg_01HARBOR"])).toEqual({ verb, thread: "msg_01HARBOR" });
     expect(call(["restart", "msg_01LEDGER"])).toEqual({ verb: "restart", thread: "msg_01LEDGER" });
     expect(call(["restart", "msg_01LEDGER", "Fix", "only", "totals.ts."])).toEqual({ verb: "restart", thread: "msg_01LEDGER", text: "Fix only totals.ts." });
     expect(call(["restart", "msg_01LEDGER", "-"])).toEqual({ verb: "restart", thread: "msg_01LEDGER", stdin: true });
     expect(call(["agents", "--json"])).toEqual({ verb: "agents", json: true });
+    expect(call(["usage", "--json"])).toEqual({ verb: "usage", json: true });
+    expect(call(["usage", "codex"])).toBe("coordinator usage takes no words.");
     expect(call(["send", "cloud.3f9a1c2b7d4e", "--name", "Weekly changelog", "--body", "Draft it."])).toEqual({ verb: "send", to: "cloud.3f9a1c2b7d4e", name: "Weekly changelog", body: "Draft it." });
     expect(call(["send", "ses_ledger", "--name", "Weekly changelog", "--body", "-"])).toEqual({ verb: "send", to: "ses_ledger", name: "Weekly changelog", stdin: true });
     expect(call(["pass", "start"])).toEqual({ verb: "pass", pass: "start" });
     expect(call(["pass", "done", "--json"])).toEqual({ verb: "pass", pass: "done", json: true });
+  });
+
+  test("open: an id goes as it is; a path is made absolute against the command's folder", () => {
+    expect(parseCoordinatorCommand(["open", "msg_01LEDGER"], "/work/site")).toMatchObject({ ok: true, call: { verb: "open", thread: "msg_01LEDGER" } });
+    expect(parseCoordinatorCommand(["open", "design/landing.png", "--json"], "/work/site")).toMatchObject({ ok: true, json: true, call: { verb: "open", path: "/work/site/design/landing.png" } });
+    expect(parseCoordinatorCommand(["open", "../shots/a.png"], "/work/site")).toMatchObject({ ok: true, call: { path: "/work/shots/a.png" } });
+    expect(parseCoordinatorCommand(["open", "/tmp/x.html"], "/work/site")).toMatchObject({ ok: true, call: { path: "/tmp/x.html" } });
+    for (const argv of [["open"], ["open", "a.png", "b.png"], ["open", "a.png", "--any"]]) expect(parseCoordinatorCommand(argv).ok).toBe(false);
   });
 
   test("a worker's questions and plans: pass-up, take-back, answer with one --pick per choice, plan start or send-back", () => {
@@ -103,6 +123,21 @@ describe("run", () => {
     };
     return { deps, sent, out, err };
   }
+
+  test("ask --details: text, stdin or empty to clear; a pipe that brought nothing changes nothing; asks takes one key", async () => {
+    expect(parseCoordinatorCommand(["ask", "mac", "--details", "Wants: a clean Mac."])).toMatchObject({ ok: true, stdin: false, call: { verb: "ask", key: "mac", details: "Wants: a clean Mac." } });
+    expect(parseCoordinatorCommand(["ask", "mac", "--details", ""])).toMatchObject({ ok: true, call: { key: "mac", details: "" } });
+    expect(parseCoordinatorCommand(["ask", "mac", "--remove", "--details", "x"]).ok).toBe(false);
+    expect(parseCoordinatorCommand(["asks", "mac"])).toMatchObject({ ok: true, call: { verb: "asks", key: "mac" } });
+    for (const argv of [["asks", "mac", "two"], ["asks", "two words"], ["asks", "--details", "x"], ["list", "--details", "x"]]) expect(parseCoordinatorCommand(argv).ok).toBe(false);
+    const piped = harness();
+    const argv = ["ask", "mac", "--state", "complete", "--details", "-", "--session", "claude-code:ses_coord"];
+    expect(await runInboxCoordinatorCommand(argv, { ...piped.deps, readStdin: async () => "Wants: a clean Mac.\n\nLeft: the dialog.\n" })).toBe(0);
+    expect(piped.sent[0]!.body).toMatchObject({ verb: "ask", key: "mac", state: "complete", details: "Wants: a clean Mac.\n\nLeft: the dialog." });
+    const empty = harness();
+    expect(await runInboxCoordinatorCommand(argv, { ...empty.deps, readStdin: async () => "\n" })).toBe(2);
+    expect(empty.sent).toEqual([]);
+  });
 
   test("remind, forget and wait: each way to be woken parses; wait exits 3 once the chat is no longer a coordinator", async () => {
     expect(parseCoordinatorCommand(["remind", "--thread", "msg_1", "--on", "pr_merged", "--note", "tell Charlie"])).toMatchObject({ ok: true, call: { verb: "remind", thread: "msg_1", on: "pr_merged", note: "tell Charlie" } });

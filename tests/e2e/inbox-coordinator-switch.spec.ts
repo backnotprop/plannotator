@@ -212,8 +212,12 @@ test('a new agent: picked from the chat\'s "…" with its model, Pi stays in cha
   await expect(page.locator('[data-co-switching]')).toHaveCount(0);
   const answer = pane().locator('article[data-message-article]').filter({ hasText: 'I have taken over.' });
   await expect(answer).toBeVisible({ timeout: 20_000 });
-  // Both agents' messages carry the coordinator's name.
-  await expect(answer).toContainText('Release week');
+  // Both agents' messages carry the coordinator's name. Only the new one speaks with no head: the one before keeps its head, which says it was Pi.
+  await expect(answer).toHaveAccessibleName(/Release week/);
+  await expect(answer.locator('.ib-fl-nm')).toHaveCount(0);
+  const original = pane().locator('article').filter({ hasText: 'Three threads are moving' }).first();
+  await expect(original.locator('.ib-fl-nm')).toHaveText(/^Release week/);
+  await expect(original).toHaveAccessibleName(/Release week.*Pi/);
   await shot('05-switched-chat');
   await openSwitch();
   await expect(setup().locator('[data-co-agent]')).toHaveAttribute('data-co-agent', 'claude-code');
@@ -260,15 +264,15 @@ test('a phone: the same menu as a sheet', async () => {
   expect(errors).toEqual([]);
 });
 
-test('the coordinator can quiet a worker after a switch and its pending question stays answerable in place', async () => {
-  const { thread_id: worker } = await tool({
+test('the coordinator can quiet a worker after a switch and the question it brought up stays answerable in place', async () => {
+  const { thread_id: worker, message_id: asked } = await tool({
     thread: 'Build number', agent_host: 'pi', agent_session: 'ses-pi-docs',
     body: 'Both builds are signed.\n\n:::question\nWhich build should we publish?\n\n- [ ] Build 41\n- [ ] Build 42\n:::',
   });
-  for (const verb of ['adopt', 'quiet']) {
+  for (const ask of [{ verb: 'adopt', thread: worker }, { verb: 'pass-up', item: asked }, { verb: 'quiet', thread: worker }]) {
     const result = await fetch(`http://127.0.0.1:${port}/api/inbox/coordinator`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ verb, thread: worker, by: { host: 'pi', session: PI } }),
+      body: JSON.stringify({ ...ask, by: { host: 'pi', session: PI } }),
     });
     expect(result.status, await result.text()).toBe(200);
   }
@@ -279,7 +283,10 @@ test('the coordinator can quiet a worker after a switch and its pending question
   };
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(url);
-  await page.locator('[data-co-inbox] .ib-co-inbox-head button').last().click();
+  // In the list the coordinator's chat is a thread like any other, under Quiet once read; the worker it holds is not there.
+  await page.locator('.ib-lbody [data-section-id="quiet"] .ib-band').click();
+  await expect(page.locator(`.ib-lbody [data-thread-id="${worker}"]`)).toHaveCount(0);
+  await page.locator(`.ib-lbody [data-thread-id="${chat}"]`).click();
   await page.locator('[data-co-phone-toggle]').click();
   const panel = page.locator('[data-coordinator-list]');
   const row = panel.locator(`[data-co-row="${worker}"]`);

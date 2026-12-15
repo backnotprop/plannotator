@@ -16,7 +16,7 @@ import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
 import { InboxOutbox, type OutboxEntry } from "./inbox-outbox";
 import { READ_SPACE_EVENTS } from "./inbox-mcp-spaces";
 import { personEvent } from "./inbox-spaces-person";
-import { spacesRoute } from "./inbox-spaces-routes";
+import { isWindowPagePath, spacesRoute } from "./inbox-spaces-routes";
 
 type Tool = { handler: (input: Record<string, unknown>, extra: unknown) => Promise<{ content: { text: string }[]; structuredContent?: Record<string, unknown>; isError?: boolean }> };
 
@@ -359,5 +359,14 @@ describe("local spaces (experimental switch `spaces`)", () => {
     const again = (await route("POST", "/api/inbox/spaces", { title: "Passkeys", summary: "", thread_id: threadId, idempotency_key: "w1" })).body;
     expect([again.id, again.replayed]).toEqual([made.id, true]);
     expect((await route("GET", `/api/inbox/spaces?thread_id=${threadId}`)).body.spaces.map((s: { id: string }) => s.id)).toEqual([made.id]);
+  });
+
+  test("the Spaces page's own address is the window's page only while on; off, it is any unknown path", () => {
+    const pages = ["/spaces", "/spaces/", "/spaces/pln_3de1a8f1e2b043cdaf11a6aefa63d4ad"];
+    for (const path of pages) expect([path, isWindowPagePath(path, () => false)]).toEqual([path, false]);
+    for (const path of pages) expect([path, isWindowPagePath(path, () => true)]).toEqual([path, true]);
+    expect(isWindowPagePath("/", () => false)).toBe(true);
+    // Never an API route, a nested path or a look-alike, on or off.
+    for (const path of ["/api/inbox/spaces", "/spaces/pln_1/events", "/spacesx", "/assets/spaces.js"]) expect([path, isWindowPagePath(path, () => true)]).toEqual([path, false]);
   });
 });

@@ -2,7 +2,6 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, 
 import { RowAvatar, RowProjectMark, useAvatarRow } from './rowMarks';
 import { inboxListShortcuts } from '../shortcuts/list.shortcuts';
 import { shortcutAria, useShortcutAria, withShortcut } from '../shortcuts/hint';
-import { inboxSearchShortcuts } from '../search/searchShortcut';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
 import type { InboxListGroupId, InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
@@ -22,7 +21,7 @@ import { inboxRowArchived } from '@plannotator/core/inbox-types';
 import { rowLabel, scheduledLook, scheduledOf, ScheduledTile, SuperCount, superLook, superOf, SuperTile, useScheduled, useSuperOn } from '../scheduled/rowLook';
 import { HeldNoticeLine, HeldNoticeSaid, HoldViewOnBar, noticeLines, type ListNotice } from './HeldNoticeLine';
 import { listBarShows } from '../listNewState';
-import { useShowHold } from '../holdView';
+import { useReturnHold, useShowHold } from '../holdView';
 import { ThreadRowMenu, bandMenuId, useRowDragA11y } from './RowMenu';
 import type { RowMenuAction } from '../rowMenu';
 import { WIDE_ROW_WAIT_WORDS, WaitWords, rowHasBadge } from './RowBadge';
@@ -31,6 +30,8 @@ import { attachPullToRefresh } from '../pullRefresh';
 import { RowSwipeLayer, useRowSwipe } from './RowSwipeLayer';
 import { leadEmpty, leadParts } from './rowLead';
 import { TidyMenu, type TidyController } from './Tidy';
+import { useDesktopHeadFold } from '../shell/DesktopRail';
+import { ListHeadSearchCompose } from '../parts/ListHeadSearchCompose';
 import { ListFilterButton, ViewSwitchBar, ListViewSaid, useTitleFilterList, type ListFilterSource } from './ListFilter';
 import { machineTakes, type MachinesModel } from '../machines';
 import { listLookClasses, useListLook } from '../listLook';
@@ -62,12 +63,10 @@ import { useListPreview, rowAgent, slotSession, cardOf, SnoozedUntil, RowTime, L
 import { ArchivedGroup } from './ArchivedGroup';
 import type { ArchivedGroupHost } from '../data/actions/archivedGroup';
 import { ListContext } from '../parts/ListContext';
-import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { useShowArchived } from '../showArchived';
 import { revealListRows, usePhoneRowMount } from './phoneRowMount';
-
+import { useCoveredMarks } from '../agents/motion';
 export { rowAgent, titleOf } from './rowParts';
-
 export interface InboxListProps {
   /** Beside an open thread, a click on the list's edge hides the list (the thread in full screen); drag still resizes. Absent: the edge only resizes. */
   onHide?: () => void;
@@ -116,7 +115,6 @@ export interface InboxListProps {
   stale?: ReactNode;
   /** The one-time notifications line (record 6.1), above everything else. */
   ask?: ReactNode;
-  coordinators?: readonly InboxCoordinator[];
   /** Show. It never scrolls the list. */
   onShowNew: () => void;
   /** The rows Show brought in that are not in view yet (showLight.ts): the pill counts them, and its press is `onGoNew`. */
@@ -259,7 +257,7 @@ function FromLine({ row, project, filtered }: { row: InboxListRow; project: stri
       <RowAvatar row={row} size={24} />
       {!filtered && <RowProjectMark row={row} />}
       {(!filtered || !!scheduledOf(row) || !!superOf(row)) && <RowSlot row={row} session={slotSession(row)} project={project} />}
-      {scheduledOf(row) ? <ScheduledTile /> : superOf(row) ? <><SuperTile row={row} /><SuperCount row={row} /></> : <RowAgents participants={row.participants} agent={rowAgent(row)} lastAgent={row.last_agent} script={rowScriptOf(row, rowAgent(row), project)} />}
+      {scheduledOf(row) ? <ScheduledTile /> : superOf(row) ? <><SuperTile row={row} /><SuperCount row={row} /></> : <RowAgents participants={row.participants} agent={rowAgent(row)} lastAgent={row.last_agent} script={rowScriptOf(row, rowAgent(row), project)} card={rowHasBadge(row)} />}
     </span>
   );
 }
@@ -280,7 +278,7 @@ function LeadLine({ row, project, filtered, tip = true }: { row: InboxListRow; p
     <span className="ib-from ib-lead">
       {withProject && <RowProjectMark row={row} />}
       {(withProject || !!scheduledOf(row) || !!superOf(row)) && <RowSlot row={row} session={slotSession(row)} project={project} tip={tip} />}
-      {scheduledOf(row) ? <ScheduledTile /> : superOf(row) ? <><SuperTile row={row} /><SuperCount row={row} /></> : <RowAgentTiles participants={row.participants} agent={rowAgent(row)} lastAgent={row.last_agent} tip={tip} script={rowScriptOf(row, rowAgent(row), project)} />}
+      {scheduledOf(row) ? <ScheduledTile /> : superOf(row) ? <><SuperTile row={row} /><SuperCount row={row} /></> : <RowAgentTiles participants={row.participants} agent={rowAgent(row)} lastAgent={row.last_agent} tip={tip} script={rowScriptOf(row, rowAgent(row), project)} card={rowHasBadge(row)} />}
     </span>
   );
 }
@@ -687,14 +685,14 @@ export function InboxList(props: InboxListProps) {
   const [archivedRows, setArchivedRows] = useState<readonly InboxListRow[]>([]);
   // Settings → Rows' "Project" off: every row drawn as one project's list draws it (no project, its columns).
   const noProject = props.filtered || look.hideProject;
-  // Another project on a phone: the list starts at its top. The list itself stays mounted (its Quiet fold and,
-  // across a resize past the phone width, its scroll are kept).
+  // Another project on a phone starts at its top. Resizing keeps the scroll and Quiet fold.
   const bodyRef = useRef<HTMLDivElement>(null);
+  useCoveredMarks(bodyRef, asAgents && !!props.covered);
+  useReturnHold(props.phone ? null : bodyRef, props.scope ?? null);
   // Filter by typing (TitleFilter.tsx): the rows narrowed by the typed words, the menu's picks already applied (App).
   // Typing redraws this list, never the window; the field sits under the header, "No threads match" in the body.
   const { sections, archived, field: titleField, empty: titleEmpty, query: titleQuery } = useTitleFilterList(props.sections, props.archived, props.listFilter !== undefined, props.listFilter?.place ?? '', showArchived ? archivedRows.length : 0);
   const pick = useListPicks({ sections: sections, isOpen: (id) => (asList && !foldedBand(id)) || ((!asAgents || id === 'snoozed') && groups.state(id).open), drawn: asAgents ? agentRows : null, body: bodyRef, bulk: props.bulk, phone: props.phone === true, narrow: props.narrow === true, scope: props.scope ?? null, machines: props.machines, pinned: props.pinned, snoozes: props.onSnooze !== undefined, snoozesOf: props.snoozesOf, sectionOf: (id) => sections.find((section) => section.threads.some((r) => r.thread_id === id))?.id ?? null, archived: archivedRows });
-  const coordinators = !titleQuery && props.coordinators?.length ? props.coordinators : null;
   const mount = usePhoneRowMount({ body: bodyRef, on: props.phone === true, open: props.selectedThreadId, paused: props.covered === true, scope: props.scope ?? null, view: asList ? 'list' : asAgents ? 'agents' : 'groups', filter: titleQuery, picks: props.listFilter?.filter }); // A phone draws rows as they are scrolled to; a computer every row.
   // ↑ ↓ Home End move focus between the rows (listKeys.ts), only while a row or the Quiet band has it.
   const listKey = (move: ListMove) => ({
@@ -772,7 +770,7 @@ export function InboxList(props: InboxListProps) {
   // New message in the header: a phone always has it (its CSS draws it); a wider window only while the
   // main sidebar, which holds its own New message, is closed (the peek does not count as open).
   const headerCompose = isMobile || !sidebarDocked;
-  const searchKeys = useShortcutAria({ scope: inboxSearchShortcuts, action: 'openSearch' });
+  const [headEl, folded] = useDesktopHeadFold(headerCompose && !isMobile);
   const generatedColumnId = useId();
   const columnId = props.columnId ?? generatedColumnId;
   const refreshHintId = useId();
@@ -975,7 +973,7 @@ export function InboxList(props: InboxListProps) {
       onClickCapture={pick.onClickCapture}
     >
       {pick.bar}
-      <div className="ib-lhead" hidden={pick.on}>
+      <div ref={headEl} className="ib-lhead" hidden={pick.on}>
         <SidebarTrigger />
         {props.onRefresh ? (
           <h1 dir="auto" className="ib-lhead-h">
@@ -1027,40 +1025,7 @@ export function InboxList(props: InboxListProps) {
         {props.onRefresh && <span id={refreshHintId} hidden>Refresh the list</span>}
         {/* The filter: the funnel alone, at every width (listFilter.ts). */}
         {props.listFilter && <ListFilterButton source={props.listFilter} phone={isMobile} />}
-        {/* Search shows where New message does: a phone always, a wider window only while the main sidebar (which holds its own Search) is closed. */}
-        {props.onSearch && headerCompose && (
-          <Tip content={withShortcut('Search', { scope: inboxSearchShortcuts, action: 'openSearch' })}>
-            <button
-              type="button"
-              className="ib-lhead-search"
-              data-open-search=""
-              data-sidebar-closed={isMobile ? undefined : ''}
-              aria-label="Search"
-              aria-haspopup="dialog"
-              aria-keyshortcuts={searchKeys}
-              onClick={(event) => props.onSearch?.(event.currentTarget)}
-            >
-              <Icon name="search" size={isMobile ? 20 : 16} />
-            </button>
-          </Tip>
-        )}
-        {props.onCompose && headerCompose && (
-          <Tip content={withShortcut('New message', { scope: inboxAppShortcuts, action: 'compose' })}>
-            <button
-              type="button"
-              className="ib-lhead-compose"
-              data-open-compose=""
-              // A wider window with the sidebar closed: the list header's own New message, at its far right.
-              data-sidebar-closed={isMobile ? undefined : ''}
-              aria-label="New message"
-              aria-keyshortcuts={shortcutAria({ scope: inboxAppShortcuts, action: 'compose' })}
-              aria-haspopup="dialog"
-              onClick={(event) => props.onCompose?.(event.currentTarget)}
-            >
-              <Icon name="compose" size={isMobile ? 20 : 16} />
-            </button>
-          </Tip>
-        )}
+        {headerCompose && !folded && <ListHeadSearchCompose phone={isMobile} onSearch={props.onSearch} onCompose={props.onCompose} />}
         {/* Tidy's ⋮: the header's far right, after Search and New message (the approved frames). */}
         {props.tidy && (
           <TidyMenu
@@ -1079,6 +1044,7 @@ export function InboxList(props: InboxListProps) {
             markAllRead={markAllRead ? { disabled: listMarkAllRows(sections).length === 0, onClick: () => void markAllRead(listMarkAllRows(sections)) } : undefined}
             showArchived={props.archived && props.rememberLook !== false ? { on: showArchived, onChange: props.archived.setOn } : undefined}
             tagColours={props.tagColours?.setShow ? { on: props.tagColours.show, onChange: props.tagColours.setShow } : undefined}
+            folded={folded ? { onSearch: props.onSearch, onCompose: props.onCompose } : undefined}
           />
         )}
       </div>
@@ -1128,13 +1094,13 @@ export function InboxList(props: InboxListProps) {
           {onRowAction && <RowSwipeLayer ref={swipeLayerRef} />}
           {props.stale}
           {props.ask}
-          <ListContext {...props} coordinators={coordinators ?? undefined} />
+          <ListContext {...props} />
           <HoldViewOnBar body={bodyRef} lines={bar.lines}>
             <HeldNoticeLine here={bar.here} elsewhere={bar.elsewhere} onShow={() => showNew()} onShowAll={props.onShowAll} />
           </HoldViewOnBar>
           {/* A folded band alone is an empty list with a band under it: nothing else says the list is clear (Agents draws Done's rows under their agents). */}
           {/* So is a list whose rows are all drawn archived (an archive made here takes its rows away at once). */}
-          {!coordinators && visible.every((section) => (asAgents ? section.id === 'snoozed' : foldedBand(section.id)) || section.threads.every(inboxRowArchived)) && (titleEmpty === undefined ? props.empty : titleEmpty)}
+          {visible.every((section) => (asAgents ? section.id === 'snoozed' : foldedBand(section.id)) || section.threads.every(inboxRowArchived)) && (titleEmpty === undefined ? props.empty : titleEmpty)}
           {/* The rows' tooltips mount on first use (RowTip.tsx): drawing every row's at once is most of a redraw. Recent activity's times (`sort.by`). */}
           <ListRows timeBy={props.sort?.by}>
           {flat && flat.rows.length > 0 && (

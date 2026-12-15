@@ -80,6 +80,7 @@ import { ASSISTANT_RELAY_FENCE_END_ROOM, closeAssistantRelayFence, hasAssistantR
 import { agentHomeAllowed, codexHome, type AgentEnvironment } from "./inbox-agents";
 import type { LaunchDelivery } from "./inbox-launch-host";
 import { createT3Claims, INBOX_T3_READ_BACK_AFTER_MS, type T3Local, type T3Route, tryThroughT3 } from "./inbox-t3-local";
+import { ghostTagUnsettled } from "./inbox-wake-claims";
 
 /** The ChatGPT desktop app's own Codex CLI (macOS), used when no `codex` is on PATH. */
 export const INBOX_CODEX_DESKTOP_CLI = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
@@ -816,15 +817,21 @@ export function createInboxCodexWake(options: {
         work.push({ item, session });
       }
     }
-    // A claim whose item no longer waits (delivered, read, deleted) is done with; one in flight is kept.
+    // A claim whose item no longer waits (delivered, read, deleted) is done with; one in flight or transiently hidden is kept.
     for (const key of [...claimed]) {
       if (pendingKeys.has(key) || inFlight.has(key)) continue;
       const dot = key.indexOf(".");
-      dropClaim(key.slice(0, dot), key.slice(dot + 1));
+      const itemId = key.slice(0, dot);
+      const session = key.slice(dot + 1);
+      if (ghostTagUnsettled(store, itemId, session)) continue;
+      dropClaim(itemId, session);
     }
     for (const key of [...retryAt.keys()]) if (!pendingKeys.has(key)) retryAt.delete(key);
     for (const key of [...t3Saved]) if (!pendingKeys.has(key)) t3Saved.delete(key);
-    for (const key of t3Claims.keys()) if (!pendingKeys.has(key)) t3Claims.drop(itemOfKey(key), sessionOfKey(key));
+    for (const key of t3Claims.keys()) {
+      if (pendingKeys.has(key) || ghostTagUnsettled(store, itemOfKey(key), sessionOfKey(key))) continue;
+      t3Claims.drop(itemOfKey(key), sessionOfKey(key));
+    }
     // A thread T3 Code runs goes into its T3 thread: T3 runs a turn it did not start out of sight.
     const t3Owned = new Set<string>();
     for (const session of new Set([...work.map((one) => one.session), ...queued.keys()])) {

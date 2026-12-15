@@ -32,6 +32,7 @@ import { inboxTogether, type InboxReplyCommand } from "@plannotator/shared/inbox
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { codexWakeTogetherText } from "./inbox-codex-wake";
 import type { LaunchDelivery, LaunchTurnText } from "./inbox-launch-host";
+import { ghostTagUnsettled } from "./inbox-wake-claims";
 
 const CLAIM_DIR = "vibe-deliver";
 const RETRY_FIRST_MS = 30_000;
@@ -307,10 +308,11 @@ export function createInboxVibeWake(options: {
         if (!claimed.has(key)) work.add(session);
       }
     }
-    // A claim whose item no longer waits (delivered, read, deleted) is done with.
+    // A claim whose item no longer waits (delivered, read, deleted) is done with; one transiently hidden is kept.
     for (const key of [...claimed]) {
       if (pendingKeys.has(key)) continue;
       const dot = key.indexOf(".");
+      if (ghostTagUnsettled(store, key.slice(0, dot), key.slice(dot + 1))) continue;
       dropClaim(key.slice(0, dot), key.slice(dot + 1));
     }
     for (const key of [...retryAt.keys()]) if (!pendingKeys.has(key)) retryAt.delete(key);

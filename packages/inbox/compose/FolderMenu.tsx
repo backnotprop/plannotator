@@ -2,7 +2,8 @@ import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { parseInboxGitUrl, type InboxGitRepo } from '@plannotator/core/inbox-git-url';
 import { inboxPermissionCodeSpans } from '@plannotator/core/inbox-permission';
-import { inboxApi, type CloneReach, type CloneTargetAnswer } from '../api';
+import { inboxApi } from '../api';
+import type { CloneReach, CloneTargetAnswer } from '../data/launchFolders';
 import { Icon } from '../icons';
 import { tildePath } from '../format';
 import { FolderPath } from './ToPicker';
@@ -230,9 +231,12 @@ export function FolderMenu({
   clonePicked = null,
   drives = null,
   finder = false,
+  machine = null,
   ticks = null,
 }: {
   ticks?: FolderTicks | null;
+  /** Without `groups`: the machine whose projects and folders these are (null: this computer); its browser reads there. */
+  machine?: string | null;
   projects: readonly LaunchProject[];
   selected: string | null;
   /** The machine of the project To names (null: this computer). */
@@ -280,8 +284,8 @@ export function FolderMenu({
   const grouped = !!groups;
   // Without linked machines: one group with no caption, so the menu is exactly what it was.
   const all = useMemo<readonly FolderGroup[]>(
-    () => groups ?? [{ machine: null, name: '', quiet: null, home, projects, last: null, scratch: scratch && onScratch ? scratch : null, notice: null, cloneInto, drives, finder }],
-    [groups, home, projects, scratch, onScratch, cloneInto, drives, finder],
+    () => groups ?? [{ machine, name: '', quiet: null, home, projects, last: null, scratch: scratch && onScratch ? scratch : null, notice: null, cloneInto, drives, finder }],
+    [groups, machine, home, projects, scratch, onScratch, cloneInto, drives, finder],
   );
   const other = otherId === undefined ? null : (all.find((group) => group.machine === otherId) ?? null);
   // A path in the filter (B4): the projects under it, and each machine's "Another folder…" opens there.

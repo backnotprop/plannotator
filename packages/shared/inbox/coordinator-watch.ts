@@ -324,7 +324,9 @@ export function coordinatorEventsSince(t: CoordinatorThreadIn, run: InboxRun | n
   for (const q of asking(t)) if (at(q.message_id) > since) hits.push({ event: "asked", at: at(q.message_id), detail: "asked the person something", key: questionId(q) });
   for (const q of questionsOf(t)) {
     const answered = ms(answeredAt(t, q));
-    if ((q.state === "sent" || q.state === "answered_in_reply") && answered > since) hits.push({ event: "answered", at: answered, detail: "had a question answered" });
+    // A card's Skip closed with no reply is no answer.
+    const cardSkip = q.answer?.skipped && q.sent_reply_id === null;
+    if (((q.state === "sent" && !cardSkip) || q.state === "answered_in_reply") && answered > since) hits.push({ event: "answered", at: answered, detail: "had a question answered" });
   }
   for (const m of messages) if (personWords(m) && ms(m.created_at) > since) hits.push({ event: "person_wrote", at: ms(m.created_at), detail: "has new words from the person" });
   for (const p of activePulls(t)) {

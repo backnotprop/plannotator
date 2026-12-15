@@ -8,7 +8,8 @@ import {
 } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
 import { tildePath } from '../format';
-import { HostMark, Icon } from '../icons';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
+import { HostMark } from '../icons';
 import { AgentRulesSection, mcpWho } from './AgentRules';
 import { Tip } from './Tip';
 import { WritingStyleSection } from './WritingStyleSettings';
@@ -56,10 +57,6 @@ function reminderCustom(prompts: InboxPromptsSettings): boolean {
 
 function Chip({ custom }: { custom: boolean }) {
   return <span className={`ib-chip${custom ? ' pm-custom' : ''}`}>{custom ? 'Custom' : 'Default'}</span>;
-}
-
-function Chevron() {
-  return <Icon name="chevR" />;
 }
 
 export function PromptsSection({
@@ -256,9 +253,9 @@ export function PromptsSection({
           )}
           {sharedCustom && (
             <>
-              <button type="button" className="pm-disc" aria-expanded={showDefault} aria-controls={defaultId} onClick={() => setShowDefault((open) => !open)} data-prompt-show-default="">
-                <Chevron />
+              <button type="button" className="pm-disc" aria-expanded={showDefault} aria-controls={defaultId} onClick={() => setShowDefault((open) => !open)} data-prompt-show-default="" data-fold-row="">
                 Show default
+                <FoldChev open={showDefault} />
               </button>
               {showDefault && (
                 <p className="pm-text pm-faint" id={defaultId} aria-label="Default text" data-prompt-default="">
@@ -356,10 +353,10 @@ export function PromptsSection({
         <h2 id={`${id}-rem`}>Inbox reminder</h2>
         <p>Sent once, when a session starts.</p>
         <div className="ib-card">
-          <button type="button" className="pm-fold" aria-expanded={reminderOpen} aria-controls={`${id}-rem-body`} onClick={() => setReminderOpen((open) => !open)} data-prompts-reminder-fold="">
-            <Chevron />
+          <button type="button" className="pm-fold" aria-expanded={reminderOpen} aria-controls={`${id}-rem-body`} onClick={() => setReminderOpen((open) => !open)} data-prompts-reminder-fold="" data-fold-row="">
             Reminder text
             <span className="ib-mut">· {reminderCustom(prompts) ? 'Custom' : 'Default'}</span>
+            <FoldChev open={reminderOpen} />
           </button>
           {reminderOpen && (
             <div id={`${id}-rem-body`} className="pm-rem-body" data-prompts-reminder="">
@@ -441,10 +438,10 @@ function OtherPrompts({ others, open, onToggle, configFile, home }: { others: In
         .
       </p>
       <div className="ib-card">
-        <button type="button" className="pm-fold" aria-expanded={open} aria-controls={`${id}-list`} onClick={onToggle} data-prompts-fold="">
-          <Chevron />
+        <button type="button" className="pm-fold" aria-expanded={open} aria-controls={`${id}-list`} onClick={onToggle} data-prompts-fold="" data-fold-row="">
           {others.length} prompts
           <span className="ib-mut">{customs ? `· ${customs} custom` : '· all default'}</span>
+          <FoldChev open={open} />
         </button>
         {open && (
           <div id={`${id}-list`} data-prompts-list="">

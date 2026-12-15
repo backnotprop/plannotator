@@ -11,6 +11,7 @@
  * bad usage and every verb say only that it is off, and no Inbox is started.
  */
 
+import { resolve } from "node:path";
 import { loadConfig, resolveExperimental } from "@plannotator/shared/config";
 import { ASK_KEY_ERROR, ASK_USAGE, isAskKey, isAskState } from "@plannotator/shared/inbox/coordinator-asks";
 import { COORDINATOR_STATES } from "@plannotator/shared/inbox/coordinator-view";
@@ -26,7 +27,7 @@ import { writeWholeToStdout } from "./write-whole-stdout";
 const REQUEST_TIMEOUT_MS = 30_000;
 const ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_COMMAND_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "quiet", "unquiet", "pass", "projects", "instructions", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "restart", "remind", "reminders", "forget", "wait", "pass-up", "take-back", "answer", "plan"] as const;
+export const COORDINATOR_COMMAND_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", "projects", "instructions", "usage", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "close", "restart", "remind", "reminders", "forget", "wait", "pass-up", "take-back", "answer", "plan"] as const;
 type Verb = (typeof COORDINATOR_COMMAND_VERBS)[number];
 export const COORDINATOR_OFF_WORDS = "The experimental switch coordinator is off in this Plannotator Inbox.";
 
@@ -59,15 +60,19 @@ export interface CoordinatorCall {
   reminder?: string;
   all?: boolean;
   timeout?: string;
+  path?: string;
   item?: string;
   pick?: string[];
+  threads?: string[];
+  remove?: boolean;
+  details?: string;
   words?: string;
   message?: string;
   outcome?: "start" | "send_back";
   comments?: string;
 }
 
-type StdinField = false | "text" | "body" | "words" | "comments";
+type StdinField = false | "text" | "body" | "words" | "comments" | "details";
 /** `stdin`: the field `-` stands for. */
 export type ParsedCoordinatorCommand = { ok: true; call: CoordinatorCall; session: string | null; json: boolean; stdin: StdinField } | { ok: false; error: string };
 
@@ -79,32 +84,35 @@ export const COORDINATOR_ANSWER_USAGE = {
   plan: "coordinator plan takes a message's id, then start or send-back; send-back takes --comments <text | ->.",
 } as const;
 
-const VALUE_FLAGS = ["--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments"];
-const BOOL_FLAGS = ["--json", "--any", "--clear", "--all"];
+const VALUE_FLAGS = ["--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments", "--details", "--to"];
+const BOOL_FLAGS = ["--json", "--any", "--clear", "--all", "--no-thread", "--remove"];
 /** Which flags each verb takes (besides --json and --session). */
 const TAKES: Record<Verb, string[]> = {
   list: ["--state"],
   show: ["--any"],
   person: [],
   agent: [],
-  ask: ["--from", "--name", "--state"],
+  ask: ["--from", "--name", "--state", "--thread", "--no-thread", "--remove", "--details"],
   asks: [],
   status: [],
   summary: ["--clear"],
   point: [],
+  open: [],
   quiet: [],
   unquiet: [],
   pass: [],
   projects: [],
   instructions: [],
+  usage: [],
   start: ["--agent", "--model", "--effort", "--project", "--folder", "--name", "--body"],
   agents: [],
   send: ["--name", "--body"],
-  tell: [],
+  tell: ["--to"],
   adopt: [],
   release: [],
   done: [],
   stop: [],
+  close: [],
   restart: [],
   remind: ["--in", "--at", "--thread", "--on", "--quiet", "--note"],
   reminders: [],
@@ -116,10 +124,12 @@ const TAKES: Record<Verb, string[]> = {
   plan: ["--comments"],
 };
 
-export function parseCoordinatorCommand(argv: readonly string[]): ParsedCoordinatorCommand {
+/** `cwd`: where a relative path for `open` starts. */
+export function parseCoordinatorCommand(argv: readonly string[], cwd = process.cwd()): ParsedCoordinatorCommand {
   const positional: string[] = [];
   const flags = new Map<string, string | true>();
   const picks: string[] = [];
+  const threads: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     if (BOOL_FLAGS.includes(arg)) flags.set(arg, true);
@@ -128,6 +138,7 @@ export function parseCoordinatorCommand(argv: readonly string[]): ParsedCoordina
       if (value === undefined || value.startsWith("--")) return { ok: false, error: `${arg} takes a value.` };
       flags.set(arg, value);
       if (arg === "--pick") picks.push(value);
+      if (arg === "--thread") threads.push(value);
     } else if (arg.startsWith("--")) return { ok: false, error: `Unknown inbox coordinator option: ${arg}.` };
     else positional.push(arg);
   }
@@ -142,13 +153,23 @@ export function parseCoordinatorCommand(argv: readonly string[]): ParsedCoordina
   const one = (what: string) => (rest.length === 1 && rest[0]!.trim() ? null : `coordinator ${verb} takes ${what}.`);
   switch (verb) {
     case "asks":
-      return rest.length ? { ok: false, error: "coordinator asks" } : done({});
+      if (rest.length > 1) return { ok: false, error: "coordinator asks takes at most one ask's key." };
+      if (rest.length && !isAskKey(rest[0])) return { ok: false, error: ASK_KEY_ERROR };
+      return done(rest.length ? { key: rest[0] } : {});
     case "ask": {
       const [key] = rest;
-      const from = value("--from"), name = value("--name"), state = value("--state");
-      if (rest.length !== 1 || !isAskState(state) || (name !== undefined && !name.trim()) || (from !== undefined && !from.trim())) return { ok: false, error: ASK_USAGE };
+      const from = value("--from"), name = value("--name"), state = value("--state"), details = value("--details");
+      const unlink = flags.has("--no-thread");
+      if (flags.has("--remove")) {
+        if (rest.length !== 1 || from !== undefined || name !== undefined || state !== undefined || details !== undefined || unlink || threads.length > 0) return { ok: false, error: ASK_USAGE };
+        if (!isAskKey(key)) return { ok: false, error: ASK_KEY_ERROR };
+        return done({ key, remove: true });
+      }
+      const stateOk = state === undefined ? unlink || threads.length > 0 || details !== undefined : isAskState(state);
+      if (rest.length !== 1 || !stateOk || (unlink && threads.length > 0) || (name !== undefined && !name.trim()) || (from !== undefined && !from.trim())) return { ok: false, error: ASK_USAGE };
       if (!isAskKey(key)) return { ok: false, error: ASK_KEY_ERROR };
-      return done({ key, state, ...(from ? { from } : {}), ...(name ? { name } : {}) });
+      const call = { key, ...(state ? { state } : {}), ...(from ? { from } : {}), ...(name ? { name } : {}), ...(unlink || threads.length ? { threads } : {}) };
+      return details?.trim() === "-" ? done(call, "details") : done(details === undefined ? call : { ...call, details });
     }
     case "list": {
       if (rest.length) return { ok: false, error: "coordinator list takes no words; --state to pick a group." };
@@ -170,6 +191,7 @@ export function parseCoordinatorCommand(argv: readonly string[]): ParsedCoordina
     }
     case "projects":
     case "instructions":
+    case "usage":
     case "agents":
       return rest.length ? { ok: false, error: `coordinator ${verb} takes no words.` } : done({});
     case "send": {
@@ -184,7 +206,10 @@ export function parseCoordinatorCommand(argv: readonly string[]): ParsedCoordina
       const [thread, ...words] = rest;
       const text = words.join(" ").trim();
       if (!thread || !text) return { ok: false, error: "coordinator tell takes a thread's id and your words, in quotes, or - to read them from stdin." };
-      return text === "-" ? done({ thread }, "text") : done({ thread, text });
+      const to = value("--to");
+      if (to !== undefined && !to.trim()) return { ok: false, error: 'coordinator tell --to takes another agent\'s name in that thread, in quotes (coordinator show lists them).' };
+      const call = { thread, ...(to ? { to } : {}) };
+      return text === "-" ? done(call, "text") : done({ ...call, text });
     }
     case "restart": {
       const [thread, ...words] = rest;
@@ -208,10 +233,16 @@ export function parseCoordinatorCommand(argv: readonly string[]): ParsedCoordina
       if (rest.length || flags.has("--any") === !!thread || !!thread !== (on !== undefined) || (timeout !== undefined && coordinatorDuration(timeout) === null)) return { ok: false, error: "coordinator wait takes --thread <t> --on <event>[,<event>], or --any; then --timeout <dur> if any." };
       return done({ ...(thread ? { thread, on } : { any: true }), ...(timeout ? { timeout } : {}) });
     }
+    case "open": {
+      const error = one("a thread's or a message's id (msg_…), or a file's path");
+      if (error) return { ok: false, error };
+      return done(/^msg_[A-Za-z0-9_]+$/.test(rest[0]!) ? { thread: rest[0] } : { path: resolve(cwd, rest[0]!) });
+    }
     case "pass":
       if (rest.length !== 1 || (rest[0] !== "start" && rest[0] !== "done")) return { ok: false, error: "coordinator pass takes start or done." };
       return done({ pass: rest[0] });
     case "stop":
+    case "close":
     case "show":
     case "agent":
     case "adopt":
@@ -333,7 +364,8 @@ export async function runInboxCoordinatorCommand(argv: readonly string[], deps: 
   if (parsed.stdin) {
     const text = (await (deps.readStdin ?? (() => Bun.stdin.text()))()).trim();
     if (!text) {
-      err(`usage: coordinator ${parsed.call.verb} - read nothing from stdin.\n`);
+      // Never read as "clear them": a pipe that failed would throw away what the ask has.
+      err(parsed.stdin === "details" ? 'usage: coordinator ask --details - read nothing from stdin, so nothing changed. To clear them: --details "".\n' : `usage: coordinator ${parsed.call.verb} - read nothing from stdin.\n`);
       return 2;
     }
     body[parsed.stdin] = text;

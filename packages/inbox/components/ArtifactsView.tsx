@@ -438,7 +438,7 @@ function Tile({
               <Icon name="reply" />
             </span>
           ) : (
-            <HostMark host={artifact.host} />
+            <HostMark host={artifact.host} agent={artifact.session} />
           )}
           <Tip content={fullTime(artifact.at)}>
             <span className="ib-art-when">

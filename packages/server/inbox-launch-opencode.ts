@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, constants as fsConstants } from "node:fs";
+import { spawn as spawnChild } from "node:child_process";
 import { createServer } from "node:net";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { inboxLaunchTokenOk, OPENCODE_LIST_RUN_MS, openCodeSessionModel, parseOpenCodeAgents, parseOpenCodeDefaultModel, parseOpenCodeModels, type InboxLaunchChoices, type InboxLaunchChoicesUnread } from "@plannotator/core/inbox-launch-choice";
@@ -96,6 +97,24 @@ function openCodeTerminalRun(bin: string, session: string, dataDir: string | nul
 export function openCodeAttachCommand(bin: string, folder: string, session: string, dataDir: string | null = null): string {
   return `/bin/sh -c ${shellQuote(`cd ${shellQuote(folder)} && ${openCodeTerminalRun(bin, session, dataDir)}`)}`;
 }
+
+/**
+ * A Terminal on the Inbox's shared server: OpenCode's own screen on the session the Inbox goes on running. The
+ * password comes from the server's 0600 file, never the command line; the shell's pid, kept by `exec`, says a
+ * watcher is there, so the server is not stopped under it.
+ */
+export function openCodeWatchCommand(bin: string, folder: string, session: string, url: string, secretFile: string, watcherPrefix: string): string {
+  // One file per Terminal, named by its pid and moved into place whole.
+  const mark = `${shellQuote(`${watcherPrefix}.`)}$$`;
+  return `/bin/sh -c ${shellQuote(`cd ${shellQuote(folder)} && . ${shellQuote(secretFile)} && echo $$ > ${mark}.tmp && mv ${mark}.tmp ${mark} && exec ${bin} --server ${shellQuote(url)} --session ${shellQuote(session)}`)}`;
+}
+
+export const openCodeSecretFile = (watchFile: string) => `${watchFile}.env`;
+export const openCodeWatcherPrefix = (watchFile: string, session: string) => `${watchFile}.watch.${session}`;
+/** How long a watcher file still being written counts as a Terminal. */
+const WATCHER_WRITE_MS = 5_000;
+/** How long a watch command just handed out counts as a Terminal while it opens (Terminal starting, the login shell's rc files). */
+const WATCHER_OPENING_MS = 15_000;
 
 export function openCodeHandoffCommand(bin: string, folder: string, session: string, pid: number, dataDir: string | null = null): string {
   return `/bin/sh -c ${shellQuote(`cd ${shellQuote(folder)} || exit 1; while kill -0 ${pid} 2>/dev/null; do sleep 0.2; done; ${openCodeTerminalRun(bin, session, dataDir)}`)}`;
@@ -357,7 +376,7 @@ interface OpenCodeServer {
   launchId: string;
   folder: string;
   session: string | null;
-  proc: ReturnType<typeof Bun.spawn>;
+  proc: ServerProc;
   url: string;
   auth: string;
   exited: boolean;
@@ -384,15 +403,75 @@ interface OpenCodeServer {
   hidden: string[];
   watchFile?: string;
   envKey?: string;
+  /** Adopted from an earlier Inbox: busy as its plugin's polls say until this Inbox hears a turn start or end. */
+  busyFromPolls?: boolean;
   /** The shared server's session records, a start's too before OpenCode named its session. */
   members?: Set<OpenCodeServer>;
   /** Set on a session that runs on the shared server: ending it only takes it off the watch list. */
   shared?: OpenCodeServer;
   hosts?: Map<string, OpenCodeServer>;
+  /** The shared server: whose each running background shell is (its exit names only the shell). */
+  shells?: Map<string, OpenCodeServer>;
   release?: (code: number) => void;
 }
 
 export const LET_GO_MS = 3_000;
+/** The shared server stops this long after its last session left. */
+export const SHARED_IDLE_MS = 60_000;
+/** How long the next Inbox waits for a recorded shared server to answer before it looks at its command line. */
+export const ADOPT_MS = 30_000;
+
+/** What the Inbox holds of a server's process: its own child, or the shared server an earlier Inbox started. */
+interface ServerProc {
+  readonly pid: number;
+  kill(signal?: NodeJS.Signals): void;
+}
+interface Spawned {
+  proc: ServerProc;
+  exited: Promise<number>;
+  stderr: ReadableStream<Uint8Array> | null;
+}
+
+const pidAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+
+const signal = (pid: number, name: NodeJS.Signals) => {
+  try {
+    process.kill(pid, name);
+  } catch {}
+};
+
+/**
+ * A process this Inbox did not start: ended once its pid is gone. Signalled only once `trust()` proved it the server
+ * (a process that took a dead server's pid is never signalled); `forget()` ends it here without a signal.
+ */
+const watchPid = (pid: number): Spawned & { trust(): void; forget(): void } => {
+  let trusted = false;
+  let done!: (code: number) => void;
+  const exited = new Promise<number>((resolve) => (done = resolve));
+  const timer = setInterval(() => {
+    if (pidAlive(pid)) return;
+    clearInterval(timer);
+    done(0);
+  }, 500);
+  (timer as { unref?: () => void }).unref?.();
+  return {
+    proc: { pid, kill: (name) => void (trusted && signal(pid, name ?? "SIGTERM")) },
+    exited,
+    stderr: null,
+    trust: () => void (trusted = true),
+    forget: () => {
+      clearInterval(timer);
+      done(0);
+    },
+  };
+};
 
 export const openCodeWatchListFile = (dataDir: string, id: string) => join(dataDir, "inbox", `opencode-sessions-${id}.json`);
 
@@ -414,7 +493,9 @@ interface Spawning {
   done: Promise<void>;
 }
 
-export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { readyMs?: number; pluginMs?: number; listMs?: number } = {}) {
+export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { readyMs?: number; pluginMs?: number; listMs?: number; idleMs?: number; adoptMs?: number } = {}) {
+  const idleMs = options.idleMs ?? SHARED_IDLE_MS;
+  const adoptMs = options.adoptMs ?? ADOPT_MS;
   const readyMs = options.readyMs ?? READY_MS;
   const pluginMs = options.pluginMs ?? PLUGIN_MS;
   const listMs = options.listMs ?? OPENCODE_LIST_RUN_MS;
@@ -456,10 +537,16 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
   };
 
   const onEvent = (s: OpenCodeServer, event: { type?: unknown; data?: Record<string, any> }) => {
+    // A background shell's events name its session inside (`info.metadata.sessionID`), not at their top.
+    if (typeof event.type === "string" && event.type.startsWith("shell.")) {
+      if (s.session) ctx.steps?.opencodeShell(s.launchId, s.session, event);
+      return;
+    }
     const data: Record<string, any> = openCodeEventData(event.type, event.data) ?? {};
     if (!s.session || data.sessionID !== s.session) return;
     ctx.steps?.opencode(s.launchId, event);
     if (event.type !== "session.execution.started") s.outputAt = Date.now();
+    if (TURN_EDGES.has(event.type)) s.busyFromPolls = false;
     // A tool runs from its call to its end (a task tool's sub-agent too: its own session's events are not read here).
     if (typeof data.id === "string" && event.type === "session.tool.called") s.openTools.add(data.id);
     else if (typeof data.id === "string" && (event.type === "session.tool.success" || event.type === "session.tool.failed")) s.openTools.delete(data.id);
@@ -538,7 +625,19 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
             try {
               const event = JSON.parse(data) as { type?: unknown; data?: Record<string, any> };
               if (!s.hosts) onEvent(s, event);
-              else {
+              // A background shell names its session inside, and its exit only the shell: looked up, never asked of every session.
+              else if (event.type === "shell.created") {
+                const info = event.data?.info;
+                const h = s.hosts.get(info?.metadata?.sessionID);
+                if (h && !h.exited && typeof info.id === "string") {
+                  s.shells!.set(info.id, h);
+                  onEvent(h, event);
+                }
+              } else if (event.type === "shell.exited") {
+                const h = s.shells!.get(event.data?.id);
+                s.shells!.delete(event.data?.id);
+                if (h && !h.exited) onEvent(h, event);
+              } else {
                 const sessionID = openCodeEventData(event.type, event.data)?.sessionID;
                 const h = typeof sessionID === "string" ? s.hosts.get(sessionID) : undefined;
                 if (h && !h.exited) onEvent(h, event);
@@ -548,29 +647,43 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
         }
       } catch {}
       s.hearing = false;
+      // A shell that exits from here on is not heard: no job is known to run any more.
+      for (const h of s.hosts?.values() ?? [s]) ctx.steps?.jobsGone(h.launchId);
     })();
   };
 
   type SpawnResult = { ok: true; server: OpenCodeServer } | { ok: false; cancelled: boolean; missing: boolean; text: string; output: string };
 
   /** `launchId` "" is the shared server. */
-  const boot = async (o: { launchId: string; folder: string; cwd: string; session: string | null; env: LaunchEnv; password: string; path: string; log: (text: string) => void; prepare?: (s: OpenCodeServer) => void }): Promise<SpawnResult> => {
+  type BootOptions = { launchId: string; folder: string; cwd: string; session: string | null; env: LaunchEnv; password: string; path: string; log: (text: string) => void; prepare?: (s: OpenCodeServer) => void; spawn?: (argv: string[]) => Spawned };
+  const ownChild = (argv: string[], o: BootOptions): Spawned => {
+    const env: LaunchEnv = o.env;
+    const proc = Bun.spawn(argv, { cwd: o.cwd, env, stdin: "ignore", stdout: "ignore", stderr: "pipe", windowsHide: true });
+    return { proc, exited: proc.exited, stderr: proc.stderr as ReadableStream<Uint8Array> };
+  };
+  const boot = async (o: BootOptions): Promise<SpawnResult> => {
     const port = await freePort();
-    let proc: ReturnType<typeof Bun.spawn>;
+    let spawned: Spawned;
     try {
-      const env: LaunchEnv = o.env;
-      proc = Bun.spawn([o.path, "serve", "--hostname", "127.0.0.1", "--port", String(port)], { cwd: o.cwd, env, stdin: "ignore", stdout: "ignore", stderr: "pipe", windowsHide: true });
+      const argv = [o.path, "serve", "--hostname", "127.0.0.1", "--port", String(port)];
+      spawned = o.spawn ? o.spawn(argv) : ownChild(argv, o);
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
       return { ok: false, cancelled: false, missing: false, text: openCodeCause(text), output: text };
     }
+    const s = serverRecord(o, `http://127.0.0.1:${port}`, `Basic ${btoa(`opencode:${o.password}`)}`, loginEnvCredentials(o.env), spawned);
+    return ready(s, o, spawned.proc);
+  };
+  const serverRecord = (o: Pick<BootOptions, "launchId" | "folder" | "session" | "log" | "prepare">, url: string, auth: string, hidden: string[], spawned: Spawned): OpenCodeServer => {
+    const { proc } = spawned;
     const session = o.session;
-    const s: OpenCodeServer = { launchId: o.launchId, folder: o.folder, session, proc, url: `http://127.0.0.1:${port}`, auth: `Basic ${btoa(`opencode:${o.password}`)}`, exited: false, exitCode: null, ending: null, busySince: null, openTools: new Set(), itemsSince: Date.now(), stderr: "", ended: null as never, events: new AbortController(), hidden: loginEnvCredentials(o.env) };
-    s.ended = proc.exited.then((code) => {
+    const s: OpenCodeServer = { launchId: o.launchId, folder: o.folder, session, proc, url, auth, exited: false, exitCode: null, ending: null, busySince: null, openTools: new Set(), itemsSince: Date.now(), stderr: "", ended: null as never, events: new AbortController(), hidden };
+    s.ended = spawned.exited.then((code) => {
       s.exited = true;
       s.exitCode = code;
       s.busySince = null;
       ctx.steps?.turnEnd(s.launchId);
+      ctx.steps?.jobsGone(s.launchId);
       s.events.abort();
       permissions?.processEnded(s);
       if (!o.launchId || existsSync(ctx.launchDir(o.launchId))) o.log(`opencode serve ${s.session ?? (o.launchId ? "" : "(shared)")}: exited ${code}${s.ending ? ` (${s.ending})` : ""}${s.stderr.trim() ? `\n[stderr]\n${s.stderr.trim().slice(-2000)}` : ""}`);
@@ -581,12 +694,19 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     o.prepare?.(s);
     serving.add(s);
     void s.ended.then(() => serving.delete(s));
-    void (async () => {
-      const decoder = new TextDecoder();
-      try {
-        for await (const chunk of proc.stderr as ReadableStream<Uint8Array>) s.stderr = `${s.stderr}${decoder.decode(chunk, { stream: true })}`.slice(-8000);
-      } catch {}
-    })();
+    if (spawned.stderr) {
+      const stream = spawned.stderr;
+      void (async () => {
+        const decoder = new TextDecoder();
+        try {
+          for await (const chunk of stream) s.stderr = `${s.stderr}${decoder.decode(chunk, { stream: true })}`.slice(-8000);
+        } catch {}
+      })();
+    }
+    return s;
+  };
+  const ready = async (s: OpenCodeServer, o: Pick<BootOptions, "cwd" | "session" | "launchId" | "log">, proc: ServerProc): Promise<SpawnResult> => {
+    const session = o.session;
     const fail = async (why: string): Promise<SpawnResult> => {
       const endedItself = s.exited;
       if (!s.exited) proc.kill("SIGTERM");
@@ -634,42 +754,279 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
   const sharesNow = () => installedOpenCodePlugin(cacheHome())?.shares === true;
   const liveHosts = (server: OpenCodeServer) => [...server.hosts!.values()].filter((h) => !h.exited);
   const listDir = join(ctx.dataDir, "inbox");
-  // Lists of servers an earlier Inbox ran.
-  try {
-    for (const name of readdirSync(listDir)) if (/^opencode-sessions-[0-9a-f]+\.json/.test(name)) rmSync(join(listDir, name), { force: true });
-  } catch {}
+  // The shared servers outlive the Inbox that started them: the next one adopts them from this record.
+  const recordFile = join(listDir, "opencode-server.json");
+  type SharedRecord = { pid: number; url: string; password: string; envKey: string; watchFile: string };
+  const readRecords = (): (SharedRecord & { current?: boolean })[] => {
+    try {
+      const servers = (JSON.parse(readFileSync(recordFile, "utf8")) as { servers?: unknown }).servers;
+      return Array.isArray(servers) ? servers.filter((r): r is SharedRecord => typeof r?.pid === "number" && typeof r.url === "string" && typeof r.password === "string" && typeof r.envKey === "string" && typeof r.watchFile === "string") : [];
+    } catch {
+      return [];
+    }
+  };
+  const records = new Map<OpenCodeServer, SharedRecord>();
+  const writeRecords = () => {
+    try {
+      if (records.size === 0) return rmSync(recordFile, { force: true });
+      mkdirSync(listDir, { recursive: true, mode: 0o700 });
+      const servers = [...records].map(([server, record]) => ({ ...record, current: server === shared }));
+      writeFileSync(`${recordFile}.${process.pid}.tmp`, JSON.stringify({ servers }), { mode: 0o600 });
+      renameSync(`${recordFile}.${process.pid}.tmp`, recordFile);
+    } catch (error) {
+      ctx.log(`opencode: could not keep the shared servers' record: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
   const writeWatchList = (server: OpenCodeServer) => {
     const file = server.watchFile!;
-    const sessions = server.exited ? [] : liveHosts(server).flatMap((h) => (h.session ? [h.session] : []));
+    const hosts = server.exited ? [] : liveHosts(server).filter((h) => h.session);
+    // `launches`: which launch each session is, for the Inbox that adopts this server.
+    const launches = Object.fromEntries(hosts.map((h) => [h.session!, { launch: h.launchId, folder: h.folder }]));
     try {
       mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
       const tmp = `${file}.${process.pid}.tmp`;
-      writeFileSync(tmp, JSON.stringify({ sessions }), { mode: 0o600 });
+      writeFileSync(tmp, JSON.stringify({ sessions: hosts.map((h) => h.session!), launches }), { mode: 0o600 });
       renameSync(tmp, file);
     } catch (error) {
       ctx.log(`opencode: could not write the watch list: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
-  const retireIfIdle = (server: OpenCodeServer) => {
-    if (server !== shared && !server.exited && server.members!.size === 0) void end(server, "close");
+  /** Whether `pid` is OpenCode's screen on `server` (a pid another program took since is not). */
+  const watchesServer = (pid: number, server: OpenCodeServer): boolean => {
+    if (!pidAlive(pid)) return false;
+    if (process.platform === "win32") return true;
+    try {
+      const env: LaunchEnv = { PATH: "/usr/bin:/bin" };
+      const command = Bun.spawnSync(["/bin/ps", "-o", "command=", "-p", String(pid)], { env, stdout: "pipe", stderr: "ignore", windowsHide: true }).stdout.toString();
+      return new RegExp(`--server '?${server.url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}'?(\\s|$)`).test(command);
+    } catch {
+      // No ps here: alive is all that can be known.
+      return true;
+    }
   };
+  /** How many Terminals watch a session on `server` now; the file of one that closed is removed. */
+  // Watch commands handed out whose Terminal has not said it is there yet; one is used up by each Terminal that does.
+  const opening = new Map<OpenCodeServer, number[]>();
+  const seen = new Map<OpenCodeServer, Set<string>>();
+  const watchersOf = (server: OpenCodeServer): number => {
+    const prefix = `${basename(server.watchFile!)}.watch.`;
+    const known = seen.get(server) ?? new Set<string>();
+    seen.set(server, known);
+    const soon = (opening.get(server) ?? []).filter((until) => until > Date.now());
+    let live = 0;
+    try {
+      for (const name of readdirSync(listDir)) {
+        if (!name.startsWith(prefix)) continue;
+        const file = join(listDir, name);
+        if (name.endsWith(".tmp")) {
+          let age = Infinity;
+          try {
+            age = Date.now() - statSync(file).mtimeMs;
+          } catch {}
+          if (!server.exited && age < WATCHER_WRITE_MS) live++;
+          else rmSync(file, { force: true });
+          continue;
+        }
+        if (!known.has(name)) {
+          known.add(name);
+          soon.shift();
+        }
+        const pid = Number(/\.(\d+)$/.exec(name)?.[1]);
+        if (!server.exited && pid > 0 && watchesServer(pid, server)) live++;
+        else rmSync(file, { force: true });
+      }
+    } catch {}
+    opening.set(server, soon);
+    return server.exited ? 0 : live + soon.length;
+  };
+  const idleTimers = new Map<OpenCodeServer, ReturnType<typeof setTimeout>>();
+  const retireIfIdle = (server: OpenCodeServer) => {
+    if (server.exited || server.members!.size > 0) return;
+    if (server !== shared && watchersOf(server) === 0) return void end(server, "close");
+    if (idleTimers.has(server)) return;
+    const timer = setTimeout(() => {
+      idleTimers.delete(server);
+      if (closed || server.members!.size > 0) return;
+      // A Terminal still on it: looked at again a while later.
+      if (watchersOf(server) > 0) return retireIfIdle(server);
+      // No start may take a server that is stopping.
+      if (shared === server) shared = null;
+      void end(server, "close");
+    }, idleMs);
+    (timer as { unref?: () => void }).unref?.();
+    idleTimers.set(server, timer);
+  };
+  const detached = (argv: string[], o: BootOptions): Spawned => {
+    mkdirSync(listDir, { recursive: true, mode: 0o700 });
+    const logFile = join(listDir, "opencode-server.log");
+    let big = false;
+    try {
+      big = statSync(logFile).size > 1_000_000;
+    } catch {}
+    const log = openSync(logFile, big ? "w" : "a", 0o600);
+    const childEnv: LaunchEnv = o.env;
+    try {
+      const child = spawnChild(argv[0]!, argv.slice(1), { cwd: o.cwd, env: childEnv, detached: true, stdio: ["ignore", "ignore", log], windowsHide: true });
+      const exited = new Promise<number>((done) => {
+        child.once("exit", (code) => done(code ?? 1));
+        child.once("error", () => done(1));
+      });
+      child.unref();
+      const pid = child.pid;
+      if (!pid) throw new Error(`${argv[0]} did not start`);
+      return { proc: { pid, kill: (name) => signal(pid, name ?? "SIGTERM") }, exited, stderr: null };
+    } finally {
+      closeSync(log);
+    }
+  };
+  /** Shared-server bookkeeping on a server record, whether this Inbox started it or adopted it. */
+  const track = (server: OpenCodeServer, record: SharedRecord) => {
+    server.hosts = new Map();
+    server.shells = new Map();
+    server.members = new Set();
+    server.watchFile = record.watchFile;
+    server.envKey = record.envKey;
+    records.set(server, record);
+    writeRecords();
+    try {
+      writeFileSync(openCodeSecretFile(record.watchFile), `export OPENCODE_PASSWORD=${shellQuote(record.password)}\n`, { mode: 0o600 });
+    } catch {}
+    void server.ended.then((code) => {
+      clearTimeout(idleTimers.get(server));
+      idleTimers.delete(server);
+      for (const h of server.members!) {
+        if (h.exited) continue;
+        h.ending ??= server.ending;
+        h.exited = true;
+        h.exitCode = code;
+        h.busySince = null;
+        ctx.steps?.jobsGone(h.launchId);
+        permissions?.processEnded(h);
+        h.release?.(code);
+      }
+      if (shared === server) shared = null;
+      records.delete(server);
+      writeRecords();
+      for (const file of [record.watchFile, openCodeWatchSeenFile(record.watchFile), openCodeSecretFile(record.watchFile)]) rmSync(file, { force: true });
+      watchersOf(server);
+      opening.delete(server);
+      seen.delete(server);
+      threads?.onChange();
+    });
+  };
+  /** `opens`: Open in Terminal is opening one now (Copy attach command's words are only read). */
+  const watchCommand = (s: OpenCodeServer, opens = false) => {
+    const server = s.shared!;
+    if (opens) opening.set(server, [...(opening.get(server) ?? []).filter((until) => until > Date.now()), Date.now() + WATCHER_OPENING_MS]);
+    return openCodeWatchCommand(binName, s.folder, s.session!, server.url, openCodeSecretFile(server.watchFile!), openCodeWatcherPrefix(server.watchFile!, s.session!));
+  };
+  const makeCurrent = (server: OpenCodeServer) => {
+    const old = shared;
+    shared = server;
+    writeRecords();
+    if (old) retireIfIdle(old);
+  };
+  /** What a session on an adopted server waits on: OpenCode's asks raised while no Inbox listened. */
+  const replayPending = async (h: OpenCodeServer) => {
+    for (const [route, type] of [["permission", "permission.asked"], ["form", "form.created"]] as const) {
+      const pending = await json<{ data?: Record<string, unknown>[] }>(h, "GET", `/api/session/${h.session}/${route}`).catch(() => null);
+      for (const data of pending?.data ?? []) onEvent(h, { type, data });
+    }
+  };
+  /**
+   * Whether a recorded pid is still its server: it answers with its own password (a wrong one: another server took the
+   * port), or, silent for `ADOPT_MS` (just woken, busy), its command line is that server's own `serve --port`.
+   */
+  const answersAsOurs = async (server: OpenCodeServer, record: SharedRecord): Promise<"ours" | "not ours" | "hung"> => {
+    const until = Date.now() + adoptMs;
+    while (pidAlive(record.pid)) {
+      const info = await call(server, "GET", "/api/info", undefined, 2_000).catch((error: unknown) => (error instanceof Error && error.name === "TimeoutError" ? null : "refused"));
+      // Refused: nothing listens there, so waiting longer changes nothing.
+      if (info === "refused") break;
+      if (info) return info.ok ? "ours" : "not ours";
+      if (Date.now() > until) break;
+      await Bun.sleep(500);
+    }
+    if (!pidAlive(record.pid) || process.platform === "win32") return "not ours";
+    const port = new URL(record.url).port;
+    const env: LaunchEnv = { PATH: "/usr/bin:/bin" };
+    try {
+      const ps = Bun.spawn(["/bin/ps", "-o", "command=", "-p", String(record.pid)], { env, stdout: "pipe", stderr: "ignore", windowsHide: true });
+      const command = (await new Response(ps.stdout).text()).trim();
+      return /\bserve\b/.test(command) && command.includes(`--port ${port}`) ? "hung" : "not ours";
+    } catch {
+      return "not ours";
+    }
+  };
+  /**
+   * An earlier Inbox's shared servers, still running: their sessions go on here. Taken at once, so no start, Stop
+   * or Terminal sees them missing; one that does not answer to its own password is let go without a signal.
+   */
+  const adoptRecorded = () => {
+    const keep = new Set<string>();
+    const checks: Promise<void>[] = [];
+    for (const record of readRecords()) {
+      if (!pidAlive(record.pid)) continue;
+      const watched = watchPid(record.pid);
+      const server = serverRecord({ launchId: "", folder: ctx.homeDir, session: null, log: ctx.log }, record.url, `Basic ${btoa(`opencode:${record.password}`)}`, [], watched);
+      const { current, ...kept } = record as SharedRecord & { current?: boolean };
+      track(server, kept);
+      keep.add(basename(record.watchFile));
+      let listed: { sessions?: unknown; launches?: Record<string, { launch?: unknown; folder?: unknown }> } = {};
+      try {
+        listed = JSON.parse(readFileSync(record.watchFile, "utf8"));
+      } catch {}
+      for (const session of parseOpenCodeWatchList(JSON.stringify(listed))) {
+        const of = listed.launches?.[session];
+        if (typeof of?.launch !== "string" || typeof of.folder !== "string" || !existsSync(ctx.launchDir(of.launch))) continue;
+        hostOn(server, { id: of.launch, folder: of.folder } as InboxLaunchRecord, session).busyFromPolls = true;
+      }
+      writeWatchList(server);
+      if (current && !shared) shared = server;
+      checks.push(
+        (async () => {
+          const answer = await answersAsOurs(server, record);
+          if (answer === "not ours") return watched.forget();
+          watched.trust();
+          // Ours but not answering (hung): stopped, so a reply continues its sessions on a server that answers.
+          if (answer === "hung") {
+            // No start may take a server that is stopping.
+            if (shared === server) shared = null;
+            return void end(server, "close");
+          }
+          listen(server);
+          ctx.log(`opencode: adopted the shared opencode serve at ${record.url} (pid ${record.pid}), ${server.members!.size} session(s)`);
+          await Promise.all([...server.members!].map(replayPending));
+          retireIfIdle(server);
+        })(),
+      );
+    }
+    writeRecords();
+    try {
+      for (const name of readdirSync(listDir)) {
+        if (/^opencode-sessions-[0-9a-f]+\.json/.test(name) && !keep.has(name.replace(/\.(seen|env|watch\..+)$/, ""))) rmSync(join(listDir, name), { force: true });
+      }
+    } catch {}
+    return Promise.all(checks).then(() => undefined);
+  };
+  let adopted: Promise<void> = Promise.resolve();
+  let adopting = false;
   const sharedServer = async (login: Readonly<LaunchEnv>): Promise<SpawnResult> => {
+    await adopted;
     const base = openCodeSpawnEnv(login.PATH ? login : ((await ctx.environment()).env as LaunchEnv), dataDirArg(), null, "");
-    const key = openCodeEnvKey(base);
+    const path = binOf(await ctx.environment());
+    // An update (OpenCode, the plugin) or a changed login env: new sessions go on a new server.
+    const key = `${openCodeEnvKey(base)}\n${installedOpenCodePlugin(cacheHome())?.version ?? ""}\n${path ?? ""}`;
     wanted = key;
     if (shared && !shared.exited && shared.envKey === key) return { ok: true, server: shared };
     if (sharing?.key === key) return sharing.result;
     const result = (async (): Promise<SpawnResult> => {
-      const path = binOf(await ctx.environment());
       if (!path) return { ok: false, cancelled: false, missing: true, text: "opencode2 is not on the Inbox's PATH.", output: "opencode2 not found" };
       const password = randomBytes(24).toString("base64url");
       const watchFile = openCodeWatchListFile(ctx.dataDir, randomBytes(6).toString("hex"));
       const env = openCodeSpawnEnv(login.PATH ? login : ((await ctx.environment()).env as LaunchEnv), dataDirArg(), null, password, watchFile);
-      const started = await boot({ launchId: "", folder: ctx.homeDir, cwd: ctx.homeDir, session: null, env, password, path, log: ctx.log, prepare: (server) => {
-        server.hosts = new Map();
-        server.members = new Set();
-        server.watchFile = watchFile;
-        server.envKey = key;
+      const started = await boot({ launchId: "", folder: ctx.homeDir, cwd: ctx.homeDir, session: null, env, password, path, log: ctx.log, spawn: (argv) => detached(argv, { cwd: ctx.homeDir, env } as BootOptions), prepare: (server) => {
+        track(server, { pid: server.proc.pid, url: server.url, password, envKey: key, watchFile });
         writeWatchList(server);
       } });
       if (!started.ok) {
@@ -677,27 +1034,9 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
         return started;
       }
       const server = started.server;
-      void server.ended.then((code) => {
-        for (const h of server.members!) {
-          if (h.exited) continue;
-          h.ending ??= server.ending;
-          h.exited = true;
-          h.exitCode = code;
-          h.busySince = null;
-          permissions?.processEnded(h);
-          h.release?.(code);
-        }
-        if (shared === server) shared = null;
-        for (const file of [watchFile, openCodeWatchSeenFile(watchFile)]) rmSync(file, { force: true });
-        threads?.onChange();
-      });
       if (server.exited) return started;
       // Two boots under different envs: the newest env's is the one later starts use.
-      if (!shared || shared.exited || key === wanted) {
-        const old = shared;
-        shared = server;
-        if (old) retireIfIdle(old);
-      }
+      if (!shared || shared.exited || key === wanted) makeCurrent(server);
       return started;
     })().finally(() => {
       if (sharing?.result === result) sharing = null;
@@ -724,6 +1063,8 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     const ended = new Promise<number>((done) => (release = done));
     const h: OpenCodeServer = { launchId: launch.id, folder: launch.folder, session, proc: server.proc, url: server.url, auth: server.auth, exited: false, exitCode: null, ending: null, busySince: null, openTools: new Set(), itemsSince: Date.now(), stderr: "", ended, events: server.events, hidden: server.hidden, shared: server, release };
     if (!server.exited) server.members!.add(h);
+    clearTimeout(idleTimers.get(server));
+    idleTimers.delete(server);
     if (session) register(h);
     return h;
   };
@@ -748,6 +1089,8 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     h.exited = true;
     h.exitCode = 0;
     h.busySince = null;
+    // Off the server's list, its shells' exits are not heard.
+    ctx.steps?.jobsGone(h.launchId);
     permissions?.processEnded(h);
     server.members!.delete(h);
     if (h.session && server.hosts!.get(h.session) === h) server.hosts!.delete(h.session);
@@ -760,7 +1103,8 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
   const end = async (s: OpenCodeServer, why: Ending): Promise<number | null> => {
     if (s.exited) return s.exitCode;
     if (s.shared) {
-      if (s.session && s.busySince !== null && why !== "close") await call(s, "POST", `/api/session/${s.session}/interrupt`, {}, STOP_MS).catch(() => undefined);
+      // Adopted, its turn state unknown until a turn edge: an interrupt of an idle session changes nothing.
+      if (s.session && (s.busySince !== null || s.busyFromPolls) && why !== "close") await call(s, "POST", `/api/session/${s.session}/interrupt`, {}, STOP_MS).catch(() => undefined);
       letGo(s, why);
       if (s.session && why !== "close") await letGoSeen(s.shared, s.session);
       return 0;
@@ -1011,6 +1355,11 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     return undefined;
   };
 
+  // Once everything it uses is defined.
+  adopting = true;
+  adopted = adoptRecorded()
+    .catch((error) => ctx.log(`opencode: could not adopt the shared servers: ${error instanceof Error ? error.message : String(error)}`))
+    .finally(() => (adopting = false));
   return {
     agent: OPENCODE,
     name: OPENCODE_NAME,
@@ -1035,17 +1384,16 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
 
     /**
      * Its usage read: the list reads' binary and env (`listSource`, filtered by `openCodeListEnv`), so it reads the
-     * profile a session uses, in the home folder (no project's config or plugins), and in the list reads' turn, so two
-     * OpenCode starts never slow each other. Never killed before `hardLimitMs`: OpenCode may be renewing its login.
+     * profile a session uses, in the home folder (no project's config or plugins). Never in the list reads' turn: the
+     * models the message box waits for go first (the person, 2026-12-14). One at a time is the reader's own
+     * (inbox-opencode-usage.ts). Never killed before `hardLimitMs`: OpenCode may be renewing its login.
      */
-    usageRun(hardLimitMs: number) {
-      return oneAtATime(async () => {
-        const e = await ctx.environment();
-        const bin = binOf(e);
-        if (!bin) return null;
-        const env = openCodeListEnv((await listSource()).env);
-        return runUntilExit([bin, ...OPENCODE_USAGE_ARGS], env, hardLimitMs, { cwd: e.homeDir, platform: e.platform, which: e.which });
-      });
+    async usageRun(hardLimitMs: number) {
+      const e = await ctx.environment();
+      const bin = binOf(e);
+      if (!bin) return null;
+      const env = openCodeListEnv((await listSource()).env);
+      return runUntilExit([bin, ...OPENCODE_USAGE_ARGS], env, hardLimitMs, { cwd: e.homeDir, platform: e.platform, which: e.which });
     },
     choicesWhileReading: OPENCODE_CHOICES_READING,
 
@@ -1077,6 +1425,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     trusts: () => true,
 
     async start(launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv }) {
+      await adopted;
       holdLogin(input.login);
       const made = await makeSession(launch, input);
       if (!made.ok) return made;
@@ -1091,6 +1440,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
      * (`fresh` changes nothing: the session exists from `makeSession` whether or not it took a turn).
      */
     async rexCommand(launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; resume: boolean; fresh?: boolean }) {
+      await adopted;
       holdLogin(input.login);
       let session = input.resume ? (launch.session_ref ?? "") : "";
       if (!session) {
@@ -1120,7 +1470,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       const polled = ctx.bridge.runStateOf(session);
       const s = running(session);
       if (!polled || !s) return polled;
-      return { ...polled, busy: s.busySince !== null, busySince: s.busySince, ...((s.shared ?? s).hearing ? { lastOutputAt: s.outputAt ?? null, callOpen: s.openTools.size > 0 } : {}) };
+      return { ...polled, ...(s.busyFromPolls ? {} : { busy: s.busySince !== null, busySince: s.busySince }), ...((s.shared ?? s).hearing ? { lastOutputAt: s.outputAt ?? null, callOpen: s.openTools.size > 0 } : {}) };
     },
 
     /** The failure its last turn's `session.execution.failed` said (its note is already in the thread). */
@@ -1132,6 +1482,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     adopts: (session: string) => openCodeSessionIdOk(session),
 
     async resume(launch: InboxLaunchRecord): Promise<ResumeResult> {
+      await adopted;
       const session = launch.session_ref!;
       if (spawning.has(session)) return nothing("starting already");
       const old = running(session);
@@ -1165,6 +1516,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     },
 
     async stop(ref: string): Promise<LaunchHostResult> {
+      await adopted;
       const mark = spawning.get(ref);
       if (mark) mark.cancel = "stop";
       const s = running(ref);
@@ -1181,18 +1533,22 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
 
     attach(launch: InboxLaunchRecord): string | null {
       const session = launch.session_ref;
-      if (!session || running(session) || spawning.has(session)) return null;
+      const s = session ? running(session) : undefined;
+      if (s?.shared) return watchCommand(s);
+      if (!session || s || spawning.has(session)) return null;
       return openCodeAttachCommand(binName, launch.folder, session, dataDirArg());
     },
     terminal(launch: InboxLaunchRecord): string {
       const session = launch.session_ref;
       if (!session) return `cd ${shellQuote(launch.folder)} && ${binName}`;
+      const watching = running(session);
+      // On the shared server the Inbox goes on: Terminal watches beside it, nothing is handed over.
+      if (watching?.shared) return watchCommand(watching, true);
       const mark = spawning.get(session);
       if (mark && mark.cancel === null) mark.cancel = "handoff";
       const s = running(session);
       if (!s) return openCodeAttachCommand(binName, launch.folder, session, dataDirArg());
       void end(s, "handoff");
-      if (s.shared) return openCodeAttachCommand(binName, launch.folder, session, dataDirArg());
       return openCodeHandoffCommand(binName, launch.folder, session, s.proc.pid, dataDirArg());
     },
 
@@ -1215,6 +1571,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
           const s = target as OpenCodeServer;
           if (!s.exited && s.session) void call(s, "POST", `/api/session/${s.session}/prompt`, { text }).catch(() => undefined);
         },
+        settling: () => adopting,
       });
       return permissions;
     },
@@ -1232,8 +1589,14 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       closed = true;
       for (const read of listReads) read.abort();
       for (const mark of spawning.values()) mark.cancel = "stop";
+      for (const timer of idleTimers.values()) clearTimeout(timer);
       for (const s of new Set([...procs.values(), ...serving])) {
         if (s.exited) continue;
+        // A shared server with sessions outlives this Inbox, with them: the next one adopts them.
+        if (s.shared || (s.hosts && (s.members!.size > 0 || watchersOf(s) > 0))) {
+          s.events.abort();
+          continue;
+        }
         s.ending ??= "close";
         s.proc.kill("SIGTERM");
         const timer = setTimeout(() => {

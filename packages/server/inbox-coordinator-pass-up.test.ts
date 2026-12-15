@@ -16,6 +16,7 @@ import { decisionRowOf } from "@plannotator/shared/inbox/decision-data";
 import { agentAuthor, inboxFullReadAuthor } from "./inbox-mcp-read";
 import { inboxPersonAnsweredSince, isInboxNote, type InboxAuthor, type InboxQuestion, type InboxRun } from "@plannotator/core/inbox-types";
 import { ownWordsTime } from "../core/inbox-decision-rules";
+import { passedUpNow } from "@plannotator/shared/inbox/coordinator-pass-up";
 import { inboxWakeText } from "@plannotator/shared/inbox/connection";
 import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
 import { InboxStore } from "@plannotator/shared/inbox/store";
@@ -187,6 +188,15 @@ describe("pass-up", () => {
     // The thread's root, which holds no plan: its questions still open are passed up.
     expect((await w.call({ verb: "pass-up", item: w.asked.id })).json.json.added).toEqual([w.qid("multi"), w.qid("text")]);
     expect(await w.call({ verb: "pass-up", item: "msg_bad/../x" })).toMatchObject({ status: 422, json: { field: "item" } });
+  });
+});
+
+describe("a question answered on an older Inbox", () => {
+  test("the card reads a sent pick stored without a picker id as the person's answer", () => {
+    const q = { key: "q-1", state: "sent", picked_by: { kind: "person", name: "Alice" } };
+    const item = { kind: "question", id: "msg_1/q-1", thread_id: "thr_1" } as never;
+    const thread = { messages: [{ id: "msg_1", questions: [q] }] } as never;
+    expect(passedUpNow(item, thread)).toMatchObject({ state: "answered", answered_by: "person" });
   });
 });
 

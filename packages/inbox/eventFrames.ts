@@ -1,4 +1,4 @@
-import type { InboxHealth, InboxNotifyReach, InboxRestartAgents, InboxWindowPermission } from '@plannotator/core/inbox-types';
+import type { InboxReplyDraftRow, InboxHealth, InboxNotifyReach, InboxRestartAgents, InboxWindowPermission } from '@plannotator/core/inbox-types';
 import { idsIn, localIdsIn, type InboxEvent, type InboxExperimentalSettings, type MachineView, type OutboxView, type TailscaleSettings, type UpdateCheckFailing } from './api';
 import { inboxUrl, rememberLocal, rememberMachine } from './inboxUrl';
 import { browserSharedEventsEnv, sharedInboxEventsSupported, subscribeOwnInboxEvents, subscribeSharedInboxEvents } from './sharedEvents';
@@ -9,12 +9,13 @@ import { readRunStateFrame, runEvents } from './data/runEvents';
 import { runStepsReconnected, takeRunStepsFrame } from './data/runSteps';
 import { observePinReceipts } from './outboxReceipt';
 import { shipEvents } from './data/shipEvents';
-import { coordinatorEvents } from './coordinator/coordinatorEvents';
+import { coordinatorEvents, rulesEvents } from './coordinator/coordinatorEvents';
 import { superCountsFrame } from './super/superStore';
 import { gridHeard } from './grid/gridOn';
 import { experimentalOfFrame } from './capabilities';
 import { settingsHeard } from './data/settingsTurn';
 import { learnWhatsNewSeen } from './whatsNewSeen';
+import { spacesHeard } from './spaces/spaceEvents';
 
 
 export interface MachineRecordFrame {
@@ -30,7 +31,7 @@ export interface InboxEventWindow {
   origin: string;
 }
 
-export const INBOX_EVENT_FRAMES = ['hello', 'record', 'status', 'reach', 'deliveries', 'drafts', 'ask', 'pins', 'pulls-hidden', 'priority', 'artifact-pins', 'tags', 'show', 'snoozes', 'thread-pulls', 'runs', 'run-steps', 'ships', 'coordinators', 'super-counts', 'rows', 'sound', 'sidebar', 'show-archived', 'agent-faces', 'reactions', 'capabilities', 'tailscale', 'machine', 'machines', 'cards', 'outbox', 'grid-seen', 'canvas', 'canvas-job', 'heartbeat'] as const;
+export const INBOX_EVENT_FRAMES = ['hello', 'record', 'status', 'reach', 'deliveries', 'drafts', 'ask', 'pins', 'pulls-hidden', 'priority', 'artifact-pins', 'tags', 'show', 'snoozes', 'thread-pulls', 'runs', 'run-steps', 'ships', 'coordinators', 'rules', 'super-counts', 'rows', 'sound', 'sidebar', 'show-archived', 'agent-faces', 'reactions', 'capabilities', 'tailscale', 'machine', 'machines', 'cards', 'outbox', 'grid-seen', 'spaces', 'canvas', 'canvas-job', 'heartbeat'] as const;
 export type InboxEventFrameName = (typeof INBOX_EVENT_FRAMES)[number];
 export interface InboxEventFrame {
   name: InboxEventFrameName;
@@ -44,7 +45,7 @@ export interface InboxEventHandlers {
   onReach?: (reach: InboxNotifyReach) => void;
   onDeliveries?: (change?: { labels: boolean; sessions: boolean; agents?: boolean }) => void;
   onConnect?: (hello?: RestartHello) => void;
-  onDrafts?: (threadId: string | null) => void;
+  onDrafts?: (threadId: string | null, row?: InboxReplyDraftRow, reread?: boolean) => void;
   onAsk?: (threadId: string) => void;
   onPins?: () => void;
   /** Hidden PRs changed (the server's inbox-pull-hidden.ts): the list, Reviews and the board read again. */
@@ -53,7 +54,7 @@ export interface InboxEventHandlers {
   onArtifactPins?: () => void;
   onTags?: () => void;
   onCards?: () => void;
-  /** A thread's steps changed, on this Inbox or a linked machine: only that thread's checklist reads them again. */
+  /** A thread's steps changed, on this Inbox or a linked machine: only its checklist and coordinator row read again. */
   onSteps?: (threadId: string) => void;
   /** Show a thread, or (`page`, with no thread) a capability's page: `plannotator inbox --review` shows Reviews. */
   onShow?: (threadId: string, windowId: string, page?: 'reviews') => void;
@@ -85,8 +86,16 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
     case 'hello':
       observePinReceipts();
       runStepsReconnected();
+      // A change while the stream was away (or not yet open): the coordinator's record is read again.
+      coordinatorEvents.emit();
+      rulesEvents.emit();
       handlers.onConnect?.(readHello(frame.data) ?? undefined);
       scheduledFrame('connect');
+      spacesHeard(null);
+      return;
+    // A local space took an event (spaces/spaceEvents.ts): an open space reads what it missed.
+    case 'spaces':
+      spacesHeard(frame.data);
       return;
     case 'reach':
       try {
@@ -96,8 +105,8 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
       return;
     case 'drafts':
       try {
-        const data = JSON.parse(frame.data) as { thread_id?: unknown; compose?: unknown };
-        if (typeof data.thread_id === 'string') handlers.onDrafts?.(data.thread_id);
+        const data = JSON.parse(frame.data) as { thread_id?: unknown; compose?: unknown; row?: InboxReplyDraftRow; reread?: boolean };
+        if (typeof data.thread_id === 'string') handlers.onDrafts?.(data.thread_id, data.row?.thread_id === data.thread_id && typeof data.row.section === 'string' && 'reply_preview' in data.row ? data.row : undefined, data.reread);
         else if (data.compose === true) handlers.onDrafts?.(null);
       } catch {
       }
@@ -174,6 +183,10 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
     case 'coordinators':
       // The `coordinator` switch's record changed: it is read again (coordinator/coordinatorStore.ts).
       coordinatorEvents.emit();
+      return;
+    case 'rules':
+      // The person's rules changed (an agent's save, Settings, a linked computer): a coordinator's page reads the ones it saved again.
+      rulesEvents.emit();
       return;
     case 'super-counts':
       // Super threads' counts moved (sent only while that switch is on): merged into their store (super/superStore.ts).
@@ -278,7 +291,7 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
         const data = JSON.parse(frame.data) as Partial<MachineRecordFrame>;
         if (typeof data.machine === 'string' && typeof data.seq === 'number') {
           const machineKind = (data.record as { kind?: unknown } | undefined)?.kind;
-          // Another machine's steps line names one of its threads: that thread's checklist reads again, as for this
+          // Another machine's steps line names one of its threads: its checklist and coordinator row read again, as for this
           // Inbox's own (never the list, a thread or a notification).
           if (machineKind === 'steps') {
             const threadId = (data.record as { thread_id?: unknown }).thread_id;

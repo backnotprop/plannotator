@@ -30,11 +30,10 @@ name: Inbox window e2e
 # The Pi servers are not listed: these specs drive only the compiled Bun
 # binary, and test.yml runs the Pi mirrors of the same scenarios.
 #
-# When a run on main is red, the blame job reruns only the failed spec files
-# on main's first-parent commits since the last green full run, finds the first
-# merge that turns them red, and writes it to the run summary and to the
-# `e2e-blame` artifact (blame.json: pr, sha, specs). It says so when it cannot
-# pin one PR (two breaks, or flaky). It never comments on a PR.
+# When a heavy run on main is red here, the hunt for the merge that turned it
+# red runs beside the heavy run, not in it (e2e-blame.yml, started when the
+# heavy run ends), from the failed spec files each failed shard records
+# (`e2e-failed-<shard>-<attempt>`). So this workflow ends when its shards end.
 #
 # The specs run as 16 parallel shards of whole spec files, balanced by
 # measured time (scripts/ci-e2e-shard.ts, tests/e2e/shard-times.json).
@@ -50,8 +49,7 @@ name: Inbox window e2e
 # no longer runs on one.
 
 on:
-  # The heavy run (heavy.yml) calls it, with every other heavy suite: every
-  # spec, and on main the blame job when a shard fails.
+  # The heavy run (heavy.yml) calls it, with every other heavy suite: every spec.
   workflow_call:
   # Manual runs on a branch, e.g. a stacked PR whose base is not main.
   workflow_dispatch:
@@ -226,14 +224,9 @@ jobs:
           echo "$dir/bun-linux-x64" >> "$GITHUB_PATH"
           "$dir/bun-linux-x64/bun" --version
 
-      # Without the packages' install scripts: the image has no C++ toolchain,
-      # and node-pty (the agent terminal, which no spec drives) has no linux-x64
-      # prebuild, so it would compile from source. The repo's own postinstall
-      # (the fallback guide-viewer pin) still runs.
       - name: Install dependencies
         run: |
-          bun install --frozen-lockfile --ignore-scripts
-          bun run postinstall
+          bun install --frozen-lockfile
 
       # Code review's Go to Definition (review-explorer.spec.ts) searches with
       # ripgrep, which the image lacks: the release's static build, checked.
@@ -330,7 +323,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      # Off a PR: the spec files this shard failed, for the blame job.
+      # Off a PR: the spec files this shard failed, for the hunt (e2e-blame.yml).
       - name: Record the specs this shard failed
         if: failure() && github.event_name != 'pull_request'
         continue-on-error: true
@@ -347,71 +340,3 @@ jobs:
           path: .local/e2e-failed/
           if-no-files-found: ignore
           retention-days: 14
-
-  # A red run on main: which merge turned it red? Reruns only the failed spec
-  # files on main's first-parent commits since the last green full run, each
-  # built on this runner and run in the shards' Playwright image
-  # (scripts/ci-e2e-main.ts blame, scripts/ci-e2e-in-image.sh). The result goes
-  # to the run summary and to the e2e-blame artifact (blame.json). Read-only on
-  # GitHub: it never comments on a PR or opens an issue.
-  blame:
-    name: Inbox window (which merge turned main red?)
-    needs: [build, plan, inbox-window-e2e]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.inbox-window-e2e.result == 'failure' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 180
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.4
-
-      # Code review's Go to Definition (review-explorer.spec.ts) searches with
-      # ripgrep: the release's static build, checked, as on the shards.
-      - name: Install ripgrep
-        env:
-          RG_SHA256: 4cf9f2741e6c465ffdb7c26f38056a59e2a2544b51f7cc128ef28337eeae4d8e
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -eu
-          dir="$RUNNER_TEMP/rg"
-          tarball="$HOME/.cache/ci-tools/e2e/ripgrep-14.1.1-x86_64-unknown-linux-musl.tar.gz"
-          mkdir -p "$dir" "$(dirname "$tarball")"
-          [ -f "$tarball" ] || bash scripts/ci-fetch-release-asset.sh https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-x86_64-unknown-linux-musl.tar.gz "$tarball"
-          echo "$RG_SHA256  $tarball" | sha256sum -c -
-          tar -xzf "$tarball" -C "$dir" --strip-components=1
-          echo "$dir" >> "$GITHUB_PATH"
-
-      # None when every failed shard died before it could record them: the
-      # blame then says it has nothing to rerun.
-      - name: Get the failed specs
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: e2e-failed-*-${{ github.run_attempt }}
-          path: .local/e2e-failed
-          merge-multiple: true
-
-      - name: Find the first merge that turns them red
-        env:
-          GH_TOKEN: ${{ github.token }}
-          E2E_FAILED_DIR: .local/e2e-failed
-          BLAME_OUT: .local/e2e-blame
-        run: bun run scripts/ci-e2e-main.ts blame
-
-      - name: Keep the blame
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: e2e-blame
-          path: .local/e2e-blame/blame.json
-          if-no-files-found: warn
-          retention-days: 30

@@ -1,6 +1,7 @@
 /**
  * The sidebar's Accounts row and the Accounts page (#accounts) in a real browser against the compiled binary, under a
- * temp PLANNOTATOR_DATA_DIR and HOME. The Inbox's whole PATH is a fake `cswap`'s folder (tests/helpers/fake-cswap.ts).
+ * temp PLANNOTATOR_DATA_DIR and HOME. The Inbox's whole PATH is a fake `claude`'s folder (tests/helpers/fake-claude-usage.ts):
+ * Main, and one added account, `personal`.
  *
  * What only a browser shows: nothing in the sidebar's foot moving when a slow read answers, the row above Settings,
  * the amber at 90%, and the page inside a phone's window. PNGs land in .local/proof/inbox-accounts-page/.
@@ -10,7 +11,7 @@ import { expect, test, type Browser, type BrowserContext, type Page } from './in
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { removeFakeCswap, writeFakeCswap } from '../helpers/fake-cswap';
+import { removeFakeClaude, writeAccountFolders, writeFakeClaude, type FakeClaudeAnswer } from '../helpers/fake-claude-usage';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
@@ -19,20 +20,13 @@ const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
 const proofDir = join(resolve(process.env.PLANNOTATOR_E2E_PROOF_DIR ?? join(repo, '.local/proof')), 'inbox-accounts-page');
 
-const usageWindow = (pct: number, clock = '3:40 PM') => ({ pct, resetsAt: '2099-11-05T12:00:00+00:00', countdown: '1h 02m', clock });
-const list = (account: Record<string, unknown>) =>
-  JSON.stringify({
-    schemaVersion: 1,
-    activeAccountNumber: 1,
-    accounts: [
-      { number: 1, alias: 'work', email: 'mira@northwind.io', organizationName: 'Northwind', isOrganization: true, active: true, usageStatus: 'ok', usage: null, ...account },
-      { number: 2, alias: 'personal', email: 'mira@hollowfield.dev', active: false, usageStatus: 'ok', usage: { sevenDay: usageWindow(40) } },
-    ],
-  });
+const usageWindow = (pct: number) => ({ pct, resetsAt: '2099-11-05T12:00:00+00:00' });
+/** Main's answer; the added `personal` always reads 40% of its week. */
+const PERSONAL: FakeClaudeAnswer = { signedIn: { plan: 'pro', sevenDay: usageWindow(40) } };
 
-const NORMAL = list({ usage: { fiveHour: usageWindow(41), sevenDay: usageWindow(67, 'Nov 5 12:00'), scoped: [{ ...usageWindow(33), name: 'Fable' }] } });
-const HIGH = list({ usage: { fiveHour: usageWindow(92), sevenDay: usageWindow(67, 'Nov 5 12:00'), scoped: [{ ...usageWindow(41), name: 'Fable' }] } });
-const EXPIRED = list({ usageStatus: 'relogin_required' });
+const NORMAL: FakeClaudeAnswer = { signedIn: { fiveHour: usageWindow(41), sevenDay: usageWindow(67), opus: usageWindow(33) } };
+const HIGH: FakeClaudeAnswer = { signedIn: { fiveHour: usageWindow(92), sevenDay: usageWindow(67), opus: usageWindow(41) } };
+const SIGNED_OUT: FakeClaudeAnswer = { signedOut: true };
 
 let bin = '';
 let url = '';
@@ -44,9 +38,10 @@ test.beforeAll(async () => {
   rmSync(proofDir, { recursive: true, force: true });
   mkdirSync(proofDir, { recursive: true });
   const root = inboxScratch('plannotator-inbox-usage-e2e-');
-  bin = writeFakeCswap(join(root, 'bin'), { stdout: NORMAL });
+  bin = writeFakeClaude(join(root, 'bin'), { main: NORMAL, personal: PERSONAL });
   const dataDir = join(root, 'data');
   mkdirSync(dataDir, { recursive: true });
+  writeAccountFolders(dataDir, [{ id: 'personal', name: 'personal' }]);
   markTourDecided(dataDir);
   const env = {
     PATH: bin,
@@ -54,7 +49,9 @@ test.beforeAll(async () => {
     PLANNOTATOR_DATA_DIR: dataDir,
     // Each window here reads another answer, seconds apart: the 30 s between two runs would stand in the way.
     PLANNOTATOR_TEST_SANDBOX: root,
-    PLANNOTATOR_TEST_CSWAP_DIR: bin,
+    PLANNOTATOR_TEST_CLAUDE_DIR: bin,
+    // Claude's usage is read only with the switch on (off: inbox-accounts-off.spec.ts).
+    PLANNOTATOR_EXPERIMENTAL: 'accounts',
     PLANNOTATOR_TEST_ACCOUNTS_CACHE_MS: '0',
     PLANNOTATOR_BROWSER: NO_BROWSER,
     PLANNOTATOR_INBOX_CONNECT: '0',
@@ -87,17 +84,17 @@ async function shot(page: Page, name: string) {
   }
 }
 
-/** The next window gets `stdout`. */
-async function replaceAnswer(page: Page, stdout: string | null) {
-  if (stdout === null) removeFakeCswap(bin);
-  else writeFakeCswap(bin, { stdout });
-  const answer = await page.request.get(new URL('api/inbox/accounts', url).href);
-  expect((await answer.json()).state).toBe(stdout === null ? 'not_installed' : 'accounts');
+/** The next window gets Main's `answer`; null is no `claude` at all. */
+async function replaceAnswer(page: Page, answer: FakeClaudeAnswer | null) {
+  if (answer === null) removeFakeClaude(bin);
+  else writeFakeClaude(bin, { main: answer, personal: PERSONAL });
+  const read = await page.request.get(new URL('api/inbox/accounts', url).href);
+  expect((await read.json()).state).toBe(answer === null ? 'not_installed' : 'accounts');
 }
 
 /** A fresh window over this answer, past its first read. */
-async function open(page: Page, stdout: string | null) {
-  await replaceAnswer(page, stdout);
+async function open(page: Page, answer: FakeClaudeAnswer | null) {
+  await replaceAnswer(page, answer);
   // By way of a blank page, so this load is the only one that can answer the wait.
   await page.goto('about:blank');
   const read = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/inbox/accounts');
@@ -105,7 +102,7 @@ async function open(page: Page, stdout: string | null) {
   await read;
 }
 
-/** A fresh window whose first read stays out, as a slow `cswap`'s does, until the returned call lets it answer 92%. */
+/** A fresh window whose first read stays out, as a slow Claude Code's does, until the returned call lets it answer 92%. */
 async function openWithReadHeld(page: Page) {
   await replaceAnswer(page, HIGH);
   await page.goto('about:blank');
@@ -150,7 +147,37 @@ test('the foot does not move when a slow read answers: the row is there first, a
   await context.close();
 });
 
-test('desktop: the row sits above Settings with claude-swap or without, plain until 90%, and opens the Accounts page', async ({ browser }: { browser: Browser }) => {
+test('nothing is read before the window has drawn its first list: then each usage read comes once', async ({ browser }: { browser: Browser }) => {
+  test.setTimeout(60_000);
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1040 } });
+  const page = await context.newPage();
+  await replaceAnswer(page, NORMAL);
+  await page.goto('about:blank');
+  const usage: string[] = [];
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (/^\/api\/inbox\/(accounts|codex\/account|opencode\/usage)$/.test(path)) usage.push(path);
+  });
+  let letList = () => {};
+  const held = new Promise<void>((go) => {
+    letList = go;
+  });
+  await page.route((url) => url.pathname === '/api/inbox/threads', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto(url);
+  await expect(row(page)).toBeVisible();
+  await page.waitForTimeout(1500);
+  expect(usage).toEqual([]);
+  letList();
+  await expect.poll(() => [...usage].sort()).toEqual(['/api/inbox/accounts', '/api/inbox/codex/account', '/api/inbox/opencode/usage']);
+  await page.waitForTimeout(1000);
+  expect(usage).toHaveLength(3);
+  await context.close();
+});
+
+test('desktop: the row sits above Settings with Claude Code or without, plain until 90%, and opens the Accounts page', async ({ browser }: { browser: Browser }) => {
   test.setTimeout(120_000);
   const context: BrowserContext = await browser.newContext({ viewport: { width: 1440, height: 1040 } });
   const page = await context.newPage();
@@ -158,15 +185,18 @@ test('desktop: the row sits above Settings with claude-swap or without, plain un
   page.on('pageerror', (error) => errors.push(error.message));
 
   await open(page, NORMAL);
-  await expect(row(page)).toHaveText('Accounts');
+  await expect(row(page)).toHaveText('Usage');
   await expect(figure(page)).toHaveCount(0);
   // Each item sits in its sidebar-layout slot (`.ib-side-item`, approval "inbox-sidebar-customize").
   const labels = await page.locator('.ib-side-foot > button, .ib-side-foot > .ib-side-item > button, .ib-side-foot > .ib-side-item > .ib-setrow > button.ib-nav').allTextContents();
-  expect(labels.slice(-2)).toEqual(['Accounts', 'Settings']);
+  expect(labels.slice(-2)).toEqual(['Usage', 'Settings']);
   await row(page).click();
   await expect(page).toHaveURL(/#accounts$/);
   await expect(overview(page).locator('[data-ov-tool="claude-code"] [data-ov-row]')).toHaveCount(2);
   await expect(overview(page)).not.toContainText('@');
+  // The page fills its pane to the window's edge, as Artifacts does: no grey band on the right.
+  const pane = await overview(page).boundingBox();
+  expect(Math.round(pane!.x + pane!.width)).toBe(1440);
   await shot(page, 'desktop-page');
 
   await open(page, HIGH);
@@ -180,16 +210,17 @@ test('desktop: the row sits above Settings with claude-swap or without, plain un
   await expect(overview(page).locator('[data-ov-row] [data-high]')).toHaveCount(1);
   await shot(page, 'desktop-page-90');
 
-  await open(page, EXPIRED);
+  // Main signed out: no reading, so no figure, and its row is still on the page.
+  await open(page, SIGNED_OUT);
   await expect(figure(page)).toHaveCount(0);
   await row(page).click();
-  await expect(overview(page).locator('[data-ov-problem]')).toContainText('claude /login');
+  await expect(overview(page).locator('[data-ov-tool="claude-code"] [data-ov-row]')).toHaveCount(2);
 
   await open(page, null);
-  await expect(row(page)).toHaveText('Accounts');
+  await expect(row(page)).toHaveText('Usage');
   await row(page).click();
   await expect(overview(page)).not.toContainText('install');
-  await shot(page, 'desktop-page-no-cswap');
+  await shot(page, 'desktop-page-no-claude');
 
   expect(errors).toEqual([]);
   await context.close();

@@ -19,6 +19,7 @@ import type { CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-
 import { COORDINATOR_DIGEST_NOTICE, COORDINATOR_REMINDER_NOTICE, COORDINATOR_WATCH_NOTICE } from "@plannotator/shared/inbox/coordinator-watch-words";
 import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
 import { isLiveEntry } from "@plannotator/shared/inbox/coordinator";
+import { isCoordinatorPersonWords } from "@plannotator/shared/inbox/coordinator-asks";
 import { COORDINATOR_WAKE_CAP } from "@plannotator/shared/inbox/coordinator-wake";
 import { createInboxCoordinators } from "./inbox-coordinators";
 import { COORDINATOR_CHECK_GAP_MS, COORDINATOR_RECONNECT_MS, COORDINATOR_SELF_GAP_MS, COORDINATOR_WATCH_GAP_MS, COORDINATOR_WATCH_MS, coordinatorSinceWords, createCoordinatorWatch } from "./inbox-coordinator-watch";
@@ -61,9 +62,13 @@ const timeless = (r: NonNullable<Shape["run"]>) => (r.state === "stopped" && !r.
 
 function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"))) {
   if (!dirs.includes(dir)) dirs.push(dir);
-  const state = { on: true, now: T0, chatLive: true, chatEnded: false, shapes: new Map<string, Shape>(), noteFails: false as boolean | "throw", chat: [] as { id: string; by: "person" | "agent"; ack?: boolean; at?: number; note?: boolean }[], looks: 0, chatRun: null as Shape["run"] | null, wakePending: false, notRunningMoved: 0, launched: true };
+  const state = { on: true, now: T0, chatLive: true, chatEnded: false, shapes: new Map<string, Shape>(), noteFails: false as boolean | "throw", chat: [] as { id: string; by: "person" | "agent"; ack?: boolean; at?: number; note?: boolean; /** An agent's question this person's reply answered. */ answeredBy?: string; body?: string; /** The Inbox's own note in the person's name (a check, a reminder). */ watch?: boolean }[], looks: 0, chatRun: null as Shape["run"] | null, wakePending: false, notRunningMoved: 0, launched: true };
   const notes: string[] = [];
   const logs: string[] = [];
+  /** What the watch read of the chat: the whole of it (`chat`), the person's words in a window and the messages that took, an ask's message. */
+  const reads = { chat: 0, personWords: 0, messages: 0, messageAt: 0 };
+  const chatWire = () =>
+    state.chat.map((m, i) => ({ id: m.id, thread_id: "msg_chat", seq: i + 1, author: m.by === "person" ? { kind: "person" } : { kind: "agent", session: "ses_coord" }, body: m.body ?? "…", created_at: iso(m.at ?? T0), ...(m.ack ? { ack_of: "msg_x" } : {}), ...(m.note ? { launch_note: true } : {}), ...(m.answeredBy ? { questions: [{ message_id: m.id, key: "q1", sent_reply_id: m.answeredBy }] } : {}), ...(m.watch ? { coordinator_note: { coordinator: "coo_x", name: "Desk", host: "claude-code", kind: "watch" } } : {}) })) as unknown as InboxThread["messages"];
   /** The times a digest's "since" named. */
   const clocked: number[] = [];
   const timers: { fn: () => void; ms: number; live: boolean }[] = [];
@@ -125,7 +130,25 @@ function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"
       owner: (id) => (id === "msg_chat" ? { host: "claude-code", session: "ses_coord" } : null),
       chatLive: () => state.chatLive,
       chatEnded: () => state.chatEnded,
-      chat: () => ({ thread: { thread_id: "msg_chat", messages: state.chat.map((m, i) => ({ id: m.id, thread_id: "msg_chat", seq: i + 1, author: m.by === "person" ? { kind: "person" } : { kind: "agent", session: "ses_coord" }, body: "…", created_at: iso(m.at ?? T0), ...(m.ack ? { ack_of: "msg_x" } : {}), ...(m.note ? { launch_note: true } : {}) })) } as unknown as InboxThread, session: "ses_coord", summary: null, activity: [] }),
+      chat: () => {
+        reads.chat += 1;
+        return { thread: { thread_id: "msg_chat", messages: chatWire() } as unknown as InboxThread, session: "ses_coord", summary: null, activity: [] };
+      },
+      // As the store reads them (store.coordinatorPersonWords): from the newest message back to `from`, each one read counted.
+      personWords: (_c, from, to) => {
+        reads.personWords += 1;
+        const messages = chatWire();
+        const recent = messages.filter((m) => Date.parse(m.created_at) > from);
+        reads.messages += recent.length;
+        const answered = messages.flatMap((m) => (m.questions ?? []).map((q) => ({ sent_reply_id: q.sent_reply_id, answered_in_reply: q.answered_in_reply, by: m.author })));
+        return recent.filter((m) => Date.parse(m.created_at) <= to && isCoordinatorPersonWords(m, answered)).map((m) => m.id);
+      },
+      messageAt: (_c, id) => {
+        reads.messageAt += 1;
+        const m = state.chat.find((one) => one.id === id);
+        return m ? (m.at ?? T0) : null;
+      },
+      personWroteAt: () => Math.max(...state.chat.filter((m) => m.by === "person" && !m.ack && !m.watch).map((m) => m.at ?? T0), Number.NEGATIVE_INFINITY),
       note: (_c, _to, body) => {
         if (state.noteFails === "throw") throw new Error("project_not_found");
         if (state.noteFails) return false;
@@ -149,7 +172,7 @@ function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"
       },
       clearTimer: (handle) => void ((handle as { live: boolean }).live = false),
     });
-  return { dir, state, notes, logs, clocked, timers, coordinators, make };
+  return { dir, state, notes, logs, reads, clocked, timers, coordinators, make };
 }
 
 /** The promise's value if it has settled, else "pending" (never waits on real time). */
@@ -172,6 +195,17 @@ const later = (w: ReturnType<typeof setup>, ms: number) => (w.state.now += ms);
 const liveTimers = (w: ReturnType<typeof setup>) => w.timers.filter((t) => t.live);
 
 describe("what wakes it, and how often", () => {
+  test("after Done the watch ignores a failure on that worker and still reports the other worker", () => {
+    const w = setup();
+    w.coordinators.done(w.id, "msg_fern", new Date(w.state.now), "Fern");
+    later(w, 2 * MIN);
+    shape(w, "msg_fern", { agent: "idle", run: { state: "failed" } });
+    expect(w.watch.check()).toBe(0);
+    shape(w, "msg_quill", { agent: "idle", questions: [{ id: "msg_q", prompt: "Which Node?", at: w.state.now }] });
+    expect(w.watch.check()).toBe(1);
+    expect(w.notes[0]).toContain("Which Node?");
+  });
+
   test("a thread first read is read silently: a question already waiting when it is held is not told", () => {
     const w = world();
     const c = w.coordinators.make({ thread_id: "msg_chat", name: null }, new Date(T0 - H));
@@ -1752,4 +1786,250 @@ describe("no crashed or finished worker is lost (2026-12-14: three Codex workers
     later(w, COORDINATOR_SELF_GAP_MS);
     expect(w.watch.check()).toBe(1);
   });
+});
+
+describe("the person's asks (the person, 2026-12-15: it should know, and get reminders if it needs them, that asks are in progress)", () => {
+  const ask = (w: ReturnType<typeof setup>, key: string, message_id: string, state: "open" | "in-progress" | "complete") => w.coordinators.setAsk(w.id, { key, message_id, name: `Request ${key}`, state });
+  const asksLine = (note: string | undefined) => note?.split("\n").find((line) => line.startsWith("Asks: ")) ?? null;
+
+  test("a message of theirs no ask points at makes a check go once it is 5 minutes old, naming it, even with no thread held; the next check does not name it again", () => {
+    const w = setup([]);
+    const at = w.state.now;
+    w.state.chat.push({ id: "msg_req", by: "person", at });
+    // Inside the turn their words woke it: nothing yet.
+    later(w, 2 * MIN);
+    expect(w.watch.check()).toBe(0);
+    later(w, 4 * MIN);
+    expect(w.watch.check()).toBe(1);
+    expect(coordinatorWakeOf({ coordinator_note: { kind: "watch" } }, w.notes[0]!, "Codex")!.notice).toBe(COORDINATOR_DIGEST_NOTICE);
+    expect(asksLine(w.notes[0])).toContain("msg_req");
+    later(w, 20 * MIN);
+    expect(w.watch.check()).toBe(0);
+    // A new message after that check is named, alone.
+    w.state.chat.push({ id: "msg_req2", by: "person", at: w.state.now });
+    later(w, 6 * MIN);
+    expect(w.watch.check()).toBe(1);
+    expect(asksLine(w.notes[1])).toContain("msg_req2");
+    expect(asksLine(w.notes[1])).not.toContain("msg_req,");
+    expect(asksLine(w.notes[1])).not.toMatch(/msg_req\b(?!2)/);
+  });
+
+  test("a message named once is never named again, an Inbox restart between included, whether a reminder or a digest named it", async () => {
+    for (const by of ["digest", "reminder"] as const) {
+      const w = setup([]);
+      w.state.chat.push({ id: "msg_question", by: "person", at: w.state.now });
+      if (by === "reminder") await createCoordinatorRemind({ coordinators: w.coordinators, watch: () => w.watch, now: () => w.state.now })({ verb: "remind", in: "6m", note: "look again" } as never, w.coordinators.get(w.id)!);
+      later(w, 6 * MIN);
+      expect(w.watch.check()).toBe(1);
+      expect(asksLine(w.notes[0])).toContain("msg_question");
+      // The coordinator judged it a question and logged nothing. The Inbox restarts.
+      w.watch.close();
+      const again = world(w.dir);
+      again.state.chat = w.state.chat;
+      const watch = again.make();
+      for (const step of [MIN, 20 * MIN, 3 * H]) {
+        again.state.now = w.state.now + step;
+        watch.check();
+      }
+      watch.close();
+      expect(again.notes.map(asksLine).filter((line) => line?.includes("msg_question"))).toEqual([]);
+    }
+  });
+
+  test("the asks line never pushes a question onto the list: doing nothing is a plain answer, and it says the message is not named again", () => {
+    const w = setup([]);
+    w.state.chat.push({ id: "msg_how_many", by: "person", at: w.state.now });
+    later(w, 6 * MIN);
+    expect(w.watch.check()).toBe(1);
+    const line = asksLine(w.notes[0])!;
+    expect(line).toMatch(/If it gives you a new piece of work, log it/);
+    expect(line).toMatch(/If it is a question, an answer, a comment or more on work already logged, do nothing\./);
+    expect(line).toContain("not named again");
+    expect(line).not.toMatch(/Log each/);
+  });
+
+  test("a message an ask points at, the Inbox's own notes, a 👍 and a card's answers make no check and are never named", () => {
+    const w = setup([]);
+    const at = w.state.now;
+    w.state.chat.push({ id: "msg_req", by: "person", at }, { id: "msg_ack", by: "person", ack: true, at }, { id: "msg_check", by: "person", watch: true, at }, { id: "msg_answer", by: "person", at, body: "Answered 1 question.\n\n## Answers to your questions\n\n1. Which region?\n   eu-west-1" }, { id: "msg_q", by: "agent", answeredBy: "msg_answer", at: at - MIN });
+    ask(w, "req", "msg_req", "complete");
+    later(w, 10 * MIN);
+    expect(w.watch.check()).toBe(0);
+    later(w, 30 * MIN);
+    expect(w.watch.check()).toBe(0);
+    expect(w.notes).toEqual([]);
+  });
+
+  test("a new request typed beside a card's answers is named", () => {
+    const w = setup([]);
+    const at = w.state.now;
+    w.state.chat.push({ id: "msg_q", by: "agent", answeredBy: "msg_both", at: at - MIN }, { id: "msg_both", by: "person", at, body: "Answered 1 question.\n\nAlso update the footer year.\n\n## Answers to your questions\n\n1. Which region?\n   eu-west-1" });
+    later(w, 6 * MIN);
+    expect(w.watch.check()).toBe(1);
+    expect(asksLine(w.notes[0])).toContain("msg_both");
+  });
+
+  test("asks still open or in progress ride a check with their count and the oldest's age, and never make one go by themselves", () => {
+    const w = setup(["msg_fern"]);
+    const at = w.state.now;
+    w.state.chat.push({ id: "msg_a", by: "person", at: at - 2 * H }, { id: "msg_b", by: "person", at: at - 30 * MIN }, { id: "msg_c", by: "person", at: at - 20 * MIN });
+    ask(w, "a", "msg_a", "in-progress");
+    ask(w, "b", "msg_b", "open");
+    ask(w, "c", "msg_c", "complete");
+    later(w, H);
+    expect(w.watch.check()).toBe(0);
+    shape(w, "msg_fern", { steps: { done: 1, total: 3 } });
+    later(w, 16 * MIN);
+    expect(w.watch.check()).toBe(1);
+    const line = asksLine(w.notes[0]);
+    expect(line).toContain("2 asks");
+    expect(line).toMatch(/3 h ago/);
+    expect(line).not.toContain("msg_");
+  });
+
+  test("a reminder carries the asks line under its own lines, and stays a reminder", async () => {
+    const w = setup(["msg_fern"]);
+    w.state.chat.push({ id: "msg_a", by: "person", at: w.state.now - 10 * MIN });
+    ask(w, "a", "msg_a", "open");
+    await createCoordinatorRemind({ coordinators: w.coordinators, watch: () => w.watch, now: () => w.state.now })({ verb: "remind", in: "5m", note: "look again" } as never, w.coordinators.get(w.id)!);
+    later(w, 6 * MIN);
+    w.watch.check();
+    const note = w.notes.find((n) => n.startsWith("Reminder "))!;
+    expect(coordinatorWakeOf({ coordinator_note: { kind: "watch" } }, note, "Codex")!.notice).toBe(COORDINATOR_REMINDER_NOTICE);
+    expect(note.split("\n")[0]).toMatch(/^Reminder rem_\w+: the time you set/);
+    expect(asksLine(note)).toContain("1 ask");
+  });
+
+  test("a look never reads the whole chat: the person's words only in the window since its last check, only once they wrote, and an open ask's message by id", async () => {
+    const w = setup([]);
+    // A long chat: a thousand messages of the last two hours, the person's each pointed at by an ask.
+    for (let i = 0; i < 1000; i++) w.state.chat.push({ id: `msg_old${i}`, by: i % 10 === 0 ? "person" : "agent", at: w.state.now - 2 * H + i * 7_000 });
+    for (let i = 0; i < 1000; i += 10) ask(w, `old${i}`, `msg_old${i}`, i === 990 ? "open" : "complete");
+    later(w, MIN);
+    w.watch.check();
+    Object.assign(w.reads, { chat: 0, personWords: 0, messages: 0, messageAt: 0 });
+    // Nobody wrote: a look reads nothing of the chat.
+    for (let i = 0; i < 10; i++) {
+      later(w, MIN);
+      expect(w.watch.check()).toBe(0);
+    }
+    expect(w.reads).toEqual({ chat: 0, personWords: 0, messages: 0, messageAt: 0 });
+    // They write a request and it is logged in that turn; a reminder of its own falls due.
+    w.state.chat.push({ id: "msg_req", by: "person", at: w.state.now });
+    ask(w, "req", "msg_req", "in-progress");
+    await createCoordinatorRemind({ coordinators: w.coordinators, watch: () => w.watch, now: () => w.state.now })({ verb: "remind", in: "5m", note: "look again" } as never, w.coordinators.get(w.id)!);
+    let looks = 0;
+    for (let i = 0; i < 10; i++) {
+      later(w, MIN);
+      w.watch.check();
+      looks += 1;
+    }
+    expect(w.notes.filter((n) => n.startsWith("Reminder "))).toHaveLength(1);
+    expect(w.reads.chat).toBe(0);
+    expect(w.reads.personWords).toBeLessThanOrEqual(looks);
+    // Each window read only the newest messages, never the thousand before them.
+    expect(w.reads.messages).toBeLessThanOrEqual(looks);
+    // The reminder's asks line dated the two open asks by their messages: two reads, not the chat.
+    expect(w.reads.messageAt).toBe(2);
+    // Once a check passed their message, nothing more is read.
+    const before = { ...w.reads };
+    for (let i = 0; i < 10; i++) {
+      later(w, MIN);
+      w.watch.check();
+    }
+    expect(w.reads).toEqual(before);
+  });
+
+  test("a reminder that named the messages with no ask is not followed by a digest with nothing new", async () => {
+    const w = setup([]);
+    w.state.chat.push({ id: "msg_req", by: "person", at: w.state.now });
+    await createCoordinatorRemind({ coordinators: w.coordinators, watch: () => w.watch, now: () => w.state.now })({ verb: "remind", in: "6m", note: "look again" } as never, w.coordinators.get(w.id)!);
+    later(w, 6 * MIN);
+    expect(w.watch.check()).toBe(1);
+    expect(w.notes).toHaveLength(1);
+    expect(w.notes[0]!.startsWith("Reminder ")).toBe(true);
+    expect(asksLine(w.notes[0])).toContain("msg_req");
+    later(w, 20 * MIN);
+    expect(w.watch.check()).toBe(0);
+    expect(w.notes).toHaveLength(1);
+  });
+
+  test("a reminder that could not be written still owes the message: it is named once one is", async () => {
+    const w = setup([]);
+    w.state.chat.push({ id: "msg_req", by: "person", at: w.state.now });
+    await createCoordinatorRemind({ coordinators: w.coordinators, watch: () => w.watch, now: () => w.state.now })({ verb: "remind", in: "6m", note: "look again" } as never, w.coordinators.get(w.id)!);
+    w.state.noteFails = true;
+    later(w, 6 * MIN);
+    expect(w.watch.check()).toBe(0);
+    w.state.noteFails = false;
+    later(w, 2 * MIN);
+    w.watch.check();
+    expect(w.notes[0]!.startsWith("Reminder ")).toBe(true);
+    expect(asksLine(w.notes[0])).toContain("msg_req");
+  });
+
+  test("a worker's change still makes a check go in the look whose reminder named the message, which it does not name again", async () => {
+    const w = setup(["msg_fern"]);
+    w.state.chat.push({ id: "msg_req", by: "person", at: w.state.now });
+    await createCoordinatorRemind({ coordinators: w.coordinators, watch: () => w.watch, now: () => w.state.now })({ verb: "remind", in: "16m", note: "look again" } as never, w.coordinators.get(w.id)!);
+    // Held back until then by the note that could not be written, so both fall due in one look.
+    w.state.noteFails = true;
+    later(w, 6 * MIN);
+    w.watch.check();
+    w.state.noteFails = false;
+    shape(w, "msg_fern", { steps: { done: 1, total: 3 } });
+    later(w, 16 * MIN);
+    expect(w.watch.check()).toBe(2);
+    expect(asksLine(w.notes[0])).toContain("msg_req");
+    expect(w.notes[1]).toContain("msg_fern");
+    expect(asksLine(w.notes[1])).toBeNull();
+  });
+
+  test("a card's answers sent with an action item done, no words beside them, are not a request", () => {
+    const w = setup([]);
+    const at = w.state.now;
+    const body = "Answered 1 question, did 1 action item.\n\n## Answers to your questions\n\n### Q1. Announce it in #releases?\nAnswer: Yes\n\n## Action items you asked for\n\n1 of 1 done.\n\n### A1. Approve the production deploy on Vercel\nDone, 3:12 PM.";
+    w.state.chat.push({ id: "msg_q", by: "agent", answeredBy: "msg_answer", at: at - MIN }, { id: "msg_answer", by: "person", at, body });
+    later(w, 10 * MIN);
+    expect(w.watch.check()).toBe(0);
+    expect(w.notes).toEqual([]);
+    // Words typed beside them still count.
+    w.state.chat.push({ id: "msg_q2", by: "agent", answeredBy: "msg_both", at: w.state.now - MIN }, { id: "msg_both", by: "person", at: w.state.now, body: body.replace("did 1 action item.\n\n", "did 1 action item.\n\nAlso bump the footer year.\n\n") });
+    later(w, 6 * MIN);
+    expect(w.watch.check()).toBe(1);
+    expect(asksLine(w.notes[0])).toContain("msg_both");
+  });
+
+  test("while the chat's agent is not live, a message with no ask waits: it never starts the session again", () => {
+    const w = setup([]);
+    w.state.chatLive = false;
+    w.state.chat.push({ id: "msg_req", by: "person", at: w.state.now });
+    later(w, 10 * MIN);
+    expect(w.watch.check()).toBe(0);
+    w.state.chatLive = true;
+    later(w, MIN);
+    expect(w.watch.check()).toBe(1);
+    expect(asksLine(w.notes[0])).toContain("msg_req");
+  });
+});
+
+test("a due reminder already naming the only unlogged message needs no second wake", async () => {
+  const w = setup([]);
+  w.state.chat.push({ id: "msg_req", by: "person", at: w.state.now });
+  await createCoordinatorRemind({ coordinators: w.coordinators, watch: () => w.watch, now: () => w.state.now })({ verb: "remind", in: "5m", note: "look again" } as never, w.coordinators.get(w.id)!);
+  later(w, 6 * MIN);
+  w.watch.check();
+  expect(w.notes[0]).toContain("msg_req");
+  expect(w.notes).toHaveLength(1);
+});
+
+test("sending an answer and a staged action without typed words does not wake the coordinator", () => {
+  const w = setup([]);
+  w.state.chat.push(
+    { id: "msg_q", by: "agent", answeredBy: "msg_answer", at: w.state.now - MIN },
+    { id: "msg_answer", by: "person", at: w.state.now, body: "Answered 1 question, did 1 action item.\n\n## Answers to your questions\n\n1. Which region?\n   eu-west-1\n\n## Action items you asked for\n\n1 of 1 done.\n\n### A1. Approve deployment\nDone." },
+  );
+  later(w, 6 * MIN);
+  w.watch.check();
+  expect(w.notes).toEqual([]);
 });

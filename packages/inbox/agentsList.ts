@@ -11,7 +11,8 @@
  * the agent as read, and `inboxAgentsNow` is the list as read.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { inboxAgentNamesChecked, readInboxAgentFaces, type InboxAgent, type InboxAgentsGroup, type InboxListRow } from '@plannotator/core/inbox-types';
+import { inboxBadgeIdsChecked, inboxAgentNamesChecked, readInboxAgentFaces, type InboxAgent, type InboxAgentsGroup, type InboxListRow } from '@plannotator/core/inbox-types';
+import { inboxAgentsTogether } from '@plannotator/core/inbox-list-delta';
 import { agentListFilter, type AgentListFilter } from './agents/model';
 import { givenName, useAgentNames, type AgentNames } from './agents/agentNames';
 import type { MachinesModel } from './machines';
@@ -50,8 +51,11 @@ export function setInboxAgents(next: unknown): void {
             ...(typeof group.machine === 'string' && group.faces !== undefined && group.face_tiles === true ? { face_tiles: true as const } : {}),
             // The person's "Agent status" setting (agents/agentStatus.ts): this Inbox's own group says it.
             ...(group.status_marks === true ? { status_marks: true as const } : {}),
+            // Its boat account is linked there: its agents can move (agents/AgentsSection.tsx, Move to boat).
+            ...(group.boat === true ? { boat: true as const } : {}),
             // A coordinator's agents the list leaves out (`useInboxAgents(true)`).
             ...(pastCap.length > 0 ? { past_cap: pastCap } : {}),
+            ...inboxBadgeIdsChecked(group),
           };
         })
     : null;
@@ -64,6 +68,9 @@ export function setInboxAgents(next: unknown): void {
   }
   for (const listener of reads) listener();
 }
+
+/** A list read's agents, with the ones it keeps apart (`agents_more`, `boats`, `places`) put back in their groups. */
+export const setInboxAgentsRead = (read: Parameters<typeof inboxAgentsTogether>[0]): void => setInboxAgents(inboxAgentsTogether(read));
 
 const reads = new Set<() => void>();
 /** Hear every list read, one that changes nothing included (agents/agentStatus.ts: a landed press yields to the list). */

@@ -196,14 +196,13 @@
   .pn-inbox .ib-rrow[data-phone] :is(.ib-rclip, .ib-ricon, .ib-vmic:not([data-state="live"])) { background: var(--ib-fill); }
   .pn-inbox .ib-rrow[data-phone] :is(.ib-rclip, .ib-ricon, .ib-vmic)::after { content: ''; position: absolute; inset: -4px; border-radius: 999px; }
   .pn-inbox .ib-rrow[data-phone] :is(.ib-rclip, .ib-ricon, .ib-vmic):active { transform: scale(0.96); }
-  /* Send: the round arrow. The word stays as its name; while it sends, the spinner takes the arrow's place. No border
+  /* Send: the round arrow. The word stays as its name; while it sends the arrow stays, dimmed, and the message says "Sending…". No border
      (it was the fill's own colour), so the 44 px press area is measured from the 36 px the eye sees. */
   .pn-inbox .ib-pfoot .ib-rrow[data-phone] .ib-rsend { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 36px; height: 36px; padding: 0; margin: 0; border: 0; border-radius: 999px; transition: background-color 120ms ease-out, opacity 120ms ease-out, transform 120ms ease-out; }
   .pn-inbox .ib-rrow[data-phone] .ib-rsend::after { content: ''; position: absolute; inset: -4px; border-radius: 999px; }
   .pn-inbox .ib-rrow[data-phone] .ib-rsend:active:not(:disabled) { transform: scale(0.96); }
   .pn-inbox .ib-rrow[data-phone] .ib-rsend .ib-rsend-w { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .pn-inbox .ib-rrow[data-phone] .ib-rsend-i { flex: none; stroke-width: 2.2; }
-  .pn-inbox .ib-rrow[data-phone] .ib-rsend:has(> .ib-spin) > .ib-rsend-i { visibility: hidden; }
 
   /* ---------- New message: the same card ---------- */
   /* The sheet covers the whole layout viewport and its own padding ends it at the keyboard's top (`--ib-kbd-inset`,

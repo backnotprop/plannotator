@@ -89,6 +89,7 @@ import {
   inboxWritingStyleOfConfigText,
   INBOX_HELD_POLL_FIELD,
   INBOX_UNDELIVERABLE_POLL_FIELD,
+  INBOX_RULES_CHANGED_POLL_FIELD,
   INBOX_OFF_POLL_FIELD,
   INBOX_OFF_TOOL_TEXT,
   inboxOffRefuses,
@@ -113,7 +114,7 @@ import {
   parseInboxReloadOffer,
   parseInboxRegistry,
   parseInboxToolList,
-  type InboxPlace,
+  type InboxSessionPlace,
   type InboxRegistryView,
   type InboxReloadOffer,
   type InboxReplyCommand,
@@ -1570,11 +1571,11 @@ export interface InboxLinkOptions {
    */
   handedOver?: () => readonly string[]
   /**
-   * Where the session lives (`inboxPlaceFromEnv`: a Rex pane's ids), read for every poll and sent as
+   * Where the session lives (`inboxPlaceFromEnv`: a Rex or Herdr pane's ids, Conductor, or a terminal's name), read for every poll and sent as
    * INBOX_PLACE_POLL_FIELD when there is one. Set by the host, never by the model. Absent, null or a rejection:
    * nothing sent.
    */
-  place?: () => Promise<InboxPlace | null>
+  place?: () => Promise<InboxSessionPlace | null>
   /**
    * The Orca chat this session is (`inboxOrcaChatFromEnv`), read for every poll and sent as
    * INBOX_ORCA_CHAT_POLL_FIELD when there is one: the Inbox wakes that chat through Orca while the session sleeps.
@@ -2343,10 +2344,12 @@ export class InboxLink {
       ...(continues.length > 0 ? { [INBOX_CONTINUES_POLL_FIELD]: [...continues] } : {}),
       // Of those, the ones Claude Code handed over to it: the Inbox hands it their items even while the old id polls.
       ...(handedOver.length > 0 ? { [INBOX_HANDED_OVER_POLL_FIELD]: handedOver } : {}),
-      // Where it lives (a Rex pane's ids): a hint the Inbox checks against Rex before it shows anything.
+      // Where it lives: a hint the Inbox checks against Rex or Herdr before it shows a pane or closes one.
       ...(place ? { [INBOX_PLACE_POLL_FIELD]: place } : {}),
       // The Orca chat it is: the Inbox wakes that chat through Orca while this session sleeps.
       ...(orcaChat ? { [INBOX_ORCA_CHAT_POLL_FIELD]: orcaChat } : {}),
+      // Its wakes' words carry the "rules changed" paragraph (inboxWakeText).
+      [INBOX_RULES_CHANGED_POLL_FIELD]: true,
       ...(project ? { project_path: project } : {}),
       // The session's title (additive): the To picker's name for it; empty clears it.
       ...(label === null ? {} : { label }),

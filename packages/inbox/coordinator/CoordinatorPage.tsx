@@ -20,6 +20,8 @@ import { gridRows } from '../grid/gridInput';
 import { coordinatorWrites } from './coordinatorStore';
 import { CoordinatorAgentRow } from './CoordinatorAgent';
 import { CoordinatorPick } from './CoordinatorPick';
+import { CoordinatorRules } from './CoordinatorRules';
+import { CoordinatorWhere } from './CoordinatorWhere';
 import { CoordinatorProjects } from './CoordinatorProjects';
 import { useCoordinatorOffered } from './coordinatorTags';
 import { closeCoordinatorPage, focusChatMore } from './coordinatorPageOpen';
@@ -39,6 +41,7 @@ const ACTIVITY_ICON: Record<InboxCoordinatorActivity['kind'], Parameters<typeof 
   note: 'comment',
   stopped: 'stop',
   restarted: 'restart',
+  closed: 'stop',
   switched: 'swap',
   passed_up: 'minus',
   answered: 'reply',
@@ -231,6 +234,8 @@ export function CoordinatorPage({ coordinator, name, agent, lines, onOpen }: { c
         <div className="ib-co-pagemain">
           <Instructions coordinator={coordinator} />
           <Settings coordinator={coordinator} agent={agent} lines={lines} />
+          <CoordinatorWhere coordinator={coordinator} />
+          <CoordinatorRules key={coordinator.id} coordinator={coordinator} />
           <div className="ib-co-stop">
             <button type="button" className="ib-co-stopbtn" onClick={() => void stopCoordinator(coordinator)} data-co-stop="">
               {STOP_COORDINATOR}

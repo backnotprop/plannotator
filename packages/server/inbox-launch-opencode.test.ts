@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_PERMISSION_ALLOW_ONCE } from "@plannotator/core/inbox-permission";
@@ -76,7 +76,7 @@ function setup(options: { state?: FakeOpenCodeLaunchState; plugin?: boolean; wit
   const project = store.ensureProject({ name: "project", root: folder });
   const bridge = stubBridge(dataDir, store);
   cleanup.push(() => bridge.stop());
-  const launch = createInboxLaunch({
+  const engine = () => createInboxLaunch({
     store,
     live: { runStateOf: (session) => bridge.runStateOf(session) },
     dataDir,
@@ -103,7 +103,13 @@ function setup(options: { state?: FakeOpenCodeLaunchState; plugin?: boolean; wit
         }
       : {}),
   });
+  let launch = engine();
   cleanup.push(() => launch.stop());
+  /** The Inbox quits and starts again on the same data dir. */
+  const restart = () => {
+    launch.stop();
+    launch = engine();
+  };
   let sent = 0;
   const send = async (body: string, choice: { model?: string; effort?: string; primary_agent?: string } = {}) => {
     const target = launch.target({ launch: { agent: "opencode", project_id: project.id, ...choice } })!;
@@ -114,11 +120,17 @@ function setup(options: { state?: FakeOpenCodeLaunchState; plugin?: boolean; wit
   };
   const stopRoute = (launchId: string) =>
     launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${launchId}/stop`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ server_session: "srv" }) }), `/api/inbox/launch/${launchId}/stop`, "local");
-  return { home, store, project, folder, dataDir, fake, launch, send, stopRoute, rexTabs, setLogin: (next: Record<string, string>) => (login = next) };
+  return {
+    home, store, project, folder, dataDir, fake, send, stopRoute, rexTabs, restart,
+    get launch() {
+      return launch;
+    },
+    setLogin: (next: Record<string, string>) => (login = next),
+  };
 }
 
 /** The OpenCode host alone, its CLI on PATH as `name` (OpenCode 2 may be installed as `opencode`). */
-function bareHost(name: "opencode" | "opencode2", state: FakeOpenCodeLaunchState = {}) {
+function bareHost(name: "opencode" | "opencode2", state: FakeOpenCodeLaunchState & { idleMs?: number } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-opencode-host-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const home = join(root, "home");
@@ -149,9 +161,14 @@ function bareHost(name: "opencode" | "opencode2", state: FakeOpenCodeLaunchState
     bridge: { runStateOf: () => null },
     log: () => {},
   } as unknown as LaunchHostContext;
-  const host = createOpenCodeLaunchHost(ctx);
-  cleanup.push(() => host.close());
-  return { host, folder, fake, home, dataDir };
+  // Another Inbox on the same data dir (one restarted), with its own options.
+  const again = (options: Parameters<typeof createOpenCodeLaunchHost>[1] = {}) => {
+    const next = createOpenCodeLaunchHost(ctx, options);
+    cleanup.push(() => next.close());
+    return next;
+  };
+  const host = again(state.idleMs === undefined ? {} : { idleMs: state.idleMs });
+  return { host, folder, fake, home, dataDir, again };
 }
 
 describe("OpenCode through the launch engine, against the fake opencode2", () => {
@@ -365,6 +382,23 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     expect(t.fake.http("POST", /^\/api\/session$/)).toHaveLength(1);
   }, 30_000);
 
+  test("on the shared server, a background shell is its own session's: its exit, its session's Stop and a lost event stream each end the line, and no other session's", async () => {
+    const t = setup({ shares: true, state: { turnMs: 1_500 } });
+    const waiting = (root: { thread_id: string }) => t.launch.decorateLaunched({ thread_id: root.thread_id, resolved_at: null, delivery: null } as never).waiting_on?.what ?? null;
+    const roots = [await t.send("One BGSHELL job."), await t.send("Two BGSHELL job."), await t.send("Three BGSHELL job.")];
+    const [one, two, three] = roots as [typeof roots[0], typeof roots[0], typeof roots[0]];
+    await Promise.all(roots.map((root) => until("working", async () => (await t.launch.runOf(root.id))?.state === "working")));
+    await until("all three wait", () => roots.every((root) => waiting(root) === "bun run build"));
+    expect(t.fake.starts()).toHaveLength(1);
+    t.fake.set({ turnMs: 100, shellsDone: [t.store.message(one.id)!.launch!.session_ref!] });
+    await until("the first's shell exited", () => waiting(one) === null);
+    expect([waiting(two), waiting(three)]).toEqual(["bun run build", "bun run build"]);
+    expect((await t.stopRoute(t.store.message(two.id)!.launch!.id))!.status).toBe(200);
+    expect([waiting(two), waiting(three)]).toEqual([null, "bun run build"]);
+    t.fake.set({ turnMs: 100, dropStreams: true });
+    await until("nothing is heard any more", () => waiting(three) === null);
+  }, 30_000);
+
   test("on the shared server, a session started after the login env changed gets a server with that env; the old one ends with its last session", async () => {
     const t = setup({ shares: true, state: { turnMs: 60_000 } });
     t.setLogin({ STARSHIP_SESSION_KEY: "a1" });
@@ -402,23 +436,285 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     expect(t.store.message(one.id)!.launch!.error ?? null).toBeNull();
   }, 30_000);
 
-  test("on the shared server, Open in Terminal lets that session go at once and the server runs on; the Inbox closing ends it", async () => {
-    const { host, folder, fake, home, dataDir } = bareHost("opencode2");
+  test("on the shared server, Open in Terminal watches beside the Inbox: the session stays the Inbox's, the password never on the command line, and the server is not stopped under the Terminal", async () => {
+    const { host, folder, fake, home, dataDir } = bareHost("opencode2", { idleMs: 300 });
     cachedPlugin(home, "0.30.0", true, "1794443408253", true);
     const launch = { id: "l1", agent: "opencode", folder } as unknown as InboxLaunchRecord;
     const made = await host.start(launch, { name: "Tidy", login: {} });
     if (!made.ok) throw new Error(made.text);
     const pid = fake.starts()[0]!.pid;
     const list = fake.starts()[0]!.env.PLANNOTATOR_INBOX_LAUNCHED_WATCH!;
-    expect(parseOpenCodeWatchList(readFileSync(list, "utf8"))).toEqual([made.session]);
+    const record = JSON.parse(readFileSync(join(dataDir, "inbox", "opencode-server.json"), "utf8")).servers[0] as { url: string; password: string };
     const command = host.terminal({ ...launch, session_ref: made.session } as unknown as InboxLaunchRecord);
-    // Nothing to wait for: the server runs on, so Terminal opens the session at once.
+    expect(command).toContain(record.url);
     expect(command).toContain(made.session);
-    expect(command).not.toContain(String(pid));
-    await until("taken off the list", () => (parseOpenCodeWatchList(readFileSync(list, "utf8")).length === 0 ? true : null));
+    expect(command).not.toContain(record.password);
+    expect(host.attach({ ...launch, session_ref: made.session } as unknown as InboxLaunchRecord)).toBe(command);
+
+    expect(statSync(`${list}.env`).mode & 0o777).toBe(0o600);
+
+    const screens = () => fake.calls().filter((c) => c.event === "cli" && c.argv.includes("--server")) as { password?: string | null }[];
+    const open = async () => {
+      // exec: the pid closed is the screen's (Linux's sh runs a -c command in a child).
+      const terminal = Bun.spawn(["/bin/sh", "-c", `exec ${command}`], { env: { PATH: `${fake.bin}:/usr/bin:/bin`, HOME: home }, stdout: "ignore", stderr: "ignore" });
+      cleanup.push(() => void (fake.alive(terminal.pid) && process.kill(terminal.pid, "SIGKILL"))); // inbox-guard: own child (the fake opencode2's screen)
+      const before = screens().length;
+      await until("OpenCode's screen on the server", () => screens().length > before);
+      return terminal;
+    };
+    // Two Terminals on the session (Open in Terminal twice).
+    const first = await open();
+    const second = await open();
+    expect(screens().map((screen) => screen.password)).toEqual([record.password, record.password]);
+    await Bun.sleep(400);
+    expect(parseOpenCodeWatchList(readFileSync(list, "utf8"))).toEqual([made.session]);
+    expect(((await host.sessions())(made.session) as { state?: string }).state).toBe("running");
+
+    // Stopped in the Inbox while they are open: the server stays while either is, and stops once both closed.
+    await host.stop(made.session);
+    second.kill("SIGTERM");
+    await Bun.sleep(900);
     expect(fake.alive(pid)).toBe(true);
+    first.kill("SIGTERM");
+    await until("the server stopped once the Terminals closed", () => !fake.alive(pid));
+  }, 30_000);
+
+  test("the Inbox closing leaves a server a Terminal is on, and the next Inbox adopts it: its Terminals work and it stops once they closed", async () => {
+    const { host, folder, fake, home, dataDir, again } = bareHost("opencode2");
+    cachedPlugin(home, "0.30.0", true, "1794443408253", true);
+    mkdirSync(join(dataDir, "launch", "l1"), { recursive: true });
+    const launch = { id: "l1", agent: "opencode", folder } as unknown as InboxLaunchRecord;
+    const made = await host.start(launch, { name: "Tidy", login: {} });
+    if (!made.ok) throw new Error(made.text);
+    const pid = fake.starts()[0]!.pid;
+    const terminal = Bun.spawn(["/bin/sh", "-c", `exec ${host.terminal({ ...launch, session_ref: made.session } as unknown as InboxLaunchRecord)}`], { env: { PATH: `${fake.bin}:/usr/bin:/bin`, HOME: home }, stdout: "ignore", stderr: "ignore" });
+    cleanup.push(() => void (fake.alive(terminal.pid) && process.kill(terminal.pid, "SIGKILL"))); // inbox-guard: own child (the fake opencode2's screen)
+    await until("the Terminal", () => fake.calls().some((c) => c.event === "cli" && c.argv.includes("--server")));
+    await host.stop(made.session);
     host.close();
-    await until("the shared server ended with the Inbox", () => !fake.alive(pid));
+    await Bun.sleep(500);
+    expect(fake.alive(pid)).toBe(true);
+
+    const next = again({ idleMs: 300 });
+    // Its password file kept: a Terminal opened from the next Inbox reaches the server too.
+    await next.resume({ ...launch, session_ref: made.session } as unknown as InboxLaunchRecord);
+    const later = Bun.spawn(["/bin/sh", "-c", `exec ${next.terminal({ ...launch, session_ref: made.session } as unknown as InboxLaunchRecord)}`], { env: { PATH: `${fake.bin}:/usr/bin:/bin`, HOME: home }, stdout: "ignore", stderr: "ignore" });
+    cleanup.push(() => void (fake.alive(later.pid) && process.kill(later.pid, "SIGKILL"))); // inbox-guard: own child (the fake opencode2's screen)
+    await until("the second Terminal", () => fake.calls().filter((c) => c.event === "cli" && c.argv.includes("--server") && (c as { password?: string }).password).length === 2);
+    expect(fake.starts()).toHaveLength(1);
+    await next.stop(made.session);
+    terminal.kill("SIGTERM");
+    await Bun.sleep(900);
+    expect(fake.alive(pid)).toBe(true);
+    later.kill("SIGTERM");
+    await until("stopped once both Terminals closed", () => !fake.alive(pid));
+  }, 30_000);
+
+  test("Stop right after Open in Terminal, before the Terminal's shell started: the server waits for it", async () => {
+    const { host, folder, fake, home } = bareHost("opencode2", { idleMs: 300 });
+    cachedPlugin(home, "0.30.0", true, "1794443408253", true);
+    const launch = { id: "l1", agent: "opencode", folder } as unknown as InboxLaunchRecord;
+    const made = await host.start(launch, { name: "Tidy", login: {} });
+    if (!made.ok) throw new Error(made.text);
+    const pid = fake.starts()[0]!.pid;
+    const command = host.terminal({ ...launch, session_ref: made.session } as unknown as InboxLaunchRecord);
+    await host.stop(made.session);
+    // Terminal and the login shell take a while.
+    await Bun.sleep(1_000);
+    expect(fake.alive(pid)).toBe(true);
+    const terminal = Bun.spawn(["/bin/sh", "-c", `exec ${command}`], { env: { PATH: `${fake.bin}:/usr/bin:/bin`, HOME: home }, stdout: "ignore", stderr: "ignore" });
+    cleanup.push(() => void (fake.alive(terminal.pid) && process.kill(terminal.pid, "SIGKILL"))); // inbox-guard: own child (the fake opencode2's screen)
+    await until("the Terminal on the server", () => fake.calls().some((c) => c.event === "cli" && c.argv.includes("--server") && (c as { password?: string }).password));
+    await Bun.sleep(900);
+    expect(fake.alive(pid)).toBe(true);
+    terminal.kill("SIGTERM");
+    await until("stopped once it closed", () => !fake.alive(pid));
+  }, 30_000);
+
+  test("a watcher file whose pid another program now has, or Copy attach command's words read, does not keep the idle server", async () => {
+    const { host, folder, fake, home } = bareHost("opencode2", { idleMs: 300 });
+    cachedPlugin(home, "0.30.0", true, "1794443408253", true);
+    const made = await host.start({ id: "l1", agent: "opencode", folder } as unknown as InboxLaunchRecord, { name: "Tidy", login: {} });
+    if (!made.ok) throw new Error(made.text);
+    const list = fake.starts()[0]!.env.PLANNOTATOR_INBOX_LAUNCHED_WATCH!;
+    // A Terminal closed long ago; its pid is now this test's own process.
+    writeFileSync(`${list}.watch.${made.session}.${process.pid}`, String(process.pid));
+    // The window reads Copy attach command's words with every run state: no Terminal opens from that.
+    for (let i = 0; i < 50; i++) host.attach({ id: "l1", agent: "opencode", folder, session_ref: made.session } as unknown as InboxLaunchRecord);
+    await host.stop(made.session);
+    await until("the idle server stopped", () => !fake.alive(fake.starts()[0]!.pid));
+  }, 30_000);
+
+  test("the shared server outlives the Inbox: the next one adopts it with its sessions, and it stops a while after its last session left", async () => {
+    const { host, folder, fake, home, dataDir, again } = bareHost("opencode2");
+    cachedPlugin(home, "0.30.0", true, "1794443408253", true);
+    const launch = { id: "l1", agent: "opencode", folder } as unknown as InboxLaunchRecord;
+    mkdirSync(join(dataDir, "launch", "l1"), { recursive: true });
+    const made = await host.start(launch, { name: "Tidy", login: {} });
+    if (!made.ok) throw new Error(made.text);
+    const pid = fake.starts()[0]!.pid;
+    host.close();
+    await Bun.sleep(500);
+    expect(fake.alive(pid)).toBe(true);
+
+    const next = again({ idleMs: 300 });
+    const running = await until("the session running in the next Inbox", async () => ((await next.sessions())(made.session) as { state?: string }).state === "running" || null);
+    expect(running).toBe(true);
+    // A new session goes on the same server.
+    const other = await next.start({ id: "l2", agent: "opencode", folder } as unknown as InboxLaunchRecord, { name: "Lint", login: {} });
+    if (!other.ok) throw new Error(other.text);
+    expect(fake.starts()).toHaveLength(1);
+
+    expect((await next.stop(made.session)).exitCode).toBe(0);
+    expect((await next.stop(other.session)).exitCode).toBe(0);
+    await until("the idle server stopped", () => !fake.alive(pid));
+  }, 30_000);
+
+  test("after the plugin is updated, the adopted server keeps its session and a new one starts on a new server", async () => {
+    const { host, folder, fake, home, dataDir, again } = bareHost("opencode2");
+    cachedPlugin(home, "0.30.0", true, "1794443408253", true);
+    mkdirSync(join(dataDir, "launch", "l1"), { recursive: true });
+    const made = await host.start({ id: "l1", agent: "opencode", folder } as unknown as InboxLaunchRecord, { name: "Tidy", login: {} });
+    if (!made.ok) throw new Error(made.text);
+    const first = fake.starts()[0]!.pid;
+    host.close();
+    cachedPlugin(home, "0.30.1", true, "1794443408254", true);
+    const next = again();
+    const fresh = await next.start({ id: "l2", agent: "opencode", folder } as unknown as InboxLaunchRecord, { name: "Lint", login: {} });
+    if (!fresh.ok) throw new Error(fresh.text);
+    expect(fake.starts()).toHaveLength(2);
+    expect(fake.alive(first)).toBe(true);
+    expect(((await next.sessions())(made.session) as { state?: string }).state).toBe("running");
+  }, 30_000);
+
+  test("after the Inbox restarts: a permission OpenCode asked meanwhile is still one card that answers OpenCode, and Stop interrupts the busy session", async () => {
+    const t = setup({ shares: true });
+    const root = await t.send("Please APPROVE this.");
+    await until("OpenCode asked", () => t.fake.calls().some((c) => c.event === "turn"));
+    await Bun.sleep(300);
+    // OpenCode slow to list what waits: the Inbox sweeps meanwhile and must not withdraw the card.
+    t.fake.set({ pendingListMs: 1_500 });
+    t.restart();
+    for (let i = 0; i < 20; i++) {
+      t.launch.sweep(true);
+      await Bun.sleep(100);
+    }
+    const cards = () => t.store.threadMessageIds(root.id).filter((m) => t.store.message(m)!.author.kind === "agent" && t.store.questionsOf(m).length > 0);
+    const id = await until("the card", () => cards()[0]);
+    await Bun.sleep(500);
+    expect(cards()).toHaveLength(1);
+    const q = t.store.questionsOf(id)[0]!;
+    const picked = { v: 1 as const, key: q.key, kind: "single" as const, prompt: q.prompt, selected: [INBOX_PERMISSION_ALLOW_ONCE] };
+    const saved = t.store.savePicks(id, [{ key: q.key, revision: q.revision, answer: picked }], { unsentOnly: true, confirmFull: false });
+    t.store.sendReply(id, { idempotency_key: "answer-1", questions: [{ key: q.key, revision: saved[0]!.revision }] });
+    await until("OpenCode got once", () => {
+      t.launch.sweep(true);
+      return replies(t).includes("once");
+    });
+    expect(t.fake.starts()).toHaveLength(1);
+
+    const again = await t.send("Run long.");
+    const launchId = t.store.message(again.id)!.launch!.id;
+    t.fake.set({ turnMs: 60_000 });
+    await until("the second session's turn", () => t.fake.turns().some((turn) => turn.text.includes("Run long.")));
+    t.restart();
+    expect((await t.stopRoute(launchId)).status).toBe(200);
+    await until("interrupted", () => t.fake.http("POST", /\/interrupt$/).length > 0);
+  }, 30_000);
+
+  test("a recorded server that is ours but never answers is stopped, its session stopped too; one whose pid another program took is never signalled", async () => {
+    const { host, folder, fake, home, dataDir, again } = bareHost("opencode2");
+    cachedPlugin(home, "0.30.0", true, "1794443408253", true);
+    mkdirSync(join(dataDir, "launch", "l1"), { recursive: true });
+    const made = await host.start({ id: "l1", agent: "opencode", folder } as unknown as InboxLaunchRecord, { name: "Tidy", login: {} });
+    if (!made.ok) throw new Error(made.text);
+    const pid = fake.starts()[0]!.pid;
+    host.close();
+    fake.set({ infoHangs: pid });
+    const next = again({ adoptMs: 500 });
+    // A start waiting on the adoption gets a server that answers, never the one being stopped.
+    mkdirSync(join(dataDir, "launch", "l2"), { recursive: true });
+    const fresh = await next.start({ id: "l2", agent: "opencode", folder } as unknown as InboxLaunchRecord, { name: "Lint", login: {} });
+    if (!fresh.ok) throw new Error(fresh.text);
+    await until("the hung server stopped", () => !fake.alive(pid));
+    await until("its session stopped", async () => (((await next.sessions())(made.session) as { state?: string }).state === "stopped" ? true : null));
+    expect(fake.starts()).toHaveLength(2);
+    await Bun.sleep(1_000);
+    expect(((await next.sessions())(fresh.session) as { state?: string }).state).toBe("running");
+    next.close();
+
+    // A record naming a live program that is not a server of ours (this test's own process): let go, never signalled.
+    const recordFile = join(dataDir, "inbox", "opencode-server.json");
+    writeFileSync(recordFile, JSON.stringify({ servers: [{ pid: process.pid, url: "http://127.0.0.1:9", password: "x", envKey: "k", watchFile: join(dataDir, "inbox", "opencode-sessions-0a.json"), current: true }] }));
+    // Nothing listens on its port: dropped at once, not after the 30 s a silent server gets.
+    const since = Date.now();
+    again();
+    await until("the record dropped", () => (existsSync(recordFile) ? null : true));
+    expect(Date.now() - since).toBeLessThan(5_000);
+  }, 30_000);
+
+  test("a session that joins while the idle server waits to stop keeps it running", async () => {
+    const { host, folder, fake, home } = bareHost("opencode2", { idleMs: 400 });
+    cachedPlugin(home, "0.30.0", true, "1794443408253", true);
+    const one = await host.start({ id: "l1", agent: "opencode", folder } as unknown as InboxLaunchRecord, { name: "Tidy", login: {} });
+    if (!one.ok) throw new Error(one.text);
+    await host.stop(one.session);
+    const two = await host.start({ id: "l2", agent: "opencode", folder } as unknown as InboxLaunchRecord, { name: "Lint", login: {} });
+    if (!two.ok) throw new Error(two.text);
+    await Bun.sleep(900);
+    expect(fake.starts()).toHaveLength(1);
+    expect(fake.alive(fake.starts()[0]!.pid)).toBe(true);
+  }, 30_000);
+
+  test("the Inbox closing stops a shared server with no session on it", async () => {
+    const { host, folder, fake, home } = bareHost("opencode2");
+    cachedPlugin(home, "0.30.0", true, "1794443408253", true);
+    const made = await host.start({ id: "l1", agent: "opencode", folder } as unknown as InboxLaunchRecord, { name: "Tidy", login: {} });
+    if (!made.ok) throw new Error(made.text);
+    await host.stop(made.session);
+    host.close();
+    await until("stopped", () => !fake.alive(fake.starts()[0]!.pid));
+  }, 30_000);
+
+  test("a server left from before an update is adopted too, and stops once its last session leaves", async () => {
+    const { host, folder, fake, home, dataDir, again } = bareHost("opencode2");
+    cachedPlugin(home, "0.30.0", true, "1794443408253", true);
+    for (const id of ["l1", "l2"]) mkdirSync(join(dataDir, "launch", id), { recursive: true });
+    const old = await host.start({ id: "l1", agent: "opencode", folder } as unknown as InboxLaunchRecord, { name: "Tidy", login: {} });
+    if (!old.ok) throw new Error(old.text);
+    host.close();
+    cachedPlugin(home, "0.30.1", true, "1794443408254", true);
+    const second = again();
+    const fresh = await second.start({ id: "l2", agent: "opencode", folder } as unknown as InboxLaunchRecord, { name: "Lint", login: {} });
+    if (!fresh.ok) throw new Error(fresh.text);
+    second.close();
+    const [first, next] = fake.starts().map((start) => start.pid);
+    const record = () => (JSON.parse(readFileSync(join(dataDir, "inbox", "opencode-server.json"), "utf8")).servers as { pid: number; current: boolean }[]).map((r) => [r.pid, r.current]);
+    expect(record().sort()).toEqual([[first, false], [next, true]].sort());
+
+    const third = again();
+    const state = async (session: string) => ((await third.sessions())(session) as { state?: string }).state;
+    expect([await state(old.session), await state(fresh.session)]).toEqual(["running", "running"]);
+    await third.stop(old.session);
+    await until("the old server stopped", () => !fake.alive(first!));
+    expect(fake.alive(next!)).toBe(true);
+    await until("its record gone", () => (record().length === 1 ? true : null));
+  }, 30_000);
+
+  test("a record of a server that is gone is dropped, and the next start runs a new one", async () => {
+    const { host, folder, fake, home, dataDir, again } = bareHost("opencode2");
+    cachedPlugin(home, "0.30.0", true, "1794443408253", true);
+    const made = await host.start({ id: "l1", agent: "opencode", folder } as unknown as InboxLaunchRecord, { name: "Tidy", login: {} });
+    if (!made.ok) throw new Error(made.text);
+    const first = fake.starts()[0]!.pid;
+    host.close();
+    process.kill(first, "SIGKILL"); // inbox-guard: own child (the fake opencode2)
+    await until("gone", () => !fake.alive(first));
+    const next = again();
+    const fresh = await next.start({ id: "l2", agent: "opencode", folder } as unknown as InboxLaunchRecord, { name: "Lint", login: {} });
+    if (!fresh.ok) throw new Error(fresh.text);
+    expect(fake.starts()).toHaveLength(2);
+    expect(JSON.parse(readFileSync(join(dataDir, "inbox", "opencode-server.json"), "utf8")).servers).toMatchObject([{ pid: fake.starts()[1]!.pid, current: true }]);
   }, 30_000);
 
   test("Rex chosen: the session is made with the picked model on a server that then ends, and a Rex tab runs OpenCode's own UI on it, the plugin watching that session", async () => {

@@ -29,6 +29,8 @@ import { InboxApiError, InboxHeldError, inboxApi, type OutboxView } from '../api
 import { sendReadMs } from '../apiWrite';
 import { awayThreadRead, farMachine, heldSendLine, outboxNotApplied, type HeldMark } from './farThread';
 import { machineOf } from '../inboxUrl';
+import { questionUploading } from '../questionUploads';
+import { UPLOADING_LINE } from '../sendFailure';
 import { replyKeysToRenew, type SendTarget, type SentContents } from '../sendTargets';
 import { agentName, formatCount } from '../format';
 import { HostMark, Icon } from '../icons';
@@ -639,6 +641,12 @@ export function DecisionMode(props: DecisionModeProps) {
   const sendGroups = async (keys: readonly string[]) => {
     // An Other answer still being dictated: every way to send (Send, a strip's Try again) waits for its words.
     if (otherVoice.busyNow()) return;
+    // A picture still uploading into one of these threads' cards: as the thread's Send, say so and send nothing yet.
+    const state = queueRef.current;
+    if (keys.some((key) => groupIds(state, key).some((id) => { const thread = state.cache.get(id)?.thread.id; return !!thread && questionUploading(thread); }))) {
+      setError(UPLOADING_LINE);
+      return;
+    }
     setError(null);
     const told = savesToldAway.current;
     const release = await saves.forSend();
@@ -1263,7 +1271,7 @@ function Strip(props: {
         const handled = chip.dots.filter((d) => d.state === 'done').length;
         return (
           <li key={chip.key} className="ib-dm-chip" data-on={on ? '' : undefined} data-decision-chip={chipDomKey(chip.key)} data-send={send.kind === 'words' ? send.text.toLowerCase() : send.kind}>
-            <HostMark host={chip.host} />
+            <HostMark host={chip.host} agent={chip.session} />
             {/* Scoped to one thread, the project is the same for every chip: the agent names it. */}
             <span className="ib-dm-chipname">{props.byAgent ? chip.name : chip.label}</span>
             <span className="ib-dm-dots" role="img" aria-label={`${chip.name}: ${formatCount(handled)} of ${formatCount(chip.dots.length)} answered`}>
@@ -1307,7 +1315,7 @@ function Overview({ queue, onPick }: { queue: QueueState; onPick: (id: string) =
       {chips.map((chip) => (
         <section key={chip.key} className="ib-dm-allg" aria-label={`${chip.name} · ${chip.label}`}>
           <h2>
-            <HostMark host={chip.host} />
+            <HostMark host={chip.host} agent={chip.session} />
             {chip.name} <span>· {chip.label}</span>
           </h2>
           <ul>
@@ -1375,7 +1383,7 @@ function EndScreen(props: { queue: QueueState; sends: ReadonlyMap<string, GroupS
                       : 'Nothing to send';
             return (
               <li key={chip.key} data-decision-end-row={chipDomKey(chip.key)}>
-                <HostMark host={chip.host} />
+                <HostMark host={chip.host} agent={chip.session} />
                 <span>
                   <b>{chip.name}</b> · {chip.label}
                 </span>

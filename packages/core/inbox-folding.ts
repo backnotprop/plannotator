@@ -358,9 +358,14 @@ export function sentCommentWords(records: readonly InboxAnnotationRecord[], repl
   return carried.flatMap((record) => (typeof record.annotation.text === 'string' && record.annotation.text.trim() ? [record.annotation.text] : []));
 }
 
+/** Answers on one line, "; " between them: a full stop that ends one gives way to it ("…first; Send 429"). */
+export function joinAnswers(answers: readonly string[]): string {
+  return answers.map((answer, i) => (i < answers.length - 1 ? answer.replace(/(?<![.。])[.。]$/, '') : answer)).join('; ');
+}
+
 /** The snippet as one line of text, whole: a line's title and its screen-reader label. */
 export function snippetText(snippet: FoldSnippet): string {
-  return snippet.kind === 'words' ? snippet.text : snippet.parts.map((p) => `${p.full}: ${p.answer}`).join('; ');
+  return snippet.kind === 'words' ? snippet.text : joinAnswers(snippet.parts.map((p) => `${p.full}: ${p.answer}`));
 }
 
 /**

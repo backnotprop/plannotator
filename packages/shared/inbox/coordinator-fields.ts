@@ -37,7 +37,7 @@ export const COORDINATOR_DEFAULT_SETTINGS: InboxCoordinatorSettings = Object.fre
   opens: [],
 }) as InboxCoordinatorSettings;
 
-export const COORDINATOR_ACTIVITY_KINDS: readonly InboxCoordinatorActivityKind[] = ["started", "adopted", "released", "done", "status", "flagged", "told", "woke", "summary", "note", "stopped", "restarted", "switched", "passed_up", "answered", "planned"];
+export const COORDINATOR_ACTIVITY_KINDS: readonly InboxCoordinatorActivityKind[] = ["started", "adopted", "released", "done", "status", "flagged", "told", "woke", "summary", "note", "stopped", "restarted", "closed", "switched", "passed_up", "answered", "planned"];
 
 const AGENT_RE = /^[a-z0-9][a-z0-9._-]*$/;
 // C0 and C1 controls but tab and line feed, line/paragraph separators, and the bidirectional embeddings, overrides and isolates.
@@ -58,6 +58,13 @@ export function cleanLine(value: unknown, max: number): string | null {
   const line = cut(stripControls(value).replace(/\s*\n\s*/g, " ").replace(/ {2,}/g, " ").trim(), max).trim();
   return line || null;
 }
+
+/**
+ * A summary line without the list marker an agent may write before it (`- `, `* `, `• `, `1. `, `1) `): the window
+ * draws each line with its own bullet, so the agent's would show twice. Only a marker followed by a space; the rest
+ * is the line's own words ("-5 tests" stays).
+ */
+export const withoutListMarker = (line: string): string => line.replace(/^\s*(?:[-*\u2022\u2023\u25E6\u2043]|\d{1,3}[.)])\s+/u, "");
 
 /** Lines, cleaned: blank runs fold to one blank line, each line's end space goes, cut at `maxLines` and `max` characters; null when nothing is left. */
 export function cleanLines(value: unknown, max: number, maxLines = Number.POSITIVE_INFINITY): string | null {
