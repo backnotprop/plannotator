@@ -33,7 +33,7 @@ import { askPicture } from './pictureNow';
 export { viewerImageUrl } from './fittedImage';
 import { isPhone } from './phone';
 import { codeFileReady } from './lazyParts';
-import { attachmentDrawReady } from './threadDrawReady';
+import { attachmentDrawReady, rehearseCode } from './threadDrawReady';
 
 export type StageVersion = 'current' | 'sent';
 
@@ -238,23 +238,31 @@ function drawReadyDefault(attachment: InboxAttachmentState, view: AttachmentView
  * Starts what a code file needs to draw besides its text (the code view, its language's grammar), known from its name:
  * asked for with the file instead of after it, so the pane's first code file is not empty for both waits in turn.
  */
-function startCodeDraw(attachment: InboxAttachmentState): void {
-  if (inboxViewKind(attachment.kind, attachment.name) !== 'code') return;
+function startCodeDraw(attachment: InboxAttachmentState): Promise<void> | null {
+  if (inboxViewKind(attachment.kind, attachment.name) !== 'code') return null;
   void codeFileReady();
   const highlight = (attachment.current?.size ?? attachment.size) <= CODE_HIGHLIGHT_MAX_CHARS;
-  void attachmentDrawReady('code', attachment.name, { text: '' }, highlight);
+  const ready = attachmentDrawReady('code', attachment.name, { text: '' }, highlight);
+  return highlight ? ready : null;
 }
 
 /**
- * A message shows code files: once the window is idle, what they draw with is in, so the first one opened has only
- * its text to wait for. Each grammar loads once per window; nothing when the browser asks to save data.
+ * A message shows code files: once the window is idle, what they draw with is loaded and has run once, so the first
+ * one opened has only its text to wait for. Once per language in a window; nothing when the browser asks to save data.
  */
 export function useCodeFilesWarm(attachments: readonly InboxAttachmentState[]): void {
   const code = attachments.filter((attachment) => inboxViewKind(attachment.kind, attachment.name) === 'code');
   const key = code.map((attachment) => attachment.id).join('|');
   useEffect(() => {
     if (!key || savingData()) return;
-    return whenIdle(() => code.forEach(startCodeDraw));
+    let live = true;
+    const cancel = whenIdle(() => {
+      for (const file of code) void startCodeDraw(file)?.then(() => live && rehearseCode(file.name, whenIdle));
+    });
+    return () => {
+      live = false;
+      cancel();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 }
@@ -520,7 +528,7 @@ export class FileStage {
   private startRead(key: string, attachment: InboxAttachmentState, version: StageVersion, abort: AbortController | null): TextRead {
     const generation = this.generation;
     const entry: TextRead = { promise: Promise.resolve(null as unknown as AttachmentView), abort, claimed: abort === null, wake: null };
-    if (entry.claimed) startCodeDraw(attachment);
+    if (entry.claimed) void startCodeDraw(attachment);
     const promise = this.deps.read(attachment, version, abort?.signal).then(async (view) => {
       // Read ahead: what its draw needs is worked out in idle time too, never in the way of a click (unless the
       // person has stepped to it and the pane waits on it).
