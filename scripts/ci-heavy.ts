@@ -29,7 +29,7 @@
  * the commit is still going, it waits for it (HEAVY_GATE_WAIT_MINUTES, 60 by
  * default) instead of failing at once. Without one it also passes on its
  * second rule: a red full run on an earlier commit, a test-only diff since,
- * and the failed jobs' suites re-run green on this commit
+ * and the failed jobs' one suite re-run green on this commit
  * (scripts/release-gate-rerun.ts).
  *
  * scripts/ci-heavy.test.ts checks both decisions.
@@ -300,22 +300,39 @@ function gateSha(): string {
 
 const repoRoot = join(import.meta.dir, '..');
 
-/** The second rule's reads, from the API and the checkout of the tagged commit (fetched in full). */
-function gateReads(jobsOf: (id: number) => Job[]): import('./release-gate-rerun').Reads {
+/**
+ * The gate's reads, from the API (`runs` lists heavy runs for a query) and the
+ * checkout of the tagged commit in `cwd` (fetched in full). A commit's runs are
+ * one page of 100: a full page throws rather than hide a run. Main's runs are
+ * read up to 3 pages back.
+ */
+export function gateReads(jobsOf: (id: number) => Job[], runs: (query: string) => Run[] = heavyRuns, cwd = repoRoot): import('./release-gate-rerun').Reads {
   const run = (args: string[], ok: number[]) => {
-    const r = Bun.spawnSync(args, { cwd: repoRoot, stdin: 'ignore' });
+    const r = Bun.spawnSync(args, { cwd, stdin: 'ignore' });
     if (!ok.includes(r.exitCode)) throw new Error(`${args.slice(0, 2).join(' ')}: ${r.stderr.toString().trim().split('\n')[0] || `exit ${r.exitCode}`}`);
     return { code: r.exitCode, out: r.stdout.toString() };
   };
   return {
-    runsOn: (sha) => heavyRuns(`head_sha=${sha}&per_page=50`),
-    mainRuns: () => heavyRuns('branch=main&per_page=100'),
+    runsOn: (sha) => {
+      const all = runs(`head_sha=${sha}&per_page=100`);
+      if (all.length >= 100) throw new Error(`${sha.slice(0, 9)} has 100 or more heavy runs, more than one page`);
+      return all;
+    },
+    mainRuns: () => {
+      const all: Run[] = [];
+      for (let n = 1; n <= 3; n++) {
+        const page = runs(`branch=main&per_page=100&page=${n}`);
+        all.push(...page);
+        if (page.length < 100) break;
+      }
+      return all;
+    },
     jobsOf,
     isAncestor: (a, b) => run(['git', 'merge-base', '--is-ancestor', a, b], [0, 1]).code === 0,
     changedFiles: (a, b) => run(['git', 'diff', '--name-only', '--no-renames', '-z', a, b], [0]).out.split('\0').filter(Boolean),
     referrers: (needle) => {
       const files = run(['git', 'grep', '-l', '-I', '-z', '-F', '-e', needle], [0, 1]).out.split('\0').filter(Boolean);
-      return files.map((file) => ({ file, text: readFileSync(join(repoRoot, file), 'utf8') }));
+      return files.map((file) => ({ file, text: readFileSync(join(cwd, file), 'utf8') }));
     },
   };
 }
@@ -332,19 +349,20 @@ async function gate(): Promise<number> {
     let second: ReturnType<typeof rerunVerdict>;
     try {
       const jobsOf = jobsFetcher();
-      verdict = gateVerdict(heavyRuns(`head_sha=${sha}&per_page=50`), sha, jobsOf, tag);
+      const reads = gateReads(jobsOf);
+      verdict = gateVerdict(reads.runsOn(sha), sha, jobsOf, tag);
       if ('green' in verdict) {
         write([`Heavy run ${verdict.green.id} (${verdict.green.event} on ${verdict.green.head_branch}) passed on ${sha.slice(0, 9)}: the release may publish.`]);
         return 0;
       }
-      second = rerunVerdict(sha, suitesOf(heavyYaml()), gateReads(jobsOf), process.env.GITHUB_REPOSITORY ?? '', tag);
+      second = rerunVerdict(sha, suitesOf(heavyYaml()), reads, process.env.GITHUB_REPOSITORY ?? '', tag);
     } catch (e) {
       write([`The heavy runs could not be read (${(e as Error).message}): the release does not publish. Re-run this job.`]);
       return 1;
     }
     if (second.ok) {
       write([
-        `No full heavy run passed on ${sha.slice(0, 9)}, but heavy run ${second.base.id} on ${second.base.head_sha.slice(0, 9)} failed only in ${second.failed.join(', ')}, every change since is a test file, and heavy run ${second.proof.id} re-ran their suites green on ${sha.slice(0, 9)}: the release may publish.`,
+        `No full heavy run passed on ${sha.slice(0, 9)}, but heavy run ${second.base.id} on ${second.base.head_sha.slice(0, 9)} failed only in ${second.failed.join(', ')}, every change since is a test file, and heavy run ${second.proof.id} re-ran their suite green on ${sha.slice(0, 9)}: the release may publish.`,
       ]);
       return 0;
     }
@@ -364,7 +382,7 @@ async function gate(): Promise<number> {
         ? []
         : [
             '',
-            `Start a full heavy run on the tag (\`gh workflow run heavy.yml --ref ${ref}\`), or, when an earlier full run failed only in some jobs and every change since is a test file, re-run only their suites (\`gh workflow run heavy.yml --ref ${ref} -f lanes="<the failed jobs, comma-separated>"\`). When it has passed, choose "Re-run failed jobs" on this release run.`,
+            `Start a full heavy run on the tag (\`gh workflow run heavy.yml --ref ${ref}\`), or, when an earlier full run failed only in jobs of one suite and every change since is a test file, re-run only that suite (\`gh workflow run heavy.yml --ref ${ref} -f lanes="<the failed jobs, comma-separated>"\`). When it has passed, choose "Re-run failed jobs" on this release run.`,
           ]),
     ]);
     return 1;

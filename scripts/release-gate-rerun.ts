@@ -1,23 +1,25 @@
 /**
  * The release gate's second rule (scripts/ci-heavy.ts gate): a red full heavy
  * run, fixed by a commit that changes only test files, is proven by re-running
- * the suites of its failed jobs, not the whole run. The owner, 2026-12-14
- * (Inbox): "Yes — re-run only the failed lane when the fix is test files only".
+ * the one suite of its failed jobs, not the whole run. The owner was asked on
+ * 2026-12-14 (Inbox) "When a full run fails in one lane and the fix touches
+ * only test files, may I re-run just that lane and release?" and answered "Yes".
  *
  * The tagged commit T passes when ALL of these hold:
- *  - Base: exactly one commit X, a proper ancestor of T whose diff to T is test
- *    files only (`isTestOnlyPath`, and no code imports them), has heavy runs on
- *    main. Its newest full run that finished (its summary job concluded) is red
- *    only in failed jobs (failure or timed_out) inside suites, the summary job
- *    failing with them. Any other job cancelled, skipped unexpectedly or not
- *    finished, a partial run, or a run still going on X refuses.
- *  - Proof: a finished heavy run on T (on main or dispatched on the tag) in
- *    which no job failed or was cancelled, and every job X ran in each suite
- *    that had a failed job passed again. A partial run (heavy.yml's `lanes`
- *    input) does this by re-running those whole suites. A job that failed in
- *    any heavy run on T (its latest attempt) refuses: re-run its failed jobs.
- *  - X's runs: the newest full run that finished counts (as "Re-run failed
- *    jobs" makes a flaky red run green), and only runs on main.
+ *  - T's runs: no heavy run on T (on main, or dispatched on the tag) is still
+ *    going (the gate waits, as for a full run), and none has a failed,
+ *    timed-out or cancelled job in its latest attempt.
+ *  - Base: X is the nearest proper ancestor of T among the commits with a
+ *    finished full heavy run on main (its summary job concluded; a partial or
+ *    skipped run never makes one). The diff X..T is not empty and holds test
+ *    files only (`isTestOnlyPath`) that no code reaches by import
+ *    (`importer`, `runtimeTestImports`). X's newest finished full run is red
+ *    only in failed jobs (failure or timed_out) inside ONE suite, its summary
+ *    job failing with them. Any other job cancelled, skipped unexpectedly or
+ *    not finished, a second failed suite, or a run still going on X refuses.
+ *  - Proof: a finished heavy run on T passed every job X ran in that suite. A
+ *    partial run (heavy.yml's `lanes` input) does this by re-running the whole
+ *    suite.
  *
  * Runs are matched by GitHub's facts only: workflow file path, repository,
  * event, branch or tag, exact head SHA, and job names and conclusions. A
@@ -32,40 +34,72 @@ const HEAVY_EVENTS = ['schedule', 'workflow_dispatch'];
  * Test files, for the release gate: `*.test.ts`, `*.test.tsx`, `*.spec.ts`
  * anywhere, and everything under `tests/` (helpers, fixtures, the lane lists).
  * Never anything under `.github/` or `scripts/`, a package manifest, lockfile,
- * tsconfig, bunfig or `*.config.*` file. A path that matches still counts only
- * when no code outside the tests imports it (`importers`).
+ * tsconfig, bunfig or `*.config.*` file, nor `tests/e2e/quarantine.json` (it
+ * hides failing specs). A path that matches still counts only when no code
+ * outside the tests imports it (`importer`).
  */
 export function isTestOnlyPath(path: string): boolean {
-  if (path.startsWith('.github/') || path.startsWith('scripts/')) return false;
+  if (path.startsWith('.github/') || path.startsWith('scripts/') || path === 'tests/e2e/quarantine.json') return false;
   const base = path.slice(path.lastIndexOf('/') + 1);
   if (/^(package\.json|bun\.lockb?|bunfig\.toml|tsconfig.*\.json)$/.test(base) || /\.config\.[cm]?[jt]sx?$/.test(base)) return false;
   return /\.(test\.tsx?|spec\.ts)$/.test(base) || path.startsWith('tests/');
 }
 
-/** A path's file name without its last extension: what an import of it ends in. */
-export function stemOf(path: string): string {
-  const base = path.slice(path.lastIndexOf('/') + 1);
-  return base.includes('.') ? base.slice(0, base.lastIndexOf('.')) : base;
+/** What an import of `path` ends in: its file name without the last extension, and for an index file its folder's name too. */
+export function stemsOf(path: string): string[] {
+  const parts = path.split('/');
+  const base = parts[parts.length - 1]!;
+  const stem = base.includes('.') ? base.slice(0, base.lastIndexOf('.')) : base;
+  return stem === 'index' && parts.length > 1 ? [stem, parts[parts.length - 2]!] : [stem];
 }
 
+export type Referrer = { file: string; text: string };
+const CODE = /\.[cm]?[jt]sx?$/;
+/** Tests (any test file, those in scripts/ too, the quarantine list), Markdown and CI (workflows, scripts/ci-*, this file): they may name a test file. */
+const mayName = (file: string) =>
+  isTestOnlyPath(file) || /\.(test\.tsx?|spec\.ts|mdx?)$/.test(file) || file === 'tests/e2e/quarantine.json' || file.startsWith('.github/workflows/') || file.startsWith('scripts/ci-') || file === 'scripts/release-gate-rerun.ts';
+/** A quoted import specifier ending in `stem` (with an extension or a trailing slash). */
+const specifier = (stem: string) => new RegExp(`['"\`](?:[^'"\`\\n]*/)?${stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\.\\w+|/)?['"\`]`);
+
 /**
- * The files that make `path` more than a test file: `referrers` are the
- * tracked files whose text holds its stem. Tests (any test file, those in
- * scripts/ too), Markdown and CI (workflows, scripts/ci-*) may name it; code
- * elsewhere may not import it (a quoted
- * specifier ending in that name); any other file (configs, manifests, data)
- * may not name it at all.
+ * The first file found that makes `path` more than a test file, or null.
+ * Code outside the tests may not import it, directly or through code under
+ * tests/ that imports it (a quoted specifier ending in a stem, `stemsOf`); any
+ * other file (configs, manifests, data) may not name it at all; tests,
+ * Markdown and CI may. `grep(needle)` gives the tracked files whose text holds
+ * `needle`.
  */
-export function importers(path: string, referrers: { file: string; text: string }[]): string[] {
-  const stem = stemOf(path);
-  const esc = stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const specifier = new RegExp(`['"\`](?:[^'"\`\\n]*/)?${esc}(?:\\.\\w+)?['"\`]`);
-  return referrers
-    .filter(({ file, text }) => {
-      if (file === path || isTestOnlyPath(file) || /\.(test\.tsx?|spec\.ts|mdx?)$/.test(file) || file.startsWith('.github/workflows/') || file.startsWith('scripts/ci-')) return false;
-      return /\.[cm]?[jt]sx?$/.test(file) ? specifier.test(text) : text.includes(stem);
-    })
-    .map(({ file }) => file);
+export function importer(path: string, grep: (needle: string) => Referrer[]): string | null {
+  const reached = [path];
+  for (let i = 0; i < reached.length; i++) {
+    for (const stem of stemsOf(reached[i]!)) {
+      const spec = specifier(stem);
+      for (const { file, text } of grep(stem)) {
+        if (reached.includes(file)) continue;
+        if (file.startsWith('tests/') && isTestOnlyPath(file)) {
+          if (CODE.test(file) && spec.test(text)) reached.push(file);
+        } else if (!mayName(file) && (CODE.test(file) ? spec.test(text) : text.includes(stem))) return file;
+      }
+    }
+  }
+  return null;
+}
+
+/** A dynamic import or require whose argument is not one plain string. */
+const DYNAMIC = /(?<![\w$.])(?:import|require)\s*\((?!\s*(?:'[^'\n]*'|"[^"\n]*"|`[^`$\n]*`)\s*[,)])/;
+/** A string that names the tests/ folder or a path in it. */
+const NAMES_TESTS = /['"`](?:[^'"`\n]*\/)?tests(?:\/|['"`])/;
+
+/**
+ * Code outside the tests that imports a path it builds at run time (a template
+ * string, a variable) and names tests/, comment lines left out: it may load
+ * any file there, so no change under tests/ is test-only while one exists.
+ */
+export function runtimeTestImports(grep: (needle: string) => Referrer[]): string[] {
+  const files = new Map<string, string>();
+  for (const needle of ['import(', 'require(']) for (const { file, text } of grep(needle)) files.set(file, text);
+  const code = (text: string) => text.split('\n').filter((line) => !/^\s*(\/\/|\/\*|\*)/.test(line)).join('\n');
+  return [...files].filter(([file, text]) => CODE.test(file) && !mayName(file) && DYNAMIC.test(code(text)) && NAMES_TESTS.test(code(text))).map(([file]) => file);
 }
 
 export type Suite = { id: string; name: string };
@@ -80,9 +114,9 @@ const suiteOfJob = (name: string, suites: Suite[]) => suites.find((s) => name ==
 
 /** What the gate reads; each may throw, which refuses. */
 export interface Reads {
-  /** Heavy runs whose head SHA is `sha` (the API's head_sha filter). */
+  /** Every heavy run whose head SHA is `sha` (the API's head_sha filter); throws rather than return part of them. */
   runsOn(sha: string): Run[];
-  /** Recent heavy runs on main, newest first. */
+  /** Recent heavy runs on main, newest first (several pages). */
   mainRuns(): Run[];
   /** A run's jobs, latest attempt. */
   jobsOf(id: number): Job[];
@@ -90,7 +124,7 @@ export interface Reads {
   /** `git diff --name-only --no-renames from to`. */
   changedFiles(from: string, to: string): string[];
   /** The tracked files at the tagged commit whose text holds `needle`, with their text. */
-  referrers(needle: string): { file: string; text: string }[];
+  referrers(needle: string): Referrer[];
 }
 
 export type Rerun = { ok: true; base: Run; failed: string[]; proof: Run } | { ok: false; why: string; going?: Run };
@@ -100,8 +134,10 @@ const heavyRun = (run: Run, repo: string) =>
 const onMain = (run: Run) => run.head_branch === 'main';
 const onGateRef = (run: Run, tag?: string) => onMain(run) || (!!tag && run.head_branch === tag && run.event === 'workflow_dispatch');
 const short = (sha: string) => sha.slice(0, 9);
+/** A full run whose summary job concluded (a partial run's pick job ran; a skipped scheduled run's summary skipped). */
+const finishedFull = (jobs: Job[]) => !isPartial(jobs) && jobs.some((job) => job.name === HEAVY_GATE && (job.conclusion === 'success' || job.conclusion === 'failure'));
 
-/** The red full run on the base commit `x`: its failed suite jobs, or why it does not qualify. */
+/** The red full run on the base commit `x`: its failed jobs, all in one suite, or why it does not qualify. */
 function baseShape(run: Run, jobs: Job[], suites: Suite[]): { failed: string[] } | { why: string } {
   if (isPartial(jobs)) return { why: `heavy run ${run.id} on ${short(run.head_sha)} was a partial run` };
   const failed: string[] = [];
@@ -119,10 +155,12 @@ function baseShape(run: Run, jobs: Job[], suites: Suite[]): { failed: string[] }
   if (missing.length) return { why: `heavy run ${run.id} on ${short(run.head_sha)} has no job of ${missing.map((s) => s.name).join(', ')}` };
   if (odd.length) return { why: `heavy run ${run.id} on ${short(run.head_sha)} is not red only in failed jobs: ${odd.join(', ')}` };
   if (!failed.length) return { why: `heavy run ${run.id} on ${short(run.head_sha)} has no failed job` };
+  const red = [...new Set(failed.map((name) => suiteOfJob(name, suites)!.name))];
+  if (red.length > 1) return { why: `heavy run ${run.id} on ${short(run.head_sha)} failed in more than one suite (${red.join(', ')}): run the full heavy run` };
   return { failed };
 }
 
-/** Whether `run` on T re-ran every job the base ran in each suite of `failed`, with no job failed or cancelled; or why not. */
+/** Whether `run` on T re-ran every job the base ran in the suite of `failed`, with no job failed or cancelled; or why not. */
 function proofShape(run: Run, jobs: Job[], baseJobs: Job[], failed: string[], suites: Suite[]): string | null {
   const bad = jobs.filter((job) => job.conclusion !== 'success' && job.conclusion !== 'skipped');
   if (bad.length) return `heavy run ${run.id} on the tagged commit has ${bad.map((job) => `${job.name} (${job.conclusion ?? job.status})`).join(', ')}`;
@@ -147,56 +185,65 @@ export function rerunVerdict(t: string, suites: Suite[], reads: Reads, repo: str
 }
 
 function verdict(t: string, suites: Suite[], reads: Reads, repo: string, tag?: string): Rerun {
+  // Every heavy run on T counts: one still going is waited for, and a failed,
+  // timed-out or cancelled job in any (its latest attempt) outweighs a green re-run.
+  const onT = reads.runsOn(t).filter((run) => run.head_sha === t && heavyRun(run, repo) && onGateRef(run, tag)).sort((a, b) => b.id - a.id);
+  const going = onT.find((run) => run.status !== 'completed');
+  if (going) return { ok: false, why: `heavy run ${going.id} on the tagged commit is still going`, going };
+  for (const run of onT) {
+    const red = reads.jobsOf(run.id).filter((job) => job.conclusion === 'failure' || job.conclusion === 'timed_out' || job.conclusion === 'cancelled');
+    if (red.length) return { ok: false, why: `heavy run ${run.id} on the tagged commit has ${red.map((job) => `${job.name} (${job.conclusion})`).join(', ')}` };
+  }
+
+  // X: the nearest earlier commit on main with a finished full heavy run. Runs
+  // on main follow main forward, so the commit of the newest such run is it,
+  // provided every commit with only older runs is its ancestor.
   const byCommit = new Map<string, Run[]>();
   for (const run of reads.mainRuns()) {
-    if (!heavyRun(run, repo) || !onMain(run) || run.head_sha === t) continue;
-    byCommit.set(run.head_sha, [...(byCommit.get(run.head_sha) ?? []), run]);
+    if (heavyRun(run, repo) && onMain(run) && run.head_sha !== t) byCommit.set(run.head_sha, [...(byCommit.get(run.head_sha) ?? []), run]);
   }
-  const bases: string[] = [];
-  let nearest: string | null = null;
-  for (const sha of byCommit.keys()) {
-    if (!reads.isAncestor(sha, t)) continue;
-    const changed = reads.changedFiles(sha, t);
-    let notTest = changed.filter((path) => !isTestOnlyPath(path));
-    // Only a diff of test paths alone is searched for code that imports them.
-    if (!notTest.length) {
-      notTest = changed.flatMap((path) => {
-        const by = importers(path, reads.referrers(stemOf(path)));
-        return by.length ? [`${path} (imported or named by ${by.slice(0, 3).join(', ')})`] : [];
-      });
-    }
-    if (changed.length && !notTest.length) bases.push(sha);
-    else nearest ??= `${short(sha)} differs in ${notTest.length ? notTest.slice(0, 5).join(', ') : 'nothing'}`;
+  const newest = (sha: string) => Math.max(...byCommit.get(sha)!.map((run) => run.id));
+  const commits = [...byCommit.keys()].sort((a, b) => newest(b) - newest(a)).filter((sha) => reads.isAncestor(sha, t));
+  const full = (run: Run) => run.status === 'completed' && finishedFull(reads.jobsOf(run.id));
+  const at = commits.findIndex((sha) => byCommit.get(sha)!.some(full));
+  if (at < 0) return { ok: false, why: 'no earlier commit on main has a finished full heavy run' };
+  const x = commits[at]!;
+  const off = commits.slice(at + 1).find((sha) => !reads.isAncestor(sha, x));
+  if (off) return { ok: false, why: `${short(off)} has older heavy runs on main but is not an ancestor of ${short(x)}: run the full heavy run` };
+
+  const changed = reads.changedFiles(x, t);
+  let notTest = changed.filter((path) => !isTestOnlyPath(path));
+  // Only a diff of test paths alone is searched for code that reaches them.
+  if (!notTest.length) {
+    const cache = new Map<string, Referrer[]>();
+    const grep = (needle: string) => cache.get(needle) ?? cache.set(needle, reads.referrers(needle)).get(needle)!;
+    notTest = changed.flatMap((path) => {
+      const by = importer(path, grep);
+      return by ? [`${path} (imported or named by ${by})`] : [];
+    });
+    const runtime = !notTest.length && changed.some((path) => path.startsWith('tests/')) ? runtimeTestImports(grep) : [];
+    if (runtime.length) notTest = [`tests/ (${runtime.slice(0, 3).join(', ')} import a path built at run time and name tests/)`];
   }
-  if (bases.length > 1) return { ok: false, why: `more than one earlier commit differs from the tagged commit only in test files and has heavy runs (${bases.map(short).join(', ')}): run the whole heavy run on it` };
-  if (!bases.length) return { ok: false, why: `no earlier commit with a heavy run on main differs from the tagged commit only in test files${nearest ? ` (the newest: ${nearest})` : ''}` };
-  const x = bases[0]!;
+  if (!changed.length || notTest.length) {
+    return { ok: false, why: `the nearest earlier commit with a finished full heavy run on main, ${short(x)}, ${changed.length ? `differs from the tagged commit in ${notTest.slice(0, 5).join(', ')}` : 'has the same files as the tagged commit'}` };
+  }
+
   const runs = byCommit.get(x)!;
-  const going = runs.find((run) => run.status !== 'completed');
-  if (going) return { ok: false, why: `heavy run ${going.id} on ${short(x)} is still going` };
-  const ran = runs.filter((run) => reads.jobsOf(run.id).some((job) => job.name === HEAVY_GATE && (job.conclusion === 'success' || job.conclusion === 'failure')));
-  const base = ran.filter((run) => !isPartial(reads.jobsOf(run.id))).sort((a, b) => b.id - a.id)[0];
-  if (!base) return { ok: false, why: `no full heavy run finished on ${short(x)}` };
+  const goingX = runs.find((run) => run.status !== 'completed');
+  if (goingX) return { ok: false, why: `heavy run ${goingX.id} on ${short(x)} is still going` };
+  const base = runs.filter(full).sort((a, b) => b.id - a.id)[0]!;
   const baseJobs = reads.jobsOf(base.id);
   const shape = baseShape(base, baseJobs, suites);
   if ('why' in shape) return { ok: false, why: shape.why };
-  const onT = reads.runsOn(t).filter((run) => run.head_sha === t && heavyRun(run, repo) && onGateRef(run, tag)).sort((a, b) => b.id - a.id);
-  const done = onT.filter((r) => r.status === 'completed');
-  // A job that failed on the tagged commit in any run (its latest attempt) outweighs a green re-run.
-  for (const run of done) {
-    const red = reads.jobsOf(run.id).filter((job) => job.conclusion === 'failure' || job.conclusion === 'timed_out');
-    if (red.length) return { ok: false, why: `heavy run ${run.id} on the tagged commit failed in ${red.map((job) => job.name).join(', ')}` };
-  }
+
   const reasons: string[] = [];
-  for (const run of done) {
+  for (const run of onT) {
     const why = proofShape(run, reads.jobsOf(run.id), baseJobs, shape.failed, suites);
     if (!why) return { ok: true, base, failed: shape.failed, proof: run };
     reasons.push(why);
   }
-  const need = [...new Set(shape.failed.map((name) => suiteOfJob(name, suites)!.name))];
-  const why = `heavy run ${base.id} on ${short(x)} failed only in ${shape.failed.join(', ')}, and no heavy run on the tagged commit re-ran ${need.join(', ')} green${reasons.length ? ` (${reasons[0]})` : ''}`;
-  const stillGoing = onT.find((run) => run.status !== 'completed');
-  return stillGoing ? { ok: false, why, going: stillGoing } : { ok: false, why };
+  const suite = suiteOfJob(shape.failed[0]!, suites)!.name;
+  return { ok: false, why: `heavy run ${base.id} on ${short(x)} failed only in ${shape.failed.join(', ')}, and no heavy run on the tagged commit re-ran ${suite} green${reasons.length ? ` (${reasons[0]})` : ''}` };
 }
 
 /** The `lanes` input of a partial heavy run: the suites (heavy.yml job ids) of the named jobs, or the names that match no suite. */

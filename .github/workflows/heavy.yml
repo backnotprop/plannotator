@@ -25,9 +25,10 @@ name: Heavy
 #  - A release (release.yml, heavy-gate) refuses to attest, release or publish
 #    unless a heavy run passed on the tagged commit: on main, or dispatched on
 #    the tag itself. Or, when a full run on an earlier commit failed only in
-#    some jobs and every change since is a test file, a partial run on the
-#    tagged commit re-ran those jobs' suites green (the owner, 2026-12-14:
-#    "re-run only the failed lane when the fix is test files only";
+#    jobs of one suite and every change since is a test file, a partial run
+#    on the tagged commit re-ran that suite green (the owner, asked on
+#    2026-12-14 "When a full run fails in one lane and the fix touches only
+#    test files, may I re-run just that lane and release?", answered "Yes";
 #    scripts/release-gate-rerun.ts).
 #
 # The heavy-ci job is the one check to read. When a suite fails it fails, and

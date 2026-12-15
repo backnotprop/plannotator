@@ -37,7 +37,7 @@ const HEAVY_ONLY = CALLED.filter((f) => f !== 'test.yml').concat('e2e-slice.yml'
 /** The light tier: every PR and every push to main. */
 const LIGHT = ['test.yml', 'security.yml'];
 
-type Job = { name?: string; if?: string; needs?: string | string[]; uses?: string; permissions?: Record<string, string>; outputs?: Record<string, string>; steps?: { name?: string; if?: string; run?: string; env?: Record<string, string> }[] };
+type Job = { name?: string; if?: string; needs?: string | string[]; uses?: string; permissions?: Record<string, string>; outputs?: Record<string, string>; steps?: { name?: string; if?: string; run?: string; uses?: string; with?: Record<string, unknown>; env?: Record<string, string> }[] };
 type Workflow = {
   on: {
     pull_request?: { types?: string[]; paths?: string[] } | null;
@@ -310,6 +310,8 @@ describe('CI tiers', () => {
     expect(gate.if).toBe(jobs['release-eligibility']!.if);
     expect(gate.steps?.some((step) => step.run?.trim() === 'bun run scripts/ci-heavy.ts gate')).toBe(true);
     expect(gate.permissions).toEqual({ contents: 'read', actions: 'read' });
+    const checkout = gate.steps?.find((step) => step.uses?.startsWith('actions/checkout@'));
+    expect(checkout?.with?.['fetch-depth'], 'the test-only fix rule diffs the tag against an earlier commit: it needs main\'s history').toBe(0);
     for (const id of ['attest', 'npm-publish']) expect(needsOf(jobs[id]!), id).toContain('heavy-gate');
     expect(needsOf(jobs.release!)).toContain('attest');
   });
