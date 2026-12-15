@@ -72,17 +72,21 @@ export function CoordinatorTabs({ coordinator, lines, host, target, show, compac
     return () => observer.disconnect();
   }, [onCompact]);
 
-  // The chat's viewer is a sibling of the chat, placed over the panels by these.
+  // Only the chat file viewer needs dock coordinates. Each property inherits down
+  // the whole transcript, so read all the geometry before writing any of them.
   useLayoutEffect(() => {
+    if (!chatOpen) return;
     const strip = nav.current;
     const box = dock.current;
     const main = box?.parentElement;
     if (!strip || !box || !main || typeof ResizeObserver === 'undefined') return;
     const measure = () => {
-      main.style.setProperty('--co-file-top', `${box.offsetTop + strip.offsetHeight}px`);
-      main.style.setProperty('--co-file-left', `${box.offsetLeft}px`);
-      main.style.setProperty('--co-file-w', `${box.offsetWidth}px`);
-      main.style.setProperty('--co-file-h', `${Math.max(0, box.offsetHeight - strip.offsetHeight)}px`);
+      const { offsetTop, offsetLeft, offsetWidth, offsetHeight } = box;
+      const header = strip.offsetHeight;
+      main.style.setProperty('--co-file-top', `${offsetTop + header}px`);
+      main.style.setProperty('--co-file-left', `${offsetLeft}px`);
+      main.style.setProperty('--co-file-w', `${offsetWidth}px`);
+      main.style.setProperty('--co-file-h', `${Math.max(0, offsetHeight - header)}px`);
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -93,7 +97,7 @@ export function CoordinatorTabs({ coordinator, lines, host, target, show, compac
       observer.disconnect();
       for (const name of ['--co-file-top', '--co-file-left', '--co-file-w', '--co-file-h']) main.style.removeProperty(name);
     };
-  }, []);
+  }, [chatOpen]);
 
   useLayoutEffect(() => {
     const held = new Set(heldEntries(coordinator).map((e) => e.thread_id));

@@ -74,6 +74,7 @@ function account(row: unknown): InboxAccount | null {
     // A linked machine's folder-per-account read names the plan (inbox-claude-usage.ts).
     ...(word(row.plan) ? { plan: word(row.plan) } : {}),
     ...(typeof row.id === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(row.id) ? { id: row.id } : {}),
+    ...(usageStatus !== "api_key" && typeof row.login === "string" && /^[0-9a-f]{16}$/.test(row.login) ? { login: row.login } : {}),
   };
 }
 

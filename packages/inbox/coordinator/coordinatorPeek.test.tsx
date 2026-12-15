@@ -458,3 +458,24 @@ test.skipIf(!hasDom)("an agent in Conductor has Conductor's badge on its icon, a
   expect(said).toEqual([[null, 'In Conductor', 'Claude Code'], ["on Romulus's Mac mini", 'In Conductor', 'Claude Code']]);
   expect(rowButton(far.id)!.title).toContain("Claude Code in Conductor · Romulus's Mac mini");
 });
+
+test.skipIf(!hasDom)('a Conductor cloud location takes precedence over the app and replaces the computer name', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const line: CoordinatorLine = { ...LEDGER, machine: 'Studio', thread: { ...LEDGER.thread, agent: { ...LEDGER.thread.agent!, inConductor: true, cloud: 'conductor' } } };
+  await render(<CoordinatorList coordinator={coordinator()} lines={linesOf([line])} onOpen={() => {}} />);
+  const button = rowButton(line.id)!;
+  expect([...button.querySelectorAll('.ib-place-mark')].map((badge) => badge.getAttribute('aria-label'))).toEqual(['On Conductor']);
+  expect(button.querySelector('[data-agent-place]')).toBeNull();
+  expect(button.title).toContain('On Conductor');
+});
+
+test.skipIf(!hasDom)('a launched worker on a linked computer keeps the same name and tooltip with its boat icon', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const here = { ...LEDGER, machine: 'Studio' };
+  const away: CoordinatorLine = { ...here, id: 'msg_away', thread: { ...here.thread, agent: { ...here.thread.agent!, cloud: 'boat', boatLaunch: true } } };
+  await render(<CoordinatorList coordinator={coordinator()} lines={linesOf([here, away])} onOpen={() => {}} />);
+  const [plain, boat] = host!.querySelectorAll<HTMLElement>('[data-co-row]');
+  expect(boat!.textContent).toBe(plain!.textContent);
+  expect(boat!.title).toBe(plain!.title);
+  expect(boat!.querySelectorAll('[aria-label="On boat"]')).toHaveLength(1);
+});

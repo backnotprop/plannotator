@@ -25,6 +25,7 @@ export interface CoordinatorLine {
   machine: string | null;
   /** That computer's id, also when its name is not known. */
   machineId?: string | null;
+  /** That computer cannot be reached now. */
   machineAway?: boolean;
 }
 
@@ -66,7 +67,8 @@ type LinesFrom = Omit<Parameters<typeof gridThreads>[0], 'rows' | 'seenOf' | 'ou
 };
 
 /** What its lines are worked out from: nothing else of the coordinator (its Tot, its summary, its pass) works them out again. */
-type LinesOwner = Pick<InboxCoordinator, 'managed' | 'stopped_threads' | 'failed_threads'>;
+/** `says_now` is never left out: without it a question nobody brought up puts its thread under Needs you. */
+type LinesOwner = InboxCoordinator | (Pick<InboxCoordinator, 'managed' | 'stopped_threads' | 'failed_threads'> & { says_now: InboxCoordinator['says_now'] });
 
 /**
  * The other computer a row's agent runs on, by name and id; null for this one. The agent's own, when it works from another
@@ -102,6 +104,7 @@ export function coordinatorLinesOf(coordinator: LinesOwner, from: LinesFrom, now
     const place = coordinatorPlaceOf(thread, now, {
       done: !!entry.done_at,
       current: row.run === 'starting' || (!!thread.agent && current.get(thread.agent.key)?.id === thread.id),
+      unasked: coordinator.says_now === true && !entry.passed_up?.some((p) => p.now?.state === 'waiting'),
       stopped: coordinator.stopped_threads?.includes(entry.thread_id) === true,
       failed: coordinator.failed_threads?.includes(entry.thread_id) === true,
     });
@@ -158,11 +161,11 @@ export function useCoordinatorLines(coordinator: InboxCoordinator | null): Coord
   const snoozed = list?.snoozed;
   const outside = list?.coordinator_rows;
   const machines = useMemo(() => machinesModel(list?.machines), [list?.machines]);
-  const { managed, stopped_threads, failed_threads } = coordinator ?? {};
+  const { managed, stopped_threads, failed_threads, says_now } = coordinator ?? {};
   return useMemo(() => {
     const held = managed ? heldEntries({ managed }).length > 0 : false;
     if (!managed || !sections || !held) return { lines: [], groups: [], byId: new Map(), pending: held };
-    const lines = coordinatorLinesOf({ managed, stopped_threads, failed_threads }, { sections, groups, machines, labels, snoozed, coordinator_rows: outside }, now);
+    const lines = coordinatorLinesOf({ managed, stopped_threads, failed_threads, says_now }, { sections, groups, machines, labels, snoozed, coordinator_rows: outside }, now);
     return { lines, groups: panelGroups(lines), byId: new Map(lines.map((l) => [l.id, l])) };
-  }, [managed, stopped_threads, failed_threads, sections, groups, machines, labels, snoozed, outside, now]);
+  }, [managed, stopped_threads, failed_threads, says_now, sections, groups, machines, labels, snoozed, outside, now]);
 }

@@ -128,7 +128,7 @@ test('running places count distinct agents across threads, with one boat for a t
     session_ended: id === 'gone',
   }));
   const managed = rows.map(({ thread_id }) => ({ ...coordinator.managed[0]!, thread_id, done_at: thread_id === 'finished' ? at(6) : undefined }));
-  const lines = coordinatorLinesOf({ managed }, {
+  const lines = coordinatorLinesOf({ managed, says_now: undefined }, {
     sections: [{ id: 'quiet', threads: rows }] as InboxListSection[], machines, labels: {},
     groups: [{ machine: 'studio', agents: agents.filter((a) => a.id !== 'linked') }, { machine: 'mini', agents: agents.filter((a) => a.id === 'linked') }] as unknown as InboxAgentsGroup[],
   }, NOW);
@@ -148,7 +148,7 @@ test('a linked computer can go offline without taking its cloud workers offline'
   }));
   const threads = agents.map(({ session }) => row(session, { machine: 'mini', addressee: { host: 'codex', session } }));
   const managed = threads.map(({ thread_id }) => ({ ...coordinator.managed[0]!, thread_id }));
-  const lines = coordinatorLinesOf({ managed }, {
+  const lines = coordinatorLinesOf({ managed, says_now: undefined }, {
     sections: [{ id: 'quiet', threads }] as InboxListSection[], machines, labels: {},
     groups: [{ machine: 'mini', agents }] as unknown as InboxAgentsGroup[],
   }, NOW);

@@ -123,6 +123,18 @@ describe("a linked machine's launches the windows show", () => {
     w.windows.stop();
   });
 
+  test("a tab's report that arrives before its stream still counts as its last word: an older close closes nothing", () => {
+    const w = world();
+    const old = next();
+    w.show("tab-three-003", [A]);
+    expect(w.sets()).toEqual([]);
+    w.open("tab-three-003");
+    w.windows.leave("tab-three-003", old);
+    expect(w.steps.watching(MINI, A)).toBe(true);
+    expect(w.sets()).toEqual([[A]]);
+    w.windows.stop();
+  });
+
   test("the owning machine keeps each linked machine's newest set, only launch ids, at most the cap, and says it to a stream that opens later", () => {
     const watches = createStepWatches();
     watches.set("dev_mini", stepWatchLaunches(`${A},not-a-launch,${A}`), 2);

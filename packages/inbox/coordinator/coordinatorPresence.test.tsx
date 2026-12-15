@@ -106,6 +106,23 @@ test.skipIf(!hasDom)("one Totman per chat in the header and sidebar until a face
   expect(face.querySelector('[data-agent-face]')?.getAttribute('data-agent-face')).toBe('glass-teal');
 });
 
+test.skipIf(!hasDom)('a linked coordinator keeps one place on its Tot, recap and picked face when the agent moves', async () => {
+  const { CoordinatorFace } = await import('./CoordinatorPresence');
+  const chat = 'msg_chat';
+  const agent = { ...chatAgent(chat, 'a1'), runs_in: { in: 'conductor' } };
+  setInboxAgents([{ machine: 'other', agents: [agent] }]);
+  const host = await render(<>
+    <CoordinatorFace chat={chat} host="claude-code" name="Release" size={30} />
+    <CoordinatorFace chat={chat} host="claude-code" name="Release" size={48} />
+    <CoordinatorFace chat={chat} host="claude-code" name="Release" size={20} moving />
+  </>);
+  const badges = () => [...host.querySelectorAll('.ib-co-face')].map((face) => [...face.querySelectorAll('.ib-place-mark')].map((mark) => mark.getAttribute('aria-label')));
+  expect(badges()).toEqual([['In Conductor'], ['In Conductor'], ['In Conductor']]);
+  await act(async () => faces.hearAgentFacesEvent({ faces: { lch_a1: { face: 'glass-teal', sessions: ['ses_a1'] } }, rev: 1 }));
+  act(() => setInboxAgents([{ machine: 'other', agents: [{ ...agent, moved: { to: 'boat', state: 'there' } }] }]));
+  expect(badges()).toEqual([['On boat'], ['On boat'], ['On boat']]);
+});
+
 test.skipIf(!hasDom)("an agent the Inbox did not launch (a session already running): its face is that session's, found by the record's chat_agent", async () => {
   const { CoordinatorFace } = await import('./CoordinatorPresence');
   const c = coordinator('A9', 'Harbor desk', { chat_agent: { session: 'ses_run_old', host: 'codex' } });
@@ -186,6 +203,22 @@ test.skipIf(!hasDom)('the presence: greeting from its counts, the arc only while
   await until(screen, '[data-coordinator-list]');
   for (let i = 0; i < 20 && !names; i++) await act(() => new Promise((r) => setTimeout(r, 10)));
   expect(names ? Object.fromEntries(names) : null).toEqual({ ses_a2: 'Release week', ses_a2_old: 'Release week' });
+});
+
+test.skipIf(!hasDom)("its agent not running (no row in the agents' list): its messages still carry the coordinator's name", async () => {
+  const { withCoordinator } = await import('./CoordinatorScreen');
+  const c = coordinator('A4', 'Harbor desk', { chat_agent: { session: 'ses_ended', host: 'claude-code' } });
+  setInboxAgents([]);
+  store.setCoordinatorsForTest(true, [c]);
+  let names: ReadonlyMap<string, string> | null | undefined;
+  function Pane({ notice, speakerNames }: { notice?: ReactNode; speakerNames?: ReadonlyMap<string, string> | null }) {
+    names = speakerNames;
+    return <section className="ib-pane" data-thread-id={c.thread_id}>{notice}</section>;
+  }
+  const screen = await render(withCoordinator({ thread: chatThread(c), phone: false, open: () => {} }, <Pane />));
+  await until(screen, '[data-coordinator-list]');
+  for (let i = 0; i < 20 && !names; i++) await act(() => new Promise((r) => setTimeout(r, 10)));
+  expect(names ? Object.fromEntries(names) : null).toEqual({ ses_ended: 'Harbor desk' });
 });
 
 test.skipIf(!hasDom)('several coordinators: one group, each with its face and count; the open one alone is current; one coordinator stays in the group', async () => {

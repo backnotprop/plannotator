@@ -362,10 +362,14 @@ for (const mode of ['single', 'two', 'local', 'linked', 'phone', 'eight'] as con
       await expect(graph).toBeHidden();
       if (!phone) await expect(trigger).toBeFocused();
       await trigger.click();
-      if (phone) await page.touchscreen.tap(12, 100);
-      else if (far) await page.locator('.ib-co-scroll').click({ position: { x: 200, y: 450 } });
-      else await trigger.click();
+      // A press beside the tray, over a thread's row, closes the tray and leaves the row alone.
+      const under = (await row(page, ids.asks).boundingBox())!;
+      const [x, y] = [under.x + under.width - 12, under.y + 14];
+      if (phone) await page.touchscreen.tap(x, y);
+      else await page.mouse.click(x, y);
       await expect(graph).toBeHidden();
+      await page.waitForTimeout(400);
+      await expect(page.locator('[data-co-row][aria-expanded="true"]')).toHaveCount(0);
       await trigger.click();
       if (mode === 'linked') {
         await nodes.first().focus();

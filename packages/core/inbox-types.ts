@@ -18,7 +18,7 @@ import type { InboxReviewAnchor, InboxReviewBatch, InboxReviewLive, InboxReviewR
 import type { QuestionAnswer, QuestionKind } from "./question-block";
 import type { InboxAnnotationRecord, InboxAttachment, InboxAttachmentKind, InboxInlineImage, InboxLiveSiteRef } from "./inbox-attachments";
 import type { InboxDeliverNowBy, InboxRowDelivery } from "./inbox-delivery";
-import type { InboxAgentMove, InboxAgentMoved } from "./inbox-cloud-accounts";
+import type { InboxAgentMove, InboxAgentMoved, InboxCloudProvider } from "./inbox-cloud-accounts";
 import type { InboxSwarmRecord, InboxThreadGhost, InboxThreadSwarm } from "./inbox-swarm-types";
 import type { InboxCard } from "./inbox-cards";
 import type { InboxCloudWake } from "./inbox-cloud";
@@ -3789,6 +3789,8 @@ export interface InboxAccount {
   plan?: string | null;
   /** An account added here (folder-per-account read): its folder's id, which Remove takes. Absent on Main. */
   id?: string;
+  /** A stand-in for the login, the same on every machine signed in to it (a short hash, never its address). Absent: not known, or no login. */
+  login?: string;
 }
 
 /** Why a read of the accounts failed: a fixed code, never a tool's own words (an older linked machine's claude-swap read). */
@@ -4721,7 +4723,7 @@ export interface InboxAgent {
   context?: number;
   /** Where it lives (`InboxAgentPlace`): a Rex pane Rex confirmed for this read. Absent when none. Additive. */
   place?: InboxAgentPlace;
-  /** What it runs in now (`InboxRunsIn`): in a linked machine's list read, and this computer's window's while the `coordinator` switch is on. Absent: not known, or not running. Additive. */
+  /** What it runs in now (`InboxRunsIn`). Conductor in every list for its badge, other places on linked and coordinator reads. Absent: not known, or not running. Additive. */
   runs_in?: InboxRunsIn;
   /**
    * It runs on a machine of the person's boat account (`InboxLaunchRecord.boat`): boat's badge on its icon, and that
@@ -4825,6 +4827,24 @@ export function inboxAgentNamesChecked(agent: InboxAgent, options: { show: boole
   } as InboxAgent;
 }
 
+/** A cloud launch keeps its badge even when stopped. Add Conductor cloud launches here when their records land. */
+export function inboxAgentLaunchCloud(agent: Pick<InboxAgent, "boat">): InboxCloudProvider | null {
+  return agent.boat ? "boat" : null;
+}
+
+/** One cloud badge, including a moved agent until it gets back. */
+export function inboxAgentCloudProvider(agent: Pick<InboxAgent, "boat" | "moved">): InboxCloudProvider | null {
+  const { moved } = agent;
+  return inboxAgentLaunchCloud(agent) ?? (moved?.state === "there" || moved?.state === "back" ? moved.to : null);
+}
+
+export type InboxAgentBadge = InboxCloudProvider | "conductor-app";
+
+/** A cloud launch or move takes precedence over what the session reports about its app. */
+export function inboxAgentBadge(agent: Pick<InboxAgent, "boat" | "moved" | "runs_in">): InboxAgentBadge | null {
+  return inboxAgentCloudProvider(agent) ?? (agent.runs_in?.in === "conductor" ? "conductor-app" : null);
+}
+
 /**
  * One machine's agents on the list model (`agents`, one group per machine), in a fixed order: the newest first seen
  * first, an agent keeping its place whatever it does. At most `INBOX_AGENTS_LISTED_MAX`; past that, the ones waiting
@@ -4864,6 +4884,25 @@ export interface InboxAgentsGroup {
    * coordinator (agentsList.ts `withPastCap`); never among the sidebar's 40. Absent when none. Additive.
    */
   past_cap?: InboxAgent[];
+  /**
+   * The ids its agents on boat past the cap are known by (session, earlier sessions, `launch:<id>`): all that boat's
+   * badge on an icon needs, in every window and on a phone, without their records. Absent when none. Additive.
+   */
+  boats?: string[];
+  /** Other place badges past the cap, keyed by badge. Boat retains its original field for older readers. */
+  places?: { "conductor-app"?: string[]; conductor?: string[] };
+}
+
+/** Only session and launch ids, including those from an older linked machine that only sends boat ids. */
+export function inboxBadgeIdsChecked(group: Pick<InboxAgentsGroup, "boats" | "places">): Pick<InboxAgentsGroup, "boats" | "places"> {
+  const ids = (raw: unknown) => Array.isArray(raw) ? raw.filter((id): id is string => typeof id === "string" && id !== "" && id.length <= 200) : [];
+  const boats = ids(group.boats);
+  const places: NonNullable<InboxAgentsGroup["places"]> = {};
+  for (const badge of ["conductor-app", "conductor"] as const) {
+    const checked = ids(group.places?.[badge]);
+    if (checked.length) places[badge] = checked;
+  }
+  return { ...(boats.length ? { boats } : {}), ...(Object.keys(places).length ? { places } : {}) };
 }
 
 /** A press of Trust and start, on `POST /api/inbox/messages`'s `to.launch.trust`: what the person was offered. The press is the consent. */
@@ -5174,7 +5213,12 @@ export interface InboxPromptsSettings {
   rules?: {
     shared: string | null;
     runtimes: Record<InboxPromptHost, string | null>;
-    room: { shared: number; runtimes: Record<InboxPromptHost, number> };
+    /**
+     * The rules an agent saved through `add_rule` (or in answer to the person's "Don't ask again"), one per rule
+     * still in the lists, oldest first; a rule the person typed has none. Synced with the rules across linked
+     * machines. Absent from an older Inbox.
+     */
+    saved_by?: InboxRuleSavedBy[];
     /**
      * The agents found here that do not get their rules (Settings says "Not sent to …"), under the box
      * they come from (`slot`): `none`, no note in its instructions (for Claude Code, Pi and OpenCode:
@@ -5188,12 +5232,10 @@ export interface InboxPromptsSettings {
     /**
      * Agents that reach the Inbox over MCP (T3 Code, Codex, any MCP client): they get the shared
      * ("All agents") rules and reminder in the MCP server's instructions, sized to what each kind of
-     * client keeps (`InboxMcpTier`). `room`: the count the editor shows, current Claude Code's (the
-     * tightest current client); `rooms`: the most characters the shared rules may hold per tier;
-     * `dropped` / `reminder_dropped`: the tiers the shared rules / the shared reminder are set and left
+     * client keeps (`InboxMcpTier`). `reminder_dropped`: the tiers the shared reminder is set and left
      * out for, tightest first. Absent from an older Inbox.
      */
-    mcp?: { room: number; rooms: Record<InboxMcpTier, number>; dropped: InboxMcpTier[]; reminder_dropped: InboxMcpTier[] };
+    mcp?: { reminder_dropped: InboxMcpTier[] };
   };
   /**
    * How agents write to you (config.json `inboxWritingStyle`): `text` the text in effect ('' off), `own` whether the
@@ -5201,6 +5243,14 @@ export interface InboxPromptsSettings {
    * an older Inbox.
    */
   writing_style?: { text: string; own: boolean; default: string; max: number };
+}
+
+/** Who saved a rule: the rule's text as the lists hold it, the saving session, its agent host, and when (ISO). */
+export interface InboxRuleSavedBy {
+  text: string;
+  session: string;
+  host: string | null;
+  at: string;
 }
 
 export interface InboxRulesUnsent {

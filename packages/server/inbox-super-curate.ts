@@ -757,6 +757,7 @@ export function createSuperCurator(deps: SuperCurateDeps) {
       "agent";
     const by: InboxSuperReaderBy = {
       agent: byAgent,
+      ...(ticket.session ? { session: ticket.session } : {}),
       name: readerDisplayName(byAgent, typeof rawBy?.name === "string" ? rawBy.name : null),
     };
 

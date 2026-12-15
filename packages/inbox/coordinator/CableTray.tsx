@@ -173,7 +173,8 @@ export default function CableTray({ places, phone, onPick }: {
   return (
     <>
       <style>{css}</style>
-      {phone ? <Popover.Backdrop className="ib-oq-scrim" /> : <div className="ib-co-veil" />}
+      {/* A press beside the tray only closes it: the dimmed Inbox under it takes no presses. */}
+      <Popover.Backdrop className={phone ? 'ib-oq-scrim' : 'ib-oq-scrim ib-co-veil'} />
       <Popover.Positioner className="ib-oq-pos ib-co-position" data-phone={phone ? '' : undefined}>
         <Popover.Popup ref={panel} className="ib-co-graph" aria-label="Where agents are running">
           <div className="ib-co-tray">

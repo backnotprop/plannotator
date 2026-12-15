@@ -8,9 +8,10 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
+import type { PassedUpItem } from './passedUpItems';
 import { InboxStore } from '../../shared/inbox/store';
 import type { InboxCoordinator, InboxCoordinatorPassedUp } from '../../shared/inbox/coordinator-types';
 import { coordinatorPlaceOf } from '../../shared/inbox/coordinator-groups';
@@ -91,6 +92,8 @@ async function world(body: string, subject: string, other: () => Response = () =
       if (lost === 'after') return new Response('{}', { status: 502 });
       return Response.json({ reply: result.reply, questions: [], replayed: false, thread_read: model() });
     }
+    const picks = /\/api\/inbox\/messages\/([^/]+)\/picks/.exec(url);
+    if (picks && init?.method === 'POST') return Response.json({ questions: store.savePicks(picks[1]!, (JSON.parse(String(init.body)) as { questions: never[] }).questions) });
     if (url.includes(`/api/inbox/threads/${threadId}`)) return Response.json(model());
     return other();
   }) as typeof fetch;
@@ -110,6 +113,7 @@ async function world(body: string, subject: string, other: () => Response = () =
   });
   let pane: HTMLElement | null = null;
   const opened: string[] = [];
+  let answersWith: ((props: { items: readonly PassedUpItem[]; children: ReactNode }) => ReactNode) | undefined;
   const render = async (c: InboxCoordinator) => {
     if (!pane) {
       pane = document.createElement('section');
@@ -119,9 +123,15 @@ async function world(body: string, subject: string, other: () => Response = () =
       document.body.appendChild(pane);
     }
     const { CoordinatorUnder } = await import('./CoordinatorChat');
+    const { PassedUpAnswersProvider, usePassedUpAnswers } = await import('./passedUpAnswers');
+    const { passedUpOf } = await import('./passedUpItems');
+    const items = passedUpOf(c);
+    const Answers = answersWith ??= ({ items: now, children }) => <PassedUpAnswersProvider value={usePassedUpAnswers(now)}>{children}</PassedUpAnswersProvider>;
     const node = (
       <QueryClientProvider client={client}>
-        <CoordinatorUnder coordinator={c} lines={lines} messageIds={new Set(['msg_say'])} onOpen={(id) => opened.push(id)} />
+        <Answers items={items}>
+          <CoordinatorUnder coordinator={c} lines={lines} messageIds={new Set(['msg_say'])} onOpen={(id) => opened.push(id)} />
+        </Answers>
       </QueryClientProvider>
     );
     if (!root) {
@@ -165,7 +175,8 @@ test.skipIf(!hasDom)('a passed-up question is the thread\'s own card; Send answe
   // The other question's draft must not go with it.
   expect(w.replies).toHaveLength(1);
   expect(w.replies[0]!.messageId).toBe(w.asked.id);
-  expect(w.replies[0]!.body).toMatchObject({ words: '', questions: [{ key: first!.key, revision: first!.revision, answer: { selected: ['Everything since January'] } }] });
+  expect(w.replies[0]!.body).toMatchObject({ words: '', questions: [{ key: first!.key, revision: first!.revision + 1 }] });
+  expect(w.store.questionsOf(w.asked.id)[0]!.answer?.selected).toEqual(['Everything since January']);
   expect(w.replies[0]!.body.skip).toBeUndefined();
   expect(w.replies[0]!.body.actions).toBeUndefined();
   const after = w.store.windowThread(w.threadId)!.messages[0]!.questions!;
@@ -286,7 +297,8 @@ test.skipIf(!hasDom)('the chat\'s "Only the questions" shows a passed-up questio
     send.focus();
     await act(async () => send.click());
     await until(() => w.replies.length && view()!.querySelector('[data-qo-empty]'));
-    expect(w.replies).toEqual([{ messageId: w.asked.id, body: expect.objectContaining({ words: '', questions: [{ key: first!.key, revision: first!.revision, answer: expect.objectContaining({ selected: ['Everything since January'] }) }] }) }]);
+    expect(w.replies).toEqual([{ messageId: w.asked.id, body: expect.objectContaining({ words: '', questions: [{ key: first!.key, revision: first!.revision + 1 }] }) }]);
+    expect(w.store.questionsOf(w.asked.id)[0]!.answer?.selected).toEqual(['Everything since January']);
     expect(view()!.querySelector('[data-qo-empty]')!.textContent).toBe('Nothing waits on you in this thread.');
     // The card left under the person's hand: focus stays in the view.
     await until(() => document.activeElement === view());

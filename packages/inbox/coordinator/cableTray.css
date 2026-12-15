@@ -1,5 +1,5 @@
 /* A translucent layer without a viewport blur. The Inbox beneath can keep updating during a ride. */
-.ib-co-veil { position: fixed; inset: 0; z-index: 79; background: #11162636; pointer-events: none; }
+.ib-oq-scrim.ib-co-veil { background: #11162636; }
 .ib-co-position:not([data-phone]) {
   position: fixed !important; left: 50% !important; top: 50% !important; transform: translate(-50%, -50%) !important;
 }

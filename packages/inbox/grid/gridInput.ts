@@ -144,7 +144,7 @@ export function gridThreads({ sections, rows: given, groups, machines, labels, o
         id: row.thread_id,
         name: titleOf(row),
         machine,
-        agent: agent ? { key: agent.key, name: agent.name, host: agent.host, ...(agent.cloud ? { cloud: agent.cloud } : {}), ...(agent.app ? { app: agent.app } : {}), ...(agent.runsIn ? { runsIn: agent.runsIn } : {}), ...(agent.inConductor ? { inConductor: true as const } : {}) } : null,
+        agent: agent ? { key: agent.key, name: agent.name, host: agent.host, ...(agent.cloud ? { cloud: agent.cloud } : {}), ...(agent.ref.boat ? { boatLaunch: true as const } : {}), ...(agent.app ? { app: agent.app } : {}), ...(agent.runsIn ? { runsIn: agent.runsIn } : {}), ...(agent.inConductor ? { inConductor: true as const } : {}) } : null,
         agentLive: agent?.listed && (agent.ref as InboxAgent).live,
         agentState: agent?.state ?? null,
         agentHere: agent ? latest.get(agent.key)?.thread === row.thread_id : false,
