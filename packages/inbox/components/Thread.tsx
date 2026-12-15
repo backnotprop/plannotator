@@ -4936,7 +4936,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
                 {message.author.kind === 'person' && message.quote && (
                   <SentQuoteLine message={thread.messages.find((m) => m.id === message.quote!.of)} words={message.quote.words} phone={phone} onJump={() => jumpToQuote(message.quote!)} />
                 )}
-                {voice.others.wrap(<MessageView data={bodyData(previewPicks(message, sendsDrawn), name)} draw={drawMessageBody} />)}
+                {voice.others.wrap(<MessageView data={bodyData(previewPicks(message, sendsDrawn, pending), name)} draw={drawMessageBody} />)}
                 </>
                 )}
                 {(message.attachments?.length ?? 0) > 0 && (

@@ -44,12 +44,15 @@ export function replyTiles(message: InboxMessageWire, files: readonly InboxAttac
 }
 
 /** Collapse a picked card with its reply, so confirmation cannot move the text below it. */
-export function previewPicks(message: InboxMessageWire, sends: readonly SendDrawn[]): InboxMessageWire {
+export function previewPicks(message: InboxMessageWire, sends: readonly SendDrawn[], pending: ReadonlyMap<string, QuestionAnswer | null>): InboxMessageWire {
   if (!message.questions?.length || !sends.length) return message;
   const groups = sends.flatMap(send => send.answers.filter(group => group.messageId === message.id)
     .map(group => ({ group, id: send.message.id })));
   if (!groups.length) return message;
   return { ...message, questions: message.questions.map(q => {
+    // While this answer is saving, the queue still accepts the next keystroke or dictation result.
+    // Marking it sent now would lock the field, even if the save is later refused.
+    if (pending.has(message.id + '/' + q.key)) return q;
     const sent = groups.find(({ group }) => group.answers.some(a => a.key === q.key));
     return sent ? { ...q, state: 'sent', sent_reply_id: sent.id } : q;
   }) };
