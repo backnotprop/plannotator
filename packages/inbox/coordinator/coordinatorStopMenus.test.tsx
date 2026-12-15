@@ -294,7 +294,7 @@ test.skipIf(!hasDom)('one coordinator: its entry\'s "…" under the "+", named f
   expect(readRoute().thread).toBe('msg_other');
   expect(side.querySelector('[data-coordinator-nav]')).toBeNull();
   const fresh = side.querySelector<HTMLElement>('button.ib-nav[data-coordinator-new]');
-  expect(fresh?.textContent).toBe('New project');
+  expect(fresh?.textContent).toBe('New coordinator');
   expectFocusOn(fresh, 'New coordinator, in the stopped entry\'s place');
 });
 

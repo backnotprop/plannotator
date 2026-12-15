@@ -5,7 +5,7 @@
  */
 import type { InboxUpload } from '@plannotator/core/inbox-types';
 import { NO_FILE_OPS, type ReplyDraftStore } from '@plannotator/core/inbox-reply-draft';
-import { clearLateVoiceMiss, noteLateVoiceMiss } from './lateVoice';
+import { clearLateVoiceMiss, createHeldVoice, noteLateVoiceMiss } from './lateVoice';
 import { httpReplyDraftStore } from './replyDraftHttp';
 import { codeOf, draftFilesOf } from './replyDraftKeys';
 import { spaced } from './voiceField';
@@ -16,15 +16,8 @@ export function replyDraftLandings(changed: () => void) {
   /** Per thread: raised by each Discard here. A file still landing from before one joins no draft (it was thrown away). */
   const discards = new Map<string, number>();
   const discardsOf = (threadId: string) => discards.get(threadId) ?? 0;
-  /** A linked computer's thread whose draft is not kept there (machineDrafts.ts): dictated words for its closed box wait in this page for the box. */
-  const heldVoice = new Map<string, string[]>();
-  /** The dictated words waiting for this thread's box (`landWordsInReplyDraft` on another machine's thread), taken once. */
-  function takeHeldVoiceWords(threadId: string): string[] {
-    const words = heldVoice.get(threadId) ?? [];
-    heldVoice.delete(threadId);
-    if (words.length > 0) changed();
-    return words;
-  }
+  /** Dictated words for a linked computer's closed box whose draft is not kept there (machineDrafts.ts): they wait in this page for the box. */
+  const { heldVoice, takeHeldVoiceWords } = createHeldVoice(changed);
 
   /**
    * A file that left the reply box still uploading (the box closed, or the person went to another thread): once
@@ -94,7 +87,7 @@ export function replyDraftLandings(changed: () => void) {
   /** This window discarded the thread's draft: a file or words already landing there stop. */
   function replyDraftDiscarded(threadId: string): void {
     discards.set(threadId, discardsOf(threadId) + 1);
-    heldVoice.delete(threadId);
+    takeHeldVoiceWords(threadId);
   }
 
   /**
@@ -104,9 +97,9 @@ export function replyDraftLandings(changed: () => void) {
    * discard after this starts stops it (one before it threw away other words, not these). Words that could not be saved
    * stay for the thread to offer again (lateVoice.ts).
    */
-  function landWordsInReplyDraft(threadId: string, words: string, store: ReplyDraftStore = httpReplyDraftStore, canPersist: (threadId: string) => boolean = () => true): Promise<void> {
+  function landWordsInReplyDraft(threadId: string, words: string, store: ReplyDraftStore = httpReplyDraftStore, canPersist: (threadId: string) => boolean = () => true, landed?: () => void): Promise<void> {
     if (!canPersist(threadId)) {
-      heldVoice.set(threadId, [...(heldVoice.get(threadId) ?? []), words]);
+      heldVoice.set(threadId, [...(heldVoice.get(threadId) ?? []), { words, landed }]);
       changed();
       return Promise.resolve();
     }
@@ -115,14 +108,14 @@ export function replyDraftLandings(changed: () => void) {
     const discarded = discardsOf(threadId);
     const retry = () => {
       clearLateVoiceMiss(threadId);
-      void landWordsInReplyDraft(threadId, words, store, canPersist);
+      void landWordsInReplyDraft(threadId, words, store, canPersist, landed);
     };
     return (async () => {
       for (let sends = sendsOut.get(threadId); sends?.size; sends = sendsOut.get(threadId)) await Promise.all(sends);
       for (let attempt = 0; attempt < 4; attempt += 1) {
-        if (discardsOf(threadId) !== discarded) return;
+        if (discardsOf(threadId) !== discarded) return landed?.();
         const latest = await store.read(threadId).catch(() => undefined);
-        if (discardsOf(threadId) !== discarded) return;
+        if (discardsOf(threadId) !== discarded) return landed?.();
         if (latest === undefined) break;
         const body = latest?.body ?? '';
         try {
@@ -131,12 +124,13 @@ export function replyDraftLandings(changed: () => void) {
             { body: `${body}${spaced(body.at(-1), undefined, words)}`, base: latest?.updated_at ?? null, baseBody: latest?.body ?? null, files: NO_FILE_OPS },
             { keepalive: false },
           );
+          landed?.();
           return;
         } catch (cause) {
           if (codeOf(cause) !== 'draft_conflict') break;
         }
       }
-      noteLateVoiceMiss(threadId, retry);
+      noteLateVoiceMiss(threadId, retry, landed);
     })().finally(() => {
       landing -= 1;
       changed();

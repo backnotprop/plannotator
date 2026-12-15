@@ -761,11 +761,11 @@ test('desktop, rows whose count has words (a draft, Undelivered) or open action 
     [one.thread_id as string, 1, 0, /Stopped on you: 1 action item/],
     [both.thread_id as string, 1, 1, /Stopped on you: 1 action item 1 question/],
   ];
-  // [row, the two-line row's short form, the wide row's full words (also the row's name)]
-  const expected: [string, RegExp, RegExp][] = [
+  // [row, the two-line row's short form, the wide row's full words, what a waiting row says aloud instead of them]
+  const expected: [string, RegExp, RegExp, RegExp?][] = [
     [world.news, /^Draft$/, /^Draft · Your reply, 2 picks, 3 comments$/],
-    [world.pair, /^Undelivered 1[45]m$/, /^Undelivered 1[45] min$/],
-    [world.long, /^Undelivered 1d$/, /^Undelivered 1 day$/],
+    [world.pair, /^Undelivered 1[45]m$/, /^Undelivered 1[45] min$/, /^Waiting 1[45] minutes$/],
+    [world.long, /^Undelivered 1d$/, /^Undelivered 1 day$/, /^Waiting 1 day$/],
   ];
   try {
     // A list of 1150 px or more (1440, a 1192 px list; the owner, 2026-10-29): the full words and a blocked row's
@@ -788,14 +788,15 @@ test('desktop, rows whose count has words (a draft, Undelivered) or open action 
       const full = viewport >= 1386;
       await page.setViewportSize({ width: viewport, height: 900 });
       await page.goto(world.url);
-      for (const [id, short, words] of expected) {
+      for (const [id, short, words, spoken] of expected) {
         const row = page.locator(`.ib-row[data-thread-id="${id}"]`);
         const drawn = row.locator('.ib-cw > .ib-c > .ib-cs');
         await expect(drawn).toHaveText(full ? words : short);
         await expect(drawn).toBeVisible();
-        if (full) await expect(row.locator('.ib-cw > .ib-c > [aria-hidden="true"], .ib-cw .ib-sr')).toHaveCount(0);
-        else expect(await row.locator('.ib-cw > .ib-c').evaluate((c) => c.getBoundingClientRect().width)).toBeLessThanOrEqual(124.5);
-        await expect(row).toHaveAccessibleName(named(words));
+        if (spoken) await expect(row.locator('.ib-cw .ib-sr')).toHaveText(spoken);
+        else if (full) await expect(row.locator('.ib-cw > .ib-c > [aria-hidden="true"], .ib-cw .ib-sr')).toHaveCount(0);
+        if (!full) expect(await row.locator('.ib-cw > .ib-c').evaluate((c) => c.getBoundingClientRect().width)).toBeLessThanOrEqual(124.5);
+        await expect(row).toHaveAccessibleName(named(spoken ?? words));
       }
       for (const [id, actions, questions, name] of counted) {
         const row = page.locator(`.ib-row[data-thread-id="${id}"]`);
@@ -911,8 +912,8 @@ test('desktop, rows whose count has words (a draft, Undelivered) or open action 
       expect(tail.order, id).toEqual(questions ? [`action ${actions}`, `?${questions}`] : [`action ${actions}`]);
       expect(tail.inside, id).toBe(true);
     }
-    for (const [id, short, full] of expected) {
-      await expect(page.locator(`.ib-nrow[data-thread-id="${id}"]`)).toHaveAccessibleName(named(full));
+    for (const [id, short, full, spoken] of expected) {
+      await expect(page.locator(`.ib-nrow[data-thread-id="${id}"]`)).toHaveAccessibleName(named(spoken ?? full));
       // A row with no preview (news) has no line 3: its words end the title's line.
       const line = await page.locator(`.ib-nrow[data-thread-id="${id}"] :is(.ib-l3, .ib-l2 > .ib-lend)`).evaluate((l) => {
         const words = l.querySelector(':scope > .ib-c')!;

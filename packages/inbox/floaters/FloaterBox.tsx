@@ -111,7 +111,7 @@ export function FloaterBox({ row, phone, frame, takeFocus, onMinimize, onPutAway
     },
   });
   const filesSaved = useRef('');
-  const voice = useVoiceSession();
+  const voice = useVoiceSession(true, undefined, undefined, `reply:${threadId}`);
   // The window shows only while its store is not minimized: this box opening is the window opening.
   useLayoutEffect(() => {
     if (!phone) frame.setMinimized(false);

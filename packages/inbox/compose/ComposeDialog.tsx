@@ -53,7 +53,7 @@ import { isLongPaste } from './pastedText';
 import { useComposeSessions, type ComposeSessionsLoader } from './useComposeSessions';
 import { useMachineLaunches } from './useMachineLaunches';
 import { heldStartOf, useHeldReads, useHeldStarts } from './heldStart';
-import { EndedNote, EndedTo, HeldStartNote, NoAgentNote } from './ComposeNotes';
+import { EndedNote, EndedTo, HeldStartNote, NoAgentNote, StartNotes } from './ComposeNotes';
 import { linkedToMachines } from './linkedToMachines';
 import { useLinkedTarget } from './useLinkedTarget';
 import type { ComposeHeld, ComposeJoined, ComposeSent } from './composeResults';
@@ -357,7 +357,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     const machine = startPick?.machine ?? targetOn;
     await Promise.all([loadHere(), machine ? there.readOne(machine) : null]);
   };
-  const voice = useVoiceSession();
+  const voice = useVoiceSession(true, undefined, undefined, 'compose');
   const onlyProjects = pulls?.projects ?? (linkOnly && linkOnly.projects.length > 0 ? linkOnly.projects : null);
   // A link's PR in no project: nowhere is wrong, and a new scratch folder is the default where launching can.
   const linkScratch = !!linkOnly && linkOnly.projects.length === 0;
@@ -1473,14 +1473,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
           onPutBack={(key) => files.putBack(key, textRef.current)}
         />
       </div>
-      {start && startAsleep && startMachineName && (
-        <p className="ib-cp-asleep" data-compose-note="asleep">
-          <Icon name="moon" size={15} />
-          <span>
-            {startMachineName} is asleep (since {whenTime(startMachine!.since)}). Your message waits here, and {start.name} starts on {startMachineName} when it's back. You can cancel it until then.
-          </span>
-        </p>
-      )}
+      {start && <StartNotes start={start} asleep={startAsleep && startMachineName ? { name: startMachineName, since: startMachine!.since } : null} />}
       {error && (
         // Kept, unseen, while the details say it: the button under a press that closes them must not move.
         <div className="ib-cp-error" role={errorInDetails ? undefined : 'alert'} data-compose-error={errorInDetails ? undefined : ''} data-in-details={errorInDetails ? '' : undefined}>

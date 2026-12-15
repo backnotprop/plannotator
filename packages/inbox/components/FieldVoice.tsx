@@ -73,7 +73,7 @@ function AttachedVoice({ textareaRef, onBusyChange }: Props) {
   const [focused, setFocused] = useState(false);
   const [place, setPlace] = useState<{ top: number; height: number } | null>(null);
   const { view } = voice;
-  const shown = focused || view.phase !== 'idle' || view.wash !== null || view.trouble !== null;
+  const shown = focused || view.kept || view.phase !== 'idle' || view.wash !== null || view.trouble !== null;
   useLayoutEffect(() => {
     const field = textareaRef.current;
     if (field) return voice.session.attach(textareaField(field, isTouchScreen));

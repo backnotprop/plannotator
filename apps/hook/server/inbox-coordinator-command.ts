@@ -104,7 +104,7 @@ const TAKES: Record<Verb, string[]> = {
   projects: [],
   instructions: [],
   usage: [],
-  start: ["--agent", "--model", "--effort", "--project", "--folder", "--name", "--body"],
+  start: ["--agent", "--model", "--effort", "--project", "--folder", "--name", "--body", "--in"],
   agents: [],
   send: ["--name", "--body"],
   tell: ["--to"],
@@ -182,11 +182,12 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       return done(rest[0] ? { thread: rest[0] } : {});
     case "start": {
       if (rest.length) return { ok: false, error: "coordinator start takes its words as --body; put the goal in quotes, or --body - to read it from stdin." };
-      const [agent, model, effort, project, folder, name, body] = ["--agent", "--model", "--effort", "--project", "--folder", "--name", "--body"].map(value);
+      const [agent, model, effort, project, folder, name, body, where] = ["--agent", "--model", "--effort", "--project", "--folder", "--name", "--body", "--in"].map(value);
+      if (where !== undefined && where.trim().toLowerCase() !== "boat") return { ok: false, error: "coordinator start takes --in boat, or leave --in out to start it where agents start now." };
       if (model?.trim() === "" || effort?.trim() === "") return { ok: false, error: "coordinator start takes --model and --effort with a value, or leave them out." };
       if (!project === !folder) return { ok: false, error: "coordinator start takes --project <name> or --folder <path>, one of them." };
       if (!name?.trim() || !body?.trim()) return { ok: false, error: "coordinator start takes --name <short name> and --body <the goal and what done means>." };
-      const call = { ...(agent ? { agent } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(project ? { project } : { folder }), name };
+      const call = { ...(agent ? { agent } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(project ? { project } : { folder }), ...(where !== undefined ? { in: "boat" } : {}), name };
       return body === "-" ? done(call, "body") : done({ ...call, body });
     }
     case "projects":
@@ -358,7 +359,7 @@ export async function runInboxCoordinatorCommand(argv: readonly string[], deps: 
   if (!caller.ok) return refused(caller.code, caller.message, caller.usage ? 2 : 1);
   if (!caller.caller) {
     const shell = inboxShellAgentOf(deps.env);
-    return refused("session_unknown", `This shell names no agent session${shell ? ` of ${shell.name}` : ""}: pass --session <id> (your agent's session id).`);
+    return refused("session_unknown", `This shell names no agent session${shell ? ` of ${shell.name}` : ""}: pass --session <id> (your agent's session id).${shell?.host === "opencode" ? " Plannotator's OpenCode plugin gives it to your shell by itself, but not an older one: ask the person to update the plugin and restart OpenCode." : ""}`);
   }
   const body: Record<string, unknown> = { ...parsed.call, by: { host: caller.caller.host, session: caller.caller.session, name: caller.caller.name } };
   if (parsed.stdin) {

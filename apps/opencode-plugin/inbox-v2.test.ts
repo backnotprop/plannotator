@@ -547,6 +547,31 @@ describe.skipIf(!opencodeBin || !tarball)("OpenCode 2 ↔ Plannotator Inbox (the
     w.proof(`form ${form.id}: the Inbox showed session ${session} waiting on a question until it was answered`);
   }, 300_000);
 
+  test("a `plannotator inbox` command the agent runs in its shell is its own session's (shell-session.ts): a coordinator's commands need that", async () => {
+    const w = createInboxWorld("plannotator-inbox-oc2-", "08-shell-names-the-session", "opencode2");
+    worlds.push(w);
+    knob(w, true);
+    startInbox(w);
+    const command = `plannotator inbox call send_message '{"body":"Sent from the shell."}'`;
+    const m = model((request) => {
+      const last = lastMessage(request);
+      if (last.role !== "user" || last.text !== "Run it.") return null;
+      // OpenCode's shell tool, by what it takes rather than by name.
+      const shell = request.toolDefinitions.find(({ parameters }) => !!(parameters as { properties?: { command?: unknown } } | undefined)?.properties?.command)!;
+      const { properties } = shell.parameters as { properties: Record<string, unknown> };
+      return { toolCall: { name: shell.name, arguments: { command, ...(properties.description ? { description: "Send a message" } : {}) } } };
+    });
+    const host = await openOpenCode(w, m);
+    const other = await newSession(host);
+    const session = await newSession(host);
+    await type(host, session, "Run it.");
+    const listed = await waitFor("the message", async () => (await listedThreads(w))[0], 60_000);
+    await idle(host, session);
+    const { author } = (await thread(w, listed.thread_id)).messages[0]!;
+    expect([author.host, author.session]).toEqual(["opencode", session]);
+    w.proof(`sessions ${other} and ${session} on one server; the command ${session} ran was filed as ${author.host}:${author.session}`);
+  }, 300_000);
+
   test("the Inbox's shared server: sessions in two folders on one OpenCode, each listed, each reply delivered once; one taken off the list is let go", async () => {
     const w = createInboxWorld("plannotator-inbox-oc2-", "05-shared-server", "opencode2");
     worlds.push(w);

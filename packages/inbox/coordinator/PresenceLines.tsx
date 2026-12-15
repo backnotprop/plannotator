@@ -6,6 +6,7 @@
  * confirmation. What is cleared stays cleared (coordinator-cleared.ts): the coordinator is told, in its `person` view.
  */
 import { useLayoutEffect, useRef } from 'react';
+import { computeListIndices, parseMarkdownToBlocks, resolveReferenceLinks } from '@plannotator/core/markdown-blocks';
 import { clearedKey, withCleared } from '../../shared/inbox/coordinator-cleared';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import type { InboxToastModel } from '../components/Toast';
@@ -29,6 +30,29 @@ interface Props {
   onEmptied: () => void;
 }
 
+/** Each old plain line and each list item keeps its own ×. A table, quote or fence needs its source lines together. */
+function recapItems(summary: string, shown: readonly string[]) {
+  // Keep blanks within fenced code and between a reference link and its definition.
+  const source = summary.split('\n').filter((line) => !line.trim() || shown.includes(line));
+  const markdown = source.join('\n');
+  if (resolveReferenceLinks(markdown) !== markdown) return [{ text: markdown, lines: shown }];
+  const blocks = parseMarkdownToBlocks(markdown, { frontmatter: false });
+  const numbers = computeListIndices(blocks);
+  const items: { text: string; lines: readonly string[] }[] = [];
+  for (const [i, block] of blocks.entries()) {
+    const part = source.slice(block.startLine - 1, (blocks[i + 1]?.startLine ?? source.length + 1) - 1);
+    const lines = part.filter((line) => line.trim());
+    if (block.type === 'paragraph') {
+      for (const text of lines) items.push({ text, lines: [text] });
+    } else {
+      // Separate viewers for the × buttons still share the list's numbering.
+      const text = part.join('\n').trimEnd();
+      items.push({ text: numbers[i] == null ? text : text.replace(/^(\s*)\d+/, (_, indent) => indent + numbers[i]), lines });
+    }
+  }
+  return items;
+}
+
 export function PresenceLines({ coordinator, shown, lines, onOpen, phone, onToast, onEmptied }: Props) {
   const box = useRef<HTMLDivElement>(null);
   // After a press removed a line with focus on its ×: the line now at that place (else the one before) takes it.
@@ -49,22 +73,23 @@ export function PresenceLines({ coordinator, shown, lines, onOpen, phone, onToas
   // Focus follows only when the press had it (a key, or a click that focused the button).
   const focused = (event: { detail: number; currentTarget: Element }) => event.detail === 0 || document.activeElement === event.currentTarget;
   if (shown.length === 0) return null;
+  const items = recapItems(coordinator.summary?.text ?? '', shown);
   return (
     <div className="ib-co-pres-lines" ref={box} data-co-touch={phone ? '' : undefined}>
-      {shown.map((text, i) => (
+      {items.map((item, i) => (
         <SinceLine
-          key={`${i}:${text}`}
-          text={text}
+          key={`${i}:${item.text}`}
+          text={item.text}
           lines={lines}
           onOpen={onOpen}
           end={
-            <button type="button" className="ib-co-x" aria-label="Clear this line" data-co-clear-one="" onClick={(e) => clear([text], focused(e) ? i : null)}>
+            <button type="button" className="ib-co-x" aria-label={item.lines.length > 1 ? 'Clear this block' : 'Clear this line'} data-co-clear-one="" onClick={(e) => clear(item.lines, focused(e) ? i : null)}>
               <Icon name="x" size={12} />
             </button>
           }
         />
       ))}
-      {shown.length >= 2 && (
+      {items.length >= 2 && (
         <button type="button" className="ib-co-clearall" data-co-clear-all="" onClick={(e) => clear(shown, focused(e) ? 0 : null)}>
           Clear
         </button>

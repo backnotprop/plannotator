@@ -6,7 +6,7 @@ import { inboxAttachmentKindLabel, inboxVideoMeta, isInboxAnnotatableKind, isInb
 import { imageFitsWithin, inboxViewKind, readableVersion, WIDE_IMAGE_RATIO } from '../attachments';
 import { useCodeFilesWarm } from '../fileStage';
 import { useInboxFileSource } from '../fileSource';
-import { drawnImageUrl, GALLERY_IMAGE_WIDTH, TILE_IMAGE_WIDTH } from '../images';
+import { drawnImageUrl, GALLERY_IMAGE_WIDTH, TILE_IMAGE_WIDTH, WIDE_GALLERY_IMAGE_WIDTH } from '../images';
 import { formatBytes, plural, shortTime, whenTime } from '../format';
 import { Icon, type IconName } from '../icons';
 import { FileName } from './FileName';
@@ -98,10 +98,11 @@ export function opensInWindow(attachment: Pick<InboxAttachmentState, 'kind'>): b
  * are one button that opens the image beside the thread. Images load only
  * from the attachment's own route (`<img src>`, so an SVG never runs). A
  * right-click on one opens its tile's menu (TileMenu: Download, Copy image,
- * the rest of the tile's list); it has no ⋯ of its own.
+ * the rest of the tile's list). In coordinator chat the picture replaces the tile and carries its ⋯ too.
  */
 export function ImageGallery({
   images,
+  replacesTile = false,
   annotationCounts,
   onOpen,
   openIn,
@@ -109,6 +110,7 @@ export function ImageGallery({
   pinOf,
 }: {
   images: readonly InboxAttachmentState[];
+  replacesTile?: boolean;
   annotationCounts: ReadonlyMap<string, number>;
   onOpen: (attachment: InboxAttachmentState) => void;
   /** Where the window is, for the menu's Open in list (as the tiles'). */
@@ -120,7 +122,7 @@ export function ImageGallery({
   return (
     <div className="ib-gallery" data-image-gallery="">
       {images.map((image) => (
-        <GalleryImage key={image.id} image={image} count={annotationCounts.get(image.path) ?? 0} onOpen={onOpen} openIn={openIn} onOpenAs={onOpenAs} pin={pinOf?.(image)} />
+        <GalleryImage key={image.id} replacesTile={replacesTile} image={image} count={annotationCounts.get(image.path) ?? 0} onOpen={onOpen} openIn={openIn} onOpenAs={onOpenAs} pin={pinOf?.(image)} />
       ))}
     </div>
   );
@@ -146,6 +148,7 @@ export function approvalShown(attachment: InboxAttachmentState): NonNullable<Inb
 
 function GalleryImage({
   image,
+  replacesTile,
   count,
   onOpen,
   openIn,
@@ -153,6 +156,7 @@ function GalleryImage({
   pin,
 }: {
   image: InboxAttachmentState;
+  replacesTile: boolean;
   count: number;
   onOpen: (attachment: InboxAttachmentState) => void;
   openIn?: OpenInSurface;
@@ -164,20 +168,24 @@ function GalleryImage({
   const width = natural?.width ?? image.width ?? 4;
   const height = natural?.height ?? image.height ?? 3;
   const ratio = width / height;
-  const shown = Math.min(Math.max(ratio, TALL_RATIO), WIDE_IMAGE_RATIO);
+  const shown = Math.max(ratio, TALL_RATIO);
   const tall = ratio < TALL_RATIO;
   const wide = ratio > WIDE_IMAGE_RATIO;
   const source = useInboxFileSource();
   const src = source.imageUrl(image, readableVersion(image));
-  // A frame is at most a few hundred pixels wide: a big screenshot loads as a smaller copy (images.ts).
-  const shownSrc = drawnImageUrl(src, image.width, GALLERY_IMAGE_WIDTH);
+  // A frame is at most a few hundred pixels wide: a big screenshot loads as a smaller copy (images.ts). A very wide
+  // one takes the message's whole width, so its copy is wider.
+  const shownSrc = drawnImageUrl(src, image.width, wide ? WIDE_GALLERY_IMAGE_WIDTH : GALLERY_IMAGE_WIDTH);
   const changed = changedLine(image, true);
   // A changed image keeps its comment count beside the changed line.
   const detail = `${changed ?? sizeLine(image)}${count > 0 ? `, ${plural(count, 'comment')}` : ''}`;
   // A gated image says where it stands under its picture, as its tile does.
   const standing = approvalShown(image);
   const label = `View ${image.name}, ${inboxAttachmentKindLabel(image.kind, image.name, image.media_type)}${standing ? `, ${APPROVAL_LINE[standing]}` : ''}${changed ? `, ${changed.toLowerCase()}` : ''}${count > 0 ? `, ${plural(count, 'comment')}` : ''}`;
-  const frame = { flex: `${shown} 1 ${Math.round(shown * 160)}px`, maxWidth: `min(100%, ${Math.round(shown * 230)}px)` };
+  // A very wide picture shows whole, as wide as the message and never past its own size; its height follows.
+  const frame = wide
+    ? { flex: `1 1 ${Math.max(width, 240)}px`, maxWidth: `min(100%, ${Math.max(width, 240)}px)` }
+    : { flex: `${shown} 1 ${Math.round(shown * 160)}px`, maxWidth: `min(100%, ${Math.round(shown * 230)}px)` };
   const item = (
     <button
       type="button"
@@ -185,6 +193,7 @@ function GalleryImage({
       onClick={() => onOpen(image)}
       aria-label={label}
       data-gallery-image={image.id}
+      data-attachment-id={replacesTile ? image.id : undefined}
       data-attachment-name={image.name}
     >
       <span className={`ib-gal-frame${tall ? ' ib-tall' : ''}${wide ? ' ib-wide' : ''}`} style={{ aspectRatio: String(shown) }} data-src={shownSrc}>
@@ -225,12 +234,14 @@ function GalleryImage({
   return (
     <TileMenu
       attachment={image}
+      fileTile={replacesTile}
       surface={openIn}
       onOpenAs={onOpenAs ? (view) => onOpenAs(image, view) : undefined}
       pin={pin}
-      render={(_more, status) => (
+      render={(more, status) => (
         <div className={`ib-gal-w${count > 0 ? ' ib-gal-w-count' : ''}`} style={frame}>
           {item}
+          {replacesTile && more}
           <ReuseButton file={image} surface="gallery" />
           {status}
         </div>
@@ -267,8 +278,8 @@ export function AttachmentTiles({
   onOpen: (attachment: InboxAttachmentState) => void;
   /** The file open beside the thread: its tile is marked (`aria-current`, the highlight) and keeps its words; the thread does not scroll to it. */
   openId?: string | null;
-  /** Where the tiles sit: at the foot of the message (with their heading and the image gallery), or in the header's band. */
-  placement?: 'foot' | 'header';
+  /** Where the tiles sit: at the foot of the message (with their heading and the image gallery), in the header's band, or in coordinator chat (the gallery replaces image tiles). */
+  placement?: 'foot' | 'header' | 'coordinator';
   /** Where the window is: `apps` (this computer) puts the apps in each tile's ⋯; `tab` (the tailnet, a phone) a new tab and Copy path. */
   openIn?: OpenInSurface;
   /** The tile ⋯'s "Open side by side" / "Open full screen": this file in that view, the remembered choice unchanged. Absent on a phone or a stacked window. */
@@ -284,18 +295,20 @@ export function AttachmentTiles({
   useCodeFilesWarm(attachments);
   if (attachments.length === 0) return null;
   const header = placement === 'header';
+  const coordinator = placement === 'coordinator';
+  const tiles = coordinator ? attachments.filter((a) => readInboxAttachmentKind(a.kind) !== 'image') : attachments;
   const images = header ? [] : attachments.filter((a) => readInboxAttachmentKind(a.kind) === 'image');
   return (
     <div className={header ? 'ib-attachments ib-hatts-tiles' : 'ib-attachments'}>
-      {!header && (
+      {!header && tiles.length > 0 && (
         <div className="ib-attach-h">
           <Icon name="clip" size={13} />
           {plural(attachments.length, 'attachment')}
         </div>
       )}
-      <ImageGallery images={images} annotationCounts={annotationCounts} onOpen={onOpen} openIn={openIn} onOpenAs={onOpenAs} pinOf={pinOf} />
-      <div className="ib-atts ib-tiles">
-        {attachments.map((attachment) => {
+      <ImageGallery images={images} replacesTile={coordinator} annotationCounts={annotationCounts} onOpen={onOpen} openIn={openIn} onOpenAs={onOpenAs} pinOf={pinOf} />
+      {tiles.length > 0 && <div className="ib-atts ib-tiles">
+        {tiles.map((attachment) => {
           const count = annotationCounts.get(attachment.path) ?? 0;
           // The tile says it short ("Changed 6:43 PM"), on one line, and keeps
           // the annotation count beside it; the whole sentence is its hover
@@ -434,7 +447,7 @@ export function AttachmentTiles({
             </button>,
           );
         })}
-      </div>
+      </div>}
     </div>
   );
 }

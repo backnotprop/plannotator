@@ -563,3 +563,21 @@ test.skipIf(!hasDom)('a launched worker on a linked computer keeps the same name
   expect(boat!.title).toBe(plain!.title);
   expect(boat!.querySelectorAll('[aria-label="On boat"]')).toHaveLength(1);
 });
+
+test.skipIf(!hasDom)('only the open worker spells out its run location, with cloud taking precedence over the original computer', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  watch();
+  const workers = [
+    { runsIn: 'the background' }, { runsIn: 'Rex' }, { runsIn: 'Conductor' }, { cloud: 'boat' as const }, {}, {},
+  ].map((place, i) => ({
+    ...line('worker' + i, 'Worker ' + i, { agent: { ...PAGE.thread.agent!, ...place } }),
+    machine: [2, 3, 4].includes(i) ? 'Studio' : null,
+  }));
+  await render(<CoordinatorList coordinator={coordinator()} lines={linesOf(workers)} onOpen={() => {}} />);
+  const where = () => host!.querySelector('.ib-co-runs')?.textContent;
+  expect(where()).toBeUndefined();
+  for (const [i, worker] of workers.entries()) {
+    await act(async () => rowButton(worker.id)!.click());
+    expect(where()).toBe(['In the background on this computer', 'In Rex', 'In Conductor on Studio', 'On boat', 'On Studio', undefined][i]);
+  }
+});

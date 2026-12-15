@@ -8,6 +8,7 @@
  * coordinator whose chat this Inbox holds, or one listed twice.
  */
 import { describe, expect, test } from "bun:test";
+import { pickedTot } from "@plannotator/shared/inbox/coordinator-tot";
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { COORDINATORS_MARK, createFarCoordinators, farCoordinatorsOf, mergeCoordinators, type CoordinatorsPeer } from "./inbox-coordinators-far";
 
@@ -96,6 +97,14 @@ describe("linked computers' coordinators", () => {
     // An older computer is not read again unasked either.
     await far.reread(older);
     expect(older.asked).toBe(0);
+  });
+
+  test("an unfamiliar Tot from a newer owner leaves its coordinator and workers here, with the automatic face", () => {
+    const linked = farCoordinatorsOf(STUDIO, {
+      coordinators: [{ ...coordinator(1, [2]), tot: "future-tot" }, coordinator(3, [], { tot: "artist" }), coordinator(4)],
+    });
+    expect(linked[0]?.managed[0]?.thread_id).toBe(msgId(2));
+    expect(linked.map(pickedTot)).toEqual([null, "artist", null]);
   });
 
   test("only live, well-formed coordinators are taken, each named as its computer's", () => {
