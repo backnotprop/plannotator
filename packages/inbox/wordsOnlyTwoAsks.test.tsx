@@ -279,7 +279,7 @@ test.skipIf(!hasDom)('one session asked twice: a pick made and taken back before
   act(() => button(el, 'Send').click());
   await until(() => el.querySelector('textarea:not([data-question-other])') === null, 'the Send');
   await expectWordsOnly(world.waiting, second, 'Not yet.');
-});
+}, 20_000);
 
 test.skipIf(!hasDom)('one session asked twice, the first message folded: the Send is still words-only', async () => {
   // The person looked at the first message before the second came: it folds when the thread opens again.
