@@ -13,7 +13,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
  * just before the swap and focused again (without scrolling) once the new
  * rows are in the DOM.
  */
-export function useNarrowerThan<T extends HTMLElement = HTMLElement>(min: number, unmeasured: boolean, drawn = true) {
+export function useNarrowerThan<T extends HTMLElement = HTMLElement>(min: number, unmeasured: boolean, drawn = true, beforeChange?: () => void) {
   const ref = useRef<T>(null);
   const [narrower, setNarrower] = useState(unmeasured);
   const current = useRef(unmeasured);
@@ -35,6 +35,7 @@ export function useNarrowerThan<T extends HTMLElement = HTMLElement>(min: number
           }
         }
       }
+      beforeChange?.();
       current.current = next;
       setNarrower(next);
     };
@@ -45,7 +46,7 @@ export function useNarrowerThan<T extends HTMLElement = HTMLElement>(min: number
     const observer = new ResizeObserver((entries) => read(entries[0]?.borderBoxSize?.[0]?.inlineSize ?? el.getBoundingClientRect().width));
     observer.observe(el);
     return () => observer.disconnect();
-  }, [min, unmeasured, drawn]);
+  }, [min, unmeasured, drawn, beforeChange]);
   useLayoutEffect(() => {
     const target = focused.current;
     focused.current = null;

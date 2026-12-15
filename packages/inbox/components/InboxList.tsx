@@ -54,7 +54,7 @@ import { bareKeyAllowed, isComposingKey, keyboardFocused, keyTarget, modalOpen }
 import { listKeyTarget, LIST_STOPS, type ListMove } from '../listKeys';
 import { fitCountsColumn, openCountsOf, useDevicePixelRatio } from './listFit';
 import { useKeyboardFocus } from './useKeyboardFocus';
-import { useDesktopRowLayout, useDesktopRowPlace } from './desktopRowLayout';
+import { useDesktopRowLayout, useDesktopRowPlace, useSkippedRows } from './desktopRowLayout';
 import { sameListRow, type ListRowProps } from './listRowProps';
 import { useListPicks } from './useListPicks';
 import { PickBox, PickMark } from './PickBar';
@@ -735,9 +735,10 @@ export function InboxList(props: InboxListProps) {
       reduced: () => typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches,
     });
   }, [pullOn]);
-  const [listRef, narrowList] = useNarrowerThan(WIDE_ROWS_MIN_LIST_WIDTH, props.narrow);
-  const [fullRef, shortWords] = useNarrowerThan(FULL_WORDS_MIN_LIST_WIDTH, props.narrow);
-  const [thinRef, thinList] = useNarrowerThan(ONE_PROJECT_WIDE_ROWS_MIN_LIST_WIDTH, props.narrow);
+  const [skipped, measureRows] = useSkippedRows(bodyRef, !props.phone && !asAgents);
+  const [listRef, narrowList] = useNarrowerThan(WIDE_ROWS_MIN_LIST_WIDTH, props.narrow, true, measureRows);
+  const [fullRef, shortWords] = useNarrowerThan(FULL_WORDS_MIN_LIST_WIDTH, props.narrow, true, measureRows);
+  const [thinRef, thinList] = useNarrowerThan(ONE_PROJECT_WIDE_ROWS_MIN_LIST_WIDTH, props.narrow, true, measureRows);
   const listEl = useCallback(
     (el: HTMLElement | null) => {
       listRef.current = el;
@@ -914,7 +915,7 @@ export function InboxList(props: InboxListProps) {
   /** One row, the same in both views; `drawn` is the group the held list draws it in. */
   const WindowRow = asAgents || props.phone ? ListRow : DesktopListRow;
   const renderRow = (row: InboxListRow, drawn: InboxListGroupId) => (
-    <WindowRow
+    <WindowRow skipped={skipped?.has(row.thread_id)}
       {...rowTintOf(props.tagColours, row)}
       key={row.thread_id}
       row={superLook(scheduledLook(row, scheduledRows), superOn)}
@@ -1144,8 +1145,7 @@ export function InboxList(props: InboxListProps) {
   );
 }
 
-/** Only the live desktop list can stage a change of width. Keep the memo on the actual row as well. */
-const DesktopListRow = memo(function DesktopListRow(props: ListRowProps) {
+const DesktopListRow = memo(function DesktopListRow(props: ListRowProps & { skipped?: boolean }) {
   const { buttonRef, drawn } = useDesktopRowLayout(props);
   return <ListRow {...props} buttonRef={buttonRef} shape={drawn === 'narrow' ? 'narrow' : 'wide'} full={drawn === 'full'} />;
 }, sameListRow);

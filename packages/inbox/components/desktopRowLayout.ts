@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { ListRowProps } from './listRowProps';
 
@@ -45,25 +45,44 @@ function beforePaint(entries: ResizeObserverEntry[]) {
 }
 
 type Format = 'narrow' | 'short' | 'full';
+// Read the old buttons together when the column is measured, before React
+// swaps any cells. Checking them individually after the swap would force
+// another layout and a second commit even for rows already on screen.
+export function useSkippedRows(body: React.RefObject<HTMLDivElement | null>, enabled: boolean) {
+  const [skipped, setSkipped] = useState<Set<string>>();
+  // The width can cross several thresholds in the same update.
+  const measured = useRef(false);
+  useLayoutEffect(() => { measured.current = false; }, [skipped]);
+  const measure = useCallback(() => {
+    if (!enabled || measured.current || !body.current || typeof ResizeObserver === 'undefined') return;
+    measured.current = true;
+    const ids = new Set<string>();
+    for (const button of body.current.querySelectorAll<HTMLButtonElement>('button[data-thread-id]')) {
+      if (button !== document.activeElement && button.checkVisibility?.({ contentVisibilityAuto: true }) === false) {
+        ids.add(button.dataset.threadId!);
+      }
+    }
+    setSkipped(ids);
+  }, [body, enabled]);
+  return [skipped, measure] as const;
+}
+
 /**
  * Stage only the format. Pass through the latest row, actions and selection
  * immediately so a skipped button remains live and searchable. A quick Back
  * cancels the pending swap. Browsers without skipping draw everything.
  */
-export function useDesktopRowLayout(props: ListRowProps) {
+export function useDesktopRowLayout(props: ListRowProps & { skipped?: boolean }) {
   const buttonRef = useRef<HTMLButtonElement>(null);
   const wanted: Format = props.shape === 'narrow' ? 'narrow' : props.full ? 'full' : 'short';
   const [drawn, draw] = useState(wanted);
   // A wide list with pins measures every counts column before paint.
-  const immediate = props.pinColumn || props.selected || props.menu || typeof ResizeObserver === 'undefined';
+  const immediate = !props.skipped || props.pinColumn || props.selected || props.menu || typeof ResizeObserver === 'undefined';
   if (immediate && drawn !== wanted) draw(wanted);
   useLayoutEffect(() => {
     if (drawn === wanted) return;
     const button = buttonRef.current;
-    if (!button || button === document.activeElement || button.checkVisibility?.({ contentVisibilityAuto: true }) !== false) {
-      draw(wanted);
-      return;
-    }
+    if (!button) return;
     observer ??= new ResizeObserver(beforePaint);
     waiting.set(button, () => draw(wanted));
     observer.observe(button);
