@@ -6,8 +6,6 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
-import { createInboxQueryClient } from './data/client';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { TYPED_ANSWER_SAVE_MS } from './typedAnswers';
 import { act } from 'react';
@@ -105,8 +103,6 @@ const held = (key: string, state: OutboxView['state'] = 'queued', refusal: unkno
   dismissed: false,
 });
 
-// Each case starts a different window. Its pending replies live until the thread read contains them.
-let client: QueryClient;
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
@@ -115,12 +111,12 @@ let toasts: Omit<InboxToastModel, 'id'>[] = [];
 /** Set: each pick waits here until the test releases it, the POST already seen. */
 let gate: (() => void)[] | null = null;
 let replies = 0;
-let replyKey: string;
+/** The key of the last reply's request: the Inbox holds a reply under it (inbox-machines.ts). */
+let replyKey = '';
 let changed: () => Promise<void> = async () => {};
 
 beforeEach(() => {
   if (!hasDom) return;
-  client = createInboxQueryClient();
   resetMachineRoutes();
   // The question's message is MacBook's: its picks go through MacBook's forward.
   rememberMachine([M1], MAC);
@@ -134,7 +130,7 @@ beforeEach(() => {
     const path = String(input);
     if (path.endsWith('/reply') && init?.method === 'POST') {
       replies += 1;
-      replyKey = JSON.parse(String(init.body)).idempotency_key;
+      replyKey = (JSON.parse(String(init.body)) as { idempotency_key: string }).idempotency_key;
       return Response.json({ reply: { id: 'msg_reply', thread_id: M1, author: { kind: 'person' } }, questions: [], replayed: false });
     }
     if (path.endsWith('/picks') && init?.method === 'POST') {
@@ -179,23 +175,21 @@ const model = thread();
 
 function draw(outbox: OutboxView[]) {
   root!.render(
-    <QueryClientProvider client={client}>
-      <ThreadPane
-        thread={model}
-        machine={MACBOOK}
-        outbox={outbox}
-        sent={null}
-        onQuestions={() => {}}
-        onChanged={() => changed()}
-        onClose={() => {}}
-        file={null}
-        onOpenFile={() => {}}
-        onOpenGuide={() => {}}
-        onToast={(toast) => {
-          toasts.push(toast);
-        }}
-      />
-    </QueryClientProvider>,
+    <ThreadPane
+      thread={model}
+      machine={MACBOOK}
+      outbox={outbox}
+      sent={null}
+      onQuestions={() => {}}
+      onChanged={() => changed()}
+      onClose={() => {}}
+      file={null}
+      onOpenFile={() => {}}
+      onOpenGuide={() => {}}
+      onToast={(toast) => {
+        toasts.push(toast);
+      }}
+    />,
   );
 }
 

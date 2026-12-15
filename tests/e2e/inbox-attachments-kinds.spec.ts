@@ -371,6 +371,32 @@ test('the code file opens in the code view and takes a line comment', async () =
   await shot('7-code-line-comment');
 });
 
+test('a code file opened before its viewer has loaded waits for it: the pane never shows its bar over nothing', async () => {
+  const page = await world.context.newPage();
+  let held = 0;
+  // The viewer's own script comes late, as on a slow link; the file's read does not.
+  await page.route(/CodeFilePopout[^/]*\.js/, async (route) => {
+    held += 1;
+    await new Promise((done) => setTimeout(done, 1500));
+    await route.continue();
+  });
+  await page.addInitScript(() => {
+    const seen = window as unknown as { blankFrames: number };
+    seen.blankFrames = 0;
+    const look = () => {
+      const code = document.querySelector('[data-code-view]');
+      if (code && code.children.length < 2) seen.blankFrames += 1;
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  await page.goto(world.page.url());
+  await expect(page.locator('[data-code-view] [data-line="4"]').first()).toBeVisible({ timeout: 20_000 });
+  expect(held).toBeGreaterThan(0);
+  expect(await page.evaluate(() => (window as unknown as { blankFrames: number }).blankFrames)).toBe(0);
+  await page.close();
+});
+
 test('Send carries the image comment with its marked-up copy and the code comment with its lines; the agent reads both', async () => {
   const page = world.page;
   await page.locator('[data-attachment-pane]').getByRole('button', { name: /^Close / }).click();

@@ -30,7 +30,7 @@ type Owner = { host: string | null; session: string };
 
 export interface CoordinatorSwitchDeps {
   on: () => boolean;
-  coordinators: Pick<InboxCoordinatorStore, "list" | "get" | "setSwitched">;
+  coordinators: Pick<InboxCoordinatorStore, "list" | "switchChats" | "get" | "setSwitched">;
   store: Pick<InboxStore, "message" | "threadOwner" | "switchCoordinatorAgent" | "coordinatorSwitchOf" | "coordinatorSwitchWaiting" | "cancelCoordinatorSwitch" | "tellSwitchedAway" | "recordDelivery" | "coordinatorSwitchOvertaken" | "rebindCoordinatorSwitch" | "writersSince">;
   /** The sessions New message's To offers now, by project: the running agents the person can pick. */
   sessions: () => readonly InboxComposeProject[];
@@ -193,21 +193,21 @@ export function createCoordinatorSwitch(deps: CoordinatorSwitchDeps) {
     queued = false;
     if (closed) return;
     stopStrays();
-    const all = deps.coordinators.list();
+    const all = deps.coordinators.switchChats();
     for (const c of all) {
       // Nothing is left to take: the person stopped the coordinator, or a reply of theirs gave its chat to another agent.
       const waiting = store.coordinatorSwitchWaiting(c.thread_id);
-      const gone = !isLiveCoordinator(c) && !all.some((other) => other.thread_id === c.thread_id && isLiveCoordinator(other));
+      const gone = !!c.ended_at && !all.some((other) => other.thread_id === c.thread_id && !other.ended_at);
       if (waiting && (gone || store.coordinatorSwitchOvertaken(waiting))) cancelNote(waiting);
     }
     if (!deps.on()) return;
     for (const c of all) {
-      if (!isLiveCoordinator(c)) continue;
+      if (c.ended_at) continue;
       const note = store.coordinatorSwitchOf(c.thread_id);
       if (!note?.handoff) continue;
       follow(note);
       // Settled before, or with an earlier coordinator of this chat.
-      if (c.switched?.message_id === note.id || note.handoff.at < c.created_at) continue;
+      if (c.switchedId === note.id || note.handoff.at < c.created_at) continue;
       const from = note.handoff.from;
       try {
         const was = hostName(from?.host);

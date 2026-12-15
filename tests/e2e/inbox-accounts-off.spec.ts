@@ -126,9 +126,9 @@ test('at its defaults nothing runs Claude Code, and no screen says a word of it;
   await shot(page, 'usage-page');
 
   await go(page, '#settings/accounts');
-  await expect(page.locator('[data-settings-usage-link]')).toBeVisible();
   await expect(page.locator('[data-settings-accounts="off"]')).toHaveCount(1);
-  await expect(page.locator('[data-accounts-machine], [data-accounts-refresh], [role="alert"]')).toHaveCount(0);
+  // Nothing is listed, so nothing points to its usage either.
+  await expect(page.locator('[data-accounts-machine], [data-accounts-refresh], [data-settings-usage-link], [role="alert"]')).toHaveCount(0);
   await shot(page, 'settings-accounts');
 
   await page.setViewportSize({ width: 390, height: 844 });
@@ -158,6 +158,7 @@ test('a linked machine with the switch on shows its own accounts here, and this 
   await go(page, '#settings/accounts');
   await expect(page.locator('[data-accounts-machine]')).toHaveCount(1);
   await expect(page.locator('[data-accounts-machine="Mini"] [data-in-use]')).toHaveCount(1);
+  await expect(page.locator('[data-settings-usage-link]')).toHaveText('Each account’s usage is on the Usage page.');
   await shot(page, 'settings-accounts-linked');
   // Mini asks Desk too: Desk's switch is the one that counts.
   await page.goto('about:blank');

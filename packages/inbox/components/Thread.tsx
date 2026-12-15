@@ -3091,6 +3091,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
           drawing.carries(earlier.key);
           finishLanded(earlier);
           await onChanged();
+          await drawing.read();
           await reloadFiles();
           return;
         }
@@ -3257,7 +3258,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
         if (written?.handoff && !answer.replayed) handedReply = written;
         if (last) {
           sentRead = answer.thread_read ?? null;
-          if (answer.held) { held = true; drawing.held(answer.held); }
+          if (answer.held) { held = true; drawing.held(answer.held); } else if (written) drawing.written(written.id);
         }
         went += 1;
       }
@@ -3285,6 +3286,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
       if (!options.stayFull && here()) setFull(false);
       // The answer brought the thread with the reply in it: drawn now, no read of the thread after it.
       if (!(sentRead && onSentRead && (await onSentRead(sentRead)))) await onChanged();
+      if (!held) await drawing.read();
       await swarmAdd.sent(sendMode); // the add line's Make this a swarm: the thread becomes one now that the agents are in
       await reloadFiles();
       requestAnimationFrame(() => {
@@ -3338,7 +3340,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
           finishSent(sentUploads, sendClears, sendThread);
           fail(null);
           announce('Your reply went.');
-          void onChanged();
+          void Promise.resolve(onChanged()).finally(drawing.read);
           void reloadFiles();
         } else if (wentAnyway === 'gone') {
           replyDraft.release(sendThread);
@@ -3961,8 +3963,8 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
     if (replyCommands || getCachedSkillCatalog().some(skillFilter)) return slash();
     void fetchSkillCatalog().then((catalog) => (catalog.some(skillFilter) ? slash() : none()));
   };
-  const { draftAboveRef, measure } = useDraftLine(!sending && phone && box.open && !routeChoiceOpen);
-  const draftStamp = sending ? null : <ReplyDraftStamp view={replyDraft.view} text={replyText} files={replyFiles.files.length > 0} measure={measure} onDiscard={replyComposer.handle.discard} disabled={sending} />;
+  const { draftAboveRef, measure } = useDraftLine(phone && box.open && !routeChoiceOpen);
+  const draftStamp = <ReplyDraftStamp view={replyDraft.view} text={replyText} files={replyFiles.files.length > 0} measure={measure} onDiscard={replyComposer.handle.discard} disabled={sending} />;
   // The reply's recipients, as the box's control takes them (reply/ReplyBoxRecipients.tsx): a phone's in the box's
   // row, a computer's the field's lead. A row picked alone, or ticked in or out, aims the reply and says to whom.
   const rcptFolderOf = (session: string) => sessionFolder(session, thread, taggable) ?? thread.project.name;
@@ -4936,7 +4938,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
                 {message.author.kind === 'person' && message.quote && (
                   <SentQuoteLine message={thread.messages.find((m) => m.id === message.quote!.of)} words={message.quote.words} phone={phone} onJump={() => jumpToQuote(message.quote!)} />
                 )}
-                {voice.others.wrap(<MessageView data={bodyData(previewPicks(message, sendsDrawn, pending), name)} draw={drawMessageBody} />)}
+                {voice.others.wrap(<MessageView data={bodyData(previewPicks(message, sendsDrawn), name)} draw={drawMessageBody} />)}
                 </>
                 )}
                 {(message.attachments?.length ?? 0) > 0 && (

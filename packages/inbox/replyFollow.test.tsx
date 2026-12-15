@@ -9,8 +9,6 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
-import { createInboxQueryClient } from './data/client';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -56,8 +54,6 @@ function message(id: string, author: InboxMessageWire['author'], minute: number,
 const threadOf = (...messages: InboxMessageWire[]): InboxThread => ({ thread_id: M1, project: PROJECT, subject: 'Order summary', thread_name: null, resolved_at: null, messages });
 const tagged = (session: string, host: string): TaggableSession => ({ session, host, kind: 'live', name: null, project: PROJECT, started_at: null, last_at: '2026-11-01T10:50:00.000Z', busy: false, idle_since: null, taggable: true, owner: false, wrote_thread: true });
 
-// Each case starts a different window. Its pending replies live until the thread read contains them.
-let client: QueryClient;
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
@@ -89,7 +85,6 @@ class HeldXhr {
 
 beforeEach(() => {
   if (!hasDom) return;
-  client = createInboxQueryClient();
   savedFetch = globalThis.fetch;
   savedXhr = globalThis.XMLHttpRequest;
   globalThis.XMLHttpRequest = HeldXhr as unknown as typeof XMLHttpRequest;
@@ -149,11 +144,9 @@ async function settle(ms = 0) {
 let phoneNow = false;
 function draw(thread: InboxThread) {
   root!.render(
-    <QueryClientProvider client={client}>
-      <div className="pn-inbox">
-        <ThreadPane thread={thread} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} phone={phoneNow} />
-      </div>
-    </QueryClientProvider>,
+    <div className="pn-inbox">
+      <ThreadPane thread={thread} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} phone={phoneNow} />
+    </div>,
   );
 }
 
