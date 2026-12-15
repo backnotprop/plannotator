@@ -429,6 +429,8 @@ test.skipIf(!hasDom)('each row says where its agent runs: nothing here, a linked
     r.dataset.coRow, r.querySelector('[data-agent-place]')?.textContent ?? null, r.querySelector('.ib-place [role="img"]')?.getAttribute('aria-label') ?? null,
   ]);
   expect(places).toEqual([['msg_page', null, null], ['msg_ledger', "on Romulus's Mac mini", null], ['msg_quiet', null, 'On boat'], ['msg_bare', 'in the Cloud', null]]);
+  // Said to a screen reader, never drawn: the row shows icons and no word for a place.
+  for (const place of host!.querySelectorAll('[data-agent-place]')) expect(place.className).toBe('ib-sr');
 });
 
 // The app and what it runs in are never drawn as words (the person's picture of the row): the tooltip and the row's name have them.
