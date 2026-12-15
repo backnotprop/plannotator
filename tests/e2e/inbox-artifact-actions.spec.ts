@@ -254,7 +254,8 @@ test("a Tab that stayed in the Inbox never makes the page's own focus() a moment
     await expect.poll(() => frameHasFocus(page)).toBe(true);
     await page.keyboard.type('xyz');
     await expect(b.locator('#out')).toHaveText('script tried: -YNNNNNN');
-    expect((await agentLines(world)).filter((line) => line.startsWith('- "key"'))).toEqual(['- "key" "" "x"']);
+    // What the agent was handed once the burst settled: the one key that was theirs.
+    await expect.poll(async () => (await agentLines(world)).filter((line) => line.startsWith('- "key"')), { timeout: 15_000 }).toEqual(['- "key" "" "x"']);
   } finally {
     await context.close();
     await world.close();
