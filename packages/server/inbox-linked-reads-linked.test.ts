@@ -169,9 +169,13 @@ async function askAgent(m: Machine, session: string) {
   })();
   return {
     asks,
-    async answer(askId: string, words: string[]) {
-      for (const text of words) await post(`${base}${SESSION_BRIDGE_EVENT_PATH}`, { type: "delta", askId, text });
-      await post(`${base}${SESSION_BRIDGE_EVENT_PATH}`, { type: "done", askId, answer: words.join("") });
+    /** The answer's words, then its end; what the Inbox said to each. */
+    async answer(askId: string, words: string[]): Promise<string[]> {
+      const said: string[] = [];
+      for (const text of words) said.push(`${(await post(`${base}${SESSION_BRIDGE_EVENT_PATH}`, { type: "delta", askId, text })).status}`);
+      const done = await post(`${base}${SESSION_BRIDGE_EVENT_PATH}`, { type: "done", askId, answer: words.join("") });
+      said.push(`${done.status} ${await done.text()}`);
+      return said;
     },
     stop: () => stop.abort(),
   };
@@ -565,8 +569,11 @@ describe("a linked computer's reads of the other's threads, two real Inboxes lin
           relay.hold();
           await waitFor(`${there.name} away on ${here.name}`, async () => (await stateOf(here, there)) !== "online", 40_000);
           await waitFor("the answer's wait here ended with the link", () => ended, 5_000);
-          await agent.answer(agent.asks[before]!.askId, ["Seven ", "is plenty."]);
-          await waitFor("the answer saved there", async () => (((await (await windowGet(there, `/api/inbox/threads/${thread}/ask`)).json()) as Json).conversation.turns as Json[]).find((t) => t.id === third)?.answer === "Seven is plenty.");
+          const said = await agent.answer(agent.asks[before]!.askId, ["Seven ", "is plenty."]);
+          let kept: Json | undefined;
+          await waitFor("the answer saved there", async () => (kept = (((await (await windowGet(there, `/api/inbox/threads/${thread}/ask`)).json()) as Json).conversation.turns as Json[]).find((t) => t.id === third))?.answer === "Seven is plenty.").catch((error) => {
+            throw new Error(`${error instanceof Error ? error.message : error}: the turn there is ${JSON.stringify(kept)}, the agent was told ${JSON.stringify(said)}`);
+          });
           relay.release();
           await waitFor(`${there.name} back on ${here.name}`, async () => (await stateOf(here, there)) === "online", 60_000);
           const read = ((await (await windowGet(here, `${far}/threads/${thread}/ask`)).json()) as Json).conversation.turns as Json[];
