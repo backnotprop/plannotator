@@ -9,8 +9,8 @@
  *    signed in is shown `codex login` to run themselves.
  *  - Named fields only: the plan word, each window's used percent, its length and reset time. Never the email, an
  *    account or workspace id, or Codex's own text.
- *  - Read only when a window asks (Settings → Agents shown), one run at a time, and an answer serves for 30 s, a
- *    failure's too. Nothing polls.
+ *  - Read only when a window asks, on the Accounts overview's timing (packages/inbox/useOverview.tsx), one run at
+ *    a time, and an answer serves for 30 s, a failure's too. Nothing polls here.
  *  - Launch's own check (inbox-launch-codex.ts `available()`) also reads it, with a reader of its own, when
  *    `codex login status` says signed out: a provider that needs no OpenAI account still starts.
  */

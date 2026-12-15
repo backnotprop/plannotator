@@ -3069,6 +3069,8 @@ export const EXPERIMENTAL_FEATURES = {
   assistant: "assistant",
   // Local spaces (docs/agent-guides/inbox-spaces.md): hidden, no Settings row; this computer's own.
   spaces: "spaces",
+  // One folder per account (docs/agent-guides/inbox-accounts.md): hidden, no Settings row yet; this computer's own.
+  accounts: "accounts",
 } as const;
 
 export type ExperimentalFeature = keyof typeof EXPERIMENTAL_FEATURES;

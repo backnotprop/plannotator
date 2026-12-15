@@ -158,7 +158,8 @@ import { laterActed, personActOfAnnotation, personActOfMessage, personActOfMessa
 import { isNewThreadFromMessageAsk } from "@plannotator/core/inbox-reply-quote";
 import { inboxReplyQuoteExcerpt, inboxReplyQuoteLead, inboxReplyQuoteTime, type InboxReplyQuote, type InboxReplyQuoteWhose } from "@plannotator/core/inbox-reply-quote";
 import { agentWhenTime } from "@plannotator/core/inbox-format";
-import type { QuestionAnswer } from "@plannotator/core/question-block";
+import { parseQuestionAnswer, type QuestionAnswer } from "@plannotator/core/question-block";
+import { answerFilesForAgent, answerFilesPending, answerFileUploads, sentAnswerFiles, withAnswerFiles } from "./answer-files";
 import { isInboxCloudAuthor, isInboxCloudHost, isInboxCloudSession, type InboxCloudWake } from "@plannotator/core/inbox-cloud";
 import type { InboxT3WaitReason } from "@plannotator/core/inbox-types";
 import { INBOX_ASSISTANT_WAITING_HOST, INBOX_T3_HOST, isInboxT3WaitReason, isT3ThreadId } from "@plannotator/core/inbox-types";
@@ -6231,7 +6232,8 @@ export class InboxStore {
       } else {
         const checked = checkInboxAnswer(record, entry.answer, `${field}.answer`);
         if (!checked.ok) throw refusalError(checked.refusal);
-        answer = checked.answer;
+        // An answer's files have no cap (the owner, 2026-12-14); a comment's keep theirs.
+        answer = withAnswerFiles(checked.answer, record.answer, (images) => this.commentPictures(images, `${field}.answer.images`, Infinity));
         // Full permissions turns every later prompt off: the first time in a session it is picked only with the
         // person's confirmation (`confirm_full`, the window's "Switch this session to Full permissions?").
         // A consent step, not a control: the window that asks can send it.
@@ -6404,7 +6406,8 @@ export class InboxStore {
     // pick from then on (and a coordinator's answer is the coordinator's).
     const picker = input.picked_by ?? INBOX_PERSON;
     const answered = plan.map(({ record, answer }) => {
-      const nextAnswer = answer === undefined ? record.answer : answer;
+      // A file in the answer names the reply's attachment its upload became.
+      const nextAnswer = sentAnswerFiles(answer === undefined ? record.answer : answer, attachments, this.dir);
       const revision = answer === undefined ? record.revision : record.revision + 1;
       const repicked = answer !== undefined || isInboxCoordinatorPick(record.picked_by);
       return {
@@ -6416,6 +6419,9 @@ export class InboxStore {
         ...(repicked || record.picked_by?.id !== picker.id ? { picked_by: picker, picked_at: repicked ? at : (record.picked_at ?? at) } : {}),
       } satisfies InboxQuestionRecord;
     });
+    // An answer's file the caller did not attach (`replyAttachments` attaches them): never sent as a name with no file.
+    const unattached = answered.flatMap((record) => answerFilesPending(record.answer))[0];
+    if (unattached) throw new InboxError("upload_not_found", `The picture ${unattached.file} in your answer was not attached; send again.`, { field: "questions" });
     const actionsSent = stagedActions.map(
       (record) => ({ ...record, sent_revision: record.revision, sent_reply_id: replyId }) satisfies InboxQuestionRecord,
     );
@@ -6424,14 +6430,16 @@ export class InboxStore {
     // when it has none), in thread order, for the answers section.
     const order = this.threadMessages(message.thread_id).map((m) => m.id);
     const touched = new Set([message.id, ...updated.map((r) => r.message_id)]);
+    // An answer's files as the agent reads them: by their paths on disk (this reply's attachments, or an earlier one's).
+    const forAgent = (answer: QuestionAnswer) => answerFilesForAgent(answer, (id) => attachments.find((a) => a.id === id) ?? this.attachment(id)?.attachment ?? null);
     const groups = order
       .filter((id) => touched.has(id))
       .map((id) => {
         const all = this.questionRecords(id);
-        const sent = updated.filter((r) => r.message_id === id).map((r) => r.answer as QuestionAnswer);
+        const sent = updated.filter((r) => r.message_id === id).map((r) => forAgent(r.answer as QuestionAnswer));
         const earlier = all
           .filter((r) => !sentIds.has(r.id) && r.answer !== null && r.sent_revision > 0 && r.sent_revision === r.revision)
-          .map((r) => r.answer as QuestionAnswer);
+          .map((r) => forAgent(r.answer as QuestionAnswer));
         return { message_id: id, questions: all, sent, earlier };
       });
     // The reply says which questions stay open: every one the replied-to
@@ -7981,13 +7989,50 @@ export class InboxStore {
       if (record.sent_reply_id !== null || record.removed_at !== null) continue;
       for (const id of inboxCommentPictureUploads(record.annotation)) out.add(id);
     }
+    // A waiting pick's files too (a picture pasted into a question card's answer).
+    for (const id of this.messages.keys()) for (const record of this.questionRecords(id)) if (record.sent_revision !== record.revision) for (const upload of answerFileUploads(record.answer)) out.add(upload);
     return out;
   }
 
-  private commentPictures(images: unknown): { path: string; name: string; kind?: "file" }[] | undefined {
+  /**
+   * The uploads the answers a Send lists hold (pictures pasted into a question card): the reply attaches them whichever
+   * window sent it (the phone app, an older window, a tab that never drew them). Malformed entries name none; the
+   * Send's own checks refuse them.
+   */
+  replyAnswerUploads(messageId: string, entries: unknown): { upload_id: string; file: string }[] {
+    if (!Array.isArray(entries)) return [];
+    const out = new Map<string, string>();
+    for (const entry of entries) {
+      const { key, message_id, answer } = (entry && typeof entry === "object" ? entry : {}) as Partial<InboxAnswerEntry>;
+      const record = this.questionRecords(typeof message_id === "string" ? message_id : messageId).find((r) => r.key === key);
+      if (!record) continue;
+      const given = answer && typeof answer === "object" ? parseQuestionAnswer(answer) : null;
+      for (const file of answerFilesPending(given ? withAnswerFiles(given, record.answer, (images) => images) : record.answer)) out.set(file.upload_id, file.file);
+    }
+    return [...out].map(([upload_id, file]) => ({ upload_id, file }));
+  }
+
+  /**
+   * Take back made a reply's attachments pending uploads again (`taken`: each attachment id to its new upload): an
+   * answer that named one of them names the upload now, so the next Send attaches it again.
+   */
+  answerFilesTakenBack(taken: ReadonlyMap<string, { upload_id: string; name: string }>): void {
+    if (taken.size === 0) return;
+    const at = this.stamp();
+    for (const record of [...this.questions.values()]) {
+      const images = record.answer?.images;
+      if (!images?.some((file) => taken.has(file.path.split("/")[0]!))) continue;
+      const back = images.map((file) => {
+        const upload = taken.get(file.path.split("/")[0]!);
+        return upload ? { ...file, path: `${upload.upload_id}/${upload.name}` } : file;
+      });
+      this.appendQuestion({ ...record, answer: { ...record.answer!, images: back } }, at);
+    }
+  }
+
+  private commentPictures(images: unknown, field = "annotation.images", max = INBOX_COMMENT_PICTURES_MAX): { path: string; name: string; kind?: "file" }[] | undefined {
     if (images === undefined || images === null || (Array.isArray(images) && images.length === 0)) return undefined;
-    const field = "annotation.images";
-    if (!Array.isArray(images) || images.length > INBOX_COMMENT_PICTURES_MAX) {
+    if (!Array.isArray(images) || images.length > max) {
       throw new InboxError("validation_error", `${field}: at most ${INBOX_COMMENT_PICTURES_MAX} pictures, each { path, name }.`, { field });
     }
     return images.map((image, index) => {

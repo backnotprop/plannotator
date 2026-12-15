@@ -3748,6 +3748,10 @@ export interface InboxAccount {
   usage: InboxAccountUsage | null;
   /** How old `cswap` says the reading is. It serves the last good one when a fetch fails. */
   usageAgeSeconds: number | null;
+  /** The plan Claude Code reports (`max`, `pro`, …), from the folder-per-account read; absent from `cswap`'s. */
+  plan?: string | null;
+  /** An account added here (folder-per-account read): its folder's id, which Remove takes. Absent on Main. */
+  id?: string;
 }
 
 /** Why a read of the accounts failed: a fixed code, never `cswap`'s own words. */
@@ -4429,8 +4433,10 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * Board sends each card's own `cards/:id` move, which its outbox holds while it sleeps (packages/inbox/board/bulkMove.ts).
  * `plan-decisions`: its reply route takes a plan card's switched key decisions (`plan.decisions`). A press carrying a
  * switch to a machine without it is refused here, nothing sent (server inbox-plan-decisions-far.ts).
+ * `coordinators`: its door answers its live coordinators (`GET coordinators`) and takes the window's presses on them
+ * (`coordinators/:id/<action>`), and its stream says `coordinators` when they change (server inbox-coordinators-far.ts).
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";

@@ -184,7 +184,8 @@ function NavEntry({ coordinator, current, wrap }: { coordinator: InboxCoordinato
   // Its name as its presence says it (`coordinatorName`). None yet (the list not read): no entry, never an empty button.
   const label = coordinatorName(coordinator, chatRow);
   if (!label) return null;
-  const waiting = lines.lines.filter((l) => l.place.group === 'needs_you').length;
+  // Its own chat's open question counts too, as a thread's does in the list.
+  const waiting = lines.lines.filter((l) => l.place.group === 'needs_you').length + (chatRow?.waiting_since ? 1 : 0);
   const on = current === coordinator.thread_id;
   const go = () => writeRoute({ page: 'inbox', project: null, thread: coordinator.thread_id });
   const entry = (

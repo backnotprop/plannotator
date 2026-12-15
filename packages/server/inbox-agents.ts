@@ -234,11 +234,12 @@ export function runUntilExit(
   env: Readonly<Record<string, string | undefined>>,
   hardLimitMs: number,
   /** `cwd`: the folder it runs in (default: this process's). `platform` with `which`: a Windows `.cmd` CLI runs through cmd.exe (`windowsShimOf`), as `AgentEnvironment.run` does. */
-  options: { cwd?: string; platform?: NodeJS.Platform; which?: (command: string) => string | null } = {},
+  /** `stdin`: written, then closed. `outputCap`: the most of stdout kept (default 64 KiB). */
+  options: { cwd?: string; platform?: NodeJS.Platform; which?: (command: string) => string | null; stdin?: string; outputCap?: number } = {},
 ): Promise<AgentRunResult> {
   const shim = options.platform && options.which ? windowsShimOf(argv, options.platform, options.which) : null;
   if (shim && "refused" in shim) return Promise.resolve({ exitCode: 127, timedOut: false, stdout: "", stderr: shim.refused });
-  return spawnRun(shim ? shim.argv : argv, env, hardLimitMs, undefined, options.cwd, true, true, shim !== null);
+  return spawnRun(shim ? shim.argv : argv, env, hardLimitMs, undefined, options.cwd, true, true, shim !== null, options.stdin, options.outputCap);
 }
 
 /**

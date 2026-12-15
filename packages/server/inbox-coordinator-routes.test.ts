@@ -10,6 +10,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CoordinatorChatRoot } from "@plannotator/shared/inbox/coordinator";
+import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
 import { summaryLinesShown } from "@plannotator/shared/inbox/coordinator-cleared";
 import { createInboxCoordinators, INBOX_COORDINATORS_FILE } from "./inbox-coordinators";
@@ -57,6 +58,10 @@ function setup(start: { on?: boolean } = {}) {
   // `notRunning`: the watch's word for a coordinator whose session is not running; `restarts`: the Restarts it got.
   const state = { on: start.on ?? true, live: true, failNote: false, notRunning: null as CoordinatorNotRunning | null, restarts: [] as string[], restartFails: false, slowProjects: undefined as Promise<void> | undefined };
   const doors = new WeakSet<Request>();
+  // A linked computer's requests through the door (a phone's are in `doors` alone), and what its window's mark says.
+  const machines = new WeakMap<Request, { window: boolean }>();
+  // Each linked computer's live coordinators, as the window's `machines=1` read gets them.
+  const far: InboxCoordinator[][] = [];
   const coordinators = createInboxCoordinators(dir);
   // The Inbox's notes to a chat's agent, as the store would write them (its owner: the session the launch started).
   const tells: { threadId: string; input: Parameters<CoordinatorMadeStore["tellAsCoordinator"]>[1] }[] = [];
@@ -81,6 +86,9 @@ function setup(start: { on?: boolean } = {}) {
     knownAgent: (host) => ["claude-code", "codex", "pi", "opencode"].includes(host),
     projectExists: (id) => PROJECTS.has(id),
     fromDeviceDoor: (req) => doors.has(req),
+    machineDoor: (req) => machines.get(req) ?? null,
+    far: async () => far,
+    holds: (threadId) => threadId in ROOTS,
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     json: (body, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } }),
     serverSession: SESSION,
@@ -105,7 +113,7 @@ function setup(start: { on?: boolean } = {}) {
       state.notRunning = null;
     },
   });
-  const call = async (path: string, init: { method?: string; body?: Record<string, unknown>; window?: boolean; door?: boolean } = {}) => {
+  const call = async (path: string, init: { method?: string; body?: Record<string, unknown>; window?: boolean; door?: boolean; machine?: { window: boolean } } = {}) => {
     const window = init.window ?? true;
     const method = init.method ?? (init.body ? "POST" : "GET");
     const headers: Record<string, string> = { host: HOST, "content-type": "application/json" };
@@ -115,13 +123,14 @@ function setup(start: { on?: boolean } = {}) {
     }
     const body = init.body ? JSON.stringify(window ? { serverSession: SESSION, ...init.body } : init.body) : undefined;
     const req = new Request(`http://${HOST}${path}`, { method, headers, body });
-    if (init.door) doors.add(req);
-    const res = await route(req, path);
+    if (init.door || init.machine) doors.add(req);
+    if (init.machine) machines.set(req, init.machine);
+    const res = await route(req, path.split("?")[0]!);
     // Every answer is the Inbox's own JSON answer (its headers), the off 404 too.
     if (res) expect(res.headers.get("cache-control")).toBe("no-store");
     return res ? { status: res.status, json: (await res.json()) as Record<string, any> } : null;
   };
-  return { dir, state, coordinators, call, tells, saves, projects, file: join(dir, "inbox", INBOX_COORDINATORS_FILE) };
+  return { dir, state, coordinators, call, tells, saves, projects, far, file: join(dir, "inbox", INBOX_COORDINATORS_FILE) };
 }
 
 const END = "/api/inbox/coordinators/coo_01KBZ0000000000000000000AB/end";
@@ -142,6 +151,47 @@ describe("off, and to a device door", () => {
     expect(existsSync(file)).toBe(false);
     expect(await call("/api/inbox/coordinators/other")).toBeNull();
     expect(await call("/api/inbox/coordinatorsx")).toBeNull();
+  });
+});
+
+describe("a linked computer's window (mark `coordinators`)", () => {
+  const at = (id: string, action: string) => `/api/inbox/coordinators/${id}/${action}`;
+  test("through its door: the live ones, and a press with its window's mark; never a make, a bare write, or a phone; the plain 404 while off", async () => {
+    const { call, coordinators, state } = setup();
+    const live = coordinators.make({ thread_id: "msg_chat", name: null });
+    const ended = coordinators.make({ thread_id: "msg_chat2", name: null });
+    coordinators.end(ended.id);
+    const window = { window: false, machine: { window: true } };
+    const bare = { window: false, machine: { window: false } };
+    const read = await call("/api/inbox/coordinators", { window: false, machine: { window: false } });
+    expect(read?.json.coordinators.map((c: InboxCoordinator) => [c.id, c.name])).toEqual([[live.id, "Release week"]]);
+    expect((await call(at(live.id, "instructions"), { ...window, body: { instructions: "Propose first.", idempotency_key: "k1" } }))?.json.coordinator.instructions.text).toBe("Propose first.");
+    expect(coordinators.get(live.id)?.instructions?.text).toBe("Propose first.");
+    expect((await call(at(live.id, "instructions"), { ...bare, body: { instructions: "Mine" } }))?.json.code).toBe("window_only");
+    expect((await call("/api/inbox/coordinators", { ...window, body: { thread_id: "msg_chat2" } }))?.status).toBe(404);
+    // A phone: the plain 404, its read too.
+    expect((await call("/api/inbox/coordinators", { window: false, door: true }))?.status).toBe(404);
+    expect((await call(at(live.id, "end"), { body: {}, door: true }))?.status).toBe(404);
+    state.on = false;
+    expect((await call("/api/inbox/coordinators", { window: false, machine: { window: false } }))?.status).toBe(404);
+    expect((await call(at(live.id, "end"), { ...window, body: {} }))?.status).toBe(404);
+    expect(coordinators.get(live.id)?.ended_at ?? null).toBeNull();
+  });
+
+  test("the window's `machines=1` read adds each linked computer's, named by it; a door's read never carries them", async () => {
+    const { call, coordinators, far } = setup();
+    const own = coordinators.make({ thread_id: "msg_chat", name: null });
+    const studio = "ibx_01JZSTVD10000000000000000S";
+    const farOne = { id: "coo_01KBZ000000000000000000FAR", thread_id: "msg_far", name: "Docs", managed: [], created_at: "2026-12-14T09:00:00.000Z", machine: studio } as InboxCoordinator;
+    // One whose chat this computer holds is passed over.
+    far.push([farOne, { ...farOne, id: "coo_01KBZ000000000000000000HLD", thread_id: "msg_agent" }]);
+    const merged = await call("/api/inbox/coordinators?machines=1");
+    expect(merged?.json.coordinators.map((c: InboxCoordinator) => [c.id, c.machine ?? null])).toEqual([
+      [own.id, null],
+      [farOne.id, studio],
+    ]);
+    expect((await call("/api/inbox/coordinators"))?.json.coordinators.map((c: InboxCoordinator) => c.id)).toEqual([own.id]);
+    expect((await call("/api/inbox/coordinators?machines=1", { window: false, machine: { window: true } }))?.json.coordinators.map((c: InboxCoordinator) => c.id)).toEqual([own.id]);
   });
 });
 

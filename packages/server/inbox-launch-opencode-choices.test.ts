@@ -245,6 +245,18 @@ describe("OpenCode's usage read (Settings → Agents, the Accounts overview)", (
     // The profile a session uses: the login shell's data folder reaches the read.
     expect(names).toContain("XDG_DATA_HOME");
   });
+
+  test("never waits behind a model list read: a slow list holds the message box's models, not the usage", async () => {
+    const t = setup(zen);
+    expect((await t.host.available()).ok).toBe(true);
+    t.mode("slow");
+    void t.host.choices();
+    // The list's server starts listening only after 8 s; the usage read is a start of its own, well under a second.
+    await until(async () => t.serves().length > 0, 5_000);
+    const started = Date.now();
+    expect((await t.host.usageRun!(60_000))?.exitCode).toBe(0);
+    expect(Date.now() - started).toBeLessThan(4_000);
+  }, 20_000);
 });
 
 describe("OpenCode's model list reaches the picker", () => {

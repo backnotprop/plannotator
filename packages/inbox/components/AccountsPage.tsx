@@ -59,8 +59,9 @@ function AccountRow({ row, group, now }: { row: OverviewRow; group: OverviewGrou
 }
 
 export function AccountsPage({ phone }: { phone: boolean }) {
-  const { groups, busy, newest, now, refresh } = useOverview();
-  useEffect(() => refresh(), [refresh]);
+  const { groups, busy, newest, now, refresh, readIfNone } = useOverview();
+  // Opening the page reads nothing more: the reads keep their timing, and Refresh is here.
+  useEffect(() => readIfNone(), [readIfNone]);
   const clock = new Date(now);
 
   return (

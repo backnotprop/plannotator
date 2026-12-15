@@ -49,7 +49,7 @@ function render(node: React.ReactNode): HTMLElement {
   return host;
 }
 const frame = (steps: InboxRunSteps) => act(() => takeRunStepsFrame(JSON.stringify(steps)));
-const rows = (el: HTMLElement) => [...el.querySelectorAll('.ib-rs-reel .ib-rs-row')].map((r) => `${r.getAttribute('data-s')} ${r.querySelector('.ib-rs-label')!.textContent}`);
+const rows = (el: HTMLElement) => [...el.querySelectorAll('.ib-rsl-reel .ib-rsl-row')].map((r) => `${r.getAttribute('data-s')} ${r.querySelector('.ib-rsl-label')!.textContent}`);
 
 test.skipIf(!hasDom)('working: the step before, the step now and its detail; the count joins the line', () => {
   const el = render(<RunLine run={run} canOpen={false} onChanged={() => {}} />);
@@ -58,10 +58,10 @@ test.skipIf(!hasDom)('working: the step before, the step now and its detail; the
   expect(rows(el)).toEqual(['-1 Read inbox.css', '0 Edited inbox.css', '1 Thinking', '2 Two windows can tick at once.']);
   expect(el.querySelector('.ib-run-text')!.textContent).toBe('Claude Code is working · 3 steps');
   // A new step rolls the lines up: the same row moves, keyed by its number.
-  const thinking = el.querySelector('.ib-rs-row[data-s="1"]');
+  const thinking = el.querySelector('.ib-rsl-row[data-s="1"]');
   frame(turn([step(3, 'Thinking', { end: T0 + 4000, detail: 'Two windows can tick at once.' }), step(4, 'Ran bun test', { detail: '42 passed so far' })]));
   expect(rows(el)).toEqual(['-1 Edited inbox.css', '0 Thinking', '1 Ran bun test', '2 42 passed so far']);
-  expect(el.querySelector('.ib-rs-row[data-s="0"]')).toBe(thinking);
+  expect(el.querySelector('.ib-rsl-row[data-s="0"]')).toBe(thinking);
 });
 
 test.skipIf(!hasDom)('a silent turn (the Inbox’s rule, inbox-run-line.ts): the line says so beside its steps, and the reel keeps its last step', () => {
@@ -123,8 +123,8 @@ test.skipIf(!hasDom)('a window whose clock runs ahead of the Inbox’s (a phone�
   const el = render(<RunLine run={run} canOpen={false} onChanged={() => {}} />);
   // Heard at the Inbox's T0+1 s (the step's start), arriving at this window's T0+5 min 0.2 s.
   act(() => takeRunStepsFrame(JSON.stringify(turn([step(1, 'Ran bun test')])), T0 + 5 * 60_000 + 200));
-  expect(el.querySelector('.ib-rs-row[data-s="1"] i')!.textContent).toBe('1 s');
+  expect(el.querySelector('.ib-rsl-row[data-s="1"] i')!.textContent).toBe('1 s');
   act(() => setSystemTime(new Date(T0 + 8 * 60_000)));
   frame(turn([step(1, 'Ran bun test')]));
-  expect(el.querySelector('.ib-rs-row[data-s="1"] i')!.textContent).toBe('3 min');
+  expect(el.querySelector('.ib-rsl-row[data-s="1"] i')!.textContent).toBe('3 min');
 });

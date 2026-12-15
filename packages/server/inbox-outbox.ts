@@ -458,6 +458,14 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST scheduled/(sch_[A-Za-z0-9_-]{1,80})/seen": "set",
   // A capability switch on a linked computer (mark `capabilities`): on or off, a state.
   "POST capabilities": "set",
+  // A press on a linked computer's coordinator (mark `coordinators`, inbox-coordinators-far.ts): the window draws its
+  // answer at once (the coordinator as it is after), and a Switch or Restart starts an agent there: now or not at all.
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/end": "now",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/instructions": "now",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/settings": "now",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/clear": "now",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/restart": "now",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/switch": "now",
   // A local space on a linked computer (inbox-spaces.md): a create and an event are each written once under the body's
   // key (`created.jsonl`, the space's `keys.jsonl`), so a second copy answers the first.
   "POST spaces": "append",
@@ -470,6 +478,11 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST link-through-ask": "set",
   "POST link-through-offer": "now",
   "POST link-through-introduce": "now",
+  // Add and Remove on a linked computer's Accounts row (inbox-claude-accounts.ts), sent by the Inbox itself, never
+  // through the forward: a sign-in is live, and a sign-out held to run days later would surprise the person.
+  "POST accounts-claude-add": "now",
+  "POST accounts-claude-code": "now",
+  "POST accounts-claude-remove": "now",
   // On this table so rule 8 knows it. The forward refuses it before this is read: an Update is never held to run days later.
   "POST update": "set",
 };

@@ -1,6 +1,6 @@
 {
   "packages/inbox/App.tsx": 6110,
-  "packages/inbox/components/Thread.tsx": 5485,
+  "packages/inbox/components/Thread.tsx": 5464,
   "packages/inbox/components/AttachmentPane.tsx": 3063,
   "packages/inbox/api.ts": 2091,
   "packages/inbox/pulls/pullReviewKept.test.tsx": 2299,
@@ -9,5 +9,5 @@
   "packages/inbox/tour/Tour.tsx": 1847,
   "packages/inbox/pulls/pullReview.test.tsx": 1655,
   "packages/inbox/board/BoardPage.tsx": 1024,
-  "packages/inbox/accountsSection.test.tsx": 1274
+  "packages/inbox/accountsSection.test.tsx":     1272
 }
