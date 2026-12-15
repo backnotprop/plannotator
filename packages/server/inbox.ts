@@ -8044,12 +8044,18 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   void warmCompressed("/", "br");
   for (const entry of windowEntryScripts) void warmCompressed(entry, "br");
+  // The window starts this import as soon as it mounts. Have it compressed too,
+  // even on a cold local start, so it can finish before the first page switch.
+  const windowScripts = packedTextAssetPaths(options.htmlContent ?? "");
+  for (const path of windowScripts) {
+    if (path.startsWith("/assets/secondaryPages-")) void warmCompressed(path, "br");
+  }
   // The window's other text scripts (Mermaid, Graphviz, each code grammar…) are compressed one by one a while
   // after start, so the first diagram or code block over a slow link never waits on its one-time pass either
   // (the largest takes ~0.1-0.3 s). One at a time, off the event loop; a stop ends it.
   const lazyAssetWarm = setTimeout(() => {
     void (async () => {
-      for (const path of packedTextAssetPaths(options.htmlContent ?? "")) {
+      for (const path of windowScripts) {
         if (stopped) return;
         await warmCompressed(path, "br");
       }
