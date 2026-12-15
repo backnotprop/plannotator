@@ -352,6 +352,28 @@ describe("thread ids: a linked machine never takes over this machine's", () => {
     ...extra,
   });
 
+  test('a linked chat and its workers still open there when their agents arrive outside the sidebar group', async () => {
+    const archived = 'msg_01KARCHIVED00000000000001';
+    const held = 'msg_01KHELD000000000000000001';
+    const model = {
+      ...listOf([ROW(REMOTE, MAC)]),
+      projects: [{ id: REMOTE_PROJECT, name: 'billing-svc', machine: MAC }],
+      coordinator_rows: [ROW(archived, MAC)],
+      agents: [{ agents: [] }, { machine: MAC, agents: [] }],
+      agents_more: {
+        [`${MAC}\nagent-1`]: { id: 'agent-1', first_thread: { id: REMOTE }, project: { id: REMOTE_PROJECT } },
+        '\nagent-2': { id: 'agent-2', first_thread: { id: held } },
+      },
+    };
+    await withFetch(() => json(model), () => inboxApi.list());
+    expect(machineOf(REMOTE)).toBe(MAC);
+    expect(machineOf(REMOTE_PROJECT)).toBe(MAC);
+    expect(machineOf(archived)).toBe(MAC);
+    // A first thread in the local group still belongs here, even if another machine later claims it.
+    rememberMachine([held], MAC);
+    expect(machineOf(held)).toBeNull();
+  });
+
   test('a peer listing a local active id: the id stays local, and no later answer or frame from a linked machine claims it', async () => {
     await withFetch(() => json(listModel), () => inboxApi.list());
     expect(machineOf(LOCAL)).toBeNull();

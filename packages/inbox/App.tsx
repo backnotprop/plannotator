@@ -116,6 +116,7 @@ import { AccountsProvider } from './useAccounts';
 import { OverviewProvider, useOverview } from './useOverview';
 import { InitiativeTagsContext, LiveInitiativesContext, type InitiativeTags } from './hashtags';
 import { SidebarShell } from './shell/sidebar';
+import { ListReturn } from './app/ListReturn';
 import { InboxList } from './components/InboxList';
 import { useTidy } from './components/Tidy';
 import { openPaneUnsaved } from './components/AttachmentPane';
@@ -778,7 +779,9 @@ function Inbox() {
   }, [inboxLink]);
 
   useEffect(() => {
+    let listRow: string | null = null;
     const onHash = () => {
+      if (routeRef.current.page === 'inbox') listRow = listFocus.current;
       // A Back this window started: its rewrite of the entry it landed on comes first (history.ts settleLanding).
       settleLanding();
       stripClickSignal();
@@ -789,11 +792,10 @@ function Inbox() {
       const oldExperimental = settleOldExperimental();
       setRoute(oldExperimental ? { ...readRoute(), experimental: true } : readRoute());
     };
-    // Back and Forward (finding F1): focus where the page's key would put it (app/traverseFocus.ts).
     const onTraverse = () => {
       const from = routeRef.current;
       onHash();
-      placeFocusAfterTraverse(from);
+      placeFocusAfterTraverse(from, listRow);
     };
     stripClickSignal();
     settleReviewsAlias();
@@ -1554,8 +1556,8 @@ function Inbox() {
             cardsTimer = setTimeout(() => void refreshCards(), 60);
             return;
           }
-          // A thread's steps (approval "inbox-thread-steps"; a linked machine's come by `onSteps`): silent, only the open
-          // thread's checklist reads them again. It lives only in its thread (owner, 2026-11-09): no row or card shows it.
+          // As for linked steps via `onSteps`, only the open checklist and its coordinator row read again.
+          // Keep these events silent. They do not need a list refresh or an unread mark.
           if (event?.kind === 'steps') {
             stepsBus.emit(event.thread_id);
             return;
@@ -4869,7 +4871,8 @@ function Inbox() {
   const prsBack = (from: Route): Route =>
     from.prsFrom === 'reviews' ? { page: 'reviews', project: from.project ?? null, view: from.view, thread: null } : from.prsFrom === 'sheet' ? prsHome(from) : { ...from, layer: null, scope: 'layer', prsFrom: 'stack' };
   let main: ReactNode;
-  let drawPanes = false;
+  const keepList = route.page === 'settings' || route.page === 'accounts';
+  let drawPanes = false, listPage = false;
   if (tourOn && !tourFixture) {
     main = <TourLoading />;
   } else if (tourOn && tourFixture && tourState.step < TOUR_STEPS) {
@@ -5233,14 +5236,12 @@ function Inbox() {
     main = firstRunScreen({ tour: false });
   } else {
     drawPanes = true;
+    listPage = !fileOpen && !fromCard && !route.reviews && !chatPage;
     main = (
       <>
-        {/* In full screen the list stays drawn, hidden (inbox.css `data-thread-full`): J/K and G I read its order, and
-            its scroll stays where it was. */}
+        {/* Full screen keeps the list for J/K, G I and its scroll position. */}
         {!fileOpen && !fromCard && route.reviews && pullsShown && reviewsList(route.reviews.project, route.reviews.view, route.thread)}
-        {!fileOpen && !fromCard && !route.reviews && !chatPage && (
-        <InboxList
-          columnId="ib-list"
+        {listPage && <InboxList columnId="ib-list"
           scope={route.project}
           // One project's list: its window name, the path beside it.
           title={listTitle}
@@ -5350,8 +5351,7 @@ function Inbox() {
               </div>
             ) : null
           }
-        />
-        )}
+        />}
         {(panelView || quietOpen) && !route.thread && (quietOpen ? <QuietPane /> : (
           <div className="ib-pane ib-pempty" data-thread-panel-empty="">
             <EmptyThreadPanel onOpen={(thread_id) => openRow({ thread_id })} />
@@ -5360,7 +5360,6 @@ function Inbox() {
       </>
     );
   }
-  // Shift+R: the refresh of the page on screen (keyboard/appKeys.ts `refreshKind` decides which).
   const refreshOpen = route.page === 'inbox' ? (windowPanes.allowed ? paneThread(panes, panes.active) : route.thread) : null;
   refreshRef.current = refreshAction(
     refreshKind({
@@ -5558,8 +5557,9 @@ function Inbox() {
           )
         }
       >
-        <main className="ib-main">
-          {main}
+        <main className="ib-main" data-list-away={keepList ? '' : undefined}>
+          {!listPage && main}
+          {(listPage || keepList) && <ListReturn list={listPage ? main : null} />}
           {(drawPanes || windowPanes.coordinator) && <ThreadPanes windowPanes={windowPanes} held={openHeld} host={{
             route, routeRef, chatPage, rowsPending: reviewRowsPending, paneReads, outbox, dismissOutbox,
             phone, stack, full, fromCard, fileOpen, staleNotice, reconnectLine, notifyAgainIn: notifyAgain ? notifyAgainThread : null, notifications,
