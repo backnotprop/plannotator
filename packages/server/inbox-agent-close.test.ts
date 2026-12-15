@@ -178,6 +178,28 @@ describe("closed", () => {
     expect(await refusal(world({ ...inRex, who: { host: "codex" }, busy: () => null, pane: { ...idle, status: null }, listing }))).toBe("turn_unknown");
   });
 
+  test("the same session open in two places is left alone: an idle pane says nothing of a turn in the other", async () => {
+    const listing = async () => `${LISTING}\n  700 1 -zsh\n  701 700 claude --resume ${SES}`;
+    const launched = { rex: () => ({ in: "rex" as const, block: BLOCK, ref: null }), background: () => ({ in: "background" as const, block: null, ref: "a1b2c3d4" }) };
+    for (const at of [{}, { ...inRex, pane: idle }, { ...inRex, pane: idle, launched: launched.rex }, { runs: { in: "background" as const }, launched: launched.background }]) {
+      expect(await refusal(world({ ...at, listing }))).toBe("close_unsure");
+    }
+  });
+
+  test("a flag's value is no session, and an agent behind its interpreter is still an agent", async () => {
+    const pane = { ...idle, pids: [100, 101] };
+    for (const [host, command] of [["codex", "codex -s workspace-write"], ["codex", "codex resume --last"], ["claude-code", "claude --resume --dangerously-skip-permissions"], ["pi", "omp"], ["mistral-vibe", "/opt/py/bin/python3.12 /opt/bin/vibe"], ["gemini", "node --no-warnings=x /opt/bin/gemini.js"]] as const) {
+      expect([command, (await world({ ...inRex, who: { host }, pane, listing: async () => `  100 1 -zsh\n  101 100 ${command}` }).closer.close(SES)).left]).toEqual([command, "nothing"]);
+    }
+    // One beside it, or one it started, seen the same way.
+    const beside = world({ ...inRex, pane: idle, listing: async () => `${LISTING}\n  102 100 python3 /opt/bin/vibe` });
+    expect(await beside.closer.close(SES)).toMatchObject({ left: "shell" });
+    const under = (command: string) => world({ ...inRex, pane: idle, listing: async () => `${LISTING}\n  102 101 ${command}` });
+    expect(await refusal(under("python3 /opt/bin/vibe -p go"))).toBe("agent_working");
+    expect(await refusal(under("codex fix the mcp-server"))).toBe("agent_working");
+    expect(await under("codex -c model=x mcp-server").closer.close(SES)).toMatchObject({ left: "nothing" });
+  });
+
   test("another session's agent now in its pane is left alone", async () => {
     expect(await refusal(world({ ...inRex, pane: { ...idle, pids: [300], root: 300 } }))).toBe("close_unsure");
   });
@@ -207,6 +229,9 @@ describe("closed", () => {
     const w = world({ runs: { in: "background" }, launched, typedMsAgo: null });
     expect(await w.closer.close(SES)).toMatchObject({ closed: true, left: "nothing", restarts: true });
     expect(w.did).toEqual(["stop"]);
+    // Its host's hidden terminal was made a moment ago: nobody types there.
+    const hidden = world({ runs: { in: "background" }, launched, typedMsAgo: 1_000, listing: async () => `  50 1 claude daemon run\n  51 50 claude bg-pty-host --bg-pty-host /tmp/x.sock -- claude --session-id ${SES}\n  52 51 claude --session-id ${SES}` });
+    expect(await hidden.closer.close(SES)).toMatchObject({ closed: true, left: "nothing" });
     // Resumed in a terminal hours ago: the process there ends too, and its shell stays.
     const resumed = world({ runs: { in: "background" }, launched });
     expect(await resumed.closer.close(SES)).toMatchObject({ closed: true, left: "shell" });

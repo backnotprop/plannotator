@@ -7004,7 +7004,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     agents: () => coordinatorReads.list().agents,
     runsIn: (session, host) => runsInNow()(session, host),
     launched: (session) => launch.launchedSessions().get(session) ?? null,
-    busy: (session) => live.deliveryConnectionOf(session)?.busy ?? launch.busyOf(session),
+    // Either may speak for a run the other knows nothing of: a turn in one is a turn.
+    busy: (session) => {
+      const said = [live.deliveryConnectionOf(session)?.busy ?? null, launch.busyOf(session)];
+      return said.includes(true) ? true : said.includes(false) ? false : null;
+    },
     stop: (session) => launch.stopSession(session),
     said: (session) => live.saidPlaceOf(session),
     pending: (session) => store.pendingReplies(session).length > 0 || farWakes.pendingFor(session).length > 0,

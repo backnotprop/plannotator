@@ -90,8 +90,8 @@ export const agentOwesRefusal = (owes: AgentOwes | null): InboxError | null =>
       ? new InboxError("agent_waits_on_person", `Its agent waits on the person in ${owes.id} (${owes.name}). Nothing was closed.`, { thread: owes.id })
       : new InboxError("agent_has_other_work", `The same agent still has unfinished work in ${owes.id} (${owes.name}). Nothing was closed.`, { thread: owes.id });
 
-/** An agent's own program by its host id, where the two differ. */
-const HOST_PROGRAMS: Record<string, readonly string[]> = { "claude-code": ["claude"], opencode: ["opencode", "opencode2"], "oh-my-pi": ["omp"], "mistral-vibe": ["vibe"], antigravity: ["agy"], cursor: ["cursor-agent"] };
+/** An agent's own program by its host id, where the two differ. Oh My Pi's sessions are Pi's host too. */
+const HOST_PROGRAMS: Record<string, readonly string[]> = { "claude-code": ["claude"], opencode: ["opencode", "opencode2"], pi: ["pi", "omp"], "oh-my-pi": ["omp"], "mistral-vibe": ["vibe"], antigravity: ["agy"], cursor: ["cursor-agent"] };
 const AGENT_PROGRAMS = new Set(["claude", "codex", "opencode", "opencode2", "pi", "omp", "vibe", "gemini", "grok", "droid", "copilot", "cursor-agent", "amp", "kimi", "qwen", "agy", "muse"]);
 /** An agent's program run as something else than an agent (its first argument): its MCP server, Claude Code's background host. */
 const HELPER = /^(?:mcp|mcp-server|daemon|(?:--)?bg-pty-host|(?:--)?bg-spare|--[\w-]+-mcp)$/;
@@ -101,7 +101,7 @@ const RUNS_SESSION = /(?:^|\s)(?:resume|-r|-s|--resume|--session|--session-id|--
 interface ProcessRow {
   parent: number;
   command: string;
-  /** Its program's name, a script `node` or `bun` runs included (`wrapper`), and its first argument. */
+  /** Its program's name, a script `node`, `bun` or Python runs included (`wrapper`), and its first argument. */
   program: string;
   wrapper: boolean;
   first: string;
@@ -114,15 +114,22 @@ function processRows(listing: string | null): Map<number, ProcessRow> {
       const row = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
       if (!row) return [];
       const words = row[3]!.trim().split(/\s+/);
-      const wrapper = base(words[0]) === "node" || base(words[0]) === "bun";
+      const wrapper = /^(?:node|bun|python[\d.]*)$/.test(base(words[0]));
+      // The script follows the interpreter's own flags (`node --no-warnings …/gemini`, `python -m vibe`), a flag's value skipped.
+      const at = wrapper ? words.findIndex((word, i) => i > 0 && !word.startsWith("-") && !/^(?:-r|--require|--import|--loader|-W|-X)$/.test(words[i - 1]!)) : 0;
       // Claude Code's installed binary is its version file (`…/claude/versions/2.1.327`).
-      const program = /\/claude\/versions\/[^/]+$/.test(words[0] ?? "") ? "claude" : wrapper ? base(words[1]).replace(/\.(c|m)?js$/, "") : base(words[0]);
-      return [[Number(row[1]), { parent: Number(row[2]), command: row[3]!, program, wrapper, first: words[wrapper ? 2 : 1] ?? "" }] as const];
+      const program = /\/claude\/versions\/[^/]+$/.test(words[0] ?? "") ? "claude" : wrapper && at < 0 ? base(words[0]) : base(words[at]).replace(wrapper ? /\.(?:(?:c|m)?js|py)$/ : /$^/, "");
+      const args = at < 0 ? [] : words.slice(at + 1);
+      // `codex -c model=x mcp-server`: after its options. Nothing past a first word of a prompt counts.
+      const server = program === "codex" && args.slice(0, args.findIndex((word, i) => !word.startsWith("-") && !(i > 0 && args[i - 1]!.startsWith("-") && word !== "mcp-server"))+ 1).at(-1) === "mcp-server";
+      return [[Number(row[1]), { parent: Number(row[2]), command: row[3]!, program, wrapper, first: server ? "mcp-server" : (args[0] ?? "") }] as const];
     }),
   );
 }
 /** The sessions a command line says it runs, never ones in a thread's name after `--name`. */
 const sessionsNamed = (command: string): string[] => [...inboxCommandBeforeName(command).matchAll(RUNS_SESSION)].map((m) => m[1]!);
+/** It names some session, whichever: an id has a digit in it, a flag's value (`-s workspace-write`) or the next flag has none. */
+const namesSession = (command: string): boolean => sessionsNamed(command).some((id) => id.length >= 8 && !id.startsWith("-") && /\d/.test(id));
 
 const refuse = (code: string, words: string, details: Record<string, unknown> = {}) => new InboxError(code, words, details);
 
@@ -138,16 +145,22 @@ const sigterm = (pid: number): boolean => {
 
 /**
  * When something was last typed in a process's terminal: the terminal device's last read, which `w` shows as idle time.
- * Null for a process with no terminal.
+ * Null for a process with no terminal. A terminal not read since the process began says when that was, or when the
+ * command that began it was typed: nothing was typed to the agent, so the time is 0.
  */
 export async function terminalTypedAt(pid: number): Promise<number | null | undefined> {
   try {
-    const ps = Bun.spawn(["/bin/ps", "-o", "tty=", "-p", String(pid)], { env: { PATH: "/usr/bin:/bin" }, stdout: "pipe", stderr: "ignore", stdin: "ignore", windowsHide: true });
-    const name = (await new Response(ps.stdout).text()).trim();
+    const ps = Bun.spawn(["/bin/ps", "-o", "tty=,etime=", "-p", String(pid)], { env: { PATH: "/usr/bin:/bin" }, stdout: "pipe", stderr: "ignore", stdin: "ignore", windowsHide: true });
+    const [name, ran] = (await new Response(ps.stdout).text()).trim().split(/\s+/);
     if ((await ps.exited) !== 0) return undefined;
     if (!name || /^\?+$/.test(name) || name === "-") return null;
     if (!/^[A-Za-z0-9/]{1,40}$/.test(name)) return undefined;
-    return (await stat(join("/dev", name))).atimeMs;
+    const at = (await stat(join("/dev", name))).atimeMs;
+    // `[[dd-]hh:]mm:ss`, in whole seconds.
+    const [, days, hours, minutes, seconds] = /^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)$/.exec(ran ?? "") ?? [];
+    if (seconds === undefined) return at;
+    const began = Date.now() - (((Number(days ?? 0) * 24 + Number(hours ?? 0)) * 60 + Number(minutes)) * 60 + Number(seconds)) * 1000;
+    return at <= began + 2_000 ? 0 : at;
   } catch {
     return undefined;
   }
@@ -224,6 +237,8 @@ export function createInboxAgentClose(deps: InboxAgentCloseDeps) {
   const restKnown = (agent: InboxAgent, said: readonly (boolean | null)[], pane: InboxPaneNow | null) => {
     if ((said.includes(true) || !said.includes(false)) && pane?.status !== "idle") throw refuse("turn_unknown", `${inboxHostName(agent.host ?? "")} does not say whether it is in the middle of a turn, so the Inbox leaves it running.`);
   };
+  /** Neither its connection nor its pane's app says which of the two a turn runs in. */
+  const twice = () => refuse("close_unsure", "The same session is open in two places, and one of them may be in the middle of a turn. Nothing was closed.");
   const unsure = () => refuse("close_unsure", "The Inbox could not tell which process is its agent's. Nothing was closed.");
 
   const close = async (asked: string, options: { finished?: readonly string[]; asker?: string } = {}): Promise<InboxAgentClosed> => {
@@ -299,7 +314,7 @@ export function createInboxAgentClose(deps: InboxAgentCloseDeps) {
       if (!there) return [];
       if (named.length > 0) return named.filter(inItsPane);
       // None names its session (`claude --continue`, `codex`): the pane's only agent of this kind is it; of two, nobody can tell.
-      const unnamed = withoutWrappers([...rows.keys()].filter((pid) => ofHost(pid) && !attaches(pid) && !files.has(pid) && sessionsNamed(rows.get(pid)!.command).length === 0 && inItsPane(pid)));
+      const unnamed = withoutWrappers([...rows.keys()].filter((pid) => ofHost(pid) && !attaches(pid) && !files.has(pid) && !namesSession(rows.get(pid)!.command) && inItsPane(pid)));
       if (unnamed.length > 1) throw unsure();
       return unnamed;
     })();
@@ -333,20 +348,20 @@ export function createInboxAgentClose(deps: InboxAgentCloseDeps) {
       const opened = [...rows].filter(([pid, row]) => pid !== process.pid && row.command.split(/[\s'"=]+/).some((word) => refs.includes(word))).map(([pid]) => pid);
       const viewers = opened.filter((pid) => ofHost(pid) && attaches(pid));
       if (said && viewers.length === 0 && named.length === 0) throw unsure();
-      await notTyping([...new Set([...opened, ...named])]);
+      // The run its host keeps: nobody types in the hidden terminal Claude Code gives it.
+      const hosted = [...new Set([...opened, ...named])].filter((pid) => line(pid).slice(1).some((parent) => parent === process.pid || (rows.get(parent)!.program === "claude" && HELPER.test(rows.get(parent)!.first))));
+      await notTyping([...new Set([...opened, ...named])].filter((pid) => !hosted.includes(pid)));
       // A Claude Code in a terminal that names no session may show this one (picked from its list). With no session
       // file read at all, any of them would: then only the list itself.
       for (const pid of host === "claude-code" ? rows.keys() : []) {
-        if (opened.includes(pid) || files.has(pid) || !ofHost(pid) || attaches(pid) || sessionsNamed(rows.get(pid)!.command).length > 0 || (files.size === 0 && rows.get(pid)!.first !== "agents")) continue;
+        if (opened.includes(pid) || files.has(pid) || !ofHost(pid) || attaches(pid) || namesSession(rows.get(pid)!.command) || (files.size === 0 && rows.get(pid)!.first !== "agents")) continue;
         const at = await typedAt(pid);
         if (typeof at === "number" && now() - at < TYPED_WITHIN_MS) throw refuse("person_is_there", "The person is typing in a Claude Code that may show this agent. Nothing was closed.");
       }
       // Resumed in a terminal, it runs there on its own: the host's word and Stop are not about that one.
       const resumed: number[] = [];
-      for (const pid of named) {
-        const hosted = line(pid).slice(1).some((parent) => parent === process.pid || (rows.get(parent)!.program === "claude" && HELPER.test(rows.get(parent)!.first)));
-        if (!hosted && (await typedAt(pid)) != null) resumed.push(pid);
-      }
+      for (const pid of named) if (!hosted.includes(pid) && (await typedAt(pid)) != null) resumed.push(pid);
+      if (resumed.length > 1 || (resumed.length > 0 && named.some((pid) => hosted.includes(pid)))) throw twice();
       if (resumed.length > 0) restKnown(agent, ids.map(deps.saysBusy), there);
       runsNoOther(named);
       stillAtRest();
@@ -368,21 +383,19 @@ export function createInboxAgentClose(deps: InboxAgentCloseDeps) {
     const itsPane = inOwnTab || (!!there && !!said);
     if (itsPane ? inPane.length === 0 : named.length === 0) throw unsure();
     const pids = itsPane ? inPane : named;
-    // Open in another terminal as well: that one ends too, so "closed" is true of all of it.
-    const outside = named.filter((pid) => !pids.includes(pid));
-    await notTyping([...pids, ...outside]);
-    runsNoOther([...pids, ...outside]);
+    if (named.length > 1) throw twice();
+    await notTyping(pids);
+    runsNoOther(pids);
     stillAtRest();
     if (inOwnTab) {
       await deps.stop(started![0]);
-      endAll(outside, "Its tab was closed, but the one open in another terminal could not be ended.");
-      return { closed: true, runs_in: runs, left: outside.length > 0 ? "shell" : "nothing", restarts: true };
+      return { closed: true, runs_in: runs, left: "nothing", restarts: true };
     }
     const closed = itsPane ? await closeItsPane(pids) : null;
     if (closed === "refused" || closed === "no_answer") throw refuse("close_failed", `${app} did not close its pane.`);
-    const paneGone = closed === "closed" || closed === "gone";
-    endAll(paneGone ? outside : [...pids, ...outside], "Its agent's process could not be ended.");
-    return { closed: true, runs_in: runs, left: paneGone && outside.length === 0 ? "nothing" : "shell" };
+    if (closed === "closed" || closed === "gone") return { closed: true, runs_in: runs, left: "nothing" };
+    endAll(pids, "Its agent's process could not be ended.");
+    return { closed: true, runs_in: runs, left: "shell" };
   };
 
   return { close };
