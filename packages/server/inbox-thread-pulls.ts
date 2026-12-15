@@ -58,6 +58,7 @@
  *   held forever (`createRefSlots`).
  */
 
+import { goalReleases } from "./inbox-pull-release";
 import { forgePullUrl, forgeRefKey, forgeRefLabel, parseForgeRefUrl, type ForgePlatform, type ForgeProjectRemote, type ForgeRefCardData } from "@plannotator/core/forge-ref-card";
 import {
   ownGithubRowOffGithub,
@@ -672,7 +673,15 @@ export function createThreadPullsRoute(options: {
         // what the read changes reaches the window over the stream (a `thread_pull` record, `event: thread-pulls`).
         void states.refresh(store.threadPulls(threadId), { refresh: true });
       }
-      return json({ serverSession: options.serverSession, ...threadPullsAnswer(store, states, threadId, now()) });
+      const answer = threadPullsAnswer(store, states, threadId, now());
+      if (req.method === "GET" && new URL(req.url).searchParams.get("releases") === "1" && answer.pulls.some(p => p.state === "merged")) {
+        const project = store.project(message.project_id);
+        const remote = await options.projectHost?.(message.project_id);
+        if (project && remote && typeof remote !== "string" && remote.host === "github.com" && remote.path?.toLowerCase() === "backnotprop/plannotator") {
+          await goalReleases(project.root, answer.pulls);
+        }
+      }
+      return json({ serverSession: options.serverSession, ...answer });
     },
   };
 }

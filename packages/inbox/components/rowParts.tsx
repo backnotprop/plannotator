@@ -8,8 +8,9 @@ import { HueDot, LetterMark, ListRowMarks, showsThreads, useGivenRowMarks, useRo
 import { RowHoverActs, type RowPrimary } from './RowHoverActs';
 import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-types';
 import { inboxSnoozeWhen } from '@plannotator/core/inbox-snooze';
+import { shipItOn } from '@plannotator/core/inbox-ship-it';
 import { inboxWaitingWords } from '@plannotator/core/inbox-waiting';
-import { INBOX_ASSISTANT_WAITING_HOST, inboxHostName, inboxRowBackFromDone } from '@plannotator/core/inbox-types';
+import { INBOX_ASSISTANT_WAITING_HOST, inboxHostName, inboxRowBackFromDone, inboxSectionWaitsOnPerson } from '@plannotator/core/inbox-types';
 import { fullTime, shortTime, whenTime } from '../format';
 import { rowRecipientName, rowWho } from '../scriptAuthor';
 import { inboxAge, reaskRowLine, sentRowLine, undeliveredLabel } from '../deliveryLine';
@@ -275,7 +276,11 @@ export function countWords(row: InboxListRow, now: number, tickAlone = false, la
   // the words saying why a row is Quiet (Archived, Read, 👍 Looks good). Any other words stay.
   const why = !(tickAlone && rowStatus(row) === 'done');
   // A Quiet row says why it is there: archived (resolved), or marked read.
-  if (why && inboxRowArchived(row)) return same('Archived');
+  // Ship it (core inbox-ship-it.ts): while it ships the row says so, archived too, unless its agent asks the person
+  // something (its own words then); a shipped thread's archive says so.
+  const shipping = !shipItOn(row.ship_it) ? null : row.ship_it.stuck ? 'Stuck' : inboxSectionWaitsOnPerson(row.section) ? null : 'Shipping';
+  if (why && inboxRowArchived(row)) return same(shipping ?? (row.ship_it?.shipped ? 'Shipped' : 'Archived'));
+  if (shipping) return same(shipping);
   // What the person has not sent (approval "inbox-reply-drafts"): "Draft", and "Draft · Your reply, 2 picks" in full.
   if (row.unsent && inboxHasUnsent(row.unsent)) return { short: <DraftLabel unsent={row.unsent} short />, long: <DraftLabel unsent={row.unsent} />, full: `Draft · ${unsentWords(rowUnsent(row.unsent))}` };
   // Marked read with 👍 Looks good: the row says so in place of "Read".

@@ -475,6 +475,21 @@ describe("coordinator asks", () => {
     expect(await text({ ...create, key: "done", state: "complete" })).not.toContain("no description yet");
   });
 
+  test("completion picks sent pictures in the requested order and rejects missing media atomically", async () => {
+    const files = [1, 2].map(i => ({ id: "att_" + String(i).padStart(26, "0"), kind: "image" }));
+    const { call, dir, id } = setup({ chat: thread("msg_chat", "Chat", [
+      THREADS.msg_chat!.messages[0]!, { ...msg("msg_chat", "msg_proof", 2, "New and old", 1), inline_images: files },
+    ]) });
+    const finish = { ...create, state: "complete", result: "The installer opens cleanly." };
+    expect((await call({ ...finish, show: "msg_proof/2,msg_proof/1" }))!.status).toBe(200);
+    await call({ verb: "ask", key: "mac", details: "Verified." });
+    expect((await call({ ...finish, result: "Bad", show: "msg_proof/3" }))!.status).not.toBe(200);
+    const saved = () => createInboxCoordinators(dir).get(id)!.asks![0]!.result;
+    expect(saved()).toEqual({ text: finish.result, media: [files[1]!.id, files[0]!.id] });
+    await call({ ...finish, result: "No visual change." });
+    expect(saved()).toEqual({ text: "No visual change.", media: [] });
+  });
+
   test("details: kept whole with the ask, replaced, left alone, cleared; the list only marks them, and asks <key> reads one in full", async () => {
     const { call, coordinators, dir, id, state } = setup();
     let updates = 0;
