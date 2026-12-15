@@ -994,8 +994,10 @@
 .ib-goal-pictures { flex-wrap: wrap; }
 .ib-goal-pictures a { width: min(180px, 45%); }
 .ib-goal-switch { display: none; }
-@container (max-width: 480px) {
+@container (max-width: 420px) {
   .ib-goal-switch { display: flex; gap: 4px; }
   .ib-goal-switch [aria-pressed=true] { background: var(--co-step); color: var(--primary); }
   .ib-goal-compare [data-hide], .ib-goal-compare > div > small:first-child:not(:only-child) { display: none; }
 }
+.ib-goal-release { color: var(--muted-foreground); font-size: .95em; margin: 6px 0; }
+.ib-goal-release a { color: var(--primary); }
