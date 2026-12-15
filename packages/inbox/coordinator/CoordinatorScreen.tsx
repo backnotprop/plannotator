@@ -1,5 +1,7 @@
 /** A coordinator augments the ordinary thread pane without remounting it. Its worker tabs
  * have their own focus and reading positions. The window route stays on the coordinator. */
+import { useReview } from './useReview';
+import { ReviewPart } from './coordinatorLazy';
 import { FileTools } from './fileTools';
 import { cloneElement, createContext, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import type { InboxThread } from '@plannotator/core/inbox-types';
@@ -78,6 +80,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   const coordinator = coordinatorOfChat(useCoordinators(), thread.thread_id);
   const scope = usePaneScope();
   const away = scope.paneId === MAIN_PANE && pane.props.parked;
+  const review = useReview(away ? null : coordinator, thread, host);
   const [owner, setOwner] = useState(coordinator?.id);
   const [compact, setCompact] = useState(phone);
   const [showSide, setShowSide] = useState(false);
@@ -221,7 +224,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   );
   const narrow = phone || compact;
   const wide = !narrow && wideTabs;
-  const covered = (narrow && showSide) || wide;
+  const covered = review.active || (narrow && showSide) || wide;
   // Reveal the chat first on narrow screens. The ordinary message landing unfolds earlier messages,
   // focuses the request, and records a return position without changing the route or worker tabs.
   const landingAsk = !pane.props.artifacts && !pane.props.covered && !pane.props.parked ? askMessage : null;
@@ -303,7 +306,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   const sketchHeader = (
     <>
       <CoordinatorBoundary retry={CoordinatorHeadPart.retry}>
-        <CoordinatorHeadPart.Part {...props} compact={narrow} run={pane.props.run} speakers={speakers} obscured={covered || pane.props.parked || pane.props.covered} showList={() => show(null)} sidebar={!!host && !phone} onToast={pane.props.onToast} />
+        <CoordinatorHeadPart.Part {...props} review={review} compact={narrow} run={pane.props.run} speakers={speakers} obscured={covered || pane.props.parked || pane.props.covered} showList={() => show(null)} sidebar={!!host && !phone} onToast={pane.props.onToast} />
       </CoordinatorBoundary>
       {pane.props.sketchHeader}
     </>
@@ -317,6 +320,10 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
           <WorkerLinks.Provider value={openWorker}>
             <FileTools.Provider value={tools}>
               {cloneElement(pane, {
+                onOpenFile: review.enabled ? (file, options) => {
+                  if (file && !options?.replace && review.picture(file.id)) return;
+                  pane.props.onOpenFile?.(file, options);
+                } : pane.props.onOpenFile,
                 notice, headLine, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}|coordinator|${narrow}`, speakerNames: speakers, tagSeam,
                 // A tab only needs 360px for a file. The ordinary thread split reserves 480px.
                 coordinatorChat: true, showSubagents: () => { show(null); setShowWorkers(n => n + 1); },
@@ -330,8 +337,12 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
           </WorkerLinks.Provider>
         </PaneScopeContext.Provider>
       </CoordinatorRecap>
+      {review.enabled && host && <CoordinatorBoundary retry={ReviewPart.retry}>
+        <ReviewPart.Part key={coordinator.id} coordinator={coordinator} thread={thread} review={review} host={host}
+          open={next => next.id === thread.thread_id ? jumpToAsk(next.messageId ?? next.id) : show(next)} />
+      </CoordinatorBoundary>}
       <CoordinatorBoundary retry={CoordinatorSidePart.retry}>
-        <CoordinatorSidePart.Part key={coordinator.id} {...props} host={host} target={target} show={show} compact={narrow} visible={!narrow || showSide} obscured={pane.props.parked || pane.props.covered}
+        <CoordinatorSidePart.Part key={coordinator.id} {...props} host={host} target={target} show={show} compact={narrow} visible={!review.active && (!narrow || showSide)} obscured={pane.props.parked || pane.props.covered}
           showWorkers={showWorkers} chatFile={chatFile} wide={wide} onWide={() => setWideTabs(!wide)} onJumpToAsk={jumpToAsk} onCompact={setCompact} onBack={() => back()} workerFocus={workerFocus && scope.active} onWorkerFocus={setWorkerFocus} openOutside={open} />
       </CoordinatorBoundary>
     </StatusOnTop.Provider>

@@ -112,6 +112,8 @@ export interface DecisionModeProps {
   only?: string;
   /** From the Inbox list, the visible card is the entire reply. Advance after an explicit Send. */
   globalQueue?: boolean;
+  /** Inside coordinator Review, the surrounding header stays available. */
+  embedded?: boolean;
   phone: boolean;
   /** Read the projection again now. */
   refresh: () => void;
@@ -429,7 +431,8 @@ export function DecisionMode(props: DecisionModeProps) {
     if (!dialog) return;
     if (props.open && !dialog.open) {
       try {
-        dialog.showModal();
+        if (props.embedded) dialog.show();
+        else dialog.showModal();
       } catch {
         dialog.setAttribute('open', '');
       }

@@ -1,0 +1,108 @@
+import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import type { InboxThread } from '@plannotator/core/inbox-types';
+import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
+import type { ThreadSlotHost } from '../thread/slotHost';
+import { inboxApi } from '../api';
+import { DecisionMode } from '../decisions/DecisionMode';
+import { Icon } from '../icons';
+import { CoordinatorTitle } from './CoordinatorPresence';
+import type { WorkerTarget } from './CoordinatorScreen';
+import type { Review } from './useReview';
+import { ReviewItem } from './ReviewItem';
+import { ReviewWall } from './ReviewWall';
+import { approveFinished, feedbackSender, markGood, present } from './reviewActions';
+
+export function ReviewSwitch({ review }: { review: Review }) {
+  const count = review.count || review.groups.finished.length;
+  return <div className="ib-flip" role="group" aria-label="Coordinator view">
+    <button type="button" aria-pressed={!review.active} onClick={() => review.show(false)}>Chat</button>
+    <button type="button" aria-pressed={review.active} onClick={() => review.show(true)}>
+      Review {!!count && <span data-quiet={!review.count || undefined}>{count}</span>}
+    </button>
+  </div>;
+}
+
+export function ReviewWindow({ coordinator, thread, review, host, open }: {
+  coordinator: InboxCoordinator; thread: InboxThread; review: Review; host: ThreadSlotHost;
+  open: (target: WorkerTarget) => void;
+}) {
+  const { current, groups, queue, result, draft, show, active } = review;
+  const [send] = useState(feedbackSender);
+  const [error, setError] = useState('');
+  const [pending, setPending] = useState(false);
+  const [undo, setUndo] = useState<string | null>(null);
+  useEffect(() => {
+    if (!undo) return;
+    const timer = setTimeout(() => setUndo(null), 5000);
+    return () => clearTimeout(timer);
+  }, [undo]);
+  const files = useQuery({
+    queryKey: ['review-files', current?.thread.id, current?.id], enabled: active && !!current,
+    queryFn: async () => {
+      const model = await inboxApi.attachments(current!.thread.id);
+      return [...model.attachments, ...(model.inline_images ?? [])];
+    },
+  });
+  const write = async (action: () => Promise<void>) => {
+    if (pending) return;
+    setPending(true);
+    setError('');
+    try { await action(); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not save. Try again.'); }
+    finally { await result.refetch(); setPending(false); }
+  };
+  const answer = () => write(async () => {
+    if (!current || !files.data) return;
+    if (draft.words.trim() || draft.marks.length) await send(current, draft, files.data);
+    else {
+      await markGood(current.id, true);
+      setUndo(current.id);
+    }
+    review.complete(current);
+  });
+  const wall = !current && !review.deciding;
+  const hasItems = !!(review.count || groups.finished.length || groups.picked.length);
+  const full = (target: WorkerTarget) => { show(false); open(target); };
+  return <section className="ib-review-window" hidden={!active} aria-label="Review">
+    <header>
+      <CoordinatorTitle coordinator={coordinator} thread={thread} />
+      <ReviewSwitch review={review} />
+      <div className="ib-review-tools">
+        {undo && <button type="button" className="ib-co-btn" disabled={pending} onClick={() => void write(async () => {
+          await markGood(undo, false); setUndo(null); show(true, 'queue');
+        })}>Undo</button>}
+        {hasItems && <>
+          <button type="button" className="ib-iconbtn" aria-label="One at a time" aria-pressed={!wall} onClick={() => {
+            if (!review.count && groups.finished.length) review.select(groups.finished[0]!);
+            else show(true, 'queue');
+          }}><svg width="17" height="17" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="2" width="14" height="14" rx="3" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg></button>
+          <button type="button" className="ib-iconbtn" aria-label="Wall" aria-pressed={wall} onClick={() => show(true, 'wall')}><Icon name="artifacts" size={18} /></button>
+        </>}
+      </div>
+    </header>
+    {error && <p role="alert" className="ib-look-error">{error}</p>}
+    {active && review.deciding && host.review ? <DecisionMode open embedded globalQueue decisions={review.cards}
+      phone={host.phone} {...host.review} outbox={host.outbox} refresh={queue.refresh} readFailed={queue.failed} onReadAgain={queue.refresh}
+      onTuck={(id, file, question) => full({ id, messageId: question?.messageId, questionKey: question?.key,
+        file: typeof file === 'string' ? { id: file, version: 'sent', focus: null } : undefined })}
+      onClose={() => show(false)} /> : active && current ? (
+        files.data ? <ReviewItem key={current.id} item={present(current, files.data)} draft={draft}
+          change={patch => review.change(current.id, patch)} pending={pending} send={answer}
+          thread={() => full({ id: current.thread.id, messageId: current.id })}
+          later={groups.waiting.length > 1 || (current.state === 'waiting' && groups.finished.length) ? () => {
+            if (groups.waiting.length > 1) review.later(current.key);
+            else show(true, 'wall');
+          } : undefined} />
+          : files.isError ? <button className="ib-co-btn" onClick={() => void files.refetch()}>Try loading pictures again</button> : <p role="status">Loading pictures…</p>
+      ) : null}
+    {active && wall && (result.isError ? <button className="ib-co-btn" onClick={() => void result.refetch()}>Try loading Review again</button>
+      : !result.data ? <p role="status">Loading…</p> : !hasItems ? <p className="ib-review-done" role="status">That’s everything.</p>
+      : <ReviewWall {...groups} pending={pending} open={id => review.select(result.data!.find(i => i.id === id)!)}
+        approve={ids => void write(async () => {
+          const eligible = new Set(ids);
+          await approveFinished(groups.finished.filter(i => eligible.has(i.id)));
+          show(true, 'queue');
+        })} />)}
+  </section>;
+}
