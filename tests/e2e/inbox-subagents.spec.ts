@@ -34,7 +34,7 @@ test('a hundred subagents stay under their session’s thread, live', async ({ b
   markTourDecided(dataDir);
   writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ experimental: { coordinator: true, subagents: true }, inboxLaunch: { enabled: true, fullPermissions: false }, inboxReveals: { ...E2E_GROUP_TIP_SEEN } }));
   const env = {
-    PATH: `${bin}:/usr/bin:/bin`, HOME: home, SHELL: fake.shell, CLAUDE_CONFIG_DIR: configDir, PLANNOTATOR_DATA_DIR: dataDir,
+    PATH: `${bin}:/usr/bin:/bin`, HOME: home, SHELL: fake.shell, CLAUDE_CONFIG_DIR: configDir, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_TEST_SANDBOX: root,
     PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_INBOX_TAILSCALE: '0', PLANNOTATOR_INBOX_PHONES: '0',
     PLANNOTATOR_INBOX_NOTES: '0', PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_FEEDBACK_URL: 'http://127.0.0.1:9/feedback',
   };
@@ -45,7 +45,7 @@ test('a hundred subagents stay under their session’s thread, live', async ({ b
   const { port, token } = JSON.parse(readFileSync(join(dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number; token: string };
   const harbor = join(home, 'code', 'harbor');
   mkdirSync(harbor, { recursive: true });
-  spawnSync('/usr/bin/git', ['init', '-q'], { cwd: harbor, env: { PATH: '/usr/bin:/bin', HOME: home } });
+  spawnSync('/usr/bin/git', ['init', '-q'], { cwd: harbor, env: { PATH: process.env.PATH, HOME: home } });
 
   const send = async (args: Record<string, unknown>, subagent?: { id: string; name: string }) => {
     const res = await fetch(`http://127.0.0.1:${port}/mcp`, {

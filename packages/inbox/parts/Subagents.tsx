@@ -56,7 +56,7 @@ export function Subagents({ threadId, machine = null, place }: { threadId: strin
   const [shown, setShown] = useState(place === 'panel');
   const [open, setOpen] = useState<string | null>(null);
   const [everyEnded, setEveryEnded] = useState(false);
-  const held = useThreadSubagents(threadId, machine, shown ? open : null);
+  const held = useThreadSubagents(threadId, machine, shown, shown ? open : null);
   const all = held?.subagents ?? [];
   useSecondClock(shown && all.some((one) => one.state === 'working'));
   if (!held || all.length === 0) return null;

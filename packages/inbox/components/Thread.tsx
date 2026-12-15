@@ -188,7 +188,7 @@ import {
   readsConnection,
   replyHandoff,
   sendTagsByTarget,
-  tagDeliveryLine,
+  replyTagLines,
   tagName,
   tagOptions,
   tagPeople,
@@ -3547,16 +3547,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   const ownerHost = lastTo?.host ?? (repliedTo?.author.kind === 'agent' ? (repliedTo.author.host ?? null) : null);
   const waitingTags = lastTags.filter((t) => readsConnection(t.wakes, t.host) && !t.delivery).map((t) => t.session);
   const { connections: tagConnections, load: loadTagConnections } = useTagConnections(thread.thread_id, waitingTags, waitingTags.length > 0, parked);
-  const tagLines = lastTags.map((tag) => {
-    const name = (tag.handed_away ? null : authors.sessionName(tag.session)) ?? tagName(tag, ownerHost, replySession);
-    const line = tagDeliveryLine(tag, name, tagConnections[tag.session], whenTime, last.id);
-    // The former owner of a handed-off thread was told to stop (approval "inbox-tag-handoff").
-    if (tag.handed_away && tag.delivery) return { tag, name, line: { ...line, text: `${name} was told to stop, ${whenTime(tag.delivery.at)}` } };
-    if (tag.handed_away && !last.handoff?.settled_at) return { tag, name, line: { state: 'queued' as const, text: `${name} is told to stop once the Undo window ends.` } };
-    // Settled, not taken yet: the notice goes in when its turn ends. No Send now: the notice never interrupts a turn.
-    if (tag.handed_away) return { tag, name, line: { state: 'queued' as const, text: `${name} is told to stop when its turn ends.` } };
-    return { tag, name, line };
-  });
+  const tagLines = replyTagLines(last, lastTags, (tag) => authors.sessionName(tag.session), (tag) => tagName(tag, ownerHost, replySession), tagConnections, whenTime);
   const lineInputs = {
     time: whenTime, sendingNow: !!last.deliver_now_at, connection: recipientConnection, stuck, handed: handedItem(recipientConnection, last.id), together: last.delivery?.together,
     ...waitInputs(recipientConnection, last.id, { ...last, into_turn: last.delivery?.into_turn ?? null }),

@@ -131,7 +131,7 @@ export function useInboxAsk({ on, codeReview, threadId, phone, openThread, reply
 
   const [read, keepRead, setRead] = useKeptState<{ threadId: string; model: InboxAskModel } | null>(null);
   /** A linked computer's thread whose computer could not be reached on the last read: Side says so, in its words. */
-  const [away, setAway] = useState<{ threadId: string; words: string } | null>(null);
+  const [away, setAway] = useKeptState<{ threadId: string; words: string } | null>(null);
   // That computer asleep or back: its thread's chat is read again (askMachine.ts).
   const ownerState = useSyncExternalStore(onLinkedMachines, () => linkedMachineFacts(machineOf(askFor) ?? '')?.state ?? null, () => null);
   const [picked, setPicked] = useState<InboxAskChat | null>(null);

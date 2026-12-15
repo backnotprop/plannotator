@@ -5,7 +5,7 @@
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { act } from 'react';
+import { Profiler, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxSubagentView } from '@plannotator/core/inbox-subagents';
 
@@ -16,6 +16,7 @@ const { setSubagentsSwitch, takeSubagentsFrame } = (hasDom ? await import('./dat
 const one = (id: string, state: InboxSubagentView['state'], more: Partial<InboxSubagentView> = {}): InboxSubagentView => ({ key: `s1.${id}`, session: 's1', id, name: `Job ${id}`, state, started_at: 1_000, ...(state === 'working' || state === 'paused' ? {} : { ended_at: 61_000 }), steps: 1, ...more });
 
 const originalFetch = globalThis.fetch;
+let draws = 0;
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 let asked: string[] = [];
@@ -29,7 +30,7 @@ beforeEach(() => {
     const url = String(input);
     asked.push(url);
     const open = new URL(url, 'http://inbox').searchParams.get('open');
-    return Response.json({ subagents: answer, now: 61_000, open: open ? { launch_id: open, turn_at: 1_000, heard_at: 2_000, count: 1, steps: [openStep] } : null });
+    return Response.json({ subagents: answer, now: 61_000 + asked.length, open: open ? { launch_id: open, turn_at: 1_000, heard_at: 2_000, count: 1, steps: [openStep] } : null });
   }) as unknown as typeof fetch;
 });
 afterEach(() => {
@@ -45,7 +46,7 @@ async function show() {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
-  act(() => root!.render(<Subagents threadId="msg_A" place="thread" />));
+  act(() => root!.render(<Profiler id="subagents" onRender={() => draws++}><Subagents threadId="msg_A" place="thread" /></Profiler>));
   await settle();
   return host;
 }
@@ -85,6 +86,33 @@ test.if(hasDom)('one line, then rows, then one row’s steps; another thread’s
   act(() => takeSubagentsFrame(JSON.stringify({ thread_id: 'msg_A' })));
   await settle();
   expect(asked.length).toBe(before + 1);
+});
+
+test.if(hasDom)('a hundred at work: the same answer draws nothing, nor does a step while only the line shows', async () => {
+  setSubagentsSwitch(true);
+  const crew = (label: string) => Array.from({ length: 100 }, (_, n) => one(`a${n}`, 'paused', { doing: { label }, steps: label.length }));
+  const frame = async () => {
+    act(() => takeSubagentsFrame(JSON.stringify({ thread_id: 'msg_A' })));
+    await settle();
+  };
+  answer = crew('Read a.ts');
+  const el = await show();
+  const reads = asked.length;
+  draws = 0;
+  for (let n = 0; n < 5; n++) await frame();
+  answer = crew('Ran bun test');
+  await frame();
+  expect([asked.length - reads, draws]).toEqual([6, 0]);
+  // Open, the steps show; the same ones again draw nothing.
+  await press(el.querySelector('.ib-sub-sum')!);
+  expect(el.querySelector('.ib-sub-doing')!.textContent).toBe('Ran bun test');
+  draws = 0;
+  await frame();
+  expect(draws).toBe(0);
+  answer = [...crew('Ran bun test').slice(1), one('a0', 'done')];
+  await frame();
+  expect(draws).toBe(1);
+  expect(el.querySelector('.ib-sub-sum')!.textContent).toBe('99 subagents paused · 1 finished');
 });
 
 test.if(hasDom)('a paused one’s last step reads as cut off, not as going on now', async () => {
