@@ -12,6 +12,11 @@ import { COORDINATOR_HELP_AGENTS } from "@plannotator/shared/inbox/coordinator-f
 /** The hidden switch `cloud-agents`: off, an agent reads nothing of boat or Conductor accounts. */
 const CLOUD_ACCOUNTS = resolveExperimental(loadConfig({ quiet: true }), "cloud-agents");
 
+/** What an agent on boat has and lacks: the owner keeps .env files here and wants the coordinator to judge what each agent needs to succeed (2026-12-15). */
+const BOAT_START_WORDS = CLOUD_ACCOUNTS
+  ? " `--in boat` runs it on its own machine on the person's boat account, in a thread like any other. Use it whenever `usage` lists boat (cloud agents first), for claude-code and codex, when the work can succeed there. Work that out before you start it. There it has the project's code with the uncommitted changes, its git remotes, and what the person set up in boat's own environment. It does not have files git ignores (.env, keys, node_modules), other folders, or the apps and sign-ins of this computer. Tell it in its first message what it must install or do without. Work that needs what is only here starts without `--in`."
+  : "";
+
 export const INBOX_COORDINATOR_HELP = `# The coordinator: a guide for the agent that is one
 
 You are reading this because the person made your chat a coordinator in their Plannotator Inbox. It adds to \`plannotator inbox --help\`; it does not replace it.
@@ -102,7 +107,7 @@ Move each ask along: in-progress when its work starts, complete when it is done.
 
 **Their preferences.** When the person says how they want work spread (which agent or model for what, how many at once, what runs where), or keeps choosing the same way, save it as one of their rules with \`add_rule\`. Save only what came from them, never what you worked out from \`usage\`: that changes by the hour. Their rules come before the paragraph above.
 
-- \`start\`: a new agent session in its own thread. Give the agent (\`--agent\` is optional: it defaults to what the person set), the project (its name or id from \`projects\`) or folder, a short name the person will know it by, and the goal with what done means. Its first message is shown as from you, never as the person's. It starts where your own session runs (Rex, T3 Code or Orca) when that place can run its agent; otherwise where the person's settings say. Its permission mode is the person's setting. \`--model\` and \`--effort\` pick its model and reasoning effort; leave them out for the agent's own. Antigravity takes neither: it uses its own. If an agent can't be started here, the refusal says why or names the ones that can.
+- \`start\`: a new agent session in its own thread. Give the agent (\`--agent\` is optional: it defaults to what the person set), the project (its name or id from \`projects\`) or folder, a short name the person will know it by, and the goal with what done means. Its first message is shown as from you, never as the person's. It starts where your own session runs (Rex, T3 Code or Orca) when that place can run its agent; otherwise where the person's settings say. Its permission mode is the person's setting. \`--model\` and \`--effort\` pick its model and reasoning effort; leave them out for the agent's own. Antigravity takes neither: it uses its own. If an agent can't be started here, the refusal says why or names the ones that can.${BOAT_START_WORDS}
   \`plannotator inbox coordinator start --agent codex --project ledger --name "Ledger rounding bug" --body "Refunds come out one cent off on some totals. Fix it with a test that fails first. Done means a PR with green checks."\`
 - \`agents\`: the agents already running that you can write to: those in the projects you look after, and any cloud agent the person has connected. Each with its session, name, agent, project and where it runs ("cloud" for one in the cloud). The first line says where you run.
   \`plannotator inbox coordinator agents\`
@@ -262,7 +267,7 @@ plannotator inbox coordinator asks [<key>]
 plannotator inbox coordinator usage
 plannotator inbox coordinator projects
 plannotator inbox coordinator instructions
-plannotator inbox coordinator start [--agent <${COORDINATOR_HELP_AGENTS.join("|")}>] [--model <model>] [--effort <effort>] (--project <name> | --folder <path>) --name <name> --body <text | ->
+plannotator inbox coordinator start [--agent <${COORDINATOR_HELP_AGENTS.join("|")}>] [--model <model>] [--effort <effort>] (--project <name> | --folder <path>)${CLOUD_ACCOUNTS ? " [--in boat]" : ""} --name <name> --body <text | ->
 plannotator inbox coordinator agents
 plannotator inbox coordinator send <session> --name <name> --body <text | ->
 plannotator inbox coordinator tell <thread> [--to "<name>"] <text | ->

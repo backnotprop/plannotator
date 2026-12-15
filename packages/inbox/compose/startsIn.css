@@ -28,6 +28,11 @@
 .ib-cp-sinmark { display: inline-flex; align-items: center; color: var(--foreground); }
 .ib-cp-sinmark > :is(svg, img) { width: 15px; height: 15px; }
 .ib-cp-sinbtn > img.ib-cp-sinlogo { flex: none; border-radius: 3px; }
+/* boat's mark (placeMarks.tsx) in a logo's slot. */
+.ib-cp-sinboat { display: inline-flex; flex: none; align-items: center; justify-content: center; }
+.ib-cp-sinboat > svg { width: 100%; height: 100%; }
+.ib-cp-sinmark > .ib-cp-sinboat { width: 15px; height: 15px; }
+.ib-seg-o > .ib-cp-sinboat { width: 13px; height: 13px; margin-right: 5px; vertical-align: -1px; }
 .pn-inbox .ib-cp-opt.ib-cp-sinopt[aria-disabled="true"] { cursor: default; }
 .ib-cp-sin .ib-cp-opt.ib-cp-fnotice { align-items: flex-start; padding-top: 8px; padding-bottom: 8px; }
 .ib-cp-sin .ib-cp-fnotice > svg.ib-ic { margin-top: 2px; }

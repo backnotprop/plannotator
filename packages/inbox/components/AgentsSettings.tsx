@@ -25,6 +25,7 @@ import { codexAccountLine, openCodeUsageLine } from '../codexAccount';
 import { useUsageReads } from '../usageReads';
 import { hostLabel } from '../compose/model';
 import { launchStartIn } from '../data/actions/launchStartIn';
+import { StartInLogo } from '../compose/StartsIn';
 import { INBOX_REX_SERVER_AWAY_SETTINGS, INBOX_REX_SHARED_AGAIN, INBOX_T3_NOT_HERE_SETTINGS } from '@plannotator/core/inbox-run-line';
 import { INBOX_ORCA_MISSING_SETTINGS, INBOX_ORCA_NOT_HERE_SETTINGS, INBOX_ORCA_TOO_OLD } from '@plannotator/core/inbox-launch-choice';
 
@@ -732,7 +733,7 @@ export function AgentsSettings({
   // computer (`rex_here`: a Mac's app attached there; on Linux or FreeBSD, `rex_headless`, this account's own Rex
   // server answering), T3 Code while its `t3` is (`t3_here`), each also while it is the choice (so it can be turned
   // back); the agents that can't run there say so.
-  const pickStartIn = async (next: 'inbox' | 'rex' | 't3' | 'orca') => {
+  const pickStartIn = async (next: 'inbox' | 'rex' | 't3' | 'orca' | 'boat') => {
     if (!launchState || launchBusy || launchState.start_in === next) return;
     setLaunchBusy(true);
     setError(null);
@@ -757,16 +758,19 @@ export function AgentsSettings({
   const orcaNames = (launchState?.orca_agents ?? []).map(hostLabel);
   const notOrcaNames = REX_LAUNCH_AGENTS.filter((id) => !(launchState?.orca_agents ?? []).includes(id)).map(hostLabel);
   const offersOrca = orcaNames.length > 0 && (!!launchState?.orca_here || inOrca);
-  const places = ['inbox' as const, ...(offersRex ? ['rex' as const] : []), ...(offersT3 ? ['t3' as const] : []), ...(offersOrca ? ['orca' as const] : [])];
-  const placeWords = { inbox: 'In the background', rex: 'Rex', t3: 'T3 Code', orca: 'Orca' } as const;
+  // boat, as New message's "Starts in": while this computer has it linked (`boat_here`) or while it is the choice.
+  const offersBoat = (launchState?.boat_agents ?? []).length > 0 && (!!launchState?.boat_here || launchState?.start_in === 'boat');
+  const places = ['inbox' as const, ...(offersRex ? ['rex' as const] : []), ...(offersT3 ? ['t3' as const] : []), ...(offersOrca ? ['orca' as const] : []), ...(offersBoat ? ['boat' as const] : [])];
+  const placeWords = { inbox: 'In the background', rex: 'Rex', t3: 'T3 Code', orca: 'Orca', boat: 'boat' } as const;
   const startInRow =
-    launchState?.enabled && (offersRex || offersT3 || offersOrca) ? (
+    launchState?.enabled && (offersRex || offersT3 || offersOrca || offersBoat) ? (
       <Row
         k="Start new agents in"
         v={
           <span className="ib-seg" role="group" aria-label="Start new agents in">
             {places.map((where) => (
               <button key={where} type="button" className="ib-seg-o" aria-pressed={(launchState.start_in ?? 'inbox') === where} data-on={(launchState.start_in ?? 'inbox') === where ? '' : undefined} disabled={launchBusy} onClick={() => void pickStartIn(where)} data-launch-start-in={where}>
+                {where === 'boat' && <StartInLogo id="boat" />}
                 {placeWords[where]}
               </button>
             ))}
