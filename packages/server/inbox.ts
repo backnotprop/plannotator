@@ -5357,7 +5357,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           windowId && !fromDeviceDoor.has(req)
             ? runSteps.subscribe(sendSteps)
             : stepsDevice
-              ? runSteps.subscribe((frame) => (stepWatches.wants(stepsDevice, frame.launch_id) ? sendSteps(frame) : undefined))
+              ? runSteps.subscribe(sendSteps, (launchId) => stepWatches.wants(stepsDevice, launchId))
               : () => {};
         // A thread's subagents moved (inbox-subagents.ts), at most once a second for each thread: a window showing it reads
         // them again. This computer's windows only.

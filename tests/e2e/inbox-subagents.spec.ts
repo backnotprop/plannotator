@@ -34,7 +34,7 @@ test('a hundred subagents stay under their session’s thread, live', async ({ b
   markTourDecided(dataDir);
   writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ experimental: { coordinator: true, subagents: true }, inboxLaunch: { enabled: true, fullPermissions: false }, inboxReveals: { ...E2E_GROUP_TIP_SEEN } }));
   const env = {
-    PATH: `${bin}:/usr/bin:/bin`, HOME: home, SHELL: fake.shell, CLAUDE_CONFIG_DIR: configDir, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_TEST_SANDBOX: root,
+    PATH: `${bin}:/usr/bin:/bin`, HOME: home, SHELL: fake.shell, CLAUDE_CONFIG_DIR: configDir, PLANNOTATOR_DATA_DIR: dataDir,
     PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_INBOX_TAILSCALE: '0', PLANNOTATOR_INBOX_PHONES: '0',
     PLANNOTATOR_INBOX_NOTES: '0', PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_FEEDBACK_URL: 'http://127.0.0.1:9/feedback',
   };
@@ -58,7 +58,7 @@ test('a hundred subagents stay under their session’s thread, live', async ({ b
   const bridge = (path: string, session: string, body: object) =>
     fetch(`http://127.0.0.1:${port}/api/inbox/bridge/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ session, host: 'claude-code', ...body }) }).then((res) => res.json() as Promise<Record<string, unknown>>);
   const live = (session: string) => bridge('poll', session, { waitMs: 0, project_path: harbor, started_at: Date.now(), busy: true });
-  const NAMES = ['Find where the download page loads its fonts', 'Write the changelog for 2.4', 'Check every link on the site', 'Reproduce the signing failure'];
+  const NAMES = ['Find where the download page loads its fonts', 'Write the changelog for 2.4', 'Check every link on the site', 'Reproduce the signing failure', 'Compare the two installers', 'Read the crash reports from last week', 'Update the screenshots in the guide'];
   const crew = (working: number, total: number) => Array.from({ length: total }, (_, n) => ({ id: `a${n}`, name: NAMES[n] ?? `Check page ${n + 1}`, type: 'general-purpose', state: n < working ? 'working' : 'done' }));
   const step = (n: number, id: string, name: string, input: object) => ({ id: `a${n}`, events: [{ kind: 'tool', id, name, input }] });
 
@@ -112,9 +112,17 @@ test('a hundred subagents stay under their session’s thread, live', async ({ b
   const first = fake.wakes()[0]!;
   await expect(page.locator('section.ib-pane[data-co-chat] article.ib-message')).toHaveCount(2, { timeout: 30_000 });
   await live(first.sessionId);
-  await bridge('event', first.sessionId, { type: 'subagents', agents: crew(4, 12), steps: [step(0, 't1', 'Read', { file_path: '/w/fonts.css' }), step(3, 't2', 'Bash', { command: 'codesign --verify Harbor.app' })] });
+  await bridge('event', first.sessionId, { type: 'subagents', agents: crew(7, 100), steps: [
+    step(0, 't1', 'Read', { file_path: '/w/fonts.css' }), step(1, 't2', 'Bash', { command: 'git log v2.3..main' }), step(2, 't3', 'WebFetch', { url: 'https://harbor.example/docs' }),
+    step(3, 't4', 'Bash', { command: 'codesign --verify Harbor.app' }), step(4, 't5', 'Read', { file_path: '/w/install.ps1' }), step(5, 't6', 'Grep', { pattern: 'SIGABRT' }), step(6, 't7', 'Edit', { file_path: '/w/guide/start.md' }),
+  ] });
   const panel = page.locator('[data-coordinator-list] [data-subagents="panel"]');
-  await expect(panel.locator('[data-state="working"]')).toHaveCount(4);
+  await expect(panel.locator('.ib-sub-sum')).toHaveText('7 subagents working · 93 finished');
+  await expect(panel.locator('[data-state="working"]')).toHaveCount(7);
+  // All of a long list in sight, not scrolled away inside the panel.
+  await expect(panel.locator('.ib-sub-more')).toHaveText('Show 45 more');
+  await expect(panel.locator('[data-subagent]').last()).toBeInViewport({ ratio: 1 });
+  expect(await panel.locator('.ib-sub-rows').evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
   if (shots) await page.screenshot({ path: join(shots, '4-coordinator.png') });
   expect(errors).toEqual([]);
 });
