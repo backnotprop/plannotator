@@ -583,7 +583,9 @@ describe("Super Threads Step 1 server integration (GitHub · Every event · No A
       { now: () => serverClock },
     );
 
-    // Off by default: 404 super_threads_off with clean wording (no Settings path).
+    // On by default (nothing saved): the routes answer. Turned off: 404 super_threads_off with clean wording (no Settings path).
+    expect((await world.get("/api/inbox/super")).status).toBe(200);
+    expect((await world.post("/api/inbox/settings", { experimental: { super: false } })).status).toBe(200);
     const offRes = await world.get("/api/inbox/super");
     expect(offRes.status).toBe(404);
     expect(await offRes.json()).toEqual({

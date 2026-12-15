@@ -194,7 +194,7 @@ describe("help", () => {
     expect(guide(true)).toContain("`plannotator routine --help`");
     expect(guide(false)).not.toContain("`plannotator routine --help`");
     expect(guide(false)).not.toContain("plannotator routine create");
-    expect(ROUTINE_COMMAND_USAGE).toContain("Settings → Capabilities");
+    expect(ROUTINE_COMMAND_USAGE).toContain("beside Super threads, then Prompt on a schedule");
     expect(formatTopLevelHelp({ scheduled: true })).toContain("plannotator routine --help");
     expect(formatTopLevelHelp({ scheduled: false })).not.toContain("plannotator routine");
     expect(formatTopLevelHelp()).not.toContain("plannotator routine");

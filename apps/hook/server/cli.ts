@@ -320,7 +320,7 @@ export const ROUTINE_COMMAND_USAGE = [
   "A routine is a saved prompt that an agent on this computer runs on a schedule. The",
   "Plannotator Inbox starts each run and keeps every run in the routine's own thread,",
   "where the person reads it and replies.",
-  "Routines must be on in the Inbox: Settings → Capabilities, or plannotator inbox capability",
+  "Routines must be on in the Inbox: press + beside Super threads, then Prompt on a schedule, or plannotator inbox capability",
   "routines on when the person asks. While they are off, tell the person; turn them on only if they say yes.",
   "",
   "- Make one only when the person asks for work that runs on its own, on a schedule.",

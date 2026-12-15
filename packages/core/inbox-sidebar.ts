@@ -54,6 +54,10 @@ export const INBOX_SIDEBAR_ITEMS = [
   { id: 'grid', label: 'Grid', place: 'stack', stack: 'top', hideable: true },
   { id: 'board', label: 'Board', place: 'stack', stack: 'top', hideable: true },
   { id: 'scheduled', label: 'Routines', place: 'stack', stack: 'top', hideable: true },
+  // Super threads (docs/agent-guides/inbox-super-threads.md): their group, drawn in place of Routines while the switch
+  // is on (Routines then live in it). Its own item, so a Routines row hidden before stays hidden and the group shows;
+  // a layout that does not name it puts it right after Routines, wherever the person moved them.
+  { id: 'super', label: 'Super threads', place: 'stack', stack: 'top', hideable: true },
   { id: 'artifacts', label: 'Artifacts', place: 'stack', stack: 'top', hideable: true },
   { id: 'reviews', label: 'Reviews', place: 'stack', stack: 'top', hideable: true, capability: 'code_review' },
   { id: 'starred', label: 'Starred', place: 'middle', hideable: true },

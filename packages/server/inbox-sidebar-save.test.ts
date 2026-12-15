@@ -63,7 +63,7 @@ test("Drafts under Inbox: an earlier build's default order (unmarked) reads move
   expect(read.hidden).toEqual(["copy-prompt"]);
   // Any save (here a hide) stores it in the new order, marked.
   saveInboxSidebar({ ...read, hidden: ["copy-prompt", "usage"] }, { off: ["grid"] });
-  expect(stored()).toEqual({ top: ["search", "new-message", "inbox", "drafts", "board", "scheduled", "artifacts", "reviews"], bottom: [...INBOX_SIDEBAR_DEFAULT.bottom], hidden: ["copy-prompt", "usage"], v: 2 });
+  expect(stored()).toEqual({ top: ["search", "new-message", "inbox", "drafts", "board", "scheduled", "super", "artifacts", "reviews"], bottom: [...INBOX_SIDEBAR_DEFAULT.bottom], hidden: ["copy-prompt", "usage"], v: 2 });
   // The person drags Drafts back to last: saved and read as they left it, every time after.
   const back = { ...inboxSidebarState().sidebar!, top: [...INBOX_SIDEBAR_DEFAULT.top.filter((id) => id !== "drafts"), "drafts"] };
   const answer = saveInboxSidebar(back, { off: ["grid"] });

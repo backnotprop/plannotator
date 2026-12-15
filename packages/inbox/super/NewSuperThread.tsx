@@ -98,13 +98,14 @@ export function NewSuperThread() {
   // the press turns them on here (the one switch: Settings' own save, its login item with it), then opens the editor.
   const scheduled = useScheduled();
   const routinesOn = scheduled.on === true || farRoutinesOn(scheduled);
+  const [routineError, setRoutineError] = useState<string | null>(null);
   const newRoutine = async () => {
     if (!routinesOn) {
       setBusy(true);
-      setError(null);
+      setRoutineError(null);
       const saved = await saveRoutinesOn().catch(() => null);
       setBusy(false);
-      if (!saved?.on) return setError(W.routinesNotOn);
+      if (!saved?.on) return setRoutineError(W.routinesNotOn);
     }
     closeSuperDialog();
     openRoutine('new');
@@ -255,17 +256,6 @@ export function NewSuperThread() {
                     <span>{W.onComputerWhat}</span>
                   </span>
                 </button>
-                {(routinesOn || scheduled.offered) && (
-                  <button type="button" className="sp-src" disabled={busy} onClick={() => void newRoutine()} data-super-source="routine">
-                    <span className="sp-src-mk" aria-hidden="true">
-                      <Icon name="scheduled" size={20} />
-                    </span>
-                    <span className="sp-src-t">
-                      <b>{W.routine}</b>
-                      <span>{W.routineWhat}</span>
-                    </span>
-                  </button>
-                )}
                 {needsKey && <ComposioKeyRow problem={keyProblem} removed={keyRemoved} saved={() => void readApps().then(() => portal?.querySelector<HTMLElement>('[data-super-source="any"]')?.focus())} />}
               </div>
               {error && (
@@ -293,6 +283,28 @@ export function NewSuperThread() {
                   </button>
                 ))}
               </div>
+              {/* A routine is its own kind, not an event source: no mode applies to it, so it sits apart, after the events' choices. */}
+              {(routinesOn || scheduled.offered) && (
+                <>
+                  <p className="sp-hd sp-hd2">{W.routinesTitle}</p>
+                  <div className="sp-srcs">
+                    <button type="button" className="sp-src" disabled={busy} onClick={() => void newRoutine()} data-super-source="routine">
+                      <span className="sp-src-mk" aria-hidden="true">
+                        <Icon name="scheduled" size={20} />
+                      </span>
+                      <span className="sp-src-t">
+                        <b>{W.routine}</b>
+                        <span>{W.routineWhat}</span>
+                      </span>
+                    </button>
+                  </div>
+                  {routineError && (
+                    <p className="sp-err" role="alert">
+                      {routineError}
+                    </p>
+                  )}
+                </>
+              )}
               </>
               )}
             </div>

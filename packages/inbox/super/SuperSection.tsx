@@ -13,6 +13,7 @@
  *
  * The person's routines (scheduled/store.ts, read as the list filter reads them) follow, each with the Routines mark:
  * a press shows only its thread, as a super thread's does; its right-click Settings opens the routine's own editor.
+ * After them a quiet "All routines" opens the Routines page.
  */
 import { useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { ContextMenu } from '@base-ui/react/context-menu';
@@ -54,15 +55,18 @@ type Entry = SuperRowStats & { routine?: true; computer?: string | null };
 /** The filter's pick for a row (`ListFilter.supers`). */
 const pickOf = (s: Entry) => (s.routine ? routineSuperPick(s.id) : s.id);
 
-/** `toInbox`: the sidebar's way back to the Inbox list, when another page shows (the filter is the list's). */
-type Props = { rows: readonly InboxListRow[]; pick: Pick; phone: boolean; toInbox?: () => void };
+/**
+ * `toInbox`: the sidebar's way back to the Inbox list, when another page shows (the filter is the list's).
+ * `onRoutines`: the Routines page (`#routines`, every routine in its table), while Routines are offered.
+ */
+type Props = { rows: readonly InboxListRow[]; pick: Pick; phone: boolean; toInbox?: () => void; onRoutines?: () => void };
 
 export function SuperSection(props: Props) {
   const on = useSuperOn();
   return on ? <SuperSectionOn {...props} /> : null;
 }
 
-function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
+function SuperSectionOn({ rows, pick, phone, toInbox, onRoutines }: Props) {
   const id = useId();
   const open = useSyncExternalStore(subscribeFold, readOpen, () => false);
   // One pass over the rows per list change; today's midnight is read with them.
@@ -196,7 +200,14 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
             );
           })}
       </ContextMenu.Trigger>
-        {open && records && list.length === 0 && routines.length === 0 && <div className="ib-side-empty">{W.groupEmpty}</div>}
+        {/* The whole table of routines, a quiet line after them (their runs, next times, every computer's). */}
+        {open && routines.length > 0 && onRoutines && (
+          <button type="button" className="ib-proj sp-all" onClick={onRoutines} data-super-all-routines="">
+            <span className="sp-side-mk" aria-hidden="true" style={{ '--sp-side-n': slots } as CSSProperties} />
+            <span className="ib-name">{W.allRoutines}</span>
+          </button>
+        )}
+        {open && records && list.length === 0 && routines.length === 0 && <div className="ib-side-empty">{scheduled.offered || scheduled.on ? W.groupEmptyRoutines : W.groupEmpty}</div>}
         <ContextMenu.Portal container={portal ?? undefined}>
           {phone && <ContextMenu.Backdrop className="ib-pm-scrim" />}
           <ContextMenu.Positioner className="ib-pm-pos" data-phone={phone ? '' : undefined}>

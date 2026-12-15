@@ -5359,7 +5359,7 @@ function Inbox() {
       {/* The sidebar's Customize panel (approval "inbox-sidebar-customize"): one for the window, beside the sidebar or, on a phone, a bottom sheet. */}
       {!tourOn && (
         <SidebarCustomizer
-          drawn={customizerDrawnItems({ board: Boolean(boardEnabled), grid: gridOn, scheduled: scheduledOn, reviews: Boolean(pullsShown), usage: true, phone, reviewOnly })}
+          drawn={customizerDrawnItems({ board: Boolean(boardEnabled), grid: gridOn, scheduled: scheduledOn, super: settings?.experimental?.super?.on === true, reviews: Boolean(pullsShown), usage: true, phone, reviewOnly })}
           machines={machines.all.length > 0} reviewOnly={reviewOnly}
           // Opened from Settings on a desktop, where the sidebar is closed: it opens, so the person sees each change.
           onOpen={() => {

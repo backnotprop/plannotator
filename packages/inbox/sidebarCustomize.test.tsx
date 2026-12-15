@@ -206,21 +206,15 @@ test.skipIf(!hasDom)('Routines on: the window\'s panel lists the Routines row th
   expect(panel()!.querySelector('[data-sbc-row="scheduled"]')).toBeNull();
 });
 
-test.skipIf(!hasDom)('the open panel names the Routines slot Super threads while the switch is on, and Routines again when it goes off', async () => {
-  const { adoptSuperOn } = await import('./super/superOn');
-  try {
-    draw({ onScheduled: noop }, customizerDrawnItems({ board: true, grid: false, scheduled: true, reviews: false, usage: false, phone: false }));
-    await act(async () => openSidebarCustomizer(null));
-    const name = () => panel()!.querySelector('[data-sbc-row="scheduled"]')!.textContent;
-    expect(name()).toContain('Routines');
-    await act(async () => adoptSuperOn(true));
-    expect(name()).toContain('Super threads');
-    await act(async () => adoptSuperOn(false));
-    expect(name()).toContain('Routines');
-    expect(name()).not.toContain('Super threads');
-  } finally {
-    adoptSuperOn(false);
-  }
+test.skipIf(!hasDom)('the panel lists Super threads in Routines’ place while the switch is on, and Routines again when it goes off', async () => {
+  const drawn = (on: boolean) => customizerDrawnItems({ board: true, grid: false, scheduled: true, super: on, reviews: false, usage: false, phone: false });
+  draw({ onScheduled: noop }, drawn(true));
+  await act(async () => openSidebarCustomizer(null));
+  expect(panel()!.querySelector('[data-sbc-row="super"]')!.textContent).toContain('Super threads');
+  expect(panel()!.querySelector('[data-sbc-row="scheduled"]')).toBeNull();
+  draw({ onScheduled: noop }, drawn(false));
+  expect(panel()!.querySelector('[data-sbc-row="scheduled"]')!.textContent).toContain('Routines');
+  expect(panel()!.querySelector('[data-sbc-row="super"]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('the panel: Top and Bottom in the sidebar\'s order, a switch per item that hides, a lock on Inbox and Settings', async () => {

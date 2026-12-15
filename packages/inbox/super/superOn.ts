@@ -1,6 +1,6 @@
 /**
- * Super threads' switch in the window (Step 1, hidden): `experimental.super` in config.json or
- * PLANNOTATOR_EXPERIMENTAL=super. The settings read says it (`experimental.super`); App adopts it here
+ * Super threads' switch in the window (Settings → Capabilities, on unless turned off): `experimental.super` in
+ * config.json or PLANNOTATOR_EXPERIMENTAL. The settings read says it (`experimental.super`); App adopts it here
  * (app/experimentalSwitches.ts) and every super thread piece reads it: the rows' look, the sidebar group, the
  * thread's top line, the row menu's items and the dialog. Off, none of them draws, reads or listens, and the
  * window is as it was, even for rows a server still marks with `super`.

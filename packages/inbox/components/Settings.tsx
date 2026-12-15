@@ -434,10 +434,10 @@ export const SYSTEM_SETTINGS_ROW_VISIBLE: boolean = INBOX_SYSTEM_SWITCH_SHOWN;
  * (config.json `inboxBoard`, POST /api/inbox/settings `{ board: { on } }`),
  * the Checklist, Decision mode (config.json `inboxDecisionMode`, on unless
  * turned off, `{ decision_mode: { on } }`; the owner, 2026-11-24),
- * Routines, Code review. Then the
+ * Super threads (Routines' own row while they are off), Code review. Then the
  * Experimental group ("Experimental just needs to be within Capabilities,
  * under the main list"): Swarm (off unless turned on, locked while
- * PLANNOTATOR_EXPERIMENTAL decides), Super threads, Float reply drafts. Last the
+ * PLANNOTATOR_EXPERIMENTAL decides), Float reply drafts. Last the
  * Deprecated group (the owner, 2026-12-08): Grid (the same rules as Swarm),
  * planned for removal and working as before.
  */
@@ -498,7 +498,10 @@ function CapabilitiesSection({
   const { reviewOnly, row: fullInboxRow } = useFullInboxRow(...fullInbox);
   const boardRow = board && onToggleBoard && !reviewOnly;
   const stepsRow = steps && onToggleSteps && !reviewOnly;
-  const scheduledRow = scheduled && onToggleScheduled && !reviewOnly;
+  // Super threads (super/SuperSwitchRow.tsx) in Routines' place; Routines' own row only while Super threads are off,
+  // which gives back the window as it was before them (the Routines row in the sidebar too).
+  const superRow = experimental?.super && onToggleExperimental && !reviewOnly;
+  const scheduledRow = scheduled && onToggleScheduled && !reviewOnly && experimental?.super?.on !== true;
   const codeReviewRow = codeReview && onToggleCodeReview && !reviewOnly;
   // System's row (see SYSTEM_SETTINGS_ROW_VISIBLE): while hidden, it shows only once System is on, and then stays for
   // as long as Capabilities is open, so turning System off here does not pull the row out from under the click.
@@ -513,7 +516,7 @@ function CapabilitiesSection({
   const gridRow = experimental?.grid && onToggleExperimental;
   return (
     <>
-      {(fullInboxRow || boardRow || stepsRow || decisionRow || scheduledRow || codeReviewRow) && (
+      {(fullInboxRow || boardRow || stepsRow || decisionRow || superRow || scheduledRow || codeReviewRow) && (
         <section className="ib-sgroup" data-settings-capabilities="" aria-label="Capabilities">
           <div className="ib-card">
             {fullInboxRow}
@@ -565,6 +568,7 @@ function CapabilitiesSection({
                 </span>
               </div>
             )}
+            {superRow && <SuperSwitchRow experimental={experimental} onToggleExperimental={onToggleExperimental} />}
             {scheduledRow && <ScheduledSettingsRow value={scheduled} onToggle={onToggleScheduled} />}
             {codeReviewRow && (
               <div className="ib-prow" data-settings-code-review="">
@@ -629,7 +633,7 @@ function CapabilitiesSection({
           </div>
         </section>
       )}
-      {(((experimental?.swarm || experimental?.thread_pane || experimental?.coordinator || experimental?.assistant || experimental?.super) && onToggleExperimental) || floatRow) && (
+      {(((experimental?.swarm || experimental?.thread_pane || experimental?.coordinator || experimental?.assistant) && onToggleExperimental) || floatRow) && (
         <section className="ib-sgroup" data-settings-experimental="" aria-labelledby="ib-g-experimental">
           <h2 id="ib-g-experimental" ref={experimentalHeading} tabIndex={-1}>
             Experimental
@@ -640,7 +644,6 @@ function CapabilitiesSection({
             <ThreadPaneSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             <CoordinatorSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             <AssistantSwitchRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
-            <SuperSwitchRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             <AccountsSwitchRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             {floatRow && (
               <div className="ib-prow" data-settings-float-drafts="">
