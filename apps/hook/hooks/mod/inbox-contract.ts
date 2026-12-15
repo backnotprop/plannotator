@@ -358,6 +358,20 @@ export function inboxFollowThroughRule(steps: boolean): string {
 export const INBOX_SUBAGENT_RULE = "If another agent started you, report to it instead."
 
 /**
+ * What a Claude Code subagent is told as it starts, while the Inbox shows subagents (experimental switch `subagents`).
+ * Claude Code hands a subagent the Inbox tool's name alone, so no rule in the tool's own words reaches it; only this.
+ */
+export function inboxSubagentNote(tool: string): string {
+  return [
+    "Plannotator Inbox: the person follows your work there, as a worker of your own beside the agent that started you. A short lookup needs nothing here.",
+    `It takes the tool ${tool}; when only its name is listed, load it with ToolSearch before you start. Without it, skip this.`,
+    "- A job of three steps or more: send your checklist before the first step, with action \"steps\" (a few plain steps), and again each time a step starts or ends.",
+    "- A decision only the person can make: ask it with action \"send_message\" as a :::question block, go on with the rest, and say in your report that you asked. The answer goes to the agent that started you.",
+    "Your result still goes to the agent that started you, not to the Inbox.",
+  ].join("\n")
+}
+
+/**
  * The rules every agent gets with the tool or the MCP server, in one string:
  * the agent tool's lead and the Inbox's server instructions carry it whole,
  * so the two can never word them differently.
@@ -1909,6 +1923,8 @@ export interface InboxWakeReplyingTo {
   quote?: string
   questions?: number
   actions?: number
+  /** The session's subagent that wrote it: the session has not seen these words, and passes the answer on. */
+  subagent?: { id: string; name: string }
 }
 
 /**
@@ -2395,6 +2411,13 @@ export interface InboxBridgeSubagentSteps {
   events: InboxBridgeStep[]
 }
 
+/** What a subagent handed back to the one that started it when it ended, cut to INBOX_SUBAGENT_REPORT_MAX. */
+export interface InboxBridgeSubagentReport {
+  id: string
+  text: string
+}
+export const INBOX_SUBAGENT_REPORT_MAX = 4_000
+
 export function parseInboxSubagentsWanted(text: string): string | null {
   try {
     const value = (JSON.parse(text) as Record<string, unknown>)[INBOX_SUBAGENTS_WANTED_FIELD]
@@ -2760,21 +2783,25 @@ function wakeQuote(value: unknown): string {
 
 /**
  * `[Replying to your message from 6 hours ago (<id>): "The first words…"]`, or,
- * with no words to quote, `…(<id>), with 3 questions]`. '' without the Inbox's data.
+ * with no words to quote, `…(<id>), with 3 questions]`. '' without the Inbox's data. A message its subagent wrote names
+ * that subagent, and says what to do with the answer.
  */
 export function inboxWakeReplyingLine(target: unknown, now: number): string {
   if (!target || typeof target !== 'object') return ''
-  const { id, at, quote, questions, actions } = target as Record<string, unknown>
+  const { id, at, quote, questions, actions, subagent } = target as Record<string, unknown>
   const message = wakeThreadId(id)
   const ago = inboxWakeAgo(at, now)
   if (!message || !ago) return ''
-  const head = `Replying to your message from ${ago} (${message})`
+  const { id: agentId, name } = (subagent && typeof subagent === 'object' ? subagent : {}) as Record<string, unknown>
+  const by = typeof agentId === 'string' && /^[\w-]{1,64}$/.test(agentId) ? agentId : null
+  const head = `Replying to ${by ? `your subagent "${wakeQuote(name) || 'Subagent'}" (agent ${by}): its` : 'your'} message from ${ago} (${message})`
+  const tail = by ? `. Pass the answer on to it with SendMessage; if it can't be reached, act on it yourself` : ''
   const words = wakeQuote(quote)
-  if (words) return `[${head}: "${words}"]`
+  if (words) return `[${head}: "${words}"${tail}]`
   const asked: string[] = []
   if ((wakeCount(questions) ?? 0) > 0) asked.push(wakePlural(questions as number, 'question'))
   if ((wakeCount(actions) ?? 0) > 0) asked.push(wakePlural(actions as number, 'action item'))
-  return `[${head}${asked.length > 0 ? `, with ${asked.join(' and ')}` : ''}]`
+  return `[${head}${asked.length > 0 ? `, with ${asked.join(' and ')}` : ''}${tail}]`
 }
 
 /**

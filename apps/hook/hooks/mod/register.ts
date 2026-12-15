@@ -159,7 +159,7 @@ import {
   withSessionStart,
   withSessionTitles,
 } from './inbox'
-import { inboxAgentTool, inboxOrcaChatFromEnv, inboxOrcaDoorbellContext, inboxPlaceFromEnv, inboxReminderFor, isInboxOrcaDoorbell, type InboxAgentWords, type InboxSessionPlace, type InboxToolInfo } from './inbox-contract'
+import { inboxAgentTool, inboxOrcaChatFromEnv, inboxOrcaDoorbellContext, inboxPlaceFromEnv, inboxReminderFor, inboxSubagentNote, isInboxOrcaDoorbell, type InboxAgentWords, type InboxSessionPlace, type InboxToolInfo } from './inbox-contract'
 import { INBOX_OFF_AGENT_TEXT, INBOX_OFF_NOTICE, INBOX_ON_AGENT_TEXT, INBOX_ON_NOTICE, inboxOffArgument, inboxOffCarriesAcrossClear } from './inbox-contract'
 import { inboxOffState } from './inbox-off-state'
 import { endInboxSilence, inboxSilent, readInboxStartOff } from './inbox-start-off'
@@ -476,6 +476,16 @@ let endedAt: number | null = null
  */
 function reminderOn(): boolean {
   return !!allowed?.inboxReminder && inboxRanHere && !!inboxToolName
+}
+
+/** The subagents told of the Inbox: each once, at its first turn. */
+const subagentsTold = new Set<string>()
+
+/** An engine that cannot add to a subagent's conversation refuses: it then works as before. */
+async function tellSubagent($: Engine, agentId: string): Promise<void> {
+  if (!inboxToolName || allowed?.inboxWords.reviewOnly || subagentsTold.has(agentId)) return
+  subagentsTold.add(agentId)
+  await Promise.resolve($.session.append({ agentId, message: { type: 'user', content: [{ type: 'text', text: inboxSubagentNote(inboxToolName) }] } })).catch(() => undefined)
 }
 
 function reminderAfterOn(settings: Allowed | null): boolean {
@@ -1923,6 +1933,7 @@ export function register(on: On) {
   on('turn.start', async ($: Engine, e: any, next: Next) => {
     if (!e.agentId) await plainReminderAgain($)
     ;(e.agentId ? subagentLink(e.agentId) : stepLink())?.step({ kind: 'turn_start' })
+    if (e.agentId && subagentLink(e.agentId) && reminderOn()) await tellSubagent($, e.agentId)
     // A main turn no prompt.submit of ours saw start (our own plugin turns):
     // the conversation is classified here, before its first answer exists,
     // whatever session.start has decided yet.
@@ -1974,6 +1985,9 @@ export function register(on: On) {
 
   on('turn.complete', async ($: Engine, e: any, next: Next) => {
     ;(e.agentId ? subagentLink(e.agentId) : stepLink())?.step({ kind: 'turn_end' })
+    // A subagent's last words are what it hands back. Not from `agent.report`: before 2.1.329 an engine refuses the
+    // whole module for naming it. One that only waits ends its turn too; its next end's words take the place of these.
+    if (e.agentId && typeof e.answer === 'string' && e.isAborted !== true && allowed && mod && !mod.isDisposed) mod.inbox?.subagents.report(String(e.agentId), e.answer)
     if (allowed && mod && !mod.isDisposed && !e.agentId && typeof e.turnId === 'string') {
       mod.onTurnComplete(e.turnId, typeof e.answer === 'string' ? e.answer : '', e.isAborted === true)
     }
