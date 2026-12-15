@@ -1590,6 +1590,23 @@ export type InboxCodexAccount =
   | { state: "missing" }
   | { state: "unknown" };
 
+/** One Codex account on a machine (inbox-codex-accounts.ts): Main, number 1, then those added here, with the folder `id` Remove takes. */
+export interface InboxCodexAccountRow {
+  number: number;
+  name: string;
+  id?: string;
+  account: InboxCodexAccount;
+}
+
+/** `GET /api/inbox/accounts/codex`. */
+export interface InboxCodexAccountsRead {
+  state: "accounts";
+  accounts: InboxCodexAccountRow[];
+}
+
+/** `GET /api/inbox/accounts/<machine>/codex`: a linked machine's read, or why there is none (as `InboxMachineAccountsRead`). */
+export type InboxMachineCodexAccountsRead = InboxCodexAccountsRead | { state: "offline" } | { state: "needs_update" } | { state: "unreachable" };
+
 /** One window of OpenCode Go's allowance: `5h` (Go's rolling window), `week` or `month`. */
 export interface InboxOpenCodeLimit {
   window: "5h" | "week" | "month";
