@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fakeBoat, FAKE_BOAT_KEY } from "../../tests/helpers/fake-boat";
 import { boatFleet } from "./inbox-boat-fleet";
 import type { BoatFetch } from "./inbox-boat-machine";
-import { attachBoatProcess, BoatWriteUnsure, endBoatProcesses, startBoatProcess, type BoatExit, type BoatProcessRef } from "./inbox-boat-process";
+import { attachBoatProcess, BOAT_CHANNEL_MARK, boatChannels, BoatWriteUnsure, endBoatProcesses, startBoatProcess, type BoatExit, type BoatProcessRef } from "./inbox-boat-process";
 import { boatStreams } from "./inbox-boat-streams";
 
 const ends: (() => void)[] = [];
@@ -109,6 +109,62 @@ describe("a process on boat", () => {
     attachBoatProcess(calls, slept.ref, c.on);
     await until(() => c.h.exit !== null);
     expect(c.h.exit!.lost).toBe(true);
+  });
+});
+
+describe("the extra channel on its stderr", () => {
+  // The agent writes half a line of its own stderr, a helper it started writes two channel lines (one longer than a
+  // stream's piece is likely to be) to the process's FIFO, then the agent finishes its line.
+  const AGENT = [
+    "bash",
+    "-c",
+    [
+      'printf "half " >&2',
+      'until [ -f "$HOME"/.plannotator/proc/*/pid ]; do sleep 0.05; done; f=$(echo "$HOME"/.plannotator/proc/*/chan)',
+      `sh -c 'printf "\\036PLNB one\\n" > "$1"; printf "\\036PLNB %s\\n" "$2" > "$1"' _ "$f" "$(head -c 3000 /dev/zero | tr '\\0' x)"`,
+      'echo "whole" >&2',
+    ].join("; "),
+  ];
+
+  test("its lines come whole and apart from the agent's stderr, which reads as it wrote it", async () => {
+    const { fleet, calls } = await world();
+    const { h, on } = heard();
+    const lines: string[] = [];
+    const machine = await fleet.up(null, "agent");
+    await startBoatProcess(calls, machine, { argv: AGENT }, { ...on, channel: (line) => void lines.push(line) });
+    await until(() => h.exit !== null);
+    expect(h.out).toBe("");
+    expect(h.err).toBe("half whole\n");
+    expect(lines).toEqual(["one", "x".repeat(3000)]);
+  });
+
+  test("a mark or a line cut between two pieces of the stream waits for the rest", async () => {
+    const { boat, fleet, calls } = await world();
+    const machine = await fleet.up(null, "agent");
+    const lines: string[] = [];
+    let err = "";
+    // boat's own pieces are whatever it read: a raw process that writes byte by byte cuts everywhere.
+    const argv = ["bash", "-c", 'until [ -f "$HOME"/.plannotator/proc/*/pid ]; do sleep 0.05; done; f=$(echo "$HOME"/.plannotator/proc/*/chan); for c in a "\\036" P L N B " " c u t "\\n" b; do printf "$c" > "$f"; sleep 0.02; done'];
+    const done = { exit: false };
+    await startBoatProcess(calls, machine, { argv }, { stdout: () => {}, stderr: (t) => void (err += t), channel: (line) => void lines.push(line), exit: () => void (done.exit = true) });
+    await until(() => done.exit);
+    expect(lines).toEqual(["cut"]);
+    expect(err).toBe("ab");
+    expect(boat.openStreams()).toBe(0);
+  });
+
+  test("a machine's lines go to the one listening for it, by boat account and machine", () => {
+    const fetchA: BoatFetch = async () => new Response();
+    const fetchB: BoatFetch = async () => new Response();
+    const heardA: string[] = [];
+    const off = boatChannels.listen(fetchA, "bx_1", (line) => void heardA.push(line));
+    boatChannels.heard(fetchA, "bx_1", "mine");
+    boatChannels.heard(fetchB, "bx_1", "another account's");
+    boatChannels.heard(fetchA, "bx_2", "another machine's");
+    off();
+    boatChannels.heard(fetchA, "bx_1", "after it stopped listening");
+    expect(heardA).toEqual(["mine"]);
+    expect(BOAT_CHANNEL_MARK.startsWith("\u001e")).toBe(true);
   });
 });
 
