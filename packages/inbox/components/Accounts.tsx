@@ -210,7 +210,7 @@ function rowDetail(account: InboxAccount, best: boolean): string {
   const meter = tightest(account);
   const resets = meter ? resetText(meter.window) : null;
   return [
-    meters.map(({ label, window }) => `${label} ${shownPct(window)}%`).join(' · '),
+    meters.map(({ label, window }) => `${label} ${shownPct(window)}% used`).join(' · '),
     resets ? `${meter!.label} resets ${resets}` : null,
     isStale(account) ? `Last read ${ageText(account.usageAgeSeconds!)} ago` : null,
     best ? 'Most room' : null,
@@ -229,7 +229,7 @@ function UsageCluster({ account, inUse }: { account: InboxAccount; inUse: boolea
     <span className="ib-acct-use" data-account-use="bars" data-l={hot ? 'hot' : undefined} data-quiet={inUse ? undefined : ''} data-stale={isStale(account) ? '' : undefined}>
       <i aria-hidden="true" style={{ '--ib-acct-w': `${Math.min(Math.max(shown, 0), 100)}%` } as CSSProperties} />
       <b data-usage={meter.label} aria-label={`${meter.label} ${shown}% used`}>
-        {shown}%
+        {shown}% used
       </b>
     </span>
   );
