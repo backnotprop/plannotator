@@ -178,3 +178,41 @@ test("coordinator off adds nothing; on, a window makes one and its stream hears 
     await stream.stop();
   }
 });
+
+test("the person's Rename coordinator… (its chat's rename) names it at once: every window hears it, over a name it was made with too", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-coordinator-rename-")));
+  roots.push(root);
+  const dataDir = join(root, "data");
+  mkdirSync(dataDir, { recursive: true });
+  process.env.PLANNOTATOR_DATA_DIR = dataDir;
+  process.env.PLANNOTATOR_EXPERIMENTAL = "coordinator";
+  const folder = join(root, "ledger");
+  mkdirSync(folder, { recursive: true });
+  const server = await startInboxServer({ dataDir, binaryPath: null });
+  servers.push(server);
+  const base = `http://127.0.0.1:${server.port}`;
+  const project = server.store.ensureProject({ name: "ledger", root: folder });
+  const chat = server.store.startPersonThread({
+    project_id: project.id,
+    body: "Keep the release moving.",
+    to: { host: "claude-code", session: "launch:lch_rename" },
+    idempotency_key: "coordinator-rename-1",
+    launch: { id: "lch_rename", agent: "claude-code", session_ref: null, folder, scratch: false, started_at: new Date().toISOString() },
+  }).message;
+  const window = { Origin: base, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json" };
+  const made = await fetch(`${base}/api/inbox/coordinators`, { method: "POST", headers: window, body: JSON.stringify({ thread_id: chat.thread_id, name: "Ops desk", serverSession: server.serverSession }) });
+  expect(made.status).toBe(200);
+  const named = async () => ((await (await fetch(`${base}/api/inbox/coordinators`, { headers: window })).json()) as { coordinators: { name: string | null }[] }).coordinators[0]!.name;
+  expect(await named()).toBe("Ops desk");
+  const stream = frameNames(await fetch(`${base}/api/inbox/events?window=w-coordinator-rename`, { headers: { "Sec-Fetch-Site": "same-origin" } }));
+  try {
+    await until(() => stream.names.includes("hello"));
+    const heard = stream.names.length;
+    const renamed = await fetch(`${base}/api/inbox/threads/${chat.thread_id}/name`, { method: "POST", headers: window, body: JSON.stringify({ name: "Release desk", serverSession: server.serverSession }) });
+    expect(renamed.status).toBe(200);
+    await until(() => stream.names.slice(heard).includes("coordinators"));
+    expect(await named()).toBe("Release desk");
+  } finally {
+    await stream.stop();
+  }
+});

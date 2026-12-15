@@ -61,6 +61,8 @@ export interface InboxCoordinatorStore {
   // The person's parts (the window's routes). Refused for an ended coordinator (`coordinator_ended`).
   /** The person's instructions; null or blank clears them. The text is cleaned; past `COORDINATOR_CAPS.instructions` it is refused (`validation_error`). */
   setInstructions(id: string, text: string | null, now?: Date): InboxCoordinator;
+  /** Its own name; null: its chat's thread name names it again (the person renamed the chat). */
+  setName(id: string, name: string | null): InboxCoordinator;
   /** Changes the named settings (checked by the caller: `settingsPatchOf`); answers them whole. */
   setSettings(id: string, patch: Partial<InboxCoordinatorSettings>): InboxCoordinator;
   /** The Tot the person picked for its face; null goes back to the automatic one. Checked by the caller (`isCoordinatorTot`). */
@@ -435,6 +437,12 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    setName(id, name) {
+      const c = live(id);
+      c.name = name;
+      save();
+      return copy(c);
     },
     setInstructions(id, text, now = new Date()) {
       const c = live(id);
