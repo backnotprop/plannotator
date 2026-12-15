@@ -186,6 +186,22 @@ describe("closed", () => {
     }
   });
 
+  test("one agent behind a shim that stays running is one, not two copies", async () => {
+    for (const rows of [`  101 100 pi --session ${SES}\n  102 101 pi --session ${SES}`, `  101 100 pi --session ${SES}\n  102 101 node /opt/bin/pi --session ${SES}\n  103 102 pi --session ${SES}`]) {
+      const listing = async () => `  100 1 -zsh\n${rows}`;
+      expect(await world({ ...inRex, who: { host: "pi" }, pane: idle, listing }).closer.close(SES)).toMatchObject({ left: "nothing" });
+      const terminal = world({ who: { host: "pi" }, listing });
+      expect(await terminal.closer.close(SES)).toMatchObject({ left: "shell" });
+      expect(terminal.did).toHaveLength(1);
+    }
+  });
+
+  test("OpenCode started by hand on a session the Inbox's server runs is a second copy; the Inbox's own terminal on it is not", async () => {
+    const on = (flag: string) => world({ who: { host: "opencode" }, runs: { in: "background" }, launched: () => ({ in: "background", block: null, ref: SES }), listing: async () => `  100 1 -zsh\n  101 100 opencode ${flag}--session ${SES}` });
+    expect(await refusal(on(""))).toBe("close_unsure");
+    for (const flag of ["--standalone ", "--server http://127.0.0.1:1 "]) expect(await on(flag).closer.close(SES)).toMatchObject({ closed: true });
+  });
+
   test("a flag's value is no session, and an agent behind its interpreter is still an agent", async () => {
     const pane = { ...idle, pids: [100, 101] };
     for (const [host, command] of [["codex", "codex -s workspace-write"], ["codex", "codex resume --last"], ["claude-code", "claude --resume --dangerously-skip-permissions"], ["pi", "omp"], ["mistral-vibe", "/opt/py/bin/python3.12 /opt/bin/vibe"], ["gemini", "node --no-warnings=x /opt/bin/gemini.js"]] as const) {
@@ -197,6 +213,7 @@ describe("closed", () => {
     const under = (command: string) => world({ ...inRex, pane: idle, listing: async () => `${LISTING}\n  102 101 ${command}` });
     expect(await refusal(under("python3 /opt/bin/vibe -p go"))).toBe("agent_working");
     expect(await refusal(under("codex fix the mcp-server"))).toBe("agent_working");
+    expect(await refusal(under("codex --full-auto fix mcp-server auth"))).toBe("agent_working");
     expect(await under("codex -c model=x mcp-server").closer.close(SES)).toMatchObject({ left: "nothing" });
   });
 

@@ -98,6 +98,9 @@ const HELPER = /^(?:mcp|mcp-server|daemon|(?:--)?bg-pty-host|(?:--)?bg-spare|--[
 /** How an agent's command line names the session it runs: `--resume <id>`, `--conversation=<id>`, `codex resume <id>`. */
 const RUNS_SESSION = /(?:^|\s)(?:resume|-r|-s|--resume|--session|--session-id|--conversation)(?:\s+|=)'?([0-9A-Za-z_-]{6,})(?![^\s'])/g;
 
+/** Codex's options that take the next word as their value. */
+const CODEX_VALUE_FLAG = /^(?:-c|--config|--enable|--disable|-i|--image|-m|--model|--local-provider|-p|--profile|-s|--sandbox|-a|--ask-for-approval|-C|--cd|--add-dir|--remote|--remote-auth-token-env|--env)$/;
+
 interface ProcessRow {
   parent: number;
   command: string;
@@ -120,8 +123,9 @@ function processRows(listing: string | null): Map<number, ProcessRow> {
       // Claude Code's installed binary is its version file (`…/claude/versions/2.1.327`).
       const program = /\/claude\/versions\/[^/]+$/.test(words[0] ?? "") ? "claude" : wrapper && at < 0 ? base(words[0]) : base(words[at]).replace(wrapper ? /\.(?:(?:c|m)?js|py)$/ : /$^/, "");
       const args = at < 0 ? [] : words.slice(at + 1);
-      // `codex -c model=x mcp-server`: after its options. Nothing past a first word of a prompt counts.
-      const server = program === "codex" && args.slice(0, args.findIndex((word, i) => !word.startsWith("-") && !(i > 0 && args[i - 1]!.startsWith("-") && word !== "mcp-server"))+ 1).at(-1) === "mcp-server";
+      // `codex -c model=x mcp-server`: after its options, never a word of a prompt.
+      const word = args.find((arg, i) => !arg.startsWith("-") && !(i > 0 && CODEX_VALUE_FLAG.test(args[i - 1]!)));
+      const server = program === "codex" && word === "mcp-server";
       return [[Number(row[1]), { parent: Number(row[2]), command: row[3]!, program, wrapper, first: server ? "mcp-server" : (args[0] ?? "") }] as const];
     }),
   );
@@ -304,12 +308,14 @@ export function createInboxAgentClose(deps: InboxAgentCloseDeps) {
     const checked = new Set(listing === null ? [] : (await Promise.all(ids.map((id) => deps.hostPids(host, id, listing)))).flat());
     /** `node …/codex` and the `codex` it runs are one agent: the program itself is the one to end. */
     const withoutWrappers = (pids: readonly number[]) => pids.filter((pid) => !(rows.get(pid)!.wrapper && pids.some((other) => rows.get(other)!.parent === pid)));
+    /** Of processes that all name the session, the one that runs it: a shim that stays running (Volta's `pi`) has it below. */
+    const lowest = (pids: readonly number[]) => pids.filter((pid) => !pids.some((other) => other !== pid && line(other).includes(pid)));
     const family = (pids: readonly number[]) => new Set(pids.flatMap((pid) => {
       const { parent, program } = rows.get(pid)!;
-      return rows.get(parent)?.wrapper && rows.get(parent)!.program === program ? [pid, parent] : [pid];
+      return [pid, ...(rows.get(parent)?.wrapper && rows.get(parent)!.program === program ? [parent] : []), ...line(pid).slice(1).filter(isIts)];
     }));
     const inItsPane = (pid: number) => !!there && (there.pids.includes(pid) || (there.root !== null && line(pid).includes(there.root)));
-    const named = withoutWrappers([...rows.keys()].filter(isIts));
+    const named = lowest([...rows.keys()].filter(isIts));
     const inPane = (() => {
       if (!there) return [];
       if (named.length > 0) return named.filter(inItsPane);
@@ -349,7 +355,7 @@ export function createInboxAgentClose(deps: InboxAgentCloseDeps) {
       const viewers = opened.filter((pid) => ofHost(pid) && attaches(pid));
       if (said && viewers.length === 0 && named.length === 0) throw unsure();
       // The run its host keeps: nobody types in the hidden terminal Claude Code gives it.
-      const hosted = [...new Set([...opened, ...named])].filter((pid) => line(pid).slice(1).some((parent) => parent === process.pid || (rows.get(parent)!.program === "claude" && HELPER.test(rows.get(parent)!.first))));
+      const hosted = [...new Set([...opened, ...named])].filter((pid) => !viewers.includes(pid) && line(pid).slice(1).some((parent) => parent === process.pid || (rows.get(parent)!.program === "claude" && HELPER.test(rows.get(parent)!.first))));
       await notTyping([...new Set([...opened, ...named])].filter((pid) => !hosted.includes(pid)));
       // A Claude Code in a terminal that names no session may show this one (picked from its list). With no session
       // file read at all, any of them would: then only the list itself.
@@ -361,7 +367,10 @@ export function createInboxAgentClose(deps: InboxAgentCloseDeps) {
       // Resumed in a terminal, it runs there on its own: the host's word and Stop are not about that one.
       const resumed: number[] = [];
       for (const pid of named) if (!hosted.includes(pid) && (await typedAt(pid)) != null) resumed.push(pid);
-      if (resumed.length > 1 || (resumed.length > 0 && named.some((pid) => hosted.includes(pid)))) throw twice();
+      // OpenCode's server names no session, so its run is not seen here: only the Inbox's own Open in Terminal says which
+      // it is (`--server` shows that run, `--standalone` took it over). One started by hand is a second copy.
+      const byHand = host === "opencode" && resumed.some((pid) => !/\s--(?:server|standalone)(?:[\s=]|$)/.test(rows.get(pid)!.command));
+      if (resumed.length > 1 || byHand || (resumed.length > 0 && named.some((pid) => hosted.includes(pid)))) throw twice();
       if (resumed.length > 0) restKnown(agent, ids.map(deps.saysBusy), there);
       runsNoOther(named);
       stillAtRest();
