@@ -28,6 +28,7 @@ import { basename, isAbsolute, resolve } from "node:path";
 import { BoatError, boatCall, boatMachine } from "./inbox-boat-machine";
 import { BOAT_CHANNEL_LINE_MAX, boatChannels, type BoatCalls } from "./inbox-boat-process";
 import type { InboxSendUpload } from "./inbox-cloud-pictures";
+import type { BoatFiles } from "./inbox-launch-boat-files";
 import type { BoatInbox, BoatLaunch, BoatPlace, LaunchBoatTools } from "./inbox-launch-boat";
 import { createInboxMcpServer, inboxMcpInitializeClient, type InboxMcpContext } from "./inbox-mcp";
 import { contentOnlyPrototypeApps } from "./inbox-prototypes";
@@ -39,6 +40,8 @@ const ANSWERS = "$HOME/.plannotator/mcp";
 const RETRY_MS = [500, 1_000, 2_000, 5_000, 10_000, 30_000];
 /** Base64 a channel line carries: mark, id and count leave room under BOAT_CHANNEL_LINE_MAX. */
 const PART = BOAT_CHANNEL_LINE_MAX - 200;
+/** Up to this size a file comes in a command's output; a larger one through boat's file URL. */
+const FILE_INLINE = 1024 * 1024;
 /** Answers kept per agent for a call sent again after its answer was lost. */
 const KEPT_ANSWERS = 64;
 
@@ -60,7 +63,7 @@ while [ -z "$chan" ] && [ -n "$a" ] && [ "$a" -gt 1 ]; do
     read -r p run < "$f" || continue
     [ "$run" = "$a" ] && [ -p "\${f%/pid}/chan" ] && { chan="\${f%/pid}/chan"; break; }
   done
-  a=$(sed -n 's/^PPid:[[:space:]]*//p' "/proc/$a/status" 2>/dev/null)
+  if [ -r "/proc/$a/status" ]; then a=$(sed -n 's/^PPid:[[:space:]]*//p' "/proc/$a/status"); else a=$(ps -o ppid= -p "$a" | tr -d ' '); fi
 done
 [ -n "$chan" ] || { echo "plannotator: no Inbox channel for this process" >&2; exit 1; }
 send() {
@@ -73,7 +76,7 @@ send() {
 }
 call() {
   id=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \\n')
-  printf '%s' "$1" | base64 -w ${PART} > "$ans/.$id.b64"
+  printf '%s' "$1" | base64 | tr -d '\\n' | fold -w ${PART} > "$ans/.$id.b64"; echo >> "$ans/.$id.b64"
   send "$id"
   case "$1" in *'"method":"notifications/'*) rm -f "$ans/.$id.b64"; return 0;; esac
   t=0
@@ -102,6 +105,8 @@ const FILLED_TOOLS = new Set(["send_message", "read_thread", "submit_guide", "ca
 const NO_PROJECT_TOOLS = new Set(["steps", "resolve_message", "rename_thread", "add_rule", ...INBOX_SPACE_TOOLS]);
 const PROJECT_ONLY_TOOLS = new Set(["search"]);
 const AUTHOR_TOOLS = new Set(["send_message", "submit_guide", "card", "steps", "thread_pulls", "routine", ...INBOX_SPACE_TOOLS]);
+/** The tools whose words can name a file. */
+const WRITES = new Set(["send_message", "submit_guide", "card", "routine"]);
 /** The tools that take an idempotency key: a call sent again keeps the same one. */
 const KEYED_TOOLS = new Set(["send_message", "card"]);
 
@@ -117,6 +122,13 @@ export interface LaunchBoatToolsOptions {
   mcp: InboxMcpContext;
   /** A machine's home folder (tests: the fake's). */
   home?: (machine: string) => string;
+  /** The files an answer names go to the machine with it (inbox-launch-boat-files.ts). */
+  files?: BoatFiles;
+  /**
+   * What `/mcp` does with a call before the server has it: presence, the tools that are off, the agent's name. The
+   * call as it goes on, or (`refused`) the answer it gets instead.
+   */
+  admit?: (body: unknown) => { body: unknown } | { refused: unknown };
   log?: (line: string) => void;
 }
 
@@ -188,9 +200,9 @@ export function createLaunchBoatTools(options: LaunchBoatToolsOptions): LaunchBo
   const look = async (machine: string, paths: readonly string[]): Promise<{ type: "f" | "d" | "o" | "n"; real: string; size: number }[]> => {
     if (paths.length === 0) return [];
     const script = `for p in ${paths.map(quote).join(" ")}; do
-if [ -e "$p" ]; then r=$(readlink -f -- "$p"); if [ -d "$p" ]; then t=d; elif [ -f "$p" ]; then t=f; else t=o; fi; s=$(stat -Lc %s -- "$p" 2>/dev/null || echo 0)
+if [ -e "$p" ]; then r=$(readlink -f -- "$p"); if [ -d "$p" ]; then t=d; elif [ -f "$p" ]; then t=f; else t=o; fi; [ "$t" = f ] && s=$(wc -c < "$p" | tr -d ' ') || s=0
 else t=n; r=; s=0; fi
-printf '%s %s %s\\n' "$t" "$s" "$(printf '%s' "$r" | base64 -w 0)"
+printf '%s %s %s\\n' "$t" "$s" "$(printf '%s' "$r" | base64 | tr -d '\\n')"
 done`;
     const done = await run(machine, `sh -c ${quote(script)}`);
     if (done.exitCode !== 0) throw new InboxError("boat_unreachable", "The agent's machine did not answer; send again.");
@@ -203,10 +215,14 @@ done`;
       });
   };
   /** A file's bytes from the machine, kept as an upload under `name`. */
-  const take = async (machine: string, path: string, name: string, at: string): Promise<string> => {
-    const done = await run(machine, `base64 -w 0 -- ${quote(path)}`);
-    if (done.exitCode !== 0) throw new InboxError("validation_error", `${path}: could not be read.`);
-    const bytes = Buffer.from(String(done.stdout), "base64");
+  const take = async (machine: string, path: string, size: number, name: string, at: string): Promise<string> => {
+    let bytes: Uint8Array;
+    if (size > FILE_INLINE) bytes = await boatMachine(machine, calls.key, calls.fetch).get(path);
+    else {
+      const done = await run(machine, `base64 < ${quote(path)}`);
+      if (done.exitCode !== 0) throw new InboxError("validation_error", `${path}: could not be read.`);
+      bytes = Buffer.from(String(done.stdout), "base64");
+    }
     const body = new ReadableStream<Uint8Array>({ start: (c) => (c.enqueue(new Uint8Array(bytes)), c.close()) });
     return (await receiveInboxUpload(store.dir, name, body, { at })).upload_id;
   };
@@ -255,7 +271,7 @@ done`;
     const ids: string[] = [];
     for (const [index, item] of items.entries()) {
       const it = checked[index];
-      ids.push(it ? await take(live.place.machine, it.real, basename(it.real), at) : (item as string));
+      ids.push(it ? await take(live.place.machine, it.real, it.size, basename(it.real), at) : (item as string));
     }
     const attachments = await inboxUploadAttachments(store.dir, ids, at);
     // Its answer names the file it sent, as a local agent's does; the record keeps the copy.
@@ -275,11 +291,12 @@ done`;
     if (candidates.length === 0) return { body, uploads: [] };
     const seen = await look(live.place.machine, candidates.map((path) => thereOf(live, path)));
     const files = new Set(candidates.filter((_, i) => seen[i]?.type === "f" && !inboxAttachmentNameRefusal(seen[i]!.real) && seen[i]!.size <= INBOX_UPLOAD_MAX_BYTES));
+    const sizes = new Map(candidates.map((path, i) => [path, seen[i]?.size ?? 0]));
     const plan = planAgentBodyPictures(body, [], base, (path) => files.has(path));
     const at = new Date(mcp.now?.() ?? Date.now()).toISOString();
     const uploads: InboxSendUpload[] = [];
     for (const file of plan.files) {
-      const upload = sendUpload(await take(live.place.machine, thereOf(live, file.path), file.name, at));
+      const upload = sendUpload(await take(live.place.machine, thereOf(live, file.path), sizes.get(file.path) ?? 0, file.name, at));
       if (upload) uploads.push(upload);
     }
     return { body: plan.body, uploads };
@@ -348,11 +365,18 @@ done`;
       const kept = named;
       context = {
         ...mcp,
+        // A file it names is its machine's: one that isn't there is missing, never read from this computer.
+        ...(WRITES.has(String(rpc.params?.name)) ? { noLocalReads: true } : {}),
         ...(uploads.length > 0 ? { inlineImageFiles: uploads } : {}),
         recordAttachments: (items, _project, base) => attach(live, items, base, sent, kept),
         // An app the agent runs is on its machine, where this Inbox cannot open it: refused as a cloud agent's is.
         ...(mcp.checkPrototypeApps ? { checkPrototypeApps: (apps, probing) => (contentOnlyPrototypeApps(body), mcp.checkPrototypeApps!(apps, probing)) } : {}),
       };
+    }
+    if (rpc.method === "tools/call" && options.admit) {
+      const admitted = options.admit(rpc);
+      if ("refused" in admitted) return `${JSON.stringify(admitted.refused)}\n`;
+      rpc = admitted.body as Rpc;
     }
     const handler = createMcpHandler(() => createInboxMcpServer(context), { legacy: "stateless", maxRequestBodySize: INBOX_MAX_REQUEST_BYTES });
     const res = await handler.fetch(
@@ -364,7 +388,7 @@ done`;
     );
     let text = rpcLines(await res.text());
     for (const [copy, path] of named) text = text.replaceAll(JSON.stringify(copy).slice(1, -1), JSON.stringify(path).slice(1, -1));
-    return live.toThere(text);
+    return live.toThere(options.files ? await options.files(live.place.machine, text) : text);
   };
 
   const put = async (machine: string, callId: string, text: string) => {

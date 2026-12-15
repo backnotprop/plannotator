@@ -7,7 +7,7 @@
  * one's through its door, mark `cloud-linked`). Shown once either is linked there.
  */
 import { useEffect, useState } from 'react';
-import type { InboxCloudLinked } from '@plannotator/core/inbox-cloud-accounts';
+import { INBOX_BOAT_STARTS_OFFERED, type InboxCloudLinked } from '@plannotator/core/inbox-cloud-accounts';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { get } from '../api';
 import { CloudAccountMark } from '../cloud/accountMarks';
@@ -35,7 +35,7 @@ export function CoordinatorWhere({ coordinator }: { coordinator: InboxCoordinato
   return (
     <section className="ib-co-sec" aria-labelledby="ib-co-where-h" data-co-where="">
       <h3 id="ib-co-where-h">Where it starts agents</h3>
-      <p className="ib-co-hint">It decides from this computer's load, your accounts' room and your plan's usage, and follows your rules. Cloud starts are not on yet, so for now every agent starts here.</p>
+      <p className="ib-co-hint">It decides from this computer's load, your accounts' room and your plan's usage, and follows your rules.{INBOX_BOAT_STARTS_OFFERED ? '' : ' Cloud starts are not on yet, so for now every agent starts here.'}</p>
       {(['boat', 'conductor'] as const).map((provider) => {
         const linked = view.linked.find((l) => l.provider === provider);
         return (

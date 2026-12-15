@@ -224,7 +224,9 @@ test("a whole Claude Code conversation reads the same on boat as here", async ()
   const here = await claudeWorld({ onBoat: false, cleanup: push });
   const there = await claudeWorld({ onBoat: true, cleanup: push });
   const compared = claudeConversationsCompared({ w: here, said: await claudeConversation(here) }, { w: there, said: await claudeConversation(there) });
-  // The one difference, as for Codex: no command for a terminal, which could not reach that Claude Code.
+  // The one difference, as for Codex: no terminal reaches that Claude Code, so no command and no Approve in Terminal.
+  const cards = (w: typeof here) => JSON.stringify(w.store.launchedRoots().flatMap((root) => w.store.threadMessageIds(root.thread_id).map((id) => w.store.message(id)?.body))).includes("in Terminal");
+  expect([cards(here), cards(there)]).toEqual([true, false]);
   expect(compared.commands.here.every((command) => command?.includes("claude attach"))).toBe(true);
   expect(compared.commands.there.every((command) => command === null)).toBe(true);
   expect(compared.there).toBe(compared.here);

@@ -15,7 +15,8 @@ import { boatFleet } from "./inbox-boat-fleet";
 import type { BoatFetch } from "./inbox-boat-machine";
 import type { BoatCalls } from "./inbox-boat-process";
 import { boatStreams } from "./inbox-boat-streams";
-import { createLaunchBoat, type LaunchBoat, type LaunchBoatTools, type LaunchBoatWork } from "./inbox-launch-boat";
+import type { BoatFiles } from "./inbox-launch-boat-files";
+import { BOAT_HOME, createLaunchBoat, type LaunchBoat, type LaunchBoatTools, type LaunchBoatWork } from "./inbox-launch-boat";
 
 /** What a launch on boat says when this computer has no boat account linked now. */
 export const BOAT_NOT_LINKED_START = "boat isn't linked on this computer. Link your boat account in Settings → Cloud agents, then try again.";
@@ -51,7 +52,9 @@ export function linkedLaunchBoat(options: {
   home?: (machine: string) => string;
   /** The code both ways (boat-work's `createLaunchBoatWork`) and the agent's Inbox tools there (boat-tools'): absent, none. */
   work?: (calls: BoatCalls) => LaunchBoatWork;
-  tools?: (calls: BoatCalls) => LaunchBoatTools;
+  /** The person's files an agent there is told of. */
+  files?: (calls: BoatCalls, home: (machine: string) => string) => BoatFiles;
+  tools?: (calls: BoatCalls, home: (machine: string) => string, files: BoatFiles | undefined) => LaunchBoatTools;
   log?: (line: string) => void;
 }): LinkedLaunchBoat {
   interface Made {
@@ -74,12 +77,15 @@ export function linkedLaunchBoat(options: {
     const streams = boatStreams(key, options.origin ? { origin: options.origin } : {});
     const fleet = boatFleet(key, options.fetch, { journal: boatJournalFile(options.dataDir, key), ...(options.wait ? { wait: options.wait } : {}) });
     const calls: BoatCalls = { key, fetch: options.fetch, streams, ...(options.wait ? { wait: options.wait } : {}) };
+    const home = options.home ?? (() => BOAT_HOME);
+    const files = options.files?.(calls, home);
     const boat = createLaunchBoat({
       calls,
       fleet,
       launchDir: launchDir!,
       ...(options.work ? { work: options.work(calls) } : {}),
-      ...(options.tools ? { tools: options.tools(calls) } : {}),
+      ...(files ? { files } : {}),
+      ...(options.tools ? { tools: options.tools(calls, home, files) } : {}),
       ...(options.log ? { log: options.log } : {}),
       ...(options.home ? { home: options.home } : {}),
     });

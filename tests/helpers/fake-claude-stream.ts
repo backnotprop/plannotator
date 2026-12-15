@@ -458,6 +458,11 @@ export function claudeConversationsCompared(here: { w: ClaudeWorld; said: Awaite
     JSON.stringify({ seen: side.said.seen.map((s) => ({ ...s, run: s.run && { ...(s.run as object), attach_command: undefined } })), thread: side.said.thread }, null, 1)
       .replaceAll(side.said.first.launch!.id, "LAUNCH")
       .replaceAll(side.w.folder, "FOLDER")
-      .replaceAll(/msg_\w+/g, "MSG");
+      .replaceAll(/msg_\w+/g, "MSG")
+      // The card's way to a Terminal, which no one can open on a machine there: its choice and its line (asserted apart).
+      .replaceAll(/\(line \d+\)/g, "(line N)")
+      .replaceAll("\\n- [ ] Approve in Terminal", "")
+      .replaceAll(/,\s*"Approve in Terminal"/g, "")
+      .replaceAll("Then: Approve it in Claude Code, in Terminal.\\n\\n", "");
   return { commands, here: plain(here), there: plain(there) };
 }

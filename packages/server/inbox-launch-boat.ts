@@ -19,8 +19,9 @@ import type { BoatFleet } from "./inbox-boat-fleet";
 import { boatMachine } from "./inbox-boat-machine";
 import { boatChannels, endBoatProcesses, startBoatProcess, type BoatCalls, type BoatProcess } from "./inbox-boat-process";
 import type { LaunchChild } from "./inbox-launch-host";
+import type { BoatFiles } from "./inbox-launch-boat-files";
 
-const HOME = "/home/user";
+export const BOAT_HOME = "/home/user";
 
 /** One launch's machine and its folder on both sides. `dir` is the launch's own folder here, for what a part keeps. */
 export interface BoatPlace {
@@ -86,6 +87,8 @@ export function createLaunchBoat(options: {
   launchDir: (id: string) => string;
   work?: LaunchBoatWork;
   tools?: LaunchBoatTools;
+  /** The person's files go to the machine with the words that name them (inbox-launch-boat-files.ts). */
+  files?: BoatFiles;
   log?: (line: string) => void;
   /** A machine's home folder (tests: the fake's). */
   home?: (machine: string) => string;
@@ -107,7 +110,7 @@ export function createLaunchBoat(options: {
     return place;
   };
   const keep = (launch: BoatLaunch, machine: string): BoatPlace => {
-    const there = `${options.home?.(machine) ?? HOME}/${basename(launch.folder).replace(/[^A-Za-z0-9._-]/g, "-") || "work"}`;
+    const there = `${options.home?.(machine) ?? BOAT_HOME}/${basename(launch.folder).replace(/[^A-Za-z0-9._-]/g, "-") || "work"}`;
     const place = { launchId: launch.id, machine, here: launch.folder, there, dir: options.launchDir(launch.id) };
     writeAgentFileAtomic(fileOf(launch.id), JSON.stringify(place), 0o600);
     places.set(launch.id, place);
@@ -137,7 +140,7 @@ export function createLaunchBoat(options: {
       await boatMachine(machine, calls.key, calls.fetch).run(`mkdir -p '${place.there}'`);
       await work?.send(place);
       const inbox = tools ? await tools.ready(place, launch) : null;
-      return { inbox, spawn: (argv, env) => boatChild(calls, machine, { argv, cwd: place.there, env }, place) };
+      return { inbox, spawn: (argv, env) => boatChild(calls, machine, { argv, cwd: place.there, env }, place, options.files) };
     },
     async beforeTurn(launch) {
       await bringing.get(launch.id);
@@ -179,7 +182,7 @@ function folderSwap(from: string, to: string): (text: string) => string {
 }
 
 /** A process on boat with the parts of a local child a launch host uses. */
-async function boatChild(calls: BoatCalls, machine: string, command: Parameters<typeof startBoatProcess>[2], folder: { here: string; there: string }): Promise<LaunchChild> {
+async function boatChild(calls: BoatCalls, machine: string, command: Parameters<typeof startBoatProcess>[2], folder: { here: string; there: string }, files?: BoatFiles): Promise<LaunchChild> {
   const toHere = folderSwap(folder.there, folder.here);
   const toThere = folderSwap(folder.here, folder.there);
   const bytes = new TextEncoder();
@@ -196,6 +199,7 @@ async function boatChild(calls: BoatCalls, machine: string, command: Parameters<
   const exited = new Promise<number>((resolve) => (ended = resolve));
   const slept = new Promise<void>((resolve) => (sleeps = resolve));
   let asleep = false;
+  let before: Promise<unknown> = Promise.resolve();
   const process: BoatProcess = await startBoatProcess(calls, machine, command, {
     stdout(text) {
       const end = text.lastIndexOf("\n") + 1;
@@ -218,8 +222,14 @@ async function boatChild(calls: BoatCalls, machine: string, command: Parameters<
   });
   return {
     stdin: {
-      write: (text) => process.write(toThere(text)),
-      end: () => (asleep ? ended(0) : process.end()),
+      write: (text) => {
+        if (!files) return process.write(toThere(text));
+        // In order: what is written while a file is on its way waits behind it.
+        const sent = before.then(async () => process.write(toThere(await files(machine, text))));
+        before = sent.catch(() => {});
+        return sent;
+      },
+      end: () => (asleep ? ended(0) : before.then(() => process.end())),
     },
     stdout: out.stream,
     stderr: err.stream,

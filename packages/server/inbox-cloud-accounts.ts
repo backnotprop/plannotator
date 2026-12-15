@@ -46,6 +46,8 @@ export interface CloudAccounts {
 }
 
 export function createCloudAccounts(options: {
+  /** Agents can be started on boat (`inboxBoatStartsOffered`). */
+  boatStarts?: boolean;
   dataDir: string;
   vault: InboxSecretVault;
   serverSession: string;
@@ -181,7 +183,7 @@ export function createCloudAccounts(options: {
             typeof left === "number" ? `${left} starts left today` : null,
             limits.canStart === false ? "it can start no machine now" : null,
           ].filter(Boolean);
-          return `${name}: ${parts.length ? parts.join(", ") : "linked"}; ${BOAT_ON}.`;
+          return `${name}: ${parts.length ? parts.join(", ") : "linked"}; ${options.boatStarts ? BOAT_ON : NOT_ON}.`;
         } catch (error) {
           return `${name}: ${error instanceof CloudRefused ? error.message : "could not be reached"}`;
         }

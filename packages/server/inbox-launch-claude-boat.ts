@@ -259,10 +259,14 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       permission_mode: p.mode,
     };
     if (!root || !launch || !questions || !event.tool_name) return respond(p, requestId, { behavior: "deny", message: "The Plannotator Inbox could not ask the person." });
-    const terms = claudePermissionTerms(launch, event);
+    // No Terminal reaches its machine, and an allow from here always counts there: the choices without Terminal's.
+    const terms = { ...claudePermissionTerms(launch, event), allowHere: true, terminal: false, note: null, handoff: null };
     const options: InboxPermissionOptions = { shownPath: ctx.displayFolder, fullPermissions: launch.bypass_available === true && !terms.full, ...terms };
-    // ExitPlanMode and AskUserQuestion: the hook leaves them to Claude Code's own dialog here; it waits the same way.
-    if (isPassThroughTool(event)) return void p.pending.set(requestId, { requestId, event, messageId: null, question: null, terms: options });
+    // ExitPlanMode and AskUserQuestion: the hook leaves them to Claude Code's own dialog here. No one can open it there.
+    if (isPassThroughTool(event)) {
+      const how = event.tool_name === "ExitPlanMode" ? "Send them the plan" : "Ask them";
+      return respond(p, requestId, { behavior: "deny", message: `The person can't see this dialog. ${how} with the ${INBOX_TOOL_NAME} tool's send_message instead; their reply comes as your next turn.` });
+    }
     void (async () => {
       const target = await questions!.targetNow(root, event);
       const question = questions!.questionFor(root, event, { ...options, ...target });
@@ -314,12 +318,6 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       // One written while this turn ran begins now (Claude Code runs it next).
       if (p.queued > 0) turnBegins(p);
     }
-  };
-
-  const nameOf = (launch: InboxLaunchRecord) => {
-    const root = threads?.rootOf(launch.id);
-    const head = root ? (threads!.store.message(root.thread_id) ?? root) : null;
-    return head?.thread_name ?? head?.subject ?? "Inbox";
   };
 
   /** One process on the launch's session, on its machine (made or woken). */
@@ -622,9 +620,14 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
  */
 export function claudeWithBoat<L extends LaunchHost>(local: L, boat: ReturnType<typeof createClaudeBoatLaunchHost>): L {
   let context: LaunchPermissionContext | null = null;
+  /** Each session whose launch is known, and whether it has `boat`: that never changes, so the records are gone through once. */
+  const known = new Map<string, boolean>();
   /** Whether `ref` is a session of a launch with `boat` (read from the records, so it holds after a restart). */
-  const onBoat = (ref: string | null | undefined): boolean =>
-    !!ref && !!context?.roots().some((m) => m.launch!.boat === true && (m.launch!.session_ref === ref || m.launch!.session === ref));
+  const onBoat = (ref: string | null | undefined): boolean => {
+    if (!ref || !context) return false;
+    if (!known.has(ref)) for (const { launch } of context.roots()) for (const session of [launch?.session_ref, launch?.session]) if (session) known.set(session, launch!.boat === true);
+    return known.get(ref) ?? false;
+  };
   const pick = (launch: InboxLaunchRecord) => (launch.boat ? boat : local);
   return {
     ...local,
