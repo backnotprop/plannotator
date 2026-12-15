@@ -991,7 +991,7 @@ export function Sidebar(props: SidebarProps) {
                 section="coordinators"
                 id={coordinatorsLabelId}
                 controls={coordinatorsBodyId}
-                label="Coordinators"
+                label="Projects"
                 open={!coordinatorsClosed}
                 count={0}
                 onToggle={() => fold('coordinators')}
