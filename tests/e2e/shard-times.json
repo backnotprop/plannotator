@@ -82,6 +82,7 @@
   "inbox-coordinator-file-tabs.spec.ts": 25,
   "inbox-coordinator-projects.spec.ts": 12,
   "inbox-coordinator-switch.spec.ts": 16,
+  "inbox-coordinator-linked.spec.ts": 15,
   "inbox-copy-file.spec.ts": 28,
   "inbox-copy-highlight.spec.ts": 4,
   "inbox-copy-message.spec.ts": 10,
@@ -392,5 +393,7 @@
   "review-semantic-pool.spec.ts": 9,
   "inbox-thread-picker.spec.ts": 4,
   "inbox-thread-picker-machines.spec.ts": 4,
-  "inbox-desktop-strip.spec.ts": 10
+  "inbox-desktop-strip.spec.ts": 10,
+  "inbox-question-paste.spec.ts": 6,
+  "inbox-question-skip-now.spec.ts": 5
 }

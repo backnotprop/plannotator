@@ -14,6 +14,35 @@ const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
 const shots = process.env.FEED_SHOTS ? resolve(process.env.FEED_SHOTS) : null;
 
+/** Whether a message's time row overlaps the first line of its words. */
+const stripMeetsFirstLine = (article: Locator) =>
+  article.evaluate((el) => {
+    const strip = el.querySelector(':scope > .ib-fline')!.getBoundingClientRect();
+    const walk = document.createTreeWalker(el.querySelector('.ib-msg .ib-body')!, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.textContent?.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP) });
+    const range = document.createRange();
+    range.selectNodeContents(walk.nextNode()!);
+    const line = range.getClientRects()[0]!;
+    const meets = strip.height > 0 && strip.bottom > line.top && strip.top < line.bottom && strip.right > line.left && strip.left < line.right;
+    return { meets, strip: [strip.top, strip.bottom, strip.left, strip.right].map(Math.round), line: [line.top, line.bottom, line.left, line.right].map(Math.round) };
+  });
+
+/** FEED_SHOTS: the grouped message and what is just above it, in light and dark (hovered first where hover is). */
+async function shootGrouped(page: Page, article: Locator, name: string, hover: boolean) {
+  if (!shots) return;
+  mkdirSync(shots, { recursive: true });
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+    await article.scrollIntoViewIfNeeded();
+    if (hover) await article.locator('.ib-body').first().hover();
+    await page.waitForTimeout(300);
+    const box = (await article.boundingBox())!;
+    const pane = (await article.locator('xpath=ancestor::section[contains(@class,"ib-pane")]').boundingBox())!;
+    const top = Math.max(pane.y, box.y - 70);
+    await page.screenshot({ path: join(shots, `${name}-${scheme}.png`), clip: { x: pane.x, y: top, width: pane.width, height: Math.min(box.y + box.height, top + 230) - top } });
+  }
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
+}
+
 async function feedShape(pane: Locator) {
   return pane.evaluate((section) => {
     const body = section.querySelector<HTMLElement>('.ib-pbody')!;
@@ -37,6 +66,27 @@ async function feedShape(pane: Locator) {
 }
 
 test.afterAll(async () => removeInboxScratch());
+
+async function replyIn(pane: Locator, words: string) {
+  const write = pane.locator('[data-reply-button]');
+  if (await write.isVisible()) await write.click();
+  await pane.getByRole('textbox', { name: /^(Reply|Message)/ }).fill(words);
+  await pane.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
+}
+
+const footInView = (pane: Locator) =>
+  pane.evaluate((section) => {
+    const body = section.querySelector('.ib-pbody')!.getBoundingClientRect();
+    const run = section.querySelector('[data-co-run-foot] .ib-run')?.getBoundingClientRect();
+    return !!run && run.bottom <= body.bottom + 1 && run.top >= body.top;
+  });
+
+/** Pixels between the newest line's bottom (the step now, or its detail) and the reel's: 0 is where the eye lands. */
+const newestGap = (reel: Locator) =>
+  reel.evaluate((el) => {
+    const newest = el.querySelector('.ib-rsl-dt') ?? el.querySelector('.ib-rsl-row[data-s="1"]');
+    return newest ? Math.round(el.getBoundingClientRect().bottom - newest.getBoundingClientRect().bottom) : null;
+  });
 
 test('the coordinator chat is a message feed: the person on the right, the coordinator on the left, nothing folded, and its work at the foot', async ({ browser }) => {
   test.setTimeout(240_000);
@@ -78,7 +128,7 @@ test('the coordinator chat is a message feed: the person on the right, the coord
     const text = await res.text();
     return JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as { result: { structuredContent: { thread_id: string; message_id: string } } };
   };
-  await mcp({ body: 'harbor is ready.', agent_session: 'ses-harbor-seed', agent_host: 'claude-code' });
+  const seeded = (await mcp({ body: 'harbor is ready.', agent_session: 'ses-harbor-seed', agent_host: 'claude-code' })).result.structuredContent;
 
   const desk = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: 'light' });
   const page = await desk.newPage();
@@ -96,6 +146,8 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   const session = first.sessionId;
   const chatPane = page.locator('section.ib-pane[data-co-chat]').first();
   await expect(chatPane.locator('article[data-author="agent"]').first()).toBeVisible({ timeout: 30_000 });
+  // Its chat opens in place and says itself that the agent starts: no "Starting …" toast over its reply box.
+  await expect(page.getByText(/^Starting Claude Code/)).toHaveCount(0);
   const chat = (await chatPane.getAttribute('data-thread-id'))!;
   const as = (args: Record<string, unknown>) => mcp({ reply_to: first.id, agent_session: session, agent_host: 'claude-code', ...args });
   const settle = async (n: number) => expect(chatPane.locator('article.ib-message')).toHaveCount(n, { timeout: 30_000 });
@@ -111,20 +163,14 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   });
   await settle(3);
 
-  const reply = async (words: string) => {
-    const write = chatPane.locator('[data-reply-button]');
-    if (await write.isVisible()) await write.click();
-    const box = chatPane.getByRole('textbox', { name: /^(Reply|Message)/ });
-    await box.fill(words);
-    await chatPane.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
-  };
+  const reply = (words: string) => replyIn(chatPane, words);
   fake.configure({ body: "The signing fix is waiting on Apple's notary service. I'll check it again within the hour." });
   await reply('How is the signing fix going?');
   await settle(5);
-  await as({ body: `The download page is done. This is how it looks on a phone:\n\n![The new download page](${picture})` });
+  await as({ body: `The download page is done. This is how it looks on a phone:\n\n![The new download page](${picture})`, attachments: [picture] });
   await as({
     body: [
-      'Two of the three are ready. One thing needs you.',
+      'Two of the three are ready: the changelog is merged and the download page is live on desktop and phone. One thing needs you before Friday.',
       '',
       ':::question',
       'Ship 2.4 on Friday, or wait for the signing fix?',
@@ -165,10 +211,21 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await page.waitForTimeout(1500);
 
   const pane = chatPane;
+  // Its agent is listed once, under Coordinators, not again under Agents.
+  await expect(page.locator('[data-agents-section]').getByText('Release desk')).toHaveCount(0);
+  // Its own open question counts on its sidebar row, as a thread's does in the list.
+  await expect(page.locator('[data-coordinator-nav] .ib-co-navn')).toBeVisible();
   // The header offers nothing to fold.
   await expect(pane.locator('[data-expand-all]')).toHaveCount(0);
   const shape = await feedShape(pane);
   expect(shape.folded, 'no message folds to a one-line row').toBe(0);
+  // A message that follows another of its messages: hovered, its time and buttons sit in their own row, never over its first line.
+  const grouped = pane.locator('article[data-author="agent"] + article[data-author="agent"]').filter({ hasText: 'Two of the three are ready' });
+  await grouped.locator('.ib-body').first().hover();
+  await expect(grouped.locator(':scope > .ib-fline')).toHaveCSS('opacity', '1');
+  const covered = await stripMeetsFirstLine(grouped);
+  await shootGrouped(page, grouped, 'grouped-desktop', true);
+  expect.soft(covered.meets, `the time row covers the first line: ${JSON.stringify(covered)}`).toBe(false);
   expect(shape.runsInMessages, 'the run line is never inside a message').toBe(0);
   expect(shape.footWorking, '"Claude Code is working" at the foot').toBe(true);
   expect(shape.footAfterEveryMessage && shape.footIsLast, 'the work line is the feed\'s last thing').toBe(true);
@@ -223,6 +280,14 @@ test('the coordinator chat is a message feed: the person on the right, the coord
     await p.setViewportSize(was);
   };
   await shoot(page, 'desktop');
+
+  // A click on a file in a message that follows another of its messages leaves its time row hidden.
+  const shotMessage = pane.locator('article.ib-message').filter({ has: page.getByAltText('The new download page') });
+  await shotMessage.locator('button[data-attachment-id]').first().click();
+  await page.keyboard.press('Escape');
+  await page.mouse.move(2, 2);
+  await expect(shotMessage.locator(':scope > .ib-fline')).toHaveCSS('opacity', '0');
+
   await tall(page, 'desktop-whole', { width: 1440, height: 3000 });
 
   const { defaultBrowserType: _b, ...iphone } = devices['iPhone 15'];
@@ -246,12 +311,68 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await phone.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await expect(phoneMine.locator('[data-message-more]')).toBeHidden();
   await shoot(phone, 'phone');
+  // The phone opens with the older messages behind "Show 6 earlier".
+  await phonePane.locator('[data-fold-step]').first().click();
+  const phoneGrouped = phonePane.locator('article[data-author="agent"] + article[data-author="agent"]').filter({ hasText: 'Two of the three are ready' });
+  await expect(phoneGrouped).toBeVisible({ timeout: 10_000 });
+  const phoneCovered = await stripMeetsFirstLine(phoneGrouped);
+  await shootGrouped(phone, phoneGrouped, 'grouped-phone', false);
+  expect.soft(phoneCovered.meets, `on a phone the time row covers the first line: ${JSON.stringify(phoneCovered)}`).toBe(false);
   await tall(phone, 'phone-whole', { width: 393, height: 3400 });
 
   // Its turn ends: the foot empties and the face is back in the header.
+  const title = page.locator('[data-co-chat] .ib-co-head-name').first();
+  const titleAt = (await title.boundingBox())!.x;
   fake.configure({ hold: false });
   await expect(pane.locator('[data-co-run-foot]')).toHaveCount(0, { timeout: 60_000 });
   await expect(pane.locator('.ib-co-head > .ib-co-face')).toBeVisible();
+  // The title stays where it was when the face comes back.
+  expect(Math.abs((await title.boundingBox())!.x - titleAt)).toBeLessThanOrEqual(1);
+
+  // An ordinary thread: two messages in a row from one agent, the second hovered.
+  await mcp({ reply_to: seeded.message_id, body: 'The harbor build is green on every platform, and the installer opens on a clean machine without a warning. Nothing here needs you before Friday.', agent_session: 'ses-harbor-seed', agent_host: 'claude-code' });
+  const plain = await desk.newPage();
+  plain.on('pageerror', (error) => errors.push(`thread: ${error.message}`));
+  await plain.goto(`${started.stdout.trim()}#thread=${seeded.thread_id}`);
+  const second = plain.locator('section.ib-pane:not([data-co-chat]) article.ib-message').filter({ hasText: 'The harbor build is green' });
+  await expect(second.locator('.ib-body').first()).toBeVisible({ timeout: 30_000 });
+  await second.locator('.ib-body').first().hover();
+  const plainCovered = await stripMeetsFirstLine(second);
+  await shootGrouped(plain, second, 'thread-desktop', true);
+  expect.soft(plainCovered.meets, `in a thread the header covers the first line: ${JSON.stringify(plainCovered)}`).toBe(false);
+
+  // The Recap, with a summary whose lines the agent wrote as a Markdown list (one long enough to wrap), on a desktop
+  // and a phone: its pictures in .local/test-results/coordinator-recap/. Passes before and after the bullets were fixed,
+  // so its pictures compare the two.
+  const recapLines = [
+    'Done: changelog for 2.4',
+    'Waiting: signing fix, on Apple notarization. The notary service has been slow all week, so this may take until tomorrow morning before we can tag and publish',
+    'Done: download page, on desktop and phone',
+  ];
+  await fetch(`http://127.0.0.1:${port}/api/inbox/coordinator`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ verb: 'summary', text: recapLines.map((line) => `- ${line}`).join('\n'), by: { host: 'claude-code', session, name: 'Claude Code' } }),
+  });
+  const recapShots = join(repo, '.local/test-results/coordinator-recap');
+  mkdirSync(recapShots, { recursive: true });
+  const recapIn = async (p: Page, name: string, whole: boolean) => {
+    // A desktop's Recap button; a phone's header (its name) opens it.
+    await p.locator('section.ib-pane[data-co-chat] :is(button.ib-co-recap, button[data-co-head])').first().click();
+    const recap = p.locator('dialog[data-dialog="coordinator-recap"]');
+    await expect(recap.locator('.ib-co-since-t')).toHaveCount(recapLines.length, { timeout: 30_000 });
+    await expect(recap.locator('.ib-co-since-t').nth(1)).toContainText('until tomorrow morning');
+    for (const scheme of ['light', 'dark'] as const) {
+      await p.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+      await p.mouse.move(1, 1);
+      await p.waitForTimeout(400);
+      await (whole ? p : recap).screenshot({ path: join(recapShots, `recap-${name}-${scheme}.png`) });
+    }
+    await recap.getByRole('button', { name: 'Close recap' }).click();
+    await expect(recap).toHaveCount(0);
+  };
+  await recapIn(page, 'desktop', false);
+  await recapIn(phone, 'phone', true);
   expect(errors).toEqual([]);
   fake.stopAll();
   await phoneCtx.close();
@@ -332,6 +453,9 @@ test('while the coordinator works, its face moves at the foot with its rolling l
   const faceBox = await foot.locator('.ib-co-face').boundingBox();
   expect(Math.abs(faceBox!.y - (await lineTop())) < 16).toBe(true);
   await expect(foot.locator('.ib-run-text')).toContainText('4 steps', { timeout: 30_000 });
+  // At the foot too, the newest line is on the reel's bottom row.
+  await expect.poll(() => newestGap(foot.locator('[data-run-steps-reel]'))).toBe(0);
+  await expect(page.locator('[data-agents-section]').getByText('Release desk')).toHaveCount(0);
   if (shots) await page.screenshot({ path: join(shots, 'lines-desktop-light.png') });
 
   const phoneCtx = await browser.newContext({ ...devices['iPhone 15'], colorScheme: 'light' });
@@ -341,6 +465,7 @@ test('while the coordinator works, its face moves at the foot with its rolling l
   const phoneFoot = phone.locator('section.ib-pane[data-co-chat] [data-co-run-foot]').first();
   await expect(phoneFoot.locator('[data-run-steps-reel]')).toBeVisible({ timeout: 30_000 });
   await expect(phoneFoot.locator('.ib-co-face[data-moving] .am')).toBeVisible();
+  await expect.poll(() => newestGap(phoneFoot.locator('[data-run-steps-reel]'))).toBe(0);
   if (shots) {
     await phone.waitForTimeout(400);
     await phone.screenshot({ path: join(shots, 'lines-phone-light.png') });
@@ -353,6 +478,48 @@ test('while the coordinator works, its face moves at the foot with its rolling l
   await expect(foot).toHaveCount(0, { timeout: 60_000 });
   await expect(pane.locator('.ib-co-head > .ib-co-face')).toBeVisible();
   await page.waitForTimeout(shots ? 1500 : 0);
+
+  // The chat just fits, and the person's send is what first makes it overflow: the view follows it to the
+  // foot's "Pi is working", and the answer lands in view, with no "1 new".
+  const room = await pane.locator('.ib-pbody').evaluate((b) => b.clientHeight - b.scrollHeight);
+  const wide = page.viewportSize()!;
+  await page.setViewportSize({ width: wide.width, height: wide.height - room + 20 });
+  await expect.poll(() => pane.locator('.ib-pbody').evaluate((b) => b.scrollHeight <= b.clientHeight)).toBe(true);
+  fake.configure({ hold: true, answer: 'Signing still waits on Apple.' });
+  await replyIn(pane, 'How is the signing fix going?');
+  await expect(foot.locator('.ib-run')).toBeVisible({ timeout: 30_000 });
+  await expect.poll(() => footInView(pane), { timeout: 10_000 }).toBe(true);
+  fake.configure({ hold: false, answer: 'Signing still waits on Apple.' });
+  await expect(pane.getByText('Signing still waits on Apple.', { exact: false })).toBeInViewport({ timeout: 60_000 });
+  await expect(pane.locator('.ib-npill-wrap').getByText(/1 new/)).toBeHidden();
+  await page.setViewportSize(wide);
+  await expect(foot).toHaveCount(0, { timeout: 60_000 });
+  await page.waitForTimeout(1500);
+
+  // A reload whose coordinators arrive after the chat has drawn: nothing folds, and no message is an empty row.
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  const coordinators = /\/api\/inbox\/coordinators(\?|$)/;
+  await page.route(coordinators, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.reload();
+  const chat = page.locator('section.ib-pane').first();
+  await expect(chat.locator('article.ib-message').first()).toBeVisible({ timeout: 30_000 });
+  release();
+  await expect(pane).toBeVisible({ timeout: 30_000 });
+  await page.unroute(coordinators);
+  const step = pane.locator('[data-fold-step]');
+  while (await step.count()) await step.first().click();
+  const foldedOrEmpty = () => pane.locator('article.ib-message').evaluateAll((all) => all.filter((a) => a.hasAttribute('data-folded') || a.getBoundingClientRect().height < 30 || !a.textContent?.trim()).length);
+  expect(await foldedOrEmpty(), 'no folded or empty message after a reload').toBe(0);
+  await expect(pane.getByText('How is the signing fix going?', { exact: true })).toBeVisible();
+  // A click on a message's header folds an ordinary thread's message; in the feed it stays as it is.
+  await pane.locator('article[data-author="agent"] [data-fold-head]').first().dispatchEvent('click');
+  await page.waitForTimeout(300);
+  expect(await foldedOrEmpty(), 'a header click folds nothing').toBe(0);
+
   expect(errors).toEqual([]);
   fake.stopAll();
   await phoneCtx.close();

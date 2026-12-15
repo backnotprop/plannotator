@@ -361,6 +361,8 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "POST", route: /^messages\/([^/]+)\/handoff\/undo$/, window: (m) => `/api/inbox/messages/${m[1]}/handoff/undo` },
   // A thread's Rename… (mark `thread-name`): a linked machine's window and a phone rename this Inbox's threads here.
   { method: "POST", route: /^threads\/([^/]+)\/name$/, window: (m) => `/api/inbox/threads/${m[1]}/name` },
+  // Move an agent to the person's boat account, its Cancel, and Bring back (mark `cloud-move`): on the agent's own machine.
+  { method: "POST", route: /^cloud-moves\/([^/]+)\/(move|move-cancel|bring-back)$/, window: (m) => `/api/inbox/cloud-moves/${m[1]}/${m[2]}` },
   // Remove an agent from a thread, and its Undo (approval "inbox-remove-agent-from-thread", mark `remove-agent`).
   { method: "POST", route: /^threads\/([^/]+)\/remove-agent$/, window: (m) => `/api/inbox/threads/${m[1]}/remove-agent` },
   { method: "POST", route: /^threads\/([^/]+)\/remove-agent\/undo$/, window: (m) => `/api/inbox/threads/${m[1]}/remove-agent/undo` },
@@ -388,6 +390,11 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // draft on the window's own Inbox (inbox-comment-drafts.ts) and reaches this one only as the mark's note. Phones
   // have no decision mode.
   { method: "GET", route: /^decisions$/, window: () => "/api/inbox/decisions", machineOnly: true },
+  // This Inbox's coordinators in a linked machine's window (mark `coordinators`, inbox-coordinators-far.ts): the live
+  // ones, and that window's presses on one (a write only with its window's mark). The plain 404 while the switch is off
+  // here. Phones have no coordinators.
+  { method: "GET", route: /^coordinators$/, window: () => "/api/inbox/coordinators", machineOnly: true },
+  { method: "POST", route: /^coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/(end|instructions|settings|clear|restart|switch)$/, window: (m) => `/api/inbox/coordinators/${m[1]}/${m[2]}`, machineOnly: true },
   { method: "GET", route: /^attachments\/([^/]+)\/view$/, window: (m) => `/api/inbox/attachments/${m[1]}/view` },
   // An image's bytes, a video's or a recording's (by Range) and any kind's download (by Range
   // too): the window's own routes, so the phone gets the same dotenv refusal,

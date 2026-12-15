@@ -225,18 +225,26 @@ export async function inboxPullVersion(store: InboxStore, home: string, pulls: I
   return null;
 }
 
+/**
+ * Plannotator's data folders: the home's `.plannotator` as given and at its realpath (`/home` -> `/var/home`), so either
+ * spelling is refused, also when that folder is made after the Inbox starts; and the store's parent (`<data>/inbox`),
+ * when there is a store folder.
+ */
+export function inboxDataDirs(storeDir: unknown, givenHome: string): string[] {
+  const home = realpathOrNull(givenHome) ?? givenHome;
+  const storeData = typeof storeDir === "string" && storeDir !== "" ? [dirname(storeDir)] : [];
+  return [...new Set([...storeData, join(givenHome, ".plannotator"), join(home, ".plannotator")].flatMap((dir) => [dir, realpathOrNull(dir) ?? dir]))];
+}
+
+/** What a referenced file's view, raw read and attach refuse, and the coordinator's `open`: a secret, a live system file, Plannotator's own state. */
+export const inboxViewRefusal = (dataDirs: readonly string[]) => (path: string): boolean => secretOrSystem(path) || isPlannotatorState(path, dataDirs);
+
 export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
   const { store, serverSession, readBody, json, localOnly, launcher, codeReviewOn, repoRoots, threadPulls, pullFile } = context;
   const givenHome = context.home ?? homedir();
   const home = realpathOrNull(givenHome) ?? givenHome;
-  // The home folder as given and at its realpath (`/home` -> `/var/home`), so either spelling of `~/.plannotator` is
-  // refused, also when that folder is made after the Inbox starts.
-  // The data folder is the store's parent (`<data>/inbox`); a route made without a store folder (a refusal-only use)
-  // still guards the home's.
-  const storeData = typeof store.dir === "string" && store.dir !== "" ? [dirname(store.dir)] : [];
-  const dataDirs = [...new Set([...storeData, join(givenHome, ".plannotator"), join(home, ".plannotator")].flatMap((dir) => [dir, realpathOrNull(dir) ?? dir]))];
-  /** What a referenced file's view, raw read and attach refuse: a secret, a live system file, Plannotator's own state. */
-  const refusedHere = (path: string): boolean => secretOrSystem(path) || isPlannotatorState(path, dataDirs);
+  const dataDirs = inboxDataDirs(store.dir, givenHome);
+  const refusedHere = inboxViewRefusal(dataDirs);
 
   const placesOf = (scope: FileScope, named: string): InboxProjectFilePlace[] =>
     typeof scope.repo === "string" ? repoRoots(scope.repo.toLowerCase()).map((root) => ({ root, relative: named })) : inboxMessagePlaces(store, home, scope, named);

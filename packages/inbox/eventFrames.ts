@@ -86,6 +86,8 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
     case 'hello':
       observePinReceipts();
       runStepsReconnected();
+      // A change while the stream was away (or not yet open): the coordinator's record is read again.
+      coordinatorEvents.emit();
       handlers.onConnect?.(readHello(frame.data) ?? undefined);
       scheduledFrame('connect');
       spacesHeard(null);

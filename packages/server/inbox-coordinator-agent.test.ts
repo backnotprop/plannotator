@@ -13,6 +13,8 @@ import type { InboxAgent, InboxListRow, InboxThread } from "@plannotator/core/in
 import { createCoordinatorAgentRoute, INBOX_COORDINATOR_AGENT_ROUTE } from "./inbox-coordinator-agent";
 import { inboxAgentRouteAction } from "./inbox-agent-routes";
 import { createInboxCoordinators, INBOX_COORDINATORS_FILE } from "./inbox-coordinators";
+import { inboxDataDirs, inboxViewRefusal } from "./inbox-open-in";
+import { checkInboxReadableFile } from "@plannotator/shared/inbox/attachments";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -29,7 +31,7 @@ const thread = (id: string, name: string, messages: object[]) => ({ thread_id: i
 const THREADS: Record<string, InboxThread> = {
   msg_chat: thread("msg_chat", "Release week", [{ id: "msg_chat", thread_id: "msg_chat", seq: 1, author: { kind: "person" }, body: "Where are we?", created_at: at(20) }]),
   msg_led: thread("msg_led", "Ledger rounding bug", [msg("msg_led", "msg_led", 2, "Start.", 10), msg("msg_led", "msg_q", 3, "One question.", 2, [q("msg_q", "q-1", "open", "Round half up or half even?")])]),
-  msg_fern: thread("msg_fern", "Retry policy", [msg("msg_fern", "msg_fern", 4, "Start.", 10), msg("msg_fern", "msg_fq", 5, "Asked.", 5, [q("msg_fq", "q-2", "sent", "Retry on 429?")])]),
+  msg_fern: thread("msg_fern", "Retry policy", [msg("msg_fern", "msg_fern", 4, "Start.", 10), { ...msg("msg_fern", "msg_fq", 5, "Asked.", 5, [q("msg_fq", "q-2", "sent", "Retry on 429?")]), attachments: [{ id: "att_retry", name: "retry.png" }] }]),
   msg_done: thread("msg_done", "Docs links", [msg("msg_done", "msg_done", 6, "Done.", 30)]),
   msg_other: thread("msg_other", "Someone else's", [msg("msg_other", "msg_other", 7, "Mine.", 30), msg("msg_other", "msg_oq", 8, "Q", 3, [q("msg_oq", "q-3", "open", "Other?")])]),
 };
@@ -64,6 +66,10 @@ function setup(start: { on?: boolean; chat?: InboxThread; file?: (raw: Record<st
     steps: () => null,
     projects: () => [{ id: "prj_h", name: "harbor" }, { id: "prj_l", name: "ledger" }],
     stopped: (id) => state.stopped.has(id),
+    fileHere: async (path) => {
+      const file = await checkInboxReadableFile([path], inboxViewRefusal(inboxDataDirs(join(dir, "inbox"), dir)));
+      return "code" in file ? file.code : "ok";
+    },
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     now: () => state.now,
   });
@@ -257,6 +263,12 @@ describe("keep what the person sees true", () => {
     expect(coordinators.get(id)!.summary).toBeUndefined();
   });
 
+  test("summary: a list marker the agent wrote before a line is not kept (the window draws its own bullet); a line that starts with a sign keeps it", async () => {
+    const { call, coordinators, id } = setup();
+    await call({ verb: "summary", text: "- Merged: harbor docs links, #212\n* Stuck: ledger rounding\n\u2022 Waiting on you: fern-api\n2. quill-docs draft\n3) Bob asked\n-5 tests since 08:50" });
+    expect(coordinators.get(id)!.summary!.text.split("\n")).toEqual(["Merged: harbor docs links, #212", "Stuck: ledger rounding", "Waiting on you: fern-api", "quill-docs draft", "Bob asked", "-5 tests since 08:50"]);
+  });
+
   test("quieting and restoring workers in a burst leaves the last choice in effect", async () => {
     const { call } = setup();
     const thread = "msg_fern";
@@ -289,6 +301,47 @@ describe("keep what the person sees true", () => {
     // Once ten a minute (429 rate_limited).
     for (let i = 0; i < 20; i++) expect((await call({ verb: "point", thread: "msg_led" }))?.status).toBe(200);
     expect(coordinators.get(id)!.pointed?.thread_id).toBe("msg_led");
+  });
+
+  test("open: a held thread, a message's first attachment in the chat or a held thread, a file here; the record carries it", async () => {
+    const chat = thread("msg_chat", "Release week", [
+      { id: "msg_chat", thread_id: "msg_chat", seq: 1, author: { kind: "person" }, body: "Where are we?", created_at: at(20) },
+      { id: "msg_pic", thread_id: "msg_chat", seq: 9, author: AGENT, body: "Here.", created_at: at(1), attachments: [{ id: "att_landing", name: "landing.png" }, { id: "att_b", name: "b.png" }] },
+    ]);
+    const was = THREADS.msg_chat!;
+    THREADS.msg_chat = chat;
+    try {
+      const { call, coordinators, id, dir } = setup({ chat });
+      const opened = () => coordinators.get(id)!.opened;
+
+      expect((await call({ verb: "open", thread: "msg_fern" }))?.json).toMatchObject({ text: expect.stringMatching(/^Opened Retry policy in the tabs beside your chat\. It opens/), json: { what: { kind: "thread", thread_id: "msg_fern" }, name: "Retry policy" } });
+      expect(opened()).toMatchObject({ what: { kind: "thread", thread_id: "msg_fern" }, at: new Date(T0).toISOString() });
+      expect((await call({ verb: "open", thread: "msg_pic" }))?.json.json.what).toEqual({ kind: "file", thread_id: "msg_chat", attachment_id: "att_landing" });
+      expect((await call({ verb: "open", thread: "msg_fq" }))?.json.json).toMatchObject({ what: { kind: "file", thread_id: "msg_fern", attachment_id: "att_retry" }, name: "retry.png" });
+
+      const files = mkdtempSync(join(tmpdir(), "plannotator-coordinator-open-"));
+      roots.push(files);
+      const picture = join(files, "landing.png");
+      writeFileSync(picture, "png");
+      writeFileSync(join(files, ".env"), "TOKEN=1");
+      expect((await call({ verb: "open", path: picture }))?.json).toMatchObject({ text: expect.stringMatching(/^Opened landing.png in the tabs beside your chat\. It opens/), json: { what: { kind: "path", path: picture, message_id: "msg_pic" } } });
+      expect(opened()?.what).toEqual({ kind: "path", path: picture, message_id: "msg_pic" });
+
+      expect(await call({ verb: "open", path: join(files, "gone.png") })).toMatchObject({ status: 404, json: { code: "file_not_found" } });
+      expect(await call({ verb: "open", path: join(files, ".env") })).toMatchObject({ status: 403, json: { code: "file_refused" } });
+      expect(await call({ verb: "open", path: join(dir, "inbox", INBOX_COORDINATORS_FILE) })).toMatchObject({ status: 403, json: { code: "file_refused" } });
+      expect(await call({ verb: "open", path: files })).toMatchObject({ status: 404, json: { code: "file_not_found" } });
+      expect(await call({ verb: "open", thread: "msg_other" })).toMatchObject({ status: 409, json: { code: "thread_not_managed" } });
+      expect(await call({ verb: "open", thread: "msg_oq" })).toMatchObject({ status: 409, json: { code: "thread_not_managed" } });
+      expect(await call({ verb: "open", thread: "msg_q" })).toMatchObject({ status: 409, json: { code: "no_attachments" } });
+      expect(await call({ verb: "open", path: "design/landing.png" })).toMatchObject({ status: 422, json: { field: "path" } });
+      expect(await call({ verb: "open" })).toMatchObject({ status: 422, json: { field: "thread" } });
+      expect(opened()?.what.kind).toBe("path");
+      // Kept as written, read back by a store started after.
+      expect(createInboxCoordinators(dir).get(id)!.opened).toEqual(opened());
+    } finally {
+      THREADS.msg_chat = was;
+    }
   });
 });
 

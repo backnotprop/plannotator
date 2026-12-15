@@ -14,7 +14,7 @@
  * Every text is cleaned and capped as the record's store does (packages/shared/inbox/coordinator-fields.ts).
  *
  * Verbs: `list` (`state`), `show` (`thread`, `any`), `person` (`thread`), `agent` (`thread`), `status` (`thread`,
- * `line`), `summary` (`text` or `clear`), `point` (`thread`), `pass`
+ * `line`), `summary` (`text` or `clear`), `point` (`thread`), `open` (`thread` or `path`), `pass`
  * (`pass`: "start" or "done"; done only while one runs, `409 pass_not_running`), the run verbs
  * (inbox-coordinator-run.ts), and `pass-up` (`item`, `why`), `take-back` (`item`), `answer` (`question`, `pick` or
  * `words`, `why`) and `plan` (`message`, `outcome`, `comments`) (inbox-coordinator-answer.ts). Each answers `{ text, … }`: `text` is the plain lines the command prints; the rest is its
@@ -22,11 +22,12 @@
  */
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { inboxHostName, isInboxActionReport, isInboxNote, isInboxSessionId, isT3ThreadId, type InboxAgent, type InboxListRow, type InboxSteps, type InboxThread } from "@plannotator/core/inbox-types";
-import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorSettings, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
+import { basename, isAbsolute } from "node:path";
+import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorOpenedWhat, InboxCoordinatorSettings, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { ASK_KEY_ERROR, ASK_USAGE, isAskKey, isAskState } from "@plannotator/shared/inbox/coordinator-asks";
 import { isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
-import { cleanLine, cleanLines, COORDINATOR_CAPS, COORDINATOR_PASS_STALE_MS, coordinatorStartsWithNow, passOf, passRunning } from "@plannotator/shared/inbox/coordinator-fields";
-import { agentOf, ageWords, chatPersonOf, COORDINATOR_STATES, listLineOf, personOf, questionId, showOf, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
+import { cleanLine, cleanLines, COORDINATOR_CAPS, COORDINATOR_PASS_STALE_MS, coordinatorStartsWithNow, passOf, passRunning, withoutListMarker } from "@plannotator/shared/inbox/coordinator-fields";
+import { agentOf, ageWords, chatPersonOf, COORDINATOR_STATES, listLineOf, personOf, questionId, showOf, threadName, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
@@ -37,7 +38,7 @@ import { passedUpLine, passedUpNow, type PassedUpNow } from "@plannotator/shared
 
 export const INBOX_COORDINATOR_AGENT_ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "quiet", "unquiet", "pass", ...COORDINATOR_RUN_VERBS, ...COORDINATOR_REMIND_VERBS, ...COORDINATOR_ANSWER_VERBS] as const;
+export const COORDINATOR_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", ...COORDINATOR_RUN_VERBS, ...COORDINATOR_REMIND_VERBS, ...COORDINATOR_ANSWER_VERBS] as const;
 export type CoordinatorVerb = (typeof COORDINATOR_VERBS)[number];
 
 
@@ -75,6 +76,8 @@ export interface CoordinatorAgentDeps {
   run?: (ask: CoordinatorRunAsk, c: InboxCoordinator, session: string) => Promise<{ text: string; json: Record<string, unknown> }>;
   /** `remind`, `reminders`, `forget`, `wait` (inbox-coordinator-remind.ts `createCoordinatorRemind`). Absent: they are refused. */
   remind?: (ask: CoordinatorRemindAsk, c: InboxCoordinator, signal?: AbortSignal) => Promise<{ text: string; json: unknown }>;
+  /** `open <path>`: a regular file the Inbox's file view shows (`checkInboxReadableFile` under `inboxViewRefusal`). Absent: none is. */
+  fileHere?: (path: string) => Promise<"ok" | "missing" | "refused">;
   /** Absent: `pass-up`, `take-back`, `answer` and `plan` are refused. */
   answers?: (ask: CoordinatorAnswerAsk, c: InboxCoordinator) => Promise<{ text: string; json: Record<string, unknown> }>;
   /** A live coordinator's session ran a command now, one that only reads too (the watch's `acted`). */
@@ -117,6 +120,9 @@ const STATUS: Record<string, number> = {
   launch_in_rex: 409,
   reminder_not_found: 404,
   wait_interrupted: 503,
+  file_not_found: 404,
+  file_refused: 403,
+  no_attachments: 409,
   plan_not_found: 404,
   plan_settled: 409,
   plan_superseded: 409,
@@ -131,7 +137,7 @@ const STATUS: Record<string, number> = {
   question_already_sent: 409,
 };
 
-const FIELDS = ["verb", "thread", "key", "from", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "model", "effort", "project", "folder", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout", "item", "pick", "words", "message", "outcome", "comments"];
+const FIELDS = ["verb", "thread", "key", "from", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "model", "effort", "project", "folder", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout", "path", "item", "pick", "words", "message", "outcome", "comments"];
 const THREAD_RE = /^[A-Za-z0-9_]{1,80}$/;
 const QUESTION_RE = /^([A-Za-z0-9_]{1,80})\/([A-Za-z0-9_-]{1,80})$/;
 const ITEM_RE = /^[A-Za-z0-9_]{1,80}(\/[A-Za-z0-9_-]{1,80})?$/;
@@ -168,6 +174,8 @@ interface Ask {
   reminder?: string;
   all?: boolean;
   timeout?: string;
+  /** `open`: an absolute path on this computer. */
+  path?: string;
   item?: string;
   pick?: string[];
   words?: string;
@@ -189,7 +197,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   const ask: Ask = { verb: body.verb as CoordinatorVerb, session };
   if (body.pass !== undefined && body.pass !== "start" && body.pass !== "done") throw bad("pass", '"start" or "done".');
   if (body.pass !== undefined) ask.pass = body.pass as "start" | "done";
-  for (const field of ["thread", "key", "from", "line", "text", "question", "why", "state", "agent", "model", "effort", "project", "folder", "name", "body", "to", "in", "at", "on", "quiet", "note", "reminder", "timeout", "item", "words", "message", "comments"] as const) {
+  for (const field of ["thread", "key", "from", "line", "text", "question", "why", "state", "agent", "model", "effort", "project", "folder", "name", "body", "to", "in", "at", "on", "quiet", "note", "reminder", "timeout", "path", "item", "words", "message", "comments"] as const) {
     const value = body[field];
     if (value === undefined || value === null) continue;
     if (typeof value !== "string") throw bad(field, "a string.");
@@ -220,6 +228,8 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   const needs: Partial<Record<CoordinatorVerb, (keyof Ask)[]>> = { show: ["thread"], agent: ["thread"], status: ["thread", "line"], point: ["thread"], quiet: ["thread"], unquiet: ["thread"], pass: ["pass"], start: ["name", "body"], send: ["to", "name", "body"], tell: ["thread", "text"], adopt: ["thread"], release: ["thread"], done: ["thread"], stop: ["thread"], restart: ["thread"], "pass-up": ["item"], "take-back": ["item"], answer: ["question"], plan: ["message", "outcome"] };
   for (const field of needs[ask.verb] ?? []) if (ask[field] === undefined) throw bad(field, `coordinator ${ask.verb} needs it.`);
   if (ask.verb === "summary" && (ask.text === undefined) === !ask.clear) throw bad("text", "the summary's lines, or clear.");
+  if (ask.verb === "open" && (ask.thread === undefined) === (ask.path === undefined)) throw bad("thread", "a thread's or a message's id, or a path.");
+  if (ask.path !== undefined && !isAbsolute(ask.path)) throw bad("path", "an absolute path on this computer.");
   if (ask.verb === "forget" && (ask.reminder === undefined) === !ask.all) throw bad("reminder", "a reminder's id, or all.");
   return ask;
 }
@@ -355,7 +365,8 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       return { text: line ? `Status line set: ${line}` : "Status line cleared.", json: { thread: ask.thread, line, was } };
     }
     if (ask.verb === "summary") {
-      const text = ask.clear ? null : cleanLines(ask.text, COORDINATOR_CAPS.summary, COORDINATOR_CAPS.summary_lines);
+      // Each line as plain words: a list marker the agent wrote goes (the window draws its own bullet).
+      const text = ask.clear ? null : cleanLines(typeof ask.text === "string" ? ask.text.split("\n").map(withoutListMarker).join("\n") : ask.text, COORDINATOR_CAPS.summary, COORDINATOR_CAPS.summary_lines);
       const saved = deps.coordinators.setSummary(c.id, text);
       if (saved.summary) deps.coordinators.log(c.id, { kind: "summary", thread_id: null, text: `Summary: ${saved.summary.text.split("\n").length} lines` });
       const lines = saved.summary ? saved.summary.text.split("\n").length : 0;
@@ -394,6 +405,39 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     return { text: `Pointed the person at ${ask.thread}.`, json: { thread: ask.thread, pointed: true, at: pointed?.pointed?.at ?? null } };
   };
 
+  /** `open`: a thread it looks after, a message with attachments in its chat or one of those threads, or a file here. */
+  const open = async (ask: Ask, c: InboxCoordinator): Promise<{ text: string; json: unknown }> => {
+    let what: InboxCoordinatorOpenedWhat;
+    let name: string;
+    if (ask.path !== undefined) {
+      const file = (await deps.fileHere?.(ask.path)) ?? "missing";
+      if (file === "refused") throw new InboxError("file_refused", `${ask.path} does not show in the Inbox: it may hold secrets or Plannotator's own state.`);
+      if (file === "missing") throw new InboxError("file_not_found", `${ask.path} is not a file on this computer.`);
+      const chat = deps.thread(c.thread_id);
+      what = { kind: "path", path: ask.path, message_id: chat?.messages.at(-1)?.id ?? c.thread_id };
+      name = basename(ask.path);
+    } else {
+      const id = ask.thread!;
+      const entry = liveEntry(c, id);
+      if (entry) {
+        what = { kind: "thread", thread_id: id };
+        name = threadName({ row: null, thread: deps.thread(id), entry });
+      } else {
+        const threadId = deps.threadOfMessage(id);
+        if (!threadId || (threadId !== c.thread_id && !liveEntry(c, threadId))) {
+          throw new InboxError("thread_not_managed", `${id} is not a thread you look after, nor a message in your chat or in one of them. Your threads: plannotator inbox coordinator list.`);
+        }
+        const message = deps.thread(threadId)?.messages.find((m) => m.id === id);
+        const file = [...(message?.attachments ?? []), ...(message?.inline_images ?? [])][0];
+        if (!file) throw new InboxError("no_attachments", `${id} has no attachments to open.`);
+        what = { kind: "file", thread_id: threadId, attachment_id: file.id };
+        name = file.name;
+      }
+    }
+    const opened = deps.coordinators.open(c.id, what, name, new Date(now()));
+    return { text: `Opened ${opened.name} in the tabs beside your chat. It opens on the person's screen while your chat is in front of them, or when they come back to it within 2 minutes.`, json: opened };
+  };
+
   return async (req: Request, url: URL, fromDeviceDoor: boolean): Promise<Response | null> => {
     if (url.pathname !== INBOX_COORDINATOR_AGENT_ROUTE) return null;
     const notFound = () => Response.json({ error: "Not found", code: "not_found" }, { status: 404 });
@@ -414,7 +458,9 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
           ? await deps.remind!({ ...ask, verb: ask.verb }, c, req.signal)
           : isCoordinatorAnswerVerb(ask.verb)
             ? await deps.answers!({ ...ask, verb: ask.verb }, c)
-            : answer(ask, c);
+            : ask.verb === "open"
+              ? await open(ask, c)
+              : answer(ask, c);
       return Response.json(result);
     } catch (error) {
       if (!(error instanceof InboxError)) throw error;

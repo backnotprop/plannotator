@@ -8,10 +8,11 @@
 import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { reviewOnlyHome } from '../reviewOnly';
-import { routeOf } from '../app/route';
 
 const hasDom = typeof document !== 'undefined';
+// Behind the gate too: the page's modules reach code that needs `window` at load, which fails the plain lane.
+const { reviewOnlyHome } = (hasDom ? await import('../reviewOnly') : {}) as typeof import('../reviewOnly');
+const { routeOf } = (hasDom ? await import('../app/route') : {}) as typeof import('../app/route');
 const { Sidebar } = (hasDom ? await import('../components/Sidebar') : {}) as typeof import('../components/Sidebar');
 const { SidebarProvider } = (hasDom ? await import('../shell/sidebar') : {}) as typeof import('../shell/sidebar');
 

@@ -1414,6 +1414,60 @@
       "relay": true
     },
     {
+      "name": "POST cloud-moves/:id/move",
+      "method": "POST",
+      "path": "cloud-moves/{session}/move",
+      "params": [
+        "session"
+      ],
+      "call": "postCloudMoveMove",
+      "window": "/api/inbox/cloud-moves/{session}/move",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST cloud-moves/:id/move-cancel",
+      "method": "POST",
+      "path": "cloud-moves/{session}/move-cancel",
+      "params": [
+        "session"
+      ],
+      "call": "postCloudMoveMoveCancel",
+      "window": "/api/inbox/cloud-moves/{session}/move-cancel",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST cloud-moves/:id/bring-back",
+      "method": "POST",
+      "path": "cloud-moves/{session}/bring-back",
+      "params": [
+        "session"
+      ],
+      "call": "postCloudMoveBringBack",
+      "window": "/api/inbox/cloud-moves/{session}/bring-back",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST threads/:id/remove-agent",
       "method": "POST",
       "path": "threads/{thread}/remove-agent",
@@ -1642,6 +1696,130 @@
       "kind": "read",
       "write": null,
       "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "GET coordinators",
+      "method": "GET",
+      "path": "coordinators",
+      "params": [],
+      "call": "getCoordinators",
+      "window": "/api/inbox/coordinators",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST coordinators/:id/end",
+      "method": "POST",
+      "path": "coordinators/{coordinator}/end",
+      "params": [
+        "coordinator"
+      ],
+      "call": "postCoordinatorEnd",
+      "window": "/api/inbox/coordinators/{coordinator}/end",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST coordinators/:id/instructions",
+      "method": "POST",
+      "path": "coordinators/{coordinator}/instructions",
+      "params": [
+        "coordinator"
+      ],
+      "call": "postCoordinatorInstructions",
+      "window": "/api/inbox/coordinators/{coordinator}/instructions",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST coordinators/:id/settings",
+      "method": "POST",
+      "path": "coordinators/{coordinator}/settings",
+      "params": [
+        "coordinator"
+      ],
+      "call": "postCoordinatorSettings",
+      "window": "/api/inbox/coordinators/{coordinator}/settings",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST coordinators/:id/clear",
+      "method": "POST",
+      "path": "coordinators/{coordinator}/clear",
+      "params": [
+        "coordinator"
+      ],
+      "call": "postCoordinatorClear",
+      "window": "/api/inbox/coordinators/{coordinator}/clear",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST coordinators/:id/restart",
+      "method": "POST",
+      "path": "coordinators/{coordinator}/restart",
+      "params": [
+        "coordinator"
+      ],
+      "call": "postCoordinatorRestart",
+      "window": "/api/inbox/coordinators/{coordinator}/restart",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST coordinators/:id/switch",
+      "method": "POST",
+      "path": "coordinators/{coordinator}/switch",
+      "params": [
+        "coordinator"
+      ],
+      "call": "postCoordinatorSwitch",
+      "window": "/api/inbox/coordinators/{coordinator}/switch",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
       "answer": "json",
       "range": false,
       "relay": true

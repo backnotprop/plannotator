@@ -65,7 +65,8 @@ import type { FarArchived } from "./inbox-archived-merged";
 import { ARTIFACT_PINS_MARK, readFarWall } from "./inbox-artifacts-merged";
 import type { InboxShowArchived } from "./inbox-show-archived";
 import { createFarRoutines } from "./inbox-scheduled-machines";
-import { createFarDecisions } from "./inbox-decisions-merged";
+import { createFarDecisions, FAR_DECISIONS_WAIT_MS } from "./inbox-decisions-merged";
+import { COORDINATORS_MARK, createFarCoordinators } from "./inbox-coordinators-far";
 import { CAPABILITY_SET_MARK, type CapabilitySet } from "./inbox-capability-set";
 import type { SharedReactions } from "./inbox-reactions-shared";
 import { FAR_AGENT_REPLY_ROUTE, FAR_DELIVERED_ROUTE, FAR_TAGGABLE_ROUTE, FAR_WAKE_ROUTE } from "./inbox-far-tags";
@@ -181,6 +182,8 @@ export interface InboxMachinesContext {
   gridOn?: () => boolean;
   /** The canvas is on here (Settings → Capabilities): only then do a linked machine's canvas frames reach the windows. */
   canvasOn?: () => boolean;
+  /** The experimental switch `coordinator` is on here: only then are linked machines' coordinators read again unasked. */
+  coordinatorOn?: () => boolean;
   /** A write whose file kept failing to go to a linked computer put its words and files in this Inbox's Drafts. */
   onDraftsKept?: () => void;
   /** Where the person wrote a write this Inbox forwards, told from the request (inbox-sent-from.ts). */
@@ -626,8 +629,14 @@ export function createInboxMachines(context: InboxMachinesContext) {
   const heldOn = (machine: string) => outbox.list(machine, "pending").filter((entry) => !entry.auto);
   /** Each linked computer's routines (mark `routines`), for the Routines page's merged read (inbox-scheduled-machines.ts). */
   const farRoutines = createFarRoutines(() => peers.values(), heldOn);
-  /** Each linked computer's decisions (mark `decisions`), for decision mode's merged read (inbox-decisions-merged.ts). */
-  const farDecisions = createFarDecisions(() => peers.values());
+  /**
+   * Each linked computer's decisions (mark `decisions`), for decision mode's merged read (inbox-decisions-merged.ts).
+   * While this computer's `coordinator` switch is on, the threads that computer's coordinators hold are asked for there,
+   * so a worker snoozed there can still be answered in its coordinator here.
+   */
+  const farDecisions = createFarDecisions(() => peers.values(), FAR_DECISIONS_WAIT_MS, (machine) =>
+    context.coordinatorOn?.() ? [...farCoordinators.held()].flatMap(([thread, on]) => (on === machine ? [thread] : [])) : [],
+  );
   // An agent here reads a linked machine's thread, and saves its files here (inbox-machine-agent-read.ts).
   const agentRead = createMachineAgentRead({ peers: () => peers.values(), nameOf: (id) => links.get(id)?.name ?? "A linked machine" });
   // ...and finds them: its search and read_thread's list ask every linked machine too (inbox-machine-agent-find.ts).
@@ -685,6 +694,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
   const emit = (frame: MachineFrame) => {
     for (const listener of listeners) listener(frame);
   };
+  /** Each linked computer's live coordinators (mark `coordinators`, inbox-coordinators-far.ts): a change read there, the windows read theirs again. */
+  const farCoordinators = createFarCoordinators(() => peers.values(), () => emit({ event: "coordinators", data: {} }));
 
   const updateView = (peer: PeerLink): MachineUpdateView | null =>
     machineUpdateView(peer, context.ownVersions?.() ?? null, Date.now(), { updatedShownMs, restartBackMs });
@@ -793,6 +804,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
 
   const startPeer = (link: InboxLinkRecord) => {
     peers.get(link.id)?.stop();
+    /** Online with the `coordinators` mark: when it becomes so, its coordinators are read (they may have changed while it was away). */
+    let coordinatorsReady = false;
     const peer = new PeerLink({
       link,
       transport: openTransport(link.transport),
@@ -806,10 +819,14 @@ export function createInboxMachines(context: InboxMachinesContext) {
         if (peer.list?.capability_set && peer.list.marks.includes(CAPABILITY_SET_MARK)) context.capabilitySetSaid?.(peer.list.capability_set);
         // Back online: a reply draft held here for it lands (inbox-machine-drafts.ts).
         if (peer.state === "online") void drafts.drain(link.id);
+        const ready = peer.state === "online" && peer.list?.marks.includes(COORDINATORS_MARK) === true;
+        if (ready && !coordinatorsReady && context.coordinatorOn?.()) void farCoordinators.reread(peer);
+        coordinatorsReady = ready;
         machinesChanged();
       },
       // A snooze or a star moves no cursor, so nothing in the machines block changes: the windows are told in a frame of its own.
-      onReread: (event) => emit({ event, data: {} }),
+      // Its coordinators changed: read them first, and the windows hear `coordinators` only when something did.
+      onReread: (event) => (event === "coordinators" ? void (context.coordinatorOn?.() && farCoordinators.reread(peer)) : emit({ event, data: {} })),
       // Its canvas frames and drawing jobs, said to be its: the window reads its canvas and answers its job through the forward.
       // A job no window here can draw (the canvas off, or no window open) is answered at once, so its agent is not
       // kept waiting: that machine falls back to the last picture a window stored, or says no window is open.
@@ -1164,6 +1181,9 @@ export function createInboxMachines(context: InboxMachinesContext) {
     if (route === "events" || route === "pair" || route === "link-back" || route === "unlink" || route === "revoke" || safeDecode(segments[0]!).startsWith("accounts") || safeDecode(route) === "update" || FAR_TAG_OWN_ROUTES.has(safeDecode(route)) || LINK_THROUGH_ROUTES.has(safeDecode(route))) {
       return json({ error: "Not a forwarded route.", code: "not_found" }, 404);
     }
+    // A linked computer's coordinators are read only by this Inbox itself (inbox-coordinators-far.ts), for the window's
+    // own read: through the forward an agent here would get what this Inbox's own route refuses it. Presses still go.
+    if (req.method !== "POST" && safeDecode(segments[0]!) === "coordinators") return json({ error: "Not a forwarded route.", code: "not_found" }, 404);
     // This machine's own thread, message, file or project never goes to a peer, whatever the window learned: a
     // linked machine that lists or names one of this Inbox's ids cannot take its reads or writes.
     const ownId = HELD_KINDS.has(segments[0]!) && segments[1] ? safeDecode(segments[1]) : null;
@@ -1912,6 +1932,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     archivedPages,
     farRoutines,
     farDecisions,
+    farCoordinators,
     /** Pinned artifacts and the Wall on linked machines (mark `artifact-pins`, inbox-artifacts-merged.ts). */
     artifactPins,
     showArchivedCopies,

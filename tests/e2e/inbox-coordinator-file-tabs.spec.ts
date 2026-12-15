@@ -73,6 +73,8 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const p = await browser.newPage({ viewport: { width: 1200, height: 760 } });
   await p.setContent(LANDING_HTML);
   await p.screenshot({ path: join(folder, 'design', 'landing.png') });
+  await p.screenshot({ path: join(folder, 'design', 'hero.png'), clip: { x: 0, y: 0, width: 1200, height: 420 } });
+  await p.screenshot({ path: join(folder, 'design', 'cards.png'), clip: { x: 0, y: 380, width: 1200, height: 260 } });
   await p.close();
 
   ({ thread_id: chat } = await tool({ subject: 'Release week', body: 'Two threads are moving: the landing page and the docs search.', agent_host: 'pi', agent_session: PI }));
@@ -267,6 +269,28 @@ test('the chat\'s file over a worker\'s file: each tab closes and stays closed, 
   }
 });
 
+test('an HTML page from the chat opens in its tab, and Full screen and back leave no toast over the box', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  try {
+    await page.goto(`${url}#thread=${chat}`);
+    await chatPane(page).locator('[data-attachment-name="landing.html"]').first().click();
+    await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
+    await expect(viewer(page)).toBeVisible();
+    await expect(viewer(page)).not.toHaveClass(/ib-full/);
+    const strip = (await dock(page).locator('.ib-co-tabs').boundingBox())!;
+    expect(Math.round((await viewer(page).boundingBox())!.y)).toBe(Math.round(strip.y + strip.height));
+    await viewer(page).getByRole('button', { name: 'Full screen' }).first().click();
+    await expect(viewer(page)).toHaveClass(/ib-full/);
+    await viewer(page).getByRole('button', { name: 'Side by side' }).first().click();
+    await expect(viewer(page)).not.toHaveClass(/ib-full/);
+    await expect(page.locator('.ib-toast')).toHaveCount(0);
+    await shots2(page, '6-chat-html-tab');
+  } finally {
+    await context.close();
+  }
+});
+
 test('with Open to the side on, the chat\'s file is still drawn in its tab', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
   const page = await context.newPage();
@@ -283,6 +307,61 @@ test('with Open to the side on, the chat\'s file is still drawn in its tab', asy
     const box = (await view.boundingBox())!;
     expect(Math.abs(box.y - (strip.y + strip.height))).toBeLessThanOrEqual(1);
     expect(Math.abs(box.x - strip.x)).toBeLessThanOrEqual(9);
+  } finally {
+    await context.close();
+  }
+});
+
+// Last: an `opened` stays fresh for two minutes, and a window loaded in that time opens it again.
+test('the coordinator opens a picture by its path: on a computer its tab opens at once', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  try {
+    // Open to the side back off (the test before turned it on): the chat's viewer is then `.ib-main > .ib-view`.
+    await page.goto(`${url}#settings/appearance`);
+    const toggle = page.locator('[data-settings-split-view] button[role="switch"]');
+    if ((await toggle.getAttribute('aria-checked')) === 'true') await toggle.click();
+    await expect(page.locator('[data-settings-split-view="off"]')).toHaveCount(1);
+    await page.goto(`${url}#thread=${chat}`);
+    await expect(dock(page)).toBeVisible({ timeout: 30_000 });
+    // The person is in the chat: the agent's open does not take their focus.
+    const here = chatPane(page).getByRole('button', { name: 'Recap' });
+    await here.focus();
+    const answer = await coordinator({ verb: 'open', path: join(folder, 'design', 'hero.png') });
+    expect(answer.text).toMatch(/^Opened hero\.png in the tabs beside your chat\./);
+    await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true', { timeout: 15_000 });
+    await expect(here).toBeFocused();
+    await expect(fileTab(page, 'chat')).toHaveText('hero.png');
+    await expect(viewer(page).locator('img').first()).toBeVisible();
+    expect(route(page)).toContain('ref=');
+    const strip = (await dock(page).locator('.ib-co-tabs').boundingBox())!;
+    const view = (await viewer(page).boundingBox())!;
+    expect(Math.round(view.y)).toBe(Math.round(strip.y + strip.height));
+    await shots2(page, '4-open-picture-tab');
+    await closeOf(fileTab(page, 'chat')).click();
+    await expect(viewer(page)).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});
+
+test('the coordinator opens a picture on a phone: the chat stays, "… is open · View" opens it', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  try {
+    await page.goto(`${url}#thread=${chat}`);
+    await expect(chatPane(page)).toBeVisible({ timeout: 30_000 });
+    const line = page.locator('[data-co-opened]');
+    await coordinator({ verb: 'open', path: join(folder, 'design', 'cards.png') });
+    await expect(line).toHaveText('cards.png is open · View', { timeout: 15_000 });
+    await expect(line).toBeInViewport();
+    await expect(viewer(page)).toHaveCount(0);
+    await page.screenshot({ path: join(shots, '5-phone-open-line.png') });
+    await line.getByRole('button', { name: 'View' }).tap();
+    await expect(line).toHaveCount(0);
+    await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
+    await expect(viewer(page).locator('img').first()).toBeVisible();
+    await page.screenshot({ path: join(shots, '5b-phone-open-viewed.png') });
   } finally {
     await context.close();
   }

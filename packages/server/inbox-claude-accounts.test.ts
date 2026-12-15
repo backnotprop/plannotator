@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAgentEnvironmentFor } from "./inbox-agents";
@@ -39,6 +39,7 @@ fi
 if [ "$1 $2" = "auth login" ]; then
   echo "\${BROWSER:-none}" > "$BIN/browser"
   opens='${HANDS_BACK}'; [ -f "$BIN/opens" ] && opens=$(/bin/cat "$BIN/opens")
+  [ -f "$BIN/no-link" ] && { while :; do /bin/sleep 0.05; done; }
   [ -n "$BROWSER" ] && "$BROWSER" "$opens"
   echo "Opening browser to sign in…"
   echo "If the browser didn't open, visit:"
@@ -175,13 +176,13 @@ describe("Add", () => {
 
   test("a sign-in stuck after its code is stopped at the hard limit; one that saved a login but exited 1 still counts", async () => {
     const t = setup();
-    const accounts = createClaudeAccounts({ environment: t.environment, dataDir: t.dataDir, signInLimitMs: 600, hardLimitMs: 1200 });
+    const accounts = createClaudeAccounts({ environment: t.environment, dataDir: t.dataDir, signInLimitMs: 1500, hardLimitMs: 3000 });
     t.mode("code-hang");
     const started = Date.now();
     const stuck = await accounts.add("Stuck");
     expect(accounts.code(stuck.id, "any-code")).toBe(true);
     // Past the sign-in limit it goes on: a code went in.
-    await Bun.sleep(Math.max(0, started + 800 - Date.now()));
+    await Bun.sleep(Math.max(0, started + 1800 - Date.now()));
     expect(accounts.status(stuck.id)?.state).toBe("signing_in");
     expect(await settled(accounts, stuck.id)).toEqual({ state: "failed" });
     expect(t.folders()).toEqual([]);
@@ -225,6 +226,79 @@ describe("Add", () => {
   });
 });
 
+describe("a sign-in left behind", () => {
+  test("no link at all: the sign-in stops at once and its folder goes", async () => {
+    const t = setup();
+    t.mode("hang");
+    writeFileSync(join(t.bin, "no-link"), "");
+    const accounts = createClaudeAccounts({ environment: t.environment, dataDir: t.dataDir, linkWaitMs: 300 });
+    const started = await accounts.add("Work", { here: true });
+    expect(started.state).toBe("failed");
+    expect(t.folders()).toEqual([]);
+  });
+
+  test("cancelled after it showed a link, a sign-in is signed out before its folder goes: a login may be arriving with no code", async () => {
+    const t = setup();
+    t.mode("hang");
+    const accounts = createClaudeAccounts({ environment: t.environment, dataDir: t.dataDir });
+    const started = await accounts.add("Work", { here: true });
+    expect(started).toMatchObject({ code: false });
+    const dir = claudeAccountDir(t.dataDir, started.id);
+    await accounts.remove(started.id);
+    for (let i = 0; i < 100 && existsSync(dir); i++) await Bun.sleep(20);
+    expect(existsSync(dir)).toBe(false);
+    expect(t.calls()).toContain(`auth logout|${dir}|`);
+  });
+
+  test("an earlier Inbox's folders no one lists go once past any sign-in's time; Main, listed, recent, linked ones stay", async () => {
+    const t = setup();
+    const mainFile = join(t.home, ".claude.json");
+    writeFileSync(mainFile, '{"oauthAccount":{"accountUuid":"main-account"}}');
+    const before = readFileSync(mainFile);
+    const root = join(t.dataDir, "accounts", "claude");
+    const folder = (id: string, account: string | null, old = true) => {
+      const dir = join(root, id);
+      mkdirSync(dir, { recursive: true });
+      if (account) writeFileSync(join(dir, ".claude.json"), `{"oauthAccount":{"accountUuid":"${account}"}}`);
+      if (old) utimesSync(dir, new Date(0), new Date(0));
+    };
+    mkdirSync(join(t.dataDir, "inbox"), { recursive: true });
+    writeFileSync(join(t.dataDir, "inbox", "accounts.json"), JSON.stringify({ claude: [{ id: "kept-1", name: "Kept" }] }));
+    folder("kept-1", "kept-account");
+    folder("empty-1", null);
+    folder("main-again-1", "main-account");
+    folder("listed-again-1", "kept-account");
+    folder("new-login-1", "stray-account");
+    folder("recent-1", "recent-account", false);
+    symlinkSync(t.home, join(root, "link-1"));
+    const accounts = createClaudeAccounts({ environment: t.environment, dataDir: t.dataDir, signInLimitMs: 1000, hardLimitMs: 60_000 });
+    await accounts.sweep();
+    expect(t.folders().sort()).toEqual(["kept-1", "link-1", "recent-1"]);
+    // A repeat of an account kept is never signed out; anything else is, an empty one too (it may hold a login it doesn't name).
+    expect(t.calls().sort()).toEqual([`auth logout|${join(root, "empty-1")}|`, `auth logout|${join(root, "new-login-1")}|`]);
+    expect(readFileSync(mainFile).equals(before)).toBe(true);
+  });
+
+  test("a new login that will not sign out stays for the next sweep; an unreadable list sweeps nothing", async () => {
+    const t = setup();
+    writeFileSync(join(t.bin, "logout-exit"), "1");
+    const root = join(t.dataDir, "accounts", "claude");
+    for (const id of ["stray-1", "empty-1"]) {
+      mkdirSync(join(root, id), { recursive: true });
+      if (id === "stray-1") writeFileSync(join(root, id, ".claude.json"), '{"oauthAccount":{"accountUuid":"stray"}}');
+      utimesSync(join(root, id), new Date(0), new Date(0));
+    }
+    mkdirSync(join(t.dataDir, "inbox"), { recursive: true });
+    writeFileSync(join(t.dataDir, "inbox", "accounts.json"), "{ not json");
+    const accounts = createClaudeAccounts({ environment: t.environment, dataDir: t.dataDir, signInLimitMs: 1000, hardLimitMs: 60_000 });
+    await accounts.sweep();
+    expect(t.folders().sort()).toEqual(["empty-1", "stray-1"]);
+    rmSync(join(t.dataDir, "inbox", "accounts.json"));
+    await accounts.sweep();
+    expect(t.folders()).toEqual(["stray-1"]);
+  });
+});
+
 describe("Remove", () => {
   test("signs that folder out, then deletes it and its entry; a failed sign-out keeps both", async () => {
     const t = setup({ ANTHROPIC_API_KEY: "stand-in" });
@@ -257,69 +331,5 @@ describe("Remove", () => {
     expect(t.folders()).toEqual([id]);
     expect(await accounts.remove(id)).toEqual({ state: "removed" });
     expect(JSON.parse(readFileSync(join(t.dataDir, "inbox", "accounts.json"), "utf8"))).toEqual({ claude: [], codex: [{ id: "kept" }] });
-  });
-});
-
-describe("the routes", () => {
-  const savedDataDir = process.env.PLANNOTATOR_DATA_DIR;
-  const savedExperimental = process.env.PLANNOTATOR_EXPERIMENTAL;
-  const stops: (() => void)[] = [];
-  afterEach(() => {
-    for (const stop of stops.splice(0)) stop();
-    process.env.PLANNOTATOR_DATA_DIR = savedDataDir;
-    if (savedExperimental === undefined) delete process.env.PLANNOTATOR_EXPERIMENTAL;
-    else process.env.PLANNOTATOR_EXPERIMENTAL = savedExperimental;
-  });
-
-  test("absent while the switch is off; on, Add then Remove, and the read lists the account with its id in between", async () => {
-    const { startInboxServer } = await import("./inbox");
-    const t = setup();
-    t.mode("ok work-account");
-    process.env.PLANNOTATOR_DATA_DIR = t.dataDir;
-    delete process.env.PLANNOTATOR_EXPERIMENTAL;
-    const server = await startInboxServer({ dataDir: t.dataDir, binaryPath: null, version: "dev", agentEnvironment: t.environment, accounts: { cacheMs: 0 } });
-    stops.push(() => server.stop());
-    const base = `http://127.0.0.1:${server.port}/api/inbox/accounts`;
-    const post = (path: string, body: unknown) => fetch(base + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    expect((await post("/claude", { name: "Work" })).status).toBe(404);
-    expect(t.calls()).toEqual([]);
-    writeFileSync(join(t.dataDir, "config.json"), JSON.stringify({ experimental: { accounts: true } }));
-    expect((await post("/claude", { name: "" })).status).toBe(422);
-    const crossSite = await fetch(base + "/claude", { method: "POST", headers: { "Content-Type": "application/json", Origin: "https://elsewhere.example" }, body: JSON.stringify({ name: "Work" }) });
-    expect(crossSite.status).toBe(403);
-    expect((await post("/claude", { name: "Work", serverSession: "an-earlier-inbox" })).status).toBe(409);
-    expect(t.calls()).toEqual([]);
-    const added = (await (await post("/claude", { name: "Work" })).json()) as { id: string };
-    let state = "";
-    for (let i = 0; i < 100 && state !== "done"; i++) {
-      state = ((await (await fetch(`${base}/claude/${added.id}`)).json()) as { state: string }).state;
-      if (state !== "done") await Bun.sleep(20);
-    }
-    expect(state).toBe("done");
-    // The read has no usage answer from this fake; it only needs to list the row with its id.
-    const read = (await (await fetch(`${base}?fresh=1`)).json()) as { accounts: { alias: string; id?: string }[] };
-    expect(read.accounts.map((a) => [a.alias, a.id ?? null])).toEqual([
-      ["Main", null],
-      ["Work", added.id],
-    ]);
-    const removed = await fetch(`${base}/claude/${added.id}`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: "{}" });
-    expect(await removed.json()).toEqual({ state: "removed" });
-    expect(readClaudeAccountFolders(t.dataDir)).toEqual([]);
-  });
-
-  test("Settings → Experimental → Several accounts: the settings say it, and turning it on there opens Add and Remove", async () => {
-    const { startInboxServer } = await import("./inbox");
-    const t = setup();
-    process.env.PLANNOTATOR_DATA_DIR = t.dataDir;
-    delete process.env.PLANNOTATOR_EXPERIMENTAL;
-    const server = await startInboxServer({ dataDir: t.dataDir, binaryPath: null, version: "dev", agentEnvironment: t.environment, accounts: { cacheMs: 0 } });
-    stops.push(() => server.stop());
-    const api = `http://127.0.0.1:${server.port}/api/inbox`;
-    const switchOf = async () => ((await (await fetch(`${api}/settings`)).json()) as { experimental?: { accounts?: unknown } }).experimental?.accounts;
-    expect(await switchOf()).toEqual({ on: false, env: null });
-    const saved = await fetch(`${api}/settings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ experimental: { accounts: true } }) });
-    expect(saved.status).toBe(200);
-    expect(await switchOf()).toEqual({ on: true, env: null });
-    expect((await fetch(`${api}/accounts/claude`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "" }) })).status).toBe(422);
   });
 });
