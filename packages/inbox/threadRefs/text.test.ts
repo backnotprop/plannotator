@@ -199,5 +199,6 @@ test('message-only links keep their label and punctuation and leave code and oth
     { id: A, said: 'the plan' }, { id: B, said: null },
   ]);
   expect(marked).toEndWith(`. \`#msg=${B}\` https://elsewhere.example/#msg=${A}`);
+  expect(markThreadRefs('[bad](#msg=missing)', ORIGIN)).toBe('bad');
   expect(markThreadRefs('[bad](#msg=msg_invalid)', ORIGIN)).toBe('bad');
 });

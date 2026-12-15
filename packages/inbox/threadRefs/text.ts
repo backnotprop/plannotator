@@ -98,7 +98,7 @@ export function threadRefOfHref(href: string): ThreadRefTarget | null {
 
 /**
  * One line's candidates, in order: `[text](url)` (a picture's `!` is read so it can be left alone), `<url>`, a URL as
- * words, a bare `#thread=`, or a whole id outside links, paths and identifiers.
+ * words, a bare `#thread=` or `#msg=`, or a whole id outside links, paths and identifiers.
  */
 const TOKEN = /(!?)\[([^[\]\n]*)\]\(\s*<?([^()\s<>]+)>?\s*\)|<(https?:\/\/[^\s<>]+)>|(https?:\/\/[^\s<>()[\]"'`]+)|(#(?:thread|msg)=[^\s<>()[\]"'`]+)|(?<![\p{L}\p{N}_/@=#.-])(msg_[A-Z0-9]{26})(?![\p{L}\p{N}_/-])/gu;
 /** What may stand before a URL or hash written as words: the line's start, a space, an opening bracket or emphasis. */
@@ -138,7 +138,7 @@ function markSegment(segment: string, here: Here, kindFor: (token: string) => Th
       url = tail ? written.slice(0, -tail.length) : written;
     }
     // A message without a thread needs a lookup. Leave other sites' fragments alone.
-    const hashOnly = url.startsWith('#') ? url : inboxLinkHash(url, here);
+    const hashOnly = url.includes('#msg=') ? inboxLinkHash(url, here) : null;
     if (hashOnly?.startsWith('#msg=') && !hashOnly.includes('&')) {
       const message = hashOnly.slice(5);
       if (!isInboxId('msg', message)) return (said ?? hashOnly) + tail;
@@ -177,12 +177,12 @@ const LEFT_AS_WRITTEN = /^\s*\||^ {0,3}\[[^\]]+\]:\s/;
  * the others this Inbox advertises.
  */
 export function markThreadRefs(text: string, origin: string, addresses: readonly (string | null | undefined)[] = []): string {
-  if (!text.includes('msg_') && !text.includes('#thread=')) return text;
+  if (!text.includes('msg_') && !text.includes('#thread=') && !text.includes('#msg=')) return text;
   const here: Here = { origin, addresses: addresses.filter((address): address is string => !!address) };
   const lines = text.split('\n');
   forEachTopLevelLine(text, { frontmatter: false }, (_processed, lineNumber) => {
     const line = lines[lineNumber - 1];
-    if (line === undefined || (!line.includes('msg_') && !line.includes('#thread=')) || LEFT_AS_WRITTEN.test(line)) return;
+    if (line === undefined || (!line.includes('msg_') && !line.includes('#thread=') && !line.includes('#msg=')) || LEFT_AS_WRITTEN.test(line)) return;
     lines[lineNumber - 1] = markLine(line, here);
   });
   return lines.join('\n');
