@@ -20,8 +20,7 @@
  * layer at a time (a field, the overview, then the dialog).
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { createPortal, flushSync } from 'react-dom';
-import { ReviewQuestionFoot } from './ReviewQuestionFoot';
+import { createPortal } from 'react-dom';
 import { ImageLightbox } from '@plannotator/ui/components/ImageLightbox';
 import type { InboxDecision, InboxInlineImage, InboxListRow, InboxMessageWire, InboxQuestion } from '@plannotator/core/inbox-types';
 import { readInboxQuestionKind } from '@plannotator/core/inbox-types';
@@ -51,6 +50,7 @@ import { usePageLeave } from '../pageLeave';
 import { createDecisionSaves, withPendingAnswers } from './saves';
 import { QUESTION_CHANGED_WORDS, changedCard, changedLeft, questionChanged, sendFailure, sentRevisions, withThreadQuestions } from './questionChanged';
 import { useReasonDrafts } from './reasonDrafts';
+import { ReviewQuestionFoot } from './ReviewQuestionFoot';
 import { DecisionCard, attachmentPictureUrl, type CardBody, type CardPicture } from './DecisionCard';
 import { DecisionPrototype, useSittingThread } from './sittingThread';
 import {
@@ -1232,9 +1232,8 @@ export function DecisionMode(props: DecisionModeProps) {
         staged={!!staged} changed={mustShow(current.id)} disabled={sendingAny || otherVoice.busy || !held || !!sentAnswer}
         change={answer => changeAnswer(current, current.question.key, answer, false)}
         later={() => after ? later(current.id) : props.embedded?.later()}
-        send={recommended => {
+        send={() => {
           if (mustShow(current.id)) return tryAgain(current.id);
-          if (recommended) flushSync(() => changeAnswer(current, current.question.key, recommended, false));
           void sendGroups([current.id]);
         }} /> : <div className="ib-dm-nav" data-decision-nav="">
         {current && !overview && (

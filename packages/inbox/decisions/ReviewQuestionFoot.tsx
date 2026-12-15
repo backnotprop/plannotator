@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import type { InboxQuestion } from '@plannotator/core/inbox-types';
 import { readInboxQuestionKind } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
@@ -11,7 +12,7 @@ export function ReviewQuestionFoot({ question, disabled, staged, change, send, l
   disabled: boolean;
   staged: boolean;
   change: (answer: QuestionAnswer | null) => void;
-  send: (recommendation?: QuestionAnswer) => void;
+  send: () => void;
   later: () => void;
   changed: boolean;
 }) {
@@ -42,6 +43,10 @@ export function ReviewQuestionFoot({ question, disabled, staged, change, send, l
       <FieldVoice textareaRef={field} onBusyChange={setRecording} />
     </div> : <span className="ib-dm-navsp" />}
     <button type="button" className="ib-look-go" data-decision-send="" disabled={disabled || recording || (!changed && !recommendation && !staged && !answer)}
-      onClick={() => send(recommendation)}>{changed ? 'Review changes' : recommendation ? 'Accept recommended' : 'Send'}</button>
+      onClick={() => {
+        // Decide reads the current card synchronously when Send starts.
+        if (!changed && recommendation) flushSync(() => change(recommendation));
+        send();
+      }}>{changed ? 'Review changes' : recommendation ? 'Accept recommended' : 'Send'}</button>
   </div>;
 }
