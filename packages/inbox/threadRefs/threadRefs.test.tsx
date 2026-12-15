@@ -167,8 +167,11 @@ test.skipIf(!hasDom)('a linked archived worker and a cached archive row resolve 
   const resolved_at = '2026-12-05T12:00:00.000Z';
   putList(client, { ...listOf([]), coordinator_rows: [{ ...doneRow, resolved_at, machine: 'laptop' }] });
   const { inboxKeys } = await import('../data/keys');
-  client.setQueryData(inboxKeys.archived(null, true, 20), { threads: [row(WAITING, { resolved_at, thread_name: 'Old rollout' })] });
   const body = await render(`See ${DONE} and #thread=${WAITING}.`, client);
+  expect(body.textContent).toContain(`#thread=${WAITING}`);
+  await act(async () => {
+    client.setQueryData(inboxKeys.archived(null, true, 20), { threads: [row(WAITING, { resolved_at, thread_name: 'Old rollout' })] });
+  });
   expect([...body.querySelectorAll('[data-tref-state="archived"] .ib-tref-n')].map((el) => el.textContent)).toEqual(['Fern nightly checks', 'Old rollout']);
   expect(asked).toEqual([]);
 });
@@ -184,7 +187,7 @@ test.skipIf(!hasDom)('tailnet and hash links keep labels and message targets, in
     expect(body.querySelector(`a[href="#thread=${GONE}"]`)?.textContent).toBe('earlier work');
     expect(asked).toEqual([]);
   } finally {
-    await act(async () => adoptInboxAddresses(null));
+    await act(async () => { adoptInboxAddresses(null); });
   }
 });
 

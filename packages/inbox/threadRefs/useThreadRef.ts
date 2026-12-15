@@ -3,9 +3,10 @@
  * sections and the snoozed, a linked computer's rows included), else a read of the thread the window keeps (one opened
  * earlier, an archived one too) and the Archived group. Mounting a message never starts a thread read.
  */
-import { useMemo, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { displayInboxSubject, type InboxListRow } from '@plannotator/core/inbox-types';
 import type { ListModel } from '../api';
+import { deletedHere } from '../data/deletedHere';
 import { archivedRowOf } from '../data/queries/archived';
 import { useInboxQueryClient } from '../data/client';
 import { useListModel } from '../data/queries/list';
@@ -61,11 +62,24 @@ export function useThreadRef(id: string): ThreadRefFound {
   const client = useInboxQueryClient();
   const list = useListModel(client);
   useSyncExternalStore(onLinkedMachines, linkedMachinesRev, linkedMachinesRev);
-  const listed = (list && listRows(list).get(id)) ?? archivedRowOf(client, id);
-  const held = listed ? undefined : heldThread(client, id);
+  const row = list && listRows(list).get(id);
+  // The person can expand Archived or open another tab while the message stays mounted.
+  // Listen to those cached answers without keeping the queries alive or starting any.
+  const subscribe = useCallback((changed: () => void) => {
+    if (row) return () => {};
+    return client.getQueryCache().subscribe(({ type, query }) => {
+      if (type !== 'updated' && type !== 'removed') return;
+      const [scope, kind, key] = query.queryKey;
+      if (scope === 'inbox' && (kind === 'archived' || (kind === 'thread' && key === id))) changed();
+    });
+  }, [client, row, id]);
+  const snapshot = () => row ?? archivedRowOf(client, id) ?? heldThread(client, id);
+  const cached = useSyncExternalStore(subscribe, snapshot, snapshot);
+  const listed = cached && 'thread_id' in cached ? cached : null;
+  const held = cached && 'thread' in cached ? cached : null;
   const found: Read | null = listed
     ? { row: listed, name: titleOf(listed), project: listed.project.name }
-    : held?.thread.thread_id === id
+    : held?.thread.thread_id === id && !deletedHere(held.thread)
       ? { row: held.row ?? null, name: held.row ? titleOf(held.row) : nameOf(held.thread), project: held.thread.project?.name ?? null }
       : null;
   const mark = useRexMarkOf(found?.row ? slotSession(found.row) : null);
@@ -73,8 +87,6 @@ export function useThreadRef(id: string): ThreadRefFound {
   const groups = useSyncExternalStore(onInboxAgentsSet, inboxAgentsNow, inboxAgentsNow);
   const agents = useMemo(() => inboxAgentsFlat(groups), [groups]);
   const agentWorking = (!!mark && shownMarkKey(mark) === 'working') || (!!found?.row && !!list && agentWorksHere(found.row, listRows(list).values(), agents, slotSession));
-  return useMemo<ThreadRefFound>(() => {
-    if (found) return { status: 'found', row: found.row, name: found.name, project: found.project, machine: machineName(found.row, id), agentWorking };
-    return { status: list ? 'unlisted' : 'looking' };
-  }, [found, list, id, agentWorking]);
+  if (found) return { status: 'found', row: found.row, name: found.name, project: found.project, machine: machineName(found.row, id), agentWorking };
+  return { status: list ? 'unlisted' : 'looking' };
 }
