@@ -50,6 +50,23 @@ type Format = 'narrow' | 'short' | 'full';
 // another layout and a second commit even for rows already on screen.
 export function useSkippedRows(body: React.RefObject<HTMLDivElement | null>, enabled: boolean) {
   const [skipped, setSkipped] = useState<Set<string>>();
+  // Some engines accept the checkVisibility options but report every
+  // button visible. The browser also signals which wrappers it skips.
+  // Listen in capture phase (the event doesn't bubble). Scrolling alone
+  // doesn't update React, and removing a row can't retain its element.
+  const [hidden] = useState(() => new WeakSet<Element>());
+  useLayoutEffect(() => {
+    const list = body.current;
+    if (!enabled || !list) return;
+    const changed = (event: Event) => {
+      const row = event.target;
+      if (!(row instanceof Element) || !row.matches('.ib-rw')) return;
+      if ((event as ContentVisibilityAutoStateChangeEvent).skipped) hidden.add(row);
+      else hidden.delete(row);
+    };
+    list.addEventListener('contentvisibilityautostatechange', changed, true);
+    return () => list.removeEventListener('contentvisibilityautostatechange', changed, true);
+  }, [body, enabled, hidden]);
   // The width can cross several thresholds in the same update.
   const measured = useRef(false);
   useLayoutEffect(() => { measured.current = false; }, [skipped]);
@@ -58,12 +75,12 @@ export function useSkippedRows(body: React.RefObject<HTMLDivElement | null>, ena
     measured.current = true;
     const ids = new Set<string>();
     for (const button of body.current.querySelectorAll<HTMLButtonElement>('button[data-thread-id]')) {
-      if (button !== document.activeElement && button.checkVisibility?.({ contentVisibilityAuto: true }) === false) {
+      if (button !== document.activeElement && (hidden.has(button.parentElement!) || button.checkVisibility?.({ contentVisibilityAuto: true }) === false)) {
         ids.add(button.dataset.threadId!);
       }
     }
     setSkipped(ids);
-  }, [body, enabled]);
+  }, [body, enabled, hidden]);
   return [skipped, measure] as const;
 }
 
