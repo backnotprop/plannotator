@@ -1,9 +1,6 @@
 /**
- * What opening a thread costs the list today: the list goes from the wide rows to the three-line rows
- * (InboxList.tsx `twoLine`, beside an open thread), and every row is drawn again in the other shape (ListRow renders
- * WideRow or NarrowRow, so the memo on the row's content cannot keep a single one). This pins that number (N rows
- * drawn, N + 1 draws: the opened row is drawn once more as it becomes selected), so a change that stages the swap (only the rows in view first, the rest later) has to change it on purpose,
- * and a change that makes the flip draw MORE than every row once fails here.
+ * The list beside an open thread changes width. Count the rows that actually
+ * redraw their contents, both with and without browser layout skipping.
  *
  * The rows drawn are named by React's own commit hook (the one React DevTools uses, as messageRedraws.test.tsx):
  * a component counts when it performed work in a commit, and a subtree React reused whole is skipped. A Profiler
@@ -99,7 +96,7 @@ afterEach(() => {
 });
 
 describe.if(hasDom)('the list beside an opened thread', () => {
-  test(`flipping from the wide rows to the three-line rows draws every one of the ${N} rows again (the opened row twice)`, () => {
+  function setup() {
     stored.clear();
     setStorageBackend({ getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => void stored.set(key, value), removeItem: (key) => void stored.delete(key) });
     host = document.createElement('div');
@@ -108,12 +105,12 @@ describe.if(hasDom)('the list beside an opened thread', () => {
     root = createRoot(host);
     let commits = 0;
     // As App draws it: `narrow` and the selected thread change together when a thread opens.
-    const draw = (open: string | null) =>
+    const draw = (open: string | null, sections = SECTIONS) =>
       root!.render(
         <SidebarProvider>
           <main className="ib-main">
             <React.Profiler id="list" onRender={() => void (commits += counting ? 1 : 0)}>
-              <InboxList title="Inbox" path={null} sections={SECTIONS} filtered={false} narrow={open !== null} selectedThreadId={open} notice={null} onShowNew={() => {}} onOpen={() => {}} />
+              <InboxList title="Inbox" path={null} sections={sections} filtered={false} narrow={open !== null} selectedThreadId={open} notice={null} onShowNew={() => {}} onOpen={() => {}} />
             </React.Profiler>
           </main>
         </SidebarProvider>,
@@ -127,19 +124,70 @@ describe.if(hasDom)('the list beside an opened thread', () => {
     React.act(() => draw(null));
     expect(drawn).toEqual([]);
 
+    return { draw, commits: () => commits };
+  }
+
+  test('without browser skipping the fallback redraws each row once plus selection', () => {
+    const { draw, commits } = setup();
+    const before = commits();
     const opened = SECTIONS[0]!.threads[200]!.thread_id;
-    commits = 0;
     React.act(() => draw(opened));
     counting = false;
-    expect(host.querySelectorAll('.ib-lbody .ib-nrow[data-thread-id]').length).toBe(N);
-    expect(host.querySelectorAll('.ib-lbody .ib-row[data-thread-id]').length).toBe(0);
-    // Today, in two commits: the first draws the opened row alone (it is now `selected`; the column has not been
-    // measured narrow yet), the second draws every row in the three-line shape. A later change that stages the swap
-    // changes these numbers on purpose.
-    expect(commits).toBe(2);
+    expect(host!.querySelectorAll('.ib-lbody .ib-nrow[data-thread-id]').length).toBe(N);
+    expect(host!.querySelectorAll('.ib-lbody .ib-row[data-thread-id]').length).toBe(0);
+    // Selection, column measurement, then the fallback for unmeasurable rows.
+    expect(commits() - before).toBeLessThanOrEqual(3);
     expect(new Set(drawn).size).toBe(N);
     expect(drawn.filter((id) => id !== opened).length).toBe(N - 1);
     expect(drawn.filter((id) => id === opened).length).toBe(2);
     expect(drawn.length).toBe(N + 1);
+  });
+
+  test('opening and Back skip distant layouts, keep live text and cancel obsolete swaps', () => {
+    const { draw } = setup();
+    const buttons = [...host!.querySelectorAll<HTMLButtonElement>('.ib-row')];
+    const open = buttons[0]!, next = buttons[1]!, far = buttons[190]!, last = buttons[N - 1]!;
+    // The first two rows are in view. The browser lays out another on a jump.
+    for (const button of buttons) button.checkVisibility = () => button === open || button === next;
+    const saved = globalThis.ResizeObserver;
+    const watching = new Map<Element, ResizeObserverCallback>();
+    globalThis.ResizeObserver = class implements ResizeObserver {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(el: Element) { watching.set(el, this.callback); }
+      unobserve(el: Element) { watching.delete(el); }
+      disconnect() { for (const [el, cb] of watching) if (cb === this.callback) watching.delete(el); }
+    };
+    try {
+      React.act(() => draw(open.dataset.threadId!));
+      expect(new Set(drawn)).toEqual(new Set([open.dataset.threadId!, next.dataset.threadId!]));
+      expect(open.classList.contains('ib-nrow')).toBe(true);
+      expect(next.classList.contains('ib-nrow')).toBe(true);
+      expect(far.textContent).toContain('Row 190');
+      expect(watching.has(last)).toBe(true);
+      // The width can wait, but an update to a skipped row cannot. Find should see it immediately.
+      const changed = SECTIONS.map(section => ({
+        ...section,
+        threads: section.threads.map((item, index) => index === 190 ? { ...item, subject: 'Updated while out of view' } : item),
+      }));
+      React.act(() => draw(open.dataset.threadId!, changed));
+      expect(far.textContent).toContain('Updated while out of view');
+      const reveal = watching.get(far)!;
+      React.act(() => {
+        far.focus();
+        reveal([{ target: far, contentRect: { width: 380 } } as unknown as ResizeObserverEntry], {} as ResizeObserver);
+      });
+      expect(document.activeElement).toBe(far);
+      expect(far.classList.contains('ib-nrow')).toBe(true);
+      expect(watching.has(far)).toBe(false);
+      drawn = [];
+      React.act(() => draw(null, changed));
+      expect(new Set(drawn)).toEqual(new Set([open.dataset.threadId!, next.dataset.threadId!, far.dataset.threadId!]));
+      expect(far.classList.contains('ib-row')).toBe(true);
+      expect(watching.has(last)).toBe(false);
+      React.act(() => reveal([{ target: last, contentRect: { width: 380 } } as unknown as ResizeObserverEntry], {} as ResizeObserver));
+      expect(last.classList.contains('ib-row')).toBe(true);
+    } finally {
+      globalThis.ResizeObserver = saved;
+    }
   });
 });
