@@ -22,6 +22,8 @@ export interface Overview {
   refresh: (fresh?: boolean) => void;
   /** Several accounts was turned on or off: read again, after any read already out, which may have been answered before it. */
   switched: () => void;
+  /** Whether this computer's last answer was read with Several accounts on; null before the first answer. */
+  claudeOn: boolean | null;
   /** A view that needs the reads now (the Accounts page, opened first) reads once if the window has not yet. */
   readIfNone: () => void;
 }
@@ -91,11 +93,12 @@ export function OverviewProvider({ children }: { children: ReactNode }) {
     };
   }, [refresh, readIfNone]);
 
+  const claudeOn = view ? view.state !== 'off' : null;
   const value = useMemo<Overview>(() => {
     const groups = overviewGroups({ claude, machines, machinesAt, codex, opencode, running: runningAgents(agents), now });
     const readAts = groups.flatMap((group) => group.rows.map((row) => row.readAt)).filter((at): at is number => at !== null);
-    return { groups, busy: reading || others > 0, newest: readAts.length > 0 ? Math.max(...readAts) : null, now, refresh, switched, readIfNone };
-  }, [claude, machines, machinesAt, codex, opencode, agents, now, reading, others, refresh, switched, readIfNone]);
+    return { groups, busy: reading || others > 0, newest: readAts.length > 0 ? Math.max(...readAts) : null, now, refresh, switched, claudeOn, readIfNone };
+  }, [claude, machines, machinesAt, codex, opencode, agents, now, reading, others, refresh, switched, claudeOn, readIfNone]);
 
   return <OverviewContext.Provider value={value}>{children}</OverviewContext.Provider>;
 }
