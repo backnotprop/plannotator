@@ -259,12 +259,12 @@ export function CoordinatorTabs({ coordinator, thread, lines, host, target, show
             {host && line ? (
               <RegionBoundary name="Worker thread" resetKey={key} onClose={() => close(key)} closeLabel="Back to Threads">
                 <FileTools.Provider value={selected && fileOf && viewing ? slot : null}>
-                <WorkerHeader.Provider value={{ tight, slot: active === key && viewing ? slot : null }}>
-                  <CoordinatorWorker host={host} line={line} phone={phone} target={selected ? target : null}
-                    visible={viewing && selected} active={viewing && selected && workerFocus} onFocus={() => onWorkerFocus(true)}
-                    close={() => close(key)} file={selected ? (fileOf ?? null) : null}
-                    openFile={(file, name) => (file ? show({ id: key, file, fileName: name }) : closeFile(key))} />
-                </WorkerHeader.Provider>
+                  <WorkerHeader.Provider value={{ tight, slot: active === key && viewing ? slot : null }}>
+                    <CoordinatorWorker host={host} line={line} phone={phone} target={selected ? target : null}
+                      visible={viewing && selected} active={viewing && selected && workerFocus} onFocus={() => onWorkerFocus(true)}
+                      close={() => close(key)} file={selected ? (fileOf ?? null) : null}
+                      openFile={(file, name) => (file ? show({ id: key, file, fileName: name }) : closeFile(key))} />
+                  </WorkerHeader.Provider>
                 </FileTools.Provider>
               </RegionBoundary>
             ) : <button className="ib-co-btn" type="button" onClick={() => openOutside(key)}>Open in Inbox</button>}

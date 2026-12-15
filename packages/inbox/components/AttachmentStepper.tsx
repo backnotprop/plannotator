@@ -16,9 +16,9 @@ import { TipKeys } from '../shortcuts/hint';
 export type StepSource = 'button' | 'menu' | 'key';
 
 export interface AttachmentStepperProps {
-  /** The opener when the tab or a narrow header puts Files in More. */
   inHeader?: boolean;
   pending?: boolean;
+  /** The opener when the tab or a narrow header puts Files in More. */
   menuTrigger?: RefObject<HTMLButtonElement | null>;
   choices?: readonly OptionSetChoice[];
   optionPick?: { picked: boolean; pick: () => void };
@@ -147,20 +147,20 @@ export function FilePeek(props: {
   return (
     <>
       {!phone && header && <div data-peek-opener="">{header}</div>}
-    <ImagePeek
-      id={props.id}
-      rows={rows}
-      current={steps[index]?.attachment.id ?? null}
-      label="Files in this thread"
-      variant={phone ? 'sheet' : 'popover'}
-      onClose={props.onClose}
-      onPick={(key) => {
-        const at = steps.findIndex((s) => s.attachment.id === key);
-        if (at >= 0) props.onGo(at);
-      }}
-      className={phone ? 'ib-peek-sheet' : ''}
-      sheetHeader={header}
-    />
+      <ImagePeek
+        id={props.id}
+        rows={rows}
+        current={steps[index]?.attachment.id ?? null}
+        label="Files in this thread"
+        variant={phone ? 'sheet' : 'popover'}
+        onClose={props.onClose}
+        onPick={(key) => {
+          const at = steps.findIndex((s) => s.attachment.id === key);
+          if (at >= 0) props.onGo(at);
+        }}
+        className={phone ? 'ib-peek-sheet' : ''}
+        sheetHeader={header}
+      />
     </>
   );
 }

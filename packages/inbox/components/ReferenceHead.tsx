@@ -1,33 +1,37 @@
-import { useContext, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@plannotator/ui/components/ui/dropdown-menu';
-import { FileTools } from '../coordinator/fileTools';
+import { Popover } from '@base-ui/react/popover';
 import { Icon } from '../icons';
 import { FileName } from './FileName';
 import { Tip } from './Tip';
 
 /** Named paths and skills have source details but no attachment or version history. */
-export function ReferenceHead({ name, from, full, inspect, close, children }: {
+export function ReferenceHead({ name, from, full, inspect, close, slot, children }: {
   name: string;
   from: string;
   full: boolean;
   inspect?: boolean;
+  slot?: HTMLDivElement | null;
   close: () => void;
   children?: ReactNode;
 }) {
-  const slot = useContext(FileTools);
-  if (slot !== undefined && !inspect) return (
+  if (slot !== undefined) return (
     <div className="ib-tab-file-head">
       {slot && createPortal(
         <div className="ib-file-actions">
           {children}
           {from && (
-            <DropdownMenu>
-              <DropdownMenuTrigger render={<button type="button" className="ib-fvb" aria-label="File details" />}>
+            <Popover.Root>
+              <Popover.Trigger className="ib-fvb" aria-label="File details">
                 <Icon name="info" size={16} />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="max-w-[17rem] break-words p-2 text-xs" data-header-from="">{from}</DropdownMenuContent>
-            </DropdownMenu>
+              </Popover.Trigger>
+              <Popover.Portal container={slot.closest<HTMLElement>('.pn-inbox') ?? undefined}>
+                <Popover.Positioner align="end" sideOffset={6} className="z-50">
+                  <Popover.Popup className="max-w-[17rem] break-words rounded-md border bg-popover p-2 text-xs text-popover-foreground shadow-md"
+                    aria-label="File details" data-header-from="">{from}</Popover.Popup>
+                </Popover.Positioner>
+              </Popover.Portal>
+            </Popover.Root>
           )}
         </div>, slot)}
     </div>

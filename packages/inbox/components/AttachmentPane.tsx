@@ -425,7 +425,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   /** Full screen (approval "inbox-one-fullscreen"): the file fills the window under one floating toolbar. */
   const full = props.full;
   const tabSlot = useFileTools(full, !!props.fullLocked);
-  const tinyTab = useSmallTab(tabSlot) && phone;
+  const tinyTab = useSmallTab(phone ? tabSlot : null);
   const touch = useTouchStepBar(phone, multi && !(full && optionSet));
   /** Full screen's composer: an image, a film, a recording and an HTML page draw it (the comment row of the first three goes inside it). */
   const hasComposer = full && !!props.composer && (kind === 'image' || kind === 'video' || kind === 'audio' || kind === 'html');

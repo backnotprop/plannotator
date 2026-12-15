@@ -8,7 +8,8 @@
  * says so calmly, in the referenced file's own words. Only SKILL.md is shown: a link in it to another file of the
  * skill is plain text.
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { FileTools } from '../coordinator/fileTools';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Viewer } from '@plannotator/ui/components/Viewer';
 import type { LocalLinkResolver } from '@plannotator/ui/components/LocalLinkContext';
 import { ScrollViewportProvider } from '@plannotator/ui/hooks/useScrollViewport';
@@ -73,6 +74,7 @@ export function SkillFilePane({
     return () => document.removeEventListener('keydown', onKey);
   }, [close]);
 
+  const tools = useContext(FileTools);
   const found = view?.found ? view : null;
   const text = found && !found.tooLarge ? found.text : null;
   const where = found?.machine ? linkedMachineFacts(found.machine)?.name : null;
@@ -83,10 +85,11 @@ export function SkillFilePane({
       ref={sectionRef}
       tabIndex={-1}
       className={`ib-view ib-nopanel ib-refview ib-skillview${full ? ' ib-full' : ''}${phone ? ' ib-phone' : ''}`}
+      data-tab-file={tools !== undefined ? '' : undefined}
       aria-label={name}
       data-skill-file={name}
     >
-      <ReferenceHead name={name} from={from} full={full} close={close} />
+      <ReferenceHead slot={tools} name={name} from={from} full={full} close={close} />
       <div />
       <div className="ib-vbody">
         <div className="ib-docarea">

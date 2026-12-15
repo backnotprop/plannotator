@@ -11,7 +11,8 @@
 import { useDiagramQuestionRoutes } from '../ask/DiagramThreadScope';
 import { diagramPartActions } from '../ask/diagramPartActions';
 import { useSideButton } from '../ask/sideButton';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FileTools } from '../coordinator/fileTools';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { NativeDiagramFileReference } from '@plannotator/ui/components/diagram/nativeDiagramDrawing';
 import { Viewer, type ViewerHandle } from '@plannotator/ui/components/Viewer';
@@ -197,6 +198,7 @@ function ReferencedFile({
   const save = useCallback((annotation: Annotation | object): Promise<boolean> => comments.add(annotation), [comments]);
 
   const name = view?.name ?? fileRef.path.split('/').pop() ?? fileRef.path;
+  const tools = useContext(FileTools);
   const found = view?.found ? view : null;
   // A PR's version is shown: a comment attaches this computer's file, so it is taken only where that is the same text.
   const writes = !inspect && source.writes && !(found?.pull && !found.local_matches);
@@ -228,10 +230,11 @@ function ReferencedFile({
       ref={sectionRef}
       tabIndex={-1}
       className={`ib-view ib-nopanel ib-refview${full ? ' ib-full' : ''}${phone ? ' ib-phone' : ''}`}
+      data-tab-file={!inspect && tools !== undefined ? '' : undefined}
       aria-label={name}
       data-referenced-file={fileRef.path}
     >
-      <ReferenceHead name={name} from={`${found?.pull?.label ?? fileRef.path}${linesLabel(fileRef)}`} full={full} inspect={inspect} close={onClose}>
+      <ReferenceHead slot={inspect ? undefined : tools} name={name} from={`${found?.pull?.label ?? fileRef.path}${linesLabel(fileRef)}`} full={full} inspect={inspect} close={onClose}>
         {htmlComments && <HtmlSurfaceControls armed={armed} onToggleArmed={() => setArmed((v) => !v)} />}
       </ReferenceHead>
       <div />

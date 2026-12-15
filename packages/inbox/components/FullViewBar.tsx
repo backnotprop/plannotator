@@ -21,13 +21,9 @@ import { openedFromWall } from '../app/wallReturn';
 /**
  * The toolbar of full screen (approval "inbox-one-fullscreen", Drawer): the
  * file fills the window and this is all that is left over it. Top right on a
- * desktop, bottom right with 44 px targets on a phone. In order: Back to the
- * thread (where the file cannot sit beside the thread: a phone, a stacked
- * window), the pen (HTML that takes comments), the comment count (opens the
- * comments drawer), the position `N/M ⌄` (opens the file peek; on a phone a
- * pill that opens the peek's bottom sheet in one tap), ⋯ (Open in, Download,
- * the other version), Side by side, × Exit full screen (desktop only: what
- * Escape's last step does, not a pick), and » Hide tools.
+ * desktop, bottom right with 44 px targets on a phone. A coordinator tab
+ * takes its actions in the strip and keeps the file picker in More. A
+ * standalone file has its own position button, exit and hide controls.
  *
  * Hide gathers every floating control of full screen (this toolbar, the
  * composer or its pill, the image's size bar, a text file's toolstrip and
@@ -168,7 +164,7 @@ const HIDDEN_SAYING = 'Tools hidden. They are in the bottom right corner.';
  * panel when it is open, and an HTML page's size icon on a phone. The changed chip is not here: it is a fact about the file.
  */
 export const GATHERED =
-  '.ib-fvbar, .ib-fcomp, .ib-fcomp-pillwrap, .ib-imgbar, .ib-imgshowing, .ib-toolstrip, .ib-contents-open, .pn-contents-rail, .ib-drawer .ib-apanel, .ib-sizecorner';
+  '.ib-fvbar, .ib-file-actions[data-full-view-bar], .ib-fcomp, .ib-fcomp-pillwrap, .ib-imgbar, .ib-imgshowing, .ib-toolstrip, .ib-contents-open, .pn-contents-rail, .ib-drawer .ib-apanel, .ib-sizecorner';
 /** Focus sits in something that is about to gather (and go inert or hidden). */
 const focusGathers = () => document.activeElement instanceof Element && document.activeElement.closest(GATHERED) !== null;
 

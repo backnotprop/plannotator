@@ -36,7 +36,7 @@ export function fileVersions(
   };
 }
 
-/** The same two copies, whether Versions stands alone or lives in More. */
+/** Dated copies in the file menu, including counts on the other version. */
 export function VersionItems({ versions }: { versions: FileVersions }) {
   return (
     <DropdownMenuGroup>

@@ -30,11 +30,8 @@ import { useMessageArm } from '../messageArming';
 import { ReuseMenuItem, useReuse } from '../reuse';
 
 /**
- * "Open in" for an attachment (design record "inbox-open-in", approved
- * 2026-10-14; the look is mock-v2): a compact split button in the pane's
- * header (the app's icon and "Open", and a caret for the list), a ⋯ menu on
- * each tile with the same list, and over the tailnet or on a phone a single
- * "Open in new tab" icon for HTML and images. No keyboard shortcut.
+ * The file viewer and tiles offer Open in through More. Referenced code
+ * still uses the split button in its own preview.
  *
  * Where the window is: `apps` on this computer, `tab` through the tailnet
  * or on a phone (launching an app is loopback-only on the server too).
@@ -102,7 +99,7 @@ function useOpenIn(attachment: InboxAttachmentState, version: 'current' | 'sent'
         ? openInMenu(attachment, answer.apps, answer.platform ?? 'linux', remembered, version)
         : null;
   const actions = useOpenInActions(attachment.path, (id) => inboxApi.openIn(attachment.id, id), remember);
-  return { here, answer, menu, ...actions };
+  return { menu, ...actions };
 }
 
 function ItemIcon({ item, kind }: { item: OpenInItem; kind: unknown }) {
@@ -162,55 +159,6 @@ function Status({ status }: { status: { text: string; error: boolean } | null })
       {status?.text ?? ''}
     </span>
   );
-}
-
-/**
- * The pane header's control. On this computer: the split button (or, while
- * the apps are unknown to this server, the new-tab icon). Over the tailnet:
- * what a file on another machine shows, a new tab for HTML and images and
- * Copy path (no server call: the path is the record's). On a phone: the
- * new-tab icon (its Copy path is in full screen's ⋯ and the tile's menu).
- */
-export function OpenInControl({
-  attachment,
-  version,
-  surface,
-  label,
-  big = false,
-}: {
-  attachment: InboxAttachmentState;
-  version: 'current' | 'sent';
-  surface: OpenInSurface;
-  /** Show "Open" beside the icon (a pane wide enough for it). */
-  label: boolean;
-  /** A phone's 44 px icon. */
-  big?: boolean;
-}) {
-  if (surface === 'tab' && big) return <NewTabButton attachment={attachment} version={version} big={big} />;
-  return <OpenInSplit attachment={attachment} version={version} label={label} tab={surface === 'tab'} />;
-}
-
-function NewTabButton({ attachment, version, big }: { attachment: InboxAttachmentState; version: 'current' | 'sent'; big: boolean }) {
-  const href = newTabUrl(attachment, version);
-  if (!href) return null;
-  return (
-    <Tip content="Open in new tab">
-      <a className="ib-iconbtn" href={href} target="_blank" rel="noopener noreferrer" aria-label="Open in new tab" data-open-in-tab="">
-        <Icon name="external" size={big ? 18 : 16} />
-      </a>
-    </Tip>
-  );
-}
-
-function OpenInSplit({ attachment, version, label, tab }: { attachment: InboxAttachmentState; version: 'current' | 'sent'; label: boolean; tab: boolean }) {
-  const { here, answer, menu, busy, status, launch, copyPath } = useOpenIn(attachment, version, true, tab);
-  // A file on another machine (or over the tailnet) with nothing but Copy path: a plain button, not a one-item list.
-  if (!here && menu && menu.items.length === 0) return <CopyPathButton id={attachment.id} status={status} copyPath={copyPath} />;
-  if (!here && menu) return <SplitButton id={attachment.id} kind={attachment.kind} missingWord="" menu={menu} label={label} busy={busy} status={status} launch={launch} copyPath={copyPath} />;
-  if (!answer) return null;
-  // A server without the local app list (an older Inbox): a new tab is all there is.
-  if (!menu) return <NewTabButton attachment={attachment} version={version} big={false} />;
-  return <SplitButton id={attachment.id} kind={attachment.kind} missingWord={missingLabel(attachment)} menu={menu} label={label} busy={busy} status={status} launch={launch} copyPath={copyPath} />;
 }
 
 /** Copy path alone (a file on another machine that has no new tab): one action, one button. */
@@ -1033,20 +981,11 @@ interface FullScreenMoreProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   versionAction: FileVersions | null;
-  /**
-   * Pin / Unpin as the menu's first item (a phone's HTML page: its toolbar has no room for the pin button). Absent
-   * or null: the toolbar draws the pin, or there is none (the tour).
-   */
   pin?: { threadId: string; key: string; name: string } | null;
-  /** Add to your reply as a menu item, after Pin (a phone's file waiting for approval: Approve took its bar's room). */
   reuse?: boolean;
 }
 
-/**
- * Full screen's ⋯ (approval "inbox-one-fullscreen"): with no header left,
- * Open in, Download and the other version live here. On this computer the
- * Open in list is the header's; through the tailnet or on a phone, a new tab.
- */
+/** Shared file actions in a tab, beside a thread and in full screen. */
 export function FullScreenMore(props: FullScreenMoreProps) {
   if (props.surface === 'apps') return <FullScreenMoreApps {...props} />;
   return props.surface === 'tab' ? <FullScreenMoreTab {...props} /> : <FullScreenMoreMenu {...props} openIn={null} />;

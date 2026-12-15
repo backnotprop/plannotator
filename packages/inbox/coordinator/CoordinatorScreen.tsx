@@ -315,15 +315,15 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
         <PaneScopeContext.Provider value={workerFocus || (covered && !fileNow && !refNow) ? { ...scope, active: false } : scope}>
           <WorkerLinks.Provider value={openWorker}>
             <FileTools.Provider value={tools}>
-            {cloneElement(pane, {
-              notice, headLine, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}|coordinator|${narrow}`, speakerNames: speakers, tagSeam,
-              // A tab only needs 360px for a file. The ordinary thread split reserves 480px.
-              coordinatorChat: true, fileHost, fileStacked: narrow && pane.props.fileStacked, onPaneFocus: () => { setWorkerFocus(false); setShowSide(false); },
-              questionsExtra,
-              landing: landingAsk ? { messageId: landingAsk, questionKey: null, terms: [] } : pane.props.landing,
-              onLanded: landingAsk ? () => setAskMessage(null) : pane.props.onLanded,
-              covered: covered || pane.props.covered, parked: covered || pane.props.parked,
-            })}
+              {cloneElement(pane, {
+                notice, headLine, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}|coordinator|${narrow}`, speakerNames: speakers, tagSeam,
+                // A tab only needs 360px for a file. The ordinary thread split reserves 480px.
+                coordinatorChat: true, fileHost, fileStacked: narrow && pane.props.fileStacked, onPaneFocus: () => { setWorkerFocus(false); setShowSide(false); },
+                questionsExtra,
+                landing: landingAsk ? { messageId: landingAsk, questionKey: null, terms: [] } : pane.props.landing,
+                onLanded: landingAsk ? () => setAskMessage(null) : pane.props.onLanded,
+                covered: covered || pane.props.covered, parked: covered || pane.props.parked,
+              })}
             </FileTools.Provider>
           </WorkerLinks.Provider>
         </PaneScopeContext.Provider>

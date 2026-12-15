@@ -28,6 +28,7 @@ import { tooltipOf } from './testing/tooltip';
 import { expectFocusNotOn, expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
+const { FileTools } = (hasDom ? await import('./coordinator/fileTools') : {}) as typeof import('./coordinator/fileTools');
 const { AttachmentPane } = (hasDom ? await import('./components/AttachmentPane') : {}) as typeof import('./components/AttachmentPane');
 const { getShortcutPlatform } = (hasDom ? await import('@plannotator/ui/shortcuts') : {}) as typeof import('@plannotator/ui/shortcuts');
 const { storage } = (hasDom ? await import('@plannotator/ui/utils/storage') : {}) as typeof import('@plannotator/ui/utils/storage');
@@ -254,6 +255,49 @@ const controls = () =>
     b.hasAttribute('data-full-view-exit') ? `leave:${b.getAttribute('data-full-view-exit')}` : b.hasAttribute('data-full-view-pen') ? 'pen' : b.hasAttribute('data-full-view-comments') ? 'count' : b.hasAttribute('data-full-view-position') ? 'position' : b.hasAttribute('data-full-view-more') ? 'more' : b.hasAttribute('data-full-view-hide') ? `hide:${b.getAttribute('data-full-view-hide')}` : b.hasAttribute('data-full-view-close') ? 'close' : '?',
   );
 
+function TabFile({ phone = false }: { phone?: boolean }) {
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+  return (
+    <div className="ib-co-dock">
+      <div ref={setSlot} className="ib-co-tools-slot" />
+      <FileTools.Provider value={slot}>
+        <Pane start={page} harness={harnessOf()} startFull={false} phone={phone} />
+      </FileTools.Provider>
+    </div>
+  );
+}
+
+test.skipIf(!hasDom)('a file tab steps from More and returns focus to the strip, with one title and close owned by the tab', async () => {
+  stubViews();
+  await render(<TabFile />);
+  const tools = host!.querySelector('.ib-co-tools-slot')!;
+  expect(pane().querySelector('.ib-vhead, .ib-vfoot, [data-full-screen-toggle]')).toBeNull();
+  expect(tools.querySelector('[data-html-annotate-toggle]')).not.toBeNull();
+  await click(tools.querySelector('[data-full-view-more]'));
+  const files = document.querySelector<HTMLElement>('[data-file-list]')!;
+  expect(files.textContent).toContain('2 of 3');
+  await click(files);
+  expect(pane().querySelectorAll('[role="gridcell"]').length).toBe(3);
+  await click(pane().querySelector('[data-peek-step-prev]'));
+  expect(pane().getAttribute('data-attachment-pane')).toBe(notes.id);
+  expect(tools.querySelector('[data-html-annotate-toggle]')).toBeNull();
+  expect(tools.querySelector('[data-annotations-sheet]')!.getAttribute('aria-label')).toBe('Comments, 1');
+  expect(pane().querySelector('[data-step-list]')).toBeNull();
+  expectFocusOn(tools.querySelector('[data-full-view-more]'), 'More in the tab strip');
+});
+
+test.skipIf(!hasDom)('a phone tab keeps Comments and puts file navigation in More without a second Back', async () => {
+  stubViews();
+  await render(<TabFile phone />);
+  const tools = host!.querySelector('.ib-co-tools-slot')!;
+  expect(pane().querySelector('[data-full-view-bar]')).toBeNull();
+  expect(tools.querySelector('[data-full-view-comments]')).not.toBeNull();
+  expect(tools.querySelector('[data-full-view-exit], [data-full-view-position]')).toBeNull();
+  await click(tools.querySelector('[data-full-view-more]'));
+  await click(document.querySelector('[data-file-list]'));
+  expect(document.querySelector('.pn-inbox-peek [role="grid"]')).not.toBeNull();
+});
+
 async function chooseSide() {
   await click(bar()!.querySelector('[data-full-view-more]'));
   const item = document.querySelector<HTMLElement>('[data-view-side]')!;
@@ -265,7 +309,7 @@ test.skipIf(!hasDom)('Full screen is one mode: the header, the changed line and 
   stubViews();
   const harness = harnessOf();
   await render(<Pane start={notes} harness={harness} startFull={false} />);
-  // Beside the thread: the header's Full screen, the stepper under the file, no eye anywhere.
+  // Beside the thread: one header with Full screen and stepping.
   const fullButton = host!.querySelector<HTMLButtonElement>('.ib-vhead [data-full-screen-toggle]')!;
   expect(fullButton.getAttribute('aria-label')).toBe('Full screen');
   expect(host!.querySelector('.ib-vhead [data-step-label]')).not.toBeNull();
