@@ -113,14 +113,14 @@ test("past the list's cap, a coordinator is still woken when its worker asks the
   expect(group.total).toBe(INBOX_AGENTS_LISTED_MAX + 7);
   expect(group.agents.some((agent) => agent.session === COORDINATOR)).toBe(false);
 
-  w.say(WORKER, "Two ways.\n\n:::question\nRound half up?\n\n- [ ] Yes\n- [ ] No\n:::", w.worker.id);
+  w.say(WORKER, "Two ways.\n\n:::question\nRound half up?\n\n- [ ] Yes\n- [ ] No\n\nStopped: nothing else is left to do\n:::", w.worker.id);
   let told: Command[] = [];
   for (let i = 0; i < 200 && told.length === 0; i++) {
     told = await w.take(COORDINATOR);
     if (told.length === 0) await Bun.sleep(10);
   }
   expect(told).toHaveLength(1);
-  expect(told[0]!.body).toContain(w.worker.id);
+  expect(told[0]!.body).toContain('asks "Round half up?" Waits on you.');
 });
 
 test("past the list's cap, a running worker reads as it does below it", async () => {
