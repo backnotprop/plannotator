@@ -6001,6 +6001,9 @@
         "quote": {
           "$ref": "#/$defs/InboxReplyQuote"
         },
+        "goal_key": {
+          "type": "string"
+        },
         "to": {
           "anyOf": [
             {

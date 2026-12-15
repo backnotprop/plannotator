@@ -8,10 +8,12 @@ import { pickWords } from '../components/ReplacedQuestion';
 import { useInboxQueryClient } from '../data/client';
 import { useHeldThread, putThread, readThread } from '../data/queries/thread';
 import { whenTime } from '../format';
+import { Icon } from '../icons';
 import { inboxMessageImageUrl } from '../images';
 import type { WorkerTarget } from './CoordinatorScreen';
 import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
 import { useAskDetails } from './askDetails';
+import { GoalReply } from './GoalReply';
 import { GoalRelease } from './GoalRelease';
 import { GoalResult, GoalPictures } from './GoalResult';
 import { goalHistory, goalWords } from './goalHistory';
@@ -91,47 +93,53 @@ interface Props {
 export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const { text } = useAskDetails(coordinator.id, goal, root);
-  const history = useMemo(() => goalHistory(chat.messages, goal.message_id), [chat.messages, goal.message_id]);
+  const history = useMemo(() => goalHistory(chat.messages, goal.message_id, goal.key), [chat.messages, goal.message_id, goal.key]);
   const turns = history.map(m => ({ message: m, words: goalWords(m) }));
   const shared = coordinator.asks?.some(g => g.key !== goal.key && g.message_id === goal.message_id);
   const workers = goal.threads ?? [];
   const sharedWorker = (id: string) => !!coordinator.asks?.some(g => g.key !== goal.key && g.threads?.includes(id));
   const source = turns.find(t => t.message.id === goal.message_id);
   const hasWork = workers.length > 0 || history.some(m => m.attachments?.length);
-  return <div className="ib-goal" ref={root} data-goal={goal.key}>
-    <div className="ib-goal-page">
-      <h2>{goal.name}</h2>
-      <div className="ib-goal-state" data-state={goal.state}>{{ complete: 'Done', open: 'Open', 'in-progress': 'In progress' }[goal.state]}</div>
-      {goal.result && <GoalResult result={goal.result} messages={chat.messages} previous={goal.state !== 'complete'} />}
-      {workers.map(id => {
-        const pulls = lines.byId.get(id)?.row.pulls;
-        return pulls && <GoalRelease key={id} id={id} summary={pulls} active={active} />;
-      })}
-      {text && <details><summary>Goal details</summary><p>{text}</p></details>}
-      <h3>Conversation</h3>
-      {shared && <small>Other goals started in this message too.</small>}
-      {!source && <button className="ib-goal-link" onClick={() => jump(goal.message_id)}>Original message ↗</button>}
-      {turns.map(({ message: m, words }) => {
-        const person = m.author.kind === 'person';
-        if (!words && m !== source?.message && !m.attachments?.length && !m.inline_images?.length) return null;
-        return <div key={m.id} className="ib-goal-turn" data-person={person || undefined}>
-          <div><strong>{person ? 'You' : 'Coordinator'}</strong> <small>{whenTime(m.created_at)}</small>
-            <button className="ib-goal-link" data-goal-source={m.id} onClick={() => jump(m.id)}>Chat ↗</button></div>
-          {words && <p dir="auto">{words}</p>}
-          <GoalPictures message={m} exclude={goal.result?.media} />
-        </div>;
-      })}
-      <div className="ib-goal-decisions"><h3>What you decided</h3><Decisions messages={history} jump={jump} />
-        {workers.map(id => !sharedWorker(id) && lines.byId.has(id) && <WorkerDecisions key={id} id={id} open={open} active={active} />)}
-      </div>
-      {hasWork && <details className="ib-goal-work">
-        <summary>The work {workers.length > 0 && <small> · {workers.length} {workers.length === 1 ? 'thread' : 'threads'}</small>}</summary>
-        <Files messages={history} jump={jump} />
+  return <div className="ib-goal-shell" data-goal={goal.key}>
+    <div className="ib-goal" ref={root}>
+      <div className="ib-goal-page">
+        <h2>{goal.name}</h2>
+        <div className="ib-goal-state" data-state={goal.state}>{{ complete: 'Done', open: 'Open', 'in-progress': 'In progress' }[goal.state]}</div>
+        {goal.result && <GoalResult result={goal.result} messages={chat.messages} previous={goal.state !== 'complete'} />}
         {workers.map(id => {
-          const line = lines.byId.get(id);
-          return line ? <Worker key={id} line={line} active={active} open={open} shared={sharedWorker(id)} /> : <small key={id}>Thread unavailable</small>;
+          const pulls = lines.byId.get(id)?.row.pulls;
+          return pulls && <GoalRelease key={id} id={id} summary={pulls} active={active} />;
         })}
-      </details>}
+        {text && <details><summary>Goal details <Icon name="chevR" size={12} /></summary><p>{text}</p></details>}
+        <h3>Conversation</h3>
+        {shared && <small>Other goals started in this message too.</small>}
+        {!source && <button className="ib-goal-link" onClick={() => jump(goal.message_id)}>Original message ↗</button>}
+        {turns.map(({ message: m, words }) => {
+          const person = m.author.kind === 'person';
+          if (!words && m !== source?.message && !m.attachments?.length && !m.inline_images?.length) return null;
+          return <div key={m.id} className="ib-goal-turn" data-person={person || undefined}>
+            <div><strong>{person ? 'You' : 'Coordinator'}</strong> <small>{whenTime(m.created_at)}</small>
+              <button className="ib-goal-link" data-goal-source={m.id} onClick={() => jump(m.id)}>Chat ↗</button></div>
+            {words && <p dir="auto">{words}</p>}
+            <GoalPictures message={m} exclude={goal.result?.media} />
+          </div>;
+        })}
+        <div className="ib-goal-decisions"><h3>What you decided</h3><Decisions messages={history} jump={jump} />
+          {workers.map(id => !sharedWorker(id) && lines.byId.has(id) && <WorkerDecisions key={id} id={id} open={open} active={active} />)}
+        </div>
+        {hasWork && <details className="ib-goal-work">
+          <summary>
+            The work {workers.length > 0 && <small>· {workers.length} {workers.length === 1 ? 'thread' : 'threads'}</small>}
+            <Icon name="chevR" size={12} />
+          </summary>
+          <Files messages={history} jump={jump} />
+          {workers.map(id => {
+            const line = lines.byId.get(id);
+            return line ? <Worker key={id} line={line} active={active} open={open} shared={sharedWorker(id)} /> : <small key={id}>Thread unavailable</small>;
+          })}
+        </details>}
+      </div>
     </div>
+    <GoalReply chat={chat} goal={goal} />
   </div>;
 }
