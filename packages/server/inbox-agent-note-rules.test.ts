@@ -592,7 +592,7 @@ describe("Settings says who does not get them", () => {
     expect(inboxRulesModel(shared(), wakes, { notes, on: { ...on, "claude-code": false } }).unsent?.map((u) => u.agent)).toEqual(["claude-code", "gemini"]);
   });
 
-  test("an agent connected through MCP reads the rules in the MCP instructions: no line, unless they do not fit there or the reminder is off", () => {
+  test("an agent connected through MCP reads the rules in the MCP instructions (or its first tool result): no line, unless the reminder is off", () => {
     install();
     const notes = noteRulesStates(dataDir, e, shared())!;
     const on = { "claude-code": true, pi: true, opencode: true };
@@ -602,9 +602,9 @@ describe("Settings says who does not get them", () => {
     // The reminder off everywhere: the MCP instructions carry nothing of the person's, so the line is back.
     const off = { ...shared(), inboxReminder: false };
     expect(inboxRulesModel(off, wakes, { notes, on: { "claude-code": false, pi: false, opencode: false }, mcp: { gemini: true } }).unsent?.map((u) => u.agent)).toEqual(["claude-code", "codex", "gemini"]);
-    // Rules past the MCP room of non-Claude clients: they do not go there, so the line stays.
+    // Rules past the MCP room of non-Claude clients: its first tool result carries them, so still no line.
     const long = shared("r".repeat(INBOX_MCP_RULES_ROOMS.other + 1));
-    expect(inboxRulesModel(long, wakes, { notes, on, mcp: { gemini: true } }).unsent?.map((u) => u.agent)).toEqual(["codex", "gemini"]);
+    expect(inboxRulesModel(long, wakes, { notes, on, mcp: { gemini: true } }).unsent?.map((u) => u.agent)).toEqual(["codex"]);
   });
 
   test("never a fix Settings → Agents does not have: no file to put it in, or notes turned off", () => {
@@ -651,15 +651,6 @@ describe("Settings says who does not get them", () => {
     expect(inboxRulesModel(shared(), wakes).unsent).toBeUndefined();
   });
 
-  test("rules too long for the reminder are no matter where the note holds them", () => {
-    install();
-    const long = { prompts: { inbox: { rules: "y".repeat(9000) } } };
-    addInboxNote("claude-code", dataDir, e, undefined, { config: long });
-    const notes = noteRulesStates(dataDir, e, long)!;
-    expect(notes["claude-code"]).toBe("held");
-    expect(inboxRulesModel(long, wakes, { notes, on: { "claude-code": true, pi: true, opencode: true } }).dropped).toEqual(["pi", "opencode"]);
-    expect(inboxRulesModel(long, wakes).dropped).toEqual(["claude-code", "pi", "opencode"]);
-  });
 });
 
 

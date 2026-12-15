@@ -160,6 +160,19 @@ describe("what each session can hear, and the file", () => {
     expect(w.told.paragraph("ses-a", null, null)).toBe("");
   });
 
+  test("rules its own start left out are told: a long custom reminder's smaller room, or an MCP client's room", () => {
+    const rules = Array.from({ length: 20 }, (_, i) => `Rule ${i}: ${"keep this in mind ".repeat(4).trim()}`).join("\n");
+    const w = world({ shared: rules });
+    // The default reminder and other MCP clients' room carry them all: nothing to tell.
+    expect(w.told.paragraph("ses-claude", "claude-code", null)).toBe("");
+    expect(w.told.paragraph("ses-codex", "codex", null)).toBe("");
+    // An agent the Inbox cannot place reads the MCP instructions in the tightest room, which left them out.
+    expect(w.told.paragraph("ses-t3", "t3", null)).toBe(changed(rules));
+    // Pi with the person's own long reminder: its room cut some.
+    (w.config.prompts.inbox as Record<string, unknown>).runtimes = { pi: { reminder: "Be thorough. ".repeat(600).trim() } };
+    expect(w.told.paragraph("ses-pi", "pi", null)).toBe(changed(rules));
+  });
+
   test("a session not told for a month leaves the file at the next start; nothing changed writes nothing", () => {
     const w = world({ shared: "Be brief." });
     w.told.wake("ses-cloud");

@@ -15,9 +15,10 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { INBOX_PROMPT_HOSTS } from "@plannotator/core/inbox-types";
-import { inboxAgentWords, inboxReminderRulesText, inboxReminderText, inboxReminderWithRules, INBOX_RULES_LEAD, INBOX_RULES_MORE_LINE } from "@plannotator/shared/inbox/connection";
+import { INBOX_NOTE_AGENT_IDS, INBOX_PROMPT_HOSTS } from "@plannotator/core/inbox-types";
+import { inboxAgentWords, inboxReminderCustomText, inboxReminderFor, inboxReminderRulesText, inboxReminderWithRules, INBOX_RULES_LEAD, INBOX_RULES_MORE_LINE } from "@plannotator/shared/inbox/connection";
 import { INBOX_RULES_CHANGED_LINE, INBOX_RULES_CLEARED_LINE } from "@plannotator/shared/inbox/dont-ask";
+import { inboxMcpSent, resolveInboxMcpReminder } from "./inbox-mcp-instructions";
 
 /** The paragraph a session gets after its rules changed: the rules now, after their lead, or that they were cleared. */
 export function inboxRulesChangedParagraph(rules: string | null): string {
@@ -68,12 +69,24 @@ interface Told {
 
 const KEEP_DAYS = 30;
 
-/** Whether the reminder a session starts with cut some of these rules (INBOX_RULES_MORE_LINE): it never read them all. */
-const cutFromReminder = (rules: string | null) => {
+/**
+ * Whether what a session of `host` starts with left out some of these rules: it never read them all. Claude Code, Pi
+ * and OpenCode read them in their reminder (the person's own when set), which cuts past its room
+ * (INBOX_RULES_MORE_LINE). Every other agent reads the shared rules in the MCP instructions, whole or not at all:
+ * Codex, Gemini, Qwen and Cursor in other clients' room, an agent the Inbox cannot place in the tightest.
+ */
+const cutAtStart = (config: unknown, rules: string | null, host: string | null) => {
   if (rules === null) return false;
-  const shown = inboxReminderWithRules(inboxReminderText(), rules);
-  return shown.endsWith(INBOX_RULES_MORE_LINE) || !shown.includes(INBOX_RULES_LEAD);
+  if (host && (INBOX_PROMPT_HOSTS as readonly string[]).includes(host)) {
+    const shown = inboxReminderWithRules(inboxReminderFor(inboxReminderCustomText(config, host), LONGEST_TOOL_NAME), rules, LONGEST_TOOL_NAME);
+    return shown.endsWith(INBOX_RULES_MORE_LINE) || !shown.includes(INBOX_RULES_LEAD);
+  }
+  // None while the reminder is off everywhere: the person's text goes to no MCP session (inboxMcpReminderOn).
+  const mcp = resolveInboxMcpReminder(config);
+  const tier = host && (INBOX_NOTE_AGENT_IDS as readonly string[]).includes(host) ? "other" : "claude_code_old";
+  return mcp !== null && !(mcp.rules === rules && inboxMcpSent(mcp, tier).rules);
 };
+const LONGEST_TOOL_NAME = "mcp__plannotator__plannotator_inbox";
 
 interface Saved {
   /** The hash of every rule slot, and when it last changed. */
@@ -133,7 +146,7 @@ export function createRulesTold(loadConfig: () => unknown, options: RulesToldOpt
     if (held) return held;
     const rules = rulesFor(host);
     const before = !cloud && saved.changed_at !== null && options.wroteBefore?.(session, saved.changed_at) === true;
-    const unknown = cloud ? null : before ? "\u0000before" : cutFromReminder(rules) ? "\u0000cut" : undefined;
+    const unknown = cloud ? null : before ? "\u0000before" : cutAtStart(loadConfig(), rules, host) ? "\u0000cut" : undefined;
     set(session, { host, hash: unknown === undefined ? hashOf(rules) : hashOf(unknown) });
     return saved.sessions[session]!;
   };
