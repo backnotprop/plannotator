@@ -93,6 +93,8 @@ export interface ThreadPaneProps {
   onOpenCanvas?: (() => void) | null;
   sketchHeader?: ReactNode;
   coordinatorChat?: boolean;
+  /** A coordinator chat renders its file inside the active tab. null while the dock loads. */
+  fileHost?: HTMLElement | null;
   /** More cards for "Only the questions" (thread/questionsOnlyModel.ts `QuestionsExtra`): a coordinator's passed-up items. */
   questionsExtra?: QuestionsExtra | null;
   coordinatorWorker?: boolean;

@@ -318,7 +318,7 @@ function paneWidth(width: number) {
 test.skipIf(!hasDom)('a pane too narrow for its comments column waits folded, as it will be: the Comments button in the head, no column', async () => {
   // At 1000-1229 px the held pane was drawn unfolded (worded switch, a comments column) and the pane that came folded:
   // the head's controls moved, a Comments button appeared, and the file grew 300 px wider as the column went.
-  const restore = paneWidth(700);
+  const restore = paneWidth(360);
   try {
     serve();
     await mount(NOTES.id, 'side');
@@ -337,6 +337,16 @@ test.skipIf(!hasDom)('a pane too narrow for its comments column waits folded, as
     expect(pane.classList.contains('ib-fold')).toBe(true);
     expect(headControls(pane.querySelector('.ib-vhead')!)).toEqual(waitingHead);
     expect(pane.querySelector('[data-header-from]')!.textContent).toBe(waitingFrom);
+    const comments = pane.querySelector<HTMLButtonElement>('[data-annotations-sheet]')!;
+    expect(comments.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => comments.click());
+    expect(comments.getAttribute('aria-expanded')).toBe('true');
+    await act(async () => pane.querySelector<HTMLButtonElement>('[aria-label="Close the comments"]')!.click());
+    expect(comments.getAttribute('aria-expanded')).toBe('false');
+    expect(pane.querySelector('.ib-vhead [data-attachment-download]')).toBeNull();
+    await act(async () => pane.querySelector<HTMLButtonElement>('.ib-vhead [data-full-view-more]')!.click());
+    const download = document.querySelector<HTMLAnchorElement>('[data-full-view-menu] [data-attachment-download]');
+    expect(download?.href).toContain(NOTES.id);
   } finally {
     restore();
   }
