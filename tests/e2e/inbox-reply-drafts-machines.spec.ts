@@ -234,3 +234,107 @@ test('5. MacBook asleep: the words are held here, nothing waits or warns, and th
   // The page lost MacBook's stream while it slept: only those errors are expected.
   expect(errors.filter((e) => !/net::ERR_|Failed to fetch|cannot be reached/.test(e))).toEqual([]);
 });
+
+test('two windows editing one reply keep both versions through a conflict, leaving and reloading', async () => {
+  const id = await asked(studio, 'Concurrent refund edits.');
+  const first = 'Refund the original purchase.';
+  const second = 'Refund the shipping charge too.';
+  const other = await context.newPage();
+  const sent = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  try {
+    for (const p of [page, other]) {
+      await p.goto(studio.url);
+      await row(p, id).click();
+      await pane(p).locator('.ib-pfoot').getByRole('button', { name: 'Reply' }).click();
+    }
+    // Hold the second writer after it chose its base. The first save and its stream
+    // notification now race an unanswered save in the other window.
+    await other.route(`**/threads/${id}/draft`, async (route) => {
+      if (route.request().method() === 'POST') {
+        sent.resolve();
+        await release.promise;
+      }
+      await route.continue();
+    });
+    await box(other).fill(second);
+    await sent.promise;
+    await box(page).fill(first);
+    await expect.poll(() => onDisk(studio, id)).toBe(first);
+    release.resolve();
+    await expect(other.locator('[data-draft-conflict]')).toBeVisible();
+    await expect(box(other)).toHaveValue(second);
+    await expect(box(page)).toHaveValue(first);
+    await pane(other).getByRole('button', { name: 'Close the thread' }).click();
+    await row(other, id).click();
+    await expect(box(other)).toHaveValue(second);
+    other.on('dialog', (dialog) => dialog.accept());
+    await other.reload();
+    await expect(box(other)).toHaveValue(second);
+    await other.locator('[data-draft-keep-mine]').click();
+    await expect.poll(() => onDisk(studio, id)).toBe(second);
+    // A box the person wrote in is never silently replaced.
+    await expect(page.locator('[data-draft-restore]')).toBeVisible();
+    await expect(box(page)).toHaveValue(first);
+    await page.locator('[data-draft-restore]').click();
+    await expect(box(page)).toHaveValue(second);
+  } finally {
+    release.resolve();
+    await other.close();
+  }
+});
+
+test('phone to desktop in both directions, with a reload in the middle of a word', async ({ browser }: { browser: Browser }) => {
+  test.setTimeout(90_000);
+  const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  try {
+    for (const [viewer, owner] of [[studio, macbook], [macbook, studio]] as const) {
+      const id = await asked(owner, 'A partial refund on ' + owner.name);
+      const phone = await mobile.newPage();
+      phone.on('dialog', (dialog) => dialog.accept());
+      await phone.goto(viewer.url);
+      await row(phone, id).tap();
+      await pane(phone).locator('.ib-pfoot').getByRole('button', { name: 'Reply' }).tap();
+      const partial = 'Please reimbur';
+      await box(phone).fill(partial);
+      await phone.reload();
+      await expect(box(phone)).toHaveValue(partial);
+      await box(phone).fill(partial + 'se the fee.');
+      await phone.goto(viewer.url);
+      await expect.poll(() => onDisk(owner, id), { timeout: 15_000 }).toBe(partial + 'se the fee.');
+      await phone.close();
+      await page.goto(owner.url);
+      await row(page, id).click();
+      await expect(box(page)).toHaveValue(partial + 'se the fee.');
+      await box(page).fill('Please reimburse the fee today.');
+      await expect.poll(() => onDisk(owner, id)).toBe('Please reimburse the fee today.');
+      await page.goto(viewer.url);
+      await row(page, id).click();
+      await expect(box(page)).toHaveValue('Please reimburse the fee today.');
+      expect(onDisk(viewer, id)).toBeNull();
+    }
+  } finally {
+    await mobile.close();
+  }
+});
+
+test('a browser that goes offline keeps unsaved words until it reconnects', async () => {
+  const id = await asked(studio, 'Refund while offline.');
+  const words = 'Keep this offline edit — including café.';
+  await page.goto(studio.url);
+  await row(page, id).click();
+  await pane(page).locator('.ib-pfoot').getByRole('button', { name: 'Reply' }).click();
+  await expect(box(page)).toBeVisible();
+  await context.setOffline(true);
+  try {
+    await box(page).fill(words);
+    await expect(page.locator('[data-draft-failed]')).toBeVisible({ timeout: 15_000 });
+    expect(onDisk(studio, id)).toBeNull();
+    await expect(box(page)).toHaveValue(words);
+  } finally {
+    await context.setOffline(false);
+  }
+  await expect.poll(() => onDisk(studio, id), { timeout: 20_000 }).toBe(words);
+  await page.reload();
+  await expect(box(page)).toHaveValue(words);
+});
