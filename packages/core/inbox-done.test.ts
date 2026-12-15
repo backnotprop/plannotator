@@ -27,13 +27,27 @@ describe("inboxDoneOf: how and when the work ended", () => {
     expect(inboxDoneOf([], [], NOBODY)).toBeNull();
   });
 
-  test("every step done or dropped ends it; dropped steps are not counted", () => {
+  test("every step done ends it, at the last step", () => {
     const steps = [
       { status: "done", at: at(-20) },
-      { status: "dropped", at: at(-10) },
       { status: "done", at: T },
     ];
     expect(inboxDoneOf([], steps, NOBODY)).toEqual({ at: T, how: { kind: "steps", done: 2, total: 2 } });
+  });
+
+  test("#5257: a dropped step is 'not now', so a checklist with one does not end the thread by itself", () => {
+    // The reported case: three steps done and the two that still needed the person dropped.
+    const tidied = [...["done", "done", "done"].map((status) => ({ status, at: at(-2) })), { status: "dropped", at: T }, { status: "dropped", at: T }];
+    expect(inboxDoneOf([], tidied, NOBODY)).toBeNull();
+  });
+
+  test("#5257: a checklist ending within the wrap-up time after the person wrote does not take the thread away", () => {
+    const steps = [{ status: "done", at: T }];
+    const wrapUp = INBOX_DONE_WRAP_UP_MS / 60_000;
+    expect(inboxDoneOf([], steps, { agent: T, person: at(-1) })).toBeNull();
+    expect(inboxDoneOf([], steps, { agent: T, person: at(-(wrapUp + 1)) })?.how.kind).toBe("steps");
+    // PRs are a hard signal: the same timing does not hold them back.
+    expect(inboxDoneOf([pull(1, "merged", T)], null, { agent: T, person: at(-1) })?.how.kind).toBe("pulls");
   });
 
   test("a step to do, in progress or waiting: not done; every step dropped: not done", () => {

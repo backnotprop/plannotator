@@ -2747,7 +2747,7 @@ export interface InboxListRow extends InboxThreadSummary {
    */
   hide_pulls?: string[];
   /**
-   * The thread's work ended (core inbox-done.ts): every PR merged or closed, or every checklist step done or dropped;
+   * The thread's work ended (core inbox-done.ts): every PR merged or closed, or every checklist step done, or a Mark done;
    * how and when, and `back` once someone wrote after. The window draws it in the Done band (`inboxRowInDone`). Only on
    * the list model the window and the phone read; absent otherwise, and from an older Inbox.
    */

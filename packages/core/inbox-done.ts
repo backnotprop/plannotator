@@ -1,7 +1,8 @@
 /**
  * Plannotator Inbox: the Done pile. A thread is done when its work ended: every pull request on it is merged or
- * closed, and every step of its checklist is done or dropped (at least one of the two; both when it has both), or the
- * person or an agent marked it done
+ * closed, and every step of its checklist is done (at least one of the two; both when it has both; a dropped step is
+ * "not now", so a checklist with one never ends the thread by itself, and a checklist ending within
+ * `INBOX_DONE_WRAP_UP_MS` after the person wrote does not either), or the person or an agent marked it done
  * (`InboxDoneMark`), which "Not done" undoes. Never by age. The server
  * works out how it ended and when (`inboxDoneOf`, the row's `done`); the window draws the thread in the folded Done
  * band under the list's groups while nothing else claims it (`inboxRowInDone`): an open question or action item,
@@ -75,19 +76,19 @@ function pullsEnd(pulls: readonly InboxDonePull[]): Pick<InboxRowDone, "at" | "h
   return { at, how: { kind: "pulls", merged: pulls.filter((p) => p.state === "merged").map((p) => p.pull), closed: pulls.filter((p) => p.state === "closed").map((p) => p.pull) } };
 }
 
-/** How the checklist ended, or null while a step is to do, in progress or waiting (or none was done: none, or all dropped). */
+/** How the checklist ended: every step done. Null while a step is to do, in progress, waiting or dropped ("not now"). */
 function stepsEnd(steps: readonly InboxDoneStep[] | null): Pick<InboxRowDone, "at" | "how"> | null {
-  if (!steps || steps.length === 0 || !steps.every((step) => step.status === "done" || step.status === "dropped")) return null;
-  const counted = steps.filter((step) => step.status !== "dropped");
-  if (counted.length === 0) return null;
+  if (!steps || steps.length === 0 || !steps.every((step) => step.status === "done")) return null;
   const at = steps.reduce((max, step) => later(max, step.at), "");
-  return { at, how: { kind: "steps", done: counted.length, total: counted.length } };
+  return { at, how: { kind: "steps", done: steps.length, total: steps.length } };
 }
 
 /** How the PRs and the checklist ended, or null (a PR open or a step to do holds it back; both ended: the later end). */
-function workEnd(pulls: readonly InboxDonePull[], steps: readonly InboxDoneStep[] | null): Pick<InboxRowDone, "at" | "how"> | null {
+function workEnd(pulls: readonly InboxDonePull[], steps: readonly InboxDoneStep[] | null, person: string | null): Pick<InboxRowDone, "at" | "how"> | null {
   const byPulls = pullsEnd(pulls);
-  const bySteps = stepsEnd(steps);
+  // A checklist that ends just after the person wrote is the agent tidying its turn, not the conversation's end.
+  const ended = stepsEnd(steps);
+  const bySteps = ended && !(person !== null && person <= ended.at && Date.parse(ended.at) - Date.parse(person) < INBOX_DONE_WRAP_UP_MS) ? ended : null;
   if ((pulls.length > 0 && !byPulls) || steps?.some((step) => step.status !== "done" && step.status !== "dropped")) return null;
   return byPulls && bySteps ? (bySteps.at > byPulls.at ? bySteps : byPulls) : (byPulls ?? bySteps);
 }
@@ -100,7 +101,7 @@ function workEnd(pulls: readonly InboxDonePull[], steps: readonly InboxDoneStep[
  * (`back`), an agent's within `INBOX_DONE_WRAP_UP_MS` aside.
  */
 export function inboxDoneOf(pulls: readonly InboxDonePull[], steps: readonly InboxDoneStep[] | null, last: { agent: string | null; person: string | null }, mark: InboxDoneMark | null = null): InboxRowDone | null {
-  const work = workEnd(pulls, steps);
+  const work = workEnd(pulls, steps, last.person);
   const end = mark?.done ? (work && work.at > mark.at ? work : { at: mark.at, how: { kind: "marked" as const, by: mark.by } }) : work && mark && work.at <= mark.at ? null : work;
   if (!end) return null;
   const ended = Date.parse(end.at);
