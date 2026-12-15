@@ -2608,7 +2608,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
   // What a Send carries: every picked, unsent answer, per message. A pick on a
   // superseded question is never one of them (its state is "superseded").
   const picked = thread.messages.flatMap((m) => (m.questions ?? []).filter((q) => q.state === 'picked'));
-  /** A coordinator's chat: the person's picks on the questions it passed up, each its worker's own (coordinator/passedUpAnswers.ts). */
+  const [passingOn, setPassingOn] = useState<string | null>(null);
   const { passedPicks, passedSending } = passedUpHere(questionsExtra);
   const picksCount = picked.length + passedPicks.length;
   // Picks the agent's replacement dropped since the person's last reply: the
@@ -2759,7 +2759,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
     replyDraft.save(text, files);
   };
 
-  const nextChat = useNextChatDraft(thread.thread_id, sending,
+  const nextChat = useNextChatDraft(thread.thread_id, sending || passingOn === thread.thread_id,
     replyDraft.loadedFor === thread.thread_id, hasWords || !!quote || (restoredFor.current !== thread.thread_id && !!replyDraft.draft), changeReply, setQuote);
   const onLateVoice = useLateVoice({ thread, threadRef, boxRef, textRef, boxOpen: box.open, sending, changeReply });
 
@@ -2901,7 +2901,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
     sentByChord.current = false;
     // A plan card's Start / Send back, this Send's own (plan/usePlanThread.ts); a new press asks again where an ended session's reply goes (its list open: a second Send).
     const planMark = planThread.markOf(options, () => void (rcptAsked.current = false));
-    if (nextChat.showingNext || sending || voice.busy || voice.others.busyNow() || checkingEnded.current || (!planMark && sideCommand.wants(boxWords()) && (await sideCommand.take(boxWords())))) return;
+    if ((nextChat.showingNext && !options.passedSent) || sending || voice.busy || voice.others.busyNow() || checkingEnded.current || (!planMark && sideCommand.wants(boxWords()) && (await sideCommand.take(boxWords())))) return;
     if (sendingAnywhere.current) {
       setError('Your reply in another thread is still sending. Send again in a moment.');
       return;
@@ -2915,15 +2915,15 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
       setError(UPLOADING_LINE);
       return;
     }
-    // The picks on passed-up questions go first, each to the agent that asked, whatever the chat's own reply then needs
-    // (who it goes to, an agent that ended). With nothing else to send, that is the whole Send.
+    // Keep the next editor separate through the last answer and the coordinator’s own reply.
     if (questionsExtra && passedPicks.length > 0 && !planMark && !options.passedSent) {
-      const more = () => picked.length > 0 || records.length > 0 || draftActions.length > 0 || boxWords() !== '' || replyUploads.length > 0 || draftPastes > 0 || skipping;
+      const more = picked.length > 0 || records.length > 0 || draftActions.length > 0 || boxWords() !== '' || replyUploads.length > 0 || draftPastes > 0 || skipping;
+      setPassingOn(thread.thread_id);
       return sendPassedUp(questionsExtra, {
         startedOn: thread.thread_id, onScreen: () => threadRef.current.thread_id, busy: sendingAnywhere, setError, announce,
         more, rest: () => ((sentByChord.current = byChord), latestSend.current({ ...options, passedSent: true })),
         done: () => void (box.open && !options.stayFull && setBox({ open: false, text: '' })),
-      });
+      }).finally(() => setPassingOn(null));
     }
     let gateEnded = askerEnded; const liveCheck = options.routed || resolved || rcptAsked.current || options.liveChecked !== undefined ? [] : heldEnded(askerEnded, asking, pillActive && !handingTo ? rcptChosen : null); // held reads say ended: read again first (sendChecksLive.ts)
     if (liveCheck.length > 0) return sendChecksLive({ threadId: thread.thread_id, sessions: liveCheck, checking: checkingEnded, starts: sendStarts, onThread: () => threadRef.current.thread_id, reread: () => void loadLive(), go: (live) => ((sentByChord.current = byChord), latestSend.current({ ...options, plan: planMark, liveChecked: live })) }); let gateAsking = asking;
