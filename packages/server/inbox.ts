@@ -7339,7 +7339,17 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return machine && machine !== machines.selfId ? { id: machine, name: machines.nameOf(machine) ?? "a linked computer" } : null;
   };
   // What its commands run on here: for this computer's coordinators, and for a linked one's threads here (`coordinatorDoor`).
+  /** This agent of the thread is live here: words for it start no process of its own again. */
+  const agentRunning = (threadId: string, session: string): boolean => {
+    const agent = coordinatorReads.list().agents.find((a) => a.session === session || a.continues?.includes(session));
+    const run = launch.threadRun(threadId, session)?.run?.state;
+    return !!agent?.live && agent.state !== "ended" && run !== "stopped" && run !== "missing" && run !== "failed";
+  };
+  /** With "Starting agents" off, a coordinator's words go only to an agent that runs here, or to one on a linked computer, where that computer decides. */
+  const mayWake = (threadId: string, session: string) => launch.enabled() || agentRunning(threadId, session) || farAgentOf(threadId, session) !== null;
   const coordinatorRunDeps: Omit<CoordinatorRunDeps, "coordinators" | "start" | "linked"> = {
+    launchOn: () => launch.enabled(),
+    mayWake,
     root: (threadId) => store.message(threadId),
     threadOwner: (threadId) => store.threadOwner(threadId),
     agents: threadAgents,
@@ -7374,6 +7384,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     now: () => Date.now(),
   };
   const coordinatorAnswerDeps: Omit<CoordinatorAnswerDeps, "coordinators"> = {
+    mayWake,
     thread: (threadId) => store.windowThread(threadId),
     threadOfMessage: (messageId) => store.message(messageId)?.thread_id ?? null,
     threadOwner: (threadId) => store.threadOwner(threadId),
@@ -7383,12 +7394,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     delivery: (threadId) => store.listRow(threadId)?.delivery ?? null,
     now: () => Date.now(),
   };
-  /** This agent of the thread is live here: words for it start no process of its own again. */
-  const agentRunning = (threadId: string, session: string): boolean => {
-    const agent = coordinatorReads.list().agents.find((a) => a.session === session || a.continues?.includes(session));
-    const run = launch.threadRun(threadId, session)?.run?.state;
-    return !!agent?.live && agent.state !== "ended" && run !== "stopped" && run !== "missing" && run !== "failed";
-  };
   coordinatorDoor = createLinkedCoordinatorDoor({
     threadOfMessage: coordinatorAnswerDeps.threadOfMessage,
     answer: (held, host) => createCoordinatorAnswer({ ...coordinatorAnswerDeps, coordinators: held, threadOwner: (threadId) => (threadId ? store.threadOwner(threadId) : host ? { host, session: "" } : null) }),
@@ -7396,7 +7401,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     root: (threadId) => store.message(threadId),
     projects: () => store.listProjects(),
     launchOn: () => launch.enabled(),
-    running: agentRunning,
     startedBy: (machine, coordinator) =>
       coordinatorReads.list().rows.flatMap((row) => {
         const root = store.message(row.thread_id);
@@ -7412,7 +7416,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         chatLaunch: () => null,
         newestChatMessage: () => null,
         start: (body, note) => compose.startForCoordinator(body, note, from),
-        fromLinked: { keepsTrust: (agent) => launch.keepsTrust(agent), mayTell: (threadId, session) => launch.enabled() || agentRunning(threadId, session) },
+        fromLinked: { keepsTrust: (agent) => launch.keepsTrust(agent) },
       }),
     readings: (threadIds) => {
       const list = coordinatorReads.list();
