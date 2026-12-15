@@ -483,7 +483,7 @@ for (const { what, of, at } of CASES) {
       }, words);
       await send.press();
       await expect(pane.locator('article[data-sending]')).toBeVisible();
-      await expect(pane.locator('.ib-rsend-w')).toBeVisible();
+      await expect(pane.locator(at === 'chat' ? '[data-chat-action="send"] [data-reply-send]' : '.ib-rsend-w')).toBeVisible();
       await expect(pane.locator('[data-work-strip]').last()).toBeVisible({ timeout: 30_000 });
       // A working line can be there before this Send: the reply itself has to land before the last frames are watched.
       await expect(pane.locator('article[data-sending]')).toHaveCount(0, { timeout: 30_000 });

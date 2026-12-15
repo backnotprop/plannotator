@@ -302,3 +302,20 @@ test.skipIf(!hasDom)('a linked coordinator swaps Stop and Send without carrying 
   await settle();
   expect(posts.filter(p => p.endsWith('/stop'))).toEqual([`/api/inbox/m/${MINI}/launch/lch_a/stop`]);
 });
+
+test.skipIf(!hasDom)('a coordinator session the Inbox cannot stop has a disabled Send in the empty slot', async () => {
+  const thread = threadOf(null);
+  const first = thread.messages[0]!;
+  thread.messages[0] = { ...first, to: { host: 't3', session: 'thread:project:a:b' }, launch: { ...first.launch!, t3: {} } };
+  await draw(thread, null, { ...RUN, state: 'working', t3: { started: true }, attach_command: null }, true);
+  const empty = () => {
+    expect(host!.querySelector('[data-run-stop]')).toBeNull();
+    const send = host!.querySelector<HTMLButtonElement>('[data-chat-action] button')!;
+    expect(send.getAttribute('aria-label')).toBe('Send');
+    expect(send.disabled).toBe(true);
+  };
+  empty();
+  await act(async () => host!.querySelector<HTMLButtonElement>('[data-reply-button]')!.click());
+  await settle();
+  empty();
+});
