@@ -412,7 +412,11 @@
 .ib-co-retry { padding: 6px 8px; color: var(--muted-foreground); }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .ib-co-tabs > .ib-co-btn, .ib-co-tabs .pn-space-tab, .ib-co-tabs .pn-space-tab-open { height: 44px; }
+  /* With one worker, shorten its title before scrolling Threads out of view. More tabs still scroll. */
+  .ib-co-tabs .pn-space-tab:nth-child(2):last-child { flex-shrink: 1; min-width: 88px; }
+  .ib-co-tabs .pn-space-tab-open { min-width: 44px; }
   .ib-co-tabs .pn-space-tab-close { width: 44px; height: 44px; margin-left: 0; }
+  .ib-co-tabs .pn-space-tab-close:focus-visible { outline-offset: -2px; }
   .ib-co-tabs .pn-space-tab-close::before { inset: 0; }
 }
 @media (max-width: 767px) {

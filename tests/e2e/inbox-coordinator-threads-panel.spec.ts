@@ -471,6 +471,9 @@ test('phone: the panel is full width with no edge; the drop-down and Done are th
       const tabs = page.locator('.ib-co-tabs');
       await expect(tabs.locator('[role="tab"]')).toHaveCount(2);
       await shot(page, 'phone-worker-tab');
+      await page.setViewportSize({ width: 360, height: 800 });
+      // Even a long worker title leaves Threads and the full close target in view.
+      await expect.poll(() => tabs.getByRole('tablist').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
       for (const button of await tabs.locator('button:visible').all()) {
         const box = (await button.boundingBox())!;
         expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
