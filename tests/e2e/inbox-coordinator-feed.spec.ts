@@ -311,8 +311,9 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await phone.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await expect(phoneMine.locator('[data-message-more]')).toBeHidden();
   await shoot(phone, 'phone');
-  // Any pair: "New since you looked" can sit between two of them here.
-  const phoneGrouped = phonePane.locator('article.ib-message[data-author="agent"] + article.ib-message[data-author="agent"]').last();
+  // The phone opens with the older messages behind "Show 6 earlier".
+  await phonePane.locator('[data-fold-step]').first().click();
+  const phoneGrouped = phonePane.locator('article[data-author="agent"] + article[data-author="agent"]').filter({ hasText: 'Two of the three are ready' });
   await expect(phoneGrouped).toBeVisible({ timeout: 10_000 });
   const phoneCovered = await stripMeetsFirstLine(phoneGrouped);
   await shootGrouped(phone, phoneGrouped, 'grouped-phone', false);
