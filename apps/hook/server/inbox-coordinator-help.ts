@@ -81,7 +81,23 @@ What your threads do is kept here until you handle it: questions, failures, fini
 - \`inbox handled\`: you are done with these threads for now. Give ids, or filters to take many at once; \`--except\` keeps the ones you still need. It covers what you were shown: anything newer stays, and the next event in a thread brings it back.
   \`plannotator inbox coordinator inbox handled i4101 i4105\`
   \`plannotator inbox coordinator inbox handled --kind finished --except i4107,i4120\`
+- \`inbox brief\`: when a group is too big to read yourself, give it to a subagent: run \`inbox brief\` with the filters and paste what it prints. The subagent reads the threads and answers in a few lines: what needs you, what needs the person, what can be marked handled. You never see the detail. Do it from about 10 items of a kind; below that, read them yourself.
+  \`plannotator inbox coordinator inbox brief --kind finished\`
 - Much is handled without you saying so: a question once it is answered, a failure once its agent runs again, and what you saw of a thread once you \`tell\` its agent something or mark it \`done\`.
+
+**Choosing what you hear of**
+
+You need none of this to start: the defaults work. Whatever you turn off is still kept and counted, and never wakes you.
+
+- \`inbox snooze <thread>...\`: put a thread away until something new happens in it. With \`--in 3h\` or \`--at 2026-12-04T09:00\` it also comes back by itself then. \`inbox unsnooze\` brings it back now.
+  \`plannotator inbox coordinator inbox snooze i4101 --in 3h\`
+- \`follow <thread>...\` and \`unfollow <thread>...\`: hear of a thread, or stop. You hear of every thread you coordinate already. Unfollowing one keeps it yours: use it when nothing there matters to you any more. You can follow a thread that is not yours too, on a linked computer as well: you read it, you cannot write there.
+  \`plannotator inbox coordinator unfollow msg_01QUILL\`
+- \`inbox silence\`: stop hearing of a kind or a project, everywhere. A thread you \`follow\` by name is still heard of when its project is silenced. \`inbox unsilence\` undoes it.
+  \`plannotator inbox coordinator inbox silence --kind silent\`
+- \`inbox every <dur>\`: how far apart your batches come, from 1m to 2h; \`inbox every auto\` gives the pace back to the Inbox.
+  \`plannotator inbox coordinator inbox every 15m\`
+- \`inbox settings\`: what you have chosen.
 
 **Your setup**
 
@@ -183,6 +199,8 @@ When you pass on what the person wants, quote their words. Beyond questions and 
 
 - \`remind\`: the Inbox wakes you later, with your note. \`--in 45m\`, \`--at 2026-12-04T09:00\`, \`--thread <t> --on <event>\`, or \`--thread <t> --quiet 3h\`.
   \`plannotator inbox coordinator remind --thread msg_01QUILL --on pr_merged --note "tell Charlie the links fix is out"\`
+- Waiting for several: repeat \`--thread\` with one \`--on\`. You are woken once, when all of them have come to it, with one line each; until then they do not wake you one by one. A failure or a question there still does.
+  \`plannotator inbox coordinator remind --thread msg_01QUILL --thread msg_01FERN --thread msg_01HARBOR --on finished --note "cut the release"\`
 - \`reminders\` lists them; \`forget <id>\` cancels one.
   \`plannotator inbox coordinator forget rem_9p4\`
 - \`wait\`: blocks until an event or a timeout, prints one JSON line, exits 0. For your own background job, never your main turn.
@@ -274,6 +292,15 @@ plannotator inbox coordinator agent <thread>
 plannotator inbox coordinator ask <key> [--from <message> --name <work>] [--state <open|in-progress|complete>] [--thread <thread>]... [--no-thread] [--details <text | ->]
 plannotator inbox coordinator ask <key> --remove
 plannotator inbox coordinator asks [<key>]
+plannotator inbox coordinator inbox [--kind <kind>] [--project <name>] [--text <words>] [--state new|seen|handled|snoozed|unfollowed] [--thread <thread>] [--after <id>]
+plannotator inbox coordinator inbox handled <id>... | (<filters> | --all) [--except <id>,<id>]
+plannotator inbox coordinator inbox brief [<filters>]
+plannotator inbox coordinator inbox snooze <thread>... [--in <dur> | --at <time>]
+plannotator inbox coordinator inbox unsnooze <thread>... | --all
+plannotator inbox coordinator inbox silence | unsilence --kind <kind>[,<kind>] | --project <name>
+plannotator inbox coordinator inbox every <dur> | auto
+plannotator inbox coordinator inbox settings
+plannotator inbox coordinator follow | unfollow <thread>...
 plannotator inbox coordinator usage
 plannotator inbox coordinator projects
 plannotator inbox coordinator instructions
@@ -295,7 +322,7 @@ plannotator inbox coordinator take-back <message>[/<key>]
 plannotator inbox coordinator point <thread>
 plannotator inbox coordinator open <thread | message | path>
 plannotator inbox coordinator pass start | done
-plannotator inbox coordinator remind (--in <dur> | --at <time> | --thread <t> --on <event> | --thread <t> --quiet <dur>) [--note <text>]
+plannotator inbox coordinator remind (--in <dur> | --at <time> | --thread <t>... --on <event> | --thread <t> --quiet <dur>) [--note <text>]
 plannotator inbox coordinator reminders
 plannotator inbox coordinator forget <reminder> | --all
 plannotator inbox coordinator wait (--thread <t> --on <event>[,<event>] | --any) [--timeout <dur>]
