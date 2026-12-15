@@ -252,7 +252,7 @@ for (const phone of [false, true]) {
         m.fake.configure({ hold: true, answer: paragraphs(3, 'Answer') });
         await body.evaluate((b) => (b.scrollTop = Math.round((b.scrollHeight - b.clientHeight) * 0.4)));
         await page.waitForTimeout(400);
-        const first = `How is the signing fix going? (${id})`;
+        const first = 'How is the signing fix going?';
         await send(pane, first, phone);
         await expect(pane.locator('.ib-pbody .ib-run[data-run="working"]').last()).toBeVisible({ timeout: 30_000 });
         await page.waitForTimeout(1200);
@@ -277,7 +277,7 @@ for (const phone of [false, true]) {
         expect(Math.abs((await body.evaluate((b) => b.scrollTop)) - reading), 'px moved under a person reading').toBeLessThanOrEqual(1);
 
         // A second message goes to the end again; a reply longer than the view stops at its first line.
-        const second = `And the changelog? (${id})`;
+        const second = 'And the changelog?';
         await send(pane, second, phone);
         await expect(pane.locator('article[data-author="person"]').last()).toContainText(second, { timeout: 30_000 });
         await expect(pane.locator('article[data-sending]')).toHaveCount(0, { timeout: 30_000 });
