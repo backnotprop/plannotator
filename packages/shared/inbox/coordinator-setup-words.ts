@@ -75,17 +75,21 @@ interface CoordinatorSetup {
   workers?: "all" | readonly { agent: string; computer: string }[];
   /** Only the providers that are still linked. Omitted with cloud agents off. */
   cloud?: InboxCoordinatorSettings["cloud"];
+  /** Its agent can start subagents that show in this chat (Claude Code, with the hidden switch `subagents` on). */
+  ownSubagents?: boolean;
 }
 
 /** Don't shorten the list: a worker omitted here would be indistinguishable from one the person unticked. */
-function workerLines({ workers, cloud }: CoordinatorSetup): string {
+function workerLines({ workers, cloud, ownSubagents }: CoordinatorSetup): string {
   const lines: string[] = [];
   if (workers === "all") lines.push("Use any ready worker on the person's computers.");
   else if (workers?.length) {
     const names = workers.map(({ agent, computer }) => `${named(agent)} on ${named(computer)}`);
     lines.push(`Use only these workers unless the person says otherwise. ${names.join(", ")}.`);
   } else if (workers) lines.push(cloud?.providers.includes("conductor") ? "No workers selected on the person's computers." : "No worker agents selected. Work in this chat.");
-  if (workers?.length || cloud?.providers.includes("conductor")) lines.push("Give each worker its own thread and keep the person posted here.");
+  if (workers?.length || cloud?.providers.includes("conductor")) lines.push(ownSubagents
+    ? "Give each worker you start its own thread, use a subagent of your own for work that can stay in your session, and keep the person posted here."
+    : "Give each worker its own thread and keep the person posted here.");
   if (workers && !workers.length && !cloud?.providers.includes("conductor")) return lines.join("\n");
   if (cloud?.providers.length) {
     const providers = cloud.providers.map((one) => one === "boat" ? "boat" : "Conductor");

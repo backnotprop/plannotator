@@ -22,9 +22,7 @@ const OWN_SUBAGENT_WORDS = resolveExperimental(loadConfig({ quiet: true }), "sub
   ? "\n- A subagent of your own (Claude Code only, with its Agent tool) is the other way to hand out work, as big or as long as you like. It shows under its name in this chat, with its steps, checklist and questions, and the person can write to it or stop it there. It runs inside your session: when your session ends it stops, and it goes on by itself if your session is back within 24 hours. Its report comes to you. Start it in the background, so you stay free for the person. Use `start` when the work needs a thread of its own, another agent or computer, or has to go on without you."
   : "";
 
-export const INBOX_COORDINATOR_HELP = `# The coordinator: a guide for the agent that is one
-
-This guide is for the agent whose chat the person made a coordinator in their Plannotator Inbox. If that is not you, read \`plannotator inbox coordinators --help\` instead: it has what any other agent can do. It adds to \`plannotator inbox --help\`; it does not replace it.
+const GUIDE = `This guide is for the agent whose chat the person made a coordinator in their Plannotator Inbox. If that is not you, read \`plannotator inbox coordinators --help\` instead: it has what any other agent can do. It adds to \`plannotator inbox --help\`; it does not replace it.
 
 ## What it is
 
@@ -371,4 +369,17 @@ plannotator inbox coordinator wait (--thread <t> --on <event>[,<event>] | --any)
 \`\`\`
 
 Every command takes \`--json\`; a thread and a goal have the same fields in every answer. \`plannotator inbox coordinators\` lists the person's other coordinators, and the reading commands take \`--of "<name>"\` to read one of them. Long lists (\`list\`, \`person\`, \`asks\`, \`agents\`) come a page at a time: counts and what matters most first, then the command for the next page. Their \`--json\` is the whole list, for a script: never print it at many threads. Durations: \`90s\`, \`45m\`, \`3h\`, \`2d\`. \`wait\`: timeout 1 m to 2 h; exit 3 when your chat is no longer a coordinator or your session has ended: stop that watch. Exit 4 when the Inbox restarted or did not answer: run the same \`wait\` again. All of your waits together return at most once a minute. Each watch (the same \`--thread\` and \`--on\`, or \`--any\`) gets every event it asks for once, in order: events in between come with its next return, unless an Inbox note already told you. A watch with no \`wait\` open for 2 minutes starts again from then.
+`;
+
+/**
+ * Claude Code shows only the start of an output this long and saves the rest to a file. A coordinator tried on
+ * 2026-12-15 read a third of it, said it had read the guide, and had never seen `start`. So the length and the end
+ * are named first.
+ */
+export const INBOX_COORDINATOR_HELP = `# The coordinator: a guide for the agent that is one
+
+This guide is ${GUIDE.trimEnd().split("\n").length + 6} lines long, about ${(Math.round(GUIDE.length / 1000) * 1000).toLocaleString("en-US")} characters, and its last line is "End of the coordinator's guide." If you see only part of it, your tool saved the rest to a file: read that file to its last line before you start.
+
+${GUIDE}
+End of the coordinator's guide.
 `;

@@ -7438,6 +7438,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       workers: selected ?? (c.welcome ? "all" : undefined),
       cloud: providers.length ? { providers: providers.filter((one) => !cloud || cloud.providers.includes(one)), rule: cloud?.rule ?? "" } : undefined,
       instructions: c.instructions?.text,
+      ownSubagents: subagentsOn() && store.threadOwner(c.thread_id)?.host === "claude-code",
     });
   };
   // Whose agent a thread is, for its coordinator: never whoever wrote last there.

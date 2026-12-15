@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { parseCoordinatorCommand, runInboxCoordinatorCommand } from "./inbox-coordinator-command";
+import { INBOX_COORDINATOR_HELP } from "./inbox-coordinator-help";
 
 describe("parse", () => {
   test("an ask takes a stable key, a source on creation and the three request states", () => {
@@ -371,6 +372,14 @@ describe("run", () => {
     expect(await runInboxCoordinatorCommand(["coordinators", "--help"], help.deps)).toBe(0);
     expect(help.out[0]).not.toContain("This guide is for the agent whose chat the person made a coordinator");
   });
+});
+
+test("the guide's first words name its real length and last line, so an agent shown a part knows there is more", () => {
+  const lines = INBOX_COORDINATOR_HELP.trimEnd().split("\n");
+  const said = lines[2]!.match(/is (\d+) lines long, about ([\d,]+) characters, and its last line is "(.+?)" If/)!;
+  expect(Number(said[1])).toBe(lines.length);
+  expect(Math.abs(Number(said[2]!.replace(/,/g, "")) - INBOX_COORDINATOR_HELP.length)).toBeLessThan(1_500);
+  expect(lines.at(-1)).toBe(said[3]!);
 });
 
 test("the help names a coordinator's own subagents only while the hidden switch is on", () => {
