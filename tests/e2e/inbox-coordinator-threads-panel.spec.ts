@@ -252,13 +252,21 @@ async function asksReadAsRows(page: Page): Promise<void> {
   if (!wasOpen) await fold.click();
   const rowHeight = Math.round((await row(page, done[0]!).boundingBox())!.height);
   if (!wasOpen) await fold.click();
+  const hovers = await page.evaluate(() => matchMedia('(hover: hover)').matches);
   for (const [key, name] of listed) {
     const ask = page.locator(`[data-co-ask="${key}"]`);
-    await expect(ask).toHaveAttribute('title', name);
+    // Its whole name, in the product's tooltip and no native one; none opens on a touch screen.
+    await expect(ask).not.toHaveAttribute('title');
+    if (hovers) {
+      await ask.hover();
+      await expect(page.locator('[data-co-asktip]').filter({ hasText: name })).toBeVisible();
+    }
     expect(Math.round((await ask.boundingBox())!.height)).toBe(rowHeight);
     // No state word on screen (a screen reader still hears it, in `.ib-sr`).
     expect(await ask.evaluate((el) => [...el.children].filter((c) => !c.classList.contains('ib-sr')).map((c) => c.textContent).join(''))).toBe(name);
   }
+  if (hovers) await page.mouse.move(1, 1);
+  await expect(page.locator('[data-co-asktip]')).toHaveCount(0);
   // The long one is cut on its line, not wrapped.
   const name = page.locator('[data-co-ask="reply-box"] .ib-co-askrow-name');
   expect(await name.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
