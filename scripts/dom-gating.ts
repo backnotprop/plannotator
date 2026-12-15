@@ -31,16 +31,6 @@ export function isDomGated(source: string): boolean {
   return /DOM_TESTS/.test(source);
 }
 
-/** The line scripts/dom-free-load.ts prints its result on, as JSON after the mark. */
-export const DOM_FREE_LOAD_MARK = 'dom-free-load: ';
-export interface DomFreeLoad {
-  /** Modules imported; 0 means the check looked at nothing. */
-  modules: number;
-  hadDom: boolean;
-  /** `<test file>: <import> -> <error>`, sorted. */
-  failures: string[];
-}
-
 /** The paths in the DOM list, comment lines left out. */
 export function domListFiles(): string[] {
   return readFileSync(join(repoRoot, DOM_LIST), 'utf8')

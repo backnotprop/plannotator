@@ -16,7 +16,12 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
-import { DOM_FREE_LOAD_MARK, DOM_GATE_SELF, type DomFreeLoad, domListFiles, isDomGated, ownProcessDomStepFiles } from './dom-gating';
+import { DOM_GATE_SELF, domListFiles, isDomGated, ownProcessDomStepFiles } from './dom-gating';
+// Type only: importing the file itself would register its test in this one.
+import type { DomFreeLoad } from './dom-free-load';
+
+/** scripts/dom-free-load.ts prints its result on one line: this mark, then the JSON. */
+const DOM_FREE_LOAD_MARK = 'dom-free-load: ';
 
 const repoRoot = resolve(import.meta.dir, '..');
 /** Where test files live. `legacy/` is reference-only and is not run. */

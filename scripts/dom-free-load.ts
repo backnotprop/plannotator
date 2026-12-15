@@ -11,7 +11,17 @@
 import { test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
-import { DOM_FREE_LOAD_MARK, type DomFreeLoad, domListFiles } from './dom-gating';
+import { domListFiles } from './dom-gating';
+
+/** The result, printed as one line: this mark, then the JSON. */
+export interface DomFreeLoad {
+  /** Modules imported; 0 means the check looked at nothing. */
+  modules: number;
+  hadDom: boolean;
+  /** `<test file>: <import> -> <error>`, sorted. */
+  failures: string[];
+}
+const DOM_FREE_LOAD_MARK = 'dom-free-load: ';
 
 const repoRoot = resolve(import.meta.dir, '..');
 const TEST_FILE = /\.test\.[cm]?[jt]sx?$/;
