@@ -215,8 +215,8 @@ test("2. Made a coordinator on Laptop: Studio's window folds its workers under i
   const list = page.locator('[data-coordinator-list]').first();
   await expect(list.locator(`[data-co-row="${workers[0]}"] .ib-co-askn`)).toHaveText('1', { timeout: 30_000 });
   await list.locator('[data-co-ask="changelog"]').hover();
-  await expect(list.locator(`[data-co-row="${workers[0]}"]`)).toHaveAttribute('data-co-linked', 'true');
-  await expect(list.locator(`[data-co-row="${workers[1]}"]`).locator('xpath=..')).toHaveCSS('opacity', '0.45');
+  await expect(list.locator(`[data-co-row="${workers[0]}"]`)).toHaveAttribute('data-co-linked', '');
+  await expect(list.locator(`[data-co-row="${workers[1]}"]`)).toHaveCSS('opacity', '0.45');
   await page.screenshot({ path: join(shots, '02b-laptop-asks-linked-in-studio.png') });
   await page.goto(studio.url);
   // A reload draws the same.

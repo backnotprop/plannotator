@@ -4,9 +4,10 @@ import { HostMark, Icon } from '../icons';
 import { shortTime } from '../format';
 import { rowTimeIso } from '../rowDelivery';
 import { titleOf } from '../components/rowParts';
-import { CoordinatorAsks, type AskWorkers } from './CoordinatorAsks';
+import { useAskLinks } from './askLinks';
+import { CoordinatorAsks } from './CoordinatorAsks';
 import { CoordinatorMark, GROUP_WORDS } from './CoordinatorMark';
-import { coordinatorFocus, linkHandlers, useLinkedByAsk, useLinkingMarks, POINT_FRESH_MS, POINT_SHOWN_MS, useCoordinatorMarks } from './coordinatorFocus';
+import { coordinatorFocus, linkHandlers, POINT_FRESH_MS, POINT_SHOWN_MS, useCoordinatorMarks } from './coordinatorFocus';
 import { heldEntries, type CoordinatorLine, type CoordinatorLines } from './useCoordinatorLines';
 import { CoordinatorPeek, OpenThread } from './CoordinatorPeek';
 
@@ -26,7 +27,6 @@ interface PeekProps {
 
 function Row({ line, onOpen, history, peekOpen, onPeek, asks }: { line: CoordinatorLine; onOpen: (thread: string) => void; asks: number } & PeekProps) {
   const marks = useCoordinatorMarks(line.id);
-  const linked = useLinkedByAsk(line.id);
   const status = line.entry.status_line?.text ?? null;
   const second = line.place.group === 'needs_you' || line.place.group === 'stuck' ? line.place.why : null;
   const reason = second !== status ? second : null;
@@ -53,7 +53,6 @@ function Row({ line, onOpen, history, peekOpen, onPeek, asks }: { line: Coordina
         className="ib-co-row"
         data-co-row={line.id}
         data-co-group={line.place.group}
-        data-co-linked={linked || undefined}
         title={lineTip(line)}
         aria-expanded={peekOpen}
         aria-controls={peekOpen ? peekId : undefined}
@@ -166,8 +165,7 @@ export function CoordinatorList({ coordinator, lines, onOpen, onJumpToAsk, histo
     for (const ask of asks) for (const thread of ask.threads ?? []) counts.set(thread, (counts.get(thread) ?? 0) + 1);
     return counts;
   }, [asks]);
-  const workers: AskWorkers = useMemo(() => new Map(lines.lines.map((l) => [l.id, { host: l.thread.agent?.host ?? null, title: titleOf(l.row) }])), [lines.lines]);
-  useLinkingMarks(root, asks);
+  useAskLinks(root, asks);
   return (
     <aside ref={root} className="ib-co-side" aria-label="Threads" data-coordinator-list="">
       <div className="ib-co-sidehead">
@@ -188,7 +186,7 @@ export function CoordinatorList({ coordinator, lines, onOpen, onJumpToAsk, histo
             ))}
           </WorkerGroup>
         ))}
-        {onJumpToAsk && asks.length > 0 && <CoordinatorAsks asks={asks} workers={workers} onJump={onJumpToAsk} />}
+        {onJumpToAsk && asks.length > 0 && <CoordinatorAsks asks={asks} threads={lines.byId} onJump={onJumpToAsk} />}
       </div>
     </aside>
   );

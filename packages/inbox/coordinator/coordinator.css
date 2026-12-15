@@ -81,9 +81,9 @@
 :is(.ib-co-row, .ib-co-askrow)[data-co-linked] { background: color-mix(in oklch, var(--primary) 9%, transparent); }
 .ib-co-row:is(:hover, [data-co-hover]) .ib-co-askn { color: var(--primary-foreground); background: var(--primary); }
 .ib-co-side[data-co-thread-links] .ib-co-askrow:not([data-co-linked]),
-.ib-co-side[data-co-ask-links] .ib-co-li:not(:has(> .ib-co-row[data-co-linked])) { opacity: 0.45; }
+.ib-co-side[data-co-ask-links] .ib-co-row:not([data-co-linked]) { opacity: 0.45; }
 @media (prefers-reduced-motion: no-preference) {
-  .ib-co-askrow, .ib-co-li { transition: opacity 120ms ease-out; }
+  .ib-co-askrow, .ib-co-side .ib-co-row { transition: opacity 120ms ease-out; }
 }
 
 /* During an ask jump, highlight the person's words inside the message, leaving the header quiet. */

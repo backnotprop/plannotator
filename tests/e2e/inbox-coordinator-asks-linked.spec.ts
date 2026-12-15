@@ -104,13 +104,13 @@ test('asks and threads linked: counts on the workers, the agent on each ask, and
 
   await ask('drag').hover();
   await expect.poll(lit).toEqual([panel.thread_id]);
-  await expect(row(reply.thread_id).locator('xpath=..')).toHaveCSS('opacity', '0.45');
+  await expect(row(reply.thread_id)).toHaveCSS('opacity', '0.45');
   await shoot(page, 'desktop-3-ask-hovered');
 
   // An ask answered in the chat links nothing, and nothing steps back.
   await ask('icon').hover();
   await expect.poll(lit).toEqual([]);
-  await expect(row(reply.thread_id).locator('xpath=..')).toHaveCSS('opacity', '1');
+  await expect(row(reply.thread_id)).toHaveCSS('opacity', '1');
 
   // On a phone, a tap on a worker (its details open) lights its asks.
   const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, colorScheme: 'light' });
