@@ -436,3 +436,13 @@ Tests: `packages/server/inbox-launch-windows.test.ts` (the pure rules everywhere
 - A turn that ends in an error: `packages/server/inbox-launch-turn-error.test.ts` (one note, an Inbox restart included; only a launched session read; cleared by the next good turn; the 300-character rule; Try again sends the message again; the transcript reader), and the e2e journey's step 10, with the fake `claude`'s `apiError`.
 - Unit: `packages/core/inbox-run-line.test.ts`, `packages/server/inbox-launch-env.test.ts` (the switches a launch keeps), `packages/server/inbox-launched-wake.test.ts` (which wake is launched, and its lines per agent and folder), `apps/hook/hooks/mod/inbox-launched-reminder.test.ts` (the reminder on a launched Claude Code session's first wake), `packages/server/inbox-launch-claude.test.ts`, the launch block of `packages/inbox/composeModel.test.ts`.
 - Real CLI (manual, never in CI): `scripts/launch-smoke/`. It runs real `claude` sessions in a scratch folder against a test Inbox on its own data dir; read its header before running it.
+
+### Agents on boat: the process underneath
+
+The bar (the owner, 2026-12-15): a boat agent's thread is an ordinary thread, and the boat icon is the only difference. So the thread, its launch and its records stay on the Inbox's own computer, and only the agent's process runs on a boat machine. Nothing starts one yet; the launch hosts use these next.
+
+- `packages/server/inbox-boat-process.ts`: a process on a machine, used like a local child (`write`, output as it comes, `stop`, its exit). It is boat's detached command, so it outlives this Inbox: `attachBoatProcess` goes on from its kept `ref` at the same byte. Its input is a file on the machine that it reads as it grows; each write is numbered and taken once, so one sent again after a lost answer is not doubled.
+- `packages/server/inbox-boat-streams.ts`: the open output streams, over HTTP/2 and never `fetch`. Bun holds every fetch past 256 open ones in a process, so 256 working agents would stop the whole Inbox. 100 streams share a connection; one timer, only while something is open, drops a stream that went silent.
+- `packages/server/inbox-boat-fleet.ts`: one machine per agent, on the person's linked account with boat's default environment. boat puts it to sleep by itself: two hours while its agent works (one timer renews all), ten minutes once it is idle. Starts go eight at a time and all wait as long as a 429 asks. An idle agent costs no stream, timer or request.
+
+Tests: `packages/server/inbox-boat-process.test.ts`, over `tests/helpers/fake-boat.ts` (commands really run, in a folder per machine; streams over real HTTP/2), 1,000 at once among them.
