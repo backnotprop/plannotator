@@ -249,6 +249,22 @@ test.skipIf(!hasDom)('every mark has a life of its own: an idle agent gestures b
   }
 });
 
+test.skipIf(!hasDom)('Pi keeps its rocking body and three moving blocks without animating opacity or changing transform lists mid-loop', () => {
+  motion.agentMotionOptions.fidgets = false;
+  const [pi] = handSidebar(['pi']) as [HTMLElement];
+  const tracks = loops(pi);
+  expect(tracks.length).toBe(4);
+  for (const track of tracks) {
+    const body = track.target.getAttribute('data-p') === 'body';
+    const transforms = track.frames.map((frame) => String(frame.transform));
+    expect(new Set(transforms).size).toBeGreaterThan(10);
+    // The engine interpolates matching functions directly. A different list at a zero crossing can switch it to matrices.
+    const functions = transforms.map((value) => value.match(/[a-z]+(?=\()/gi)?.join(' '));
+    expect([...new Set(functions)]).toEqual([body ? 'rotate' : 'translate']);
+    expect(track.frames.some((frame) => frame.opacity !== undefined)).toBe(false);
+  }
+});
+
 test.skipIf(!hasDom)('the pointer in the sidebar: each mark leans toward it within the small bound, at its own pace, and its eyes look too', async () => {
   motion.agentMotionOptions.fidgets = false;
   // Slow enough that a busy machine still sees them on the way.
