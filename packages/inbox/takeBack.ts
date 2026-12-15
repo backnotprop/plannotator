@@ -83,26 +83,30 @@ export function useTakeBack(host: {
   const setLine = useCallback((next: SetStateAction<string | null>) => setState((s) => (s ? { ...s, line: typeof next === 'function' ? next(s.line) : next } : s)), []);
   const held = useHeldWrite(setLine, host.scope);
   /** `from`: the box's words when Take back was pressed, for one that landed late (the box may hold more by now). */
-  const took = async (id: string, name: string, answer: Awaited<ReturnType<typeof inboxApi.takeBack>>, from: string | null = null) => {
+  const took = async (id: string, name: string, answer: Awaited<ReturnType<typeof inboxApi.takeBack>>, from: string, heldWrite = true) => {
     if (answer.compose) {
       setState(null);
       host.compose(answer.compose);
       return;
     }
     const draft = (await host.reload()) ?? answer.draft;
-    if (draft) host.fill(from === null ? draft : { ...draft, body: lateTakenBack(draft.body, from, host.typed?.() ?? '') }, from !== null);
+    const typed = host.typed?.() ?? '';
+    const late = heldWrite || typed !== from;
+    if (draft) host.fill(late ? { ...draft, body: lateTakenBack(draft.body, from, typed) } : draft, late);
     setState({ id, busy: false, line: null, note: `Taken back. ${name} never got it. Send it again when it's ready.` });
     await host.changed();
   };
   const take = async (id: string, name: string) => {
+    const from = host.typed?.() ?? '';
     setState({ id, busy: true, line: null, note: null });
     if (!(await host.settle())) {
       setState({ id, busy: false, line: 'Your reply is still saving. Try again in a moment.', note: null });
       return;
     }
-    const from = host.typed?.() ?? '';
     try {
-      await took(id, name, await inboxApi.takeBack(id));
+      const answer = await inboxApi.takeBack(id);
+      // An online response can also arrive after typing has resumed.
+      await took(id, name, answer, from, false);
     } catch (error) {
       // Held for the thread's linked computer: nothing failed, and Take back stays busy (a second press would send it
       // again); once it confirms, taken back as above. Refused there: its words, and Take back again.

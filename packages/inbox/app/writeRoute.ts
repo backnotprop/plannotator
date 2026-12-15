@@ -1,5 +1,8 @@
 /** The route written back to the address, as a new history entry or in place. */
 
+import { isCoordinatorChat } from '../coordinator/coordinatorStore';
+import { clearPhoneTabs, paneChange, phoneTabs, withoutFile } from '../coordinator/paneHistory';
+import { isPhone } from '../phone';
 import { systemHashOf } from '../system/route';
 import { localHashOf } from '../pulls/localRoute';
 import { sheetLayoutHash } from '../prs/tableModel';
@@ -17,7 +20,7 @@ import { onSpacesPath, spacesHashOfPath, spacesPathOf } from '../spaces/spacesPa
 /** The route's hash, `#thread=…` (empty for the list at rest). */
 export function hashOf(route: Route): string {
   let hash = '';
-  if (route.page === 'settings') hash = settingsHash({ section: route.section ?? null, pair: route.pair });
+  if (route.page === 'settings') hash = settingsHash(route);
   else if (route.page === 'whats-new') hash = new URLSearchParams({ 'whats-new': route.version ?? '' }).toString();
   else if (route.page === 'drafts') hash = 'drafts';
   else if (route.page === 'accounts') hash = 'accounts';
@@ -122,15 +125,24 @@ export function writeRoute(route: Route, options: { replace?: boolean; fullMark?
   const moves = spaces ? window.location.hash !== '' || window.location.pathname !== spacesPathOf(route.space) : onSpacesPath();
   // Leaving the tour takes the tour's own entry, whatever leads out of it (a sidebar row, a search result, a link),
   // so the browser's Back never reopens #tour=N.
-  const leavingTour = readRoute().page === 'tour' && route.page !== 'tour';
+  const from = readRoute();
+  const leavingTour = from.page === 'tour' && route.page !== 'tour';
   // `fullMark`: the entry's full-screen mark (fullScreenOrigin.ts). Absent: a replace keeps the one on screen, a push sets none.
-  const mark = options.fullMark;
-  if (options.replace || leavingTour) {
-    const state = mark === undefined ? window.history.state : withFullMark(window.history.state, mark);
+  const chat = from.thread && isCoordinatorChat(from.thread) ? from.thread : null;
+  const change = chat && paneChange(from, route, isPhone(), !!phoneTabs(chat));
+  const mark = change && !route.file ? null : options.fullMark;
+  if (change === 'replace' || (!change && options.replace) || leavingTour) {
+    const previous = change && (route.file || route.ref) ? clearPhoneTabs(window.history.state) : window.history.state;
+    const state = mark === undefined ? previous : withFullMark(previous, mark);
     if (hash !== currentHash() || moves || state !== window.history.state) window.history.replaceState(state, '', next);
   } else if (moves && hash === currentHash()) {
     window.history.replaceState(window.history.state, '', next);
   } else {
+    // The coordinator remembers its own tabs. An older history entry must
+    // never reopen a file the person has since closed.
+    if (chat && (from.file || from.ref) && !isPhone() && route.thread !== chat) {
+      window.history.replaceState(withFullMark(window.history.state, null), '', hashOf(withoutFile(from)));
+    }
     // Each entry remembers the one it was opened from, so a phone's way back can be the browser's own Back (closeTo).
     pushScreen(hash, currentHash(), next, window.history, { ...wallMarkFor(route), ...(mark ? withFullMark(null, mark) : {}) });
   }

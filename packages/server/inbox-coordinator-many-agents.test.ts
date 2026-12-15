@@ -113,14 +113,14 @@ test("past the list's cap, a coordinator is still woken when its worker asks the
   expect(group.total).toBe(INBOX_AGENTS_LISTED_MAX + 7);
   expect(group.agents.some((agent) => agent.session === COORDINATOR)).toBe(false);
 
-  w.say(WORKER, "Two ways.\n\n:::question\nRound half up?\n\n- [ ] Yes\n- [ ] No\n:::", w.worker.id);
+  w.say(WORKER, "Two ways.\n\n:::question\nRound half up?\n\n- [ ] Yes\n- [ ] No\n\nStopped: nothing else is left to do\n:::", w.worker.id);
   let told: Command[] = [];
   for (let i = 0; i < 200 && told.length === 0; i++) {
     told = await w.take(COORDINATOR);
     if (told.length === 0) await Bun.sleep(10);
   }
   expect(told).toHaveLength(1);
-  expect(told[0]!.body).toContain(w.worker.id);
+  expect(told[0]!.body).toContain('asks "Round half up?" Waits on you.');
 });
 
 test("past the list's cap, a running worker reads as it does below it", async () => {
@@ -137,6 +137,8 @@ test("past the list's cap, the window's read for the coordinator's screen has th
   const group = await w.listed();
   expect(group.agents).toHaveLength(INBOX_AGENTS_LISTED_MAX);
   expect(group.past_cap?.map((agent) => [agent.session, agent.state]).sort()).toEqual([[COORDINATOR, "idle"], [WORKER, "idle"]]);
+  // What it runs in, for the Threads panel's tooltip: this computer's own window has it too, past the cap as well.
+  expect(group.past_cap?.find((agent) => agent.session === WORKER)?.runs_in).toEqual({ in: "rex" });
   // Its worker's pane waits on a prompt: it reads so past the cap too.
   w.rex.setStatus(w.pane.block, [{ state: "blocked", kind: "permission", app: "claude" }]);
   const worker = async () => (await w.listed()).past_cap?.find((agent) => agent.session === WORKER);
@@ -144,5 +146,7 @@ test("past the list's cap, the window's read for the coordinator's screen has th
   expect(await worker()).toMatchObject({ state: "waiting", rex_mark: { state: "blocked", kind: "permission" } });
   // The switch off: as before.
   process.env.PLANNOTATOR_EXPERIMENTAL = "";
-  expect((await w.listed()).past_cap).toBeUndefined();
+  const off = await w.listed();
+  expect(off.past_cap).toBeUndefined();
+  expect(off.agents.some((agent) => agent.runs_in)).toBe(false);
 });

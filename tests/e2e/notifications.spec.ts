@@ -440,8 +440,10 @@ test('an Inbox restart forgets the windows; the open tab reconnects and reports 
   await page.goto(url);
 });
 
-test('with permission, a Stopped thread raises exactly one notification with the subject', async () => {
+test('with Decision mode off, a Stopped thread raises exactly one notification with the subject', async () => {
   const { page } = world;
+  // Exercise the thread and burst fallback (including the desktop click signal) until the queue test below.
+  expect((await page.request.post(`${world.url}api/inbox/settings`, { data: { decision_mode: { on: false } } })).ok()).toBe(true);
   await page.goto(world.url);
   await expect(page.locator('.ib-lbody [data-thread-id]').first()).toBeVisible();
   await setFront(false, false);
@@ -778,6 +780,30 @@ test('a fresh load of an address that kept its click= opens that screen and drop
   // `#settings` alone is General on a desktop, so only another section shows the value was read past.
   await loaded('#settings/about', 'about');
   await fresh.close();
+});
+
+test('Decision mode on: one banner follows the queue across projects and opens the global sitting', async () => {
+  const { page } = world;
+  expect((await page.request.post(`${world.url}api/inbox/settings`, { data: { decision_mode: { on: true } } })).ok()).toBe(true);
+  await page.goto(world.url);
+  const count = page.locator('[data-decide-nav]');
+  await expect(count).toBeVisible();
+  const before = Number((await count.innerText()).trim());
+  expect(before).toBeGreaterThan(0);
+  await setFront(false, false);
+  const baseline = (await calls()).length;
+  const codex = await agent('Codex', 'codex');
+  for (const [i, project] of [world.docs, world.billing].entries()) {
+    await codex.send({ project_path: project, body: question('Publish the migration guide for ' + i + '?') });
+    await expect.poll(async () => (await calls()).length).toBe(baseline + i + 1);
+    await expect(count).toContainText(String(before + i + 1));
+    const current = (await calls()).at(-1)!;
+    expect(current.title.startsWith(`${before + i + 1} `)).toBe(true);
+    expect(current.tag).toBe('plannotator-inbox-decisions');
+  }
+  const addresses = await addressesDuring(async () => void (await clickLast()));
+  expect(addresses.some(hash => hash.includes('click='))).toBe(true);
+  await expect(page.locator('[data-decision-queue]')).toBeVisible();
 });
 
 test('no page errors along the way', () => {

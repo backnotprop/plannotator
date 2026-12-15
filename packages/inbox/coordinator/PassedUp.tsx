@@ -2,19 +2,25 @@
  * A passed-up question or plan, drawn with the worker's own card in the coordinator's chat. Its answer is the person's
  * reply in the worker's thread carrying only this item, never the thread's other drafts.
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { inboxPlanStates, parseInboxPlanBlock } from '@plannotator/core/inbox-actions';
 import { isInboxNote, type InboxMessageWire, type InboxQuestion, type InboxThread } from '@plannotator/core/inbox-types';
-import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { newUuid } from '@plannotator/ui/utils/uuid';
 import { passedUpNow, questionParts } from '../../shared/inbox/coordinator-pass-up';
 import { inboxApi, type ThreadModel } from '../api';
+import { linkedMachineFacts } from '../inboxUrl';
+import { INBOX_PERMISSION_FULL } from '@plannotator/core/inbox-permission';
 import { agentName, whenTime } from '../format';
 import { HostMark } from '../icons';
 import { titleOf } from '../components/rowParts';
 import { useInboxQueryClient } from '../data/client';
 import { putThread, readThread } from '../data/queries/thread';
+import { readWithRetries } from '../decisions/readRetry';
 import { useSittingThread } from '../decisions/sittingThread';
+import { PermissionCard } from '../components/PermissionCard';
+import { optionSetAddress, optionSetId } from '../optionSets';
+import { WorkerLinks } from './workerLinks';
+import { usePassedUpAnswersHere } from './passedUpAnswers';
 import { answerWords } from '../decisions/model';
 import { MessageBody } from '../parts/MessageBody/MessageBody';
 import { PlanCard } from '../plan/PlanCard';
@@ -25,23 +31,31 @@ import { PASSED_UP_READ_MS as READ_MS, type PassedUpItem } from './passedUpItems
 
 type Open = (thread: string) => void;
 
-/** Read again when its row moves: it may have been answered in the thread. */
-function useWorkerThread(threadId: string, lastAt: string | null) {
+/**
+ * The worker's thread, whose own card is drawn. Read again when the Inbox says the item stands somewhere else than this
+ * copy has it (answered in the thread, on another device, by the coordinator); from an older linked computer, which
+ * does not say, when the thread's row moves.
+ */
+function useWorkerThread(item: PassedUpItem, lastAt: string | null) {
   const client = useInboxQueryClient();
+  const threadId = item.thread_id;
   const sitting = useSittingThread(threadId);
-  const first = useRef(true);
+  const thread = sitting.held?.thread ?? null;
+  const moved = item.now ? `${item.now.state} ${item.now.revision ?? ''}` : (lastAt ?? '');
+  const first = useRef(moved);
+  const now = thread && item.now ? passedUpNow(item, thread) : null;
+  const parts = item.kind === 'question' ? questionParts(item.id) : null;
+  const q = parts ? thread?.messages.find((m) => m.id === parts.message)?.questions?.find((x) => x.key === parts.key) : undefined;
+  // A Send leaves the revision a pick made, so the state is compared too; a copy newer than what was said is left alone.
+  const saving = usePassedUpAnswersHere().saving(item.id);
+  const behind = saving ? false : item.now
+    ? !!now && (q && item.now.revision !== undefined && q.revision !== item.now.revision ? q.revision < item.now.revision : now.state !== item.now.state)
+    : first.current !== moved;
   useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
-    }
-    const controller = new AbortController();
-    readThread(threadId, READ_MS, controller.signal).then(
-      (model) => !controller.signal.aborted && putThread(client, threadId, model),
-      () => {},
-    );
-    return () => controller.abort();
-  }, [client, threadId, lastAt]);
+    first.current = moved;
+    if (!behind) return;
+    return readWithRetries(() => readThread(threadId, READ_MS), { onRead: (model) => putThread(client, threadId, model), onFailed: () => {} }, { tries: 3, waitMs: 1_500 });
+  }, [client, threadId, moved, behind]);
   return { ...sitting, client };
 }
 
@@ -71,7 +85,7 @@ function Who({ message, item, line, onOpen }: { message: InboxMessageWire; item:
   const threadName = line ? titleOf(line.row) : null;
   return (
     <div className="ib-co-pu-who">
-      <HostMark host={author.kind === 'agent' ? author.host : null} />
+      <HostMark host={author.kind === 'agent' ? author.host : null} agent={author.kind === 'agent' ? author.session : null} />
       <span dir="auto">
         {item.kind === 'plan' ? `${name}’s plan in ` : `${name} asks in `}
         <button type="button" className="ib-co-link" dir="auto" onClick={() => onOpen(item.thread_id)} {...linkHandlers(item.thread_id)}>
@@ -82,10 +96,11 @@ function Who({ message, item, line, onOpen }: { message: InboxMessageWire; item:
   );
 }
 
-function Folded({ message, item, answer, at, onOpen, foldRef }: { message: InboxMessageWire; item: PassedUpItem; answer: string; at: string | null; onOpen: Open; foldRef: { current: HTMLButtonElement | null } }) {
-  return (
+function Folded({ message, item, answer, at, skipped, onUndo, onOpen, foldRef }: { message: InboxMessageWire; item: PassedUpItem; answer: string; at: string | null; skipped: InboxQuestion | null; onUndo: () => void; onOpen: Open; foldRef: { current: HTMLButtonElement | null } }) {
+  const here = usePassedUpAnswersHere();
+  const fold = (
     <button type="button" ref={foldRef} className="ib-co-pu-fold" data-co-passed-up-fold={item.id} onClick={() => onOpen(item.thread_id)} {...linkHandlers(item.thread_id)}>
-      <HostMark host={message.author.kind === 'agent' ? message.author.host : null} />
+      <HostMark host={message.author.kind === 'agent' ? message.author.host : null} agent={message.author.kind === 'agent' ? message.author.session : null} />
       <span className="ib-co-pu-q" dir="auto">
         {item.prompt}
       </span>
@@ -98,49 +113,64 @@ function Folded({ message, item, answer, at, onOpen, foldRef }: { message: Inbox
       </span>
     </button>
   );
+  if (!skipped) return fold;
+  return (
+    <div className="ib-co-pu-skipped">
+      {fold}
+      <button type="button" className="ib-co-link" data-co-passed-up-undo="" onClick={() => (onUndo(), here.reopen(skipped))}>
+        Undo
+      </button>
+    </div>
+  );
 }
 
-function QuestionCard({ message, q, thread, line, onSent }: { message: InboxMessageWire; q: InboxQuestion; thread: InboxThread; line: CoordinatorLine | null; onSent: (read: ThreadModel | null) => void }) {
-  // Picks stay local until Send: a saved draft would go with the thread's next Send.
-  const [answer, setAnswer] = useState<QuestionAnswer | null>(q.state === 'picked' ? q.answer : null);
+function QuestionCard({ message, q, thread, line, onSent }: { message: InboxMessageWire; q: InboxQuestion; thread: InboxThread; line: CoordinatorLine | null; onSent: () => void }) {
+  // Saved on the worker's question as it is made: a reload keeps it, another device shows it, and any Send takes it.
+  const here = usePassedUpAnswersHere();
+  const openWorker = useContext(WorkerLinks);
+  const id = `${message.id}/${q.key}`;
+  const answer = here.answerOf(id, q);
   const [sendState, setSendState] = useState<'idle' | 'sending' | 'failed'>('idle');
-  const sending = sendState === 'sending';
+  const sending = sendState === 'sending' || here.sending;
+  const away = here.sentAway(id);
+  const waits = here.lineOf(id);
   const answers = useMemo(() => new Map(answer ? [[q.key, answer]] : []), [answer, q.key]);
-  // One key per picked answer, so pressing Send again after a lost response replays the Send that landed.
-  const key = useMemo(() => newUuid(), [answer]);
   const send = async () => {
-    if (!answer || sending) return;
+    if (!answer || sending || away) return;
+    onSent();
     setSendState('sending');
-    try {
-      const result = await inboxApi.reply(message.id, { idempotency_key: key, words: '', questions: [{ key: q.key, revision: q.revision, answer }], with_thread: true });
-      setSendState('idle');
-      onSent(result.thread_read ?? null);
-    } catch {
-      setSendState('failed');
-      // The Send may have landed with only its response lost: read the thread again, and it folds if it did.
-      onSent(null);
-    }
+    const left = await here.send(q).then((sent) => sent.left, () => 1);
+    setSendState(left > 0 ? 'failed' : 'idle');
   };
   const agent = agentName(message.author);
   return (
-    <div className="ib-co-pu-card" data-co-passed-up-question={`${message.id}/${q.key}`}>
+    <div className="ib-co-pu-card" data-co-passed-up-question={id}>
       <MessageBody
         message={message}
         onlyQuestion={q.key}
         projectRoot={thread.project.root}
         repo={thread.project.repo ?? null}
-        readOnly={sending}
+        readOnly={sending || away}
         answers={answers}
-        onPick={(key, next) => key === q.key && setAnswer(next)}
+        onPick={(key, next) => {
+          if (key !== q.key) return;
+          // Skip folds the card at the press: focus goes to its line.
+          if (next?.skipped) onSent();
+          here.change(q, next);
+        }}
         footerFor={() => null}
+        onOpenOptionSet={openWorker ? (key, image, choice) => openWorker({
+          id: thread.thread_id, fileName: image.name,
+          file: { id: image.id, version: 'current', focus: null, view: 'side', set: optionSetAddress({ id: optionSetId(message.id, key) }, choice) },
+        }) : undefined}
         onOpenAttachment={() => {}}
       />
       <div className="ib-co-pu-foot">
-        <button type="button" className="ib-btn ib-pri" disabled={!answer || sending} onClick={() => void send()} data-co-passed-up-send="">
+        <button type="button" className="ib-btn ib-pri" disabled={!answer || sending || away} onClick={() => void send()} data-co-passed-up-send="">
           Send
         </button>
         <span className="ib-co-pu-to" dir="auto">
-          {sendState === 'failed' ? 'Couldn’t send. Try again.' : `Goes to ${agent}${line ? ` in ${titleOf(line.row)}` : ''}`}
+          {waits ?? (sendState === 'failed' ? 'Couldn’t send. Try again.' : `Goes to ${agent}${line ? ` in ${titleOf(line.row)}` : ''}`)}
         </span>
       </div>
     </div>
@@ -185,7 +215,7 @@ type View =
   | { kind: 'failed' }
   | { kind: 'gone' }
   | { kind: 'waiting'; thread: InboxThread; message: InboxMessageWire; q: InboxQuestion | null }
-  | { kind: 'folded'; message: InboxMessageWire; answer: string; at: string | null };
+  | { kind: 'folded'; message: InboxMessageWire; answer: string; at: string | null; /** Skipped on its card, its agent not told: Undo opens it again. */ skipped: InboxQuestion | null };
 
 function viewOf(item: PassedUpItem, thread: InboxThread | null, failed: boolean): View {
   if (!thread) return failed ? { kind: 'failed' } : { kind: 'loading' };
@@ -194,16 +224,32 @@ function viewOf(item: PassedUpItem, thread: InboxThread | null, failed: boolean)
   const message = thread.messages.find((m) => m.id === (parts ? parts.message : item.id));
   const q = parts ? (message?.questions ?? []).find((x) => x.key === parts.key) ?? null : null;
   if (now.state === 'gone' || !message || (item.kind === 'question' && !q)) return { kind: 'gone' };
+  // The coordinator's confirmation can beat the worker read. A Send keeps the pick's revision.
+  // Fold immediately, showing the old pick only if it is the one that went.
+  if (now.state === 'waiting' && q && item.now?.state === 'answered' && item.now.revision !== undefined && item.now.revision >= q.revision) {
+    const same = q.state === 'picked' && q.revision === item.now.revision;
+    return { kind: 'folded', message, answer: same ? questionAnswer(q) : 'Answered', at: null, skipped: null };
+  }
   if (now.state === 'waiting') return { kind: 'waiting', thread, message, q };
-  if (q) return { kind: 'folded', message, answer: questionAnswer(q), at: questionAt(q, thread) };
+  if (q) return { kind: 'folded', message, answer: questionAnswer(q), at: questionAt(q, thread), skipped: q.state === 'sent' && q.answer?.skipped && !q.sent_reply_id && !q.stopped ? q : null };
   const plan = inboxPlanStates(thread.messages, isInboxNote).get(item.id);
   const inWords = plan?.state === 'open' && plan.replied;
   const answer = now.state === 'replaced' ? 'Replaced' : inWords ? 'Answered in a reply' : plan?.state === 'sent_back' ? 'Sent back' : 'Started';
-  return { kind: 'folded', message, answer, at: planReplyAt(thread, item.id, inWords) };
+  return { kind: 'folded', message, answer, at: planReplyAt(thread, item.id, inWords), skipped: null };
+}
+
+/** A worker's permission prompt: the thread's own card, answered at its press. */
+function PermissionItem({ message, machine, thread, onSent }: { message: InboxMessageWire; machine: string | null; thread: InboxThread; onSent: (read: ThreadModel | null) => void }) {
+  const session = message.author.kind === 'agent' ? message.author.session : null;
+  const fullUsed = thread.messages.some((m) => m.id !== message.id && m.author.kind === 'agent' && m.author.session === session && (m.questions ?? []).some((q) => q.state === 'sent' && !!q.answer?.selected.includes(INBOX_PERMISSION_FULL)));
+  return (
+    <PermissionCard message={message} time={whenTime(message.created_at)} run={null} phone={false} newest={false} arrived={false} followUp={null} terminal={null} fullUsed={fullUsed}
+      machine={machine ? { id: machine, name: linkedMachineFacts(machine)?.name ?? 'the other computer' } : null} onChanged={() => onSent(null)} />
+  );
 }
 
 export function PassedUpView({ item, line, onOpen }: { item: PassedUpItem; line: CoordinatorLine | null; onOpen: Open }) {
-  const { held, failed, retry, client } = useWorkerThread(item.thread_id, line?.row.last_at ?? null);
+  const { held, failed, retry, client } = useWorkerThread(item, line?.row.last_at ?? null);
   const marks = useCoordinatorMarks(item.thread_id);
   const view = viewOf(item, held?.thread ?? null, failed);
   const foldRef = useRef<HTMLButtonElement | null>(null);
@@ -211,7 +257,7 @@ export function PassedUpView({ item, line, onOpen }: { item: PassedUpItem; line:
   const hadFocus = useRef(false);
   const folded = view.kind === 'folded';
   useEffect(() => {
-    if (folded && hadFocus.current) foldRef.current?.focus();
+    if (hadFocus.current) (folded ? foldRef.current : boxRef.current?.querySelector<HTMLElement>('[data-question-control]'))?.focus();
     hadFocus.current = false;
   }, [folded]);
   // In "Only the questions" an answered card leaves the open part: focus stays in the view, not on the page. Before
@@ -224,10 +270,13 @@ export function PassedUpView({ item, line, onOpen }: { item: PassedUpItem; line:
     if (!view.hasAttribute('tabindex')) view.setAttribute('tabindex', '-1');
     view.focus({ preventScroll: true });
   }, []);
-  const onSent = (read: ThreadModel | null) => {
+  const noteFocus = () => {
     // Disabling the pressed button for the send drops focus to the page: that counts as in the card.
     const at = document.activeElement;
     hadFocus.current = !at || at === document.body || !!boxRef.current?.contains(at);
+  };
+  const onSent = (read: ThreadModel | null) => {
+    noteFocus();
     if (read) putThread(client, item.thread_id, read);
     else void readThread(item.thread_id, READ_MS).then((model) => putThread(client, item.thread_id, model), () => {});
   };
@@ -255,14 +304,14 @@ export function PassedUpView({ item, line, onOpen }: { item: PassedUpItem; line:
     case 'folded':
       return (
         <div ref={boxRef} className="ib-co-pu" data-co-passed-up={item.id} data-co-passed-up-state="folded" {...marks}>
-          <Folded message={view.message} item={item} answer={view.answer} at={view.at} onOpen={onOpen} foldRef={foldRef} />
+          <Folded message={view.message} item={item} answer={view.answer} at={view.at} skipped={view.skipped} onUndo={noteFocus} onOpen={onOpen} foldRef={foldRef} />
         </div>
       );
     case 'waiting':
       return (
         <div ref={boxRef} className="ib-co-pu" data-co-passed-up={item.id} data-co-passed-up-state="waiting" {...marks}>
           <Who message={view.message} item={item} line={line} onOpen={onOpen} />
-          {view.q ? <QuestionCard message={view.message} q={view.q} thread={view.thread} line={line} onSent={onSent} /> : <PlanItem message={view.message} thread={view.thread} onOpen={onOpen} onSent={onSent} />}
+          {item.permission ? <PermissionItem message={view.message} machine={item.machine} thread={view.thread} onSent={onSent} /> : view.q ? <QuestionCard message={view.message} q={view.q} thread={view.thread} line={line} onSent={noteFocus} /> : <PlanItem message={view.message} thread={view.thread} onOpen={onOpen} onSent={onSent} />}
         </div>
       );
   }

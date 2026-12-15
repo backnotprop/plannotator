@@ -100,6 +100,7 @@ import { inboxAntigravityStarted, inboxClaudeMcpSessionFromEnv, inboxHostSession
 import { openInboxWindowOnce } from "./inbox-mcp-first-window";
 import { runPermissionHook } from "./inbox-permission-hook";
 import { inboxServiceWaitWords, startedBySystemd, waitWhileAlive } from "./inbox-service-wait";
+import { runWaitingHook } from "./inbox-waiting-hook";
 import { runInboxLinkCommand } from "./inbox-link-command";
 import { INBOX_CONNECTION_USAGE, runInboxConnectionCommand, stdinLines } from "./inbox-connection-command";
 import { runInboxProjectsCommand } from "./inbox-projects-command";
@@ -894,6 +895,11 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
   if (args[0] === "permission-hook") {
     if (args.length > 1) usageError(`Unknown inbox permission-hook option: ${args[1]}`);
     return runPermissionHook(dataDir);
+  }
+  // Its Stop hook (inbox-waiting-hook.ts), the same way.
+  if (args[0] === "waiting-hook") {
+    if (args.length > 1) usageError(`Unknown inbox waiting-hook option: ${args[1]}`);
+    return runWaitingHook(dataDir);
   }
   // Only a person's `plannotator inbox` connects agents, never a detached start.
   // An Inbox older than DETACHED_ENV (0.28.17 and before) spawns its detached

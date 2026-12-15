@@ -517,6 +517,8 @@ describe("Tidy: asking", () => {
     server.stop();
     servers.splice(servers.indexOf(server), 1);
     const store = InboxStore.open(dataDir);
+    expect(store.pendingTidyWake("ses-a")?.tidy?.wake).toBe(true);
+    expect(store.pendingTidyWake("ses-b")).toBeUndefined();
     const run = inboxTidyRun(store, { now: Date.now(), idleSince: () => null, reachOf: () => null })!;
     expect(run.agents.map((x) => x.state)).toEqual(["ended"]);
     expect(run.done).toBe(1);
@@ -535,7 +537,9 @@ describe("Tidy: asking", () => {
     // Closed mid-turn (or the Inbox restarted, its idle times gone): no connection, no idle time, no write.
     server.stop();
     servers.splice(servers.indexOf(server), 1);
-    const run = inboxTidyRun(InboxStore.open(dataDir), { now: Date.now(), idleSince: () => null, reachOf: () => null })!;
+    const store = InboxStore.open(dataDir);
+    expect(store.pendingTidyWake("ses-a")).toBeUndefined();
+    const run = inboxTidyRun(store, { now: Date.now(), idleSince: () => null, reachOf: () => null })!;
     expect(run.agents.map((x) => x.state)).toEqual(["ended"]);
     expect(run.done).toBe(1);
   });

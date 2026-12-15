@@ -6,7 +6,6 @@ import type { InboxCoordinator, InboxCoordinatorThread } from '../../shared/inbo
 import { coordinatorPlaceOf } from '../../shared/inbox/coordinator-groups';
 import type { GridThreadIn } from '../../shared/inbox/grid';
 import { expectFocusOn } from '../../../tests/helpers/focus';
-import { whenTime } from '../format';
 import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
 
 const hasDom = typeof document !== 'undefined';
@@ -97,6 +96,117 @@ const peek = (id: string) => document.querySelector(`[data-co-peek="${id}"]`);
 const li = (id: string) => document.querySelector(`[data-co-row="${id}"]`)!.closest('li')!;
 const settle = () => act(async () => new Promise<void>((r) => setTimeout(r, 0)));
 
+test.skipIf(!hasDom)('local and linked step events update only the named worker, including an open peek at the same count', async () => {
+  const { CoordinatorTabs } = await import('./CoordinatorTabs');
+  const { createStepsBus } = await import('../steps/useThreadSteps');
+  const { dispatchInboxFrame } = await import('../eventFrames');
+  const { rememberMachine, resetMachineRoutes, setSelfMachine } = await import('../inboxUrl');
+  const here = 'ibx_01K0000000000000000000000S';
+  const there = 'ibx_01K0000000000000000000000N';
+  const stepsBus = createStepsBus();
+  const host = { stepsBus } as import('../thread/slotHost').ThreadSlotHost;
+  const c = coordinator();
+  const reads: string[] = [];
+  let next = 'Check pagination';
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    reads.push(String(input));
+    if (!String(input).endsWith('/steps')) return Response.json({ cursor: 1, thread: { thread_id: PAGE.id, messages: [] } });
+    return Response.json({ on: true, steps: [{ ...STEPS[0], steps: [
+      { step: 'Layout', status: 'done' }, { step: next, status: 'doing' }, { step: 'Removed', status: 'dropped' },
+    ] }] });
+  }) as typeof fetch;
+  try {
+    setSelfMachine(here, [{ id: here, self: true, name: 'Studio' }, { id: there, name: 'Laptop', marks: ['linked-reads'], state: 'online' }]);
+    rememberMachine([LEDGER.id], there);
+    await render(<CoordinatorTabs coordinator={c} thread={{ thread_id: c.thread_id, messages: [] } as unknown as import('@plannotator/core/inbox-types').InboxThread}
+      host={host} phone={false} compact={false} visible lines={linesOf(LINES)} target={null} show={() => {}}
+      onBack={() => {}} onCompact={() => {}} onWorkerFocus={() => {}} workerFocus={false} openOutside={() => {}} />);
+    await act(async () => {
+      stepsBus.emit('presence');
+      stepsBus.emit('msg_elsewhere');
+      stepsBus.emit(PAGE.id);
+    });
+    await settle();
+    expect(rowButton(PAGE.id)!.textContent).toContain('1/2');
+    expect(rowButton(LEDGER.id)!.textContent).toContain('4/5');
+    expect(reads).toEqual(['/api/inbox/threads/msg_page/steps']);
+    const record = { seq: 7, kind: 'steps', id: 'stp_1', thread_id: LEDGER.id };
+    await act(async () => dispatchInboxFrame({ name: 'machine', id: null, data: JSON.stringify({ machine: there, seq: 7, live: true, record }) },
+      { onRecord: () => {}, onStatus: () => {}, onSteps: stepsBus.emit }));
+    await settle();
+    expect(rowButton(LEDGER.id)!.textContent).toContain('1/2');
+    expect(reads.slice(1)).toEqual([`/api/inbox/m/${there}/threads/msg_ledger/steps`]);
+    await act(async () => rowButton(PAGE.id)!.click());
+    await settle();
+    expect(peek(PAGE.id)!.textContent).toContain(next);
+    next = 'Verify the build';
+    reads.length = 0;
+    await act(async () => stepsBus.emit(PAGE.id));
+    await settle();
+    expect(peek(PAGE.id)!.textContent).toContain(next);
+    expect(reads).toEqual(['/api/inbox/threads/msg_page/steps']);
+  } finally {
+    resetMachineRoutes();
+  }
+});
+
+test.skipIf(!hasDom)('a crowded strip uses a unique project or the differing task while keeping full worker names', async () => {
+  const { CoordinatorTabs } = await import('./CoordinatorTabs');
+  const a = line('msg_a', 'Check keyboard access for settings', {});
+  const b = line('msg_b', 'Check keyboard access for reports', {});
+  const remote = line('msg_c', 'Check keyboard access for settings', {});
+  remote.machine = 'Studio';
+  remote.row = { ...remote.row, project: { ...remote.row.project, id: 'prj_ferry', name: 'Ferry' } };
+  const lines = linesOf([a, b, remote, QUIET]);
+  const c = { ...coordinator(), managed: lines.lines.map(l => l.entry) };
+  const chat = { thread_id: c.thread_id, messages: [] } as unknown as import('@plannotator/core/inbox-types').InboxThread;
+  const dock = (id: string | null) => <CoordinatorTabs coordinator={c} thread={chat} phone={false} compact={false} visible lines={lines}
+    target={id ? { id } : null} show={() => {}} onBack={() => {}} onCompact={() => {}} onWorkerFocus={() => {}} workerFocus={false} openOutside={() => {}} />;
+  await render(dock(null));
+  expect(rowButton(QUIET.id)!.querySelector('[data-name-detail]')).toBeNull();
+  expect(rowButton(remote.id)!.querySelector('.ib-name-project')?.textContent).toContain('Ferry');
+  expect(rowButton(remote.id)!.title).toContain(remote.row.thread_name!);
+  expect(rowButton(b.id)!.querySelector('[data-name-detail]')?.textContent?.trim()).toBe('reports');
+  const tab = (id: string) => document.querySelector(`.ib-co-tabs [role="tab"][data-key="${id}"]`)!;
+  await rerender(dock(a.id));
+  expect(tab(a.id).querySelector('[data-tab-detail]')).toBeNull();
+  await rerender(dock(remote.id));
+  expect(tab(remote.id).querySelector('[data-tab-detail]')?.textContent).toBe('Ferry');
+  await rerender(dock(b.id));
+  expect(tab(a.id).querySelector('[data-tab-detail]')?.textContent).toBe('settings');
+  expect(tab(b.id).querySelector('[data-tab-detail]')?.textContent).toBe('reports');
+  expect(tab(b.id).textContent).toContain(b.row.thread_name!);
+  expect(document.querySelector(`[aria-label="Close ${b.row.thread_name}"]`)).not.toBeNull();
+});
+
+test.skipIf(!hasDom)('a hidden panel catches up once and a late reply cannot resurrect a cleared checklist', async () => {
+  const { CoordinatorTabs } = await import('./CoordinatorTabs');
+  const { createStepsBus } = await import('../steps/useThreadSteps');
+  const stepsBus = createStepsBus();
+  const host = { stepsBus } as import('../thread/slotHost').ThreadSlotHost;
+  const c = coordinator();
+  const dock = (visible: boolean) => <CoordinatorTabs coordinator={c} thread={{ thread_id: c.thread_id, messages: [] } as unknown as import('@plannotator/core/inbox-types').InboxThread}
+    host={host} phone compact visible={visible} lines={linesOf(LINES)} target={null} show={() => {}}
+    onBack={() => {}} onCompact={() => {}} onWorkerFocus={() => {}} workerFocus={false} openOutside={() => {}} />;
+  const replies: ((answer: Response) => void)[] = [];
+  globalThis.fetch = Object.assign(() => new Promise<Response>((resolve) => replies.push(resolve)), { preconnect: realFetch.preconnect });
+  await render(dock(false));
+  await act(async () => {
+    stepsBus.emit('*');
+    stepsBus.emit(PAGE.id);
+    stepsBus.emit(PAGE.id);
+  });
+  expect(replies).toHaveLength(0);
+  await rerender(dock(true));
+  expect(replies).toHaveLength(1);
+  await act(async () => stepsBus.emit(PAGE.id));
+  expect(replies).toHaveLength(2);
+  await act(async () => replies[1]!(Response.json({ on: true, steps: [] })));
+  await act(async () => replies[0]!(Response.json({ on: true, steps: STEPS })));
+  await settle();
+  expect(rowButton(PAGE.id)!.querySelector('.ib-co-steps')!.textContent).toBe('');
+});
+
 test.skipIf(!hasDom)('one row opens at a time and Escape inside restores focus to that row', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   watch();
@@ -136,7 +246,7 @@ test.skipIf(!hasDom)('one row opens at a time and Escape inside restores focus t
   expectFocusOn(toggle, 'the row, after Escape');
 });
 
-test.skipIf(!hasDom)('the peek: only the steps still to do, with a note after its words; then the two newest events, oldest first, each with its time; the steps read once, only on open', async () => {
+test.skipIf(!hasDom)('the peek: only the steps still to do, with a note after its words, and nothing that happened; the steps read once, only on open', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   const reads = watch();
   await render(<CoordinatorList coordinator={coordinator()} lines={linesOf(LINES)} onOpen={() => {}} />);
@@ -154,21 +264,17 @@ test.skipIf(!hasDom)('the peek: only the steps still to do, with a note after it
     ['doing', 'Cover the edge pages', '7 of 12 written'],
     ['todo', 'Update the API reference', null],
   ]);
-  // The row's status line is not repeated, nor the agent's last message; the two newest of the rest, in time order.
-  const events = [...p.querySelectorAll('[data-co-event]')].map((e) => [e.querySelector('[data-co-who]')!.getAttribute('data-co-who'), e.querySelector('.ib-co-pk-t')!.textContent, e.querySelector('time')!.textContent]);
-  expect(events).toEqual([
-    ['coordinator', 'Started it', whenTime(iso(90 * MIN))],
-    ['coordinator', 'Told it to cover the last page', whenTime(iso(40 * MIN))],
-  ]);
-  // Both parts are there: the hairline sits between them (the events list follows the steps list).
-  expect(p.querySelector('.ib-co-pk-steps + .ib-co-pk-evs')).not.toBeNull();
+  // Only the checklist and open questions (the person's pick, 2026-12-14): no list of what happened.
+  expect(p.querySelector('[data-co-event], .ib-co-pk-evs')).toBeNull();
+  expect(p.textContent).not.toContain('Told it to cover the last page');
+  expect(p.textContent).not.toContain('Started it');
   // Closing and nothing else: no more reads.
   await act(async () => rowButton('msg_page')!.click());
   await settle();
   expect(reads.steps()).toHaveLength(1);
 });
 
-test.skipIf(!hasDom)('rows without open steps show plain counts and a merge without a time', async () => {
+test.skipIf(!hasDom)('rows without open steps show plain counts, and a finished one opens on Open thread alone', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   watch();
   const done = line('msg_done', 'Flaky checkout test', { steps: { done: 4, total: 4, doing: null, at: iso(MIN) } }, { added_at: 'never' });
@@ -176,16 +282,15 @@ test.skipIf(!hasDom)('rows without open steps show plain counts and a merge with
   await render(<CoordinatorList coordinator={{ ...coordinator(), activity: [] }} lines={linesOf([QUIET, done, merged])} onOpen={() => {}} />);
   expect(rowButton('msg_quiet')!.querySelector('.ib-co-steps')!.textContent).toBe('');
   expect(rowButton('msg_done')!.querySelector('.ib-co-steps')!.textContent).toBe('4/4');
-  // Every step done, one event: the peek has its events and no steps part, so no hairline.
+  // Every step done and a merged PR: no steps part and no "PR merged" line, only Open thread.
   globalThis.fetch = (async (_input: RequestInfo | URL) => Response.json({ on: true, steps: [{ ...STEPS[0]!, steps: STEPS[0]!.steps.map((s) => ({ ...s, status: 'done' })) }] })) as typeof fetch;
   await act(async () => rowButton('msg_merged')!.click());
   await settle();
   const p = peek('msg_merged')!;
   expect(p.querySelector('.ib-co-pk-steps')).toBeNull();
-  expect([...p.querySelectorAll('[data-co-event] .ib-co-pk-t')].map((e) => e.textContent)).toEqual(['PR #398 merged']);
-  expect(p.querySelector('[data-co-who]')!.getAttribute('data-co-who')).toBe('pr');
-  // A merge has no time: the only one known is when the Inbox saw it.
-  expect(p.querySelector('[data-co-event] time')).toBeNull();
+  expect(p.querySelector('[data-co-event]')).toBeNull();
+  expect(p.textContent).not.toContain('merged');
+  expect(openThread('msg_merged')).not.toBeNull();
 });
 
 test.skipIf(!hasDom)('the steps read is aborted when the peek closes or the list goes, and given up after the thread PR reads time', async () => {
@@ -241,7 +346,7 @@ test.skipIf(!hasDom)('the steps read is aborted when the peek closes or the list
   }
 });
 
-test.skipIf(!hasDom)('a worker without steps, events or questions still opens in place and offers its thread', async () => {
+test.skipIf(!hasDom)('a worker without steps or questions still opens in place and offers its thread', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   const opened: string[] = [];
   globalThis.fetch = Object.assign(async () => Response.json({ on: true, steps: [] }), { preconnect: realFetch.preconnect });
@@ -268,7 +373,7 @@ test.skipIf(!hasDom)('finishing the last step keeps focus on the same row and le
   expect(openThread(LEDGER.id)).not.toBeNull();
 });
 
-test.skipIf(!hasDom)('a completed worker keeps its answer and reuses one tab for the question and the full thread', async () => {
+test.skipIf(!hasDom)('a row\'s drop-down shows only its open question, never answered ones or a proposed next step, and reuses one tab for the question and the full thread', async () => {
   const { CoordinatorTabs } = await import('./CoordinatorTabs');
   const { useState } = await import('react');
   const done = line('msg_done', 'Completed worker', { steps: { done: 4, total: 4, doing: null, at: iso(MIN) } },
@@ -280,7 +385,11 @@ test.skipIf(!hasDom)('a completed worker keeps its answer and reuses one tab for
     const path = String(input);
     reads.push(path);
     if (path.includes('/steps')) return Response.json({ on: true, steps: [] });
-    const questions = [{ message_id: 'msg_q', key: 'q-one', prompt: 'Which layout?', kind: 'single', state: 'sent', answer: { selected: ['Desktop'] } }];
+    const questions = [
+      { message_id: 'msg_q', key: 'q-one', prompt: 'Which layout?', kind: 'single', state: 'sent', answer: { selected: ['Desktop'] } },
+      { message_id: 'msg_q', key: 'q-two', prompt: 'Which size?', kind: 'single', state: 'superseded' },
+      { message_id: 'msg_q', key: 'q-three', prompt: 'Ship it on Friday?', kind: 'single', state: 'open' },
+    ];
     return Response.json({ cursor: 1, thread: { thread_id: done.id, messages: [{ id: 'msg_q', questions, author: { kind: 'agent' } }] } });
   }) as typeof fetch;
   const selected: unknown[] = [];
@@ -296,12 +405,19 @@ test.skipIf(!hasDom)('a completed worker keeps its answer and reuses one tab for
   expect(li(done.id).querySelector('[data-co-group="needs_you"]')).toBeNull();
   await act(async () => rowButton(done.id)!.click());
   await settle();
-  expect(li(done.id).querySelector('.ib-co-suggestion')?.textContent).toContain('Compare tablet sizes');
-  const answer = peek(done.id)!.querySelector<HTMLButtonElement>('.ib-co-question')!;
-  expect(answer.textContent).toContain('Desktop');
+  // Open: the one question still waiting on the person, and nothing answered, replaced or proposed.
+  const p = peek(done.id)!;
+  expect(p.querySelector('.ib-co-suggestion')).toBeNull();
+  expect(p.textContent).not.toContain('Compare tablet sizes');
+  const asked = [...p.querySelectorAll<HTMLButtonElement>('.ib-co-question')];
+  expect(asked.map((q) => q.firstElementChild!.textContent)).toEqual(['Ship it on Friday?']);
+  expect(p.textContent).not.toContain('Which layout?');
+  expect(p.textContent).not.toContain('Desktop');
+  expect(p.textContent).not.toContain('Which size?');
+  expect(p.textContent).not.toContain('No questions yet');
   expect(reads.some((r) => r.includes('/seen') || r.includes(PAGE.id))).toBe(false);
-  await act(async () => answer.click());
-  expect(selected.at(-1)).toEqual({ id: done.id, messageId: 'msg_q', questionKey: 'q-one' });
+  await act(async () => asked[0]!.click());
+  expect(selected.at(-1)).toEqual({ id: done.id, messageId: 'msg_q', questionKey: 'q-three' });
   const list = document.querySelector<HTMLButtonElement>('.ib-co-tabs [role="tab"][data-key="threads"]')!;
   await act(async () => list.click());
   expect(rowButton(done.id)?.getAttribute('aria-expanded')).toBe('true');
@@ -365,8 +481,9 @@ test.skipIf(!hasDom)('each queued question opens its own card and the worker kee
   } })));
   await settle();
   expectFocusOn(thread, 'open thread when history arrives');
+  // The answered one ('sent') is not drawn: only the three still waiting on the person.
   const prompts = document.querySelectorAll<HTMLButtonElement>('.ib-co-question');
-  expect(prompts).toHaveLength(4);
+  expect([...prompts].map((q) => q.firstElementChild!.textContent)).toEqual(['Question 1', 'Question 2', 'Question 3']);
   prompts[1]!.focus();
   await rerender(<WorkerHistory line={worker} visible open={open} decide={decide} />);
   expectFocusOn(prompts[1]!, 'the same question when decisions arrive');
@@ -382,5 +499,114 @@ test.skipIf(!hasDom)('each queued question opens its own card and the worker kee
   await rerender(<WorkerHistory line={worker} visible open={open} />);
   expectFocusOn(thread, 'open thread when Decision mode becomes unavailable');
   expect(document.querySelector('[data-co-decide]')).toBeNull();
-  expect(document.querySelectorAll('.ib-co-question')).toHaveLength(4);
+  expect(document.querySelectorAll('.ib-co-question')).toHaveLength(3);
+});
+
+test.skipIf(!hasDom)('Done reads as Working and In review: no chevron before it, folded at first, a press on the heading opens and closes it', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  watch();
+  const done = line('msg_done', 'Flaky checkout test', { steps: { done: 4, total: 4, doing: null, at: iso(MIN) } });
+  const lines: CoordinatorLines = { lines: [PAGE, done], byId: new Map([[PAGE.id, PAGE], [done.id, done]]), groups: [{ group: 'working', lines: [PAGE] }, { group: 'done', lines: [done] }] };
+  await render(<CoordinatorList coordinator={coordinator()} lines={lines} onOpen={() => {}} />);
+  const working = document.querySelector('[data-co-group-of="working"] .ib-co-gh')!;
+  const heading = document.querySelector('[data-co-group-of="done"] .ib-co-gh')!;
+  const fold = heading.querySelector<HTMLButtonElement>('.ib-co-fold')!;
+  // The same heading as Working's: its words first, then the count; the only mark is the chevron after the count.
+  expect(working.textContent).toBe('Working 1');
+  expect(fold.textContent).toBe('Done 1');
+  expect(fold.firstChild!.nodeType).toBe(Node.TEXT_NODE);
+  expect(fold.querySelectorAll('svg')).toHaveLength(1);
+  expect(fold.lastElementChild!.classList.contains('ib-co-fold-ic')).toBe(true);
+  expect(fold.lastElementChild!.getAttribute('aria-hidden')).toBe('true');
+  // Folded at first; a press opens it and another closes it.
+  expect(fold.getAttribute('aria-expanded')).toBe('false');
+  expect(rowButton(done.id)).toBeNull();
+  await act(async () => fold.click());
+  expect(fold.getAttribute('aria-expanded')).toBe('true');
+  expect(rowButton(done.id)).not.toBeNull();
+  await act(async () => fold.click());
+  expect(rowButton(done.id)).toBeNull();
+});
+
+// Where a worker runs (the person, 2026-12-14): nothing for this computer, a linked computer's name, boat's badge on the
+// agent's icon. What this catches: a row that says nothing of a linked computer, or marks this computer's own.
+test.skipIf(!hasDom)('each row says where its agent runs: nothing here, a linked computer by name, boat by its badge alone, a cloud agent as Cloud', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const mini: CoordinatorLine = { ...LEDGER, machine: "Romulus's Mac mini" };
+  const boat: CoordinatorLine = { ...QUIET, thread: { ...QUIET.thread, agent: { ...QUIET.thread.agent!, cloud: 'boat' } }, machine: "Romulus's Mac mini" };
+  const routine: CoordinatorLine = { ...BARE, thread: { ...BARE.thread, agent: { ...BARE.thread.agent!, cloud: 'cloud' } }, machine: "Romulus's Mac mini" };
+  await render(<CoordinatorList coordinator={coordinator()} lines={linesOf([PAGE, mini, boat, routine])} onOpen={() => {}} />);
+  const places = [...host!.querySelectorAll<HTMLElement>('[data-co-row]')].map((r) => [
+    r.dataset.coRow, r.querySelector('[data-agent-place]')?.textContent ?? null, r.querySelector('.ib-place [role="img"]')?.getAttribute('aria-label') ?? null,
+  ]);
+  expect(places).toEqual([['msg_page', null, null], ['msg_ledger', "on Romulus's Mac mini", null], ['msg_quiet', null, 'On boat'], ['msg_bare', 'in the Cloud', null]]);
+  // Said to a screen reader, never drawn: the row shows icons and no word for a place.
+  for (const place of host!.querySelectorAll('[data-agent-place]')) expect(place.className).toBe('ib-sr');
+});
+
+// The app and what it runs in are never drawn as words (the person's picture of the row): the tooltip and the row's name have them.
+test.skipIf(!hasDom)("a row's tooltip and its screen reader name say the app and what it runs in; Oh My Pi draws its own icon", async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const rex: CoordinatorLine = { ...LEDGER, machine: "Romulus's Mac mini", thread: { ...LEDGER.thread, agent: { ...LEDGER.thread.agent!, host: 'claude-code', runsIn: 'Rex · Release / checks' } } };
+  const omp: CoordinatorLine = { ...QUIET, thread: { ...QUIET.thread, agent: { ...QUIET.thread.agent!, host: 'pi', app: 'oh-my-pi', runsIn: 'Herdr' } } };
+  await render(<CoordinatorList coordinator={coordinator()} lines={linesOf([rex, omp])} onOpen={() => {}} />);
+  const agent = (id: string) => rowButton(id)!.querySelector('.ib-co-agent')!;
+  expect(agent(rex.id).querySelector('.ib-sr')!.textContent).toBe('Claude Code in Rex, Release, checks');
+  expect(rowButton(rex.id)!.title).toContain("Claude Code in Rex · Release / checks · Romulus's Mac mini");
+  expect(agent(omp.id).querySelector('.ib-sr')!.textContent).toBe('Oh My Pi in Herdr');
+  expect(rowButton(omp.id)!.title).toContain('Oh My Pi');
+  expect(agent(omp.id).querySelector('[data-mark="oh-my-pi"]')).not.toBeNull();
+});
+
+// The Conductor app runs on a computer: its badge never hides which one, and a screen reader hears Conductor once.
+test.skipIf(!hasDom)("an agent in Conductor has Conductor's badge on its icon, and a linked computer keeps its name", async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const agent = { host: 'claude-code', runsIn: 'Conductor', inConductor: true as const };
+  const here: CoordinatorLine = { ...LEDGER, machine: null, thread: { ...LEDGER.thread, agent: { ...LEDGER.thread.agent!, ...agent } } };
+  const far: CoordinatorLine = { ...QUIET, machine: "Romulus's Mac mini", thread: { ...QUIET.thread, agent: { ...QUIET.thread.agent!, ...agent } } };
+  await render(<CoordinatorList coordinator={coordinator()} lines={linesOf([here, far])} onOpen={() => {}} />);
+  const said = [here, far].map(({ id }) => [
+    rowButton(id)!.querySelector('[data-agent-place]')?.textContent ?? null, rowButton(id)!.querySelector('.ib-place [role="img"]')?.getAttribute('aria-label') ?? null, rowButton(id)!.querySelector('.ib-co-agent .ib-sr')!.textContent,
+  ]);
+  expect(said).toEqual([[null, 'In Conductor', 'Claude Code'], ["on Romulus's Mac mini", 'In Conductor', 'Claude Code']]);
+  expect(rowButton(far.id)!.title).toContain("Claude Code in Conductor · Romulus's Mac mini");
+});
+
+test.skipIf(!hasDom)('a Conductor cloud location takes precedence over the app and replaces the computer name', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const line: CoordinatorLine = { ...LEDGER, machine: 'Studio', thread: { ...LEDGER.thread, agent: { ...LEDGER.thread.agent!, inConductor: true, cloud: 'conductor' } } };
+  await render(<CoordinatorList coordinator={coordinator()} lines={linesOf([line])} onOpen={() => {}} />);
+  const button = rowButton(line.id)!;
+  expect([...button.querySelectorAll('.ib-place-mark')].map((badge) => badge.getAttribute('aria-label'))).toEqual(['On Conductor']);
+  expect(button.querySelector('[data-agent-place]')).toBeNull();
+  expect(button.title).toContain('On Conductor');
+});
+
+test.skipIf(!hasDom)('a launched worker on a linked computer keeps the same name and tooltip with its boat icon', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const here = { ...LEDGER, machine: 'Studio' };
+  const away: CoordinatorLine = { ...here, id: 'msg_away', thread: { ...here.thread, agent: { ...here.thread.agent!, cloud: 'boat', boatLaunch: true } } };
+  await render(<CoordinatorList coordinator={coordinator()} lines={linesOf([here, away])} onOpen={() => {}} />);
+  const [plain, boat] = host!.querySelectorAll<HTMLElement>('[data-co-row]');
+  expect(boat!.textContent).toBe(plain!.textContent);
+  expect(boat!.title).toBe(plain!.title);
+  expect(boat!.querySelectorAll('[aria-label="On boat"]')).toHaveLength(1);
+});
+
+test.skipIf(!hasDom)('only the open worker spells out its run location, with cloud taking precedence over the original computer', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  watch();
+  const workers = [
+    { runsIn: 'the background' }, { runsIn: 'Rex' }, { runsIn: 'Conductor' }, { cloud: 'boat' as const }, {}, {},
+  ].map((place, i) => ({
+    ...line('worker' + i, 'Worker ' + i, { agent: { ...PAGE.thread.agent!, ...place } }),
+    machine: [2, 3, 4].includes(i) ? 'Studio' : null,
+  }));
+  await render(<CoordinatorList coordinator={coordinator()} lines={linesOf(workers)} onOpen={() => {}} />);
+  const where = () => host!.querySelector('.ib-co-runs')?.textContent;
+  expect(where()).toBeUndefined();
+  for (const [i, worker] of workers.entries()) {
+    await act(async () => rowButton(worker.id)!.click());
+    expect(where()).toBe(['In the background on this computer', 'In Rex', 'In Conductor on Studio', 'On boat', 'On Studio', undefined][i]);
+  }
 });

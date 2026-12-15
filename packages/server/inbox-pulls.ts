@@ -100,6 +100,8 @@ import { createDepartedPulls } from "./inbox-pull-departed";
 import { type ForgePullRead, forgePullState, readForgePull, saysNotFound } from "./inbox-pull-forge";
 import { createLastDiffs, lastDiffId, withNewerState } from "./inbox-pull-last-diff";
 import { join as joinPath } from "node:path";
+import { BITBUCKET_HOST, createBitbucketPulls, patchSize } from "./inbox-pulls-bitbucket";
+import { prCommandRuntime } from "./pr";
 
 /** GitHub's PR as the diff read asks for it around the patch: its head, its description, and its state now. */
 export const INBOX_PULL_NOW_JQ = "{sha: .head.sha, body: .body, state: .state, merged: .merged, merged_at: .merged_at, draft: .draft} | tojson";
@@ -1338,6 +1340,8 @@ export function createInboxPulls(
      * lists only (`mine_only`), each is read by number, so it stays listed (inbox-pull-upstream.ts).
      */
     kept?: () => Iterable<string>;
+    /** Bitbucket Cloud's reads, through the review app's API token (default: the real API). */
+    bitbucketRuntime?: PRRuntime;
   } = {},
 ): InboxPulls {
   const run = options.run ?? refCliRunner;
@@ -1352,6 +1356,8 @@ export function createInboxPulls(
   const gitRead = options.gitRead ?? pullFileGitRead;
   const gitBytes = options.gitBytes ?? ((root, spec, maxBytes) => readGitObjectBytes(gitRuntime, spec, maxBytes, root));
   const now = options.now ?? Date.now;
+  const bitbucketRuntime = options.bitbucketRuntime ?? prCommandRuntime;
+  const bitbucket = createBitbucketPulls({ runtime: bitbucketRuntime, now, log });
   const hosts = new Map<string, HostState>();
   const coveredOf = new WeakMap<object, string[]>();
   const holdUntil = new Map<string, number>();
@@ -1634,6 +1640,8 @@ export function createInboxPulls(
     return heads;
   };
   const forgeRef = (pull: InboxPull): PRRef | null => {
+    // Bitbucket's files are not read here (a CLI's reads): its diff shows as it came.
+    if (pull.platform === "bitbucket") return null;
     if (pull.platform === "github") {
       const parts = splitPath(pull.repo);
       return parts ? { platform: "github", host: pull.host, owner: parts.owner, repo: parts.repo, number: pull.number } : null;
@@ -2164,6 +2172,10 @@ export function createInboxPulls(
           for (const host of await signedIn(cli)) if (!byHost.has(host)) byHost.set(host, []);
         }
       }
+      // Bitbucket Cloud has no CLI: its own reader, through the API token (inbox-pulls-bitbucket.ts).
+      const bitbucketRepos = byHost.get(BITBUCKET_HOST);
+      byHost.delete(BITBUCKET_HOST);
+      const bitbucketRead = bitbucketRepos ? bitbucket.list(bitbucketRepos.map((r) => r.repo), { refresh, freshMs: INBOX_PULLS_FRESH_MS, refreshMs: INBOX_PULLS_REFRESH_MS }) : null;
       await Promise.all(
         [...byHost.keys()].map(async (host) => {
           const cli = await cliFor(host, cliStates);
@@ -2229,8 +2241,12 @@ export function createInboxPulls(
         }),
       );
       asked.sort((a, b) => a.host.localeCompare(b.host));
+      const bitbucketAnswer = await bitbucketRead;
+      if (bitbucketRepos && !bitbucketAnswer) unsigned.push(BITBUCKET_HOST);
       const listed: InboxPull[] = [];
       for (const { state, own } of asked) listed.push(...mergeListedPulls(own.answer?.pulls ?? [], state.others.answer?.pulls ?? [], wanted, everywhere, othersWanted));
+      // The person's own PRs outside the projects' repositories only on the everywhere board, as GitHub's (mergeListedPulls).
+      if (bitbucketAnswer) listed.push(...bitbucketAnswer.pulls, ...(everywhere ? bitbucketAnswer.elsewhere : []));
       const pulls = withMergedHere(listed);
       // What this read no longer names stays readable for a page still open on it (inbox-pull-departed.ts).
       // A host not asked this time (its sign-in check failed) drops none of them: only their age does.
@@ -2264,6 +2280,7 @@ export function createInboxPulls(
         // Both pages read in turn (the sidebar's count, the Pull requests page): an everywhere list keeps the other's.
         nextAvatars.set(host, everywhere ? { ...(avatars.get(host) ?? {}), ...urls } : urls);
       }
+      if (bitbucketAnswer) nextAvatars.set(BITBUCKET_HOST, everywhere ? { ...(avatars.get(BITBUCKET_HOST) ?? {}), ...bitbucketAnswer.avatars } : bitbucketAnswer.avatars);
       avatars = nextAvatars;
       /**
        * What the list shows of a host whose reads left PRs out: its open PRs in this list (`shown`), and how many there
@@ -2321,7 +2338,7 @@ export function createInboxPulls(
             ...(others.pending || state.pending || (state.more && (state.moreTail || state.again)) ? { others_pending: true as const } : {}),
             ...(capped ? { capped } : {}),
           };
-        }),
+        }).concat(bitbucketAnswer ? [bitbucketAnswer.host] : []),
         pulls,
         clis: { ...cliStates },
         unsigned: unsigned.sort(),
@@ -2403,7 +2420,7 @@ export function createInboxPulls(
     async details(key) {
       const pull = (await askHidden(key)) ?? readable(key);
       if (!pull) throw new InboxPullsError("pull_unknown", "That pull request is not in the list.");
-      const forge = pull.platform === "github" ? "GitHub" : "GitLab";
+      const forge = pull.platform === "github" ? "GitHub" : pull.platform === "bitbucket" ? "Bitbucket" : "GitLab";
       const failed = () => new InboxPullsError("pull_details_failed", `${forge} did not answer. Try again in a minute.`);
       const hit = detailReads.get(key);
       if (hit && !hit.partial && hit.updated === pull.updated_at && now() - hit.at < INBOX_PULL_DETAILS_FRESH_MS) {
@@ -2420,8 +2437,10 @@ export function createInboxPulls(
       if (!parts) throw failed();
       const ref: PRRef = pull.platform === "github"
         ? { platform: "github", host: pull.host, owner: parts.owner, repo: parts.repo, number: pull.number }
-        : { platform: "gitlab", host: pull.host, projectPath: pull.repo, iid: pull.number };
-      const runtime = forgeRuntime(pull);
+        : pull.platform === "bitbucket"
+          ? { platform: "bitbucket", host: pull.host, workspace: parts.owner, repo: parts.repo, number: pull.number }
+          : { platform: "gitlab", host: pull.host, projectPath: pull.repo, iid: pull.number };
+      const runtime = pull.platform === "bitbucket" ? bitbucketRuntime : forgeRuntime(pull);
       const entry: { at: number; updated: string; read: Promise<PullDetailsRead>; avatars?: Record<string, string>; partial?: boolean; context?: PRContext } = {
         at: now(),
         updated: pull.updated_at,
@@ -2507,7 +2526,7 @@ export function createInboxPulls(
       const pull = (await askHidden(key)) ?? findKnown(key) ?? departedOf(key);
       const sha = pull ? (pull.head_sha ?? readHeads.get(key)) : null;
       const parts = pull ? splitPath(pull.repo) : null;
-      if (!pull || !sha || !parts) return null;
+      if (!pull || !sha || !parts || pull.platform === "bitbucket") return null;
       const kept = `${pull.host}/${pull.repo}@${sha}:${path}`;
       let contents = headFiles.get(kept);
       if (contents === undefined) {
@@ -2640,6 +2659,17 @@ export function createInboxPulls(
       const flying = diffsInFlight.get(cacheKey);
       if (flying) return flying;
       const reading = (async (): Promise<InboxPullDiffAnswer> => {
+        if (pull.platform === "bitbucket") {
+          if (compare) throw new InboxPullsError("pull_diff_failed", "A Bitbucket stack opens one pull request at a time here. Open each layer on its own.");
+          const { partial, ...read } = await bitbucket.diff(pull).catch(() => {
+            throw new InboxPullsError("pull_diff_failed", "Bitbucket could not read this diff. Try again, or open it on Bitbucket.");
+          });
+          if (!partial) bitbucket.sized(pull, patchSize(read.patch));
+          const answer: InboxPullDiffAnswer = { key, scope, ...read };
+          if (answer.head_sha) readHeads.set(key, answer.head_sha);
+          diffs.set(cacheKey, { at: now(), answer });
+          return answer;
+        }
         if (compare && (!bases.every(compareBranch) || !compareBranch(pull.head))) throw new InboxPullsError("pull_diff_failed", "This stack's branch names can't be compared here. Open it on the forge.");
         const state = hosts.get(pull.host);
         const cli: RefCli = state?.cli ?? (pull.platform === "github" ? "gh" : "glab");
@@ -2770,6 +2800,13 @@ export function createInboxPulls(
     async wholeDiff(key, signal, roots = []) {
       const pull = readable(key);
       if (!pull) throw new InboxPullsError("pull_unknown", "That pull request is not in the list. Refresh the list and try again.");
+      if (pull.platform === "bitbucket") {
+        const read = await bitbucket.diff(pull).catch(() => {
+          throw new InboxPullsError("pull_diff_failed", "Bitbucket could not read this diff. Try again, or open it on Bitbucket.");
+        });
+        if (!read.partial) bitbucket.sized(pull, patchSize(read.patch));
+        return { patch: read.patch, head_sha: read.head_sha ?? null, partial: read.partial };
+      }
       const cli: RefCli = hosts.get(pull.host)?.cli ?? (pull.platform === "github" ? "gh" : "glab");
       if (now() < (holdUntil.get(pull.host) ?? 0)) throw new InboxPullsError("pull_diff_failed", `${pull.host} asked to slow down. Try again in a minute.`);
       const github = pull.platform === "github";

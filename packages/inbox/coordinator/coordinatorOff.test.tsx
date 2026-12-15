@@ -10,7 +10,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
-import { act, type ReactElement } from 'react';
+import { act, Profiler, type ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
@@ -221,4 +221,31 @@ test.skipIf(!hasDom)('the page hides its own chat only; another chat closing its
   await nextFrame();
   expect(document.querySelector('[data-coordinator-page]')).toBeNull();
   expectFocusOn(more, 'the chat\'s "…", after Stop coordinator');
+});
+
+test.skipIf(!hasDom)("an ordinary thread's real pane is not drawn again when a coordinator's record changes", async () => {
+  const { resetCoordinatorsForTest, setCoordinatorsForTest } = await import('./coordinatorStore');
+  const { ThreadPane } = await import('../components/Thread');
+  resetCoordinatorsForTest();
+  watchRequests();
+  setCoordinatorsForTest(true, [coordinator()]);
+  const plain: InboxThread = {
+    thread_id: 'msg_plain', subject: 'Release notes', thread_name: 'Notes', resolved_at: null,
+    project: { id: 'prj_1', key: 'ledger-abcdef', name: 'ledger', root: '/work/ledger', created_at: '2026-11-01T10:00:00.000Z' },
+    messages: [{ id: 'msg_plain', project_id: 'prj_1', thread_id: 'msg_plain', reply_to: null, author: { kind: 'agent', host: 'claude-code', session: 'ses_plain', name: null }, subject: 'Release notes', body: 'The notes are ready.', created_at: '2026-11-01T10:10:00.000Z', resolved_at: null, idempotency_key: null, wakes: true }],
+  };
+  let draws = 0;
+  await render(
+    <Profiler id="pane" onRender={() => void draws++}>
+      <ThreadPane thread={plain} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} />
+    </Profiler>,
+  );
+  await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 50))));
+  const before = draws;
+  expect(before).toBeGreaterThan(0);
+  await act(async () => setCoordinatorsForTest(true, [{ ...coordinator(), name: 'Night desk' }]));
+  expect(draws).toBe(before);
+  act(() => root?.unmount());
+  root = null;
+  resetCoordinatorsForTest();
 });

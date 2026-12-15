@@ -1,6 +1,6 @@
 import { createContext, useContext, type ReactNode } from 'react';
 import { INBOX_HOST_NAMES, type InboxAskReason } from '@plannotator/core/inbox-types';
-import { HostMark, hostHasMark } from '@plannotator/ui/components/inbox-thread/icons';
+import { HostMark, hostHasMark } from '../icons';
 
 /** How the selection bar draws Side (ui AnnotationToolbar `sideButton`): icon-only, named by its tooltip. */
 export interface SideButton {
@@ -32,11 +32,12 @@ function agentName(host: string): string | null {
  * thread, the one `HostMark` draws beside its messages, with the tooltip "Side chat with <agent>". A host with
  * no mark of its own, or an owner nobody knows, keeps the two bubbles and "Side chat": never the neutral code
  * glyph, never a blank. A mark whose host has no name here keeps its mark and says "Side chat".
+ * Never its state (working, waiting): the button asks it, whatever it does now (the person, 2026-12-15).
  */
-export function sideButtonFor(host: string | null | undefined): SideButton {
+export function sideButtonFor(host: string | null | undefined, session?: string): SideButton {
   if (!host || !hostHasMark(host)) return PLAIN;
   const name = agentName(host);
-  return { icon: <HostMark host={host} />, label: name ? `Side chat with ${name}` : PLAIN.label };
+  return { icon: <HostMark host={host} agent={session} noStatus />, label: name ? `Side chat with ${name}` : PLAIN.label };
 }
 
 /** Why Side is off, as its tooltip says it (`ask_reason` on the thread's Ask read); null: no reason to show. */

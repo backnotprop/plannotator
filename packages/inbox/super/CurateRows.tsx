@@ -97,7 +97,7 @@ export function RunsAsValue({ pick, set, popup, labelledBy, state, watch = false
   const value =
     pick?.kind === 'session' ? (
       <>
-        <HostMark host={pick.host} />
+        <HostMark host={pick.host} agent={pick.session} />
         <span className="sp-pv-t">
           {hostLabel(pick.host, chosenSession?.runtime)} {chosenSession && <span className="sp-dim">{sessionSaid(chosenSession)}</span>}
         </span>
@@ -138,7 +138,7 @@ export function RunsAsValue({ pick, set, popup, labelledBy, state, watch = false
                   <Menu.GroupLabel className="ib-pm-glabel">{W.runningNow}</Menu.GroupLabel>
                   {running.map((t) => (
                     <Menu.Item key={t.session} className="ib-pmi sp-mi" label={hostLabel(t.host, t.runtime)} onClick={() => set({ kind: 'session', host: t.host, session: t.session })} data-super-runs-session={t.session}>
-                      <HostMark host={t.host} />
+                      <HostMark host={t.host} agent={t.session} />
                       <span className="ib-pmi-l">
                         {hostLabel(t.host, t.runtime)} <span className="sp-dim">{sessionSaid(t)}</span>
                       </span>

@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxMessage, InboxRun } from "@plannotator/core/inbox-types";
 import { createCoordinatorAgentRoute, INBOX_COORDINATOR_AGENT_ROUTE } from "./inbox-coordinator-agent";
+import { oneAgentEach } from "../../tests/helpers/thread-agents";
 import { createCoordinatorRun } from "./inbox-coordinator-run";
 import { RESTART_WORDS } from "./inbox-coordinator-stop";
 import { createInboxCoordinators } from "./inbox-coordinators";
@@ -41,10 +42,13 @@ function setup() {
   const asked: { stop: string[]; retry: string[] } = { stop: [], retry: [] };
   const told: { thread: string; input: Record<string, any> }[] = [];
   const names: Record<string, string> = { msg_ledger: "Ledger rounding bug", msg_harbor: "Migration dry run" };
+  const given = new Set<string>();
   const run = createCoordinatorRun({
     coordinators,
     root: (id) => ({ id, thread_id: id, thread_name: names[id] ?? null }) as unknown as InboxMessage,
     threadOwner: (id) => (id === "msg_chat" ? { host: "claude-code", session: "ses_coord" } : id === "msg_chat2" ? { host: "codex", session: "ses_coord2" } : { host: "codex", session: `ses_${id}` }),
+    agents: oneAgentEach((id) => ({ host: "codex", session: `ses_${id}` })),
+    handedOn: (id) => given.has(id),
     projects: () => [],
     trusts: () => true,
     home: "/home/charlie",
@@ -91,7 +95,7 @@ function setup() {
     return { status: res!.status, json: (await res!.json()) as Record<string, any> };
   };
   const activity = () => (coordinators.get(c.id)!.activity ?? []).map((a) => [a.kind, a.thread_id, a.text]);
-  return { state, coordinators, id: c.id, runs, roots, asked, told, call, activity };
+  return { state, coordinators, id: c.id, runs, roots, asked, told, given, call, activity };
 }
 
 test("stop: only a thread it started and holds; the engine's own Stop; logged; an agent not running is left as it is", async () => {
@@ -113,6 +117,14 @@ test("stop: only a thread it started and holds; the engine's own Stop; logged; a
   expect(await w.call({ verb: "stop", thread: "msg_bare" })).toMatchObject({ status: 404, json: { code: "launch_not_found" } });
   expect(w.asked.stop).toEqual(["msg_ledger"]);
   expect(w.activity().length).toBe(1);
+});
+
+test("a thread the person gave to an agent already running: restart and stop name it and leave the first agent alone", async () => {
+  const w = setup();
+  w.runs.msg_ledger = { run: runOf("stopped") };
+  w.given.add("msg_ledger");
+  for (const verb of ["restart", "stop"]) expect(await w.call({ verb, thread: "msg_ledger" })).toMatchObject({ status: 409, json: { code: "person_took_over", error: expect.stringContaining("gave msg_ledger to codex") } });
+  expect([w.asked.stop, w.told]).toEqual([[], []]);
 });
 
 test("stop of an agent whose last turn failed ends its session, so a restart goes on in a new process; a start that never ran has nothing to stop", async () => {

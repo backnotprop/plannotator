@@ -215,7 +215,10 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
         .filter((el) => el !== button)
         .map((el) => el.textContent ?? '')
         .join('|');
-      const key = `${row.getBoundingClientRect().width}|${n}|${a}|${permission}|${skipCount}|${answered}|${urgency}|${max}|${others}`;
+      // Space reserved for Stop and fonts can change after mount without changing the
+      // outer width. Refit if the controls wrapped in the meantime.
+      const { width, height } = row.getBoundingClientRect();
+      const key = `${width}|${height}|${n}|${a}|${permission}|${skipCount}|${answered}|${urgency}|${max}|${others}`;
       if (!force && key === fittedFor.current) return;
       fittedFor.current = key;
       markFootClose(buttons);

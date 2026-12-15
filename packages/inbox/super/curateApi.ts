@@ -7,7 +7,8 @@
 import type { InboxScheduledFolder } from '@plannotator/core/inbox-scheduled-types';
 import { isInboxStartIn, type InboxLaunchNotReady, type InboxStartIn, type InboxSuperCountEntry, type InboxSuperEventMeta, type InboxSuperSource } from '@plannotator/core/inbox-types';
 import { get, inboxApi, post, type ComposeSessionsModel } from '../api';
-import { inboxUrl } from '../inboxUrl';
+import { superDialogMachine } from './dialogState';
+import { superIdUrl } from './superWhere';
 
 /** Who reads the events: a running session, or a new agent for each event (its settings in `agent`, `model`, `effort`, `folder`). */
 export type CurateReader = { kind: 'session'; host: string; session: string } | { kind: 'new' };
@@ -24,7 +25,7 @@ export interface QuietEntry {
   at: string;
   url?: string;
   why: string;
-  by: { agent: string; name: string } | null;
+  by: { agent: string; name: string; session?: string } | null;
 }
 export interface QuietPage {
   items: QuietEntry[];
@@ -33,7 +34,7 @@ export interface QuietPage {
 
 /** The agent's line on a brought event (`super_event.brought`). */
 export interface Brought {
-  by: { agent: string; name: string };
+  by: { agent: string; name: string; session?: string };
   why: string;
   at: string;
 }
@@ -123,7 +124,7 @@ export function broughtOf(event: InboxSuperEventMeta | null | undefined): Brough
   const b = rec(rec(event)?.brought);
   const by = rec(b?.by);
   const name = str(by?.name), agent = str(by?.agent), why = str(b?.why);
-  return b && name && why ? { by: { agent: agent ?? '', name }, why, at: str(b.at) ?? '' } : null;
+  return b && name && why ? { by: { agent: agent ?? '', name, session: str(by?.session) ?? undefined }, why, at: str(b.at) ?? '' } : null;
 }
 
 const entryOf = (raw: unknown): QuietEntry | null => {
@@ -141,7 +142,7 @@ const entryOf = (raw: unknown): QuietEntry | null => {
     at,
     ...(str(e.url) ? { url: str(e.url)! } : {}),
     why: typeof e.why === 'string' ? e.why : '',
-    by: by && str(by.name) ? { agent: str(by.agent) ?? '', name: str(by.name)! } : null,
+    by: by && str(by.name) ? { agent: str(by.agent) ?? '', name: str(by.name)!, session: str(by.session) ?? undefined } : null,
   };
 };
 
@@ -156,21 +157,22 @@ export interface CurateServer {
 
 const enc = encodeURIComponent;
 const realServer: CurateServer = {
-  sessions: () => inboxApi.composeSessions(null, null, null),
+  // The agents and sessions of the computer the dialog is about: a super thread's agent starts there.
+  sessions: () => inboxApi.composeSessions(null, null, superDialogMachine()),
   quiet: async (id, before, limit) => {
     const query = new URLSearchParams({ limit: String(limit), verdicts: 'quiet' });
     if (before) query.set('before', before);
-    const page = rec(await get<unknown>(inboxUrl(`/super/${enc(id)}/quiet?${query}`)));
+    const page = rec(await get<unknown>(superIdUrl(id, '/quiet', String(query))));
     const items = Array.isArray(page?.items) ? page.items.map(entryOf).filter((e): e is QuietEntry => e !== null) : [];
     return { items, next: str(page?.next) };
   },
   bring: async (id, entry) => {
-    const answer = rec(await post<unknown>(inboxUrl(`/super/${enc(id)}/quiet/${enc(entry)}/bring`), {}));
+    const answer = rec(await post<unknown>(superIdUrl(id, `/quiet/${enc(entry)}/bring`), {}));
     const thread = str(answer?.thread_id);
     if (!thread) throw new Error('Nothing came back.');
     return { thread_id: thread };
   },
-  readNow: (id) => post<unknown>(inboxUrl(`/super/${enc(id)}/read-now`), {}),
+  readNow: (id) => post<unknown>(superIdUrl(id, '/read-now'), {}),
 };
 
 let server: CurateServer = realServer;

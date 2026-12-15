@@ -45,6 +45,8 @@ import {
   INBOX_BRIDGE_POLL_PATH,
   INBOX_CONTINUES_POLL_FIELD,
   INBOX_PLACE_POLL_FIELD,
+  INBOX_RULES_CHANGED_POLL_FIELD,
+  INBOX_RUNS_ON_POLL_FIELD,
   INBOX_SEND_NOW_POLL_FIELD,
   INBOX_STEER_POLLS_POLL_FIELD,
   inboxClaimName,
@@ -520,6 +522,11 @@ export interface InboxWakeTarget {
    */
   label?(): string | null | undefined | Promise<string | null | undefined>;
   /**
+   * What the session's model runs on now (Pi: `ctx.model`'s provider), so the Usage page can say whose limit it uses up.
+   * Never a key. Null: no model, or it cannot tell. Optional: a host without it sends none.
+   */
+  runsOn?(): { provider: string; name: string; signed_in: boolean } | null;
+  /**
    * The session ids this conversation continues under a new id, nearest first
    * (Pi: a handed-off session's `parentSession` line), read by the host from
    * its own records, never by the model. Each poll carries them as
@@ -864,6 +871,12 @@ export class InboxWake {
     } catch {
       continues = [];
     }
+    let runsOn: ReturnType<NonNullable<typeof this.target.runsOn>> = null;
+    try {
+      runsOn = this.target.runsOn?.() ?? null;
+    } catch {
+      runsOn = null;
+    }
     let plugin: InboxLoadedPluginReport | { version: string } | null = null;
     try {
       plugin = this.target.plugin?.() ?? null;
@@ -881,10 +894,11 @@ export class InboxWake {
       {
         waitMs,
         ...(typeof projectPath === "string" && projectPath ? { project_path: projectPath } : {}),
-        // Where the host lives (a Rex pane's ids): a hint the Inbox checks against Rex before it shows anything.
+        // Where the host lives: a hint the Inbox checks against Rex or Herdr before it shows a pane or closes one.
         ...(place ? { [INBOX_PLACE_POLL_FIELD]: place } : {}),
         // The host's title for the session (additive): the To picker's name for it; empty clears it.
         ...(this.target.label ? { label: this.lastLabel } : {}),
+        ...(runsOn ? { [INBOX_RUNS_ON_POLL_FIELD]: runsOn } : {}),
         // The sessions this one continues (a hand-off): their replies come here while they do not poll.
         ...(continues.length > 0 ? { [INBOX_CONTINUES_POLL_FIELD]: [...continues] } : {}),
         started_at: this.startedAt,
@@ -893,6 +907,8 @@ export class InboxWake {
         // A prompt up in its terminal (blocked.ts): said again on every poll while it lasts.
         ...inboxBlockedField(this.blocked, this.blockedAt),
         [INBOX_STEER_POLLS_POLL_FIELD]: true,
+        // Its wakes' words carry the "rules changed" paragraph (inboxWakeText).
+        [INBOX_RULES_CHANGED_POLL_FIELD]: true,
         // Tags (approval "inbox-tag-agents"): this connection words a reply it was tagged in truthfully.
         [INBOX_TAGS_POLL_FIELD]: true,
         [INBOX_OFF_POLL_FIELD]: this.off,

@@ -4,6 +4,7 @@ import { INBOX_SYSTEM_SWITCH_SHOWN } from '@plannotator/core/inbox-types';
 import type { InboxSound } from '../sound';
 import { SoundRow, Switch } from './SoundRow';
 import { type AgentToolHost, type InboxCookieHost, type InboxExperimentalSettings, type InboxStorageModel, type MachineView, type SettingsModel } from '../api';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { cookieHostDescription } from '@plannotator/ui/hooks/useCookieHostSetting';
 import { formatBytes, formatCount, plural, tildePath } from '../format';
 import { HARNESSES, type ConnectContext } from '../harnesses';
@@ -15,6 +16,7 @@ import { LinearKeySettings } from './LinearKeySettings';
 import { PlannotatorAccountSettings } from './PlannotatorAccountSettings';
 import { AgentsSettings, agentsNeedRestart } from './AgentsSettings';
 import { AppearanceSection } from './AppearanceSettings';
+import { AgentDecisions } from './AgentDecisions';
 import { PromptsSection, promptsSummary } from './PromptsSettings';
 import type { InboxPromptsSettings } from '@plannotator/core/inbox-types';
 import type { InboxAgentsModel, InboxNotifyReach } from '@plannotator/core/inbox-types';
@@ -23,6 +25,8 @@ import { turnOnTriedText, useTurnOnAsk } from './turnOnAsk';
 import { blockedSteps, browserName, isMac, notifyStatusKind, notifyStatusText, reachText, testMissHint } from '../notifyStatus';
 import { DevicesSection, devicesNeedAttention, usePhones } from './Devices';
 import { CloudAgentsSection } from '../cloud/CloudAgents';
+import { CloudAccountsSection } from '../cloud/CloudAccounts';
+import { cloudAgentsOnOf } from '../cloud/cloudAgentsOn';
 import { useCloudAgentsGate } from '../cloud/useCloudAgentsGate';
 import { CloudHowButton } from '../cloud/how/CloudHowButton';
 import { MachinesSection } from './Machines';
@@ -45,6 +49,7 @@ import { CoordinatorSettingsRow } from '../coordinator/CoordinatorSettingsRow';
 import { AssistantSettings } from '../assistant/AssistantSettings';
 import { AssistantSwitchRow } from '../assistant/AssistantSwitchRow';
 import { SuperSwitchRow } from '../super/SuperSwitchRow';
+import { AccountsSwitchRow } from './AccountsSwitchRow';
 import type { ExperimentalSwitch } from '../capabilities';
 import { reviewOnlyOf } from '../reviewOnly';
 import { useFullInboxRow } from './FullInboxRow';
@@ -172,6 +177,8 @@ export interface SettingsPageProps {
   section?: SettingsSection | null;
   /** `#settings/devices/pair`: Pair a phone is open. */
   pairing?: boolean;
+  agentDecisions?: boolean;
+  onBackToPrompts?: () => void;
   /** Open a section (null: the phone's list of sections). */
   onSection?: (section: SettingsSection | null) => void;
   onPairing?: (open: boolean) => void;
@@ -550,7 +557,7 @@ function CapabilitiesSection({
                     {/* Locked while PLANNOTATOR_EXPERIMENTAL (`-decision-mode`) decides, as Grid's row is: words and switch alike. */}
                     {decisionMode.env != null
                       ? 'PLANNOTATOR_EXPERIMENTAL turns it off.'
-                      : "Answer a thread's questions one at a time in a focused window, from its open questions. Answers wait as drafts until you press Send."}
+                      : "Answer one question at a time from the Inbox count or a thread’s open questions. Answers wait as drafts until you press Send."}
                   </span>
                 </span>
                 <span className="ib-ctl">
@@ -634,6 +641,7 @@ function CapabilitiesSection({
             <CoordinatorSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             <AssistantSwitchRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             <SuperSwitchRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
+            <AccountsSwitchRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             {floatRow && (
               <div className="ib-prow" data-settings-float-drafts="">
                 <span className="ib-txt">
@@ -805,10 +813,20 @@ function StoreTable({
         {shown.map((project) => {
           const isOpen = open === project.id;
           return [
-            <tr key={project.id} data-store-project={project.name}>
+            // The whole row opens and closes it; its Delete keeps its own click.
+            <tr
+              key={project.id}
+              data-store-project={project.name}
+              data-fold-row=""
+              onClick={(event) => {
+                if ((event.target as Element).closest('button')) return;
+                setOpen(isOpen ? null : project.id);
+              }}
+            >
               <td>
                 <button type="button" className="ib-fold" onClick={() => setOpen(isOpen ? null : project.id)} aria-expanded={isOpen}>
-                  <Icon name={isOpen ? 'chevD' : 'chevR'} size={13} /> {project.name}
+                  {project.name}
+                  <FoldChev open={isOpen} />
                 </button>
                 {/* Each folder keeps its own size and Delete: a project's Delete never reaches a combined project's threads. */}
                 {project.combined_into && <div className="ib-store-note">In {project.combined_into}</div>}
@@ -835,10 +853,11 @@ function StoreTable({
           ];
         })}
         {!showAll && rest.length > 0 && (
-          <tr>
+          <tr data-fold-row="" onClick={() => setShowAll(true)}>
             <td>
               <button type="button" className="ib-fold" onClick={() => setShowAll(true)}>
-                <Icon name="chevR" size={13} /> {plural(rest.length, 'more project')}
+                {plural(rest.length, 'more project')}
+                <FoldChev open={false} />
               </button>
             </td>
             <td className="ib-n ib-n-threads">{plural(rest.reduce((n, p) => n + p.threads.length, 0), 'thread')}</td>
@@ -858,7 +877,7 @@ const LEDE: Record<SettingsSection, string> = {
   rows: '',
   reviews: 'How a review reads, here and in code review. A change made in either holds in both.',
   agents: "How each agent on this computer reaches the Inbox and learns when to use it. A change applies to that agent's next session; sessions already running keep what they started with.",
-  'cloud-agents': 'An agent in the cloud or on a server, such as a Claude Code routine, Grok Bot, Muse, Hermes Agent or OpenClaw, that reads and writes across this Inbox.',
+  'cloud-agents': 'Agents that run on other machines: on your own cloud accounts, and ones you pair.',
   accounts: '',
   prompts: "What Plannotator tells your agents. A change applies to each agent's next session.",
   devices: 'Your phone, and browsers on your other devices.',
@@ -940,6 +959,7 @@ export function SettingsPage(props: SettingsPageProps) {
 
   // A new section takes focus to its heading, so a keyboard or screen reader starts at the top of it. Back to
   // a phone's list of sections ("‹ Settings"), focus goes to the row of the section just left.
+  const historyOpen = section === 'prompts' && props.agentDecisions === true;
   const lastSection = useRef<SettingsSection | null>(section);
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -958,7 +978,7 @@ export function SettingsPage(props: SettingsPageProps) {
       return;
     }
     heading.current?.focus();
-  }, [section]);
+  }, [section, historyOpen]);
 
   // `#settings/experimental` (an old link): once the group is drawn (the settings may still be loading), bring it into
   // view and focus its heading, after the section's own heading took focus above. The landing is kept until it
@@ -1074,7 +1094,7 @@ export function SettingsPage(props: SettingsPageProps) {
         return !voice?.on ? 'Off' : voice.engine === 'api' ? 'API key' : 'Codex login';
       case 'capabilities': {
         // What is on, by name: "Off", "Board", "Decision mode", or "2 on".
-        const on = [board?.on ? 'Board' : null, steps?.on ? 'Checklist' : null, decisionMode?.on ? 'Decision mode' : null, codeReview?.on ? 'Code review' : null, experimental?.grid?.on ? 'Grid' : null, experimental?.swarm?.on ? 'Swarm' : null, experimental?.thread_pane?.on ? 'Work and decisions' : null, experimental?.coordinator?.on ? 'Coordinator' : null].filter((name): name is string => name !== null);
+        const on = [board?.on ? 'Board' : null, steps?.on ? 'Checklist' : null, decisionMode?.on ? 'Decision mode' : null, codeReview?.on ? 'Code review' : null, experimental?.grid?.on ? 'Grid' : null, experimental?.swarm?.on ? 'Swarm' : null, experimental?.thread_pane?.on ? 'Work and decisions' : null, experimental?.coordinator?.on ? 'Coordinators' : null].filter((name): name is string => name !== null);
         return on.length === 0 ? 'Off' : on.length === 1 ? on[0]! : `${on.length} on`;
       }
     }
@@ -1112,19 +1132,26 @@ export function SettingsPage(props: SettingsPageProps) {
         body = <AgentsSection settings={settings} context={context} onToggleTool={onToggleTool} agents={props.agents} onAgents={props.onAgents} />;
         break;
       case 'cloud-agents':
-        body = <CloudAgentsSection />;
+        body = (
+          <>
+            {cloudAgentsOnOf(settings) && <CloudAccountsSection />}
+            <CloudAgentsSection grouped={cloudAgentsOnOf(settings)} />
+          </>
+        );
         break;
       case 'accounts':
         body = (
           <>
-            <AccountsSection machine={machines.find((machine) => machine.self)?.name} />
+            <AccountsSection machine={machines.find((machine) => machine.self)?.name} claude={settings.experimental?.accounts?.on === true} />
             {settings.linear_key && <LinearKeySettings initial={settings.linear_key} where={voiceWhere(settings.voice ?? null)} />}
             <PlannotatorAccountSettings />
           </>
         );
         break;
       case 'prompts':
-        body = settings.prompts ? (
+        body = historyOpen ? (
+          <AgentDecisions rules={settings.prompts?.rules} machines={machines} onPrompts={props.onPrompts} />
+        ) : settings.prompts ? (
           <PromptsSection prompts={settings.prompts} onPrompts={props.onPrompts} configFile={`${settings.data_dir}/config.json`} home={settings.home} />
         ) : (
           <div className="ib-card ib-sempty">
@@ -1296,9 +1323,19 @@ export function SettingsPage(props: SettingsPageProps) {
       <div className="ib-spg" data-settings-section={section ?? 'general'}>
         {phone && (
           <div className="ib-sphead">
-            <a href="#settings" className="ib-pback" onClick={go(null)}>
-              <Icon name="chevL" /> Settings
-            </a>
+            {historyOpen ? (
+              <a href="#settings/prompts" className="ib-pback" onClick={event => {
+                if (!props.onBackToPrompts || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                props.onBackToPrompts();
+              }}>
+                <Icon name="chevL" /> Prompts
+              </a>
+            ) : (
+              <a href="#settings" className="ib-pback" onClick={go(null)}>
+                <Icon name="chevL" /> Settings
+              </a>
+            )}
           </div>
         )}
         {section === 'cloud-agents' && settings ? (
@@ -1315,11 +1352,11 @@ export function SettingsPage(props: SettingsPageProps) {
             <h1 ref={heading} tabIndex={-1}>
               {SETTINGS_SECTION_LABEL[section]}
             </h1>
-            {section === 'agents' ? <ConnectAgentPill mcpCommand={settings.mcp_command ?? null} /> : <AccountsRefresh />}
+            {section === 'agents' ? <ConnectAgentPill mcpCommand={settings.mcp_command ?? null} /> : <AccountsRefresh claude={settings.experimental?.accounts?.on === true} />}
           </div>
         ) : (
           <h1 ref={heading} tabIndex={-1}>
-            {section ? SETTINGS_SECTION_LABEL[section] : 'General'}
+            {historyOpen ? 'Agent decisions' : section ? SETTINGS_SECTION_LABEL[section] : 'General'}
           </h1>
         )}
         {loadFailed ? (
@@ -1335,7 +1372,7 @@ export function SettingsPage(props: SettingsPageProps) {
           </>
         ) : (
           <>
-            {lede}
+            {!historyOpen && lede}
             {error && settings && (
               <div className="ib-callout ib-err" role="alert" data-settings-error="">
                 <Icon name="xCircle" />

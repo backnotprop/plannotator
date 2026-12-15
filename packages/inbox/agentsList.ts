@@ -11,7 +11,8 @@
  * the agent as read, and `inboxAgentsNow` is the list as read.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { inboxAgentNamesChecked, readInboxAgentFaces, type InboxAgent, type InboxAgentsGroup, type InboxListRow } from '@plannotator/core/inbox-types';
+import { inboxBadgeIdsChecked, inboxAgentNamesChecked, readInboxAgentFaces, type InboxAgent, type InboxAgentsGroup, type InboxListRow } from '@plannotator/core/inbox-types';
+import { inboxAgentsTogether } from '@plannotator/core/inbox-list-delta';
 import { agentListFilter, type AgentListFilter } from './agents/model';
 import { givenName, useAgentNames, type AgentNames } from './agents/agentNames';
 import type { MachinesModel } from './machines';
@@ -23,6 +24,12 @@ const STATES = new Set<InboxAgent['state']>(['waiting', 'working', 'idle', 'ende
 let current: readonly InboxAgentsGroup[] | null = null;
 let currentJson = 'null';
 const listeners = new Set<() => void>();
+/**
+ * An agents change heard while nothing drew them (`inboxAgentsWatched` with `moved`): the read it did not make, made
+ * once something draws them again (`subscribeInboxAgents`). Any list read since brings them, and clears it.
+ */
+let owed: (() => void) | null = null;
+
 
 const isAgent = (value: unknown): value is InboxAgent => {
   const agent = value as Partial<InboxAgent> | null;
@@ -50,8 +57,11 @@ export function setInboxAgents(next: unknown): void {
             ...(typeof group.machine === 'string' && group.faces !== undefined && group.face_tiles === true ? { face_tiles: true as const } : {}),
             // The person's "Agent status" setting (agents/agentStatus.ts): this Inbox's own group says it.
             ...(group.status_marks === true ? { status_marks: true as const } : {}),
+            // Its boat account is linked there: its agents can move (agents/AgentsSection.tsx, Move to boat).
+            ...(group.boat === true ? { boat: true as const } : {}),
             // A coordinator's agents the list leaves out (`useInboxAgents(true)`).
             ...(pastCap.length > 0 ? { past_cap: pastCap } : {}),
+            ...inboxBadgeIdsChecked(group),
           };
         })
     : null;
@@ -64,6 +74,12 @@ export function setInboxAgents(next: unknown): void {
   }
   for (const listener of reads) listener();
 }
+
+/** A list read's agents, with the ones it keeps apart (`agents_more`, `boats`, `places`) put back in their groups. */
+export const setInboxAgentsRead = (read: Parameters<typeof inboxAgentsTogether>[0]): void => {
+  owed = null;
+  setInboxAgents(inboxAgentsTogether(read));
+};
 
 const reads = new Set<() => void>();
 /** Hear every list read, one that changes nothing included (agents/agentStatus.ts: a landed press yields to the list). */
@@ -85,6 +101,12 @@ export function onInboxAgentsSet(listener: () => void): () => void {
 /** Hear each change (the hook's subscription; while one is held, `inboxAgentsWatched`). */
 export function subscribeInboxAgents(listener: () => void): () => void {
   listeners.add(listener);
+  // The first thing to draw them since an agents change was heard unread: the list is read once now.
+  if (owed && listeners.size === 1) {
+    const read = owed;
+    owed = null;
+    read();
+  }
   return () => listeners.delete(listener);
 }
 
@@ -219,9 +241,14 @@ export function useAgentListFilter(id: string | null, machines: MachinesModel, r
   return kept.current.filter;
 }
 
-/** Something draws the agents: `event: deliveries` with `agents` reads the list again. */
-export function inboxAgentsWatched(): boolean {
-  return listeners.size > 0;
+/**
+ * Something draws the agents: `event: deliveries` with `agents` reads the list again. `moved` (the frame says the
+ * agents moved) while nothing draws them: `read` is kept for when something does, so the sidebar is never left stale.
+ */
+export function inboxAgentsWatched(moved = false, read?: () => void): boolean {
+  const watched = listeners.size > 0;
+  if (moved && !watched && read) owed = read;
+  return watched;
 }
 
 /** The agents now, outside React (tests, a handler). */

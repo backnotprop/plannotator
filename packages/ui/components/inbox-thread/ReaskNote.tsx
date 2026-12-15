@@ -1,4 +1,5 @@
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
+import { FoldChev } from './FoldChev';
 import { Icon } from './icons';
 import { reaskNoteSentence } from './reask';
 
@@ -17,7 +18,7 @@ export function ReaskNote({ message, agent, picks }: { message: InboxMessageWire
         <span>{reaskNoteSentence(agent, asked, picks, actions)}</span>
       </p>
       <details className="ib-reask-d">
-        <summary>What {agent} was sent</summary>
+        <summary data-fold-row="">What {agent} was sent<FoldChev /></summary>
         <pre>{message.body}</pre>
       </details>
     </div>

@@ -149,6 +149,8 @@ export interface InboxRunEvidence {
   turnErrorAt?: number | null;
   /** That turn was for nothing Try again may send again (a Ship note, another thread's item, a refusal): no Try again. */
   turnErrorNoRetry?: boolean;
+  /** It stopped on a usage limit of the plan this agent is signed in to on the thread's machine. */
+  turnErrorLimit?: InboxRun["usage_limit"] | null;
   /** When the person pressed Stop, while it still holds. */
   stoppedByPersonAt: number | null;
   /** The host's words for a stop that was not the person's (`LaunchHost.stoppedNote`): the stopped line's `cause`. */
@@ -201,10 +203,10 @@ export function inboxLaunchedSession(root: { to?: { session: string } | null; la
 export function inboxLaunchedWakeOf(message: {
   to?: { session: string } | null;
   launch?: Pick<InboxLaunchRecord, "agent" | "session" | "session_ref" | "scratch" | "made_folder" | "clone" | "deleted_at"> | null;
-}): { agent: Exclude<InboxLaunchRecord["agent"], "oh-my-pi" | "antigravity" | "muse">; project: boolean } | null {
+}): { agent: Exclude<InboxLaunchRecord["agent"], "oh-my-pi" | "antigravity" | "muse" | "conductor">; project: boolean } | null {
   const launch = message.launch;
-  // Antigravity's and Muse Code's wake text carries no bridge fields (inbox-vibe-wake.ts), so they get none: the wire is unchanged.
-  if (!launch || launch.deleted_at || !message.to || launch.agent === "antigravity" || launch.agent === "muse") return null;
+  // Antigravity's, Muse Code's and Conductor's wake text carries no bridge fields (inbox-vibe-wake.ts), so they get none: the wire is unchanged.
+  if (!launch || launch.deleted_at || !message.to || launch.agent === "antigravity" || launch.agent === "muse" || launch.agent === "conductor") return null;
   if (inboxLaunchedSession(message) !== message.to.session) return null;
   // Oh My Pi runs Plannotator's Pi extension: its session is told what a Pi session is, word for word.
   return { agent: launch.agent === "oh-my-pi" ? "pi" : launch.agent, project: !launch.scratch && !launch.made_folder && !launch.clone };
@@ -228,6 +230,7 @@ export function inboxRunOf(e: InboxRunEvidence): InboxRun | null {
   });
   const line = (state: InboxRun["state"], extra: Partial<InboxRun> = {}): InboxRun => ({
     state,
+    ...(e.launch.limit_resumed ? { limit_resumed: e.launch.limit_resumed } : {}),
     launch_id: e.launch.id,
     agent: e.launch.agent,
     project: e.project,
@@ -245,6 +248,11 @@ export function inboxRunOf(e: InboxRunEvidence): InboxRun | null {
     ...(clone && clone.state === "done" ? { clone: cloneOf() } : {}),
     ...extra,
   });
+  const wait = e.launch.limit_pause;
+  if (wait && wait.phase !== "cancelled" && !e.launch.stopped_by_person_at && !e.launch.stopped_by_coordinator_at) {
+    const { id, host, since, resets_at } = wait;
+    return line("waiting_limit", { since, usage_limit: host, limit_wait: { id, host, since, resets_at } });
+  }
   if (clone && clone.state === "cloning") {
     // A clone the Inbox no longer runs (it was restarted meanwhile): failed, with Try again.
     if (e.cloneRunning === false) return line("clone_failed", { since: e.launch.started_at, clone: cloneOf({ error: "failed", error_text: "The clone stopped when the Inbox closed." }) });
@@ -280,7 +288,7 @@ export function inboxRunOf(e: InboxRunEvidence): InboxRun | null {
     }
     // Its last turn ended in an error (its note is in the thread): it couldn't answer, with Try again unless that turn
     // was for nothing Try again may send again (`turnErrorNoRetry`).
-    if (e.turnErrorAt != null && !e.turnWaiting) return line("failed", { turn_error: true, since: iso(e.turnErrorAt), ...(e.turnErrorNoRetry ? { no_retry: true as const } : {}) });
+    if (e.turnErrorAt != null && !e.turnWaiting) return line("failed", { turn_error: true, since: iso(e.turnErrorAt), ...(e.turnErrorNoRetry ? { no_retry: true as const } : {}), ...(e.turnErrorLimit ? { usage_limit: e.turnErrorLimit } : {}) });
     return e.turnWaiting && inGrace ? starting() : null;
   }
   if (e.cliAvailable === false) return e.turnWaiting ? line("missing") : null;

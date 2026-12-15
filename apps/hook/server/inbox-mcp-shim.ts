@@ -84,11 +84,12 @@ import {
   isT3ThreadId,
   qwenSessionOfCall,
 } from "@plannotator/core/inbox-types";
+import { inboxMcpEnvelopeHeaders } from "@plannotator/shared/inbox/mcp-envelope";
 import { inboxEnsureFailedWords, inboxStatus, type InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { isInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import { qwenHome, qwenSessionOfProcess } from "@plannotator/shared/inbox/qwen-sessions";
 import { piSessionClaimFileOfPid, piSessionClaimOfPid } from "@plannotator/shared/inbox/pi-session-claim";
-import { INBOX_MAX_REQUEST_BYTES, INBOX_OFF_LINE, INBOX_OFF_TOOL_TEXT, inboxOffRefuses, inboxRequestTooLargeMessage } from "@plannotator/shared/inbox/connection";
+import { INBOX_MAX_REQUEST_BYTES, INBOX_MCP_CLIENT_HEADER, INBOX_OFF_LINE, INBOX_OFF_TOOL_TEXT, inboxMcpClientHeaderValue, inboxOffRefuses, inboxRequestTooLargeMessage } from "@plannotator/shared/inbox/connection";
 import { isInboxSessionOffOnFile } from "@plannotator/shared/inbox/session-off-file";
 import { INBOX_SPACE_TOOLS } from "@plannotator/shared/inbox/spaces/tools";
 import { spawnSync } from "node:child_process";
@@ -455,9 +456,6 @@ export function inboxMcpChatApp(hostSession: InboxHostSession | null, claude: In
   return hostSession === null && !claude && piParent === null && INBOX_CHAT_APP_CLIENTS.has(clientName?.trim().toLowerCase() ?? "");
 }
 
-/** The 2026-07-28 per-request envelope's protocol-version key. */
-const PROTOCOL_VERSION_META_KEY = "io.modelcontextprotocol/protocolVersion";
-
 export interface InboxMcpShimOptions {
   dataDir: string;
   cwd: string;
@@ -683,6 +681,7 @@ export async function runInboxMcpShim(options: InboxMcpShimOptions): Promise<voi
   let negotiatedVersion: string | null = null;
   /** The MCP client's name, from its `initialize` (Codex: `codex-mcp-client`). */
   let clientName: string | null = null;
+  let clientVersion: string | null = null;
   // Asked once: the processes above the shim do not change while it runs.
   let printRun: boolean | null = null;
   const agyPrint = options.agyPrint ? () => (printRun ??= options.agyPrint!()) : undefined;
@@ -716,9 +715,13 @@ export async function runInboxMcpShim(options: InboxMcpShimOptions): Promise<voi
       return;
     }
     const isRequest = message && typeof message === "object" && "id" in message && typeof message.method === "string";
+    // A stream that stays open: answers go back here only once they are whole, so it would never have one. The Inbox
+    // sends no updates (inbox-mcp.ts says so; one still running from before this did not).
+    if (isRequest && message.method === "subscriptions/listen") return write(rpcError(message.id, METHOD_NOT_FOUND, -32601));
     if (message?.method === "initialize") {
-      const name = (message.params?.clientInfo as { name?: unknown } | undefined)?.name;
-      if (typeof name === "string") clientName = name;
+      const info = message.params?.clientInfo as { name?: unknown; version?: unknown } | undefined;
+      if (typeof info?.name === "string") clientName = info.name;
+      if (typeof info?.version === "string") clientVersion = info.version;
     }
     // Qwen's session and a Pi parent's are read again for each call: /clear, /new and /resume change them under the same process.
     const callHost =
@@ -748,14 +751,10 @@ export async function runInboxMcpShim(options: InboxMcpShimOptions): Promise<voi
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
     };
-    const envelopeVersion = (outgoing.params?._meta as Record<string, unknown> | undefined)?.[PROTOCOL_VERSION_META_KEY];
-    if (typeof envelopeVersion === "string") {
-      headers["MCP-Protocol-Version"] = envelopeVersion;
-      if (isRequest) {
-        headers["Mcp-Method"] = outgoing.method!;
-        if (outgoing.method === "tools/call" && typeof outgoing.params?.name === "string") headers["Mcp-Name"] = outgoing.params.name;
-      }
-    } else if (negotiatedVersion && outgoing.method !== "initialize") headers["MCP-Protocol-Version"] = negotiatedVersion;
+    const envelope = inboxMcpEnvelopeHeaders(outgoing);
+    if (envelope) Object.assign(headers, envelope);
+    else if (negotiatedVersion && outgoing.method !== "initialize") headers["MCP-Protocol-Version"] = negotiatedVersion;
+    if (clientName !== null && outgoing.method !== "initialize") headers[INBOX_MCP_CLIENT_HEADER] = inboxMcpClientHeaderValue(clientName, clientVersion);
 
     let response: Response;
     try {

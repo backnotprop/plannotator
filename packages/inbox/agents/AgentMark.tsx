@@ -10,6 +10,7 @@ import { AgentIconDialog, type AgentIconPlace } from './AgentIconDialog';
 import { agentFaceArtReady, agentRigOf, mountAgentMark, showAgentFace, unmountAgentMark } from './motion';
 import { ProjectTile, keptAgentFace, shownAgentFace, useAgentProjectTile, useProjectDefault } from './projectFace';
 import { RexMark, useRexMarkOf, type ShownMark } from './rexMark';
+import { AgentPlaceBadge, placeSuffix, type AgentPlace } from './placeMark';
 import { useKeyboardOn } from '../components/keyboardOn';
 import { useMarkHost } from './ohMyPiMark';
 
@@ -54,6 +55,7 @@ export function AgentMark({
   picks = 'all',
   statusMarks = false,
   size = 24,
+  place,
 }: {
   id: string;
   host: string | null;
@@ -63,6 +65,8 @@ export function AgentMark({
   /** The sidebar's Agents list: the "Agent status" marks too, while the setting is on (rexMark.tsx `useRexMarkOf`). */
   statusMarks?: boolean;
   size?: AgentMarkSize;
+  /** The place badge on the corner takes turns with the status. */
+  place?: AgentPlace | null;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -71,7 +75,8 @@ export function AgentMark({
   // Started in Rex: its pane's status on the mark's corner (rexMark.tsx); any other agent: none.
   const rexMark = useRexMarkOf(agent?.session ?? id, statusMarks);
   // Its corner mark is drawn for the 24 px mark only.
-  const rex = rexMark && size === 24 ? <SideRexMark mark={rexMark} seed={id} button={button} /> : null;
+  const status = rexMark && size === 24 ? <SideRexMark mark={rexMark} seed={id} button={button} /> : null;
+  const corner = <AgentPlaceBadge place={place}>{status}</AgentPlaceBadge>;
   // Agent icons "From the project name" (Settings → Rows): no face picked draws the project's tile (projectFace.tsx).
   const projectDefault = useProjectDefault(id);
   const shown = shownAgentFace(kept, projectDefault);
@@ -261,7 +266,7 @@ export function AgentMark({
               <ProjectTile tile={project} host={host} />
             </span>
           )}
-          {rex}
+          {corner}
         </span>
         {plain && createPortal(<HostMark host={host} />, plain)}
       </>
@@ -273,7 +278,7 @@ export function AgentMark({
         ref={button}
         type="button"
         className="am-btn"
-        aria-label={`${name}: icon`}
+        aria-label={`${name}: icon${placeSuffix(place)}`}
         aria-haspopup="dialog"
         aria-expanded={fan?.open ?? false}
         data-agent-icon={id}
@@ -301,7 +306,7 @@ export function AgentMark({
               <ProjectTile tile={project} host={host} />
             </span>
           )}
-          {rex}
+          {corner}
       </button>
       {plain && createPortal(<HostMark host={host} />, plain)}
       {fan && button.current && (

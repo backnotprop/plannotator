@@ -53,30 +53,27 @@ function useWorker(line: CoordinatorLine, visible: boolean) {
 }
 
 const pending = inboxQuestionWaitsOnPerson;
+/** An open question's line under its prompt: a saved pick not sent yet reads Draft. */
 function answerOf(q: InboxQuestion) {
-  if (q.state === 'closed') return 'Closed';
-  if (q.state === 'superseded') return 'Replaced';
-  if (q.state === 'answered_in_reply') return q.answered_in_reply?.quote ? `Answered · ${q.answered_in_reply.quote}` : 'Answered in reply';
+  if (q.state !== 'picked') return 'Needs you';
   const a = q.answer;
-  if (q.state === 'open') return 'Needs you';
-  const label = q.state === 'picked' ? 'Draft' : 'Answered';
   const text = a?.skipped ? 'Skipped' : [...(a?.selected ?? []), a?.other, a?.text, a?.note].filter(Boolean).join(' · ');
-  return text ? `${label} · ${text}` : label;
+  return text ? `Draft · ${text}` : 'Draft';
 }
 
 export function WorkerHistory({ line, open, visible, decide }: { line: CoordinatorLine; visible: boolean; open: (target: WorkerTarget) => void; decide?: ThreadSlotHost['decideQuestion'] }) {
   const { held, notice } = useWorker(line, visible);
   const watch = visible && line.place.group === 'needs_you' ? decide?.watch : undefined;
   useEffect(() => watch?.(line.id), [watch, line.id]);
-  const questions = held?.thread.messages.flatMap((m) => m.questions ?? []).filter((q) => q.kind !== 'action') ?? [];
-  questions.sort((a, b) => Number(pending(b)) - Number(pending(a)));
+  // Only what still waits on the person (the person's pick, 2026-12-14): no answered, replaced or closed questions.
+  const questions = held?.thread.messages.flatMap((m) => m.questions ?? []).filter((q) => q.kind !== 'action' && pending(q)) ?? [];
   const cards = questions.map((q) => {
     const id = q.message_id + '/' + q.key;
-    const canDecide = pending(q) && watch && decide?.available(line.id, id) && decide.open;
+    const canDecide = watch && decide?.available(line.id, id) && decide.open;
     return { id, q, canDecide };
   });
-  const first = cards.find((card) => card.canDecide) ?? cards.find(({ q }) => pending(q));
-  const thread = <OpenThread key="open" onOpen={() => open({ id: line.id })} />;
+  const first = cards.find((card) => card.canDecide) ?? cards[0];
+  const thread = <OpenThread key="open" line={line} onOpen={() => open({ id: line.id })} />;
   // The two reads land separately. Keep each prompt and the one thread action keyed across both.
   const history: ReactNode[] = [];
   if (!first) history.push(<div key="thread" className="ib-co-actions">{thread}</div>);
@@ -88,7 +85,7 @@ export function WorkerHistory({ line, open, visible, decide }: { line: Coordinat
       <button key={id} type="button" className="ib-co-question" data-repeats-reason={q.prompt === line.place.why || undefined}
         onClick={() => open({ id: line.id, messageId: q.message_id, questionKey: q.key })}>
         <span dir="auto">{q.prompt}</span>
-        {(!showAction || q.state === 'picked') && <span data-pending={pending(q) || undefined} dir="auto">{answerOf(q)}</span>}
+        {(!showAction || q.state === 'picked') && <span data-pending="" dir="auto">{answerOf(q)}</span>}
       </button>
     );
     if (!paired && !canDecide) continue;
@@ -108,7 +105,6 @@ export function WorkerHistory({ line, open, visible, decide }: { line: Coordinat
     <>
       {notice}
       {history}
-      {!notice && !questions.length && <div className="ib-co-retry ib-co-empty-history">No questions yet</div>}
     </>
   );
 }
@@ -199,6 +195,7 @@ export function CoordinatorWorker({ host, line, phone, target, active, visible, 
           draftSignal={host.draftSignals.of(id)} filesSignal={host.filesSignals.of(id)}
           landing={landing} onLanded={() => setLanded(target)}
           file={file} onOpenFile={(next) => openFile(next, next ? fileNameIn(thread, next.id) : undefined)}
+          onArtifacts={() => host.go({ ...route, artifacts: true })}
           onOpenNamedFile={(ref) => { if (ref) host.go({ ...route, ref }); }}
           onOpenGuide={(guide, guideAt) => host.go({ ...route, guide, guideAt })}
           remote={host.settings ? host.settings.via === 'tailnet' : null}

@@ -18,6 +18,7 @@
  * Pictures land in PLANNOTATOR_WINDOW_CONTROLS_SHOTS (default
  * .local/proof/window-controls). Build the binary first (see inbox.spec.ts).
  */
+import { chooseSideBySide } from './file-toolbar';
 import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { existsSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -317,7 +318,7 @@ test('a file beside its thread: the thread holds the edge, the file stays where 
   await openRoute(page, world, `#thread=${world.picture}`, 'collapsed');
   await page.locator('.ib-att-t').first().click();
   // A picture opens in full screen; the thread comes back beside it with Side by side.
-  await page.locator('.ib-view.ib-full').getByRole('button', { name: 'Side by side' }).click();
+  await chooseSideBySide(page);
   await page.locator('.ib-view:not(.ib-full) .ib-vbody').waitFor();
   await page.waitForTimeout(400);
   await setControls(page);

@@ -16,7 +16,7 @@
  * INBOX_PROOF_DIR=<dir> keeps a transcript per proof under <dir>/opencode2/.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import path from "node:path";
 import { INBOX_NAME_THREAD_LINE, INBOX_NEW_THREAD_INSTRUCTION, INBOX_REMINDER_TEXT, INBOX_WAKE_CLOSING_LINE, INBOX_WAKE_INSTRUCTION, inboxWakeText } from "@plannotator/shared/inbox/connection";
@@ -41,7 +41,10 @@ import {
 } from "../../tests/helpers/inbox-world";
 import { expectMeasuredCost } from "../../tests/helpers/inbox-tool-cost";
 import { openCode2PlanReminder } from "./plan-reminder";
-import { OPENCODE_LAUNCH_WATCH_ENV } from "@plannotator/shared/inbox/opencode-launch";
+import { OPENCODE_LAUNCH_WATCH_ENV, parseOpenCodeWatchList } from "@plannotator/shared/inbox/opencode-launch";
+
+const shellWord = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
+const parseOpenCodeWatchListFile = (file: string) => parseOpenCodeWatchList(readFileSync(file, "utf8"));
 import { lastMessage, messageText, startScriptedModel, type ScriptedModel, type ScriptedRequest, type ScriptedTurn } from "../../tests/helpers/scripted-model";
 import { aiSession, postAsk, readAsk, runQuery, type AskAnswer } from "../../tests/helpers/inbox-ask-window";
 
@@ -544,6 +547,31 @@ describe.skipIf(!opencodeBin || !tarball)("OpenCode 2 ↔ Plannotator Inbox (the
     w.proof(`form ${form.id}: the Inbox showed session ${session} waiting on a question until it was answered`);
   }, 300_000);
 
+  test("a `plannotator inbox` command the agent runs in its shell is its own session's (shell-session.ts): a coordinator's commands need that", async () => {
+    const w = createInboxWorld("plannotator-inbox-oc2-", "08-shell-names-the-session", "opencode2");
+    worlds.push(w);
+    knob(w, true);
+    startInbox(w);
+    const command = `plannotator inbox call send_message '{"body":"Sent from the shell."}'`;
+    const m = model((request) => {
+      const last = lastMessage(request);
+      if (last.role !== "user" || last.text !== "Run it.") return null;
+      // OpenCode's shell tool, by what it takes rather than by name.
+      const shell = request.toolDefinitions.find(({ parameters }) => !!(parameters as { properties?: { command?: unknown } } | undefined)?.properties?.command)!;
+      const { properties } = shell.parameters as { properties: Record<string, unknown> };
+      return { toolCall: { name: shell.name, arguments: { command, ...(properties.description ? { description: "Send a message" } : {}) } } };
+    });
+    const host = await openOpenCode(w, m);
+    const other = await newSession(host);
+    const session = await newSession(host);
+    await type(host, session, "Run it.");
+    const listed = await waitFor("the message", async () => (await listedThreads(w))[0], 60_000);
+    await idle(host, session);
+    const { author } = (await thread(w, listed.thread_id)).messages[0]!;
+    expect([author.host, author.session]).toEqual(["opencode", session]);
+    w.proof(`sessions ${other} and ${session} on one server; the command ${session} ran was filed as ${author.host}:${author.session}`);
+  }, 300_000);
+
   test("the Inbox's shared server: sessions in two folders on one OpenCode, each listed, each reply delivered once; one taken off the list is let go", async () => {
     const w = createInboxWorld("plannotator-inbox-oc2-", "05-shared-server", "opencode2");
     worlds.push(w);
@@ -688,6 +716,86 @@ describe.skipIf(!opencodeBin || !tarball)("OpenCode 2 ↔ Plannotator Inbox (the
       w.proof(`after the restart, the person's reply woke ${made.session} once, on the same server (pid ${record.pid})`);
     } finally {
       for (const pid of pids) if (alive(pid)) process.kill(pid, "SIGKILL"); // inbox-guard: own child (OpenCode's shared server)
+    }
+  }, 900_000);
+
+  test("Open in Terminal on the shared server: OpenCode's own screen joins the session and shows the reply the Inbox delivers there, and the Inbox keeps the session", async () => {
+    const w = createInboxWorld("plannotator-inbox-oc2-", "05c-terminal-watches", "opencode2");
+    worlds.push(w);
+    knob(w, true);
+    startInbox(w);
+    const m = model((request) => {
+      const last = lastMessage(request);
+      return last.role === "user" && /^Plannotator Inbox: /.test(last.text) ? { text: "Retrying with the same idempotency key." } : null;
+    });
+    await (await openOpenCode(w, m)).stop();
+    const xdg = path.join(w.root, "opencode");
+    const env: Record<string, string> = {
+      ...worldEnv(w),
+      PATH: `${path.dirname(opencodeBin!)}:/usr/bin:/bin`,
+      XDG_CONFIG_HOME: path.join(xdg, "config"),
+      XDG_DATA_HOME: path.join(xdg, "data"),
+      XDG_CACHE_HOME: path.join(xdg, "cache"),
+      OPENCODE_DB: path.join(xdg, "opencode.db"),
+      OPENCODE_CONFIG_CONTENT: openCodeConfig(m),
+    };
+    const launches = path.join(w.dataDir, "inbox", "launch");
+    mkdirSync(path.join(launches, "lch_one"), { recursive: true });
+    const { createOpenCodeLaunchHost } = await import("../../packages/server/inbox-launch-opencode");
+    const { openCodeLaunchContext } = await import("../../tests/helpers/opencode-launch-context");
+    const host = createOpenCodeLaunchHost(openCodeLaunchContext({ dataDir: w.dataDir, home: w.home, launches, env }));
+    const recordFile = path.join(w.dataDir, "inbox", "opencode-server.json");
+    const pids = () => (existsSync(recordFile) ? (JSON.parse(readFileSync(recordFile, "utf8")).servers as { pid: number }[]).map((server) => server.pid) : []);
+    const started = new Set<number>();
+    let terminal: ReturnType<typeof Bun.spawn> | null = null;
+    try {
+      const launch = { id: "lch_one", agent: "opencode", folder: w.project } as unknown as import("@plannotator/core/inbox-types").InboxLaunchRecord;
+      const made = await host.start(launch, { name: "Refund webhook", login: env });
+      if (!made.ok) throw new Error(made.text);
+      for (const pid of pids()) started.add(pid);
+      const record = JSON.parse(readFileSync(recordFile, "utf8")).servers[0] as { url: string; password: string; watchFile: string };
+      const headers = { Authorization: `Basic ${Buffer.from(`opencode:${record.password}`).toString("base64")}`, "x-opencode-directory": encodeURIComponent(w.project), "content-type": "application/json" };
+      await fetch(`${record.url}/api/session/${made.session}/prompt`, { method: "POST", headers, body: JSON.stringify({ text: "Ask the person what to do on a 409." }) });
+      await waitFor("the send_message result", () => m.requests.some((request) => lastMessage(request).role === "tool"), 60_000);
+      await fetch(`${record.url}/api/experimental/session/${made.session}/wait`, { method: "POST", headers, body: "{}" });
+      const sent = sentFrom(m);
+
+      // The person opens it in Terminal: OpenCode's screen, in a terminal of its own.
+      const command = host.terminal({ ...launch, session_ref: made.session });
+      const screen = path.join(w.root, "terminal.txt");
+      const inTerminal = `stty cols 140 rows 45; ${command}`;
+      // `script` gives it a terminal; its input a pipe that never writes (a socket fails `script`, nothing sends it EOF).
+      const run = process.platform === "darwin" ? `/usr/bin/script -q ${shellWord(screen)} /bin/sh -c ${shellWord(inTerminal)}` : `/usr/bin/script -qfc ${shellWord(inTerminal)} ${shellWord(screen)}`;
+      terminal = Bun.spawn(["/bin/sh", "-c", `sleep 900 | ${run}`], { cwd: w.project, env: { ...env, TERM: "xterm-256color" }, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+      const text = () => (existsSync(screen) ? readFileSync(screen, "utf8").replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07]*\x07|\x1b[()][0-9A-Za-z]|[\x00-\x08\x0b-\x1f]/g, "") : "");
+      await waitFor("OpenCode's screen on the session", () => text().includes("409"), 60_000);
+      // The Terminal says it is there: its file names a pid whose command line is OpenCode's screen on this server.
+      const watcher = readdirSync(path.dirname(record.watchFile)).find((name) => name.startsWith(`${path.basename(record.watchFile)}.watch.${made.session}.`) && !name.endsWith(".tmp"));
+      expect(watcher).toBeDefined();
+      const ps = Bun.spawnSync(["/bin/ps", "-o", "command=", "-p", watcher!.split(".").at(-1)!], { env: { PATH: "/usr/bin:/bin" } }).stdout.toString();
+      expect(ps).toMatch(new RegExp(`--server ${record.url.replaceAll(".", "\\.")}(\\s|$)`));
+
+      // The person answers in the Inbox: it reaches the session, and the Terminal shows it.
+      await personSends(w, sent.message_id, "Retry with the same key.");
+      await waitFor("the reply at the model", () => wakeRequests(m).length === 1, 60_000);
+      await waitFor("the answer on the Terminal's screen", () => text().replace(/\s+/g, " ").includes("idempotency key"), 30_000);
+      expect(parseOpenCodeWatchListFile(record.watchFile)).toEqual([made.session]);
+      w.proof(`Open in Terminal on ${made.session}: OpenCode's screen joined the shared server; the person's reply went in once and showed there; the Inbox still watches the session`);
+    } finally {
+      if (terminal) Bun.spawnSync(["/usr/bin/pkill", "-KILL", "-P", String(terminal.pid)], { env: { PATH: "/usr/bin:/bin" } }); // inbox-guard: own child (this test's terminal: sleep and script)
+      terminal?.kill("SIGKILL");
+      const inbox = path.join(w.dataDir, "inbox");
+      for (const name of existsSync(inbox) ? readdirSync(inbox).filter((n) => n.includes(".watch.")) : []) {
+        try {
+          process.kill(Number(readFileSync(path.join(inbox, name), "utf8").trim()), "SIGKILL"); // inbox-guard: own child (OpenCode's screen this test opened)
+        } catch {}
+      }
+      host.close();
+      for (const pid of new Set([...started, ...pids()])) {
+        try {
+          process.kill(pid, "SIGKILL"); // inbox-guard: own child (OpenCode's shared server)
+        } catch {}
+      }
     }
   }, 900_000);
 

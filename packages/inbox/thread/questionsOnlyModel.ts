@@ -13,6 +13,7 @@ import type { ReactNode } from 'react';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { readInboxQuestionKind } from '@plannotator/core/inbox-types';
 import type { OpenActionItem, OpenQuestion } from '../openQuestions';
+import type { DraftAnswer } from '../components/ReplyAnswers';
 import { hasPlanBlock } from '@plannotator/ui/components/plan-card/planModel';
 
 /** One message's cards in one part of the view: its questions (keys, in its order), then its action items. */
@@ -34,12 +35,21 @@ export interface QuestionsOnlyModel {
 /**
  * Cards the view draws beside the thread's own: a coordinator's chat draws the questions and plans it passed up to the
  * person (the person, 2026-12-14: "They should also show whenever I use the question filter"). `open` waits on the
- * person (the pane adds it to the switch's count); `done` goes behind the fold.
+ * person (the pane adds it to the switch's count); `drawn` is every card beside the open ones, one picked and not sent
+ * yet too, so the view stays until it goes; `done` goes behind the fold.
  */
 export interface QuestionsExtra {
   open: number;
+  drawn: number;
   done: number;
   draw: (part: 'open' | 'done') => ReactNode;
+  /** The person's picks on them, not sent yet: the reply box lists them and the thread's Send delivers them. */
+  picks: readonly DraftAnswer[];
+  sending: boolean;
+  /** Sends them, each to the agent that asked; `left`: how many did not go (those stay picked), `held`: how many wait for a linked computer. */
+  send: () => Promise<{ left: number; held: number }>;
+  /** Brings one's card into view; false when it is none of these. */
+  jump: (id: string) => boolean;
 }
 
 /** Whether a thread holds anything the view would draw (the switch is offered only then). */
