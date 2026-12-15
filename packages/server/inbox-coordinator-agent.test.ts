@@ -474,3 +474,31 @@ test("one owner read per held thread, with shared sessions active on every tie f
   expect(threads.map(t => t.agent?.session)).toEqual(["new", "new", "new"]);
   expect(reads).toBe(ids.length);
 });
+
+test("a pass reads each held thread as a search of the whole list for it would", () => {
+  // Few sessions, times and ids, so ties, resumed sessions, shared agents and missing rows all come up.
+  let seed = 7;
+  const next = (n: number) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
+  let shared = 0;
+  for (let round = 0; round < 500; round++) {
+    const ids = Array.from({ length: 1 + next(6) }, (_, i) => `msg_${i}`);
+    const owners = new Map(ids.flatMap((id) => (next(5) ? [[id, { host: "codex", session: `s${next(3)}` }] as const] : [])));
+    const rows = [...ids, "msg_0"].flatMap((id) => (next(6) ? [row("msg_led", { thread_id: id, last_agent_at: next(5) ? at(next(3)) : null })] : []));
+    const agents = Array.from({ length: next(4) }, () => ({ session: `s${next(4)}`, ...(next(2) ? { continues: [`s${next(3)}`] } : {}) }) as InboxAgent);
+    const managed = ids.filter(() => next(5) > 0);
+    const deps = { threadOwner: (id: string) => owners.get(id) ?? null, thread: () => null, steps: () => null };
+    const read = coordinatorThreadReader(deps, { rows, agents }, managed);
+    const when = (id: string) => Date.parse(rows.find((r) => r.thread_id === id)?.last_agent_at ?? "") || 0;
+    for (const id of ids) {
+      const owner = owners.get(id) ?? null;
+      const others = managed.filter((other) => other !== id && owner && owners.get(other)?.session === owner.session);
+      if (others.length) shared++;
+      const one = read({ thread_id: id, how: "adopted", added_at: at(3), from_message_id: null });
+      expect(one.row).toBe(rows.find((r) => r.thread_id === id) ?? null);
+      expect(one.owner).toEqual(owner);
+      expect(one.agent).toBe(owner ? (agents.find((a) => a.session === owner.session || a.continues?.includes(owner.session)) ?? null) : null);
+      expect(one.agentHere).toBe(!!owner && !others.some((other) => when(other) > when(id)));
+    }
+  }
+  expect(shared).toBeGreaterThan(200);
+});
