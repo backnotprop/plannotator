@@ -136,18 +136,18 @@ export function coordinatorLinesOf(coordinator: LinesOwner, from: LinesFrom, now
 }
 
 /** Both the main Inbox and the Threads tab must surface a question, even on quiet or finished work. */
-export function panelGroups<T extends { place: CoordinatorPlace; entry?: Pick<InboxCoordinatorThread, 'quiet_at'> } = CoordinatorLine>(lines: readonly T[]): { group: CoordinatorGroup | 'quiet'; lines: T[] }[] {
-  const quiet: T[] = [];
-  const done: T[] = [];
-  const active: T[] = [];
+export function panelGroups(lines: CoordinatorLine[]): CoordinatorLines['groups'] {
+  const quiet: CoordinatorLine[] = [];
+  const done: CoordinatorLine[] = [];
+  const active: CoordinatorLine[] = [];
   for (const line of lines) {
     if (line.place.group === 'needs_you') active.push(line);
-    else if (line.entry?.quiet_at) quiet.push(line);
+    else if (line.entry.quiet_at) quiet.push(line);
     else if (line.place.group === 'done' || line.place.group === 'merged') done.push(line);
     else active.push(line);
   }
-  const groups: { group: CoordinatorGroup | 'quiet'; lines: T[] }[] = coordinatorGroupsOf(active);
-  if (quiet.length) groups.push({ group: 'quiet', lines: quiet.sort((a, b) => Date.parse(b.entry!.quiet_at!) - Date.parse(a.entry!.quiet_at!)) });
+  const groups: CoordinatorLines['groups'] = coordinatorGroupsOf(active);
+  if (quiet.length) groups.push({ group: 'quiet', lines: quiet.sort((a, b) => Date.parse(b.entry.quiet_at!) - Date.parse(a.entry.quiet_at!)) });
   if (done.length) groups.push({ group: 'done', lines: done.sort((a, b) => b.place.at - a.place.at) });
   return groups;
 }

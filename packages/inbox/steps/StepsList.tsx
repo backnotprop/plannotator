@@ -11,7 +11,7 @@ import { Icon } from '../icons';
 import { STEP_STATUS_WORDS, presenceClass, stepMeta, stepsAsOf, stepsCount, stepsListFolds, stepsListLabels, stepsName } from './model';
 import { StepGlyph, StepsPie } from '@plannotator/ui/components/inbox-thread/StepsMarks';
 
-export function StepsList({ list, onWaiting, now }: { list: Pick<InboxStepsWire, 'steps'>; onWaiting?: (() => void) | null; now?: Date }) {
+export function StepsList({ list, onWaiting, now }: { list: InboxStepsWire; onWaiting?: (() => void) | null; now?: Date }) {
   return (
     <ul className="ib-sts" data-steps-list="">
       {list.steps.map((step, index) => {

@@ -8,41 +8,29 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { Profiler, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxSubagentView } from '@plannotator/core/inbox-subagents';
-import type { InboxCoordinator } from '../shared/inbox/coordinator-types';
-import type { CoordinatorLine } from './coordinator/useCoordinatorLines';
 
 const hasDom = typeof document !== 'undefined';
 const { Subagents, nestedSubagents } = (hasDom ? await import('./parts/Subagents') : {}) as typeof import('./parts/Subagents');
-const { CoordinatorList } = (hasDom ? await import('./coordinator/CoordinatorList') : {}) as typeof import('./coordinator/CoordinatorList');
-const { usePanelSubagents } = (hasDom ? await import('./coordinator/panelSubagents') : {}) as typeof import('./coordinator/panelSubagents');
 const { setSubagentsSwitch, takeSubagentsFrame } = (hasDom ? await import('./data/subagents') : {}) as typeof import('./data/subagents');
 
 const one = (id: string, state: InboxSubagentView['state'], more: Partial<InboxSubagentView> = {}): InboxSubagentView => ({ key: `s1.${id}`, session: 's1', id, name: `Job ${id}`, state, started_at: 1_000, ...(state === 'working' || state === 'paused' ? {} : { ended_at: 61_000 }), steps: 1, ...more });
 
 const originalFetch = globalThis.fetch;
 let draws = 0;
-let jumped: string[] = [];
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 let asked: string[] = [];
 let answer: InboxSubagentView[] = [];
 let openStep: object = {};
-/** Finished ones the Inbox names only when asked for every one. */
-let older: InboxSubagentView[] = [];
-let work: object | null = null;
 beforeEach(() => {
   if (!hasDom) return;
   asked = [];
-  older = [];
-  work = null;
   openStep = { n: 1, label: 'Read sync.ts', at: 1_500, end: 2_000 };
   globalThis.fetch = (async (input: unknown) => {
     const url = String(input);
     asked.push(url);
-    const { searchParams } = new URL(url, 'http://inbox');
-    const open = searchParams.get('open');
-    const every = searchParams.has('every');
-    return Response.json({ subagents: every ? [...answer, ...older] : answer, more_finished: every ? 0 : older.length, now: 61_000 + asked.length, open: open ? { launch_id: open, turn_at: 1_000, heard_at: 2_000, count: 1, steps: [openStep] } : null, work: open ? work : null });
+    const open = new URL(url, 'http://inbox').searchParams.get('open');
+    return Response.json({ subagents: answer, now: 61_000 + asked.length, open: open ? { launch_id: open, turn_at: 1_000, heard_at: 2_000, count: 1, steps: [openStep] } : null });
   }) as unknown as typeof fetch;
 });
 afterEach(() => {
@@ -58,7 +46,7 @@ async function show() {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
-  act(() => root!.render(<Profiler id="subagents" onRender={() => draws++}><Subagents threadId="msg_A" onJump={(id) => jumped.push(id)} /></Profiler>));
+  act(() => root!.render(<Profiler id="subagents" onRender={() => draws++}><Subagents threadId="msg_A" place="thread" /></Profiler>));
   await settle();
   return host;
 }
@@ -80,16 +68,15 @@ test.if(hasDom)('one line, then rows, then one row’s steps; another thread’s
   expect(el.querySelector('.ib-sub-sum')!.textContent).toBe('1 subagent working · 1 paused · 8 finished');
   expect(el.querySelectorAll('[data-subagent]').length).toBe(0);
   await press(el.querySelector('.ib-sub-sum')!);
-  // The finished ones past five wait behind "Show more"; what one does now is in the row it opens to.
+  // The finished ones past five wait behind "Show all".
   expect(el.querySelectorAll('[data-subagent]').length).toBe(7);
-  expect(el.querySelector('[data-subagent="a1"]')!.textContent).not.toContain('Ran bun test');
+  expect(el.querySelector('[data-subagent="a1"] .ib-sub-doing')!.textContent).toBe('Ran bun test · 12 pass');
   await press(el.querySelector('.ib-sub-more')!);
   expect(el.querySelectorAll('[data-subagent]').length).toBe(10);
 
   expect(asked.some((url) => url.includes('open='))).toBe(false);
-  await press(el.querySelector('[data-subagent="a1"] .ib-co-row')!);
+  await press(el.querySelector('[data-subagent="a1"] .ib-sub-row')!);
   expect(asked.at(-1)).toContain('open=s1.a1');
-  expect(el.querySelector('[data-subagent="a1"] .ib-sub-now')!.textContent).toContain('Ran bun test · 12 pass');
   expect(el.querySelector('[data-subagent="a1"] .ib-rsl-list')!.textContent).toContain('Read sync.ts');
 
   const before = asked.length;
@@ -101,7 +88,7 @@ test.if(hasDom)('one line, then rows, then one row’s steps; another thread’s
   expect(asked.length).toBe(before + 1);
 });
 
-test.if(hasDom)('a hundred at work: the same answer draws nothing, and a step only the open row’s', async () => {
+test.if(hasDom)('a hundred at work: the same answer draws nothing, nor does a step while only the line shows', async () => {
   setSubagentsSwitch(true);
   const crew = (label: string) => Array.from({ length: 100 }, (_, n) => one(`a${n}`, 'paused', { doing: { label }, steps: label.length }));
   const frame = async () => {
@@ -116,10 +103,10 @@ test.if(hasDom)('a hundred at work: the same answer draws nothing, and a step on
   answer = crew('Ran bun test');
   await frame();
   expect([asked.length - reads, draws]).toEqual([6, 0]);
-  // Open, the rows say nothing of a step, so it still draws nothing.
+  // Open, the steps show; the same ones again draw nothing.
   await press(el.querySelector('.ib-sub-sum')!);
+  expect(el.querySelector('.ib-sub-doing')!.textContent).toBe('Ran bun test');
   draws = 0;
-  answer = crew('Read b.ts');
   await frame();
   expect(draws).toBe(0);
   answer = [...crew('Ran bun test').slice(1), one('a0', 'done')];
@@ -134,68 +121,12 @@ test.if(hasDom)('a paused one’s last step reads as cut off, not as going on no
   openStep = { n: 1, label: 'Ran bun test', at: 1_500 };
   const el = await show();
   await press(el.querySelector('.ib-sub-sum')!);
-  await press(el.querySelector('.ib-co-row')!);
+  await press(el.querySelector('.ib-sub-row')!);
   expect(el.querySelector('.ib-rsl-list')!.textContent).toBe('Ran bun test1 s');
-  expect(el.querySelector('.ib-sub-now')!.textContent).toBe('Paused');
-});
-
-test.if(hasDom)('its own checklist, question and files on its row; a question keeps a finished one in sight and goes to its message', async () => {
-  setSubagentsSwitch(true);
-  jumped = [];
-  answer = [one('a1', 'working', { checklist: { done: 1, total: 2, doing: 'Release it' } }), ...Array.from({ length: 8 }, (_, n) => one(`d${n}`, 'done', n === 7 ? { asked: 'msg_Q' } : {}))];
-  work = {
-    checklist: [{ step: 'Read the lock', status: 'done', note: null, at: '2026-12-15T10:00:00Z' }, { step: 'Release it', status: 'doing', note: null, at: '2026-12-15T10:01:00Z' }],
-    sent: [{ message_id: 'msg_F', at: '2026-12-15T10:02:00Z', words: 'The trace is attached.', files: 2 }],
-  };
-  const el = await show();
-  expect(el.querySelector('.ib-sub-sum')!.textContent).toBe('1 subagent working · 8 finished · 1 waiting on you');
-  await press(el.querySelector('.ib-sub-sum')!);
-  expect(el.querySelector('[data-subagent="a1"] .ib-co-steps')!.textContent).toBe('1/2');
-  await press(el.querySelector('[data-subagent="d7"] .ib-co-row')!);
-  await press(el.querySelector('[data-subagent="d7"] .ib-sub-asked')!);
-  await press(el.querySelector('[data-subagent="a1"] .ib-co-row')!);
-  expect([...el.querySelectorAll('[data-step-status]')].map((row) => row.getAttribute('data-step-status'))).toEqual(['done', 'doing']);
-  expect(el.querySelector('.ib-sub-sent')!.textContent).toBe('The trace is attached.2 files');
-  await press(el.querySelector('.ib-sub-sent')!);
-  expect(jumped).toEqual(['msg_Q', 'msg_F']);
+  expect(el.querySelector('.ib-sub-row i')!.textContent).toBe('');
 });
 
 test.if(hasDom)('a subagent’s own subagents follow it, and a loop of parents loses none', () => {
   const rows = nestedSubagents([one('a', 'working'), one('b', 'working'), one('c', 'working', { parent: 's1.a' }), one('x', 'done', { parent: 's1.y' }), one('y', 'done', { parent: 's1.x' })]);
-  expect(rows.map(({ id }) => id)).toEqual(['a', 'c', 'b', 'x', 'y']);
-});
-
-test.if(hasDom)('a coordinator’s subagents are workers of its panel: in the threads’ groups, in their counts, and every finished one within reach', async () => {
-  setSubagentsSwitch(true);
-  const thread = (id: string, group: string, at: number) =>
-    ({ id, entry: { thread_id: id, status_line: null }, row: { thread_id: id, subject: `Thread ${id}`, author: { kind: 'agent', host: 'claude-code', session: id, name: null }, last_at: '2026-12-15T10:00:00Z' }, thread: { agent: null }, place: { group, mark: group, why: null, steps: null, pr: null, at }, machine: null }) as unknown as CoordinatorLine;
-  const threads = [thread('msg_W', 'working', 5_000), thread('msg_S', 'stuck', 5_000)];
-  const lines = { lines: threads, groups: [], byId: new Map() };
-  const coordinator = { id: 'c', name: 'Ops', thread_id: 'msg_A', managed: threads.map((t) => t.entry), asks: [] } as unknown as InboxCoordinator;
-  answer = [one('a1', 'working', { started_at: 9_000 }), one('a2', 'working', { parent: 's1.a1' }), one('a3', 'paused', { started_at: 9_000 }), ...Array.from({ length: 50 }, (_, n) => one(`d${n}`, 'done', { ended_at: 90_000 - n }))];
-  older = Array.from({ length: 70 }, (_, n) => one(`e${n}`, 'done', { ended_at: 60_000 - n }));
-  const Panel = () => <CoordinatorList coordinator={coordinator} lines={lines} subagents={usePanelSubagents(coordinator, true)} onOpen={() => {}} />;
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
-  act(() => root!.render(<Panel />));
-  await settle();
-  const groups = () => [...host!.querySelectorAll('.ib-co-group')].map((group) => [group.querySelector('h3')!.textContent, ...[...group.querySelectorAll('.ib-co-name')].map((name) => name.textContent)]);
-  expect(groups()).toEqual([['Stuck 2', 'Thread msg_S', 'Job a3'], ['Working 3', 'Job a1', 'Thread msg_W', 'Job a2'], ['Done 120']]);
-  expect(host.querySelector('.ib-co-sidehead')!.textContent).toBe('Threads125');
-  expect(host.querySelector('[data-subagent="a2"] .ib-sub-sign')!.textContent).toContain('Job a1');
-  // Read only when Done is opened; the list says it holds them all, and draws the ones near the view.
-  expect(asked.some((url) => url.includes('every'))).toBe(false);
-  await press(host.querySelector('.ib-co-fold')!);
-  expect(host.querySelector('[data-subagent="d0"]')!.getAttribute('aria-setsize')).toBe('120');
-  expect(host.querySelector('[data-subagent="e69"]')).not.toBeNull();
-  expect(host.querySelectorAll('[data-subagent]').length).toBeLessThan(80);
-  // Another read asks for them no more: they are held, the one that just ended among them.
-  const before = asked.length;
-  answer = [{ ...answer[0]!, state: 'done', ended_at: 95_000 }, ...answer.slice(1, -1)];
-  older = [one('d49', 'done', { ended_at: 89_951 }), ...older];
-  act(() => takeSubagentsFrame(JSON.stringify({ thread_id: 'msg_A' })));
-  await settle();
-  expect(asked.slice(before).some((url) => url.includes('every'))).toBe(false);
-  expect(groups().at(-1)![0]).toBe('Done 121');
+  expect(rows.map(({ one, depth }) => `${one.id}${depth}`)).toEqual(['a0', 'c1', 'b0', 'x0', 'y1']);
 });
