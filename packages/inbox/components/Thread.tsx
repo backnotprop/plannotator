@@ -47,7 +47,8 @@ import { PrototypeWindow, openingOption, type PrototypeOption } from './Prototyp
 import { prototypeNames, questionPrototypePages } from '../prototypes';
 import { artifactKey, artifactOfFile, latestDiagramFor, newestViewableFile, openArtifactKey, threadArtifacts, threadLinkAttachments } from '../artifacts';
 import { ArtifactsView, HtmlArtifactOpen } from './ArtifactsView';
-import { ArtifactsBar, ThreadLinksView, ThreadViewSwitch } from './ThreadLinksView';
+import { useArtifactSize } from './ArtifactSize';
+import { ArtifactsBar, ThreadArtifactBody, ThreadArtifactControls } from './ThreadLinksView';
 import { threadLinks } from '../threadLinks';
 import { useDefaultRefHost } from '../defaultRefHost';
 import { fileViewFor, openingView, parseFileView, readFileViewChoice, writeFileViewChoice, type FileView } from '../fileView';
@@ -125,6 +126,7 @@ import { drawMessageHead, HeadMark } from '../parts/MessageHead';
 import { drawActionItems, drawMessageBody, type MessageBodyData } from '../parts/MessageBodyView';
 import { QuestionsOnlySwitch, QuestionsOnlyView, useQuestionsOnly } from '../thread/QuestionsOnly';
 import { speakerWords } from '../thread/speaker';
+import { Subagents } from '../parts/Subagents';
 import { AuthorNamesProvider, useThreadAuthors } from '../thread/authorNames';
 import { LaunchDeleteConfirm } from '../parts/LaunchDeleteConfirm';
 import type { MessageActs } from '../parts/messageActs';
@@ -187,7 +189,7 @@ import {
   readsConnection,
   replyHandoff,
   sendTagsByTarget,
-  tagDeliveryLine,
+  replyTagLines,
   tagName,
   tagOptions,
   tagPeople,
@@ -3546,16 +3548,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   const ownerHost = lastTo?.host ?? (repliedTo?.author.kind === 'agent' ? (repliedTo.author.host ?? null) : null);
   const waitingTags = lastTags.filter((t) => readsConnection(t.wakes, t.host) && !t.delivery).map((t) => t.session);
   const { connections: tagConnections, load: loadTagConnections } = useTagConnections(thread.thread_id, waitingTags, waitingTags.length > 0, parked);
-  const tagLines = lastTags.map((tag) => {
-    const name = (tag.handed_away ? null : authors.sessionName(tag.session)) ?? tagName(tag, ownerHost, replySession);
-    const line = tagDeliveryLine(tag, name, tagConnections[tag.session], whenTime, last.id);
-    // The former owner of a handed-off thread was told to stop (approval "inbox-tag-handoff").
-    if (tag.handed_away && tag.delivery) return { tag, name, line: { ...line, text: `${name} was told to stop, ${whenTime(tag.delivery.at)}` } };
-    if (tag.handed_away && !last.handoff?.settled_at) return { tag, name, line: { state: 'queued' as const, text: `${name} is told to stop once the Undo window ends.` } };
-    // Settled, not taken yet: the notice goes in when its turn ends. No Send now: the notice never interrupts a turn.
-    if (tag.handed_away) return { tag, name, line: { state: 'queued' as const, text: `${name} is told to stop when its turn ends.` } };
-    return { tag, name, line };
-  });
+  const tagLines = replyTagLines(last, lastTags, (tag) => authors.sessionName(tag.session), (tag) => tagName(tag, ownerHost, replySession), tagConnections, whenTime);
   const lineInputs = {
     time: whenTime, sendingNow: !!last.deliver_now_at, connection: recipientConnection, stuck, handed: handedItem(recipientConnection, last.id), together: last.delivery?.together,
     ...waitInputs(recipientConnection, last.id, { ...last, into_turn: last.delivery?.into_turn ?? null }),
@@ -4398,8 +4391,9 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
 
   // The view's header: in the phone's bar, in a row below the bar elsewhere. Nothing until the thread's files
   // are known: before that "Links" would stand alone and then turn into the toggle.
+  const artifactSize = useArtifactSize();
   const viewSwitch = files !== null && (
-    <ThreadViewSwitch links={linkList.count} artifacts={artifactList.length} linksOn={linksOn} onLinks={(on) => onLinks?.(on)} />
+    <ThreadArtifactControls sizes={artifactSize} links={linkList.count} artifacts={artifactList.length} linksOn={linksOn} onLinks={(on) => onLinks?.(on)} />
   );
 
   // The copy menus (CopyMenus.tsx): the header's ⋯ and each open message's.
@@ -4695,7 +4689,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
         ref={bodyRef}
         hidden={artifactsOn || questionsOnly.on}
         // A named session wrote here (issue #2450), or a model shows after a name: every head's name column is wider, so the rows still line up.
-        data-session-labels={thread.messages.some((m) => m.author.kind === 'agent' && (labelOf(sessionLabels, m.author.session) || authors.modelOf(m))) ? '' : undefined}
+        data-session-labels={thread.messages.some((m) => m.author.kind === 'agent' && (m.author.subagent || labelOf(sessionLabels, m.author.session) || authors.modelOf(m))) ? '' : undefined}
       >
         {/* The tick rail, pinned inside the scroller so the wheel over it scrolls the thread (computers, no file open, not in Artifacts); a new one per thread. */}
         {!fileOpen && !phone && !artifactsOn && <ThreadTickRail key={thread.thread_id} threadId={thread.thread_id} messages={thread.messages} bodyRef={bodyRef} onJump={jumpTo} launchOn={promptsOn} hidden={hiddenEarlier} />}
@@ -5124,6 +5118,8 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
           return before;
         })}
         {threadMoves.end.map((move) => moveLine(move))}<CloudMoveLive threadId={thread.thread_id} />
+        {/* A coordinator's are in its Threads panel (coordinator/CoordinatorList.tsx). */}
+        {!coordinatorChat && <Subagents threadId={thread.thread_id} machine={machine?.id ?? null} place="thread" />}
         {coordinatorChat && shownRun && !runInCard && <RunStopPlace value={stopSlot}><div className="ib-co-runfoot" data-co-run-foot=""><RunLine coordinatorChat run={shownRun} canOpen={!!openTerminal} canReaddress={waitingCanMove && anotherCanTake} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => onRunChanged?.()} onChangeUrl={changeCloneUrl} /></div></RunStopPlace>}
         {reviewView && <ReviewViewNote view={reviewView} />}
         {/* Held replies, "Sending…", the live regions (thread/SendStrip.tsx, the foot's held status): at the questions view's end while it is on. */}
@@ -5144,13 +5140,8 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
       {/* An html block opened big from the Artifacts grid or wall (HtmlArtifactOpen.tsx), with the message's own comments. */}
       <HtmlArtifactOpen threadId={thread.thread_id} messages={thread.messages} commentsOf={(m) => ((m.author.kind === 'agent' || !isInboxNote(m)) && liveMessage(m) ? (messageComments.get(m.id) ?? NO_ANNOTATIONS) : null)} acts={acts} />
       {artifactsOn && !phone && <ArtifactsBar onBack={() => onArtifacts?.(false)}>{viewSwitch}</ArtifactsBar>}
-      {linksOn && (
-        <div className="ib-pbody ib-artbody">
-          <ThreadLinksView ref={linksHeadingRef} links={linkList} />
-        </div>
-      )}
       {artifactsOn && (
-        <div className="ib-pbody ib-artbody" hidden={linksOn}>
+        <ThreadArtifactBody links={linksOn ? linkList : null} heading={linksHeadingRef} size={artifactSize.size}>
           <ArtifactsView
             ref={artifactsHeadingRef}
             focusTile={focusArtifact}
@@ -5168,7 +5159,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
             openIn={openIn}
             phone={phone}
           />
-        </div>
+        </ThreadArtifactBody>
       )}
       <div className="ib-pfoot" data-sending-reply={sending ? '' : undefined} ref={footRef} hidden={artifactsOn} data-under={textUnder ? '' : undefined}>
         {footNote}

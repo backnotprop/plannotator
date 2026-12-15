@@ -311,6 +311,13 @@ test('Artifacts swaps the messages for a grid, newest message first, with the ad
   await near(10);
   await page.waitForTimeout(500);
   await shot(page, '02b-artifacts-desktop-end');
+  const poster = page.waitForRequest(req => req.url().includes('poster=1'));
+  await page.locator('[data-artifact-size="mini"]').click();
+  await expect(page.locator('[data-artifacts-view] video')).toHaveCount(0);
+  await expect(tiles().nth(4).locator('img')).toHaveAttribute('src', /[?&]w=128/);
+  expect((await poster).url()).toContain('/image?');
+  await expect(tiles().nth(5)).toHaveAttribute('data-badge', /▶/);
+  await page.locator('[data-artifact-size="standard"]').click();
 });
 
 test('a tile opens the viewer beside the grid, ringed; stepping keeps thread order over the files only; closing returns to the tile', async () => {
@@ -457,9 +464,37 @@ test('a long grid keeps the last card reachable by key, link and Back without mo
   await expect(first).toBeFocused();
   await expect(first).toBeInViewport();
 
+  const size = (value: string) => page.locator(`[data-artifact-size="${value}"]`);
+  await expect(size('standard')).toHaveAttribute('aria-pressed', 'true');
+  const body = page.locator('.ib-artbody');
+  await body.evaluate(el => { el.scrollTop = el.scrollHeight * 0.45; });
+  const middle = body.locator('[aria-posinset]');
+  const inView = () => middle.evaluateAll(cards => {
+    const top = document.querySelector('.ib-artbody')!.getBoundingClientRect().top;
+    return cards.find(card => card.getBoundingClientRect().top >= top)?.closest('li')?.getAttribute('aria-posinset');
+  });
+  // Scroll updates are asynchronous. Wait for the new window before choosing its anchor.
+  await expect.poll(inView).toBeTruthy();
+  const visible = await inView();
+  const anchor = body.locator(`[aria-posinset="${visible}"]`);
+  await size('large').click();
+  await expect(anchor).toBeInViewport();
+  await size('mini').click();
+  await expect(anchor).toBeInViewport();
+  const miniAnchor = body.locator(`[aria-posinset="${await inView()}"]`);
+  await size('large').click();
+  await expect(miniAnchor).toBeInViewport();
+  await size('mini').click();
+  await page.reload();
+  await expect(size('mini')).toHaveAttribute('aria-pressed', 'true');
+  await expect(first).toBeVisible();
+  await size('large').click();
+
   // The Wall has its own day groups, paging and Back route.
   await page.goto(`${url}#artifacts`);
   const wall = page.locator('[data-artifacts-wall]');
+  await expect(size('large')).toHaveAttribute('aria-pressed', 'true');
+  await size('standard').click();
   await expect(wall.locator('[data-wall-artifact]').first()).toBeVisible();
   await wall.evaluate(el => { el.scrollTop = el.scrollHeight; });
   await expect.poll(() => wall.locator('[data-wall-artifact]').last().getAttribute('aria-setsize')).toMatch(/^(9[6-9]|1\d\d)$/);

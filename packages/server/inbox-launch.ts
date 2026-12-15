@@ -3684,13 +3684,18 @@ ${result.text}`);
     },
 
     /** Runs `agent`'s own usage read (its host's `usageRun`); null for no such host, one not offered, or one with no usage read. */
-    usageRunFor(agent: string, hardLimitMs: number): Promise<AgentRunResult | null> | null {
+    usageRunFor(agent: string, hardLimitMs: number): Promise<AgentRunResult | "old" | null> | null {
       return offeredHost(agent)?.usageRun?.(hardLimitMs) ?? null;
     },
 
     /** Whether `agent` starts in `folder` without a trust prompt (a coordinator's `start` asks first); null for no such host, or one not offered. */
     trustsFolder(agent: string, folder: string): boolean | null {
       return offeredHost(agent)?.trusts(folder) ?? null;
+    },
+
+    /** Whether `trustsFolder` says what the person trusted: the agent keeps a list of its own. */
+    keepsTrust(agent: string): boolean {
+      return offeredHost(agent)?.keepsTrust === true;
     },
 
     /** Whether a new start may name `agent` now (its host's `offered()`, read each time): a coordinator's `start` asks. */
