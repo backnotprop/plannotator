@@ -62,13 +62,12 @@ function machine(name: string): Machine & { claude: FakeClaude } {
   chmodSync(join(bin, 'tailscale'), 0o755);
   markTourDecided(dataDir);
   writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxLaunch: { enabled: true, fullPermissions: false } }));
-  mkdirSync(join(root, '.codex'), { recursive: true });
-  writeFileSync(join(root, '.codex', 'config.toml'), '[mcp_servers.plannotator-inbox]\ncommand = "plannotator"\nargs = ["inbox", "mcp"]\n');
-  mkdirSync(join(root, '.claude'), { recursive: true });
-  writeFileSync(join(root, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'plannotator@plannotator': true } }));
-  // The Inbox reads its PATH from a login shell it starts with a minimal one: the stand-in names the fakes' folders.
+  // A sandboxed Inbox finds agents only on the launch PATH named below, their home in its data folder.
+  const home = join(dataDir, 'agents-home');
+  for (const dir of ['.codex', '.claude']) mkdirSync(join(home, dir), { recursive: true });
+  writeFileSync(join(home, '.codex', 'config.toml'), '[mcp_servers.plannotator-inbox]\ncommand = "plannotator"\nargs = ["inbox", "mcp"]\n');
+  writeFileSync(join(home, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'plannotator@plannotator': true } }));
   const made = installFakeClaude({ bin, state: join(root, 'fake-claude'), config: { workMs: 300, body: 'The download page build is running in the background.' } });
-  made.setLoginExports({ PATH: `${join(root, 'codex', 'bin')}:/usr/bin:/bin` });
   return {
     claude: made,
     name,
@@ -83,6 +82,7 @@ function machine(name: string): Machine & { claude: FakeClaude } {
       SHELL: made.shell,
       PLANNOTATOR_DATA_DIR: dataDir,
       PLANNOTATOR_TEST_SANDBOX: root,
+      PLANNOTATOR_TEST_LAUNCH_PATH: `${bin}:${join(root, 'codex', 'bin')}:/usr/bin:/bin`,
       PLANNOTATOR_BROWSER: NO_BROWSER,
       NO_BROWSER,
       PLANNOTATOR_EXPERIMENTAL: 'coordinator',
@@ -193,7 +193,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   await press('/api/inbox/coordinators', { thread_id: chat, name: 'Release week' });
   // The Codex thread: its turn starts the e2e run in a background terminal and ends while the run goes on.
   worker = (await press('/api/inbox/messages', { to: { launch: { agent: 'codex', project_id: project } }, body: 'Run the e2e suite. BACKGROUND', idempotency_key: 'waiting-on-start', thread_name: 'Harbor e2e run' })).thread_id;
-  writeFileSync(join(studio.root, '.claude.json'), JSON.stringify({ projects: { [folder]: { hasTrustDialogAccepted: true } } }));
+  writeFileSync(join(studio.dataDir, 'agents-home', '.claude.json'), JSON.stringify({ projects: { [folder]: { hasTrustDialogAccepted: true } } }));
   plain = (await press('/api/inbox/messages', { to: { launch: { agent: 'claude-code', project_id: project } }, body: 'Build the download page.', idempotency_key: 'waiting-on-claude', thread_name: 'Harbor download page' })).thread_id;
   const fjord = await say('ses-laptop', 'Fjord', 'Set up.', laptop, scratchProject(join(laptop.root, 'src'), 'fjord'));
   await expect.poll(async () => (await rowOf(fjord, laptop))?.project?.id ?? null, { timeout: 15_000 }).not.toBeNull();
@@ -241,6 +241,8 @@ test("its turn over with the e2e run still going: the rows and the coordinator's
   const laptopPage = await open(laptop.url);
   for (const [page, name] of [[studioPage, '03-studio-list'], [laptopPage, '04-laptop-list']] as const) {
     await expect(listRow(page)).toBeVisible({ timeout: 30_000 });
+    // The Codex thread said nothing of its own, so it is in Quiet: opened.
+    await page.locator('.ib-lbody [data-section-id="quiet"] .ib-band').click();
     await expect(listRow(page, far)).toBeVisible({ timeout: 30_000 });
     await shot(page, name);
   }
