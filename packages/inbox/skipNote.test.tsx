@@ -57,7 +57,7 @@ type ThreadModel = {
 };
 const readThread = async (id: string) => JSON.parse((await loopback(`/api/inbox/threads/${id}`)).text) as ThreadModel;
 
-const TESTS = 6;
+const TESTS = 7;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -267,6 +267,24 @@ test.skipIf(!hasDom)('a note, then Skip on a card: no one is woken, and the next
   const body = (await mine())[0]!.body;
   expect(body).toContain('Back on Monday.');
   expect(body).toContain('Skipped\nNote: Ask me next week');
+}, 20_000);
+
+test.skipIf(!hasDom)('a note, Skip on the card, then its Undo: the question is open to answer again and the note is still there', async () => {
+  current = await renderApp(`#thread=${world.waiting}`);
+  await until(() => cards(el()).length === 1, 'the question');
+  note(cards(el())[0]!, 'Ask me next week');
+  act(() => button(cards(el())[0]!, 'Skip').click());
+  await until(async () => (await readThread(world.waiting)).thread.messages[0]!.questions![0]!.state === 'sent', 'the skip saved');
+  await closedWithNote(() => cards(el())[0]!, 'Ask me next week');
+  act(() => button(cards(el())[0]!, 'Undo').click());
+  await until(async () => (await readThread(world.waiting)).thread.messages[0]!.questions![0]!.state !== 'sent', 'the skip taken back');
+  const q = (await readThread(world.waiting)).thread.messages[0]!.questions![0]!;
+  expect(q.answer?.skipped).toBeUndefined();
+  expect(q.answer?.note).toBe('Ask me next week');
+  await until(() => [...cards(el())[0]!.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Skip'), 'the card open again');
+  const text = cards(el())[0]!.querySelector('textarea:not([data-question-other])') as HTMLTextAreaElement;
+  expect(text.value).toBe('Ask me next week');
+  expect(text.disabled).toBe(false);
 }, 20_000);
 
 test.skipIf(!hasDom)('a note alone in the reply box flow, the default (Keep open): the note goes with the Send, the other question stays open', async () => {
