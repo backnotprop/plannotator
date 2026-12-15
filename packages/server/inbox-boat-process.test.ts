@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeBoat, FAKE_BOAT_KEY } from "../../tests/helpers/fake-boat";
@@ -276,6 +276,20 @@ describe("nothing runs that the Inbox doesn't know of", () => {
     await endBoatProcesses(calls, machine);
     await until(() => running(boat, machine) === 0);
     expect(() => process.kill(Number(h.out), 0)).toThrow();
+  }, 20_000);
+
+  test("before another agent starts there, what a last write still puts down does not stop the clearing", async () => {
+    const { boat, fleet, calls } = await world();
+    const machine = await fleet.up(null, "agent");
+    const p = await startBoatProcess(calls, machine, { argv: ["bash", "-c", "exit 127"] }, heard().on);
+    await Bun.sleep(300);
+    const dir = join(boat.machines.get(machine)!.home, ".plannotator/proc", p.ref.name);
+    expect(existsSync(dir)).toBe(true);
+    // Writes that land all through the clearing, as one sent just before the agent ended does.
+    const late = Bun.spawn(["bash", "-c", `cd '${dir}' && end=$((SECONDS+2)); n=0; while [ $SECONDS -lt $end ]; do n=$((n+1)); mkdir -p '${dir}' && : > "${dir}/t.$n"; done`], { stderr: "ignore" });
+    await Bun.sleep(100);
+    await endBoatProcesses(calls, machine);
+    await late.exited;
   }, 20_000);
 
   test("a write given up on without an answer says so, and can't land after the next one", async () => {

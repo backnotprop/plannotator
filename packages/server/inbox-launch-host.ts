@@ -229,6 +229,8 @@ export interface LaunchLive {
   polls: number;
   /** When its current idle spell began (null while busy or not known): a new value is a turn that ended. */
   idleSince?: number | null;
+  /** A turn of its has ended on this process, also one no look ever saw at work. */
+  turned?: boolean;
   /** How many items it took as a turn: a new value is a turn that began, even one too short to be said busy. */
   taken?: number;
   /** The id of the last item it took as a turn (its connection's `delivered`), when it took one. */

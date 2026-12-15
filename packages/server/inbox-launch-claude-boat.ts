@@ -544,6 +544,8 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
         tookAt: p.tookAt,
         lastOutputAt: p.outputAt,
         callOpen: p.openTools.size > 0 || p.pending.size > 0,
+        // Its idle spell began with the end of a turn.
+        ...(p.taken > 0 && !p.turn && p.idleSince ? { turned: true } : {}),
       };
     },
 
