@@ -149,6 +149,8 @@ export interface InboxRunEvidence {
   turnErrorAt?: number | null;
   /** That turn was for nothing Try again may send again (a Ship note, another thread's item, a refusal): no Try again. */
   turnErrorNoRetry?: boolean;
+  /** It stopped on a usage limit of the plan this agent is signed in to on the thread's machine. */
+  turnErrorLimit?: InboxRun["usage_limit"] | null;
   /** When the person pressed Stop, while it still holds. */
   stoppedByPersonAt: number | null;
   /** The host's words for a stop that was not the person's (`LaunchHost.stoppedNote`): the stopped line's `cause`. */
@@ -280,7 +282,7 @@ export function inboxRunOf(e: InboxRunEvidence): InboxRun | null {
     }
     // Its last turn ended in an error (its note is in the thread): it couldn't answer, with Try again unless that turn
     // was for nothing Try again may send again (`turnErrorNoRetry`).
-    if (e.turnErrorAt != null && !e.turnWaiting) return line("failed", { turn_error: true, since: iso(e.turnErrorAt), ...(e.turnErrorNoRetry ? { no_retry: true as const } : {}) });
+    if (e.turnErrorAt != null && !e.turnWaiting) return line("failed", { turn_error: true, since: iso(e.turnErrorAt), ...(e.turnErrorNoRetry ? { no_retry: true as const } : {}), ...(e.turnErrorLimit ? { usage_limit: e.turnErrorLimit } : {}) });
     return e.turnWaiting && inGrace ? starting() : null;
   }
   if (e.cliAvailable === false) return e.turnWaiting ? line("missing") : null;

@@ -131,6 +131,8 @@ export interface LaunchTurnError {
    * agents: their own words, author and key): the engine writes no second one, and only the run line follows it.
    */
   noted?: boolean;
+  /** The turn stopped on a usage limit of the plan this computer's agent is signed in to (`InboxRun.usage_limit`). */
+  limit?: boolean;
   /**
    * The Inbox item the host handed the agent for this turn (its id), so Try again sends that one again; null when it
    * handed none Try again may send (a turn the Inbox began with its own words, a refusal or a limit that would only

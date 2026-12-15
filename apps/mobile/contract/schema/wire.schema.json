@@ -8134,6 +8134,14 @@
           "type": "boolean",
           "const": true
         },
+        "usage_limit": {
+          "type": "string",
+          "enum": [
+            "claude-code",
+            "codex"
+          ],
+          "x-open": true
+        },
         "no_retry": {
           "type": "boolean",
           "const": true
