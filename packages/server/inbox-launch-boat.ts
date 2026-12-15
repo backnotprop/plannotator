@@ -200,13 +200,16 @@ export function createLaunchBoat(options: {
    * An agent stopped while its machine slept, or was falling asleep, is frozen there and would go on at the wake:
    * whoever wakes the machine ends it first. A file, so the next Inbox knows it too.
    */
-  const stopFile = (place: BoatPlace) => join(place.dir, STOPPED_ASLEEP);
+  const stopFile = (place: BoatPlace) => join(place.dir, BOAT_STOPPED);
   const stopping = new Map<string, Promise<void>>();
   const stopped = (place: BoatPlace): Promise<void> => {
     let one = stopping.get(place.launchId);
     if (one || !existsSync(stopFile(place))) return one ?? Promise.resolve();
     one = endBoatProcesses(calls, place.machine)
-      .then(() => rmSync(stopFile(place), { force: true }))
+      .then(() => {
+        rmSync(join(place.dir, LEFT_FILE), { force: true });
+        rmSync(stopFile(place), { force: true });
+      })
       .finally(() => stopping.delete(place.launchId));
     stopping.set(place.launchId, one);
     return one;
@@ -321,7 +324,7 @@ export function createLaunchBoat(options: {
     const place = placeOf(launch.id)!;
     // An agent this Inbox lost hold of (it was killed) may still run there: one at a time writes the conversation.
     await stopping.get(launch.id)?.catch(() => {});
-    rmSync(stopFile(place), { force: true });
+    for (const file of [LEFT_FILE, BOAT_STOPPED]) rmSync(join(place.dir, file), { force: true });
     await endBoatProcesses(calls, machine);
     await boatMachine(machine, calls.key, calls.fetch).run(`mkdir -p '${place.there}'`);
     await meet(place);
@@ -379,6 +382,8 @@ export function createLaunchBoat(options: {
     },
     catchUp(launchId) {
       const place = placeOf(launchId);
+      // Stopped, and that Inbox quit before boat had it: it may still run.
+      if (place && existsSync(stopFile(place))) void isUp(place).then((up) => (up ? stopped(place) : undefined)).catch(() => {});
       if (place && owes(launchId) && !stuck(launchId) && !working.has(launchId) && !late.has(launchId)) behind(place);
     },
     close() {
@@ -458,12 +463,13 @@ class BoatGone extends Error {}
 /** There while a turn of the launch has work that is not here yet. */
 export const BOAT_OWED = "boat-owed";
 const LEFT_FILE = "boat-process.json";
-const STOPPED_ASLEEP = "boat-stopped";
-/** What `LaunchChild.keep` wrote for a launch. */
+/** There from a Stop until its agent is known to have ended. */
+export const BOAT_STOPPED = "boat-stopped";
+/** What `LaunchChild.keep` wrote for a launch; nothing for one that was stopped. */
 export function leftIn(dir: string): { ref: BoatProcessRef; state: unknown } | null {
   try {
     const file = join(dir, LEFT_FILE);
-    return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { ref: BoatProcessRef; state: unknown }) : null;
+    return existsSync(file) && !existsSync(join(dir, BOAT_STOPPED)) ? (JSON.parse(readFileSync(file, "utf8")) as { ref: BoatProcessRef; state: unknown }) : null;
   } catch {
     return null;
   }
@@ -569,7 +575,7 @@ async function boatChild(calls: BoatCalls, machine: string, begin: (on: BoatProc
     kill() {
       if (asleep) return ended(143);
       // Before boat is asked: a wake that ends after that finds it (`stopped`).
-      const file = join(folder.dir, STOPPED_ASLEEP);
+      const file = join(folder.dir, BOAT_STOPPED);
       writeFileSync(file, "");
       void process.stop().then(
         () => (asleep ? ended(143) : detached || rmSync(file, { force: true })),

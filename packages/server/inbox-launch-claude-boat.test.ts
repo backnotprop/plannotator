@@ -5,7 +5,8 @@
  * conversation's comparison is in inbox-launch-boat.test.ts.
  */
 import { afterEach, expect, test } from "bun:test";
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { INBOX_PERMISSION_DENY, inboxPermissionDenyMessage } from "@plannotator/core/inbox-permission";
 import { answerCard, claudeWorld, pressStop, threadOf, until, type ClaudeWorld } from "../../tests/helpers/fake-claude-stream";
 import { FAKE_BOAT_KEY } from "../../tests/helpers/fake-boat";
@@ -26,6 +27,8 @@ const BASH = { tool_name: "Bash", tool_input: { command: "npm test", description
 const runOf = (w: ClaudeWorld, rootId: string) => w.launch.runOf(rootId);
 const idle = (w: ClaudeWorld, rootId: string) => until("idle", async () => (w.look(), (await runOf(w, rootId)) === null));
 const answered = (w: ClaudeWorld, rootId: string, count: number) => until(`${count} answers`, () => (w.look(), threadOf(w, rootId).filter((m) => m.body.startsWith("Done:")).length >= count));
+/** The first turn runs and its message is delivered: the line reads "working" from the moment the words go. */
+const atWork = (w: ClaudeWorld, rootId: string) => until("at work", async () => (w.look(), (await runOf(w, rootId))?.state === "working" && !!w.store.message(rootId)!.delivery));
 let replies = 0;
 const reply = (w: ClaudeWorld, rootId: string, words: string) => {
   w.store.sendReply(rootId, { idempotency_key: `reply-${++replies}`, words });
@@ -90,7 +93,7 @@ test("Stop interrupts the running turn, and a reply after it goes on in the same
   const w = await claudeWorld({ onBoat: true, cleanup: push });
   w.set({ hold: true });
   const first = w.begin();
-  await until("working", async () => (w.look(), (await runOf(w, first.id))?.state === "working"));
+  await atWork(w, first.id);
   await pressStop(w, first.launch!.id);
   await until("stopped", async () => (w.look(), (await runOf(w, first.id))?.state === "stopped"));
   expect(w.stream.inputs().some((line) => line.type === "control_request" && line.request?.subtype === "interrupt")).toBe(true);
@@ -174,7 +177,7 @@ test("this computer was off and boat put the agent to sleep in the middle of its
   const w = await claudeWorld({ onBoat: true, cleanup: push });
   w.set({ workMs: 1_500 });
   const first = w.begin();
-  await until("working", async () => (w.look(), (await runOf(w, first.id))?.state === "working" && w.stream.turns().length === 1));
+  await atWork(w, first.id);
   const machine = [...w.boat.machines.keys()][0]!;
   w.boat.line(false);
   w.boat.sleep(machine, 0);
@@ -193,7 +196,7 @@ test("asleep during a turn, that turn is lost as when a process here is killed: 
   const w = await claudeWorld({ onBoat: true, cleanup: push, now: () => Date.now() + ahead });
   w.set({ hold: true });
   const first = w.begin();
-  await until("working", async () => (w.look(), (await runOf(w, first.id))?.state === "working"));
+  await atWork(w, first.id);
   w.boat.sleepLost([...w.boat.machines.keys()][0]!);
   // Past the start's grace (within it, any agent here that ended reads "starting").
   ahead = 2 * 60_000;
@@ -394,7 +397,7 @@ test("Stop pressed while the line to boat is down ends the agent there when it i
   const w = await claudeWorld({ onBoat: true, cleanup: push });
   w.set({ hold: true });
   const first = w.begin();
-  await until("working", async () => (w.look(), (await runOf(w, first.id))?.state === "working" && w.stream.turns().length === 1));
+  await atWork(w, first.id);
   const { pid } = w.stream.starts()[0]!;
   w.boat.line(false);
   await pressStop(w, first.launch!.id);
@@ -429,7 +432,7 @@ test("Stop on a turn whose machine is falling asleep: stopped, and the agent doe
   const w: ClaudeWorld = await claudeWorld({ onBoat: true, cleanup: push, work });
   w.set({ hold: true });
   const first = w.begin();
-  await until("working", async () => (w.look(), (await runOf(w, first.id))?.state === "working" && w.stream.turns().length === 1));
+  await atWork(w, first.id);
   const machine = [...w.boat.machines.keys()][0]!;
   const { pid } = w.stream.starts()[0]!;
   w.boat.sleep(machine, 8_000);
@@ -499,3 +502,36 @@ test("an agent that never lasts is not started without end: it reads stopped, an
   await until("both", () => (w.look(), timesTold(w, "And now?") === 1));
   expect(w.stream.turns().some((t) => t.text.includes("Are you there?"))).toBe(true);
 }, 90_000);
+
+test("Stop with the line to boat down, then the Inbox quits: the next one ends the agent and does not take its turn up", async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push });
+  w.set({ hold: true });
+  const first = w.begin();
+  await atWork(w, first.id);
+  const { pid } = w.stream.starts()[0]!;
+  w.boat.line(false);
+  await pressStop(w, first.launch!.id);
+  const off = w.stopInbox();
+  w.boat.line(true);
+  off.start();
+  await until("ended there", () => !w.stream.alive(pid));
+  for (let i = 0; i < 10; i++) w.look(), await Bun.sleep(50);
+  expect((await runOf(w, first.id))?.state).toBe("stopped");
+}, 60_000);
+
+test("a turn an Inbox of an earlier build left running is taken up", async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push });
+  w.set({ workMs: 2_500 });
+  const first = w.begin();
+  await atWork(w, first.id);
+  await Bun.sleep(200);
+  const off = w.stopInbox();
+  const file = join(w.dataDir, "inbox", "launch", first.launch!.id, "boat-process.json");
+  const left = JSON.parse(readFileSync(file, "utf8"));
+  delete left.state.items;
+  delete left.state.sending;
+  writeFileSync(file, JSON.stringify(left));
+  off.start();
+  await answered(w, first.id, 1);
+  expect(w.stream.turns()).toHaveLength(1);
+}, 60_000);

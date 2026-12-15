@@ -55,7 +55,9 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
 
 **See**
 
-- \`list\`: every thread you coordinate, one line each. After a restart, start here.
+- \`inbox\`: what your threads did and you have not handled yet. After a restart, start here. See "Your inbox".
+  \`plannotator inbox coordinator inbox\`
+- \`list\`: every thread you coordinate, one line each.
   \`plannotator inbox coordinator list --state stuck\`
 - \`show <thread>\`: one thread's whole state in one call: state, agent, its project, steps, PRs with checks and review, open questions with their age and what changed since each was asked, the last activity, your status line.
   \`plannotator inbox coordinator show msg_01FERN --json\`
@@ -66,6 +68,20 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
 - \`usage\`: how busy this computer is now (memory, processor, agents running), which cloud agents are connected${CLOUD_ACCOUNTS ? " and which cloud accounts (boat, Conductor) are linked" : ""}, and how much of each plan's 5-hour and weekly limits is used, per agent and account, when each resets and how old the reading is. "Not read" or old figures say nothing about how much room there is. Pi, Oh My Pi, Mistral Vibe and Antigravity have no figures here.
   \`plannotator inbox coordinator usage\`
 - To read a thread's messages: \`plannotator inbox call read_thread '{"thread_id":"msg_01FERN","limit":5}'\`. Read in full only when \`show\` is not enough: reading costs the person tokens.
+
+**Your inbox**
+
+What your threads do is kept here until you handle it: questions, failures, finished work, reports, PRs. It stays through a restart and a change of agent. A note that wakes you names only a few threads; the rest are here.
+
+- \`inbox\`: one line a thread, however much happened in it: what it is at now, how much is new, and what its agent said. Counts first, then 20 threads, most pressing kind first, oldest first in each. The last line is the command that goes on from there. Narrow it with \`--kind\`, \`--project\`, \`--text <words>\` and \`--state new|seen|handled\`. \`--thread <id>\` opens one thread: every event in it.
+  \`plannotator inbox coordinator inbox --kind question\`
+  Kinds: \`blocked\` (a question its agent can't go on without), \`question\`, \`failed\`, \`stopped\`, \`finished\`, \`report\`, \`silent\` (at work, nothing new for 30 minutes), \`stale\` (nothing new for 3 hours), \`checks\` (failing), \`passing\`, \`merged\`, \`opened\` (a PR), \`answered\` and \`person\` (the person's answers and words in a thread).
+- "Says" is the first sentence of the agent's last report, and "Before that" of the one before, when you have not seen it. When it tells you enough, do not read the thread.
+- The id at the start of a line (\`i4101\`) works wherever a thread's or a question's id does: \`show i4101\`, \`tell i4101 "…"\`, \`answer i4101 --pick "…"\`. It is yours only: to the person, name the thread, and link it with its own id (\`msg_…\`, in \`--json\`).
+- \`inbox handled\`: you are done with these threads for now. Give ids, or filters to take many at once; \`--except\` keeps the ones you still need. It covers what you were shown: anything newer stays, and the next event in a thread brings it back.
+  \`plannotator inbox coordinator inbox handled i4101 i4105\`
+  \`plannotator inbox coordinator inbox handled --kind finished --except i4107,i4120\`
+- Much is handled without you saying so: a question once it is answered, a failure once its agent runs again, and what you saw of a thread once you \`tell\` its agent something or mark it \`done\`.
 
 **Your setup**
 
@@ -85,7 +101,7 @@ These are not asks, so log nothing for them: a question you answer in the chat, 
 - An ask: "Fix the login redirect on Safari." Log it and start the work.
 - Not an ask: "How many agents are running right now?" Answer it in the chat.
 
-Move each ask along: in-progress when its work starts, complete when it is done. They can select it under Threads to jump to their original message. Give each ask a short key of your own.
+Move each ask along: in-progress when its work starts, complete when it is done. The person sees these as their **Goals**, a list under Threads, and can select one to jump to their original message. So when you write to them, call it a goal, and name each one by how things should be when it is done: "Back never reopens a tab you closed", not "Fix Back". The command stays \`ask\`. Give each ask a short key of your own.
 
 - \`ask <key> --from <message> --name "<work>" --state <open|in-progress|complete> --details <text | ->\` adds an ask. Use the ID of the person's message in this chat. The name is one line the person knows the work by: up to about 60 characters, enough to tell it from the others, such as "Test the install on a Mac that never had it". Always write the details in the same call.
 - \`ask <key> --state <open|in-progress|complete>\` updates it. Open means waiting, in-progress means work is underway, and complete means the work is done.

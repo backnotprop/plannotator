@@ -28,7 +28,8 @@ const RETRY_MS = [500, 1_000, 2_000, 5_000, 10_000, 30_000];
 /**
  * The command, with `in` as its input; when it ends, so does the reader, and its exit code is this script's. It is a
  * group of its own (`set -m`), so calling it off takes what it started too. From then on this shell's own errors go
- * nowhere: bash on Linux says there how a job ended, and the agent's errors are the agent's alone.
+ * nowhere: bash on Linux says there how a job ended, and the agent's errors are the agent's alone. There its `wait` also
+ * returns for a job that is only paused, so it is over when it is gone.
  */
 const RUN = `d="${DIR}/$1"; shift
 exec 3< <(exec sh -c 'echo $$ > "$1/reader"; exec tail -c +1 -f "$1/in" 2>/dev/null' _ "$d")
@@ -39,7 +40,7 @@ set -m
 p=$!; exec 3<&- 4>&- 2>/dev/null
 trap 'kill -TERM -- -$p 2>/dev/null; kill "$(cat "$d/reader")" $c 2>/dev/null; exit 143' TERM
 echo "$p $$" > "$d/pid.new"; mv "$d/pid.new" "$d/pid"
-wait $p; code=$?
+while wait $p; code=$?; kill -0 $p 2>/dev/null; do sleep 0.2; done
 kill "$(cat "$d/reader")" 2>/dev/null
 n=0; while kill -0 $c 2>/dev/null && [ $n -lt 20 ]; do sleep 0.1; n=$((n+1)); done; kill $c 2>/dev/null
 exit $code`;
