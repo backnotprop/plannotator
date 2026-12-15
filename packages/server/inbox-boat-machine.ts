@@ -24,16 +24,27 @@ export interface BoatAccount {
   remove(id: string): Promise<void>;
 }
 
-async function call(f: BoatFetch, key: string, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<any> {
+/** boat's refusal: its words, its code (`limit_reached`) and, on a 429, how long it asks to wait. */
+export class BoatError extends Error {
+  constructor(message: string, readonly status: number, readonly code: string | null = null, readonly retryAfterMs: number | null = null) {
+    super(message);
+  }
+}
+
+export async function boatCall(f: BoatFetch, key: string, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<any> {
   const res = await f(`${API}${path}`, {
     method,
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", "User-Agent": "plannotator-inbox", ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const json = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(`boat: ${json?.message ?? json?.error?.message ?? `HTTP ${res.status}`}`);
+  if (!res.ok) {
+    const after = Number(res.headers.get("retry-after"));
+    throw new BoatError(`boat: ${json?.message ?? json?.error?.message ?? `HTTP ${res.status}`}`, res.status, json?.code ?? json?.error?.code ?? null, after > 0 ? after * 1000 : null);
+  }
   return json;
 }
+const call = boatCall;
 
 export function boatAccount(key: string, f: BoatFetch = fetch, wait = (ms: number) => Bun.sleep(ms)): BoatAccount {
   return {

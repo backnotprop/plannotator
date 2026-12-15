@@ -1,3 +1,4 @@
+import { FoldChev } from '../inbox-thread/FoldChev';
 import { QuestionOtherToolsContext } from '../QuestionOtherTools';
 import { QuestionFootContext } from '../QuestionFoot';
 import React, { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -141,12 +142,6 @@ const Tag: React.FC<{ tone: 'rec' | 'ok' | 'skip' | 'open' | 'warn'; children: R
 const CheckGlyph = () => (
   <svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
     <path d="m3.5 8.5 3 3 6-7" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);
-
-const ChevronRightGlyph = () => (
-  <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true" className="shrink-0 transition-transform duration-150 ease-out group-aria-expanded:rotate-90 motion-reduce:transition-none">
-    <path d="m6 3.5 4.5 4.5L6 12.5" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
 
@@ -1497,9 +1492,10 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
             aria-controls={tradeoffsId}
             onClick={() => setTradeoffsOpen((open) => !open)}
             data-question-tradeoffs-toggle=""
+            data-fold-row=""
           >
-            <ChevronRightGlyph />
             Trade-offs
+            <FoldChev open={tradeoffsOpen} />
           </button>
           <div
             id={tradeoffsId}

@@ -22,7 +22,7 @@ function AskRow({ ask, threads, links, selected, onPress }: Pick<Props, 'threads
   const row = useRef<HTMLButtonElement>(null);
   const link = useLinkRow(links, 'ask', ask.key, row);
   const workers = (ask.threads ?? []).flatMap((id) => threads.get(id) ?? []);
-  const host = workers[0]?.thread.agent?.host;
+  const host = workers[0]?.thread.agent?.app ?? workers[0]?.thread.agent?.host;
   const names = workers.map((w) => titleOf(w.row)).join(', ');
   return (
     <button ref={row} type="button" className="ib-co-askrow" data-co-ask={ask.key} data-co-link={link} data-state={ask.state}

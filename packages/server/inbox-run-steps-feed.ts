@@ -1,6 +1,7 @@
 // Unknown events are ignored: a new event type in an agent's next version costs a step, never the run.
 import { inboxDiffCounts, inboxToolStepWords } from "@plannotator/core/inbox-run-step-words";
 import type { RunSteps } from "./inbox-run-steps";
+import type { WaitingJobs } from "./inbox-waiting-jobs";
 
 type Raw = Record<string, unknown>;
 const obj = (value: unknown): Raw => (value && typeof value === "object" && !Array.isArray(value) ? (value as Raw) : {});
@@ -61,9 +62,13 @@ export interface RunStepFeeds {
   /** One ACP `session/update`'s `update`. The turn's start and end are the launcher's (`steps.turnStart`/`turnEnd`). */
   acp(launchId: string, update: unknown): void;
   claude(launchId: string, events: unknown): void;
+  /** An OpenCode `shell.*` event (it names no session at its top): a background shell of the launch's session `session`. */
+  opencodeShell(launchId: string, session: string, event: unknown): void;
+  /** The agent's process ended (Codex, OpenCode): the background work it held ended with it. */
+  jobsGone(launchId: string): void;
 }
 
-export function createRunStepFeeds(steps: RunSteps): RunStepFeeds {
+export function createRunStepFeeds(steps: RunSteps, jobs?: WaitingJobs): RunStepFeeds {
   // OpenCode names a tool when its input starts and gives the input later with no name; by launch, then call id.
   const opencodeTools = new Map<string, Map<string, string>>();
   // A Pi retry continues the same run: the agent_start after it is not a new turn.
@@ -92,6 +97,8 @@ export function createRunStepFeeds(steps: RunSteps): RunStepFeeds {
           const item = obj(params.item);
           const key = id(item.id);
           const type = text(item.type);
+          // A command with a process of its own runs until that process exits, past its turn's end when left running.
+          if (key && type === "commandExecution" && id(item.processId)) jobs?.start(launchId, key, item.command);
           if (!type || CODEX_NOT_STEPS.has(type)) return;
           if (type === "contextCompaction") return steps.begin(launchId, { key: key ?? undefined, label: "Compacting its context" });
           if (type === "mcpToolCall") return steps.begin(launchId, { key: key ?? undefined, label: `Used ${text(item.tool) || text(item.server) || "a tool"}` });
@@ -105,6 +112,7 @@ export function createRunStepFeeds(steps: RunSteps): RunStepFeeds {
           const item = obj(params.item);
           const key = id(item.id);
           if (!key) return;
+          jobs?.end(launchId, key);
           if (item.type === "commandExecution") {
             const exit = typeof item.exitCode === "number" ? item.exitCode : null;
             const output = lastOutputLine(text(item.aggregatedOutput));
@@ -178,6 +186,27 @@ export function createRunStepFeeds(steps: RunSteps): RunStepFeeds {
       }
     },
 
+    opencodeShell(launchId, session, raw) {
+      const event = obj(raw);
+      const data = obj(event.data ?? event.properties);
+      if (event.type === "shell.created") {
+        const info = obj(data.info);
+        if (obj(info.metadata).sessionID !== session || (info.status !== undefined && info.status !== "running")) return;
+        const key = id(info.id);
+        const started = obj(info.time).started;
+        if (key) jobs?.start(launchId, key, info.command, typeof started === "number" ? started : undefined);
+        return;
+      }
+      if (event.type === "shell.exited") {
+        const key = id(data.id) ?? id(obj(data.info).id);
+        if (key) jobs?.end(launchId, key);
+      }
+    },
+
+    jobsGone(launchId) {
+      jobs?.forget(launchId);
+    },
+
     claude(launchId, raw) {
       for (const one of Array.isArray(raw) ? raw : []) {
         const event = obj(one);
@@ -185,6 +214,8 @@ export function createRunStepFeeds(steps: RunSteps): RunStepFeeds {
         switch (event.kind) {
           case "turn_start":
             steps.turnStart(launchId);
+            // Its last list is from before this turn: the turn may be there because a job ended, and may never say again.
+            jobs?.doubt(launchId);
             break;
           case "turn_end":
             steps.turnEnd(launchId);

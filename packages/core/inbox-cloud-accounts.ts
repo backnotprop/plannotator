@@ -31,6 +31,11 @@ export interface InboxCloudAccounts {
   accounts: InboxCloudAccount[];
 }
 
+/** What is linked on a computer, by name (`GET /api/inbox/cloud-accounts/linked`): the coordinator's page reads it. */
+export interface InboxCloudLinked {
+  linked: { provider: InboxCloudProvider; account: string | null }[];
+}
+
 /**
  * Whether the Agents list offers Move to boat. Off until an agent runs there (Cloud agents plan, step 5): until then a
  * moved agent could not answer (the owner, 2026-12-14: "hide it until step 5"). The moves themselves are built and tested.

@@ -442,7 +442,7 @@ describe("coordinators on a linked computer", () => {
       ]);
 
       // Each worker's step count (the Threads panel's "1/3") reaches the other computer's window too, and follows a change
-      // there, with Grid off on both. Laptop's switch was turned on after the link was up, so its link had to ask again.
+      // there, with Grid off on both. (The switch turned on while the other is quiet: inbox-coordinator-steps-redial.test.ts.)
       const count = async (server: InboxServer, thread: string) => {
         const list = (await (await fetch(`${at(server.port)}/api/inbox/threads?archived=exclude&snoozed=exclude&machines=1&grid=1`, { headers: own(server.port) })).json()) as Json;
         const row = (list.sections as Json[]).flatMap((section) => section.threads as Json[]).find((r) => r.thread_id === thread);

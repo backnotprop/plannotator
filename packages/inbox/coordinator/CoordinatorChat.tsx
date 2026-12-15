@@ -55,7 +55,7 @@ function ThreadLine({ line, onOpen }: { line: CoordinatorLine; onOpen: Open }) {
     <div className="ib-co-tline-w">
       <button type="button" className="ib-co-tline" data-co-line={line.id} title={lineTip(line)} onClick={() => onOpen(line.id)} {...linkHandlers(line.id)} {...marks}>
         <span className="ib-co-elbow" aria-hidden="true" />
-        {line.thread.agent?.host && <HostMark host={line.thread.agent.host} />}
+        {line.thread.agent?.host && <HostMark host={line.thread.agent.app ?? line.thread.agent.host} />}
         <span className="ib-co-tname" dir="auto">
           {titleOf(line.row)}
         </span>
