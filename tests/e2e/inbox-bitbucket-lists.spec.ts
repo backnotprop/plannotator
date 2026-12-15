@@ -23,11 +23,17 @@ const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/
 const shotsDir = process.env.PLANNOTATOR_BB_SHOTS;
 const TOKEN = 'fake-token-never-real-1234567890';
 
+/** The page as it is, 1440 wide, then 390 wide (a phone), then back. */
 async function shot(page: Page, name: string) {
   if (!shotsDir) return;
   mkdirSync(shotsDir, { recursive: true });
   await page.waitForTimeout(300);
-  await page.screenshot({ path: join(shotsDir, `${name}.png`) });
+  await page.screenshot({ path: join(shotsDir, `${name}-1440.png`) });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: join(shotsDir, `${name}-390.png`) });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(500);
 }
 
 function startFakeBitbucket(): Promise<{ apiUrl: string; proc: ChildProcess }> {
@@ -79,7 +85,7 @@ test.describe('Bitbucket Cloud in Reviews', () => {
 
   test('rows carry their pictures; the PR page leaves size out until its diff is read, then shows it', async ({ browser }) => {
     test.setTimeout(120_000);
-    const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     expect((await page.request.post(`${url}api/inbox/settings`, { data: { code_review: { on: true } } })).status()).toBe(200);
     await page.goto(`${url}#reviews`);
     const list = page.locator('[data-pulls-list]');
