@@ -71,6 +71,7 @@ export interface InboxListProps {
   /** Beside an open thread, a click on the list's edge hides the list (the thread in full screen); drag still resizes. Absent: the edge only resizes. */
   onHide?: () => void;
   title: string;
+  decisionQueue?: { count: number; open: (opener: HTMLElement) => void };
   /**
    * A tag's list (approval "inbox-thread-tags"): the tag's `#` before the title, and "5 threads · 2 projects" after it,
    * quiet. Absent: neither.
@@ -1048,6 +1049,13 @@ export function InboxList(props: InboxListProps) {
           />
         )}
       </div>
+      {!pick.on && !!props.decisionQueue?.count && (
+        <button type="button" className="ib-queue-start" data-decide-head="" aria-haspopup="dialog"
+          onClick={event => props.decisionQueue?.open(event.currentTarget)}>
+          <span>{props.decisionQueue.count} {props.decisionQueue.count === 1 ? 'decision' : 'decisions'} waiting</span>
+          <span>Start <Icon name="chevR" size={15} /></span>
+        </button>
+      )}
       {props.listFilter && <ViewSwitchBar source={props.listFilter} picking={pick.on} />}{titleField}{props.listFilter && <ListViewSaid source={props.listFilter} />}
       {starredAbove && props.starred && (
         <StarredPills
