@@ -34,7 +34,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import type { InboxAgent, InboxLaunchFrom, InboxListRow, InboxMessage, InboxRun, InboxSteps, InboxThread } from "@plannotator/core/inbox-types";
-import type { CoordinatorComputersWire, InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
+import type { CoordinatorComputersWire, CoordinatorWorkerOffers, InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { COORDINATOR_DEFAULT_SETTINGS, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
 import { questionParts } from "@plannotator/shared/inbox/coordinator-pass-up";
@@ -108,6 +108,7 @@ export interface LinkedDoorDeps {
   now?: () => number;
   /** The agents a start here takes now; none while launch is off. */
   agents: () => string[];
+  workers: () => CoordinatorWorkerOffers;
   /** This Inbox's coordinator commands over `store`, its starts recorded as `from`'s. */
   run: (store: InboxCoordinatorStore, host: string | null, from: InboxLaunchFrom) => (ask: CoordinatorRunAsk, c: InboxCoordinator, session: string) => Promise<{ text: string; json: Record<string, unknown> }>;
   /** Its `answer` and `plan` over `store`. */
@@ -124,7 +125,7 @@ const COMPUTERS_WAIT_MS = 4_000;
 
 /** What "Looks after" lists on this Inbox's coordinators: its own projects, then each linked computer's, read there now. */
 export function createLinkedComputers(deps: {
-  self: () => { machine: string; name: string; home: string; projects: { id: string; name: string; root: string }[] };
+  self: () => CoordinatorComputersWire["computers"][number];
   machines: () => { id: string; name: string }[];
   ask: (machine: string, body: Record<string, unknown>) => Promise<Record<string, unknown>>;
   waitMs?: number;
@@ -133,10 +134,17 @@ export function createLinkedComputers(deps: {
     const there = deps.machines().map(async (m): Promise<CoordinatorComputersWire["computers"][number]> => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const late = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), deps.waitMs ?? COMPUTERS_WAIT_MS)));
-      const said = await Promise.race([deps.ask(m.id, { op: "projects" }).catch(() => null), late]).finally(() => clearTimeout(timer));
+      const said = await Promise.race([deps.ask(m.id, { op: "projects", workers: true }).catch(() => null), late]).finally(() => clearTimeout(timer));
       if (!said || !Array.isArray(said.projects)) return { machine: m.id, name: m.name, away: true, home: null, projects: [] };
       const projects = (said.projects as Record<string, unknown>[]).flatMap((p) => (p && typeof p.id === "string" && typeof p.name === "string" && typeof p.folder === "string" ? [{ id: p.id, name: p.name, root: p.folder }] : []));
-      return { machine: m.id, name: m.name, home: textOr(said.home), projects };
+      // An older computer sends only `agents`, the kinds it supports even when they are not installed.
+      const workers = Array.isArray(said.workers) ? said.workers.filter((w) => w && typeof w.agent === "string" && typeof w.name === "string") : undefined;
+      return {
+        machine: m.id, name: m.name, home: textOr(said.home), projects,
+        ...(workers ? { workers } : {}),
+        ...(said.workersPending === true ? { workersPending: true } : {}),
+        ...(said.launchOff === true ? { launchOff: true } : {}),
+      };
     });
     return [deps.self(), ...(await Promise.all(there))];
   };
@@ -192,7 +200,7 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
   };
 
   async function answer(machine: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
-    if (body.op === "projects") return { projects: deps.projects().map(({ id, name, root }) => ({ id, name, folder: root })), agents: deps.agents(), home: deps.home() };
+    if (body.op === "projects") return { projects: deps.projects().map(({ id, name, root }) => ({ id, name, folder: root })), agents: deps.agents(), home: deps.home(), ...(body.workers === true ? deps.workers() : {}) };
     if (body.op === "computers") return { computers: await deps.computers() };
     const raw = body.coordinator && typeof body.coordinator === "object" ? (body.coordinator as Record<string, unknown>) : {};
     if (typeof raw.id !== "string" || !COORDINATOR_ID.test(raw.id)) throw bad("coordinator", "a coordinator's id.");

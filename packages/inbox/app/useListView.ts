@@ -18,7 +18,7 @@ import { useAgentListFilter } from '../agentsList';
 import { filterAgentRows } from '../agents/model';
 import { filterTagRows } from '../threadTags';
 import { withLiveTagPicks } from '../listFilterTags';
-import { routineHold, useRoutineThreads } from '../listFilterRoutines';
+import { routineHold, routineIdsOf, useRoutineThreads } from '../listFilterRoutines';
 import { useSuperOn } from '../super/superOn';
 import { useSuperThreads } from '../super/superStore';
 import { broughtSections, curatedShown } from '../super/quietList';
@@ -141,8 +141,8 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   // Super threads (super/superOn.ts): a saved Super thread pick steps aside until the settings read the switch on.
   const superOn = useSuperOn();
   const listFilterApplied = useMemo(
-    () => withLiveTagPicks(appliedFilter(listFilterPicks, listFilterScoped, filterTag !== null, routines.state !== 'off', superOn), listTags),
-    [listFilterPicks, listFilterScoped, filterTag, listTags, routines.state, superOn],
+    () => withLiveTagPicks(appliedFilter(listFilterPicks, listFilterScoped, filterTag !== null, routines.state !== 'off', superOn, routineIdsOf(routines)), listTags),
+    [listFilterPicks, listFilterScoped, filterTag, listTags, routines, superOn],
   );
   const routineTest = routines.state === 'ready' ? routines.test : undefined;
   /** A saved Routine pick while the routines are not read: the list waits, drawing no row and no empty words. */

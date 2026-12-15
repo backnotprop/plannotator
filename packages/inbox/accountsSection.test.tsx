@@ -673,7 +673,7 @@ test.skipIf(!hasDom)('the Accounts row sits above Settings with Claude Code or w
     expect(window.location.hash).toBe('#accounts');
     expect(accountsRow(el)!.getAttribute('aria-current')).toBe('page');
     const claude = overview(el)!.querySelector('[data-ov-tool="claude-code"]')!;
-    if (installed) expect(claude.querySelector('[data-ov-row]')?.textContent).toContain('Main');
+    if (installed) expect(claude.querySelector('[data-ov-row="claude-code:self:1"]')?.textContent).toContain('Claude Code');
     // Without Claude Code the page never asks for an install of anything.
     else expect(claude.textContent).not.toMatch(/claude-swap|install/i);
     act(() => root?.unmount());
@@ -724,7 +724,7 @@ test.skipIf(!hasDom)('the row is plain until any account nears a limit, then sho
     await firstReadShown();
     await until(() => accountsRow(el) !== null && (shown === null || figure(el) === shown), 'the Accounts row and its figure');
     expect(figure(el)).toBe(shown);
-    expect(accountsRow(el)!.getAttribute('aria-label')).toBe(shown ? `Usage: ${parseInt(shown, 10)} percent used` : null);
+    expect(accountsRow(el)!.getAttribute('aria-label')).toEqual(shown ? expect.stringMatching(new RegExp(`Claude Code.*${parseInt(shown, 10)} percent used`)) : null);
     act(() => root?.unmount());
     host?.remove();
   }
