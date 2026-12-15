@@ -413,6 +413,8 @@ test("4. Ended on Laptop: the workers are rows again by themselves", async () =>
   await expect(page.locator('[data-coordinator-nav]')).toHaveCount(0);
   for (const thread of [chat, ...workers, other]) await expect(row(thread)).toBeVisible({ timeout: 20_000 });
   await shot('04-ended-on-laptop-rows-back-in-studio');
+  // Close the test question before the later sidebar test counts waiting agents.
+  await pressOn(`/api/inbox/threads/${chat}/read`, {});
   expect(errors).toEqual([]);
 });
 
@@ -446,7 +448,8 @@ test('5. On a phone the remote author stays accessible and Tot changes reach bot
     for (const face of [head, owner]) await expect(face.locator('[data-mood]')).toHaveAttribute('data-mood', 'ask', { timeout: 20_000 });
   } finally {
     await phone.close();
-    // The tests after this one count the coordinators in the sidebar.
+    // The later sidebar test counts both coordinators and agents waiting on a question.
+    await pressOn(`/api/inbox/threads/${thread}/read`, {}, studio);
     await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, studio);
   }
 });
