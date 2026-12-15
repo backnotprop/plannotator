@@ -142,7 +142,6 @@ export function useCoordinators(): CoordinatorsState {
 export const coordinatorOfChat = (list: CoordinatorsState, threadId: string | null | undefined): InboxCoordinator | null =>
   (threadId && list.live.find((c) => c.thread_id === threadId)) || null;
 
-/** Subscribe the window to a change of layout only, never to every status update. */
 /**
  * Its name, wherever it shows (the presence, the header, the sidebar entry, its page, the reply box): the person's,
  * else the chat's thread name, else its subject; blank ones skipped. `chat`: the chat's thread or its list row (none: ''
@@ -160,6 +159,7 @@ export function useCoordinatorChatName(thread: { thread_id: string; thread_name?
   return coordinator ? coordinatorName(coordinator, thread) || null : null;
 }
 
+/** Subscribe the window to a change of layout only, never to every status update. */
 export function useIsCoordinatorChat(threadId?: string | null): boolean {
   return useSyncExternalStore(subscribe, () => !!coordinatorOfChat(state, threadId), () => false);
 }

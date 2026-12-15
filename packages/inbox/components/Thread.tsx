@@ -165,11 +165,11 @@ import { fileGroupName } from '../sentReply';
 import { TagModeNote, TagNotes, useTagConnections, useTaggable } from './TagPicker';
 import {
   activeHandoff,
-  effectiveTagMode,
   handoffName,
   messageTags,
   namesList,
   readsConnection,
+  replyHandoff,
   sendTagsByTarget,
   tagDeliveryLine,
   tagName,
@@ -1122,13 +1122,8 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
         : undefined,
     [taggable, tagOpts, onTagsChange, tagMode, swarmAdd.link],
   );
-  // The mode a Send of the words uses now, and who it hands the thread to.
-  const wordTagged = taggedIds.flatMap((id) => tagOpts.filter((o) => o.id === id));
-  const sendMode = effectiveTagMode(wordTagged, tagMode);
-  const handingTo = sendMode === 'handoff' ? (wordTagged.find((o) => !o.owner) ?? null) : null;
-  // A thread handed to another session: its replies go there.
-  const handedOff = activeHandoff(thread);
-  const replyName = handingTo ? handingTo.label : handedOff ? handoffName(handedOff) : null;
+  // The mode a Send of the words uses now, who it hands the thread to, and who the thread was handed to before.
+  const { sendMode, handingTo, handedOff, replyName } = replyHandoff(thread, taggedIds, tagOpts, tagMode);
   /** Whom the box's words go to: the hand-off's agent, else the session of the message they answer (wordsMessage). */
   const replyTo = replyName ?? recipientName(wordsMessage(thread));
   // A coordinator's chat: the box says "Message <its name>" (the name its header shows), unless the words go elsewhere.
