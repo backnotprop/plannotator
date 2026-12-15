@@ -153,11 +153,9 @@ const open = async (page: Page, m: Machine, chat: string) => {
   await expect(pane(page, chat)).toBeVisible({ timeout: 30_000 });
 };
 /** The header's "Only questions" button, whose number is the person's count. Gone: 0. */
-const count = async (page: Page, chat: string): Promise<number> => {
-  const button = pane(page, chat).locator('[data-questions-only-switch]');
-  if ((await button.count()) === 0) return 0;
-  return Number(/(\d+) open/.exec((await button.first().getAttribute('aria-label')) ?? '')?.[1] ?? 0);
-};
+/** Read in one go: the switch goes away at 0, and a second look at it would wait for it to come back. */
+const count = async (page: Page, chat: string): Promise<number> =>
+  Number(/(\d+) open/.exec((await pane(page, chat).locator('[data-questions-only-switch]').evaluateAll((all) => all[0]?.getAttribute('aria-label'))) ?? '')?.[1] ?? 0);
 const counts = (pages: Page[], chat: string) => Promise.all(pages.map((page) => count(page, chat)));
 const card = (page: Page, a: Asked) => page.locator(`[data-co-passed-up="${a.message}/${a.key}"]`).first();
 const choice = (page: Page, a: Asked, label: string) => card(page, a).locator('label[data-question-option]', { hasText: label });

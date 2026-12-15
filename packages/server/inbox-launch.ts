@@ -2411,8 +2411,7 @@ ${result.text}`);
           ...(orcaHere ? { orca_here: orcaHere.installed, ...(orcaHere.open !== null ? { orca_open: orcaHere.open } : {}), ...(orcaHere.old ? { orca_old: true as const } : {}) } : {}),
           orca_agents: hostList.filter((host) => Object.hasOwn(INBOX_ORCA_AGENTS, host.agent)).map((host) => host.agent),
           // boat: offered while this computer has it linked (`boat_here`, a file read, never boat) or while it is the choice.
-          boat_here: !!options.boat && options.boatLinked?.() === true,
-          boat_agents: hostList.filter((host) => startInTakes("boat", host)).map((host) => host.agent),
+          ...((here) => (here || config().startIn === "boat" ? { boat_here: here, boat_agents: hostList.filter((host) => startInTakes("boat", host)).map((host) => host.agent) } : {}))(!!options.boat && options.boatLinked?.() === true),
         }
       : { enabled: false, full_permissions: false }),
   });

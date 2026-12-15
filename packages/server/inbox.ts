@@ -279,7 +279,7 @@ import { bitbucketRefReader, createForgejoRefReader, createRefCards, readSignedI
 import { closePull, reopenAllowed, reopenPull, PULL_REOPEN_WINDOW_MS } from "@plannotator/shared/inbox-pull-close";
 import { createLinearCards, linearRefsRoute, withLinearCards } from "./inbox-linear-cards";
 import { createLinearKey } from "./inbox-linear-key";
-import { INBOX_CLOUD_MOVE_OFFERED, inboxBoatStartsOffered } from "@plannotator/core/inbox-cloud-accounts";
+import { INBOX_CLOUD_MOVE_OFFERED } from "@plannotator/core/inbox-cloud-accounts";
 import { createCloudAccounts } from "./inbox-cloud-accounts";
 import { boatAccount, boatMachine } from "./inbox-boat-machine";
 import { claudeTranscriptFile, codexRolloutFile, createCloudMoves } from "./inbox-cloud-move";
@@ -768,8 +768,8 @@ export interface InboxServerOptions {
   /** Tests: where agents on boat read their output (the fake boat's stream server), and a machine's home there. */
   boatOrigin?: string;
   boatHome?: (machine: string) => string;
-  /** Tests: agents can be started on boat (default: `inboxBoatStartsOffered`). */
-  boatStarts?: boolean;
+  /** Tests: the `cloud-agents` experimental switch, without a config.json. */
+  cloudAgents?: boolean;
   superComposioApiBase?: string;
   superComposioVault?: InboxSecretVault;
   /** Tests: this computer's sign-in (plannotator-account.ts), with its own vault and sign-in service. */
@@ -4055,6 +4055,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const assistantOn = () => resolveExperimental(loadConfig(), "assistant");
   /** `spaces` (docs/agent-guides/inbox-spaces.md), off by default and hidden: local spaces' store, tools and routes. */
   const spacesOn = () => resolveExperimental(loadConfig(), "spaces");
+  /**
+   * Agents in the cloud on the person's boat and Conductor accounts: hidden, off by default. Off, no request goes to
+   * either (every one goes through `cloudAccounts.fetch` below), their routes answer as unknown ones do, and no window
+   * or agent is told of them. A key linked while it was on stays where it is kept.
+   */
+  const cloudAgentsOn = () => options.cloudAgents ?? resolveExperimental(loadConfig(), "cloud-agents");
   /** Super Thread readers and the Inbox assistant's agent are woken through one queue (`superThreads.curateWakes`). */
   const readerWakesOn = () => superThreadsOn() || assistantOn();
   /** The message is in a live coordinator's chat, with the switch on (its replies keep no tags). Off: nothing is read. */
@@ -4834,6 +4840,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     accounts: { on: resolveExperimental(loadConfig(), "accounts"), env: parseExperimentalEnv("accounts") ?? null },
     // Local spaces (inbox-spaces.md): hidden, no Settings row; sent only while on, so a window with it off learns nothing of it.
     ...(spacesOn() ? { spaces: { on: true, env: parseExperimentalEnv("spaces") ?? null } } : {}),
+    // Agents in the cloud (boat and Conductor accounts): the same.
+    ...(cloudAgentsOn() ? { cloud_agents: { on: true, env: parseExperimentalEnv("cloud-agents") ?? null } } : {}),
   });
 
   /**
@@ -5324,8 +5332,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // (`show-archived=1`: a switch writes no record, inbox-peer-link.ts).
         const stopShowArchived =
           windowId || url.searchParams.get("show-archived") === "1" ? showArchived.subscribe(({ on, rev }) => send(`event: show-archived\ndata: ${JSON.stringify({ on, rev })}\n\n`)) : () => {};
-        // The person's rules changed here (a Settings edit writes no record): a linked machine that asks reads this list and merges them.
-        const stopRules = url.searchParams.get("rules") === "1" ? rulesShared.subscribe(() => send("event: rules\ndata: {}\n\n")) : () => {};
+        // The person's rules changed here (a Settings edit writes no record): a linked machine that asks reads this list and
+        // merges them, and a window showing the rules a coordinator saved reads them again.
+        const stopRules = windowId || url.searchParams.get("rules") === "1" ? rulesShared.subscribe(() => send("event: rules\ndata: {}\n\n")) : () => {};
         // A capability switch flipped or taken here: a linked computer that asks reads this list and takes the newer flip.
         const stopCapabilitySet = url.searchParams.get("capability-set") === "1" ? capabilitySet.subscribe(() => send(`event: capability-set\ndata: {}\n\n`)) : () => {};
         // The sidebar's layout was saved (any window's, a phone's too): every window takes it at once. Windows only.
@@ -6575,7 +6584,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   // Ship's watch, made below: a launch that moved binds a new session's ship, or says Stuck when it failed.
   let shipLaunchMoved: (() => void) | null = null;
-  const boatStarts = options.boatStarts ?? inboxBoatStartsOffered();
   // Agents on boat (inbox-launch-boat-linked.ts): made when a launch first needs it, again when the linked key changes.
   const launchBoat = linkedLaunchBoat({
     dataDir,
@@ -6643,7 +6651,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     selfCommand,
     // Agents on boat: the one LaunchBoat, on the account Settings → Cloud agents links (made when first needed).
     boat: launchBoat.boat,
-    boatLinked: () => boatStarts && cloudAccounts.isLinked("boat"),
+    boatLinked: () => cloudAccounts.isLinked("boat"),
     boatSeating: launchBoat.seating,
     hosts: options.launchHosts,
     // An Orca start that settles on a chat whose Claude Code session already polled (and may sleep now) links it at once.
@@ -6718,7 +6726,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         }));
   // Settings → Cloud agents: the person's boat and Conductor keys, in the same vault (inbox-cloud-accounts.ts).
   const cloudAccounts = createCloudAccounts({
-    boatStarts,
+    on: cloudAgentsOn,
     dataDir,
     vault: composioVault,
     serverSession,
@@ -7015,6 +7023,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     brought: (c) => coordinatorBrought.withNow(c),
     root: (threadId) => store.message(threadId),
     owner: (threadId) => store.threadOwner(threadId),
+    // Its agent's session, the agents a switch took the chat from, and the ids each one's conversation had before or has now.
+    sessions: (threadId) => {
+      const owner = store.threadOwner(threadId);
+      const held = [...(owner ? [owner.session] : []), ...store.coordinatorFormerAgents(threadId).map((former) => former.session)];
+      return [...new Set(held.flatMap((session) => [session, ...(live.continuedBy(session) ? [live.continuedBy(session)!] : []), ...live.continuesOf(session)]))];
+    },
     // Every agent its page offers ("Starts new threads with"), and any the Inbox can wake.
     knownAgent: (host) => coordinatorStartAgents(() => true).includes(host) || (INBOX_WAKING_HOSTS as readonly string[]).includes(host),
     projectExists: (id) => store.project(id) !== null,
@@ -7217,7 +7231,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     usage: () => ({ claude: claudeUsage.last(), codex: codexAccount.last(), opencode: openCodeUsage.last() }),
     computerLoad: readComputerLoad,
     // The person's linked boat and Conductor accounts, with boat's room now.
-    cloud: () => cloudAccounts.room(),
+    cloud: async () => (cloudAgentsOn() ? cloudAccounts.room() : []),
     // `open <path>`: what the window's file view would show.
     fileHere: async (path) => {
       const file = await checkInboxReadableFile([path], inboxViewRefusal(inboxDataDirs(store.dir, options.openInHome ?? homedir())));
@@ -9718,7 +9732,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           // The person's rules ride in each agent's note: every note Plannotator wrote, untouched, is
           // rewritten with them now (an edited, read-only or busy one is left; Settings → Prompts says so),
           // in the notes' one queue (inbox-review-only-notes.ts), so it never races another writer.
-          if (promptsChange.inbox && ("rules" in promptsChange.inbox || "remove_rule" in promptsChange.inbox || Object.values(promptsChange.inbox.runtimes ?? {}).some((entry) => entry && "rules" in entry))) {
+          if (promptsChange.inbox && ("rules" in promptsChange.inbox || "remove_rule" in promptsChange.inbox || "replace_rule" in promptsChange.inbox || Object.values(promptsChange.inbox.runtimes ?? {}).some((entry) => entry && "rules" in entry))) {
             await agentNotes.refresh();
           }
         }
@@ -9777,7 +9791,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const answer = await voice.route(req, url, via);
         if (answer) return answer;
       }
-      if (path === "/api/inbox/cloud-accounts" || path.startsWith("/api/inbox/cloud-accounts/")) {
+      if (cloudAgentsOn() && (path === "/api/inbox/cloud-accounts" || path.startsWith("/api/inbox/cloud-accounts/"))) {
         if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
           return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
         }
@@ -10462,7 +10476,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
       // Move an agent to the person's boat account (`{ thread_id }`), Cancel a move under way, and Bring back.
       const moveMatch = /^\/api\/inbox\/cloud-moves\/([^/]+)\/(move|move-cancel|bring-back)$/.exec(path);
-      if (moveMatch) {
+      if (moveMatch && cloudAgentsOn()) {
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);

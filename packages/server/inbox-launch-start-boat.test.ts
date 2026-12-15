@@ -121,7 +121,7 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
         phones: true,
         tailscale,
         windowGraceMs: 200,
-        ...(name === "Studio" ? { boatStarts: true, cloudAccountsFetch: boatFetch, boatOrigin: boat.origin, boatHome: (id: string) => boat.machines.get(id)!.home } : {}),
+        ...(name === "Studio" ? { cloudAgents: true, cloudAccountsFetch: boatFetch, boatOrigin: boat.origin, boatHome: (id: string) => boat.machines.get(id)!.home } : {}),
       });
       restore.push(() => server.stop());
       const m = { name, data, server, id: "" };

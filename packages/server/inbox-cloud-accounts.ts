@@ -46,8 +46,8 @@ export interface CloudAccounts {
 }
 
 export function createCloudAccounts(options: {
-  /** Agents can be started on boat (`inboxBoatStartsOffered`). */
-  boatStarts?: boolean;
+  /** The `cloud-agents` switch. Off: nothing is linked, and no request leaves, whoever asks. Absent: on. */
+  on?: () => boolean;
   dataDir: string;
   vault: InboxSecretVault;
   serverSession: string;
@@ -57,11 +57,17 @@ export function createCloudAccounts(options: {
   now?: () => Date;
 }): CloudAccounts {
   const { json, vault } = options;
-  const request = options.fetch ?? fetch;
+  const on = () => options.on?.() !== false;
+  const reach = options.fetch ?? fetch;
+  // The one way to boat and Conductor, for this file and for every other that takes its `fetch`.
+  const request = async (url: string, init: RequestInit): Promise<Response> => {
+    if (!on()) throw new Error("Agents in the cloud are off (the cloud-agents switch).");
+    return reach(url, init);
+  };
   const metaPath = join(options.dataDir, CLOUD_ACCOUNTS_FILE);
 
   const readMeta = (): Meta => {
-    if (!existsSync(metaPath)) return {};
+    if (!on() || !existsSync(metaPath)) return {};
     try {
       return JSON.parse(readFileSync(metaPath, "utf8")) as Meta;
     } catch {
@@ -183,7 +189,7 @@ export function createCloudAccounts(options: {
             typeof left === "number" ? `${left} starts left today` : null,
             limits.canStart === false ? "it can start no machine now" : null,
           ].filter(Boolean);
-          return `${name}: ${parts.length ? parts.join(", ") : "linked"}; ${options.boatStarts ? BOAT_ON : NOT_ON}.`;
+          return `${name}: ${parts.length ? parts.join(", ") : "linked"}; ${BOAT_ON}.`;
         } catch (error) {
           return `${name}: ${error instanceof CloudRefused ? error.message : "could not be reached"}`;
         }

@@ -45,11 +45,11 @@ function services(answers: { limits?: unknown; usage?: unknown } = {}) {
   return { fake, seen };
 }
 
-function setup(answers?: Parameters<typeof services>[0], boatStarts = true) {
+function setup(answers?: Parameters<typeof services>[0]) {
   const dataDir = mkdtempSync(join(tmpdir(), "cloud-accounts-"));
   const vault = fileVault(join(dataDir, "inbox", "secrets"));
   const { fake, seen } = services(answers);
-  const accounts = createCloudAccounts({ dataDir, vault, serverSession: "s", json, readBody, boatStarts, fetch: fake, now: () => new Date("2026-12-14T15:00:00.000Z") });
+  const accounts = createCloudAccounts({ dataDir, vault, serverSession: "s", json, readBody, fetch: fake, now: () => new Date("2026-12-14T15:00:00.000Z") });
   return { dataDir, vault, accounts, seen };
 }
 
@@ -119,10 +119,4 @@ test("boat's own answers: no start limit on an unlimited account, and a cost it 
   await accounts.route(post("boat", GOOD), "/api/inbox/cloud-accounts/boat", "local");
   expect(await accounts.room()).toEqual(["boat (stand-in): 12 machines running; start agents there with coordinator start --in boat."]);
   expect((await accounts.view()).accounts[0]!.now?.dollars_today).toBeNull();
-});
-
-test("while agents can't be started on boat, its line says so", async () => {
-  const { accounts } = setup(undefined, false);
-  await accounts.route(post("boat", GOOD), "/api/inbox/cloud-accounts/boat", "local");
-  expect((await accounts.room())[0]).toEndWith("the Inbox can't start new agents there yet.");
 });

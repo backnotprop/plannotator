@@ -7,17 +7,19 @@
  * one's through its door, mark `cloud-linked`). Shown once either is linked there.
  */
 import { useEffect, useState } from 'react';
-import { INBOX_BOAT_STARTS_OFFERED, type InboxCloudLinked } from '@plannotator/core/inbox-cloud-accounts';
+import type { InboxCloudLinked } from '@plannotator/core/inbox-cloud-accounts';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { get } from '../api';
 import { CloudAccountMark } from '../cloud/accountMarks';
+import { useCloudAgentsOn } from '../cloud/cloudAgentsOn';
 import { hasMachineMark, inboxUrl } from '../inboxUrl';
 
 const PLACE = { boat: 'boat', conductor: 'Conductor' } as const;
 
 export function CoordinatorWhere({ coordinator }: { coordinator: InboxCoordinator }) {
   const machine = coordinator.machine ?? null;
-  const reachable = !machine || hasMachineMark(machine, 'cloud-linked');
+  const on = useCloudAgentsOn();
+  const reachable = on && (!machine || hasMachineMark(machine, 'cloud-linked'));
   const url = inboxUrl('/cloud-accounts/linked', undefined, machine);
   const [view, setView] = useState<InboxCloudLinked | null>(null);
   useEffect(() => {
@@ -31,11 +33,11 @@ export function CoordinatorWhere({ coordinator }: { coordinator: InboxCoordinato
       live = false;
     };
   }, [url, reachable]);
-  if (!view?.linked?.length) return null;
+  if (!on || !view?.linked?.length) return null;
   return (
     <section className="ib-co-sec" aria-labelledby="ib-co-where-h" data-co-where="">
       <h3 id="ib-co-where-h">Where it starts agents</h3>
-      <p className="ib-co-hint">It decides from this computer's load, your accounts' room and your plan's usage, and follows your rules.{INBOX_BOAT_STARTS_OFFERED ? '' : ' Cloud starts are not on yet, so for now every agent starts here.'}</p>
+      <p className="ib-co-hint">It decides from this computer's load, your accounts' room and your plan's usage, and follows your rules.</p>
       {(['boat', 'conductor'] as const).map((provider) => {
         const linked = view.linked.find((l) => l.provider === provider);
         return (

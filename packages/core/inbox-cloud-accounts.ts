@@ -44,15 +44,6 @@ export interface InboxCloudLinked {
 export const INBOX_CLOUD_MOVE_OFFERED = false;
 
 /**
- * Whether an agent can be started on boat: New message's "Starts in", Settings, `coordinator start --in boat`. Off until
- * a run with real agents has passed; `PLANNOTATOR_BOAT_STARTS=1` turns it on for one Inbox, for that run. Off, a launch
- * already there goes on.
- */
-export const INBOX_BOAT_STARTS_OFFERED = false;
-export const inboxBoatStartsOffered = (): boolean =>
-  INBOX_BOAT_STARTS_OFFERED || (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.PLANNOTATOR_BOAT_STARTS === "1";
-
-/**
  * A move of an agent's work and conversation to the person's boat account, or back (Cloud agents, step 4; server
  * inbox-cloud-move.ts). One entry per finished move, on the thread's root (`InboxMessage.moves`): the thread draws
  * "You moved Claude Code to boat. Branch passkeys and 3 uncommitted files went with it." where it happened.

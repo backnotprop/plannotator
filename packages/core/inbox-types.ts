@@ -5278,6 +5278,11 @@ export interface InboxPromptsChange {
     runtimes?: Partial<Record<InboxPromptHost, { reminder?: string | null; rules?: string | null }>>;
     /** One rule (Settings' remove), taken out of every slot that holds it, as the slots are when the change lands. */
     remove_rule?: string;
+    /**
+     * One rule reworded by the person (a coordinator's page), in every slot that holds `from` when the change lands;
+     * who saved it (`saved_by`) stays. Nothing changes when `from` is gone.
+     */
+    replace_rule?: { from: string; to: string };
   };
   guide?: string | null;
   /** How agents write to you: a string sets it ('' or blank: off), null goes back to the default. */
