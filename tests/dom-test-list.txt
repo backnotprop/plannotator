@@ -1243,6 +1243,7 @@ packages/inbox/super/appLogo.test.tsx
 packages/inbox/super/appStack.test.tsx
 packages/inbox/super/curatedTruth.test.tsx
 packages/inbox/super/superSettingsSave.test.tsx
+packages/inbox/super/superDeleteUndo.test.tsx
 packages/inbox/super/superEmptySettings.test.tsx
 packages/inbox/super/superGroupingShown.test.tsx
 packages/inbox/super/focusApps.test.tsx

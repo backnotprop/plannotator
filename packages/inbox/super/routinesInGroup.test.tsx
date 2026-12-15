@@ -18,7 +18,7 @@ const { SuperDialogHost } = (hasDom ? await import('./SuperDialog') : {}) as typ
 const { openSuperDialog, closeSuperDialog } = (hasDom ? await import('./dialogState') : {}) as typeof import('./dialogState');
 const { adoptSuperOn } = (hasDom ? await import('./superOn') : {}) as typeof import('./superOn');
 const { resetSuperStoreForTests } = (hasDom ? await import('./superStore') : {}) as typeof import('./superStore');
-const { resetScheduledForTests } = (hasDom ? await import('../scheduled/store') : {}) as typeof import('../scheduled/store');
+const { resetScheduledForTests, setScheduledOn } = (hasDom ? await import('../scheduled/store') : {}) as typeof import('../scheduled/store');
 const { Sidebar } = (hasDom ? await import('../components/Sidebar') : {}) as typeof import('../components/Sidebar');
 const { SidebarProvider } = (hasDom ? await import('../shell/sidebar') : {}) as typeof import('../shell/sidebar');
 const { routineThreadTest } = (hasDom ? await import('../listFilterRoutines') : {}) as typeof import('../listFilterRoutines');
@@ -185,7 +185,7 @@ test.skipIf(!hasDom)('a routine picked alone that is gone: the normal empty stat
   expect($('[data-list-filter-empty]')).not.toBeNull();
 });
 
-test.skipIf(!hasDom)('New super thread’s “Prompt on a schedule” opens the new routine editor, offered only where Routines are on', async () => {
+test.skipIf(!hasDom)('New super thread’s “Prompt on a schedule” opens the new routine editor; not offered where Routines are not (Windows, no linked computer with them)', async () => {
   adoptSuperOn(true);
   await draw(<SuperDialogHost />);
   act(() => openSuperDialog({ kind: 'new' }));
@@ -199,4 +199,29 @@ test.skipIf(!hasDom)('New super thread’s “Prompt on a schedule” opens the 
   await settle();
   expect($('[data-super-modes]')).not.toBeNull();
   expect($('[data-super-source="routine"]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('one switch: Super threads on saves nothing; “Prompt on a schedule” with Routines off turns them on with that press, then opens the editor', async () => {
+  const saves: unknown[] = [];
+  const answer = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === '/api/inbox/settings' && init?.method === 'POST') {
+      saves.push(JSON.parse(String(init.body)).scheduled_threads);
+      return Response.json({ scheduled_threads: { on: true, login: 'added' } });
+    }
+    return answer(input, init);
+  }) as typeof fetch;
+  // Routines offered here and off (the settings carry the switch, as on a Mac), none on a linked computer.
+  resetScheduledForTests(null, false);
+  setScheduledOn(false, true);
+  adoptSuperOn(true);
+  await draw(<SuperDialogHost />);
+  act(() => openSuperDialog({ kind: 'new' }));
+  await settle();
+  expect(saves).toEqual([]);
+  await act(async () => $('[data-super-source="routine"]')!.click());
+  await settle();
+  expect(saves).toEqual([{ on: true }]);
+  expect(location.hash).toBe('#routine=new');
+  expect($('[data-super-modes]')).toBeNull();
 });

@@ -90,6 +90,7 @@ export const SUPER_WORDS = {
   // A routine (opens the routine editor's new one).
   routine: 'Prompt on a schedule',
   routineWhat: 'Every run in one thread',
+  routinesNotOn: 'Routines aren’t on: the setting wasn’t saved. You can turn them on in Settings.',
   startersTitle: 'Or try a ready-made one',
   close: 'Close',
   // The second step's rows (label, then a value that opens a menu).
@@ -121,6 +122,10 @@ export const SUPER_WORDS = {
   turnOn: 'Turn on',
   paused: 'Paused',
   delete: 'Delete',
+  // Its toast, with Undo (as a routine's: "Routine deleted").
+  deleted: 'Super thread deleted',
+  deletedPhone: 'Deleted',
+  notRestored: (name: string, why: string) => `${name} could not be brought back. ${why}`,
   // The GitHub connection, one state at a time (githubWords.ts picks; each has at most one action).
   ghViaCli: 'Signed in to GitHub.',
   ghViaEnv: 'Signed in to GitHub with the token in GITHUB_TOKEN.',
