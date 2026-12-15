@@ -188,6 +188,9 @@ async function agentSays(agent: Agent, args: Record<string, unknown>): Promise<R
   return json.result.structuredContent ?? {};
 }
 
+/** The agent's own session, known once it started. */
+const sessionOf = async (thread: string) => (await read<{ thread: { messages: { to?: { session: string } }[] } }>(studio, `/api/inbox/threads/${thread}`)).thread.messages[0]!.to!.session;
+
 async function reply(agent: Agent, words: string): Promise<void> {
   await press(studio, `/api/inbox/messages/${agent.thread}/reply`, { idempotency_key: `reply-${++replies}`, words });
 }
@@ -227,8 +230,12 @@ function plain(text: string, m: Inbox = studio): string {
 const withoutIcon = (aria: string) =>
   aria
     .split('\n')
-    .filter((line) => !/- img "[^"]*\bboat\b[^"]*"/i.test(line))
-    .join('\n');
+    .filter((line) => !/- img "On boat"/.test(line))
+    .join('\n')
+    // A button that holds the icon says its name too.
+    .replace(/, On boat/g, '')
+    .replace(/^(\s*- )'(button "[^"]*")':?$/gm, '$1$2')
+    .replace(/:$/gm, '');
 
 const withoutAllowed = (read: string) => read.split('\n').filter((line) => !ALLOWED.test(line)).join('\n');
 
@@ -346,7 +353,9 @@ async function iconCheck(step: string): Promise<void> {
     ['sidebar agent', sideEntry(list, A.launch), sideEntry(list, B.launch)],
     ['thread', pane(A.pane), pane(B.pane)],
   ] as const) {
+    await expect.poll(() => boatIcon(boat).count(), { timeout: 15_000 }).toBeGreaterThan(0).catch(() => {});
     const [onHere, onBoat] = [await boatIcon(here).count(), await boatIcon(boat).count()];
+    if (region === 'thread' && onBoat === 0) console.log('[boat-parity] no icon in the thread:', JSON.stringify({ session: B.session, agents: (await read<{ agents: unknown }>(studio, '/api/inbox/threads?machines=1')).agents, marks: await boat.locator('.ib-mk').evaluateAll((els) => els.map((el) => el.outerHTML.slice(0, 300))) }));
     if (onBoat === 0 || onHere > 0) {
       const name = `${String(++shotNo).padStart(2, '0')}-${slug(step)}-boat-icon-${slug(region)}`;
       await picture(here, join(out, `${name}-here.png`));
@@ -414,6 +423,8 @@ test('an agent on boat reads as one here, step by step, in every region of the w
   // A start: one here, one on boat, same words, same name.
   const a = await startAgent(studio.here, 'Please APPROVE this.', 'Tidy', 'start-here');
   const b = await startAgent(studio.there, 'Please APPROVE this.', 'Tidy', 'start-boat');
+  for (const { thread } of [a, b]) await expect.poll(async () => (await rowOf(thread))?.questions?.open, { timeout: 60_000, message: 'its permission card' }).toBe(1);
+  for (const one of [a, b]) one.session = await sessionOf(one.thread);
   list = await openPage(desktop, studio.url);
   const [paneA, paneB] = [await openPage(desktop, `${studio.url}/#thread=${a.thread}`), await openPage(desktop, `${studio.url}/#thread=${b.thread}`)];
   const [phoneA, phoneB] = [await openPage(phone, `${studio.url}/#thread=${a.thread}`), await openPage(phone, `${studio.url}/#thread=${b.thread}`)];

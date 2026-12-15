@@ -15,7 +15,7 @@ import type { BoatFetch } from "./inbox-boat-machine";
 import type { BoatCalls } from "./inbox-boat-process";
 import { boatStreams } from "./inbox-boat-streams";
 import type { BoatFiles } from "./inbox-launch-boat-files";
-import { BOAT_HOME, boatKeyMark, createLaunchBoat, lateChild, leftIn, type BoatPlace, type LaunchBoat, type LaunchBoatTools, type LaunchBoatWork } from "./inbox-launch-boat";
+import { BOAT_HOME, BOAT_OWED, boatKeyMark, BoatNotLinked, type BoatSay, createLaunchBoat, lateChild, leftIn, type BoatPlace, type LaunchBoat, type LaunchBoatTools, type LaunchBoatWork } from "./inbox-launch-boat";
 
 /** What a launch on boat says when this computer has no boat account linked now. */
 export const BOAT_NOT_LINKED_START = "boat isn't linked on this computer. Link your boat account in Settings → Cloud agents, then try again.";
@@ -58,6 +58,9 @@ export function linkedLaunchBoat(options: {
   files?: (calls: BoatCalls, home: (machine: string) => string) => BoatFiles;
   tools?: (calls: BoatCalls, home: (machine: string) => string, files: BoatFiles | undefined) => LaunchBoatTools;
   log?: (line: string) => void;
+  say?: BoatSay;
+  /** The `cloud-agents` switch: off, what is open to boat closes. Absent: on. */
+  on?: () => boolean;
 }): LinkedLaunchBoat {
   interface Made {
     key: string;
@@ -76,7 +79,7 @@ export function linkedLaunchBoat(options: {
   const make = (key: string): Made => {
     const known = made.get(key);
     if (known) return known;
-    const streams = boatStreams(key, options.origin ? { origin: options.origin } : {});
+    const streams = boatStreams(key, { ...(options.origin ? { origin: options.origin } : {}), ...(options.on ? { on: options.on } : {}) });
     const fleet = boatFleet(key, options.fetch, { journal: boatJournalFile(options.dataDir, key), ...(options.wait ? { wait: options.wait } : {}) });
     const calls: BoatCalls = { key, fetch: options.fetch, streams, ...(options.wait ? { wait: options.wait } : {}) };
     const home = options.home ?? (() => BOAT_HOME);
@@ -89,9 +92,10 @@ export function linkedLaunchBoat(options: {
       ...(files ? { files } : {}),
       ...(options.tools ? { tools: options.tools(calls, home, files) } : {}),
       ...(options.log ? { log: options.log } : {}),
+      ...(options.say ? { say: options.say } : {}),
       ...(options.home ? { home: options.home } : {}),
     });
-    const one = { key, boat, close: () => (streams.close(), fleet.close()) };
+    const one = { key, boat, close: () => (boat.close(), streams.close(), fleet.close()) };
     made.set(key, one);
     return one;
   };
@@ -123,7 +127,7 @@ export function linkedLaunchBoat(options: {
     const place = kept(launchId);
     if (!one || !place?.machine || !place.key || place.key === boatKeyMark(one.key)) return one;
     const there = await options.fetch(`https://boat.dev/api/v1/sandboxes/${place.machine}`, { method: "GET", headers: { Authorization: `Bearer ${one.key}` } });
-    if (there.status === 404) throw new Error(BOAT_OTHER_ACCOUNT);
+    if (there.status === 404) throw new BoatNotLinked(BOAT_OTHER_ACCOUNT);
     return one;
   };
   const ownOf = (launchId: string): Made | null => of.get(launchId) ?? (made.size === 1 ? [...made.values()][0]! : null);
@@ -163,10 +167,16 @@ export function linkedLaunchBoat(options: {
     machineOf(launchId) {
       return ownOf(launchId)?.boat.machineOf(launchId) ?? keptMachine(launchId);
     },
+    catchUp(launchId) {
+      if (!existsSync(join(launchDir!(launchId), BOAT_OWED))) return;
+      // Not linked, or another account: asked again when one is linked.
+      void onAccount(launchId).then((one) => one && (of.set(launchId, one), one.boat.catchUp(launchId)), () => {});
+    },
+    close() {},
     async remove(launchId) {
       const one = of.get(launchId) ?? (keptMachine(launchId) ? await onAccount(launchId) : null);
       seated.delete(launchId);
-      if (!one && keptMachine(launchId)) throw new Error("no boat account is linked to delete it with");
+      if (!one && keptMachine(launchId)) throw new BoatNotLinked("no boat account is linked to delete it with");
       of.delete(launchId);
       await one?.boat.remove(launchId);
     },

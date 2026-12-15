@@ -24,7 +24,9 @@ import { inboxMessageImageRefsInOrder, pathCandidates } from "@plannotator/share
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { INBOX_SPACE_TOOLS } from "@plannotator/shared/inbox/spaces/tools";
 import { inboxUploadAttachments, readInboxUpload, receiveInboxUpload } from "@plannotator/shared/inbox/uploads";
-import { basename, isAbsolute, resolve } from "node:path";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { basename, isAbsolute, join, resolve } from "node:path";
+import { writeAgentFileAtomic } from "./agent-files";
 import { BoatError, boatCall, boatMachine } from "./inbox-boat-machine";
 import { BOAT_CHANNEL_LINE_MAX, boatChannels, type BoatCalls } from "./inbox-boat-process";
 import type { InboxSendUpload } from "./inbox-cloud-pictures";
@@ -110,6 +112,19 @@ const WRITES = new Set(["send_message", "submit_guide", "card", "routine"]);
 /** The tools that take an idempotency key: a call sent again keeps the same one. */
 const KEYED_TOOLS = new Set(["send_message", "card"]);
 
+/** The most parts a call can have: the largest body the Inbox takes, in base64. */
+const MAX_PARTS = Math.ceil((INBOX_MAX_REQUEST_BYTES * 4) / 3 / PART) + 1;
+
+/** The calls of this launch that were answered, an id a line: the last ones are enough for a turn. */
+const answeredFile = (dir: string) => join(dir, "boat-calls");
+function answeredBefore(dir: string): Set<string> {
+  const file = answeredFile(dir);
+  if (!existsSync(file)) return new Set();
+  const ids = readFileSync(file, "utf8").split("\n").filter(Boolean);
+  if (ids.length > 5_000) writeAgentFileAtomic(file, `${ids.slice(-2_000).join("\n")}\n`, 0o600);
+  return new Set(ids);
+}
+
 type Rpc = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
 interface Who {
   host: string;
@@ -147,9 +162,11 @@ interface Live {
   launch: BoatLaunch;
   unlisten: () => void;
   /** Calls coming in, by id: their parts so far. */
-  coming: Map<string, { parts: string[]; count: number | null }>;
+  coming: Map<string, { parts: Map<number, string>; count: number | null }>;
   busy: Set<string>;
   done: Map<string, string>;
+  /** Calls whose answer is on the machine, also from before this Inbox (`answeredFile`): heard again, they are not done again. */
+  answered: Set<string>;
   waits: Set<(error: Error) => void>;
   toHere: (text: string) => string;
   toThere: (text: string) => string;
@@ -391,10 +408,15 @@ done`;
     return live.toThere(options.files ? await options.files(live.place.machine, text) : text);
   };
 
-  const put = async (machine: string, callId: string, text: string) => {
+  const put = async (live: Live, callId: string, text: string) => {
+    const { machine, dir } = live.place;
     try {
       const done = await run(machine, `sh -c ${quote(PUT)} _ ${callId}`, text);
       if (done.exitCode !== 0) throw new Error(`exit ${done.exitCode}`);
+      if (live.answered.has(callId)) return;
+      live.answered.add(callId);
+      mkdirSync(dir, { recursive: true });
+      appendFileSync(answeredFile(dir), `${callId}\n`, { mode: 0o600 });
     } catch (error) {
       // Its machine is gone or asleep, and the call with it. Otherwise the script asks again.
       if (error instanceof BoatError && (error.status === 404 || error.status === 409)) return;
@@ -404,7 +426,9 @@ done`;
 
   const handle = async (live: Live, callId: string, line: string) => {
     const kept = live.done.get(callId);
-    if (kept !== undefined) return put(live.place.machine, callId, kept);
+    if (kept !== undefined) return put(live, callId, kept);
+    // A turn that outlived its Inbox is heard again from where it began (inbox-launch-boat.ts `attach`).
+    if (live.answered.has(callId)) return;
     live.busy.add(callId);
     let text: string;
     try {
@@ -426,7 +450,7 @@ done`;
     live.busy.delete(callId);
     live.done.set(callId, text);
     if (live.done.size > KEPT_ANSWERS) live.done.delete(live.done.keys().next().value!);
-    if (text !== "" || !/"method":"notifications\//.test(line)) await put(live.place.machine, callId, text);
+    if (text !== "" || !/"method":"notifications\//.test(line)) await put(live, callId, text);
   };
 
   /** A line of the channel: `<id> <n> <part>` or `<id> . <count>`. */
@@ -436,13 +460,17 @@ done`;
     let call = live.coming.get(callId);
     if (!call) {
       if (live.coming.size >= KEPT_ANSWERS) live.coming.delete(live.coming.keys().next().value!);
-      live.coming.set(callId, (call = { parts: [], count: null }));
+      live.coming.set(callId, (call = { parts: new Map(), count: null }));
     }
-    if (n === ".") call.count = Number(data);
-    else if (/^\d+$/.test(n)) call.parts[Number(n)] = data;
-    if (call.count === null || call.parts.filter((p) => p !== undefined).length < call.count) return;
+    // The machine's own numbers: past what the largest call takes, no call of ours.
+    const number = /^\d{1,9}$/.test(n === "." ? data : n) ? Number(n === "." ? data : n) : Infinity;
+    if (number > MAX_PARTS) return void live.coming.delete(callId);
+    if (n === ".") call.count = number;
+    else call.parts.set(number, data);
+    const { parts, count } = call;
+    if (count === null || parts.size < count) return;
     live.coming.delete(callId);
-    const text = Buffer.from(call.parts.join(""), "base64").toString("utf8");
+    const text = Buffer.from(Array.from({ length: count }, (_, i) => parts.get(i) ?? "").join(""), "base64").toString("utf8");
     void handle(live, callId, text);
   };
 
@@ -459,6 +487,7 @@ done`;
         coming: new Map(),
         busy: new Set(),
         done: lives.get(place.launchId)?.done ?? new Map(),
+        answered: lives.get(place.launchId)?.answered ?? answeredBefore(place.dir),
         waits: new Set(),
         toHere: folderSwap(place.there, place.here),
         toThere: folderSwap(place.here, place.there),

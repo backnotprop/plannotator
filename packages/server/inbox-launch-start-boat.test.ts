@@ -69,6 +69,7 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
 
   /** boat's REST as cloud accounts and the fleet call it: the fake, plus the account and room reads it doesn't have. */
   let down = false;
+  let switchOn = true;
   let holdCreate: Promise<void> | null = null;
   const boatFetch = async (url: string, init: RequestInit) => {
     if (down) throw new Error("boat can't be reached");
@@ -119,7 +120,7 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     phones: true,
     tailscale,
     windowGraceMs: 200,
-    ...(name === "Studio" ? { cloudAgents: true, cloudAccountsFetch: boatFetch, boatOrigin: boat.origin, boatHome: homeOf } : {}),
+    ...(name === "Studio" ? { cloudAgents: () => switchOn, cloudAccountsFetch: boatFetch, boatOrigin: boat.origin, boatHome: homeOf } : {}),
   });
 
   beforeAll(async () => {
@@ -328,6 +329,46 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     expect(fake.starts()).toHaveLength(starts);
     expect(fake.turnTexts().filter((text) => text.includes("RESTART1"))).toHaveLength(1);
     fake.set({ turnMs: 200 });
+  }, 60_000);
+
+  test("a start that failed does not keep its machine up", async () => {
+    fake.set({ gone: true });
+    const sent = await windowPost(studio, "/api/inbox/messages", send(project.id, "Fails FAILS1", { start_in: "boat" }));
+    const { thread_id } = (await sent.json()) as Json;
+    await waitFor("the start failed", async () => (await getJson(studio, `/api/inbox/threads/${thread_id}`)).run?.state === "failed", 20_000);
+    fake.set({ gone: false });
+    const { machine } = JSON.parse(readFileSync(join(studio.data, "inbox", "launch", launchOf(thread_id).id, "boat.json"), "utf8"));
+    await waitFor("it may sleep", () => boat.machines.get(machine)!.ttlSeconds === 600, 10_000);
+  }, 60_000);
+
+  test("the thread says which files stayed here, as the agent's own quiet note", async () => {
+    const folder = join(root, "keeps");
+    mkdirSync(folder);
+    writeFileSync(join(folder, ".env"), "KEY=made-up\n");
+    const kept = studio.server.store.ensureProject({ name: "keeps", root: folder });
+    const sent = await windowPost(studio, "/api/inbox/messages", send(kept.id, "With a secret STAYS1", { start_in: "boat" }));
+    const { thread_id } = (await sent.json()) as Json;
+    await answered(thread_id, "With a secret STAYS1");
+    const notes = ((await getJson(studio, `/api/inbox/threads/${thread_id}`)).thread.messages as Json[]).filter((m) => m.body.includes("stayed on this computer"));
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toMatchObject({ launch_note: true, author: { kind: "agent", host: "codex", session: launchOf(thread_id).session_ref } });
+    expect(notes[0]!.body).toContain("`.env`");
+  }, 40_000);
+
+  test("the switch turned off again: boat is named nowhere, and nothing stays connected to it", async () => {
+    const sent = await windowPost(studio, "/api/inbox/messages", send(project.id, "Running RUN1", { start_in: "boat" }));
+    await answered(((await sent.json()) as Json).thread_id, "Running RUN1");
+    expect((await windowPost(studio, "/api/inbox/launch/settings", { start_in: "boat" })).status).toBe(200);
+    expect(boat.openStreams()).toBeGreaterThan(0);
+    switchOn = false;
+    try {
+      expect(JSON.stringify((await getJson(studio, "/api/inbox/launch/settings")).launch)).not.toMatch(/"boat/);
+      expect(JSON.stringify(((await getJson(studio, "/api/inbox/sessions?fresh=1")).launch as Json).start_in)).not.toMatch(/"boat/);
+      await waitFor("nothing is open to boat", () => boat.openStreams() === 0, 40_000);
+    } finally {
+      switchOn = true;
+      expect((await windowPost(studio, "/api/inbox/launch/settings", { start_in: "inbox" })).status).toBe(200);
+    }
   }, 60_000);
 
   // A machine whose thread is gone costs the person money and no window shows it.
