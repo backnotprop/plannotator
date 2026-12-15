@@ -30,6 +30,6 @@ export function automaticTot(chat: string): CoordinatorTot {
   return COORDINATOR_TOTS[hash % COORDINATOR_TOTS.length]!;
 }
 
-/** The Tot a coordinator shows: the person's pick, else the automatic one. */
-export const coordinatorTot = (coordinator: { thread_id: string; tot?: string | null }): CoordinatorTot =>
-  isCoordinatorTot(coordinator.tot) ? coordinator.tot : automaticTot(coordinator.thread_id);
+/** The Tot the person picked for it; null without a pick, or for one this version does not know (a newer linked computer's). */
+export const pickedTot = (coordinator: { tot?: string | null } | null | undefined): CoordinatorTot | null =>
+  isCoordinatorTot(coordinator?.tot) ? coordinator.tot : null;

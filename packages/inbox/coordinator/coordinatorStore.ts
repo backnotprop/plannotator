@@ -27,9 +27,12 @@ export interface CoordinatorsState {
   on: boolean;
   /** Every coordinator not ended, oldest first. */
   live: readonly InboxCoordinator[];
+  /** `live` by its chat's thread and by its own id, made once per change: every face and message mark looks itself up. */
+  byChat: ReadonlyMap<string, InboxCoordinator>;
+  byId: ReadonlyMap<string, InboxCoordinator>;
 }
 
-const OFF: CoordinatorsState = { on: false, live: [] };
+const OFF: CoordinatorsState = { on: false, live: [], byChat: new Map(), byId: new Map() };
 let state: CoordinatorsState = OFF;
 const none: ReadonlySet<string> = new Set();
 let owned = none;
@@ -61,7 +64,16 @@ export function withoutCoordinators(sections: readonly InboxListSection[], ids: 
     ...section, threads: section.threads.filter((row) => !ids.has(row.thread_id)),
   }));
 }
+/** The record as its owners last said it: an answer or a read, never a Tot still on its way (`picks`). */
 let all: InboxCoordinator[] = [];
+/** The Tot last picked for a coordinator, until its save is answered: drawn over the record. */
+const picks = new Map<string, { tot: CoordinatorTot | null; saved: Promise<unknown> }>();
+const withPick = (coordinator: InboxCoordinator): InboxCoordinator => {
+  const pick = picks.get(coordinator.id);
+  if (!pick) return coordinator;
+  const { tot: _saved, ...rest } = coordinator;
+  return pick.tot ? { ...rest, tot: pick.tot } : rest;
+};
 const listeners = new Set<() => void>();
 let started = false;
 let reading: Promise<void> | null = null;
@@ -69,7 +81,8 @@ let again = false;
 
 function publish(on: boolean, list: InboxCoordinator[]) {
   all = list;
-  state = on ? { on: true, live: list.filter((c) => !c.ended_at) } : OFF;
+  const live = on ? list.filter((c) => !c.ended_at).map(withPick) : [];
+  state = on ? { on: true, live, byChat: new Map(live.map((c) => [c.thread_id, c])), byId: new Map(live.map((c) => [c.id, c])) } : OFF;
   const next = coordinatorListIds(state.live);
   if (owned.size !== next.size || [...next].some((id) => !owned.has(id))) owned = next;
   for (const listener of listeners) listener();
@@ -140,7 +153,7 @@ export function useCoordinators(): CoordinatorsState {
 
 /** The coordinator, not ended, whose chat is this thread. */
 export const coordinatorOfChat = (list: CoordinatorsState, threadId: string | null | undefined): InboxCoordinator | null =>
-  (threadId && list.live.find((c) => c.thread_id === threadId)) || null;
+  (threadId && list.byChat.get(threadId)) || null;
 
 /** Subscribe the window to a change of layout only, never to every status update. */
 export function useIsCoordinatorChat(threadId?: string | null): boolean {
@@ -176,23 +189,26 @@ export const coordinatorWrites = {
   switchAgent: (id: string, to: CoordinatorSwitchTo) => write(`/coordinators/${id}/switch`, { ...to }),
 };
 
-/** The face changes at once, on every face of it; a refusal (or an Inbox that did not answer) puts the one before back. */
+/**
+ * The face changes at once, on every face of it. Picks for one coordinator are saved in the order they were made, and
+ * only the newest is drawn until it is answered: then, or refused, the face is the one its owner last said it kept.
+ */
 async function pickTot(id: string, tot: CoordinatorTot | null): Promise<InboxCoordinator> {
-  const before = all.find((c) => c.id === id)?.tot;
-  const swap = (next: CoordinatorTot | undefined) => {
-    if (!state.on) return;
-    publish(true, all.map((c) => {
-      if (c.id !== id) return c;
-      const { tot: _was, ...rest } = c;
-      return next ? { ...rest, tot: next } : rest;
-    }));
+  const before = picks.get(id)?.saved ?? Promise.resolve();
+  const saved = before.catch(() => {}).then(() => write(`/coordinators/${id}/tot`, { tot }));
+  const pick = { tot, saved };
+  const draw = () => {
+    if (state.on) publish(true, all);
   };
-  swap(tot ?? undefined);
+  picks.set(id, pick);
+  draw();
   try {
-    return await write(`/coordinators/${id}/tot`, { tot });
-  } catch (error) {
-    if (all.find((c) => c.id === id)?.tot === (tot ?? undefined)) swap(before);
-    throw error;
+    return await saved;
+  } finally {
+    if (picks.get(id) === pick) {
+      picks.delete(id);
+      draw();
+    }
   }
 }
 
@@ -229,5 +245,6 @@ export function resetCoordinatorsForTest(): void {
   switchOn = false;
   reading = null;
   again = false;
+  picks.clear();
   publish(false, []);
 }

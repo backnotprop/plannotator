@@ -7,12 +7,15 @@ import { RefMarkIcon } from '../board/RefMark';
 import { Comment16, Pierre } from '@plannotator/ui/components/space/pierre';
 import { StepGlyph } from '@plannotator/ui/components/inbox-thread/StepsMarks';
 import { STEP_STATUS_WORDS } from '../steps/model';
+import type { CoordinatorTot } from '../../shared/inbox/coordinator-tot';
 import { peekSteps, type PeekEvent } from './coordinatorPeekModel';
+import { TotMark } from './TotMark';
 
-/** The coordinator's own face: its chat's agent, as the chat draws it (the newest agent message's session). */
+/** The coordinator's own face: the Tot picked for it, else its chat's agent, as the chat draws it (the newest agent message's session). */
 export interface CoordinatorFace {
   host: string | null;
   session: string | null;
+  tot?: CoordinatorTot | null;
 }
 
 export function coordinatorFaceOf(thread: { messages: readonly { author?: unknown }[] }): CoordinatorFace | null {
@@ -53,6 +56,7 @@ function Who({ who, face }: { who: PeekEvent['who']; face: CoordinatorFace | nul
   if (who.kind === 'agent') return <HostMark host={who.host} />;
   if (who.kind === 'person') return <Icon name="user" size={13} />;
   if (who.kind === 'pr') return <RefMarkIcon kind="pr" state={who.state} size={13} />;
+  if (face?.tot) return <TotMark tot={face.tot} />;
   return face ? <HostMark host={face.host} agent={face.session} /> : <Icon name="layers" size={13} />;
 }
 

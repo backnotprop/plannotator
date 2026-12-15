@@ -14,7 +14,7 @@ import { openAgentMenu, SWITCH_AGENT } from './coordinatorAgentAsk';
 import { openCoordinatorPage } from './coordinatorPageOpen';
 import { coordinatorOfChat, coordinatorWrites, useCoordinators } from './coordinatorStore';
 import { STOP_COORDINATOR, stopCoordinator } from './stopCoordinator';
-import { CHANGE_TOT, openTotPicker } from './totPick';
+import { CHANGE_TOT, openTotPicker, pressedByFinger } from './totPick';
 
 /**
  * The session that owns the thread now, as the server's `store.threadOwner` reads it (hand-offs aside): its newest
@@ -57,7 +57,7 @@ export function CoordinatorMenuItem({ thread }: { thread: Pick<InboxThread, 'thr
       )}
       {mine && (
         // The picker opens on the header's face; focus comes back to this menu's "…".
-        <Menu.Item className="ib-pmi" label={CHANGE_TOT} onClick={() => openTotPicker(thread.thread_id, 'head', document.querySelector<HTMLElement>(`section.ib-pane[data-thread-id="${CSS.escape(thread.thread_id)}"] [data-thread-more]`))} data-coordinator-item="tot">
+        <Menu.Item className="ib-pmi" label={CHANGE_TOT} onClick={(event) => openTotPicker(thread.thread_id, 'head', document.querySelector<HTMLElement>(`section.ib-pane[data-thread-id="${CSS.escape(thread.thread_id)}"] [data-thread-more]`), pressedByFinger(event))} data-coordinator-item="tot">
           <Icon name="user" size={15} />
           {CHANGE_TOT}
         </Menu.Item>

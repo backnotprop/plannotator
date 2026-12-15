@@ -1,15 +1,16 @@
 /**
  * A coordinator's Tot picker (docs/agent-guides/inbox-coordinator.md, "Its Tot"; the owner, 2026-12-14: "Add a Tot
- * picker to the coordinator, so you choose which crew member it is"). The twelve crew members on a frosted plate over
+ * picker to the coordinator, so you choose which crew member it is"). The twelve crew members on a plate over
  * the face it opened on (Base UI's Popover, portaled, so nothing under it moves), each moving as the chat's own Tot does
- * (the agent marks' moving layer, still under reduced motion), the one shown marked with a dot. A choice is drawn at
+ * (the agent marks' moving layer, still under reduced motion), the one shown marked with a dot (none while a face picked
+ * for its agent shows instead). Choosing the automatic one keeps it too. A choice is drawn at
  * once on every face of the coordinator and saved on its record (`POST …/coordinators/:id/tot`), so every window, phone
  * and linked computer shows it; refused, the one before comes back. A labelled radio group: arrows move (four to a row),
  * Home and End go to the ends, Enter or Space chooses; Escape, a press outside or a choice closes it. No shortcut.
  */
 import { Popover } from '@base-ui/react/popover';
 import { useRef, type KeyboardEvent } from 'react';
-import { COORDINATOR_TOTS, coordinatorTot, type CoordinatorTot } from '../../shared/inbox/coordinator-tot';
+import { COORDINATOR_TOTS, type CoordinatorTot } from '../../shared/inbox/coordinator-tot';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { coordinatorWrites } from './coordinatorStore';
 import { MovingTot } from './CoordinatorPresence';
@@ -18,12 +19,15 @@ import { TOT_NAMES } from './totman';
 
 const COLUMNS = 4;
 
-export function TotPicker({ coordinator, name, anchor, touch }: { coordinator: InboxCoordinator; name: string; anchor: HTMLElement; touch: boolean }) {
-  const shown = coordinatorTot(coordinator);
+/** `shown`: the Tot its face draws now, null while the agent's own face shows. `touch`: a finger's sizes. `finger`: a finger opened it. */
+export function TotPicker({ coordinator, name, anchor, shown, touch, finger }: { coordinator: InboxCoordinator; name: string; anchor: HTMLElement; shown: CoordinatorTot | null; touch: boolean; finger: boolean }) {
+  // Where Tab and the first focus land: the one shown, else the first.
+  const entry = shown ?? COORDINATOR_TOTS[0];
   const items = useRef<(HTMLButtonElement | null)[]>([]);
   const choose = (tot: CoordinatorTot) => {
     closeTotPicker();
-    if (tot !== shown) void coordinatorWrites.tot(coordinator.id, tot).catch(() => {});
+    // Only a pick already kept is nothing to save: the automatic one, chosen, is kept from here on.
+    if (tot !== coordinator.tot) void coordinatorWrites.tot(coordinator.id, tot).catch(() => {});
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const at = items.current.findIndex((el) => el === document.activeElement);
@@ -53,7 +57,7 @@ export function TotPicker({ coordinator, name, anchor, touch }: { coordinator: I
             data-touch={touch ? '' : undefined}
             data-tot-picker={coordinator.id}
             // A finger's open puts no ring on the face shown (its dot says it); a pointer's or keys' open focuses it.
-            initialFocus={touch ? false : () => items.current[COORDINATOR_TOTS.indexOf(shown)] ?? true}
+            initialFocus={finger ? false : () => items.current[COORDINATOR_TOTS.indexOf(entry)] ?? true}
             finalFocus={false}
             // Drawn inside the face, which sits in the sidebar entry's or the header's button: React hands the popup's
             // events up to them through the portal, and a choice must neither open the chat nor its recap.
@@ -70,7 +74,7 @@ export function TotPicker({ coordinator, name, anchor, touch }: { coordinator: I
                   role="radio"
                   aria-checked={tot === shown}
                   aria-label={TOT_NAMES[tot]}
-                  tabIndex={tot === shown ? 0 : -1}
+                  tabIndex={tot === entry ? 0 : -1}
                   className="ib-totpick-one"
                   data-tot={tot}
                   onClick={() => choose(tot)}

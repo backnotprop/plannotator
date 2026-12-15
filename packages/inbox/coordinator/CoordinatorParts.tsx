@@ -41,6 +41,7 @@ import { closeCoordinatorPage, useCoordinatorPageOpen } from './coordinatorPageO
 import { RecapContext } from './CoordinatorScreen';
 import { useCoordinatorLines } from './useCoordinatorLines';
 export { CoordinatorInbox } from './CoordinatorInbox';
+export { TotMark } from './TotMark';
 import css from './coordinator.css?inline';
 
 if (typeof document !== 'undefined' && !document.getElementById('ib-co-styles')) {
@@ -180,7 +181,7 @@ export function CoordinatorSide({ coordinator, thread, phone, open, ...tabs }: C
 function NavEntry({ coordinator, current, wrap }: { coordinator: InboxCoordinator; current: string | null; wrap: (fn: () => void) => () => void }) {
   const [menu, setMenu] = useState(false);
   // A finger held on the entry opens the Tot picker on its face (the agents' face picker's long press); focus comes back to its "…".
-  const hold = useHoldPress(true, () => openTotPicker(coordinator.thread_id, 'nav', document.querySelector<HTMLElement>(`[data-coordinator-more="${CSS.escape(coordinator.id)}"]`)));
+  const hold = useHoldPress(true, () => openTotPicker(coordinator.thread_id, 'nav', document.querySelector<HTMLElement>(`[data-coordinator-more="${CSS.escape(coordinator.id)}"]`), true));
   const lines = useCoordinatorLines(coordinator);
   const list = useListModel(useQueryClient());
   const sections = list?.sections ?? null;
