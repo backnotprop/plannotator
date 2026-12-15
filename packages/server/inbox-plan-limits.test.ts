@@ -16,6 +16,19 @@ describe("how full a plan is", () => {
     expect(claudePlanWindows("82")).toEqual([]);
   });
 
+  test("after recovery, an earlier weekly warning cannot hide the next five-hour warning", () => {
+    let at = T0;
+    const limits = createPlanLimits({ now: () => at });
+    limits.put("codex", null, [{ ...five(96), window: "week" }, five(100)]);
+    at += 60000;
+    const recovered = at;
+    limits.put("codex", null, [five(0)]);
+    expect(limits.near("codex:a", "codex", recovered)).toBeNull();
+    at += 60000;
+    limits.put("codex", null, [five(82)]);
+    expect(limits.near("codex:a", "codex", recovered)).toMatchObject({ window: "five_hour", mark: 80, at: iso(2) });
+  });
+
   test("a mark passed is said once, and a reset ends it", () => {
     let at = T0;
     const limits = createPlanLimits({ now: () => at });
