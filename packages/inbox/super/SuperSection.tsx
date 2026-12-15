@@ -28,7 +28,7 @@ import { recordApp, superRowStats, todayStart, type SuperRowStats } from './rowL
 import { AppStack, stackMarks, stackSlots } from './AppStack';
 import { useSuperOn } from './superOn';
 import { useSuperThreads } from './superStore';
-import { SuperAwayNotes, superComputerOf } from './SuperComputers';
+import { farOf, superComputerOf } from './SuperComputers';
 import { openSuperDialog } from './dialogState';
 import { lastCheckSays } from './githubWords';
 import { SUPER_WORDS as W } from './words';
@@ -146,7 +146,10 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
             const current = shown.includes(pickOf(s));
             // A super thread's own: paused, and its last check failed (a small mark, what went wrong in its Tip and accessible name).
             const off = !s.routine && paused.has(s.id);
-            const failed = s.routine ? null : lastCheckSays(counts[s.id]?.last_error_code, github, s.toolkit ? (s.toolkit_name ?? s.toolkit) : null);
+            // A linked computer's own: its GitHub connection and its name (SuperComputers.tsx).
+            const where = farOf(s.id, records, computers);
+            const home = s.routine ? null : homes.get(s.id);
+            const failed = s.routine ? null : lastCheckSays(counts[s.id]?.last_error_code, where ? where.github : github, s.toolkit ? (s.toolkit_name ?? s.toolkit) : null, where?.name ?? null);
             return (
               <button
                 key={s.id}
@@ -157,6 +160,7 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
                 onClick={pick(() => toggle(pickOf(s)))}
                 data-super-row={s.id}
                 data-super-routine={s.routine ? '' : undefined}
+                data-away={home?.away ? '' : undefined}
                 data-menu={aimed === s.id ? '' : undefined}
               >
                 <span className="sp-side-mk" aria-hidden="true" style={{ '--sp-side-n': slots } as CSSProperties}>
@@ -168,7 +172,8 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
                 </span>
                 <span className="ib-name" dir="auto">
                   {s.name}
-                  {(s.computer ?? homes.get(s.id)) && <span className="st-dim-name"> · {s.computer ?? homes.get(s.id)}</span>}
+                  {(s.computer ?? home?.name) && <span className="st-dim-name"> · {s.computer ?? home?.name}</span>}
+                  {home?.away && <span className="ib-sr">, {W.away}</span>}
                 </span>
                 {failed && (
                   <Tip content={failed.words}>
@@ -192,7 +197,6 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
           })}
       </ContextMenu.Trigger>
         {open && records && list.length === 0 && routines.length === 0 && <div className="ib-side-empty">{W.groupEmpty}</div>}
-        {open && <SuperAwayNotes computers={computers} />}
         <ContextMenu.Portal container={portal ?? undefined}>
           {phone && <ContextMenu.Backdrop className="ib-pm-scrim" />}
           <ContextMenu.Positioner className="ib-pm-pos" data-phone={phone ? '' : undefined}>
