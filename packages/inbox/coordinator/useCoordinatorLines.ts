@@ -11,6 +11,7 @@ import type { GridThreadIn } from '../../shared/inbox/grid';
 import { useListModel } from '../data/queries/list';
 import { useInboxAgents } from '../agentsList';
 import { useSessionLabels } from '../sessionLabels';
+import { rowAgentMachine } from '../agentsView/model';
 import { machinesModel, rowMachine } from '../machines';
 import { gridRows, gridThreads } from '../grid/gridInput';
 
@@ -69,9 +70,8 @@ type LinesOwner = Pick<InboxCoordinator, 'managed' | 'stopped_threads' | 'failed
  * computer in a thread held here (or there): its messages say which. Else the thread's.
  */
 function agentComputer(row: InboxListRow, machines: LinesFrom['machines']): string | null {
-  const author = row.addressee ? null : row.author.kind === 'agent' ? row.author : null;
-  const own = row.addressee?.machine ?? author?.machine;
-  if (own) return own === machines.self ? null : (machines.names.get(own) ?? author?.machine_name ?? null);
+  const own = rowAgentMachine(row);
+  if (own) return own === machines.self ? null : (machines.names.get(own) ?? (row.author.kind === 'agent' && row.author.machine === own ? row.author.machine_name : null) ?? null);
   const machine = rowMachine(row, machines);
   return machine ? (machines.names.get(machine) ?? null) : null;
 }
@@ -84,7 +84,7 @@ export function coordinatorLinesOf(coordinator: LinesOwner, from: LinesFrom, now
   for (const extra of [from.snoozed, from.coordinator_rows]) {
     for (const row of extra ?? []) if (!rowOf.has(row.thread_id)) rowOf.set(row.thread_id, row);
   }
-  const threads = new Map(gridThreads({ ...from, rows: [...rowOf.values()], seenOf: (row) => row.grid_seen, hiddenOf: () => false }).map((t) => [t.id, t]));
+  const threads = new Map(gridThreads({ ...from, ownComputer: true, rows: [...rowOf.values()], seenOf: (row) => row.grid_seen, hiddenOf: () => false }).map((t) => [t.id, t]));
   // The thread each agent took something in last, of all it has: what it works on now.
   const current = new Map<string, { id: string; at: number }>();
   for (const t of threads.values()) {
