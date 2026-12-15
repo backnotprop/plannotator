@@ -26,7 +26,8 @@ import { probedInboxQueryClient } from './data/heldProbe';
 import { useMachineViews } from './data/machineViews';
 import { useArchivedTotal } from './data/archivedTotal';
 import { pruneThreads, readThread, staleMachineThreads, staleThreads } from './data/queries/thread';
-import { putList, readListTaking, useListModel } from './data/queries/list';
+import { listReadOrder } from './listRead';
+import { putList, readListTaking, useListModel, type ListCursor } from './data/queries/list';
 import { changeDrafts, heldReplyDrafts, readDrafts, useDrafts } from './data/queries/drafts';
 import { applyListRecord } from './data/apply/list';
 import { createRecordPause } from './data/apply/recordPause';
@@ -901,7 +902,7 @@ function Inbox() {
   useEffect(() => cancelSettle, [cancelSettle]);
 
   /** The newest list cursor taken, by Inbox run: a list read that brings nothing new keeps the list held, with its older cursor. */
-  const listCursor = useRef<{ session: string; cursor: number } | null>(null);
+  const listCursor = useRef<ListCursor | null>(null);
   /** The Inbox's release at the page's first list read: a restarted Inbox on another one is never adopted (sessionAdopt.ts). */
   const loadedVersion = useRef<string | null>(null);
   /** The list header's Tidy hears a list read that brought nothing new (useTidy's `listRead`). */
@@ -939,7 +940,7 @@ function Inbox() {
       listReadFailure.current = null;
       // A read that lands after a newer one (a slow answer on a bad network, a catch-up's): the newer list stays.
       if (taken === 'older') return held;
-      listCursor.current = { session: next.serverSession, cursor: next.cursor };
+      listCursor.current = { session: next.serverSession, cursor: next.cursor, read: listReadOrder(next) };
       // Each machine's agents (agentsList.ts): their own store, so a read that moved only them never draws the list.
       setInboxAgentsRead(next);
       // Nothing new (listSame.ts): the list held stays, and nothing is drawn again. A row's own state shows in place

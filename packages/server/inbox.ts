@@ -7660,6 +7660,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const stopPinEvents = store.onPinsChange(() => {
     for (const listener of pinListeners) listener();
   });
+  // A deletion writes no record either: the other windows and the linked machines (an older one too) read the list again
+  // on the same frame, so a deleted thread's row leaves them.
+  const stopDeletionEvents = store.onDeletion(() => {
+    for (const listener of pinListeners) listener();
+  });
   const stopPriorityEvents = store.onPriorityChange(() => {
     markPriorityUsed();
     for (const listener of priorityListeners) listener();
@@ -11470,6 +11475,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     imageCapture.stop();
     clearInterval(uploadSweep);
     stopPinEvents();
+    stopDeletionEvents();
     stopPriorityEvents();
     stopThreadTagEvents();
     stopProjectTagEvents();
