@@ -55,6 +55,30 @@ describe("reading", () => {
     expect(items.find(c.id, { state: "new" }).map((i) => i.kind)).toEqual(["failed"]);
   });
 
+  test("a brief over many threads is split: each subagent's line gives it a part of its own, and together they read every thread once", () => {
+    const { items, run } = setup();
+    items.add(c.id, Array.from({ length: 950 }, (_, i) => item(i + 1, { said: `Report ${i + 1}.` })));
+    expect(run("inbox brief --kind finished --after i600").text).toContain("Your part: 350 threads");
+    const starts = [...run("inbox brief --kind finished").text.matchAll(/^Run this and do what it prints: (.+)$/gm)].map((m) => m[1]!);
+    expect(starts).toHaveLength(3);
+    // Comes in while they read: no one's part moves.
+    items.add(c.id, [item(2000)]);
+    const read: string[] = [];
+    for (const start of starts) {
+      const task = run(start).text;
+      let command: string | null = /^  plannotator (inbox coordinator inbox .+)$/m.exec(task)![1]!.replace("inbox coordinator ", "");
+      for (let pages = 0; command; pages++) {
+        expect(pages).toBeLessThan(5);
+        const { text, json }: { text: string; json: Record<string, unknown> } = run(command);
+        expect(text.length).toBeLessThan(15_000);
+        read.push(...(json.threads as { thread: string }[]).map((one) => one.thread));
+        command = json.next as string | null;
+      }
+    }
+    expect(read).toHaveLength(950);
+    expect(new Set(read).size).toBe(950);
+  });
+
   test("a line carries the agent's own words, its computer, and whom a question waits on", () => {
     const { items, run } = setup();
     items.add(c.id, [

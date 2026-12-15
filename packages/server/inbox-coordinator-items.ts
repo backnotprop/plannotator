@@ -50,6 +50,8 @@ export interface CoordinatorItemStore {
   read(coordinatorId: string): void;
   /** The last number there was then. */
   known(coordinatorId: string): number;
+  /** Whether everything written so far is in the file. */
+  saved(coordinatorId: string): boolean;
   /** What it chose for its inbox (coordinator-inbox-prefs.ts). */
   prefs(coordinatorId: string): CoordinatorInboxPrefs;
   setPrefs(coordinatorId: string, prefs: CoordinatorInboxPrefs): void;
@@ -153,6 +155,7 @@ export function createCoordinatorItems(dataDir: string, log: (line: string) => v
     has: (id, thread, kind, key) => hasItem(boxOf(id).box, thread, kind, key),
     carries: (id, thread, messageId) => boxOf(id).box.carried.has(`${thread}\n${messageId}`),
     find: (id, filter = {}) => findItems(boxOf(id).box, filter).map((item) => ({ ...item })),
+    saved: (id) => boxOf(id).unsaved.length === 0,
     prefs: (id) => structuredClone(boxOf(id).box.prefs),
     setPrefs(id, prefs) {
       const of = boxOf(id);
