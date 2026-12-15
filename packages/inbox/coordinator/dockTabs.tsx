@@ -1,0 +1,31 @@
+import type { SpaceTab } from '@plannotator/ui/components/space';
+
+// The picker has the full name. In the strip, keep a short distinguishing ending
+// (platform, sequence number, file extension) when similar names run out of space.
+function tabName(label: string, className: string, hidden: boolean) {
+  const tail = label.length > 14 && label.match(/[ ._/-][^ ._/-]{1,10}(?:\.[a-z0-9]{1,4})?$/iu)?.[0];
+  return (
+    <span className={className} hidden={hidden} dir="auto">
+      {tail ? <><span>{label.slice(0, -tail.length)}</span><span>{tail}</span></> : label}
+    </span>
+  );
+}
+
+// Keep the result stable through a drag until the number of visible tabs changes.
+export function tabCapacity(width: number, phone: boolean) {
+  if (width < (phone ? 224 : 190)) return 0;
+  return Math.floor((width - 82) / (phone ? 140 : 100));
+}
+
+/** Keep every tab in SpaceTabs' keyboard order, even when only the selection fits. */
+export function dockTabs(strip: SpaceTab[], active: string, capacity: number): SpaceTab[] {
+  if (strip.length === 1) return strip;
+  const at = strip.findIndex(t => t.key === active);
+  const list = at <= 0 || strip.length === 2 || capacity > 0;
+  const count = Math.max(at > 0 || strip.length === 2 ? 1 : 0, capacity);
+  const start = Math.max(1, Math.min(strip.length - count, at - Math.floor((count - 1) / 2)));
+  return strip.map((tab, i) => {
+    if (!i) return list ? tab : { ...tab, name: () => <span hidden>{tab.label}</span> };
+    return { ...tab, name: cls => tabName(tab.label, cls, i < start || i >= start + count) };
+  });
+}

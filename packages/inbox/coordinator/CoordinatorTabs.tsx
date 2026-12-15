@@ -17,6 +17,10 @@ import { fileKindOf, type CoordinatorFileTab } from './coordinatorFiles';
 import { paneGutters } from '../stack';
 import { COORDINATOR_SPLIT } from './coordinatorRoom';
 import { CoordinatorDockEdge } from './CoordinatorDockEdge';
+import { CoordinatorPick } from './CoordinatorPick';
+import { dockTabs, tabCapacity } from './dockTabs';
+import { WorkerHeader } from './workerHeader';
+import { agentAppWords, agentPlaceWords, PlacedHostMark } from '../agents/AgentPlace';
 
 const THREADS = 'threads';
 const FILE = 'file:';
@@ -51,6 +55,9 @@ interface DockProps extends TabsProps {
 export function CoordinatorTabs({ coordinator, lines, host, target, show, compact, visible, obscured, phone,
   onCompact, onBack, onJumpToAsk, workerFocus, onWorkerFocus, openOutside, chatFile, wide = false, onWide }: DockProps) {
   const dock = useRef<HTMLDivElement>(null);
+  const [capacity, setCapacity] = useState(1);
+  const [tight, setTight] = useState(phone);
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   const [tabs, setTabs] = useState<string[]>([]);
   const [workerFiles, setWorkerFiles] = useState<ReadonlyMap<string, CoordinatorFileTab>>(new Map());
   const chatOpen = !!chatFile?.open;
@@ -66,12 +73,19 @@ export function CoordinatorTabs({ coordinator, lines, host, target, show, compac
   useLayoutEffect(() => {
     const parent = dock.current?.parentElement;
     if (!parent || typeof ResizeObserver === 'undefined') return;
-    const measure = () => { if (parent.clientWidth) onCompact(parent.clientWidth - paneGutters() < COORDINATOR_SPLIT); };
+    const list = dock.current?.querySelector<HTMLElement>('.ib-co-tabs [role="tablist"]');
+    const measure = () => {
+      if (list?.clientWidth) setCapacity(tabCapacity(list.clientWidth, phone));
+      if (parent.clientWidth) onCompact(parent.clientWidth - paneGutters() < COORDINATOR_SPLIT);
+      if (dock.current?.clientWidth) setTight(dock.current.clientWidth < 460);
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(parent);
+    if (list) observer.observe(list);
+    if (dock.current) observer.observe(dock.current);
     return () => observer.disconnect();
-  }, [onCompact]);
+  }, [onCompact, phone]);
 
   useLayoutEffect(() => {
     const held = new Set(heldEntries(coordinator).map((e) => e.thread_id));
@@ -89,7 +103,7 @@ export function CoordinatorTabs({ coordinator, lines, host, target, show, compac
     const tab = dock.current?.querySelector<HTMLButtonElement>('.ib-co-tabs [role="tab"][aria-selected="true"]');
     // Only from the person's own place in the dock (or nowhere): an agent's open must not take their focus.
     const from = document.activeElement;
-    if ((id || compact || chatOpen) && (!from || from === document.body || dock.current?.contains(from))) tab?.focus({ preventScroll: true });
+    if ((id || compact || chatOpen || from?.closest('.ib-co-tabs')) && (!from || from === document.body || dock.current?.contains(from))) tab?.focus({ preventScroll: true });
   }, [id, !!fileOf, chatOpen, viewing, compact, tabs.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const close = (key: string) => {
@@ -130,12 +144,23 @@ export function CoordinatorTabs({ coordinator, lines, host, target, show, compac
 
   const prefix = `co-${coordinator.id}`;
   const fileTab = (key: string, file: { name: string }): SpaceTab => ({ key, label: file.name, mono: true, closable: true, icon: <SpaceFileIcon path={file.name} kind={fileKindOf(file.name)} size={12} /> });
+  const agentOf = (key: string) => {
+    const line = lines.byId.get(key);
+    if (!line) return null;
+    const at = { agent: line.thread.agent, machine: line.machine };
+    const label = [agentAppWords(at.agent), agentPlaceWords(at)].filter(Boolean).join(' · ');
+    if (!label) return null;
+    return <span className="ib-co-location" title={label}>
+      <span className="ib-co-agent" aria-hidden="true"><PlacedHostMark {...at} /></span>
+      <span className="ib-sr">{label}</span>
+    </span>;
+  };
   const strip: SpaceTab[] = [
     { key: THREADS, label: 'Threads', name: (className) => <span className={className}>Threads <span className="ib-co-n">{selectedPlace?.threads.size ?? lines.lines.length}</span></span> },
     ...tabs.flatMap((key) => {
       const line = lines.byId.get(key);
       const file = workerFiles.get(key);
-      const thread: SpaceTab = { key, label: line ? titleOf(line.row) : 'Thread', closable: true };
+      const thread: SpaceTab = { key, icon: agentOf(key) ?? undefined, label: line ? titleOf(line.row) : 'Thread', closable: true };
       return file ? [thread, fileTab(`${FILE}${key}`, file)] : [thread];
     }),
     ...(chatTab ? [fileTab(`${FILE}chat`, chatTab)] : []),
@@ -166,8 +191,17 @@ export function CoordinatorTabs({ coordinator, lines, host, target, show, compac
           onWide?.();
           requestAnimationFrame(() => dock.current?.querySelector<HTMLButtonElement>('[data-co-wide-toggle]')?.focus());
         }}>‹ Chat</button>}
-        <SpaceTabs tabs={strip} active={active} idPrefix={prefix} onOpen={openTab} onClose={closeTab}
+        <SpaceTabs tabs={dockTabs(strip, active, capacity)} active={active} idPrefix={prefix} onOpen={openTab} onClose={closeTab}
           trailing={<>
+            {strip.length > 2 && (
+              <CoordinatorPick label={`${strip.length - 1} open tabs`} summary={strip.length - 1} value={active}
+                options={strip.map(tab => ({ value: tab.key, label: tab.label, mark: tab.icon }))}
+                onChange={(key) => {
+                  openTab(key);
+                  requestAnimationFrame(() => dock.current?.querySelector<HTMLElement>('.ib-co-tabs [aria-selected="true"]')?.focus());
+                }} />
+            )}
+            <div className="ib-co-tools-slot" ref={setSlot} />
             {active === THREADS && viewing && places.length > 1 && <MachineGraph places={places} chosen={selectedPlace} phone={phone} onPick={(key) => setFilter(key === filter ? null : key)} />}
             {!compact && onWide && (
               <button type="button" className="ib-co-wide" aria-label={wide ? 'Exit full screen' : 'Full screen'} aria-pressed={wide} title={wide ? 'Exit full screen' : 'Full screen'} onClick={onWide} data-co-wide-toggle="">
@@ -190,10 +224,12 @@ export function CoordinatorTabs({ coordinator, lines, host, target, show, compac
           <div key={key} className="ib-co-panel ib-co-worker" hidden={!selected} data-co-file={selected && fileOf ? '' : undefined} {...spaceTabPanelProps(prefix, selected && fileOf ? `${FILE}${key}` : key)}>
             {host && line ? (
               <RegionBoundary name="Worker thread" resetKey={key} onClose={() => close(key)} closeLabel="Back to Threads">
-                <CoordinatorWorker host={host} line={line} phone={phone} target={selected ? target : null}
-                  visible={viewing && selected} active={viewing && selected && workerFocus} onFocus={() => onWorkerFocus(true)}
-                  close={() => close(key)} file={selected ? (fileOf ?? null) : null}
-                  openFile={(file, name) => (file ? show({ id: key, file, fileName: name }) : closeFile(key))} />
+                <WorkerHeader.Provider value={{ tight, slot: active === key && viewing ? slot : null }}>
+                  <CoordinatorWorker host={host} line={line} phone={phone} target={selected ? target : null}
+                    visible={viewing && selected} active={viewing && selected && workerFocus} onFocus={() => onWorkerFocus(true)}
+                    close={() => close(key)} file={selected ? (fileOf ?? null) : null}
+                    openFile={(file, name) => (file ? show({ id: key, file, fileName: name }) : closeFile(key))} />
+                </WorkerHeader.Provider>
               </RegionBoundary>
             ) : <button className="ib-co-btn" type="button" onClick={() => openOutside(key)}>Open in Inbox</button>}
           </div>
