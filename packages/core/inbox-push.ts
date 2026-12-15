@@ -12,7 +12,8 @@
  * additive to version 1 (`v` stays 1): `kind`, `badge`, `time_sensitive` and `actions` are new
  * keys. An app that knows only version 1 reads the same `question` and opens the thread for the rest.
  */
-import { INBOX_PERMISSION_AUTO, INBOX_PERMISSION_FULL, INBOX_PERMISSION_TERMINAL } from "./inbox-permission";
+import { readInboxPermissionBody } from "./inbox-permission";
+import { cutText } from "./text-cut";
 
 /** Apple's ceiling on a push body. */
 export const APNS_BODY_LIMIT = 4096;
@@ -101,6 +102,8 @@ export interface InboxPushInput {
   questions: readonly InboxPushInputQuestion[];
   /** A launched session's permission prompt (its author is a `perm:` session). */
   permission?: boolean;
+  /** Local source for the notification title only. */
+  permissionBody?: string;
   /** A launched session's failed turn, not yet resolved. */
   turn_error?: boolean;
   /** A guided review. */
@@ -117,8 +120,33 @@ export interface InboxPushInput {
   holds_up?: boolean;
 }
 
-/** A permission prompt's choices one tap cannot answer from a lock screen: a mode switch (Full asks to confirm first) and the hand-off to Terminal. */
-const NOT_ONE_TAP = new Set<string>([INBOX_PERMISSION_AUTO, INBOX_PERMISSION_FULL, INBOX_PERMISSION_TERMINAL]);
+/**
+ * The native phone displays subject as its title. There is no question context on a tap-to-open
+ * permission notification. Name the actual target here, never just the agent's description.
+ */
+function permissionSubject(body: string | undefined, prompt: string): string {
+  const request = readInboxPermissionBody(body ?? "");
+  const action = prompt.replace(/^.*? wants to /, "");
+  const target = request.detail?.text;
+  if (action === "run a command" && request.detail?.on === "block" && target) {
+    const folder = request.folder ? cutText(request.folder, 44) : "folder unknown";
+    const lines = target.split("\n");
+    const flags = [request.unsandboxed && "Outside sandbox", request.leftover && "Extra options"].filter(Boolean);
+    const command = lines.length === 1 ? target : `${lines.length}-line command`;
+    return [...flags, `Review ${cutText(command, 60)}`, folder].join(" · ");
+  }
+  if (request.detail?.on === "line" && target) {
+    const verb = action.split(" ")[0]!;
+    if (["read", "edit", "create", "overwrite", "write", "open"].includes(verb)) {
+      return cutText(`${verb[0]!.toUpperCase()}${verb.slice(1)} ${target}`, 100);
+    }
+    if (action === "search the web") return cutText(`Search the web for ${target}`, 100);
+  }
+  // Tool inputs can contain private messages or credentials. Keep them in the thread.
+  if (action.startsWith("use ")) return cutText(`Review ${action.slice(4)}`, 100);
+  return "Review permission request";
+}
+
 /** Apple shows at most four actions on a notification. */
 const ACTIONS_MAX = 4;
 
@@ -148,8 +176,9 @@ export function inboxPushPlaintext(input: InboxPushInput): InboxPushPlaintext | 
   // Only an open question is ever offered for a lock-screen answer (an action item, `kind: "action"`, has no lock-screen Done).
   const open = input.questions.filter((q) => q.state === "open" && q.kind !== "action");
   const only = open.length === 1 && open[0]!.kind === "single" ? open[0]! : null;
-  // A permission prompt offers only what one tap can answer; any other question offers all its choices.
-  const offered = only ? (kind === "permission" ? only.choices.filter((choice) => !NOT_ONE_TAP.has(choice.label)) : only.choices) : [];
+  // The OS can hide the preview even on an unlocked phone. A permission notification opens
+  // the thread. Omit the question too: older clients synthesize actions from its choices.
+  const offered = only && kind !== "permission" ? only.choices : [];
   const question: InboxPushQuestion | null =
     only && offered.length > 0 && offered.length <= ACTIONS_MAX
       ? {
@@ -172,7 +201,7 @@ export function inboxPushPlaintext(input: InboxPushInput): InboxPushPlaintext | 
     type: "push",
     thread_id: input.thread_id,
     message_id: input.message_id,
-    subject: input.subject,
+    subject: kind === "permission" ? permissionSubject(input.permissionBody, only?.prompt ?? "") : input.subject,
     project: input.project,
     agent: input.agent,
     question,

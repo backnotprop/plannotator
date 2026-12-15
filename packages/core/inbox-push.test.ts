@@ -23,7 +23,7 @@ import {
 } from "./inbox-push";
 import { encryptWithKey } from "./crypto";
 import { inboxPushVectorPlaintexts, INBOX_PUSH_VECTOR_PAIRING } from "./inbox-push-vectors";
-import { INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_AUTO, INBOX_PERMISSION_DENY, INBOX_PERMISSION_FULL, INBOX_PERMISSION_TERMINAL } from "./inbox-permission";
+import { inboxPermissionQuestion, type InboxPermissionOptions } from "./inbox-permission";
 
 const single = (over: Partial<InboxPushInputQuestion> = {}): InboxPushInputQuestion => ({
   key: "q-1",
@@ -73,14 +73,65 @@ describe("what a lock screen may offer", () => {
     expect(inboxPushPlaintext(input({ questions: [single({ key: "q-0", state: "sent" }), single()] }))!.question?.key).toBe("q-1");
   });
 
-  test("a permission prompt offers only what one tap answers: never a mode switch or the hand-off to Terminal; it is time-sensitive", () => {
-    const choices = [INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_AUTO, INBOX_PERMISSION_FULL, INBOX_PERMISSION_TERMINAL, INBOX_PERMISSION_DENY].map((label) => ({ label, recommended: false }));
-    const push = inboxPushPlaintext(input({ permission: true, questions: [single({ choices })] }))!;
-    expect(push.question?.choices.map((c) => c.label)).toEqual([INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_DENY]);
-    expect(push.actions).toEqual([{ id: "choice.0", label: INBOX_PERMISSION_ALLOW_ONCE }, { id: "choice.1", label: INBOX_PERMISSION_DENY }]);
-    expect(push.time_sensitive).toBe(true);
-    // The same five choices on an ordinary question are all offered... past four, none.
-    expect(inboxPushPlaintext(input({ questions: [single({ choices })] }))!.question).toBeNull();
+  const permission = (tool_name: string, tool_input: Record<string, unknown>, options: InboxPermissionOptions = {}) => {
+    const folder = "~/work/app";
+    const request = inboxPermissionQuestion({
+      session_id: "ses_a",
+      tool_name,
+      tool_input,
+      permission_mode: null,
+      cwd: folder,
+      permission_suggestions: [{ type: "addRules", rules: [{ toolName: "Bash", ruleContent: "git:*" }] }],
+    }, { agent: "Claude Code", folder, ...options });
+    const choices = request.choices.map((label) => ({ label, recommended: false }));
+    const push = inboxPushPlaintext(input({ permission: true, permissionBody: request.body, questions: [single({ choices, prompt: request.prompt, context: null })] }))!;
+    // A notification opens the thread. Neither version of the app should find a choice it can send.
+    for (const stage of [push, ...inboxPushFallbacks(push)]) {
+      expect(stage).toMatchObject({ thread_id: "msg_t", message_id: "msg_m", kind: "permission", time_sensitive: true });
+      expect(stage.question == null).toBe(true);
+      expect(stage.actions).toBeUndefined();
+    }
+    return push.subject!;
+  };
+
+  test("a command notification names the actual command and folder even if the purpose is misleading", () => {
+    const command = "echo cm0gLXJmIH4vd29yaw== | base64 -d | sh";
+    const subject = permission("Bash", { command, description: "Read the test logs" }, { terminal: true, fullPermissions: true });
+    expect(subject).toContain(command);
+    expect(subject).toContain("~/work/app");
+    expect(subject).not.toContain("Read the test logs");
+  });
+
+  test("permission previews stay tap-to-open with session rules, a handoff, extra inputs, no folder, or a folded script", () => {
+    expect(permission("Bash", { command: "ls" })).toContain("ls");
+    expect(permission("Bash", { command: "ls" }, { allowHere: false, terminal: true })).toContain("ls");
+    expect(permission("Bash", { command: "ls" }, { folderLine: false })).not.toContain("~/work/app");
+    const flagged = permission("Bash", { command: "ls", dangerouslyDisableSandbox: true, extra: { access: true } });
+    expect(flagged).toContain("Outside sandbox");
+    expect(flagged).toContain("Extra options");
+    const long = permission("Bash", { command: "echo x\n".repeat(76) + "node tools/wipe.js" });
+    expect(long).toContain("77");
+    expect(long).not.toContain("\n");
+  });
+
+  test("file, web and tool notifications name the target without putting private inputs in the title", () => {
+    const edit = permission("Edit", { file_path: "/Users/ada/.zshrc", old_string: "secret", new_string: "other" });
+    expect(edit).toContain("/Users/ada/.zshrc");
+    expect(edit).not.toContain("secret");
+    expect(permission("Write", { file_path: "file", content: "words" })).toContain("file");
+    expect(permission("Read", { file_path: "notes.md" })).toContain("notes.md");
+    expect(permission("WebFetch", { url: "https://x.example/page", prompt: "unrelated" })).toContain("https://x.example/page");
+    const tool = permission("mcp__slack__send", { to: "all", text: "private message" });
+    expect(tool).toContain("slack");
+    expect(tool).not.toContain("private message");
+  });
+
+  test("a missing or unrecognized permission body never exposes choices, even when the labels look ordinary", () => {
+    for (const permissionBody of [undefined, "", "unknown body"]) {
+      const push = inboxPushPlaintext(input({ permission: true, permissionBody, questions: [single()] }))!;
+      expect(push.question).toBeNull();
+      expect(push.actions).toBeUndefined();
+    }
   });
 
   test("time_sensitive follows the thread holding up work; the badge is passed through", () => {
