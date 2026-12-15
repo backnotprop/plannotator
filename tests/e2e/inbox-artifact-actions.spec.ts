@@ -362,9 +362,9 @@ test('a tap whose release the page already sent from is one action; a second tap
     await landed(1);
     await tap('#b');
     await landed(2);
-    // Two buttons tapped one right after the other: two actions.
-    await tap('#c');
-    await tap('#d');
+    // Two buttons tapped one right after the other (Playwright's own taps): two actions.
+    await frame.locator('#c').tap();
+    await frame.locator('#d').tap();
     await landed(4);
     // A click made by the keyboard after a tap's spent release: its own action.
     await frame.locator('#b').focus();
