@@ -130,10 +130,9 @@ export function usePointed(coordinator: InboxCoordinator | null, root: React.Ref
 type PanelGroup = CoordinatorLines['groups'][number];
 
 /** Keep long histories out of the DOM while folded. A fresh point opens just the group it is in. */
-export function WorkerGroup({ group, lines, children, point, compact }: PanelGroup & {
+export function WorkerGroup({ group, lines, children, point }: PanelGroup & {
   children: React.ReactNode;
   point?: InboxCoordinator['pointed'];
-  compact?: boolean;
 }) {
   const folds = group === 'done' || group === 'quiet';
   const [expanded, setExpanded] = useState(false);
@@ -150,11 +149,10 @@ export function WorkerGroup({ group, lines, children, point, compact }: PanelGro
         <h3 className="ib-co-gh"><button type="button" className="ib-co-fold" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
           {/* In the Threads panel the heading reads as the others (the person, 2026-12-14): no chevron before it, a
               small one after the count while pointed at or focused (coordinator.css `.ib-co-fold-ic`). */}
-          {compact && <Icon name={expanded ? 'chevD' : 'chevR'} size={13} />}
           {title}
-          {!compact && <span className="ib-co-fold-ic" aria-hidden="true"><Icon name={expanded ? 'chevD' : 'chevR'} size={12} /></span>}
+          <span className="ib-co-fold-ic" aria-hidden="true"><Icon name={expanded ? 'chevD' : 'chevR'} size={12} /></span>
         </button></h3>
-      ) : !compact && <h3 className="ib-co-gh">{title}</h3>}
+      ) : <h3 className="ib-co-gh">{title}</h3>}
       {(!folds || expanded) && <ul>{children}</ul>}
     </section>
   );

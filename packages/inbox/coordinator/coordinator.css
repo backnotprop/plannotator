@@ -543,34 +543,9 @@
 .ib-pm-pos[data-phone] .ib-co-agm { width: auto; max-width: none; }
 .ib-co-switching .ib-run-spin { margin: 3px 1.5px 0; }
 
-/* The Inbox keeps the coordinator and any questions in view even when the rest of its work is folded. */
-.ib-co-inbox { padding: 5px 6px 9px; border-bottom: 1px solid var(--ib-hair); font-size: var(--ib-fs-14, 14px); }
-.ib-co-inbox-head, .ib-co-inbox-head button, .ib-co-child { display: flex; align-items: center; min-width: 0; }
-.ib-co-inbox-head button, .ib-co-child {
-  gap: 8px; padding: 0 6px; min-height: 38px; font: inherit; color: inherit; background: none;
-  cursor: pointer; text-align: left; border: 0; border-radius: 6px;
-}
-.ib-co-inbox-head button:first-child { justify-content: center; width: 30px; color: var(--muted-foreground); flex: none; }
-.ib-co-inbox-head button + button { flex: 1; }
-.ib-co-inbox-head button:hover, .ib-co-child:hover { background: var(--ib-sel); }
-.ib-co-inbox strong, .ib-co-child > span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
-.ib-co-inbox-head strong { font-weight: 575; }
-.ib-co-inbox-head .ib-co-n, .ib-co-waiting { font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
-.ib-co-waiting { margin-left: auto; color: var(--primary); }
-.ib-co-inbox-rows { margin-left: 15px; border-left: 1px solid var(--ib-hair); padding-left: 13px; }
-.ib-co-inbox-rows .ib-co-group { margin: 0; border: 0; padding: 0; }
-.ib-co-inbox-rows .ib-co-fold { color: var(--muted-foreground); min-height: 34px; }
-.ib-co-child { font-size: var(--ib-fs-13-5, 13.5px); width: 100%; min-height: 34px; }
-.ib-co-child strong { max-width: 60%; flex-shrink: 0; }
-.ib-co-child > span:last-child { font-weight: 400; color: var(--muted-foreground); }
 @media (max-width: 767px), (pointer: coarse) {
-  .ib-co-inbox { padding-inline: 10px; }
-  .ib-co-inbox-head button:first-child { width: 36px; }
-  .ib-co-inbox-head button, .ib-co-child, .ib-co-fold, .ib-co-inbox-rows .ib-co-fold { min-height: 44px; }
+  .ib-co-fold { min-height: 44px; }
   .ib-co-side .ib-co-fold { min-height: 44px; padding-block: 12px 4px; }
-  [data-co-group-of="needs_you"] .ib-co-child { flex-wrap: wrap; row-gap: 2px; padding-block: 4px; }
-  [data-co-group-of="needs_you"] .ib-co-child strong { max-width: calc(100% - 26px); }
-  [data-co-group-of="needs_you"] .ib-co-child > span:last-child { flex-basis: 100%; white-space: normal; overflow-wrap: anywhere; padding-inline-start: 24px; }
 }
 
 @font-face {
