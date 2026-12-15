@@ -237,7 +237,7 @@ export type LinkAddressSource = Extract<AddressSource, "typed_here" | "elsewhere
 export type MachineLinkTimings = Partial<PeerLinkTimings> & { updatedShownMs?: number; restartBackMs?: number; accountsMs?: number };
 
 /** A frame for the window's event stream: other machines' records and states never share the local seq (design review, change 2). */
-export type MachineFrame = { event: "machine"; data: PeerRecord } | { event: "machines"; data: { machines: MachineView[] } } | { event: "outbox"; data: OutboxView } | { event: PeerRereadEvent | "cards"; data: Record<string, never> } | { event: "deliveries"; data: { sessions?: boolean; agents?: boolean } } | { event: "drafts"; data: { thread_id: string; row?: InboxReplyDraftRow; reread?: boolean } } | { event: "canvas" | "canvas-job"; data: Record<string, unknown> & { machine: string } } | { event: "run-steps"; data: Record<string, unknown> & { machine: string } } | { event: "ask"; data: { thread_id: string; machine: string } };
+export type MachineFrame = { event: "machine"; data: PeerRecord } | { event: "machines"; data: { machines: MachineView[] } } | { event: "outbox"; data: OutboxView } | { event: PeerRereadEvent | "cards"; data: Record<string, never> } | { event: "deliveries"; data: { sessions?: boolean; agents?: boolean } } | { event: "drafts"; data: { thread_id: string; row?: InboxReplyDraftRow; reread?: boolean } } | { event: "canvas" | "canvas-job"; data: Record<string, unknown> & { machine: string } } | { event: "run-steps"; data: Record<string, unknown> & { machine: string } } | { event: "subagents"; data: { thread_id: string; machine: string } } | { event: "ask"; data: { thread_id: string; machine: string } };
 
 /** How the window draws a machine's version (approval "inbox-machine-update"). */
 export interface MachineUpdateView {
@@ -538,8 +538,8 @@ export function forwardedFileReadRefusal(route: string, req: Request): { status:
   const window = site === "same-origin" && (origin === null || originHost === (req.headers.get("host") ?? ""));
   return window ? null : { status: 403, body: INBOX_MACHINE_FILE_WINDOW_ONLY_BODY };
 }
-/** A launched agent's buttons on another machine (remote launch): Stop, Try again, Trust folder, Delete; the saved line's Resume. */
-const LAUNCH_ROUTE = /^(launch\/[^/]+\/(stop|retry|trust|delete)|messages\/[^/]+\/resume)$/;
+/** A launched agent's buttons on another machine (remote launch): Stop, Try again, Trust folder, Delete; a subagent's Stop; the saved line's Resume. */
+const LAUNCH_ROUTE = /^(launch\/[^/]+\/(stop|retry|trust|delete)|threads\/[^/]+\/subagents\/stop|messages\/[^/]+\/resume)$/;
 /** New message, and a reply sent to a new session in place of one that ended: both carry `to.launch`. */
 const LAUNCHES_WITH_TO = /^messages(\/[^/]+\/reply)?$/;
 /** A routine's write there (make, edit, turn, run, stop, delete, bring back, a change seen): that computer takes it only from a window. */
@@ -885,6 +885,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
       },
       // A side chat of one of its threads changed: the windows here read it again (inbox-machine-ask.ts).
       onAsk: (threadId) => emit({ event: "ask", data: { thread_id: threadId, machine: link.id } }),
+      // The subagents of one of its threads moved: a window here showing that thread reads them again (inbox-subagents.md).
+      onSubagents: (threadId) => emit({ event: "subagents", data: { thread_id: threadId, machine: link.id } }),
       onCards: () => emit({ event: "cards", data: {} }),
       // A reply draft there changed (its window, a phone, a Send, this Inbox's own write): read again on the next read.
       onDrafts: (threadId, refreshed, row) => {

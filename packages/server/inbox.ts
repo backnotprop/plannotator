@@ -5383,8 +5383,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
               ? runSteps.subscribe(sendSteps, (launchId) => stepWatches.wants(stepsDevice, launchId))
               : () => {};
         // A thread's subagents moved (inbox-subagents.ts), at most once a second for each thread: a window showing it reads
-        // them again. This computer's windows only.
-        const stopSubagents = windowId && !fromDeviceDoor.has(req) ? subagents.subscribe((threadId) => send(`event: subagents\ndata: ${JSON.stringify({ thread_id: threadId })}\n\n`)) : () => {};
+        // them again. This computer's windows, and a linked machine that asks (`subagents=1`, mark `subagents`); never a phone.
+        const stopSubagents = (windowId && !fromDeviceDoor.has(req)) || (url.searchParams.get("subagents") === "1" && fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM) ? subagents.subscribe((threadId) => send(`event: subagents\ndata: ${JSON.stringify({ thread_id: threadId })}\n\n`)) : () => {};
         // A thread's canvas changed, or the server asks a window to draw (inbox-canvas.ts). Windows, and a linked machine
         // that asks (`canvas=1`, mark `canvas`): its windows show this computer's threads' canvases and draw for its agents.
         const stopCanvas = windowId || url.searchParams.get("canvas") === "1" ? canvas.listen((event, data) => canvasCap.on() && send(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)) : null;
