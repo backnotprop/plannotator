@@ -295,7 +295,7 @@ test('flag off: no start rows and the launch routes answer 404; an old Claude Co
   await expect(dialog(page).locator('[data-compose-note="held"] b')).toHaveText(/^Claude Code 2\.1\.200 is too old for Plannotator \S+\.$/);
   await expect(dialog(page).locator('[data-compose-note="held"] p')).toHaveText('A session started now would never answer. Update Claude Code to 2.1.314 or newer.');
   await expect(dialog(page).locator('[data-compose-send]')).toHaveAttribute('aria-disabled', 'true');
-  expect(world.fake.calls().every((c) => c.argv[0] === '--version')).toBe(true);
+  expect(world.fake.calls().map((c) => c.argv.join(' ')).filter((words) => words !== '--version')).toEqual([]);
   await page.keyboard.press('Escape');
   await expect(dialog(page)).toBeHidden();
   world.fake.configure({ version: '2.1.326' });
