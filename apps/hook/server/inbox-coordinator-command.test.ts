@@ -355,4 +355,20 @@ describe("run", () => {
     expect(bare.err[0]).toStartWith("session_unknown: ");
     expect([...paired.sent, ...bare.sent]).toEqual([]);
   });
+
+  test("reading by name needs no session: coordinators, and --of on a reading command; the name goes as typed", async () => {
+    for (const [argv, call] of [
+      [["coordinators", "--state", "stuck"], { verb: "coordinators", state: "stuck" }],
+      [["coordinators", "Release week"], { verb: "coordinators", of: "Release week" }],
+      [["--of", "Release week", "list", "--json"], { verb: "list", of: "Release week" }],
+    ] as const) {
+      const bare = harness();
+      expect(await runInboxCoordinatorCommand(argv, { ...bare.deps, env: {} })).toBe(0);
+      expect(bare.sent.map((one) => one.body)).toEqual([call]);
+    }
+    for (const argv of [["coordinators", "Release", "week"], ["coordinators", "--state", "lost"], ["list", "--of"], ["list", "--of", " "]]) expect(parseCoordinatorCommand(argv).ok).toBe(false);
+    const help = harness();
+    expect(await runInboxCoordinatorCommand(["coordinators", "--help"], help.deps)).toBe(0);
+    expect(help.out[0]).not.toContain("This guide is for the agent whose chat the person made a coordinator");
+  });
 });

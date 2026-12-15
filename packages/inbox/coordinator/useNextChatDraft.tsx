@@ -37,7 +37,7 @@ export function useNextChatDraft(thread: string | null, sending: boolean, loaded
   const selection = useMemo(() => buffer(thread, 'quote'), [thread]);
   const raw = useSyncExternalStore(selection.subscribe, selection.get, () => '');
   const quote = useMemo(() => readQuote(raw), [raw]);
-  const typed = useSyncExternalStore(next.subscribe, () => next.get().length > 0, () => false);
+  const typed = useSyncExternalStore(next.subscribe, () => next.get().trim().length > 0, () => false);
   const started = typed || !!quote;
   const [review, setReview] = useState<typeof next | null>(null);
   const both = !!thread && started && !sending && loaded && occupied;
@@ -56,7 +56,8 @@ export function useNextChatDraft(thread: string | null, sending: boolean, loaded
 
   const field = thread && (sending || (started && !earlier)) ? next : undefined;
   return {
-    field, quote,
+    field, quote, typed,
+    clear: () => { next.set(''); selection.set(''); },
     selectQuote: field ? (q: InboxReplyQuote | null) => selection.set(q ? JSON.stringify(q) : '') : setQuote,
     showingNext: started && !earlier,
     choice: both && (

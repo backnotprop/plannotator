@@ -207,6 +207,7 @@ import {
   INBOX_BRIDGE_MESSAGE_EVENT,
   INBOX_MESSAGES_WANTED_FIELD,
   INBOX_BRIDGE_SUBAGENTS_EVENT,
+  INBOX_SUBAGENTS_DO_FIELD,
   INBOX_SUBAGENTS_WANTED_FIELD,
   INBOX_STEPS_WANTED_FIELD,
   INBOX_BRIDGE_EVENT_PATH,
@@ -375,8 +376,11 @@ import { createLaunchBoatTools } from "./inbox-launch-boat-tools";
 import { boatSay } from "./inbox-launch-boat-say";
 import { changesNotOnOrigin, createBoatLanding, launchBoatWork } from "./inbox-launch-boat-work";
 import { createRunSteps, type RunSteps } from "./inbox-run-steps";
+import { inboxCloudFactsChecked } from "@plannotator/shared/inbox/cloud-facts";
+import { createCloudFacts } from "./inbox-cloud-facts";
 import { createCoordinatorOutside } from "./inbox-coordinator-outside";
 import { createInboxSubagents } from "./inbox-subagents";
+import { createSubagentEnds } from "./inbox-subagent-ends";
 import { readSubagentWork } from "./inbox-subagent-work";
 import { createStepWatches, stepWatchLaunches } from "./inbox-machine-run-steps";
 import { createInboxRex, type InboxRex, type InboxRexReach, type InboxRexStatus } from "./inbox-rex";
@@ -399,6 +403,7 @@ import { replyDraftPreview } from "@plannotator/core/inbox-reply-draft";
 import { createInboxReplyDrafts } from "./inbox-reply-drafts";
 import { createInboxCommentDrafts } from "./inbox-comment-drafts";
 import { decidedQueryOf, mergedDecided } from "./inbox-decided";
+import { allLookGood, joinLooks, ownLooksRead, readFarLooks } from "./inbox-looks";
 import { mergeDecisions, personDecisions } from "./inbox-decisions-merged";
 import { mergeCoordinators } from "./inbox-coordinators-far";
 import { createInboxTakeBack } from "./inbox-take-back";
@@ -1145,6 +1150,8 @@ const ERROR_STATUS: Record<string, number> = {
   offer_expired: 410,
   // 👍 Looks good: refused on a person's message, on an older agent message, and while a question is open.
   ack_not_allowed: 422,
+  look_replaced: 409,
+  look_sent: 409,
   ack_stale: 409,
   ack_after_reply: 409,
   ack_sent: 409,
@@ -1567,6 +1574,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const settleAcks = () => {
     try {
       store.settleAcks(setAsideDelayMs);
+      store.settleLooks(setAsideDelayMs);
     } catch (error) {
       process.stderr.write(`Inbox: an acknowledgment was not settled: ${error instanceof Error ? error.message : String(error)}\n`);
     }
@@ -2351,6 +2359,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     quietReaders: () => launch.ephemeralSessions("assistant"),
     subagentsOn: () => subagentsOn(),
     subagentThread: (session, id) => subagents.threadOf(session, id),
+    subagentDirect: (session) => subagents.direct(session),
     baseUrl: agentBaseUrl,
     resolveProject,
     projectRootOf: (path) => projectRoots.resolve(path),
@@ -5486,8 +5495,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
               ? runSteps.subscribe(sendSteps, (launchId) => stepWatches.wants(stepsDevice, launchId))
               : () => {};
         // A thread's subagents moved (inbox-subagents.ts), at most once a second for each thread: a window showing it reads
-        // them again. This computer's windows only.
-        const stopSubagents = windowId && !fromDeviceDoor.has(req) ? subagents.subscribe((threadId) => send(`event: subagents\ndata: ${JSON.stringify({ thread_id: threadId })}\n\n`)) : () => {};
+        // them again. This computer's windows, and a linked machine that asks (`subagents=1`, mark `subagents`); never a phone.
+        const stopSubagents = (windowId && !fromDeviceDoor.has(req)) || (url.searchParams.get("subagents") === "1" && fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM) ? subagents.subscribe((threadId) => send(`event: subagents\ndata: ${JSON.stringify({ thread_id: threadId })}\n\n`)) : () => {};
         // A thread's canvas changed, or the server asks a window to draw (inbox-canvas.ts). Windows, and a linked machine
         // that asks (`canvas=1`, mark `canvas`): its windows show this computer's threads' canvases and draw for its agents.
         const stopCanvas = windowId || url.searchParams.get("canvas") === "1" ? canvas.listen((event, data) => canvasCap.on() && send(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)) : null;
@@ -5743,6 +5752,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const told = [rules, habitOf(reply, receiver, host)].filter(Boolean).join("\n\n");
     return told ? { ...command, rules_changed: told } : command;
   };
+  /** Whether `session` wrote this message. */
+  const ownedBy = (messageId: string, session: string): boolean => {
+    const author = store.message(messageId)?.author;
+    return author?.kind === "agent" && author.session === session;
+  };
   const replyCommandWorded = (reply: InboxMessage, sendNow = false, session: string | null = null): InboxReplyCommand => {
     // Swarm (inbox-swarm-wake.ts): a ghost thread's words are a notice; a swarm's first message carries its join line.
     // A thread with two or more agents: the person's first message to each one there names its ghost thread (inbox-swarm-wake.ts `ghostWakeOf`).
@@ -5759,6 +5773,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A thread's PRs (approval "inbox-pr-binding"): what the person changed since the thread's owner last saw it, one line.
     const pulls = receiver ? pullsChangedFor(reply.thread_id, receiver) : null;
     const withPulls = pulls ? { pulls_changed: pulls } : {};
+    // For one subagent of this session (inbox-subagents.md): its connection hands it over there.
+    const one = receiver && subagentsOn() ? store.subagentOf(reply, receiver) : null;
+    if (one) return { ...command, ...context, subagent: one };
     // No list of the session's there yet: a reply that answers its questions carries the line that says when to start
     // one (`steps_start`), never a plain reply or a 👍, and never once the session has kept a list there.
     if (!agentStepsOn() || !receiver) return { ...command, ...context, ...withPulls };
@@ -5958,16 +5975,25 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // on every answer, the version a /reload-plugins loads while the session is outdated (fix `restart`).
       const reloadOffer = () => live.reloadAnswerFor(session, body);
       const stepsWanted = bridgeHost(body) === "claude-code" && launch.claudeLaunchOf(session) !== null ? { [INBOX_STEPS_WANTED_FIELD]: true } : {};
+      if (bridgeHost(body) === "claude-code") subagents.polled(session, body[INBOX_SUBAGENTS_DO_FIELD] === true);
       const subagentsAsked = bridgeHost(body) === "claude-code" && subagentsOn() ? { [INBOX_SUBAGENTS_WANTED_FIELD]: subagentsWanted } : {};
+      const firstAsked = INBOX_SUBAGENTS_WANTED_FIELD in subagentsAsked && subagentsToldTo.get(session) !== (body.started_at ?? null);
+      if (firstAsked) {
+        subagentsToldTo.set(session, body.started_at ?? null);
+        subagents.back(session);
+      }
+      const subagentOrders = () => {
+        const list = subagents.ordersFor(session);
+        return list.length > 0 ? { [INBOX_SUBAGENTS_DO_FIELD]: list } : {};
+      };
+      const ordered = subagentOrders();
       const messagesAsked = bridgeHost(body) === "claude-code" && coordinatorOutside.wanted(session) ? { [INBOX_MESSAGES_WANTED_FIELD]: true } : {};
       const items = handedOut();
       const now = commands(items);
       if (requested === 0) store.handover.asked(items.map((item) => item.message), session);
-      const firstAsked = INBOX_SUBAGENTS_WANTED_FIELD in subagentsAsked && subagentsToldTo.get(session) !== (body.started_at ?? null);
-      if (firstAsked) subagentsToldTo.set(session, body.started_at ?? null);
-      if (now.length > 0 || waitMs === 0 || ask.waits(session) || firstAsked) {
+      if (now.length > 0 || waitMs === 0 || ask.waits(session) || firstAsked || INBOX_SUBAGENTS_DO_FIELD in ordered) {
         answered();
-        return json({ commands: now, ...askWaits(), ...reloadOffer(), ...stepsWanted, ...subagentsAsked, ...messagesAsked });
+        return json({ commands: now, ...askWaits(), ...reloadOffer(), ...stepsWanted, ...subagentsAsked, ...messagesAsked, ...ordered });
       }
       return new Promise<Response>((resolve) => {
         let done = false;
@@ -5980,11 +6006,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             stopFarWakes();
             stopCurateWakes();
             stopAskWaits();
+            stopOrders();
             req.signal.removeEventListener("abort", finish);
           } finally {
             answered();
           }
-          resolve(json({ commands: commands(), ...askWaits(), ...reloadOffer(), ...stepsWanted, ...subagentsAsked, ...messagesAsked }));
+          resolve(json({ commands: commands(), ...askWaits(), ...reloadOffer(), ...stepsWanted, ...subagentsAsked, ...messagesAsked, ...subagentOrders() }));
         };
         const timer = setTimeout(finish, waitMs);
         const unsubscribe = store.subscribe((line) => {
@@ -5993,6 +6020,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             if (line.record.id === line.record.thread_id) queueMicrotask(finish);
             else finish();
           }
+        });
+        const stopOrders = subagents.onOrders((waiting) => {
+          if (waiting === session) finish();
         });
         const stopAskWaits = ask.onWaits((waiting) => {
           if (waiting === session) finish();
@@ -6700,7 +6730,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
   });
   const stepsRoute = createInboxStepsRoute({ store, serverSession, live, stepsOn, json });
-  const subagents = createInboxSubagents({ on: subagentsOn, threadOf: (session) => store.lastThreadOf(session), isLive: (session) => live.isSessionLive(session), work: (threadId) => readSubagentWork(store, threadId) });
+  const subagents = createInboxSubagents({ on: subagentsOn, threadOf: (session) => store.lastThreadOf(session), isLive: (session) => live.isSessionLive(session), work: (threadId) => readSubagentWork(store, threadId), file: join(dataDir, "inbox", "subagents.json") });
+  // The ones that ended, for the coordinators, here and on linked computers (inbox-subagent-ends.ts).
+  const subagentEnds = createSubagentEnds();
+  subagents.onEnd((end) => {
+    subagentEnds.put(end);
+    if (coordinatorHolding(coordinators.list(), end.thread) || coordinators.list().some((c) => !c.ended_at && coordinatorItems.prefs(c.id).followed.some((f) => f.thread === end.thread))) coordinatorWatch?.changed();
+  });
   const unsubscribeSubagents = store.subscribe((line) => {
     const threadId = line.kind === "message" || line.kind === "steps" ? line.record.thread_id : line.kind === "question" ? store.message(line.record.message_id)?.thread_id : null;
     if (threadId) subagents.moved(threadId);
@@ -6816,7 +6852,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const cloudReady = Promise.withResolvers<void>();
   const sayOnBoat = boatSay(store, (line) => process.stderr.write(`${line}\n`));
   // Puts what came from a machine into the person's folder: one for all, with nothing of boat.
-  const boatLanding = createBoatLanding({ folders: join(store.dir, "boat-folders"), say: sayOnBoat, log: (line) => process.stderr.write(`${line}\n`) });
+  // What passes by of an agent in the cloud, kept for who looks it up (inbox-cloud-facts.ts).
+  const cloudFacts = createCloudFacts({ launchDir: (id) => join(store.dir, "launch", id) });
+  const boatLanding = createBoatLanding({ folders: join(store.dir, "boat-folders"), came: cloudFacts.came, say: sayOnBoat, log: (line) => process.stderr.write(`${line}\n`) });
   const launchBoat = linkedLaunchBoat({
     dataDir,
     // A turn an earlier Inbox left running is taken up as the launches are made, before the accounts are.
@@ -6826,6 +6864,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     ...(options.boatHome ? { home: options.boatHome } : {}),
     work: (calls) => launchBoatWork(calls, { folders: join(store.dir, "boat-folders"), log: (line) => process.stderr.write(`${line}\n`), say: sayOnBoat, landing: boatLanding }),
     landing: boatLanding,
+    facts: cloudFacts,
     say: sayOnBoat,
     on: cloudAgentsOn,
     files: (calls, home) => boatFiles({ key: calls.key, fetch: calls.fetch, dir: store.dir, home }),
@@ -6839,6 +6878,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     fetch: (url, init) => (conductorAccount ? conductorAccount.fetch(url, init) : Promise.reject(new Error("not ready"))),
     ...(options.conductorOrigin ? { origin: options.conductorOrigin } : {}),
   });
+  /** `InboxAgent.cloud`, for a read of one thread or agent. */
+  const withCloud = (session: string) => {
+    const cloud = launch.cloudOf(session);
+    return cloud ? { cloud } : {};
+  };
   // How full the person's plans are, from what their agents say anyway (inbox-plan-limits.ts).
   const planLimits = createPlanLimits();
   const unsubscribePlanLimits = planLimits.subscribe(({ crossed }) => {
@@ -6916,6 +6960,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     selfCommand,
     // Agents on boat: the one LaunchBoat, on the account Settings → Cloud agents links (made when first needed).
     boat: launchBoat.boat,
+    facts: cloudFacts,
     boatLinked: () => cloudAccounts.isLinked("boat"),
     boatOn: cloudAgentsOn,
     boatSeating: launchBoat.seating,
@@ -7444,7 +7489,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     machines: () => machines?.machinesView().flatMap((m) => (m.id === machines.selfId ? [] : [m.id])) ?? [],
     takeOn: (c, machine, { thread, name, agent }) => {
       coordinators.add(c.id, { thread_id: thread, how: "started", from_message_id: null, machine });
-      coordinators.log(c.id, { kind: "started", thread_id: thread, text: `${name} (${agent}, on ${machines.nameOf(machine) ?? "a linked computer"})` });
+      // Its own start, found now: never the agent's whose command had these read.
+      coordinators.asItself(() => coordinators.log(c.id, { kind: "started", thread_id: thread, text: `${name} (${agent}, on ${machines.nameOf(machine) ?? "a linked computer"})` }));
     },
     changed: () => {
       coordinatorWatch?.changed();
@@ -7681,6 +7727,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }),
     agents: () => (launch.enabled() ? coordinatorStartAgents((kind) => launch.offers(kind)) : []),
     workers: coordinatorWorkers,
+    command: (ask, by) => coordinatorAgentRoute.fromLinked(ask, by),
     run: (held, host, from) =>
       createCoordinatorRun({
         ...coordinatorRunDeps,
@@ -7692,6 +7739,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         start: (body, note) => compose.startForCoordinator(body, note, from),
         fromLinked: { keepsTrust: (agent) => launch.keepsTrust(agent) },
       }),
+    subagentEnds,
     readings: (threadIds) => {
       const list = coordinatorReads.list();
       const at = new Date().toISOString();
@@ -7705,7 +7753,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             id,
             {
               ...one,
-              agent: one.agent && { ...one.agent, ...(runsIn ? { runs_in: runsIn } : {}) },
+              agent: one.agent && { ...one.agent, ...(runsIn ? { runs_in: runsIn } : {}), ...withCloud(one.agent.session) },
               stopped: one.stopped === true,
               failed: one.failed === true,
               run: launch.threadRun(id)?.run ?? null,
@@ -7733,6 +7781,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       void linkedThreads.refresh(coordinatorId);
     },
     acted: (id) => coordinatorWatch?.acted(id),
+    far: {
+      list: async () => {
+        const read = await machines.farCoordinators.read(true);
+        return read.flatMap((coordinators) => {
+          const id = coordinators[0]?.machine;
+          return id ? [{ machine: { id, name: machines.nameOf(id) ?? "a linked computer" }, coordinators }] : [];
+        });
+      },
+      ask: (machine, body) => machines.askCoordinatorLinked(machine, body),
+    },
     on: coordinatorOn,
     coordinators,
     ...withLinked(commandReads),
@@ -7746,19 +7804,20 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const there = linkedThreads.get(threadId);
       if (there) {
         const on = coordinators.list().flatMap((one) => one.managed).find((m) => m.thread_id === threadId && m.machine)?.machine ?? followedMachine(threadId);
-        return { runs_in: there.agent?.runs_in ?? null, machine: (on && machines.nameOf(on)) || "a linked computer", agent: there.agent };
+        return { runs_in: there.agent?.runs_in ?? null, machine: (on && machines.nameOf(on)) || "a linked computer", agent: there.agent, cloud: inboxCloudFactsChecked(there.agent?.cloud) };
       }
       const far = farAgentOf(threadId, owner.session);
-      if (!far) return { runs_in: runsInNow()(owner.session, owner.host), machine: null };
+      if (!far) return { runs_in: runsInNow()(owner.session, owner.host), machine: null, cloud: launch.cloudOf(owner.session) };
       const group = machines.agents().find((one) => one.machine === far.id);
       const listed = [...(group?.agents ?? []), ...(group?.past_cap ?? [])].find((a) => a.session === owner.session || a.continues?.includes(owner.session));
       // Past that computer's list (it lists its newest only): asked for this one.
       const look = listed ? null : await machines.lookAtAgent(far.id, [owner.session]);
       const agent = listed ?? (typeof look === "object" ? (look?.agent ?? null) : null);
-      return { runs_in: agent?.runs_in ?? null, machine: far.name, agent };
+      return { runs_in: agent?.runs_in ?? null, machine: far.name, agent, cloud: agent?.cloud ?? null };
     },
     formerAgents: (threadId) => store.coordinatorFormerAgents(threadId),
     arrived: (session) => coordinatorSwitch?.arrived(session),
+    continues: (session) => live.continuesOf(session),
     threadOfMessage: (messageId) => store.message(messageId)?.thread_id ?? null,
     projects: () => store.listProjects(),
     offered: (agent) => launch.offers(agent),
@@ -7832,6 +7891,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     run: (threadId) => linkedThreads.get(threadId)?.run ?? launch.threadRun(threadId)?.run ?? null,
     // The coordinator's own stop is kept on the root launch's record (the launch it started): never news to it.
     heardAt: (threadId, at) => linkedThreads.heardAt(threadId, at),
+    subagentEnds: (threadId) => linkedThreads.subagentEnds(threadId) ?? subagentEnds.of(threadId),
     ownStop: (threadId) => linkedThreads.get(threadId)?.own_stop ?? !!store.message(threadId)?.launch?.stopped_by_coordinator_at,
     takenOver: (threadId) => linkedThreads.get(threadId)?.taken_over ?? launch.rootRun(threadId)?.taken_over === true,
     owner: (threadId) => linkedThreads.get(threadId)?.owner ?? store.threadOwner(threadId),
@@ -9145,6 +9205,30 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const rules = savedByKept(savedByOf(config.inboxRulesSavedBy), rulesOfConfig(config));
         const read = await mergedDecided(store, decidedQueryOf(url, projectFilterOf(url)), linked ? machines.decidedPeers() : [], rules);
         return json({ serverSession, ...read, rules });
+      }
+      // Review's items (inbox-looks.ts): what agents made that the person looks at, and "All look good".
+      if (path === "/api/inbox/looks") {
+        if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
+          return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
+        }
+        if (req.method === "POST") {
+          const body = await readBody(req);
+          if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+          if (!Array.isArray(body.good)) throw new InboxError("validation_error", "good: a list of message ids.", { field: "good" });
+          return json(allLookGood(store, body.good, setAsideDelayMs));
+        }
+        if (req.method !== "GET") return json({ error: "Use GET or POST." }, 405);
+        const mine = coordinatorOn() ? coordinators.list() : [];
+        const own = ownLooksRead(store, mine, setAsideDelayMs);
+        // A linked computer's read: this one's part as it is, joined there.
+        if (fromDeviceDoor.get(req)) return json({ serverSession, cursor: store.cursor(), ...own });
+        const linked = url.searchParams.get("machines") === "1";
+        const of = url.searchParams.get("coordinator");
+        const [far, others] = await Promise.all([linked ? readFarLooks(machines.decidedPeers()) : { parts: [], away: [] }, linked && of ? machines.farCoordinators.read() : []]);
+        const holder = of ? [...mine, ...others.flat()].find((c) => c.id === of) : null;
+        if (of && !holder) throw new InboxError("coordinator_not_found", `No coordinator ${of}.`);
+        const only = holder ? new Set(holder.managed.flatMap((m) => (m.released_at ? [] : [m.thread_id]))) : null;
+        return json({ serverSession, cursor: store.cursor(), items: joinLooks([own, ...far.parts], only, url.searchParams.get("good") === "1"), away: far.away });
       }
       if (path === "/api/inbox/projects" && req.method === "GET") return json({ serverSession, cursor: store.cursor(), projects: projectFolders() });
       // Settings → Activity: each thread's messages by hour over `from`..`to` (ISO times; the window sends its local
@@ -11211,6 +11295,18 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         return json(result);
       }
 
+      // Review's Looks good on one item, or its Undo (store `markLook`). With something left to merge, its agent is told after the Undo window.
+      const lookMatch = /^\/api\/inbox\/messages\/([A-Za-z0-9_]+)\/look$/.exec(path);
+      if (lookMatch) {
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const body = await readBody(req);
+        if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+        if (typeof body.good !== "boolean") throw new InboxError("validation_error", "good: must be a boolean.", { field: "good" });
+        const look = store.markLook(lookMatch[1]!, body.good);
+        if (look?.ship) scheduleAckSettle();
+        return json({ look });
+      }
+
       // An action item: the person's Done (with an optional note) or Can't do it
       // (with a reason). `staged: true` (the window; approval
       // "inbox-action-items-in-reply") puts it in the reply draft, sent with the
@@ -11583,13 +11679,19 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             if (!(tagKey && store.replyByKey(messageId, tagKey))) scheduled.checkReply(messageId, body.to);
             // With the pictures pasted into the answers it sends, whichever window sent it (answer-files.ts).
             const { attachments, uploads } = await replyAttachments(store, messageId, body, new Date().toISOString());
+            // Written to one subagent (inbox-subagents.md): it goes to its session, whose connection hands it over there.
+            const oneOf = typeof body.subagent === "string" && subagentsOn() ? subagents.who(store.message(messageId)?.thread_id ?? "", body.subagent) : null;
+            if (body.subagent !== undefined && !oneOf && !(tagKey && store.replyByKey(messageId, tagKey))) throw new InboxError("subagent_gone", "That subagent is not known here any more; nothing was sent. Write to its session instead.");
+            // In a thread of several sessions: it answers what the subagent's own session last wrote there, so it goes to that one.
+            const answersId = oneOf && !ownedBy(messageId, oneOf.session) ? (store.thread(store.message(messageId)!.thread_id)?.messages.findLast((one) => ownedBy(one.id, oneOf.session))?.id ?? messageId) : messageId;
             let goal: ReturnType<typeof coordinatorGoalReply> | undefined;
             let result: ReturnType<typeof store.sendReply>;
             try {
               if (body.goal !== undefined && !(tagKey && store.replyByKey(messageId, tagKey))) {
                 goal = coordinatorGoalReply(coordinators, store.message(messageId)?.thread_id, body.goal, body.words);
               }
-              result = store.sendReply(messageId, {
+              result = store.sendReply(answersId, {
+                ...(oneOf ? { for_subagent: { id: oneOf.id, name: oneOf.name } } : {}),
                 ...(attachments.length > 0 ? { attachments } : {}),
                 ...(to === undefined ? {} : { to }),
                 ...(to && asked && takesOver(store, asked.thread_id, asked, asked.to?.session, thereInThread(live, launch, asked.thread_id)) ? { took_over: true } : {}),
@@ -11786,6 +11888,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
         }
         return json(subagents.read(subagentsOf[1]!, url.searchParams.get("open"), url.searchParams.has("every")));
+      }
+      const subagentStop = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/subagents\/stop$/.exec(path);
+      if (subagentStop && subagentsOn()) {
+        if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const body = await readBody(req);
+        if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+        if (!subagents.stop(subagentStop[1]!, typeof body.key === "string" ? body.key : "")) return json({ error: "It is not at work any more, or cannot be stopped from here.", code: "not_stoppable" }, 409);
+        return json({ ok: true });
       }
       // A thread's canvas (inbox-canvas.ts): the window's read and save, and its answers to the server's drawing jobs.
       // Only while the canvas is on (Settings → Capabilities); off, every one is refused and nothing stored is touched.
@@ -12046,7 +12157,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         look: (sessions) => {
           const agent = coordinatorReads.list().agents.find((a) => sessions.includes(a.session) || a.continues?.some((id) => sessions.includes(id))) ?? null;
           const runs = agent?.live ? runsInNow()(agent.session, agent.host) : null;
-          return { agent: agent && { ...agent, ...(runs ? { runs_in: runs } : {}) }, owes: owesHere(sessions, []) };
+          return { agent: agent && { ...agent, ...(runs ? { runs_in: runs } : {}), ...withCloud(agent.session) }, owes: owesHere(sessions, []) };
         },
         // A coordinator there closes an agent here: every check is this Inbox's own, of its own threads.
         close: async (machine, body) => {
@@ -12191,7 +12302,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     for (const threadId of store.setAsideDue(0)) scheduleSetAside(threadId);
     // An ack a stop interrupted inside its Undo window.
     settleAcks();
-    if (store.acksPending() > 0) scheduleAckSettle();
+    if (store.acksPending() > 0 || store.looksPending()) scheduleAckSettle();
     // An action item's Done a stop interrupted inside its Undo window.
     settleActions();
     if (store.actionsPending() > 0) scheduleActionSettle();

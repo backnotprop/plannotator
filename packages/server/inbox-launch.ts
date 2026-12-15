@@ -136,8 +136,9 @@ import { boatNotLinked, checkStartInPair, composeStartIn, startInTakes, startsOn
 import { createStartPlaces, gitBranches, gitBranchThere, START_PLACES_WAIT_MS, startOfTarget, startPlaceRecord } from "./inbox-launch-places";
 import { runtime as gitRuntime } from "./git";
 import { createKeptAnswer, type KeptAnswer } from "./inbox-launch-kept-answer";
+import type { InboxCloudFacts, InboxStartIn, InboxStartInPlace, InboxStartPlace } from "@plannotator/core/inbox-types";
+import type { CloudFacts } from "./inbox-cloud-facts";
 import type { CoordinatorWorkerOffers } from "@plannotator/shared/inbox/coordinator-types";
-import type { InboxStartIn, InboxStartInPlace, InboxStartPlace } from "@plannotator/core/inbox-types";
 import type { ThreadAttachCommand } from "@plannotator/core/inbox-wire-models";
 
 /** A Super Thread reader's launch, kept in its launch folder until it is stopped (`startEphemeral`, `stopEphemeral`). */
@@ -414,6 +415,8 @@ export function createInboxLaunch(options: {
   onStart?: (threadId: string) => void;
   /** The argv that runs this Plannotator (the permission hook's command): the Inbox's own `selfCommand`. */
   selfCommand: readonly string[];
+  /** What passes by of the agents in the cloud (inbox-cloud-facts.ts). Absent: nothing is kept of it. */
+  facts?: Pick<CloudFacts, "conversation" | "turnEnded" | "of">;
   /** Runs the process of a launch with `boat` on the person's boat account (inbox-launch-boat.ts). Absent: none has it. */
   boat?: (launchDir: (id: string) => string) => LaunchBoat;
   /**
@@ -745,6 +748,7 @@ export function createInboxLaunch(options: {
     bridge: options.live,
     ...(options.t3BusyOf ? { t3BusyOf: options.t3BusyOf } : {}),
     steps: stepFeeds,
+    ...(options.facts ? { facts: options.facts } : {}),
     ...(options.codexLimits ? { codexLimits: options.codexLimits } : {}),
     ...(options.boat ? { boat: options.boat(launchDir) } : {}),
     sessionElsewhere: (session, launchId) => sessionElsewhere(session, launchId),
@@ -4096,16 +4100,31 @@ ${result.text}`);
      * line's Resume), which it did not start. `turn_error`: its `failed` line is a turn that ended in an error, not a
      * failed start (its session runs on).
      */
-    agents(): { boat?: { machine: string | null }; launch_id: string; session: string; thread_id: string; host: string; project_id: string; started_at: string; started: boolean; run: InboxRun["state"] | null; turn_error: boolean; scratch: string | null; scheduled: boolean; inner?: InboxLaunchInner; rex: boolean; t3: boolean; orca: boolean; adopted: boolean }[] {
+    agents(): { boat?: { machine: string | null }; context?: number; launch_id: string; session: string; thread_id: string; host: string; project_id: string; started_at: string; started: boolean; run: InboxRun["state"] | null; turn_error: boolean; scratch: string | null; scheduled: boolean; inner?: InboxLaunchInner; rex: boolean; t3: boolean; orca: boolean; adopted: boolean }[] {
       return inOnePass(() =>
         roots().flatMap((root) => {
           const launch = root.launch!;
           const session = inboxLaunchedSession(root);
           if (launch.deleted_at || !session || !hostOf(launch)) return [];
           const run = runOfRoot(root);
-          return [{ ...(launch.boat ? { boat: { machine: context.boat?.machineOf(launch.id) ?? null } } : {}), launch_id: launch.id, session, thread_id: root.thread_id, host: launch.agent, project_id: root.project_id, started_at: launch.started_at, started: !!launch.session_ref, run: run?.state ?? null, turn_error: run?.turn_error === true, scratch: launch.scratch ? basename(launch.folder) : null, scheduled: !!root.scheduled_run, ...(launch.inner ? { inner: launch.inner } : {}), rex: inboxLaunchRexUnstoppable(launch), t3: inboxLaunchInT3(launch), orca: inboxLaunchInOrca(launch), adopted: !!launch.adopted_session }];
+          const holds = launch.boat ? options.facts?.of(launch.id)?.conversation : null;
+          return [{ ...(launch.boat ? { boat: { machine: context.boat?.machineOf(launch.id) ?? null } } : {}), ...(holds?.window ? { context: Math.min(100, Math.round((holds.tokens / holds.window) * 100)) } : {}), launch_id: launch.id, session, thread_id: root.thread_id, host: launch.agent, project_id: root.project_id, started_at: launch.started_at, started: !!launch.session_ref, run: run?.state ?? null, turn_error: run?.turn_error === true, scratch: launch.scratch ? basename(launch.folder) : null, scheduled: !!root.scheduled_run, ...(launch.inner ? { inner: launch.inner } : {}), rex: inboxLaunchRexUnstoppable(launch), t3: inboxLaunchInT3(launch), orca: inboxLaunchInOrca(launch), adopted: !!launch.adopted_session }];
         }),
       );
+    },
+
+    /** What is known of a launched session without asking anyone (`InboxCloudFacts`); null: nothing. */
+    cloudOf(session: string): InboxCloudFacts | null {
+      const root = roots().find((m) => !m.launch!.deleted_at && inboxLaunchedSession(m) === session);
+      if (!root) return null;
+      const launch = root.launch!;
+      const host = hostOf(launch);
+      const machine = host?.cloudMachine?.(launch) ?? null;
+      // While it works, its work is of course still there.
+      const busy = host?.live(session, launch)?.busy === true;
+      const away = launch.boat ? (context.boat?.notHere?.(launch.id) ?? []).filter((where) => where !== "machine" || !busy) : [];
+      const facts: InboxCloudFacts = { ...options.facts?.of(launch.id), ...(machine ? { machine } : {}), ...(away.length > 0 ? { not_here: away } : {}) };
+      return Object.keys(facts).length > 0 ? facts : null;
     },
 
     claudeLaunchOf(session: string): string | null {

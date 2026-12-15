@@ -14,6 +14,7 @@ import { get, post } from '../api';
 import { InboxApiError } from '../apiError';
 import { inboxUrl, onLinkedMachines } from '../inboxUrl';
 import { coordinatorEvents } from './coordinatorEvents';
+import { tabsByCoordinator } from './coordinatorFiles';
 // Type only: the clear rules load with the presence (PresenceLines.tsx hands them in), never with the window.
 import type { clearedKey, withCleared } from '../../shared/inbox/coordinator-cleared';
 import type { CoordinatorTot } from '../../shared/inbox/coordinator-tot';
@@ -90,6 +91,7 @@ function publish(on: boolean, list: InboxCoordinator[]) {
   all = list.map((c) => replaceEqualDeep(held.get(c.id), c));
   const live = on ? all.filter((c) => !c.ended_at).map(withPick) : [];
   state = on ? { on: true, live, byChat: new Map(live.map((c) => [c.thread_id, c])), byId: new Map(live.map((c) => [c.id, c])) } : OFF;
+  for (const id of tabsByCoordinator.keys()) if (!state.byId.has(id)) tabsByCoordinator.delete(id);
   const next = coordinatorListIds(state.live);
   if (owned.size !== next.size || [...next].some((id) => !owned.has(id))) owned = next;
   for (const listener of listeners) listener();
