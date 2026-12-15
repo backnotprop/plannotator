@@ -664,7 +664,7 @@ function useCornerRoom(on: boolean, phone: boolean): CornerRoom {
       if (foot && !foot.hidden) {
         const f = foot.getBoundingClientRect();
         const pad = parseFloat(getComputedStyle(foot).paddingLeft) || (phone ? 12 : 30);
-        const rrow = foot.querySelector<HTMLElement>('.ib-rbox .ib-rrow');
+        const rrow = foot.querySelector<HTMLElement>('.ib-rbox:not([hidden]) .ib-rrow');
         const footrow = foot.querySelector<HTMLElement>('.ib-footrow');
         const line = (rrow ?? footrow)?.getBoundingClientRect();
         const cy = line ? line.top + line.height / 2 : f.top + f.height / 2;

@@ -759,6 +759,11 @@ export interface ReplyBoxProps<Scope extends ReplyMentionsScope = ReplyMentionsS
   errorLine: ReactNode;
   /** The host's own in the row, after the middle cell (ReplyRow.tsx `aside`). Absent: nothing. */
   aside?: ReactNode;
+  /**
+   * Off the screen while its Send is on its way: the box stays in the page, hidden, so its field keeps what only it
+   * knows (the agents its `@` tags name, undo, the caret) for a Send that does not go.
+   */
+  away?: boolean;
   // New in ui.
   /** What the box draws from the host. Absent: none of them (ui's own marks). */
   parts?: ReplyBoxParts<Scope>;
