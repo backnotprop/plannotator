@@ -24,7 +24,7 @@
  */
 
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from './inbox-test';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { scratchProject } from '../../scripts/inbox-sim';
@@ -71,6 +71,8 @@ function machine(name: string): Machine {
   chmodSync(join(bin, 'tailscale'), 0o755);
   writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxVoice: { on: true } }));
   markTourDecided(dataDir);
+  const forge = join(root, 'forge.json');
+  writeFileSync(forge, JSON.stringify({ 'backnotprop/plannotator#42': { state: 'merged', base: 'main' } }));
   return {
     name,
     root,
@@ -81,6 +83,7 @@ function machine(name: string): Machine {
       PATH: `${bin}:/usr/bin:/bin`,
       HOME: root,
       PLANNOTATOR_DATA_DIR: dataDir,
+      PLANNOTATOR_TEST_FORGE_STATES: forge,
       PLANNOTATOR_TEST_SANDBOX: root,
       PLANNOTATOR_BROWSER: NO_BROWSER,
       NO_BROWSER,
@@ -815,6 +818,142 @@ for (const phone of [false, true]) {
       await pane.getByRole('button', { name: 'Back to where you were' }).click({ timeout: 8_000 });
       await expect(link).toBeInViewport();
       await expect(link).toBeFocused();
+    } finally {
+      await view.close();
+      await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, owner);
+    }
+  });
+}
+
+test('a linked coordinator shows the comments on a message together and opens the original from the reply arrow', async ({ browser }) => {
+  const project = scratchProject(join(laptop.root, 'src'), 'berth-notes');
+  const write = (body: string, to?: string) => say('ses-berth', 'Berth notes', body, to, laptop, project);
+  const parts = ['Tide table', 'Crew list', 'Pilot schedule', 'Dock map', 'Arrival time', 'Vessel name'];
+  const thread = await write(parts.join('\n\n'));
+  const made = await pressOn('/api/inbox/coordinators', { thread_id: thread, name: 'Berth notes' });
+  const view = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+  try {
+    const ids = parts.map((_, i) => `berth-note-${i}`);
+    for (const [i, originalText] of parts.entries()) {
+      await pressOn(`/api/inbox/messages/${thread}/annotations`, { annotation: {
+        id: ids[i], type: 'COMMENT', blockId: 'block-' + i, startOffset: 0, endOffset: originalText.length, originalText,
+        text: i === 0 ? 'Which edition did you use?' : 'Check this with the port office.', createdA: Date.now(),
+      } });
+    }
+    const { reply } = await pressOn(`/api/inbox/messages/${thread}/reply`, {
+      words: '', feedback: '# Feedback on your messages\n\nNotes for the port office.', annotation_ids: ids, idempotency_key: 'berth-feedback',
+    });
+    await write('I have the list.', thread);
+    await write('I used the December edition.', reply.id);
+    await view.goto(`${studio.url}#thread=${thread}`);
+    const pane = view.locator(`[data-co-chat][data-thread-id="${thread}"]`);
+    const row = pane.locator(`[data-message-article="${reply.id}"]`);
+    const summary = row.locator('.ib-co-person > summary');
+    await expect(summary).toBeVisible();
+    await expect(summary).toContainText('6 comments');
+    await expect(summary).toHaveAccessibleName(/Which edition/);
+    await expect(row.locator('[data-sent-row]').first()).toBeHidden();
+    await pane.locator(`[data-sent-quote="${reply.id}"]`).tap();
+    await expect(row.locator('[data-sent-row]').first()).toBeVisible();
+    await expect(row.locator('[data-sent-row]').first()).toContainText('Tide table');
+  } finally {
+    await view.close();
+    await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {});
+  }
+});
+
+for (const phone of [false, true]) {
+  test('goal tab follows its source across computers ' + (phone ? 'on phone' : 'beside chat'), async ({ browser }) => {
+    const [owner, reader] = phone ? [studio, laptop] : [laptop, studio];
+    const session = 'ses-goals-' + owner.name;
+    const project = scratchProject(join(owner.root, 'src'), 'harbor-goals');
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...args], {
+      cwd: project, env: { ...owner.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+    });
+    git('remote', 'add', 'origin', 'https://github.com/backnotprop/plannotator.git');
+    git('checkout', '-qb', 'base');
+    git('commit', '-qm', 'Start', '--allow-empty');
+    git('checkout', '-qb', 'date');
+    git('commit', '-qm', 'Move date', '--allow-empty');
+    git('checkout', '-q', 'base');
+    git('merge', '-q', '--no-ff', '-m', 'Merge pull request #42 from example/date', 'date');
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    git('tag', 'v1.2.0');
+    const write = (body: string, to?: string) => say(session, 'Release notes', body, to, owner, project);
+    const thread = await write('I have the first draft ready.');
+    const made = await pressOn('/api/inbox/coordinators', { thread_id: thread, name: 'Release notes' }, owner);
+    const view = await browser.newPage({
+      viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+      isMobile: phone, hasTouch: phone, reducedMotion: 'reduce',
+    });
+    try {
+      const words = 'Could you move the date next to the title and check the links?';
+      await pressOn(`/api/inbox/messages/${thread}/reply`, { words, idempotency_key: 'notes-date' }, owner);
+      const messages = async () => (await read<{ thread: { messages: { id: string; body: string }[] } }>(owner, `/api/inbox/threads/${thread}`)).thread.messages;
+      const from = (await messages()).find(m => m.body.startsWith(words))!.id;
+      await write('The build is green.', thread);
+      const sample = await browser.newPage({ viewport: { width: 440, height: 108 } });
+      for (const after of [false, true]) {
+        await sample.setContent(`<style>body{font:16px system-ui;color:#222;padding:16px}strong{font-size:23px}time{display:${after ? 'inline' : 'block'};color:#666}</style>
+          <strong>Release notes</strong> <time>December 15</time>`);
+        await sample.screenshot({ path: join(project, after ? 'after.png' : 'before.png') });
+      }
+      await sample.close();
+      await write('The date now appears beside the title.\n\n![Old](before.png)\n\n![New](after.png)', from);
+      const proof = (await messages()).find(m => m.body.startsWith('The date now appears'))!.id;
+      for (const [key, name] of [['date', 'Date beside the title'], ['links', 'Check the links']]) {
+        const response = await fetch(`${base(owner)}/api/inbox/coordinator`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ by: { host: 'claude-code', session }, verb: 'ask', key, from, name, state: key === 'date' ? 'complete' : 'open' }) });
+        expect(response.status, await response.text()).toBe(200);
+      }
+      const worker = await say('ses-date-' + owner.name, 'Date layout', 'The date is in place.', undefined, owner, project);
+      const adopted = cli(owner, 'coordinator', 'adopt', worker, '--session', session);
+      expect(adopted.status, adopted.err).toBe(0);
+      await pressOn(`/api/inbox/threads/${worker}/pulls`, { add: ['backnotprop/plannotator#42'] }, owner);
+      await view.goto(`${reader.url}#thread=${thread}`);
+      const chat = view.locator(`[data-co-chat][data-thread-id="${thread}"]`);
+      if (phone) await chat.locator('[data-co-phone-toggle]').click({ timeout: 30_000 });
+      await view.locator('[data-co-ask="date"]').click({ timeout: 30_000 });
+      const goal = view.locator('[data-goal="date"]');
+      await expect(goal).toContainText(words);
+      await view.screenshot({ path: join(shots, `uncurated-${owner.name}.png`) });
+      const finished = cli(owner, 'coordinator', 'ask', 'date', '--state', 'complete', '--result', 'The date and title share one line.',
+        '--show', `${proof}/1,${proof}/2`, '--thread', worker, '--session', session);
+      expect(finished.status, finished.err).toBe(0);
+      await expect(goal).toContainText('The date now appears');
+      await expect(goal).not.toContainText('The build is green.');
+      await expect(goal).toContainText('The date and title share one line.', { timeout: 30_000 });
+      const comparison = goal.locator('.ib-goal-compare img');
+      if (phone) {
+        await goal.getByRole('button', { name: 'Before', exact: true }).click();
+        await expect(comparison.first()).toBeVisible();
+        await goal.getByRole('button', { name: 'After', exact: true }).click();
+        await expect(comparison.first()).toBeHidden();
+      }
+      await expect.poll(() => comparison.last().evaluate(i => (i as HTMLImageElement).naturalWidth)).toBe(440);
+      if (!phone) await expect(chat).toBeVisible();
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await view.emulateMedia({ colorScheme });
+        await view.screenshot({ path: join(shots, `goal-${phone ? 'phone' : 'desktop'}-${colorScheme}.png`) });
+      }
+      await expect(goal.locator('.ib-goal-release')).toContainText('v1.2.0', { timeout: 30_000 });
+      const followup = 'The date is too close to the title.';
+      await goal.getByRole('textbox', { name: 'Reply about this goal' }).fill(followup);
+      await goal.getByRole('button', { name: 'Reply and reopen' }).click();
+      await expect(goal.locator('.ib-goal-state')).toHaveText('Open', { timeout: 30_000 });
+      await expect(goal.locator('.ib-goal-turn').filter({ hasText: followup })).toHaveCount(1);
+      const sent = (await messages()).filter(m => m.body.includes(followup));
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toMatchObject({ goal_key: 'date', quote: { of: from } });
+      expect(sent[0]!.body).toContain('Goal date');
+      await view.screenshot({ path: join(shots, `reopened-${owner.name}.png`) });
+      await goal.locator(`[data-goal-source="${from}"]`).click();
+      await expect(chat.locator(`[data-message-article="${from}"]`)).toBeFocused();
+      if (phone) await expect(goal).toBeHidden();
+      else await expect(goal).toBeVisible();
+    } catch (error) {
+      await view.screenshot({ path: join(shots, `failure-${owner.name}.png`) }).catch(() => {});
+      throw error;
     } finally {
       await view.close();
       await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, owner);

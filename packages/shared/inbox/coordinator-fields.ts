@@ -7,7 +7,7 @@
  * person writes (instructions, settings) is refused past its cap, so none of their words is lost unseen; what the
  * coordinator writes (status lines, summary, activity) is cut at its cap.
  */
-import type { InboxCoordinator, InboxCoordinatorActivityKind, InboxCoordinatorSettings } from "./coordinator-types";
+import type { CoordinatorLinkedProject, InboxCoordinator, InboxCoordinatorActivityKind, InboxCoordinatorSettings } from "./coordinator-types";
 
 export { COORDINATOR_HELP_AGENTS, COORDINATOR_START_AGENTS, COORDINATOR_WHEN_OFFERED, coordinatorStartAgents, coordinatorStartsWithNow, isCoordinatorStartAgent } from "./coordinator-agents";
 
@@ -153,7 +153,7 @@ export function settingsPatchOf(input: unknown): Partial<InboxCoordinatorSetting
   const raw = input as Record<string, unknown>;
   const patch: Partial<InboxCoordinatorSettings> = {};
   for (const key of Object.keys(raw)) {
-    if (!(key in COORDINATOR_DEFAULT_SETTINGS) && !RETIRED_SETTINGS.has(key)) return { field: key, message: `settings: no field ${JSON.stringify(cut(key, 40))}.` };
+    if (!isSettingsKey(key) && !RETIRED_SETTINGS.has(key)) return { field: key, message: `settings: no field ${JSON.stringify(cut(key, 40))}.` };
   }
   if ("starts_with" in raw) {
     const agent = raw.starts_with;
@@ -172,8 +172,39 @@ export function settingsPatchOf(input: unknown): Partial<InboxCoordinatorSetting
     if (!ids) return { field: "opens", message: `opens: up to ${COORDINATOR_CAPS.looks_after} project ids.` };
     patch.opens = ids;
   }
+  if ("linked" in raw) {
+    const linked = linkedProjectsOf(raw.linked);
+    if (!linked) return { field: "linked", message: `linked: up to ${COORDINATOR_CAPS.looks_after} linked computers' projects, each { machine, project, name, computer }.` };
+    patch.linked = linked;
+  }
   return patch;
 }
+
+/** `linked` has no default: a record without one ticks none. */
+const isSettingsKey = (key: string) => key in COORDINATOR_DEFAULT_SETTINGS || key === "linked";
+
+const MACHINE_ID = /^ibx_[0-9A-HJKMNP-TV-Z]{26}$/;
+/** Linked computers' projects, cleaned, each once; null when one is not one or there are too many. */
+function linkedProjectsOf(value: unknown): CoordinatorLinkedProject[] | null {
+  if (!Array.isArray(value) || value.length > COORDINATOR_CAPS.looks_after) return null;
+  const linked: CoordinatorLinkedProject[] = [];
+  for (const entry of value as (Partial<CoordinatorLinkedProject> | null)[]) {
+    const machine = entry?.machine;
+    const [project] = projectIdsOf([entry?.project]) ?? [];
+    if (typeof machine !== "string" || !MACHINE_ID.test(machine) || !project) return null;
+    const name = cleanLine(entry?.name, COORDINATOR_CAPS.project) ?? project;
+    const computer = cleanLine(entry?.computer, COORDINATOR_CAPS.project) ?? "a linked computer";
+    if (!linked.some((one) => one.machine === machine && one.project === project)) linked.push({ machine, project, name, computer });
+  }
+  return linked;
+}
+
+/** The linked computers' projects that limit it: none while it looks after every project. */
+export const coordinatorLinked = (settings: Pick<InboxCoordinatorSettings, "looks_after" | "linked">): readonly CoordinatorLinkedProject[] =>
+  settings.looks_after === "all" ? [] : (settings.linked ?? []);
+
+/** One of them in words: "ledger on Mac mini". */
+export const linkedProjectName = (one: CoordinatorLinkedProject): string => `${one.name} on ${one.computer}`;
 
 /** Project ids, cleaned, each once; null when one is not an id or there are too many. */
 function projectIdsOf(value: unknown): string[] | null {
@@ -204,7 +235,7 @@ export function settingsOf(value: unknown): InboxCoordinatorSettings {
   const unknown: Record<string, unknown> = {};
   for (const [key, field] of Object.entries(value as Record<string, unknown>)) {
     if (RETIRED_SETTINGS.has(key)) continue;
-    if (!(key in COORDINATOR_DEFAULT_SETTINGS)) unknown[key] = field;
+    if (!isSettingsKey(key)) unknown[key] = field;
     else {
       const patch = settingsPatchOf({ [key]: field });
       if (!isFieldRefusal(patch)) Object.assign(settings, patch);

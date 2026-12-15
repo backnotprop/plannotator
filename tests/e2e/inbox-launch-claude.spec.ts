@@ -405,7 +405,7 @@ test('the journey: To rows, the To sentence, the folder menu; Send writes the th
   await expect(p.locator('[data-run="starting"]')).toBeVisible();
 
   // 06: the session takes the turn. The first minute counts seconds beside the action.
-  await expect(p.locator('[data-work-strip] .ib-work-meta')).toHaveText(/^\d+ s(?: · .+)?$/, { timeout: 20_000 });
+  await expect(p.locator('[data-work-strip] .ib-work-meta')).toHaveText(/^\d+ s$/, { timeout: 20_000 });
   await expect(p.locator('[data-work-strip] [data-run-stop]')).toBeVisible();
   await expect(page.locator(`[data-thread-id="${threadId}"] [data-count-words="Working"]`)).toBeVisible();
   await shot(page, '06-working');
@@ -842,6 +842,22 @@ test('a turn that ends in an API error: one note with Claude Code\'s own words, 
     await expect(p.locator('[data-run]')).toHaveCount(0);
     await expect(errorNotes).toHaveCount(1);
     expect((await agentBodies()).filter((body) => body.startsWith("Claude Code's turn ended with an error:"))).toHaveLength(1);
+  } finally {
+    fake.configure({ apiError: null, workMs: 800 });
+  }
+});
+
+test("a turn that stopped on the plan's usage limit: where a reset is used, beside Try again", async () => {
+  const { page, fake } = world;
+  fake.configure({ startDelayMs: 0, hold: false, workMs: 300, apiError: { error: 'rate_limit', text: "You've hit your session limit · resets 7:27pm" } });
+  try {
+    await page.goto(world.url);
+    await openThread(page, await launchFrom(page, 'Write the changelog for the sync worker.'));
+    const line = pane(page).locator('[data-run="failed"]');
+    await expect(line.locator('[data-claude-reset]')).toContainText('If you have a limit reset, use it on claude.ai.', { timeout: 30_000 });
+    await expect(line.locator('[data-claude-reset] a')).toHaveAttribute('href', 'https://claude.ai/settings/usage');
+    await expect(line.locator('[data-run-retry]')).toBeVisible();
+    await shot(page, '17-claude-limit');
   } finally {
     fake.configure({ apiError: null, workMs: 800 });
   }

@@ -60,7 +60,7 @@ export function superWatchWords(input: SuperWatchWordsInput): string {
     `${where} You run on the person's computer with their own tools and sign-ins (gh, aws, kubectl, their files, anything installed there).`,
     ...appTools,
     "",
-    `Your notes: ${input.notes}${input.linked ? " (CLAUDE.md beside it is the same file)" : ""}. Read them first. If they hold nothing yet, you have not looked before: look, learn what normal looks like, write it down, and post only what is clearly wrong now. Keep them short and current: what you check, what normal looks like, what you already posted.`,
+    `Your notes: ${input.notes}${input.linked ? " (CLAUDE.md beside it is a link to it: write only AGENTS.md)" : ""}. Read them first. If they hold nothing yet, you have not looked before: look, learn what normal looks like, write it down, and post only what is clearly wrong now. Keep them short and current: what you check, what normal looks like, what you already posted.`,
     "",
     "Post only what is new or strange since your notes. For each finding, run:",
     `plannotator inbox bring ${input.run} --why "<why it matters, in one or two lines>" --summary "<what you saw>"`,

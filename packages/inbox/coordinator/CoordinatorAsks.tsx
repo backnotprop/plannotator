@@ -3,6 +3,7 @@ import { TooltipProvider, TOOLTIP_SKIP_DELAY_MS } from '@plannotator/ui/componen
 import { StepIcon } from '@plannotator/ui/components/space/icons';
 import type { InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
 import { gridStretch } from '../../shared/inbox/grid';
+import { plural } from '../format';
 import { relativeTime, relativeWords, useRelativeClock } from '../relativeTime';
 import { placeOf } from '../agents/places';
 import { HostMark, Icon } from '../icons';
@@ -23,7 +24,7 @@ interface Props {
   asks: readonly InboxCoordinatorAsk[];
   threads: CoordinatorLines['byId'];
   links: AskLinks;
-  onJump: (message: string) => void;
+  onJump: (message: string, key: string) => void;
   jumpToAsks?: React.Ref<() => void>;
 }
 
@@ -75,6 +76,7 @@ const AskRow = memo(function AskRow({ coordinator, ask, threads, links, activity
           <StepIcon status={icons[ask.state]} />
           <span className="ib-co-askrow-name" dir="auto">{ask.name}</span>
           <span className="ib-sr">{`, ${labels[ask.state]}`}{names ? `, ${names}` : ''}</span>
+          {!!ask.result?.media.length && <span className="ib-goal-photo"><Icon name="photo" size={14} /><span className="ib-sr">With pictures</span></span>}
           {activity?.stuck && <span className="ib-co-ask-stuck"><span className="ib-sr">All workers </span>Stuck</span>}
           <span className="ib-co-agent">{host && <HostMark host={host} place={placeOf(workers[0]?.thread.agent)} />}</span>
           {activity?.at && <time data-co-moved="" dateTime={activity.at} aria-label={age || undefined}>{relativeTime(activity.at, now)}</time>}
@@ -87,16 +89,24 @@ const AskRow = memo(function AskRow({ coordinator, ask, threads, links, activity
 
 const keyOf = (ask: InboxCoordinatorAsk) => ask.key;
 
+/** "80 of 112": the goals done, of all of them (the person, 2026-12-15: "it might just say 80 out of 112"). */
+export function GoalsDone({ asks }: { asks: readonly InboxCoordinatorAsk[] }) {
+  return <span className="ib-co-n">{asks.filter((ask) => ask.state === 'complete').length} of {asks.length}<span className="ib-sr"> done</span></span>;
+}
+
 /**
  * What is unfinished on top (open and in progress alike), what is done under it, each newest first by when the person
  * asked (the person, 2026-12-15: "the primary sort is, is it done yet or is it still open? Open at the top"), so an ask
- * that finishes moves down to its place among the done ones. These are links to chat, never task toggles. Each reads as a worker row
+ * that finishes moves down to its place among the done ones. Each opens a goal tab. Each reads as a worker row
  * above it: one line cut with an ellipsis, its icon and no state word; the heading as Working's, folding on a press as Done does, but open at first: these are the person's own requests.
  */
 export function CoordinatorAsks({ jumpToAsks, coordinator, asks, threads, links, onJump }: Props) {
   const [selected, select] = useState<InboxCoordinatorAsk | null>(null);
   const [open, setOpen] = useState(true);
   const [onlyStuck, setOnlyStuck] = useState(false);
+  const [query, setQuery] = useState('');
+  const [pictures, setPictures] = useState(false);
+  const [doneOnly, setDoneOnly] = useState(false);
   const heading = useRef<HTMLButtonElement>(null);
   useImperativeHandle(jumpToAsks, () => () => {
     setOpen(true);
@@ -115,10 +125,14 @@ export function CoordinatorAsks({ jumpToAsks, coordinator, asks, threads, links,
   }, [asks]);
   const activity = useMemo(() => new Map(asks.map(ask => [ask.key, workerActivity(ask, threads)])), [asks, threads]);
   const stuck = useMemo(() => listed.filter(ask => activity.get(ask.key)?.stuck), [listed, activity]);
+  const filtered = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    return (onlyStuck ? stuck : listed).filter(a => (!pictures || a.result?.media.length) && (!doneOnly || a.state === 'complete') && a.name.toLowerCase().includes(term));
+  }, [onlyStuck, stuck, listed, doneOnly, pictures, query]);
   // The same function for every row and draw, so a change of one ask draws that row alone.
   const jump = useRef(onJump);
   useEffect(() => { jump.current = onJump; }, [onJump]);
-  const press = useCallback((ask: InboxCoordinatorAsk) => { select(ask); jump.current(ask.message_id); }, []);
+  const press = useCallback((ask: InboxCoordinatorAsk) => { select(ask); jump.current(ask.message_id, ask.key); }, []);
   useEffect(() => {
     if (!selected) return;
     const timer = setTimeout(() => select(null), 1800);
@@ -129,22 +143,30 @@ export function CoordinatorAsks({ jumpToAsks, coordinator, asks, threads, links,
     <section className="ib-co-asks" aria-label="Goals">
       <h3 className="ib-co-gh">
         <button ref={heading} type="button" className="ib-co-fold" aria-expanded={open} onClick={() => setOpen(!open)}>
-          Goals <span className="ib-co-n">{asks.length}</span>
+          Goals <GoalsDone asks={asks} />
           <span className="ib-co-fold-ic" aria-hidden="true"><Icon name={open ? 'chevD' : 'chevR'} size={12} /></span>
         </button>
         {(onlyStuck || stuck.length > 0) && (
           <button type="button" className="ib-co-btn ib-co-quiet" aria-pressed={onlyStuck} data-co-stuck-asks=""
-            onClick={() => { setOnlyStuck(!onlyStuck); setOpen(true); }}>
+            aria-label={`All workers stuck, ${plural(stuck.length, 'goal')}`}
+            onClick={() => { setDoneOnly(false); setOnlyStuck(!onlyStuck); setOpen(true); }}>
             All workers stuck <span className="ib-co-n">{stuck.length}</span>
           </button>
         )}
       </h3>
-      {open && onlyStuck && !stuck.length && <p className="ib-co-empty">No goals have all workers stuck.</p>}
+      {open && (asks.length > 10 || query || doneOnly || pictures) && <div className="ib-goal-find">
+        <input type="search" aria-label="Find goals" placeholder="Find goals" value={query} onChange={e => setQuery(e.target.value)} />
+        <button type="button" className="ib-co-btn ib-co-quiet" aria-pressed={doneOnly}
+          onClick={() => { setOnlyStuck(false); setDoneOnly(!doneOnly); }}>Done</button>
+        {(pictures || asks.some(ask => ask.result?.media.length)) && <button type="button" className="ib-co-btn ib-co-quiet" aria-pressed={pictures}
+          onClick={() => setPictures(!pictures)}>Pictures</button>}
+      </div>}
+      {open && !filtered.length && <p className="ib-co-empty">{onlyStuck && !stuck.length ? 'No goals have all workers stuck.' : 'No matching goals.'}</p>}
       {/* The window's tooltips close as the pointer leaves the row; these stay while it is on them, so long details scroll. */}
       <TooltipProvider delayDuration={TIP_DELAY_MS} skipDelayDuration={TOOLTIP_SKIP_DELAY_MS}>
         {open && (
           <ul>
-            <VisibleRows items={onlyStuck ? stuck : listed} idOf={keyOf} listed={links.asksListed}>
+            <VisibleRows items={filtered} idOf={keyOf} listed={links.asksListed}>
               {(ask, place) => <AskRow coordinator={coordinator} ask={ask} activity={activity.get(ask.key) ?? null} threads={threads} links={links} selected={selected?.key === ask.key} onPress={press} place={place} />}
             </VisibleRows>
           </ul>

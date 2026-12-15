@@ -152,6 +152,7 @@ packages/inbox/replyBoxTyping.test.tsx
 packages/inbox/paneFailureKeepsReply.test.tsx
 packages/inbox/replyFootPhone.test.tsx
 packages/inbox/sendAlwaysEnds.test.tsx
+packages/inbox/replyDuringSend.test.tsx
 packages/inbox/replyDraftNeverLost.test.tsx
 packages/inbox/replyBoxSharedLines.test.tsx
 packages/inbox/farReplyDrafts.test.tsx
@@ -1312,3 +1313,4 @@ packages/ui/components/CodeFilePopout.lineWidgets.test.tsx
 packages/ui/components/html-viewer/HtmlViewer.markers.test.tsx
 packages/inbox/runLineSteps.test.tsx
 packages/inbox/subagents.test.tsx
+packages/inbox/liveAgainWins.test.tsx

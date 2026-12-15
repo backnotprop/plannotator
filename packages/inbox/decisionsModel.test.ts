@@ -114,7 +114,7 @@ describe('the queue', () => {
     expect(groupHalfAnswered(q, groupKeyOf(A1))).toBe(true);
     expect(groupReady(q, groupKeyOf(B1))).toBe(true);
     expect(previousId(q, A1.id)).toBe(B1.id);
-    expect(headLine({ ...q, current: A1.id })).toBe('3 of 3 · 1 agent waiting');
+    expect(headLine({ ...q, current: A1.id })).toBe('3 of 3');
   });
 
   test('two sessions of one agent get chips that read apart: the later ones say "another session"', () => {

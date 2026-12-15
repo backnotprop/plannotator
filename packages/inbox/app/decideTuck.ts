@@ -23,7 +23,7 @@ export interface DecideTuckDeps {
  * "N files in this message"), on an attached file, or on a named file.
  */
 export function tuckDecide(deps: DecideTuckDeps, threadId: string, fileId?: string | (FileRef & { messageId: string }), question?: { messageId: string; key?: string }): void {
-  deps.setDecide((current) => (current ? { ...current, tucked: true, file: fileId !== undefined } : current));
+  deps.setDecide((current) => (current ? { ...current, ...(current.globalQueue && { thread: threadId }), tucked: true, file: fileId !== undefined } : current));
   if (question && !fileId) {
     // A card's "Open the thread": the dialog closes into its pill and the thread (already behind it) lands on that
     // question, its prompt focused. With no question key it lands on the message, as a link to it (`&msg=`) does:

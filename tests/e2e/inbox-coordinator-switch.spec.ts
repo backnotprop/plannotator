@@ -311,7 +311,7 @@ test('the coordinator can quiet a worker after a switch and the question it brou
   await expect(panel.locator(`[data-co-group-of="needs_you"] [data-co-row="${worker}"]`)).toHaveCount(1);
   await mode.locator('[data-decision-send]').click();
   await expect.poll(question).toMatchObject({ state: 'sent', answer: { selected: ['Build 42'] } });
-  await mode.locator('[data-decision-back]').click();
+  await expect(mode).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(chat));
   await panel.locator('[data-co-group-of="quiet"] button').click();
   await expect(panel.locator(`[data-co-row="${worker}"]`)).toBeVisible();

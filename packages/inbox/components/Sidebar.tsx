@@ -113,6 +113,7 @@ export interface SidebarProps {
   onAddMachine?: () => void;
   /** Rows waiting on the person, all projects. */
   inboxCount: number;
+  onDecide?: (opener: HTMLElement) => void;
   /** The Inbox for code review only (reviewOnly.ts): only what review needs is drawn; the Inbox row while `inboxCount` says something waits. */
   reviewOnly?: boolean;
   projects: readonly ProjectFolder[];
@@ -537,6 +538,7 @@ export function Sidebar(props: SidebarProps) {
         return (
           <>
       {/* On the list it shows, Inbox refreshes it: ↻ on hover with "Refresh", one turn on a click. */}
+      <div className="ib-inbox-entry">
       <Tip content="Refresh" when={() => inboxRefreshes}>
         <button
           ref={inboxRef}
@@ -554,9 +556,17 @@ export function Sidebar(props: SidebarProps) {
             <Icon key={spinOf(null) ?? 'rest'} name="refresh" className="ib-ic-refresh" />
           </span>
           Inbox
-          {!firstRun && props.inboxCount > 0 && <span className="ib-n">{formatCount(props.inboxCount)}</span>}
+          {!firstRun && !props.onDecide && props.inboxCount > 0 && <span className="ib-n">{formatCount(props.inboxCount)}</span>}
         </button>
       </Tip>
+      {!firstRun && props.onDecide && props.inboxCount > 0 && (
+        <button type="button" className="ib-queue-count" data-decide-nav="" aria-haspopup="dialog"
+          aria-label={`Open ${props.inboxCount} ${props.inboxCount === 1 ? 'decision' : 'decisions'}`}
+          onClick={event => { setOpenMobile(false); props.onDecide?.(event.currentTarget); }}>
+          {formatCount(props.inboxCount)}
+        </button>
+      )}
+      </div>
       <span id={refreshHintId} hidden>
         Refresh the list
       </span>

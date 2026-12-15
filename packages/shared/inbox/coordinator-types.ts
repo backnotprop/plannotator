@@ -106,6 +106,28 @@ export interface InboxCoordinatorCleared {
   at: string;
 }
 
+/** A project on a linked computer, ticked in "Looks after": that computer's id for it, with both names as they were then. */
+export interface CoordinatorLinkedProject {
+  machine: string;
+  project: string;
+  name: string;
+  computer: string;
+}
+
+/** The computers "Looks after" lists: the coordinator's own first, then the ones linked to it, as it reads them now. */
+export interface CoordinatorComputersWire {
+  computers: {
+    machine: string;
+    name: string;
+    /** The window's own computer. */
+    self?: true;
+    /** It cannot be reached, or is too old to say: its projects are not known now. */
+    away?: true;
+    home: string | null;
+    projects: { id: string; name: string; root: string }[];
+  }[];
+}
+
 /** How a coordinator runs: the person's, from its page. */
 export interface InboxCoordinatorSettings {
   /** The agent it starts new threads with (an agent host id such as `claude-code`); null: the Inbox's own choice. */
@@ -114,6 +136,8 @@ export interface InboxCoordinatorSettings {
   looks_after: "all" | string[];
   /** With `looks_after: "all"`: the projects ticked too, whose files it opens (`coordinatorOpens`). A list of projects opens them all. */
   opens: string[];
+  /** With a list of projects: the ones ticked on linked computers too. It starts agents there, and opens none of their files. Kept while it looks after every project. */
+  linked?: CoordinatorLinkedProject[];
 }
 
 /** `flagged`: an older build's, still in the log. */
@@ -141,6 +165,8 @@ export interface InboxCoordinatorAsk {
    * coordinator with `asks <key>`. Absent: none, or an older linked computer.
    */
   details_at?: string;
+  /** The last completion. Sent attachment ids, in before/after order. */
+  result?: { text: string; media: string[] };
 }
 
 /** What the person wants, what was decided and what is left, as the coordinator last wrote it. */
@@ -239,7 +265,7 @@ export interface InboxCoordinator {
   /** The reminders it set (`remind`), oldest first; one is gone once it fires or is forgotten. */
   reminders?: InboxCoordinatorReminder[];
   /** When the Inbox's watch last woke it with a note or a digest, and when the last digest went (over a restart, the pace holds and a digest says since when); `reports_from`: an agent's words up to then are no report to tell (written before the watch told reports). */
-  watched?: { wake_at?: string; digest_at?: string; reports_from?: string; /** The end of the last asks window a note named messages from: none before it is named again. */ asks_to?: string; woke?: CoordinatorWoke | null; streak?: CoordinatorWakeStreak | null };
+  watched?: { wake_at?: string; digest_at?: string; reports_from?: string; /** The end of the last asks window a note named messages from: none before it is named again. */ asks_to?: string; /** The pace of its batches (coordinator-batch.ts): full ones in a row, and how often the gap was broken lately. */ pace?: { full: number; early: number }; woke?: CoordinatorWoke | null; streak?: CoordinatorWakeStreak | null };
 }
 
 /** Events a reminder or a `wait` can be for (coordinator-events.ts). */
@@ -254,6 +280,8 @@ export interface InboxCoordinatorReminder {
   kind: "at" | "event" | "quiet";
   at?: string | null;
   thread_id?: string | null;
+  /** `event` for several threads (the first is `thread_id`): fires once, when all of them have come to `on`. */
+  threads?: string[];
   on?: CoordinatorEvent | null;
   quiet_ms?: number | null;
   note: string | null;

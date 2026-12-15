@@ -5,6 +5,7 @@ import type { MachinePlace } from './machinePlaces';
 import { Icon } from '../icons';
 import { shortTime } from '../format';
 import { rowTimeIso } from '../rowDelivery';
+import { SimilarName, similarNames, type NameParts } from '../similarNames';
 import { titleOf } from '../components/rowParts';
 import { useAskLinks, useLinkRow, type AskLinks } from './askLinks';
 import { CoordinatorAsks } from './CoordinatorAsks';
@@ -50,7 +51,7 @@ function useWaitingLine(row: CoordinatorLine['row']): string | null {
   return row.waiting_on ? inboxWaitingWords(row.waiting_on, now).long : null;
 }
 
-const Row = memo(function Row({ line, onOpen, history, peekOpen, onPeek, asks, links, place }: { line: CoordinatorLine; onOpen: (thread: string) => void; asks: readonly string[]; links: AskLinks; place: RowPlace } & PeekProps) {
+const Row = memo(function Row({ line, parts, onOpen, history, peekOpen, onPeek, asks, links, place }: { line: CoordinatorLine; parts?: NameParts; onOpen: (thread: string) => void; asks: readonly string[]; links: AskLinks; place: RowPlace } & PeekProps) {
   const marks = useCoordinatorMarks(line.id);
   const status = line.entry.status_line?.text ?? null;
   const agent = line.thread.agent;
@@ -87,7 +88,7 @@ const Row = memo(function Row({ line, onOpen, history, peekOpen, onPeek, asks, l
         className="ib-co-row"
         data-co-row={line.id}
         data-co-group={line.place.group}
-        title={lineTip(line)}
+        title={parts ? [title, lineTip(line)].join(' · ') : lineTip(line)}
         aria-expanded={peekOpen}
         aria-controls={peekOpen ? peekId : undefined}
         onClick={(event) => {
@@ -99,7 +100,7 @@ const Row = memo(function Row({ line, onOpen, history, peekOpen, onPeek, asks, l
         <span className="ib-co-l1">
           <CoordinatorMark mark={line.place.mark} seed={line.id} />
           <span className="ib-co-name" dir="auto">
-            {title}
+            <SimilarName name={title} parts={parts} />
           </span>
           {status && (
             <span className="ib-co-status" dir="auto">
@@ -195,7 +196,7 @@ interface ListProps {
   lines: CoordinatorLines;
   selectedPlace?: MachinePlace;
   onOpen: (thread: string) => void;
-  onJumpToAsk?: (message: string) => void;
+  onJumpToAsk?: (message: string, key: string) => void;
   jumpToAsks?: React.Ref<() => void>;
   history?: PeekProps['history'];
 }
@@ -210,6 +211,8 @@ export function CoordinatorList({ jumpToAsks, selectedPlace, coordinator, lines,
     const matches = lines.filter((line) => selectedPlace.threads.has(line.id));
     return matches.length ? [{ group, lines: matches }] : [];
   }) : lines.groups, [lines.groups, selectedPlace]);
+  const names = useMemo(() => similarNames(lines.lines.map(({ id, row }) =>
+    ({ id, name: titleOf(row), project: row.project?.name }))), [lines.lines]);
   const asks = coordinator.asks ?? NO_ASKS;
   const asksOn = useMemo(() => {
     const names = new Map<string, string[]>();
@@ -237,7 +240,7 @@ export function CoordinatorList({ jumpToAsks, selectedPlace, coordinator, lines,
         {groups.map(({ group, lines: inGroup }) => (
           <WorkerGroup key={group} group={group} lines={inGroup} point={coordinator.pointed}>
             <VisibleRows items={inGroup} idOf={idOf} kindOf={kindOf} keep={[peek, coordinator.pointed?.thread_id]} listed={links.threadsListed}>
-              {(line, place) => <Row line={line} history={history} onOpen={onOpen} peekOpen={peek === line.id} onPeek={setPeek} asks={asksOn.get(line.id) ?? NO_NAMES} links={links} place={place} />}
+              {(line, place) => <Row line={line} parts={names.get(line.id)} history={history} onOpen={onOpen} peekOpen={peek === line.id} onPeek={setPeek} asks={asksOn.get(line.id) ?? NO_NAMES} links={links} place={place} />}
             </VisibleRows>
           </WorkerGroup>
         ))}
