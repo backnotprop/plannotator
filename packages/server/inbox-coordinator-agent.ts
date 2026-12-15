@@ -133,6 +133,8 @@ export interface CoordinatorAgentDeps {
   acted?: (coordinatorId: string) => void;
   /** The agent it was given to that has not taken it yet (inbox-coordinator-switch.ts). Absent: none. */
   switching?: (c: InboxCoordinator) => InboxCoordinatorSwitching | null;
+  /** What the window says while its agent is not running; null: nothing. */
+  notRunning?: (coordinatorId: string) => unknown;
   /** The person's presses, by command (inbox-coordinator-manage.ts). Absent: they are refused. */
   manage?: CoordinatorManage;
   /** The computers linked to this one, for `make --computer`. */
@@ -547,7 +549,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       // Permission answers live only on the permission card. They have no message of their own to jump to.
       const permissionAnswer = chat.thread?.messages.some((m) => m.author.kind === "agent" && isInboxPermissionSession(m.author.session) &&
         m.questions?.some((question) => question.sent_reply_id === messageId));
-      if (!source || source.author.kind !== "person" || permissionAnswer || source.coordinator_note || source.scheduled_run || isInboxNote(source) || isInboxActionReport(source)) {
+      if (!source || source.author.kind !== "person" || permissionAnswer || (source.coordinator_note && source.coordinator_note.kind !== "made") || source.scheduled_run || isInboxNote(source) || isInboxActionReport(source)) {
         throw bad("from", "Use a message from the person in this coordinator chat.");
       }
       const state = ask.state ?? existing?.state;
@@ -812,8 +814,11 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     return { overview: made.matching ? { ...made, matching: made.matching.map((one) => ({ ...one, name: recordName(c, one) })) } : made, threads };
   };
   /** The linked computers' coordinators, each as its own Inbox counts it; one that does not answer, as its record last was. */
-  const farOverviews = async (ask: Ask): Promise<CoordinatorOverview[]> => {
-    const far = (await deps.far?.list()) ?? [];
+  const farOverviews = async (ask: Pick<Ask, "state" | "all">): Promise<CoordinatorOverview[]> => (await farSaid(ask)).map(({ one }) => one);
+  const farSaid = async (ask: Pick<Ask, "state" | "all">): Promise<{ machine: { id: string; name: string }; one: CoordinatorOverview }[]> => {
+    const live = (await deps.far?.list()) ?? [];
+    // A computer whose coordinators have all ended is in no list of running ones.
+    const far = deps.far && ask.all ? [...live, ...(deps.machines?.() ?? []).filter((m) => !live.some((one) => one.machine.id === m.id)).map((machine) => ({ machine, coordinators: [] }))] : live;
     const said = await Promise.all(
       far.map(async ({ machine, coordinators }) => {
         const kept = coordinators.map((c) => overviewAway(c, machine.name));
@@ -821,11 +826,11 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
         const late = new Promise<null>((done) => (timer = setTimeout(() => done(null), FAR_OVERVIEW_WAIT_MS)));
         const answer = await Promise.race([deps.far!.ask(machine.id, { op: "command", ask: { verb: "coordinators", state: ask.state, all: ask.all } }).catch(() => null), late]).finally(() => clearTimeout(timer));
         const list = (answer?.json as { coordinators?: CoordinatorOverview[] } | undefined)?.coordinators;
-        return Array.isArray(list) ? list.filter((one) => typeof one?.id === "string").map((one) => ({ ...one, computer: machine.name })) : kept;
+        return (Array.isArray(list) ? list.filter((one) => typeof one?.id === "string").map((one) => ({ ...one, computer: machine.name })) : kept).map((one) => ({ machine, one }));
       }),
     );
     const own = new Set(deps.coordinators.list().map((c) => c.id));
-    return said.flat().filter((one) => !own.has(one.id));
+    return said.flat().filter(({ one }) => !own.has(one.id));
   };
 
   /**
@@ -844,7 +849,19 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     const byId = own.find((c) => c.id === ask.of!.trim());
     const here: NamedCoordinator[] = own.filter(isLiveCoordinator).map((c) => ({ id: c.id, name: nameOf(c) }));
     const far = byId || there ? [] : ((await deps.far?.list()) ?? []).flatMap(({ machine, coordinators }) => coordinators.map((c): NamedCoordinator => ({ id: c.id, name: c.name, machine })));
-    const named = byId ? { id: byId.id, name: nameOf(byId) } : namedCoordinator(ask.of, [...here, ...far.filter((one) => !own.some((c) => c.id === one.id))], own.filter((c) => !isLiveCoordinator(c)).map((c) => ({ id: c.id, name: nameOf(c) })));
+    const live = [...here, ...far.filter((one) => !own.some((c) => c.id === one.id))];
+    const ended: NamedCoordinator[] = own.filter((c) => !isLiveCoordinator(c)).map((c) => ({ id: c.id, name: nameOf(c) }));
+    const find = async (): Promise<NamedCoordinator> => {
+      try {
+        return namedCoordinator(ask.of!, live, ended);
+      } catch (error) {
+        if (there || !deps.far || !(error instanceof InboxError) || error.code !== "coordinator_not_found") throw error;
+        // Not a running one: perhaps one that ended on a linked computer.
+        const gone = (await farSaid({ all: true })).filter(({ one }) => !live.some((c) => c.id === one.id));
+        return namedCoordinator(ask.of!, live, [...ended, ...gone.map(({ machine, one }) => ({ id: one.id, name: one.name, machine }))]);
+      }
+    };
+    const named: NamedCoordinator = byId ? { id: byId.id, name: nameOf(byId) } : await find();
     // An ended one is nobody's: it can only be read.
     const mine = !there && !named.machine && !!ask.session && own.some((c) => c.id === named.id && isLiveCoordinator(c)) && deps.threadOwner(deps.coordinators.get(named.id)!.thread_id)?.session === ask.session;
     const manages = managesCoordinator(ask);
@@ -917,8 +934,11 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       throw new InboxError("own_setup", "What a coordinator works by is the person's: neither it nor an agent under it changes that. They do it in the Inbox, or ask another agent.");
     const by = ask.caller ?? "Another agent";
     const say = (did: string) => deps.coordinators.actAs(c.id, by, async () => void deps.coordinators.log(c.id, { kind: "note", thread_id: null, text: did }, new Date(now())));
-    const { text, did } = await deps.manage.on(ask as Ask & { verb: CoordinatorManageVerb }, c);
-    if (isLiveCoordinator(deps.coordinators.get(c.id) ?? c)) await say(did);
+    // An ended one takes no more lines, so who ended it is written first.
+    if (ask.verb === "end") await say("Ended it");
+    const runs = ask.verb === "wake" && !deps.notRunning?.(c.id) && coordinatorThreadReader(deps, deps.list(), [c.thread_id])({ thread_id: c.thread_id, how: "adopted", from_message_id: null, added_at: c.created_at }).agent?.live === true;
+    const { text, did } = runs ? { text: "Its agent is running already: nothing was started.", did: null } : await deps.manage.on(ask as Ask & { verb: CoordinatorManageVerb }, c);
+    if (did && ask.verb !== "end") await say(did);
     const after = deps.coordinators.get(c.id) ?? c;
     return { text, json: { id: c.id, name: nameOf(after), ended_at: after.ended_at ?? null, settings: settingsNow(after), instructions: after.instructions ?? null } };
   };
@@ -937,7 +957,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       return { text: `On ${found[0].name}: ${typeof result.text === "string" ? result.text : "Done."}`, json: { ...(result.json as object), computer: found[0].name } };
     }
     if (!deps.manage) throw new InboxError("validation_error", "verb: make is not taken by this Inbox.", { field: "verb" });
-    const made = await deps.manage.make(ask as Ask & { verb: CoordinatorManageVerb }, { session, name: caller ?? "Another agent", host: caller_host ?? null });
+    const made = await deps.manage.make(ask as Ask & { verb: CoordinatorManageVerb }, { session, name: caller ?? "Another agent", host: caller_host ?? null }, there);
     await deps.coordinators.actAs(made.id, caller ?? "Another agent", async () => void deps.coordinators.log(made.id, { kind: "note", thread_id: null, text: "Made this coordinator" }, new Date(now())));
     const name = nameOf(deps.coordinators.get(made.id) ?? made);
     return { text: `Made ${made.id} · ${name ?? "Coordinator"} · its chat is ${made.thread_id}. It looks after every project. To limit it, or give it the person's instructions: plannotator inbox coordinator --of ${made.id} set`, json: { id: made.id, name, thread: made.thread_id, computer: null } };

@@ -11,7 +11,7 @@
 import { realpathSync } from "node:fs";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxCoordinator, CoordinatorComputersWire, InboxCoordinatorSettings } from "@plannotator/shared/inbox/coordinator-types";
-import { cleanLine, cleanLines, COORDINATOR_CAPS, coordinatorStartAgents } from "@plannotator/shared/inbox/coordinator-fields";
+import { cleanLine, cleanLines, COORDINATOR_CAPS, coordinatorInstructionsOf, coordinatorStartAgents, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
 import { summaryLinesShown } from "@plannotator/shared/inbox/coordinator-cleared";
 import { COORDINATOR_TOTS, isCoordinatorTot } from "@plannotator/shared/inbox/coordinator-tot";
 import { InboxError } from "@plannotator/shared/inbox/schema";
@@ -60,6 +60,8 @@ export interface CoordinatorManageDeps {
   start: (body: Record<string, unknown>, note: NonNullable<InboxMessage["coordinator_note"]>) => Promise<{ thread_id: string; coordinator?: InboxCoordinator; coordinator_error?: string }>;
   offered: (agent: string) => boolean;
   trusts: (agent: string, folder: string) => boolean | null;
+  /** Asked from a linked computer: an agent that keeps no list of trusted folders starts only in a project of this Inbox. */
+  fromLinked: { keepsTrust: (agent: string) => boolean; projectRootOf: (folder: string) => Promise<string | null>; projects: () => readonly { root: string }[] };
   launchOn: () => boolean;
   home: string;
   key: () => string;
@@ -87,7 +89,11 @@ function placed(computers: readonly Computer[], said: string): { name: string; c
 
 function projectOf(computers: readonly Computer[], said: string): { id: string; name: string; computer: Computer } {
   const { name, computer } = placed(computers, said);
+  // A project here may have " on " in its own name.
+  const whole = name === said.trim() ? [] : computers[0]!.projects.filter((p) => p.name.toLowerCase() === said.trim().toLowerCase());
   const found = computer.projects.filter((p) => p.id === name || p.name.toLowerCase() === name.toLowerCase());
+  if (whole.length && found.length) throw new InboxError("project_not_found", `${ghostQuoted(said.trim())} is a project on ${computers[0]!.name}, and ${ghostQuoted(name)} is one on ${computer.name}. Give the id: ${[...whole, ...found].map((p) => `${p.id} (${p.root})`).join(", ")}.`);
+  if (whole.length === 1) return { id: whole[0]!.id, name: whole[0]!.name, computer: computers[0]! };
   if (found.length === 1) return { id: found[0]!.id, name: found[0]!.name, computer };
   if (computer.away) throw new InboxError("machine_offline", `${computer.name} cannot be reached, so its projects are not known now.`);
   throw new InboxError("project_not_found", found.length ? `More than one project on ${computer.name} is named ${ghostQuoted(name)}. Give its id: ${found.map((p) => `${p.id} (${p.root})`).join(", ")}.` : `No project on ${computer.name} is named ${ghostQuoted(name)}. There: ${computer.projects.map((p) => p.name).join(", ") || "none"}.`);
@@ -101,7 +107,7 @@ export function createCoordinatorManage(deps: CoordinatorManageDeps) {
     return agent;
   };
 
-  const make = async (ask: CoordinatorManageAsk, by: { session: string; name: string; host: string | null }) => {
+  const make = async (ask: CoordinatorManageAsk, by: { session: string; name: string; host: string | null }, linked = false) => {
     if (ask.thread !== undefined) {
       const made = deps.routes.make({ thread_id: ask.thread, ...(ask.name !== undefined ? { name: ask.name } : {}) });
       // The coordinator has the name already; its chat takes it too, unless another thread of the project has it.
@@ -136,6 +142,10 @@ export function createCoordinatorManage(deps: CoordinatorManageDeps) {
     }
     // Only the person trusts a folder, as for a coordinator's own start.
     if (deps.trusts(agent, folder) === false) throw new InboxError("folder_untrusted", `${agent} does not trust ${ask.project ?? ask.folder} yet. Only the person can trust a folder: ask them to start one thread there from New message.`);
+    if (linked && !deps.fromLinked.keepsTrust(agent)) {
+      const root = real((await deps.fromLinked.projectRootOf(folder).catch(() => null)) ?? folder);
+      if (!deps.fromLinked.projects().some((p) => real(p.root) === root)) throw new InboxError("folder_untrusted", `${ask.project ?? ask.folder} is not in a project this computer's Inbox has, and from another computer ${agent} starts only in one. Name one with --project, or ask the person to start one thread there from New message.`);
+    }
     for (const field of ["model", "effort"] as const) if (ask[field]?.trim()) launch[field] = ask[field]!.trim();
     const sent = await deps.start(
       { to: { launch }, body, thread_name: name, idempotency_key: deps.key(), coordinator: { looks_after: "all", welcome: {} } },
@@ -155,7 +165,12 @@ export function createCoordinatorManage(deps: CoordinatorManageDeps) {
       patch.cloud = ask.cloud !== undefined && isAll(ask.cloud) && ask.cloud_rule === undefined && !now.rule ? null : { providers: ask.cloud !== undefined && isAll(ask.cloud) ? ["boat", "conductor"] : providers, rule: ask.cloud_rule ?? now.rule };
     }
     if (ask.workers !== undefined && isAll(ask.workers)) patch.workers = null;
-    if (ask.looks_after !== undefined && isAll(ask.looks_after)) patch.looks_after = "all";
+    if (ask.looks_after !== undefined && isAll(ask.looks_after)) {
+      patch.looks_after = "all";
+      // As the window's All projects: the folders it could open stay open to it.
+      const now = coordinatorSettings(c).looks_after;
+      if (now !== "all") patch.opens = now;
+    }
     const [workers, projects] = [patch.workers === undefined ? ask.workers : undefined, patch.looks_after === undefined ? ask.looks_after : undefined];
     if (workers || projects) {
       const computers = await deps.computers();
@@ -177,12 +192,13 @@ export function createCoordinatorManage(deps: CoordinatorManageDeps) {
     if (tot !== undefined && tot !== "auto" && !isCoordinatorTot(tot)) throw bad("tot", `auto, or one of ${COORDINATOR_TOTS.join(", ")}.`);
     if (ask.name !== undefined && !ask.name.trim()) throw bad("name", "its new name.");
     const settings = await settingsOf(ask, c);
+    const instructions = ask.instructions === undefined ? undefined : ask.instructions.trim() || null;
+    for (const checked of [settingsPatchOf(settings), instructions === undefined ? null : coordinatorInstructionsOf(instructions)]) if (isFieldRefusal(checked)) throw new InboxError("validation_error", checked.message, { field: checked.field });
     const did: string[] = [];
     if (ask.name !== undefined) {
       deps.rename(c.thread_id, ask.name);
       did.push(`name: ${cleanLine(ask.name, COORDINATOR_RUN_LIMITS.name)}`);
     }
-    const instructions = ask.instructions === undefined ? undefined : ask.instructions.trim() || null;
     if (Object.keys(settings).length || instructions !== undefined) {
       await deps.routes.press(c.id, "settings", { settings, ...(instructions !== undefined ? { instructions } : {}) });
       if (ask.starts_with !== undefined) did.push(`starts new threads with: ${settings.starts_with ?? "its own choice"}`);

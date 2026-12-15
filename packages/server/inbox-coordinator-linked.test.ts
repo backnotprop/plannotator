@@ -759,10 +759,17 @@ describe("a coordinator's agents on a linked computer", () => {
         expect((await set({ name: `${name}, renamed`, looks_after: [there.project.id, `${here.project.id} on ${here.name}`], starts_with: "codex", instructions: "Ask before a release.", tot: "codex", cloud: ["none"] })).error).toBeUndefined();
         expect(await record()).toMatchObject({ name: `${name}, renamed`, tot: "codex", instructions: { text: "Ask before a release." }, settings: { starts_with: "codex", looks_after: [there.project.id], linked: [{ machine: here.id, project: here.project.id, computer: here.name }], cloud: { providers: [] } } });
         expect((await chat())[0]!.thread_name).toBe(`${name}, renamed`);
-        // Only what is named changes, and a refused change changes nothing.
+        // Only what is named changes, and a refused change changes nothing. The projects it could open stay open to it.
         expect((await set({ looks_after: ["all"], starts_with: "any" })).error).toBeUndefined();
+        expect((await record()).settings.opens).toEqual([there.project.id]);
+        for (const wrong of [{ workers: ["no-such-agent"] }, { cloud: ["no-such-cloud"] }, { instructions: "x".repeat(4_001) }]) expect([wrong, (await set({ name: "Never", ...wrong })).code]).toEqual([wrong, "validation_error"]);
         expect((await set({ name: "Never", looks_after: ["No such project"] })).code).toBe("project_not_found");
         expect(await record()).toMatchObject({ name: `${name}, renamed`, instructions: { text: "Ask before a release." }, settings: { starts_with: null, looks_after: "all" } });
+
+        // Running already: nothing is started, and nothing says so.
+        expect((await run({ verb: "wake", of: id })).text).toContain("running already");
+        // Its first words are work to keep as a goal, though not the person's.
+        if (from === there) expect((await command(there, { verb: "ask", key: "docs", from: (await chat())[0]!.id, name: "The docs", state: "open" }, own)).error).toBeUndefined();
 
         // Nor an agent of one of its threads, on either computer.
         const start = await command(there, { verb: "start", of: id, agent: "claude-code", ...(from === there ? { project: there.project.id } : { computer: here.name, project: here.project.id }), name: `Held under ${name}, ${there.id}`, body: "Go." }, who);
@@ -789,7 +796,14 @@ describe("a coordinator's agents on a linked computer", () => {
         if (from === here) expect(did.filter((a) => a.by && a.kind === "note").every((a) => a.by.endsWith(`on ${from.name}`))).toBe(true);
 
         expect((await run({ verb: "end", of: id })).status).toBe(200);
-        expect((await record()).ended_at).toBeTruthy();
+        const ended = await record();
+        expect(ended.ended_at).toBeTruthy();
+        const over = (await run({ verb: "coordinators", of: id })).json.activity as Json[];
+        // Its name says it ended, on whichever computer; its id still reads it.
+        expect((await run({ verb: "coordinators", of: ended.name })).error).toContain(`has ended. To read it, give its id: ${id}`);
+        expect((await run({ verb: "coordinators", all: true })).json.coordinators.map((c: Json) => c.id)).toContain(id);
+        expect(over.find((a) => a.text === "Ended it")?.by).toStartWith("Claude Code");
+        expect(over.some((a) => a.text.startsWith("Started its agent again"))).toBe(false);
         expect((await set({ name: "Again" })).code).toMatch(/coordinator_ended|coordinator_not_found/);
       }
       // A thread's chat made one, found on the computer it is on; then its summary, and another running agent.

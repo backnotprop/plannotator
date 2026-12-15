@@ -52,7 +52,7 @@ export interface NamedCoordinator {
 }
 
 /** The one coordinator `named` means: its id, or its name whatever the case. */
-/** `ended`: this computer's ended ones, for the refusal of a name one of them had. */
+/** `ended`: the ended ones. One is found by its id; by its name it is refused, with the id to read it by. */
 export function namedCoordinator(named: string, all: readonly NamedCoordinator[], ended: readonly NamedCoordinator[] = []): NamedCoordinator {
   const wanted = named.trim();
   const label = (c: NamedCoordinator) => `${ghostQuoted(c.name ?? "Coordinator")}${c.machine ? ` on ${c.machine.name}` : ""}`;
@@ -60,6 +60,7 @@ export function namedCoordinator(named: string, all: readonly NamedCoordinator[]
   if (found.length === 1) return found[0]!;
   if (found.length > 1) throw new InboxError("several_coordinators", `More than one coordinator is named ${ghostQuoted(wanted)}. Give its id: ${found.map((c) => `${c.id}${c.machine ? ` (on ${c.machine.name})` : ""}`).join(", ")}.`);
   const was = ended.find((c) => c.id === wanted || c.name?.trim().toLowerCase() === wanted.toLowerCase());
+  if (was?.id === wanted) return was;
   if (was) throw new InboxError("coordinator_not_found", `${label(was)} has ended. To read it, give its id: ${was.id}.`);
   throw new InboxError("coordinator_not_found", `No running coordinator is ${ghostQuoted(wanted)}. ${all.length ? `There ${all.length === 1 ? "is" : "are"}: ${all.slice(0, 20).map(label).join(", ")}${all.length > 20 ? ` and ${all.length - 20} more` : ""}. ` : ""}See them all: plannotator inbox coordinators.`);
 }
@@ -174,7 +175,7 @@ export interface CoordinatorInFull extends CoordinatorOverview {
 }
 
 const switchWhy = (s: InboxCoordinatorSwitching): string | null =>
-  !s.over ? null : s.run?.untrusted ? "the person has not trusted its folder: they press Trust folder in its chat" : s.run?.state === "stopped" ? "it was stopped" : null;
+  !s.over ? null : s.run?.untrusted ? "the person has not trusted its folder: they press Trust folder in its chat" : s.run?.state === "stopped" ? "it was stopped" : (cleanLine(s.run?.cause, 200)?.replace(/\.$/, "") ?? null);
 
 export function inFull(c: InboxCoordinator, overview: CoordinatorOverview, input: { project: string | null; session: string | null; switching: InboxCoordinatorSwitching | null; settings: Record<string, unknown>; threads: readonly CoordinatorThreadIn[] }): CoordinatorInFull {
   const names = new Map(input.threads.map((t) => [t.entry.thread_id, threadName(t)]));
