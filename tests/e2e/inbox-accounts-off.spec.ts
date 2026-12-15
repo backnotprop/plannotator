@@ -172,14 +172,16 @@ test('turned on in Settings, the figure comes at once; turned off, it goes at on
   await go(page, '#settings/capabilities');
   const several = page.locator('[data-settings-accounts-switch]').getByRole('switch', { name: 'Several accounts' });
   await several.click();
-  await expect(figure(page)).toHaveText('95%');
+  // Settings keeps the sidebar, and its copy that slides in, out of sight but there.
+  await expect(figure(page).first()).toHaveText('95%');
   await page.locator('[data-settings-accounts-switch]').scrollIntoViewIfNeeded();
   await shot(page, 'switch-on');
   await several.click();
   await expect(several).toHaveAttribute('aria-checked', 'false');
   await expect(figure(page)).toHaveCount(0);
   const runs = fakeClaudeCalls(desk.bin).length;
-  await page.locator('[data-accounts-nav]').click();
+  await page.evaluate(() => (location.hash = '#accounts'));
+  await expect(page.locator('[data-accounts-page]')).toBeVisible();
   await expect(claudeGroup(page).locator('[data-ov-row]')).toHaveCount(1);
   await page.locator('[data-ov-refresh]').click();
   await expect(page.locator('[data-ov-refresh]')).toBeEnabled();
