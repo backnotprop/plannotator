@@ -443,6 +443,9 @@ describe("coordinator asks", () => {
     expect((await call(create))!.json.json.details_at).toBeUndefined();
     expect(await call({ verb: "asks", key: "gone" })).toMatchObject({ status: 404, json: { code: "ask_not_found" } });
     for (const body of [{ verb: "ask", key: "mac", remove: true, details: "x" }, { verb: "ask", key: "mac", details: 3 }, { verb: "asks", details: "x" }, { verb: "asks", key: "two words" }]) expect((await call(body))!.status).toBe(422);
+    // A key is any word, one every object has too.
+    await call({ ...create, key: "constructor" });
+    expect((await call({ verb: "asks", key: "constructor" }))!.json.json.details).toBeNull();
     // Another session neither reads nor writes them.
     state.owner = "ses_new";
     expect((await call({ verb: "asks", key: "mac" }))!.status).toBe(403);

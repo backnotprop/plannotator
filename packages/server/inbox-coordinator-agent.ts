@@ -347,9 +347,11 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
         const list = deps.list();
         const source = chat.thread?.messages.find((message) => message.id === item.message_id);
         const { details_at: _at, message_id, threads, ...rest } = item;
+        const details = deps.coordinators.askDetails(c.id, [item.key]);
         const json = {
           ...rest,
-          details: deps.coordinators.askDetails(c.id, [item.key])[item.key] ?? null,
+          // A key may be any word, `constructor` too.
+          details: Object.hasOwn(details, item.key) ? details[item.key]! : null,
           threads: (threads ?? []).map((id) => ({ id, name: threadName({ row: list.rows.find((r) => r.thread_id === id) ?? null, thread: deps.thread(id), entry: { thread_id: id, how: "adopted", from_message_id: null, added_at: "" } }) })),
           message: { id: message_id, at: source?.created_at ?? null, words: source?.body ?? null },
         };

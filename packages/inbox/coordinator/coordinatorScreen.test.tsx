@@ -15,6 +15,7 @@ import type { InboxCoordinator, InboxCoordinatorThread } from '../../shared/inbo
 import { panelGroups } from './useCoordinatorLines';
 import { coordinatorPlaceOf } from '../../shared/inbox/coordinator-groups';
 import type { GridThreadIn } from '../../shared/inbox/grid';
+import { ASK_DETAILS_READ_KEYS } from '../../shared/inbox/coordinator-asks';
 import { expectFocusOn } from '../../../tests/helpers/focus';
 import { hover, openTooltips, settle, tooltipOf, unhover } from '../testing/tooltip';
 import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
@@ -215,6 +216,54 @@ test.skipIf(!hasDom)("an ask's details show on hover and to a screen reader: rea
   // Cleared: none, at once.
   await rerender(show());
   expect(heard('mac')).toBeNull();
+});
+
+test.skipIf(!hasDom)("asks' details are read ahead for the rows near view, together, and a text that changed while its read was out is read again", async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const realObserver = globalThis.IntersectionObserver;
+  const observers: { root: Element | Document | null; near: (rows: Element[]) => void; rows: Set<Element> }[] = [];
+  globalThis.IntersectionObserver = class {
+    rows = new Set<Element>();
+    constructor(callback: (entries: { target: Element; isIntersecting: boolean }[]) => void, options?: IntersectionObserverInit) {
+      observers.push({ root: options?.root ?? null, rows: this.rows, near: (rows) => callback(rows.map((target) => ({ target, isIntersecting: true }))) });
+    }
+    observe(el: Element) { this.rows.add(el); }
+    unobserve(el: Element) { this.rows.delete(el); }
+    disconnect() { this.rows.clear(); }
+  } as unknown as typeof IntersectionObserver;
+  try {
+    const reads: { keys: string[]; answer: (at: string) => void }[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const keys = new URL(String(input), 'http://x').searchParams.get('keys')!.split(',');
+      return new Promise<Response>((done) => reads.push({ keys, answer: (at) => done(Response.json({ serverSession: 's', details: Object.fromEntries(keys.map((key) => [key, { text: `${key} at ${at}`, at }])) })) }));
+    }) as typeof fetch;
+    const asks = Array.from({ length: 70 }, (_, i) => ({ key: `a${i}`, name: `Ask ${i}`, state: 'open' as const, message_id: 'msg_01KC00000000000000000000A2', ...(i < 60 ? { details_at: 'T1' } : {}) }));
+    const show = (list = asks) => <CoordinatorList coordinator={coordinator({ id: 'coo_01KBZ0000000000000000000NR', managed: [], asks: list })} lines={linesOf([])} onOpen={() => {}} onJumpToAsk={() => {}} />;
+    await render(show());
+    const ask = (key: string) => document.querySelector<HTMLButtonElement>(`[data-co-ask="${key}"]`)!;
+    const heard = (key: string) => document.getElementById(ask(key).getAttribute('aria-describedby') ?? '-')?.textContent ?? null;
+    // One observer, on the panel that scrolls, and only the asks that have details.
+    expect(observers.map((o) => [o.root === document.querySelector('.ib-co-scroll'), o.rows.size])).toEqual([[true, 60]]);
+    expect(reads).toEqual([]);
+    await act(async () => observers[0]!.near([...observers[0]!.rows]));
+    await settle(20);
+    expect(reads.map((r) => r.keys.length)).toEqual([50, 10]);
+    expect(Math.max(...reads.map((r) => r.keys.length))).toBeLessThanOrEqual(ASK_DETAILS_READ_KEYS);
+    // a0 changes while its read is out: the older answer never stands for the newer text.
+    await rerender(show(asks.map((a) => (a.key === 'a0' ? { ...a, details_at: 'T2' } : a))));
+    await act(async () => observers[0]!.near([ask('a0')]));
+    await settle(20);
+    expect(reads[2]!.keys).toEqual(['a0']);
+    await act(async () => { reads[2]!.answer('T2'); reads[0]!.answer('T1'); reads[1]!.answer('T1'); });
+    await settle(20);
+    expect([heard('a0'), heard('a1'), heard('a59'), heard('a60')]).toEqual(['a0 at T2', 'a1 at T1', 'a59 at T1', null]);
+    // Read once: near view again asks for nothing.
+    await act(async () => observers[0]!.near([ask('a0'), ask('a1')]));
+    await settle(20);
+    expect(reads).toHaveLength(3);
+  } finally {
+    globalThis.IntersectionObserver = realObserver;
+  }
 });
 
 test.skipIf(!hasDom)('the list: groups in order with counts; a quiet second line only for needs you and stuck; project and time in the tooltip', async () => {

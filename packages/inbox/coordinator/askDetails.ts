@@ -53,7 +53,7 @@ async function readDetails(coordinator: string, keys: readonly string[]): Promis
     // Asked again meanwhile, for a newer text: that read answers for it.
     if (asked.get(name) !== at.get(key)) continue;
     asked.delete(name);
-    if (details[key]) kept.set(name, details[key]);
+    if (Object.hasOwn(details, key)) kept.set(name, details[key]!);
   }
   for (const listener of listeners) listener();
 }
@@ -63,19 +63,31 @@ const subscribe = (listener: () => void) => {
   return () => void listeners.delete(listener);
 };
 
-/** One observer for every row drawn; a little before a row comes into view its text is asked for. */
-const inView = new Map<Element, () => void>();
-let observer: IntersectionObserver | null = null;
+/**
+ * One observer per scrolling panel, for every row drawn in it: a little before a row comes into view its text is asked
+ * for. The panel is the observer's root, since a margin around the window does not reach past a panel that scrolls.
+ */
+const panels = new Map<Element | null, { observer: IntersectionObserver; rows: Map<Element, () => void> }>();
 function watch(el: Element, seen: () => void): () => void {
   if (typeof IntersectionObserver === 'undefined') return () => {};
-  observer ??= new IntersectionObserver((entries) => {
-    for (const entry of entries) if (entry.isIntersecting) inView.get(entry.target)?.();
-  }, { rootMargin: '200px' });
-  inView.set(el, seen);
+  const root = el.closest('.ib-co-scroll');
+  let panel = panels.get(root);
+  if (!panel) {
+    const rows = new Map<Element, () => void>();
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) if (entry.isIntersecting) rows.get(entry.target)?.();
+    }, { root, rootMargin: '400px 0px' });
+    panels.set(root, (panel = { observer, rows }));
+  }
+  const { observer, rows } = panel;
+  rows.set(el, seen);
   observer.observe(el);
   return () => {
-    inView.delete(el);
-    observer?.unobserve(el);
+    rows.delete(el);
+    observer.unobserve(el);
+    if (rows.size > 0) return;
+    observer.disconnect();
+    if (panels.get(root)?.observer === observer) panels.delete(root);
   };
 }
 
