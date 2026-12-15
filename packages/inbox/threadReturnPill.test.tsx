@@ -580,6 +580,8 @@ test.skipIf(!hasDom)('Back from a coordinator reply jump restores the preview an
   const chat = thread({ root: { author: { kind: 'person' } } });
   for (const m of chat.messages) SHORT.add(m.id);
   const el = await render(chat, null, 4, true);
+  // Follow a different preview first, without pressing Back. The next preview needs its own return place.
+  act(() => el.querySelector<HTMLButtonElement>('[data-message-article="msg_A4"] [data-sent-quote]')!.click());
   // A burst of arrivals is on screen at the destination, not there since the jump.
   const burst = Array.from({ length: 12 }, (_, i) => message('msg_B' + i, 5 + i, 'Update ' + i));
   await rerender({ ...chat, messages: [...chat.messages, ...burst] }, null, 4, true);
