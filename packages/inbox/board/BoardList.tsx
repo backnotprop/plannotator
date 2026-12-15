@@ -3,6 +3,7 @@ import { StatusMark } from './StatusMark';
 import { PriorityMark } from './PriorityMark';
 import type { InboxBoardColumnColour, InboxCardColumn, InboxCardWire } from '@plannotator/core/inbox-types';
 import { useBoardLayout } from './boardColumns';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { formatCount } from '../format';
 import { Icon } from '../icons';
 import { ProjectTipText, Tip, isTextCut } from '../components/Tip';
@@ -48,9 +49,9 @@ export function BoardList({ cards, onMove, ...common }: BoardListProps) {
               {common.picks && (has ? <LanePickBox picks={common.picks} ids={ids} label={lane.label} onPick={() => toggle(lane.id, ids, true)} /> : <span className="ib-blane-box" data-board-lane-room="" />)}
             <h2 className="ib-blgroup-h" id={`${id}-h`}>
               {has ? (
-                <button type="button" aria-expanded={opened} aria-controls={id} onClick={() => toggle(lane.id, ids)} data-board-list-fold={lane.id}>
-                  <Icon name={opened ? 'chevD' : 'chevR'} size={14} />
+                <button type="button" aria-expanded={opened} aria-controls={id} onClick={() => toggle(lane.id, ids)} data-board-list-fold={lane.id} data-fold-row="">
                   <GroupLabel column={lane.column} tone={lane.color} label={lane.label} count={lane.cards.length} />
+                  <FoldChev open={opened} />
                 </button>
               ) : (
                 <span className="ib-blgroup-hs" data-board-list-empty={lane.id}>

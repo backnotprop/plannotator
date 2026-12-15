@@ -5,6 +5,7 @@
  * message for the text stored for the agent, word for word; "Show as drawn" swaps back. The rows come from
  * thread/sentFeedbackRows.ts; MessageBody decides when they are drawn. Display only.
  */
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { createContext, useLayoutEffect, useRef, useState, type FocusEvent } from 'react';
 import { ImageThumbnail } from '@plannotator/ui/components/ImageThumbnail';
 import { plural } from '../../format';
@@ -108,9 +109,9 @@ function Group({ group, onOpen }: { group: SentGroup; onOpen?: (jump: SentRowJum
         ))}
       </ul>
       {rest > 0 && (
-        <button type="button" className="ib-sf-more" data-sent-more="" onClick={unfold}>
-          <Icon name="chevD" size={13} />
+        <button type="button" className="ib-sf-more" data-fold-row="" data-sent-more="" onClick={unfold}>
           Show {plural(rest, `more ${group.noun}`, `more ${group.noun}s`)}
+          <FoldChev />
         </button>
       )}
     </div>

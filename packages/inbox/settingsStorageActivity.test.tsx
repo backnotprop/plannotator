@@ -154,6 +154,24 @@ describe('Settings → Storage: Delete from Inbox', () => {
   });
 });
 
+describe('Settings → Storage: a project folds by its whole row', () => {
+  test.skipIf(!hasDom)('no chevron before its name; a click anywhere on the row opens or closes it once, and its Delete never does', () => {
+    const el = render('storage');
+    const row = (name: string) => el.querySelector<HTMLElement>(`[data-store-project="${name}"]`)!;
+    const fold = (name: string) => row(name).querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+    const open = (name: string) => fold(name).getAttribute('aria-expanded') === 'true';
+    expect(fold('harbor').firstChild!.textContent).toBe('harbor');
+    expect(fold('harbor').lastElementChild!.matches('.ib-fold-chev[data-open]')).toBe(true);
+    expect([open('harbor'), open('lantern')]).toEqual([true, false]);
+    act(() => row('lantern').querySelector<HTMLElement>('td.ib-n-threads')!.click());
+    expect([open('harbor'), open('lantern')]).toEqual([false, true]);
+    act(() => fold('lantern').click());
+    expect(open('lantern')).toBe(false);
+    act(() => row('lantern').querySelector<HTMLButtonElement>('.ib-del-l')!.click());
+    expect(open('lantern')).toBe(false);
+  });
+});
+
 describe('Settings → Activity: the chart and the decision numbers', () => {
   test.skipIf(!hasDom)('Decision data has no row of its own: Activity, before Archived, holds it', () => {
     const el = render('general');
