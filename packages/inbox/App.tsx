@@ -115,6 +115,7 @@ import { Sidebar } from './components/Sidebar';
 import { ActivityChart } from './components/ActivityChart';
 import { FilePanels } from './components/filePanel';
 import { AccountsProvider } from './useAccounts';
+import { WaitingAgents, usePlanRecovery } from './planRecovery';
 import { OverviewProvider, useOverview } from './useOverview';
 import { InitiativeTagsContext, LiveInitiativesContext, type InitiativeTags } from './hashtags';
 import { SidebarShell } from './shell/sidebar';
@@ -234,7 +235,7 @@ import { backTo, settleLanding } from './history';
 import { adoptSavedTheme, useInboxThemePick } from './theme';
 import { adoptSavedReviewSettings } from './reviewAnalysis';
 import { adoptSavedType } from './inboxFont';
-import { adoptSavedFavicon, chooseFavicon, useInboxFavicon, useInboxFaviconBadgeHref, useInboxFaviconHref } from './faviconChoice';
+import { adoptSavedFavicon, chooseFavicon, useInboxFavicon } from './faviconChoice';
 import { adoptSavedReactions, hearReactionsEvent, onSavedReactionsFailed, reactionsReadMark } from './reactions';
 import type { SettingsSection } from './settingsRoute';
 import { hiddenKnownAnswers } from './feedbackKnown';
@@ -288,8 +289,8 @@ import { machineLaunchesKept } from './compose/useMachineLaunches';
 import { reviewBoxPulls } from './compose/reviewBox';
 import { NO_RESTART_AGENTS, restartAgentsOf } from './restartAgents';
 import { reactionSpeech } from './components/ReactionTray';
+import { useInboxBadges } from './tabCount';
 import { shipItReactionSpeech } from './thread/ackLine';
-import { inboxTabCount, setAppBadge, useOpenThreadName, useTabCount } from './tabCount';
 import { useThreadTabFull } from './app/useThreadTabFull';
 import { pageOffersUpdates, pageOffersWhatsNew, sidebarUpdateNotice, updateForPage } from './updateNotice';
 import { actedSince, inputMark, lastInput } from './lastInput';
@@ -3467,18 +3468,10 @@ function Inbox() {
       },
     },
   });
-  // The tab's count (tabCount.ts): every thread with news the person has not looked at, from the
-  // latest main list across projects. A coordinator’s workers live in its Threads panel.
-  const faviconHref = useInboxFaviconHref();
-  const faviconBadgeHref = useInboxFaviconBadgeHref();
   const faviconInUse = useInboxFavicon();
-  const tabCount = useMemo(() => inboxTabCount(mainSections), [mainSections]);
-  useTabCount(tabCount, faviconHref, faviconBadgeHref, useOpenThreadName(route.thread ?? null));
-  // The installed app's badge is shared by every window: only a window that has read a list writes it.
-  useEffect(() => {
-    if (latest) setAppBadge(tabCount);
-  }, [latest, tabCount]);
+  useInboxBadges(mainSections, route.thread ?? null, latest);
   const { openQueue, decisionModeOn, decideInThread, decideQuestion, sittingDecisions, sittingRead, closeDecide, decisionsTouched } = useDecideSitting({ settings, decisions, setDecisions, decide, setDecide, decideOpener, decisionWatch, refreshDecisions, refreshList, route });
+  const waitingAgents = usePlanRecovery(latestRows, machines.self, readAccounts, (lead) => showToast({ lead, icon: 'check', wrap: true, hidden: !!toastNow.current?.onUndo }, 6000));
   const { decisionQueue, cards: queueCards, refresh: refreshQueue, failed: queueFailed } = useDecisionQueue(decisionModeOn, !!decide?.globalQueue, latestRows, openQueue);
   useEffect(() => {
     const tourVisible = route.page === 'tour' && (route.step ?? 1) < TOUR_STEPS && tourPageInFront();
@@ -5343,6 +5336,7 @@ function Inbox() {
 
   return (
     <NativeDiagramProvider>
+    <WaitingAgents.Provider value={waitingAgents}>
     <InitiativeTagsContext.Provider value={initiativeTags}>
     <LiveInitiativesContext.Provider value={liveTags}>
     <ThreadTagsContext.Provider value={threadTagsHost}>
@@ -6039,6 +6033,7 @@ function Inbox() {
     </ThreadTagsContext.Provider>
     </LiveInitiativesContext.Provider>
     </InitiativeTagsContext.Provider>
+    </WaitingAgents.Provider>
     </NativeDiagramProvider>
   );
 }

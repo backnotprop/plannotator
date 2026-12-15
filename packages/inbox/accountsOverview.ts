@@ -39,6 +39,7 @@ export interface OverviewRow {
   removable?: { id: string; machine: string | null } | null;
   /** A Claude account at or near a limit: where a reset of its is used (components/LimitReset.tsx). */
   claudeReset?: boolean;
+  claudeMain?: { machine: string | null };
   /** Codex's own account, whose banked resets the row offers (components/LimitReset.tsx), here or on a linked machine. */
   codex?: { account: InboxCodexAccount; machine: { id: string; name: string } | null };
 }
@@ -113,7 +114,7 @@ function claudeRow(accounts: InboxAccount[], account: InboxAccount, answeredAt: 
   const agents = account.active ? (running.get(machine?.id ?? 'self')?.['claude-code'] ?? 0) : 0;
   const plan = account.plan ? account.plan.charAt(0).toUpperCase() + account.plan.slice(1) : null;
   const removable = account.id ? { id: account.id, machine: machine?.id ?? null } : null;
-  const base = { key, name, plan, note: machine ? `on ${machine.name}` : null, extra: null, readAt, stale: stale(readAt, now), agents, removable };
+  const base = { key, name, plan, ...(account.active ? { claudeMain: { machine: machine?.id ?? null } } : {}), note: machine ? `on ${machine.name}` : null, extra: null, readAt, stale: stale(readAt, now), agents, removable };
   if (account.usageStatus === 'api_key') return { ...base, note: [base.note, 'API key'].filter(Boolean).join(' · '), cells: [], problem: null };
   if (account.usageStatus === 'relogin_required') return { ...base, cells: [], problem: { text: 'Login expired', command: 'claude /login' } };
   const usage = account.usage;
