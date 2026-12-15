@@ -475,9 +475,9 @@ button.ib-mut { border-radius: 6px; }
 .ib-brand span { color: var(--muted-foreground); font-weight: 500; font-size: var(--ib-fs-15, 15px); margin-left: -4px; }
 .ib-nav { display: flex; align-items: center; gap: 9px; height: 32px; padding: 0 9px; border-radius: var(--ib-rl-sm-s, 7px); color: var(--foreground); font-size: var(--ib-fs-14, 14px); width: 100%; text-align: left; transition: var(--ib-fade-s, var(--ib-ui-fade)); }
 .ib-inbox-entry { display: flex; align-items: center; }
-.ib-inbox-entry .ib-nav { min-width: 0; }
+.ib-inbox-entry .ib-nav { flex: 1 1 0%; width: auto; min-width: 0; }
 .ib-queue-count, .ib-queue-start { font-size: var(--ib-fs-14, 14px); font-weight: 550; font-variant-numeric: tabular-nums; color: var(--primary); }
-.ib-queue-count { min-width: 36px; height: 32px; border-radius: var(--ib-rl-sm-s, 7px); padding-inline: 6px; }
+.ib-queue-count { flex: none; min-width: 36px; height: 32px; border-radius: var(--ib-rl-sm-s, 7px); padding-inline: 6px; }
 .ib-queue-start { display: flex; flex: none; align-items: center; justify-content: space-between; padding: 0 20px; min-height: 40px; border-bottom: 1px solid var(--ib-hair); }
 .ib-queue-start > span:first-child { color: var(--foreground); }
 .ib-queue-start > span:last-child { display: flex; gap: 4px; align-items: center; }
