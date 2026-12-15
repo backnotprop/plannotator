@@ -6,7 +6,8 @@
  * `turn/interrupt`, with `turn/started` and `turn/completed` notifications. A turn whose text holds `APPROVE` asks a
  * command approval first and waits for the answer; one holding `ELICIT:<server>` asks `mcpServer/elicitation/request`
  * for a tool of that MCP server; one holding `ASK` asks `item/tool/requestUserInput`; one holding
- * `SLOW` runs until it is interrupted. Each turn echoes the person's words as a `userMessage` item, then starts an
+ * `SLOW` runs until it is interrupted; one holding `TOOL:{ name, arguments }` (JSON to the line's end) starts the
+ * `plannotator-inbox` MCP server its thread's config names (once), calls that tool and logs the answer as `tool`. Each turn echoes the person's words as a `userMessage` item, then starts an
  * `agentMessage` item, except one holding `QUIET`, which says nothing of its own; `OPENCALL` starts a command item
  * that never completes; `BACKGROUND` starts a command with a process of its own (a background terminal) that outlives its
  * turn and completes once `backgroundDone` is set; `SUBAGENT` has a sub-agent's thread speak once `speak` is set. Every start, call, answer and stop goes to `calls.jsonl`. The real Codex is
@@ -65,7 +66,8 @@ export type FakeCodexLaunchCall =
   | { event: "answer"; pid: number; method: string; result: unknown }
   | { event: "stop"; pid: number; why: string }
   | { event: "closing"; pid: number }
-  | { event: "cli"; pid: number; argv: string[] };
+  | { event: "cli"; pid: number; argv: string[] }
+  | { event: "tool"; pid: number; name: string; result: any };
 
 export interface FakeCodexLaunch {
   bin: string;
@@ -119,6 +121,23 @@ const waiting = [];
 const asked = new Map();
 let nextAsk = 1000;
 const ask = (method, params) => new Promise((resolve) => { const id = nextAsk++; asked.set(id, { method, resolve }); send({ id, method, params }); });
+let config = {};
+let mcp = null;
+// The Inbox's MCP server as Codex runs one: its command over stdio, initialize, then the call with the thread in _meta.
+const callTool = (name, args) => {
+  if (!mcp) {
+    // Given in the thread's config (a launch on boat), else the one config.toml names.
+    const toml = (() => { try { return fs.readFileSync(path.join(process.env.CODEX_HOME || "", "config.toml"), "utf8"); } catch { return ""; } })();
+    const server = config["mcp_servers.plannotator-inbox"] || { command: (/command = "(.*)"/.exec(toml) || [])[1], args: JSON.parse((/args = (\[.*\])/.exec(toml) || [0, "[]"])[1]) };
+    const child = require("child_process").spawn(server.command, server.args || [], { env: { ...process.env, ...(server.env || {}) }, stdio: ["pipe", "pipe", "ignore"] });
+    const waiting = new Map();
+    let n = 0, buf = "";
+    child.stdout.on("data", (c) => { buf += c; for (let at; (at = buf.indexOf("\n")) >= 0; ) { const m = JSON.parse(buf.slice(0, at)); buf = buf.slice(at + 1); waiting.get(m.id)?.(m); } });
+    const rpc = (method, params) => new Promise((resolve) => { const id = ++n; waiting.set(id, resolve); child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n"); });
+    mcp = rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "codex-mcp-client", version: "0.165.0" } }).then(() => (child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n"), rpc));
+  }
+  return mcp.then((rpc) => rpc("tools/call", { name, arguments: args, _meta: { threadId: thread, "x-codex-turn-metadata": { turn_trigger: "user", turn_started_at_unix_ms: active ? active.startedAt : Date.now() } } }));
+};
 const textOf = (input) => (input || []).map((i) => i.text || "").join("");
 function runTurn(turn) {
   active = turn;
@@ -154,6 +173,12 @@ function runTurn(turn) {
     const elicit = /ELICIT:([\w-]+)/.exec(turn.text);
     if (elicit) {
       await ask("mcpServer/elicitation/request", { threadId: thread, turnId: turn.id, serverName: elicit[1], mode: "form", message: "Allow the " + elicit[1] + " MCP server to run tool \"send_message\"?", requestedSchema: { type: "object", properties: {} }, _meta: { codex_approval_kind: "mcp_tool_call" } });
+      if (active !== turn) return;
+    }
+    const tool = /TOOL:(\{.*\})/.exec(turn.text);
+    if (tool) {
+      const call = JSON.parse(tool[1]);
+      log({ event: "tool", name: call.name, result: await callTool(call.name, call.arguments) });
       if (active !== turn) return;
     }
     if (turn.text.includes("ASK")) {
@@ -215,12 +240,12 @@ function handle(msg) {
       return now.rateLimitsMs ? setTimeout(() => reply(limits), now.rateLimitsMs) : reply(limits);
     }
     case "thread/start": if (now.refuseNever && p.approvalPolicy === "never") return fail("approval policy never is not allowed here");
-      thread = uuid7(); reply({ thread: { id: thread, cwd: p.cwd } }); return send({ method: "thread/started", params: { thread: { id: thread } } });
+      config = p.config || {}; thread = uuid7(); reply({ thread: { id: thread, cwd: p.cwd } }); return send({ method: "thread/started", params: { thread: { id: thread } } });
     case "thread/resume": if (now.refuseNever && p.approvalPolicy === "never") return fail("approval policy never is not allowed here");
-      if (now.heldElsewhere) return fail("thread " + p.threadId + " already has an active writer"); thread = p.threadId; return reply({ thread: { id: thread } });
+      if (now.heldElsewhere) return fail("thread " + p.threadId + " already has an active writer"); config = p.config || {}; thread = p.threadId; return reply({ thread: { id: thread } });
     case "thread/name/set": return reply({});
     case "turn/start": {
-      const turn = { id: "turn-" + (++seq), text: textOf(p.input) };
+      const turn = { id: "turn-" + (++seq), text: textOf(p.input), startedAt: Date.now() };
       if (active && now.refuseSecondTurn) return fail("a turn is already running");
       if (active) { waiting.push(turn); return reply({ turn: { id: turn.id, status: "inProgress", startedAt: null } }); }
       // failAtOnce with failTurn: the turn fails as it starts, its answer and its end in one stdout write (one chunk).

@@ -17,7 +17,7 @@ import type { InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { writeAgentFileAtomic } from "./agent-files";
 import type { BoatFleet } from "./inbox-boat-fleet";
 import { boatMachine } from "./inbox-boat-machine";
-import { endBoatProcesses, startBoatProcess, type BoatCalls, type BoatProcess } from "./inbox-boat-process";
+import { boatChannels, endBoatProcesses, startBoatProcess, type BoatCalls, type BoatProcess } from "./inbox-boat-process";
 import type { LaunchChild } from "./inbox-launch-host";
 
 const HOME = "/home/user";
@@ -204,6 +204,8 @@ async function boatChild(calls: BoatCalls, machine: string, command: Parameters<
       rest = text.slice(end);
     },
     stderr: err.add,
+    // The agent's Inbox tools there (inbox-launch-boat-tools.ts): their calls come with its output.
+    channel: (line) => boatChannels.heard(calls.fetch, machine, line),
     exit({ code, lost }) {
       if (rest) out.add(toHere(rest));
       out.close();
