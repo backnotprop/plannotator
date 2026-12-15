@@ -246,7 +246,7 @@ test('5. MacBook asleep: the words are held here, nothing waits or warns, and th
 async function visit(p: Page, viewer: Machine, id: string) {
   await expect.poll(async () => JSON.stringify(await read(viewer, '/api/inbox/threads?machines=1')).includes(id), { timeout: 15_000 }).toBe(true);
   await p.goto(`${viewer.url}#thread=${id}`);
-  await expect(pane(p).locator('.ib-pfoot')).toBeVisible();
+  await expect(p.locator(`section.ib-pane[data-thread-id="${id}"] .ib-pfoot`)).toBeVisible();
 }
 
 test('two windows editing one reply keep both versions through a conflict, leaving and reloading', async () => {
@@ -279,6 +279,7 @@ test('two windows editing one reply keep both versions through a conflict, leavi
     await expect(box(other)).toHaveValue(second);
     await expect(box(page)).toHaveValue(first);
     await pane(other).getByRole('button', { name: 'Close the thread' }).click();
+    await expect(pane(other)).toHaveCount(0);
     await visit(other, studio, id);
     await expect(box(other)).toHaveValue(second);
     other.on('dialog', (dialog) => dialog.accept());
