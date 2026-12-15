@@ -1633,7 +1633,7 @@ export interface InboxCodexLimit {
  * signed out, no `codex` found, or not readable now. Never an email or an id.
  */
 export type InboxCodexAccount =
-  | { state: "signed_in"; kind: "chatgpt" | "api_key" | "other"; plan: string | null; limits: InboxCodexLimit[] | null; resets?: InboxLimitResets }
+  | { state: "signed_in"; kind: "chatgpt" | "api_key" | "other"; plan: string | null; limits: InboxCodexLimit[] | null; resets?: InboxLimitResets; waiting_agents?: number }
   | { state: "signed_out" }
   | { state: "missing" }
   | { state: "unknown" };
@@ -1760,6 +1760,9 @@ export interface InboxLaunchError {
  * read. Per-launch files live in `<dataDir>/inbox/launch/<id>/`.
  */
 export interface InboxLaunchRecord {
+  /** Only the owning Inbox requeues this delivery. Kept across Inbox restarts. */
+  limit_pause?: InboxLimitPause;
+  limit_resumed?: InboxLimitResumed;
   id: string;
   agent: InboxLaunchAgent;
   /** The host's own short id (`claude attach <ref>`); null until it started. */
@@ -1954,7 +1957,37 @@ export interface InboxLaunchFrom {
 }
 
 /** The run line's state (`packages/core/inbox-run-line.ts`). Absent: no line (the agent is resting). */
-export type InboxRunState = "starting" | "working" | "waiting_answer" | "waiting_terminal" | "stopped" | "failed" | "missing" | "cloning" | "clone_failed" | "clone_cancelled";
+export interface InboxLimitWait {
+  id: string;
+  host: "codex" | "claude-code";
+  since: string;
+  resets_at: string | null;
+}
+export interface InboxLimitResumed extends Pick<InboxLimitWait, "id" | "host"> {
+  item?: string;
+  retries?: number;
+  at: string;
+  wave: string;
+  by?: "reset" | "time" | "unknown";
+  login: string | null;
+}
+export interface InboxLimitPause extends InboxLimitWait {
+  /** Automatic retries already taken for this delivery. */
+  retries?: number;
+  /** No safe automatic retry remains. Use the ordinary failed turn controls. */
+  manual?: boolean;
+  session: string;
+  /** The exact delivered turn, oldest first. Never infer it from the latest reply. */
+  items: { id: string; at: string }[];
+  phase: "waiting" | "sending" | "cancelled";
+  model?: string;
+  sent_at?: string;
+  login?: string;
+  wave?: string;
+  by?: "reset" | "time" | "unknown";
+  window?: InboxPlanLimit["window"];
+}
+export type InboxRunState = "waiting_limit" | "starting" | "working" | "waiting_answer" | "waiting_terminal" | "stopped" | "failed" | "missing" | "cloning" | "clone_failed" | "clone_cancelled";
 
 /**
  * Whether Stop is offered for a launch: it started (the host gave it a session) and it runs, at rest (no line) or
@@ -1965,7 +1998,7 @@ export type InboxRunState = "starting" | "working" | "waiting_answer" | "waiting
  * Stop is offered as at rest; a failed start has none.
  */
 export function inboxLaunchStops(started: boolean, run: InboxRunState | null, rex = false, t3 = false, turnError = false): boolean {
-  return !rex && !t3 && started && (run === null || run === "working" || run === "waiting_terminal" || run === "starting" || (run === "failed" && turnError));
+  return !rex && !t3 && started && (run === null || run === "waiting_limit" || run === "working" || run === "waiting_terminal" || run === "starting" || (run === "failed" && turnError));
 }
 
 /** A launch in Rex the Inbox cannot stop: it never learned the pane Rex made for it (`InboxLaunchRex.block`). */
@@ -1995,6 +2028,9 @@ export interface InboxWaitingOn {
 }
 
 export interface InboxRun {
+  limit_wait?: InboxLimitWait;
+  waiting_agents?: number;
+  limit_resumed?: InboxLimitResumed;
   state: InboxRunState;
   launch_id: string;
   agent: InboxLaunchAgent;

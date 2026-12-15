@@ -546,7 +546,8 @@ async function session(sessionId) {
     const entry = (record) => fs.appendFileSync(transcript, `${JSON.stringify({ sessionId, cwd: agent.cwd, timestamp: new Date().toISOString(), uuid: crypto.randomUUID(), ...record })}\n`);
     if (apiError || fs.existsSync(transcript)) {
       fs.mkdirSync(path.dirname(transcript), { recursive: true });
-      entry({ type: "user", message: { role: "user", content: command.body } });
+      // The actual mod submits inboxWakeText, whose first line identifies the turn.
+      entry({ type: "user", message: { role: "user", content: "Plannotator Inbox: " + (command.subject || "Message") + " (" + command.id + ")\n" + command.body } });
     }
     if (apiError) {
       entry({ type: "assistant", isApiErrorMessage: true, error: apiError.error, message: { model: "<synthetic>", role: "assistant", stop_reason: "stop_sequence", content: [{ type: "text", text: apiError.text }] } });

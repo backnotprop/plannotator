@@ -108,7 +108,7 @@ export function createPlanLimits({ now = Date.now }: { now?: () => number } = {}
     /** True while some window is past a mark: else no row needs a look. */
     anyNear: () => (["codex", "claude"] as const).some((plan) => live(plan).some((one) => one.used_percent >= 80)),
     /** The limit a session is near, its worst; null when none, or when it does not say what it runs on. `plan`: it runs on this computer's only login of it. */
-    near(session: string, plan?: PlanLimitPlan): InboxPlanLimit | null {
+    near(session: string, plan?: PlanLimitPlan, after = -Infinity): InboxPlanLimit | null {
       const own = sessions.get(session);
       const on = plan ?? (own && now() - own.at <= SESSION_MS ? own.plan : null);
       if (!on) return null;
@@ -116,7 +116,7 @@ export function createPlanLimits({ now = Date.now }: { now?: () => number } = {}
       const mine = plan === undefined ? live(on).filter((one) => own!.windows.some((w) => same(w, one))) : newest(live(on));
       const worst = mine
         .flatMap((one) => {
-          const mark = PLAN_LIMIT_MARKS.find((m) => one.passed[m] !== undefined);
+          const mark = PLAN_LIMIT_MARKS.find((m) => (one.passed[m] ?? -Infinity) > after);
           return mark ? [{ one, mark }] : [];
         })
         .sort((a, b) => b.mark - a.mark || ORDER[a.one.window] - ORDER[b.one.window])[0];
