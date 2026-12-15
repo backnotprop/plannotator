@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import type { InboxAccount, InboxAgent } from '@plannotator/core/inbox-types';
-import { claudeAccountToUse, overviewGroups, overviewNearLimit, piRuns, runningAgents, STALE_AFTER_MS, type OverviewInput, type OverviewMeter } from './accountsOverview';
+import { usageAccounts } from './usageAvailability';
+import { codexLimitTitle } from './components/LimitReset';
+import { resetText, claudeAccountToUse, overviewGroups, overviewNearLimit, piRuns, runningAgents, STALE_AFTER_MS, type OverviewInput, type OverviewMeter } from './accountsOverview';
 
 const NOW = Date.parse('2026-12-14T17:00:00Z');
 const inHours = (h: number) => new Date(NOW + h * 3_600_000).toISOString();
@@ -190,5 +192,49 @@ describe('the Accounts overview', () => {
     const [group] = overviewGroups(input({ claude: { read: { state: 'not_installed' }, at: NOW } }));
     expect(group!.rows).toEqual([]);
     expect(group!.line).not.toMatch(/claude-swap|install/i);
+  });
+});
+
+describe('Usage by availability', () => {
+  const window = (pct: number, hours: number) => ({ pct, resetsAt: inHours(hours), countdown: null, clock: null });
+  const accounts = (...accounts: InboxAccount[]) => ({ at: NOW, read: { state: 'accounts' as const, accounts } });
+  const codex = (five: number, week: number, end: string | null = inHours(2)) => ({
+    state: 'signed_in' as const, kind: 'chatgpt' as const, plan: 'Plus',
+    limits: [{ used_percent: five, window_mins: 300, resets_at: end }, { used_percent: week, window_mins: 10080, resets_at: inHours(40) }],
+  });
+
+  test('a refused limit leads, followed by fresh accounts in descending order, with old readings separate', () => {
+    const groups = overviewGroups(input({
+      claude: accounts(
+        claude({ number: 1, alias: 'work', usage: { fiveHour: window(40, 1), sevenDay: null, scoped: [] } }),
+        claude({ number: 2, alias: 'travel', usageAgeSeconds: 4200 }),
+        claude({ number: 3, alias: 'personal', usage: { fiveHour: window(69, 1), sevenDay: window(67, 12), scoped: [] } }),
+      ),
+      codex: { read: codex(100,64), at: NOW },
+    }));
+    expect(usageAccounts(groups).map(a => [a.row.key, a.section, a.primary?.meter?.pct])).toEqual([
+      ['codex:self:main', 'At limit', 100],
+      ['claude-code:self:3', 'Available', 69],
+      ['claude-code:self:1', 'Available', 40],
+      ['claude-code:self:2', 'Needs attention', 91],
+    ]);
+  });
+  test('a model limit has a name, its own clock and a warning only while current', () => {
+    const groups = overviewGroups(input({claude: accounts(claude({
+      usage:{fiveHour:window(40,1),sevenDay:window(33,1),scoped:[{ ...window(95,10), name:'Opus' },{ ...window(100,-1), name:'Sonnet' }]}
+    }))}));
+    const first = usageAccounts(groups)[0]!;
+    expect(first.primary).toMatchObject({scope:'Opus',meter:{pct:95,resetsAt:inHours(10)}});
+    expect(first.limits).toHaveLength(4);
+    expect(overviewNearLimit(groups)).toEqual({tool:'claude-code',pct:95});
+  });
+  test('two full windows use the later reset on the page and in the thread, with no guess if one time is missing or stale', () => {
+    const account = codex(100,100);
+    const both = usageAccounts(overviewGroups(input({codex:{read:account,at:NOW}})))[0]!;
+    expect(both.primary?.label).toBe('Week');
+    expect(codexLimitTitle(account,NOW,NOW).back).toBe(resetText(inHours(40),new Date(NOW)));
+    expect(codexLimitTitle(codex(100,100,null),NOW,NOW).back).toBeNull();
+    expect(codexLimitTitle(account,NOW-3600000,NOW).back).toBeNull();
+    expect(codexLimitTitle(codex(100,64,inHours(-1)),NOW,NOW).back).toBeNull();
   });
 });
