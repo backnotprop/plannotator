@@ -9,7 +9,7 @@
  *  - after the person links another key, a new start goes to the new account and a running one stays on its own.
  */
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_RUN_START_GRACE_MS } from "@plannotator/core/inbox-run-line";
@@ -19,6 +19,7 @@ import { installFakeCodexLaunch } from "../../tests/helpers/fake-codex-launch";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { createInboxCodexWake } from "./inbox-codex-wake";
 import { createInboxLaunch } from "./inbox-launch";
+import { createBoatLanding, launchBoatWork } from "./inbox-launch-boat-work";
 import { BOAT_NOT_LINKED_START, BOAT_OTHER_ACCOUNT, boatJournalFile, linkedLaunchBoat } from "./inbox-launch-boat-linked";
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -176,3 +177,36 @@ test("deleted while another account is linked: its machine stays known, and a ne
   await boat.remove(id);
   await until("its machine is gone", () => t.boat.machines.size === 0);
 }, 30_000);
+
+test("its machine is gone and its work waits here: it goes in with a new key, and with boat unlinked", async () => {
+  for (const next of ["boat_another_key", null]) {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "launch-boat-waits-")));
+    cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+    const boat = await fakeBoat({ path: "/usr/bin:/bin" });
+    cleanup.push(boat.stop);
+    const here = join(root, "app");
+    mkdirSync(here);
+    writeFileSync(join(here, "a.txt"), "a\n");
+    let key: string | null = "boat_first_key";
+    const fetch = async (url: string, init: RequestInit) =>
+      boat.fetch(url, { ...init, headers: { ...(init.headers as Record<string, string>), ...((init.headers as Record<string, string> | undefined)?.Authorization ? { Authorization: `Bearer ${FAKE_BOAT_KEY}` } : {}) } });
+    const wait = () => Bun.sleep(5);
+    const inbox = () => {
+      const landing = createBoatLanding({ folders: join(root, "folders"), wait });
+      const linked = linkedLaunchBoat({ dataDir: join(root, "data"), keyOf: async () => key, fetch, origin: boat.origin, wait, home: (m) => boat.machines.get(m)!.home, work: (calls) => launchBoatWork(calls, { landing }), landing });
+      cleanup.push(() => linked.close());
+      return linked.boat((launch) => join(root, "launch", launch));
+    };
+    const first = inbox();
+    await first.open({ id: "lnc_w", agent: "codex", folder: here });
+    first.turn("lnc_w", true);
+    writeFileSync(join(boat.machines.get(first.machineOf("lnc_w")!)!.home, "app", "work.txt"), "work\n");
+    renameSync(here, `${here}-away`);
+    await expect(first.remove("lnc_w")).rejects.toThrow("isn't there now");
+    expect(boat.machines.size).toBe(0);
+    renameSync(`${here}-away`, here);
+    key = next;
+    await inbox().remove("lnc_w");
+    expect(readFileSync(join(here, "work.txt"), "utf8")).toBe("work\n");
+  }
+}, 60_000);

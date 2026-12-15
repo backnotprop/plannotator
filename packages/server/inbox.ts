@@ -357,8 +357,8 @@ import { createInboxLaunch, type InboxLaunchTarget } from "./inbox-launch";
 import { linkedLaunchBoat } from "./inbox-launch-boat-linked";
 import { boatFiles } from "./inbox-launch-boat-files";
 import { createLaunchBoatTools } from "./inbox-launch-boat-tools";
-import { boatSay, boatTell } from "./inbox-launch-boat-say";
-import { launchBoatWork } from "./inbox-launch-boat-work";
+import { boatSay } from "./inbox-launch-boat-say";
+import { createBoatLanding, launchBoatWork } from "./inbox-launch-boat-work";
 import { createRunSteps, type RunSteps } from "./inbox-run-steps";
 import { createStepWatches, stepWatchLaunches } from "./inbox-machine-run-steps";
 import { createInboxRex, type InboxRex, type InboxRexReach, type InboxRexStatus } from "./inbox-rex";
@@ -6587,7 +6587,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   let shipLaunchMoved: (() => void) | null = null;
   // Agents on boat (inbox-launch-boat-linked.ts): made when a launch first needs it, again when the linked key changes.
   const cloudReady = Promise.withResolvers<void>();
-  const sayOnBoat = boatSay(store, () => {}, (line) => process.stderr.write(`${line}\n`));
+  const sayOnBoat = boatSay(store, (line) => process.stderr.write(`${line}\n`));
+  // Puts what came from a machine into the person's folder: one for all, with nothing of boat.
+  const boatLanding = createBoatLanding({ folders: join(store.dir, "boat-folders"), say: sayOnBoat, log: (line) => process.stderr.write(`${line}\n`) });
   const launchBoat = linkedLaunchBoat({
     dataDir,
     // A turn an earlier Inbox left running is taken up as the launches are made, before the accounts are.
@@ -6595,9 +6597,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     fetch: (url, init) => cloudAccounts.fetch(url, init),
     ...(options.boatOrigin ? { origin: options.boatOrigin } : {}),
     ...(options.boatHome ? { home: options.boatHome } : {}),
-    work: (calls) => launchBoatWork(calls, { folders: join(store.dir, "boat-folders"), log: (line) => process.stderr.write(`${line}\n`), say: sayOnBoat }),
+    work: (calls) => launchBoatWork(calls, { folders: join(store.dir, "boat-folders"), log: (line) => process.stderr.write(`${line}\n`), say: sayOnBoat, landing: boatLanding }),
+    landing: boatLanding,
     say: sayOnBoat,
-    tell: boatTell(store, () => {}, (line) => process.stderr.write(`${line}\n`)),
     on: cloudAgentsOn,
     files: (calls, home) => boatFiles({ key: calls.key, fetch: calls.fetch, dir: store.dir, home }),
     tools: (calls, home, files) => createLaunchBoatTools({ calls, mcp: mcpContext, home, files, admit: admitMcpCall, log: (line) => process.stderr.write(`${line}\n`) }),
