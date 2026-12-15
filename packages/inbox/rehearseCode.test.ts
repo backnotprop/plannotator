@@ -11,7 +11,7 @@ import { rehearseCode } from './threadDrawReady';
 test('a language is run through once, a line per idle slot, and never for plain text', async () => {
   await getSharedHighlighter({ langs: ['typescript'], themes: [DEFAULT_SYNTAX_THEME.dark, DEFAULT_SYNTAX_THEME.light] });
   const highlighter = getHighlighterIfLoaded()!;
-  const real = highlighter.codeToTokens;
+  const real = highlighter.codeToTokens.bind(highlighter);
   let lines = 0;
   highlighter.codeToTokens = ((...args: Parameters<typeof real>) => (lines++, real(...args))) as typeof real;
   try {
@@ -33,6 +33,6 @@ test('a language is run through once, a line per idle slot, and never for plain 
     expect(slots).toHaveLength(0);
     expect(lines).toBe(once);
   } finally {
-    highlighter.codeToTokens = real;
+    delete (highlighter as Partial<typeof highlighter>).codeToTokens;
   }
 });
