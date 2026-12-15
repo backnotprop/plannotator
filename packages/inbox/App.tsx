@@ -1391,13 +1391,18 @@ function Inbox() {
     let snoozesTimer: ReturnType<typeof setTimeout> | null = null;
     let priorityTimer: ReturnType<typeof setTimeout> | null = null;
     let cardsTimer: ReturnType<typeof setTimeout> | null = null;
-    let machinesTimer: ReturnType<typeof setTimeout> | null = null;
     /** The machines as last read (state and list cursor each), and whether one was linked. */
     let machinesSignature = '';
     let machinesLinked = false;
     // Which machines are linked: a link made or removed changes what the list is, not only its rows' states.
     let machinesSet = '';
     let machinesAdopt = false;
+    const machinesPause = createRecordPause(async () => {
+      const adopt = machinesAdopt;
+      machinesAdopt = false;
+      const list = await refreshList(adopt, false, adopt ? { keepOpen: true } : undefined);
+      if (list) flushNotifications(list);
+    }, 60);
     let cancelled = false;
     /** The records since the last read: the open thread is read again only when they can change it (openThreadReads.ts). */
     let batch = newRecordBatch();
@@ -1428,8 +1433,8 @@ function Inbox() {
         if (decisionsTouched(records)) void refreshDecisions();
         // Each thread on screen reads what these records owe it (panes/shownReads.ts).
         const threadRead = shownReads.afterRecords(records, listRead);
-        // pn:record-refresh: the event heard → the list and the open thread read again and drawn.
-        if (heard !== null) void Promise.allSettled([listRead, threadRead]).then(() => perfUntilNextFrame('record-refresh', heard));
+        const lastRecord = heard; // Later arrivals belong to the next batch.
+        if (lastRecord !== null) void Promise.allSettled([listRead, threadRead]).then(() => perfUntilNextFrame('record-refresh', lastRecord));
         // Picks and comments are unsent work too: the Drafts row follows them. Read only when these records can change
         // the drafts (draftsReads.ts): of a thread holding unsent work now, or after them (the list read says), or not
         // placed, or when the list read's rows holding unsent work are not the reply drafts shown (a deleted thread or
@@ -1744,15 +1749,10 @@ function Inbox() {
           const set = next.filter((m) => !m.self).map((m) => `${m.id}:${m.list_cursor === null ? 0 : 1}`).sort().join('|');
           // A machine linked (its first rows) or unlinked (here, or from its side): the list on screen takes the new one at once, so an
           // unlinked machine's rows go with it (the open thread keeps its place). Otherwise its rows follow as any agent's do.
-          // Sticky until the read: a frame right after must not turn an adopting read back into a held one.
+          // A change of membership must not wait behind an outstanding read of the old set.
           machinesAdopt ||= set !== machinesSet;
           machinesSet = set;
-          if (machinesTimer) clearTimeout(machinesTimer);
-          machinesTimer = setTimeout(() => {
-            const adopt = machinesAdopt;
-            machinesAdopt = false;
-            void refreshList(adopt, false, adopt ? { keepOpen: true } : undefined).then((list) => list && flushNotifications(list));
-          }, 60);
+          machinesPause.ask(machinesAdopt);
         },
         onOutbox: (entry) => {
           setOutbox((current) => new Map(current).set(entry.key, entry));
@@ -1789,7 +1789,7 @@ function Inbox() {
       if (cardsTimer) clearTimeout(cardsTimer);
       if (snoozesTimer) clearTimeout(snoozesTimer);
       if (priorityTimer) clearTimeout(priorityTimer);
-      if (machinesTimer) clearTimeout(machinesTimer);
+      machinesPause.stop();
       shownReads.stop();
     };
   }, [refreshList, refreshSnoozes, refreshPriority, refreshSettings, refreshThread, refreshDrafts, refreshCards, refreshDecisions, observeEvent, flushNotifications, setNotifyReach, windowReport, reportWindow, queryClient, takeRecordList]);

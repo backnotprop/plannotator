@@ -307,6 +307,24 @@ test("1. Laptop's checklist on its thread in Studio's window, by Laptop's switch
   // A step in progress: the edge line names it.
   await expect(button).toContainText('Step 2 of 3');
   await expect(button).toContainText('Retry the tide sync');
+  // The live line keeps its place in the sweep while the window is away or the step is out of view.
+  const name = button.locator('[data-steps-live]');
+  const motion = () => name.evaluate((el) => el.getAnimations()[0]?.playState);
+  await expect.poll(motion).toBe('running');
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await expect.poll(motion).toBe('paused');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect.poll(motion).toBe('running');
+  await name.evaluate((el) => { el.style.translate = '0 200vh'; });
+  await expect.poll(motion).toBe('paused');
+  await name.evaluate((el) => { el.style.translate = ''; });
+  await expect.poll(motion).toBe('running');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  try {
+    await expect.poll(motion).toBeUndefined();
+  } finally {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+  }
   // Read on Laptop, through the forward: Studio's own Steps switch is off.
   expect(requests).toContain(`GET /api/inbox/m/${laptop.id}/threads/${far.harbor.thread}/steps`);
   await button.click();

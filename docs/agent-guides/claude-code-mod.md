@@ -1111,7 +1111,7 @@ which is refused there because it reads the main session's transcript. The contr
 description, validation, argument mapping, result text) lives once in
 `packages/shared/plannotator-tool.ts` for every host; the mod keeps a byte-for-byte
 copy of its CONTRACT section in `hooks/mod/tool.ts` and `tool.test.ts` fails
-when they differ (edit the shared file, then paste). The core `plannotator`
+when they differ (edit the shared file, then run `bun scripts/regen.ts`). The core `plannotator`
 skill carries one host-neutral line: use a `plannotator` tool when the agent has
 one. Plan review stays on ExitPlanMode. Checked live on 2.1.288: the tool is DEFERRED behind tool
 search (no `alwaysLoad` is possible through `$.tool.register`), so Claude sees
