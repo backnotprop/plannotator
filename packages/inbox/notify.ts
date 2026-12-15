@@ -463,6 +463,8 @@ export function useInboxNotifications(options: {
   const pendingNews = useRef<string[]>([]);
   /** New failed-turn notes (message id and claim key), waiting for the list read. */
   const pendingFailed = useRef<{ messageId: string; key: string }[]>([]);
+  /** The last list read that came before the settings: flushed once they are read. */
+  const waitingList = useRef<ListModel | null>(null);
   /** The threads of the current burst, with their project names and whether they ask. */
   const burst = useRef(new Map<string, { project: string; asks: boolean }>());
   /** When the last notice was raised, and whether the tab was in front then. */
@@ -741,6 +743,19 @@ export function useInboxNotifications(options: {
 
   const flush = useCallback(
     (list: ListModel) => {
+      const rowList = list.sections.flatMap((section) => section.threads);
+      // Snoozed threads (approval "inbox-snooze") are in no section. They are known threads all the same, and
+      // nothing notifies for them; what they asked rings when they come back, by the rule below.
+      const snoozed = new Set((list.snoozed ?? []).map((row) => row.thread_id));
+      for (const row of rowList) known.current.add(row.thread_id);
+      for (const threadId of snoozed) known.current.add(threadId);
+      if (rowList.length > 0 || snoozed.size > 0 || (list.projects ?? []).some((project) => project.threads > 0)) setHasThreads(true);
+      // Until the settings are read nobody knows whether to notify or ring: what is new waits for them (the effect below).
+      if (!settingsRef.current) {
+        waitingList.current = list;
+        return;
+      }
+      waitingList.current = null;
       const questions = pending.current;
       const fresh = pendingThreads.current;
       const failures = pendingFailed.current;
@@ -749,13 +764,6 @@ export function useInboxNotifications(options: {
       pendingThreads.current = [];
       pendingFailed.current = [];
       pendingNews.current = [];
-      const rowList = list.sections.flatMap((section) => section.threads);
-      // Snoozed threads (approval "inbox-snooze") are in no section. They are known threads all the same, and
-      // nothing notifies for them; what they asked rings when they come back, by the rule below.
-      const snoozed = new Set((list.snoozed ?? []).map((row) => row.thread_id));
-      for (const row of rowList) known.current.add(row.thread_id);
-      for (const threadId of snoozed) known.current.add(threadId);
-      if (rowList.length > 0 || snoozed.size > 0 || (list.projects ?? []).some((project) => project.threads > 0)) setHasThreads(true);
       const back = returnedItems(rowList, snoozedSeen.current);
       snoozedSeen.current = snoozed;
       // Agent messages in a thread that is not snoozed (nothing an agent writes rings a snoozed thread).
@@ -834,6 +842,10 @@ export function useInboxNotifications(options: {
     },
     [raise],
   );
+  const settingsRead = options.settings !== null;
+  useEffect(() => {
+    if (settingsRead && waitingList.current) flush(waitingList.current);
+  }, [settingsRead, flush]);
 
   /** Blocked by this page's Turn on: the line says so until Hide, though the block is saved as an answer. */
   const [blockedNow, setBlockedNow] = useState(false);

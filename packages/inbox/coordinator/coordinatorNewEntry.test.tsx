@@ -626,6 +626,30 @@ test.skipIf(!hasDom)('the chip turned off: an ordinary New message, nothing made
   expect(makes).toEqual([]);
 });
 
+for (const canStart of [false, true]) {
+  test.skipIf(!hasDom)(`welcome with no workers: ${canStart ? 'a startable coordinator can take the goal' : 'explain how to enable Send and keep the goal as a draft'}`, async () => {
+    setCoordinatorsForTest(true, []);
+    routes = (url) => {
+      if (url.pathname === '/api/inbox/sessions') return json({ serverSession: 's', projects: [], launch: canStart ? LAUNCH : undefined });
+      if (url.pathname === '/api/inbox/coordinators/projects') return json({ computers: [{ name: 'Studio', self: true, projects: [], workers: [] }] });
+      return json({});
+    };
+    await compose(composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'), { api: true });
+    await until(() => !!inDialog('.ib-wc [data-connect-prompt]') && !!inDialog(canStart ? '[data-compose-to="start"]' : '[data-compose-to="none"]'), 'empty worker list and To');
+    typeWords();
+    const card = inDialog('.ib-wc')!;
+    expect(/start an agent/i.test(card.textContent!)).toBe(!canStart);
+    expect(inDialog('[data-compose-send]')!.getAttribute('aria-disabled')).toBe(canStart ? null : 'true');
+    if (!canStart) {
+      expect(card.textContent).not.toMatch(/still send/i);
+      act(() => inDialog('[data-compose-save]')!.click());
+      await until(() => keptAs.size === 1, 'saved goal');
+      expect([...keptAs.values()][0]).toMatchObject({ coordinator: true, body: 'Look after the harbor release.' });
+      expect(makes).toHaveLength(0);
+    }
+  });
+}
+
 test.skipIf(!hasDom)('welcome: Begin keeps choices without a launch, then Send carries them with the first goal', async () => {
   setCoordinatorsForTest(true, []);
   await compose(composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'), { drafts: true });

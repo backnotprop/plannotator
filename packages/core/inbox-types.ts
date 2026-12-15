@@ -1226,6 +1226,13 @@ export interface InboxMessage {
    */
   thread_naming?: InboxThreadNaming;
   /**
+   * Its agent was told it could settle every question here itself (shared/inbox/do-it.ts): until then, or the agent's
+   * next message, nothing alerts for this message and no count or queue holds it. Absent once let go, and everywhere else.
+   */
+  alert_held_until?: string;
+  /** When a held message's alert was let go, and the store line that did it: that line counts as its first. */
+  alerted?: { at: string; seq: number };
+  /**
    * On an agent's message: the person's 👍 Looks good (design record
    * "inbox-acknowledge", approved 2026-10-15, amended 2026-10-16). The thread
    * is marked read; once the Undo window passes the Inbox sends it to the
@@ -4460,10 +4467,13 @@ export type InboxToolCostHost = "pi" | "opencode" | "dsh" | "cline" | "openclaw"
  * the entry on the real Pi at 19,281 bytes (5.3% over 18,316). The Board entry is not measured (it needs a live
  * Inbox): the same +965 on 20,291, 21,256. Tokens scaled at each entry's own bytes per token as before (3.72, 3.66),
  * rounded to the nearest 10: 5,180 and 5,810.
+ * What to decide and what to ask, reworded, and the `Decided:` line (2026-12-15), with what main had added since:
+ * measured on the entry a running Inbox builds, 20,378 bytes, 22,353 with the Board on; not measured on the real Pi.
+ * Tokens scaled as before: 5,480 and 6,110.
  */
-const INBOX_TOOL_COST_NOW = { bytes: 19281, tokens: 5180 };
+const INBOX_TOOL_COST_NOW = { bytes: 20378, tokens: 5480 };
 /** The entry with the Board on (the `card` action listed): for the switch's words, measured on Pi. */
-export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 21256, tokens: 5810 } as const;
+export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 22353, tokens: 6110 } as const;
 export const INBOX_TOOL_COST: Readonly<Record<InboxToolCostHost, { bytes: number; tokens: number }>> = {
   pi: INBOX_TOOL_COST_NOW,
   opencode: INBOX_TOOL_COST_NOW,
@@ -4728,8 +4738,11 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * A window offers Side on a linked machine's thread only with it.
  * `super`: its door answers its super threads while its switch is on (`super…`, server inbox-super-door.ts), for the
  * sidebar group's merged read (inbox-super-machines.ts).
+ * `subagents`: its door answers a linked machine's window a thread's Claude Code subagents (`threads/:id/subagents`),
+ * and its stream says `subagents` when a thread's moved (docs/agent-guides/inbox-subagents.md). While its own switch is
+ * off the door answers 404 and nothing is said.
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";
@@ -4739,6 +4752,8 @@ export const INBOX_RULES_MARK: InboxLinkedMark = "rules";
 export const INBOX_RUN_STEPS_MARK: InboxLinkedMark = "run-steps";
 /** The mark of an Inbox whose door serves a linked machine's window the side chat of its threads (`side-chat` above). */
 export const INBOX_SIDE_CHAT_MARK: InboxLinkedMark = "side-chat";
+/** The mark of an Inbox whose door serves a linked machine's window a thread's subagents (`subagents` above). */
+export const INBOX_SUBAGENTS_MARK: InboxLinkedMark = "subagents";
 /** Whether a linked machine's list marks say it takes `mark` (none known: it does not). */
 export const inboxMarksHave = (marks: readonly string[] | null | undefined, mark: InboxLinkedMark): boolean => marks?.includes(mark) === true;
 
@@ -5533,6 +5548,8 @@ export interface InboxPromptsChange {
     runtimes?: Partial<Record<InboxPromptHost, { reminder?: string | null; rules?: string | null }>>;
     /** One rule (Settings' remove), taken out of every slot that holds it, as the slots are when the change lands. */
     remove_rule?: string;
+    /** Undo an agent rule removal without writing back a stale list of other rules. */
+    restore_rule?: InboxRuleSavedBy & { slots: ("shared" | InboxPromptHost)[] };
     /**
      * One rule reworded by the person (a coordinator's page), in every slot that holds `from` when the change lands;
      * who saved it (`saved_by`) stays. Nothing changes when `from` is gone.
