@@ -135,6 +135,8 @@ const TOOLKIT_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const COMPOSIO_TRIGGER_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{1,119}$/;
 const COUNT_EMIT_MIN_MS = 10_000;
 const PRUNE_EVERY_MS = 6 * 60 * 60 * 1000;
+/** A deleted super thread's ledger is kept this long, for the window's Undo. */
+const DELETED_LEDGER_KEPT_MS = 60 * 60 * 1000;
 const COMPOSIO_ACCOUNTS_CACHE_MS = 15 * 60 * 1000;
 const COMPOSIO_FIRST_POLL_LOOKBACK_MS = 5 * 60 * 1000;
 const COMPOSIO_CLOCK_SKEW_LOOKBACK_MS = 3 * 60 * 1000;
@@ -2185,6 +2187,13 @@ export function createInboxSuperThreads(deps: {
     };
   };
 
+  /** Turned on (or brought back on): its source is checked soon unless actively rate-limited. */
+  const wake = (saved: InboxScheduledThread): void => {
+    if (githubTriggerOf(saved) && now() >= githubRateLimitedUntil) githubNextPollAt = 0;
+    if (composioTriggerOf(saved) && !composioAuthBlocked && now() >= composioRateLimitedUntil) composioNextPollAt = 0;
+    if (saved.reach === "needs_me") void curatorEngine.drainSuper(saved);
+  };
+
   /** Re-enqueue any durable pending events left over from before a restart or pause. */
   const resumePending = (): number => {
     if (pendingResumed || !deps.on()) return 0;
@@ -2207,7 +2216,11 @@ export function createInboxSuperThreads(deps: {
     const currentNow = now();
     if (currentNow - lastPruneAt > PRUNE_EVERY_MS) {
       lastPruneAt = currentNow;
-      ledger.prune();
+      // A deleted one's ledger goes once its Undo is long gone.
+      ledger.prune(undefined, (superId) => {
+        const deleted = store.deletedScheduledThread(superId);
+        return !!deleted?.deleted_at && currentNow - Date.parse(deleted.deleted_at) > DELETED_LEDGER_KEPT_MS;
+      });
     }
     void curatorEngine.tick().catch((error) =>
       log(`Inbox super curate tick failed: ${error instanceof Error ? error.message : String(error)}`),
@@ -2499,25 +2512,39 @@ export function createInboxSuperThreads(deps: {
           void composioClient.removeTriggerInstances(id).catch(() => {});
         }
       } else {
-        // Turning a Super Thread on should check its source soon unless actively rate-limited.
-        if (githubTriggerOf(saved) && now() >= githubRateLimitedUntil) githubNextPollAt = 0;
-        if (composioTriggerOf(saved) && !composioAuthBlocked && now() >= composioRateLimitedUntil) composioNextPollAt = 0;
-        if (saved.reach === "needs_me") void curatorEngine.drainSuper(saved);
+        wake(saved);
       }
       return rowOf(saved);
     },
 
+    /**
+     * Delete. The record keeps its switch and its ledger (what it has seen, its quiet entries and counts), so the
+     * window's Undo (`restore`) brings it back as it was; the ledger goes with a prune an hour on (`tick`).
+     */
     remove(id: string): void {
       const prev = found(id);
       const at = iso();
-      store.putScheduledThread({ ...prev, enabled: false, deleted_at: at, updated_at: at });
+      store.putScheduledThread({ ...prev, deleted_at: at, updated_at: at });
       curatorEngine.clearSuper(id);
       watch.stop(id);
       pacer.drop(id);
-      ledger.purge(id);
       if (composioTriggerOf(prev)) {
         void composioClient.removeTriggerInstances(id).catch(() => {});
       }
+    },
+
+    /** The window's Undo of a delete: the record back as it was (its threads never went); an on one picks up where it was. */
+    restore(id: string): InboxSuperRow {
+      const deleted = store.deletedScheduledThread(id);
+      if (!deleted || !hasTriggers(deleted)) return rowOf(found(id));
+      const { deleted_at: _deleted, ...record } = deleted;
+      const saved = store.putScheduledThread({ ...record, updated_at: iso() });
+      if (saved.enabled && deps.on()) {
+        const pending = ledger.getPending(id);
+        if (pending.length > 0) pacer.enqueueBatch(id, pending);
+        wake(saved);
+      }
+      return rowOf(saved);
     },
 
     ingest,
