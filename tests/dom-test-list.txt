@@ -393,6 +393,7 @@ packages/inbox/skillHighlightSent.test.ts
 packages/inbox/tagHighlightSent.test.tsx
 packages/inbox/threadFoot.test.tsx
 packages/inbox/footLine.test.tsx
+packages/inbox/lostWords.test.tsx
 packages/inbox/replyDrafts.test.tsx
 packages/inbox/replyDraftFiles.test.tsx
 packages/inbox/skipNote.test.tsx

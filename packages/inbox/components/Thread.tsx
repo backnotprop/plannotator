@@ -2252,8 +2252,10 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
         if ((words !== '' || uploads.length > 0) && kept.trim() === words) finishSentNow.current(uploads, true);
         announce('Your reply went.');
         await draftMovedNow.current().catch(() => undefined);
-      } else if (sendErrors.has(id)) {
-        setError(sendErrors.get(id)!);
+      } else {
+        const mine = await replyDraft.keepRefused(id, earlierSend.words, true);
+        if (mine !== undefined) setBox({ open: true, text: mine }); // beside the choice, the other window's words are the draft's
+        if (sendErrors.has(id)) setError(sendErrors.get(id)!);
         sendErrors.delete(id);
       }
       setEarlierOut((now) => (now === id ? null : now));
@@ -2729,8 +2731,9 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
   const openBox = () => {
     setNewMessage(null);
     setRoute((current) => ({ ...current, open: false, error: null }));
+    if (boxRef.current.open) return setError(null); // open already: its words are newer than any draft
     // A draft's words come back as they were; the picks are listed beside them, never written in.
-    const kept = replyDraft.conflict ?? replyDraft.unsaved ?? replyDraft.draft?.body ?? '';
+    const kept = replyDraft.wordsNow();
     const text = kept.trim() ? kept : '';
     setBox({ open: true, text });
     // Its files come back as tiles (Cancel, another thread or a reload took them out of the box, never the draft), with
@@ -2751,17 +2754,10 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
     const closes = phone || fileStacked;
     if (closes) onOpenFile(null);
     else setFull(false);
-    // The box open already (the full-screen composer opens it): its words stay as they are, and focus goes
-    // back to it where the caret was (as R did with the box open before the composer).
-    // openBox's other resets still apply (a New message, the route choice and an error go).
-    if (boxRef.current.open) {
-      setNewMessage(null);
-      setRoute((current) => ({ ...current, open: false, error: null }));
-      setError(null);
-      // The words came from the card, so this box has no caret of its own yet: focus lands at their end.
-      if (closes) focusReplyEnd();
-      else requestAnimationFrame(() => textRef.current?.focus());
-    } else openBox();
+    // The box open already (the full-screen composer opens it): its words stay as they are, and focus goes back to it
+    // where the caret was. The file closed, the words came from the card and have no caret here yet: at their end.
+    if (boxRef.current.open) closes ? focusReplyEnd() : requestAnimationFrame(() => textRef.current?.focus());
+    openBox();
   };
   const focusReplyEnd = () => focusReplyEndOf(textRef);
   /**
@@ -3414,10 +3410,12 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
           replyDraft.release(sendThread);
           unconfirmed.set(sendThread, unconfirmedSend(wordsKey!, sendWords, sentUploads, requests, gaveUp(failure) || unconfirmed.get(sendThread)?.late ? sentKeys : undefined));
           fail(SEND_MAY_NOT_HAVE_GONE);
+          void replyDraft.keepRefused(sendThread, sendWords, true);
         } else {
           replyDraft.release(sendThread);
+          await replyDraft.keepRefused(sendThread, sendWords);
           const text = textRef.current && here() ? replyText.get() : '';
-          // The pane gone, its box cannot be read: the draft still holds the words and the files.
+          // The pane gone, its box cannot be read: the draft still holds the words and the files (or the conflict does).
           const files = here() && sectionRef.current ? replyFiles.draftFiles(text) : [];
           if (text.trim() !== '' || files.length > 0) replyDraft.save(text, files);
         }
@@ -3854,7 +3852,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
           phone,
           reply: {
             to: coordinatorReply ?? replyTo,
-            value: box.open || sendOutEarlier ? '' : (replyDraft.conflict ?? replyDraft.unsaved ?? replyDraft.draft?.body ?? ''),
+            value: box.open || sendOutEarlier ? '' : replyDraft.wordsNow(),
             words: box.open && !sending ? replyText : undefined, hasWords,
             onChange: (text) => changeReply(text, true),
             quote: quote && quotedMessage ? { message: quotedMessage, words: quote.words, onRemove: () => setQuote(null) } : null,
@@ -4165,10 +4163,11 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
     </div>
   );
 
-  // The warning toast's Reply: the reply box opens, once.
+  // The warning toast's Reply, a guide's Write the reply, Reviews' Reply: the reply box opens, once.
   useEffect(() => {
     if (replyRequest !== thread.thread_id) return;
     onReplyOpened?.();
+    if (boxRef.current.open) focusReplyEnd();
     openBox();
     // openBox reads this render's picks.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -4179,7 +4178,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
     // While a Send is on its way the box takes no words: these wait for it to end.
     if (!replyWords || sending) return;
     onReplyWordsTaken?.();
-    const kept = boxRef.current.open ? boxRef.current.text : replyDraft.conflict ?? replyDraft.unsaved ?? replyDraft.draft?.body ?? '';
+    const kept = boxRef.current.open ? boxRef.current.text : replyDraft.wordsNow();
     changeReply(kept.trim() ? `${kept.trimEnd()}\n\n${replyWords}` : replyWords);
     // changeReply reads this render's Send state.
     // eslint-disable-next-line react-hooks/exhaustive-deps

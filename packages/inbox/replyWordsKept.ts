@@ -12,11 +12,14 @@
  * only once its heartbeat is gone or older than KEPT_ALIVE_MS.
  *
  * Kept at most 14 days, at most 20 entries and 200 KB in all (the oldest go first, a Send's record before any words);
- * a full or blocked storage keeps nothing (the page still has the words). The words are never logged.
+ * a full or blocked storage keeps nothing (the page still has the words). Words over MAX_CHARS keep only their entry here
+ * (`long`), their text in IndexedDB (replyWordsLong.ts). The words are never logged.
  *
  * A Send given up with no answer (sendLanded.ts `late`) keeps its record here too, in its own slot (`keepLate`): a
  * reload before Send again still sends that reply under its keys, never a second one.
  */
+
+import { dropLongWords, longWordsOf, putLongWords, sweepLongWords } from './replyWordsLong';
 
 const PREFIX = 'plannotator-inbox-reply-kept:';
 const LOCK_PREFIX = 'plannotator-inbox-reply-kept-page:';
@@ -28,8 +31,9 @@ export const KEPT_ALIVE_MS = 30_000;
 /** The most entries kept, and their size in all (characters of key and value): the oldest go first. */
 const MAX_ENTRIES = 20;
 const MAX_TOTAL = 200_000;
-/** Longer words are not kept here (the page still holds them). */
+/** Longer words are kept in IndexedDB, up to MAX_LONG (the page still holds longer ones). */
 const MAX_CHARS = 100_000;
+const MAX_LONG = 20_000_000;
 /** Older entries are dropped as a page loads. */
 export const KEPT_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 
@@ -45,6 +49,8 @@ interface Entry extends Omit<KeptWords, 'kind'> {
   thread: string;
   page: string;
   at: number;
+  /** The words are in IndexedDB, under this entry's key (`words` is empty). */
+  long?: true;
   /** `late`: the Send's record, as sendLanded.ts writes it. */
   send?: unknown;
 }
@@ -148,7 +154,7 @@ function parse(key: string, raw: string | null): Entry | null {
     if (kept.base !== null && typeof kept.base !== 'string') return null;
     if (typeof kept.thread !== 'string' || typeof kept.page !== 'string' || typeof kept.at !== 'number') return null;
     if (kept.kind === 'late' && (typeof kept.send !== 'object' || kept.send === null)) return null;
-    return { kind: kept.kind, words: kept.words, base: kept.base, thread: kept.thread, page: kept.page, at: kept.at, ...(kept.kind === 'late' ? { send: kept.send } : {}) };
+    return { kind: kept.kind, words: kept.words, base: kept.base, thread: kept.thread, page: kept.page, at: kept.at, ...(kept.long ? { long: true as const } : {}), ...(kept.kind === 'late' ? { send: kept.send } : {}) };
   } catch {
     return null;
   }
@@ -167,6 +173,7 @@ function entries(storage: Storage): { key: string; size: number; entry: Entry | 
 
 const remove = (storage: Storage, key: string) => {
   try {
+    if (parse(key, storage.getItem(key))?.long) dropLongWords(key);
     storage.removeItem(key);
   } catch {
     // Blocked storage keeps nothing to remove.
@@ -203,6 +210,7 @@ function sweepOnce(storage: Storage): void {
   if (swept) return;
   swept = true;
   trim(storage);
+  void sweepLongWords((key) => storage.getItem(key) !== null);
 }
 
 /** `remote`: a thread's words kept while its draft is not kept there, beside (never over) its other words. `late`: a Send's record. */
@@ -215,7 +223,11 @@ const keyOf = (threadId: string, slot: '' | ':remote' | ':late' = '') => `${PREF
 export async function keptWordsGone(threadId: string, remote?: boolean): Promise<(KeptWords & { key: string }) | null> {
   // `remote` given: only the entries of that slot (a remote thread's page-only words sit beside its other words).
   const gone = await goneEntry(threadId, (entry) => entry.kind !== 'late' && (remote === undefined || (entry.kind === 'remote') === remote));
-  return gone ? { kind: gone.entry.kind as KeptKind, words: gone.entry.words, base: gone.entry.base, key: gone.key } : null;
+  if (!gone) return null;
+  const words = gone.entry.long ? await longWordsOf(gone.key) : gone.entry.words;
+  // The page ended before its long words were written.
+  if (words === undefined) return (dropKept(gone.key), null);
+  return { kind: gone.entry.kind as KeptKind, words, base: gone.entry.base, key: gone.key };
 }
 
 /** The record of a Send given up (`keepLate`) that a page now gone kept for the thread, with its entry's key and when it was kept. */
@@ -257,12 +269,16 @@ export function keepWords(threadId: string, kept: KeptWords): void {
   const storage = store();
   if (!storage) return;
   const slot = kept.kind === 'remote' ? ':remote' : '';
-  if (kept.words.trim() === '' || kept.words.length > MAX_CHARS) return forgetWords(threadId, slot);
+  const long = kept.words.length > MAX_CHARS;
+  if (kept.words.trim() === '' || kept.words.length > MAX_LONG) return forgetWords(threadId, slot);
   holdPageLock();
   sweepOnce(storage);
   try {
-    const entry: Entry = { ...kept, thread: threadId, page, at: Date.now() };
-    storage.setItem(keyOf(threadId, slot), JSON.stringify(entry));
+    const entry: Entry = { ...kept, ...(long ? { words: '', long } : {}), thread: threadId, page, at: Date.now() };
+    const key = keyOf(threadId, slot);
+    if (!long && parse(key, storage.getItem(key))?.long) dropLongWords(key);
+    storage.setItem(key, JSON.stringify(entry));
+    if (long) putLongWords(key, kept.words, () => remove(storage, key));
   } catch {
     // Full or blocked: the page still holds the words.
   }
