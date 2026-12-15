@@ -3,7 +3,7 @@
  * me down. I don't like the whole half-scroll thing it does"). One scroll at the press and one at the landing left
  * below the view whatever was drawn after them: the working line, the box closing, the delivery line, the reply. So a
  * Send starts following the end: every change of the thread's content, of its view or of the foot puts the view back
- * at the end before it is painted, with one short scroll whose target follows the changing end.
+ * at the end before it is painted, with no smooth scroll that a later change could cut short.
  *
  * Only the press starts it: a Send that lands later never moves anyone (the rule, 2026-12-14). Once the person scrolls
  * up, even a little, nothing moves the view, an arrival neither, until they are back at the end or send again. It also
@@ -62,47 +62,26 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
 
   const end = () => Math.max(0, body.scrollHeight - body.clientHeight);
 
-  // One clock for the press, including the layout of the cleared composer and new row.
-  // Keep the target live. Restarting a native smooth scroll on each resize stalls it.
-  let frame: number | null = null;
-  let verify: number | null = null;
   const following = (active: boolean) => {
     on = active;
     body.toggleAttribute?.('data-follow-end', active);
   };
-  let from = 0;
-  let started: number | null = null;
+  let verify: number | null = null;
   const cancel = () => {
     if (verify !== null) cancelAnimationFrame(verify);
     verify = null;
-    if (frame !== null) cancelAnimationFrame(frame);
-    frame = null;
   };
-  const step = () => {
-    frame = null;
-    settle(true);
-  };
-  const settle = (tick: boolean = false) => {
+  const settle = () => {
     if (!on || pressing !== null || body.clientHeight === 0) return;
     const to = end();
     const top = first?.isConnected ? Math.max(0, landingTop(first, phone())) : to;
     heldAtFirst = top < to;
-    let want = Math.min(to, top);
-    if (frame !== null) return;
-    if (tick) {
-      const now = performance.now();
-      started ??= now;
-      const t = Math.min(1, (now - started) / 180);
-      if (t < 1) {
-        want -= (want - from) * (1 - t) ** 3;
-        frame = requestAnimationFrame(step);
-      }
-    }
+    const want = Math.min(to, top);
     if (Math.abs(body.scrollTop - want) > 0.5) {
       body.scrollTop = want;
       // WebKit can apply a pending layout adjustment after this write, even with
       // unchanged scrollHeight. Check the last write before the next paint.
-      if (frame === null && verify === null && typeof requestAnimationFrame === 'function') {
+      if (verify === null && typeof requestAnimationFrame === 'function') {
         verify = requestAnimationFrame(() => {
           verify = null;
           settle();
@@ -123,11 +102,7 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
     // A hand from before the press is not a scroll away from the end.
     handAt = -Infinity;
     cancel();
-    if (typeof requestAnimationFrame === 'function' && typeof matchMedia === 'function' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      from = body.scrollTop;
-      started = null;
-      frame = requestAnimationFrame(step);
-    } else settle();
+    settle();
   };
 
   const stop = () => {
@@ -137,8 +112,9 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
   };
 
   const onScroll = () => {
-    // Wheel and touch cancel the frame themselves. A browser adjustment mid-scroll belongs to this move.
-    if ((frame !== null || verify !== null) && pressing === null) return;
+    // The check of the last write is still to come: it puts right a move of the browser's. A wheel, a finger and a
+    // scroll key end that check themselves, so the person's own scroll is never taken for one.
+    if (verify !== null && pressing === null) return;
     const was = last;
     const now = body.scrollTop;
     // Not a move yet: `last` stays, so a slow scroll of many small steps adds up.

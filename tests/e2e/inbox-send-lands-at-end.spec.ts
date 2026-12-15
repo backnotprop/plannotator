@@ -269,7 +269,7 @@ for (const phone of [false, true]) {
         const frames = await sent();
         const there = frames.findIndex((f) => f.gap <= NEAR);
         expect(there, 'it reached the end').toBeGreaterThanOrEqual(0);
-        for (const [i, f] of frames.slice(0, there).entries()) expect(f.top).toBeGreaterThanOrEqual((frames[i - 1]?.top ?? from) - 1);
+        expect(frames.slice(0, there).filter((f) => Math.abs(f.top - from) > 1), 'frames partway to the end').toEqual([]);
         expect(short(frames.slice(there)), 'frames that left the end after Send reached it').toEqual([]);
 
         // The first reply, shorter than the view: whole, and the view at the end in every frame painted.
