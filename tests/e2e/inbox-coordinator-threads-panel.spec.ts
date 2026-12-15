@@ -14,6 +14,8 @@
  *
  *  5. The thread header's counts (open questions, Artifacts) stay inside their button at two and three digits, pressed or not.
  *
+ *  6. A phone's coordinator header is one row of 44 px icon buttons (Recap, Threads, the open questions, More) from 360 px.
+ *
  * On a phone the panel is full width (no edge), and the drop-down and Done are the same.
  *
  * THREADS_PANEL_BEFORE=1 only takes the pictures (for a build from before these changes). Pictures go to
@@ -545,6 +547,87 @@ test('the header counts: two and three digits stay inside their button, pressed 
     const open = await inside();
     if (!before) expect(open.find(([name]) => String(name).startsWith('Artifacts'))).toEqual(rest.find(([name]) => String(name).startsWith('Artifacts')));
     await picture('artifacts-on');
+  } finally {
+    await context.close();
+  }
+});
+
+test("the coordinator's header: its counts on a desktop, and one row of 44 px icon buttons on a phone from 360 px", async ({ browser }: { browser: Browser }) => {
+  test.setTimeout(180_000);
+  // Ten open questions in the coordinator's own chat, as in the person's screenshot.
+  const root = (await read<{ thread: { messages: { id: string }[] } }>(laptop, `/api/inbox/threads/${chat}`)).thread.messages[0]!.id;
+  for (const from of [1, 6]) await say(CHAT_SESSION, { reply_to: root, body: Array.from({ length: 5 }, (_, i) => question(`Release part ${from + i} today?`, 'Yes', 'Not yet')).join('\n\n') });
+  const picture = async (page: Page, name: string, wide: boolean) => {
+    for (const scheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+      await page.waitForTimeout(250);
+      await settled(page);
+      const bar = (await page.locator(`section.ib-pane[data-thread-id="${chat}"] .ib-phead`).first().boundingBox())!;
+      const clip = wide ? { x: bar.x + bar.width - 360, y: bar.y, width: 360, height: bar.height } : { x: 0, y: 0, width: bar.width, height: bar.y + bar.height + 90 };
+      await page.screenshot({ path: join(shots, `${before ? 'before' : 'after'}-coordinator-header-${name}-${scheme}.png`), clip });
+    }
+  };
+  const desk = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 3, colorScheme: 'light', reducedMotion: 'reduce' });
+  try {
+    const page = await openChat(desk, laptop);
+    const questions = page.locator(`section.ib-pane[data-thread-id="${chat}"] [data-questions-only-switch]`).first();
+    await expect(questions.locator('.ib-artbtn-n')).toHaveText('10', { timeout: 30_000 });
+    await page.mouse.move(1, 1);
+    await picture(page, 'desktop-rest', true);
+    await questions.click();
+    await page.mouse.move(1, 1);
+    await picture(page, 'desktop-questions-on', true);
+    if (!before) for (const b of await countBoxes(page, chat)) if (b.room !== null) expect(b.room, `${b.name}`).toBeGreaterThanOrEqual(2);
+  } finally {
+    await desk.close();
+  }
+  const context = await browser.newContext({ ...devices['Pixel 7'], colorScheme: 'light', reducedMotion: 'reduce' });
+  try {
+    const page = await openChat(context, laptop, true);
+    const bar = page.locator(`section.ib-pane[data-thread-id="${chat}"] .ib-phead`).first();
+    const questions = bar.locator('[data-questions-only-switch]');
+    for (const width of [360, 390, 412, 430]) {
+      await page.setViewportSize({ width, height: 839 });
+      await page.waitForTimeout(200);
+      if (!before) {
+        await expect(questions.locator('.ib-artbtn-n')).toBeVisible({ timeout: 30_000 });
+        const drawn = await bar.evaluate((head) => {
+          const box = head.getBoundingClientRect();
+          const name = head.querySelector('.ib-co-head-name')!.getBoundingClientRect();
+          const buttons = [...head.querySelectorAll<HTMLElement>('button')].filter((b) => b.getBoundingClientRect().width > 1);
+          return {
+            over: head.scrollWidth - head.clientWidth,
+            right: box.right,
+            name: name.width,
+            buttons: buttons.map((b) => {
+              const r = b.getBoundingClientRect();
+              const n = b.querySelector('.ib-artbtn-n')?.getBoundingClientRect();
+              return { label: b.getAttribute('aria-label') ?? '', words: [...b.childNodes].filter((c) => c.nodeType === 3).map((c) => c.textContent).join(''), w: Math.round(r.width), h: Math.round(r.height), top: Math.round(r.top), left: r.left, right: r.right, inside: !n || (n.left >= r.left && n.right <= r.right) };
+            }),
+          };
+        });
+        expect(drawn.over, `${width}`).toBeLessThanOrEqual(0);
+        expect(drawn.name, `${width}: the name has room`).toBeGreaterThanOrEqual(50);
+        for (const want of [/^Back to/, /^Recap$/, /^Threads, 1 needs you$/, /^Only questions, 10 open$/]) expect(drawn.buttons.some((b) => want.test(b.label)), `${width}: ${want}`).toBe(true);
+        for (const [i, b] of drawn.buttons.entries()) {
+          expect({ label: b.label, w: b.w, h: b.h, top: b.top, words: b.words, inside: b.inside }).toEqual({ label: expect.stringMatching(/\S/), w: 44, h: 44, top: drawn.buttons[0]!.top, words: '', inside: true });
+          expect(b.right).toBeLessThanOrEqual(drawn.right + 0.5);
+          if (i > 0) expect(b.left).toBeGreaterThanOrEqual(drawn.buttons[i - 1]!.right - 0.5);
+        }
+      }
+      if (width !== 412) await picture(page, `phone-${width}`, false);
+    }
+    if (!before) {
+      await questions.click();
+      await expect(questions).toHaveAttribute('aria-pressed', 'true');
+      await picture(page, 'phone-questions-on', false);
+      await questions.click();
+      await bar.getByRole('button', { name: 'Recap' }).click();
+      await expect(page.getByRole('dialog', { name: 'Recap' })).toBeVisible();
+      await page.getByRole('button', { name: 'Close recap' }).click();
+      await bar.getByRole('button', { name: /^Threads/ }).click();
+      await expect(row(page, busy)).toBeVisible();
+    }
   } finally {
     await context.close();
   }
