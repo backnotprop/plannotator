@@ -4463,7 +4463,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
       slot={setStopSlot}
       sendRef={sendRef}
       sendAria={sendAria}
-      sendWord={planThread.sendWord}
+      sendWord={planThread.sendWord} answers={boxAway.away ? 0 : draftAnswers.length}
       describedBy={boxAway.shown ? undefined : footStatusIds}
       sending={sending}
       disabled={voice.busy || voice.others.busy || passedSending}
