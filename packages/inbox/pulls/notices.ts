@@ -9,6 +9,8 @@ import type { PullFilter } from './model';
 
 type Cli = 'gh' | 'glab';
 
+const BITBUCKET_HOST = 'bitbucket.org';
+
 const joinAnd = (names: readonly string[]) => (names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 
 /** What a forge's own list of the person's PRs is: the search the capped answer comes from. */
@@ -66,6 +68,14 @@ export function pullsNotices(model: Pick<InboxPullsAnswer, 'hosts' | 'clis' | 'u
       out.push({ key: `${error}:${shown}`, head, line: error === 'unavailable' ? unansweredLine(names, shown, many) : `${head}; ${tail}${!shown ? ' Try again in a minute.' : ''}` });
     }
   }
+  // Bitbucket refused its API token: nothing read with it is shown.
+  for (const h of model.hosts.filter((h) => h.error === 'refused')) {
+    out.push({ key: `refused:${h.host}`, head: 'Bitbucket token refused', line: `${h.host} refused the token, so its pull requests aren't shown.` });
+  }
+  // The command that prints the token failed: Bitbucket never saw a token, so it is said where no token is.
+  if (model.hosts.some((h) => h.error === 'token_command')) {
+    out.push({ key: 'unsigned:bitbucket', head: 'Bitbucket token command failed', line: `The command that reads the Bitbucket token failed, so pull requests on ${BITBUCKET_HOST} aren't shown.` });
+  }
   // Others (every open PR of the projects' repositories) is a read of its own: it failed while the person's own lists
   // answered. Said of Others only; a host whose own read failed already says so above.
   for (const error of othersShown ? (['unavailable', 'rate_limited'] as const) : []) {
@@ -83,24 +93,30 @@ export function pullsNotices(model: Pick<InboxPullsAnswer, 'hosts' | 'clis' | 'u
     const ofOthers = h.capped.of === 'others';
     if (ofOthers && !othersShown) continue;
     const forge = h.cli === 'glab' ? 'GitLab' : 'GitHub';
-    // The server's page of the search that stopped (an older Inbox sends none: the forge's own list then).
-    const href = h.capped.url && /^https:\/\//.test(h.capped.url) ? h.capped.url : forgeListUrl(h.host, h.cli);
-    const link = { href, label: `Open on ${forge}` };
+    // The server's page of the search that stopped (an older Inbox sends none: the forge's own list then). Bitbucket
+    // read one page per repository, with no one page of them all to link to.
+    const href = h.capped.url && /^https:\/\//.test(h.capped.url) ? h.capped.url : h.cli === 'bitbucket' ? null : forgeListUrl(h.host, h.cli);
+    const link = href ? { link: { href, label: `Open on ${forge}` } } : {};
     if (typeof h.capped.total === 'number') {
       if (h.capped.total <= h.capped.shown) continue;
-      out.push({ key: `capped:${h.host}`, head: `Showing ${h.capped.shown} of ${h.capped.total}`, line: `Showing ${h.capped.shown} of ${h.capped.total} from ${h.host}`, link });
+      out.push({ key: `capped:${h.host}`, head: `Showing ${h.capped.shown} of ${h.capped.total}`, line: `Showing ${h.capped.shown} of ${h.capped.total} from ${h.host}`, ...link });
     } else {
       // How many are left out is not known: Others searched only the most active repositories, or the person's own
       // searches were not limited to the projects' repositories (and found more than one read takes).
       const noun = h.cli === 'glab' ? 'merge request' : 'pull request';
       // `partly`: a search the forge refused (a renamed or deleted repository), not one past what a read takes.
       const line = ofOthers || h.capped.partly ? `Not every ${noun} on ${h.host} was read.` : `Not every ${noun} on ${h.host} was read: it has more than one read takes.`;
-      out.push({ key: `capped:${h.host}`, head: `Not every ${noun} was read`, line, link });
+      out.push({ key: `capped:${h.host}`, head: `Not every ${noun} was read`, line, ...link });
     }
   }
   // Each host no CLI is signed in to, by the CLIs that could read it and whether they are installed.
   const groups = new Map<string, { missing: boolean; clis: Cli[]; hosts: string[] }>();
   for (const host of model.unsigned ?? []) {
+    // Bitbucket Cloud is read with its API token, not a CLI.
+    if (host === BITBUCKET_HOST) {
+      out.push({ key: 'unsigned:bitbucket', head: 'No Bitbucket token here', line: `Pull requests on ${host} aren't shown until a token is set up.` });
+      continue;
+    }
     const could = clisFor(host);
     const installed = could.filter((cli) => model.clis?.[cli] !== 'missing');
     const missing = installed.length === 0;
@@ -136,7 +152,7 @@ export function pullsEmptyWords(
   model: Pick<InboxPullsAnswer, 'hosts' | 'clis' | 'unsigned' | 'projects'>,
   notices: readonly PullsNotice[] = pullsNotices(model),
 ): { kind: 'unread' | 'missing' | 'signed-out' | 'no-repos' | 'nothing'; head: string; lines: string[] } {
-  const failed = notices.filter((n) => n.key.startsWith('unavailable:') || n.key.startsWith('rate_limited:'));
+  const failed = notices.filter((n) => n.key.startsWith('unavailable:') || n.key.startsWith('rate_limited:') || n.key.startsWith('refused:'));
   const capped = notices.filter((n) => n.key.startsWith('capped:'));
   const unsigned = notices.filter((n) => n.key.startsWith('unsigned:'));
   if (failed.length > 0 || capped.length > 0) {
@@ -146,7 +162,8 @@ export function pullsEmptyWords(
     const rest = (n: PullsNotice) => (n.line.startsWith(`${n.head}; `) ? n.line.slice(n.head.length + 2).replace(/^./, (c) => c.toUpperCase()) : n.line);
     return { kind: 'unread', head: first.head, lines: [rest(first), ...others.map((n) => n.line)] };
   }
-  if (unsigned.length > 0 && model.hosts.length === 0) {
+  if (unsigned.length > 0 && model.hosts.every((h) => h.error === 'token_command')) {
+    if (unsigned.every((n) => n.key === 'unsigned:bitbucket')) return { kind: 'signed-out', head: unsigned[0]!.head, lines: [unsigned[0]!.line] };
     if (unsigned.every((n) => n.key.startsWith('unsigned:missing:'))) {
       const clis = [...new Set(unsigned.flatMap((n) => n.key.slice('unsigned:missing:'.length).split('+')))];
       const head = clis.length === 1 ? TOOL_WORDS.missing({ cli: clis[0] as Cli, host: '' }).title : `${joinAnd(clis)} aren't installed`;
@@ -166,5 +183,6 @@ export function pullsEmptyWords(
 
 /** The CLIs whose hosts answered this read, for the foot ("From gh on this computer"). */
 export function answeredClis(model: Pick<InboxPullsAnswer, 'hosts'>): string[] {
-  return [...new Set(model.hosts.filter((h) => !h.error).map((h) => h.cli))];
+  // Bitbucket has no CLI: its API, by name.
+  return [...new Set(model.hosts.filter((h) => !h.error).map((h) => (h.cli === 'bitbucket' ? 'Bitbucket' : h.cli)))];
 }

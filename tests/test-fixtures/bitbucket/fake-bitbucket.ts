@@ -48,6 +48,11 @@ export interface FakeBitbucketOptions {
   truncateDiffToFiles?: number;
   /** Serve at most this many comments per page, with `next` links. */
   commentsPageLen?: number;
+  /**
+   * Workspace `acme` (`acme/`): `/user` is Charlie Dunn, and `acme/harbor` and `acme/fern-api` list their open pull
+   * requests, with participants only when `fields=+values.participants` asks for them, as Bitbucket's list does.
+   */
+  acme?: boolean;
 }
 
 export interface FakeBitbucket {
@@ -117,7 +122,14 @@ export function startFakeBitbucket(options: FakeBitbucketOptions): FakeBitbucket
       }
 
       const origin = url.origin;
-      if (req.method === "GET" && path === "/2.0/user") return json(user);
+      if (req.method === "GET" && path === "/2.0/user") return json(options.acme ? JSON.parse(fixture("acme/user.json")) : user);
+      const acmeList = options.acme ? /^\/2\.0\/repositories\/acme\/([^/]+)\/pullrequests$/.exec(path) : null;
+      if (req.method === "GET" && acmeList) {
+        const page = JSON.parse(fixture("acme/pullrequests.json"))[acmeList[1]!];
+        if (!page) return error("Repository acme/" + acmeList[1] + " not found", 404);
+        const withParticipants = (url.searchParams.get("fields") ?? "").includes("+values.participants");
+        return json(withParticipants ? page : { ...page, values: page.values.map(({ participants: _, ...pr }: { participants?: unknown }) => pr) });
+      }
       if (!path.startsWith(REPO_PREFIX)) return error("Resource not found", 404);
       const rest = path.slice(REPO_PREFIX.length);
 
@@ -244,7 +256,8 @@ if (import.meta.main) {
   const fake = startFakeBitbucket({
     token,
     email: process.env.PLANNOTATOR_BITBUCKET_EMAIL,
-    port: Number(process.argv[2] ?? 0),
+    port: Number(process.argv.slice(2).find((arg) => /^\d+$/.test(arg)) ?? 0),
+    acme: process.argv.includes("--acme"),
   });
   console.log(fake.apiUrl);
   process.on("SIGINT", () => {
