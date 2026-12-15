@@ -785,14 +785,14 @@ test('a linked file fits the same resizable tab in both directions', async ({ br
       await expect(viewer).toContainText(`Draft from ${owner.name}`);
       expect((await dock(page).boundingBox())!.width).toBe(360);
       await expect(viewer.locator('.ib-apanel')).toBeHidden();
-      const comments = viewer.locator('[data-annotations-sheet]');
+      const comments = dock(page).locator('.ib-co-tabs [data-annotations-sheet]');
       await expect(comments).toBeInViewport();
       await expect(comments).toHaveText('1· 1');
       await expect(comments).toHaveAccessibleName('Comments, 1, 1 earlier');
       await comments.click();
       await expect(viewer.locator('.ib-apanel')).toBeVisible();
       await viewer.getByRole('button', { name: 'Close the comments' }).click();
-      await viewer.getByRole('button', { name: /^More:/ }).click();
+      await dock(page).locator('.ib-co-tabs [data-full-view-more]').click();
       await expect(page.getByRole('menuitem', { name: /Download/ }).first()).toBeVisible();
       await expect(viewer.locator('[data-changed-line]')).toHaveCount(0);
       await expect(viewer.locator('.ib-docscroll')).toContainText('Latest revision.');

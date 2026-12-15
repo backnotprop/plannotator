@@ -239,6 +239,7 @@ export function parseInboxQuestionBlocks(markdown: string, options: { frontmatte
           ...(choice.pros ? { pros: [...choice.pros] } : {}),
           ...(choice.cons ? { cons: [...choice.cons] } : {}),
           ...(choice.prototype ? { prototype: prototypeFact(choice.prototype) } : {}),
+          ...(choice.standsFor ? { stands_for: choice.standsFor } : {}),
         })),
         aliases: parsed.choices.map((choice) => (choice.aliases?.length ? [...choice.aliases] : null)),
         recommendation: parsed.recommendation ?? null,
@@ -292,7 +293,7 @@ function looksFact(looks: readonly NonNullable<InboxQuestionContract["looks"]>[n
   };
 }
 
-function contractFacts(parsed: Pick<ParsedQuestion, "stakes" | "shows" | "looks" | "why" | "reversible" | "goal" | "assumes" | "prototype" | "scenarios">): InboxQuestionContract {
+function contractFacts(parsed: Pick<ParsedQuestion, "stakes" | "shows" | "looks" | "why" | "reversible" | "goal" | "assumes" | "prototype" | "scenarios" | "standsFor">): InboxQuestionContract {
   const scenarios = scenariosFact(parsed.scenarios);
   return {
     ...(scenarios ? { scenarios } : {}),
@@ -304,6 +305,7 @@ function contractFacts(parsed: Pick<ParsedQuestion, "stakes" | "shows" | "looks"
     ...(parsed.reversible ? { reversible: { value: false as const, why: parsed.reversible.why ?? null } } : {}),
     ...(parsed.goal ? { goal: parsed.goal } : {}),
     ...(parsed.assumes?.length ? { assumes: [...parsed.assumes] } : {}),
+    ...(parsed.standsFor ? { stands_for: parsed.standsFor } : {}),
   };
 }
 
@@ -321,6 +323,7 @@ function wireContract(facts: InboxQuestionContract): InboxQuestionContract {
       : {}),
     ...(facts.prototype && typeof facts.prototype.target === "string" ? { prototype: prototypeFact(facts.prototype) } : {}),
     ...(scenariosFact(facts.scenarios) ? { scenarios: scenariosFact(facts.scenarios)! } : {}),
+    ...(typeof facts.stands_for === "string" && facts.stands_for ? { stands_for: facts.stands_for } : {}),
   };
 }
 
@@ -387,7 +390,7 @@ function waitsOf(context: string): { stopped: string | null; holds_up: string[] 
  */
 export function inboxQuestionState(
   record: Pick<InboxQuestionRecord, "answer" | "revision" | "sent_revision" | "superseded_by" | "set_aside"> &
-    Partial<Pick<InboxQuestionRecord, "kind" | "action_result" | "answered_in_reply">>,
+    Partial<Pick<InboxQuestionRecord, "kind" | "action_result" | "answered_in_reply" | "stand_in">>,
   threadResolved: boolean,
 ): InboxQuestionState {
   if (record.superseded_by) return "superseded";
@@ -395,6 +398,8 @@ export function inboxQuestionState(
   // An action item the agent saw done itself is closed: nothing waits on the person, nothing is sent.
   if (record.kind === "action" && record.action_result?.by === "agent") return "closed";
   if (threadResolved || record.set_aside) return "closed";
+  // The worker's question it stands for was replaced or closed: nothing is left to answer here.
+  if (record.stand_in?.settled && record.stand_in.settled.state !== "answered") return "closed";
   if (record.kind === "action") {
     // An action item: open until the person's Done or Can't do it, "picked" while its
     // Undo window runs, "sent" once the reply carrying it is written.
@@ -542,6 +547,7 @@ export function toInboxQuestion(record: InboxQuestionRecord, threadResolved: boo
         }
       : {}),
     ...(record.attachment ? { attachment: { ...record.attachment } } : {}),
+    ...(record.stand_in ? { stand_in: structuredClone(record.stand_in) } : {}),
     ...(record.dont_ask ? { dont_ask: { ...record.dont_ask, rule: record.dont_ask.rule ? { ...record.dont_ask.rule, slots: [...record.dont_ask.rule.slots] } : null } } : {}),
   };
 }

@@ -2583,6 +2583,36 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
   :is(.ib-main > .ib-view, .ib-main .ib-panedock > .ib-view):not(.ib-full) > .ib-vhead { border-bottom-color: transparent; }
 }
 .ib-vhead { display: flex; align-items: center; gap: 12px; padding: 0 14px 0 16px; background: var(--card); border-bottom: 1px solid color-mix(in oklch, var(--border) 60%, transparent); min-width: 0; }
+
+/* Files have one toolbar. The coordinator lends the active file the end of its tab row. */
+.pn-inbox .ib-view[data-tab-file]:not(.ib-fullview) { --ib-vhead-h: 0px; }
+.ib-tab-file-head, .ib-file-head { position: relative; z-index: 9; min-width: 0; }
+.ib-tab-file-head { min-height: 0; }
+.ib-tab-verdict { position: absolute; top: 8px; right: 8px; }
+.ib-tab-verdict:empty { display: none; }
+.pn-inbox .ib-vhead.ib-file-head { gap: 3px; padding-inline: 14px 8px; }
+.ib-file-head .ib-fn { margin-inline-end: 6px; }
+.ib-file-head .ib-stepper { flex: none; margin-right: 6px; }
+.ib-file-head .ib-stepbox { border-color: transparent; background: transparent; padding-inline: 0; }
+.ib-file-head .ib-endnote, .ib-tab-file-head .ib-endnote { position: absolute; top: calc(100% + 6px); right: 8px; background: var(--popover); border-radius: 6px; }
+.ib-file-head .ib-filepeek, .ib-tab-file-head .ib-filepeek, .ib-fvdock > .ib-filepeek {
+  top: calc(100% + 6px); bottom: auto; right: 8px; left: auto; max-width: calc(100% - 16px); pointer-events: auto;
+}
+.ib-fvdock > .ib-filepeek { top: 6px; }
+.ib-tab-file-head .ib-filepeek, .ib-file-head .ib-filepeek { background: var(--popover); border-radius: 10px; box-shadow: var(--ib-float-s); }
+.ib-filepeek > [data-peek-opener] { padding: 4px 8px 0; }
+.ib-filepeek > [data-peek-opener] + [role="grid"] { max-height: min(50vh, 400px); }
+.ib-file-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.ib-file-actions[hidden] { display: none; }
+.pn-inbox .ib-file-actions .ib-vcomments { background: transparent; border-color: transparent; padding: 0 6px; gap: 4px; height: 30px; min-width: 30px; color: var(--muted-foreground); }
+.pn-inbox .ib-file-actions .ib-vcomments:is(:hover, .ib-on) { background: var(--muted); color: var(--foreground); }
+.ib-fv-name { max-width: min(21vw, 240px); min-width: 0; overflow: hidden; font-size: var(--ib-fs-12-5, 12.5px); padding-inline: 7px; }
+.ib-fvbar:not(.ib-fvbar-phone) .ib-fvpos { order: -1; }
+.ib-fvbar:not(.ib-fvbar-phone) .ib-fv-name { order: -2; }
+@media (max-width: 900px) {
+  .ib-fv-name { display: none; }
+}
+
 .ib-vhead .ib-fn { font-weight: 600; font-size: var(--ib-fs-14, 14px); white-space: nowrap; min-width: 0; overflow: hidden; }
 .ib-vhead .ib-from { font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ib-vhead .ib-sp { flex: 1; }
@@ -2744,7 +2774,7 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .pn-inbox .ib-steppos:hover, .pn-inbox .ib-steppos[aria-expanded="true"] { background: var(--muted); }
 .ib-steppos .ib-stepn { color: var(--muted-foreground); font-variant-numeric: tabular-nums; font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
 /* A file still read over a question's choices the carried records cannot place: the count's box, no number yet (filePending.tsx). */
-[data-count-unknown] :is(.ib-vfoot [data-step-label], .ib-fvposb) { visibility: hidden; }
+[data-count-unknown] :is([data-step-label], .ib-fvposb) { visibility: hidden; }
 .ib-steppos .ib-stepnm { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .ib-steppos .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-endnote { font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); background: var(--muted); border-radius: 6px; padding: 3px 8px; white-space: nowrap; opacity: 0; transition: opacity 160ms ease; pointer-events: none; }
@@ -7091,13 +7121,10 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 /* After it went into its turn by itself: the check in the delivered tick's colour. */
 .pn-inbox .ib-delivered[data-auto] .ib-dl-main > svg { color: var(--ib-tick-delivered); }
 
-/* ── The view switch (approval "inbox-side-by-side"): "Side by side | Full screen" in the pane header,
-   and full screen's labelled "Side by side" ───────────────────────────────── */
+/* Segmented controls shared by Artifacts and Links. */
 .pn-inbox .ib-viewseg { flex: none; }
 .pn-inbox .ib-viewseg .ib-seg-o { height: 26px; padding: 0 10px; font-size: var(--ib-fs-12-5, 12.5px); }
 .pn-inbox .ib-viewseg .ib-seg-o:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-.pn-inbox .ib-fvb.ib-fvside { padding: 0 10px 0 8px; gap: 6px; background: var(--muted); color: var(--foreground); font-weight: 550; }
-.pn-inbox .ib-fvb.ib-fvside:hover { background: color-mix(in oklch, var(--muted) 70%, var(--foreground) 12%); }
 
 /* Open questions in one thread (approval "inbox-thread-open-questions", option A): the "N open questions"
    button in the foot's button row and the short list it opens; on a phone the list is a bottom sheet. */
@@ -11778,9 +11805,6 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 .ib-art-w-more .ib-reuse-card { right: 44px; }
 .ib-art-w:hover .ib-reuse-card, .ib-art-w:focus-within .ib-reuse-card, .pn-inbox .ib-reuse-card.ib-reuse-on { opacity: 1; }
 /* The viewer: the pane header's icon button, and a button of full screen's toolbar. */
-.pn-inbox .ib-reuse-pane { width: 30px; height: 30px; border-radius: 7px; }
-.pn-inbox .ib-reuse-bar { width: 30px; height: 30px; border-radius: 7px; }
-.ib-fvbar-phone .ib-reuse-bar { width: 44px !important; height: 44px !important; }
 /* A phone's HTML page opens clear, the pill and the toolbar in one row (approval "inbox-html-attachments-phone"): no room
    until the pill opens the card, so AttachmentPane draws no bar button while the pill shows (`phonePillShown`). */
 /* A screen with no hover: nothing new rests on the thread's pictures; the viewer holds the button. */

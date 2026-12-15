@@ -1017,6 +1017,18 @@ export async function fetchBbOpenPulls(runtime: PRRuntime, fullName: string): Pr
   return { values, size: typeof page.size === "number" ? page.size : values.length };
 }
 
+/**
+ * The open pull requests one person authored anywhere in a workspace (Bitbucket's public
+ * `/workspaces/{workspace}/pullrequests/{user}`), one page of 50, with who takes part. Null when no token is set.
+ */
+export async function fetchBbAuthoredPulls(runtime: PRRuntime, workspace: string, user: string): Promise<{ values: BbPullRequest[]; size: number } | null> {
+  const ctx = await context(runtime);
+  if (!ctx.credentials) return null;
+  const page = await bbJson<BbPage<BbPullRequest> & { size?: number }>(ctx, `/workspaces/${encodeURIComponent(workspace)}/pullrequests/${encodeURIComponent(user)}?state=OPEN&pagelen=50&fields=%2Bvalues.participants`, "list your pull requests");
+  const values = page.values ?? [];
+  return { values, size: typeof page.size === "number" ? page.size : values.length };
+}
+
 // --- Hover card ---
 
 /**

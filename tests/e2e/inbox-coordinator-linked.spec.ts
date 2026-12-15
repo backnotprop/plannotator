@@ -916,6 +916,9 @@ for (const phone of [false, true]) {
       await view.locator('[data-co-ask="date"]').click({ timeout: 30_000 });
       const goal = view.locator('[data-goal="date"]');
       await expect(goal).toContainText(words);
+      const strip = view.locator('.ib-co-tabs:visible');
+      await expect(strip.locator('[role="tab"][data-key="goal:date"]')).toHaveAttribute('aria-selected', 'true');
+      await expect(strip.locator('[data-worker-tools], [data-file-actions]')).toHaveCount(0);
       await view.screenshot({ path: join(shots, `uncurated-${owner.name}.png`) });
       const finished = cli(owner, 'coordinator', 'ask', 'date', '--state', 'complete', '--result', 'The date and title share one line.',
         '--show', `${proof}/1,${proof}/2`, '--details', 'Keep the title on one line.', '--thread', worker, '--session', session);

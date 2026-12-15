@@ -25,9 +25,16 @@ export function scheduledSwitch(deps: {
   /** The clock and every window follow (the capabilities frame). */
   changed: (on: boolean) => void;
   log?: (line: string) => void;
+  /**
+   * Another switch that also needs the Inbox running after a reboot (Super threads' watches and polls): the login item
+   * is there while Routines OR it is on, and turning one off leaves it while the other is on. Its own change calls
+   * `syncLogin`.
+   */
+  alsoWants?: () => boolean;
 }) {
   const supported = deps.platform !== "win32";
   const on = () => supported && deps.saved() === true;
+  const wanted = () => on() || (supported && deps.alsoWants?.() === true);
   let login: "added" | "unavailable" | null = null;
   const parse = (input: unknown): boolean => {
     if (!input || typeof input !== "object" || Array.isArray(input) || typeof (input as { on?: unknown }).on !== "boolean" || Object.keys(input).some((key) => key !== "on")) {
@@ -50,22 +57,24 @@ export function scheduledSwitch(deps: {
   };
   const syncLoginNow = async (): Promise<void> => {
     try {
-      if (on()) login = await deps.login.add();
+      if (wanted()) login = await deps.login.add();
       else {
         await deps.login.remove();
         login = null;
       }
     } catch (error) {
       deps.log?.(`Inbox routines: the login item failed (${(error as { code?: unknown })?.code ?? "error"})`);
-      login = on() ? "unavailable" : null;
+      login = wanted() ? "unavailable" : null;
     }
   };
   return {
     on,
     wire,
     syncLogin,
-    /** At an Inbox's start: the login item is written only while this data dir's own routines are on, never for the start alone. */
-    syncLoginAtStart: (): Promise<void> => (on() ? syncLogin() : Promise.resolve()),
+    /** The login item as the other switch's Settings row says it (`alsoWants`): null while neither switch is on. */
+    loginState: (): "added" | "unavailable" | null => (wanted() ? login : null),
+    /** At an Inbox's start: the login item is written only while Routines or `alsoWants` is on, never for the start alone. */
+    syncLoginAtStart: (): Promise<void> => (wanted() ? syncLogin() : Promise.resolve()),
     check(body: { scheduled_threads?: unknown }): void {
       if (body.scheduled_threads === undefined) return;
       if (!supported) throw new InboxError("validation_error", "Routines are not offered on this computer.", { field: "scheduled_threads" });

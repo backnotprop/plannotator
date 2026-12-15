@@ -847,14 +847,25 @@ test('a turn that ends in an API error: one note with Claude Code\'s own words, 
   }
 });
 
-test("a turn that stopped on the plan's usage limit: where a reset is used, beside Try again", async () => {
+test("a turn that stopped on the plan's usage limit: a wait, a link and no duplicate retry", async () => {
   const { page, fake } = world;
   fake.configure({ startDelayMs: 0, hold: false, workMs: 300, apiError: { error: 'rate_limit', text: "You've hit your session limit · resets 7:27pm" } });
   try {
+    writeConfig({ inboxLaunch: { enabled: true } });
     await page.goto(world.url);
-    await openThread(page, await launchFrom(page, 'Write the changelog for the sync worker.'));
-    const line = pane(page).locator('[data-run="failed"]');
-    await expect(line.locator('[data-claude-reset]')).toContainText('If you have a limit reset, use it on claude.ai.', { timeout: 30_000 });
+    const project = await projectIdOf(page, world.projects.plannotator);
+    const thread = await page.evaluate(async (project_id) => {
+      const { serverSession } = await (await fetch('/api/inbox/health')).json();
+      const sent = await fetch('/api/inbox/messages', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ serverSession, to: { launch: { agent: 'claude-code', project_id } }, body: 'Write the changelog for the sync worker.', idempotency_key: 'claude-plan-limit' }),
+      });
+      if (!sent.ok) throw new Error(await sent.text());
+      return (await sent.json()).thread_id as string;
+    }, project);
+    await page.goto(`${world.url}#thread=${thread}`);
+    const line = pane(page).locator('[data-run="waiting_limit"]');
+    await expect(line.locator('[data-claude-reset]')).toContainText('1 agent will go on', { timeout: 30_000 });
     await expect(line.locator('[data-claude-reset] a')).toHaveAttribute('href', 'https://claude.ai/settings/usage');
     await expect(line.locator('[data-run-retry]')).toBeVisible();
     await shot(page, '17-claude-limit');

@@ -22,6 +22,8 @@ export function SuperSwitchRow({
         <span className="ib-l" id="ib-super-switch-label">Super threads</span>
         <span className="ib-desc">
           {value.env !== null ? `PLANNOTATOR_EXPERIMENTAL turns it ${value.env ? 'on' : 'off'}.` : 'Events from GitHub and your apps come into the Inbox: all of them, or only what an agent picks for you.'}
+          {/* Routines' own words (scheduled/SettingsRow.tsx) for the start-at-login item both switches keep. */}
+          {value.on && value.login === 'unavailable' && <> It does not start the Inbox when you log in on this computer.</>}
         </span>
       </span>
       <span className="ib-ctl">
