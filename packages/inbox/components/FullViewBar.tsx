@@ -4,7 +4,7 @@ import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, use
 import { Tooltip } from '@plannotator/ui/components/Tooltip';
 import { formatShortcutBindingText } from '@plannotator/ui/shortcuts';
 import { inboxFileViewerShortcuts } from '../shortcuts/fileViewer.shortcuts';
-import { shortcutAria, TipKeys, type ShortcutRef } from '../shortcuts/hint';
+import { shortcutAria, useShortcutAria, TipKeys, type ShortcutRef } from '../shortcuts/hint';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 
 const EXIT_KEYS: ShortcutRef = { scope: inboxFileViewerShortcuts, action: 'escape' };
@@ -171,6 +171,7 @@ const focusGathers = () => document.activeElement instanceof Element && document
 export const FullViewBar = forwardRef<FullViewBarHandle, FullViewBarProps>(function FullViewBar(props, ref) {
   const { phone, comments, position, state, tabSlot } = props;
   const tabbed = tabSlot !== undefined;
+  const fullKeys = useShortcutAria(FULL_KEYS);
   const barId = `ib-fvbar-${useId().replace(/:/g, '')}`;
   const barRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<HTMLButtonElement>(null);
@@ -357,13 +358,13 @@ export const FullViewBar = forwardRef<FullViewBarHandle, FullViewBarProps>(funct
       {props.more}
       {props.onExitFull && props.leave.kind === 'exit' && !phone && (
         // Its tooltip says Esc, so one Esc on it leaves (the tooltip does not keep that press).
-        <Tip text={props.exitCloses ? backWords : 'Exit full screen'} keys={props.exitCloses ? [EXIT_KEYS, FULL_KEYS] : EXIT_KEYS} phone={phone} passEscape>
+        <Tip text={props.exitCloses ? backWords : 'Exit full screen'} keys={[EXIT_KEYS, FULL_KEYS]} phone={phone} passEscape>
           <button
             type="button"
             className="ib-fvb"
             onClick={props.onExitFull}
             aria-label={props.exitCloses ? backWords : 'Exit full screen'}
-            aria-keyshortcuts={exitKeys}
+            aria-keyshortcuts={[exitKeys, fullKeys].filter(Boolean).join(' ')}
             data-full-view-close=""
           >
             <Icon name="x" size={iconSize} />

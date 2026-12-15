@@ -744,11 +744,11 @@ for (const [kind, start] of [['markdown', notes], ['HTML', page], ['image', shot
     expect(controls().slice(-2)).toEqual(['close', 'hide:hide']);
     const close = host!.querySelector<HTMLButtonElement>('[data-full-view-close]')!;
     expect(close.getAttribute('aria-label')).toBe('Exit full screen');
-    expect(close.getAttribute('aria-keyshortcuts')).toBe('Escape');
+    expect(close.getAttribute('aria-keyshortcuts')).toBe('Escape F');
     // An icon button: no words beside the ×; the component tooltip names it and shows Esc as a keycap.
     expect(close.textContent).toBe('');
     expect(close.hasAttribute('title')).toBe(false);
-    expect(await tooltipOf(close)).toBe('Exit full screenEsc');
+    expect(await tooltipOf(close)).toBe('Exit full screenEscF');
     expect([...document.querySelectorAll('kbd')].map((k) => k.textContent)).toContain('Esc');
 
     await click(close);
@@ -765,7 +765,7 @@ test.skipIf(!hasDom)('one Escape with focus on × leaves full screen: its toolti
   const close = host!.querySelector<HTMLButtonElement>('[data-full-view-close]')!;
   await act(async () => close.focus());
   // Its tooltip is open, as a pointer resting there leaves it.
-  expect(await tooltipOf(close)).toBe('Exit full screenEsc');
+  expect(await tooltipOf(close)).toBe('Exit full screenEscF');
   await escapeOn(close);
   expect(harness.toggles).toBe(1);
   expect(harness.picks).toEqual([false]);

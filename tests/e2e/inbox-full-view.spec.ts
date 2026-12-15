@@ -380,10 +380,10 @@ test('× Exit full screen, just before », leaves full screen as Escape\'s last 
     await expect(bar().locator('button').nth(-2)).toHaveAttribute('data-full-view-close', '');
     await expect(close).toHaveAccessibleName('Exit full screen');
     await expect(close).not.toHaveAttribute('title');
-    // Its component tooltip names it and shows the key that does the same: Esc.
+    // Its component tooltip names it and shows both existing keys that leave the file view.
     await close.hover();
     await expect(tooltip()).toContainText('Exit full screen');
-    await expect(tooltip().locator('kbd')).toHaveText('Esc');
+    await expect(tooltip().locator('kbd')).toHaveText(['Esc', 'F']);
     if (name === 'turnkey.html') await shot(page, 'html-exit-tooltip');
     await close.click();
     await expect(pane()).not.toHaveClass(/ib-full/);

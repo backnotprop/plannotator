@@ -1045,12 +1045,12 @@ function FullScreenMoreMenu(props: FullScreenMoreProps & { openIn: React.ReactNo
         {props.from && <div className="px-2 py-1 text-xs text-muted-foreground max-w-[17rem] break-words" data-header-from="">{props.from}</div>}
         {props.annotate && (
           <DropdownMenuItem className="text-xs" onClick={props.annotate.toggle} data-full-view-pen="">
-            <Icon name="pen" size={16} />{props.annotate.armed ? 'Stop annotating' : 'Annotate'}
+            <Icon name="pen" size={16} className="ib-appi ib-glyph" />{props.annotate.armed ? 'Stop annotating' : 'Annotate'}
           </DropdownMenuItem>
         )}
         {props.files && (
           <DropdownMenuItem className="text-xs" onClick={props.files.open} data-file-list="">
-            <Icon name="stack" size={16} /><span className="flex-1">Files in this thread</span>
+            <Icon name="stack" size={16} className="ib-appi ib-glyph" /><span className="flex-1">Files in this thread</span>
             <span className="text-muted-foreground">{props.files.index + 1} of {props.files.total}</span>
           </DropdownMenuItem>
         )}
@@ -1090,12 +1090,12 @@ function FullScreenMoreMenu(props: FullScreenMoreProps & { openIn: React.ReactNo
         {(props.keepSide || props.onSide || props.onHide) && <DropdownMenuSeparator />}
         {(props.keepSide || props.onSide) && (
           <DropdownMenuItem className="text-xs" onClick={props.onSide ?? props.keepSide} data-view-side="">
-            <Icon name="sideBySide" size={16} />{props.onSide ? 'Side by side' : 'Always open side by side'}
+            <Icon name="sideBySide" size={16} className="ib-appi ib-glyph" />{props.onSide ? 'Side by side' : 'Always open side by side'}
           </DropdownMenuItem>
         )}
         {props.onHide && (
           <DropdownMenuItem className="text-xs" onClick={props.onHide}>
-            <Icon name="eyeOff" size={16} />Hide tools
+            <Icon name="eyeOff" size={16} className="ib-appi ib-glyph" />Hide tools
           </DropdownMenuItem>
         )}
       </DropdownMenuContent>

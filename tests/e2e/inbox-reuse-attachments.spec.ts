@@ -184,8 +184,12 @@ async function viewerReuse(p: Page) {
 }
 
 async function expectAdded(p: Page) {
-  await expect(await viewerReuse(p)).toHaveAttribute('data-reuse-state', 'added');
-  await p.keyboard.press('Escape');
+  await expect(p.locator('[data-full-view-menu]')).toHaveCount(0);
+  const item = await viewerReuse(p);
+  await expect(item).toHaveAttribute('data-reuse-state', 'added');
+  await item.press('Escape');
+  await expect(item).toBeHidden();
+  await expect(p.locator('[data-attachment-pane]')).toHaveAttribute('data-full-view', '');
 }
 
 const button = (p: Page, surface: string, name: string) => p.locator(`[data-reuse-surface="${surface}"][data-reuse][aria-label*="${name}"]`).first();
