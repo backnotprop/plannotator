@@ -350,8 +350,6 @@ export interface SettingsModel {
   phones: boolean;
   /** Ask AI is on for this reader: always true now (Ask has no switch), kept for older windows. Absent from an older Inbox. */
   ask_ai?: true;
-  /** `cswap` is on this computer: the sidebar's Usage row is there before the first read. Absent from an older Inbox. */
-  cswap?: boolean;
   /**
    * Plannotator's appearance in config.json (`theme`), the value plan review
    * reads too: null when never chosen. Absent from an Inbox that predates it.
@@ -466,8 +464,8 @@ export function inboxAskOn(settings: Pick<SettingsModel, 'via'> | null | undefin
 export interface InboxExperimentalSettings {
   /** Decision mode's old place, kept for an older window; read `SettingsModel.decision_mode`. */
   decision_mode?: { on: boolean; env: boolean | null };
-  /** Grid (approval "inbox-agent-grid"), Swarm (swarm/swarmOn.ts), Work and decisions (threadPane/threadPaneOn.ts), Coordinator and the Inbox assistant (each sent only while on by an older Inbox); each absent from an older Inbox. */
-  grid?: { on: boolean; env: boolean | null }; swarm?: { on: boolean; env: boolean | null }; thread_pane?: { on: boolean; env: boolean | null }; coordinator?: { on: boolean; env: boolean | null }; super?: { on: boolean; env: boolean | null }; assistant?: { on: boolean; env: boolean | null };
+  /** Grid (approval "inbox-agent-grid"), Swarm (swarm/swarmOn.ts), Work and decisions (threadPane/threadPaneOn.ts), Coordinator and the Inbox assistant (each sent only while on by an older Inbox), Several accounts (components/AccountsSwitchRow.tsx); each absent from an older Inbox. */
+  grid?: { on: boolean; env: boolean | null }; swarm?: { on: boolean; env: boolean | null }; thread_pane?: { on: boolean; env: boolean | null }; coordinator?: { on: boolean; env: boolean | null }; super?: { on: boolean; env: boolean | null }; assistant?: { on: boolean; env: boolean | null }; accounts?: { on: boolean; env: boolean | null };
 }
 
 /** One live agent session of a thread's project (New message, record 5.x). */
@@ -1515,7 +1513,7 @@ export const inboxApi = {
    * restarted under this tab (whose serverSession is new) so the count of
    * windows that may notify is right again.
    */
-  reportWindow: async (report: { window: string; permission: Exclude<InboxWindowPermission, 'unknown'>; origin: string; served_by?: string | null; used?: boolean; thread_tab?: string | null }) =>
+  reportWindow: async (report: { window: string; permission: Exclude<InboxWindowPermission, 'unknown'>; origin: string; served_by?: string | null; used?: boolean; thread_tab?: string | null; at?: number }) =>
     readJson<{ notify_reach: InboxNotifyReach }>(
       await fetch(inboxUrl('/window'), {
         method: 'POST',
@@ -1955,7 +1953,7 @@ export const inboxApi = {
   setTailnet: (on: boolean) => post<{ tailnet: TailnetState }>(inboxUrl('/tailnet'), { on }),
   lan: () => get<{ lan: LanState }>(inboxUrl('/lan')),
   setLan: (on: boolean) => post<{ lan: LanState }>(inboxUrl('/lan'), { on }),
-  /** Settings → Accounts (packages/server/inbox-accounts.ts): this computer's Claude accounts, read through `cswap`. */
+  /** The Accounts page (packages/server/inbox-claude-usage.ts): this computer's Claude accounts, each read by Claude Code itself. */
   /** `fresh`: skip the answer the Inbox keeps 30 s (Refresh). */
   accounts: (fresh = false) => get<InboxAccountsRead>(inboxUrl('/accounts', fresh ? 'fresh=1' : undefined)),
   /** Switch this computer's Claude Code account (step 3). The answer has no address; a read after it shows the account in use. */

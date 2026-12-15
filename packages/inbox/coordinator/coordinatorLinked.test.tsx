@@ -1,10 +1,10 @@
 /**
  * A coordinator on a linked computer in this window (mark `coordinators`; coordinatorStore.ts), no server: the window's
  * read and writes are answered by a stand-in fetch. What this catches: the window not asking for linked computers'
- * coordinators (`machines=1`), so their workers and chat stay ordinary rows in the main list; a far coordinator's
- * workers not folding under its entry; a press on it going to this Inbox instead of the computer it lives on, or its
+ * coordinators (`machines=1`), so their workers stay rows in the main list; a far coordinator's chat missing from it (it
+ * is an ordinary row); its workers missing from its lines; a press on it going to this Inbox instead of the computer it lives on, or its
  * answer losing which computer it is (the next press would go here); a far coordinator's worker archived or snoozed
- * there (the list's `coordinator_rows` and `snoozed`) missing from its fold, or opened as this computer's.
+ * there (the list's `coordinator_rows` and `snoozed`) missing from its lines, or read as this computer's.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -31,7 +31,7 @@ afterEach(async () => {
   (await import('./coordinatorStore')).resetCoordinatorsForTest();
 });
 
-test.skipIf(!hasDom)("a linked computer's coordinator folds its workers here, its chat leaves the main list, and a press on it goes to that computer", async () => {
+test.skipIf(!hasDom)("a linked computer's coordinator holds its workers here, its chat stays an ordinary row, and a press on it goes to that computer", async () => {
   const sent: { method: string; path: string; body: Record<string, unknown> }[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
@@ -46,7 +46,7 @@ test.skipIf(!hasDom)("a linked computer's coordinator folds its workers here, it
   store.setCoordinatorsForTest(true, []);
   await store.readCoordinators();
 
-  // Studio's rows in the merged list: its coordinator's chat and worker leave the main list; an ordinary row stays.
+  // Studio's rows in the merged list: its coordinator's worker leaves the main list; its chat stays in its place, as any row.
   const row = (id: string) => ({ thread_id: id, thread_name: id, subject: id, machine: STUDIO, section: 'quiet', last_at: at, created_at: at, resolved_at: null, participants: [], sent: null, waiting_since: null, project: { id: 'prj_harbor', name: 'harbor' }, project_id: 'prj_harbor', author: { kind: 'agent', host: 'codex', session: 'ses_worker' }, questions: { open: 0, prompt: null } });
   const sections = [{ id: 'quiet', threads: ['msg_chat', 'msg_worker', 'msg_other'].map(row) }] as unknown as InboxListSection[];
   let live: readonly InboxCoordinator[] = [];
@@ -58,7 +58,6 @@ test.skipIf(!hasDom)("a linked computer's coordinator folds its workers here, it
   }
   const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
   const { putList } = await import('../data/queries/list');
-  const { CoordinatorInbox } = await import('./CoordinatorInbox');
   const client = new QueryClient();
   putList(client, { sections, machines: [{ id: STUDIO, name: 'Studio', state: 'online' }] } as unknown as Parameters<typeof putList>[1]);
   const host = document.createElement('div');
@@ -67,14 +66,7 @@ test.skipIf(!hasDom)("a linked computer's coordinator folds its workers here, it
   await act(async () => root!.render(<QueryClientProvider client={client}><Probe /></QueryClientProvider>));
   expect(sent[0]).toMatchObject({ method: 'GET', path: '/api/inbox/coordinators?machines=1' });
   expect(live.map((c) => [c.id, c.machine])).toEqual([[ID, STUDIO]]);
-  expect(main).toEqual(['msg_other']);
-
-  // Its entry above the list: its worker folds under it.
-  await act(async () => root!.render(<QueryClientProvider client={client}><Probe /><CoordinatorInbox live={live} onOpen={() => {}} /></QueryClientProvider>));
-  const entry = host.querySelector(`[data-co-inbox="${ID}"]`)!;
-  expect(entry.querySelector('.ib-co-n')?.textContent).toBe('1 thread');
-  await act(async () => entry.querySelector<HTMLButtonElement>('.ib-co-inbox-head [aria-expanded]')!.click());
-  expect([...entry.querySelectorAll<HTMLElement>('[data-co-child]')].map((b) => b.dataset.coChild)).toEqual(['msg_worker']);
+  expect(main).toEqual(['msg_chat', 'msg_other']);
 
   // A press goes to Studio through the forward; its answer stays Studio's, so the next press goes there too.
   await act(async () => void (await store.coordinatorWrites.instructions(ID, 'Propose first.')));
@@ -83,7 +75,7 @@ test.skipIf(!hasDom)("a linked computer's coordinator folds its workers here, it
   expect(live.find((c) => c.id === ID)?.machine).toBe(STUDIO);
 });
 
-test.skipIf(!hasDom)("a linked computer's coordinator folds its workers archived or snoozed there, and opens them on that computer", async () => {
+test.skipIf(!hasDom)("a linked computer's coordinator lists its workers archived or snoozed there, each as that computer's", async () => {
   globalThis.fetch = (async () => Response.json({ serverSession: 's', coordinators: [] })) as unknown as typeof fetch;
   const store = await import('./coordinatorStore');
   const held = (thread_id: string) => ({ thread_id, how: 'adopted' as const, from_message_id: null, added_at: at });
@@ -93,7 +85,7 @@ test.skipIf(!hasDom)("a linked computer's coordinator folds its workers archived
   const until = new Date(Date.now() + 86_400_000).toISOString();
   const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
   const { putList } = await import('../data/queries/list');
-  const { CoordinatorInbox } = await import('./CoordinatorInbox');
+  const { useCoordinatorLines } = await import('./useCoordinatorLines');
   const client = new QueryClient();
   // Studio's merged list here: its archived worker only in `coordinator_rows`, its snoozed one only in `snoozed`.
   putList(client, {
@@ -102,20 +94,19 @@ test.skipIf(!hasDom)("a linked computer's coordinator folds its workers archived
     coordinator_rows: [row('msg_archived', { resolved_at: at, resolved_by: 'person' })],
     machines: [{ id: STUDIO, name: 'Studio', state: 'online' }],
   } as unknown as Parameters<typeof putList>[1]);
-  const opened: { thread_id: string; machine?: string }[] = [];
+  let lines: ReturnType<typeof useCoordinatorLines> | null = null;
+  function Probe() {
+    lines = useCoordinatorLines(coordinator);
+    return null;
+  }
   const host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
-  await act(async () => root!.render(<QueryClientProvider client={client}><CoordinatorInbox live={[coordinator]} onOpen={(r) => opened.push(r as { thread_id: string; machine?: string })} /></QueryClientProvider>));
-  const entry = host.querySelector(`[data-co-inbox="${ID}"]`)!;
-  expect(entry.querySelector('.ib-co-n')?.textContent).toBe('3 threads');
-  await act(async () => entry.querySelector<HTMLButtonElement>('.ib-co-inbox-head [aria-expanded]')!.click());
-  // The archived one sits in Done, folded as a local archived worker's is.
-  await act(async () => entry.querySelector<HTMLButtonElement>('[data-co-group-of="done"] .ib-co-fold')!.click());
-  expect([...entry.querySelectorAll<HTMLElement>('[data-co-child]')].map((b) => b.dataset.coChild).sort()).toEqual(['msg_archived', 'msg_snoozed', 'msg_worker']);
-  // Opening either goes to Studio: its row keeps that computer.
-  for (const id of ['msg_archived', 'msg_snoozed']) await act(async () => entry.querySelector<HTMLButtonElement>(`[data-co-child="${id}"]`)!.click());
-  expect(opened.map((r) => [r.thread_id, r.machine])).toEqual([['msg_archived', STUDIO], ['msg_snoozed', STUDIO]]);
+  await act(async () => root!.render(<QueryClientProvider client={client}><Probe /></QueryClientProvider>));
+  const there = lines!.lines.map((line) => [line.id, line.row.machine]).sort();
+  expect(there).toEqual([['msg_archived', STUDIO], ['msg_snoozed', STUDIO], ['msg_worker', STUDIO]]);
+  // The archived one is in Done, as a local archived worker's is.
+  expect(lines!.groups.find((g) => g.group === 'done')?.lines.map((line) => line.id)).toEqual(['msg_archived']);
 });
 
 test.skipIf(!hasDom)("a linked computer's coordinator's Looks after reads that computer's projects and folders, and its ticks go there", async () => {

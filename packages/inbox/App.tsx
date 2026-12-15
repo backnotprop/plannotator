@@ -3515,7 +3515,7 @@ function Inbox() {
    */
   const ownProjects = useMemo(() => projects.filter((p) => !p.machine || p.machine === selfMachineId()), [projects]);
   useCombinedHead(route, projects);
-  const { listHeading, recentEmpty, listSortShown, latestSections, mainSections, latestGroups, latestRows, pinsOn, pinRows, pinnedIds, listedOpenRow, openThreadRow, listShown, snoozeOn, projectsReadable, projectCounts, latestProjectActivity, filterProject, filterMachine, windowRows, threadAgentContext, filterAgent, projectNames, sidebarMachineCounts, filterList, listFilterPicks, setListFilter, listFilterScoped, filterShown, listFilterRows, listSections, listFilterEmpty, listHeld, listTitle, notice, filterTag, threadTagsHost, sidebarTags, listColours } = useListShown({
+  const { recentEmpty, listSortShown, latestSections, mainSections, latestGroups, latestRows, pinsOn, pinRows, pinnedIds, listedOpenRow, openThreadRow, listShown, snoozeOn, projectsReadable, projectCounts, latestProjectActivity, filterProject, filterMachine, windowRows, threadAgentContext, filterAgent, projectNames, sidebarMachineCounts, filterList, listFilterPicks, setListFilter, listFilterScoped, filterShown, listFilterRows, listSections, listFilterEmpty, listHeld, listTitle, notice, filterTag, threadTagsHost, sidebarTags, listColours } = useListShown({
     latest, projects, route, thread, threadRow, rowPatches, pinPatches, looking, shown, leaving, machines, hideAway, openedHere, heldOpen, heldRead, listSort, combining: bulk.combines.waiting,
     tags: {
       listTags,
@@ -5183,7 +5183,7 @@ function Inbox() {
       />
     );
   } else if (route.page === 'accounts') {
-    main = <AccountsPage phone={phone} />;
+    main = <AccountsPage phone={phone} adding={settings?.experimental?.accounts?.on === true} />;
   } else if (route.page === 'drafts') {
     main = (
       <DraftsPage
@@ -5243,7 +5243,7 @@ function Inbox() {
           columnId="ib-list"
           scope={route.project}
           // One project's list: its window name, the path beside it.
-          {...listHeading}
+          title={listTitle}
           titleMark={filterTag ? <TagIcon className="ib-ic" /> : undefined}
           titleNote={filterTag && listSections ? tagListSummary(listSections.flatMap((section) => section.threads)) : null}
           path={filterProject ? tildePath(filterProject.root, settings?.home) : null}

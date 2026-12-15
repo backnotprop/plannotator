@@ -15,7 +15,8 @@
  *
  * Verbs: `list` (`state`), `show` (`thread`, `any`), `person` (`thread`), `agent` (`thread`), `status` (`thread`,
  * `line`), `summary` (`text` or `clear`), `point` (`thread`), `open` (`thread` or `path`), `pass`
- * (`pass`: "start" or "done"; done only while one runs, `409 pass_not_running`), the run verbs
+ * (`pass`: "start" or "done"; done only while one runs, `409 pass_not_running`), `usage` (this computer's load, and
+ * the Accounts page's readings, read again when 15 minutes old; coordinator-usage.ts, inbox-usage-refresh.ts), the run verbs
  * (inbox-coordinator-run.ts), and `pass-up` (`item`, `why`), `take-back` (`item`), `answer` (`question`, `pick` or
  * `words`, `why`) and `plan` (`message`, `outcome`, `comments`) (inbox-coordinator-answer.ts). Each answers `{ text, … }`: `text` is the plain lines the command prints; the rest is its
  * `--json` value under `json`.
@@ -34,13 +35,16 @@ import { coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordin
 import { COORDINATOR_RUN_VERBS, isCoordinatorRunVerb, type CoordinatorRunAsk } from "./inbox-coordinator-run";
 import { COORDINATOR_REMIND_VERBS, isCoordinatorRemindVerb, type CoordinatorRemindAsk } from "./inbox-coordinator-remind";
 import { COORDINATOR_ANSWER_VERBS, isCoordinatorAnswerVerb, type CoordinatorAnswerAsk } from "./inbox-coordinator-answer";
+import { computerAgents, coordinatorUsage, coordinatorUsageText, type ComputerLoad, type CoordinatorUsageReads } from "@plannotator/shared/inbox/coordinator-usage";
 import { passedUpLine, passedUpNow, type PassedUpNow } from "@plannotator/shared/inbox/coordinator-pass-up";
 
 export const INBOX_COORDINATOR_AGENT_ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", ...COORDINATOR_RUN_VERBS, ...COORDINATOR_REMIND_VERBS, ...COORDINATOR_ANSWER_VERBS] as const;
+export const COORDINATOR_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", "usage", ...COORDINATOR_RUN_VERBS, ...COORDINATOR_REMIND_VERBS, ...COORDINATOR_ANSWER_VERBS] as const;
 export type CoordinatorVerb = (typeof COORDINATOR_VERBS)[number];
 
+/** How long `usage` waits for the cloud accounts' lines. */
+const COORDINATOR_CLOUD_WAIT_MS = 5_000;
 
 export interface CoordinatorAgentDeps {
   /** The experimental switch, read on every request. */
@@ -85,6 +89,16 @@ export interface CoordinatorAgentDeps {
   fileHere?: (path: string) => Promise<"ok" | "missing" | "refused">;
   /** Absent: `pass-up`, `take-back`, `answer` and `plan` are refused. */
   answers?: (ask: CoordinatorAnswerAsk, c: InboxCoordinator) => Promise<{ text: string; json: Record<string, unknown> }>;
+  /** Reads usage again where the last reading is 15 minutes old (inbox-usage-refresh.ts), before `usage` below. It never rejects. */
+  refreshUsage?: () => Promise<void>;
+  /** The usage readers' kept answers (the Accounts page's reads). It starts no read. Absent: none was read. */
+  usage?: () => CoordinatorUsageReads;
+  /** This computer's load now (inbox-computer-load.ts). Absent: not read. */
+  computerLoad?: () => Promise<ComputerLoad>;
+  /** `usage`: one line per linked cloud account, what room it has. Absent: no line. */
+  cloud?: () => Promise<string[]>;
+  /** Tests: how long `usage` waits for those lines (`COORDINATOR_CLOUD_WAIT_MS`). */
+  cloudWaitMs?: number;
   /** A live coordinator's session ran a command now, one that only reads too (the watch's `acted`). */
   acted?: (coordinatorId: string) => void;
   now?: () => number;
@@ -449,6 +463,29 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     return { text: `Pointed the person at ${ask.thread}.`, json: { thread: ask.thread, pointed: true, at: pointed?.pointed?.at ?? null } };
   };
 
+  /** Another computer's service answers this: a slow or failed read never holds or loses the rest. */
+  const cloudLines = (): Promise<string[]> | string[] => {
+    if (!deps.cloud) return [];
+    const notRead = ["Cloud accounts: could not be read."];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<string[]>((done) => {
+      timer = setTimeout(() => done(notRead), deps.cloudWaitMs ?? COORDINATOR_CLOUD_WAIT_MS);
+    });
+    return Promise.race([deps.cloud().catch(() => notRead), late]).finally(() => clearTimeout(timer));
+  };
+
+  const usageNow = async () => {
+    const [load, cloud] = await Promise.all([
+      deps.computerLoad?.().catch(() => null) ?? null,
+      cloudLines(),
+      deps.refreshUsage?.(),
+    ]);
+    const computer = load && { ...load, agents: computerAgents(deps.list().agents) };
+    const t = now();
+    const usage = coordinatorUsage(deps.usage?.() ?? { claude: null, codex: null, opencode: null }, computer, cloud, t);
+    return { text: coordinatorUsageText(usage, t), json: usage };
+  };
+
   /** `open`: a thread it looks after, a message with attachments in its chat or one of those threads, or a file here. */
   const open = async (ask: Ask, c: InboxCoordinator): Promise<{ text: string; json: unknown }> => {
     let what: InboxCoordinatorOpenedWhat;
@@ -504,7 +541,9 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
             ? await deps.answers!({ ...ask, verb: ask.verb }, c)
             : ask.verb === "open"
               ? await open(ask, c)
-              : await answer(ask, c);
+              : ask.verb === "usage"
+                ? await usageNow()
+                : await answer(ask, c);
       return Response.json(result);
     } catch (error) {
       if (!(error instanceof InboxError)) throw error;

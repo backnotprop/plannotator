@@ -239,3 +239,12 @@ test.skipIf(!hasDom)('a thread link in a table stays the agent’s link, so the 
   expect(body.textContent).not.toContain('threadref=');
   expect(body.querySelector('table')?.textContent).toContain(url);
 });
+
+test.skipIf(!hasDom)('a thread whose agent waits on background work says Waiting on its chip, and on what and how long on its card', async () => {
+  const client = createInboxQueryClient();
+  const building = row(DONE, { thread_name: 'Fern nightly checks', waiting_on: { what: 'Build the site', since: new Date(Date.now() - 8.5 * 60_000).toISOString(), more: 0 } });
+  putList(client, listOf([building]));
+  const body = await render(`See [it](${origin()}/#thread=${DONE}) first.\n\n${origin()}/#thread=${DONE}\n`, client);
+  expect(body.querySelector(`a[data-tref-chip="${DONE}"] .ib-tref-st`)?.getAttribute('data-short')).toBe('Waiting');
+  expect(body.querySelector(`a[data-tref-card="${DONE}"] .ib-tref-cstate`)?.textContent).toBe('Waiting on Build the site · 8 min');
+});

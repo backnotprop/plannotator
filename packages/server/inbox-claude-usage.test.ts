@@ -108,6 +108,23 @@ describe("createClaudeUsage", () => {
     return { bin, dataDir, home, environment, calls, account };
   }
 
+  test("`keepMs`: only a folder not read in that time runs; a failed run later leaves the last good figures in `last`", async () => {
+    const t = setup();
+    writeFileSync(join(t.bin, "answer"), signedIn(30, 60));
+    const usage = createClaudeUsage({ environment: t.environment, dataDir: t.dataDir, cacheMs: 0 });
+    await usage.read();
+    t.account("work", "Work", signedIn(80, 10));
+    expect(usage.readAt()).toBeNull();
+    await usage.read({ keepMs: 60_000 });
+    expect(t.calls()).toHaveLength(2);
+    expect(t.calls()[1]).toContain(claudeAccountDir(t.dataDir, "work"));
+    writeFileSync(join(t.bin, "answer"), "");
+    const failed = await usage.read();
+    expect(failed.state === "accounts" && failed.accounts[0]!.usage).toBeNull();
+    const last = usage.last()!.read;
+    expect(last.state === "accounts" && last.accounts.map((a) => a.usage?.fiveHour?.pct)).toEqual([30, 80]);
+  });
+
   test("Main runs with the environment as it is, each added account with only its own folder, and both read in one answer", async () => {
     const t = setup();
     writeFileSync(join(t.bin, "answer"), signedIn(30, 60));
@@ -184,25 +201,36 @@ describe("createClaudeUsage", () => {
     expect(t.calls()).toHaveLength(1);
   });
 
+  test("a home folder that is not there (a sandbox's agent home) still reads: the run starts in the Inbox's own folder", async () => {
+    const t = setup();
+    writeFileSync(join(t.bin, "answer"), signedIn(30, 10));
+    rmSync(t.environment.homeDir, { recursive: true });
+    const read = await createClaudeUsage({ environment: t.environment, dataDir: t.dataDir, cacheMs: 0 }).read();
+    expect(read.state === "accounts" ? read.accounts[0]!.usage?.fiveHour?.pct : null).toBe(30);
+  });
+
   test("no claude on the PATH is not installed, and runs nothing", async () => {
     const t = setup();
     rmSync(join(t.bin, "claude"));
-    expect(await createClaudeUsage({ environment: t.environment, dataDir: t.dataDir }).read()).toEqual({ state: "not_installed" });
+    expect(await createClaudeUsage({ environment: t.environment, dataDir: t.dataDir }).read()).toEqual({ state: "not_installed", tool: "claude" });
   });
 });
 
 describe("GET /api/inbox/accounts", () => {
   const savedDataDir = process.env.PLANNOTATOR_DATA_DIR;
   const savedExperimental = process.env.PLANNOTATOR_EXPERIMENTAL;
+  const savedSandbox = process.env.PLANNOTATOR_TEST_SANDBOX;
   const stops: (() => void)[] = [];
   afterEach(() => {
     for (const stop of stops.splice(0)) stop();
     process.env.PLANNOTATOR_DATA_DIR = savedDataDir;
     if (savedExperimental === undefined) delete process.env.PLANNOTATOR_EXPERIMENTAL;
     else process.env.PLANNOTATOR_EXPERIMENTAL = savedExperimental;
+    if (savedSandbox === undefined) delete process.env.PLANNOTATOR_TEST_SANDBOX;
+    else process.env.PLANNOTATOR_TEST_SANDBOX = savedSandbox;
   });
 
-  test("off, it is today's claude-swap read and runs no claude; with experimental.accounts, Claude Code's own", async () => {
+  test("Claude Code's own read, whatever experimental.accounts says (it gates only Add and Remove)", async () => {
     const { startInboxServer } = await import("./inbox");
     const root = realpathSync(mkdtempSync(join(tmpdir(), "pn-acct-route-")));
     const bin = join(root, "bin");
@@ -224,11 +252,73 @@ describe("GET /api/inbox/accounts", () => {
     });
     stops.unshift(() => server.stop());
     const read = async () => (await (await fetch(`http://127.0.0.1:${server.port}/api/inbox/accounts?fresh=1`)).json()) as { state: string; accounts?: { alias: string; usage: { fiveHour: { pct: number } | null } | null }[] };
-    expect(await read()).toEqual({ state: "not_installed" });
-    expect(existsSync(join(bin, "runs"))).toBe(false);
+    const off = await read();
+    expect(off.accounts?.map((a) => [a.alias, a.usage?.fiveHour?.pct])).toEqual([["Main", 64]]);
     writeFileSync(join(dataDir, "config.json"), JSON.stringify({ experimental: { accounts: true } }));
-    const on = await read();
-    expect(on.state).toBe("accounts");
-    expect(on.accounts?.map((a) => [a.alias, a.usage?.fiveHour?.pct])).toEqual([["Main", 64]]);
+    expect(await read()).toEqual(off);
+    expect(readFileSync(join(bin, "runs"), "utf8")).toBe("xx");
+  });
+
+  test("a coordinator's `usage` reads once when nothing was read, then shows that and the page's reads without another", async () => {
+    const { startInboxServer } = await import("./inbox");
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "pn-acct-coordinator-")));
+    const [bin, home, dataDir, folder] = ["bin", "home", "data", "ledger"].map((name) => join(root, name)) as [string, string, string, string];
+    for (const dir of [bin, home, dataDir, folder]) mkdirSync(dir);
+    stops.push(() => rmSync(root, { recursive: true, force: true }));
+    writeFileSync(join(bin, "claude"), `#!/bin/sh\n/bin/cat > /dev/null\nprintf x >> '${bin}/runs'\n/bin/cat '${bin}/answer'\n`);
+    chmodSync(join(bin, "claude"), 0o755);
+    writeFileSync(join(bin, "answer"), signedIn(90, 20));
+    process.env.PLANNOTATOR_DATA_DIR = dataDir;
+    process.env.PLANNOTATOR_EXPERIMENTAL = "coordinator";
+    // Never the Codex in this computer's apps.
+    process.env.PLANNOTATOR_TEST_SANDBOX = "1";
+    const server = await startInboxServer({
+      dataDir,
+      binaryPath: null,
+      version: "dev",
+      agentEnvironment: createAgentEnvironmentFor({ platform: process.platform, homeDir: home, env: { HOME: home, PATH: bin } }),
+      accounts: { cacheMs: 0 },
+    });
+    stops.unshift(() => server.stop());
+    const base = `http://127.0.0.1:${server.port}`;
+    const chat = server.store.startPersonThread({
+      project_id: server.store.ensureProject({ name: "ledger", root: folder }).id,
+      body: "Keep the release moving.",
+      to: { host: "claude-code", session: "launch:lch_usage" },
+      idempotency_key: "coordinator-usage-1",
+      launch: { id: "lch_usage", agent: "claude-code", session_ref: null, folder, scratch: false, started_at: new Date().toISOString() },
+    }).message;
+    const made = await fetch(`${base}/api/inbox/coordinators`, {
+      method: "POST",
+      headers: { Origin: base, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json" },
+      body: JSON.stringify({ thread_id: chat.thread_id, serverSession: server.serverSession }),
+    });
+    expect(made.status).toBe(200);
+    const session = server.store.threadOwner(chat.thread_id)!.session;
+    const usage = async () => {
+      const res = await fetch(`${base}/api/inbox/coordinator`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ verb: "usage", by: { host: "claude-code", session } }) });
+      expect(res.status).toBe(200);
+      return (await res.json()) as { text: string; json: { accounts: { agent: string; account: string; five_hour: { used_percent: number } | null }[]; not_read: string[] } };
+    };
+    // A run that `usage` started would write its mark a moment after the answer: wait for it before counting.
+    const runs = async () => {
+      await Bun.sleep(500);
+      return existsSync(join(bin, "runs")) ? readFileSync(join(bin, "runs"), "utf8").length : 0;
+    };
+    const first = await usage();
+    expect(first.json).toMatchObject({ accounts: [{ agent: "claude-code", account: "Main", five_hour: { used_percent: 90 } }], computer: { agents: { working: expect.any(Number) } } });
+    expect(first.text).toStartWith("This computer · memory ");
+    expect(first.text).toContain("Claude Code · Main (max) · 5 hours 90% used");
+    expect(await runs()).toBe(1);
+    expect(first.text).not.toContain("linked");
+    writeFileSync(join(dataDir, "inbox", "cloud-accounts.json"), JSON.stringify({ conductor: { last4: "1234", store: "file", account: null } }));
+    const linked = (await usage()).text;
+    expect(linked).toContain("\nConductor: linked;");
+    expect(linked).not.toContain("boat");
+    writeFileSync(join(bin, "answer"), signedIn(95, 21));
+    await fetch(`${base}/api/inbox/accounts?fresh=1`);
+    expect(await runs()).toBe(2);
+    expect((await usage()).json.accounts).toMatchObject([{ five_hour: { used_percent: 95 } }]);
+    expect(await runs()).toBe(2);
   });
 });

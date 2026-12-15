@@ -41,6 +41,8 @@ const COLLECTIONS: Record<string, { word: string; param: string }> = {
   cards: { word: 'card', param: 'card' },
   combine: { word: 'combine', param: 'combine' },
   actions: { word: 'action', param: 'action' },
+  // A question card of a message (`messages/:id/questions/:id/dont-ask`).
+  questions: { word: 'question', param: 'question' },
   scheduled: { word: 'routine', param: 'routine' },
   spaces: { word: 'space', param: 'space' },
   // A canvas's pictures' files (`threads/:id/canvas/files/:id`).

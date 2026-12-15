@@ -8,7 +8,7 @@
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { INBOX_BOAT_LABEL, INBOX_CLOUD_PROVIDERS, type InboxCloudAccount, type InboxCloudAccounts, type InboxCloudProvider } from "@plannotator/core/inbox-cloud-accounts";
+import { INBOX_BOAT_LABEL, INBOX_CLOUD_PROVIDERS, type InboxCloudAccount, type InboxCloudAccounts, type InboxCloudLinked, type InboxCloudProvider } from "@plannotator/core/inbox-cloud-accounts";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxSecretVault } from "./inbox-secret-vault";
@@ -30,6 +30,13 @@ class CloudRefused extends Error {}
 
 export interface CloudAccounts {
   view(): Promise<InboxCloudAccounts>;
+  /** What is linked, by name, from this computer's file alone (no request is made): the coordinator's page. */
+  linked(): InboxCloudLinked;
+  /**
+   * Each linked account's room now, one line each, for the coordinator to spread work by (`coordinator usage`):
+   * boat's running machines against its plan's cap and its starts left today, read from boat; Conductor's, linked.
+   */
+  room(): Promise<string[]>;
   route(req: Request, path: string, via: string): Promise<Response | null>;
   /** The linked account's key, for a move (inbox-cloud-move.ts); null when it is not linked. Never sent anywhere else. */
   keyOf(provider: InboxCloudProvider): Promise<string | null>;
@@ -145,8 +152,41 @@ export function createCloudAccounts(options: {
     await vault.remove(vaultAccount(provider));
   };
 
+  const linked = (): InboxCloudLinked => {
+    const meta = readMeta();
+    return { linked: INBOX_CLOUD_PROVIDERS.flatMap((provider) => (meta[provider] ? [{ provider, account: meta[provider]!.account }] : [])) };
+  };
+
+  const NOT_ON = "cloud starts are not on yet";
+  const room = async (): Promise<string[]> =>
+    Promise.all(
+      linked().linked.map(async ({ provider, account }) => {
+        const name = `${provider === "boat" ? "boat" : "Conductor"}${account ? ` (${account})` : ""}`;
+        if (provider === "conductor") return `${name}: linked; ${NOT_ON}.`;
+        try {
+          const key = await vault.get(vaultAccount("boat"));
+          if (!key) return `${name}: the key is no longer kept here; link boat again.`;
+          const limits = await get(`${BOAT}/limits`, key);
+          const up = typeof limits.activeSandboxes === "number" ? limits.activeSandboxes : null;
+          const cap = typeof limits.maxActiveSandboxes === "number" ? limits.maxActiveSandboxes : null;
+          const starts = limits.starts as { unlimited?: unknown; day?: { remaining?: unknown } } | undefined;
+          const left = starts?.unlimited === true ? null : starts?.day?.remaining;
+          const parts = [
+            up !== null ? `${up}${cap !== null ? ` of ${cap}` : ""} machines running` : null,
+            typeof left === "number" ? `${left} starts left today` : null,
+            limits.canStart === false ? "it can start no machine now" : null,
+          ].filter(Boolean);
+          return `${name}: ${parts.length ? parts.join(", ") : "linked"}; ${NOT_ON}.`;
+        } catch (error) {
+          return `${name}: ${error instanceof CloudRefused ? error.message : "could not be reached"}`;
+        }
+      }),
+    );
+
   return {
     view,
+    linked,
+    room,
     fetch: request,
     isLinked: (provider) => !!readMeta()[provider],
     keyOf: async (provider) => (readMeta()[provider] ? await vault.get(vaultAccount(provider)) : null),

@@ -13,6 +13,7 @@ import {
 import { inboxApi, type InboxLaunchSettings } from '../api';
 import { CURSOR_RULES_PLACE, noteCopiedByHand, noteWithoutMarkers } from '../agents';
 import { HARNESSES, type ConnectContext } from '../harnesses';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { HostMark, Icon } from '../icons';
 import { ConnectPicker } from './ConnectPicker';
 import { LaunchSettingsFile } from './LaunchSettingsFile';
@@ -1038,12 +1039,12 @@ export function AgentsSettings({
             <span className="ib-agk">No agent found on this computer</span>
           </div>
         )}
-        <button type="button" className="ib-amore" aria-expanded={more} aria-controls="ib-aundet" onClick={() => setMore((open) => !open)}>
-          <Icon name="chevR" />
+        <button type="button" className="ib-amore" aria-expanded={more} aria-controls="ib-aundet" onClick={() => setMore((open) => !open)} data-fold-row="">
           Not found on this computer
           <span className="ib-mut">
             {undetected.length} agent{undetected.length === 1 ? '' : 's'} · connect one yourself
           </span>
+          <FoldChev open={more} />
         </button>
         {more && context && (
           <div className="ib-aundet" id="ib-aundet">

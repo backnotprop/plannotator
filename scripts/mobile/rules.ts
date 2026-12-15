@@ -8,6 +8,7 @@
  * Each returns the lines a person acts on; empty: it holds.
  */
 import { isDeepStrictEqual } from 'node:util';
+import { inboxWaitingLine } from '../../packages/core/inbox-waiting';
 import { autoAfterText, reaskRowLine, sentRowLine } from '../../packages/core/inbox-delivery-line';
 import { INBOX_SECTIONS } from '../../packages/core/inbox-types';
 import { MACHINE_PLATFORM, doorReachOf, doorRouteOf } from '../../packages/server/inbox-devices';
@@ -60,6 +61,12 @@ const WORD_MAKERS: Record<string, (part: string) => string> = {
   'delivery.reask_waiting': (n) => reaskRowLine(n, '2026-01-01T00:00:00.000Z', true),
   'delivery.reask_queued': (n) => reaskRowLine(n, null, true),
   'delivery.reask_saved': (n) => reaskRowLine(n, null, false),
+  // Every part gets the same sample; a count or minutes passes through as written, as the template prints it.
+  'run.waiting_time': (m) => inboxWaitingLine('', 0, m as unknown as number).short,
+  'run.waiting_on': (w) => inboxWaitingLine(w, 0, null).long,
+  'run.waiting_on_time': (v) => inboxWaitingLine(v, 0, v as unknown as number).long,
+  'run.waiting_on_more': (v) => inboxWaitingLine(v, v as unknown as number, null).long,
+  'run.waiting_on_more_time': (v) => inboxWaitingLine(v, v as unknown as number, v as unknown as number).long,
 };
 
 /** A template filled in prints what the window prints, for every value of its part; every section has its name. */

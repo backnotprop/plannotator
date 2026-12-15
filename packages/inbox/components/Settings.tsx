@@ -4,6 +4,7 @@ import { INBOX_SYSTEM_SWITCH_SHOWN } from '@plannotator/core/inbox-types';
 import type { InboxSound } from '../sound';
 import { SoundRow, Switch } from './SoundRow';
 import { type AgentToolHost, type InboxCookieHost, type InboxExperimentalSettings, type InboxStorageModel, type MachineView, type SettingsModel } from '../api';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { cookieHostDescription } from '@plannotator/ui/hooks/useCookieHostSetting';
 import { formatBytes, formatCount, plural, tildePath } from '../format';
 import { HARNESSES, type ConnectContext } from '../harnesses';
@@ -46,6 +47,7 @@ import { CoordinatorSettingsRow } from '../coordinator/CoordinatorSettingsRow';
 import { AssistantSettings } from '../assistant/AssistantSettings';
 import { AssistantSwitchRow } from '../assistant/AssistantSwitchRow';
 import { SuperSwitchRow } from '../super/SuperSwitchRow';
+import { AccountsSwitchRow } from './AccountsSwitchRow';
 import type { ExperimentalSwitch } from '../capabilities';
 import { reviewOnlyOf } from '../reviewOnly';
 import { useFullInboxRow } from './FullInboxRow';
@@ -635,6 +637,7 @@ function CapabilitiesSection({
             <CoordinatorSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             <AssistantSwitchRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             <SuperSwitchRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
+            <AccountsSwitchRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             {floatRow && (
               <div className="ib-prow" data-settings-float-drafts="">
                 <span className="ib-txt">
@@ -806,10 +809,20 @@ function StoreTable({
         {shown.map((project) => {
           const isOpen = open === project.id;
           return [
-            <tr key={project.id} data-store-project={project.name}>
+            // The whole row opens and closes it; its Delete keeps its own click.
+            <tr
+              key={project.id}
+              data-store-project={project.name}
+              data-fold-row=""
+              onClick={(event) => {
+                if ((event.target as Element).closest('button')) return;
+                setOpen(isOpen ? null : project.id);
+              }}
+            >
               <td>
                 <button type="button" className="ib-fold" onClick={() => setOpen(isOpen ? null : project.id)} aria-expanded={isOpen}>
-                  <Icon name={isOpen ? 'chevD' : 'chevR'} size={13} /> {project.name}
+                  {project.name}
+                  <FoldChev open={isOpen} />
                 </button>
                 {/* Each folder keeps its own size and Delete: a project's Delete never reaches a combined project's threads. */}
                 {project.combined_into && <div className="ib-store-note">In {project.combined_into}</div>}
@@ -836,10 +849,11 @@ function StoreTable({
           ];
         })}
         {!showAll && rest.length > 0 && (
-          <tr>
+          <tr data-fold-row="" onClick={() => setShowAll(true)}>
             <td>
               <button type="button" className="ib-fold" onClick={() => setShowAll(true)}>
-                <Icon name="chevR" size={13} /> {plural(rest.length, 'more project')}
+                {plural(rest.length, 'more project')}
+                <FoldChev open={false} />
               </button>
             </td>
             <td className="ib-n ib-n-threads">{plural(rest.reduce((n, p) => n + p.threads.length, 0), 'thread')}</td>
@@ -1123,6 +1137,9 @@ export function SettingsPage(props: SettingsPageProps) {
       case 'accounts':
         body = (
           <>
+            <p className="ib-accts-usage" data-settings-usage-link="">
+              Each account’s usage is on the <a href="#accounts">Usage page</a>, where you can also add accounts.
+            </p>
             <AccountsSection machine={machines.find((machine) => machine.self)?.name} />
             {settings.linear_key && <LinearKeySettings initial={settings.linear_key} where={voiceWhere(settings.voice ?? null)} />}
             <PlannotatorAccountSettings />

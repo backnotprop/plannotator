@@ -1,0 +1,200 @@
+/**
+ * Running sessions hear when the person's rules change ("Rules for your agents", config.json `prompts.inbox`): a save
+ * by an agent (`add_rule`), a Settings edit, an Undo, a linked machine's list (inbox-rules-shared.ts) or a hand edit
+ * of config.json. A session reads the rules when it starts (the reminder, the note, the MCP instructions); from then
+ * on the Inbox keeps a hash of the rules it last told that session (`rules-told.json`, so a restart forgets nothing).
+ * When the rules differ, the session's next wake or Inbox tool result carries one paragraph: the rules as they are now
+ * (or that they were cleared). Then that session knows them.
+ *
+ * A session the Inbox meets for the first time read the rules at its start, unless it wrote in the Inbox before the
+ * rules last changed (a host that does not poll, met first after the change): it is told.
+ *
+ * A wake can be handed out again (a poll answered twice, a cloud wake retried): the same item carries the same
+ * paragraph again, so nothing is lost when the first hand-out never arrived. No polling, no timers.
+ */
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { INBOX_NOTE_AGENT_IDS, INBOX_PROMPT_HOSTS } from "@plannotator/core/inbox-types";
+import { inboxAgentWords, inboxReminderCustomText, inboxReminderFor, inboxReminderRulesText, inboxReminderWithRules, INBOX_RULES_LEAD, INBOX_RULES_MORE_LINE } from "@plannotator/shared/inbox/connection";
+import { INBOX_RULES_CHANGED_LINE, INBOX_RULES_CLEARED_LINE } from "@plannotator/shared/inbox/dont-ask";
+import { inboxMcpSent, resolveInboxMcpReminder } from "./inbox-mcp-instructions";
+
+/** The paragraph a session gets after its rules changed: the rules now, after their lead, or that they were cleared. */
+export function inboxRulesChangedParagraph(rules: string | null): string {
+  return rules ? `${INBOX_RULES_CHANGED_LINE}\n${INBOX_RULES_LEAD}\n${rules}` : INBOX_RULES_CLEARED_LINE;
+}
+
+/** The rules a session of `host` reads: its own slot's when it has one, else the shared ones; none while code review only. */
+export function inboxRulesFor(config: unknown, host: string | null): string | null {
+  const words = inboxAgentWords(config && typeof config === "object" ? (config as { inboxReviewOnly?: unknown }) : null);
+  if (!words.personText) return null;
+  const own = host && (INBOX_PROMPT_HOSTS as readonly string[]).includes(host) ? host : "shared";
+  // `shared` is no host: inboxReminderRulesText then reads `prompts.inbox.rules` alone.
+  return inboxReminderRulesText(config, own);
+}
+
+/** A small JSON file read and written whole (written by rename, so a crash leaves the old one). */
+export function jsonFile<T extends object>(file: string, empty: () => T): { load: () => T; save: (value: T) => void } {
+  return {
+    load: () => {
+      try {
+        const read = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as unknown) : null;
+        return read && typeof read === "object" && !Array.isArray(read) ? (read as T) : empty();
+      } catch {
+        return empty();
+      }
+    },
+    save: (value) => {
+      try {
+        mkdirSync(dirname(file), { recursive: true });
+        const tmp = `${file}.${process.pid}.tmp`;
+        writeFileSync(tmp, JSON.stringify(value));
+        renameSync(tmp, file);
+      } catch {
+        // Not written: this run still holds it.
+      }
+    },
+  };
+}
+
+const hashOf = (text: string | null) => createHash("sha256").update(text ?? "\u0000none").digest("base64url").slice(0, 16);
+
+interface Told {
+  host: string | null;
+  hash: string;
+  /** When it was last told: a session not told for KEEP_DAYS is forgotten at the next start (met again as new). */
+  at?: string;
+}
+
+const KEEP_DAYS = 30;
+
+/**
+ * Whether what a session of `host` starts with left out some of these rules: it never read them all. Claude Code, Pi
+ * and OpenCode read them in their reminder (the person's own when set), which cuts past its room
+ * (INBOX_RULES_MORE_LINE). Every other agent reads the shared rules in the MCP instructions, whole or not at all:
+ * Codex, Gemini, Qwen and Cursor in other clients' room, an agent the Inbox cannot place in the tightest.
+ */
+const cutAtStart = (config: unknown, rules: string | null, host: string | null) => {
+  if (rules === null) return false;
+  if (host && (INBOX_PROMPT_HOSTS as readonly string[]).includes(host)) {
+    const shown = inboxReminderWithRules(inboxReminderFor(inboxReminderCustomText(config, host), LONGEST_TOOL_NAME), rules, LONGEST_TOOL_NAME);
+    return shown.endsWith(INBOX_RULES_MORE_LINE) || !shown.includes(INBOX_RULES_LEAD);
+  }
+  // None while the reminder is off everywhere: the person's text goes to no MCP session (inboxMcpReminderOn).
+  const mcp = resolveInboxMcpReminder(config);
+  const tier = host && (INBOX_NOTE_AGENT_IDS as readonly string[]).includes(host) ? "other" : "claude_code_old";
+  return mcp !== null && !(mcp.rules === rules && inboxMcpSent(mcp, tier).rules);
+};
+const LONGEST_TOOL_NAME = "mcp__plannotator__plannotator_inbox";
+
+interface Saved {
+  /** The hash of every rule slot, and when it last changed. */
+  all: string | null;
+  changed_at: string | null;
+  sessions: Record<string, Told>;
+}
+
+export interface RulesToldOptions {
+  /** Where the hashes live; none: memory only (tests). */
+  file?: string;
+  /** Whether `session` wrote in the Inbox before `at` (it was running then). */
+  wroteBefore?: (session: string, at: string) => boolean;
+  now?: () => string;
+}
+
+export function createRulesTold(loadConfig: () => unknown, options: RulesToldOptions = {}) {
+  const now = options.now ?? (() => new Date().toISOString());
+  const empty = (): Saved => ({ all: null, changed_at: null, sessions: {} });
+  const disk = options.file ? jsonFile<Saved>(options.file, empty) : null;
+  const read = disk?.load() ?? empty();
+  // Unreadable: every session counts as new. Sessions not told for KEEP_DAYS are gone from the file.
+  const cutoff = Date.parse(now()) - KEEP_DAYS * 86_400_000;
+  const kept = read.sessions && typeof read.sessions === "object" ? Object.entries(read.sessions).filter(([, told]) => !told?.at || Date.parse(told.at) >= cutoff) : null;
+  const saved: Saved = kept ? { all: read.all ?? null, changed_at: read.changed_at ?? null, sessions: Object.fromEntries(kept) } : empty();
+  const persist = () => disk?.save(saved);
+  if (kept && kept.length < Object.keys(read.sessions).length) persist();
+  /** The item that carried each session's last paragraph, and that paragraph: handed out again, it carries it again. */
+  const carried = new Map<string, { carrier: string; text: string }>();
+  /** Each polling session's last word on whether its wakes' words carry the paragraph (INBOX_RULES_CHANGED_POLL_FIELD). */
+  const carriesBy = new Map<string, boolean>();
+
+  const rulesFor = (host: string | null) => {
+    const config = loadConfig();
+    // Any change of any slot, a hand edit too, moves the time the rules last changed.
+    const all = hashOf(JSON.stringify(INBOX_PROMPT_HOSTS.map((h) => inboxRulesFor(config, h)).concat(inboxRulesFor(config, null))));
+    if (all !== saved.all) {
+      if (saved.all !== null) saved.changed_at = now();
+      saved.all = all;
+      persist();
+    }
+    return inboxRulesFor(config, host);
+  };
+  /** Written only when it changes what the file says. */
+  const set = (session: string, told: { host: string | null; hash: string }) => {
+    const held = saved.sessions[session];
+    if (held && held.hash === told.hash && held.host === told.host) return;
+    saved.sessions[session] = { ...told, at: now() };
+    persist();
+  };
+  /**
+   * The session's record; met for the first time, it read the rules as they are now, unless it wrote before they
+   * changed, or its reminder had no room for them all: then its first wake or tool result carries them.
+   */
+  const met = (session: string, host: string | null, cloud = false): Told => {
+    const held = saved.sessions[session];
+    if (held) return held;
+    const rules = rulesFor(host);
+    const before = !cloud && saved.changed_at !== null && options.wroteBefore?.(session, saved.changed_at) === true;
+    const unknown = cloud ? null : before ? "\u0000before" : cutAtStart(loadConfig(), rules, host) ? "\u0000cut" : undefined;
+    set(session, { host, hash: unknown === undefined ? hashOf(rules) : hashOf(unknown) });
+    return saved.sessions[session]!;
+  };
+
+  return {
+    /** A session's first contact (a poll, a tool call); `carries`: a poll's word that its wakes' words carry the paragraph. */
+    seen(session: string, host: string | null, carries?: boolean): void {
+      if (carries !== undefined) carriesBy.set(session, carries);
+      met(session, host);
+    },
+    /**
+     * A cloud wake's rules, after their lead ("" when none): every wake carries them, as each cloud run starts fresh.
+     * Its tool results in that run then carry only a change made after the wake.
+     */
+    wake(session: string): string {
+      const rules = rulesFor(null);
+      set(session, { host: null, hash: hashOf(rules) });
+      return rules ? `${INBOX_RULES_LEAD}\n${rules}` : "";
+    },
+    /**
+     * Just before `session` saves the rules itself: the returned call, made just after the save, marks it as knowing
+     * the rules now only when it knew them as they were before, so another agent's change it never heard is still told.
+     */
+    saving(session: string, host: string | null): () => void {
+      const at = met(session, host);
+      const before = hashOf(rulesFor(host ?? at.host));
+      return () => {
+        if (saved.sessions[session]?.hash === before) set(session, { host: host ?? at.host, hash: hashOf(rulesFor(host ?? at.host)) });
+      };
+    },
+    /**
+     * The paragraph for `session` on `carrier` (a wake's item id; null for a tool result), or "" when its rules are
+     * the ones it knows. `cloud`: a cloud agent, which knows no rules at its first contact.
+     */
+    paragraph(session: string, host: string | null, carrier: string | null, options: { cloud?: boolean } = {}): string {
+      const again = carried.get(session);
+      if (carrier !== null && again?.carrier === carrier) return again.text;
+      // A wake to a session whose polls do not say they carry it: left untold, for its next Inbox tool result.
+      if (carrier !== null && carriesBy.get(session) === false) return "";
+      const at = met(session, host, options.cloud);
+      const rules = rulesFor(host ?? at.host);
+      if (at.hash === hashOf(rules)) return "";
+      const text = inboxRulesChangedParagraph(rules);
+      set(session, { host: host ?? at.host, hash: hashOf(rules) });
+      if (carrier !== null) carried.set(session, { carrier, text });
+      return text;
+    },
+  };
+}
+
+export type RulesTold = ReturnType<typeof createRulesTold>;

@@ -115,6 +115,13 @@
 /* The row's end: the agent mark and the step count, two fixed columns on the row's right edge. */
 .ib-co-agent { margin-left: auto; flex: none; width: 16px; display: inline-flex; align-items: center; justify-content: center; }
 .ib-co-agent .ib-mk { transform: scale(0.82); }
+/* Where the agent runs (agents/AgentPlace.tsx): a linked computer's name or "Cloud", quiet, before the agent's icon;
+   boat's or Conductor's badge on the icon's corner. With a name on the line, the title gives way to it. */
+.ib-co-machine { flex: none; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); font-weight: 400; }
+.ib-co-l1 > .ib-co-machine { margin-left: auto; }
+.ib-co-machine + .ib-co-agent { margin-left: 0; }
+.ib-co-l1:has(> .ib-co-machine) > .ib-co-name { flex-shrink: 1; }
+.ib-mkplace { position: relative; isolation: isolate; display: inline-flex; flex: none; width: 16px; height: 16px; }
 .ib-co-steps { flex: none; width: 22px; text-align: right; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); font-variant-numeric: tabular-nums; }
 .ib-co-l2 { padding-left: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
 
@@ -415,19 +422,7 @@
   .ib-co-head .ib-co-head-name { font-size: var(--ib-fs-14-5, 14.5px); }
 }
 
-/* The compact entry uses the same draft, upload and send paths as the expanded editor. */
-.ib-co-input { display: flex; align-items: center; gap: 6px; padding: 6px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); }
-.ib-co-input:focus-within { border-color: var(--ring); }
-.ib-co-write { min-width: 0; flex: 1; display: flex; align-items: center; gap: 8px; padding: 0 8px; min-height: 36px; text-align: left; font: inherit; font-size: var(--ib-fs-14, 14px); color: var(--muted-foreground); background: none; border: none; cursor: text; }
-.ib-co-write > span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ib-co-picks { font-size: var(--ib-fs-12-5, 12.5px); color: var(--foreground); }
-.ib-co-attach { display: grid; place-items: center; position: relative; color: var(--muted-foreground); width: 34px; height: 34px; border-radius: 8px; }
-.ib-co-attach input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.ib-co-attach:hover { background: var(--muted); color: var(--foreground); }
-.ib-co-attach:focus-within { outline: 2px solid var(--ring); }
-.pn-inbox .ib-co-input .ib-btn { display: inline-flex; justify-content: center; align-items: center; padding: 0; width: 34px; height: 34px; border-radius: 9px; }
 .ib-co-receipt { color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); line-height: 1.6; margin-top: 5px; }
-[data-co-chat] .ib-pfoot .ib-rscroll :is(.ib-rtext, .ib-rmirror) { min-height: 44px; padding-block: 10px 6px; }
 .ib-co-receipt summary { cursor: pointer; width: fit-content; }
 .ib-co-receipt[open] > span { display: block; }
 
@@ -555,34 +550,9 @@
 .ib-pm-pos[data-phone] .ib-co-agm { width: auto; max-width: none; }
 .ib-co-switching .ib-run-spin { margin: 3px 1.5px 0; }
 
-/* The Inbox keeps the coordinator and any questions in view even when the rest of its work is folded. */
-.ib-co-inbox { padding: 5px 6px 9px; border-bottom: 1px solid var(--ib-hair); font-size: var(--ib-fs-14, 14px); }
-.ib-co-inbox-head, .ib-co-inbox-head button, .ib-co-child { display: flex; align-items: center; min-width: 0; }
-.ib-co-inbox-head button, .ib-co-child {
-  gap: 8px; padding: 0 6px; min-height: 38px; font: inherit; color: inherit; background: none;
-  cursor: pointer; text-align: left; border: 0; border-radius: 6px;
-}
-.ib-co-inbox-head button:first-child { justify-content: center; width: 30px; color: var(--muted-foreground); flex: none; }
-.ib-co-inbox-head button + button { flex: 1; }
-.ib-co-inbox-head button:hover, .ib-co-child:hover { background: var(--ib-sel); }
-.ib-co-inbox strong, .ib-co-child > span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
-.ib-co-inbox-head strong { font-weight: 575; }
-.ib-co-inbox-head .ib-co-n, .ib-co-waiting { font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
-.ib-co-waiting { margin-left: auto; color: var(--primary); }
-.ib-co-inbox-rows { margin-left: 15px; border-left: 1px solid var(--ib-hair); padding-left: 13px; }
-.ib-co-inbox-rows .ib-co-group { margin: 0; border: 0; padding: 0; }
-.ib-co-inbox-rows .ib-co-fold { color: var(--muted-foreground); min-height: 34px; }
-.ib-co-child { font-size: var(--ib-fs-13-5, 13.5px); width: 100%; min-height: 34px; }
-.ib-co-child strong { max-width: 60%; flex-shrink: 0; }
-.ib-co-child > span:last-child { font-weight: 400; color: var(--muted-foreground); }
 @media (max-width: 767px), (pointer: coarse) {
-  .ib-co-inbox { padding-inline: 10px; }
-  .ib-co-inbox-head button:first-child { width: 36px; }
-  .ib-co-inbox-head button, .ib-co-child, .ib-co-fold, .ib-co-inbox-rows .ib-co-fold { min-height: 44px; }
+  .ib-co-fold { min-height: 44px; }
   .ib-co-side .ib-co-fold { min-height: 44px; padding-block: 12px 4px; }
-  [data-co-group-of="needs_you"] .ib-co-child { flex-wrap: wrap; row-gap: 2px; padding-block: 4px; }
-  [data-co-group-of="needs_you"] .ib-co-child strong { max-width: calc(100% - 26px); }
-  [data-co-group-of="needs_you"] .ib-co-child > span:last-child { flex-basis: 100%; white-space: normal; overflow-wrap: anywhere; padding-inline-start: 24px; }
 }
 
 @font-face {
@@ -637,10 +607,30 @@
 .pn-inbox [data-co-chat] { --co-feed: 760px; --co-bubble: color-mix(in oklch, var(--foreground) 7%, var(--card)); }
 .pn-inbox.dark [data-co-chat], .dark .pn-inbox [data-co-chat] { --co-bubble: color-mix(in oklch, var(--foreground) 11%, var(--card)); }
 .pn-inbox [data-co-chat] > :is(.ib-pbody, .ib-pfoot) { padding-inline: max(20px, calc((100% - var(--co-feed)) / 2)); }
-.pn-inbox [data-co-chat] > .ib-pfoot { border-top: 0; background: transparent; }
 .pn-inbox [data-co-chat] .ib-pbody > .ib-tmeta { justify-content: center; text-align: center; }
+/* Its reply box floats over the messages (the owner, 2026-12-14: "like Grokbot here, instead of the shadow and the line
+   above"; this chat only). The feed runs under the foot by the foot's height (`--co-foot`, measured by floatingFoot.ts), with
+   as much room at its end, so the last message scrolls clear of the box. The foot draws no band, line or shadow, and a
+   press between its parts reaches the message under it; Reply's row and the open box are each a rounded box of their own. */
+/* It stops a corner's radius above the box's bottom edge, so no word shows in the box's rounded bottom corners. */
+.pn-inbox [data-co-chat] > .ib-pbody { margin-bottom: min(0px, calc(18px - var(--co-foot, 0px))); scroll-padding-bottom: var(--co-foot, 0px); }
+/* Room for the box whatever else sets the thread's padding: a short screen's keyboard takes it all, and decision mode's
+   pill asks for 64 px over the foot (inbox.css), kept here on top of the box. */
+:root .pn-inbox section.ib-pane[data-co-chat] > .ib-pbody { padding-bottom: calc(var(--co-foot, 18px) + var(--co-pill, 0px)); }
+.pn-inbox:has(.ib-dm-pill) [data-co-chat] { --co-pill: 46px; }
+/* "↓ N new" clears the box by 12 px. A sticky part stops at the feed's padding, which already ends 18 px above the foot. */
+.pn-inbox [data-co-chat] > .ib-pbody > .ib-npill-wrap { bottom: -6px; }
+.pn-inbox [data-co-chat] > .ib-pfoot, .pn-inbox [data-co-chat] > .ib-pfoot[data-under] { border-top: 0; background: transparent; box-shadow: none; pointer-events: none; }
+.pn-inbox [data-co-chat] > .ib-pfoot > * { pointer-events: auto; }
+.pn-inbox [data-co-chat] > .ib-pfoot > .ib-footrow { padding: 7px 8px; border: 1px solid var(--border); border-radius: 18px; background: var(--card); }
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox { margin-bottom: 0; border-radius: 18px; }
+.pn-inbox [data-co-chat] > .ib-pfoot > :is(.ib-archnote, .ib-acts:not(.ib-footrow), [data-foot-error], [data-foot-held], .ib-error) { padding: 8px 12px; border-radius: 14px; background: var(--card); }
 
-.pn-inbox [data-co-chat] .ib-message + .ib-message { border-top: 0; padding-top: 0; margin-top: 8px; }
+/* No line over any message, whatever it follows. A reply on its way ("Sending…") follows the working block, not a
+   message, so `+` alone left it the thread's line until it landed (the owner, 2026-12-14: "a flash of a weird line
+   border above the message"). */
+.pn-inbox [data-co-chat] .ib-pbody .ib-message { border-top: 0; }
+.pn-inbox [data-co-chat] .ib-message + .ib-message { padding-top: 0; margin-top: 8px; }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] + .ib-message[data-author="agent"],
 .pn-inbox [data-co-chat] .ib-message[data-author="agent"] + .ib-message[data-author="person"] { margin-top: 18px; }
 
@@ -709,3 +699,22 @@
 @media (prefers-reduced-motion: reduce) {
   .pn-inbox [data-co-chat] .ib-message > .ib-fline, .pn-inbox [data-co-chat] .ib-message > .ib-fline > .ib-fl-tm > *, .pn-inbox [data-co-chat] .ib-co-head > .ib-co-face { transition: none; }
 }
+
+/* The Tot picker (TotPicker.tsx): the crew on a plate over the face (the menus' popover colour), four to a row; the one shown has a dot under
+   it, as the agents' face picker marks the face shown. A finger's targets are 52 px. */
+.ib-totpick-pos { z-index: 60; }
+.ib-totpick { padding: 8px; border-radius: 16px; border: 1px solid color-mix(in oklch, var(--border) 80%, transparent); background: var(--popover, var(--card)); box-shadow: 0 12px 32px -10px color-mix(in oklch, var(--ib-shadow-ink, black) 30%, transparent); outline: none; transform-origin: var(--transform-origin); transition: opacity 140ms ease-out, scale 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+.ib-totpick[data-starting-style], .ib-totpick[data-ending-style] { opacity: 0; scale: 0.96; }
+@media (prefers-reduced-motion: reduce) { .ib-totpick { transition: opacity 140ms ease-out; } .ib-totpick[data-starting-style], .ib-totpick[data-ending-style] { scale: 1; } }
+.ib-totpick-grid { display: grid; grid-template-columns: repeat(4, 44px); gap: 4px; }
+.ib-totpick[data-touch] .ib-totpick-grid { grid-template-columns: repeat(4, 52px); gap: 6px; }
+.pn-inbox .ib-totpick-one { position: relative; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 12px; background: none; cursor: pointer; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; transition: background-color 120ms ease-out, translate 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+.ib-totpick[data-touch] .ib-totpick-one { width: 52px; height: 52px; }
+.pn-inbox .ib-totpick-one .am { --am: 30px; cursor: inherit; }
+.pn-inbox .ib-totpick[data-touch] .ib-totpick-one .am { --am: 36px; }
+.ib-totpick-one .am-plain > .ib-co-totman { width: var(--am); height: var(--am); }
+@media (hover: hover) { .pn-inbox .ib-totpick-one:hover { background: color-mix(in oklch, var(--foreground) 7%, transparent); translate: 0 -1px; } }
+.pn-inbox .ib-totpick-one:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.ib-totpick-one[aria-checked="true"]::after { content: ""; position: absolute; bottom: 2px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--primary); }
+/* A finger held on a coordinator's entry or header opens the picker: no text selection or the system's own menu. */
+.pn-inbox [data-tot-hold] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }

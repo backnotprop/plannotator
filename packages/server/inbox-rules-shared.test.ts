@@ -1,0 +1,257 @@
+/**
+ * The person's rules as one list on linked machines (inbox-rules-shared.ts). What regresses: a rule typed on one
+ * machine lost to saves on another, a removal not spreading, a stale or empty list wiping rules, machines that never
+ * settle on one list, an agent kind's own slot made on a machine that had none, multi-line rules flattened. Machines
+ * are in memory here; the two-process case is in inbox-archived-machines.test.ts.
+ */
+import { describe, expect, test } from "bun:test";
+import { INBOX_PROMPT_HOSTS, type InboxPromptsChange } from "@plannotator/core/inbox-types";
+import { createRulesShared, readSharedRules, ruleUnits, rulesOfConfig, type SharedRules } from "./inbox-rules-shared";
+
+type Config = { prompts?: { inbox?: { rules?: string | null; runtimes?: Record<string, { rules?: string | null }> } }; inboxRulesBases?: unknown; inboxRulesPrevious?: unknown };
+
+/** One clock for every machine here, a second a tick: stamps never tie by chance. */
+let clock = 1_000_000;
+
+/** One machine: its config.json in memory, and its list as a linked machine reads it. */
+function machine(rules: string | null = null, own: Record<string, string> = {}) {
+  const config: Config = { prompts: { inbox: { rules, runtimes: Object.fromEntries(Object.entries(own).map(([h, r]) => [h, { rules: r }])) } } };
+  const shared = createRulesShared({
+    now: () => (clock += 1000),
+    loadConfig: () => config,
+    saveConfig: (patch) => Object.assign(config, patch),
+    savePrompts: (change: InboxPromptsChange) => {
+      if (change.inbox && "rules" in change.inbox) config.prompts!.inbox!.rules = change.inbox.rules;
+      for (const [host, slot] of Object.entries(change.inbox?.runtimes ?? {})) config.prompts!.inbox!.runtimes![host] = { rules: slot?.rules ?? null };
+    },
+    refreshNotes: async () => {},
+  });
+  /** Its list as the machine `reader` reads it (with what the two last agreed on). */
+  const list = (reader: string | null = null): SharedRules => JSON.parse(JSON.stringify(shared.state(reader)!));
+  return { config, shared, list, rules: () => rulesOfConfig(config).shared, type: (text: string | null) => shared.save({ inbox: { rules: text } }) };
+}
+
+/** Each machine reads every other's list until nothing changes (a link's polls). */
+function settle(machines: Record<string, ReturnType<typeof machine>>) {
+  for (let round = 0; round < 6; round++) {
+    let moved = false;
+    for (const [id, m] of Object.entries(machines)) for (const [other, o] of Object.entries(machines)) if (other !== id && m.shared.adopt(other, o.list(id))) moved = true;
+    if (!moved) return round;
+  }
+  throw new Error("never settled");
+}
+
+describe("three-way merge", () => {
+  test("the review's loss case: X typed on A while away, two agent saves on B: all three on both, in one order", () => {
+    const a = machine("Be brief.");
+    const b = machine();
+    settle({ a, b });
+    // A goes to sleep; the person adds X there; agents on B save two rules.
+    a.type("Be brief.\nX: ask before deploys.");
+    b.type("Be brief.\nMerge when green.");
+    b.type("Be brief.\nMerge when green.\nShip on Fridays.");
+    settle({ a, b });
+    expect(ruleUnits(a.rules()).sort()).toEqual(["Be brief.", "Merge when green.", "Ship on Fridays.", "X: ask before deploys."]);
+    expect(b.rules()).toBe(a.rules());
+  });
+
+  test("a removal on one side spreads, and a list read again (a repeated poll) changes nothing", () => {
+    const a = machine("Be brief.\nMerge when green.");
+    const b = machine();
+    settle({ a, b });
+    b.type("Be brief.");
+    const said = b.list();
+    settle({ a, b });
+    expect(a.rules()).toBe("Be brief.");
+    expect(a.shared.adopt("b", said)).toBe(false);
+    expect(a.rules()).toBe("Be brief.");
+  });
+
+  test("an empty or broken list takes out only what the two had agreed on; the list before is kept", () => {
+    const a = machine("Be brief.");
+    const b = machine();
+    settle({ a, b });
+    a.type("Be brief.\nMine only, since.");
+    const none = Object.fromEntries(INBOX_PROMPT_HOSTS.map((h) => [h, null])) as never;
+    // A list from a machine that keeps no record with this one takes nothing out.
+    const c = machine();
+    c.type("Be brief.\nMine only, since.");
+    c.shared.adopt("b", b.list("c"));
+    c.shared.adopt("b", { rules: { shared: null, runtimes: none } });
+    expect(c.rules()).toBe("Be brief.\nMine only, since.");
+    a.shared.adopt("b", { ...b.list("a"), rules: { shared: null, runtimes: none } });
+    expect(a.rules()).toBe("Mine only, since.");
+    expect((a.config.inboxRulesPrevious as { rules: { shared: string } }).rules.shared).toBe("Be brief.\nMine only, since.");
+    expect(readSharedRules({ rules: "garbage" })).toBeNull();
+    expect(readSharedRules(undefined)).toBeNull();
+  });
+
+  test("a list read late, older than one already merged, cannot bring back a rule taken out since", () => {
+    const a = machine("Be brief.\nMerge when green.");
+    const b = machine();
+    settle({ a, b });
+    const older = a.list();
+    a.type("Be brief.");
+    settle({ a, b });
+    expect(b.rules()).toBe("Be brief.");
+    expect(b.shared.adopt("a", older)).toBe(false);
+    expect(b.rules()).toBe("Be brief.");
+  });
+
+  test("a hand edit of config.json is merged on the next read; each change here tells a linked machine to read again", () => {
+    const a = machine("Be brief.");
+    const b = machine();
+    settle({ a, b });
+    let told = 0;
+    b.shared.subscribe(() => told++);
+    a.config.prompts!.inbox!.rules = "Be brief.\nTyped into config.json.";
+    settle({ a, b });
+    expect(b.rules()).toBe("Be brief.\nTyped into config.json.");
+    // The merge changed B's rules: B's own linked machines hear it.
+    expect(told).toBe(1);
+    b.type("Be brief.");
+    expect(told).toBe(2);
+  });
+
+  test("three machines settle on the same list with every side's additions", () => {
+    const [a, b, c] = [machine("One."), machine("Two."), machine("Three.")];
+    settle({ a, b, c });
+    expect(ruleUnits(a.rules()).sort()).toEqual(["One.", "Three.", "Two."]);
+    expect(b.rules()).toBe(a.rules());
+    expect(c.rules()).toBe(a.rules());
+  });
+
+  test("an agent kind's own slot merges only where both have one; multi-line rules and blank lines are kept", () => {
+    const a = machine("Be brief.", { pi: "Pi only." });
+    const b = machine("Deploys:\n  - staging yourself\n\n  - production: ask\n\nAsk before deleting.");
+    settle({ a, b });
+    expect(rulesOfConfig(b.config).runtimes.pi).toBeNull();
+    expect(rulesOfConfig(a.config).runtimes.pi).toBe("Pi only.");
+    expect(a.rules()).toContain("Deploys:\n  - staging yourself\n\n  - production: ask\n\nAsk before deleting.");
+    expect(b.rules()).toBe(a.rules());
+  });
+
+  test("first link: a rule taken out on one machine before the other read it back does not return", () => {
+    const a = machine("Mine.");
+    const b = machine("Theirs.");
+    // A reads B (both rules on A); B is away before it reads A.
+    a.shared.adopt("b", b.list("a"));
+    expect(ruleUnits(a.rules()).sort()).toEqual(["Mine.", "Theirs."]);
+    // The person takes "Theirs." out on A; B comes back with the same list.
+    a.type("Mine.");
+    a.shared.adopt("b", b.list("a"));
+    expect(a.rules()).toBe("Mine.");
+    settle({ a, b });
+    expect(a.rules()).toBe("Mine.");
+    expect(b.rules()).toBe("Mine.");
+  });
+
+  test("a machine whose config.json does not read sends no list and merges none: nothing is wiped on either side", () => {
+    let reads = true;
+    const config = { prompts: { inbox: { rules: "Be brief." as string | null } } } as Record<string, any>;
+    const b = createRulesShared({ loadConfig: () => (reads ? config : {}), saveConfig: (patch) => Object.assign(config, patch), savePrompts: () => {}, refreshNotes: async () => {}, readable: () => reads });
+    const a = machine("Be brief.");
+    a.shared.adopt("b", b.state("a")!);
+    reads = false;
+    expect(b.state("a")).toBeNull();
+    expect(b.adopt("a", a.list("b"))).toBe(false);
+    expect(a.rules()).toBe("Be brief.");
+  });
+
+  test("config.json deleted on A: A takes the full list back, and nothing is wiped on B, whichever reads first", () => {
+    const reset = (m: ReturnType<typeof machine>) => {
+      m.config.prompts = { inbox: { rules: null, runtimes: {} } };
+      delete m.config.inboxRulesBases;
+      delete (m.config as Record<string, unknown>).inboxRulesStamp;
+    };
+    // A reads B first, then an agent on A saves a rule. Pi's own list comes back too, and B's later edits of it reach A.
+    let a = machine("Be brief.\nMerge when green.", { pi: "Pi only." });
+    let b = machine(null, { pi: "Pi only." });
+    settle({ a, b });
+    reset(a);
+    a.shared.adopt("b", b.list("a"));
+    expect(a.rules()).toBe("Be brief.\nMerge when green.");
+    expect(rulesOfConfig(a.config).runtimes.pi).toBe("Pi only.");
+    a.type(`${a.rules()}\nShip on Fridays.`);
+    b.shared.save({ inbox: { runtimes: { pi: { rules: "Pi only.\nPi reviews first." } } } });
+    settle({ a, b });
+    expect(ruleUnits(b.rules()).sort()).toEqual(["Be brief.", "Merge when green.", "Ship on Fridays."]);
+    expect(a.rules()).toBe(b.rules());
+    expect(rulesOfConfig(a.config).runtimes.pi).toBe("Pi only.\nPi reviews first.");
+    // An agent on A saves a rule before A reads B; B reads A first.
+    a = machine("Be brief.\nMerge when green.");
+    b = machine();
+    settle({ a, b });
+    reset(a);
+    a.type("Ship on Fridays.");
+    b.shared.adopt("a", a.list("b"));
+    expect(ruleUnits(b.rules()).sort()).toEqual(["Be brief.", "Merge when green.", "Ship on Fridays."]);
+    settle({ a, b });
+    expect(a.rules()).toBe(b.rules());
+  });
+
+  test("config.json restored on A from an older copy: the rules added since come back, and none is taken out on B", () => {
+    const a = machine("Be brief.", { pi: "Pi only." });
+    const b = machine(null, { pi: "Pi only." });
+    settle({ a, b });
+    const copy = structuredClone(a.config);
+    a.type("Be brief.\nMerge when green.");
+    a.shared.save({ inbox: { runtimes: { pi: { rules: "Pi only.\nShip on Fridays." } } } });
+    settle({ a, b });
+    for (const key of Object.keys(a.config)) delete (a.config as Record<string, unknown>)[key];
+    Object.assign(a.config, structuredClone(copy));
+    settle({ a, b });
+    expect(a.rules()).toBe("Be brief.\nMerge when green.");
+    expect(b.rules()).toBe(a.rules());
+    expect(rulesOfConfig(a.config).runtimes.pi).toBe("Pi only.\nShip on Fridays.");
+    expect(rulesOfConfig(b.config).runtimes.pi).toBe("Pi only.\nShip on Fridays.");
+  });
+
+  test("a save that changes no rule moves no stamp and tells no linked machine: a reminder, or the remove of a rule already gone", () => {
+    const a = machine();
+    a.type("Be brief.");
+    const stamp = (a.config as Record<string, unknown>).inboxRulesStamp;
+    let told = 0;
+    a.shared.subscribe(() => told++);
+    a.shared.save({ inbox: { reminder: "Short replies." } });
+    a.shared.save({ inbox: { remove_rule: "Merge when green." } });
+    expect((a.config as Record<string, unknown>).inboxRulesStamp).toBe(stamp);
+    expect(told).toBe(0);
+    expect(a.rules()).toBe("Be brief.");
+  });
+
+  test("a rule typed again after a removal survives a read the other machine missed", () => {
+    const a = machine("X: ask before deploys.");
+    const b = machine();
+    settle({ a, b });
+    b.type(null);
+    a.shared.adopt("b", b.list("a"));
+    expect(a.rules()).toBeNull();
+    // B misses the event that A's list changed; the person types the rule again on A.
+    a.type("X: ask before deploys.");
+    b.shared.adopt("a", a.list("b"));
+    expect(b.rules()).toBe("X: ask before deploys.");
+    settle({ a, b });
+    expect(a.rules()).toBe("X: ask before deploys.");
+    expect(b.rules()).toBe("X: ask before deploys.");
+  });
+
+  test("Settings' remove takes the rule out of the lists as they are when it lands: an agent's rule saved since stays, and every list that held it loses it", () => {
+    const a = machine("Be brief.\nMerge when green.", { pi: "Pi only.\nMerge when green." });
+    // The window read the lists, then an agent saved a rule.
+    a.type("Be brief.\nMerge when green.\nShip on Fridays.");
+    a.shared.save({ inbox: { remove_rule: "Merge when green." } });
+    expect(a.rules()).toBe("Be brief.\nShip on Fridays.");
+    expect(rulesOfConfig(a.config).runtimes.pi).toBe("Pi only.");
+  });
+
+  test("emptying an agent kind's own slot both machines had empties it on the other", () => {
+    const a = machine("Be brief.", { pi: "Pi only." });
+    const b = machine("Be brief.", { pi: "Pi only." });
+    settle({ a, b });
+    a.shared.save({ inbox: { runtimes: { pi: { rules: null } } } });
+    settle({ a, b });
+    expect(rulesOfConfig(b.config).runtimes.pi).toBeNull();
+    expect(rulesOfConfig(a.config).runtimes.pi).toBeNull();
+  });
+});
