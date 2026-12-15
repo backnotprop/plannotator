@@ -357,7 +357,7 @@ import { createInboxLaunch, type InboxLaunchTarget } from "./inbox-launch";
 import { linkedLaunchBoat } from "./inbox-launch-boat-linked";
 import { boatFiles } from "./inbox-launch-boat-files";
 import { createLaunchBoatTools } from "./inbox-launch-boat-tools";
-import { boatSay } from "./inbox-launch-boat-say";
+import { boatSay, boatTell } from "./inbox-launch-boat-say";
 import { launchBoatWork } from "./inbox-launch-boat-work";
 import { createRunSteps, type RunSteps } from "./inbox-run-steps";
 import { createStepWatches, stepWatchLaunches } from "./inbox-machine-run-steps";
@@ -6597,6 +6597,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     ...(options.boatHome ? { home: options.boatHome } : {}),
     work: (calls) => launchBoatWork(calls, { folders: join(store.dir, "boat-folders"), log: (line) => process.stderr.write(`${line}\n`), say: sayOnBoat }),
     say: sayOnBoat,
+    tell: boatTell(store, () => {}, (line) => process.stderr.write(`${line}\n`)),
     on: cloudAgentsOn,
     files: (calls, home) => boatFiles({ key: calls.key, fetch: calls.fetch, dir: store.dir, home }),
     tools: (calls, home, files) => createLaunchBoatTools({ calls, mcp: mcpContext, home, files, admit: admitMcpCall, log: (line) => process.stderr.write(`${line}\n`) }),

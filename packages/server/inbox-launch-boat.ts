@@ -17,10 +17,11 @@ import { basename, join } from "node:path";
 import type { InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { writeAgentFileAtomic } from "./agent-files";
 import type { BoatFleet } from "./inbox-boat-fleet";
-import { boatCall, BoatError, boatMachine } from "./inbox-boat-machine";
+import { boatCall, BoatError, boatMachine, BoatScriptError } from "./inbox-boat-machine";
 import { attachBoatProcess, boatChannels, endBoatProcesses, startBoatProcess, type BoatCalls, type BoatProcess, type BoatProcessEvents, type BoatProcessRef } from "./inbox-boat-process";
 import type { LaunchChild } from "./inbox-launch-host";
 import type { BoatFiles } from "./inbox-launch-boat-files";
+import { WorkKept } from "./inbox-launch-boat-work";
 
 export const BOAT_HOME = "/home/user";
 
@@ -34,6 +35,9 @@ export interface BoatPlace {
   dir: string;
   /** The key that made the machine (`boatKeyMark`). */
   key?: string;
+  agent?: string;
+  /** Its machine is deleted; what its agent did is here and waits for the folder. */
+  gone?: true;
 }
 
 /** A key by a name that says nothing of it. */
@@ -41,6 +45,8 @@ export const boatKeyMark = (key: string): string => createHash("sha256").update(
 
 /** A line of the Inbox's own in a launch's thread, once per `key`; nothing when the thread is gone. */
 export type BoatSay = (launchId: string, key: string, words: string) => void;
+/** The same when the agent or its thread is deleted: in that thread, or in one of its own. */
+export type BoatTell = (place: BoatPlace, key: string, words: string) => void;
 
 /** The code, both ways (part C). Absent: the agent starts in an empty folder and nothing comes back. */
 export interface LaunchBoatWork {
@@ -51,6 +57,14 @@ export interface LaunchBoatWork {
   send(place: BoatPlace): Promise<string | null>;
   /** After a turn: what the agent changed, committed or not, comes into `here`. Nothing of the person's is overwritten. */
   bring(place: BoatPlace): Promise<void>;
+  /** Something was sent to this machine: the folder there is a copy of the one here. */
+  sent?(place: BoatPlace): boolean;
+  /** Since when the agent's work is on this computer and waits to go into the folder; null: none does. */
+  came?(place: BoatPlace): string | null;
+  /** A turn begins: what came before it is not the latest any more. */
+  began?(place: BoatPlace): void;
+  /** Work that came and can't go in, put where the next bring does not take it: its file. */
+  setAside?(place: BoatPlace): string | null;
   /** The launch is deleted: what is kept here for it goes. */
   ended?(place: BoatPlace): Promise<void>;
 }
@@ -119,6 +133,7 @@ export function createLaunchBoat(options: {
   files?: BoatFiles;
   log?: (line: string) => void;
   say?: BoatSay;
+  tell?: BoatTell;
   /** A machine's home folder (tests: the fake's). */
   home?: (machine: string) => string;
 }): LaunchBoat {
@@ -140,7 +155,7 @@ export function createLaunchBoat(options: {
   };
   const keep = (launch: BoatLaunch, machine: string): BoatPlace => {
     const there = `${options.home?.(machine) ?? BOAT_HOME}/${basename(launch.folder).replace(/[^A-Za-z0-9._-]/g, "-") || "work"}`;
-    const place = { launchId: launch.id, machine, here: launch.folder, there, dir: options.launchDir(launch.id), key: boatKeyMark(calls.key) };
+    const place = { launchId: launch.id, machine, here: launch.folder, there, dir: options.launchDir(launch.id), key: boatKeyMark(calls.key), agent: launch.agent };
     writeAgentFileAtomic(fileOf(launch.id), JSON.stringify(place), 0o600);
     places.set(launch.id, place);
     return place;
@@ -152,7 +167,7 @@ export function createLaunchBoat(options: {
       try {
         return await work?.bring(place);
       } catch (error) {
-        if (!ms) throw error;
+        if (!ms || again(error)) throw error;
         await (calls.wait ?? Bun.sleep)(ms);
       }
     }
@@ -164,6 +179,12 @@ export function createLaunchBoat(options: {
   // its machine is not deleted, and one loop for all asks for it again until it comes, waking the machine for it.
   const owedFile = (id: string) => join(options.launchDir(id), BOAT_OWED);
   const owes = (id: string) => existsSync(owedFile(id));
+  /** Not the line: what failed fails again. The file counts those of this turn's work that its machine has to mend. */
+  const again = (error: unknown) => error instanceof WorkKept || error instanceof BoatScriptError;
+  const failed = (id: string) => Number(existsSync(owedFile(id)) ? readFileSync(owedFile(id), "utf8") : 0) || 0;
+  /** Its machine can't give it: it is not woken for that any more. A turn of its, or the person, may change that. */
+  const stuck = (id: string) => failed(id) >= STUCK;
+  const why = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/^boat: /, "").slice(0, 200);
   const here = (id: string) => !working.has(id) && rmSync(owedFile(id), { force: true });
   /** Its machine up, so its work can be read; `BoatGone` when boat has it no more. */
   const wake = async (place: BoatPlace): Promise<void> => {
@@ -177,7 +198,13 @@ export function createLaunchBoat(options: {
   /** One round: the work asked for, a dropped line tried again. Nothing is owed once it is here. */
   const round = (place: BoatPlace, wakes: boolean): Promise<void> => {
     const id = place.launchId;
-    const run = (wakes ? wake(place).then(() => bring(place)) : bring(place)).then(() => void here(id));
+    const run = (wakes && !work?.came?.(place) ? wake(place).then(() => bring(place)) : bring(place)).then(
+      () => void here(id),
+      (error) => {
+        if (error instanceof BoatScriptError && owes(id)) writeFileSync(owedFile(id), String(failed(id) + 1));
+        throw error;
+      },
+    );
     const held: Promise<void> = run
       .catch(() => {})
       .then(() => {
@@ -192,6 +219,8 @@ export function createLaunchBoat(options: {
   const late = new Map<string, BoatPlace>();
   /** Those whose thread was told that their work is late: it is told when it came, too. */
   const told = new Set<string>();
+  const stuckWhy = new Map<string, string>();
+  const keptWords = (place: BoatPlace, error: unknown) => `What the agent did on boat is on this computer, but can't go into ${place.here}: ${why(error)}. The Inbox keeps it, and puts it there once it can.`;
   let tries = 0;
   let chasing = false;
   let closed = false;
@@ -210,16 +239,20 @@ export function createLaunchBoat(options: {
           if (!owes(id)) return void late.delete(id);
           // A turn runs, or a round: that one brings it.
           if (closed || working.has(id) || bringing.has(id)) return;
+          if (stuck(id)) {
+            late.delete(id);
+            return void options.say?.(id, `stuck-${place.machine}`, `What the agent did on boat can't be brought here: ${stuckWhy.get(id) ?? "its machine can't give it"}. It stays on its machine, and the Inbox asks again after the agent's next turn.`);
+          }
           try {
             await round(place, true);
             late.delete(id);
             if (told.delete(id)) options.say?.(id, `back-${Date.now()}`, "What the agent did on boat is here now.");
           } catch (error) {
-            if (error instanceof BoatGone) lost(id);
-            else if (!told.has(id)) {
-              told.add(id);
-              options.say?.(id, `late-${Date.now()}`, "What the agent did on boat could not be brought here yet. The Inbox keeps trying.");
-            }
+            if (error instanceof BoatGone) return lost(id);
+            if (again(error)) stuckWhy.set(id, why(error));
+            if (stuck(id) || told.has(id)) return;
+            told.add(id);
+            options.say?.(id, `late-${Date.now()}`, error instanceof WorkKept ? keptWords(place, error) : "What the agent did on boat could not be brought here yet. The Inbox keeps trying.");
           }
         }),
       );
@@ -232,19 +265,39 @@ export function createLaunchBoat(options: {
     void chase();
   };
 
+  /**
+   * The folder there as the one here. An agent whose work can't come into it (`WorkKept`, or its machine can't give it)
+   * still works on, in its folder as it is: it and the person are told.
+   */
+  const meet = async (place: BoatPlace): Promise<string | null> => {
+    try {
+      const note = (await work?.send(place)) ?? null;
+      here(place.launchId);
+      return note;
+    } catch (error) {
+      if (!again(error) || !work?.sent?.(place)) throw error;
+      options.say?.(place.launchId, `apart-${why(error).slice(0, 60)}`, error instanceof WorkKept ? keptWords(place, error) : `What the agent did on boat can't be brought here: ${why(error)}. It stays on its machine.`);
+      return `Your folder and the person's could not be brought together (${why(error)}). What you change stays on this machine until that is solved. Tell the person.`;
+    }
+  };
   const seat = async (launch: BoatLaunch, had: BoatPlace | null): Promise<BoatSeat> => {
     const machine = await fleet.up(had?.machine ?? null, basename(launch.folder), (made) => {
       // Deleted meanwhile: a machine made in place of its lost one is no one's, and goes again (the fleet's `make`).
       if (had && !existsSync(fileOf(launch.id))) throw new Error("its thread was deleted");
-      if (had && had.machine !== made && owes(launch.id)) lost(launch.id);
+      if (had && had.machine !== made && owes(launch.id)) {
+        // What came before its machine went is here, only not in the folder.
+        const file = work?.setAside?.(had);
+        if (file) options.say?.(launch.id, `aside-${had.machine}`, `boat no longer has this agent's machine. What it did there can't go into ${had.here}; it is kept as a git pack at \`${file}\`.`);
+        else lost(launch.id);
+        rmSync(owedFile(launch.id), { force: true });
+      }
       keep(launch, made);
     });
     const place = placeOf(launch.id)!;
     // An agent this Inbox lost hold of (it was killed) may still run there: one at a time writes the conversation.
     await endBoatProcesses(calls, machine);
     await boatMachine(machine, calls.key, calls.fetch).run(`mkdir -p '${place.there}'`);
-    await work?.send(place);
-    here(launch.id);
+    await meet(place);
     const inbox = tools ? await tools.ready(place, launch) : null;
     return {
       inbox,
@@ -274,15 +327,16 @@ export function createLaunchBoat(options: {
       await bringing.get(launch.id);
       const place = placeOf(launch.id);
       if (!place) return null;
-      const note = (await work?.send(place)) ?? null;
-      here(launch.id);
-      return note;
+      return meet(place);
     },
     turn(launchId, works) {
       const place = placeOf(launchId);
       if (!place) return;
       if (works) {
-        if (!working.has(launchId)) writeFileSync(owedFile(launchId), "");
+        if (!working.has(launchId)) {
+          writeFileSync(owedFile(launchId), "");
+          work?.began?.(place);
+        }
         return void (working.add(launchId), bringing.delete(launchId), fleet.working(place.machine));
       }
       if (!working.delete(launchId)) return fleet.idle(place.machine);
@@ -294,7 +348,7 @@ export function createLaunchBoat(options: {
     },
     catchUp(launchId) {
       const place = placeOf(launchId);
-      if (place && owes(launchId) && !working.has(launchId) && !late.has(launchId) && !leftIn(options.launchDir(launchId))) behind(place);
+      if (place && owes(launchId) && !stuck(launchId) && !working.has(launchId) && !late.has(launchId) && !leftIn(options.launchDir(launchId))) behind(place);
     },
     close() {
       closed = true;
@@ -318,19 +372,41 @@ export function createLaunchBoat(options: {
       const place = placeOf(launchId);
       tools?.ended(launchId);
       working.delete(launchId);
-      if (place && existsSync(place.here)) {
-        // What it did stays, as with an agent here: its machine goes only once that is here. One with nothing owed is
-        // asked once, for what a job it left running did since; it isn't woken for that.
-        const owed = owes(launchId);
-        const back = (bringing.get(launchId) ?? Promise.resolve()).then(() => (owes(launchId) ? round(place, true) : owed ? undefined : work?.bring(place)));
-        const came = await Promise.race([back.then(() => true, (error) => (owed && !(error instanceof BoatGone) ? Promise.reject(error) : true)), Bun.sleep(15_000).then(() => !owed)]);
-        if (!came) throw new Error("what its agent did is not here yet");
+      if (place && owes(launchId)) {
+        // What it did stays, as with an agent here: its machine goes only once that is on this computer.
+        const back = (bringing.get(launchId) ?? Promise.resolve()).then(() => (owes(launchId) ? round(place, !place.gone && !stuck(launchId)) : undefined));
+        const tooLong = Bun.sleep(15_000).then(() => Promise.reject(new Error("what its agent did is not here yet")));
+        tooLong.catch(() => {});
+        try {
+          await Promise.race([back, tooLong]);
+          if (place.gone) options.tell?.(place, "in", `What the agent did on boat is in ${place.here} now.`);
+        } catch (error) {
+          if (error instanceof WorkKept) {
+            options.tell?.(place, "kept", keptWords(place, error));
+            if (!place.gone) {
+              await fleet.remove(place.machine);
+              const gone: BoatPlace = { ...place, gone: true };
+              writeAgentFileAtomic(fileOf(launchId), JSON.stringify(gone), 0o600);
+              places.set(launchId, gone);
+            }
+            // Its folder's drive may come back. One that never does: the person was told, and had a month.
+            if (Date.now() - Date.parse(work?.came?.(place) ?? "") < KEPT_MS) throw error;
+          } else if (error instanceof BoatGone) options.tell?.(place, "lost", "boat no longer has this agent's machine, and what it did there since its work last came back is gone with it.");
+          else {
+            if (stuck(launchId)) options.tell?.(place, "stuck", `What this agent did on boat can't be brought here: ${why(error)}. Its machine is kept, asleep, on your boat account (${place.machine}). Delete it there if you don't need it.`);
+            throw error;
+          }
+        }
+      } else if (place && existsSync(place.here)) {
+        // Nothing is owed: asked once, for what a job it left running did since; its machine isn't woken for that.
+        await Promise.race([(bringing.get(launchId) ?? Promise.resolve()).then(() => work?.bring(place)).catch(() => {}), Bun.sleep(15_000)]);
       }
       late.delete(launchId);
       told.delete(launchId);
+      stuckWhy.delete(launchId);
       places.delete(launchId);
       if (place) await work?.ended?.(place).catch(() => {});
-      if (place) await fleet.remove(place.machine);
+      if (place && !place.gone) await fleet.remove(place.machine);
     },
   };
 }
@@ -344,6 +420,10 @@ function folderSwap(from: string, to: string): (text: string) => string {
 
 /** How long the work of a turn that did not come back waits before it is asked for again. */
 const LATE_MS = [10_000, 30_000, 60_000, 300_000];
+/** Failures of one turn's work that are its machine's own, after which it is left to sleep. */
+const STUCK = 3;
+/** How long work waits here for a folder that is not there, once its agent is deleted. */
+const KEPT_MS = 30 * 24 * 60 * 60_000;
 /** boat has the machine no more: what was on it can't come. */
 class BoatGone extends Error {}
 

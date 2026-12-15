@@ -222,6 +222,8 @@ function plain(text: string, m: Inbox = studio): string {
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g, 'UUID')
     .replace(/https?:\/\/(127\.0\.0\.1|localhost):\d+/g, 'ORIGIN')
     .replace(/\b\d{1,2}:\d{2}(:\d{2})?(\s?[AP]M)?\b/g, 'TIME')
+    // The two may have a minute's change between them.
+    .replace(/\bTIME to TIME\b/g, 'TIME')
     .replace(/\b(just now|now)\b/gi, 'AGO')
     .replace(/\b\d+\s?(s|sec|secs|seconds?|m|min|mins|minutes?|h|hr|hrs|hours?)\b( ago)?/g, 'AGO')
     .replace(/[ \t]+\n/g, '\n');
@@ -234,6 +236,7 @@ const withoutIcon = (aria: string) =>
     .filter((line) => !/- img "On boat"/.test(line))
     .join('\n')
     // A button that holds the icon says its name too.
+    .replace(/"On boat /g, '"')
     .replace(/,? On boat/g, '')
     .replace(/^(\s*- )'(button "[^"]*")':?$/gm, '$1$2')
     .replace(/:$/gm, '')

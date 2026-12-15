@@ -31,6 +31,9 @@ export class BoatError extends Error {
   }
 }
 
+/** A script ran on the machine and failed there: no dropped line, so the same again fails again. */
+export class BoatScriptError extends Error {}
+
 export async function boatCall(f: BoatFetch, key: string, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<any> {
   const res = await f(`${API}${path}`, {
     method,
@@ -93,7 +96,7 @@ export function boatMachine(id: string, key: string, f: BoatFetch = fetch): Boat
       const done = await call(f, key, "POST", `/sandboxes/${id}/commands`, { command: "bash -s", stdin: script, timeoutSeconds });
       if (done.exitCode !== 0 || done.timedOut) {
         const last = String(done.stderr ?? "").trim().split("\n").pop() || (done.timedOut ? "it took too long" : `exit ${done.exitCode}`);
-        throw new Error(`boat: ${last}`);
+        throw new BoatScriptError(`boat: ${last}`);
       }
       return String(done.stdout ?? "");
     },
