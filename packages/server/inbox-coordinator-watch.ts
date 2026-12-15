@@ -391,6 +391,9 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     }
   };
 
+  // Every store line asks whether to arm the watch. The managed threads change only
+  // on a coordinator save. Time, chat activity and waiters are still checked each time.
+  let snapshot: InboxCoordinator[] | undefined;
   const live = () => deps.coordinators.list().filter(isLiveCoordinator);
   /**
    * Where a check's window of the person's messages starts (`coordinatorAskCheck`): the last check, `COORDINATOR_ASK_GRACE_MS`
@@ -401,7 +404,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
   /** The person wrote in the chat since its last check: their words may hold a request it has not logged. */
   const wroteSince = (c: InboxCoordinator) => (deps.personWroteAt?.(c) ?? Number.NEGATIVE_INFINITY) > asksFrom(c);
   const watched = (c: InboxCoordinator) => c.managed.some(isLiveEntry) || (c.reminders?.length ?? 0) > 0 || [...waiters].some((w) => w.c === c.id) || wroteSince(c);
-  const isActive = () => !closed && deps.on() && live().some(watched);
+  const isActive = () => !closed && deps.on() && (snapshot ??= live()).some(watched);
 
   const lookIn = (ms: number) => {
     if (closed) return;
@@ -871,6 +874,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
   }
 
   const unsubscribe = deps.coordinators.subscribe(() => {
+    snapshot = undefined;
     if (!closed) arm();
   });
   // A look soon after the Inbox starts: news that came while it was down is told then.

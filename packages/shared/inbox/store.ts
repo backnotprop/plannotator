@@ -1019,6 +1019,8 @@ export class InboxStore {
   /** Routines, by id, deleted ones too (packages/server/inbox-scheduled.ts). */
   private readonly scheduledById = new Map<string, InboxScheduledThread>();
   /** The seq of a message's first line: its place in the event log. */
+  /** Undelivered Tidy/Combine wakes. Every successful MCP call checks for one. */
+  private readonly tidyWakes = new Set<string>();
   private readonly messageSeq = new Map<string, number>();
   /**
    * A resolved thread's archive line: the seq of the root line that set its
@@ -1398,6 +1400,8 @@ export class InboxStore {
   /** A message's latest record in memory; `first`: its first line, at `firstSeq` (its place in the thread and the log). */
   private placeMessage(record: InboxMessage, firstSeq: number, first: boolean): void {
     this.messages.set(record.id, record);
+    if (record.tidy?.wake && !record.delivery) this.tidyWakes.add(record.id);
+    else if (!first) this.tidyWakes.delete(record.id);
     if (record.author.kind === "person" && !this.ghostParents.has(record.thread_id)) this.indexPersonTags(record);
     this.threadLines.set(record.thread_id, (this.threadLines.get(record.thread_id) ?? 0) + 1);
     if (record.wakes === true && record.author.kind === "agent" && record.author.session) this.wakingSessions.add(record.author.session);
@@ -8299,6 +8303,7 @@ export class InboxStore {
     this.scheduledKeys.clear();
     this.scheduledById.clear();
     this.messageSeq.clear();
+    this.tidyWakes.clear();
     this.resolvedSeq.clear();
     this.unarchivedSeq.clear();
     this.readdressed.clear();
@@ -9129,6 +9134,17 @@ export class InboxStore {
       notes.push(note);
     }
     return { notes, replayed: false };
+  }
+
+  /** Same oldest eligible wake as pendingReplies, without visiting unrelated message history. */
+  pendingTidyWake(session: string): InboxMessage | undefined {
+    let oldest: InboxMessage | undefined;
+    for (const id of this.tidyWakes) {
+      const note = this.messages.get(id)!;
+      if (note.author.kind !== "person" || !this.pendingFor(note, session, {})) continue;
+      if (!oldest || this.messageSeq.get(id)! < this.messageSeq.get(oldest.id)!) oldest = note;
+    }
+    return oldest;
   }
 
   /** Every Tidy note, oldest first. */
