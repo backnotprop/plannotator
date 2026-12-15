@@ -78,7 +78,7 @@ const REVIEW_SPECS = ['review-*.spec.ts', 'ref-cards-review.spec.ts', 'packed-pa
 const INBOX_REVIEW_SPECS = ['inbox-code-review.spec.ts', 'inbox-pull-requests.spec.ts'];
 
 export const SLICE_RULES: SliceRule[] = [
-  { name: 'Coordinator reply design preview', paths: ['packages/inbox/coordinator/ReplyContext.tsx', 'packages/inbox/coordinator/coordinator.css', 'packages/inbox/components/Thread.tsx', 'packages/inbox/replyGroups.ts'], specs: ['inbox-coordinator-reply-preview.spec.ts'] },
+  { name: 'Coordinator reply design preview', paths: ['packages/inbox/coordinator/ReplyContext.tsx', 'packages/inbox/coordinator/coordinator.css', 'packages/inbox/components/Thread.tsx', 'packages/inbox/replyGroups.ts', 'packages/inbox/thread/pillWatch.ts'], specs: ['inbox-coordinator-reply-preview.spec.ts'] },
   // --- Code review (the code review session's rows on #3455) ---
   {
     name: 'code review window',
