@@ -51,7 +51,7 @@ export function LimitReset({ account, machine, computer, inThread = false }: { a
           <span data-limit-resets="">
             {inThread ? `You have ${count(resets.available)}` : `${count(resets.available)} left`}
             {by && `, use ${resets.available > 1 ? 'the first ' : ''}by ${by}`}
-            {!worthIt && !using && '. Almost nothing is used, so one would be wasted now'}
+            {!worthIt && !using && '. Almost nothing is used, so one would be wasted now.'}
           </span>
         )}
       </span>

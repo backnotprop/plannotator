@@ -70,7 +70,8 @@ export async function readLinkedUsage(machines: readonly { id: string; name: str
         if (antigravity !== undefined) set(id, { antigravity });
       }, () => {}),
       readMachineCodex(id).then((answer) => {
-        if (answer.state === 'accounts') set(id, { codex: answer.accounts[0] ? { read: answer.accounts[0].account, at: Date.now() } : null });
+        const main = answer.state === 'accounts' ? answer.accounts[0]?.account : null;
+        if (answer.state === 'accounts') set(id, { codex: main ? { read: main, at: Date.now() } : null });
         else if (answer.state === 'needs_update') set(id, { codex: null });
       }, () => {}),
       readMachineOpenCode(id).then(({ usage }) => {
