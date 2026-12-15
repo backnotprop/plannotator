@@ -7210,6 +7210,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const linkedThreads = createLinkedReadings({
     coordinators,
     on: () => coordinatorOn(),
+    followed: (c) => coordinatorItems.prefs(c.id).followed.flatMap((f) => (f.machine ? [{ thread: f.thread, machine: f.machine }] : [])),
     ask: (machine, body) => machines.askCoordinatorLinked(machine, body),
     rowsOf: (machine) => machines?.rowsOf(machine) ?? null,
     machines: () => machines?.machinesView().flatMap((m) => (m.id === machines.selfId ? [] : [m.id])) ?? [],
@@ -7448,9 +7449,20 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       );
     },
   });
+  /** The linked computer of a thread a coordinator only follows. */
+  const followedMachine = (threadId: string) => coordinators.list().flatMap((c) => (c.ended_at ? [] : coordinatorItems.prefs(c.id).followed)).find((f) => f.thread === threadId)?.machine;
   // `plannotator inbox coordinator <verb>` (inbox-coordinator-agent.ts): the coordinator chat's agent; this computer's own.
   const coordinatorAgentRoute = createCoordinatorAgentRoute({
     items: coordinatorItems,
+    where: (threadId) => {
+      if (store.message(threadId)?.thread_id === threadId) return { machine: null, name: null };
+      const there = machines.machinesView().find((m) => m.id !== machines.selfId && machines.rowsOf(m.id)?.some((row) => row.thread_id === threadId));
+      return there ? { machine: there.id, name: there.name } : undefined;
+    },
+    followed: (coordinatorId) => {
+      coordinatorWatch?.changed();
+      void linkedThreads.refresh(coordinatorId);
+    },
     acted: (id) => coordinatorWatch?.acted(id),
     on: coordinatorOn,
     coordinators,
@@ -7464,7 +7476,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     place: async (threadId, owner) => {
       const there = linkedThreads.get(threadId);
       if (there) {
-        const on = coordinators.list().flatMap((one) => one.managed).find((m) => m.thread_id === threadId && m.machine)?.machine;
+        const on = coordinators.list().flatMap((one) => one.managed).find((m) => m.thread_id === threadId && m.machine)?.machine ?? followedMachine(threadId);
         return { runs_in: there.agent?.runs_in ?? null, machine: (on && machines.nameOf(on)) || "a linked computer", agent: there.agent };
       }
       const far = farAgentOf(threadId, owner.session);
@@ -7494,7 +7506,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
     readBody: (req) => readBody(req),
     // remind, reminders, forget, wait (inbox-coordinator-remind.ts): kept in the record, fired by the watch below.
-    remind: createCoordinatorRemind({ coordinators, watch: () => coordinatorWatch, now: () => Date.now() }),
+    remind: createCoordinatorRemind({ coordinators, watch: () => coordinatorWatch, now: () => Date.now(), follows: (c, threadId) => coordinatorItems.prefs(c.id).followed.some((f) => f.thread === threadId) }),
     answers: createLinkedAnswers({
       local: createCoordinatorAnswer({
         ...coordinatorAnswerDeps,
@@ -7534,6 +7546,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const live = c.managed.filter((m) => isLiveEntry(m) && (!m.machine || linkedThreads.get(m.thread_id)));
       return live.map(coordinatorThreadReader(withLinked(coordinatorReads), list, live.map((m) => m.thread_id)));
     },
+    followed: (c, list) => {
+      const mine = new Set(c.managed.filter(isLiveEntry).map((m) => m.thread_id));
+      const entries = coordinatorItems.prefs(c.id).followed.filter((f) => !mine.has(f.thread) && (f.machine ? linkedThreads.get(f.thread) : store.message(f.thread))).map((f) => ({ thread_id: f.thread, how: "adopted" as const, from_message_id: null, added_at: new Date(f.at).toISOString(), ...(f.machine ? { machine: f.machine } : {}) }));
+      return entries.length ? entries.map(coordinatorThreadReader(withLinked(coordinatorReads), list, entries.map((m) => m.thread_id))) : [];
+    },
     run: (threadId) => linkedThreads.get(threadId)?.run ?? launch.threadRun(threadId)?.run ?? null,
     // The coordinator's own stop is kept on the root launch's record (the launch it started): never news to it.
     heardAt: (threadId, at) => linkedThreads.heardAt(threadId, at),
@@ -7544,7 +7561,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     chatLive: coordinatorChatLive,
     chatWorking: coordinatorChatWorking,
     computerOf: (threadId) => {
-      const machine = coordinatorThreadsThere().get(threadId);
+      const machine = coordinatorThreadsThere().get(threadId) ?? followedMachine(threadId);
       return machine ? (machines.nameOf(machine) ?? null) : null;
     },
     // Its waits end only when its session ended for good: not a failed turn, a gap in its presence or a missing agent.

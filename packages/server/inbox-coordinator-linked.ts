@@ -12,9 +12,10 @@
  * - `op: "run"`: one command (`start`, `tell`, `stop`, `restart`, `close`, `answer`, `plan`), run by that Inbox's own
  *   coordinator code (`createCoordinatorRun`, `createCoordinatorAnswer`) on its own threads: its trust, its sign-ins, its
  *   launch switch, its words. `pass-up` and `take-back` write only the coordinator's record, so they stay with it.
- * - `op: "read"`: what the coordinator's commands and its watch read of the threads it started there.
+ * - `op: "read"`: what the coordinator's commands and its watch read of the threads it started there, and of those it
+ *   follows (`follow`): read only, as the person's own window on that computer reads them.
  *
- * Every op but `projects` and `start` reaches only threads this very coordinator started there: the root's record says
+ * Every op but `projects`, `start` and that reading reaches only threads this very coordinator started there: the root's record says
  * which machine (`launch.from`) and which coordinator (`coordinator_note`). Asked now or not at all: a start held for a
  * sleeping computer would begin hours later with nobody looking. So each command carries a pass (`op: "pass"`, asked
  * for just before it): good once, and only for as long as the asker waits, by this computer's clock alone (the two may
@@ -163,7 +164,8 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
     const mine = (id: unknown): id is string => typeof id === "string" && THREAD_ID.test(id) && startedByLinked(deps.root(id), machine, who.id);
     if (body.op === "read") {
       const known = body.threads && typeof body.threads === "object" && !Array.isArray(body.threads) ? (body.threads as Record<string, unknown>) : {};
-      const ids = Object.keys(known).slice(0, READ_MAX).filter(mine);
+      const follow = new Set(Array.isArray(body.follow) ? body.follow.filter((id) => typeof id === "string" && THREAD_ID.test(id) && deps.root(id)?.thread_id === id) : []);
+      const ids = Object.keys(known).slice(0, READ_MAX).filter((id) => mine(id) || follow.has(id));
       const threads: Record<string, unknown> = {};
       // Before they are read: anything dated later there is in a later reading.
       const asOf = Date.now();
@@ -215,6 +217,8 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
 export interface LinkedReadingsDeps {
   coordinators: Pick<InboxCoordinatorStore, "list">;
   on: () => boolean;
+  /** The threads a coordinator only follows on linked computers (inbox-coordinator-choices.ts). Absent: none. */
+  followed?: (c: InboxCoordinator) => readonly { thread: string; machine: string }[];
   ask: (machine: string, body: Record<string, unknown>) => Promise<Record<string, unknown>>;
   /** That computer's rows as its list last said them (kept in memory here): a row that moved is read again. */
   rowsOf: (machine: string) => readonly InboxListRow[] | null;
@@ -256,7 +260,9 @@ export function createLinkedReadings(deps: LinkedReadingsDeps) {
       if (c.ended_at) return [];
       const by = new Map<string, string[]>(deps.machines().flatMap((machine) => (looks.has(keyOf(c.id, machine)) ? [[machine, []]] : [])));
       for (const m of c.managed) if (m.machine && isLiveEntry(m)) by.set(m.machine, [...(by.get(m.machine) ?? []), m.thread_id]);
-      return [...by].map(([machine, threads]) => ({ key: keyOf(c.id, machine), c, machine, threads }));
+      const followed = (deps.followed?.(c) ?? []).filter((f) => !c.managed.some((m) => m.thread_id === f.thread && isLiveEntry(m)));
+      for (const f of followed) by.set(f.machine, [...(by.get(f.machine) ?? []), f.thread]);
+      return [...by].map(([machine, threads]) => ({ key: keyOf(c.id, machine), c, machine, threads, follow: followed.filter((f) => f.machine === machine).map((f) => f.thread) }));
     });
 
   const read = (one: ReturnType<typeof held>[number]): Promise<void> => {
@@ -267,7 +273,7 @@ export function createLinkedReadings(deps: LinkedReadingsDeps) {
         for (let more = true; more; ) {
           const until = looks.get(one.key);
           const askedAt = now();
-          const answer = await deps.ask(one.machine, { op: "read", ...(until === undefined ? {} : { started: true }), coordinator: { id: one.c.id }, threads: Object.fromEntries(one.threads.map((id) => [id, kept.get(id)?.hash ?? ""])) });
+          const answer = await deps.ask(one.machine, { op: "read", ...(until === undefined ? {} : { started: true }), coordinator: { id: one.c.id }, ...(one.follow.length ? { follow: one.follow } : {}), threads: Object.fromEntries(one.threads.map((id) => [id, kept.get(id)?.hash ?? ""])) });
           const threads = (answer.threads ?? {}) as Record<string, { hash?: unknown; reading?: LinkedThreadReading }>;
           let moved = false;
           for (const id of one.threads) {

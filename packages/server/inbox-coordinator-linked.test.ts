@@ -371,6 +371,26 @@ describe("a coordinator's agents on a linked computer", () => {
     }
   }, 120_000);
 
+  test("a thread there that is not its own: followed, it is read and heard of, never written to; unfollowed, it is read no more", async () => {
+    for (const [here, there] of pairs()) {
+      const session = `ses-${there.name}-own`;
+      const own = await agentThread(there, join(there.w.root, `${there.name.toLowerCase()}-own`), session);
+      expect((await command(here, { verb: "show", thread: own.thread })).code).toBe("thread_not_managed");
+      await waitFor("its row, known here", async () => (await command(here, { verb: "follow", threads: [own.thread] })).status === 200);
+      await waitFor("read here", async () => (await command(here, { verb: "show", thread: own.thread })).status === 200);
+      expect((await command(here, { verb: "tell", thread: own.thread, text: "Hi." })).code).toBe("thread_not_managed");
+      expect((await command(here, { verb: "list" })).text).not.toContain(own.thread);
+
+      await mcp(there, { body: ":::question\nKeep the old names?\n\n- [ ] Yes\n- [ ] No\n:::", reply_to: own.thread, project_path: own.project.root, agent_session: session, agent_host: "claude-code" });
+      const heard = await waitFor("heard of here", async () => ((await command(here, { verb: "inbox", thread: own.thread })).json.events as Json[]).find((e) => e.kind === "question") ?? null);
+      expect(heard).toMatchObject({ detail: "Keep the old names?", waits_on: "person" });
+      expect((await command(here, { verb: "answer", question: heard!.id, pick: ["Yes"] })).status).toBeGreaterThanOrEqual(400);
+
+      expect((await command(here, { verb: "unfollow", threads: [own.thread] })).status).toBe(200);
+      expect((await command(here, { verb: "show", thread: own.thread })).code).toBe("thread_not_managed");
+    }
+  }, 120_000);
+
   test("only the coordinator that started a thread there reaches it, and an agent's bare call through the forward still starts nothing", async () => {
     for (const [here, there] of pairs()) {
       const links = JSON.parse(readFileSync(join(here.w.dataDir, "inbox", "machines.json"), "utf8")).links as Json[];

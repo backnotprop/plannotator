@@ -26,6 +26,7 @@ import {
   type CoordinatorItemState,
   type CoordinatorItems,
 } from "@plannotator/shared/inbox/coordinator-items";
+import type { CoordinatorInboxPrefs } from "@plannotator/shared/inbox/coordinator-inbox-prefs";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
 
 export const COORDINATOR_ITEMS_DIR = "coordinator-items";
@@ -49,6 +50,9 @@ export interface CoordinatorItemStore {
   read(coordinatorId: string): void;
   /** The last number there was then. */
   known(coordinatorId: string): number;
+  /** What it chose for its inbox (coordinator-inbox-prefs.ts). */
+  prefs(coordinatorId: string): CoordinatorInboxPrefs;
+  setPrefs(coordinatorId: string, prefs: CoordinatorInboxPrefs): void;
 }
 
 interface Box {
@@ -82,14 +86,16 @@ export function createCoordinatorItems(dataDir: string, log: (line: string) => v
     const made: Box = { box: noItems(), unsaved: [], torn: false, begun: false };
     if (existsSync(path)) {
       // A file that cannot be read throws: an empty inbox in its place would give its numbers out again.
-      made.begun = true;
       const text = readFileSync(path, "utf8");
       const lines = text.split("\n").filter(Boolean);
       made.torn = text.length > 0 && !text.endsWith("\n");
       let unread = 0;
       for (const line of lines) {
         try {
-          if (!applyItemLine(made.box, JSON.parse(line))) unread += 1;
+          const value = JSON.parse(line) as CoordinatorItemLine;
+          if (!applyItemLine(made.box, value)) unread += 1;
+          // What it chose may be there before the first look.
+          else if (value.op !== "prefs") made.begun = true;
         } catch {
           unread += 1;
         }
@@ -115,7 +121,7 @@ export function createCoordinatorItems(dataDir: string, log: (line: string) => v
   const write = (id: string, of: Box, lines: readonly CoordinatorItemLine[]) => {
     if (lines.length === 0) return;
     for (const line of lines) applyItemLine(of.box, line);
-    of.begun = true;
+    if (lines.some((line) => line.op !== "prefs")) of.begun = true;
     of.unsaved.push(...lines.map((line) => JSON.stringify(line)));
     const path = pathOf(id);
     try {
@@ -147,6 +153,11 @@ export function createCoordinatorItems(dataDir: string, log: (line: string) => v
     has: (id, thread, kind, key) => hasItem(boxOf(id).box, thread, kind, key),
     carries: (id, thread, messageId) => boxOf(id).box.carried.has(`${thread}\n${messageId}`),
     find: (id, filter = {}) => findItems(boxOf(id).box, filter).map((item) => ({ ...item })),
+    prefs: (id) => structuredClone(boxOf(id).box.prefs),
+    setPrefs(id, prefs) {
+      const of = boxOf(id);
+      if (JSON.stringify(of.box.prefs) !== JSON.stringify(prefs)) write(id, of, [{ op: "prefs", prefs }]);
+    },
     begun: (id) => boxOf(id).begun,
     begin(id) {
       const of = boxOf(id);

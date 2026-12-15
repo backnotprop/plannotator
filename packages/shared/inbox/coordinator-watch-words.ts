@@ -8,6 +8,7 @@
  * sentence) is quoted by `quoted`: one line, no control or direction characters, cut, and `\` and `"` escaped, so it
  * can never close its quotes and read as the Inbox's own words. Pure: no runtime APIs.
  */
+import type { CoordinatorEvent } from "./coordinator-types";
 
 /** A batch's first line (the wake's notice line: one line, under 300 characters). */
 export const COORDINATOR_WATCH_NOTICE =
@@ -107,6 +108,13 @@ export function coordinatorReminderLine(input: { id: string; note: string | null
       : `the time you set (${input.at ? coordinatorLocalTime(input.at) : "now"}) has come.`;
   const note = flat(input.note);
   return `Reminder ${input.id}: ${what}${note ? ` Your note: ${/[.!?]$/.test(note) ? note : `${note}.`}` : ""}`;
+}
+
+const ALL_CAME: Partial<Record<CoordinatorEvent, string>> = { finished: "have finished", pr_merged: "have their PRs merged", checks_done: "have their checks done", pr_opened: "have a PR open", asked: "have asked something", answered: "have an answer", stopped: "have stopped", failed: "have failed", person_wrote: "have words from the person" };
+/** The line of a reminder for several threads, once all of them came to its event. */
+export function coordinatorGroupReminderLine(input: { id: string; note: string | null; on: CoordinatorEvent; count: number }): string {
+  const note = flat(input.note);
+  return `Reminder ${input.id}: all ${input.count} threads ${ALL_CAME[input.on] ?? "are there"}.${note ? ` Your note: ${/[.!?]$/.test(note) ? note : `${note}.`}` : ""}`;
 }
 
 /** Which notice a watch note's body takes: a reminder's body starts as only it does. */
