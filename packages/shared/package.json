@@ -207,6 +207,7 @@
     "./inbox/coordinator-batch": "./inbox/coordinator-batch.ts",
     "./inbox/coordinator-item-rows": "./inbox/coordinator-item-rows.ts",
     "./inbox/coordinator-item-words": "./inbox/coordinator-item-words.ts",
+    "./inbox/coordinator-inbox-prefs": "./inbox/coordinator-inbox-prefs.ts",
     "./inbox/coordinator-items": "./inbox/coordinator-items.ts",
     "./inbox/coordinator-view": "./inbox/coordinator-view.ts",
     "./inbox/coordinator-words": "./inbox/coordinator-words.ts",

@@ -26,6 +26,7 @@ import { createLinkedReadings } from "./inbox-coordinator-linked";
 import { createInboxCoordinators } from "./inbox-coordinators";
 import { createCoordinatorItems } from "./inbox-coordinator-items";
 import { COORDINATOR_RECONNECT_MS, COORDINATOR_SELF_GAP_MS, COORDINATOR_TURN_LOOK_MS, COORDINATOR_WATCH_GAP_MS, COORDINATOR_WATCH_MS, coordinatorSinceWords, createCoordinatorWatch } from "./inbox-coordinator-watch";
+import { coordinatorFollow } from "./inbox-coordinator-choices";
 import { createCoordinatorRemind } from "./inbox-coordinator-remind";
 
 const dirs: string[] = [];
@@ -133,6 +134,7 @@ function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"
       items,
       look: () => void (state.looks += 1),
       threads: (c) => c.managed.filter(isLiveEntry).map(threadIn),
+      followed: (c) => items.prefs(c.id).followed.map((f) => threadIn({ thread_id: f.thread, how: "adopted", from_message_id: null, added_at: iso(f.at) })),
       run: runOf,
       ownStop: (id) => state.shapes.get(id)?.run?.byCoordinator === true,
       heardAt: (id, at) => heard.at?.(id, at) ?? null,
@@ -2255,5 +2257,131 @@ describe("its own inbox", () => {
     w.coordinators.done(w.id, "msg_fern", new Date(w.state.now), "Fern");
     w.watch.check();
     expect(kinds(w)).toEqual([]);
+  });
+});
+
+describe("what it chose to hear of", () => {
+  const prefs = (w: ReturnType<typeof setup>, more: Partial<ReturnType<typeof w.items.prefs>>) => w.items.setPrefs(w.id, { ...w.items.prefs(w.id), ...more });
+  const finish = (w: ReturnType<typeof setup>, id: string, said?: string) => shape(w, id, { agent: "idle", steps: { done: 2, total: 2 }, agentAt: w.state.now, ...(said ? { said } : {}) });
+  /** Looks until a note goes, at most `max` minutes. */
+  const until = (w: ReturnType<typeof setup>, max = 12) => {
+    for (let i = 0; i < max; i++) {
+      later(w, MIN);
+      if (w.watch.check()) return i + 1;
+    }
+    return null;
+  };
+
+  test("a silenced kind and an unfollowed thread wake nothing, are kept, and are counted in the next batch, over a restart too", () => {
+    const w = setup(["msg_fern", "msg_quill", "msg_ledger"]);
+    prefs(w, { kinds: ["finished"], unfollowed: ["msg_quill"] });
+    finish(w, "msg_fern");
+    shape(w, "msg_quill", { agent: "idle", questions: [{ id: "msg_q", prompt: "Which?", at: T0 + MIN, stopped: "cannot go on" }] });
+    expect(until(w)).toBeNull();
+    const again = { ...w, ...world(w.dir) };
+    again.state.now = w.state.now;
+    for (const [id, one] of w.state.shapes) again.state.shapes.set(id, one);
+    expect(again.items.prefs(w.id).unfollowed).toEqual(["msg_quill"]);
+    const watch = again.make();
+    again.state.shapes.set("msg_ledger", { agent: "idle", agentAt: again.state.now, said: "The export works." });
+    for (let i = 0; i < 12 && again.notes.length === 0; i++) {
+      again.state.now += MIN;
+      watch.check();
+    }
+    expect(again.notes[0]).toContain("1 thread, 1 new event. 1 report.");
+    expect(again.notes[0]).toContain("Silenced by you: 1 blocked, 1 finished.");
+    expect(again.notes[0]).not.toContain("Which?");
+  });
+
+  test("a thread followed by name is heard of although its project is silenced; unfollowed, it is not", () => {
+    const w = setup(["msg_fern", "msg_quill"]);
+    const follow = coordinatorFollow({ items: w.items, where: () => undefined, now: () => w.state.now });
+    prefs(w, { projects: ["Ledger"] });
+    follow({ verb: "follow", threads: ["msg_fern"] }, w.coordinators.get(w.id)!);
+    for (const id of ["msg_fern", "msg_quill"]) shape(w, id, { agent: "idle", run: { state: "failed", since: w.state.now, cause: `npm ci failed in ${id}` } });
+    expect(until(w)).not.toBeNull();
+    expect(w.notes[0]).toContain("npm ci failed in msg_fern");
+    expect(w.notes[0]).not.toContain("npm ci failed in msg_quill");
+    follow({ verb: "unfollow", threads: ["msg_fern"] }, w.coordinators.get(w.id)!);
+    shape(w, "msg_fern", { agent: "idle", run: undefined, questions: [{ id: "msg_q", prompt: "Which?", at: w.state.now }] });
+    expect(until(w, 20)).toBeNull();
+  });
+
+  test("a snoozed thread stays quiet while its agent is only silent; something new brings it back at once, its time brings it back by itself", () => {
+    const w = setup(["msg_fern", "msg_quill"]);
+    finish(w, "msg_fern");
+    finish(w, "msg_quill");
+    expect(until(w)).not.toBeNull();
+    const last = (id: string) => Math.max(...w.items.find(w.id, { thread: id }).map((i) => i.n));
+    prefs(w, { snoozed: ["msg_fern", "msg_quill"].map((thread) => ({ thread, upto: last(thread), at: w.state.now, until: thread === "msg_quill" ? w.state.now + H : null })) });
+    shape(w, "msg_fern", { agent: "working", silent: true });
+    expect(until(w, 50)).toBeNull();
+    shape(w, "msg_fern", { agent: "idle", questions: [{ id: "msg_q", prompt: "Which?", at: w.state.now }] });
+    expect(until(w)).not.toBeNull();
+    expect(w.notes[1]).toContain('asks "Which?"');
+    expect(w.notes[1]).not.toContain("msg_quill");
+    expect(until(w)).not.toBeNull();
+    expect(w.notes[2]).toContain("1 back from snooze");
+    expect(w.notes[2]).toContain("it was finished: 2/2 steps");
+    expect(w.items.prefs(w.id).snoozed).toEqual([]);
+    expect(until(w, 20)).toBeNull();
+  });
+
+  test("a followed thread is heard of from then on: its past is no news, a takeover by the person hides nothing, its question is not the coordinator's", () => {
+    const w = setup(["msg_fern"]);
+    w.state.shapes.set("msg_far", { agent: "idle", agentAt: T0 - MIN, said: "Old news.", takenOver: true });
+    prefs(w, { followed: [{ thread: "msg_far", at: T0 }] });
+    expect(until(w)).toBeNull();
+    w.state.shapes.set("msg_far", { agent: "idle", takenOver: true, questions: [{ id: "msg_q", prompt: "Which?", at: w.state.now }] });
+    expect(until(w)).not.toBeNull();
+    expect(w.notes[0]).toContain('asks "Which?" Waits on the person; you only follow this thread.');
+    expect(w.notes[0]).not.toContain("Old news.");
+    prefs(w, { followed: [] });
+    w.watch.check();
+    expect(w.items.find(w.id, { state: "open", thread: "msg_far" })).toEqual([]);
+  });
+
+  test("its own gap decides how often batches come, also while they come full", () => {
+    const w = setup(["msg_fern", "msg_quill"]);
+    prefs(w, { every: 20 * MIN });
+    finish(w, "msg_fern");
+    expect(until(w)).not.toBeNull();
+    finish(w, "msg_quill");
+    expect(until(w, 30)).toBe(20);
+  });
+
+  test("one reminder for several threads: one finished before counts, none is told alone, a failure still is, and all come as one note with their agents' words", async () => {
+    const ids = ["msg_fern", "msg_quill", "msg_ledger"];
+    const w = setup(ids);
+    finish(w, "msg_fern", "The export works.");
+    expect(until(w)).not.toBeNull();
+    const remind = createCoordinatorRemind({ coordinators: w.coordinators, watch: () => w.watch, now: () => w.state.now });
+    await remind({ verb: "remind", threads: ids, on: "finished", note: "Cut the release" }, w.coordinators.get(w.id)!);
+    finish(w, "msg_quill", "Login is fixed.");
+    expect(until(w)).toBeNull();
+    shape(w, "msg_ledger", { agent: "idle", run: { state: "failed", since: w.state.now, cause: "npm ci failed" } });
+    expect(until(w)).not.toBeNull();
+    expect(w.notes[1]).toContain("npm ci failed");
+    expect(w.notes[1]).not.toContain("Login is fixed.");
+    shape(w, "msg_ledger", { run: undefined });
+    finish(w, "msg_ledger", "Rounding is right now.");
+    expect(until(w)).toBe(1);
+    expect(w.notes[2]).toContain("all 3 threads have finished. Your note: Cut the release.");
+    for (const said of ["The export works.", "Login is fixed.", "Rounding is right now."]) expect(w.notes[2]).toContain(said);
+    expect(w.coordinators.get(w.id)!.reminders).toBeUndefined();
+    expect(until(w, 20)).toBeNull();
+  });
+
+  test("200 reminders due at once are one short note, and the rest wait in its inbox", () => {
+    const w = setup(["msg_fern"]);
+    for (let i = 0; i < 200; i++) w.coordinators.addReminder(w.id, { kind: "at", at: iso(T0 + MIN), note: `Look at part ${i} of the migration again` }, new Date(T0));
+    expect(until(w)).toBe(1);
+    expect(w.notes[0]!.length).toBeLessThan(2_000);
+    const left = w.items.find(w.id, { state: "new", kind: "reminder" });
+    expect(w.notes[0]).toContain(`${left.length} more of your reminders are due: plannotator inbox coordinator inbox --kind reminder`);
+    expect(left.length + (w.notes[0]!.match(/^Reminder rem_/gm) ?? []).length).toBe(200);
+    expect(left.at(-1)!.detail).toContain("part 199");
+    expect(until(w, 20)).toBeNull();
+    expect(w.items.find(w.id, { state: "new", kind: "reminder" })).toHaveLength(left.length);
   });
 });

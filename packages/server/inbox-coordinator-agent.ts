@@ -40,12 +40,13 @@ import { COORDINATOR_REMIND_VERBS, isCoordinatorRemindVerb, type CoordinatorRemi
 import { COORDINATOR_ANSWER_VERBS, isCoordinatorAnswerVerb, type CoordinatorAnswerAsk } from "./inbox-coordinator-answer";
 import { cloudAgentsLine, computerAgents, coordinatorUsage, coordinatorUsageText, type ComputerLoad, type CoordinatorUsageReads } from "@plannotator/shared/inbox/coordinator-usage";
 import { actedOnItems, createCoordinatorInbox, questionOfItem, threadOfItem, type CoordinatorInboxAsk } from "./inbox-coordinator-inbox";
+import { coordinatorFollow, type CoordinatorFollowDeps } from "./inbox-coordinator-choices";
 import type { CoordinatorItemStore } from "./inbox-coordinator-items";
 import { passedUpLine, passedUpNow, type PassedUpNow } from "@plannotator/shared/inbox/coordinator-pass-up";
 
 export const INBOX_COORDINATOR_AGENT_ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", "usage", "inbox", ...COORDINATOR_RUN_VERBS, ...COORDINATOR_REMIND_VERBS, ...COORDINATOR_ANSWER_VERBS] as const;
+export const COORDINATOR_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", "usage", "inbox", "follow", "unfollow", ...COORDINATOR_RUN_VERBS, ...COORDINATOR_REMIND_VERBS, ...COORDINATOR_ANSWER_VERBS] as const;
 export type CoordinatorVerb = (typeof COORDINATOR_VERBS)[number];
 
 /** How long `usage` waits for the cloud accounts' lines. */
@@ -109,6 +110,10 @@ export interface CoordinatorAgentDeps {
   usage?: () => CoordinatorUsageReads;
   /** Its own inbox (inbox-coordinator-inbox.ts). Absent: `inbox` is refused and no id of an item is taken. */
   items?: CoordinatorItemStore;
+  /** What it follows changed: read it now. */
+  followed?: (coordinatorId: string) => void;
+  /** The computer a thread is on, for `follow` (inbox-coordinator-choices.ts). Absent: `follow` is refused. */
+  where?: CoordinatorFollowDeps["where"];
   /** This computer's load now (inbox-computer-load.ts). Absent: not read. */
   computerLoad?: () => Promise<ComputerLoad>;
   /** `usage`: one line per linked cloud account, what room it has. Absent: no line. */
@@ -190,7 +195,7 @@ const STATUS: Record<string, number> = {
   question_already_sent: 409,
 };
 
-const FIELDS = ["verb", "kind", "after", "items", "except", "handled", "thread", "threads", "key", "from", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout", "path", "item", "pick", "words", "message", "outcome", "comments", "remove", "details"];
+const FIELDS = ["verb", "kind", "after", "items", "except", "handled", "op", "every", "kinds", "thread", "threads", "key", "from", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout", "path", "item", "pick", "words", "message", "outcome", "comments", "remove", "details"];
 const THREAD_RE = /^[A-Za-z0-9_]{1,80}$/;
 const QUESTION_RE = /^([A-Za-z0-9_]{1,80})\/([A-Za-z0-9_-]{1,80})$/;
 const ITEM_RE = /^[A-Za-z0-9_]{1,80}(\/[A-Za-z0-9_-]{1,80})?$/;
@@ -247,6 +252,9 @@ interface Ask {
   items?: string[];
   except?: string[];
   handled?: boolean;
+  op?: string;
+  every?: string;
+  kinds?: string[];
   session: string;
 }
 
@@ -262,7 +270,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   const ask: Ask = { verb: body.verb as CoordinatorVerb, session };
   if (body.pass !== undefined && body.pass !== "start" && body.pass !== "done") throw bad("pass", '"start" or "done".');
   if (body.pass !== undefined) ask.pass = body.pass as "start" | "done";
-  for (const field of ["thread", "key", "from", "line", "text", "question", "why", "state", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "in", "at", "on", "quiet", "note", "reminder", "timeout", "path", "item", "words", "message", "comments", "details", "kind", "after"] as const) {
+  for (const field of ["thread", "key", "from", "line", "text", "question", "why", "state", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "in", "at", "on", "quiet", "note", "reminder", "timeout", "path", "item", "words", "message", "comments", "details", "kind", "after", "op", "every"] as const) {
     const value = body[field];
     if (value === undefined || value === null) continue;
     if (typeof value !== "string") throw bad(field, "a string.");
@@ -286,13 +294,17 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
     if (!Array.isArray(body.pick) || body.pick.length === 0 || !body.pick.every((p) => typeof p === "string" && p.trim() !== "")) throw bad("pick", "one or more choices' labels.");
     ask.pick = body.pick as string[];
   }
+  if (body.kinds !== undefined) {
+    if (!Array.isArray(body.kinds) || !body.kinds.every((k) => typeof k === "string")) throw bad("kinds", "kinds of event.");
+    ask.kinds = body.kinds as string[];
+  }
   for (const field of ["items", "except"] as const) {
     const ids = body[field];
     if (ids === undefined) continue;
     if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string" && itemNumber(id) !== null)) throw bad(field, "items' ids (i4101 …).");
     ask[field] = ids as string[];
   }
-  for (const field of ["kind", "after", "items", "except", "handled"] as const) if (ask[field] !== undefined && ask.verb !== "inbox") throw bad(field, "only coordinator inbox takes it.");
+  for (const field of ["kind", "kinds", "after", "items", "except", "handled", "op", "every"] as const) if (ask[field] !== undefined && ask.verb !== "inbox") throw bad(field, "only coordinator inbox takes it.");
   if (ask.item !== undefined && !ITEM_RE.test(ask.item)) throw bad("item", "a message's id (msg_…), or a question's (<message id>/<key>).");
   if (ask.message !== undefined && !THREAD_RE.test(ask.message)) throw bad("message", "a message's id (msg_…).");
   if (ask.verb === "answer" && ask.question !== undefined && itemNumber(ask.question) === null && !QUESTION_RE.test(ask.question)) throw bad("question", "a question's id, <message id>/<key> (show lists them).");
@@ -487,7 +499,8 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       const awayText = on?.away ? `\n${on.name} is away now; this is how it last was.` : "";
       if (!entry) {
         // `show --any`: another thread on this computer, read only.
-        if (ask.verb !== "show" || !ask.any) managedEntry(ask.thread!);
+        const follows = deps.items?.prefs(c.id).followed.some((f) => f.thread === ask.thread) === true;
+        if (ask.verb !== "show" || !(ask.any || follows)) managedEntry(ask.thread!);
         if (!deps.thread(ask.thread!)) throw new InboxError("thread_not_found", `${ask.thread} is not a thread on this computer.`);
         entry = { thread_id: ask.thread!, how: "adopted", from_message_id: null, added_at: new Date(t).toISOString() };
       }
@@ -624,8 +637,13 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       const entry = deps.coordinators.list().flatMap((c) => c.managed).find((m) => m.thread_id === threadId && isLiveEntry(m));
       return entry ? (deps.computerOf?.(entry)?.name ?? null) : null;
     },
+    session: (c) => {
+      const owner = deps.threadOwner(c.thread_id);
+      return owner?.host ? `${owner.host}:${owner.session}` : null;
+    },
     now,
   });
+  const follow = deps.items && deps.where && coordinatorFollow({ items: deps.items, where: deps.where, now });
 
   return async (req: Request, url: URL, fromDeviceDoor: boolean): Promise<Response | null> => {
     if (url.pathname !== INBOX_COORDINATOR_AGENT_ROUTE) return null;
@@ -642,6 +660,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       deps.acted?.(c.id);
       if ((isCoordinatorRunVerb(ask.verb) && !deps.run) || (isCoordinatorRemindVerb(ask.verb) && !deps.remind) || (isCoordinatorAnswerVerb(ask.verb) && !deps.answers)) throw new InboxError("validation_error", `verb: ${ask.verb} is not taken by this Inbox.`, { field: "verb" });
       // An item's id stands for its thread, or for its question.
+      if (deps.items && ask.verb === "inbox" && ask.threads) ask.threads = [...new Set(ask.threads.map((id) => threadOfItem(deps.items!, c, id)))];
       if (deps.items && ask.verb !== "inbox") {
         if (ask.thread !== undefined) ask.thread = threadOfItem(deps.items, c, ask.thread);
         if (ask.threads) ask.threads = [...new Set(ask.threads.map((id) => threadOfItem(deps.items!, c, id)))];
@@ -651,6 +670,12 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       if (ask.verb === "inbox") {
         if (!inbox) throw new InboxError("validation_error", "verb: inbox is not taken by this Inbox.", { field: "verb" });
         return Response.json(inbox(ask as CoordinatorInboxAsk, c));
+      }
+      if (ask.verb === "follow" || ask.verb === "unfollow") {
+        if (!follow) throw new InboxError("validation_error", `verb: ${ask.verb} is not taken by this Inbox.`, { field: "verb" });
+        const said = follow(ask, c);
+        deps.followed?.(c.id);
+        return Response.json(said);
       }
       if (deps.linked && LINKED_READS.has(ask.verb) && c.managed.some((m) => m.machine && isLiveEntry(m))) await Promise.race([deps.linked(c.id), new Promise((done) => setTimeout(done, LINKED_READ_WAIT_MS))]);
       const result = isCoordinatorRunVerb(ask.verb)
