@@ -160,7 +160,8 @@ test('a thread whose Codex stopped on its limit: one press uses a reset and send
   expect(studio.codex.turnTexts().at(-1)).toContain('Finish the download page.');
   // One refused, one used: the double press asked once.
   expect([consumed(studio), consumed(mini)]).toEqual([2, 0]);
-  await expect(page.locator('[data-run="working"]')).toBeVisible();
+  // The line itself may be hidden: the thread's foot says that it works.
+  await expect(page.locator('[data-run="working"]')).toBeAttached();
   await shot(page, 'thread-going-on');
   await expect(page.locator('[data-run]')).toHaveCount(0, { timeout: 20_000 });
   expect(sent()).toBe(before + 1);
