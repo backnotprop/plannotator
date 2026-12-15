@@ -264,7 +264,11 @@ describe("the person's shared Claude supervisor survives our calls", () => {
   });
 });
 
-test("a session --bg started but the supervisor never lists is stopped and removed before the failure (Try again makes no second one)", async () => {
+test.each([
+  { style: "plain", listed: false, stdout: "backgrounded · 4f1c9a2e · Smoke\n" },
+  { style: "colored", listed: false, stdout: "backgrounded · \x1b[36m4f1c9a2e\x1b[39m · Smoke\x1b[2m (idle — send a prompt to start)\x1b[22m\n" },
+  { style: "colored", listed: true, stdout: "backgrounded · \x1b[36m4f1c9a2e\x1b[39m · Smoke\x1b[2m (idle — send a prompt to start)\x1b[22m\n" },
+])("tracks sessions after $style launch output (listed: $listed)", async ({ listed, stdout }) => {
   const calls: string[] = [];
   const env = (stdout: string): AgentEnvironment => ({
     platform: "darwin",
@@ -276,8 +280,16 @@ test("a session --bg started but the supervisor never lists is stopped and remov
       return { exitCode: 0, timedOut: false, stdout, stderr: "" };
     },
   });
-  const host = createClaudeHost({ environment: async () => env("[]") });
-  const result = await host.start({ folder: "/p", shownFolder: "~/p", name: "Smoke", settingsPath: "/s.json", mode: "auto", allowBypass: false, environment: env("backgrounded · 4f1c9a2e · Smoke\n") });
+  const sessionId = "4f1c9a2e-0000-0000-0000-000000000000";
+  const sessions = listed ? [{ id: "4f1c9a2e", sessionId, status: "idle", state: "running" }] : [];
+  const host = createClaudeHost({ environment: async () => env(JSON.stringify(sessions)) });
+  const result = await host.start({ folder: "/p", shownFolder: "~/p", name: "Smoke", settingsPath: "/s.json", mode: "auto", allowBypass: false, environment: env(stdout) });
+  if (listed) {
+    expect(result).toMatchObject({ ok: true, session: sessionId, short: "4f1c9a2e" });
+    expect(calls).toHaveLength(2);
+    return;
+  }
+  // Clean up before offering Try again, which would otherwise start a second session.
   expect(result.ok).toBe(false);
   expect(calls.slice(-2)).toEqual(["stop 4f1c9a2e", "rm 4f1c9a2e"]);
 });

@@ -554,16 +554,16 @@ test.skipIf(!hasDom)('⌘⇧X on an HTML file tucks and shows the toolbar; on ma
   expect(bar()).toBeNull();
 });
 
-test.skipIf(!hasDom)('⋯ holds Download and the other version (the changed chip offers it too); the tucked handle carries an amber dot', async () => {
+test.skipIf(!hasDom)('only the saved copy gets a notice, the dated choices live in Versions or ⋯', async () => {
   stubViews();
   // Its own id: the stubbed view route answers the unchanged notes.md, whose record would win.
   const changed = { ...notes, id: 'att_01K7ZZZZZZZZZZZZZZZZZZZZZZ', changed_since_sent: true };
   const harness = harnessOf();
   await render(<Pane start={changed} harness={harness} steps={attachmentSequence([message(M1, '2026-10-10T10:42:00.000Z')], [changed])} />);
-  const chip = host!.querySelector<HTMLElement>('[data-full-view-changed]')!;
-  expect(chip.querySelector('.ib-fvver-t')!.textContent).toBe('Changed since sent');
-  expect(chip.querySelector('button')!.textContent).toBe('View sent version');
-  expect(await tooltipOf(chip)).toMatch(/^Viewing the current file \(edited [^)]*\)\. Claude Code sent an earlier version at /);
+  expect(host!.querySelector('[data-full-view-changed]')).toBeNull();
+  await click(hideButton());
+  expect(handle().querySelector('.ib-fvhandle-dot')).toBeNull();
+  await click(handle());
 
   const more = host!.querySelector<HTMLButtonElement>('[data-full-view-more]')!;
   expect(more.getAttribute('aria-label')).toBe('More: download, versions');
@@ -571,25 +571,45 @@ test.skipIf(!hasDom)('⋯ holds Download and the other version (the changed chip
   const menu = document.querySelector<HTMLElement>(`[data-full-view-menu="${changed.id}"]`)!;
   expect(menu).not.toBeNull();
   expect(menu.querySelector<HTMLAnchorElement>('[data-attachment-download]')!.getAttribute('href')).toContain(changed.id);
+  expect(menu.querySelector('[aria-current]')!.textContent).toMatch(/Current file · edited .+ · 1 comment/);
+  expect(menu.querySelector('[data-full-view-version]')!.textContent).toMatch(/Sent by Claude Code · .+/);
   await click(menu.querySelector<HTMLElement>('[data-full-view-version]'));
   expect(harness.versions).toEqual(['sent']);
 
-  // The changed chip is a fact about the file: it stays when the toolbar tucks, and the handle says so.
+  await rerender(<Pane start={changed} harness={harness} version="sent" records={[{ ...RECORD, version: changed.sent_sha256 }]} />);
+  const chip = host!.querySelector<HTMLElement>('[data-full-view-changed]')!;
+  expect(chip.querySelector('.ib-fvver-t')!.textContent).toBe('Showing the sent version');
+  expect(chip.querySelector('button')!.textContent).toBe('View current file');
+  expect(await tooltipOf(chip)).toMatch(/^Viewing the version Claude Code sent at /);
+
   await click(hideButton());
   expect(host!.querySelector('[data-full-view-changed]')).not.toBeNull();
   expect(handle().querySelector('.ib-fvhandle-dot')).not.toBeNull();
   expect(handle().getAttribute('aria-label')).toBe('Show tools, 1 comment, file changed since sent');
 
-  // Beside the thread the changed line, not the chip.
-  await rerender(<Pane start={changed} harness={harnessOf()} startFull={false} />);
+  // The wide pane offers the same choices, including comments on the other copy.
+  await rerender(<Pane start={changed} harness={harness} startFull={false} records={[{ ...RECORD, version: changed.sent_sha256 }]} />);
   expect(host!.querySelector('[data-full-view-changed]')).toBeNull();
-  expect(host!.querySelector('[data-changed-line]')).not.toBeNull();
+  expect(host!.querySelector('[data-changed-line]')).toBeNull();
+  await click(host!.querySelector<HTMLElement>('[data-versions]'));
+  const saved = document.querySelector<HTMLElement>('[data-full-view-version]')!;
+  expect(saved.textContent).toContain('1 comment');
+  await click(saved);
+  expect(harness.versions).toEqual(['sent', 'sent']);
   // The header's Download is an icon: no word, named by its aria-label, which says which version it gives.
   const headerDownload = host!.querySelector<HTMLAnchorElement>('.ib-vhead [data-attachment-download]')!;
   expect(headerDownload.textContent).toBe('');
   expect(headerDownload.getAttribute('aria-label')).toBe(`Download ${changed.name}`);
   await rerender(<Pane start={changed} harness={harnessOf()} startFull={false} version="sent" />);
+  expect(host!.querySelector('[data-changed-line] button')!.textContent).toBe('View current file');
   expect(host!.querySelector('.ib-vhead [data-attachment-download]')!.getAttribute('aria-label')).toBe(`Download ${changed.name} (the version it sent)`);
+});
+
+test.skipIf(!hasDom)('a missing file still explains the fallback and offers no broken version link', async () => {
+  const gone = { ...shot, current: null, unavailable: { code: 'attachment_missing' as const, message: 'Gone.' } };
+  await render(<Pane start={gone} harness={harnessOf()} startFull={false} />);
+  expect(host!.querySelector('[data-changed-line]')!.textContent).toContain('Gone.');
+  expect(host!.querySelector('[data-changed-line] button, [data-versions]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('N/M opens the file peek under the toolbar; a pick steps there and full screen stays', async () => {
