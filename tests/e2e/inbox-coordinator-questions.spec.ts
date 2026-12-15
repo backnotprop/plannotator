@@ -18,7 +18,7 @@
  */
 import { devices, expect, test, type Browser, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
@@ -183,6 +183,8 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
     .poll(async () => (await read<{ machines: { id: string; marks?: string[] }[] }>(studio, '/api/inbox/machines')).machines.find((m) => m.id === laptop.id)?.marks?.includes('coordinators') ?? false, { timeout: 30_000 })
     .toBe(true);
   folder = scratchProject(join(laptop.root, 'src'), 'harbor');
+  // The person trusted this folder for Claude Code once.
+  writeFileSync(join(laptop.root, '.claude.json'), JSON.stringify({ projects: { [realpathSync(folder)]: { hasTrustDialogAccepted: true } } }));
   fresh = async () => {
     const wide = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
     const small = await browser.newContext({ ...devices['iPhone 13'], defaultBrowserType: undefined, colorScheme: 'light' } as never);

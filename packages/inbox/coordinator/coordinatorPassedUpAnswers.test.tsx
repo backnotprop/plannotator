@@ -252,3 +252,20 @@ test.skipIf(!hasDom)('a question the coordinator did not bring up is not counted
   expect(w.count()).toBe('Only questions, 1 open');
   expect(card()!.textContent).toContain('Allow once');
 });
+
+test.skipIf(!hasDom)("a pick sent from another device folds the card here, though this window's copy went stale and the Send left the revision as it was", async () => {
+  const w = await world(1, { chatAsks: false });
+  await w.open();
+  await w.pick(0, 0);
+  await until(() => w.state(0).state === 'picked');
+  await settle(60);
+  const { staleThreads } = await import('../data/queries/thread');
+  const q = w.state(0);
+  w.store.sendReply(w.asked[0]!.id, { idempotency_key: 'elsewhere', words: '', questions: [{ key: q.key, revision: q.revision }] });
+  expect(w.state(0)).toMatchObject({ state: 'sent', revision: q.revision });
+  await act(async () => staleThreads(w.client));
+  await until(() => w.count() === null && !w.card(0));
+  expect(w.count()).toBeNull();
+  expect(w.card(0)).toBeNull();
+  expect(document.querySelector('[data-co-passed-up-fold] b')?.textContent).toBe('Yes');
+});

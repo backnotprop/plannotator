@@ -260,15 +260,15 @@ test('a phone: the same menu as a sheet', async () => {
   expect(errors).toEqual([]);
 });
 
-test('the coordinator can quiet a worker after a switch and its pending question stays answerable in place', async () => {
-  const { thread_id: worker } = await tool({
+test('the coordinator can quiet a worker after a switch and the question it brought up stays answerable in place', async () => {
+  const { thread_id: worker, message_id: asked } = await tool({
     thread: 'Build number', agent_host: 'pi', agent_session: 'ses-pi-docs',
     body: 'Both builds are signed.\n\n:::question\nWhich build should we publish?\n\n- [ ] Build 41\n- [ ] Build 42\n:::',
   });
-  for (const verb of ['adopt', 'quiet']) {
+  for (const ask of [{ verb: 'adopt', thread: worker }, { verb: 'pass-up', item: asked }, { verb: 'quiet', thread: worker }]) {
     const result = await fetch(`http://127.0.0.1:${port}/api/inbox/coordinator`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ verb, thread: worker, by: { host: 'pi', session: PI } }),
+      body: JSON.stringify({ ...ask, by: { host: 'pi', session: PI } }),
     });
     expect(result.status, await result.text()).toBe(200);
   }

@@ -44,7 +44,10 @@ function useWorkerThread(item: PassedUpItem, lastAt: string | null) {
   const now = thread && item.now ? passedUpNow(item, thread) : null;
   const parts = item.kind === 'question' ? questionParts(item.id) : null;
   const q = parts ? thread?.messages.find((m) => m.id === parts.message)?.questions?.find((x) => x.key === parts.key) : undefined;
-  const behind = item.now ? !!now && (q && item.now.revision !== undefined ? q.revision < item.now.revision : now.state !== item.now.state) : first.current !== moved;
+  // A Send leaves the revision a pick made, so the state is compared too; a copy newer than what was said is left alone.
+  const behind = item.now
+    ? !!now && (q && item.now.revision !== undefined && q.revision !== item.now.revision ? q.revision < item.now.revision : now.state !== item.now.state)
+    : first.current !== moved;
   useEffect(() => {
     first.current = moved;
     if (!behind) return;
