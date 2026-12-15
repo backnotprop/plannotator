@@ -127,7 +127,7 @@ import { forgetLateCopy, forgetUnlessLate, gaveUp, landedRecord, lateKeysOf, rep
 import { outboxLine } from '../machines';
 import { noteOpenIn, pendingReply, previewPicks, replyTiles } from '../thread/pendingReply';
 import { useSendsDrawn } from '../data/actions/sendDraw';
-import { SendStrip } from '../thread/SendStrip';
+import { SendStatus, SendStrip } from '../thread/SendStrip';
 import { pickComposerMode } from '../fullScreenComposer';
 import { ReuseContext, sourceOf, type ReuseApi } from '../reuse';
 import { attachedAnnouncement, pastedSignature, useFileDrop } from '../compose/ComposeFiles';
@@ -3317,7 +3317,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
         if (written?.handoff && !answer.replayed) handedReply = written;
         if (last) {
           sentRead = answer.thread_read ?? null;
-          if (answer.held) { held = true; drawing.held(answer.held); } else if (written) drawing.written(written.id);
+          if (answer.held) { held = true; drawing.held(answer.held); announce(outboxLine(answer.held, machine)?.text ?? ''); } else if (written) drawing.written(written.id);
         }
         uploadsWent(request.input.uploads ?? []);
         went += 1;
@@ -5052,7 +5052,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
                     ))}
                   </ul>
                 )}
-                {preview && <span className="ib-send-status">{held ? outboxLine(held, machine)?.text : preview.listed ? null : 'Sending…'}</span>}
+                {preview && <SendStatus held={held} machine={machine} listed={!!preview.listed} />}
                 {message === feed.at(-1) && runInMessage && !runInCard && runLineEl}{message === feed.at(-1) && !shownRun && launched && message.author.kind === 'agent' && <RunLineAfter coordinatorChat={coordinatorChat} launchId={launched.id} agent={launched.agent} machine={machine?.id ?? null} reply={message.id} />}
                 {message === last && !shownRun && (delivered || inboxTagsOnly(last, askedBy(last))) && tagLines.length > 0 && (
                   // Lines (approval "inbox-tag-agents"): the owner first (none when only its tags get it), then each tagged session.
