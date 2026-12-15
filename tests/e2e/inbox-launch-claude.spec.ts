@@ -847,7 +847,7 @@ test('a turn that ends in an API error: one note with Claude Code\'s own words, 
   }
 });
 
-test("a turn that stopped on the plan's usage limit: where a reset is used, above Try again", async () => {
+test("a turn that stopped on the plan's usage limit: where a reset is used, beside Try again", async () => {
   const { page, fake } = world;
   fake.configure({ startDelayMs: 0, hold: false, workMs: 300, apiError: { error: 'rate_limit', text: "You've hit your session limit · resets 7:27pm" } });
   try {
