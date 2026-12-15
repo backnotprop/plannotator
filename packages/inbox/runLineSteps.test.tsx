@@ -25,11 +25,17 @@ const run = { state: 'working', launch_id: LAUNCH, agent: 'claude-code', project
 const step = (n: number, label: string, extra: Partial<InboxRunStep> = {}): InboxRunStep => ({ n, label, at: T0 + n * 1000, ...extra });
 const turn = (steps: InboxRunStep[], extra: Partial<InboxRunSteps> = {}): InboxRunSteps => ({ launch_id: LAUNCH, turn_at: T0, count: steps.at(-1)?.n ?? 0, steps, heard_at: steps.at(-1)?.at ?? T0, ...extra });
 
+const originalFetch = globalThis.fetch;
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 beforeEach(() => {
   if (!hasDom) return;
   setSystemTime(new Date(T0 + 10_000));
+  // Base UI measures the trigger against the viewport, both zero-sized in happy-dom.
+  Object.defineProperties(document.documentElement, {
+    clientWidth: { configurable: true, value: 800 },
+    clientHeight: { configurable: true, value: 600 },
+  });
   // A first read finds nothing held: the frames below are what the window has.
   globalThis.fetch = (async () => new Response(JSON.stringify({ steps: null }), { headers: { 'Content-Type': 'application/json' } })) as unknown as typeof fetch;
 });
@@ -37,6 +43,9 @@ afterEach(() => {
   if (!hasDom) return;
   act(() => root?.unmount());
   host?.remove();
+  globalThis.fetch = originalFetch;
+  Reflect.deleteProperty(document.documentElement, 'clientWidth');
+  Reflect.deleteProperty(document.documentElement, 'clientHeight');
   root = null;
   host = null;
   runSteps.clear();
@@ -101,6 +110,7 @@ test.skipIf(!hasDom)('a silent turn (the Inbox’s rule, inbox-run-line.ts): the
 
 /** A real press: Base UI's Popover opens and closes on the pointer and the click together. */
 async function press(target: Element) {
+  if (target instanceof HTMLButtonElement) target.getBoundingClientRect = () => new DOMRect(50, 50, 120, 24);
   await act(async () => {
     target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
     target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
@@ -133,6 +143,26 @@ test.skipIf(!hasDom)('pressing the lines opens every step held in a popover on t
   expect(pop()).not.toBeNull();
   await escape();
   expect(pop()).toBeNull();
+});
+
+test.skipIf(!hasDom)('when the reel scrolls out of view the list closes without refocusing it, and one press reopens it', async () => {
+  const el = render(<RunLine run={run} canOpen={false} onChanged={() => {}} />);
+  frame(turn([step(1, 'Read a.ts')]));
+  const reel = el.querySelector<HTMLButtonElement>('[data-run-steps-reel]')!;
+  await press(reel);
+  const scrollTo = (top: number) => act(async () => {
+    reel.getBoundingClientRect = () => new DOMRect(50, top, 120, 24);
+    window.dispatchEvent(new Event('scroll'));
+  });
+  pop()!.focus();
+  await scrollTo(-12);
+  expect(pop()).not.toBeNull();
+  await scrollTo(-30);
+  expect(reel.getAttribute('aria-expanded')).toBe('false');
+  expect(pop()).toBeNull();
+  expect(document.activeElement).not.toBe(reel);
+  await press(reel);
+  expect(pop()).not.toBeNull();
 });
 
 test.skipIf(!hasDom)('over: no reel on the line; under the reply, how long it worked and how many steps, opening the same list in place; the line, Escape or a press outside closes it', async () => {
