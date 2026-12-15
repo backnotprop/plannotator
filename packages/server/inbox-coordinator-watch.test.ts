@@ -61,7 +61,7 @@ const timeless = (r: NonNullable<Shape["run"]>) => (r.state === "stopped" && !r.
 
 function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"))) {
   if (!dirs.includes(dir)) dirs.push(dir);
-  const state = { on: true, now: T0, chatLive: true, chatEnded: false, shapes: new Map<string, Shape>(), noteFails: false as boolean | "throw", chat: [] as { id: string; by: "person" | "agent"; ack?: boolean; at?: number; note?: boolean; /** An agent's question this person's reply answered. */ answeredBy?: string; /** The Inbox's own note in the person's name (a check, a reminder). */ watch?: boolean }[], looks: 0, chatRun: null as Shape["run"] | null, wakePending: false, notRunningMoved: 0, launched: true };
+  const state = { on: true, now: T0, chatLive: true, chatEnded: false, shapes: new Map<string, Shape>(), noteFails: false as boolean | "throw", chat: [] as { id: string; by: "person" | "agent"; ack?: boolean; at?: number; note?: boolean; /** An agent's question this person's reply answered. */ answeredBy?: string; body?: string; /** The Inbox's own note in the person's name (a check, a reminder). */ watch?: boolean }[], looks: 0, chatRun: null as Shape["run"] | null, wakePending: false, notRunningMoved: 0, launched: true };
   const notes: string[] = [];
   const logs: string[] = [];
   /** The times a digest's "since" named. */
@@ -125,7 +125,7 @@ function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"
       owner: (id) => (id === "msg_chat" ? { host: "claude-code", session: "ses_coord" } : null),
       chatLive: () => state.chatLive,
       chatEnded: () => state.chatEnded,
-      chat: () => ({ thread: { thread_id: "msg_chat", messages: state.chat.map((m, i) => ({ id: m.id, thread_id: "msg_chat", seq: i + 1, author: m.by === "person" ? { kind: "person" } : { kind: "agent", session: "ses_coord" }, body: "…", created_at: iso(m.at ?? T0), ...(m.ack ? { ack_of: "msg_x" } : {}), ...(m.note ? { launch_note: true } : {}), ...(m.answeredBy ? { questions: [{ message_id: m.id, key: "q1", sent_reply_id: m.answeredBy }] } : {}), ...(m.watch ? { coordinator_note: { coordinator: "coo_x", name: "Desk", host: "claude-code", kind: "watch" } } : {}) })) } as unknown as InboxThread, session: "ses_coord", summary: null, activity: [] }),
+      chat: () => ({ thread: { thread_id: "msg_chat", messages: state.chat.map((m, i) => ({ id: m.id, thread_id: "msg_chat", seq: i + 1, author: m.by === "person" ? { kind: "person" } : { kind: "agent", session: "ses_coord" }, body: m.body ?? "…", created_at: iso(m.at ?? T0), ...(m.ack ? { ack_of: "msg_x" } : {}), ...(m.note ? { launch_note: true } : {}), ...(m.answeredBy ? { questions: [{ message_id: m.id, key: "q1", sent_reply_id: m.answeredBy }] } : {}), ...(m.watch ? { coordinator_note: { coordinator: "coo_x", name: "Desk", host: "claude-code", kind: "watch" } } : {}) })) } as unknown as InboxThread, session: "ses_coord", summary: null, activity: [] }),
       personWroteAt: () => Math.max(...state.chat.filter((m) => m.by === "person" && !m.ack && !m.watch).map((m) => m.at ?? T0), Number.NEGATIVE_INFINITY),
       note: (_c, _to, body) => {
         if (state.noteFails === "throw") throw new Error("project_not_found");
@@ -1781,16 +1781,25 @@ describe("the person's asks (the person, 2026-12-15: it should know, and get rem
     expect(asksLine(w.notes[1])).not.toMatch(/msg_req\b(?!2)/);
   });
 
-  test("a message an ask points at, the Inbox's own notes, a 👍 and a reply that answered a question make no check and are never named", () => {
+  test("a message an ask points at, the Inbox's own notes, a 👍 and a card's answers make no check and are never named", () => {
     const w = setup([]);
     const at = w.state.now;
-    w.state.chat.push({ id: "msg_req", by: "person", at }, { id: "msg_ack", by: "person", ack: true, at }, { id: "msg_check", by: "person", watch: true, at }, { id: "msg_answer", by: "person", at }, { id: "msg_q", by: "agent", answeredBy: "msg_answer", at: at - MIN });
+    w.state.chat.push({ id: "msg_req", by: "person", at }, { id: "msg_ack", by: "person", ack: true, at }, { id: "msg_check", by: "person", watch: true, at }, { id: "msg_answer", by: "person", at, body: "Answered 1 question.\n\n## Answers to your questions\n\n1. Which region?\n   eu-west-1" }, { id: "msg_q", by: "agent", answeredBy: "msg_answer", at: at - MIN });
     ask(w, "req", "msg_req", "complete");
     later(w, 10 * MIN);
     expect(w.watch.check()).toBe(0);
     later(w, 30 * MIN);
     expect(w.watch.check()).toBe(0);
     expect(w.notes).toEqual([]);
+  });
+
+  test("a new request typed beside a card's answers is named", () => {
+    const w = setup([]);
+    const at = w.state.now;
+    w.state.chat.push({ id: "msg_q", by: "agent", answeredBy: "msg_both", at: at - MIN }, { id: "msg_both", by: "person", at, body: "Answered 1 question.\n\nAlso update the footer year.\n\n## Answers to your questions\n\n1. Which region?\n   eu-west-1" });
+    later(w, 6 * MIN);
+    expect(w.watch.check()).toBe(1);
+    expect(asksLine(w.notes[0])).toContain("msg_both");
   });
 
   test("asks still open or in progress ride a check with their count and the oldest's age, and never make one go by themselves", () => {

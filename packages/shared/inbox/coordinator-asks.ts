@@ -1,5 +1,7 @@
 import type { InboxMessageWire } from "@plannotator/core/inbox-types";
+import { replyWords } from "@plannotator/core/inbox-folding";
 import { isInboxPersonSend } from "@plannotator/core/inbox-last-sent";
+import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import type { InboxCoordinatorAsk } from "./coordinator-types";
 import { cleanLine, COORDINATOR_CAPS } from "./coordinator-fields";
 
@@ -34,12 +36,21 @@ type AskMessage = Pick<InboxMessageWire, "id" | "created_at" | "questions"> & Pa
 
 /**
  * The person's own words in the chat: a send of theirs (`isInboxPersonSend`: never the Inbox's notices, the watch's
- * checks and reminders, a routine's run, a 👍 or an action item's report), and not the reply that answered a
- * question or a permission card, whose words belong to that card.
+ * checks and reminders, a routine's run, a 👍 or an action item's report), and not an answer: a permission card's, a
+ * reply its agent marked as the answer to its question, or a card's answers sent with no words beside them. Words
+ * typed beside a card's answers count: they may ask for something more.
  */
 export function isCoordinatorPersonWords(messages: readonly AskMessage[], message: AskMessage): boolean {
   if (!isInboxPersonSend(message)) return false;
-  return !messages.some((other) => other.questions?.some((question) => question.sent_reply_id === message.id));
+  for (const other of messages) {
+    for (const question of other.questions ?? []) {
+      if (question.answered_in_reply?.reply_id === message.id) return false;
+      if (question.sent_reply_id !== message.id) continue;
+      if (other.author.kind === "agent" && isInboxPermissionSession(other.author.session)) return false;
+      if (!replyWords(message.body).trim()) return false;
+    }
+  }
+  return true;
 }
 
 /** What a check says of the chat's asks (coordinator-watch-words.ts `coordinatorAsksLine`). */
