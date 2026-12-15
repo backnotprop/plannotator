@@ -162,7 +162,7 @@ async function startWorld(views: boolean, names: readonly string[] = NAMES): Pro
     const [other] = writePictures(join(project, 'earlier'), ['other-001.png']);
     const first = await agent.send({ project_path: project, subject: 'Harbor shoot', body: 'The first take.', attachments: [other!] });
     const paths = writePictures(join(project, 'shots'), names);
-    const sent = await agent.send({ project_path: project, thread: first.thread_id as string, body: ['Let me know if any of these look good.', '', '```html', galleryPage(names), '```'].join('\n'), attachments: paths });
+    const sent = await agent.send({ project_path: project, reply_to: first.message_id as string, body: ['Let me know if any of these look good.', '', '```html', galleryPage(names), '```'].join('\n'), attachments: paths });
     return { url: started.stdout.trim(), agent, thread: sent.thread_id as string, gallery: sent.message_id as string, close: async () => (await agent.close().catch(() => {}), await removeInboxScratch(scratch)) };
   } catch (error) {
     await removeInboxScratch(scratch);
@@ -282,6 +282,8 @@ test('an attached HTML page in the file pane draws its message’s pictures and 
     await page.goto(`${started.stdout.trim()}#thread=${sent.thread_id}&file=${html.id}`);
     const frame = page.frameLocator('[data-attachment-pane] iframe').first();
     await expect(frame.locator('#count')).toHaveText('0 picked');
+    await page.waitForTimeout(3000);
+    console.log('PANE', JSON.stringify(await frame.locator('body').evaluate(() => ({ api: typeof (window as unknown as { plannotator?: unknown }).plannotator, guard: typeof (window as unknown as { __plannotatorLinkGuard?: unknown }).__plannotatorLinkGuard, srcs: [...document.querySelectorAll('img')].map((i) => i.getAttribute('src')!.slice(0, 40)), head: document.head.innerHTML.slice(0, 300) }))));
     await expect.poll(() => frame.locator('.grid img').evaluateAll((imgs) => imgs.filter((i) => (i as HTMLImageElement).src.startsWith('blob:') && (i as HTMLImageElement).naturalWidth > 0).length), { timeout: 30_000 }).toBe(names.length);
     await frame.getByLabel('Pick 2').click();
     await frame.getByLabel('Pick 5').click();
