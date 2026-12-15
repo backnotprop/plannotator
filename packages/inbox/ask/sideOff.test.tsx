@@ -176,6 +176,15 @@ test.skipIf(!hasDom)('a thread that can ask: Side as today, enabled, "Side chat 
   expect(document.querySelectorAll('[data-chat-window]')).toHaveLength(1);
 });
 
+// One field missing must never take the whole window down (full run 49466608221: a phone opening a guided review).
+test.skipIf(!hasDom)('an Ask answer that does not say whose agent it is: the window stays, with Side', async () => {
+  globalThis.fetch = (async () => Response.json({ conversation: null, running: null, can_ask: true })) as unknown as typeof fetch;
+  await mount(<MessageWithAsk author={CLAUDE} />);
+  await select(WORDS);
+  expect(document.body.textContent).toContain(WORDS);
+  expect(side()).not.toBeNull();
+});
+
 test.skipIf(!hasDom)('a phone: no Side, with a reason or without', async () => {
   serve({ can_ask: false, ask_reason: 'session_ended' });
   await mount(<MessageWithAsk author={CLAUDE} phone />);

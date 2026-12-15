@@ -14,6 +14,9 @@
  *     Rename coordinator… in its chat's "…" names it on Laptop, shown in Studio's sidebar, header and reply box at once.
  *  4. Ended on Laptop: the workers are rows again by themselves (the change reaches it with no reload).
  *
+ *  5. Both directions at once, desktop and phone: only agents with personal work remain in the sidebar. Check
+ *     alignment, folds, waiting count, an open agent filter, New message, releasing and stopping.
+ *
  * Pictures: whole-window shots at 1440×900, light and dark, in PLANNOTATOR_COORDINATOR_LINKED_SHOTS or
  * .local/test-results/coordinator-linked/. Made-up projects and people only. Build the binary first (see inbox.spec.ts).
  */
@@ -25,6 +28,7 @@ import { join, resolve } from 'node:path';
 import { scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
+import { INBOX_BRIDGE_POLL_PATH, inboxBlockedField } from '../../packages/shared/inbox/connection';
 import { markTourDecided } from '../helpers/tour-decided';
 
 import { backToCoordinator } from './coordinator-back';
@@ -398,5 +402,128 @@ test('Back restores a Studio chat on Laptop too', async () => {
     await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, studio);
   } finally {
     await reverse.close();
+  }
+});
+
+/** A live bridge session, so the sidebar and New message both have a real agent to list. */
+async function poll(machine: Machine, project_path: string, session: string, blocked: boolean, signal: AbortSignal) {
+  const { token } = JSON.parse(readFileSync(join(machine.dataDir, 'inbox', 'inbox.json'), 'utf8'));
+  const body = JSON.stringify({ host: 'claude-code', session, project_path, busy: blocked, waitMs: 1000, ...inboxBlockedField(blocked ? 'permission' : null, Date.now()) });
+  while (!signal.aborted) {
+    const res = await fetch(`${base(machine)}${INBOX_BRIDGE_POLL_PATH}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body, signal,
+    }).catch(() => null);
+    if (!res?.ok) break;
+    await res.text().catch(() => {});
+  }
+}
+
+async function checkAlignment(on: Page) {
+  const edges = await on.evaluate(() => {
+    const left = (row: Element, selector: string) => row.querySelector(selector)!.getBoundingClientRect().left;
+    const project = document.querySelector('[data-coordinator-nav]')!;
+    const icon = left(project, '.ib-co-face');
+    const name = left(project, '.ib-co-navname');
+    return [...document.querySelectorAll('[data-sidebar-agent]')].map((row) => [
+      left(row, '.am-btn .am') - icon, left(row, '.ib-name') - name,
+    ]);
+  });
+  expect(edges.length).toBeGreaterThan(0);
+  for (const [icon, name] of edges) {
+    expect(Math.abs(icon)).toBeLessThan(1);
+    expect(Math.abs(name)).toBeLessThan(1);
+  }
+}
+
+test('Sidebar agents on both computers and phone follow adoption, release and stop without losing a personal thread', async ({ browser }) => {
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: 'light' });
+  const desktop = await context.newPage();
+  const small = await phone.newPage();
+  const stop = new AbortController();
+  const polls: Promise<void>[] = [];
+  const views = [desktop, small];
+  const agent = (on: Page, session: string) => on.locator(`[data-sidebar-agent="${session}"]`);
+  const heading = (on: Page) => on.locator('[data-sidebar-section="agents"]');
+  try {
+    const teams = [];
+    for (const m of [studio, laptop]) {
+      const project = scratchProject(join(m.root, 'src'), m === studio ? 'orchard' : 'coast');
+      const lead = `lead-${m.name}`, worker = `worker-${m.name}`, shared = `shared-${m.name}`;
+      const post = (session: string, title: string) => say(session, title, title, undefined, m, project);
+      const root = await post(lead, m === studio ? 'Website launch' : 'Desktop release');
+      const task = await post(worker, m === studio ? 'Check redirects' : 'Test installer');
+      const personal = await post(shared, m === studio ? 'Design review' : 'Docs updates');
+      const second = await post(shared, m === studio ? 'Update links' : 'Check examples');
+      polls.push(poll(m, project, worker, true, stop.signal), poll(m, project, shared, false, stop.signal));
+      const id = (await pressOn('/api/inbox/coordinators', { thread_id: root }, m)).coordinator.id;
+      const change = async (verb: 'adopt' | 'release', thread: string) => {
+        const res = await fetch(`${base(m)}/api/inbox/coordinator`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: { host: 'claude-code', session: lead }, verb, thread }) });
+        expect(res.status, await res.text()).toBe(200);
+      };
+      teams.push({ m, worker, shared, id, task, personal, second, change });
+    }
+    await desktop.goto(studio.url);
+    await small.goto(laptop.url);
+    await small.locator('[data-sidebar="trigger"]').first().tap();
+    for (const on of views) {
+      await expect(heading(on)).toBeVisible();
+      if (await heading(on).getAttribute('aria-expanded') === 'false') await heading(on).click();
+      for (const team of teams) {
+        await expect(agent(on, team.worker)).toBeVisible({ timeout: 30_000 });
+        await expect(agent(on, team.shared)).toBeVisible();
+      }
+    }
+    await desktop.locator('[data-tidy-menu]').click();
+    await desktop.locator('[data-tidy-menu-popup] [data-agent-status-option]').click();
+    await desktop.keyboard.press('Escape');
+    await expect(heading(desktop).locator('.ib-n')).toContainText('2');
+    const filtered = await context.newPage();
+    await filtered.goto(`${studio.url}#agent=${teams[1].worker}`);
+    const target = filtered.locator(`.ib-lbody [data-thread-id="${teams[1].task}"]`);
+    await expect(target).toBeVisible();
+    for (const team of teams) {
+      await team.change('adopt', team.task);
+      await team.change('adopt', team.second);
+      for (const thread of [team.task, team.second]) await expect(desktop.locator(`.ib-lbody [data-thread-id="${thread}"]`)).toHaveCount(0);
+      await expect(desktop.locator(`.ib-lbody [data-thread-id="${team.personal}"]`)).toBeVisible();
+    }
+    for (const on of views) {
+      await expect(on.locator('[data-coordinator-nav]')).toHaveCount(2);
+      for (const team of teams) await expect(agent(on, team.worker)).toHaveCount(0);
+      await settled(on);
+      await on.screenshot({ path: join(shots, on === desktop ? 'agents-desktop.png' : 'agents-phone.png') });
+    }
+    for (const on of views) {
+      await checkAlignment(on);
+      for (const team of teams) {
+        await expect(agent(on, team.shared)).toBeVisible();
+        const fold = on.locator(`[data-agents-fold="${team.m.id}"]`);
+        await fold.click();
+        await expect(fold.locator('.ib-n')).toHaveText('1');
+        await checkAlignment(on);
+        await fold.click();
+      }
+    }
+    await expect(heading(desktop).locator('.ib-n')).toHaveCount(0);
+    await expect(target).toBeVisible();
+    await target.click();
+    await expect(filtered.locator(`section.ib-pane[data-thread-id="${teams[1].task}"]`).first()).toBeVisible();
+    await filtered.close();
+    await desktop.locator('.ib-side [data-open-compose]').click();
+    await desktop.locator('dialog[data-compose] [data-compose-to]').first().click();
+    await expect(desktop.locator(`[data-compose-session="${teams[0].worker}"]`)).toBeVisible();
+    for (const team of teams) {
+      await team.change('release', team.task);
+      for (const on of views) await expect(agent(on, team.worker)).toBeVisible();
+      await team.change('adopt', team.task);
+      for (const on of views) await expect(agent(on, team.worker)).toHaveCount(0);
+      await pressOn(`/api/inbox/coordinators/${team.id}/end`, {}, team.m);
+      for (const on of views) await expect(agent(on, team.worker)).toBeVisible();
+    }
+  } finally {
+    stop.abort();
+    await Promise.all(polls);
+    await desktop.close();
+    await phone.close();
   }
 });
