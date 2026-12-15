@@ -1,8 +1,8 @@
 /**
  * Decision mode (approval "inbox-decision-mode", direction A "Queue"; on unless Settings → Capabilities turns it off).
  *
- * One decision at a time in a large dialog over the dimmed Inbox, the next peeking behind it, a strip of one chip per
- * agent session. Each question is the thread's own card (DecisionCard.tsx). Its answer is the thread's draft, saved
+ * One decision at a time in a large dialog over the dimmed Inbox, with the asking agent and a link to the thread in the header.
+ * Each question is the thread's own card (DecisionCard.tsx). Its answer is the thread's draft, saved
  * through the existing picks route as the person answers (typed words after a pause, as in the thread).
  *
  * Nothing sends by itself (the owner, 2026-11-24). In the Inbox queue Send answers the visible card and advances.
@@ -98,7 +98,7 @@ export interface DecisionModeProps {
   /** The projection could not be read (every try failed, `decisions` still null): said as a card's failed read is, with Try again. */
   readFailed?: boolean;
   onReadAgain?: () => void;
-  /** The thread the sitting is scoped to, by its subject: drawn in the head; null or absent: nothing drawn. */
+  /** The thread name while the card loads or the overview is open. */
   scope?: string | null;
   /** The list rows, by thread id: where a sent reply is (Delivered, Replied). */
   rows: ReadonlyMap<string, InboxListRow>;
@@ -978,8 +978,11 @@ export function DecisionMode(props: DecisionModeProps) {
   };
 
   const chips = useMemo(() => queue.globalQueue ? [] : sessionChips(queue), [queue]);
-  const peek = current ? nextId({ ...queue, later: new Set([...queue.later, current.id]) }, current.id) : null;
-  const peekDecision = peek && peek !== current?.id ? (queue.cache.get(peek) ?? null) : null;
+  const position = headLine(queue);
+  const title = current?.thread.thread_name || current?.thread.subject || props.scope;
+  const openLabel = title ? `Open the thread · ${title}` : 'Open the thread';
+  const active = chips.find((chip) => chip.key === current?.session.key);
+  const progress = chips.map((chip) => ({ chip, send: chipSend(chip, sends, props.rows, busy, queue, props.outbox) }));
   const prev = previousId(queue, queue.current);
   const next = current ? nextId(queue, current.id) : null;
   const after = queue.order.filter((id) => id !== queue.current && !isHandled(queue, id)).length;
@@ -1062,26 +1065,34 @@ export function DecisionMode(props: DecisionModeProps) {
     >
       <div className="ib-dm-head">
         <h1 id="ib-dm-title">Decide</h1>
-        {props.scope && (
-          <Tip content={props.scope} cut>
-            <span className="ib-dm-scope" dir="auto" data-decision-scope="">
-              {props.scope}
+        {current && !overview ? (
+          <>
+            <span className="ib-dm-agent">
+              <HostMark host={current.session.host} agent={current.session.session} />
+              <b>{active?.name ?? agentLabel(current)}</b>
             </span>
-          </Tip>
-        )}
-        <span className="ib-dm-count" data-decision-head="">
-          {loaded ? headLine(queue) : 'Reading what waits on you…'}
-        </span>
+            <Tip content={openLabel}>
+              <button type="button" className="ib-dm-open" aria-label={openLabel} data-decision-open-thread="" onClick={() => {
+                flushTyped();
+                props.onTuck(current.thread.id, undefined, { messageId: current.message.id, key: current.question.key });
+              }}>
+                <span className="ib-dm-scope" dir="auto" data-decision-scope="">{title || openLabel}</span>
+                <Icon name="external" size={14} />
+              </button>
+            </Tip>
+          </>
+        ) : props.scope && <span className="ib-dm-scope" dir="auto" data-decision-scope="">{props.scope}</span>}
         <span className="ib-dm-headacts">
           {undoable && (
-            <button type="button" className="ib-dm-lnk" data-decision-undo="" onClick={undoLast}>
+            <button type="button" className="ib-dm-lnk" aria-label="Undo" data-decision-undo="" onClick={undoLast}>
               <Icon name="reply" size={15} />
-              Undo
+              {!props.phone && 'Undo'}
             </button>
           )}
-          {!done && loaded && (
-            <button type="button" className="ib-dm-lnk" aria-pressed={overview} data-decision-overview="" onClick={() => setOverview((v) => !v)}>
-              All
+          {!done && loaded && position && (
+            <button type="button" className="ib-dm-lnk" aria-label={`All questions · ${position}`} aria-pressed={overview} data-decision-overview="" onClick={() => setOverview((v) => !v)}>
+              <span className="ib-dm-count" data-decision-head="">{position}</span>
+              {props.phone ? <Icon name="chevD" size={14} /> : 'All'}
             </button>
           )}
           <Tip content="Close">
@@ -1091,20 +1102,27 @@ export function DecisionMode(props: DecisionModeProps) {
           </Tip>
         </span>
       </div>
-      {queue.globalQueue ? null : <Strip
-        chips={chips}
-        sends={sends}
-        rows={props.rows}
-        busy={busy}
-        queue={queue}
-        outbox={props.outbox}
-        onSendNow={tryAgain}
-        onOpenThread={(key) => {
-          const first = queue.cache.get(groupIds(queue, key)[0]!);
-          if (first) props.onTuck(first.thread.id);
-        }}
-        byAgent={!!props.scope}
-      />}
+      {progress.map(({ chip, send }) => {
+        if (send.kind === 'none' || (send.kind === 'words' && !send.held)) return null;
+        return (
+          <div key={chip.key} className="ib-dm-hold-l" data-decision-chip={chipDomKey(chip.key)} data-send={send.kind}>
+            {chips.length > 1 && <b>{chip.name} · </b>}
+            {send.kind === 'draft' ? (
+              <span data-decision-draft="">
+                This thread has a draft reply.{' '}
+                <button type="button" className="ib-dm-lnk" onClick={() => {
+                  const first = queue.cache.get(groupIds(queue, send.key)[0]!);
+                  if (first) props.onTuck(first.thread.id);
+                }}>Open the thread</button>
+              </span>
+            ) : send.kind === 'failed' ? (
+              <span className="ib-dm-bad">
+                {send.words} · <button type="button" className="ib-dm-lnk" onClick={() => tryAgain(send.key)}>Try again</button>
+              </span>
+            ) : <span role="status" data-decision-chip-state={send.text.toLowerCase()}>{send.text}</span>}
+          </div>
+        );
+      })}
       {queue.globalQueue && current && sends.get(current.id)?.kind === 'draft' && (
         <div className="ib-dm-error" role="status">
           This thread has a draft reply.{' '}
@@ -1140,8 +1158,6 @@ export function DecisionMode(props: DecisionModeProps) {
           <EndScreen queue={queue} sends={sends} rows={props.rows} busy={busy} outbox={props.outbox} unsent={answeredCount} onClose={close} />
         ) : current ? (
           <div className="ib-dm-deck" data-reduced={reduced ? '' : undefined}>
-            {/* The next card peeks behind this one: an edge, nothing to read. */}
-            {peekDecision && <div className="ib-dm-peek" aria-hidden="true" data-decision-peek="" />}
             {otherVoice.wrap(<DecisionCard
               key={current.id}
               decision={current}
@@ -1169,7 +1185,7 @@ export function DecisionMode(props: DecisionModeProps) {
               onReason={(text) => reasons.type(current.thread.id, current.id, text)}
               onOpenThread={(fileId) => {
                 flushTyped();
-                props.onTuck(current.thread.id, fileId, fileId ? undefined : { messageId: current.message.id, key: current.question.key });
+                props.onTuck(current.thread.id, fileId);
               }}
               onOpenMessage={() => {
                 flushTyped();
@@ -1202,28 +1218,34 @@ export function DecisionMode(props: DecisionModeProps) {
       <div className="ib-dm-nav" data-decision-nav="">
         {current && !overview && (
           <>
-            <button type="button" className="ib-dm-lnk" data-decision-previous="" aria-label={props.phone ? 'Previous' : undefined} disabled={prev === null} onClick={() => prev && goTo(prev)}>
-              <Icon name="back" size={15} />
-              {!props.phone && 'Previous'}
-            </button>
-            <button type="button" className="ib-dm-lnk" data-decision-next="" aria-label={props.phone ? 'Next' : undefined} disabled={next === null || next === current.id} onClick={() => next && goTo(next)}>
-              {!props.phone && 'Next'}
-              <Icon name="chevR" size={15} />
-            </button>
+            {position && (
+              <>
+                <button type="button" className="ib-dm-lnk" data-decision-previous="" aria-label={props.phone ? 'Previous' : undefined} disabled={prev === null} onClick={() => prev && goTo(prev)}>
+                  <Icon name="back" size={15} />
+                  {!props.phone && 'Previous'}
+                </button>
+                <button type="button" className="ib-dm-lnk" data-decision-next="" aria-label={props.phone ? 'Next' : undefined} disabled={next === null || next === current.id} onClick={() => next && goTo(next)}>
+                  {!props.phone && 'Next'}
+                  <Icon name="chevR" size={15} />
+                </button>
+              </>
+            )}
             {!isHandled(queue, current.id) && (
-              <button type="button" className="ib-dm-lnk" data-decision-later="" onClick={() => later(current.id)}>
+              <button type="button" className="ib-dm-lnk" data-decision-later="" onClick={() => position ? later(current.id) : close()}>
                 <Icon name="clock" size={15} />
                 Later
               </button>
             )}
-            {!props.phone && <span className="ib-dm-after">{after === 0 ? 'The last one' : `${formatCount(after)} more after this`}</span>}
           </>
         )}
+        <span className="ib-dm-navsp" />
+        {chips.length > 1 && !overview && !done && <Strip progress={progress} />}
         <span className="ib-dm-navsp" />
         {(!queue.globalQueue || (current && !overview)) && <button
           type="button"
           className="ib-btn ib-pri ib-dm-send"
           data-decision-send=""
+          aria-busy={sendingAny}
           disabled={answeredCount === 0 || sendingAny || otherVoice.busy || !!(queue.globalQueue && !held)}
           aria-label={queue.globalQueue ? undefined : answeredCount === 0 ? 'Send: nothing answered yet' : `Send ${answeredCount === 1 ? '1 answer' : `${formatCount(answeredCount)} answers`}`}
           onClick={() => void sendAnswered()}
@@ -1281,7 +1303,7 @@ function chipSend(chip: SessionChip, sends: ReadonlyMap<string, GroupSend>, rows
   | { kind: 'none' }
   | { kind: 'draft'; key: string }
   | { kind: 'failed'; key: string; error: string; words: string }
-  | { kind: 'words'; text: string; tone: 'quiet' | 'ok' } {
+  | { kind: 'words'; text: string; held?: boolean } {
   for (const key of chip.groups) {
     const state = sends.get(key);
     if (state?.kind === 'draft') return { kind: 'draft', key };
@@ -1292,69 +1314,37 @@ function chipSend(chip: SessionChip, sends: ReadonlyMap<string, GroupSend>, rows
     const state = sends.get(key);
     const line = state?.kind === 'sent' ? heldSendLine(state.held, outbox) : null;
     if (line?.tone === 'failed') return { kind: 'failed', key, error: line.text, words: line.text };
-    if (line) return { kind: 'words', text: line.text, tone: 'quiet' };
+    if (line) return { kind: 'words', text: line.text, held: true };
   }
   const sent = chip.groups.map((key) => ({ key, state: sends.get(key) })).filter((g) => g.state?.kind === 'sent' || g.state?.kind === 'sending');
   if (sent.length === 0) return { kind: 'none' };
-  if (sent.some((g) => g.state!.kind === 'sending')) return { kind: 'words', text: 'Sending', tone: 'quiet' };
+  if (sent.some((g) => g.state!.kind === 'sending')) return { kind: 'words', text: 'Sending' };
   const stages = sent.map((g) => {
     const first = groupIds(queue, g.key).map((id) => queue.cache.get(id)).find(Boolean);
     return afterSendOf(first ? rows.get(first.thread.id) : undefined, (g.state as { at: string }).at, busy.get(g.key) ?? null);
   });
   const least = stages.reduce((a, b) => (AFTER_SEND_ORDER.indexOf(a) <= AFTER_SEND_ORDER.indexOf(b) ? a : b));
-  return { kind: 'words', text: AFTER_SEND_WORDS[least], tone: least === 'replied' || least === 'delivered' || least === 'working' ? 'ok' : 'quiet' };
+  return { kind: 'words', text: AFTER_SEND_WORDS[least] };
 }
 
-function Strip(props: {
-  chips: SessionChip[];
-  sends: ReadonlyMap<string, GroupSend>;
-  rows: ReadonlyMap<string, InboxListRow>;
-  busy: ReadonlyMap<string, boolean>;
-  queue: QueueState;
-  outbox?: ReadonlyMap<string, OutboxView>;
-  onSendNow: (key: string) => void;
-  onOpenThread: (key: string) => void;
-  /** Chips named by agent (a sitting scoped to one thread), else by project. */
-  byAgent?: boolean;
-}) {
+/** Agent progress shares the navigation row. The header always names the current agent. */
+function Strip({ progress }: { progress: { chip: SessionChip; send: ReturnType<typeof chipSend> }[] }) {
   return (
-    <ol className="ib-dm-strip" aria-label="Agents waiting" data-decision-strip="">
-      {props.chips.map((chip) => {
-        const send = chipSend(chip, props.sends, props.rows, props.busy, props.queue, props.outbox);
+    <ol className="ib-dm-strip" aria-label="Agent progress" data-decision-strip="">
+      {progress.map(({ chip, send }) => {
         const on = chip.dots.some((d) => d.state === 'current');
         const handled = chip.dots.filter((d) => d.state === 'done').length;
+        const delivery = send.kind === 'words' ? ` · ${send.text}` : '';
+        const label = `${chip.name}: ${formatCount(handled)} of ${formatCount(chip.dots.length)} answered${delivery}`;
         return (
-          <li key={chip.key} className="ib-dm-chip" data-on={on ? '' : undefined} data-decision-chip={chipDomKey(chip.key)} data-send={send.kind === 'words' ? send.text.toLowerCase() : send.kind}>
-            <HostMark host={chip.host} agent={chip.session} />
-            {/* Scoped to one thread, the project is the same for every chip: the agent names it. */}
-            <span className="ib-dm-chipname">{props.byAgent ? chip.name : chip.label}</span>
-            <span className="ib-dm-dots" role="img" aria-label={`${chip.name}: ${formatCount(handled)} of ${formatCount(chip.dots.length)} answered`}>
-              {chip.dots.map((dot) => (
-                <i key={dot.id} data-state={dot.state} />
-              ))}
-            </span>
-            {send.kind === 'draft' && (
-              <span className="ib-dm-hold-l" data-decision-draft="">
-                This thread has a draft reply; send it from the thread ·{' '}
-                <button type="button" className="ib-dm-lnk" onClick={() => props.onOpenThread(send.key)}>
-                  Open the thread
-                </button>
+          <Tip key={chip.key} content={label}>
+            <li className="ib-dm-chip" data-on={on ? '' : undefined} aria-label={label} aria-current={on}>
+              <HostMark host={chip.host} agent={chip.session} />
+              <span className="ib-dm-dots" aria-hidden="true">
+                {chip.dots.map((dot) => <i key={dot.id} data-state={dot.state} />)}
               </span>
-            )}
-            {send.kind === 'failed' && (
-              <span className="ib-dm-hold-l ib-dm-bad">
-                {send.words} ·{' '}
-                <button type="button" className="ib-dm-lnk" onClick={() => props.onSendNow(send.key)}>
-                  Try again
-                </button>
-              </span>
-            )}
-            {send.kind === 'words' && (
-              <span className={`ib-dm-state${send.tone === 'ok' ? ' ib-dm-ok' : ''}`} data-decision-chip-state={send.text.toLowerCase()}>
-                {send.text}
-              </span>
-            )}
-          </li>
+            </li>
+          </Tip>
         );
       })}
     </ol>
