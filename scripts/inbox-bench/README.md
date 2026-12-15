@@ -80,4 +80,6 @@ measures a populated window. Concurrent agent throughput needs a separate test.
   GPU and server processes. Raw CDP keeps Network disabled to avoid retaining
   copies of every response.
 
-[Recorded measurements](results/2026-12-15.md) include the release baseline.
+[Freeze results and raw samples](results/2026-12-15-freeze.md) cover all
+three cases against v0.29.32. The [first pass](results/2026-12-15.md)
+precedes the render and panel changes.
