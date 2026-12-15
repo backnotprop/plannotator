@@ -3013,6 +3013,17 @@ export class InboxStore {
     this.deliveryPresence = presence;
   }
 
+  private readonly deliveryAlerts = new Map<string, () => unknown>();
+
+  /** A wake can time out or a claim can be abandoned without writing a record. Recheck only the
+   * delivery flags the list actually used. A local read may already have picked up the change,
+   * so the delivery watcher compares these with its own previous observation. */
+  listDeliveryAlerts(): string {
+    const active: string[] = [];
+    for (const [key, ask] of this.deliveryAlerts) if (ask()) active.push(key);
+    return JSON.stringify(active);
+  }
+
   /**
    * The live sessions as `listRows()` builds its memo: each answer is noted with the call that gave it, so the
    * memo can ask again and know the rows would come out the same (`rowsMemo`). `seen`: what this read was already
@@ -3026,7 +3037,11 @@ export class InboxStore {
         const key = `${name}\0${args.join("\0")}`;
         if (!seen.has(key)) seen.set(key, fn(...args));
         const answer = seen.get(key) as R;
-        if (!calls.has(key)) calls.set(key, { ask: () => fn(...args), answer: JSON.stringify(answer) ?? "undefined" });
+        if (!calls.has(key)) {
+          const ask = () => fn(...args);
+          calls.set(key, { ask, answer: JSON.stringify(answer) ?? "undefined" });
+          if (name === "uncertain" || name === "stuck") this.deliveryAlerts.set(key, ask);
+        }
         return answer;
       };
     };
@@ -3274,6 +3289,7 @@ export class InboxStore {
     } else memo = null;
     // Keep checking every presence dependency of the retained rows, and
     // record dependencies introduced by the new messages as well.
+    if (!memo) this.deliveryAlerts.clear();
     const calls: PresenceCalls = memo?.calls ?? new Map();
     const build = () => {
       if (!memo) return this.buildRows(filter);

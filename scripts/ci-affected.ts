@@ -371,7 +371,8 @@ export const JOB_MAP: Record<string, Record<string, string>> = {
   'relay.yml': { relay: 'no-pr' },
   'mobile-contract.yml': { contract: 'paths' },
   'e2e-slice.yml': { plan: 'no-pr', slice: 'no-pr' },
-  'inbox-e2e.yml': { build: 'no-pr', plan: 'no-pr', 'inbox-window-e2e': 'no-pr', blame: 'no-pr' },
+  'inbox-e2e.yml': { build: 'no-pr', plan: 'no-pr', 'inbox-window-e2e': 'no-pr' },
+  'e2e-blame.yml': { blame: 'no-pr' },
   'heavy.yml': {
     head: 'no-pr', pick: 'no-pr', test: 'no-pr', 'inbox-e2e': 'no-pr', 'browser-smoke': 'no-pr', windows: 'no-pr', 'inbox-pi': 'no-pr',
     'inbox-claude-code': 'no-pr', relay: 'no-pr', 'inbox-login-session': 'no-pr', dast: 'no-pr', 'heavy-ci': 'no-pr',

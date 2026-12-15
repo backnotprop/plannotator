@@ -3,7 +3,8 @@ import { knownProjectName, useKnownProjects } from '../projectPictures';
 import { displayInboxSubject, type InboxCardMark, type InboxCardWire, type InboxListRow } from '@plannotator/core/inbox-types';
 import { fullTime } from '../format';
 import { AuthorMark, Icon } from '../icons';
-import { ProjectTipText, Tip, isTextCut } from '../components/Tip';
+import { RowTip } from '../components/RowTip';
+import { ProjectTipText, isTextCut } from '../components/Tip';
 import { DeliveryTick } from '../components/DeliveryTick';
 import { RefMark, markLabel } from './RefMark';
 import { PriorityMark } from './PriorityMark';
@@ -74,14 +75,14 @@ export function CardMeta({ card, mark, now, priority = true }: { card: InboxCard
       {priority && <PriorityMark card={card} />}
       {mark && <RefMark mark={mark} />}
       <BoardProjectMark projectId={card.project_id} />
-      <Tip content={owner === 'You' ? 'Your card' : owner}>
+      <RowTip lazy content={owner === 'You' ? 'Your card' : owner}>
         <span className="ib-bc-who" data-host={card.agent?.kind === 'agent' ? card.agent.host : 'you'}>
           {card.agent ? <AuthorMark author={card.agent} tip={false} /> : <span className="ib-lane-dot ib-bc-yourdot" data-col="backlog" aria-hidden="true" />}
         </span>
-      </Tip>
-      <Tip content={`Last heard ${fullTime(card.heard_at)}`}>
+      </RowTip>
+      <RowTip lazy content={`Last heard ${fullTime(card.heard_at)}`}>
         <span className="ib-bc-age">{age.short.replace(' ago', '')}</span>
-      </Tip>
+      </RowTip>
     </span>
   );
 }
@@ -170,11 +171,11 @@ export function BoardCard({
     >
       {cardProject && (
         <span className="ib-bc-head">
-          <Tip content={cardProject.root ? <ProjectTipText name={cardProject.name} root={cardProject.root} /> : cardProject.name}>
+          <RowTip lazy content={cardProject.root ? <ProjectTipText name={cardProject.name} root={cardProject.root} /> : cardProject.name}>
             <bdi className="ib-bc-proj" data-card-project="">
               {cardProject.name}
             </bdi>
-          </Tip>
+          </RowTip>
           {meta}
         </span>
       )}
@@ -183,11 +184,11 @@ export function BoardCard({
         <button type="button" className="ib-bc-main" aria-label={label} aria-current={openId === card.id || undefined} aria-keyshortcuts={menuKeys} data-card-open="" {...pick?.main} onClick={pick ? undefined : () => onOpen(card)}>
           {!cardProject && meta}
           {/* The clamp (three lines) is on the button, not on the inline title: measure the button. */}
-          <Tip content={card.title} when={titleCut}>
+          <RowTip lazy content={card.title} when={titleCut}>
             <span className="ib-bc-t" dir="auto">
               {card.title}
             </span>
-          </Tip>
+          </RowTip>
         </button>
       </span>
       {hasLine && (
@@ -205,10 +206,10 @@ export function BoardProjectMark({ projectId }: { projectId: string }) {
   const name = knownProjectName(projectId);
   if (!showsProjects(marks.what) || !name) return null;
   return (
-    <Tip content={name}>
+    <RowTip lazy content={name}>
       <span className="ib-bc-proj">
         <ProjectMark projectId={projectId} name={name} size={16} solid={marks.style === 'avatar'} />
       </span>
-    </Tip>
+    </RowTip>
   );
 }

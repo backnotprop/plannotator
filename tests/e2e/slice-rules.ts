@@ -8,7 +8,7 @@
  * that match no spec today are fine: a rule may name a spec a pending PR adds.
  *
  * The slice is a net under a PR, not the proof: the whole suite still runs on
- * main every two hours (inbox-e2e.yml), and its blame job names the merge
+ * main in the heavy run (heavy.yml), and e2e-blame.yml names the merge
  * that turned main red. Keep rules short and by name where the specs are
  * named by area; never list one spec per source file here.
  */

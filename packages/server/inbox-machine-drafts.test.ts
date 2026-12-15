@@ -82,6 +82,7 @@ function linked(options: { marks?: string[]; outbox?: Map<string, OutboxState> }
   const far = farMachine();
   const here = tempDir("here");
   const changes: string[] = [];
+  const rereads: string[] = [];
   /** Each POST that reached that machine: its route and key. */
   const posts: { route: string; key: unknown; body: Record<string, unknown> }[] = [];
   const gets: string[] = [];
@@ -140,7 +141,10 @@ function linked(options: { marks?: string[]; outbox?: Map<string, OutboxState> }
     createMachineDrafts({
       dataDir: here,
       peer: () => (unlinked ? undefined : peer),
-      onChange: (_m, threadId) => changes.push(threadId),
+      onChange: (_m, threadId, reread) => {
+        changes.push(threadId);
+        if (reread) rereads.push(threadId);
+      },
       retryMs: 60_000,
       replyState: (k) => (options.outbox ? heldReplyState(options.outbox.get(k)) : (replies.get(k) ?? "pending")),
       log: (line) => logged.push(line),
@@ -160,6 +164,7 @@ function linked(options: { marks?: string[]; outbox?: Map<string, OutboxState> }
     far,
     peer,
     changes,
+    rereads,
     posts,
     gets,
     row,
@@ -317,7 +322,10 @@ describe("a linked machine's reply draft, from this Inbox", () => {
     l.peer.state = "offline";
     const mine = await answerOf(await l.save({ body: "Shared start, typed on the Studio", base: start.body.draft.updated_at, base_body: "Shared start" }));
     l.far.store.saveReplyDraft(l.far.thread, { body: "Shared start, typed on the MacBook", base: start.body.draft.updated_at });
+    // An ordinary save can skip the echo. A held conflict may offer words alongside a version the pane already knows.
+    expect(l.rereads).toEqual([]);
     await l.back();
+    expect(l.rereads).toContain(l.far.thread);
     // Theirs stays theirs; mine are offered beside it, in every window, and through a restart.
     const theirs = l.far.store.replyDraft(l.far.thread)!;
     expect(theirs.body).toBe("Shared start, typed on the MacBook");

@@ -358,7 +358,8 @@ test("a pack cut short on its way is not here: it is asked for again, and its ma
   const machine = await owing(t, "head -c 600000 /dev/urandom > big.bin");
   const bytes = Bun.hash(readFileSync(join(t.there(), "big.bin")));
   t.launchBoat.turn("lnc_r", false);
-  await until("it is in", () => existsSync(join(t.here, "big.bin")));
+  // Its file is there while it is still written: in is when nothing waits any more.
+  await until("it is in", () => existsSync(join(t.here, "big.bin")) && t.landing.waiting(placeOf(t)) === 0);
   expect(cut).toBeLessThan(0);
   expect(Bun.hash(readFileSync(join(t.here, "big.bin")))).toBe(bytes);
   expect(t.boat.machines.has(machine)).toBe(true);

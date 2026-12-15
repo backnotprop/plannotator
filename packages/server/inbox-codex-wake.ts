@@ -957,6 +957,8 @@ export function createInboxCodexWake(options: {
     knownCli: () => cliAnswer?.cli ?? null,
     wakes: async (host, session, meta) => {
       if (host !== INBOX_CODEX_HOST || !isCodexThreadId(session)) return false;
+      // One this Inbox launched is handed its items by its host, on this computer or on boat: no Codex CLI here is needed.
+      if (options.deliver && options.launched?.(session) === true) return true;
       // A thread T3 Code runs wakes through its T3 thread, never `codex queue`.
       const throughT3 = async () => options.t3?.installed() === true && (await options.t3.threadOfCodexThread(session)) !== null;
       if (codexCallWakes(meta, session)) return (await ownedByT3(session)) ? throughT3() : (await cli()) !== null;

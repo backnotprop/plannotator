@@ -37,7 +37,7 @@ const CLAIM_CLOCK_SLACK_MS = 50;
 
 const madeAt = (path: string): number | null => {
   try {
-    return statSync(path).mtimeMs;
+    return statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? null;
   } catch {
     return null;
   }

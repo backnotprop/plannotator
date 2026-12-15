@@ -465,6 +465,7 @@ test('an agent on boat reads as one here, step by step, in every region of the w
     await p.getByRole('button', { name: /^Send/ }).first().click();
   }
   await both('answered', (row) => !!row && row.questions?.open === 0);
+  await expect.poll(() => turnsWith('Which colour?'), { timeout: 45_000, message: 'both got the answer as a turn' }).toBe(2);
   await both('its turn on the answer over', (row) => !!row && !row.run, 45_000);
   await compare('04 the answer');
 
@@ -473,7 +474,7 @@ test('an agent on boat reads as one here, step by step, in every region of the w
   await both('working', (row) => row?.run === 'working');
   await compare('05 working, live steps');
   for (const agent of [A, B]) await reply(agent, 'Also check the docs.');
-  await both('the reply in', async () => (await turnsWith('Also check the docs.')) >= 2 || true);
+  await both('the reply is in the thread', async (_row, agent) => (await pane(agent.pane).innerText()).includes('Also check the docs.'));
   await compare('06 a reply while it works');
 
   // Stop, pressed in each thread's window, then a reply after Stop.

@@ -6,11 +6,14 @@
  * any later event would hide the fault.
  */
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { INBOX_BRIDGE_POLL_PATH, INBOX_SESSION_LIVE_MS } from "@plannotator/shared/inbox/connection";
-import { startInboxServer, type InboxServer } from "./inbox";
+import { startInboxServer, type InboxServer, type InboxServerOptions } from "./inbox";
+import { createFakeAgents } from "../../tests/helpers/fake-agents";
+import { createAgentEnvironmentFor } from "./inbox-agents";
 import { PeerLink } from "./inbox-peer-link";
 
 type Json = Record<string, any>;
@@ -38,6 +41,12 @@ const post = async (server: InboxServer, path: string, body: object): Promise<Js
 const count = async (server: InboxServer, thread: string): Promise<number> =>
   (await get(server, "threads?machines=1&archived=exclude")).sections.flatMap((section: Json) => section.threads).find((row: Json) => row.thread_id === thread)?.message_count ?? 0;
 
+async function reason(server: InboxServer, id: string) {
+  return (await get(server, "threads?machines=1")).sections
+    .flatMap((s: Json) => s.threads)
+    .find((r: Json) => r.thread_id === id)?.delivery?.reason;
+}
+
 async function until(what: string, check: () => boolean | Promise<boolean>, ms = 8000) {
   const deadline = Date.now() + ms;
   while (!(await check())) {
@@ -46,10 +55,11 @@ async function until(what: string, check: () => boolean | Promise<boolean>, ms =
   }
 }
 
-async function open(root: string, name: string, sessionsNow?: () => number) {
+async function open(root: string, name: string, sessionsNow?: () => number, options: Pick<InboxServerOptions, "agentEnvironment" | "codexWake"> = {}) {
   const server = await startInboxServer({
     dataDir: join(root, name),
     sessionsNow,
+    ...options,
     binaryPath: null,
     phones: false,
     readProjectRepo: async () => null,
@@ -62,7 +72,7 @@ async function open(root: string, name: string, sessionsNow?: () => number) {
   return { server, project, thread: server.store.sendMessage({ project_id: project, author: agent, body: "First", thread: name }).message.id };
 }
 
-async function linkedPair(sessionsNow?: () => number) {
+async function linkedPair(sessionsNow?: () => number, laptopOptions?: Pick<InboxServerOptions, "agentEnvironment" | "codexWake">) {
   const root = mkdtempSync(join(tmpdir(), "plannotator-list-recovers-"));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   const peers: PeerLink[] = [];
@@ -71,7 +81,7 @@ async function linkedPair(sessionsNow?: () => number) {
     return start.call(this);
   };
   const desk = await open(root, "desk", sessionsNow);
-  const laptop = await open(root, "laptop", sessionsNow);
+  const laptop = await open(root, "laptop", sessionsNow, laptopOptions);
   const offered = await post(laptop.server, "machines/offer", {});
   await post(desk.server, "machines/link", { link: offered.link, address: at(laptop.server), back: at(desk.server) });
   await until("both lists", async () => peers.length === 2 && (await count(desk.server, laptop.thread)) === 1 && (await count(laptop.server, desk.thread)) === 1);
@@ -114,7 +124,7 @@ test("a session returning between presence checks clears the other computer's en
 
 test("the one list read after a linked computer's message fails: its row follows anyway, with nothing else happening there", async () => {
   const { desk, laptop, toLaptop } = await linkedPair();
-  const transport = (toLaptop as unknown as { options: { transport: { request: (route: string, query: string, init: RequestInit) => Promise<Response> } } }).options.transport;
+  const transport = toLaptop["options"].transport;
   const send = transport.request.bind(transport);
   let lost = 0;
   transport.request = async (route, query, init) => {
@@ -163,15 +173,159 @@ test("handing a pending item to a session and giving it back update the other li
   for (const [own, other] of [[desk, laptop], [laptop, desk]] as const) {
     const { store } = own.server;
     const { message } = store.startPersonThread({ project_id: own.project, body: "Check it", to: { host: agent.host, session: agent.session }, idempotency_key: "check" });
-    const reason = async () => (await get(other.server, "threads?machines=1")).sections
-      .flatMap((s: Json) => s.threads).find((r: Json) => r.thread_id === message.id)?.delivery?.reason;
+    const current = () => reason(other.server, message.id);
     const before = store.listRow(message.id)!.delivery!.reason;
     expect(before).not.toBe("handed");
-    await until("the pending item", async () => (await reason()) === before);
+    await until("the pending item", async () => (await current()) === before);
     expect(store.handover.hand(message, agent.session, "poll")).toBe(true);
     expect(store.listRow(message.id)!.delivery!.reason).toBe("handed");
-    await until("the handoff", async () => (await reason()) === "handed");
+    await until("the handoff", async () => (await current()) === "handed");
     store.handover.giveBack(message.id, agent.session);
-    await until("the return", async () => (await reason()) === before);
+    await until("the return", async () => (await current()) === before);
   }
 }, 45_000);
+
+test("the linked list follows a handoff through a queue timeout", async () => {
+  const session = "019a2b3c-4d5e-7f00-8a9b-0c1d2e3f4a5b";
+  const fake = createFakeAgents("linked-queue-");
+  cleanups.push(() => fake.remove());
+  fake.install("codex");
+  const env = createAgentEnvironmentFor({
+    platform: "linux",
+    homeDir: fake.home,
+    env: { ...fake.env, FAKE_CODEX_QUEUE_DELAY_MS: "20000" },
+  });
+  const { desk, laptop, toLaptop } = await linkedPair(undefined, {
+    agentEnvironment: env,
+    codexWake: { extraClis: [], queueTimeoutMs: 2500 },
+  });
+  const home = laptop.server;
+  const other = desk.server;
+  const project = join(fake.root, "work");
+  mkdirSync(project);
+  const client = new Client({ name: "codex-mcp-client", version: "0.160.0" });
+  await client.connect(new StreamableHTTPClientTransport(new URL(at(home) + "/mcp")));
+  try {
+    const sent = await client.callTool({
+      name: "send_message",
+      arguments: {
+        body: "Ready?",
+        project_path: project,
+        agent_session: session,
+        agent_host: "codex",
+        agent_name: "Codex",
+      },
+      _meta: {
+        threadId: session,
+        sessionId: session,
+        "x-codex-turn-metadata": {
+          thread_id: session,
+          turn_started_at_unix_ms: Date.now(),
+          turn_trigger: "user",
+          codex_version: "0.160.0",
+        },
+      },
+    });
+    const id = (sent.structuredContent as Json).message_id;
+    await until("linked", async () => (await count(other, id)) === 1);
+    const { reply } = await post(home, "messages/" + id + "/reply", { words: "Yes", idempotency_key: "ok" });
+    const sweeping = home.codexWake.sweep();
+    await until("handed", async () => (await reason(other, id)) === "handed");
+    await sweeping;
+    await until("timeout", () => home.codexWake.uncertain(session, reply.id));
+    expect(await reason(home, id)).toBe("reads");
+    await until("the linked list no longer promises delivery", async () => (await reason(other, id)) === "reads");
+    expect(toLaptop.state).toBe("online");
+  } finally {
+    await client.close();
+  }
+}, 30_000);
+
+test("a claim abandoned outside the store updates a quiet peer", async () => {
+  const { desk, laptop } = await linkedPair();
+  const store = desk.server.store;
+  const { message } = store.sendMessage({
+    project_id: desk.project,
+    author: agent,
+    wakes: true,
+    body: "Ok?",
+    thread: "claim",
+  });
+  const reply = store.sendReply(message.id, { words: "yes", idempotency_key: "ok" }).reply!;
+  const claim = join(store.dir, "..", "claude-code-mod", agent.session, "inbox", "claims", reply.id);
+  mkdirSync(claim, { recursive: true });
+  await until("shown", async () => (await reason(laptop.server, message.id)) === "away");
+  // Let the reply and session notifications pass before the external write.
+  await Bun.sleep(2200);
+  writeFileSync(join(claim, "reported"), "1");
+  expect(await reason(desk.server, message.id)).toBe("stuck");
+  await until("the linked list shows the abandoned claim", async () => (await reason(laptop.server, message.id)) === "stuck");
+}, 30_000);
+
+test("after a missed deletion, notify an open window once the slow reconnect list is current", async () => {
+  const { desk, laptop, toLaptop } = await linkedPair();
+  const abort = new AbortController();
+  cleanups.push(() => abort.abort());
+  const stream = await fetch(at(desk.server) + "/api/inbox/events?window=win_test0000000&machines=1", {
+    signal: abort.signal,
+    headers: { "Sec-Fetch-Site": "same-origin" },
+  });
+  let events = "";
+  void (async () => {
+    const decoder = new TextDecoder();
+    for await (const chunk of stream.body as unknown as AsyncIterable<Uint8Array>) events += decoder.decode(chunk, { stream: true });
+  })().catch(() => {});
+  await until("window connected", () => events.includes("event: machines\n"));
+  const transport = toLaptop["options"].transport;
+  const send = transport.request.bind(transport);
+  const gate = Promise.withResolvers<void>();
+  cleanups.push(gate.resolve);
+  let waiting = false;
+  transport.request = async (route, q, init) => {
+    if (route === "threads") {
+      waiting = true;
+      await gate.promise;
+    }
+    return send(route, q, init);
+  };
+  const before = toLaptop.list!.cursor;
+  toLaptop["stream"]!.abort();
+  await until("link down", () => toLaptop.state === "offline");
+  await post(laptop.server, "threads/" + laptop.thread + "/delete", {});
+  expect(laptop.server.store.cursor()).toBe(before);
+  await until("reconnect", () => waiting && toLaptop.state === "online");
+  await Bun.sleep(400);
+  expect(await count(desk.server, laptop.thread)).toBe(1);
+  events = "";
+  gate.resolve();
+  await until("peer corrected", async () => (await count(desk.server, laptop.thread)) === 0);
+  await until("the open window hears to read the corrected list", () => events.includes("event: pins\n"));
+}, 30_000);
+
+test("a single out-of-order full answer after a record is retried on a quiet link", async () => {
+  const { desk, laptop, toLaptop } = await linkedPair();
+  const old = await get(laptop.server, "threads");
+  const update = () =>
+    laptop.server.store.sendMessage({
+      project_id: laptop.project,
+      author: agent,
+      body: "next",
+      reply_to: laptop.thread,
+    });
+  update();
+  await until("second message", async () => (await count(desk.server, laptop.thread)) === 2);
+  const transport = toLaptop["options"].transport;
+  const send = transport.request.bind(transport);
+  let sent = false;
+  transport.request = async (route, q, init) => {
+    if (route === "threads" && !sent) {
+      sent = true;
+      return Response.json(old);
+    }
+    return send(route, q, init);
+  };
+  update();
+  await until("one stale response", () => sent);
+  await until("the third message without another event", async () => (await count(desk.server, laptop.thread)) === 3);
+  expect(toLaptop.state).toBe("online");
+}, 30_000);
