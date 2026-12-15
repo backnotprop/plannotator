@@ -103,14 +103,31 @@ export function boatFleet(
 
   // The journal, and the one loop that settles what is owed.
   const owed = new Set<Owed>(readJournal(options.journal));
-  const save = () => options.journal && writeAgentFileAtomic(options.journal, JSON.stringify([...owed]), 0o600);
-  const owe = (entry: Omit<Owed, "at">): Owed => {
+  /**
+   * Every change in one tick is one write: a thousand starts at once write the journal once, not a thousand times as
+   * it grows. Resolves once what was owed until then is on disk.
+   */
+  let saving: Promise<void> | null = null;
+  const save = (): Promise<void> =>
+    (saving ??= Promise.resolve().then(() => {
+      saving = null;
+      if (options.journal) writeAgentFileAtomic(options.journal, JSON.stringify([...owed]), 0o600);
+    }));
+  /** In the journal before its call is sent; `held`: its caller's to settle (in `inHand`) from the start. */
+  const owe = async (entry: Omit<Owed, "at">, held = false): Promise<Owed> => {
     const o = { ...entry, at: now() };
     owed.add(o);
-    save();
+    if (held) inHand.add(o);
+    try {
+      await save();
+    } catch (error) {
+      owed.delete(o);
+      inHand.delete(o);
+      throw error;
+    }
     return o;
   };
-  const paid = (o: Owed) => void (owed.delete(o) && save());
+  const paid = (o: Owed) => void (owed.delete(o) && save().catch(() => {}));
   const destroy = (id: string) =>
     call("DELETE", `/sandboxes/${id}`, undefined, { "X-Ascii-Confirm-Delete": id }).catch((error) => {
       if (!gone(error)) throw error;
@@ -203,8 +220,7 @@ export function boatFleet(
 
   const make = async (name: string, known?: (id: string) => void): Promise<string> => {
     const start = randomUUID();
-    const o = owe({ start });
-    inHand.add(o);
+    const o = await owe({ start }, true);
     let id: string;
     try {
       // The same key on a retry: a create whose answer was lost is found again, never made and paid for twice.
@@ -265,7 +281,7 @@ export function boatFleet(
     wanted.delete(id);
     waiting.get(id)?.reject(new Error("boat: the machine was deleted."));
     waiting.delete(id);
-    if (!(await settle(owe({ id })))) void settleAll();
+    if (!(await settle(await owe({ id })))) void settleAll();
   };
 
   const busy = new Set<string>();
