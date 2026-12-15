@@ -510,6 +510,9 @@ test('an agent on boat reads as one here, step by step, in every region of the w
 
   // The thread's More menu, opened in each thread's window: every item it offers (what the regions above never show).
   const threadMenu = (page: Page) => page.locator('[data-thread-menu]');
+  // Read is what the window in front makes it, and only one of the two can be: both are, before their menus say so.
+  for (const agent of [A, B]) await press(studio, `/api/inbox/threads/${agent.thread}/read`);
+  await both('read', (row) => row?.unread !== true);
   for (const agent of [A, B]) {
     await agent.pane.bringToFront();
     await pane(agent.pane).locator('[data-thread-more]').first().click();
