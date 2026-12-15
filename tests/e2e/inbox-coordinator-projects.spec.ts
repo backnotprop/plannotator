@@ -248,7 +248,9 @@ test("a linked computer's projects are ticked in the same menu, from either comp
       await on.locator('[data-coordinator-item="page"]').click();
       await on.locator('[data-co-projects]').click();
       const ticks = on.locator('.ib-co-ticks');
-      await expect(ticks.locator('[data-compose-folder-option]')).toHaveText([/harbor/, /website/, /ledger/, /quill-docs/], { timeout: 30_000 });
+      await expect(ticks.locator('[data-compose-folder-option]')).toHaveCount(4, { timeout: 30_000 });
+      // The coordinator's own computer's two come first, whichever window this is.
+      expect((await ticks.locator('[data-compose-folder-option]').allTextContents()).map((text) => /harbor|website/.test(text))).toEqual([true, true, false, false]);
       return (name: string) => ticks.locator('[data-compose-folder-option]').filter({ hasText: name });
     };
     const here = await setup(page);
