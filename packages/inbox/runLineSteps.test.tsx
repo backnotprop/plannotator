@@ -349,3 +349,105 @@ test.skipIf(!hasDom)('a window whose clock runs ahead of the Inbox’s (a phone�
   frame(turn([step(1, 'Ran bun test')]));
   expect(el.querySelector('.ib-rsl-row[data-s="1"] i')!.textContent).toBe('3 min');
 });
+
+test.skipIf(!hasDom)('reopening a linked thread shows the turn completed while it was closed', async () => {
+  linkMachines();
+  recordRequests(turn([step(1, 'First turn', { end: T0 + 2000 })], { ended_at: T0 + 2000 }));
+  const summary = <RunLineAfter launchId={LAUNCH} agent="claude-code" machine={MINI} />;
+  const el = render(summary);
+  await settle();
+  expect(el.textContent).toContain('1 step');
+  act(() => root!.render(null));
+  await settle();
+  recordRequests(turn([
+    step(1, 'Second turn', { at: T0 + 4000, end: T0 + 5000 }),
+    step(2, 'Edited a.ts', { at: T0 + 5000, end: T0 + 6000 }),
+  ], { turn_at: T0 + 3000, ended_at: T0 + 6000 }));
+  act(() => root!.render(summary));
+  await settle();
+  expect(el.textContent).toContain('2 steps');
+});
+
+test.skipIf(!hasDom)('reconnecting the window only reads linked steps still on screen', async () => {
+  const { runStepsReconnected } = await import('./data/runSteps');
+  const current = 'lch_01ABCDEFGHJKMNPQRSTVWXYZ99';
+  linkMachines();
+  recordRequests(null);
+  const el = render(<RunLineAfter launchId={LAUNCH} agent="claude-code" machine={MINI} />);
+  await settle();
+  act(() => root!.render(<RunLineAfter launchId={current} agent="claude-code" machine={MINI} />));
+  await settle();
+  const asked = recordRequests(turn([step(1, 'Current turn', { end: T0 + 2000 })], {
+    launch_id: current, ended_at: T0 + 2000,
+  }));
+  act(() => runStepsReconnected());
+  await settle();
+  expect(el.textContent).toContain('1 step');
+  expect(asked.filter((a) => a.url.endsWith('/steps')).map((a) => a.url)).toEqual([
+    `/api/inbox/m/${MINI}/launch/${current}/steps`,
+  ]);
+});
+
+test.skipIf(!hasDom)('a linked agent’s next reply never carries the last turn’s line: not when this window missed the turn, nor when its steps cannot be read', async () => {
+  linkMachines();
+  const after = (reply: string) => <RunLineAfter key={reply} reply={reply} launchId={LAUNCH} agent="claude-code" machine={MINI} />;
+  const first = turn([step(1, 'First turn', { end: T0 + 2000 })], { ended_at: T0 + 2000 });
+  recordRequests(first);
+  const el = render(after('msg_1'));
+  await settle();
+  expect(el.textContent).toContain('1 step');
+  // A whole turn passed unseen, and its reply takes the line's place.
+  recordRequests(turn([step(1, 'A', { at: T0 + 4000, end: T0 + 5000 }), step(2, 'B', { at: T0 + 5000, end: T0 + 6000 })], { turn_at: T0 + 3000, ended_at: T0 + 6000 }));
+  act(() => root!.render(after('msg_2')));
+  await settle();
+  expect(el.textContent).toContain('2 steps');
+  // The next turn is seen under way, but that computer answers nothing: its reply has no line, never the last turn's.
+  globalThis.fetch = (async () => new Response('{}', { status: 503 })) as unknown as typeof fetch;
+  act(() => root!.render(<RunLine run={run} canOpen={false} machine={MINI} onChanged={() => {}} />));
+  await settle();
+  act(() => root!.render(after('msg_3')));
+  await settle();
+  expect(el.querySelector('[data-run-steps-done]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('the steps a linked computer sends as it begins to watch fill the list, and say nothing of its clock', async () => {
+  linkMachines();
+  recordRequests(null);
+  setSystemTime(new Date(T0 + 5 * 60_000));
+  const el = render(<RunLine run={run} canOpen={false} machine={MINI} onChanged={() => {}} />);
+  // Last heard there at its 2 s, sent at its 5 min: taken for a clock's difference, the step would show no time at all.
+  act(() => takeRunStepsFrame(JSON.stringify({ ...turn([step(1, 'Read a.ts', { end: T0 + 2000 }), step(2, 'Ran bun test')]), machine: MINI, whole: true }), T0 + 5 * 60_000));
+  expect(rows(el)).toEqual(['0 Read a.ts', '1 Ran bun test']);
+  expect(el.querySelector('.ib-rsl-row[data-s="1"] i')!.textContent).toBe('5 min');
+});
+
+test.skipIf(!hasDom)('each report of what the tab shows says when, later than the one before', async () => {
+  linkMachines();
+  const asked = recordRequests(null);
+  render(<RunLine run={run} canOpen={false} machine={MINI} onChanged={() => {}} />);
+  await settle();
+  act(() => root!.render(null));
+  await settle();
+  const stamps = asked.filter((a) => a.url.endsWith('/steps-watch')).map((a) => (a.body as { at: number }).at);
+  expect(stamps).toHaveLength(2);
+  expect(stamps[1]!).toBeGreaterThan(stamps[0]!);
+});
+
+test.skipIf(!hasDom)('this computer’s own launch after the window’s stream dropped: read again when its line next shows, not before', async () => {
+  const { runStepsReconnected } = await import('./data/runSteps');
+  recordRequests(null);
+  const el = render(<RunLine run={run} canOpen={false} onChanged={() => {}} />);
+  await settle();
+  frame(turn([step(1, 'Read a.ts')]));
+  act(() => root!.render(null));
+  await settle();
+  const asked = recordRequests(null);
+  act(() => runStepsReconnected());
+  await settle();
+  expect(asked).toEqual([]);
+  act(() => root!.render(<RunLine run={run} canOpen={false} onChanged={() => {}} />));
+  await settle();
+  expect(asked.map((a) => a.url)).toEqual([`/api/inbox/launch/${LAUNCH}/steps`]);
+  // What was held may miss steps: nothing of it is drawn until the Inbox answers.
+  expect(el.querySelector('[data-run-steps]')).toBeNull();
+});

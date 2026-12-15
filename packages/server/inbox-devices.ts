@@ -816,6 +816,8 @@ export interface InboxDevicesContext {
     carry?: () => void;
     revoked: (device: InboxDevice) => void;
   };
+  /** A device was removed (Remove, unlinked, linked anew): what is kept in memory for it goes. */
+  removed?: (deviceId: string) => void;
   /** Phones on (PLANNOTATOR_INBOX_PHONES): the whole phone surface. Off: the door serves linked machines only. Default true. */
   phones?: boolean;
   /** Linked machines (inbox-machines.ts): the two door routes only a machine calls. Bound after both exist. */
@@ -1107,6 +1109,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
     apps.delete(device.id);
     for (const stream of streams.get(device.id) ?? []) stream.abort();
     streams.delete(device.id);
+    context.removed?.(device.id);
     if (device.platform !== MACHINE_PLATFORM) context.relay?.revoked(revoked);
     return revoked;
   };

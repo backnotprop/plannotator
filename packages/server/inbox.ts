@@ -5225,11 +5225,21 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // A linked machine's stream that asks (`run-steps=1`, mark `run-steps`): only the launches its windows show,
         // as it named them (`launch/steps-watch`); none until it does. Never a phone's.
         const stepsDevice = url.searchParams.get("run-steps") === "1" && fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM ? fromDeviceDoor.get(req)!.device_id : null;
+        const sendSteps = (frame: object) => send(`event: run-steps\ndata: ${JSON.stringify(frame)}\n\n`);
+        // As it names them, each one's whole steps so far (`whole`): none is lost between the window's read and this.
+        const stopStepSets = stepsDevice
+          ? stepWatches.onSet(stepsDevice, (launches) => {
+              for (const launch of launches) {
+                const steps = runSteps.read(launch);
+                if (steps) sendSteps({ ...steps, whole: true });
+              }
+            })
+          : () => {};
         const stopRunSteps =
           windowId && !fromDeviceDoor.has(req)
-            ? runSteps.subscribe((frame) => send(`event: run-steps\ndata: ${JSON.stringify(frame)}\n\n`))
+            ? runSteps.subscribe(sendSteps)
             : stepsDevice
-              ? runSteps.subscribe((frame) => (stepWatches.wants(stepsDevice, frame.launch_id) ? send(`event: run-steps\ndata: ${JSON.stringify(frame)}\n\n`) : undefined))
+              ? runSteps.subscribe((frame) => (stepWatches.wants(stepsDevice, frame.launch_id) ? sendSteps(frame) : undefined))
               : () => {};
         // A thread's canvas changed, or the server asks a window to draw (inbox-canvas.ts). Windows, and a linked machine
         // that asks (`canvas=1`, mark `canvas`): its windows show this computer's threads' canvases and draw for its agents.
@@ -5321,6 +5331,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           stopSuperCounts();
           runStateListeners.delete(onRunState);
           stopRunSteps();
+          stopStepSets();
           stopCanvas?.();
           rowsListeners.delete(onRows);
           soundListeners.delete(onSound);
@@ -8990,7 +9001,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // The tab closed (its pagehide beacon, or the tab that holds the shared stream saw it go): it stops counting.
         if (body.gone === true) {
           windows.leave(windowId);
-          machines?.windowGone(windowId);
+          machines?.windowGone(windowId, typeof body.at === "number" && Number.isFinite(body.at) ? body.at : undefined);
           return json({ notify_reach: windows.reach(notificationsState().enabled) });
         }
         const permission = parseWindowPermission(body.permission);
@@ -11005,6 +11016,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       refusalKeptMs: options.unlinkedRefusalKeptMs,
       tailscale: options.tailscale,
       probes: options.pairingProbes,
+      removed: (deviceId) => stepWatches.forget(deviceId),
       relay: {
         paired: async (device, accountToken) => (relay ? relay.paired(device, accountToken) : null),
         admit: async (candidate, secret, accountToken) => (relay ? relay.admit(candidate, secret, accountToken) : "later"),

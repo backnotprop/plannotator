@@ -11,6 +11,7 @@
  *  - a launch no window shows sent over the link anyway (its door must not send it at all), or sent after the window
  *    stopped showing it or closed;
  *  - the set replaced by anyone but this Inbox (an agent here, a page's GET), which stops the person's live steps;
+ *  - a step that came after the window's read and before that machine took the launch, which no frame would ever carry;
  *  - a machine that was away and came back not told again which launches the windows show, so its lines stop.
  *
  * Starts Inboxes: CI runs it.
@@ -77,8 +78,9 @@ function listen(url: string, headers: Record<string, string> = {}) {
 const windowStream = (m: Machine, window: string) => listen(`${at(m)}/api/inbox/events?machines=1&window=${window}`);
 /** What `there`'s door sends `here`'s Inbox on its stream, read with `here`'s own token: the link itself. */
 const doorStream = (here: Machine, there: Machine) => listen(`${at(there)}/api/inbox/device/events?run-steps=1`, { Authorization: `Bearer ${here.tokenThere}` });
+let stamp = Date.now();
 const watch = (m: Machine, window: string, list: { machine: string; launch_id: string }[]) =>
-  fetch(`${at(m)}/api/inbox/machines/steps-watch`, { method: "POST", headers: { "Content-Type": "application/json", Origin: at(m) }, body: JSON.stringify({ window, watch: list }) });
+  fetch(`${at(m)}/api/inbox/machines/steps-watch`, { method: "POST", headers: { "Content-Type": "application/json", Origin: at(m) }, body: JSON.stringify({ window, at: ++stamp, watch: list }) });
 const labelsOf = (frames: Json[], launch: string, machine?: string) => frames.filter((f) => f.launch_id === launch && (machine === undefined || f.machine === machine)).flatMap((f) => (f.steps as Json[]).map((s) => s.label as string));
 const stateOf = async (here: Machine, there: Machine) => ((await getJson(here, "/api/inbox/machines")).machines as Json[]).find((x) => x.id === there.id)?.state ?? null;
 
@@ -197,7 +199,7 @@ describe("a linked machine's rolling lines, two real Inboxes linked both ways (m
           await sleep(350);
           return labelsOf(link.frames, shown).some((label) => label.startsWith("Shown again"));
         });
-        const gone = await fetch(`${at(here)}/api/inbox/window`, { method: "POST", headers: { "Content-Type": "application/json", Origin: at(here) }, body: JSON.stringify({ window, gone: true }) });
+        const gone = await fetch(`${at(here)}/api/inbox/window`, { method: "POST", headers: { "Content-Type": "application/json", Origin: at(here) }, body: JSON.stringify({ window, gone: true, at: ++stamp }) });
         expect(gone.status).toBe(200);
         await sleep(500);
         const linkAtGone = link.frames.length;
@@ -212,6 +214,39 @@ describe("a linked machine's rolling lines, two real Inboxes linked both ways (m
       }
     }
   }, 120_000);
+
+  test("a step that came and went between the window's read and the watch, and a turn over by then: both arrive", async () => {
+    for (const [here, there] of both()) {
+      const [working, over] = [launchId(), launchId()];
+      const window = `win${here.name}0003`;
+      const steps = there.server.runSteps;
+      for (const launch of [working, over]) {
+        steps.turnStart(launch);
+        steps.begin(launch, { key: "k1", label: "Read a.ts" });
+      }
+      const seen = windowStream(here, window);
+      try {
+        for (const launch of [working, over]) expect(((await (await windowGet(here, `/api/inbox/m/${there.id}/launch/${launch}/steps`)).json()) as Json).steps.count).toBe(1);
+        // Begun and ended, and its frame gone out, before this Inbox asked for the launch.
+        for (const launch of [working, over]) {
+          steps.finish(launch, "k1");
+          steps.begin(launch, { key: "k2", label: "Edited a.ts" });
+          steps.finish(launch, "k2");
+        }
+        steps.turnEnd(over);
+        await sleep(600);
+        expect(seen.frames).toEqual([]);
+        expect((await watch(here, window, [working, over].map((launch_id) => ({ machine: there.id, launch_id })))).status).toBe(200);
+        await waitFor("the step from before the watch", async () => [working, over].every((launch) => labelsOf(seen.frames, launch, there.id).includes("Edited a.ts")));
+        expect(seen.frames.some((f) => f.launch_id === over && typeof f.ended_at === "number")).toBe(true);
+      } finally {
+        seen.stop();
+        await watch(here, window, []);
+        steps.forget(working);
+        steps.forget(over);
+      }
+    }
+  }, 60_000);
 
   test("away and back: the snapshot answers at once while it is away, and once back it is told again and its lines come", async () => {
     for (const [here, there] of both()) {

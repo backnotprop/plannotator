@@ -1663,7 +1663,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
       if (url.searchParams.get("launch_reads") !== "1") return json({ self: links.selfId, machines });
       return json({ self: links.selfId, machines, launch_reads: launchReads.view(machines.filter((m) => !m.self).map((m) => m.id)) });
     }
-    // The linked machines' launches this window shows (its open thread's working agent): `{ window, watch: [{ machine,
+    // The linked machines' launches this window shows (its open thread's working agent): `{ window, at, watch: [{ machine,
     // launch_id }] }`, its whole set. Sent without the page's serverSession, as the window's report is: it changes
     // nothing the person decided and must reach an Inbox that restarted under the tab.
     if (path === "/api/inbox/machines/steps-watch") {
@@ -1671,12 +1671,15 @@ export function createInboxMachines(context: InboxMachinesContext) {
       const body = await context.readBody(req);
       const windowId = typeof body.window === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(body.window) ? body.window : null;
       if (!windowId) return json({ error: "window: 8 to 64 letters, digits, - or _.", code: "validation_error", field: "window" }, 422);
+      // The window's stamp: reports can arrive out of order, or after the tab's `gone` (inbox-machine-run-steps.ts).
+      const at = body.at;
+      if (typeof at !== "number" || !Number.isFinite(at)) return json({ error: "at: when the window said it, in ms.", code: "validation_error", field: "at" }, 422);
       const items = Array.isArray(body.watch) ? body.watch : [];
       const watch = items.flatMap((item: unknown) => {
         const { machine, launch_id } = (item ?? {}) as { machine?: unknown; launch_id?: unknown };
         return typeof machine === "string" && peers.has(machine) && stepWatchLaunches([launch_id]).length === 1 ? [{ machine, launch_id: launch_id as string }] : [];
       });
-      runStepWatch.window(windowId, watch);
+      runStepWatch.window(windowId, watch, at);
       return json({ ok: true });
     }
     if (path === "/api/inbox/outbox") {
@@ -1955,7 +1958,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     linkedIds: (): string[] => links.list().map((link) => link.id),
     machinesView,
     /** A window closed (its `gone`): the linked machines' launches it showed go (inbox-machine-run-steps.ts). */
-    windowGone: (windowId: string) => runStepWatch.leave(windowId),
+    windowGone: (windowId: string, at?: number) => runStepWatch.leave(windowId, at),
     /** No window is open here any more: no linked machine's launch is watched. */
     noWindows: () => runStepWatch.clear(),
     /** The canvas was turned on or off here: every link asks its machine again, with or without its canvas frames. */

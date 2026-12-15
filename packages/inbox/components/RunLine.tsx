@@ -53,10 +53,10 @@ const STOP_TIP = 'Stops the session. Commands it started in the background keep 
  * network) and keeps the message, with Try again (and Copy clone command, or Change the URL); a cancelled one says
  * nothing was kept; a repo that brings hooks, MCP servers or settings waits for Trust and start.
  */
-/** `machine`: the linked machine the launch runs on (its steps are read there), null for this Inbox's own. */
-export function RunLineAfter({ launchId, agent, machine = null }: { launchId: string; agent: InboxLaunchAgent; machine?: string | null }) {
+/** `machine`: the linked machine the launch runs on (its steps are read there), null for this Inbox's own. `reply`: the reply it is under. */
+export function RunLineAfter({ launchId, agent, machine = null, reply = null }: { launchId: string; agent: InboxLaunchAgent; machine?: string | null; reply?: string | null }) {
   // A turn that is over: its steps are read once, nothing more is asked of a linked machine.
-  const steps = useRunSteps(launchId, machine, false);
+  const steps = useRunSteps(launchId, machine, false, reply);
   return steps && steps.ended_at !== undefined ? <RunStepsDone steps={steps} name={hostLabel(agent)} /> : null;
 }
 
