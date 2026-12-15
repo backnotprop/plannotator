@@ -827,3 +827,34 @@
 @media (max-width: 767px) {
   .pn-inbox .ib-co-tabs .ib-co-wide[aria-expanded] { width: 44px; height: 44px; }
 }
+
+/* The active worker shares the chat's baseline. Files and the Threads list retain their own strip. */
+@media (min-width: 768px) {
+  .ib-co-dock:has(.ib-co-worker:not([hidden])):not([data-co-file]) .ib-co-tabs { height: var(--ib-host-head-h, 60px); }
+}
+.ib-co-tools-slot:empty { display: none; }
+.pn-inbox .ib-phead[data-worker-tools] {
+  position: static; flex: none; height: auto; min-height: 32px; padding: 0; gap: 2px;
+  border: 0; background: transparent;
+}
+.pn-inbox .ib-phead[data-worker-tools="scroll"] { margin: 0 0 16px; }
+.ib-co-location { display: inline-flex; align-items: center; gap: 7px; min-width: 0; color: var(--muted-foreground); }
+.ib-co-location .ib-co-agent { margin: 0; }
+.ib-co-place { font-size: var(--ib-fs-13, 13px); white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+[data-worker-tools="scroll"] .ib-co-location { flex: 1; }
+.ib-co-tabs .pn-space-tab[data-active] { max-width: 100%; }
+.ib-co-tabs .pn-space-tab:nth-child(2):last-child[data-active] { flex-shrink: 1; min-width: 88px; }
+.ib-co-tabs .pn-space-tab[data-icon]:not([data-mono]) .pn-space-tab-open { gap: 9px; }
+@container (max-width: 380px) {
+  .ib-co-tabs .pn-space-tab:has(.ib-co-n) .ib-co-n { display: none; }
+  .ib-co-tabs .pn-space-tab-open:has(.ib-co-n) { padding: 0 6px; }
+}
+@media (max-width: 767px) {
+  .pn-inbox .ib-phead[data-worker-tools] .ib-iconbtn { min-width: 44px; min-height: 44px; margin: 0; }
+  .ib-co-tabs:has([data-worker-tools]) .pn-space-tab:has(.ib-co-n) { flex-shrink: 1; min-width: 44px; }
+  .ib-co-tabs:has([data-worker-tools]) .pn-space-tab:nth-child(2):last-child { min-width: min(94px, 100%); }
+  .ib-co-tabs .pn-space-tab-open .ib-co-location { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  .ib-co-tabs .pn-space-tab[data-icon]:not([data-mono]) { padding: 0; }
+  .ib-co-tabs .pn-space-tab[data-icon]:not([data-mono]) .pn-space-tab-open { padding-inline: 4px; }
+  .pn-inbox .ib-co-tabs:has([data-worker-tools]) > .ib-co-btn { padding-inline: 6px; }
+}
