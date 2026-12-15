@@ -111,6 +111,7 @@ test.beforeAll(async () => {
     writeFileSync(join(folder, file), '# Icon picker on ' + target + '\n\n- Check the 16 px icons\n- Compare light and dark mode\n- Try keyboard navigation');
     const {thread_id: id} = await say('ses-' + workers.length, {
       subject, attachments: [file],
+      steps: [{ step: 'Check the spacing', status: 'done' }, { step: 'Compare icons', status: 'doing' }],
       body: 'All 38 icons fit at sidebar size on ' + target + '. I checked both themes.\n\n:::question\nShip the picker on ' + target + '?\n\n- [ ] Ship it\n- [ ] Hold for review\n:::',
     });
     workers.push({ id, file, subject });
@@ -249,7 +250,16 @@ for (const phone of [false, true]) {
       await checkStrip(dock,phone);
       await tools.locator('[data-thread-more]').click();
       await expect(page.locator('[data-thread-menu]')).toBeVisible();
-      if (phone) await expect(page.getByRole('menuitem', { name: /Pull requests/ })).toBeVisible();
+      const menu = page.locator('[data-thread-menu]');
+      await expect(menu.getByRole('menuitem', { name: /Artifacts/ })).toBeVisible();
+      if (phone) {
+        await menu.getByRole('menuitem', { name: /Pull requests/ }).click();
+        await expect(page.locator('[data-pr-popover]')).toContainText('Add the icon picker');
+        await page.keyboard.press('Escape');
+        await tools.locator('[data-thread-more]').click();
+      }
+      await menu.getByRole('menuitem', { name: /Steps/ }).click();
+      await expect(page.locator('[data-steps-panel]')).toContainText('Compare icons');
       await page.keyboard.press('Escape');
       if (!phone) {
         await tools.locator('[data-questions-only-switch]').click();

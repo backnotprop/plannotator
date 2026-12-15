@@ -1054,6 +1054,12 @@ function FullScreenMoreMenu(props: FullScreenMoreProps & { openIn: React.ReactNo
             <span className="text-muted-foreground">{props.files.index + 1} of {props.files.total}</span>
           </DropdownMenuItem>
         )}
+        {props.versionAction && (
+          <>
+            <DropdownMenuSeparator />
+            <VersionItems versions={props.versionAction} />
+          </>
+        )}
         {props.pin && <ArtifactPinMenuItem threadId={props.pin.threadId} artifactKey={props.pin.key} name={props.pin.name} />}
         {props.reuse && <ReuseMenuItem file={attachment} version={version} />}
         {props.openIn}
@@ -1080,12 +1086,6 @@ function FullScreenMoreMenu(props: FullScreenMoreProps & { openIn: React.ReactNo
             <Icon name="download" size={15} className="ib-appi ib-glyph" />
             <span className="flex-1">Open in, Download: not in the tour</span>
           </DropdownMenuItem>
-        )}
-        {props.versionAction && (
-          <>
-            <DropdownMenuSeparator />
-            <VersionItems versions={props.versionAction} />
-          </>
         )}
         {(props.keepSide || props.onSide || props.onHide) && <DropdownMenuSeparator />}
         {(props.keepSide || props.onSide) && (
