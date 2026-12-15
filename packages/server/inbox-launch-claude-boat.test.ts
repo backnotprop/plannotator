@@ -8,6 +8,8 @@ import { afterEach, expect, test } from "bun:test";
 import { realpathSync } from "node:fs";
 import { INBOX_PERMISSION_DENY, inboxPermissionDenyMessage } from "@plannotator/core/inbox-permission";
 import { answerCard, claudeWorld, pressStop, threadOf, until, type ClaudeWorld } from "../../tests/helpers/fake-claude-stream";
+import { FAKE_BOAT_KEY } from "../../tests/helpers/fake-boat";
+import { boatCall } from "./inbox-boat-machine";
 import type { LaunchBoatWork } from "./inbox-launch-boat";
 import { claudeBoatArgv, claudeStreamSteps } from "./inbox-launch-claude-boat";
 import { createRunSteps } from "./inbox-run-steps";
@@ -417,3 +419,83 @@ test("the Inbox quits before Claude Code said that it has the words: the next on
   expect(timesTold(w, "Are you there?")).toBe(1);
   expect(w.stream.starts()).toHaveLength(1);
 }, 60_000);
+
+test("Stop on a turn whose machine is falling asleep: stopped, and the agent does not go on when the machine wakes", async () => {
+  // What it did is asked for after Stop, as always: that wakes the machine.
+  const work: LaunchBoatWork = {
+    send: async () => null,
+    bring: async (place) => void (await boatCall(w.boat.fetch, FAKE_BOAT_KEY, "POST", `/sandboxes/${place.machine}/commands`, { command: "true" })),
+  };
+  const w: ClaudeWorld = await claudeWorld({ onBoat: true, cleanup: push, work });
+  w.set({ hold: true });
+  const first = w.begin();
+  await until("working", async () => (w.look(), (await runOf(w, first.id))?.state === "working" && w.stream.turns().length === 1));
+  const machine = [...w.boat.machines.keys()][0]!;
+  const { pid } = w.stream.starts()[0]!;
+  w.boat.sleep(machine, 8_000);
+  await pressStop(w, first.launch!.id);
+  expect((await runOf(w, first.id))?.state).toBe("stopped");
+  await until("awake again for its work", () => w.boat.machines.get(machine)!.state === "ready");
+  await until("ended there", () => !w.stream.alive(pid));
+  await Bun.sleep(500);
+  expect((await runOf(w, first.id))?.state).toBe("stopped");
+}, 60_000);
+
+test("the Inbox quits before the confirmation and boat loses the agent: the next Inbox sends the words to a new one, once", async () => {
+  const { w, first, machine } = await idleAgent();
+  const { pid } = w.stream.starts()[0]!;
+  process.kill(pid, "SIGSTOP"); // inbox-guard: own child (the fake claude)
+  reply(w, first.id, "Are you there?");
+  await until("written", () => w.boat.calls.some((c) => String(c.body?.stdin).includes("Are you there?")));
+  const off = w.stopInbox();
+  process.kill(pid, "SIGKILL"); // inbox-guard: own child (the fake claude)
+  w.boat.sleepLost(machine);
+  off.start();
+  await answered(w, first.id, 2);
+  await idle(w, first.id);
+  expect(delivered(w, first.id, "Are you there?")).not.toBeNull();
+  expect(timesTold(w, "Are you there?")).toBe(1);
+}, 60_000);
+
+test("boat lost the agent but its machine is up and its output says nothing of it: the next reply starts it again", async () => {
+  const { w, first, machine } = await idleAgent();
+  const m = w.boat.machines.get(machine)!;
+  for (const p of m.procs.values()) p.heard.clear();
+  m.procs.clear();
+  process.kill(w.stream.starts()[0]!.pid, "SIGKILL"); // inbox-guard: own child (the fake claude)
+  reply(w, first.id, "Are you there?");
+  await answered(w, first.id, 2);
+  expect(timesTold(w, "Are you there?")).toBe(1);
+  expect(w.stream.starts()).toHaveLength(2);
+}, 60_000);
+
+test("an agent that never lasts is not started without end: it reads stopped, and the next reply tries again", async () => {
+  let ahead = 0;
+  const w = await claudeWorld({ onBoat: true, cleanup: push, now: () => Date.now() + ahead });
+  const first = w.begin();
+  await answered(w, first.id, 1);
+  await idle(w, first.id);
+  const machine = [...w.boat.machines.keys()][0]!;
+  let lasts = false;
+  // boat loses it each time a message is on its way to it.
+  const called = w.boat.calls.push.bind(w.boat.calls);
+  w.boat.calls.push = (...all) => {
+    if (!lasts && all.some((c) => String(c.body?.stdin).includes("Are you there?"))) w.boat.sleepLost(machine);
+    return called(...all);
+  };
+  reply(w, first.id, "Are you there?");
+  const resumes = () => w.boat.calls.filter((c) => c.path.endsWith("/resume")).length;
+  await until("the last of its tries", () => resumes() === 3);
+  // Past the start's grace the reply starts the session once more, as one here that ended does; that is all.
+  ahead = 2 * 60_000;
+  await until("the last tries", () => (w.look(), resumes() === 6));
+  ahead = 20 * 60_000;
+  await until("stopped", async () => (w.look(), (await runOf(w, first.id))?.state === "stopped"));
+  for (let i = 0; i < 40; i++) w.look(), await Bun.sleep(100);
+  expect(resumes()).toBe(6);
+  expect(delivered(w, first.id, "Are you there?")).toBeNull();
+  lasts = true;
+  reply(w, first.id, "And now?");
+  await until("both", () => (w.look(), timesTold(w, "And now?") === 1));
+  expect(w.stream.turns().some((t) => t.text.includes("Are you there?"))).toBe(true);
+}, 90_000);

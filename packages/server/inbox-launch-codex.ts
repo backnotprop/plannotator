@@ -656,11 +656,12 @@ export function createCodexLaunchHost(
       if (p.exited) return rejectRpc(new RpcError("Codex is not running"));
       const id = `inbox-${rpcRun}-${++rpcIds}`;
       const turnOnBoat = method === "turn/start" && p.proc.up !== undefined;
+      let woken = 0;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const begin = () => {
         timer = setTimeout(async () => {
           // A machine that fell asleep after it took it says nothing by itself: it is woken, and answers.
-          if (turnOnBoat && (await p.proc.up!().catch(() => "up")) === "woke" && p.waiters.has(id)) return begin();
+          if (turnOnBoat && woken++ < 3 && (await p.proc.up!().catch(() => "up")) === "woke" && p.waiters.has(id)) return begin();
           if (!p.waiters.delete(id)) return;
           rejectRpc(new RpcError(`Codex did not answer ${method} within ${Math.round(ms / 1000)} s`, true));
         }, ms);
@@ -1195,7 +1196,7 @@ export function createCodexLaunchHost(
      * have gone, and is never sent again (`uncertain`). After a failed turn, an upgraded `codex` takes it: the thread
      * moves to a new app-server first (a model the old one was too old for failed every retry on 2026-12-14).
      */
-    async deliver(launch: InboxLaunchRecord, given: string | LaunchTurnText, signal: AbortSignal, itemId?: string, _how?: { now?: boolean }, wakes = 3): Promise<LaunchHostDelivery> {
+    async deliver(launch: InboxLaunchRecord, given: string | LaunchTurnText, signal: AbortSignal, itemId?: string, _how?: { now?: boolean }, wakes = 2): Promise<LaunchHostDelivery> {
       const thread = launch.session_ref;
       if (!thread) return { failed: "the thread has not started" };
       const under = spawning.get(thread);
@@ -1223,8 +1224,14 @@ export function createCodexLaunchHost(
       const turn = typeof given === "string" ? { text: given, item: itemId } : given();
       if (!turn) return "hold";
       const { item } = turn;
+      /** Each start costs the person, so it is not tried without end: it has stopped, and their next reply starts it again. */
+      const gaveUp = async (): Promise<"hold"> => {
+        p.proc.kill();
+        await Promise.race([p.ended, Bun.sleep(STOP_MS)]);
+        return "hold";
+      };
       /** The same words again: the process did not last until it had them. */
-      const again = (text: string) => (wakes > 0 ? host.deliver(launch, item === undefined ? text : () => ({ text, item }), signal, itemId, undefined, wakes - 1) : { failed: "it does not last on its machine" });
+      const again = (text: string) => (wakes > 0 ? host.deliver(launch, item === undefined ? text : () => ({ text, item }), signal, itemId, undefined, wakes - 1) : gaveUp());
       const note = launch.boat && ctx.boat ? await ctx.boat.beforeTurn(launch) : null;
       if (p.asleep) return again(note ? `${note}\n\n${turn.text}` : turn.text);
       const text = note ? `${note}\n\n${turn.text}` : turn.text;

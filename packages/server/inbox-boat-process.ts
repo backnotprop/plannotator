@@ -256,11 +256,11 @@ export function attachBoatProcess(calls: BoatCalls, from: BoatProcessRef, on: Bo
   const up = async (): Promise<"up" | "woke" | "over"> => {
     if (over) return "over";
     const is = await machineIs();
-    if (is === "up") return over ? "over" : "up";
-    if (is === "asleep" && calls.wake) {
-      await calls.wake();
+    if (is === "asleep" && calls.wake) await calls.wake();
+    if (is === "up" || (is === "asleep" && calls.wake)) {
+      // Whoever woke the machine, boat may have lost the process in its sleep, and the stream doesn't say so.
       const left = await boatCall(calls.fetch, calls.key, "GET", `${base}/${ref.id}`).catch((e) => (e instanceof BoatError && e.status === 404 ? { status: "lost" } : null));
-      if (left?.status !== "lost") return over ? "over" : "woke";
+      if (left?.status !== "lost") return over ? "over" : is === "up" ? "up" : "woke";
     }
     gone();
     return "over";
@@ -351,7 +351,7 @@ export function attachBoatProcess(calls: BoatCalls, from: BoatProcessRef, on: Bo
         try {
           return void (await boatCall(calls.fetch, calls.key, "DELETE", `${base}/${ref.id}`));
         } catch (error) {
-          // Asleep it is not woken to be ended: whoever starts an agent there ends what is left first (`endBoatProcesses`).
+          // Asleep it is not woken to be ended: whoever wakes the machine ends it first (inbox-launch-boat.ts).
           if (refused(error) && ((error as BoatError).status === 404 || (await machineIs()) !== "up")) return gone();
           await pause(error, tries);
         }

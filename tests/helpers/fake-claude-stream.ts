@@ -371,16 +371,18 @@ export async function claudeWorld(options: ClaudeWorldOptions) {
   launch = makeLaunch();
   cleanup(() => launch.stop());
   /** The Inbox stops as quitting does; `start` is the next one on the same folder. */
-  const stopInbox = () => (launch.stop(), { start: () => void (launch = makeLaunch()) });
+  const stopInbox = () => (wake.stop(), launch.stop(), { start: () => void ((launch = makeLaunch()), (wake = makeWake())) });
   // The wake that hands a launched Claude Code on boat its items as turns (inbox.ts makes the same one).
-  wake = createInboxVibeWake({
+  const makeWake = () => createInboxVibeWake({
     store,
     commandOf: (item) => ({ type: item.reply_to ? "reply" : "message", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: item.subject ?? null, body: item.body, url: "" }) as never,
     deliver: (session, text, item) => launch.deliver("claude-code", session, text, item),
     launched: () => new Set(store.launchedRoots().filter((m) => m.launch?.agent === "claude-code" && m.launch.boat && !m.launch.deleted_at && m.to?.host === "claude-code").map((m) => m.to!.session)),
     agent: { host: "claude-code", name: "Claude Code", claimDir: "claude-boat-deliver" },
+    confirms: true,
     log: () => {},
   });
+  wake = makeWake();
   cleanup(() => wake.stop());
   const look = () => (launch.sweep(true), void wake.sweep());
 
