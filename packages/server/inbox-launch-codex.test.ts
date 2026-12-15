@@ -428,6 +428,16 @@ describe("Codex through the launch engine, against the fake codex", () => {
     expect(note.turn_error).toBe(true);
   });
 
+  test("a turn that stopped on the plan's usage limit is marked on the run line, so a banked reset can be offered there; another failure is not", async () => {
+    for (const [usageLimit, marked] of [[true, "codex"], [false, undefined]] as const) {
+      const t = setup({ state: { failTurn: "You've hit your usage limit.", usageLimit } });
+      const root = await t.send("Do it.");
+      await until("the failed line", async () => (t.launch.sweep(true), (await t.launch.runOf(root.id))?.turn_error));
+      const run = await t.launch.runOf(root.id);
+      expect([run?.usage_limit, run?.no_retry]).toEqual([marked, undefined]);
+    }
+  });
+
   test("a model refusal's note names the Codex the Inbox ran: the version and path its check found; the Inbox log has them for any failed turn", async () => {
     const refusal = "The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account.";
     const t = setup({ state: { failTurn: refusal, version: "codex-cli 0.165.3" } });

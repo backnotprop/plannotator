@@ -562,6 +562,7 @@ test.skipIf(!hasDom)('an agent from another folder: its head reads "in plannotat
 });
 
 test.skipIf(!hasDom)('Send to an agent that ended opens the list once; pressed again, the reply goes to it and waits', async () => {
+  askerGone = new Set(['ses_gone']);
   const el = await render(threadOf(agentMessage(M1, CLAUDE, 41), agentMessage(M2, GONE, 45)));
   await write(el, 'Are you there?');
   expect(pill(el)?.hasAttribute('data-ended')).toBe(true);
@@ -574,6 +575,7 @@ test.skipIf(!hasDom)('Send to an agent that ended opens the list once; pressed a
 });
 
 test.skipIf(!hasDom)('the only live agent is on an older Plannotator (it can\'t be tagged, but it takes a reply): Send to the ended agent still opens the list first', async () => {
+  askerGone = new Set(['ses_gone']);
   taggable = taggable.map((t) => (t.session === 'ses_claude' ? { ...t, taggable: false } : t));
   const el = await render(threadOf(agentMessage(M1, CLAUDE, 41), agentMessage(M2, GONE, 45)));
   await write(el, 'Are you there?');
