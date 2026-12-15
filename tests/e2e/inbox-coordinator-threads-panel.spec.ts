@@ -221,6 +221,7 @@ async function openChat(context: BrowserContext, m: Machine, phone = false): Pro
 
 /** The drop-down's checks, the same in every window. */
 async function dropDownShowsOnlyWhatIsOpen(page: Page): Promise<void> {
+  await expect(page.locator('[data-co-group-of="needs_you"]').locator(row(page, busy))).toBeVisible();
   await row(page, busy).click();
   const p = peek(page, busy);
   await expect(p.locator('.ib-co-question')).toHaveCount(1, { timeout: 15_000 });
