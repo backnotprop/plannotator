@@ -273,3 +273,43 @@ test("its own question and plan dialogs, which no one can open there, send it to
   const argv = w.stream.starts()[0]!.argv;
   expect(JSON.parse(argv[argv.indexOf("--settings") + 1]!).permissions.allow).toContain("mcp__plannotator");
 }, 60_000);
+
+test("an Inbox that stops in the middle of a turn: the turn goes on, its card waits, and the next Inbox has all of it once", async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push });
+  w.set({ prompts: [BASH] });
+  const first = w.begin();
+  const cards = () => w.store.threadMessageIds(first.id).filter((id) => w.store.questionsOf(id).length > 0);
+  const card = await until("the card", () => (w.look(), cards()[0]));
+  w.stopInbox().start();
+  for (let i = 0; i < 8; i++) w.look(), await Bun.sleep(50);
+  expect(cards()).toEqual([card]);
+  expect(w.store.questionsOf(card)[0]!.state).toBe("open");
+  await answerCard(w, first.id);
+  await answered(w, first.id, 1);
+  expect(threadOf(w, first.id).at(-1)!.body).toEndWith("[Bash ran]");
+  await idle(w, first.id);
+
+  // It fails while no Inbox runs: the note is there after the next start, once, and the line says so.
+  w.set({ prompts: [], apiError: { error: "overloaded_error", text: "API Error: Overloaded" }, workMs: 1_000 });
+  reply(w, first.id, "Go on.");
+  await until("working", async () => (w.look(), (await runOf(w, first.id))?.state === "working"));
+  const stopped = w.stopInbox();
+  await Bun.sleep(1_500);
+  stopped.start();
+  const notes = () => threadOf(w, first.id).filter((m) => m.body.includes("Overloaded"));
+  await until("its note", () => (w.look(), notes().length > 0));
+  for (let i = 0; i < 8; i++) w.look(), await Bun.sleep(50);
+  expect(notes()).toHaveLength(1);
+
+  // With nothing running, a stop and a start ask nothing of boat; the next reply goes on in the same session.
+  const quiet = w.stopInbox();
+  const calls = w.boat.calls.length;
+  quiet.start();
+  for (let i = 0; i < 8; i++) w.look(), await Bun.sleep(50);
+  expect(w.boat.calls.length).toBe(calls);
+  w.set({});
+  reply(w, first.id, "And now?");
+  await answered(w, first.id, 2);
+  expect(startsOn(w, "--resume")).toEqual([sessionOf(w, first.id)]);
+  expect(startsOn(w, "--session-id")).toHaveLength(1);
+}, 60_000);

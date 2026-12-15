@@ -71,6 +71,17 @@ interface Pending {
   terms: InboxPermissionOptions;
 }
 
+/** What the next Inbox needs of a turn that runs as this one stops (`LaunchChild.keep`). */
+interface Left {
+  since: number;
+  queued: number;
+  run: number;
+  mode: string | null;
+  taken: number;
+  tookId: string | null;
+  tookAt: number | null;
+}
+
 interface ClaudeProcess {
   launchId: string;
   session: string;
@@ -103,6 +114,10 @@ interface ClaudeProcess {
   interrupting: boolean;
   /** This process's number among the session's: a request id (`req_1`) of a resumed process is not an earlier one's. */
   run: number;
+  /** The lines of its output handled. */
+  lines: number;
+  /** An earlier Inbox's (`takeUp`): while its turn runs its output may still be on its way again. */
+  takenUp?: true;
   stderr: string;
   ended: Promise<number>;
 }
@@ -234,6 +249,8 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     p.turnError = null;
     p.idleSince = null;
     ctx.boat?.turn(p.launchId, true);
+    // It outlives this Inbox: the next one hears its output again from here (`takeUp`), its cards and steps the same ones.
+    p.child.keep?.(p.lines, { since: p.turn.since, queued: p.queued, run: p.run, mode: p.mode, taken: p.taken, tookId: p.tookId, tookAt: p.tookAt } satisfies Left);
     ctx.steps?.claude(p.launchId, [{ kind: "turn_start" }]);
     threads?.onChange();
   };
@@ -245,6 +262,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     withdrawPending(p, false);
     ctx.steps?.claude(p.launchId, [{ kind: "turn_end" }]);
     ctx.boat?.turn(p.launchId, false);
+    p.child.keep?.(p.lines, null);
     p.wentIdle();
     threads?.onChange();
   };
@@ -323,6 +341,72 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     }
   };
 
+  /** Hears a process: its output, its sleep, its end. */
+  const follow = (p: ClaudeProcess) => {
+    void p.child.slept?.then(() => {
+      // Between turns it only sleeps; with a turn under way that turn is lost, as when a process here is killed.
+      if (p.turn) p.child.kill();
+      else p.asleep = true;
+    });
+    p.ended = p.child.exited.then((code) => {
+      p.exited = true;
+      p.exitCode = code;
+      withdrawPending(p, false);
+      turnEnds(p);
+      ctx.startLog(p.launchId, `claude ${p.session}: exited ${code}${p.ending ? ` (${p.ending})` : ""}${p.stderr.trim() ? `\n[stderr]\n${p.stderr.trim().slice(-2000)}` : ""}`);
+      threads?.onChange();
+      return code;
+    });
+    void (async () => {
+      const decoder = new TextDecoder();
+      let buffer = "";
+      try {
+        for await (const chunk of p.child.stdout) {
+          buffer += decoder.decode(chunk, { stream: true });
+          for (let at = buffer.indexOf("\n"); at >= 0; at = buffer.indexOf("\n")) {
+            const line = buffer.slice(0, at).trim();
+            buffer = buffer.slice(at + 1);
+            p.lines++;
+            if (!line) continue;
+            try {
+              onMessage(p, JSON.parse(line) as Json);
+            } catch {
+              // Not JSON, or a handler's own failure: never the end of the reader.
+            }
+          }
+          if (buffer.length > LINE_MAX) buffer = "";
+        }
+      } catch {
+        // Closed with the process.
+      }
+    })();
+    void (async () => {
+      const decoder = new TextDecoder();
+      try {
+        for await (const chunk of p.child.stderr) p.stderr = `${p.stderr}${decoder.decode(chunk, { stream: true })}`.slice(-8000);
+      } catch {
+        // Closed.
+      }
+    })();
+  };
+
+  /** The turns an earlier Inbox left running, taken up where they began: each goes on as if nothing had happened. */
+  const takeUp = (roots: readonly InboxMessage[]) => {
+    for (const { launch } of roots) {
+      if (!launch?.boat || launch.agent !== CLAUDE || launch.deleted_at || !launch.session_ref || running(launch.session_ref)) continue;
+      const left = ctx.boat?.left(launch);
+      if (!left) continue;
+      const { since, ...was } = left.state as Left;
+      const p: ClaudeProcess = {
+        ...was, launchId: launch.id, session: launch.session_ref, child: left.child, exited: false, exitCode: null, ending: null, asleep: false, turn: { since }, idle: Promise.resolve(), wentIdle: () => {},
+        polls: 0, outputAt: null, openTools: new Map(), pending: new Map(), failed: null, turnError: null, idleSince: null, interrupting: false, lines: 0, takenUp: true, stderr: "", ended: null as never,
+      };
+      p.idle = new Promise((resolve) => (p.wentIdle = resolve));
+      procs.set(p.session, p);
+      follow(p);
+    }
+  };
+
   /** One process on the launch's session, on its machine (made or woken). */
   const spawnClaude = async (launch: InboxLaunchRecord, session: string, resume: boolean): Promise<{ ok: true; p: ClaudeProcess } | { ok: false; text: string }> => {
     if (!ctx.boat) return { ok: false, text: "boat is not linked. Link it in Settings → Cloud agents, then try again." };
@@ -358,54 +442,12 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       idleSince: Date.now(),
       interrupting: false,
       run: (procs.get(session)?.run ?? 0) + 1,
+      lines: 0,
       stderr: "",
       ended: null as never,
     };
     procs.set(session, p);
-    void child.slept?.then(() => {
-      // Between turns it only sleeps; with a turn under way that turn is lost, as when a process here is killed.
-      if (p.turn) child.kill();
-      else p.asleep = true;
-    });
-    p.ended = child.exited.then((code) => {
-      p.exited = true;
-      p.exitCode = code;
-      withdrawPending(p, false);
-      turnEnds(p);
-      ctx.startLog(launch.id, `claude ${session}: exited ${code}${p.ending ? ` (${p.ending})` : ""}${p.stderr.trim() ? `\n[stderr]\n${p.stderr.trim().slice(-2000)}` : ""}`);
-      threads?.onChange();
-      return code;
-    });
-    void (async () => {
-      const decoder = new TextDecoder();
-      let buffer = "";
-      try {
-        for await (const chunk of child.stdout) {
-          buffer += decoder.decode(chunk, { stream: true });
-          for (let at = buffer.indexOf("\n"); at >= 0; at = buffer.indexOf("\n")) {
-            const line = buffer.slice(0, at).trim();
-            buffer = buffer.slice(at + 1);
-            if (!line) continue;
-            try {
-              onMessage(p, JSON.parse(line) as Json);
-            } catch {
-              // Not JSON, or a handler's own failure: never the end of the reader.
-            }
-          }
-          if (buffer.length > LINE_MAX) buffer = "";
-        }
-      } catch {
-        // Closed with the process.
-      }
-    })();
-    void (async () => {
-      const decoder = new TextDecoder();
-      try {
-        for await (const chunk of child.stderr) p.stderr = `${p.stderr}${decoder.decode(chunk, { stream: true })}`.slice(-8000);
-      } catch {
-        // Closed.
-      }
-    })();
+    follow(p);
     // A refusal comes at once (a flag, a session id in use, no such session to resume).
     const code = await Promise.race([p.ended, Bun.sleep(START_SETTLE_MS).then(() => null)]);
     if (code !== null) {
@@ -565,6 +607,12 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     permissions(context: LaunchPermissionContext): LaunchHostPermissions {
       threads = context;
       questions = createLaunchQuestions({ store: context.store, name: CLAUDE_NAME, displayFolder: context.displayFolder, onChange: context.onChange, log: context.log ?? ctx.log });
+      takeUp(context.roots());
+      /** Its turn was taken up: the request behind an open question may still be on its way again. */
+      const hearingAgain = (root: InboxMessage) => {
+        const p = root.launch?.session_ref ? running(root.launch.session_ref) : null;
+        return !!p?.takenUp && p.turn !== null;
+      };
       return {
         sweep() {
           const held = new Set<string>();
@@ -596,7 +644,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
             }
           }
           // A question with no request behind it (an earlier Inbox's, whose process ended with it): no longer waiting.
-          for (const root of context.roots()) for (const { message } of openPermissionQuestions(context.store, root)) if (!held.has(message.id)) questions!.withdraw(message.id, INBOX_PERMISSION_NO_LONGER_WAITING);
+          for (const root of context.roots()) for (const { message } of hearingAgain(root) ? [] : openPermissionQuestions(context.store, root)) if (!held.has(message.id)) questions!.withdraw(message.id, INBOX_PERMISSION_NO_LONGER_WAITING);
         },
         withdrawAll(root: InboxMessage) {
           const p = root.launch?.session_ref ? running(root.launch.session_ref) : null;
@@ -608,9 +656,8 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
 
     close() {
       for (const p of procs.values()) {
-        if (p.exited) continue;
-        p.ending ??= "close";
-        closeChildInput(p.child.stdin);
+        // It goes on without this Inbox: the next one takes up its turn, and an idle one sleeps with its machine.
+        if (!p.exited) p.child.detach?.();
       }
     },
   } satisfies LaunchHost;

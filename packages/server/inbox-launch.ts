@@ -1351,6 +1351,8 @@ export function createInboxLaunch(options: {
 
   /** When a launch's start began, for its grace to connect: on boat, from when its machine was ready (`boatSeating`). */
   const startedFor = (launch: InboxLaunchRecord, memo: { startedAt: number }): number => {
+    // Started under an earlier Inbox, whose process for it ended with it (its host says so): nothing is starting now.
+    if (memo.startedAt < bootAt && launch.session_ref && !inboxLaunchInRex(launch) && !starting.has(launch.id) && hostOf(launch)?.processEnded?.(launch.session_ref) === true) return memo.startedAt - INBOX_RUN_START_GRACE_MS;
     const seat = launch.boat ? (options.boatSeating?.(launch.id) ?? null) : null;
     return seat === "seating" ? now() : Math.max(memo.startedAt, seat ?? 0);
   };

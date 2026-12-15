@@ -339,7 +339,7 @@ export async function claudeWorld(options: ClaudeWorldOptions) {
     ended: () => {},
   };
   let wake!: ReturnType<typeof createInboxVibeWake>;
-  launch = createInboxLaunch({
+  const makeLaunch = () => createInboxLaunch({
     store,
     live: bridge ? { runStateOf: bridge.runStateOf } : { runStateOf: () => null },
     dataDir,
@@ -360,7 +360,10 @@ export async function claudeWorld(options: ClaudeWorldOptions) {
     ...(options.now ? { now: options.now } : {}),
     boat: (launchDir) => createLaunchBoat({ calls: { key: FAKE_BOAT_KEY, fetch: boat.fetch, streams, wait }, fleet, launchDir, ...(options.work ? { work: options.work } : {}), tools, home: (id) => boat.machines.get(id)!.home }),
   });
+  launch = makeLaunch();
   cleanup(() => launch.stop());
+  /** The Inbox stops as quitting does; `start` is the next one on the same folder. */
+  const stopInbox = () => (launch.stop(), { start: () => void (launch = makeLaunch()) });
   // The wake that hands a launched Claude Code on boat its items as turns (inbox.ts makes the same one).
   wake = createInboxVibeWake({
     store,
@@ -385,7 +388,12 @@ export async function claudeWorld(options: ClaudeWorldOptions) {
     launch.begin(first);
     return first;
   };
-  return { root, home, dataDir, folder, store, project, local, stream, boat, launch, look, set, begin, front, runSteps };
+  return {
+    root, home, dataDir, folder, store, project, local, stream, boat, look, set, begin, front, runSteps, stopInbox,
+    get launch() {
+      return launch;
+    },
+  };
 }
 
 export type ClaudeWorld = Awaited<ReturnType<typeof claudeWorld>>;

@@ -254,6 +254,13 @@ export interface LaunchChild {
   readonly pid?: number;
   /** Its machine fell asleep or went, and it with it: `exited` is then only an end its host asks for. */
   readonly slept?: Promise<void>;
+  /**
+   * On boat: what the host must know to go on with this process in another Inbox, with how many lines of stdout it had
+   * handled by then (it hears the later ones again); null: nothing to go on with. `LaunchBoat.left` gives it back.
+   */
+  keep?(lines: number, state: unknown): void;
+  /** On boat: stops listening; the process goes on. */
+  detach?(): void;
   kill(signal?: NodeJS.Signals): void;
 }
 

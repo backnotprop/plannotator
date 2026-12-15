@@ -16,7 +16,7 @@ import type { BoatFetch } from "./inbox-boat-machine";
 import type { BoatCalls } from "./inbox-boat-process";
 import { boatStreams } from "./inbox-boat-streams";
 import type { BoatFiles } from "./inbox-launch-boat-files";
-import { BOAT_HOME, createLaunchBoat, type LaunchBoat, type LaunchBoatTools, type LaunchBoatWork } from "./inbox-launch-boat";
+import { BOAT_HOME, createLaunchBoat, lateChild, leftIn, type LaunchBoat, type LaunchBoatTools, type LaunchBoatWork } from "./inbox-launch-boat";
 
 /** What a launch on boat says when this computer has no boat account linked now. */
 export const BOAT_NOT_LINKED_START = "boat isn't linked on this computer. Link your boat account in Settings → Cloud agents, then try again.";
@@ -132,6 +132,16 @@ export function linkedLaunchBoat(options: {
     },
     async beforeTurn(launch) {
       return (ownOf(launch.id) ?? (await current()))?.boat.beforeTurn(launch) ?? null;
+    },
+    left(launch) {
+      const left = leftIn(launchDir!(launch.id));
+      return left && { state: left.state, child: lateChild(launchBoat.attach(launch)) };
+    },
+    async attach(launch) {
+      const one = of.get(launch.id) ?? (await current());
+      if (!one) throw new Error(BOAT_NOT_LINKED_START);
+      of.set(launch.id, one);
+      return one.boat.attach(launch);
     },
     turn(launchId, working) {
       ownOf(launchId)?.boat.turn(launchId, working);

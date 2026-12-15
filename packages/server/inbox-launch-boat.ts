@@ -11,13 +11,13 @@
  * An idle machine falls asleep and its processes go, where an idle agent here would just sit there. That is no end of
  * the agent: the child says `slept`, the host goes on showing it idle, and the next message starts it again.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { writeAgentFileAtomic } from "./agent-files";
 import type { BoatFleet } from "./inbox-boat-fleet";
 import { boatMachine } from "./inbox-boat-machine";
-import { boatChannels, endBoatProcesses, startBoatProcess, type BoatCalls, type BoatProcess } from "./inbox-boat-process";
+import { attachBoatProcess, boatChannels, endBoatProcesses, startBoatProcess, type BoatCalls, type BoatProcess, type BoatProcessEvents, type BoatProcessRef } from "./inbox-boat-process";
 import type { LaunchChild } from "./inbox-launch-host";
 import type { BoatFiles } from "./inbox-launch-boat-files";
 
@@ -78,6 +78,13 @@ export interface LaunchBoat {
   beforeTurn(launch: BoatLaunch): Promise<string | null>;
   /** Whether the launch's agent works now: its machine stays up for that long; after, its work comes back and it may sleep. */
   turn(launchId: string, working: boolean): void;
+  /**
+   * An agent an earlier Inbox left in the middle of its turn (`LaunchChild.keep`): what its host kept, and its process,
+   * heard from there on. Null: none. Read from the launch's folder, so known at once; an idle agent left nothing.
+   */
+  left(launch: BoatLaunch): { state: unknown; child: LaunchChild } | null;
+  /** `left`'s process; rejects when it can't be reached. */
+  attach(launch: BoatLaunch): Promise<LaunchChild>;
   /** Its machine, for the window (`InboxAgent.boat`); null while it has none yet. */
   machineOf(launchId: string): string | null;
   remove(launchId: string): Promise<void>;
@@ -142,7 +149,7 @@ export function createLaunchBoat(options: {
       await boatMachine(machine, calls.key, calls.fetch).run(`mkdir -p '${place.there}'`);
       await work?.send(place);
       const inbox = tools ? await tools.ready(place, launch) : null;
-      return { inbox, spawn: (argv, env) => boatChild(calls, machine, { argv, cwd: place.there, env }, place, options.files) };
+      return { inbox, spawn: (argv, env) => boatChild(calls, machine, (on) => startBoatProcess(calls, machine, { argv, cwd: place.there, env }, on), place, 0, options.files) };
     },
     async beforeTurn(launch) {
       await bringing.get(launch.id);
@@ -164,6 +171,20 @@ export function createLaunchBoat(options: {
         });
       bringing.set(launchId, back);
     },
+    left(launch) {
+      const left = leftIn(options.launchDir(launch.id));
+      return left && { state: left.state, child: lateChild(this.attach(launch)) };
+    },
+    async attach(launch) {
+      const place = placeOf(launch.id);
+      const left = leftIn(options.launchDir(launch.id));
+      if (!place || left?.ref.machine !== place.machine) throw new Error("its process is not known any more");
+      working.add(launch.id);
+      fleet.working(place.machine);
+      // Before its output is heard; a tool call that waits there comes again by itself.
+      await tools?.ready(place, launch).catch(() => {});
+      return boatChild(calls, place.machine, async (on) => attachBoatProcess(calls, left!.ref, on), place, left!.ref.stdout, options.files);
+    },
     machineOf: (launchId) => placeOf(launchId)?.machine ?? null,
     async remove(launchId) {
       const place = placeOf(launchId);
@@ -184,8 +205,46 @@ function folderSwap(from: string, to: string): (text: string) => string {
   return (text) => text.replace(found, () => inJson(to));
 }
 
+const LEFT_FILE = "boat-process.json";
+/** What `LaunchChild.keep` wrote for a launch. */
+export function leftIn(dir: string): { ref: BoatProcessRef; state: unknown } | null {
+  try {
+    const file = join(dir, LEFT_FILE);
+    return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { ref: BoatProcessRef; state: unknown }) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A child at once, for one that is still being reached: what is written waits for it. One never reached has ended. */
+export function lateChild(coming: Promise<LaunchChild>): LaunchChild {
+  const never = new Promise<never>(() => {});
+  const then = (job: (child: LaunchChild) => void) => void coming.then(job, () => {});
+  const piped = (of: "stdout" | "stderr") =>
+    new ReadableStream<Uint8Array>({
+      async start(to) {
+        try {
+          for await (const chunk of (await coming)[of]) to.enqueue(chunk);
+        } catch {
+          // Never reached: it has nothing to say.
+        }
+        to.close();
+      },
+    });
+  return {
+    stdin: { write: (text) => coming.then((child) => child.stdin.write(text)), end: () => then((child) => void child.stdin.end()) },
+    stdout: piped("stdout"),
+    stderr: piped("stderr"),
+    exited: coming.then((child) => child.exited, () => 143),
+    slept: coming.then((child) => child.slept ?? never, () => never),
+    kill: (signal) => then((child) => child.kill(signal)),
+    keep: (lines, state) => then((child) => child.keep?.(lines, state)),
+    detach: () => then((child) => child.detach?.()),
+  };
+}
+
 /** A process on boat with the parts of a local child a launch host uses. */
-async function boatChild(calls: BoatCalls, machine: string, command: Parameters<typeof startBoatProcess>[2], folder: { here: string; there: string }, files?: BoatFiles): Promise<LaunchChild> {
+async function boatChild(calls: BoatCalls, machine: string, begin: (on: BoatProcessEvents) => Promise<BoatProcess>, folder: BoatPlace, from: number, files?: BoatFiles): Promise<LaunchChild> {
   const toHere = folderSwap(folder.there, folder.here);
   const toThere = folderSwap(folder.here, folder.there);
   const bytes = new TextEncoder();
@@ -203,8 +262,19 @@ async function boatChild(calls: BoatCalls, machine: string, command: Parameters<
   const slept = new Promise<void>((resolve) => (sleeps = resolve));
   let asleep = false;
   let before: Promise<unknown> = Promise.resolve();
-  const process: BoatProcess = await startBoatProcess(calls, machine, command, {
+  /** Where the output's lines end, in bytes, from line `first` on; `heard`: how far it has been heard. */
+  let ends = [from];
+  let first = 0;
+  let heard = from;
+  const process: BoatProcess = await begin({
     stdout(text) {
+      let at = 0;
+      for (let nl = text.indexOf("\n"); nl >= 0; nl = text.indexOf("\n", at)) {
+        heard += Buffer.byteLength(text.slice(at, nl + 1));
+        ends.push(heard);
+        at = nl + 1;
+      }
+      heard += Buffer.byteLength(text.slice(at));
       const end = text.lastIndexOf("\n") + 1;
       if (end === 0) return void (rest += text);
       out.add(toHere(rest + text.slice(0, end)));
@@ -239,5 +309,13 @@ async function boatChild(calls: BoatCalls, machine: string, command: Parameters<
     exited,
     slept,
     kill: () => (asleep ? ended(143) : void process.stop().catch(() => {})),
+    keep(lines, state) {
+      const file = join(folder.dir, LEFT_FILE);
+      ends = ends.slice(Math.max(0, lines - first));
+      first = Math.max(first, lines);
+      if (state === null) return rmSync(file, { force: true });
+      writeAgentFileAtomic(file, JSON.stringify({ ref: { ...process.ref, stdout: ends[0] }, state }), 0o600);
+    },
+    detach: () => process.detach(),
   };
 }

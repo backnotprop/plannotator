@@ -31,9 +31,10 @@
  * host sends that text as it is and adds nothing of its own.
  */
 
+import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { INBOX_CODEX_HOST, INBOX_CODEX_NAME, INBOX_CODEX_QUEUE_MIN_VERSION, parseCodexCliVersion, type InboxLaunchRecord } from "@plannotator/core/inbox-types";
+import { INBOX_CODEX_HOST, INBOX_CODEX_NAME, INBOX_CODEX_QUEUE_MIN_VERSION, parseCodexCliVersion, type InboxLaunchRecord, InboxMessage } from "@plannotator/core/inbox-types";
 import { getDefaultPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { codexThreadChoice, parseCodexModels } from "@plannotator/core/inbox-launch-choice";
 import { readAgentFile } from "./agent-files";
@@ -553,6 +554,11 @@ interface CodexProcess {
   failed?: LaunchTurnError | null;
   /** The item each turn not yet ended was handed for (`deliver`'s `item`), by turn id: what its failure's Try again sends. */
   items?: Map<string, string | null>;
+  /** The lines of its output handled, and how many were when its turn began (`keepTurn`). */
+  lines: number;
+  turnLine?: number;
+  /** An earlier Inbox's, on boat (`takeUp`): while its turn runs its output may still be on its way again. */
+  takenUp?: true;
   /** The last turn that ended, by id: a `turn/start` answer read after that turn's `turn/completed` keeps nothing in `items`. */
   endedTurn?: string | null;
   /**
@@ -610,6 +616,8 @@ export function createCodexLaunchHost(
   /** The engine's permission context, for the thread notes (set once by `permissions`). */
   let threads: LaunchPermissionContext | null = null;
   let permissions: ReturnType<typeof createCodexPermissions> | null = null;
+  /** This Inbox's requests, told from an earlier one's on a process it takes up. */
+  const rpcRun = randomBytes(3).toString("hex");
   let rpcIds = 0;
   let notes = 0;
   /** The launches whose thread already says Codex refused full permissions (one note each). */
@@ -617,9 +625,17 @@ export function createCodexLaunchHost(
 
   const turnTo = (p: CodexProcess, turn: CodexProcess["turn"]) => {
     // Its boat machine, if it has one, stays up while a turn runs.
-    if (!p.turn !== !turn) ctx.boat?.turn(p.launchId, turn !== null);
+    const changed = !p.turn !== !turn;
+    if (changed) ctx.boat?.turn(p.launchId, turn !== null);
+    if (turn && !p.turn) p.turnLine = p.lines;
     p.turn = turn;
+    if (changed) keepTurn(p);
   };
+  /**
+   * A turn on boat outlives this Inbox: the next one hears its output again from where it began (`takeUp`). Its cards,
+   * steps and notes are the same ones then, by their keys.
+   */
+  const keepTurn = (p: CodexProcess) => p.proc.keep?.(p.turn ? p.turnLine! : p.lines, p.turn && { turn: p.turn, items: [...(p.items ?? [])] });
 
   const running = (thread: string): CodexProcess | null => {
     const p = procs.get(thread);
@@ -635,7 +651,7 @@ export function createCodexLaunchHost(
   const request = (p: CodexProcess, method: string, params: Rpc, ms = requestMs): Promise<Rpc> =>
     new Promise((resolveRpc, rejectRpc) => {
       if (p.exited) return rejectRpc(new RpcError("Codex is not running"));
-      const id = `inbox-${++rpcIds}`;
+      const id = `inbox-${rpcRun}-${++rpcIds}`;
       const timer = setTimeout(() => {
         p.waiters.delete(id);
         rejectRpc(new RpcError(`Codex did not answer ${method} within ${Math.round(ms / 1000)} s`, true));
@@ -671,7 +687,7 @@ export function createCodexLaunchHost(
     const title = params?.message ?? params?.questions?.[0]?.question ?? params?.questions?.[0]?.header ?? "";
     ctx.startLog(p.launchId, `codex ${method} answered cancelled: ${String(title).slice(0, 200)}`);
     ctx.log(`Inbox launch ${p.launchId}: a Codex ${method} answered Cancel`);
-    note(p.launchId, p.thread, codexQuestionNote(title), `codex-ask-${p.launchId}-${String(id)}-${++notes}`);
+    note(p.launchId, p.thread, codexQuestionNote(title), `codex-ask-${p.launchId}-${String(id)}-${(p.proc.keep && p.turn?.id) || ++notes}`);
   };
 
   const onMessage = (p: CodexProcess, message: Rpc) => {
@@ -737,7 +753,7 @@ export function createCodexLaunchHost(
           // The `codex` this process was spawned from, as the check knew it then.
           const ran: CodexRan | null = p.ran ?? null;
           ctx.log(`Inbox launch ${p.launchId}: a Codex turn ended with an error (codex ${ran?.version ?? "of unknown version"} at ${ran?.path ?? "an unknown path"}): ${text.slice(0, 200)}`);
-          const key = `${String(turn.id ?? "")}-${++notes}`;
+          const key = `${String(turn.id ?? "")}${p.proc.keep && turn.id ? "" : `-${++notes}`}`;
           note(p.launchId, p.thread, codexTurnErrorNote(text, ran), `codex-error-${p.launchId}-${key}`, true);
           // The run line's "couldn't answer" (`turnError`), until the next turn starts.
           p.failed = { key, text, at: Date.now(), noted: true, item };
@@ -780,6 +796,78 @@ export function createCodexLaunchHost(
     return Object.keys(config).length > 0 ? config : null;
   };
 
+  /** Hears a process: its output, its sleep, its end. */
+  const follow = (p: CodexProcess) => {
+    void p.proc.slept?.then(() => {
+      // Between turns it only sleeps; with a turn under way that turn is lost, as when a process here is killed.
+      if (p.turn || !p.ready) p.proc.kill();
+      else p.asleep = true;
+    });
+    p.ended = p.proc.exited.then((code) => {
+      p.exited = true;
+      p.exitCode = code;
+      turnTo(p, null);
+      ctx.steps?.turnEnd(p.launchId);
+      ctx.steps?.jobsGone(p.launchId);
+      p.ready = false;
+      for (const waiter of p.waiters.values()) waiter.reject(new RpcError("Codex is not running"));
+      p.waiters.clear();
+      permissions?.processEnded(p);
+      if (existsSync(ctx.launchDir(p.launchId))) {
+        ctx.startLog(p.launchId, `codex app-server ${p.thread}: exited ${code}${p.ending ? ` (${p.ending})` : ""}${p.stderr.trim() ? `\n[stderr]\n${p.stderr.trim().slice(-2000)}` : ""}`);
+      }
+      threads?.onChange();
+      return code;
+    });
+    void (async () => {
+      const decoder = new TextDecoder();
+      let buffer = "";
+      try {
+        for await (const chunk of p.proc.stdout) {
+          buffer += decoder.decode(chunk, { stream: true });
+          for (let at = buffer.indexOf("\n"); at >= 0; at = buffer.indexOf("\n")) {
+            const line = buffer.slice(0, at).replace(/\r$/, "");
+            buffer = buffer.slice(at + 1);
+            p.lines++;
+            if (!line.trim()) continue;
+            try {
+              onMessage(p, JSON.parse(line) as Rpc);
+            } catch {
+              // Not JSON, or a handler's own failure: never the end of the reader.
+            }
+          }
+          if (buffer.length > LINE_MAX) {
+            buffer = "";
+            p.proc.kill("SIGTERM");
+          }
+        }
+      } catch {
+        // The pipe closed with the process.
+      }
+    })();
+    void (async () => {
+      const decoder = new TextDecoder();
+      try {
+        for await (const chunk of p.proc.stderr) p.stderr = `${p.stderr}${decoder.decode(chunk, { stream: true })}`.slice(-8000);
+      } catch {
+        // Closed.
+      }
+    })();
+  };
+
+  /** The turns an earlier Inbox left running on boat, taken up where they began: each goes on as if nothing had happened. */
+  const takeUp = (roots: readonly InboxMessage[]) => {
+    for (const { launch } of roots) {
+      if (!launch?.boat || launch.agent !== INBOX_CODEX_HOST || launch.deleted_at || !launch.session_ref || running(launch.session_ref)) continue;
+      const left = ctx.boat?.left(launch);
+      if (!left) continue;
+      const { turn, items } = left.state as { turn: { id: string; since: number }; items: [string, string | null][] };
+      const p: CodexProcess = { launchId: launch.id, thread: launch.session_ref, proc: left.child, exited: false, exitCode: null, ending: null, ready: true, turn, turnLine: 0, takenUp: true, openItems: new Set(), waiters: new Map(), stderr: "", ended: null as never, turnError: null, items: new Map(items), lines: 0 };
+      procs.set(p.thread, p);
+      follow(p);
+    }
+  };
+
   /** What of the Inbox's own a thread opens with: full permissions (`full`), its tools needing no approval (`tools`). */
   type CodexAdditions = { full: boolean; tools: boolean };
   /** `refusedFull`: the launch wanted full permissions, Codex refused them, and the thread runs in the person's own settings. */
@@ -806,62 +894,9 @@ export function createCodexLaunchHost(
       return { ok: false, cancelled: false, missing: false, text: codexCause(text), output: text };
     }
     const key = thread ?? `pending-${launch.id}`;
-    const p: CodexProcess = { launchId: launch.id, thread: key, proc, exited: false, exitCode: null, ending: null, ready: false, turn: null, openItems: new Set(), waiters: new Map(), stderr: "", ended: null as never, turnError: null, ...(launch.boat ? {} : { ran: { path, version: checked?.path === path ? checked.version : null, file: codexFileOf(path) } }) };
-    void proc.slept?.then(() => {
-      // Between turns it only sleeps; with a turn under way that turn is lost, as when a process here is killed.
-      if (p.turn || !p.ready) proc.kill();
-      else p.asleep = true;
-    });
-    p.ended = proc.exited.then((code) => {
-      p.exited = true;
-      p.exitCode = code;
-      turnTo(p, null);
-      ctx.steps?.turnEnd(p.launchId);
-      ctx.steps?.jobsGone(p.launchId);
-      p.ready = false;
-      for (const waiter of p.waiters.values()) waiter.reject(new RpcError("Codex is not running"));
-      p.waiters.clear();
-      permissions?.processEnded(p);
-      if (existsSync(ctx.launchDir(launch.id))) {
-        ctx.startLog(launch.id, `codex app-server ${p.thread}: exited ${code}${p.ending ? ` (${p.ending})` : ""}${p.stderr.trim() ? `\n[stderr]\n${p.stderr.trim().slice(-2000)}` : ""}`);
-      }
-      threads?.onChange();
-      return code;
-    });
+    const p: CodexProcess = { launchId: launch.id, thread: key, proc, exited: false, exitCode: null, ending: null, ready: false, turn: null, openItems: new Set(), waiters: new Map(), stderr: "", ended: null as never, turnError: null, lines: 0, ...(launch.boat ? {} : { ran: { path, version: checked?.path === path ? checked.version : null, file: codexFileOf(path) } }) };
     if (thread) procs.set(thread, p);
-    void (async () => {
-      const decoder = new TextDecoder();
-      let buffer = "";
-      try {
-        for await (const chunk of proc.stdout) {
-          buffer += decoder.decode(chunk, { stream: true });
-          for (let at = buffer.indexOf("\n"); at >= 0; at = buffer.indexOf("\n")) {
-            const line = buffer.slice(0, at).replace(/\r$/, "");
-            buffer = buffer.slice(at + 1);
-            if (!line.trim()) continue;
-            try {
-              onMessage(p, JSON.parse(line) as Rpc);
-            } catch {
-              // Not JSON, or a handler's own failure: never the end of the reader.
-            }
-          }
-          if (buffer.length > LINE_MAX) {
-            buffer = "";
-            proc.kill("SIGTERM");
-          }
-        }
-      } catch {
-        // The pipe closed with the process.
-      }
-    })();
-    void (async () => {
-      const decoder = new TextDecoder();
-      try {
-        for await (const chunk of proc.stderr) p.stderr = `${p.stderr}${decoder.decode(chunk, { stream: true })}`.slice(-8000);
-      } catch {
-        // Closed.
-      }
-    })();
+    follow(p);
 
     const fail = async (why: string): Promise<SpawnResult> => {
       const endedItself = p.exited;
@@ -1174,7 +1209,10 @@ export function createCodexLaunchHost(
       // failure it ended in, if any, is the item's.
       const forTurn = (id: unknown) => {
         if (typeof id !== "string") return;
-        if (id !== p.endedTurn) (p.items ??= new Map()).set(id, item ?? null);
+        if (id !== p.endedTurn) {
+          (p.items ??= new Map()).set(id, item ?? null);
+          if (p.turn) keepTurn(p);
+        }
         else if (p.failed?.item === null) p.failed = { ...p.failed, item: item ?? null };
       };
       try {
@@ -1259,7 +1297,12 @@ export function createCodexLaunchHost(
           if (!p.exited) void request(p, "turn/steer", { threadId: p.thread, expectedTurnId: turnId, input: [{ type: "text", text, text_elements: [] }] }).catch(() => undefined);
         },
         running: (thread) => running(thread) !== null,
+        hearingAgain: (thread) => {
+          const p = running(thread);
+          return !!p?.takenUp && p.turn !== null;
+        },
       });
+      takeUp(context.roots());
       return permissions;
     },
 
@@ -1278,6 +1321,11 @@ export function createCodexLaunchHost(
       for (const mark of spawning.values()) mark.cancel = "stop";
       for (const p of procs.values()) {
         if (p.exited) continue;
+        // On boat it goes on without this Inbox: the next one takes up its turn, and an idle one sleeps with its machine.
+        if (p.proc.detach) {
+          p.proc.detach();
+          continue;
+        }
         p.ending ??= "close";
         closeChildInput(p.proc.stdin);
         const timer = setTimeout(() => {

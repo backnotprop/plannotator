@@ -95,6 +95,15 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     for (const start of fake.starts()) expect(homes.some((home) => realpathSync(start.cwd).startsWith(home))).toBe(true);
   };
 
+  const optionsOf = (name: string, dataDir: string) => ({
+    dataDir,
+    binaryPath: null,
+    phones: true,
+    tailscale,
+    windowGraceMs: 200,
+    ...(name === "Studio" ? { cloudAgents: true, cloudAccountsFetch: boatFetch, boatOrigin: boat.origin, boatHome: (id: string) => boat.machines.get(id)!.home } : {}),
+  });
+
   beforeAll(async () => {
     root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-start-boat-")));
     restore.push(() => rmSync(root, { recursive: true, force: true }));
@@ -118,14 +127,7 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
       const data = join(root, name.toLowerCase());
       mkdirSync(data);
       writeFileSync(join(data, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true } }));
-      const server = await startInboxServer({
-        dataDir: data,
-        binaryPath: null,
-        phones: true,
-        tailscale,
-        windowGraceMs: 200,
-        ...(name === "Studio" ? { cloudAgents: true, cloudAccountsFetch: boatFetch, boatOrigin: boat.origin, boatHome: (id: string) => boat.machines.get(id)!.home } : {}),
-      });
+      const server = await startInboxServer(optionsOf(name, data));
       restore.push(() => server.stop());
       const m = { name, data, server, id: "" };
       m.id = (await getJson(m, "/api/inbox/health")).inbox_id as string;
@@ -289,4 +291,24 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     await answered(thread_id, "Again AGAIN1");
     expect(JSON.parse(readFileSync(join(studio.data, "inbox", "launch", id, "boat.json"), "utf8")).machine).toMatch(/^bx_/);
   }, 40_000);
+
+  test("the Inbox restarts in the middle of a turn: the same turn ends in the new one, on the same machine and process", async () => {
+    fake.set({ turnMs: 4_000 });
+    const sent = await windowPost(studio, "/api/inbox/messages", send(project.id, "Across a restart RESTART1", { start_in: "boat" }));
+    const { thread_id } = (await sent.json()) as Json;
+    await waitFor("it works", async () => fake.turnTexts().some((text) => text.includes("RESTART1")) && (await getJson(studio, `/api/inbox/threads/${thread_id}`)).run?.state === "working", 20_000);
+    const starts = fake.starts().length;
+    const kept = join(studio.data, "inbox", "launch", launchOf(thread_id).id, "boat-process.json");
+    expect(existsSync(kept)).toBe(true);
+    await studio.server.stop();
+    const server = await startInboxServer(optionsOf("Studio", studio.data));
+    restore.push(() => server.stop());
+    studio.server = server;
+    expect((await getJson(studio, `/api/inbox/threads/${thread_id}`)).run?.state).toBe("working");
+    await waitFor("its turn ends", async () => (await getJson(studio, `/api/inbox/threads/${thread_id}`)).run == null, 20_000);
+    expect(existsSync(kept)).toBe(false);
+    expect(fake.starts()).toHaveLength(starts);
+    expect(fake.turnTexts().filter((text) => text.includes("RESTART1"))).toHaveLength(1);
+    fake.set({ turnMs: 200 });
+  }, 60_000);
 });

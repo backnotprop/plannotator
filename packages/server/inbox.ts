@@ -6585,9 +6585,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Ship's watch, made below: a launch that moved binds a new session's ship, or says Stuck when it failed.
   let shipLaunchMoved: (() => void) | null = null;
   // Agents on boat (inbox-launch-boat-linked.ts): made when a launch first needs it, again when the linked key changes.
+  const cloudReady = Promise.withResolvers<void>();
   const launchBoat = linkedLaunchBoat({
     dataDir,
-    keyOf: () => cloudAccounts.keyOf("boat"),
+    // A turn an earlier Inbox left running is taken up as the launches are made, before the accounts are.
+    keyOf: () => cloudReady.promise.then(() => cloudAccounts.keyOf("boat")),
     fetch: (url, init) => cloudAccounts.fetch(url, init),
     ...(options.boatOrigin ? { origin: options.boatOrigin } : {}),
     ...(options.boatHome ? { home: options.boatHome } : {}),
@@ -6742,6 +6744,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   // A machine an earlier run of this Inbox still owed boat (a create with no answer, a delete not taken): deleted now.
   void launchBoat.settleLeft().then(() => launch.threadsGone());
+  cloudReady.resolve();
   // Move an agent to the person's boat account and back (inbox-cloud-move.ts), with the key Settings → Cloud agents keeps.
   const cloudMoves = createCloudMoves({
     dataDir,
