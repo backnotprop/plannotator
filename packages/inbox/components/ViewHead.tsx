@@ -1,13 +1,13 @@
+import type { ReactNode } from 'react';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-attachments';
 import { useInboxFileSource } from '../fileSource';
-import { ReuseButton } from '../reuse';
-import { ArtifactPinButton } from './ArtifactPinButton';
-import { FullScreenMore, OpenInControl, type OpenInSurface } from './OpenIn';
-import type { ReactNode } from 'react';
 import { Icon } from '../icons';
+import { ReuseButton } from '../reuse';
 import { withShortcut } from '../shortcuts/hint';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
+import { ArtifactPinButton } from './ArtifactPinButton';
 import { FileName } from './FileName';
+import { FullScreenMore, OpenInControl, type OpenInSurface } from './OpenIn';
 import { Tip } from './Tip';
 
 /**

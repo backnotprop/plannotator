@@ -685,18 +685,19 @@ test("the coordinator's header: its counts on a desktop, and one row of 44 px ic
 
 test('a linked file fits the same resizable tab in both directions', async ({ browser }) => {
   for (const [owner, reader] of [[laptop, studio], [studio, laptop]] as const) {
+    const name = `Preview from ${owner.name}`;
     const project = scratchProject(join(owner.root, 'src'), 'preview');
     writeFileSync(join(project, 'summary.md'), `# Draft from ${owner.name}\n\nCheck the title.`);
     const { thread_id } = await say('preview', { project_path: project, subject: 'Preview', body: 'Read the draft.', attachments: ['summary.md'] }, owner);
     const made = await fetch(`${base(owner)}/api/inbox/coordinators`, {
       method: 'POST', headers: { Origin: base(owner), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ serverSession: (await read<{ serverSession: string }>(owner, '/api/inbox/health')).serverSession, thread_id, name: 'Preview' }),
+      body: JSON.stringify({ serverSession: (await read<{ serverSession: string }>(owner, '/api/inbox/health')).serverSession, thread_id, name }),
     });
     expect(made.status, await made.clone().text()).toBe(200);
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     try {
       await page.goto(reader.url);
-      await page.locator('[data-coordinator-nav]').getByText('Preview', { exact: true }).first().click({ timeout: 30_000 });
+      await page.locator('[data-coordinator-nav]').getByText(name, { exact: true }).click({ timeout: 30_000 });
       await dock(page).getByRole('separator', { name: 'Threads width' }).press('Home');
       await page.locator('[data-co-chat] [data-attachment-name="summary.md"]').first().click();
       const viewer = dock(page).locator('[data-attachment-pane]');
