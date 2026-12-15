@@ -64,7 +64,7 @@ export function useQuestionsOnly(threadId: string, messages: readonly InboxMessa
     setShownFor(threadId);
     setOnFor(null);
   }
-  const offered = useMemo(() => threadHasQuestions(messages), [messages]) || (!!extra && extra.open + extra.done > 0);
+  const offered = useMemo(() => threadHasQuestions(messages), [messages]) || (!!extra && extra.drawn + extra.done > 0);
   // On as drawn: a landing that turns it off must change what the pane draws, or the thread would wait on it forever.
   const on = onFor === threadId && offered;
   const onRef = useRef(on);
@@ -272,7 +272,7 @@ export function QuestionsOnlyView(props: QuestionsOnlyViewProps) {
   const plan = usePlanWaiting(messages, false); // a plan waiting for Start: its row, and Open lands on the card (plan/PlanWaiting.tsx)
   return (
     <div className="ib-pbody ib-qo" ref={state.viewRef as RefObject<HTMLDivElement>} role="region" aria-label="Only the questions" data-questions-only="">
-      {model.openCount === 0 && !plan && !extra?.open && (
+      {model.openCount === 0 && !plan && !extra?.drawn && (
         <p className="ib-qo-empty" data-qo-empty="">
           <Icon name="checkCircle" size={18} />
           {doneCount === 0 ? 'No questions in this thread.' : 'Nothing waits on you in this thread.'}
