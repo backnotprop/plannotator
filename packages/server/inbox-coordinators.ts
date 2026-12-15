@@ -44,6 +44,8 @@ export const INBOX_COORDINATORS_FILE = "coordinators.json";
 export interface InboxCoordinatorStore {
   /** Every coordinator, ended ones too, oldest first. */
   list(): InboxCoordinator[];
+  /** A switch checks the chats after every record. It needs none of their worker history. */
+  switchChats(): (Pick<InboxCoordinator, "id" | "thread_id" | "created_at" | "ended_at"> & { switchedId?: string })[];
   workerSessions(store: Pick<InboxStore, "message" | "threadOwner">): ReadonlySet<string>;
   get(id: string): InboxCoordinator | null;
   /** A new coordinator for chat `thread_id`. Refused: `already_coordinator`, `thread_held`. */
@@ -392,6 +394,7 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
 
   return {
     list: () => load().map(copy),
+    switchChats: () => load().map(({ id, thread_id, created_at, ended_at, switched }) => ({ id, thread_id, created_at, ended_at, switchedId: switched?.message_id })),
     workerSessions(store) {
       const workers = new Set<string>();
       const chats = load();

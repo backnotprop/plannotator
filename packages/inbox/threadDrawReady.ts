@@ -176,8 +176,10 @@ export function threadDrawReady(thread: InboxThread): Promise<void> {
   return waitFor(langs, [theme], math);
 }
 
-/** The needs of the last Markdown and text files read, by name, with the text they were read from. */
-const read = new Map<string, { text: string; needs: Needs }>();
+// A re-read can reuse a live file's parse, but closing its pane or evicting
+// it from FileStage must release the text even if no other file opens.
+type TextView = { readonly text: string };
+const read = new Map<string, { view: WeakRef<TextView>; needs: Needs }>();
 const READ_KEPT = 8;
 
 /**
@@ -185,7 +187,7 @@ const READ_KEPT = 8;
  * a code file through Pierre's file view (its language, in Pierre's own themes). `highlight` false: a code file
  * too long to highlight, drawn plain on purpose.
  */
-export function attachmentDrawReady(kind: string, name: string, text: string, highlight = true): Promise<void> {
+export function attachmentDrawReady(kind: string, name: string, view: TextView, highlight = true): Promise<void> {
   if (kind === 'code') {
     if (!highlight) return Promise.resolve();
     const lang = getFiletypeFromFileName(name);
@@ -194,9 +196,9 @@ export function attachmentDrawReady(kind: string, name: string, text: string, hi
   }
   if (kind === 'markdown' || kind === 'text') {
     const seen = read.get(name);
-    const found = seen && seen.text === text ? seen.needs : needs(text);
+    const found = seen?.view.deref()?.text === view.text ? seen.needs : needs(view.text);
     read.delete(name);
-    read.set(name, { text, needs: found });
+    read.set(name, { view: new WeakRef(view), needs: found });
     if (read.size > READ_KEPT) read.delete(read.keys().next().value!);
     return waitFor(found.langs, [theme], found.math);
   }
