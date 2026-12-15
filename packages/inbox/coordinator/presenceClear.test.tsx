@@ -240,3 +240,21 @@ test.skipIf(!hasDom)('a Markdown table stays together and clearing it leaves the
   expect(sent[0]!.lines).toEqual(rows);
   expect(shownLines(host)).toEqual(['Builds']);
 });
+
+test.skipIf(!hasDom)('numbered items share the Markdown sequence and clear by their original source', async () => {
+  const text = '1. Check the build\n1. Ship it';
+  store.setCoordinatorsForTest(true, [coordinator({ summary: { text, at: new Date().toISOString() } })]);
+  const sent = holdWrites();
+  const host = await render();
+  expect(shownLines(host)[1]).toContain('2.');
+  await act(async () => host.querySelectorAll<HTMLButtonElement>('button.ib-co-x')[1]!.click());
+  expect(sent[0]!.lines).toEqual(['1. Ship it']);
+  expect(shownLines(host)).toHaveLength(1);
+});
+
+test.skipIf(!hasDom)('Markdown references resolve across blank lines in the summary', async () => {
+  const text = 'See [the log][build]\n\n[build]: https://example.org/build';
+  store.setCoordinatorsForTest(true, [coordinator({ summary: { text, at: new Date().toISOString() } })]);
+  const host = await render();
+  expect(host.querySelector('.ib-co-since-t a')?.getAttribute('href')).toBe('https://example.org/build');
+});
