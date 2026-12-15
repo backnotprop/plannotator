@@ -51,6 +51,7 @@ import {
   type PlannotatorSessionSummary,
   type PlannotatorToolInput,
 } from "@plannotator/shared/plannotator-tool";
+import { tokenizeReviewArgs } from "@plannotator/shared/review-args";
 import type { CliLaunch } from "./cli-bridge";
 import { directFetchInit } from "@plannotator/shared/loopback-proxy";
 
@@ -275,12 +276,11 @@ export function commandSubject(command: string, rawArgs: string): { kind: Launch
       return { kind: "annotate", subject: annotateSubject(words) };
     }
     case "plannotator-review": {
-      // `--base <ref>` / `--diff-type <id>` take a value that is not a target.
-      const all = rawArgs.trim().split(/\s+/).filter(Boolean);
+      const all = tokenizeReviewArgs(rawArgs);
       const targets: string[] = [];
       for (let index = 0; index < all.length; index++) {
         const word = all[index] as string;
-        if (word === "--base" || word === "--diff-type") {
+        if (word === "--base" || word === "--diff-type" || word === "--hg-path") {
           index++;
           continue;
         }

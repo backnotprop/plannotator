@@ -179,7 +179,9 @@ export interface GitContext {
    *  paths are relative to it, while `cwd` may be the subfolder the review
    *  was started from. Git only; absent when it could not be resolved. */
   root?: string;
-  vcsType?: "git" | "gitbutler" | "jj" | "p4";
+  vcsType?: "git" | "gitbutler" | "jj" | "p4" | "hg";
+  /** Launch-time source binding for a path-scoped Mercurial review. */
+  hgScope?: HgReviewScope;
   /** Hash of the exact GitButler branch/commit topology used for this context. */
   gitButlerRevision?: string;
   /** Automatic line-of-work base resolution (jj only). */
@@ -190,9 +192,18 @@ export interface GitContext {
   recentCommits?: RecentCommit[];
 }
 
+export interface HgReviewScope {
+  root: string;
+  diffType: DiffType;
+  paths: readonly string[];
+  /** Chosen working-copy parent, captured by the initial diff. */
+  parent?: string;
+}
+
 export interface DiffResult {
   patch: string;
   label: string;
+  hgScope?: HgReviewScope;
   /** Git file identities captured during patch generation, never on a viewed click. */
   fileIdentities?: Record<string, string>;
   error?: string;
@@ -492,6 +503,7 @@ export function prepareGitCommand(
 export interface GitDiffOptions {
   captureFileIdentities?: boolean;
   hideWhitespace?: boolean;
+  hgScope?: HgReviewScope;
 }
 
 export async function getCurrentBranch(
@@ -1516,6 +1528,22 @@ async function getUntrackedFileDiffs(
     .filter((file) => file.length > 0)
     .map((file) => unquoteGitPath(file));
 
+  return diffUntrackedPaths(runtime, rootCwd, files, options, failurePolicy, includeBinaryPayloads, fileIdentities, srcPrefix, dstPrefix);
+}
+
+/** Render paths already classified as untracked by the owning VCS. */
+export async function diffUntrackedPaths(
+  runtime: ReviewGitRuntime,
+  rootCwd: string | undefined,
+  files: string[],
+  options?: GitDiffOptions,
+  failurePolicy: UntrackedFailurePolicy = "best-effort",
+  includeBinaryPayloads = false,
+  fileIdentities?: Record<string, string>,
+  srcPrefix = "a/",
+  dstPrefix = "b/",
+): Promise<{ diff: string; paths: string[] }> {
+
   if (files.length === 0) return { diff: "", paths: [] };
 
   const mapWithConcurrency = async <T, R>(
@@ -1582,15 +1610,16 @@ async function getUntrackedFileDiffs(
           "--no-index",
           `--src-prefix=${srcPrefix}`,
           `--dst-prefix=${dstPrefix}`,
+          "--",
           "/dev/null",
-          file,
+          file === "-" ? "./-" : file,
         ],
         { cwd: rootCwd },
       );
       // `git diff --no-index` uses 1 for a normal difference. Anything above
       // 1 is a real read/command failure: ordinary Git stays best-effort, while
       // authoritative callers fail closed through the strict policy.
-      if (diffResult.exitCode !== 0 && diffResult.exitCode !== 1) {
+      if (diffResult.truncated || (diffResult.exitCode !== 0 && diffResult.exitCode !== 1)) {
         if (failurePolicy === "best-effort") return "";
         const stderr = diffResult.stderr.trim();
         throw new Error(

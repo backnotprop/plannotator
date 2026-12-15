@@ -988,12 +988,12 @@ async function resolveCliReviewOpenState(
   options: {
     isPRMode: boolean;
     isWorkspace: boolean;
-    providerId?: "git" | "gitbutler" | "jj" | "p4";
+    providerId?: "git" | "gitbutler" | "jj" | "p4" | "hg";
     resolvedDefaultDiffType: DiffType;
     cwd?: string;
   },
 ): Promise<ReviewOpenState> {
-  if (reviewArgs.base === undefined && reviewArgs.diffType === undefined) {
+  if (reviewArgs.base === undefined && reviewArgs.diffType === undefined && reviewArgs.hgPaths === undefined) {
     return { notices: [] };
   }
   let baseResolves: boolean | undefined;
@@ -1888,6 +1888,7 @@ if (args[0] === "sessions") {
         | "gitbutler"
         | "jj"
         | "p4"
+        | "hg"
         | undefined;
       const openState = await resolveCliReviewOpenState(reviewArgs, {
         isPRMode: false,
@@ -1901,6 +1902,7 @@ if (args[0] === "sessions") {
         vcsType: reviewArgs.vcsType,
         requestedDiffType: openState.requestedDiffType,
         requestedBase: openState.requestedBase,
+        hgPaths: reviewArgs.hgPaths,
         configuredDiffType: resolveDefaultDiffTypeFor(config, managedVcs?.id),
         hideWhitespace: config.diffOptions?.hideWhitespace ?? false,
       });
@@ -3005,6 +3007,7 @@ if (args[0] === "sessions") {
         | "gitbutler"
         | "jj"
         | "p4"
+        | "hg"
         | undefined;
       const openState = await resolveCliReviewOpenState(reviewArgs, {
         isPRMode: false,
@@ -3018,6 +3021,7 @@ if (args[0] === "sessions") {
         vcsType: reviewArgs.vcsType,
         requestedDiffType: openState.requestedDiffType,
         requestedBase: openState.requestedBase,
+        hgPaths: reviewArgs.hgPaths,
         configuredDiffType: resolveDefaultDiffTypeFor(config, managedVcs?.id),
         hideWhitespace: config.diffOptions?.hideWhitespace ?? false,
       });

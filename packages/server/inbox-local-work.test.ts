@@ -116,7 +116,7 @@ const READ_SHAPES: RegExp[] = [
   /^cat-file --batch-check=%\(objectname\) %\(objecttype\) %\(objectsize\)$/,
   /^rev-parse --abbrev-ref HEAD$/,
   /^ls-files --others --exclude-standard$/,
-  /^diff --no-ext-diff --no-index --src-prefix=a\/ --dst-prefix=b\/ \/dev\/null \S+$/,
+  /^diff --no-ext-diff --no-index --src-prefix=a\/ --dst-prefix=b\/ -- \/dev\/null \S+$/,
 ];
 
 function onlyGuardedReads(seen: ReturnType<typeof watched>) {

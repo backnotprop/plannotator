@@ -296,8 +296,8 @@ export function modTargetFor(
   const words: string[] = []
   for (let index = 0; index < all.length; index += 1) {
     const word = all[index] as string
-    // `--base <ref>` / `--diff-type <id>` take a value that is not a target.
-    if (word === '--base' || word === '--diff-type') {
+    // These flags take a value that is not the review's directory.
+    if (word === '--base' || word === '--diff-type' || word === '--hg-path') {
       index += 1
       continue
     }

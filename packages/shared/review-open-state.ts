@@ -11,6 +11,7 @@
  */
 import type { ParsedReviewArgs } from "./review-args";
 import type { AvailableBranches, DiffType } from "./review-core";
+import { parseHgDiffType } from "@plannotator/core/diff-type";
 
 /** The diff types for which a base ref is meaningful (compareTarget.diffTypes). */
 export const BASE_RELATIVE_DIFF_TYPES = ["since-base", "branch", "merge-base"] as const;
@@ -18,10 +19,10 @@ export const BASE_RELATIVE_DIFF_TYPES = ["since-base", "branch", "merge-base"] a
 const BASE_RELATIVE = new Set<string>(BASE_RELATIVE_DIFF_TYPES);
 
 export interface ReviewOpenStateInput {
-  parsed: Pick<ParsedReviewArgs, "base" | "diffType">;
+  parsed: Pick<ParsedReviewArgs, "base" | "diffType" | "hgPaths">;
   isPRMode: boolean;
   isWorkspace: boolean;
-  providerId?: "git" | "gitbutler" | "jj" | "p4";
+  providerId?: "git" | "gitbutler" | "jj" | "p4" | "hg";
   /** resolveDefaultDiffType(config) — the diff the session would open on without flags. */
   resolvedDefaultDiffType: DiffType;
   /** Result of the CLI-side `git rev-parse --verify` probe; undefined = not probed. */
@@ -42,6 +43,9 @@ export interface ReviewOpenState {
 export function resolveReviewOpenState(input: ReviewOpenStateInput): ReviewOpenState {
   const base = input.parsed.base;
   const diffType = input.parsed.diffType;
+  if (input.parsed.hgPaths && (input.providerId !== "hg" || input.isWorkspace || input.isPRMode)) {
+    return fail("--hg-path requires a local Mercurial repository.");
+  }
   if (base === undefined && diffType === undefined) {
     return { notices: [] };
   }
@@ -90,6 +94,13 @@ export function resolveReviewOpenState(input: ReviewOpenStateInput): ReviewOpenS
         : "--diff-type is not supported in Perforce sessions.",
     );
   }
+  if (input.providerId === "hg") {
+    if (base !== undefined) return fail("--base is not supported in Mercurial sessions; use --diff-type hg-range:<base>..<end>.");
+    return diffType && parseHgDiffType(diffType)
+      ? { requestedDiffType: diffType, notices: [] }
+      : fail("--diff-type is not supported for that mode in Mercurial sessions; use an hg diff type.");
+  }
+  if (diffType && parseHgDiffType(diffType)) return fail("This diff type requires a Mercurial repository.");
 
   if (base !== undefined) {
     // Explicit contradiction: the caller stated both, and the stated diff type

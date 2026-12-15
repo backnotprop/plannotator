@@ -5,6 +5,7 @@ import {
   createGitButlerProvider,
   createGitProvider,
   createJjProvider,
+  createHgProvider,
   createVcsApi,
   resolveAvailableDiffType,
   resolveInitialDiffType,
@@ -18,6 +19,7 @@ import {
 import { runtime as gitRuntime } from "./git";
 import { runtime as gitButlerRuntime } from "./gitbutler";
 import { runtime as jjRuntime } from "./jj";
+import { hgRuntime } from "@plannotator/shared/hg-node";
 
 const p4Provider: VcsProvider = {
   id: "p4",
@@ -45,6 +47,7 @@ const api = createVcsApi([
   createJjProvider(jjRuntime, gitRuntime),
   createGitButlerProvider(gitButlerRuntime),
   createGitProvider(gitRuntime),
+  createHgProvider(hgRuntime, gitRuntime),
   p4Provider,
 ]);
 
