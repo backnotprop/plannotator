@@ -4473,6 +4473,11 @@ export class InboxStore {
     return this.questionWire(written);
   }
 
+  /** When `session` first wrote (or was first written to) in the Inbox; null when never. */
+  sessionFirstAt(session: string): string | null {
+    return this.messages.get(this.firstSessionIds.get(session) ?? "")?.created_at ?? null;
+  }
+
   /** The questions whose "Don't ask again" the person's reply (or note) `replyId` told an agent about. */
   dontAskTold(replyId: string): { record: InboxQuestionRecord; asker: InboxMessage }[] {
     const reply = this.messages.get(replyId);

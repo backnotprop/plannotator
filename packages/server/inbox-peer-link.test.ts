@@ -386,6 +386,14 @@ describe("the list (rule 5)", () => {
     expect(peer.list!.agents!.total).toBe(302);
   });
 
+  test("an older Inbox's list (no `rules`) says no rules, so nothing here is merged with it or taken out; a newer one's carries them and their stamp", () => {
+    const { peer } = link("http://127.0.0.1:9");
+    peer.acceptList({ cursor: 1, sections: [] });
+    expect(peer.list!.rules).toBeNull();
+    peer.acceptList({ cursor: 2, sections: [], rules: { rules: { shared: "Be brief.", runtimes: {} }, stamp: 7 } });
+    expect(peer.list!.rules).toMatchObject({ rules: { shared: "Be brief." }, stamp: 7 });
+  });
+
   test("a list older than the one held is dropped", () => {
     const { peer } = link("http://127.0.0.1:9");
     expect(peer.acceptList({ cursor: 10, sections: [{ threads: [{ thread_id: "new" }] }] })).toBe(true);

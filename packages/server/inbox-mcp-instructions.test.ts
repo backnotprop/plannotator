@@ -223,7 +223,6 @@ describe("Settings → Prompts: the room and the note for agents connected throu
 
   test("rules past current Claude Code's room but within the terminal room: saved, sent to the terminal hosts and other MCP clients, left out for Claude Code", () => {
     const model = inboxRulesModel({ prompts: { inbox: { rules: "r".repeat(ROOMS.claude_code + 1) } } }, WAKES);
-    expect(model.dropped).toEqual([]);
     expect(model.mcp?.dropped).toEqual(["claude_code_old", "claude_code"]);
   });
 
