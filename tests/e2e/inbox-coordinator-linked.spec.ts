@@ -402,7 +402,10 @@ test("3. From Studio's window, Laptop's chat replies through the threads' box, a
   await page.goto(`${studio.url}#thread=${workers[0]}`);
   const words = page.locator(`section.ib-pane[data-thread-id="${workers[0]}"] .ib-message`).filter({ hasText: 'Ask Bob Tully about the three entries today.' });
   await expect(words.locator('[data-co-tot="codex"] img')).toBeVisible({ timeout: 20_000 });
+  await expect(words.locator('[data-mood]')).toHaveCount(0);
   await shot('03b-its-tot-on-its-words-in-a-thread');
+  await say(CHAT_SESSION, '', ':::question\nPublish the changelog?\n\n- [ ] Yes\n- [ ] No\n:::', chat);
+  await expect(page.locator(`[data-coordinator-nav="${coordinator}"] [data-mood]`)).toHaveAttribute('data-mood', 'ask', { timeout: 20_000 });
 });
 
 test("4. Ended on Laptop: the workers are rows again by themselves", async () => {
@@ -410,11 +413,14 @@ test("4. Ended on Laptop: the workers are rows again by themselves", async () =>
   await expect(page.locator('[data-coordinator-nav]')).toHaveCount(0);
   for (const thread of [chat, ...workers, other]) await expect(row(thread)).toBeVisible({ timeout: 20_000 });
   await shot('04-ended-on-laptop-rows-back-in-studio');
+  // Close the test question before the later sidebar test counts waiting agents.
+  await pressOn(`/api/inbox/threads/${chat}/read`, {});
   expect(errors).toEqual([]);
 });
 
 test('5. On a phone the remote author stays accessible and Tot changes reach both windows in reverse', async ({ browser }) => {
-  const thread = await say('ses-studio-docs', 'Docs', 'The index is ready.', undefined, studio, scratchProject(join(studio.root, 'src'), 'docs'));
+  const project = scratchProject(join(studio.root, 'src'), 'docs');
+  const thread = await say('ses-studio-docs', 'Docs', 'The index is ready.', undefined, studio, project);
   const made = await pressOn('/api/inbox/coordinators', { thread_id: thread, name: 'Docs desk' }, studio);
   const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   try {
@@ -438,9 +444,12 @@ test('5. On a phone the remote author stays accessible and Tot changes reach bot
     await expect(owner).toHaveAttribute('data-co-tot', 'kiro', { timeout: 20_000 });
     await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/tot`, { tot: 'night-owl' }, studio);
     await expect(head).toHaveAttribute('data-co-tot', 'night-owl', { timeout: 20_000 });
+    await say('ses-studio-docs', '', ':::question\nPublish the index?\n\n- [ ] Yes\n- [ ] No\n:::', thread, studio, project);
+    for (const face of [head, owner]) await expect(face.locator('[data-mood]')).toHaveAttribute('data-mood', 'ask', { timeout: 20_000 });
   } finally {
     await phone.close();
-    // The tests after this one count the coordinators in the sidebar.
+    // The later sidebar test counts both coordinators and agents waiting on a question.
+    await pressOn(`/api/inbox/threads/${thread}/read`, {}, studio);
     await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, studio);
   }
 });

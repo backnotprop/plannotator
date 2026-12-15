@@ -687,6 +687,33 @@
 /* Grey on grey would hide inline code. */
 .pn-inbox [data-co-chat] .ib-message .ib-body :not(pre) > code { background: color-mix(in oklch, var(--foreground) 9%, transparent); }
 
+/* The message being answered sits just above the reply. Mirror the bend on the person's side. */
+.ib-co-context {
+  position: relative; padding-left: 18px; margin-top: 6px; display: flex; flex-direction: column;
+  align-items: flex-start; gap: 3px; color: color-mix(in srgb, var(--foreground) 68%, var(--card));
+}
+.ib-co-context::before {
+  content: ''; position: absolute; left: 6px; bottom: -8px; height: 22px; width: 12px;
+  border: solid color-mix(in srgb, var(--foreground) 26%, transparent); border-width: 1.5px 0 0 1.5px; border-radius: 10px 0 0;
+}
+[data-author="person"] .ib-co-context { padding: 0 18px 0 0; align-items: flex-end; }
+[data-author="person"] .ib-co-context::before { left: auto; right: 6px; transform: scaleX(-1); }
+.ib-co-original { display: flex; align-items: center; max-width: 100%; min-width: 0; border-radius: 13px; background: color-mix(in srgb, var(--primary) 7%, var(--card)); }
+[data-author="person"] .ib-co-original { background: var(--co-bubble); }
+.ib-co-original button {
+  display: block; position: relative; white-space: nowrap; border: 0; border-radius: inherit; padding: 4px 11px;
+  color: inherit; background: none; cursor: pointer; font: 450 var(--ib-fs-13, 13px)/18px "Geist", var(--font-sans);
+}
+.ib-co-original button:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ib-co-original button + button { flex: none; padding-left: 3px; font-weight: 600; }
+.ib-co-original button:is(:hover, :focus-visible) { color: var(--foreground); background: color-mix(in srgb, currentColor 6%, transparent); }
+.ib-co-original button:has(img) { padding: 0; }
+.ib-co-original img { width: 42px; height: 32px; border-radius: 8px; object-fit: cover; }
+@media (pointer: coarse) {
+  .ib-co-original button { padding-block: 9px; }
+  .ib-co-context::before { height: 26px; }
+}
+
 /* Words take the room they need, up to the limit. A part with a shape of its own (code, a table, a card, a picture, files)
    gives the bubble its whole width at once, so it never widens as that part loads. */
 .pn-inbox [data-co-chat] .ib-message[data-author="agent"] { --co-max: calc(100% - var(--co-side)); --co-cols: fit-content(var(--co-max)) minmax(0, 1fr); }
@@ -813,8 +840,8 @@
 .ib-totpick [role="group"] + [role="group"] { border-top: 1px solid var(--border); margin-top: 6px; padding-top: 6px; }
 .ib-totpick-grid { display: grid; grid-template-columns: repeat(var(--tot-columns), var(--tot-cell)); gap: 4px; }
 .pn-inbox .ib-totpick-one { position: relative; display: grid; place-items: center; width: var(--tot-cell); height: var(--tot-cell); padding: 0; border: 0; border-radius: 12px; background: none; cursor: pointer; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; transition: background-color 120ms ease-out, translate 160ms cubic-bezier(0.23, 1, 0.32, 1); }
-.pn-inbox .ib-totpick-one img { width: 32px; height: 32px; }
-.pn-inbox .ib-totpick[data-touch] .ib-totpick-one img { width: 36px; height: 36px; }
+.pn-inbox .ib-totpick-one > :is(img, .ib-tot) { pointer-events: none; width: 32px; height: 32px; }
+.pn-inbox .ib-totpick[data-touch] .ib-totpick-one > :is(img, .ib-tot) { width: 36px; height: 36px; }
 @media (hover: hover) { .pn-inbox .ib-totpick-one:hover { background: color-mix(in oklch, var(--foreground) 7%, transparent); translate: 0 -1px; } }
 .pn-inbox .ib-totpick-one:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .ib-totpick-one[aria-checked="true"]::after { content: ""; position: absolute; bottom: 2px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--primary); }
@@ -834,29 +861,27 @@
   .pn-inbox .ib-co-tabs .ib-co-wide[aria-expanded] { width: 44px; height: 44px; }
 }
 
-/* The message being answered sits just above the reply. Mirror the bend on the person's side. */
-.ib-co-context {
-  position: relative; padding-left: 18px; margin-top: 6px; display: flex; flex-direction: column;
-  align-items: flex-start; gap: 3px; color: color-mix(in srgb, var(--foreground) 68%, var(--card));
+/* The v8 tiny rig. HTML layers keep the SVG ink still. 128 units, pupil centre y = 15 + 43 × 1.28. */
+.ib-tot { position: relative; display: block; width: 100%; height: 100%; pointer-events: none; }
+.ib-tot :is(span, svg, img) { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ib-tot-head, .ib-tot-lids { transform-origin: 50% 54.72%; }
+.ib-tot-lip { transform-origin: 50% 75%; }
+.ib-tot-wink, .ib-tot-nap { opacity: 0; }
+.ib-tot[data-mood="idle"] .ib-tot-nap { opacity: 1; }
+.ib-tot[data-mood="idle"] .ib-tot-open:has(+ .ib-tot-nap) { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .ib-tot[data-mood="done"] .ib-tot-head { animation: ib-pride 1550ms ease-in-out; }
+  .ib-tot[data-mood="done"] .ib-tot-open { opacity: 0; }
+  .ib-tot[data-preview] .ib-tot-head { animation: ib-peek 560ms ease-out; }
+  .ib-tot[data-off] *, .ib-tot[data-off] ~ .ib-rxm *, .ib-tot[data-off] + .ib-co-arc { animation-play-state: paused !important; }
 }
-.ib-co-context::before {
-  content: ''; position: absolute; left: 6px; bottom: -8px; height: 22px; width: 12px;
-  border: solid color-mix(in srgb, var(--foreground) 26%, transparent); border-width: 1.5px 0 0 1.5px; border-radius: 10px 0 0;
+@media (prefers-reduced-motion: reduce) { .ib-tot-head > :not(img) { display: none; } }
+
+@keyframes ib-pride {
+  0%,16%,37%,75%,100% { transform: none; }
+  20% { transform: translateY(1.1%) rotate(-2deg); }
+  25% { transform: translateY(-2.34%) rotate(3.5deg); }
+  31% { transform: translateY(.63%) rotate(1deg); }
+  65% { transform: rotate(-3deg); }
 }
-[data-author="person"] .ib-co-context { padding: 0 18px 0 0; align-items: flex-end; }
-[data-author="person"] .ib-co-context::before { left: auto; right: 6px; transform: scaleX(-1); }
-.ib-co-original { display: flex; align-items: center; max-width: 100%; min-width: 0; border-radius: 13px; background: color-mix(in srgb, var(--primary) 7%, var(--card)); }
-[data-author="person"] .ib-co-original { background: var(--co-bubble); }
-.ib-co-original button {
-  display: block; position: relative; white-space: nowrap; border: 0; border-radius: inherit; padding: 4px 11px;
-  color: inherit; background: none; cursor: pointer; font: 450 var(--ib-fs-13, 13px)/18px "Geist", var(--font-sans);
-}
-.ib-co-original button:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.ib-co-original button + button { flex: none; padding-left: 3px; font-weight: 600; }
-.ib-co-original button:is(:hover, :focus-visible) { color: var(--foreground); background: color-mix(in srgb, currentColor 6%, transparent); }
-.ib-co-original button:has(img) { padding: 0; }
-.ib-co-original img { width: 42px; height: 32px; border-radius: 8px; object-fit: cover; }
-@media (pointer: coarse) {
-  .ib-co-original button { padding-block: 9px; }
-  .ib-co-context::before { height: 26px; }
-}
+@keyframes ib-peek { 0%,100% { transform: none; } 36% { transform: translateY(-5%) rotate(6deg); } 68% { transform: rotate(-3deg); } }
