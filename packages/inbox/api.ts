@@ -17,7 +17,7 @@ import type { InboxArtifactPin, InboxArtifactsPage, InboxArtifactType } from '@p
 import type { CloudflareAccessSettings, TailscaleSettings } from './data/reach';
 import { isActionRecord, questionsOnly, splitThreadActions } from './actions';
 import { createListReader, LIST_READ_MS, listGridAsked, type ListReadAnswer } from './listRead';
-import { attachmentUrl, messageUrl, projectUrl, threadUrl, inboxUrl, isContested, localRoute, machineOf, rememberArtifactMachines, rememberDecisionMachines, rememberLocal, rememberMachine, rememberSearchMachines, selfMachineId, setSelfMachine } from './inboxUrl';
+import { attachmentUrl, messageUrl, projectUrl, threadReadUrl, threadUrl, inboxUrl, isContested, localRoute, machineOf, rememberArtifactMachines, rememberDecisionMachines, rememberLocal, rememberMachine, rememberSearchMachines, selfMachineId, setSelfMachine } from './inboxUrl';
 import { farRead, readsServedFor } from './linkedReads';
 import { threadPullsOf } from './threadPulls/model';
 import { learnPullMachines, pullMachine, pullUrl } from './pulls/pullMachines';
@@ -720,9 +720,9 @@ export async function get<T>(path: string, signal?: AbortSignal, arriving?: (res
   learnDebugLog(response);
   if (machine && (await localInstead(response))) return get<T>(localRoute(path), signal, arriving);
   const answer = await readJson<T>(arriving ? await arriving(response) : response);
-  // Local ids come only from this Inbox's own records (list rows, the archived list, thread reads, its own
-  // events): any other answer can echo another machine's id (a kept draft names its project).
-  if (machine) rememberMachine(idsIn(answer), machine);
+  // A cold read names its owner in this Inbox's header. Learn its ids before threadModelOf can claim them here.
+  const owner = machine ?? (path.endsWith('?machines=1') ? response.headers.get('X-Plannotator-Thread-Owner') : null);
+  if (owner) rememberMachine(idsIn(answer), owner);
   return answer;
 }
 
@@ -1192,7 +1192,7 @@ export const inboxApi = {
   // A thread's action items move out of `questions` into `actions` here (actions.ts), so nothing that picks or sends answers meets one.
   /** `signal`: the person moved on to another thread before it answered; the read is given up (an AbortError). */
   thread: (threadId: string, timeoutMs?: number, signal?: AbortSignal) =>
-    (timeoutMs === undefined ? get<ThreadModel>(threadUrl(threadId), signal) : getWithin<ThreadModel>(threadUrl(threadId), timeoutMs, signal)).then((model) => threadModelOf(threadId, model)),
+    (timeoutMs === undefined ? get<ThreadModel>(threadReadUrl(threadId), signal) : getWithin<ThreadModel>(threadReadUrl(threadId), timeoutMs, signal)).then((model) => threadModelOf(threadId, model)),
   /** `store=0`: without the Storage sizes (the server sends them only to a page older than `storage()`). */
   settings: () => settingsRead(() => get<SettingsModel>(inboxUrl('/settings', 'store=0'))),
   /** Settings → Storage's sizes, asked for only while that panel is shown (the server walks every file for them). Given up after STORAGE_READ_MS. */

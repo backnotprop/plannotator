@@ -25,6 +25,7 @@ import { MachineFold } from './MachineFold';
 import { postCloudMove, type CloudMoveAction } from '../data/actions/cloudMove';
 import { CloudAccountMark } from '../cloud/accountMarks';
 import { useCoordinatorListIds, useCoordinators } from '../coordinator/coordinatorStore';
+import { useOlderLinkedAgents } from '../data/olderLinkedAgents';
 import { sidebarAgents, workerSessions } from './sidebarAgents';
 
 /**
@@ -490,7 +491,9 @@ export function AgentsSection(props: AgentsSectionProps) {
   const self = props.machines.self;
   // Index threads independently of agent polls and coordinator status changes.
   const index = useMemo(() => workerSessions(props.rows, held, self), [props.rows, held, self]);
-  const groupsRead = useMemo(() => sidebarAgents(read, live, index, self), [read, live, index, self]);
+  const visible = useMemo(() => sidebarAgents(read, live, index, self), [read, live, index, self]);
+  const extra = useOlderLinkedAgents(read, visible, self);
+  const groupsRead = useMemo(() => extra ? sidebarAgents(read, live, index, self, extra) : visible, [read, live, index, self, extra, visible]);
   const statusOn = useAgentStatusOn();
   // The pointer on the list holds its order (heldOrder.ts): no row moves under a click.
   const { hold, ...holdHandlers } = useAgentOrderHold();
