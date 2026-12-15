@@ -7,9 +7,9 @@
 /* Beside the coordinator's list the Inbox list steps aside, drawn and hidden as full screen keeps it (inbox.css
    `data-thread-full`): J/K still read its order; the sidebar stays. */
 .pn-inbox .ib-main[data-coordinator-chat] > .ib-listcol { display: none; }
-.pn-inbox .ib-main[data-coordinator-chat] > .ib-panehost > .ib-panedock {
-  position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; gap: var(--ib-pane-gap);
-}
+/* Park just the chat in its original DOM position. No layout or paint of the offscreen
+   transcript, and no detach/reinsert of all its articles when the route comes back. */
+.pn-inbox .ib-main > [data-co-chat][inert] { position: absolute; content-visibility: hidden; visibility: hidden; pointer-events: none; }
 .ib-co-side {
   --co-step: color-mix(in oklch, var(--muted) 75%, transparent);
   --co-amber: var(--ib-st-amber, var(--warning));

@@ -222,8 +222,12 @@ test('Back restores a linked coordinator on either computer', async () => {
     const project = scratchProject(join(studio.root, 'src'), 'island');
     const id = await say('ses-studio-build', 'Build desk', 'The staging build passed.', studio, project);
     const made = await pressOn('/api/inbox/coordinators', { thread_id: id, name: 'Build desk' }, studio);
+    await expect.poll(async () => {
+      const response = await fetch(`${base(laptop)}/api/inbox/coordinators?machines=1`, { headers: { 'Sec-Fetch-Site': 'same-origin' } });
+      return (await response.json()).coordinators.some((c: { machine?: string }) => c.machine === studio.id);
+    }, { timeout: 30_000 }).toBe(true);
     await reverse.goto(laptop.url);
-    await reverse.locator(`[data-co-inbox="${made.coordinator.id}"] .ib-co-inbox-head button:not([aria-expanded])`).click({ timeout: 20_000 });
+    await reverse.locator(`[data-coordinator-nav="${made.coordinator.id}"]`).click({ timeout: 20_000 });
     await backFromArtifacts(reverse);
     await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, studio);
   } finally {

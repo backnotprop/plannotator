@@ -62,7 +62,7 @@ export function ThreadPanes({ windowPanes, held, host }: ThreadPanesProps) {
   const chatActive = panes.active === CHAT_PANE;
   const { route } = host;
   usePublishWindowOutbox(host.outbox);
-  const engine = !chatActive && windowPanes.allowed && !host.phone && !host.stack.thread && !host.fromCard && route.page === 'inbox' && !route.reviews && !route.full && !!layout.root;
+  const engine = !coordinator && windowPanes.allowed && !host.phone && !host.stack.thread && !host.fromCard && route.page === 'inbox' && !route.reviews && !route.full && !!layout.root;
   const roomHidden = useRoomHidden(layout, engine && !host.fileOpen, (ids) => host.showToast(roomShrankToast(ids.flatMap((id) => layout.threads[id] ?? []), host.rowOf)));
   const ids = useMemo(() => L.panesOf(layout.root).map((pane) => pane.id), [layout.root]);
   const shownAlone = (panes.panes.find((entry) => entry.id === panes.active) ?? panes.panes[0]!).id;
@@ -81,11 +81,11 @@ export function ThreadPanes({ windowPanes, held, host }: ThreadPanesProps) {
   const title = useCallback((id: L.PaneId) => titleOf(host, windowPanes.layout.threads[id]), [host, windowPanes]);
   usePaneDrop({ enabled: engine && !host.fileOpen, multi, windowPanes, title, holdSidebar: (columns) => host.holdSidebarIfTight(columns) });
   const [keeper] = useState(createPaneKeeper);
-  keeper.live.current = { active: chatActive ? CHAT_PANE : layout.active, onFocus: windowPanes.focus, engine, title };
+  keeper.live.current = { active: layout.active, onFocus: windowPanes.focus, engine, title };
   const idsKey = ids.join('\u0000');
   // Today's one slot docks `shownAlone` even before a thread is in it (nothing open yet): its node is kept too, or the
   // slot would hold a node forgotten here while the pane's thread draws into a new one off the page.
-  useLayoutEffect(() => keeper.keep(new Set(coordinator ? [...ids, shownAlone, CHAT_PANE] : [...ids, shownAlone])), [keeper, idsKey, shownAlone, coordinator]);
+  useLayoutEffect(() => keeper.keep(new Set([...ids, shownAlone])), [keeper, idsKey, shownAlone]);
   const gone = useCallback((thread: string) => windowPanes.closeThreads([thread]), [windowPanes]);
   const watch = L.paneCount(layout) > 1 && host.route.page === 'inbox';
   const watches = watch
@@ -93,22 +93,13 @@ export function ThreadPanes({ windowPanes, held, host }: ThreadPanesProps) {
     : null;
   const view = { windowPanes, held, host, hidden, multi, first: L.firstPane(layout.root) };
   const tree = useMemoTree(layout.root, hidden);
-  if (coordinator) {
-    const worker = panes.panes.find((entry) => entry.id === panes.active);
-    return (
-      <PaneKeeperContext.Provider value={keeper}>
-        {chatActive && <PaneDock paneId={CHAT_PANE} />}
-        {createPortal(<ChatSlot id={coordinator} active={chatActive} host={host} held={held} />, keeper.nodeOf(CHAT_PANE), CHAT_PANE)}
-        {!chatActive && worker?.thread && <ThreadSlot paneId={worker.id} threadId={worker.thread} active held={held} host={host} />}
-      </PaneKeeperContext.Provider>
-    );
-  }
-  if (!windowPanes.allowed) {
+  if (coordinator || !windowPanes.allowed) {
     const pane = panes.panes.find((entry) => entry.id === panes.active) ?? panes.panes[0]!;
     return (
       <>
         {watches}
-        <ThreadSlot key={pane.id} paneId={pane.id} threadId={pane.thread} active held={held} host={host} />
+        {!chatActive && <ThreadSlot key={pane.id} paneId={pane.id} threadId={pane.thread} active held={held} host={host} />}
+        {coordinator && <ChatSlot key={coordinator} id={coordinator} active={chatActive} host={host} held={held} />}
       </>
     );
   }
