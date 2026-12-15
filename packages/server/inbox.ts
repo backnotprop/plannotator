@@ -4814,6 +4814,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (legacy) saveDecisionMode({ on: legacy[1] });
     if (named.length === 0) return experimentalState();
     const gridWas = gridOn();
+    const coordinatorWas = coordinatorOn();
     saveConfig({ experimental: change });
     const saved = loadConfig().experimental as Record<string, unknown> | undefined;
     if (Object.entries(change).some(([key, on]) => saved?.[key] !== on)) throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed. A config.json that is not valid JSON is never written over: fix or remove it.");
@@ -4828,8 +4829,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     }
     // The Inbox assistant turned on or off (`switched` acts only on a change, as `gridWas` here): off stops its runs.
     if (change.assistant !== undefined) assistant.switched();
-    // Grid turned on or off: the linked machines are asked again with or without Grid's fields and looks.
-    if (gridOn() !== gridWas) machines?.gridChanged();
+    // Grid or the coordinator turned on or off: the linked machines are asked again with or without Grid's fields and looks.
+    if (gridOn() !== gridWas || coordinatorOn() !== coordinatorWas) machines?.gridChanged();
     // Every window follows at once (its Settings switch, Grid's sidebar row, Decision mode).
     for (const listener of capabilityListeners) listener("experimental");
     return experimentalState();
