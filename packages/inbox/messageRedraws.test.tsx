@@ -23,6 +23,7 @@ const hasDom = typeof document !== 'undefined';
 /** The message bodies and heads (the head line and its menu) drawn while `counting`: one id per draw. */
 let drawn: string[] = [];
 let heads: string[] = [];
+let emptyLines: string[] = [];
 let counting = false;
 type Fiber = { tag: number; flags: number; type: unknown; memoizedProps: unknown; child: Fiber | null; sibling: Fiber | null; alternate: Fiber | null };
 const nameOf = (type: unknown): string | null => {
@@ -35,6 +36,8 @@ function walk(fiber: Fiber | null) {
   for (let f = fiber; f; f = f.sibling) {
     if ((f.tag === 0 || f.tag === 15) && (f.flags & 1) === 1) {
       const name = nameOf(f.type);
+      // No line to show for this message? The pane should skip mounting the component entirely.
+      if (f.child === null && (name === 'CombineLeftNote' || name === 'DeliveredLine' || name === 'TakeBackLine')) emptyLines.push(name);
       if (name === 'MessageBody' || name === 'MessageMenu') (name === 'MessageBody' ? drawn : heads).push((f.memoizedProps as { message: { id: string } }).message.id);
     }
     if (f.child && !(f.alternate && f.alternate.child === f.child)) walk(f.child);
@@ -170,6 +173,7 @@ function type(field: HTMLTextAreaElement, words: string) {
 async function bodiesDrawn(run: () => Promise<void>): Promise<Record<string, number>> {
   drawn = [];
   heads = [];
+  emptyLines = [];
   counting = true;
   await run();
   await wait(1200);
@@ -228,6 +232,7 @@ test.skipIf(!hasDom)('one arrival in a long thread draws its own body and head o
       await until(() => host.querySelector(`.ib-body[data-message-id="${sent}"]`) !== null, 'the new message');
     });
     expect(onArrival).toEqual({ [sent]: 1 });
+    expect(emptyLines).toEqual([]);
     // Its head too, and no other head: Copy thread reads the thread as it is when pressed.
     expect(Object.keys(byId(heads))).toEqual([sent]);
 
@@ -263,6 +268,7 @@ test.skipIf(!hasDom)('one arrival in a long thread draws its own body and head o
     });
     expect(box()!.value).toBe(typed);
     expect(inReply).toEqual({});
+    expect(emptyLines).toEqual([]);
   } finally {
     act(() => root.unmount());
     host.remove();
