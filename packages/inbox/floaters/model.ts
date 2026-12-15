@@ -148,11 +148,11 @@ export function onReplyBoxSetAside(listener: (threadId: string) => void): () => 
 }
 
 /** App's event stream says a reply draft (or a record) changed; open draft windows read again. */
-const eventListeners = new Set<(kind: 'draft' | 'record', threadId: string | null) => void>();
-export function emitFloaterEvent(kind: 'draft' | 'record', threadId: string | null): void {
-  for (const listener of eventListeners) listener(kind, threadId);
+const eventListeners = new Set<(kind: 'draft' | 'record', threadId: string | null, revision?: string) => void>();
+export function emitFloaterEvent(kind: 'draft' | 'record', threadId: string | null, revision?: string): void {
+  for (const listener of eventListeners) listener(kind, threadId, revision);
 }
-export function onFloaterEvent(listener: (kind: 'draft' | 'record', threadId: string | null) => void): () => void {
+export function onFloaterEvent(listener: (kind: 'draft' | 'record', threadId: string | null, revision?: string) => void): () => void {
   eventListeners.add(listener);
   return () => {
     eventListeners.delete(listener);

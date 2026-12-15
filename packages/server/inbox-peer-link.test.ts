@@ -462,7 +462,30 @@ describe("the list (rule 5)", () => {
     expect(pinsAtTold).toEqual(["msg_a"]);
   });
 
-  test("a reply draft there moves no record: the stream asks for `drafts`, and a thread's frame reads the list (its Draft mark) before the windows hear it; a compose draft there is not this Inbox's", async () => {
+  test("drafts arriving during the initial list survive its older answer at the same cursor", async () => {
+    const list = Promise.withResolvers<Response>();
+    const frame = (thread_id: string, reply_at: string | null) => {
+      const row = { thread_id, reply_preview: reply_at, unsent: reply_at ? { reply_at, picks: 0, comments: 0 } : null, section: reply_at ? "new" : "quiet", unread: false };
+      return `event: drafts\ndata: ${JSON.stringify({ thread_id, row })}\n\n`;
+    };
+    const d = door({
+      cursor: 3,
+      frames: [frame("msg_a", "first"), frame("msg_b", "second"), frame("msg_a", null)],
+      threads: () => list.promise,
+    });
+    const told: string[] = [];
+    const { peer } = link(d.url, { onDrafts: (id) => told.push(id) });
+    peer.start();
+    await until("all three draft changes", () => told.length === 3);
+    const threads = [{ thread_id: "msg_a", unsent: { reply_at: "old" } }, { thread_id: "msg_b", tags: ["keep"] }];
+    list.resolve(Response.json({ cursor: 3, sections: [{ threads }] }));
+    await until("its list", () => peer.list !== null);
+    expect(peer.list!.rows[0]).toMatchObject({ unsent: null, section: "quiet" });
+    expect(peer.list!.rows[1]).toMatchObject({ unsent: { reply_at: "second" }, section: "new", tags: ["keep"] });
+    expect(d.stats.threads).toBe(1);
+  });
+
+  test("an older machine sends only a draft id: the stream asks for `drafts`, and a thread's frame reads the list (its Draft mark) before the windows hear it; a compose draft there is not this Inbox's", async () => {
     const told: string[] = [];
     let readsAtTold = 0;
     const d = door({

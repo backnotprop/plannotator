@@ -210,13 +210,13 @@ export function FloaterBox({ row, phone, frame, takeFocus, onMinimize, onPutAway
   // Another window, a phone, or an agent.
   useEffect(
     () =>
-      onFloaterEvent((kind, changed) => {
+      onFloaterEvent((kind, changed, revision) => {
         if (kind === 'record') {
           readThread();
           return;
         }
         if (changed !== threadId) return;
-        void draft.reload(() => ({ text: textRef.current, files: files.draftFiles(textRef.current) })).then((answer) => {
+        void draft.reload(() => ({ text: textRef.current, files: files.draftFiles(textRef.current) }), revision).then((answer) => {
           // Words of the person's held for another computer, put to them now as the conflict: in the box.
           if (answer?.offered !== undefined) {
             setText(answer.offered);

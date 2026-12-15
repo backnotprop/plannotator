@@ -129,3 +129,47 @@ test.skipIf(!hasDom)('Send over a host\'s store: the waiting save goes first, no
   expect(drafts.has(THREAD)).toBe(false);
   expect(page.replyDraftUnsaved()).toBe(false);
 });
+
+test.skipIf(!hasDom)('two open pages typing over one revision retain both edits when the save echo arrives first', async () => {
+  const { store, drafts } = hostStore();
+  const read = store.read;
+  const save = store.save;
+  let reads = 0;
+  let release!: () => void;
+  const response = new Promise<void>((done) => { release = done; });
+  store.read = async (id) => { reads++; return read(id); };
+  store.save = async (id, input, options) => {
+    if (input.base !== (drafts.get(id)?.updated_at ?? null)) throw Object.assign(new Error('changed'), { code: 'draft_conflict' });
+    const answer = await save(id, input, options);
+    await response;
+    return answer;
+  };
+  const page = () => mount(createReplyDraftPage({ keepInBrowser: false }), store);
+  const phone = page();
+  const desktop = page();
+  await wait(20);
+  act(() => {
+    phone.current.save('From my phone');
+    desktop.current.save('From my desktop');
+    phone.current.flush();
+  });
+  await wait(10);
+  const version = drafts.get(THREAD)!.updated_at;
+  const before = reads;
+  await act(async () => {
+    const echo = phone.current.reload(() => null, version);
+    release();
+    await echo;
+  });
+  expect(reads).toBe(before);
+  await act(async () => {
+    await desktop.current.reload(() => ({ text: 'From my desktop', files: [] }), version);
+  });
+  await wait(20);
+  expect(desktop.current.conflict).toBe('From my desktop');
+  expect(desktop.current.draft?.body).toBe('From my phone');
+  expect(drafts.get(THREAD)?.body).toBe('From my phone');
+  const reopened = page();
+  await wait(20);
+  expect(reopened.current.draft?.body).toBe('From my phone');
+});

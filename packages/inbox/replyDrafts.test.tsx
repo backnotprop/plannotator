@@ -43,6 +43,7 @@ let root: Root | null = null;
 let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let savedEventSource: unknown;
+let gets: string[] = [];
 let posted: { path: string; body: Record<string, unknown> }[] = [];
 /** How long the reply route's answer is held back (the delayed-reply probe), in ms. */
 let replyDelay = 0;
@@ -131,6 +132,7 @@ beforeEach(() => {
       const path = String(input);
       const method = init?.method ?? 'GET';
       const body = init?.body ? String(init.body) : undefined;
+      if (method === 'GET') gets.push(path.split('?')[0]!);
       if (method === 'POST') posted.push({ path, body: body ? JSON.parse(body) : {} });
       const answer = await loopback(path, method, body);
       // Only the reply's answer is held back: the request itself has reached the server.
@@ -153,6 +155,7 @@ beforeEach(() => {
     close() {}
   };
   replyDelay = 0;
+  gets = [];
   posted = [];
   window.location.hash = '';
 });
@@ -249,6 +252,13 @@ test.skipIf(!hasDom)('typed words are saved while typing, and come back in the b
   await settle();
   type(el, 'Pagefind, but index the changelog too');
   await until(async () => (await serverDraft(world.waiting))?.body === 'Pagefind, but index the changelog too', 'the draft saved');
+  await requestsSettled();
+  const row = JSON.parse((await loopback('/api/inbox/drafts')).text).replies.find((r: { thread_id: string }) => r.thread_id === world.waiting);
+  gets = [];
+  await act(async () => emit('drafts', { thread_id: world.waiting, row }));
+  await settle();
+  expect(posted.filter((p) => p.path.endsWith('/draft'))).toHaveLength(1);
+  expect(gets.filter((p) => /\/(threads|drafts?)$/.test(p))).toEqual([]);
   // A computer saves silently (approval "inbox-reply-box", T6): no Draft pill or Saved time in the box, and Discard is
   // the bin in the box's row.
   expect(el.querySelector('[data-draft-head]')).toBeNull();
@@ -587,7 +597,8 @@ test.skipIf(!hasDom)('event: drafts, the other window typed while this box has e
   const { el, saved } = await openWithSaved('Mine.');
   type(el, 'Mine, and more.');
   await loopback(`/api/inbox/threads/${world.waiting}/draft`, 'POST', JSON.stringify({ body: 'Theirs.', base: saved.updated_at }));
-  await act(async () => emit('drafts', { thread_id: world.waiting }));
+  const row = JSON.parse((await loopback('/api/inbox/drafts')).text).replies.find((r: { thread_id: string }) => r.thread_id === world.waiting);
+  await act(async () => emit('drafts', { thread_id: world.waiting, row }));
   await until(() => el.querySelector('[data-draft-conflict]') !== null, 'the conflict');
   expect(el.querySelector('[data-draft-conflict] .ib-draft-saved')?.textContent).toBe('Not saved: this reply changed in another window.');
   await settle(200);

@@ -1,4 +1,4 @@
-import type { InboxHealth, InboxNotifyReach, InboxRestartAgents, InboxWindowPermission } from '@plannotator/core/inbox-types';
+import type { InboxReplyDraftRow, InboxHealth, InboxNotifyReach, InboxRestartAgents, InboxWindowPermission } from '@plannotator/core/inbox-types';
 import { idsIn, localIdsIn, type InboxEvent, type InboxExperimentalSettings, type MachineView, type OutboxView, type TailscaleSettings, type UpdateCheckFailing } from './api';
 import { inboxUrl, rememberLocal, rememberMachine } from './inboxUrl';
 import { browserSharedEventsEnv, sharedInboxEventsSupported, subscribeOwnInboxEvents, subscribeSharedInboxEvents } from './sharedEvents';
@@ -45,7 +45,7 @@ export interface InboxEventHandlers {
   onReach?: (reach: InboxNotifyReach) => void;
   onDeliveries?: (change?: { labels: boolean; sessions: boolean; agents?: boolean }) => void;
   onConnect?: (hello?: RestartHello) => void;
-  onDrafts?: (threadId: string | null) => void;
+  onDrafts?: (threadId: string | null, row?: InboxReplyDraftRow, reread?: boolean) => void;
   onAsk?: (threadId: string) => void;
   onPins?: () => void;
   /** Hidden PRs changed (the server's inbox-pull-hidden.ts): the list, Reviews and the board read again. */
@@ -105,8 +105,8 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
       return;
     case 'drafts':
       try {
-        const data = JSON.parse(frame.data) as { thread_id?: unknown; compose?: unknown };
-        if (typeof data.thread_id === 'string') handlers.onDrafts?.(data.thread_id);
+        const data = JSON.parse(frame.data) as { thread_id?: unknown; compose?: unknown; row?: InboxReplyDraftRow; reread?: boolean };
+        if (typeof data.thread_id === 'string') handlers.onDrafts?.(data.thread_id, data.row?.thread_id === data.thread_id && typeof data.row.section === 'string' && 'reply_preview' in data.row ? data.row : undefined, data.reread);
         else if (data.compose === true) handlers.onDrafts?.(null);
       } catch {
       }

@@ -76,7 +76,7 @@ import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { threadLink } from '../rowMenu';
 import { ArmScope, createMessageArms } from '../messageArming';
 import { usePassedNew, useReturnPlace, useWatchNew } from '../thread/pillWatch';
-import { reportUnsentReply } from '../unsent';
+import { ReplyDraftStamp, ReplyWriting, useDraftLine } from './reply/ReplyDraftStatus';
 import { useReloadFlush } from '../thread/reloadFlush';
 import { clearLateVoiceMiss, LATE_VOICE_MISSED, useLateVoiceMiss } from '../lateVoice';
 import { replyBoxSetAside } from '../floaters/model';
@@ -87,7 +87,7 @@ import { saveOverConflicts } from '../pickConflict';
 import { usePageLeave } from '../pageLeave';
 import { useReplyHasWords } from '../replyText';
 import { GUIDE_REQUEST_WORDS, guideRequestTarget, guideTargetCanEnd } from '../guideRequest';
-import { conflictText, DRAFT_OFFER_TEXT, DraftFootNote, DraftStamp, unsentWords } from './DraftLabel';
+import { conflictText, DRAFT_OFFER_TEXT, DraftFootNote, unsentWords } from './DraftLabel';
 import { canMarkUnread, canToggleRead } from '../markRead';
 import { NewMessageButton, NewMessageComposer, NewMessagePopover, hostName, useLiveSessions, type NewMessageMode } from './NewMessage';
 import { deliveryLine, handedItem, restartNote, uncertainItem, waitInputs, type DeliveryLine } from '../deliveryLine';
@@ -243,7 +243,7 @@ import { takeMergedFiles as takeMergedFilesInto, takeOffered, takeTheirWords as 
 import { focusReplyEnd as focusReplyEndOf } from '../thread/replyCaret';
 import { readFeedbackTexts } from '../data/queries/feedbackTexts';
 import { ReviewContextLine } from '../thread/ReviewContextLine';
-import { inboxThreadMentions, replyWordsWithMentions, useMentionBoxOpener } from '../threadMentions';
+import { inboxThreadMentions, replyWordsWithMentions } from '../threadMentions';
 import { labelledAuthorName } from '../parts/AuthorName';
 import { MessageBody } from '../parts/MessageBody/MessageBody';
 import { useCoordinatorReplyNames } from '../coordinator/coordinatorReplyNames';
@@ -405,7 +405,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
   /**
    * The reply box: open or not here, its words in `replyText` (replyText.ts), so a key typed re-renders the
    * field alone, never this pane and its messages. Read the words with `replyText.get()` (or `boxRef`) where
-   * they are acted on; a render reads only whether there are any (`boxHasWords`).
+   * they are acted on. The stamp and writing indicators follow the field separately.
    */
   const [boxOpen, setBoxOpen] = useState(false);
   /** A save of this window's landed: the box takes the draft's files (set below, once the tiles exist). */
@@ -427,7 +427,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
     wiring: {
       page: inboxReplyDraftPage,
       mentions: inboxThreadMentions,
-      draft: { ...replyDraftHost,
+      draft: { ...replyDraftHost, openField: boxOpen,
         onFiles: (threadId, draft, wanted) => takeMergedFiles.current(threadId, draft, wanted),
         onWords: (threadId, draft, was) => takeTheirWords.current(threadId, draft, was),
         ownedBox: (threadId) => ownedBox.current(threadId),
@@ -463,15 +463,12 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
     },
     [replyText],
   );
-  const boxHasWords = useReplyHasWords(replyText);
   /**
    * The reply box's words, kept per thread as a server draft (approval
    * "inbox-reply-drafts"): saved while typing, back when the thread opens.
    */
   const replyDraft = replyComposer.handle.wired!.draft;
   const keptWords = (replyDraft.conflict ?? replyDraft.unsaved ?? replyDraft.draft?.body)?.trim() ?? '';
-  /** Whether a Send carries words: the box's, or (the box closed) those kept as its draft. */
-  const hasWords = box.open ? boxHasWords : keptWords !== '';
   /** The words a Send carries, as they are now: the box's, or (the box closed) those kept as its draft. */
   const boxWords = () => (box.open ? replyText.get().trim() : keptWords);
   /** The box closed: the files its draft keeps (attached, dropped, pasted, long pastes), which a Send carries too. */
@@ -1071,8 +1068,14 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
   const keepOpen = skipIds.size === 0;
   const toggleKeepOpen = () => setSkipArmed(keepOpen ? new Set(unanswered.map((u) => u.id)) : null);
   const skipping = !keepOpen;
-  const sendCarries = hasWords || records.length > 0 || replyUploads.length > 0 || draftPastes > 0;
-  const wordsAsking = askingSessionOf(thread, { skip: skipIds, carries: sendCarries });
+  // The pane needs the empty/nonempty transition only if it can change who answers, or for a file's Send.
+  const withWords = askingSessionOf(thread, { skip: skipIds, carries: true });
+  const withoutWords = askingSessionOf(thread, { skip: skipIds, carries: false });
+  useReplyHasWords(replyText, !!file || withWords?.message !== withoutWords?.message);
+  const hasWords = boxWords() !== '';
+  const carriesOther = records.length > 0 || replyUploads.length > 0 || draftPastes > 0;
+  const sendCarries = hasWords || carriesOther;
+  const wordsAsking = sendCarries ? withWords : withoutWords;
   const askerToWatch = wordsAsking && askerCanEnd(wordsAsking) ? wordsAsking.session : null;
   // New message (record 5.x): the project's live sessions, and what the button opened.
   const { model: live, load: loadLive } = useLiveSessions(thread.thread_id, askerToWatch, true, undefined, parked);
@@ -2194,10 +2197,10 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
   const hasFilesRef = useRef(false);
   hasFilesRef.current = replyFiles.files.length > 0;
   /** Read the reply draft again: another window (or this one) saved or discarded it (`event: drafts`). */
-  const draftMoved = () => {
+  const draftMoved = (revision?: string) => {
     // The box's words as the answer comes (a restore or typing may change them meanwhile): edits there win, and the
     // next save is refused if the draft moved. Words held for another computer, put to the person now, go in the box.
-    void reloadDraft(() => (boxRef.current.open ? { text: boxRef.current.text, files: replyFiles.draftFiles(boxRef.current.text) } : null)).then((answer) => {
+    void reloadDraft(() => (boxRef.current.open ? { text: boxRef.current.text, files: replyFiles.draftFiles(boxRef.current.text) } : null), revision).then((answer) => {
       if (answer?.offered !== undefined && boxRef.current.open) return void (setBox({ open: true, text: answer.offered }), takeDraftFiles(draftFilesWithMine(answer.draft?.files ?? []), answer.offered));
       if (!answer?.replaceBox) return;
       if (answer.draft) {
@@ -2221,7 +2224,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
     draftMovedNow.current();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftChanged, reloadDraft]);
-  useEffect(() => draftSignal?.subscribe(() => draftMovedNow.current()), [draftSignal]);
+  useEffect(() => draftSignal?.subscribe((revision) => draftMovedNow.current(revision)), [draftSignal]);
 
   // A file finished uploading, or a tile was removed (its ×): the draft keeps the tiles as they are now (the words
   // unchanged). A Send on its way, a closed box (Cancel kept the draft as it was) and a draft's own tiles save nothing.
@@ -2303,13 +2306,6 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
   // refused (its upload gone), or on a thread whose drafts are not kept (an older linked machine) would be: the guard asks.
   const heldFiles = new Set((replyDraft.draft?.files ?? []).map((file) => file.upload_id));
   const unsentFiles = box.open && replyFiles.files.some((file) => !(file.state === 'done' && file.upload && keepsReplyDraft(thread.thread_id) && heldFiles.has(file.upload.upload_id)));
-
-  // The box open with words or files in it, wherever focus is: the list options dialog waits for it (App).
-  const unsentWriting = box.open && (boxHasWords || replyFiles.files.length > 0);
-  useEffect(() => {
-    reportUnsentReply({ subject: unsentSubject, files: unsentFiles, writing: unsentWriting }, sectionRef);
-    return () => reportUnsentReply(null, sectionRef);
-  }, [unsentSubject, unsentFiles, unsentWriting]);
 
   // The page's Reload (the stale page notice's, the "Reconnecting…" line's: app/usePageReload.ts) saves first: the reply
   // box's words as its draft, and every answer on the cards. Files in the box that the draft does not keep would be lost,
@@ -2954,7 +2950,8 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
     const empty = !planMark && picked.length === 0 && records.length === 0 && boxWords() === '' && replyUploads.length === 0 && draftPastes === 0 && !skipping;
     if (pillActive && !options.routed) {
       const gone = (rcptChosen.length > 0 && rcptChosen.every((r) => r.state === 'ended')) || (!!planEnded && !rcptPicked);
-      const reaches = sendCarries || !!planEnded || rcptChosen.some((r) => sendEnded.has(r.session));
+      const carriesNow = carriesOther || boxWords() !== '';
+      const reaches = carriesNow || !!planEnded || rcptChosen.some((r) => sendEnded.has(r.session));
       if (gone && reaches && rcptAgents.some((r) => r.state === 'live' || r.state === 'old') && !rcptAsked.current) {
         if (empty) return void setError('Write a reply or pick an answer first.');
         rcptAsked.current = true;
@@ -2966,7 +2963,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
         return;
       }
       const lead = handingTo ? null : rcptPicked?.[0];
-      if (lead && sendCarries && !rcptAlone(lead)) {
+      if (lead && carriesNow && !rcptAlone(lead)) {
         if (!box.open) openBox();
         setRcptOpen(true);
         planThread.hold(planMark, 'list');
@@ -3859,14 +3856,10 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
     }
     openBox();
   };
-  /** "Draft  Saved 4:51 PM  Discard" for the open box: above it on a phone; a computer shows only "Not saved …", over the box's row. Nothing until the first save. */
-  const stampSavedAt = replyDraft.conflict === null && !replyDraft.offer && (boxHasWords || replyDraft.draft?.files?.length) ? (replyDraft.draft?.updated_at ?? null) : null;
-  const stampTooLong = replyDraft.conflict === null && replyDraft.tooLong;
-  const stampFailed = replyDraft.conflict === null && replyDraft.failed && (boxHasWords || replyFiles.files.length > 0);
   /** Discard: the Draft line's (a phone, above the box) and the bin's (a computer, the row's far right). */
   const discardReply = () => {
     // An empty box with nothing saved has nothing to discard: it only closes, and says nothing that is not so.
-    const had = replyText.get().trim() !== '' || replyFiles.files.length > 0 || replyDraft.draft !== null;
+    const had = replyText.get().trim() !== '' || replyFiles.files.length > 0 || replyDraft.view.read().draft !== null;
     replyDraft.discard();
     voice.session.covered();
     forgetQuote();
@@ -3887,7 +3880,6 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
     requestAnimationFrame(() => textRef.current?.focus());
     draftMoved();
   };
-  const draftStamp = sending ? null : <DraftStamp savedAt={stampSavedAt} tooLong={stampTooLong} failed={stampFailed} onDiscard={replyComposer.handle.discard} disabled={sending} />;
   // The box's row (approval "inbox-reply-box", T6; ReplyRow.tsx). What goes with the reply: chips on a computer that
   // has room for them, else the one summary line (always on a phone, on its own line over the row).
   const replySkip = { count: keepOpen ? unanswered.length : skipIds.size, keepOpen, onToggle: toggleKeepOpen };
@@ -3966,25 +3958,8 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
     if (replyCommands || getCachedSkillCatalog().some(skillFilter)) return slash();
     void fetchSkillCatalog().then((catalog) => (catalog.some(skillFilter) ? slash() : none()));
   };
-  // On a phone the Draft line is above the box. Where the foot scrolls in its own box (the keyboard up, the phone
-  // on its side), a line coming or going at its top would push the box and its mic down or pull them up: the
-  // foot's scroll moves by the line's height instead, so what is in view stays where it is.
-  const draftAboveShows = !sending && phone && box.open && !(route.open && asking) && (stampTooLong || stampFailed || stampSavedAt !== null);
-  const draftAboveRef = useRef<HTMLDivElement>(null);
-  const draftAboveHeight = useRef(0);
-  useLayoutEffect(() => {
-    const line = draftAboveRef.current;
-    const was = draftAboveHeight.current;
-    let now = 0;
-    if (line && draftAboveShows) {
-      const style = getComputedStyle(line);
-      now = line.offsetHeight + parseFloat(style.marginTop) + parseFloat(style.marginBottom);
-    }
-    draftAboveHeight.current = now;
-    const foot = line?.closest<HTMLElement>('.ib-pfoot');
-    // A foot that does not scroll stays at 0 (the browser holds it there), and grows upward instead.
-    if (foot && now !== was) foot.scrollTop += now - was;
-  }, [draftAboveShows]);
+  const { draftAboveRef, measure } = useDraftLine(!sending && phone && box.open && !routeChoiceOpen);
+  const draftStamp = sending ? null : <ReplyDraftStamp view={replyDraft.view} text={replyText} files={replyFiles.files.length > 0} measure={measure} onDiscard={replyComposer.handle.discard} disabled={sending} />;
   // The reply's recipients, as the box's control takes them (reply/ReplyBoxRecipients.tsx): a phone's in the box's
   // row, a computer's the field's lead. A row picked alone, or ticked in or out, aims the reply and says to whom.
   const rcptFolderOf = (session: string) => sessionFolder(session, thread, taggable) ?? thread.project.name;
@@ -4119,8 +4094,6 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
     </div>
   );
 
-  // A thread mentioned from outside the box (approval "inbox-drag-threads"): a closed box opens and takes it.
-  useMentionBoxOpener(thread.thread_id, box.open, sending || replyDraft.loadedFor !== thread.thread_id, openBox, hasWords && !sending);
   // The warning toast's Reply: the reply box opens, once.
   useEffect(() => {
     if (replyRequest !== thread.thread_id) return;
@@ -4286,7 +4259,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
   // The ⋯ menu leads with the read actions (the owner, 2026-11-11: no read or Snooze icon in the bar, the title gets
   // the room): Mark read whenever it can be done (never disabled: the menu lists what can be done), and Mark unread
   // (`markUnreadInMenu`), first on a thread marked read.
-  const menuMarkRead = markReadOffered && readAt === null && markReadEnabled ? () => onMarkRead!(true) : undefined;
+  const menuMarkRead = markReadOffered && readAt === null ? () => onMarkRead!(true) : undefined;
   // A thread's PRs: read and changed on the thread's own machine, one that takes them (mark `pulls`).
   const pullsOffered = !machine || (machine.marks ?? []).includes('pulls');
   // A linked machine's thread: what its messages name is read, and attached when commented on, through its door.
@@ -4492,6 +4465,8 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
       data-thread-id={thread.thread_id}
       {...paneDrop.handlers}
     >
+      <ReplyWriting threadId={thread.thread_id} open={box.open} onOpen={openBox} text={replyText} kept={keptWords !== ''} sending={sending}
+        loading={replyDraft.loadedFor !== thread.thread_id} subject={unsentSubject} unsentFiles={unsentFiles} files={replyFiles.files.length > 0} pane={sectionRef} />
       {paneDrop.over && (
         <div className="ib-panedrop" aria-hidden="true" data-pane-drop="">
           <span className="ib-panedrop-card">
@@ -4618,7 +4593,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
               } : undefined}
               pin={onPin ? { pinned: pinShown, onToggle: togglePin } : undefined}
               priority={priority}
-              markRead={menuMarkRead}
+              markRead={menuMarkRead} canMarkRead={markReadEnabled}
               markUnread={markUnreadInMenu ? onMarkUnread : undefined}
               archive={{ archived, onToggle: () => void resolve(!archived) }}
               launch={launchMenu}
