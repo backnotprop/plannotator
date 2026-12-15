@@ -332,6 +332,7 @@ import { createConductorApi } from "./inbox-conductor-api";
 import { createInboxConductorWake } from "./inbox-conductor-wake";
 import { antigravityLaunchOn } from "./inbox-launch-antigravity";
 import { createT3Local, INBOX_T3_PROBE_MS, type T3Route } from "./inbox-t3-local";
+import { createT3CodexThreads, createT3Turns, t3SessionBusyOf, t3TurnsHomeOf } from "./inbox-t3-turns";
 import { t3SettingsStatus } from "./inbox-t3-settings";
 import { createInboxVoice } from "./inbox-voice";
 import { createInboxQwenWake, type InboxQwenWake } from "./inbox-qwen-wake";
@@ -361,7 +362,7 @@ import { createClaudeRestartVerdicts, type PluginVerdictFs } from "./inbox-resta
 import { createInboxCompose, INBOX_UPLOAD_SWEEP_MS } from "./inbox-compose";
 import { createInboxLiveReview } from "./inbox-live-review";
 import { powerUpRoute } from "./inbox-power-up";
-import { INBOX_CROSS_SITE_BODY, INBOX_MACHINE_PULL_WINDOW_ONLY_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
+import { INBOX_CROSS_SITE_BODY, INBOX_MACHINE_PULL_WINDOW_ONLY_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, INBOX_RESET_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 import { createInboxLaunch, type InboxLaunchTarget } from "./inbox-launch";
 import { linkedLaunchBoat } from "./inbox-launch-boat-linked";
 import { boatFiles } from "./inbox-launch-boat-files";
@@ -493,7 +494,7 @@ import { createShipReader } from "./inbox-ship-read";
 import { shipBinds, shipLaunchFailed, shipSessionEnded, shipShipper, type InboxShipAgentDeps } from "./inbox-ship-agent";
 import { inboxNoticeOf, shipActive, shipsMergedShown, type InboxShip } from "@plannotator/core/inbox-pull-handoff";
 import { createInboxShipRoutes } from "./inbox-ship-routes";
-import { coordinatorPanel, coordinatorSettings, createInboxCoordinators } from "./inbox-coordinators";
+import { coordinatorPanel, coordinatorSettings, createInboxCoordinators, coordinatorGoalReply } from "./inbox-coordinators";
 import { coordinatorLinked, coordinatorOpens, linkedProjectName } from "@plannotator/shared/inbox/coordinator-fields";
 import { createCoordinatorItems } from "./inbox-coordinator-items";
 import { coordinatorFolders } from "./inbox-coordinator-folders";
@@ -6111,6 +6112,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     apply: (session, off) => live.markOff(session, off),
   });
   const offHold = inboxOffHold(sessionsOff, (session) => live.keepsOwnOff(session));
+  // Whether a turn runs in a T3 Code thread, from T3's own state (inbox-t3-turns.ts): its agents that say nothing of it.
+  const t3Turns = createT3Turns({ home: () => t3TurnsHomeOf(agentEnvironment) });
   const live = createInboxLiveSessions({
     ...(options.sessionsNow ? { now: options.sessionsNow } : {}),
     // A session tagged in from another computer (inbox-far-tags.ts).
@@ -6135,6 +6138,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     wakeOnlyStatus: (session) => codexWake.status(session) ?? qwenWake.status(session) ?? t3Wake.status(session) ?? antigravityWake.status(session) ?? vibeWake.status(session) ?? antigravityStartedWake.status(session) ?? museStartedWake.status(session) ?? claudeBoatWake.status(session) ?? cloudWake.status(session) ?? orcaWake.status(session),
     // An agy CLI conversation stays listed while its hand-over stands and its agy runs, however long since its last call.
     wakeOnlyHeld: (session) => antigravityHandovers.holds(session),
+    wakeOnlyBusy: (session, host) => t3SessionBusyOf(session, host, t3Turns, codexInT3),
     turnWaitsOf: (session) => vibeWake.waits(session) ?? antigravityStartedWake.waits(session) ?? museStartedWake.waits(session) ?? claudeBoatWake.waits(session),
     pollsItself: (session) => cloudPollsItself(session),
     sessionOff: offHold,
@@ -6179,6 +6183,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     );
   // T3 Code on this machine: both T3 wakes send through its `t3` command first, with no sign-in (inbox-t3-local.ts).
   const t3Local = createT3Local({ environment: agentEnvironment });
+  // A Codex thread the person started in T3 Code: its T3 thread, for whether a turn runs there (inbox-t3-turns.ts).
+  const codexInT3 = createT3CodexThreads({ ownedByT3: (codex) => codexWake.ownedByT3(codex), threadOf: (codex) => t3Local.threadOfCodexThread(codex) });
   // Which way each reply to a T3 thread went, one debug-log line each (`t3_route`); the log is made below.
   const t3Routes: { note: ((route: T3Route) => void) | null } = { note: null };
   const noteT3Route = (route: T3Route) => t3Routes.note?.(route);
@@ -6747,6 +6753,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     placeOf: (session) => live.placeOf(session),
     store,
     live,
+    t3BusyOf: (thread) => t3Turns.busyOf(thread),
     // A started Antigravity session's own title names it, as an agentapi conversation's does (inbox-antigravity-title.ts).
     // Kept in the session labels file, which the Agents list reads for it (`launchTitleOf`): it is in no live session.
     sessionTitle: (session, title) => {
@@ -10280,6 +10287,25 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (machine) return json({ usage: await machines.planUsageOf(machine, tool as PlanUsageTool, req.signal) });
         return json({ usage: await (tool === "opencode" ? openCodeUsage : antigravityUsage).read() });
       }
+      // A linked machine's Codex account, and the person's press on a banked reset, here or there (inbox-codex-account.ts).
+      const codexAccounts = /^\/api\/inbox\/accounts(?:\/(ibx_[0-9A-HJKMNP-TV-Z]{26}))?\/(codex|codex-reset)$/.exec(path);
+      if (codexAccounts) {
+        const [, machine, what] = codexAccounts;
+        if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
+          return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
+        }
+        if (what === "codex") {
+          if (req.method !== "GET") return json({ error: "Use GET." }, 405);
+          return json(machine ? await machines.codexAccountsOf(machine, req.signal) : { state: "accounts", accounts: [{ number: 1, name: "Main", account: await codexAccount.read() }] });
+        }
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const body = await readBody(req);
+        if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+        const door = fromDeviceDoor.get(req);
+        if (door ? door.platform === MACHINE_PLATFORM && !door.window : !isWindowRequest(req, body, serverSession)) return json(INBOX_RESET_WINDOW_ONLY_BODY, 403);
+        if (!Number.isSafeInteger(body.seen)) throw new InboxError("validation_error", "seen: how many resets the window showed.", { field: "seen" });
+        return json(machine ? await machines.useCodexResetOf(machine, body.seen as number) : await codexAccount.useReset(body.seen as number));
+      }
       const machineAccounts = /^\/api\/inbox\/accounts\/(ibx_[0-9A-HJKMNP-TV-Z]{26})$/.exec(path);
       if (path === "/api/inbox/accounts" || machineAccounts) {
         if (req.method !== "GET") return json({ error: "Use GET." }, 405);
@@ -11331,8 +11357,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             if (!(tagKey && store.replyByKey(messageId, tagKey))) scheduled.checkReply(messageId, body.to);
             // With the pictures pasted into the answers it sends, whichever window sent it (answer-files.ts).
             const { attachments, uploads } = await replyAttachments(store, messageId, body, new Date().toISOString());
+            let goal: ReturnType<typeof coordinatorGoalReply> | undefined;
             let result: ReturnType<typeof store.sendReply>;
             try {
+              if (body.goal !== undefined && !(tagKey && store.replyByKey(messageId, tagKey))) {
+                goal = coordinatorGoalReply(coordinators, store.message(messageId)?.thread_id, body.goal, body.words);
+              }
               result = store.sendReply(messageId, {
                 ...(attachments.length > 0 ? { attachments } : {}),
                 ...(to === undefined ? {} : { to }),
@@ -11368,7 +11398,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
                 // Start / Send back on the agent's plan card (shared/inbox/plan-reply.ts); person-only (answeredFromWindow).
                 ...(body.plan !== undefined ? { plan: body.plan } : {}),
                 // The message the reply quotes (approval "inbox-reply-quote"); absent from an older window.
-                ...(body.quote !== undefined ? { quote: body.quote } : {}),
+                ...(goal ? { goal_key: goal.ask.key, quote: { of: goal.ask.message_id } } : body.quote !== undefined ? { quote: body.quote } : {}),
                 // New thread from this message: no #tag read from the words, and no "still open" line under them.
                 ...(body.author_only === true ? { author_only: true } : {}),
                 // A skill emoji pressed in the reaction tray: kept on the reply; the words are the window's `/<skill>` reply.
@@ -11385,6 +11415,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
                 return json({ message_id: messageId, questions: store.questionsOf(messageId), reply: null, replayed: false, nothing_to_send: true });
               }
               throw error;
+            }
+            if (goal && !result.replayed && goal.ask.state === "complete") {
+              coordinators.setAsk(goal.id, { ...goal.ask, state: "open" });
             }
             // A /create-routine Send's grant, before its session (a new one too) can read the reply.
             if (!result.replayed) noteSend(req, body, result.reply);
@@ -11735,7 +11768,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Add and Remove from a linked computer's window: this Inbox's own accounts, while its switch is on.
       accountsOn: () => accountsOn(),
       claudeAccounts,
-      planUsage: { antigravity: () => antigravityUsage.read(), opencode: () => openCodeUsage.read() },
+      planUsage: { antigravity: () => antigravityUsage.read(), opencode: () => openCodeUsage.read(), codex: () => codexAccount.read(), useCodexReset: (seen) => codexAccount.useReset(seen) },
       port: () => port,
       registry: () => registry,
       readBody,

@@ -414,6 +414,8 @@ export interface InboxAnswerEntry {
 }
 
 export interface InboxReplyInput {
+  /** Set only by the owning coordinator's reply route. */
+  goal_key?: string;
   words?: string;
   review_anchor?: InboxReviewAnchor;
   review_batch?: InboxReviewBatch;
@@ -6795,6 +6797,7 @@ export class InboxStore {
       ...(input.coordinator_note ? { coordinator_note: input.coordinator_note } : {}),
       ...(reviewCommentsOf.length > 0 ? { review_comments_of: reviewCommentsOf } : {}),
       ...(quoted ? { quote: quoted.quote } : {}),
+      ...(input.goal_key ? { goal_key: input.goal_key } : {}),
       ...(input.review_anchor ? { review_anchor: input.review_anchor } : {}),
       ...(input.review_batch ? { review_batch: input.review_batch } : {}),
       ...(skillReaction ? { skill_reaction: skillReaction } : {}),
@@ -6879,6 +6882,7 @@ export class InboxStore {
     const lead = inboxReplyQuoteLead({
       whose,
       id: target.id,
+      goal: input.goal_key,
       time: inboxReplyQuoteTime(time) || agentWhenTime(target.created_at),
       text: excerpt,
       selected: typeof selected === "string",
@@ -10091,7 +10095,7 @@ export class InboxStore {
         const by = record && this.messages.get(record.message_id);
         if (record && by) answered.push({ sent_reply_id: record.sent_reply_id, answered_in_reply: record.answered_in_reply ?? null, by: by.author });
       }
-      if (isCoordinatorPersonWords(message, answered)) out.push(message.id);
+      if (!message.goal_key && isCoordinatorPersonWords(message, answered)) out.push(message.id);
     }
     return out.reverse();
   }

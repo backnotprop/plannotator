@@ -6,6 +6,7 @@ import { SidebarTrigger } from '../shell/sidebar';
 import { claudeAccounts } from '../data/claudeAccounts';
 import { useAccounts } from '../useAccounts';
 import { AccountAdd, signInHeld } from './AccountAdd';
+import { ClaudeResetLink, LimitReset } from './LimitReset';
 
 function Meter({ cell, column, now }: { cell: NonNullable<OverviewCell>; column: string; now: Date }) {
   if ('none' in cell) {
@@ -76,6 +77,8 @@ function AccountRow({ row, group, now, onRemoved }: { row: OverviewRow; group: O
       ) : (
         row.cells.map((cell, i) => cell === null ? <span key={group.columns[i]} className="ib-ov-gap" aria-hidden="true" /> : <Meter key={group.columns[i]} cell={cell} column={group.columns[i]!} now={now} />)
       )}
+      {row.claudeReset && <ClaudeResetLink />}
+      {row.codex && <LimitReset account={row.codex.account} machine={row.codex.machine?.id ?? null} computer={row.codex.machine?.name ?? null} />}
       {onRemoved && row.removable && <RemoveAccount removable={row.removable} name={row.name} onRemoved={onRemoved} />}
     </div>
   );

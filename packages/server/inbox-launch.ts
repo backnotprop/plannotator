@@ -310,7 +310,7 @@ interface Memo {
    * message in this thread the failed turn was for, which Try again sends again; null when it was for none (a Ship
    * note, another thread's item, nothing the host could name): no Try again. Absent: the host can't tell (Claude Code).
    */
-  turnError?: { key: string; at: number; item?: string | null } | null;
+  turnError?: { key: string; at: number; item?: string | null; limit?: boolean } | null;
   turnErrorNoted?: string | null;
   turnErrorTried?: string | null;
   /**
@@ -370,6 +370,8 @@ export function createInboxLaunch(options: {
   store: InboxStore;
   /** The mod's bridge poll: Claude Code's sessions say through it whether they are live and busy. */
   live: { runStateOf(session: string): LaunchLive | null; lastHeardOf?(session: string): number | null };
+  /** Whether a turn runs in a T3 Code thread, as T3's own state says (inbox-t3-turns.ts): a launch in T3 Code's. */
+  t3BusyOf?: (thread: string) => boolean | null;
   runSteps?: RunSteps;
   /** Background work a launched agent at rest still waits on (inbox-waiting-jobs.ts); its own by default. */
   waitingJobs?: WaitingJobs;
@@ -735,6 +737,7 @@ export function createInboxLaunch(options: {
     startLog,
     displayFolder: options.displayFolder,
     bridge: options.live,
+    ...(options.t3BusyOf ? { t3BusyOf: options.t3BusyOf } : {}),
     steps: stepFeeds,
     ...(options.facts ? { facts: options.facts } : {}),
     ...(options.boat ? { boat: options.boat(launchDir) } : {}),
@@ -1077,7 +1080,7 @@ export function createInboxLaunch(options: {
   const liveOf = (host: LaunchHost, root: InboxMessage, memo: Memo) => {
     const session = root.to?.session;
     if (!session || session.startsWith("launch:")) return null;
-    const state = withOutput(host, root.launch!, session, host.live(session));
+    const state = withOutput(host, root.launch!, session, host.live(session, root.launch!));
     if (state && memo.quietPolls !== null) {
       if (state.polls <= memo.quietPolls) return null;
       // It polled since: started again (a respawn, or by hand in a terminal).
@@ -1324,6 +1327,8 @@ export function createInboxLaunch(options: {
       respawnUntrusted: respawnUntrustedOf(memo),
       turnErrorAt: memo.turnError ? memo.turnError.at : null,
       turnErrorNoRetry: memo.turnError?.item === null,
+      // On boat it runs on that machine's own login, whose resets are not this computer's.
+      turnErrorLimit: memo.turnError?.limit === true && !launch.boat && (launch.agent === "codex" || launch.agent === "claude-code") ? launch.agent : null,
       stoppedByPersonAt: memo.stoppedByCoordinator ? null : memo.stoppedAt,
       stoppedNote: inRex ? null : (host.stoppedNote?.(launch) ?? null),
       heldAfterBoot: !inRex && memo.rexCheck?.held === "may_run",
@@ -1426,7 +1431,7 @@ export function createInboxLaunch(options: {
     let found = !live || live.busy === true ? null : readTurnError(host, root, session, live, memo);
     if (!live || live.busy === true) memo.turnErrorRead = null;
     if (found && found.key === memo.turnErrorTried) found = null;
-    memo.turnError = found ? { key: found.key, at: found.at, ...(found.item !== undefined ? { item: sendableAgain(root, session, found.item) } : {}) } : null;
+    memo.turnError = found ? { key: found.key, at: found.at, ...(found.limit ? { limit: true } : {}), ...(found.item !== undefined ? { item: sendableAgain(root, session, found.item) } : {}) } : null;
     // A host that wrote the note itself when the turn ended (`noted`) gets no second one: only the line follows it.
     if (found && memo.turnErrorNoted !== found.key && !found.noted) {
       memo.turnErrorNoted = found.key;
@@ -3845,7 +3850,7 @@ ${result.text}`);
     /** Whether a turn of a session the Inbox started runs, as its host says now; null when it says nothing. */
     busyOf(session: string): boolean | null {
       const root = roots().filter((m) => !m.launch!.deleted_at && inboxLaunchedSession(m) === session).at(-1);
-      return (root && hostOf(root.launch!)?.live(session)?.busy) ?? null;
+      return (root && hostOf(root.launch!)?.live(session, root.launch!)?.busy) ?? null;
     },
     /** The processes `agent`'s own host finds for a session (Pi's claims); none for a host that has no such check. */
     /** The Claude folder the person's shell sets, as last read; null when it sets none. */
@@ -3980,7 +3985,7 @@ ${result.text}`);
       const host = hostOf(launch);
       const machine = host?.cloudMachine?.(launch) ?? null;
       // While it works, its work is of course still there.
-      const busy = host?.live(session)?.busy === true;
+      const busy = host?.live(session, launch)?.busy === true;
       const away = launch.boat ? (context.boat?.notHere?.(launch.id) ?? []).filter((where) => where !== "machine" || !busy) : [];
       const facts: InboxCloudFacts = { ...options.facts?.of(launch.id), ...(machine ? { machine } : {}), ...(away.length > 0 ? { not_here: away } : {}) };
       return Object.keys(facts).length > 0 ? facts : null;

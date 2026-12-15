@@ -137,7 +137,7 @@ beforeEach(async () => {
       const machines = [{ id: 'ibx_self', name: 'Studio', self: true }, ...linked.map(({ id, name }) => ({ id, name, self: false }))];
       return Response.json({ self: 'ibx_self', machines });
     }
-    if (/\/ibx_\w+\/(antigravity|opencode)$/.test(String(input))) return Response.json({ usage: { state: 'offline' } });
+    if (/\/ibx_\w+\/(antigravity|codex|opencode)$/.test(String(input))) return Response.json({ state: 'offline', usage: { state: 'offline' } });
     const machine = linked.find(({ id }) => String(input).startsWith(`/api/inbox/accounts/${id}`));
     if (machine) {
       machineReads.push(String(input));

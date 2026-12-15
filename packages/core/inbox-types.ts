@@ -1055,6 +1055,8 @@ export interface InboxMessage {
    * on every other message and on older records.
    */
   quote?: InboxReplyQuote;
+  /** The coordinator goal this reply reopens. A single quoted message can start several goals. */
+  goal_key?: string;
   /**
    * On a person's New message (plan step 8): the live agent session it is
    * addressed to. Such a message answers nothing (`reply_to` null) and is
@@ -1604,10 +1606,47 @@ export interface InboxCodexLimit {
  * signed out, no `codex` found, or not readable now. Never an email or an id.
  */
 export type InboxCodexAccount =
-  | { state: "signed_in"; kind: "chatgpt" | "api_key" | "other"; plan: string | null; limits: InboxCodexLimit[] | null }
+  | { state: "signed_in"; kind: "chatgpt" | "api_key" | "other"; plan: string | null; limits: InboxCodexLimit[] | null; resets?: InboxLimitResets }
   | { state: "signed_out" }
   | { state: "missing" }
   | { state: "unknown" };
+
+/** Limit resets the plan has banked for the person (Codex's `rateLimitResetCredits`). Absent: none reported. */
+export interface InboxLimitResets {
+  available: number;
+  /** When the first of them expires (ISO); null when none does, or Codex does not say. */
+  use_by: string | null;
+}
+
+/** Under this much used on every limit, a reset would be wasted: the button is off, and the Inbox refuses it too. */
+export const INBOX_RESET_MIN_USED_PCT = 10;
+
+/** Whether a reset would give anything back now: some limit, read and not reset since, has room to win. */
+export const inboxResetWorthIt = (limits: readonly InboxCodexLimit[] | null, now: number): boolean =>
+  (limits ?? []).some((limit) => limit.used_percent >= INBOX_RESET_MIN_USED_PCT && !(limit.resets_at !== null && Date.parse(limit.resets_at) <= now));
+
+/**
+ * What came of the person's press on a reset (`POST /api/inbox/accounts[/<machine>]/codex-reset`). Only `reset` and
+ * `already_used` (an earlier press whose answer was lost) mean one was used. `changed`: what the window showed was no longer
+ * true, so nothing was asked. `not_sure`: Codex did not answer; the next press asks for the same one again. `old`:
+ * that Codex can't. A linked machine adds its read's words.
+ */
+export type InboxLimitResetOutcome = "reset" | "already_used" | "nothing_to_reset" | "none_left" | "changed" | "not_sure" | "old" | "failed" | "offline" | "needs_update" | "unreachable";
+export interface InboxLimitReset {
+  outcome: InboxLimitResetOutcome;
+  /** The account as read after it; null when it could not be read again. */
+  account: InboxCodexAccount | null;
+}
+
+/** One Codex account on a machine: Main, number 1. */
+export interface InboxCodexAccountRow {
+  number: number;
+  name: string;
+  account: InboxCodexAccount;
+}
+
+/** `GET /api/inbox/accounts/<machine>/codex`: a linked machine's Codex accounts, or why there are none (as `InboxMachineAccountsRead`). */
+export type InboxMachineCodexAccountsRead = { state: "accounts"; accounts: InboxCodexAccountRow[] } | { state: "offline" } | { state: "needs_update" } | { state: "unreachable" };
 
 /** A monthly spend limit, in dollars, that an OpenCode Console workspace sets (Zen's models are paid as used). Words: `inbox-opencode-budget.ts`. */
 export interface InboxOpenCodeBudget {
@@ -1947,6 +1986,8 @@ export interface InboxRun {
   untrusted: boolean;
   /** `failed` because the session's last turn ended in an error (its note is in the thread): Try again sends the message again. */
   turn_error?: true;
+  /** With `turn_error`: the turn stopped on a usage limit of this agent's plan, on the thread's machine, so a banked reset helps. Additive. */
+  usage_limit?: "codex" | "claude-code";
   /** `failed` with nothing the Inbox can start again (an agent T3 Code runs, that never reached the Inbox): no Try again. */
   no_retry?: true;
   /** `stopped` in the background: a reply waits, as the Inbox just started and its old process may still run. Rex's is `rex.held`. Additive. */

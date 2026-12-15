@@ -91,6 +91,43 @@ test("the next Inbox knows it too; the same news again writes nothing, and a tur
   expect(make().of("lch_a")!.conversation!.tokens).toBe(350_004);
 });
 
+test("awake though its time was over, and boat says no new one: awake, and looking again writes nothing", async () => {
+  const { t, root, of } = world();
+  const { facts, call, get } = of();
+  await call(`${API}/bx_a`, { method: "PATCH", body: JSON.stringify({ ttlSeconds: 600 }) });
+  t.at += 60 * MINUTE;
+  await get({ sandbox: { id: "bx_a", state: "ready" } });
+  expect(facts.of("lch_a")!.machine).toEqual({ state: "awake", since: iso(t.at) });
+  const { ino } = statSync(join(root, "lch_a", "cloud.json"));
+  for (let i = 0; i < 5; i++) await get({ sandbox: { id: "bx_a", state: "ready" } });
+  expect(statSync(join(root, "lch_a", "cloud.json")).ino).toBe(ino);
+});
+
+test("a late answer about a machine it had before says nothing of the one it has", async () => {
+  const { of } = world();
+  const { facts, call, get } = of();
+  await get({ sandbox: { id: "bx_a", state: "ready" } });
+  facts.placed("lch_a", "bx_b");
+  await call(`${API}/bx_b`, { method: "PATCH", body: JSON.stringify({ ttlSeconds: 600 }) });
+  await get({ code: "not_found" }, 404);
+  expect(facts.of("lch_a")!.machine!.state).toBe("awake");
+});
+
+test("what can't be written is known all the same, and never an error for the turn, the landing or the call it came with", async () => {
+  const { root, of, make } = world();
+  const { facts, get } = of();
+  const file = join(root, "lch_a", "cloud.json");
+  mkdirSync(file);
+  expect((await get({ sandbox: { id: "bx_a", state: "ready" } })).status).toBe(200);
+  facts.conversation("lch_a", { tokens: 5, window: 10 }, true);
+  facts.turnEnded("lch_a");
+  facts.came("lch_a", 1);
+  expect(facts.of("lch_a")).toMatchObject({ machine: { state: "awake" }, conversation: { tokens: 5 }, work: { commits: 1 } });
+  rmSync(file, { recursive: true });
+  facts.came("lch_a", 1);
+  expect(make().of("lch_a")).toMatchObject({ conversation: { tokens: 5 }, work: { commits: 2 } });
+});
+
 test("a launch that was deleted meanwhile gets no folder back", async () => {
   const { of, root } = world();
   const { facts, get } = of();

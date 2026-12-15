@@ -779,7 +779,8 @@ export function createCodexLaunchHost(
           const key = `${String(turn.id ?? "")}${p.proc.keep && turn.id ? "" : `-${++notes}`}`;
           note(p.launchId, p.thread, codexTurnErrorNote(text, ran), `codex-error-${p.launchId}-${key}`, true);
           // The run line's "couldn't answer" (`turnError`), until the next turn starts.
-          p.failed = { key, text, at: Date.now(), noted: true, item };
+          const limit = turn.error?.codexErrorInfo === "usageLimitExceeded";
+          p.failed = { key, text, at: Date.now(), noted: true, item, ...(limit ? { limit } : {}) };
         }
         p.turnError = null;
         threads?.onChange();

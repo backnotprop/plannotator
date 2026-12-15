@@ -66,10 +66,15 @@ export function createCloudFacts(options: { launchDir: (id: string) => string; n
     }
     return kept;
   };
+  /** Only notes: a turn's end, a landing or an answer from boat never fails for them. Not written, the next change writes it. */
   const save = (id: string) => {
-    // A launch that was deleted meanwhile has no folder any more: nothing is kept of it.
-    if (existsSync(options.launchDir(id))) writeAgentFileAtomic(join(options.launchDir(id), FILE), JSON.stringify(keptOf(id)), 0o600);
-    else all.delete(id);
+    try {
+      // A launch that was deleted meanwhile has no folder any more: nothing is kept of it.
+      if (existsSync(options.launchDir(id))) writeAgentFileAtomic(join(options.launchDir(id), FILE), JSON.stringify(keptOf(id)), 0o600);
+      else all.delete(id);
+    } catch {
+      // The disk is full, or the folder can't be written: known in memory alone.
+    }
   };
 
   const machine = (id: string, state: MachineState, said: { since?: string | null; sleeps_at?: string | null } = {}) => {
@@ -77,9 +82,9 @@ export function createCloudFacts(options: { launchDir: (id: string) => string; n
     if (!launch) return;
     const kept = keptOf(launch);
     const had = kept.machine?.id === id ? kept.machine : null;
-    const sleeps_at = state === "awake" ? (said.sleeps_at === undefined ? (had?.sleeps_at ?? null) : said.sleeps_at) : null;
-    // It slept by the clock until now: this is a new spell awake.
+    // It slept by the clock until now: this is a new spell awake, and that time is over.
     const slept = had?.state === "awake" && !!had.sleeps_at && Date.parse(had.sleeps_at) <= now();
+    const sleeps_at = state === "awake" ? (said.sleeps_at === undefined ? (slept ? null : (had?.sleeps_at ?? null)) : said.sleeps_at) : null;
     const same = had?.state === state && !slept;
     kept.machine = { id, state, since: said.since ?? (same ? had.since : iso(now())), sleeps_at };
     if (!same || had.sleeps_at !== sleeps_at) save(launch);
@@ -94,6 +99,8 @@ export function createCloudFacts(options: { launchDir: (id: string) => string; n
 
   return {
     placed(launchId, id) {
+      // A late answer about a machine it had before says nothing of it.
+      for (const [other, launch] of launchOn) if (launch === launchId && other !== id) launchOn.delete(other);
       launchOn.set(id, launchId);
     },
     heard: (fetch) => async (url, init) => {
