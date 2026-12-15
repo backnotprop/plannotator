@@ -82,7 +82,8 @@ import { ArmScope, createMessageArms } from '../messageArming';
 import { usePassedNew, useReturnPlace, useWatchNew } from '../thread/pillWatch';
 import { ReplyDraftStamp, ReplyWriting, useDraftLine } from './reply/ReplyDraftStatus';
 import { useReloadFlush } from '../thread/reloadFlush';
-import { clearLateVoiceMiss, LATE_VOICE_MISSED, useLateVoiceMiss } from '../lateVoice';
+import { VoiceRecoveryActions } from '../thread/VoiceRecoveryActions';
+import { LATE_VOICE_MISSED, useLateVoiceMiss } from '../lateVoice';
 import { replyBoxSetAside } from '../floaters/model';
 import { inboxReplyDraftPage, landInReplyDraft, replySendStarts, uploadsGone, uploadsWent, type ReplyBoxTook, type ReplyDraftFiles } from '../replyDraft';
 import { keepsReplyDraft, lostDraftFilesOf, replyDraftHost } from '../machineDrafts';
@@ -1658,7 +1659,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   // The Artifacts view in the messages' place covers them: none of the thread's keys act under it.
   const paneCovered = covered || fileCovers || artifactsOn;
   showingRef.current = !paneCovered;
-  // The status and Cancel go under the cover with the box (the pane stays mounted): a recording goes, nothing posted; a take being transcribed lands.
+  // The status and Cancel go under the cover with the box (the pane stays mounted): a recording is cancelled and a take waiting for its final words lands.
   useEffect(() => {
     if (paneCovered) coverVoice(voice.session);
   }, [paneCovered, voice.session]);
@@ -2273,11 +2274,11 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
     replyDraft.save(current.text, replyFiles.draftFiles(current.text));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filesNow, sending]);
-  // Left with a Send still out: a file added since the press joins the thread's draft once that Send has ended. The
-  // landing tells which went with it (`uploadsWent`) and which the draft holds already.
+  // Left with a Send still out: a file added since the press joins the thread's draft once that Send has ended, unless
+  // it went (`uploadsWent`). Never one the draft held: gone from it then, it was discarded on another device.
   const filesInSend = useRef<readonly InboxUpload[]>([]);
   useEffect(() => {
-    filesInSend.current = sending && keepsReplyDraft(thread.thread_id) ? replyFiles.uploaded : [];
+    filesInSend.current = sending && keepsReplyDraft(thread.thread_id) ? replyFiles.uploaded.filter((f) => !replyDraft.draft?.files?.some((d) => d.upload_id === f.upload_id)) : [];
   });
   useEffect(() => {
     const id = thread.thread_id;
@@ -3828,19 +3829,10 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
    * writes through `changeReply`, so typing in either is the one draft; Send is this thread's Send.
    */
   const composerShown = !!file && shownFull && !resolved;
-  const lineError = error ?? (lateMiss ? LATE_VOICE_MISSED : null);
-  const lateMissActions = lateMiss && (
-    <>
-      {' '}
-      {lateMiss.retry && (
-        <button type="button" className="ib-dtlink ib-vstrong" data-late-voice-retry="" onClick={lateMiss.retry}>
-          Retry
-        </button>
-      )}{' '}
-      <button type="button" className="ib-dtlink" data-late-voice-discard="" onClick={() => clearLateVoiceMiss(thread.thread_id)}>
-        Discard
-      </button>
-    </>
+  const recovery = !box.open && voice.view.kept && !lateMiss;
+  const lineError = error ?? (recovery ? 'Unfinished dictation in this browser.' : lateMiss ? LATE_VOICE_MISSED : null);
+  const lateMissActions = (recovery || lateMiss) && (
+    <VoiceRecoveryActions threadId={thread.thread_id} session={voice.session} recovery={recovery} lateMiss={lateMiss} />
   );
   // The card reads the open box's words from `replyText` itself (`words`): a key re-renders the card, never this pane.
   const composer: FullScreenComposerValue | null =
@@ -3928,7 +3920,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
     // An empty box with nothing saved has nothing to discard: it only closes, and says nothing that is not so.
     const had = replyText.get().trim() !== '' || replyFiles.files.length > 0 || replyDraft.view.read().draft !== null;
     replyDraft.discard();
-    voice.session.covered();
+    voice.session.discard();
     forgetQuote();
     closeBox(true);
     if (had) announce('Draft discarded.');
@@ -5013,7 +5005,8 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
                 {/* An agent's files, and the person's own (compose): the same tiles and viewers. */}
                 {(message.attachments?.length ?? 0) > 0 && !planHoldsFiles(message) && (
                   <AttachmentTiles
-                    attachments={isAgent ? attachments.filter((a) => a.message_id === message.id) : replyTiles(message, attachments)}
+                    placement={coordinatorChat ? 'coordinator' : 'foot'}
+                    attachments={isAgent ? messageFiles : replyTiles(message, attachments)}
                     annotationCounts={countsByPath}
                     onOpen={openFromMessage}
                     onOpenAs={phone || fileStacked ? undefined : openFromMessage}

@@ -2,12 +2,12 @@
  * `plannotator inbox coordinator --help` (docs/agent-guides/inbox-coordinator.md): agent-facing words, behind the
  * experimental switch `coordinator`. Only the commands that exist are named; a later piece adds its own part when it
  * lands. Any change here is a change to words an agent acts on: the owner approves it. The kinds `start --agent`
- * takes come from `COORDINATOR_START_AGENTS`, the list the server checks and the page offers. Antigravity, which the
- * server also takes unless its off switch is set (`COORDINATOR_WHEN_OFFERED`), is not named here: this text is
- * printed without asking the Inbox, so it cannot know the switch; the server's refusal names it while it is offered.
+ * takes come from `COORDINATOR_HELP_AGENTS`: the fixed list the server checks, and Antigravity, which it takes unless
+ * its off switch is set. This text is printed without asking the Inbox, so it cannot know the switch; the server's
+ * refusal names the kinds it takes.
  */
 import { loadConfig, resolveExperimental } from "@plannotator/shared/config";
-import { COORDINATOR_START_AGENTS } from "@plannotator/shared/inbox/coordinator-fields";
+import { COORDINATOR_HELP_AGENTS } from "@plannotator/shared/inbox/coordinator-fields";
 
 /** The hidden switch `cloud-agents`: off, an agent reads nothing of boat or Conductor accounts. */
 const CLOUD_ACCOUNTS = resolveExperimental(loadConfig({ quiet: true }), "cloud-agents");
@@ -28,14 +28,14 @@ When a thread's agent asks the person a question or sends a plan, act on it. Ans
 
 - **Your chat**, in the middle. Their messages and yours. Under a message where you start threads, each thread hangs as one line: agent, name, state, a few words, steps.
 - In your messages, name a thread as \`[its name](#thread=msg_…)\` using its thread ID.
-- **"Since you were last here"**, at the top of the chat: a few lines, one per thread that changed. You write it with \`summary\`.
+- **"Since you were last here"**, in Recap: a few lines, one per thread that changed. You write it with \`summary\`.
 - **Beside your name**: "checking 5 threads" while you look over your threads, then "up to date 4 min ago". You mark the look with \`pass\`.
-- **The list on the right** shows every thread you coordinate. Needs you, Stuck, Working and In review stay in view. Quiet and Done fold up with counts. Done includes finished, merged and archived threads, newest first. Snoozing a thread in the Inbox leaves it here. A line shows a state icon, the name, your status line, the agent's mark and the step count. Threads in Needs you and Stuck show a quiet second line: the question's first words, or why it is stuck.
+- **The list on the right** shows every thread you coordinate. Needs you, Stuck, Working and In review stay in view. Quiet and Done fold up with counts. Done includes finished, merged and archived threads, newest first. Snoozing a thread in the Inbox leaves it here. A line shows a state icon, the name, your status line, the agent's mark and the step count. Opening the row shows why it needs attention, any remaining steps and where the agent runs when known.
 - **A moving question bubble** on each thread that needs them.
 - **Question cards.** When a thread asks them something, the card shows in your chat with Answer and Open. The answer goes to the thread that asked, not to you.
 - **Passed-up questions and plans.** A question or plan you \`pass-up\` shows in your chat as its agent wrote it, with your reason, for them to answer.
 
-Project, computer, PR number and times show only when they point at a line.
+Pointing at a row shows its project, computer, PR number and time.
 
 ## How the person acts
 
@@ -58,7 +58,7 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
   \`plannotator inbox coordinator person\`
 - \`agent <thread>\`: which agent runs it, where it runs (Rex, Herdr, T3 Code, Orca, Conductor, a terminal, the background or the cloud, and which linked computer), and whether its session is working, idle, blocked (on a prompt in its terminal, or on the person's answer), stopped, failed or ended. It also says where you run.
   \`plannotator inbox coordinator agent msg_01LEDGER\`
-- \`usage\`: how busy this computer is now (memory, processor, agents running), which cloud agents are connected${CLOUD_ACCOUNTS ? " and which cloud accounts (boat, Conductor) are linked" : ""}, and how much of each plan's 5-hour and weekly limits is used, per agent and account, when each resets and how old the reading is. "Not read" or old figures say nothing about how much room there is.
+- \`usage\`: how busy this computer is now (memory, processor, agents running), which cloud agents are connected${CLOUD_ACCOUNTS ? " and which cloud accounts (boat, Conductor) are linked" : ""}, and how much of each plan's 5-hour and weekly limits is used, per agent and account, when each resets and how old the reading is. "Not read" or old figures say nothing about how much room there is. Pi, Oh My Pi, Mistral Vibe and Antigravity have no figures here.
   \`plannotator inbox coordinator usage\`
 - To read a thread's messages: \`plannotator inbox call read_thread '{"thread_id":"msg_01FERN","limit":5}'\`. Read in full only when \`show\` is not enough: reading costs the person tokens.
 
@@ -102,7 +102,7 @@ Move each ask along: in-progress when its work starts, complete when it is done.
 
 **Their preferences.** When the person says how they want work spread (which agent or model for what, how many at once, what runs where), or keeps choosing the same way, save it as one of their rules with \`add_rule\`. Save only what came from them, never what you worked out from \`usage\`: that changes by the hour. Their rules come before the paragraph above.
 
-- \`start\`: a new agent session in its own thread. Give the agent (\`--agent\` is optional: it defaults to what the person set), the project (its name or id from \`projects\`) or folder, a short name the person will know it by, and the goal with what done means. Its first message is shown as from you, never as the person's. It starts where your own session runs (Rex, T3 Code or Orca) when that place can run its agent; otherwise where the person's settings say. Its permission mode is the person's setting. \`--model\` and \`--effort\` pick its model and reasoning effort; leave them out for the agent's own.
+- \`start\`: a new agent session in its own thread. Give the agent (\`--agent\` is optional: it defaults to what the person set), the project (its name or id from \`projects\`) or folder, a short name the person will know it by, and the goal with what done means. Its first message is shown as from you, never as the person's. It starts where your own session runs (Rex, T3 Code or Orca) when that place can run its agent; otherwise where the person's settings say. Its permission mode is the person's setting. \`--model\` and \`--effort\` pick its model and reasoning effort; leave them out for the agent's own. Antigravity takes neither: it uses its own. If an agent can't be started here, the refusal says why or names the ones that can.
   \`plannotator inbox coordinator start --agent codex --project ledger --name "Ledger rounding bug" --body "Refunds come out one cent off on some totals. Fix it with a test that fails first. Done means a PR with green checks."\`
 - \`agents\`: the agents already running that you can write to: those in the projects you look after, and any cloud agent the person has connected. Each with its session, name, agent, project and where it runs ("cloud" for one in the cloud). The first line says where you run.
   \`plannotator inbox coordinator agents\`
@@ -147,8 +147,8 @@ When you pass on what the person wants, quote their words. Beyond questions and 
 
 - \`status <thread> <line>\`: the few plain words beside the thread in the list. Where the work stands, not what the agent is doing. "Merged" is not "shipped": write shipped only when \`show\` names a release.
   \`plannotator inbox coordinator status msg_01QUILL "merged #212, not released yet"\`
-- \`summary\`: the "since you were last here" lines, one per thread that changed, what needs them first. Each line is plain text with no bullet or number: the Inbox draws its own. \`-\` reads stdin.
-  \`printf 'Merged: Fix broken links in the guides, #212, not released yet\\nStuck: Ledger rounding bug, tests red since 08:50\\n' | plannotator inbox coordinator summary -\`
+- \`summary\`: the "since you were last here" lines, one per thread that changed, what needs them first. Recap renders Markdown as written. Plain lines stay separate. For a list, include the bullets or numbers yourself. \`-\` reads stdin.
+  \`printf '**Merged** Fix broken links in the guides, #212, not released yet\\n**Stuck** Ledger rounding bug, tests red since 08:50\\n' | plannotator inbox coordinator summary -\`
 - \`point <thread>\`: show the person where a thread is: the list scrolls to it and it shimmers for a moment. Use it when they ask where something is.
   \`plannotator inbox coordinator point msg_01LEDGER\`
 - \`open <thing>\`: show the person something in a tab beside your chat: a thread you look after, a file on this computer (a picture, an HTML page, code or Markdown) or a message's attachments. Use it when they ask what something looks like, then say in one line what you opened.
@@ -262,7 +262,7 @@ plannotator inbox coordinator asks [<key>]
 plannotator inbox coordinator usage
 plannotator inbox coordinator projects
 plannotator inbox coordinator instructions
-plannotator inbox coordinator start [--agent <${COORDINATOR_START_AGENTS.join("|")}>] [--model <model>] [--effort <effort>] (--project <name> | --folder <path>) --name <name> --body <text | ->
+plannotator inbox coordinator start [--agent <${COORDINATOR_HELP_AGENTS.join("|")}>] [--model <model>] [--effort <effort>] (--project <name> | --folder <path>) --name <name> --body <text | ->
 plannotator inbox coordinator agents
 plannotator inbox coordinator send <session> --name <name> --body <text | ->
 plannotator inbox coordinator tell <thread> [--to "<name>"] <text | ->

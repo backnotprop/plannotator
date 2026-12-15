@@ -11,6 +11,8 @@
 import { createVoiceGate } from './voiceAudio';
 import { voiceChunks } from './voiceChunks';
 import { voiceQueue } from './voiceQueue';
+import { forgetVoiceRecord, voiceJournal, watchVoiceRecovery } from './voiceRecovery';
+import type { VoiceRecord } from './voiceStore';
 import { HOLD_MS, type VoicePoint, type VoicePressTarget } from './voicePress';
 import type { VoiceRecorder } from './voiceRecorder';
 import type { InboxVoiceEngine, InboxVoiceFailure, InboxVoiceStatus } from '@plannotator/core/inbox-types';
@@ -58,6 +60,7 @@ export interface VoiceView {
   engine: InboxVoiceEngine | null;
   /** A clip is kept for Retry. */
   kept: boolean;
+  recovered?: boolean;
   clipMs: number;
   /** Where the words will land. */
   caret: number;
@@ -82,6 +85,7 @@ export interface VoiceMeter {
 
 /** The textarea, as the session needs it (voiceField.ts). */
 export interface VoiceField {
+  recoveryKey?(): string;
   selection(): { start: number; end: number };
   text(): string;
   /** A Send on its way holds the field. */
@@ -111,9 +115,11 @@ export interface VoiceDeps {
 }
 
 /** What became of a take whose field went while it was being transcribed: its words, or nothing to show for it. */
-export type VoiceLate = { text: string } | { failed: true; retry: (() => void) | null };
+export type VoiceLate = { text: string; landed?: () => void } | { failed: true; retry: (() => void) | null; discard?: () => void };
 
 export interface VoiceSession extends VoicePressTarget {
+  recovery?(target: string): () => void;
+  checkpoint?(): void;
   view(): VoiceView;
   meter(): VoiceMeter;
   subscribe(listener: () => void): () => void;
@@ -131,7 +137,7 @@ export interface VoiceSession extends VoicePressTarget {
   discard(): void;
 }
 
-const IDLE: VoiceView = { phase: 'idle', prompting: false, slow: false, mode: null, trouble: null, engine: null, kept: false, clipMs: 0, caret: 0, wash: null, said: '' };
+const IDLE: VoiceView = { phase: 'idle', prompting: false, slow: false, mode: null, trouble: null, engine: null, kept: false, recovered: false, clipMs: 0, caret: 0, wash: null, said: '' };
 
 const TROUBLE: Record<InboxVoiceFailure, { trouble: VoiceTrouble; keeps: boolean }> = {
   voice_expired: { trouble: 'expired', keeps: true },
@@ -160,6 +166,38 @@ export function createVoiceSession(deps: VoiceDeps, late?: (outcome: VoiceLate) 
   let recorder: VoiceRecorder | null = null;
   let queue: ReturnType<typeof voiceQueue> | null = null;
   let cutter: ReturnType<typeof voiceChunks> | null = null;
+  let scope = '';
+  let saved: VoiceRecord | undefined;
+  let unwatch: (() => void) | undefined;
+  const target = () => scope === 'field' ? field?.recoveryKey?.() : scope;
+  function watch() {
+    unwatch?.();
+    const address = target();
+    if (!address) return;
+    unwatch = watchVoiceRecovery(address, (record) => {
+      if (queue || view.phase !== 'idle') return;
+      saved = record;
+      if (record) set({ ...IDLE, kept: true, recovered: true, clipMs: record.ms + record.tailMs, said: 'Unfinished dictation' });
+      else if (view.recovered) set({ ...IDLE });
+    });
+  }
+
+  function pipeline(record?: VoiceRecord) {
+    const mine = run;
+    const address = target();
+    const journal = address ? voiceJournal(address, () => {
+      if (mine !== run) return;
+      meter.storageFull = true;
+      for (const listener of meterListeners) listener();
+    }, record) : undefined;
+    queue = voiceQueue(deps.transcribe, (ms, stalled) => {
+      if (mine !== run) return;
+      if (view.phase === 'listening' || meter.transcribedMs !== undefined) meter.transcribedMs = ms;
+      meter.stalled = stalled;
+      for (const listener of meterListeners) listener();
+    }, journal);
+    return journal;
+  }
   /** The open still on its way: anything that ends the take aborts it, so a hung mic holds nothing. */
   let opener: AbortController | null = null;
   /** The opening's slow line and give-ups: cleared when it opens or ends, so none can reach a later take. */
@@ -233,6 +271,7 @@ export function createVoiceSession(deps: VoiceDeps, late?: (outcome: VoiceLate) 
     recorder?.abort();
     recorder = null;
     queue?.cancel();
+    saved = undefined;
     queue = null;
     cutter = null;
     opener?.abort();
@@ -257,9 +296,9 @@ export function createVoiceSession(deps: VoiceDeps, late?: (outcome: VoiceLate) 
   /** A failed answer whose field and host have both gone has no line to show it on, so the host's `late` says it. */
   const failedUnseen = (keeps: boolean) => {
     if (field || listeners.size > 0) return false;
-    if (!keeps) queue = null;
+    if (!keeps) release();
     set({ ...IDLE, clipMs: view.clipMs });
-    late?.({ failed: true, retry: keeps ? () => session.retry() : null });
+    late?.(keeps ? { failed: true, retry: session.retry, discard: session.discard } : { failed: true, retry: null });
     return true;
   };
 
@@ -317,6 +356,8 @@ export function createVoiceSession(deps: VoiceDeps, late?: (outcome: VoiceLate) 
     keepFocus = fromKeyboard;
     for (const cancelTimer of washTimers) cancelTimer();
     washTimers = [];
+    queue?.cancel(false);
+    saved = undefined;
     queue = null;
     const mine = ++run;
     const selection = field.selection();
@@ -367,13 +408,8 @@ export function createVoiceSession(deps: VoiceDeps, late?: (outcome: VoiceLate) 
           if (mine === run) stop();
         });
         begin();
-        queue = voiceQueue(deps.transcribe, (ms, stalled) => {
-          if (mine !== run) return;
-          if (view.phase === 'listening' || meter.transcribedMs !== undefined) meter.transcribedMs = ms;
-          meter.stalled = stalled;
-          for (const listener of meterListeners) listener();
-        });
-        cutter = voiceChunks(opened.rate, queue.add);
+        const journal = pipeline();
+        cutter = voiceChunks(opened.rate, queue!.add, journal?.checkpoint);
         opened.onSamples?.((samples) => {
           if (mine === run) cutter?.push(samples);
         });
@@ -439,12 +475,24 @@ export function createVoiceSession(deps: VoiceDeps, late?: (outcome: VoiceLate) 
     const mine = run;
     if (view.phase !== 'sending') {
       const selection = field?.selection();
-      set({ phase: 'sending', trouble: null, kept: false, caret: selection?.start ?? 0, said: 'Transcribing' });
+      set({ phase: 'sending', trouble: null, kept: false, recovered: false, caret: selection?.start ?? 0, said: 'Transcribing' });
     }
     const current = queue;
+    if (saved) {
+      const ok = await current.restore().catch(() => false);
+      if (mine !== run) return;
+      saved = undefined;
+      if (!ok) {
+        current.cancel(false);
+        queue = null;
+        set({ ...IDLE, trouble: 'failed', said: 'Could not open dictation' });
+        return;
+      }
+    }
     const answer = await current.result(retry);
     if (mine !== run) return;
     if (current.silent) {
+      current.cancel();
       queue = null;
       set({ ...IDLE, trouble: 'notheard', said: 'Nothing was sent' });
       return;
@@ -453,10 +501,12 @@ export function createVoiceSession(deps: VoiceDeps, late?: (outcome: VoiceLate) 
       if (!field) {
         queue = null;
         set({ ...IDLE });
-        late?.(answer);
+        // A late draft save may fail. Keep the text recoverable until the draft actually takes it.
+        late?.(current.landed ? { ...answer, landed: current.landed } : answer);
         return;
       }
       const place = field.insert(answer.text);
+      current.cancel();
       queue = null;
       set({ ...IDLE, wash: { ...place, fading: false }, said: 'Text added at the cursor' });
       washTimers = [
@@ -471,9 +521,9 @@ export function createVoiceSession(deps: VoiceDeps, late?: (outcome: VoiceLate) 
     // this page does not know (a newer Inbox's): a plain failure that keeps the clip, so nothing is lost.
     const known = answer.code ? (Object.hasOwn(TROUBLE, answer.code) ? TROUBLE[answer.code] : UNKNOWN_FAILURE) : { trouble: 'inboxgone' as const, keeps: true };
     if (answer.code === 'voice_not_ready' && answer.reason) deps.notReady(answer.reason);
-    const keeps = known.keeps || current.multiple;
+    const keeps = answer.code !== 'voice_off' && (known.keeps || current.multiple || view.clipMs >= 30_000);
     if (failedUnseen(keeps)) return;
-    if (!keeps) queue = null;
+    if (!keeps) release();
     set({ ...IDLE, trouble: known.trouble, engine: answer.engine ?? null, kept: keeps, clipMs: view.clipMs, said: 'Dictation failed' });
   };
 
@@ -481,6 +531,15 @@ export function createVoiceSession(deps: VoiceDeps, late?: (outcome: VoiceLate) 
   const pressNote = (input: 'press' | 'release' | 'lost' | 'toggle', at?: VoicePoint) => note('voice_press', { input, phase: view.phase, mode: view.mode ?? undefined, dx: at?.dx, dy: at?.dy });
 
   const session: VoiceSession = {
+    recovery: (address) => {
+      scope = address;
+      watch();
+      return () => {
+        unwatch?.();
+        scope = '';
+      };
+    },
+    checkpoint: () => cutter?.flush(),
     view: () => view,
     meter: () => meter,
     subscribe: (listener) => {
@@ -493,13 +552,22 @@ export function createVoiceSession(deps: VoiceDeps, late?: (outcome: VoiceLate) 
     },
     attach: (next) => {
       field = next;
+      if (scope === 'field') watch();
       // A take or a line that outlived the last field carries on in this one.
       if ((view.phase !== 'idle' || view.trouble !== null) && !stopWatching) {
         stopWatching = next.watch(onCaret, onInput);
         onCaret();
       }
       return () => {
-        if (!late || view.phase !== 'sending') handle.drop();
+        // Keep the offer if the box closed before the person chose Retry or Discard.
+        // A live take is cancelled as before. Leaving its thread stops it first.
+        if (!view.recovered) {
+          if (view.kept && unwatch) {
+            queue?.cancel(false);
+            queue = null;
+            set({ ...IDLE });
+          } else if (!late || view.phase !== 'sending') handle.drop();
+        }
         for (const cancelTimer of washTimers) cancelTimer();
         washTimers = [];
         stopWatching?.();
@@ -551,10 +619,19 @@ export function createVoiceSession(deps: VoiceDeps, late?: (outcome: VoiceLate) 
     cancel: () => cancel(),
     covered: () => cancel(false),
     retry: () => {
-      if (view.phase === 'idle' && queue && !field?.readOnly()) void send(true);
+      if (view.phase !== 'idle' || field?.readOnly()) return;
+      if (saved) {
+        run++;
+        meter = { ...freshMeter(), transcribedMs: 0 };
+        pipeline(saved);
+      }
+      if (queue) void send(true);
     },
     discard: () => {
-      queue = null;
+      if (saved && !queue) forgetVoiceRecord(saved);
+      saved = undefined;
+      run++;
+      release();
       set({ ...IDLE });
     },
   };
