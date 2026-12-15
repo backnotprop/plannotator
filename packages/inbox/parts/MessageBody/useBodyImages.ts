@@ -11,7 +11,6 @@ import type { RefObject } from 'react';
 import type { MessageBodyProps } from './types';
 import { inboxEmbedUrl } from '../../data/actions/embed';
 import { htmlBlockPlace, postArtifactAction } from '../../data/actions/artifactAction';
-import { pageFilesOf } from '../../data/actions/pageFiles';
 import type { Block } from '@plannotator/ui/types';
 import { useViewsOn } from '../../views/viewsOn';
 import type { OpenFileRefRef } from './useFileRefs';
@@ -46,15 +45,13 @@ export function useBodyImages({
   const messageId = message.id;
   const blocksRef = useRef(blocks);
   blocksRef.current = blocks;
-  // Its page draws the message's own pictures by name (data/actions/pageFiles.ts).
-  const attachments = message.attachments;
   const htmlEmbeds = useMemo<HtmlEmbedHost>(
     () => ({
       frameUrl: inboxEmbedUrl,
       author: embedAuthor,
-      ...(viewsOn ? { onArtifactAction: (action, _frame, block) => postArtifactAction(messageId, action, htmlBlockPlace(blocksRef.current, block)), pageFiles: pageFilesOf(attachments) } : {}),
+      ...(viewsOn ? { onArtifactAction: (action, _frame, block) => postArtifactAction(messageId, action, htmlBlockPlace(blocksRef.current, block)) } : {}),
     }),
-    [embedAuthor, viewsOn, messageId, attachments],
+    [embedAuthor, viewsOn, messageId],
   );
   // A captured picture wider than a message draws it is loaded as a smaller copy (`?w=`), laid out at its own
   // width: the browser decodes the copy, not a 3840-wide screenshot (a heavy thread's tab died of them). A click

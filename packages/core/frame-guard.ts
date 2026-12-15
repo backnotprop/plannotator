@@ -27,9 +27,6 @@
  *   answer (did it land) comes as a `plannotator-ack` event on the window, `detail` `{ id, action, ok, reason }`.
  * - The envelope has no prototype, and every built-in the guard calls later is captured here, before page script.
  *
- * Files (`files` true, with actions): an `<img src="name">` draws that picture of the page's own message, near the
- * screen only (PAGE_FILES_MESSAGE, PAGE_FILE_MESSAGE). The host decides what a name is: the page only names one.
- *
  * A dependency-free string, like BRIDGE_SCRIPT and the sandbox shim: no backslashes, backticks or closing script tag.
  */
 
@@ -48,18 +45,6 @@ export const ARTIFACT_ACK_MESSAGE = "plannotator-bridge-action-ack";
  */
 export const ARTIFACT_FOCUS_MESSAGE = "plannotator-bridge-focus";
 
-/**
- * Host to guard, once per load (files on): `{ type, files: [{ name, width?, height? }] }`, the pictures of the page's
- * own message, by name. A page names one in an `<img src>` (`harbor-001.png`).
- */
-export const PAGE_FILES_MESSAGE = "plannotator-bridge-files";
-
-/**
- * Guard to host: `{ type, req, name, px }`, one of those files near the screen, drawn `px` device pixels wide (0: not
- * laid out). Host to guard: `{ type, req, blob? }`, its bytes, or none (it is not one of them, or did not load).
- */
-export const PAGE_FILE_MESSAGE = "plannotator-bridge-file";
-
 /** The frame's one offer per load: `{ type, key }`, with the port the guard keeps the other end of. */
 export const LINK_OFFER_MESSAGE = "plannotator-bridge-link-offer";
 
@@ -73,7 +58,7 @@ export const LINK_KEY_PARAM = "__pnk";
 export const LINK_KEY_RE = /^[0-9a-f]{32}$/;
 
 /** The guard, as a function expression taking the key of this load (null: read `__pnk`) and whether actions are on. */
-export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
+export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions) {
   if (window.__plannotatorLinkGuard) return;
   var host = window.parent;
   if (!host || host === window) return;
@@ -216,18 +201,10 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
     listen(window, 'mousedown', pointed, true);
     // Leaving ends the focus a Tab brought: that Tab's word, here or still on its way, counts for nothing after it.
     listen(window, 'blur', function(e) { if (e.isTrusted && targetOf(e) === window) { drop(); mine = false; tabAt = -1e9; blurAt = clock(); } }, true);
-    // When the focus event was made, on the wall clock the host's Tab time is on: now, less the event's age on the
-    // frame's own monotonic clock (a page busy past TAB_MS runs this late). Not timeOrigin + timeStamp: that is the
-    // monotonic clock read as a date, which drifts from Date.now() (seconds after a sleep, and per document), so it
-    // would misjudge the host's Date.now() stamp.
-    var perf = performance;
-    var perfNow = callOf(perf.now);
     listen(window, 'focus', function(e) {
       if (!e.isTrusted || targetOf(e) !== window) return;
+      focusAt = clock();
       focusStamp = stampOf(e);
-      var age = 0;
-      try { age = perfNow(perf) - focusStamp; } catch (ex) {}
-      focusAt = clock() - (age > 0 ? age : 0);
       if (cameWithTab()) theirs();
     }, true);
     var sent = objectOf(null);
@@ -264,14 +241,11 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       delete sent[id];
       try { dispatch(window, new CustomEventRef('plannotator-ack', { detail: detail })); } catch (ex) {}
     };
-    // The host's files for this page (files true), set below.
-    var takeFiles = null;
     port.onmessage = function(m) {
       var d;
       // The captured getter; a host whose event is not the window's own kind (a test's) is read plainly.
       try { d = dataOf(m); } catch (ex) { d = m.data; }
       if (!d || typeof d !== 'object') return;
-      if (takeFiles !== null && takeFiles(d)) return;
       if (d.type === FOCUS) {
         var at = typeof d.at === 'number' && d.at === d.at ? d.at : clock();
         if (blurAt >= at - 2) return;
@@ -319,34 +293,8 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       }
       else if (type === 'change') {
         var t = targetOf(e);
-        if (t && nodeTypeOf(t) === 1 && (tagOf(t) === 'SELECT' || fromPicker(t))) startPress();
+        if (t && nodeTypeOf(t) === 1 && tagOf(t) === 'SELECT') startPress();
       }
-    };
-    // A colour or date chosen in the browser's own picker: a trusted change of such an input with no press around it.
-    // A page's script makes a trusted change only through a checkbox's or radio's click(), so it would have to turn
-    // that input into one of these inside the same dispatch: that type change (or the input taken out and put back)
-    // is still in this watcher's records then, as no microtask runs inside a script's click(), and refuses it.
-    var PICKERS = objectOf(null);
-    PICKERS.color = true; PICKERS.date = true; PICKERS['datetime-local'] = true; PICKERS.time = true; PICKERS.month = true; PICKERS.week = true;
-    var contains = callOf(Node.prototype.contains);
-    var shapes = null;
-    try {
-      shapes = new MutationObserver(function() {});
-      shapes.observe(doc, { childList: true, subtree: true, attributes: true, attributeFilter: ['type'] });
-    } catch (ex) { shapes = null; }
-    var takeRecords = shapes ? callOf(MutationObserver.prototype.takeRecords) : null;
-    var fromPicker = function(t) {
-      if (!shapes || tagOf(t) !== 'INPUT' || PICKERS[lower(attr(t, 'type') || '')] !== true) return false;
-      var list = takeRecords(shapes);
-      for (var i = 0; i < list.length; i++) {
-        var m = list[i];
-        if (m.target === t) return false;
-        var moved = [m.addedNodes, m.removedNodes];
-        for (var k = 0; k < 2; k++) {
-          for (var j = 0; j < moved[k].length; j++) { var n = moved[k][j]; if (n === t || (nodeTypeOf(n) === 1 && contains(n, t))) return false; }
-        }
-      }
-      return true;
     };
     // A trusted change is not proof on its own (a page's click() on a checkbox makes one, and can switch the input's
     // type first), so a change counts only inside a press: a key's, a click's, or the person's own pointer release in
@@ -477,197 +425,6 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
         configurable: false
       });
     } catch (ex) {}
-    var filesList = files;
-    if (files === true || isArray(files)) {
-      // The files of the page's own message, by name: an <img src="harbor-001.png"> (a name, not an address) waits
-      // for the host's list of them; one there is drawn from the bytes the host hands over (a blob: address) once it
-      // is near the screen, in a box of the file's own size until then; any other is let go as the page wrote it, so
-      // it breaks (or loads) as it would and the page hears its own error event. Until then its load and error
-      // events stay here, so the page's handlers hear only the file's own.
-      var FILES = '${PAGE_FILES_MESSAGE}';
-      var FILE = '${PAGE_FILE_MESSAGE}';
-      var setAttr = callOf(Element.prototype.setAttribute);
-      var rectOf = callOf(Element.prototype.getBoundingClientRect);
-      var queryAll = callOf(Element.prototype.querySelectorAll);
-      var docQueryAll = callOf(Document.prototype.querySelectorAll);
-      var stopNow = callOf(Event.prototype.stopImmediatePropagation);
-      var makeUrl = URL.createObjectURL;
-      var dropUrl = URL.revokeObjectURL;
-      var weakGet = callOf(WeakMap.prototype.get);
-      var weakSet = callOf(WeakMap.prototype.set);
-      var decode = decodeURIComponent;
-      var ceil = Math.ceil;
-      var lastIndexOf = callOf(String.prototype.lastIndexOf);
-      var completeOf = getterOf(HTMLImageElement.prototype, 'complete');
-      var currentSrcOf = getterOf(HTMLImageElement.prototype, 'currentSrc');
-      var PENDING = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
-      var recs = new WeakMap();
-      var known = null;
-      var asks = objectOf(null);
-      var askSeq = 0;
-      var io = null;
-      var nameOf = function(src) {
-        if (typeof src !== 'string') return null;
-        src = trim(src);
-        while (slice(src, 0, 2) === './') src = slice(src, 2);
-        var first = charAt(src, 0);
-        if (src === '' || first === '#' || first === '?') return null;
-        // A path on the page's own server (an attached page's pictures come rewritten to its asset route): its name.
-        if (first === '/') {
-          if (charAt(src, 1) === '/') return null;
-          src = slice(src, lastIndexOf(src, '/') + 1);
-          if (src === '') return null;
-        }
-        var colon = indexOf(src, ':');
-        var end = src.length;
-        var marks = ['/', '?', '#'];
-        for (var i = 0; i < 3; i++) { var at = indexOf(src, marks[i]); if (at >= 0 && at < end) end = at; }
-        if (colon >= 0 && colon < end) return null;
-        for (var k = 1; k < 3; k++) { var cut = indexOf(src, marks[k]); if (cut >= 0) src = slice(src, 0, cut); }
-        try { return decode(src); } catch (ex) { return src; }
-      };
-      var show = function(r, src) { r.ours = src; setAttr(r.img, 'src', src); };
-      var boxFor = function(f) {
-        return f.w > 0 && f.h > 0 ? 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22' + f.w + '%22 height=%22' + f.h + '%22/%3E' : PENDING;
-      };
-      var release = function(r) {
-        r.done = true;
-        r.ours = null;
-        setAttr(r.img, 'src', r.raw);
-      };
-      var ask = function(r) {
-        if (r.asked || r.done || weakGet(recs, r.img) !== r) return;
-        r.asked = true;
-        if (io) io.unobserve(r.img);
-        var ratio = window.devicePixelRatio;
-        var msg = objectOf(null);
-        msg.type = FILE; msg.req = 'f' + (++askSeq); msg.name = r.name;
-        msg.px = ceil(rectOf(r.img).width * (typeof ratio === 'number' && ratio > 0 ? ratio : 1));
-        asks[msg.req] = r;
-        try { portPost(port, msg); } catch (ex) {}
-      };
-      // Near the screen: the picture and its neighbours in the page (a frame from another origin has no root margin).
-      var nearby = function(img) {
-        var all = docQueryAll(doc, 'img');
-        for (var i = 0; i < all.length; i++) {
-          if (all[i] !== img) continue;
-          for (var j = i - 4; j <= i + 12; j++) {
-            var o = j >= 0 && j < all.length ? weakGet(recs, all[j]) : null;
-            if (o && known !== null && known[o.name]) ask(o);
-          }
-          return;
-        }
-      };
-      // A page that scrolls itself (Full screen, the file pane): its own viewport is what the person sees, so the
-      // pictures within a screen of it come in, also those an observer reported nothing for (WebKit, a frame that
-      // opened in a dialog). A page as tall as its frame (an html block) has only the observer.
-      var sweeping = false;
-      var sweep = function() {
-        sweeping = false;
-        var root = doc.documentElement;
-        var high = window.innerHeight;
-        if (!root || known === null || !(high > 0) || root.scrollHeight <= high + 1) return;
-        var all = docQueryAll(doc, 'img');
-        for (var i = 0; i < all.length; i++) {
-          var r = weakGet(recs, all[i]);
-          if (!r || r.asked || r.done || !known[r.name]) continue;
-          var box = rectOf(all[i]);
-          if (box.bottom > -high && box.top < 2 * high) ask(r);
-        }
-      };
-      var sweepSoon = function() { if (!sweeping) { sweeping = true; later(sweep, 60); } };
-      listen(window, 'scroll', sweepSoon, true);
-      listen(window, 'resize', sweepSoon, true);
-      var place = function(r) {
-        var f = known[r.name];
-        if (!f) { release(r); return; }
-        show(r, boxFor(f));
-        if (io) io.observe(r.img); else ask(r);
-        sweepSoon();
-      };
-      var claim = function(img) {
-        var raw = attr(img, 'src');
-        var r = weakGet(recs, img);
-        // Our own address, or the page's own put back by release: nothing new.
-        if (r && (r.ours !== null ? raw === r.ours : r.done && raw === r.raw)) return;
-        if (r) { r.done = true; if (r.url) { dropUrl(r.url); r.url = null; } }
-        var name = nameOf(raw);
-        // Once the host's names are known, any other picture is left as the page wrote it.
-        if (name === null || (known !== null && !known[name])) return;
-        r = objectOf(null);
-        r.img = img; r.raw = raw; r.name = name; r.ours = null; r.url = null; r.asked = false; r.real = false; r.done = false;
-        weakSet(recs, img, r);
-        if (known === null) show(r, PENDING); else place(r);
-      };
-      var visit = function(node) {
-        if (!node || nodeTypeOf(node) !== 1) return;
-        if (tagOf(node) === 'IMG') claim(node);
-        var inner = queryAll(node, 'img');
-        for (var i = 0; i < inner.length; i++) claim(inner[i]);
-      };
-      try {
-        io = new IntersectionObserver(function(entries) {
-          for (var i = 0; i < entries.length; i++) if (entries[i].isIntersecting) nearby(entries[i].target);
-        });
-      } catch (ex) { io = null; }
-      try {
-        new MutationObserver(function(list) {
-          for (var i = 0; i < list.length; i++) {
-            var m = list[i];
-            if (m.type === 'attributes') { if (nodeTypeOf(m.target) === 1 && tagOf(m.target) === 'IMG') claim(m.target); continue; }
-            for (var j = 0; j < m.addedNodes.length; j++) visit(m.addedNodes[j]);
-          }
-        }).observe(doc, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
-      } catch (ex) {}
-      var quiet = function(e) {
-        var t = targetOf(e);
-        var r = t && nodeTypeOf(t) === 1 ? weakGet(recs, t) : null;
-        if (!r || r.done) return;
-        if (!r.real) { stopNow(e); return; }
-        // In: its blob is let go (the picture keeps what it drew). Only once the picture holds it: a stand-in's late
-        // event can come after the blob's address was set (WebKit).
-        var url = r.url;
-        if (!url) return;
-        later(function() {
-          if (r.url !== url || !completeOf(r.img) || currentSrcOf(r.img) !== url) return;
-          r.url = null;
-          dropUrl(url);
-        }, 0);
-      };
-      listen(window, 'load', quiet, true);
-      listen(window, 'error', quiet, true);
-      var learn = function(list) {
-        known = objectOf(null);
-        for (var i = 0; i < list.length; i++) {
-          var f = list[i];
-          if (!f || typeof f.name !== 'string') continue;
-          var size = objectOf(null);
-          size.w = typeof f.width === 'number' ? ceil(f.width) : 0;
-          size.h = typeof f.height === 'number' ? ceil(f.height) : 0;
-          known[f.name] = size;
-        }
-      };
-      // A host that built the document named its files in it (before any picture is parsed); a served one says later.
-      if (isArray(filesList)) learn(filesList);
-      takeFiles = function(d) {
-        if (d.type === FILES) {
-          if (known !== null) return true;
-          learn(isArray(d.files) ? d.files : []);
-          var all = docQueryAll(doc, 'img');
-          for (var k = 0; k < all.length; k++) { var r = weakGet(recs, all[k]); if (r && !r.done) place(r); }
-          return true;
-        }
-        if (d.type !== FILE || typeof d.req !== 'string') return false;
-        var r2 = asks[d.req];
-        delete asks[d.req];
-        if (!r2 || r2.done || weakGet(recs, r2.img) !== r2) return true;
-        if (!d.blob) { release(r2); return true; }
-        try { r2.url = makeUrl(d.blob); } catch (ex) { release(r2); return true; }
-        r2.real = true;
-        show(r2, r2.url);
-        return true;
-      };
-    }
   }
   try {
     Object.defineProperty(window, '__plannotatorLinkGuard', {
@@ -681,19 +438,10 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
 })`;
 
 /** The guard's inline `<script>` for one load (inline path: first in the document). `actions`: the page may send actions. */
-export function linkGuardScriptTag(key: string, options: { actions?: boolean; files?: boolean | readonly PageFileName[] } = {}): string {
+export function linkGuardScriptTag(key: string, options: { actions?: boolean } = {}): string {
   if (!LINK_KEY_RE.test(key)) throw new Error("link guard: the key must be 32 hex characters");
-  // The host's files named in the document (no `<` of a name can end the script).
-  const files = options.files === true ? ", true" : Array.isArray(options.files) ? `, ${JSON.stringify(options.files.map(({ name, width, height }) => ({ name, width, height }))).replace(/</g, "\\u003c")}` : "";
-  return `<script>${LINK_GUARD_FUNCTION}('${key}'${options.actions ? `, true${files}` : ""});</script>`;
+  return `<script>${LINK_GUARD_FUNCTION}('${key}'${options.actions ? ", true" : ""});</script>`;
 }
 
-/** A file of the page's message as the guard knows it: its name, and its size in pixels when known. */
-export interface PageFileName {
-  name: string;
-  width?: number;
-  height?: number;
-}
-
-/** The guard for a served document whose key rides its address (`__pnk`), with actions and the message's files on. */
-export const ACTION_GUARD_SCRIPT_TAG = `<script>${LINK_GUARD_FUNCTION}(null, true, true);</script>`;
+/** The guard for a served document whose key rides its address (`__pnk`), with actions on. */
+export const ACTION_GUARD_SCRIPT_TAG = `<script>${LINK_GUARD_FUNCTION}(null, true);</script>`;

@@ -30,7 +30,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildEmbedDocument, EMBED_SANDBOX, embedFragment, embedThemeMessage, readEmbedMessage, type EmbedTheme } from '@plannotator/core/html-embed';
-import type { ArtifactActionHandler, PageFiles } from '../html-viewer/artifactPort';
+import type { ArtifactActionHandler } from '../html-viewer/artifactPort';
 import type { Annotation } from '../../types';
 import { HtmlViewer, type HtmlViewerFrame } from '../html-viewer/HtmlViewer';
 import type { ViewerHandle } from '../Viewer';
@@ -54,7 +54,6 @@ export function AnnotatableEmbedFrame({
   onUnanchored,
   allowImages,
   onArtifactAction,
-  pageFiles,
 }: {
   /** The fence's HTML, as written. */
   html: string;
@@ -79,8 +78,6 @@ export function AnnotatableEmbedFrame({
   allowImages: boolean;
   /** The block host's (`HtmlEmbedHost.onArtifactAction`): the same page acts the same with the pen off. */
   onArtifactAction?: ArtifactActionHandler;
-  /** The block host's (`HtmlEmbedHost.pageFiles`): the page draws its message's pictures here too. */
-  pageFiles?: PageFiles;
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<ViewerHandle>(null);
@@ -161,7 +158,6 @@ export function AnnotatableEmbedFrame({
         allowCommentImages={allowImages}
         maxWidth={null}
         onArtifactAction={onArtifactAction}
-        pageFiles={pageFiles}
       />
     </div>
   );

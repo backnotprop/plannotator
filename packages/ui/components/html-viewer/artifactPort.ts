@@ -6,7 +6,7 @@
  * - it tells the guard when the person pressed Tab in the host, so focus their Tab brings in is theirs and a
  *   keyboard-only person acts there with no extra step (the guard cannot tell that from the page's own focus()).
  */
-import { ARTIFACT_ACK_MESSAGE, ARTIFACT_FOCUS_MESSAGE, PAGE_FILE_MESSAGE, PAGE_FILES_MESSAGE, type ArtifactAction, type ArtifactActionResult } from '@plannotator/core/artifact-action';
+import { ARTIFACT_ACK_MESSAGE, ARTIFACT_FOCUS_MESSAGE, type ArtifactAction, type ArtifactActionResult } from '@plannotator/core/artifact-action';
 
 /** A host's callback for a page's action: what it answers goes back to the page (nothing: it landed). */
 export type ArtifactActionHandler = (action: ArtifactAction, frame: HTMLIFrameElement) => Promise<ArtifactActionResult> | ArtifactActionResult | void;
@@ -82,47 +82,5 @@ export function watchFocusIn(frame: HTMLIFrameElement, port: MessagePort): () =>
   tabPorts.set(frame, port);
   return () => {
     if (tabPorts.get(frame) === port) tabPorts.delete(frame);
-  };
-}
-
-/**
- * The pictures of the page's own message, which the page draws by name (`<img src="harbor-001.png">`, core
- * frame-guard.ts): their names and sizes, and their bytes for one drawn `px` device pixels wide (0: not laid out),
- * or null. Only what `list` names is ever loaded: a name the page makes up gets nothing.
- */
-export interface PageFiles {
-  list: readonly { name: string; width?: number; height?: number }[];
-  load(name: string, px: number): Promise<Blob | null>;
-}
-
-/**
- * The host's half of a page's files on the guard's port: the list once, at the port's taking (empty without files,
- * so the guard lets the page's own pictures go), then each picture's bytes as the guard asks for one near the
- * screen. Answers whether a port message was the guard's ask.
- */
-export function servePageFiles(port: MessagePort, files: PageFiles | undefined): (data: unknown) => boolean {
-  const list = files?.list ?? [];
-  const names = new Set(list.map((file) => file.name));
-  try {
-    port.postMessage({ type: PAGE_FILES_MESSAGE, files: list.map(({ name, width, height }) => ({ name, width, height })) });
-  } catch {
-    // Closed with its frame.
-  }
-  return (data) => {
-    const ask = data as { type?: unknown; req?: unknown; name?: unknown; px?: unknown } | null;
-    if (!ask || ask.type !== PAGE_FILE_MESSAGE) return false;
-    if (typeof ask.req !== 'string') return true;
-    const req = ask.req;
-    const name = typeof ask.name === 'string' ? ask.name : '';
-    const px = typeof ask.px === 'number' && Number.isFinite(ask.px) && ask.px > 0 ? ask.px : 0;
-    const load = files && names.has(name) ? files.load(name, px).catch(() => null) : Promise.resolve(null);
-    void load.then((blob) => {
-      try {
-        port.postMessage(blob ? { type: PAGE_FILE_MESSAGE, req, blob } : { type: PAGE_FILE_MESSAGE, req });
-      } catch {
-        // Closed with its frame.
-      }
-    });
-    return true;
   };
 }

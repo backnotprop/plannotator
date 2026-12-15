@@ -12,7 +12,7 @@
 
 // The guard's wire names live with the guard (frame-guard.ts), which imports nothing: the Inbox's build config loads
 // it through ui's bridge script under plain Node.
-export { ARTIFACT_ACK_MESSAGE, ARTIFACT_ACTION_MESSAGE, ARTIFACT_FOCUS_MESSAGE, PAGE_FILE_MESSAGE, PAGE_FILES_MESSAGE } from "./frame-guard";
+export { ARTIFACT_ACK_MESSAGE, ARTIFACT_ACTION_MESSAGE, ARTIFACT_FOCUS_MESSAGE } from "./frame-guard";
 
 /** What a host answers for an action: it landed (`queued`: it waits for the machine that owns it), or why not. */
 export type ArtifactActionResult = { ok: true; reason?: "queued" } | { ok: false; reason: string };
@@ -89,19 +89,13 @@ export const ARTIFACT_ACTIONS_TITLE = "Sent from the page";
 
 /**
  * The row's lines as the person reads them, one per action ("Ship to channel · channel: beta"): plain text, drawn as
- * text (never markdown), each long part folded; `whole`: nothing folded (the row opened, "Show all").
+ * text (never markdown), each long part folded.
  */
-export function artifactActionsShownLines(actions: readonly ArtifactAction[], whole = false): string[] {
+export function artifactActionsShownLines(actions: readonly ArtifactAction[]): string[] {
   return actions.map((a) => {
-    const value = artifactValueText(a.value, whole);
-    const label = a.label || a.action;
-    return whole ? `${oneLine(label)}${value ? ` · ${oneLine(value)}` : ""}` : `${oneLine(fold(label, 80))}${value ? ` · ${oneLine(fold(value, 160))}` : ""}`;
+    const value = artifactValueText(a.value);
+    return `${oneLine(fold(a.label || a.action, 80))}${value ? ` · ${oneLine(fold(value, 160))}` : ""}`;
   });
-}
-
-/** Whether the row's lines fold anything (it then opens to read everything). */
-export function artifactActionsFolded(actions: readonly ArtifactAction[]): boolean {
-  return artifactActionsShownLines(actions).join("\n") !== artifactActionsShownLines(actions, true).join("\n");
 }
 
 /** The row as plain text: its title, then each action on its own line (copy, and a reader with no row of its own). */
@@ -128,7 +122,7 @@ function oneLine(text: string): string {
  * A value as one short line for a person: `channel: beta, note: today` for a flat object (empty fields left out),
  * text as it is, anything else as JSON.
  */
-export function artifactValueText(value: ArtifactJson | undefined, whole = false): string {
+export function artifactValueText(value: ArtifactJson | undefined): string {
   if (value === undefined || value === null) return "";
   if (typeof value === "string") return value;
   if (typeof value === "object" && !Array.isArray(value)) {
@@ -136,15 +130,15 @@ export function artifactValueText(value: ArtifactJson | undefined, whole = false
     if (flat) {
       return Object.entries(value)
         .filter(([, v]) => v !== "" && v !== null && !(Array.isArray(v) && v.length === 0))
-        .map(([k, v]) => `${k}: ${Array.isArray(v) ? foldList(v.map(String), whole) : String(v)}`)
+        .map(([k, v]) => `${k}: ${Array.isArray(v) ? foldList(v.map(String)) : String(v)}`)
         .join(", ");
     }
   }
-  if (Array.isArray(value) && value.every((x) => typeof x !== "object" || x === null)) return foldList(value.map(String), whole);
+  if (Array.isArray(value) && value.every((x) => typeof x !== "object" || x === null)) return foldList(value.map(String));
   return JSON.stringify(value);
 }
 
 /** A long list read at a glance ("a.png, b.png, c.png and 37 more"); the agent's words keep every item. */
-function foldList(items: readonly string[], whole = false): string {
-  return whole || items.length <= 4 ? items.join(", ") : `${items.slice(0, 3).join(", ")} and ${items.length - 3} more`;
+function foldList(items: readonly string[]): string {
+  return items.length <= 4 ? items.join(", ") : `${items.slice(0, 3).join(", ")} and ${items.length - 3} more`;
 }
