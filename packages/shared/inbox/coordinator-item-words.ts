@@ -23,6 +23,8 @@ const COUNT_WORDS: Record<CoordinatorItemKind, readonly [string, string]> = {
   checks: ["checks failing", "checks failing"],
   machine: ["machine", "machines"],
   message: ["message", "messages"],
+  back: ["back from snooze", "back from snooze"],
+  reminder: ["reminder", "reminders"],
   merged: ["merged", "merged"],
   passing: ["checks passing", "checks passing"],
   opened: ["PR opened", "PRs opened"],
@@ -49,7 +51,7 @@ export const afterItem = <T extends Pick<CoordinatorItem, "kind" | "n">>(items: 
   items.filter((i) => RANK.get(i.kind)! > RANK.get(cursor.kind)! || (i.kind === cursor.kind && i.n > cursor.n));
 
 /** Whom a question waits on: `you`, or the person once it was passed up to them. */
-export type ItemWaits = { on: "you" | "person"; since: string | null };
+export type ItemWaits = { on: "you" | "person"; since: string | null; /** The coordinator only follows the thread: it never was its to answer. */ follows?: boolean };
 
 /** A thread's line: its lead, and how much is new there. */
 export const rowLine = (row: CoordinatorItemRow, now: number, more: { place?: string | null; waits?: ItemWaits | null } = {}): string =>
@@ -68,7 +70,7 @@ export function itemLine(item: CoordinatorItem, now: number, more: { place?: str
         : item.detail;
   const others = more.questions ? ` ${more.questions === 1 ? "1 more question waits" : `${more.questions} more questions wait`} there.` : "";
   const state = item.state === "handled" ? " Handled." : "";
-  const waits = item.state !== "handled" && more.waits ? (more.waits.on === "you" ? " Waits on you." : ` Already passed up to the person${more.waits.since ? ` ${more.waits.since} ago` : ""}.`) : "";
+  const waits = item.state !== "handled" && more.waits ? (more.waits.on === "you" ? " Waits on you." : more.waits.follows ? " Waits on the person; you only follow this thread." : ` Already passed up to the person${more.waits.since ? ` ${more.waits.since} ago` : ""}.`) : "";
   const before = more.before ?? [];
   const said = item.said ? ` Says: ${quoted(item.said, 160)}${before.length ? ` Before that: ${quoted(before[0]!, 160)}` : ""}${before.length > 1 ? ` ${before.length - 1} earlier ${before.length === 2 ? "report" : "reports"}: inbox --thread ${itemName(item.n)}` : ""}` : "";
   return `${itemName(item.n)} ${item.kind}${more.also?.length ? ` (also ${more.also.map((kind) => COUNT_WORDS[kind][0]).join(", ")})` : ""}${more.fresh && more.fresh > 1 ? `, ${more.fresh} new` : ""}, ${ageWords(now - item.at)} ago: ${quoted(item.name, 80)}${where ? ` (${where})` : ""}${what && what !== '""' ? ` ${what}` : ""}.${waits}${others}${state}${said}`.replace(/([.?!]")\./g, "$1");

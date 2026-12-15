@@ -76,16 +76,18 @@ describe("a coordinator's items", () => {
     expect(createCoordinatorItems(dir).find(ID).map((i) => i.n)).toEqual([1, 2, 3]);
   });
 
-  test("old handled items go when the file is written anew; open ones stay and no number is given twice", () => {
+  test("old handled items go when the file is written anew; open ones and what it chose stay, and no number is given twice", () => {
     const dir = dataDir();
     const store = createCoordinatorItems(dir);
+    store.setPrefs(ID, { ...store.prefs(ID), every: 900_000, projects: ["docs"] });
     store.add(ID, many(1_200));
     store.mark(ID, Array.from({ length: 1_199 }, (_, i) => i + 2), "handled", 5_000);
     // Lines enough that most of the file says nothing any more.
     appendFileSync(fileOf(dir), `${JSON.stringify({ op: "last", n: 1_200 })}\n`.repeat(1_000));
     const later = createCoordinatorItems(dir, undefined, () => 5_000 + COORDINATOR_ITEM_KEEP_MS);
     expect(later.find(ID).map((i) => i.n)).toEqual([1]);
-    expect(readFileSync(fileOf(dir), "utf8").trim().split("\n")).toHaveLength(3);
+    expect(readFileSync(fileOf(dir), "utf8").trim().split("\n")).toHaveLength(4);
+    expect(createCoordinatorItems(dir).prefs(ID)).toMatchObject({ every: 900_000, projects: ["docs"] });
     expect(createCoordinatorItems(dir).add(ID, [item(1_201)])[0]!.n).toBe(1_201);
   });
 
