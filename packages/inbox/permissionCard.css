@@ -102,3 +102,31 @@
 .pc-term { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
 /* Approve in Terminal beside the allows: a quiet way to Claude's own dialog. */
 .pn-inbox .pc-link.pc-quiet { font-weight: 400; color: var(--muted-foreground); }
+
+/* The purpose and effects stay visible together. Narrow cards wrap before they clip a warning. */
+.pn-inbox .pc-command, .pn-inbox .pc-copy {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  border-radius: 5px;
+}
+.pn-inbox .pc-command { flex-wrap: wrap; width: 100%; text-align: left; padding: 4px 0; }
+.pc-command .pc-title { flex: 1 1 220px; margin: 0; overflow-wrap: anywhere; }
+.pc-command svg { color: var(--muted-foreground); }
+.pc-effects { margin-left: 21px; font-size: var(--ib-fs-13, 13px); font-weight: 500; color: var(--destructive); }
+.pc-command + .pc-script { margin-top: 10px; }
+.pc-script .pc-file-head { align-items: center; }
+.pc-script .pc-path { flex: 1 1 160px; white-space: pre-wrap; }
+.pn-inbox .pc-copy { padding: 4px; color: var(--foreground); font: inherit; }
+.pc-script .pc-code { max-height: min(45vh, 440px); overflow-y: auto; tab-size: 4; }
+@media (hover: hover) and (pointer: fine) {
+  .pn-inbox .pc-command:hover .pc-title, .pn-inbox .pc-copy:hover { text-decoration: underline; text-underline-offset: 3px; }
+}
+@media (max-width: 640px) {
+  .pn-inbox .pc-command, .pn-inbox .pc-copy { min-height: 44px; }
+  .pc-effects { flex-basis: 100%; }
+}

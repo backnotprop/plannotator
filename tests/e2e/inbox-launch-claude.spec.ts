@@ -1069,7 +1069,7 @@ test('Vibe: New message offers New Vibe session only once vibe-acp is there; a S
     // The root goes in as the first turn; the fake's bash call asks first, and that question is the thread's card.
     await openThread(page, thread_id);
     await expect(card(page)).toBeVisible({ timeout: 20_000 });
-    await expect(card(page).locator('[data-perm-detail]')).toHaveText('touch approved.txt');
+    await expect(card(page).locator('.pc-title')).toHaveText('touch approved.txt');
     // Vibe's session-only choice is offered; its permanent "Always allow" never is.
     await expect(card(page).locator('[data-perm="session"]')).toHaveCount(1);
     await expect(card(page)).toHaveAttribute('data-perm-armed', '', { timeout: 30_000 });
