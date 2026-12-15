@@ -1378,6 +1378,25 @@
       "relay": true
     },
     {
+      "name": "POST messages/:id/questions/:id/dont-ask",
+      "method": "POST",
+      "path": "messages/{message}/questions/{question}/dont-ask",
+      "params": [
+        "message",
+        "question"
+      ],
+      "call": "postMessageQuestionDontAsk",
+      "window": "/api/inbox/messages/{message}/questions/{question}/dont-ask",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST messages/:id/handoff/undo",
       "method": "POST",
       "path": "messages/{message}/handoff/undo",
@@ -1761,6 +1780,24 @@
       ],
       "call": "postCoordinatorSettings",
       "window": "/api/inbox/coordinators/{coordinator}/settings",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST coordinators/:id/tot",
+      "method": "POST",
+      "path": "coordinators/{coordinator}/tot",
+      "params": [
+        "coordinator"
+      ],
+      "call": "postCoordinatorTot",
+      "window": "/api/inbox/coordinators/{coordinator}/tot",
       "grant": "machine",
       "auth": "token",
       "kind": "now",

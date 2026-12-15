@@ -255,6 +255,19 @@ export function handoffName(message: InboxMessageWire): string {
   return message.handoff?.label || agentName(message.to?.host ?? null);
 }
 
+/**
+ * Where the words in the reply box go when a hand-off decides it: the mode a Send uses now, the agent it hands the thread
+ * to (`handingTo`), the hand-off the thread is already under (`handedOff`), and the name of whichever applies, else null
+ * (the reply goes to the agent that asked).
+ */
+export function replyHandoff(thread: InboxThread, taggedIds: readonly string[], options: readonly TagOption[], mode: TagMode) {
+  const tagged = taggedIds.flatMap((id) => options.filter((o) => o.id === id));
+  const sendMode = effectiveTagMode(tagged, mode);
+  const handingTo = sendMode === 'handoff' ? (tagged.find((o) => !o.owner) ?? null) : null;
+  const handedOff = activeHandoff(thread);
+  return { sendMode, handingTo, handedOff, replyName: handingTo ? handingTo.label : handedOff ? handoffName(handedOff) : null };
+}
+
 /** What one heads-up under the field says (the approved words). */
 export function tagHeadsUp(option: TagOption, where: 'reply' | 'comment'): string {
   if (!option.wakes) {

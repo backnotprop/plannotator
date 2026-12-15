@@ -185,6 +185,20 @@ test.skipIf(!hasDom)('the list: groups in order with counts; a quiet second line
   expect(document.querySelector('[data-coordinator-list] h2')?.textContent).toBe('Threads');
 });
 
+test.skipIf(!hasDom)('a thread whose agent is at rest but still waits on background work it started: what and how long on its quiet second line; a needs-you reason wins', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const waiting_on = { what: 'Run the boat tests', since: iso(8 * MIN + 5_000), more: 0 };
+  const waiting = line('msg_wait', 'Boat tests', { agentState: 'idle' });
+  waiting.row = { ...waiting.row, waiting_on };
+  const asks = line('msg_ask', 'Retry policy', { open: 1, prompt: 'Retry on 429?' });
+  asks.row = { ...asks.row, waiting_on };
+  await render(<CoordinatorList coordinator={coordinator({ managed: [waiting.entry, asks.entry] })} lines={linesOf([waiting, asks])} onOpen={() => {}} />);
+  const row = (id: string) => document.querySelector(`[data-co-row="${id}"]`)!;
+  expect(row('msg_wait').querySelector('[data-co-waiting]')?.textContent).toBe('Waiting on Run the boat tests · 8 min');
+  expect(row('msg_ask').querySelector('.ib-co-l2')?.textContent).toBe('Retry on 429?');
+  expect(row('msg_ask').querySelector('[data-co-waiting]')).toBeNull();
+});
+
 test.skipIf(!hasDom)('the list holding no thread says what will show there; one thread held, and the line goes', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   const empty = () => document.querySelector('[data-coordinator-list] [data-co-empty]');

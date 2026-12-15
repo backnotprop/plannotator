@@ -4931,6 +4931,9 @@
             }
           ]
         },
+        "waiting_on": {
+          "$ref": "#/$defs/InboxWaitingOn"
+        },
         "scheduled_running": {
           "type": "boolean",
           "const": true
@@ -9586,6 +9589,27 @@
         "kind",
         "sha256",
         "created_at"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxWaitingOn": {
+      "type": "object",
+      "properties": {
+        "what": {
+          "type": "string"
+        },
+        "since": {
+          "type": "string"
+        },
+        "more": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "what",
+        "since",
+        "more"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"

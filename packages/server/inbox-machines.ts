@@ -67,6 +67,7 @@ import type { TailscaleRunResult } from "@plannotator/shared/tailscale";
 import type { FarArchived } from "./inbox-archived-merged";
 import { ARTIFACT_PINS_MARK, readFarWall } from "./inbox-artifacts-merged";
 import type { InboxShowArchived } from "./inbox-show-archived";
+import type { SharedRules } from "./inbox-rules-shared";
 import { createFarRoutines } from "./inbox-scheduled-machines";
 import { createFarDecisions, FAR_DECISIONS_WAIT_MS } from "./inbox-decisions-merged";
 import { COORDINATORS_MARK, createFarCoordinators } from "./inbox-coordinators-far";
@@ -181,6 +182,8 @@ export interface InboxMachinesContext {
   ownVersions?: () => { current: string; latest: string | null };
   /** A linked machine's list was read: this Inbox takes its "Show archived" switch when that one is newer. */
   showArchivedSaid?: (value: InboxShowArchived) => void;
+  /** A linked machine's list was read: this Inbox takes the person's rules there when newer, or merges them (inbox-rules-shared.ts). */
+  rulesSaid?: (machine: string, value: SharedRules) => void;
   /** A linked machine's list was read: this Inbox takes its saved reaction emoji when that set is newer. */
   reactionsSaid?: (value: SharedReactions) => void;
   /** A linked computer's list was read, one that keeps the one set (mark `capability-set`): this Inbox takes each newer flip. */
@@ -842,6 +845,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
       onRecord: (record) => emit({ event: "machine", data: record }),
       onChange: () => {
         if (peer.list?.show_archived) context.showArchivedSaid?.(peer.list.show_archived);
+        if (peer.list?.rules) context.rulesSaid?.(link.id, peer.list.rules);
         if (peer.list?.reactions) context.reactionsSaid?.(peer.list.reactions);
         // An older Plannotator there says no mark: its switches stay its own, and none of its are taken here.
         if (peer.list?.capability_set && peer.list.marks.includes(CAPABILITY_SET_MARK)) context.capabilitySetSaid?.(peer.list.capability_set);

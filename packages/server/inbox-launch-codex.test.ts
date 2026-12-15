@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_PERMISSION_ALLOW_ONCE } from "@plannotator/core/inbox-permission";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxListRow } from "@plannotator/core/inbox-types";
 import { coordinatorWatchStateOf } from "../../tests/helpers/coordinator-watch-state";
 import { listedLaunchAgent } from "../../tests/helpers/launch-agents-listed";
 import { installFakeCodexLaunch, type FakeCodexLaunchState } from "../../tests/helpers/fake-codex-launch";
@@ -290,6 +291,23 @@ describe("Codex through the launch engine, against the fake codex", () => {
     const run = await open.launch.runOf(reviewing.id);
     expect(run?.state).toBe("working");
     expect(run?.silent).toBeUndefined();
+  }, 30_000);
+
+  test("a command left running past its turn (a background terminal): at rest, the row says what it waits on and since when; never while it works; gone when its process exits", async () => {
+    const t = setup({ state: { turnMs: 1500 } });
+    const root = await t.send("A BACKGROUND job.");
+    const rowOf = () => t.launch.decorateLaunched({ thread_id: root.thread_id, resolved_at: null, delivery: null } as unknown as InboxListRow);
+    await until("working, with the command started", async () => (await t.launch.runOf(root.id))?.state === "working" && t.fake.rpc("turn/start").length > 0);
+    await Bun.sleep(100);
+    expect(rowOf().run).toBe("working");
+    expect(rowOf().waiting_on).toBeUndefined();
+    await until("the turn ended", async () => (t.launch.sweep(true), (await t.launch.runOf(root.id)) === null));
+    const waiting = await until("waiting on it", () => rowOf().waiting_on);
+    expect(waiting).toMatchObject({ what: "bun run test:e2e --shard 2", more: 0 });
+    expect(Date.parse(waiting.since)).toBeLessThanOrEqual(Date.now());
+    expect(rowOf().run).toBeNull();
+    t.fake.set({ backgroundDone: true });
+    await until("the command exited", () => rowOf().waiting_on === undefined);
   }, 30_000);
 
   test("model and effort: Codex's own list with each model's levels; a pick goes on thread/start and again on thread/resume; a level the model lacks is refused", async () => {
