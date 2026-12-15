@@ -477,6 +477,7 @@ packages/inbox/agentsSettings.test.tsx
 packages/inbox/launchModelFilter.test.tsx
 packages/inbox/agents/agentMotion.test.tsx
 packages/inbox/accountsSection.test.tsx
+packages/inbox/accountAdd.test.tsx
 packages/inbox/promptsSettings.test.tsx
 packages/inbox/connectNextStep.test.tsx
 packages/inbox/settingsSections.test.tsx
