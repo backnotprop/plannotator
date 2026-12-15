@@ -804,7 +804,11 @@ test("a thousand waiting workers use none of the forty ordinary slots, on either
   }));
   const sessions = Array.from({ length: 40 }, (_, i) => ({ session: `mine-${i}`, host: "pi", root: null, startedAt: i, firstSeen: i, lastSeen: 50, live: true, busy: true, label: null, title: null }));
   const input = evidence({ sessions, waits });
-  const group = inboxAgentsGroup(input, 40, undefined, (agent) => agent.session.startsWith("worker-"));
+  const apart = (agent: { session: string }) => agent.session.startsWith("worker-");
+  const group = inboxAgentsGroup(input, 40, undefined, { apart, machineRead: false });
+  const peer = inboxAgentsGroup(input, 40, undefined, { apart, machineRead: true });
+  expect(peer.agents).toEqual(inboxAgentsGroup(input).agents);
+  expect(peer.past_cap?.filter((a) => !apart(a))).toEqual(group.agents);
   for (const g of [group, inboxPeerAgentsGroup([group], "peer")!]) {
     expect(g.agents.map((a) => a.session)).toEqual(sessions.map((s) => s.session).reverse());
     expect(g.past_cap).toHaveLength(1000);

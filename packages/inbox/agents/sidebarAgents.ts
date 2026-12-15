@@ -1,7 +1,7 @@
 import { INBOX_AGENTS_LISTED_MAX, type InboxAgent, type InboxAgentsGroup } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { chatAgentIs } from '../coordinator/coordinatorStore';
-import { sessionKey, workerOnly, workerSessions } from '@plannotator/shared/inbox/coordinator-agent-scope';
+import { sessionKey, workerOnly, workerSessions } from '../../shared/inbox/coordinator-agent-scope';
 
 export { workerSessions };
 
@@ -22,11 +22,15 @@ export function sidebarAgents(
   }
   return groups.map((group) => {
     const machine = group.machine ?? self;
-    const more = machine && extra?.get(machine);
-    const candidates = more ? [...group.agents, ...(group.past_cap ?? [])] : group.agents;
+    const more = machine ? extra?.get(machine) : undefined;
+    const candidates = more || (machine !== self && group.past_cap) ? [...group.agents, ...(group.past_cap ?? [])] : group.agents;
     if (more) {
       const known = new Set(candidates.flatMap((a) => [a.session, ...(a.continues ?? [])]));
-      for (const agent of more) if (!known.has(agent.session)) candidates.push(agent);
+      for (const agent of more) {
+        if (known.has(agent.session)) continue;
+        known.add(agent.session);
+        candidates.push(agent);
+      }
     }
     const listed = new Set(candidates.filter((a) => a.state !== 'ended').map((a) => a.session));
     const agents = candidates.filter((agent) => {
@@ -36,6 +40,6 @@ export function sidebarAgents(
       if (owners.has(sessionKey(machine, agent.session)) || agent.continues?.some((s) => owners.has(sessionKey(machine, s)))) return false;
       return !workerOnly(agent, machine, index, listed);
     });
-    return !more && agents.length === group.agents.length ? group : { ...group, agents: agents.slice(0, INBOX_AGENTS_LISTED_MAX) };
+    return candidates === group.agents && agents.length === group.agents.length ? group : { ...group, agents: agents.slice(0, INBOX_AGENTS_LISTED_MAX) };
   });
 }

@@ -26,11 +26,11 @@ export function useOlderLinkedAgents(groups: readonly InboxAgentsGroup[] | null,
   useEffect(() => {
     if (!key) return;
     let current = true;
-    for (const machine of key.split(',')) {
-      inboxApi.composeSessions(null, null, machine).then((model) => {
-        if (current) setExtra((old) => new Map(old).set(machine, liveAgents(model.projects)));
-      }).catch(() => {});
-    }
+    const ids = key.split(',');
+    void Promise.all(ids.map(async (machine) => {
+      const rows = await inboxApi.composeSessions(null, null, machine).then((model) => liveAgents(model.projects)).catch(() => []);
+      return [machine, rows] as const;
+    })).then((entries) => { if (current) setExtra(new Map(entries)); });
     return () => { current = false; };
   }, [key, groups]);
   return key ? extra : null;

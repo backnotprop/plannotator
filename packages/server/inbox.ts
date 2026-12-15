@@ -2757,13 +2757,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const live = coordinators.list().filter((c) => !c.ended_at);
     if (!live.length) return;
     const chats = new Set(live.map((c) => c.thread_id));
+    const launches = new Set(live.filter((c) => !c.switched && !c.switching).map((c) => c.thread_id));
     const owners = new Set([...chats].flatMap((id) => store.threadOwner(id)?.session ?? []));
     const held = new Set(live.flatMap((c) => c.managed.filter((m) => !m.released_at).map((m) => m.thread_id)));
     const sessions = new Set([...held].flatMap((id) => store.threadOwner(id)?.session ?? []));
     const index = workerSessions(rows, held, machines.selfId);
-    const chat = (agent: InboxAgent) => owners.has(agent.session) || agent.continues?.some((s) => owners.has(s)) === true || (!!agent.launch && chats.has(agent.launch.thread_id));
+    const chat = (agent: InboxAgent) => owners.has(agent.session) || agent.continues?.some((s) => owners.has(s)) === true || (!!agent.launch && launches.has(agent.launch.thread_id));
     return {
-      keep: (agent: InboxAgent) => chat(agent) || sessions.has(agent.session) || agent.continues?.some((s) => sessions.has(s)) === true || (!!agent.launch && held.has(agent.launch.thread_id)),
+      keep: (agent: InboxAgent) => chat(agent) || sessions.has(agent.session) || agent.continues?.some((s) => sessions.has(s)) === true || (!!agent.launch && (held.has(agent.launch.thread_id) || chats.has(agent.launch.thread_id))),
       apart: (agent: InboxAgent, listed: ReadonlySet<string>) => chat(agent) || workerOnly(agent, machines.selfId, index, listed),
     };
   };
@@ -2836,7 +2837,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       launchTitleOf: (l) => (l.host === INBOX_ANTIGRAVITY_HOST ? ((keptTitles ??= sessionLabelStore.titles())[l.session] ?? null) : null),
       kept: agentFirstSeen,
       labels: true,
-    }, agentsRead === "every" ? Number.POSITIVE_INFINITY : undefined, panel?.keep, panel?.apart);
+    }, agentsRead === "every" ? Number.POSITIVE_INFINITY : undefined, panel?.keep, panel && { apart: panel.apart, machineRead });
     if (INBOX_CLOUD_MOVE_OFFERED && cloudAccounts.isLinked("boat")) group.boat = true;
     // The person's "Agent status" setting, for every window that reads this list (inbox-agent-status-setting.ts).
     return agentStatus.on() ? { ...group, status_marks: true } : group;

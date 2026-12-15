@@ -600,7 +600,7 @@ test('forty waiting workers leave room for a running personal agent and only vis
         const model = await read<{ sections: { threads: Row[] }[] }>(m, '/api/inbox/threads?machines=1&archived=exclude&snoozed=exclude');
         const rows = model.sections.flatMap((section) => section.threads);
         const count = new Set(rows.filter((r) => !held.has(r.thread_id) && r.unseen && (!r.resolved_at || r.back_from_archive)).map((r) => r.thread_id)).size;
-        await expect(views[i]!).toHaveTitle(new RegExp('^\\\\(' + count + '\\\\) '));
+        await expect(views[i]!).toHaveTitle(`(${count}) Plannotator Inbox`);
         await expect(views[i]!.locator('html')).toHaveAttribute('data-badge', String(count));
       }
     };

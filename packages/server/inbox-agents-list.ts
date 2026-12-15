@@ -176,7 +176,7 @@ const keepRank = (agent: InboxAgent) => (agent.state === "waiting" ? 0 : agent.s
  * This machine's agents (one group, no `machine`): who is listed, how, and in what order, capped. `keep`: an agent past
  * the cap it answers true for goes in `past_cap`. `apart`: panel-only rows never displace an ordinary agent.
  */
-export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGENTS_LISTED_MAX, keep?: (agent: InboxAgent) => boolean, apart?: (agent: InboxAgent, listed: ReadonlySet<string>) => boolean): InboxAgentsGroup {
+export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGENTS_LISTED_MAX, keep?: (agent: InboxAgent) => boolean, scope?: { apart: (agent: InboxAgent, listed: ReadonlySet<string>) => boolean; machineRead: boolean }): InboxAgentsGroup {
   const bySession = new Map<string, InboxAgent>();
   const later = (a: string | null, b: string | null) => (!a ? b : !b ? a : a > b ? a : b);
   /** First seen (ms) by the agent's key in `bySession`; absent: only its threads say. */
@@ -301,13 +301,18 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
   const order = (a: InboxAgent, b: InboxAgent) => firstSeen.get(b)! - firstSeen.get(a)! || a.session.localeCompare(b.session) || a.id.localeCompare(b.id);
   const all = [...bySession.values()].sort(order);
   // Below the cap keep the full group as before (the window also uses it for filters).
-  const panel = new Set<InboxAgent>();
+  const apart = new Set<InboxAgent>();
   const kept = all.length <= cap ? all : (() => {
-    if (apart) {
+    if (scope) {
       const listed = new Set(all.filter((agent) => agent.state !== "ended").map((agent) => agent.session));
-      for (const agent of all) if (apart(agent, listed)) panel.add(agent);
+      for (const agent of all) if (scope.apart(agent, listed)) apart.add(agent);
     }
-    const stay = new Set(all.filter((agent) => !panel.has(agent)).sort((a, b) => keepRank(a) - keepRank(b) || order(a, b)).slice(0, cap));
+    const ranked = [...all].sort((a, b) => keepRank(a) - keepRank(b) || order(a, b));
+    const ordinary = (apart.size ? ranked.filter((agent) => !apart.has(agent)) : ranked).slice(0, cap);
+    // A linked reader may have Projects off. Keep its original forty and send any displaced ordinary
+    // agents alongside the workers. A Projects window considers both sets before applying its own cap.
+    if (scope?.machineRead) for (const agent of ordinary) apart.add(agent);
+    const stay = new Set(scope?.machineRead ? ranked.slice(0, cap) : ordinary);
     return all.filter((agent) => stay.has(agent));
   })();
   // Each agent's status mark (inbox-agent-mark.ts), from what its session's connection says now.
@@ -319,7 +324,7 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
   const places: NonNullable<InboxAgentsGroup["places"]> = {};
   for (const agent of all) {
     const visible = listed.has(agent);
-    const held = !visible && (panel.has(agent) || keep?.(agent) === true);
+    const held = !visible && (apart.has(agent) || keep?.(agent) === true);
     const moved = evidence.movedOf?.(agent.session);
     if (moved) agent.moved = moved;
     const runs = agent.live && evidence.runsIn?.(agent.session, agent.host, visible || held);
