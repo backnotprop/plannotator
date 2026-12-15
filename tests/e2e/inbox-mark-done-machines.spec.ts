@@ -183,7 +183,7 @@ async function roundTrip(page: Page, viewer: Machine, home: Machine, agent: SimA
   await menuAction(page, id, 'done');
   await openDone(page);
   await expect(inDone(page, id)).toBeVisible();
-  await agent.send({ project_path: scratchProject(join(home.root, 'code'), 'harbor'), thread: id, body: 'One more thing: the retry budget changed.' });
+  await agent.send({ project_path: scratchProject(join(home.root, 'code'), 'harbor'), reply_to: id, body: 'One more thing: the retry budget changed.' });
   await expect.poll(async () => {
     await page.reload();
     await expect(body(page).locator('.ib-group[data-section-id]').first()).toBeVisible();
