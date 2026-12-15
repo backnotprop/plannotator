@@ -6910,11 +6910,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (heldStoppedTimer || heldStoppedListeners.size === 0 || !coordinatorOn()) return;
     heldStoppedTimer = setTimeout(() => {
       heldStoppedTimer = null;
-      const held = coordinators.list().flatMap((c) => (c.ended_at ? [] : c.managed.filter(isLiveEntry).map((m) => m.thread_id)));
+      const snapshot = coordinators.list();
+      const held = snapshot.flatMap((c) => (c.ended_at ? [] : c.managed.filter(isLiveEntry).map((m) => m.thread_id)));
       // And which coordinators say they are not running (the watch's `notRunning`, coordinator-wake.ts).
-      const notRunning = coordinators.list().flatMap((c) => (c.ended_at ? [] : [`${c.id}=${JSON.stringify(coordinatorWatch?.notRunning(c.id) ?? null)}`]));
+      const notRunning = snapshot.flatMap((c) => (c.ended_at ? [] : [`${c.id}=${JSON.stringify(coordinatorWatch?.notRunning(c.id) ?? null)}`]));
       // And the agent a coordinator is being given to, while it starts (inbox-coordinator-switch.ts `switching`).
-      const switching = coordinators.list().flatMap((c) => (c.ended_at ? [] : [JSON.stringify(coordinatorSwitch?.switching(c) ?? null)]));
+      const switching = snapshot.flatMap((c) => (c.ended_at ? [] : [JSON.stringify(coordinatorSwitch?.switching(c) ?? null)]));
       const key = `${held.filter((id) => agentStopped(launch.threadRun(id))).sort().join(",")}|${held.filter((id) => agentFailed(launch.threadRun(id))).sort().join(",")}|${notRunning.join(",")}|${switching.join(",")}`;
       if (key === heldStoppedKey) return;
       heldStoppedKey = key;
