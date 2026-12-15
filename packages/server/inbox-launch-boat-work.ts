@@ -22,7 +22,7 @@
  * fsmonitor. Of the person's config only their name, email and remotes go there, a remote without any login in it: the
  * agent fetches and pushes with the sign-in of its machine. No credentials or hooks.
  */
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, copyFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
@@ -141,6 +141,16 @@ async function runGit(args: string[], o: RunOpts): Promise<{ out: Uint8Array; co
 const text = (b: Uint8Array) => new TextDecoder().decode(b);
 async function git(args: string[], o: RunOpts = {}): Promise<string> {
   return text((await spawnGit(args, o)).out).replace(/\n$/, "");
+}
+
+/**
+ * A copy of an index, with its time. git takes a file whose size and time are as the index has them for unchanged, but
+ * reads one written in the same second as the index or later: a copy made later would hide such a change.
+ */
+function copyIndex(from: string, to: string): void {
+  const { atimeMs, mtimeMs } = statSync(from);
+  copyFileSync(from, to);
+  utimesSync(to, atimeMs / 1000, Math.floor(mtimeMs / 1000));
 }
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -277,7 +287,7 @@ class Folder {
     const env = { GIT_INDEX_FILE: this.snapIndex };
     if (!existsSync(this.snapIndex)) {
       // The person's index carries what each file's stat was: copied, the first snapshot need not read every file.
-      if (this.repo.index && existsSync(this.repo.index)) copyFileSync(this.repo.index, this.snapIndex);
+      if (this.repo.index && existsSync(this.repo.index)) copyIndex(this.repo.index, this.snapIndex);
       else await this.h(head ? ["read-tree", head] : ["read-tree", "--empty"], { env });
     }
     await this.h(["-c", `core.excludesFile=${await this.excludes()}`, "add", "-A"], { env });
@@ -793,7 +803,7 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
         // The folder, through git's own checkout from what it was a moment ago: a file the person touches meanwhile stops it whole.
         if (newTree !== H.tree) {
           const applyIndex = join(ours.dir, "work.apply-index");
-          copyFileSync(ours.snapIndex, applyIndex);
+          copyIndex(ours.snapIndex, applyIndex);
           await ours.h(["read-tree", "-m", "-u", H.tree, newTree], { env: { GIT_INDEX_FILE: applyIndex } });
           renameSync(applyIndex, ours.snapIndex);
         }

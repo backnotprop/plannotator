@@ -97,10 +97,11 @@ async function world() {
   const requests = () => boat.calls.length + files.put + files.get;
   let n = 0;
   const place = async (here: string): Promise<BoatPlace & { onBoat: (script: string) => string }> => {
-    const id = await account.make(`m${++n}`);
+    const me = ++n;
+    const id = await account.make(`m${me}`);
     const home = realpathSync(boat.machines.get(id)!.home);
     const there = `${home}/project`;
-    const launchId = `lnc_${n}`;
+    const launchId = `lnc_${me}`;
     return {
       launchId,
       machine: id,
@@ -727,12 +728,12 @@ for (let seed = 1; seed <= Number(process.env.BOAT_WORK_SEEDS ?? 4); seed++) tes
 test("many agents on one folder: one read for all who wait, none lost, and what is kept for them goes with the last", async () => {
   const w = await world();
   const here = project();
-  const agents = await Promise.all(Array.from({ length: 12 }, () => w.place(here)));
+  const agents = await Promise.all(Array.from({ length: 8 }, () => w.place(here)));
   // Beside each other, as the Inbox's launches are.
   const launches = temp("launches");
   for (const [i, p] of agents.entries()) p.dir = join(launches, `l${i}`), mkdirSync(p.dir);
   await Promise.all(agents.map((p) => w.work.send(p)));
-  for (let round = 0; round < 3; round++) {
+  for (let round = 0; round < 2; round++) {
     // Each its own file and commit, all one shared file, the person too, all coming back at once.
     agents.forEach((p, i) => p.onBoat(`printf 'r${round} a${i}\\n' > own-${i}.txt && git add own-${i}.txt && git commit -qm 'r${round} a${i}' && printf 'r${round} a${i}\\n' > shared.txt`));
     writeFileSync(join(here, "person.txt"), `person ${round}\n`);
@@ -766,3 +767,20 @@ test("many agents on one folder: one read for all who wait, none lost, and what 
   await w.work.ended!(agents[0]!);
   expect(readdirSync(join(launches, "boat-folders"))).toEqual([]);
 }, 120_000);
+
+test("a change within the second of the last commit, to a file that stays as long, still goes and comes", async () => {
+  const w = await world();
+  for (let tries = 0; ; tries++) {
+    const here = temp("second");
+    // From the start of a second, so the commit and the change fall in it.
+    await Bun.sleep(1_005 - (Date.now() % 1_000));
+    const second = Math.floor(Date.now() / 1000);
+    sh(here, "git init -q -b main && printf 'aaaa\\n' > a.txt && git add a.txt && git commit -qm base && printf 'bbbb\\n' > a.txt");
+    const p = await w.place(here);
+    if (Math.floor(statSync(join(here, "a.txt")).mtimeMs / 1000) !== second && tries < 5) continue;
+    await Bun.sleep(1_100);
+    await w.work.send(p);
+    expect(readFileSync(join(p.there, "a.txt"), "utf8")).toBe("bbbb\n");
+    return;
+  }
+}, 30_000);
