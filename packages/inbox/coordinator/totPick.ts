@@ -42,6 +42,13 @@ export function closeTotPicker(): void {
   if (back?.isConnected) requestAnimationFrame(() => back.focus({ preventScroll: true }));
 }
 
+/** The face a picker was open on is gone (its chat was left): so is the request, and focus stays where the person went. */
+export function dropTotPicker(gone: TotRequest): void {
+  if (request !== gone) return;
+  request = null;
+  tell();
+}
+
 /** A tap on the entry or header while its picker is open closes the picker, and does nothing else. */
 export function closeTotPickerOn(chat: string): boolean {
   if (request?.chat !== chat) return false;

@@ -43,7 +43,7 @@ export function useMinuteClock(): number {
 }
 
 /** The entries drawn: not let go of, the newest entry per thread. */
-export function heldEntries(coordinator: InboxCoordinator): InboxCoordinatorThread[] {
+export function heldEntries(coordinator: Pick<InboxCoordinator, 'managed'>): InboxCoordinatorThread[] {
   const byThread = new Map<string, InboxCoordinatorThread>();
   for (const entry of coordinator.managed) if (!entry.released_at) byThread.set(entry.thread_id, entry);
   return [...byThread.values()];
@@ -61,8 +61,11 @@ type LinesFrom = Omit<Parameters<typeof gridThreads>[0], 'rows' | 'seenOf' | 'ou
   coordinator_rows?: readonly InboxListRow[];
 };
 
+/** What its lines are worked out from: nothing else of the coordinator (its Tot, its summary, its pass) works them out again. */
+type LinesOwner = Pick<InboxCoordinator, 'managed' | 'stopped_threads' | 'failed_threads'>;
+
 /** The lines as the list, the agents and the clock have them now. */
-export function coordinatorLinesOf(coordinator: InboxCoordinator, from: LinesFrom, now: number): CoordinatorLine[] {
+export function coordinatorLinesOf(coordinator: LinesOwner, from: LinesFrom, now: number): CoordinatorLine[] {
   const rows = gridRows(from.sections);
   const rowOf = new Map(rows.map((r) => [r.thread_id, r]));
   // A list read and a local snooze/undo can overlap. Prefer the visible row, and count an id once.
@@ -141,10 +144,11 @@ export function useCoordinatorLines(coordinator: InboxCoordinator | null): Coord
   const snoozed = list?.snoozed;
   const outside = list?.coordinator_rows;
   const machines = useMemo(() => machinesModel(list?.machines), [list?.machines]);
+  const { managed, stopped_threads, failed_threads } = coordinator ?? {};
   return useMemo(() => {
-    const held = coordinator ? heldEntries(coordinator).length > 0 : false;
-    if (!coordinator || !sections || !held) return { lines: [], groups: [], byId: new Map(), pending: held };
-    const lines = coordinatorLinesOf(coordinator, { sections, groups, machines, labels, snoozed, coordinator_rows: outside }, now);
+    const held = managed ? heldEntries({ managed }).length > 0 : false;
+    if (!managed || !sections || !held) return { lines: [], groups: [], byId: new Map(), pending: held };
+    const lines = coordinatorLinesOf({ managed, stopped_threads, failed_threads }, { sections, groups, machines, labels, snoozed, coordinator_rows: outside }, now);
     return { lines, groups: panelGroups(lines), byId: new Map(lines.map((l) => [l.id, l])) };
-  }, [coordinator, sections, groups, machines, labels, snoozed, outside, now]);
+  }, [managed, stopped_threads, failed_threads, sections, groups, machines, labels, snoozed, outside, now]);
 }

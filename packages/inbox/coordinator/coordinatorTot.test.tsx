@@ -230,3 +230,114 @@ test.skipIf(!hasDom)("a face finds its coordinator without walking the others'",
   expect(found).toBe('Desk 299');
   expect(host.querySelector('i')!.dataset.reads).toBe('0');
 });
+
+test.skipIf(!hasDom)("a delayed Tot acknowledgement cannot undo a later pick read from another window", async () => {
+  const { CoordinatorFace } = await import('./CoordinatorPresence');
+  store.setCoordinatorsForTest(true, [record()]);
+  const host = await render(<CoordinatorFace chat={CHAT} host={null} name="Release desk" size={30} />);
+  const pending = Promise.withResolvers<Response>();
+  const first = record({ tot: 'artist' });
+  let latest = first;
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) =>
+    init?.method === 'POST' ? pending.promise : Response.json({ serverSession: 's', coordinators: [latest] })) as unknown as typeof fetch;
+  let save!: Promise<InboxCoordinator>;
+  await act(async () => { save = store.coordinatorWrites.tot(ID, 'artist'); });
+  // The owner's two change events and their reads arrive before the first POST response.
+  await act(async () => { await store.readCoordinators(); });
+  latest = record({ tot: 'detective' });
+  await act(async () => { await store.readCoordinators(); });
+  await act(async () => {
+    pending.resolve(Response.json({ serverSession: 's', ok: true, coordinator: first }));
+    await save;
+  });
+  await settle();
+  expect(src(host.querySelector('.ib-co-face'))).toBe(TOT_ART.detective);
+});
+
+test.skipIf(!hasDom)("leaving a chat while its picker is open does not consume the next sidebar click", async () => {
+  const { CoordinatorTitle } = await import('./CoordinatorPresence');
+  const { CoordinatorNavEntries } = await import('./CoordinatorParts');
+  const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
+  const client = new QueryClient();
+  store.setCoordinatorsForTest(true, [record()]);
+  const thread = { thread_id: CHAT, messages: [] } as unknown as Parameters<typeof CoordinatorTitle>[0]['thread'];
+  const host = await render(<CoordinatorTitle coordinator={record()} thread={thread} />);
+  await act(async () => totPick.openTotPicker(CHAT, 'head', null, false));
+  await until(() => radios().length);
+  expect(radios()).toHaveLength(12);
+  let opened = false;
+  await act(async () => root!.render(
+    <QueryClientProvider client={client}>
+      <CoordinatorNavEntries live={[record()]} current={null} wrap={() => () => { opened = true; }} />
+    </QueryClientProvider>
+  ));
+  expect(radios()).toHaveLength(0);
+  const entry = host.querySelector<HTMLButtonElement>('[data-coordinator-nav]')!;
+  await act(async () => entry.click());
+  const firstClick = opened;
+  if (!opened) await act(async () => entry.click());
+  expect(opened).toBe(true);
+  expect(firstClick).toBe(true);
+});
+
+test.skipIf(!hasDom)("a cancelled long press on a tablet header does not swallow the next tap on a Tot", async () => {
+  const { CoordinatorTitle } = await import('./CoordinatorPresence');
+  const { HOLD_MS } = await import('../holdPress');
+  const kept = record({ tot: 'artist' });
+  const asked = owner(kept);
+  store.setCoordinatorsForTest(true, [kept]);
+  const thread = { thread_id: CHAT, messages: [] } as unknown as Parameters<typeof CoordinatorTitle>[0]['thread'];
+  const host = await render(<CoordinatorTitle coordinator={kept} thread={thread} />);
+  const header = host.querySelector('[data-co-head]')!;
+  const touch = (target: Element, type: string) => act(async () => {
+    target.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'touch', button: 0 }));
+  });
+  await touch(header, 'pointerdown');
+  await act(() => new Promise((resolve) => setTimeout(resolve, HOLD_MS + 50)));
+  await until(() => radios().length);
+  await touch(header, 'pointercancel');
+  const choice = radios().find((el) => el.dataset.tot === 'detective')!;
+  const tap = async () => {
+    await touch(choice, 'pointerdown');
+    await touch(choice, 'pointerup');
+    await touch(choice, 'click');
+    await settle();
+  };
+  await tap();
+  const firstTap = asked.length;
+  if (!firstTap) await tap();
+  expect(asked.map((a) => a.tot)).toEqual(['detective']);
+  expect(firstTap).toBe(1);
+});
+
+test.skipIf(!hasDom)("a Tot saved, and the read its change brings, work out no coordinator's thread lines again", async () => {
+  const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
+  const { putList } = await import('../data/queries/list');
+  const { useCoordinatorLines } = await import('./useCoordinatorLines');
+  let reads = 0;
+  const row = (id: string) =>
+    Object.defineProperty(
+      { thread_name: id, subject: id, section: 'quiet', created_at: at, last_at: at, resolved_at: null, participants: [], sent: null, waiting_since: null, project: { id: 'prj_harbor', name: 'harbor' }, project_id: 'prj_harbor', author: { kind: 'agent', host: 'codex', session: 'ses_w' }, questions: { open: 0, prompt: null } },
+      'thread_id',
+      { enumerable: true, get: () => (reads++, id) },
+    );
+  const desks = (tot?: CoordinatorTot) =>
+    Array.from({ length: 5 }, (_, i) => record({ id: `coo_${i}`, thread_id: `msg_chat_${i}`, name: `Desk ${i}`, managed: [{ thread_id: `msg_w${i}`, how: 'started', from_message_id: null, added_at: at }], ...(i === 0 && tot ? { tot } : {}) }));
+  const client = new QueryClient();
+  putList(client, { sections: [{ id: 'quiet', threads: Array.from({ length: 20 }, (_, i) => row(`msg_w${i}`)) }], machines: [] } as unknown as Parameters<typeof putList>[1]);
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) =>
+    Response.json({ serverSession: 's', ...(init?.method === 'POST' ? { ok: true, coordinator: desks('artist')[0] } : { coordinators: desks('artist') }) })) as unknown as typeof fetch;
+  store.setCoordinatorsForTest(true, desks());
+  const Desk = ({ chat }: { chat: string }) => {
+    const c = store.coordinatorOfChat(store.useCoordinators(), chat)!;
+    return <i data-tot={c.tot ?? ''} data-lines={useCoordinatorLines(c).lines.length} />;
+  };
+  const host = await render(<QueryClientProvider client={client}>{desks().map((c) => <Desk key={c.id} chat={c.thread_id} />)}</QueryClientProvider>);
+  expect([...host.querySelectorAll('i')].map((el) => (el as HTMLElement).dataset.lines)).toEqual(['1', '1', '1', '1', '1']);
+  expect(reads).toBeGreaterThan(0);
+  reads = 0;
+  await act(async () => void (await store.coordinatorWrites.tot('coo_0', 'artist')));
+  await act(async () => store.readCoordinators());
+  expect(host.querySelector<HTMLElement>('i')!.dataset.tot).toBe('artist');
+  expect(reads).toBe(0);
+});
