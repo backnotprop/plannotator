@@ -3,6 +3,9 @@ import { createPortal } from 'react-dom';
 import type { Edge, PaneNode } from '@plannotator/vendor-pierre-layouts';
 import type { HeldThread } from '../data/apply/record';
 import { useHeldThread } from '../data/queries/thread';
+import { canToggleRead } from '../markRead';
+import { drawnSection } from '../held';
+import { PaneCanMarkRead } from './paneReadMenu';
 import { announce } from './paneDrag';
 import { placementKey, roomShrankToast } from './beside';
 import { ThreadSlot } from '../thread/ThreadSlot';
@@ -11,7 +14,7 @@ import FreeLayout from './FreeLayout';
 import * as L from './layoutModel';
 import { drawnTree, fits, hiddenForRoom, neighbor } from './layoutRoom';
 import { measureRoom, paneRects, usePaneDrop } from './paneDrop';
-import { landAfterPaneClose, liveHost, quietDigest, quietHost, sameDigest, withPaneClose, type ThreadPanesHost } from './paneHosts';
+import { activeDigest, landAfterPaneClose, liveHost, quietDigest, quietHost, sameDigest, withPaneClose, type ThreadPanesHost } from './paneHosts';
 import { createPaneKeeper, PaneDock, PaneKeeperContext } from './paneKeeper';
 import { PaneMenuContext, type PaneMenu } from './PaneMenu';
 import type { WindowPanes } from './useRoutePanes';
@@ -125,7 +128,7 @@ function PrimarySlot({ id, active, host, held }: Pick<ThreadPanesProps, 'host' |
   const ref = useRef(own);
   ref.current = own;
   if (!id) return null;
-  return <PaneBody paneId={MAIN_PANE} threadId={id} active={active} shown={active} held={held} hostRef={ref} digest={active ? null : quietDigest(own, MAIN_PANE, id)} />;
+  return <PaneBody paneId={MAIN_PANE} threadId={id} active={active} shown={active} held={held} hostRef={ref} />;
 }
 
 /**
@@ -253,7 +256,7 @@ function PaneSlot({ paneId }: { paneId: L.PaneId }) {
   if (thread === null) return null;
   return (
     <PaneMenuContext.Provider value={multi ? menu : null}>
-      <PaneBody paneId={paneId} threadId={thread} active={active} shown={!hidden.has(paneId)} held={held} hostRef={ref} digest={active ? null : quietDigest(own, paneId, thread)} />
+      <PaneBody paneId={paneId} threadId={thread} active={active} shown={!hidden.has(paneId)} held={held} hostRef={ref} />
     </PaneMenuContext.Provider>
   );
 }
@@ -267,19 +270,37 @@ interface PaneBodyProps {
   /** The active pane's thread as App holds it; any other pane reads its own. */
   held: HeldThread | null;
   hostRef: RefObject<ThreadSlotHost>;
-  /** What the pane draws from the window when it is not the active one (null: it is). */
-  digest: readonly unknown[] | null;
 }
 
-/** A pane's slot, the same component whether it is the active pane or not, so it never mounts again when that changes. */
-const PaneBody = memo(
-  function PaneBody({ paneId, threadId, active, shown, held, hostRef }: PaneBodyProps) {
+// A draft can move a looked-at row out of Quiet. Only the More menu needs that
+// change inside the pane. Other draft changes arrive directly via draftSignal.
+function PaneBody(props: PaneBodyProps) {
+  const { active, paneId, threadId, hostRef } = props;
+  const host = hostRef.current;
+  const row = host.openThreadRow;
+  const mark = row && canToggleRead(row, drawnSection(host.shown, threadId));
+  const digest = active ? activeDigest(host, paneId, threadId) : quietDigest(host, paneId, threadId);
+  return (
+    <PaneCanMarkRead.Provider value={mark}>
+      <PaneContents {...props} digest={digest} agents={host.threadAgentContext} />
+    </PaneCanMarkRead.Provider>
+  );
+}
+
+const PaneContents = memo(
+  function PaneContents({ paneId, threadId, active, shown, held, hostRef }: PaneBodyProps & { digest: readonly unknown[]; agents: ThreadSlotHost['threadAgentContext'] }) {
     const live = useMemo(() => liveHost(hostRef), [hostRef]);
     // A pane that is not the active one showed its thread already: what the cache holds stays drawn while it re-reads.
     const own = useHeldThread(active ? null : threadId, true);
-    return <ThreadSlot paneId={paneId} threadId={threadId} active={active} shown={shown} held={active ? held : own} host={active ? hostRef.current! : live} />;
+    return <ThreadSlot paneId={paneId} threadId={threadId} active={active} shown={shown} held={active ? held : own} host={live} />;
   },
-  (a, b) => !a.active && !b.active && a.paneId === b.paneId && a.threadId === b.threadId && a.shown === b.shown && !!a.digest && !!b.digest && sameDigest(a.digest, b.digest),
+  (a, b) => {
+    if (a.active !== b.active || a.paneId !== b.paneId || a.threadId !== b.threadId || a.shown !== b.shown) return false;
+    // Leave normal active-window renders alone. Across a draft patch the context
+    // changes but its source list, the held thread and the pane inputs stay put.
+    if (b.active && (a.held !== b.held || a.agents === b.agents || !b.agents?.source)) return false;
+    return sameDigest(a.digest, b.digest);
+  },
 );
 
 const EDGES: readonly Edge[] = ['left', 'right', 'top', 'bottom'];
