@@ -1,11 +1,17 @@
 import type { ReactNode } from 'react';
 import { Comment16, Pierre } from '@plannotator/ui/components/space/pierre';
 import { StepGlyph } from '@plannotator/ui/components/inbox-thread/StepsMarks';
+import { agentRunWords } from '../agents/AgentPlace';
 import { STEP_STATUS_WORDS } from '../steps/model';
+import type { CoordinatorLine } from './useCoordinatorLines';
 import type { useRowSteps } from './coordinatorStepChanges';
 
-export function OpenThread({ onOpen }: { onOpen: () => void }) {
-  return <button type="button" className="ib-co-open-thread" onClick={onOpen}><Pierre icon={Comment16} />Open thread</button>;
+export function OpenThread({ line, onOpen }: { line: CoordinatorLine; onOpen: () => void }) {
+  const where = agentRunWords({ agent: line.thread.agent, machine: line.machine });
+  return <>
+    <button type="button" className="ib-co-open-thread" onClick={onOpen}><Pierre icon={Comment16} />Open thread</button>
+    {where && <span className="ib-co-runs" title={where} dir="auto">{where}</span>}
+  </>;
 }
 
 export function CoordinatorPeek({
@@ -30,7 +36,7 @@ export function CoordinatorPeek({
           {steps.map((step, i) => (
             <li key={`${i}-${step.step}`} className="ib-co-pk" data-co-step={step.status}>
               <span className="ib-co-pk-gl">
-                <StepGlyph status={step.status} />
+                <StepGlyph status={step.status} size={11} />
               </span>
               <span className="ib-co-pk-t" dir="auto">
                 {step.step}

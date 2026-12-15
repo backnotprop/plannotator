@@ -357,7 +357,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     const machine = startPick?.machine ?? targetOn;
     await Promise.all([loadHere(), machine ? there.readOne(machine) : null]);
   };
-  const voice = useVoiceSession();
+  const voice = useVoiceSession(true, undefined, undefined, 'compose');
   const onlyProjects = pulls?.projects ?? (linkOnly && linkOnly.projects.length > 0 ? linkOnly.projects : null);
   // A link's PR in no project: nowhere is wrong, and a new scratch folder is the default where launching can.
   const linkScratch = !!linkOnly && linkOnly.projects.length === 0;
