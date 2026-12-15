@@ -4,15 +4,17 @@
  * background), and the thread the coordinator just pointed at (a brief fill that fades, the list's own
  * `ib-rws-flash` fill; reduced motion: a plain brief background step). One small store, no imports.
  */
-import { useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 
 interface FocusState {
   hovered: string | null;
+  /** The ask under the pointer or focus in the Asks list, with the threads it links (`ask --thread`). */
+  ask: { key: string; threads: readonly string[] } | null;
   /** The pointed thread and its run (`a`/`b` alternate, so a second point while one still fades starts it again). */
   pointed: { thread: string; run: 'a' | 'b' } | null;
 }
 
-let state: FocusState = { hovered: null, pointed: null };
+let state: FocusState = { hovered: null, ask: null, pointed: null };
 const listeners = new Set<() => void>();
 const set = (next: Partial<FocusState>) => {
   state = { ...state, ...next };
@@ -35,6 +37,12 @@ export const coordinatorFocus = {
   leave(thread: string) {
     if (state.hovered === thread) set({ hovered: null });
   },
+  hoverAsk(key: string, threads: readonly string[]) {
+    if (state.ask?.key !== key) set({ ask: { key, threads } });
+  },
+  leaveAsk(key: string) {
+    if (state.ask?.key === key) set({ ask: null });
+  },
   point(thread: string) {
     set({ pointed: { thread, run: state.pointed?.run === 'a' ? 'b' : 'a' } });
   },
@@ -48,6 +56,28 @@ export function useCoordinatorMarks(thread: string): { 'data-co-hover'?: ''; 'da
   const hovered = useSyncExternalStore(subscribe, () => state.hovered === thread, () => false);
   const pointed = useSyncExternalStore(subscribe, () => (state.pointed?.thread === thread ? state.pointed.run : null), () => null);
   return { ...(hovered ? { 'data-co-hover': '' as const } : {}), ...(pointed ? { 'data-co-point': pointed } : {}) };
+}
+
+/** True while the ask under the pointer or focus links this thread. */
+export const useLinkedByAsk = (thread: string) => useSyncExternalStore(subscribe, () => state.ask?.threads.includes(thread) === true, () => false);
+/** True while the hovered thread is one of this ask's threads. */
+export const useLinkedToThread = (threads: readonly string[]) => useSyncExternalStore(subscribe, () => state.hovered !== null && threads.includes(state.hovered), () => false);
+
+/**
+ * Marks `root` while one side's hovered item links rows on the other, so CSS dims the rest: `data-co-ask-links` while
+ * an ask with threads is hovered, `data-co-thread-links` while a thread one of `asks` names is. An attribute, not a
+ * render: the lists stay as drawn however many rows they hold.
+ */
+export function useLinkingMarks(root: React.RefObject<HTMLElement | null>, asks: readonly { threads?: readonly string[] }[]) {
+  useEffect(() => {
+    const linked = new Set(asks.flatMap((a) => a.threads ?? []));
+    const mark = () => {
+      root.current?.toggleAttribute('data-co-ask-links', (state.ask?.threads.length ?? 0) > 0);
+      root.current?.toggleAttribute('data-co-thread-links', state.hovered !== null && linked.has(state.hovered));
+    };
+    mark();
+    return subscribe(mark);
+  }, [root, asks]);
 }
 
 /** Pointer and focus handlers that link a thread both ways. */

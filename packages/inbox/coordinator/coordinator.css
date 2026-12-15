@@ -71,6 +71,21 @@
   .ib-co-asks .ib-co-fold { min-height: 44px; padding-block: 12px 4px; }
 }
 
+/* Asks and threads linked (the person, 2026-12-14, option C): a worker's count of the person's asks; under the pointer
+   or focus, one side lights what it links on the other and the rest of that side steps back. */
+.ib-co-askn {
+  flex: none; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center;
+  font-size: var(--ib-fs-11-5, 11.5px); font-variant-numeric: tabular-nums; color: var(--muted-foreground); background: var(--co-step, var(--muted));
+}
+.ib-co-askrow > .ib-co-agent .ib-mk { transform: scale(0.82); }
+:is(.ib-co-row, .ib-co-askrow)[data-co-linked] { background: color-mix(in oklch, var(--primary) 9%, transparent); }
+.ib-co-row:is(:hover, [data-co-hover]) .ib-co-askn { color: var(--primary-foreground); background: var(--primary); }
+.ib-co-side[data-co-thread-links] .ib-co-askrow:not([data-co-linked]),
+.ib-co-side[data-co-ask-links] .ib-co-li:not(:has(> .ib-co-row[data-co-linked])) { opacity: 0.45; }
+@media (prefers-reduced-motion: no-preference) {
+  .ib-co-askrow, .ib-co-li { transition: opacity 120ms ease-out; }
+}
+
 /* During an ask jump, highlight the person's words inside the message, leaving the header quiet. */
 .pn-inbox [data-co-chat]:has(+ .ib-co-dock [data-co-ask][data-selected]) [data-message-article].ib-q-target {
   box-shadow: none; outline: 0;

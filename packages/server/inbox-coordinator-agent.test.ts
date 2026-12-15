@@ -371,6 +371,19 @@ describe("coordinator asks", () => {
     unsubscribe();
   });
 
+  test("a request names the held threads working on it: replaced on each write, kept across a restart, only threads it holds", async () => {
+    const { call, coordinators, dir, id } = setup();
+    expect((await call({ ...create, threads: ["msg_led"] }))!.status).toBe(200);
+    // Linking alone keeps the state; the list given replaces the last.
+    expect((await call({ verb: "ask", key: "mac", threads: ["msg_fern", "msg_led", "msg_fern"] }))!.json.json).toMatchObject({ state: "open", threads: ["msg_fern", "msg_led"] });
+    expect((await call({ verb: "ask", key: "mac", state: "complete" }))!.json.json).toMatchObject({ state: "complete", threads: ["msg_fern", "msg_led"] });
+    expect(await call({ verb: "ask", key: "mac", threads: ["msg_other"] })).toMatchObject({ status: 409, json: { code: "thread_not_managed" } });
+    for (const threads of [[], "msg_led", ["two words"]]) expect((await call({ verb: "ask", key: "mac", threads }))!.status).toBe(422);
+    expect((await call({ verb: "asks" }))!.json.text).toBe("mac  complete  msg_chat  Test on a Mac  msg_fern msg_led");
+    expect(createInboxCoordinators(dir).get(id)!.asks).toEqual([{ key: "mac", name: "Test on a Mac", message_id: "msg_chat", state: "complete", threads: ["msg_fern", "msg_led"] }]);
+    expect(coordinators.get(id)!.asks![0]!.threads).toEqual(["msg_fern", "msg_led"]);
+  });
+
   test("a request must link to the person's message in this chat and keep its source", async () => {
     const person = THREADS.msg_chat!.messages[0]!;
     const { call, coordinators, id } = setup({ chat: thread("msg_chat", "Chat", [
