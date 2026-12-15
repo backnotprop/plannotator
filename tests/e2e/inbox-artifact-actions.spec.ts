@@ -6,7 +6,8 @@
  * What regresses if this fails:
  * - a person's real click on `data-pn-action`, a real submit of `<form data-pn-action>`, a click on a label, Enter on
  *   a control, or a `<select>` changed from the keyboard no longer reaches the thread, or one gesture sends twice;
- *   a burst is not one row; a password field is sent;
+ *   a burst is not one row; a password field is sent; a tap whose release the page already sent from sends again
+ *   with its click; a right or middle click's release sends;
  * - something a script does gets out as the person: a timer's `plannotator.send`, a script's `.click()`, a
  *   `requestSubmit()` with no press, an action posted on the window, or the person's typing after the page took
  *   focus with its own focus();
@@ -72,6 +73,24 @@ const KEY_PAGE = [
   "document.addEventListener('keydown', function (e) { if (e.key.length === 1 && window.plannotator) document.getElementById('out').textContent += plannotator.send('key', e.key) ? 'Y' : 'N'; });",
   '</script>',
 ].join('\n');
+
+// A page whose button #b submits its form from its own pointerup handler (a page acting on the person's release),
+// two plain buttons, and a range whose change it sends.
+const RELEASE_PAGE = [
+  '<p id="out">script tried: -</p>',
+  '<form id="f" data-pn-action="released"><input name="a" value="1"></form>',
+  '<button id="b" data-pn-action="tap" style="width:160px;height:60px">Tap</button>',
+  '<button id="c" data-pn-action="c" style="width:160px;height:60px">C</button>',
+  '<button id="d" data-pn-action="d" style="width:160px;height:60px">D</button>',
+  '<input id="r" type="range" min="0" max="100" value="10" aria-label="Level" style="width:300px">',
+  '<script>',
+  "document.getElementById('b').addEventListener('pointerup', function () { document.getElementById('f').requestSubmit(); });",
+  "document.getElementById('r').addEventListener('change', function (e) { plannotator.send('range', e.target.value); });",
+  '</script>',
+].join('\n');
+
+/** The actions the agent was handed, in order. */
+const sentActions = async (world: World) => (await agentLines(world)).map((line) => /^- "([^"]*)"/.exec(line)?.[1]);
 
 async function startWorld(views: boolean, html: string | string[] = PAGE) {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
@@ -296,6 +315,65 @@ test("a Tab into one page never makes another page's focus() the person's, nor t
     await page.keyboard.type('zz');
     await expect(b.locator('#out')).toHaveText('script tried: -YNNNN');
     expect((await agentLines(world)).filter((line) => line.startsWith('- "key"'))).toEqual(['- "key" "" "x"']);
+  } finally {
+    await context.close();
+    await world.close();
+  }
+});
+
+test('a tap whose release the page already sent from is one action; a second tap, taps on two buttons and a key each count', async ({ browser, browserName }) => {
+  const world = await startWorld(true, RELEASE_PAGE);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  try {
+    const page = await context.newPage();
+    await page.goto(`${world.url}#thread=${world.sent.thread_id}`);
+    const frame = await pageFrame(page, world.sent.message_id as string);
+    // Each tap on #b: its release submits the form (one action); the click that follows the tap is that same gesture.
+    await frame.locator('#b').tap();
+    await page.waitForTimeout(400);
+    await frame.locator('#b').tap();
+    // Two buttons tapped one right after the other: two actions.
+    await frame.locator('#c').tap();
+    await frame.locator('#d').tap();
+    // A click made by the keyboard after a tap's spent release: its own action.
+    await frame.locator('#b').focus();
+    await page.keyboard.press(' ');
+    const expected = ['released', 'released', 'c', 'd', 'tap'];
+    if (browserName === 'chromium') {
+      // A range dragged by touch still sends (Playwright has no touch drag; Chromium's own input does).
+      const box = (await frame.locator('#r').boundingBox())!;
+      const y = box.y + box.height / 2;
+      const cdp = await context.newCDPSession(page);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + 10, y }] });
+      for (const x of [60, 120, 180, 240]) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: box.x + x, y }] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      expected.push('range');
+    }
+    await expect.poll(() => sentActions(world), { timeout: 15_000 }).toEqual(expected);
+  } finally {
+    await context.close();
+    await world.close();
+  }
+});
+
+test("only the main button's release counts: a right or middle click sends nothing, a left click and a range's drag do", async ({ browser }) => {
+  const world = await startWorld(true, RELEASE_PAGE);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  try {
+    const page = await context.newPage();
+    await page.goto(`${world.url}#thread=${world.sent.thread_id}`);
+    const frame = await pageFrame(page, world.sent.message_id as string);
+    await frame.locator('#b').click({ button: 'right' });
+    await frame.locator('#b').click({ button: 'middle' });
+    // The left click: its release submits the form; the click in the same task shares that press.
+    await frame.locator('#b').click();
+    const box = (await frame.locator('#r').boundingBox())!;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + 10, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 240, y, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(() => sentActions(world), { timeout: 15_000 }).toEqual(['released', 'range']);
   } finally {
     await context.close();
     await world.close();

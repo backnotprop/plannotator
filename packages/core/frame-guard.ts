@@ -12,7 +12,7 @@
  * - Every built-in it uses later is read now, before a page script can replace it.
  *
  * Actions (`actions` true: only when the host asked for them for this load):
- * - A person's press is a trusted click, key press (not auto-repeat) or pointer release, or a trusted change of a `<select>`, while the
+ * - A person's press is a trusted click, key press (not auto-repeat) or main-button pointer release, or a trusted change of a `<select>`, while the
  *   frame has the person's own focus: a real pointer press in it, or focus that came in with their Tab in the host
  *   (the host says when they pressed it, on the port; a key pressed as focus comes in waits in the frame for that
  *   word, at most TAB_MS, and is sent with it or dropped). Focus the page took with its own focus() never counts. A press lasts for the task it was
@@ -258,6 +258,12 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions) {
     };
     var happening = null;
     var press = null;
+    var buttonOf = getterOf(MouseEvent.prototype, 'button');
+    var pointerIdGet = getterOf(typeof PointerEvent === 'function' ? PointerEvent.prototype : null, 'pointerId');
+    var pointerIdOf = function(e) { try { return pointerIdGet(e); } catch (ex) { return undefined; } };
+    // The last main-button release's press and pointer: a tap's click comes in a later task than its release.
+    var release = null;
+    var releaseId;
     var startPress = function() {
       var p = objectOf(null);
       p.spent = false;
@@ -279,7 +285,12 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions) {
         return;
       }
       if (!mine || press) return;
-      if (type === 'click') startPress();
+      if (type === 'click') {
+        // The click of a release whose press was spent (the page sent from its pointerup) is that same gesture.
+        var after = release;
+        release = null;
+        if (!(after && after.spent && pointerIdOf(e) === releaseId)) startPress();
+      }
       else if (type === 'change') {
         var t = targetOf(e);
         if (t && nodeTypeOf(t) === 1 && tagOf(t) === 'SELECT') startPress();
@@ -287,8 +298,13 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions) {
     };
     // A trusted change is not proof on its own (a page's click() on a checkbox makes one, and can switch the input's
     // type first), so a change counts only inside a press: a key's, a click's, or the person's own pointer release in
-    // the frame, which a range's drag ends with.
-    listen(window, 'pointerup', function(e) { if (e.isTrusted && mine && !press) startPress(); }, true);
+    // the frame, which a range's drag ends with. Only the main button's: a right or middle click sends nothing.
+    listen(window, 'pointerup', function(e) {
+      if (!e.isTrusted || !mine || buttonOf(e) !== 0) return;
+      if (!press) startPress();
+      release = press;
+      releaseId = pointerIdOf(e);
+    }, true);
     listen(window, 'click', watch, true);
     listen(window, 'keydown', watch, true);
     listen(window, 'submit', watch, true);
