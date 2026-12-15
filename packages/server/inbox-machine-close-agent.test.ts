@@ -26,7 +26,7 @@ afterEach(() => {
 });
 
 /** This Inbox linked to a computer whose door answers `agent-close` with `answer` (null: an older one, no such route). */
-async function linked(answer: { status: number; body: unknown } | null) {
+async function linked(answer: { status: number; body: unknown } | null, look: unknown = null) {
   const door = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -36,6 +36,7 @@ async function linked(answer: { status: number; body: unknown } | null) {
       if (route === "health") return Response.json({ ok: true, inbox_id: FAR, machine_links: 1, version: "0.28.70" });
       if (route === "threads") return Response.json({ cursor: 1, sections: [], projects: [], marks: [] });
       if (route === "events") return new Response(new ReadableStream<Uint8Array>({ start: (c) => c.enqueue(new TextEncoder().encode(`event: hello\ndata: {"cursor":1}\n\n`)) }), { headers: { "Content-Type": "text/event-stream" } });
+      if (route === "agent-look" && look) return Response.json(look);
       if (route === "agent-close" && answer) return Response.json(answer.body, { status: answer.status });
       return Response.json({ error: "Unknown route.", code: "device_route_not_found" }, { status: 404 });
     },
@@ -69,6 +70,14 @@ test("its refusal keeps its code, named as that computer's; its close is its own
   expect(await (await linked({ status: 400, body: { error: "Its agent is in the middle of a turn.", code: "agent_working" } })).close()).toEqual(["agent_working", true]);
   expect(await (await linked({ status: 200, body: { closed: true, left: "shell", runs_in: { in: "rex", app: "a\nb" }, extra: 1 } })).close()).toEqual({ closed: true, left: "shell", runs_in: { in: "rex" } });
   expect(await (await linked({ status: 200, body: { ok: true } })).close()).toEqual(["close_failed", true]);
+});
+
+test("its word on one agent: past its list's cap, where it runs and what it owes there; an older one says so", async () => {
+  const thread = "msg_01K00000000000000000000000";
+  const agent = { id: "a1", session: "ses-1", host: "codex", state: "idle", live: true, runs_in: { in: "rex" } };
+  const { machines } = await linked(null, { agent, owes: { id: thread, name: "Docs", waits: true } });
+  expect(await machines.lookAtAgent(FAR, ["ses-1"])).toMatchObject({ agent: { session: "ses-1", runs_in: { in: "rex" } }, owes: { id: thread, name: "Docs", waits: true } });
+  expect(await (await linked(null)).machines.lookAtAgent(FAR, ["ses-1"])).toBe("older");
 });
 
 test("away: refused at once, never held for later", async () => {

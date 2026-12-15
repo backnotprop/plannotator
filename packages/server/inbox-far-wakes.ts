@@ -197,6 +197,8 @@ export function createInboxFarWakes(options: { dataDir: string; now?: () => Date
   };
 
   /** What waits for `session`, oldest first. */
+  /** The linked computers whose threads woke `session`, as far back as the file keeps them. */
+  const machinesOf = (session: string): string[] => [...new Set([...wakes.values()].filter((w) => w.session === session).map((w) => w.machine))];
   const pendingFor = (session: string): FarWake[] =>
     [...wakes.values()].filter((w) => w.session === session && !w.delivered_at).sort((a, b) => a.received_at.localeCompare(b.received_at));
 
@@ -238,6 +240,7 @@ export function createInboxFarWakes(options: { dataDir: string; now?: () => Date
   return {
     receive,
     pendingFor,
+    machinesOf,
     delivered,
     placeOf,
     find,

@@ -33,14 +33,16 @@ function world(w: World = {}) {
   const did: string[] = [];
   const agent = w.who === null ? null : ({ session: SES, host: "claude-code", live: true, state: "idle", ...w.who } as unknown as InboxAgent);
   const deps: InboxAgentCloseDeps = {
-    agent: () => agent,
+    agents: () => (agent ? [agent] : []),
     runsIn: () => (w.runs === undefined ? { in: "terminal", app: "ghostty" } : w.runs),
     launched: () => null,
     busy: () => false,
     stop: async () => void did.push("stop"),
     said: () => w.place ?? null,
     pending: () => false,
-    otherWork: () => null,
+    coordinates: () => false,
+    owes: () => null,
+    owesElsewhere: async () => null,
     rex: {
       paneNow: async () => (w.pane && w.pane !== "gone" ? { ...w.pane, session: REX_SESSION } : (w.pane ?? null)),
       closePane: async (place) => (did.push(`rex close ${place.session} ${place.block}`), "closed"),
@@ -75,7 +77,10 @@ describe("never closed", () => {
     ["waiting on the person", "agent_waits_on_person", { who: { state: "waiting" } as Partial<InboxAgent> }],
     ["at a prompt in its terminal", "agent_waits_on_person", { who: { status_mark: { state: "blocked", where: "terminal" } } as Partial<InboxAgent> }],
     ["a message on its way to it", "message_waiting", { pending: () => true }],
-    ["unfinished work in another thread", "agent_has_other_work", { otherWork: () => ({ id: "msg_other", name: "Docs" }) }],
+    ["unfinished work in another thread", "agent_has_other_work", { owes: () => ({ id: "msg_other", name: "Docs", waits: false }) }],
+    ["it waits on the person in another thread (a snoozed question reads idle)", "agent_waits_on_person", { owes: () => ({ id: "msg_other", name: "Docs", waits: true }) }],
+    ["unfinished work in a thread on a linked computer", "agent_has_other_work", { owesElsewhere: async () => ({ id: "msg_far", name: "Docs", waits: false }) }],
+    ["a coordinator's own session", "own_session", { coordinates: () => true }],
     ["its pane is in front of the person", "person_is_there", { ...inRex, pane: { ...idle, inFront: true } }],
     ["Rex says its program works", "agent_working", { ...inRex, pane: { ...idle, status: "working" } }],
     ["Herdr says it waits at a prompt", "agent_waits_on_person", { runs: { in: "herdr" }, place: { kind: "herdr", pane: "w1:p1" }, pane: { ...idle, status: "blocked" } }],
@@ -105,26 +110,38 @@ describe("never closed", () => {
 });
 
 describe("closed", () => {
-  test("a pane or terminal the person opened: only the agent's process ends, and the shell stays", async () => {
-    for (const w of [world({ ...inRex, pane: idle }), world({ runs: { in: "herdr" }, place: { kind: "herdr", pane: "w1:p1" }, pane: idle }), world()]) {
+  const inHerdr = { runs: { in: "herdr" as const }, place: { kind: "herdr" as const, pane: "w1:p1" } };
+
+  test("a Rex or Herdr pane the person opened goes with its shell; a plain terminal keeps its shell", async () => {
+    for (const pane of [idle, { ...idle, pids: [101], root: 101 }]) {
+      const rex = world({ ...inRex, pane });
+      expect(await rex.closer.close(SES)).toMatchObject({ closed: true, left: "nothing" });
+      expect(rex.did).toEqual([`rex close ${REX_SESSION} ${BLOCK}`]);
+      const herdr = world({ ...inHerdr, pane });
+      expect(await herdr.closer.close(SES)).toMatchObject({ closed: true, left: "nothing" });
+      expect(herdr.did).toEqual(["herdr close w1:p1"]);
+    }
+    const terminal = world();
+    expect(await terminal.closer.close(SES)).toMatchObject({ closed: true, left: "shell" });
+    expect(terminal.did).toEqual(["end 101"]);
+  });
+
+  test("another agent in the same pane is never ended with it: the pane stays, and only the finished agent ends", async () => {
+    const shared = async () => `${LISTING}\n  102 100 codex`;
+    for (const at of [inRex, inHerdr]) {
+      const w = world({ ...at, pane: idle, listing: shared });
       expect(await w.closer.close(SES)).toMatchObject({ closed: true, left: "shell" });
       expect(w.did).toEqual(["end 101"]);
     }
-  });
-
-  test("a pane whose own program is the agent holds nothing else: its app closes it", async () => {
-    const rex = world({ ...inRex, pane: { ...idle, pids: [101], root: 101 } });
-    expect(await rex.closer.close(SES)).toMatchObject({ closed: true, left: "nothing" });
-    expect(rex.did).toEqual([`rex close ${REX_SESSION} ${BLOCK}`]);
-    const herdr = world({ runs: { in: "herdr" }, place: { kind: "herdr", pane: "w1:p1" }, pane: { ...idle, pids: [101], root: 101 } });
-    await herdr.closer.close(SES);
-    expect(herdr.did).toEqual(["herdr close w1:p1"]);
+    // One the finished agent itself started is part of it.
+    const child = world({ ...inRex, pane: idle, listing: async () => `${LISTING}\n  102 101 codex exec review` });
+    expect(await child.closer.close(SES)).toMatchObject({ left: "nothing" });
   });
 
   test("Codex in a pane says nothing of its turns: Rex's word that it rests is enough", async () => {
     const listing = async () => "  100   1 -zsh\n  101 100 codex";
     const w = world({ ...inRex, who: { host: "codex" }, busy: () => null, pane: idle, listing });
-    expect(await w.closer.close(SES)).toMatchObject({ closed: true, left: "shell" });
+    expect(await w.closer.close(SES)).toMatchObject({ closed: true, left: "nothing" });
     expect(await refusal(world({ ...inRex, who: { host: "codex" }, busy: () => null, pane: { ...idle, status: null }, listing }))).toBe("turn_unknown");
   });
 
@@ -149,17 +166,73 @@ describe("closed", () => {
   test("an agent the Inbox started goes by its own Stop; one the person has open with `attach` and types in does not", async () => {
     const launched = () => ({ in: "background" as const, block: null, ref: "a1b2c3d4" });
     const attached = `${LISTING}\n  600   1 claude attach a1b2c3d4`;
+    // Picked from Claude Code's own list, no session is on that terminal's command line.
+    const picked = `${LISTING}\n  601   1 claude agents`;
+    expect(await refusal(world({ runs: { in: "background" }, launched, listing: async () => picked, typedAt: async (pid) => (pid === 601 ? NOW : null) }))).toBe("person_is_there");
     const typing = world({ runs: { in: "background" }, launched, listing: async () => attached, typedAt: async (pid) => (pid === 600 ? NOW : null) });
     expect(await refusal(typing)).toBe("person_is_there");
-    const w = world({ runs: { in: "background" }, launched });
+    const w = world({ runs: { in: "background" }, launched, typedMsAgo: null });
     expect(await w.closer.close(SES)).toMatchObject({ closed: true, left: "nothing", restarts: true });
     expect(w.did).toEqual(["stop"]);
+    // Resumed in a terminal hours ago: the process there ends too, and its shell stays.
+    const resumed = world({ runs: { in: "background" }, launched });
+    expect(await resumed.closer.close(SES)).toMatchObject({ closed: true, left: "shell" });
+    expect(resumed.did).toEqual(["stop", "end 101"]);
+    const inPane = world({ ...inRex, runs: { in: "background" }, launched, pane: idle });
+    expect(await inPane.closer.close(SES)).toMatchObject({ closed: true, left: "nothing" });
+    expect(inPane.did).toEqual(["stop", `rex close ${REX_SESSION} ${BLOCK}`]);
+    // Its connection says a terminal, and no process of it is found: nobody can tell whether the person types there.
+    expect(await refusal(world({ runs: { in: "background" }, launched, place: { kind: "terminal", app: "ghostty" }, listing: async () => "  1 1 init" }))).toBe("close_unsure");
   });
 
-  test("an agent the Inbox started in Rex that the person resumed in a pane of their own: that pane's shell stays", async () => {
+  test("an agent the Inbox started in Rex that the person resumed in a pane of their own: that pane closes, never by the tab's Stop", async () => {
     const w = world({ ...inRex, pane: idle, launched: () => ({ in: "rex", block: "block:01a1eb88-f030-7eb1-9448-000000000000", ref: null }) });
-    expect(await w.closer.close(SES)).toMatchObject({ left: "shell" });
+    expect(await w.closer.close(SES)).toMatchObject({ left: "nothing" });
+    expect(w.did).toEqual([`rex close ${REX_SESSION} ${BLOCK}`]);
+  });
+
+  test("started in Rex, then resumed by the person in another terminal, or its tab gone: that process is checked and ended, never the tab's Stop", async () => {
+    const launched = () => ({ in: "rex" as const, block: BLOCK, ref: null });
+    const elsewhere: World[] = [
+      { runs: { in: "terminal", app: "ghostty" }, place: { kind: "terminal", app: "ghostty" }, pane: idle, launched },
+      { runs: { in: "rex" }, place: null, pane: "gone", launched },
+    ];
+    for (const one of elsewhere) {
+      expect(await refusal(world({ ...one, typedMsAgo: 5_000 }))).toBe("person_is_there");
+      const w = world(one);
+      expect(await w.closer.close(SES)).toMatchObject({ closed: true, left: "shell" });
+      expect(w.did).toEqual(["end 101"]);
+    }
+    // Rex names no process in its tab: nothing to check for typing, so nothing is closed.
+    expect(await refusal(world({ runs: { in: "rex" }, pane: { ...idle, pids: [], root: null }, launched, listing: async () => "  1 1 init" }))).toBe("close_unsure");
+    // In its own tab: the Inbox's Stop.
+    const own = world({ runs: { in: "rex" }, pane: idle, launched });
+    expect(await own.closer.close(SES)).toMatchObject({ left: "nothing", restarts: true });
+    expect(own.did).toEqual(["stop"]);
+  });
+
+  test("a fork of its conversation is another agent: left alone, by its session file or its command line", async () => {
+    const listing = async () => `  101   1 claude --resume ${SES}\n  102   1 claude --resume ${SES} --fork-session`;
+    const w = world({ listing });
+    await w.closer.close(SES);
     expect(w.did).toEqual(["end 101"]);
+    const dir = mkdtempSync(join(tmpdir(), "plannotator-agent-close-"));
+    try {
+      mkdirSync(join(dir, "sessions"));
+      writeFileSync(join(dir, "sessions", "101.json"), JSON.stringify({ pid: 101, sessionId: "another" }));
+      expect(await refusal(world({ listing, claudeDir: dir }))).toBe("close_unsure");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a conversation that goes on under a new session id is weighed by all its ids; an earlier id that is another agent's now is not", async () => {
+    const asked: string[][] = [];
+    const now = { session: "ses-now", host: "claude-code", live: true, state: "idle", continues: [SES, "ses-mid"] } as unknown as InboxAgent;
+    const other = { session: "ses-mid", host: "claude-code", live: true, state: "idle" } as unknown as InboxAgent;
+    const w = world({ agents: () => [other, now], owes: (ids) => (asked.push([...ids]), { id: "msg_t2", name: "Docs", waits: false }) });
+    expect(await refusal(w)).toBe("agent_has_other_work");
+    expect(asked).toEqual([[SES, "ses-now"]]);
   });
 
   test("T3 Code: settled there, never ended here; one that is not running: said, and nothing done", async () => {

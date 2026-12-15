@@ -75,7 +75,7 @@ export interface CoordinatorAgentDeps {
    * What a session runs in, the linked computer it runs on (null: this one), and for one there, its agent as that
    * computer's list has it. Absent: not known.
    */
-  place?: (threadId: string, owner: { host: string | null; session: string }) => CoordinatorAgentPlace & { agent?: InboxAgent | null };
+  place?: (threadId: string, owner: { host: string | null; session: string }) => (CoordinatorAgentPlace & { agent?: InboxAgent | null }) | Promise<CoordinatorAgentPlace & { agent?: InboxAgent | null }>;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   /** The verbs that run threads (inbox-coordinator-run.ts `createCoordinatorRun`). Absent: they are refused. */
   run?: (ask: CoordinatorRunAsk, c: InboxCoordinator, session: string) => Promise<{ text: string; json: Record<string, unknown> }>;
@@ -284,7 +284,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
   const now = deps.now ?? Date.now;
   const inOf = (entry: InboxCoordinatorThread, list: ReturnType<CoordinatorAgentDeps["list"]>, managed: readonly string[]) => coordinatorThreadIn(deps, entry, list, managed);
 
-  const answer = (ask: Ask, c: InboxCoordinator): Record<string, unknown> => {
+  const answer = async (ask: Ask, c: InboxCoordinator): Promise<Record<string, unknown>> => {
     const t = now();
     const live = c.managed.filter(isLiveEntry);
     const ids = live.map((m) => m.thread_id);
@@ -362,10 +362,10 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
         entry = { thread_id: ask.thread!, how: "adopted", from_message_id: null, added_at: new Date(t).toISOString() };
       }
       const held = inOf(entry, list, ids);
-      const place = held.owner ? deps.place?.(entry.thread_id, held.owner) : undefined;
+      const place = held.owner ? await deps.place?.(entry.thread_id, held.owner) : undefined;
       const one = held.agent ? held : { ...held, agent: place?.agent ?? null };
       const you = deps.threadOwner(c.thread_id);
-      const youIn = (you && deps.place?.(c.thread_id, you).runs_in) || null;
+      const youIn = (you && (await deps.place?.(c.thread_id, you))?.runs_in) || null;
       const you_run_in = youIn ? inboxRunsInWords(youIn) : null;
       if (ask.verb === "agent") {
         const json = { ...agentOf(one, place), you_run_in };
@@ -482,7 +482,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
             ? await deps.answers!({ ...ask, verb: ask.verb }, c)
             : ask.verb === "open"
               ? await open(ask, c)
-              : answer(ask, c);
+              : await answer(ask, c);
       return Response.json(result);
     } catch (error) {
       if (!(error instanceof InboxError)) throw error;

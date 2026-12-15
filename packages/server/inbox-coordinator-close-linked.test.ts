@@ -133,6 +133,43 @@ describe("a coordinator and an agent on the other linked computer", () => {
     }
   }, 60_000);
 
+  test("an open question holds it back on either computer: in the finished thread, in another, snoozed", async () => {
+    for (const [here, there] of [machines, [machines[1], machines[0]]] as const) {
+      const { store } = here.server;
+      const project = store.ensureProject({ name: "ledger", root: here.folder });
+      const author = { kind: "agent" as const, host: "claude-code", session: there.worker, name: "Claude Code", machine: there.id, machine_name: there.name };
+      const ask = "Two ways.\n\n:::question\nRound half up?\n\n- [ ] Yes\n- [ ] No\n:::";
+      // Its question is in a thread here that no coordinator holds; the thread to close is on the other computer, its own.
+      const asks = store.sendMessage({ project_id: project.id, author, body: ask, wakes: true }).message.id;
+      const theirs = there.server.store;
+      const own = theirs.sendMessage({ project_id: theirs.ensureProject({ name: "ledger", root: there.folder }).id, author: { kind: "agent", host: "claude-code", session: there.worker, name: "Claude Code" }, body: "The totals match." }).message.id;
+      await command(there, { verb: "adopt", thread: own });
+      await command(there, { verb: "done", thread: own });
+      const blocked = await command(there, { verb: "close", thread: own });
+      expect([blocked.json.code, blocked.json.thread]).toEqual(["agent_waits_on_person", asks]);
+      // The thread that asks is itself marked done: still refused, from this computer.
+      await command(here, { verb: "adopt", thread: asks });
+      await command(here, { verb: "done", thread: asks });
+      expect((await command(here, { verb: "close", thread: asks })).json.code).toBe("agent_waits_on_person");
+      // Snoozed: out of the list's "waiting", and the agent still waits for it.
+      expect((await post(here, `/api/inbox/threads/${asks}/snooze`, { serverSession: here.server.serverSession, until: new Date(Date.now() + 3_600_000).toISOString() }, { Origin: at(here), "Sec-Fetch-Site": "same-origin" })).status).toBe(200);
+      expect((await command(here, { verb: "close", thread: asks })).json.code).toBe("agent_waits_on_person");
+      expect([here.ended, there.ended]).toEqual([[], []]);
+      for (const [m, id] of [[here, asks], [there, own]] as const) m.server.store.resolveThread?.(id, true);
+    }
+  }, 60_000);
+
+  test("the other computer's coordinator is never closed from here, and a thread another coordinator took on is theirs", async () => {
+    const [here, there] = machines;
+    const { store } = here.server;
+    const project = store.ensureProject({ name: "ledger", root: here.folder });
+    const thread = store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: there.coordinator, name: "Claude Code", machine: there.id, machine_name: there.name }, body: "Notes are ready." }).message.id;
+    await command(here, { verb: "adopt", thread });
+    await command(here, { verb: "done", thread });
+    expect((await command(here, { verb: "close", thread })).json.code).toBe("own_session");
+    expect(there.ended).toEqual([]);
+  });
+
   test("an agent here: refused while the person has an unsent reply in its thread, another unfinished thread, or a message on its way; then ended here", async () => {
     const [m] = machines;
     const { store } = m.server;

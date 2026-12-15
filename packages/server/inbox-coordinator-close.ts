@@ -11,10 +11,10 @@
  * The thread, its place in the coordinator's list and the transcript stay.
  */
 import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
-import { isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
+import { coordinatorHolding, isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { inboxRunsInWords } from "@plannotator/core/inbox-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
-import type { InboxAgentClosed } from "./inbox-agent-close";
+import { agentOwesRefusal, type AgentOwes, type InboxAgentClosed } from "./inbox-agent-close";
 
 /** What a thread is to its coordinator now: finished, or why not. */
 export interface CoordinatorThreadWork {
@@ -30,8 +30,8 @@ export interface CoordinatorCloseDeps {
   work: (entry: InboxCoordinatorThread) => CoordinatorThreadWork;
   /** The person has an unsent reply in the thread. */
   drafted: (threadId: string) => boolean;
-  /** Another thread on this computer its agent has unfinished work in, and whether words to it wait here to be taken. */
-  otherWork: (session: string, finished: readonly string[]) => { id: string; name: string } | null;
+  /** What its agent still owes in a thread on this computer (`AgentOwes`), and whether words to it wait here to be taken. */
+  owes: (sessions: readonly string[], finished: readonly string[]) => AgentOwes | null;
   pending: (session: string) => boolean;
   /** The linked computer the thread's agent runs on; null: this one. */
   machineOf: (threadId: string, session: string) => { id: string; name: string } | null;
@@ -49,6 +49,9 @@ export function createCoordinatorClose(deps: CoordinatorCloseDeps) {
     // A thread marked done left its open list, and is the one to close: only a released one is no longer its own.
     const entry = c.managed.find((m) => m.thread_id === threadId && (isLiveEntry(m) || (!!m.done_at && !m.released_at)));
     if (!entry) throw new InboxError("thread_not_managed", `${threadId} is not on your list of threads. Your threads: plannotator inbox coordinator list.`);
+    // Marked done here, then taken on by another coordinator: theirs now.
+    const holder = coordinatorHolding(deps.coordinators(), threadId);
+    if (holder && holder.id !== c.id) throw new InboxError("thread_held", `Another coordinator looks after ${threadId} now. Nothing was closed.`);
     if (!coordinatorThreadFinished(entry, deps.work(entry))) throw new InboxError("not_finished", `${threadId} is not finished. Mark it done first, when its work is: plannotator inbox coordinator done ${threadId}.`);
     const owner = deps.threadOwner(threadId);
     if (!owner) throw new InboxError("session_not_live", `${threadId} has no agent.`);
@@ -60,8 +63,8 @@ export function createCoordinatorClose(deps: CoordinatorCloseDeps) {
     if (machine) {
       // That computer checks its own threads; what its agent has here, only this one knows.
       if (deps.pending(owner.session)) throw new InboxError("message_waiting", `A message to the agent of ${threadId} has not been taken yet. Close it once the agent has read it.`);
-      const other = deps.otherWork(owner.session, [threadId]);
-      if (other) throw new InboxError("agent_has_other_work", `The same agent still has unfinished work in ${other.id} (${other.name}). Nothing was closed.`, { thread: other.id });
+      const owes = agentOwesRefusal(deps.owes([owner.session], [threadId]));
+      if (owes) throw owes;
     }
     const closed = machine ? await deps.far(machine.id, owner.session) : await deps.here(owner.session, [threadId]);
     const on = machine ? ` on ${machine.name}` : "";

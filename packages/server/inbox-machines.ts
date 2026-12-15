@@ -25,8 +25,9 @@
  *    (`link-back`, `unlink`).
  */
 
-import type { InboxAgentClosed } from "./inbox-agent-close";
-import { INBOX_LINKED_MARKS, inboxRunsInChecked, inboxPullUrlOfKey, inboxRowArchived, isInboxId, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxMachineAccountsRead, type InboxSentFrom, type InboxTagColours } from "@plannotator/core/inbox-types";
+import type { AgentOwes, InboxAgentClosed } from "./inbox-agent-close";
+import { inboxPeerAgentsGroup } from "./inbox-agents-list";
+import { INBOX_LINKED_MARKS, inboxRunsInChecked, inboxPullUrlOfKey, inboxRowArchived, isInboxId, type InboxAgent, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxMachineAccountsRead, type InboxSentFrom, type InboxTagColours } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { inboxSnoozeRefusal, inboxSnoozeRunning } from "@plannotator/core/inbox-snooze";
@@ -77,7 +78,7 @@ import { createLinkThrough, LINK_THROUGH_ASK_ROUTE, LINK_THROUGH_INTRODUCE_ROUTE
 import type { LinkThroughView } from "@plannotator/core/inbox-link-through";
 
 /** A far tag's door routes (inbox-far-tags.ts): this Inbox sends them itself; the forward never does. */
-const FAR_TAG_OWN_ROUTES = new Set([FAR_TAGGABLE_ROUTE, FAR_WAKE_ROUTE, FAR_AGENT_REPLY_ROUTE, FAR_DELIVERED_ROUTE, "agent-close", "swarm"]);
+const FAR_TAG_OWN_ROUTES = new Set([FAR_TAGGABLE_ROUTE, FAR_WAKE_ROUTE, FAR_AGENT_REPLY_ROUTE, FAR_DELIVERED_ROUTE, "agent-close", "agent-look", "swarm"]);
 
 /** The most rows a linked machine's door gives in one archived page (its `INBOX_ARCHIVED_PAGE_MAX`). */
 const FAR_ARCHIVED_LIMIT_MAX = 200;
@@ -88,6 +89,8 @@ export const MACHINE_WRITE_WAIT_MS = 4_000;
 const MERGED_CARDS_WAIT_MS = 2_000;
 /** How long a linked computer may take to close an agent (T3 Code is asked twice there); under the command's own 30 s. */
 const CLOSE_AGENT_WAIT_MS = 25_000;
+/** How long a linked computer may take to say what it knows of one agent: a read of its own list. */
+const AGENT_LOOK_WAIT_MS = 5_000;
 /** How long Unlink waits for the other machine to hear it before it unlinks here anyway (the other side learns at its next contact). */
 const UNLINK_TELL_MS = 5_000;
 /**
@@ -1563,6 +1566,27 @@ export function createInboxMachines(context: InboxMachinesContext) {
   };
 
   /**
+   * One linked computer's word on an agent (`GET agent-look`), asked now: its own agent's list row, past the list's cap
+   * too, and what the agent owes in threads there. "older": it has no such route. "away": it did not answer.
+   */
+  const lookAtAgent = async (machine: string, sessions: readonly string[]): Promise<{ agent: InboxAgent | null; owes: AgentOwes | null } | "older" | "away"> => {
+    const peer = peers.get(machine);
+    if (peer?.state === "needs_update") return "older";
+    if (!peer || peer.state !== "online") return "away";
+    try {
+      const response = await peer.request("agent-look", `?${sessions.map((session) => `session=${encodeURIComponent(session)}`).join("&")}`, { method: "GET", headers: {}, timeoutMs: AGENT_LOOK_WAIT_MS, signal: AbortSignal.timeout(AGENT_LOOK_WAIT_MS) });
+      const raw = await readCapped(response, 256 * 1024);
+      const body = raw === null ? null : (JSON.parse(raw) as { code?: unknown; agent?: unknown; owes?: { id?: unknown; name?: unknown; waits?: unknown } | null } | null);
+      if (response.status === 404) return "older";
+      if (response.status !== 200 || !body) return "away";
+      const owes = body.owes && isInboxId("msg", body.owes.id) ? { id: body.owes.id, name: String(body.owes.name ?? "").replace(/\p{Cc}/gu, " ").slice(0, 200), waits: body.owes.waits === true } : null;
+      return { agent: inboxPeerAgentsGroup([{ agents: [body.agent] }], machine)?.agents[0] ?? null, owes };
+    } catch {
+      return "away";
+    }
+  };
+
+  /**
    * A coordinator here closes an agent on a linked computer (inbox-coordinator-close.ts): asked of that computer now or
    * not at all. Its own Inbox makes every check and answers what it did, or why not, in its own words.
    */
@@ -2052,6 +2076,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     accountsOf,
     claudeAccountOf,
     closeAgent,
+    lookAtAgent,
     linkBack,
     unlinkedBy,
     /** This Inbox's links as its list names them to a linked computer (`link_through`, mark `link-through`). */

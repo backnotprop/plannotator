@@ -45,7 +45,7 @@
  * (`machines=1`), so two Inboxes linked both ways cannot echo each other.
  */
 
-import { INBOX_CAPABILITY_SWITCH_KEYS } from "@plannotator/core/inbox-types";
+import { INBOX_CAPABILITY_SWITCH_KEYS, isInboxRecipientSessionId } from "@plannotator/core/inbox-types";
 import { CAPABILITY_NOTE_FIELD } from "./inbox-capability-note";
 import { computerName } from "./computer-name";
 import { accountName } from "./inbox-claude-accounts";
@@ -542,6 +542,8 @@ const DOOR_OWN_ROUTES = [
   { method: "POST", route: "far-delivered", grant: "machine", needs: "machines" },
   // A coordinator there closes an agent here that finished its thread (inbox-agent-close.ts, whose checks run here).
   { method: "POST", route: "agent-close", grant: "machine", needs: "machines" },
+  // One agent as that computer asks about it: this computer's own (its list row), and what one of theirs owes in threads here.
+  { method: "GET", route: "agent-look", grant: "machine", needs: "machines" },
   // Swarm (inbox-swarm-route.ts): a linked computer's agent's `plannotator inbox swarm` for a thread here.
   { method: "POST", route: "swarm", grant: "machine", needs: "machines" },
   { method: "POST", route: "link-back", grant: "machine", needs: "machines" },
@@ -831,6 +833,8 @@ export interface InboxDevicesContext {
     delivered: (machine: string, body: Record<string, unknown>) => unknown;
     /** End a finished agent of this computer for a coordinator there (inbox-agent-close.ts): its refusals are answers. */
     close?: (machine: string, body: Record<string, unknown>) => Promise<unknown>;
+    /** `GET agent-look?session=…`: that agent as this computer lists it (null: not its), and what it owes in threads here. */
+    look?: (sessions: string[]) => unknown;
     /** Swarm: that computer's agent's swarm command for a thread here (inbox-swarm-route.ts `farSwarmAnswer`). */
     swarm?: (machine: string, body: Record<string, unknown>) => unknown;
   };
@@ -1574,6 +1578,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
     "POST far-wake": async (req, _url, device) => (context.farTags ? await farTagWrite(device, () => context.readBody(req), context.farTags.wake) : routeNotFound(device)),
     "POST agent-reply": async (req, _url, device) => (context.farTags ? await farTagWrite(device, () => context.readBody(req), context.farTags.reply) : routeNotFound(device)),
     "POST far-delivered": async (req, _url, device) => (context.farTags ? await farTagWrite(device, () => context.readBody(req), context.farTags.delivered) : routeNotFound(device)),
+    "GET agent-look": async (_req, url, device) => (context.farTags?.look ? json(context.farTags.look(url.searchParams.getAll("session").filter(isInboxRecipientSessionId).slice(0, 50))) : routeNotFound(device)),
     "POST agent-close": async (req, _url, device) => (context.farTags?.close ? await farTagWrite(device, () => context.readBody(req), context.farTags.close) : routeNotFound(device)),
     "POST swarm": async (req, _url, device) => (context.farTags?.swarm ? await farTagWrite(device, () => context.readBody(req), context.farTags.swarm) : routeNotFound(device)),
     // Loopback is taken only when this request and its device's pairing both came from this computer (inbox-same-computer.ts).

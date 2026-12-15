@@ -481,7 +481,7 @@ import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
 import { coordinatorNoteName, createCoordinatorRun } from "./inbox-coordinator-run";
 import { agentFailed, agentStopped } from "./inbox-coordinator-stop";
 import { coordinatorThreadFinished, type CoordinatorThreadWork } from "./inbox-coordinator-close";
-import { createInboxAgentClose, type InboxAgentCloseDeps } from "./inbox-agent-close";
+import { createInboxAgentClose, type AgentOwes, type InboxAgentCloseDeps } from "./inbox-agent-close";
 import { createInboxHerdr, inboxHerdrSocket } from "./inbox-herdr";
 import { runsInReader, type InboxRunsInReader } from "./inbox-runs-in";
 import { createCoordinatorWatch, type CoordinatorWatch } from "./inbox-coordinator-watch";
@@ -6953,31 +6953,56 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const steps = one.row?.steps_progress;
     return { state: stateOf(one, Date.now()), stepsLeft: steps ? Math.max(0, steps.total - steps.done) : 0, asks: questionsOf(one).some(waiting) };
   };
-  /** A thread here its agent still has unfinished work in, for `close`; those of `finished` left out. */
-  const otherWork = (session: string, finished: readonly string[]): { id: string; name: string } | null => {
+  /**
+   * What an agent (by its conversation's session ids) still owes in a thread here, for `close`: an answer it waits for,
+   * snoozed or not and in a finished thread too, else work in one not of `finished`. An archived thread is over.
+   */
+  const owesHere = (sessions: readonly string[], finished: readonly string[]): AgentOwes | null => {
     const list = coordinatorReads.list();
     const held = new Map<string, InboxCoordinatorThread>();
-    for (const c of coordinators.list()) if (!c.ended_at) for (const m of c.managed) if (!m.released_at) held.set(m.thread_id, m);
+    // One coordinator's "done" never hides another's that looks after the thread now.
+    for (const c of coordinators.list()) if (!c.ended_at) for (const m of c.managed) if (!m.released_at && (!m.done_at || !held.has(m.thread_id))) held.set(m.thread_id, m);
+    let work: AgentOwes | null = null;
     for (const row of list.rows) {
-      if (finished.includes(row.thread_id) || inboxRowArchived(row) || store.threadOwner(row.thread_id)?.session !== session) continue;
+      const owner = inboxRowArchived(row) ? null : store.threadOwner(row.thread_id);
+      if (!owner || !sessions.includes(owner.session)) continue;
+      const at = { id: row.thread_id, name: row.thread_name ?? row.subject ?? row.thread_id };
+      if (inboxSectionWaitsOnPerson(row.section) || store.openQuestionsOf(row.thread_id).length > 0) return { ...at, waits: true };
+      if (work || finished.includes(row.thread_id)) continue;
       const entry = held.get(row.thread_id);
       const steps = row.steps_progress;
       // A coordinator's own word first; else what is left to see of it: steps not done, a PR still open.
       const left = entry ? !coordinatorThreadFinished(entry, threadWork(entry, list)) : (!!steps && steps.done < steps.total) || (row.pulls?.items ?? (row.pulls ? [row.pulls.headline] : [])).some((pull) => pull.state === "open" || pull.state === "draft");
-      if (left) return { id: row.thread_id, name: row.thread_name ?? row.subject ?? row.thread_id };
+      if (left) work = { ...at, waits: false };
+    }
+    return work;
+  };
+  /** The same in the linked computers' threads, each asked once. One that woke it and cannot say now: refused. */
+  const owesElsewhere = async (sessions: readonly string[]): Promise<AgentOwes | null> => {
+    const woke = new Set(sessions.flatMap(farWakes.machinesOf));
+    const said = await Promise.all(machines.machinesView().map(async (m) => ({ m, look: await machines.lookAtAgent(m.id, sessions) })));
+    const owes = said.flatMap(({ look }) => (typeof look === "object" && look.owes ? [look.owes] : []));
+    if (owes.length > 0) return owes.find((one) => one.waits) ?? owes[0]!;
+    const silent = said.find(({ m, look }) => typeof look === "string" && woke.has(m.id));
+    if (silent) {
+      throw silent.look === "older"
+        ? new InboxError("machine_needs_update", `Its agent also works in a thread on ${silent.m.name}, whose Plannotator is too old to say whether it is finished there. Nothing was closed.`)
+        : new InboxError("machine_offline", `Its agent also works in a thread on ${silent.m.name}, which cannot be reached now. Nothing was closed.`);
     }
     return null;
   };
   // End a finished agent here (inbox-agent-close.ts): a coordinator's `close`, this computer's or a linked one's.
   const agentClose = createInboxAgentClose({
-    agent: (session) => coordinatorReads.list().agents.find((a) => a.session === session || a.continues?.includes(session)) ?? null,
+    agents: () => coordinatorReads.list().agents,
     runsIn: (session, host) => runsInNow()(session, host),
     launched: (session) => launch.launchedSessions().get(session) ?? null,
     busy: (session) => live.deliveryConnectionOf(session)?.busy ?? launch.busyOf(session),
     stop: (session) => launch.stopSession(session),
     said: (session) => live.saidPlaceOf(session),
     pending: (session) => store.pendingReplies(session).length > 0 || farWakes.pendingFor(session).length > 0,
-    otherWork,
+    coordinates: (sessions) => coordinators.list().some((c) => !c.ended_at && sessions.includes(store.threadOwner(c.thread_id)?.session ?? "")),
+    owes: owesHere,
+    owesElsewhere,
     rex,
     herdr: createInboxHerdr({ defaultSocket: process.env.PLANNOTATOR_TEST_SANDBOX || process.env.NODE_ENV === "test" ? null : inboxHerdrSocket(homedir()) }),
     t3: launch.t3Thread,
@@ -6997,10 +7022,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     on: coordinatorOn,
     coordinators,
     ...coordinatorReads,
-    place: (threadId, owner) => {
+    place: async (threadId, owner) => {
       const far = farAgentOf(threadId, owner.session);
       if (!far) return { runs_in: runsInNow()(owner.session, owner.host), machine: null };
-      const agent = machines.agents().find((group) => group.machine === far.id)?.agents.find((a) => a.session === owner.session || a.continues?.includes(owner.session)) ?? null;
+      const listed = machines.agents().find((group) => group.machine === far.id)?.agents.find((a) => a.session === owner.session || a.continues?.includes(owner.session));
+      // Past that computer's list (it lists its newest only): asked for this one.
+      const look = listed ? null : await machines.lookAtAgent(far.id, [owner.session]);
+      const agent = listed ?? (typeof look === "object" ? (look?.agent ?? null) : null);
       return { runs_in: agent?.runs_in ?? null, machine: far.name, agent };
     },
     formerAgents: (threadId) => store.coordinatorFormerAgents(threadId),
@@ -7053,7 +7081,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         work: (entry) => threadWork(entry, coordinatorReads.list()),
         drafted: (threadId) => store.replyDraft(threadId) !== null,
         machineOf: farAgentOf,
-        otherWork,
+        owes: owesHere,
         pending: (session) => store.pendingReplies(session).length > 0,
         here: (session, finished) => agentClose.close(session, { finished }),
         far: (machine, session) => machines.closeAgent(machine, session),
@@ -11096,6 +11124,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         wake: (machine, body) => farWakes.receive(machine, body, (threadId) => threadPageUrl(threadId)),
         reply: (machine, body) => farTags.agentReply(machine, body),
         delivered: (machine, body) => farTags.delivered(machine, body),
+        look: (sessions) => {
+          const agent = coordinatorReads.list().agents.find((a) => sessions.includes(a.session) || a.continues?.some((id) => sessions.includes(id))) ?? null;
+          const runs = agent?.live ? runsInNow()(agent.session, agent.host) : null;
+          return { agent: agent && { ...agent, ...(runs ? { runs_in: runs } : {}) }, owes: owesHere(sessions, []) };
+        },
         // A coordinator there closes an agent here: every check is this Inbox's own, of its own threads.
         close: async (_machine, body) => {
           if (!isInboxRecipientSessionId(body.session)) throw new InboxError("validation_error", "session: a session id.", { field: "session" });
