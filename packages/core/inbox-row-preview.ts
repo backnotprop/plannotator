@@ -15,7 +15,6 @@
 
 import { answerWords, carriesSendSections, cleanInline, cutAtWord, firstWords, joinAnswers, replyWords, SENT_COMMENTS } from './inbox-folding';
 import type { InboxMessage, InboxQuestion } from './inbox-types';
-import { inboxPermissionCommandLine, isInboxPermissionSession, INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_DENY, INBOX_PERMISSION_TERMINAL } from './inbox-permission';
 import { skillReactionText } from './inbox-skill-reaction';
 import { artifactActionsPreview } from './artifact-action';
 import { inboxPlanDidWords, parseInboxPlanBlock } from './inbox-plan-block';
@@ -35,7 +34,7 @@ export function inboxRowPreviewWords(message: Pick<InboxMessage, 'author' | 'bod
 }
 
 /** What the line reads of a question: the wire's `InboxQuestion`, or the store's record with its state worked out. */
-export type InboxRowPreviewQuestion = Pick<InboxQuestion, 'kind' | 'prompt' | 'state' | 'answer'> & { orphaned?: boolean; permission?: boolean };
+export type InboxRowPreviewQuestion = Pick<InboxQuestion, 'kind' | 'prompt' | 'state' | 'answer'> & { orphaned?: boolean };
 
 /** A question still asking something: not replaced, not orphaned. */
 const live = (q: InboxRowPreviewQuestion) => q.state !== 'superseded' && !q.orphaned;
@@ -78,12 +77,6 @@ export function inboxRowPreview(input: InboxRowPreviewInput): string | null {
     if (words) return cut(`You: ${words}`);
     const answers = (input.answered ?? []).filter((q) => q.answer !== null && q.kind !== 'action');
     const picked = answers.filter((q) => q.answer!.skipped !== true);
-    if (picked.length === 1 && picked[0]!.permission) {
-      const selected = picked[0]!.answer!.selected[0];
-      if (selected === INBOX_PERMISSION_ALLOW_ONCE) return 'You approved';
-      if (selected === INBOX_PERMISSION_TERMINAL) return 'You sent the request to Claude Code';
-      if (selected === INBOX_PERMISSION_DENY) return 'You denied';
-    }
     // A note-only answer reads as its note, the sent reply's "Note: …" (no empty part between the semicolons).
     const said = picked.map((q) => answerWords(q.answer!) || (q.answer!.note?.trim() ? `Note: ${q.answer!.note.trim()}` : '')).filter(Boolean);
     if (said.length > 0) return cut(`You answered: ${joinAnswers(said)}`);
@@ -98,10 +91,6 @@ export function inboxRowPreview(input: InboxRowPreviewInput): string | null {
   }
   const questions = (input.questions ?? []).filter(live);
   const asking = questions.filter((q) => q.kind !== 'action' && (q.state === 'open' || q.state === 'picked'));
-  if (asking.length > 0 && isInboxPermissionSession(message.author.session)) {
-    const line = inboxPermissionCommandLine(message.body, asking[0]!.prompt);
-    if (line) return cut(line);
-  }
   if (asking.length > 0) return cut(`Asked: ${plain(asking[0]!.prompt)}`);
   // A plan to start (`:::plan`): "Plan: <the plan in one sentence>".
   const plan = parseInboxPlanBlock(message.body);
