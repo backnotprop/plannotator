@@ -1,0 +1,794 @@
+/**
+ * The code of an agent on boat, both ways (`LaunchBoatWork`). The agent works on the project as it is here, and what it
+ * changes shows up in the person's folder as if it had worked there.
+ *
+ * Here, each launch keeps a bare repository of its own in its folder (`place.dir/work.git`) that reads the person's
+ * objects through `alternates`: the snapshots of the worktree (every uncommitted and untracked file, ignored ones left
+ * out), the packs that come back and the agent's replayed commits are written there, never into the person's repository
+ * or index. Only commits that land on the person's branch, and the agent's version of a file kept beside the person's,
+ * go into the person's objects.
+ *
+ * `send` makes the folder there the folder here: one pack (a shallow history the first time, then only what changed)
+ * and one script. When nothing changed it makes no request. `bring` asks for the agent's state and a pack of what it
+ * made, and merges it in file by file against what both sides last agreed on: a file only the agent changed comes over,
+ * a file the person changed too stays the person's, and the agent's version is kept (a ref here, a folder there) and
+ * named to the agent in the words the next `send` answers with. The agent commits as the person, as an agent here does:
+ * its commits come over as they are, so what it pushed is what is here; only when the person committed meanwhile are they
+ * replayed on top.
+ *
+ * Nothing that comes back runs here: packs are checked (`index-pack --strict` refuses a `.git` path), every write to the
+ * folder goes through git's own checkout (no path through a symlink), and every git command here runs without hooks or
+ * fsmonitor. Of the person's config only their name, email and remotes go there, a remote without any login in it: the
+ * agent fetches and pushes with the sign-in of its machine. No credentials or hooks.
+ */
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, copyFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { writeAgentFileAtomic } from "./agent-files";
+import { boatMachine, type BoatFetch, type BoatMachine } from "./inbox-boat-machine";
+import { PLANNOTATOR, shellQuote as q } from "./inbox-cloud-pack";
+import type { BoatPlace, LaunchBoatWork } from "./inbox-launch-boat";
+
+/** A pack up to this size rides in the script or its answer; a larger one goes through boat's file URLs. */
+const INLINE = 256 * 1024;
+/** Past this many new commits (another history checked out) only the tip goes, as a shallow one. */
+const WALK = 1000;
+/**
+ * Files that hold secrets by their name: one the person never committed stays on the side it is on, though no
+ * .gitignore names it. It is the weakest rule git reads, so a project's own `!.env.test` still has its say.
+ */
+const SECRETS = [".env", ".env.*", "*.env", "!.env.example", "!.env.sample", "!.env.template", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".netrc", ".npmrc", ".pypirc", ".git-credentials", "credentials.json", "service-account*.json", ".aws/", ".ssh/"];
+/** Ignored in a folder that is not a git repository: they stay here, as a .gitignore would keep them. */
+const PLAIN_EXCLUDE = ["node_modules/", ".DS_Store", ...SECRETS];
+
+type Mode = "git" | "plain";
+interface Side {
+  head: string | null;
+  branch: string | null;
+  tree: string;
+}
+interface Pending {
+  /** The number of the agent's kept versions. */
+  n: number;
+  files: string[];
+  /** Its commits could not go on the branch: what they changed is in the folder, not committed. */
+  unlanded: boolean;
+}
+interface WorkState {
+  v: 1;
+  mode: Mode;
+  /** The folder here and the one there as of the last time they met. */
+  here: Side;
+  there: Side & { wip: string | null };
+  /** Conflicts found by `bring`, for the next `send` to take over and name. */
+  pending: Pending | null;
+  /** What the agent is told before its next turn; cleared once it had one. */
+  note: (Pending & { dir: string }) | null;
+  kept: number;
+  /** A bring was asked for and has not come in (its answer was lost, the Inbox stopped): it comes before anything goes. */
+  owed?: true;
+  /** A landing that began: done again (never twice) if the Inbox stopped in the middle. */
+  landing: { headM: string; ref: string; from: string | null; to: string; index: boolean; switchTo: string | null } | null;
+}
+
+export interface LaunchBoatWorkOptions {
+  /** A launch's machine (tests: a stand-in). */
+  machine: (id: string) => BoatMachine;
+  log?: (line: string) => void;
+}
+
+/** The code part over boat's own calls. */
+export function launchBoatWork(calls: { key: string; fetch: BoatFetch }, log?: (line: string) => void): LaunchBoatWork {
+  return createLaunchBoatWork({ machine: (id) => boatMachine(id, calls.key, calls.fetch), log });
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// git here
+
+/** What locates a repository is ours to say: an Inbox started from a hook must not work on the hook's repository. */
+const LOCATING = new Set(["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_PREFIX", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"]);
+const baseEnv = () => {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !LOCATING.has(k) && !k.startsWith("GIT_CONFIG_KEY_") && !k.startsWith("GIT_CONFIG_VALUE_")) env[k] = v;
+  return { ...env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C" };
+};
+/** No hook, fsmonitor or background job of the person's runs from what we do. */
+const SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "--literal-pathspecs"];
+
+class GitError extends Error {
+  constructor(message: string, readonly code: number, readonly stderr: string) {
+    super(message);
+  }
+}
+
+interface RunOpts {
+  env?: Record<string, string>;
+  input?: string | Uint8Array;
+  /** Exit codes that are answers, not failures. */
+  ok?: number[];
+}
+async function spawnGit(args: string[], o: RunOpts = {}): Promise<{ out: Uint8Array; code: number }> {
+  const run = Bun.spawn(["git", ...SAFE, ...args], {
+    env: { ...baseEnv(), ...o.env },
+    stdin: o.input === undefined ? "ignore" : new Blob([o.input as BlobPart]),
+    stdout: "pipe",
+    stderr: "pipe",
+    windowsHide: true,
+  });
+  const [out, err, code] = await Promise.all([new Response(run.stdout).arrayBuffer(), new Response(run.stderr).text(), run.exited]);
+  if (code !== 0 && !(o.ok ?? []).includes(code)) throw new GitError(`git ${args.find((a) => !a.startsWith("-")) ?? ""}: ${err.trim().split("\n").pop() || `exit ${code}`}`, code, err);
+  return { out: new Uint8Array(out), code };
+}
+const text = (b: Uint8Array) => new TextDecoder().decode(b);
+async function git(args: string[], o: RunOpts = {}): Promise<string> {
+  return text((await spawnGit(args, o)).out).replace(/\n$/, "");
+}
+
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const isSha = (s: string | null | undefined): s is string => !!s && SHA.test(s);
+
+interface Repo {
+  mode: Mode;
+  folder: string;
+  /** The person's object folder (git), read by ours through `alternates`. */
+  objects: string | null;
+  /** The person's index file (git). */
+  index: string | null;
+  format: string;
+}
+
+/**
+ * A remote as the agent's machine can use it: no user or password in it, and over https where it was ssh (the person's
+ * keys stay here). Null: an address only this computer has (a path, its own port or helper).
+ */
+export function remoteThere(url: string): string | null {
+  const ssh = /^(?:ssh:\/\/)?(?:[^@/:\s]+@)([A-Za-z0-9.-]+\.[A-Za-z]{2,})[:/](?!\d+\/)\/?([^\s]+)$/.exec(url);
+  if (ssh) return `https://${ssh[1]}/${ssh[2]}`;
+  const web = /^https?:\/\/(?:[^@/\s]*@)?([^@\s]+)$/.exec(url);
+  return web ? `${url.startsWith("https") ? "https" : "http"}://${web[1]!.split(/[?#]/)[0]}` : null;
+}
+
+async function repoOf(folder: string): Promise<Repo> {
+  const plain: Repo = { mode: "plain", folder, objects: null, index: null, format: "sha1" };
+  const top = await git(["-C", folder, "rev-parse", "--show-toplevel"]).catch(() => null);
+  if (!top || realpathSync(top) !== realpathSync(folder)) return plain;
+  const [objects, index, format] = (await git(["-C", folder, "rev-parse", "--path-format=absolute", "--git-path", "objects", "--git-path", "index", "--show-object-format"])).split("\n");
+  return { mode: "git", folder, objects: objects!, index: index!, format: format || "sha1" };
+}
+
+/** One launch's own repository here and the ways to run git on each side of it. */
+class Ours {
+  readonly dir: string;
+  constructor(readonly place: BoatPlace, readonly repo: Repo) {
+    this.dir = join(place.dir, "work.git");
+  }
+  get snapIndex() {
+    return join(this.place.dir, "work.index");
+  }
+  /** git in our repository. */
+  p(args: string[], o: RunOpts = {}) {
+    return git(["--git-dir", this.dir, ...args], o);
+  }
+  /** git in the person's folder, writing objects only into ours. */
+  h(args: string[], o: RunOpts = {}) {
+    if (this.repo.mode === "plain") return git(["--git-dir", this.dir, "--work-tree", this.repo.folder, ...args], o);
+    return git(["-C", this.repo.folder, ...args], { ...o, env: { GIT_OBJECT_DIRECTORY: join(this.dir, "objects"), GIT_ALTERNATE_OBJECT_DIRECTORIES: this.repo.objects!, ...o.env } });
+  }
+  /** git in the person's repository as it is (landing). */
+  person(args: string[], o: RunOpts = {}) {
+    return git(["-C", this.repo.folder, ...args], o);
+  }
+  async init() {
+    if (existsSync(join(this.dir, "HEAD"))) return;
+    mkdirSync(this.place.dir, { recursive: true });
+    await git(["init", "-q", "--bare", `--object-format=${this.repo.format}`, this.dir]);
+    if (this.repo.objects) writeFileSync(join(this.dir, "objects", "info", "alternates"), `${this.repo.objects}\n`);
+    if (this.repo.mode === "plain") writeFileSync(join(this.dir, "info", "exclude"), `${PLAIN_EXCLUDE.join("\n")}\n`);
+  }
+  async emptyTree() {
+    return this.p(["mktree"], { input: "" });
+  }
+  async emptyCommit() {
+    return this.p(["commit-tree", await this.emptyTree(), "-m", "Empty"], { env: PLANNOTATOR });
+  }
+  async treeOf(commit: string | null) {
+    return commit ? this.p(["rev-parse", `${commit}^{tree}`]) : this.emptyTree();
+  }
+
+  /** The person's own ignore file for every repository, and `SECRETS`. */
+  private async excludes(): Promise<string> {
+    const file = join(this.place.dir, "work.exclude");
+    const own = (await this.person(["config", "--path", "core.excludesFile"], { ok: [1, 128] }).catch(() => "")) || join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "git", "ignore");
+    const kept = existsSync(own) ? readFileSync(own, "utf8") : "";
+    writeFileSync(file, `${SECRETS.join("\n")}\n${kept}\n`);
+    return file;
+  }
+
+  /** The person's folder now: its HEAD, its branch, and the tree of every file in it that is not ignored. */
+  async snapshot(): Promise<Side> {
+    const head = this.repo.mode === "plain" ? null : (await this.person(["rev-parse", "-q", "--verify", "HEAD^{commit}"], { ok: [1] })) || null;
+    const branch = this.repo.mode === "plain" ? null : (await this.person(["symbolic-ref", "-q", "--short", "HEAD"], { ok: [1] })) || null;
+    const env = { GIT_INDEX_FILE: this.snapIndex };
+    if (!existsSync(this.snapIndex)) {
+      // The person's index carries what each file's stat was: copied, the first snapshot need not read every file.
+      if (this.repo.index && existsSync(this.repo.index)) copyFileSync(this.repo.index, this.snapIndex);
+      else await this.h(head ? ["read-tree", head] : ["read-tree", "--empty"], { env });
+    }
+    await this.h(["-c", `core.excludesFile=${await this.excludes()}`, "add", "-A"], { env });
+    const tree = await this.h(["write-tree"], { env });
+    return { head, branch, tree };
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// trees, file by file
+
+interface Entry {
+  mode: string;
+  sha: string;
+}
+type Change = { old: Entry | null; new: Entry | null };
+const same = (a: Entry | null | undefined, b: Entry | null | undefined) => (a ?? null) === (b ?? null) || (!!a && !!b && a.mode === b.mode && a.sha === b.sha);
+const GITLINK = "160000";
+
+function parseDiff(out: Uint8Array): Map<string, Change> {
+  const parts = text(out).split("\0");
+  const map = new Map<string, Change>();
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const meta = parts[i]!;
+    if (!meta.startsWith(":")) break;
+    const [om, nm, os, ns] = meta.slice(1).split(" ");
+    map.set(parts[i + 1]!, { old: /^0+$/.test(om!) ? null : { mode: om!, sha: os! }, new: /^0+$/.test(nm!) ? null : { mode: nm!, sha: ns! } });
+  }
+  return map;
+}
+async function diff(ours: Ours, a: string, b: string): Promise<Map<string, Change>> {
+  if (a === b) return new Map();
+  return parseDiff((await spawnGit(["--git-dir", ours.dir, "diff-tree", "-r", "-z", "--no-renames", "--no-commit-id", a, b])).out);
+}
+async function entriesAt(ours: Ours, treeish: string, paths: string[]): Promise<Map<string, Entry>> {
+  const map = new Map<string, Entry>();
+  for (let i = 0; i < paths.length; i += 500) {
+    const out = text((await spawnGit(["--git-dir", ours.dir, "ls-tree", "-r", "-z", treeish, "--", ...paths.slice(i, i + 500)])).out);
+    for (const rec of out.split("\0")) {
+      const tab = rec.indexOf("\t");
+      if (tab < 0) continue;
+      const [mode, , sha] = rec.slice(0, tab).split(" ");
+      map.set(rec.slice(tab + 1), { mode: mode!, sha: sha! });
+    }
+  }
+  return map;
+}
+const indexLine = (path: string, e: Entry | null, zero: string) => (e ? `${e.mode} ${e.sha}\t${path}\0` : `0 ${zero}\t${path}\0`);
+
+/** `tree` with `set` put in (null: gone), through a scratch index of our own. */
+async function treeWith(ours: Ours, tree: string, set: Map<string, Entry | null>): Promise<string> {
+  if (set.size === 0) return tree;
+  const scratch = mkdtempSync(join(ours.place.dir, "tmp-"));
+  try {
+    const env = { GIT_INDEX_FILE: join(scratch, "index") };
+    await ours.p(["read-tree", tree], { env });
+    const zero = "0".repeat(tree.length);
+    const gone = [...set].filter(([, e]) => !e).map(([p]) => indexLine(p, null, zero));
+    const put = [...set].filter(([, e]) => e).map(([p, e]) => indexLine(p, e, zero));
+    await git(["--git-dir", ours.dir, "--work-tree", scratch, "update-index", "-z", "--index-info"], { env, input: gone.join("") + put.join("") });
+    return await ours.p(["write-tree"], { env });
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+/** A folder and a path that is one in the other, either way. */
+const nests = (a: string, b: string) => a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+
+/**
+ * Which of the agent's changes come into the person's folder. A file the agent changed comes over while the person left
+ * it as both last agreed on; one the person changed too stays theirs and is a conflict, unless both are the same. Folders
+ * and files in each other's way, a file ignored here that would be overwritten, and submodules never come over.
+ */
+function decide(o: {
+  agent: Map<string, Change>;
+  person: Map<string, Change>;
+  /** Where the two sides did not agree after the last bring: `old` the person's side, `new` the agent's. */
+  apart: Map<string, Change>;
+  /** Exists in the folder (an ignored file in the way). */
+  onDisk: (path: string) => boolean;
+  /** Both changed it and committed it, and the replayed commits merged it: the merged version. */
+  merged: (path: string, ours: Entry | null, theirs: Entry | null) => Entry | null | undefined;
+}): { take: Map<string, Entry | null>; conflicts: string[] } {
+  const take = new Map<string, Entry | null>();
+  const conflicts = new Set<string>();
+  for (const [path, a] of o.agent) {
+    if (a.old?.mode === GITLINK || a.new?.mode === GITLINK) continue;
+    const hbase = o.apart.has(path) ? o.apart.get(path)!.old : a.old;
+    const p = o.person.get(path);
+    const ours = p ? p.new : hbase;
+    if (same(ours, a.new)) continue;
+    if (ours?.mode === GITLINK) continue;
+    const agreed = same(hbase, a.old);
+    if (agreed && !p) {
+      if (!ours && a.new && o.onDisk(path)) conflicts.add(path);
+      else take.set(path, a.new);
+      continue;
+    }
+    const m = o.merged(path, ours ?? null, a.new);
+    if (m !== undefined && !same(m, ours)) take.set(path, m);
+    else if (m === undefined) conflicts.add(path);
+  }
+  // What the person changed, and what stays theirs, wins over the agent's change of a folder or file in its way.
+  const theirs = [...[...o.person].filter(([, c]) => c.new || c.old).map(([p]) => p), ...conflicts];
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const path of [...take.keys()]) {
+      const blocked = theirs.some((t) => nests(t, path)) || [...conflicts].some((c) => nests(c, path));
+      if (blocked) {
+        take.delete(path);
+        conflicts.add(path);
+        changed = true;
+      }
+    }
+  }
+  return { take, conflicts: [...conflicts].sort() };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// the machine's side, as scripts
+
+/** Folder and git of the machine: its own repository in the folder (git), or one beside it that the agent never sees. */
+function machinePrelude(w: string, d: string, mode: Mode): string {
+  return [
+    "set -eu",
+    `W=${q(w)}`,
+    `D=${q(d)}`,
+    `g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c gc.auto=0 -c maintenance.auto=false --literal-pathspecs "$@"; }`,
+    `mkdir -p "$W" "$D"`,
+    `own=$(git config --path core.excludesFile 2>/dev/null || echo "$HOME/.config/git/ignore")`,
+    `{ printf '%s\\n' ${SECRETS.map(q).join(" ")}; cat "$own" 2>/dev/null || true; } > "$W/exclude"`,
+    `rm -f "$W/out.pack"`,
+    mode === "git" ? `export GIT_DIR="$D/.git"` : `export GIT_DIR="$W/git"`,
+    `cd "$D"`,
+    // The state: HEAD, branch, and the tree of every file not ignored, through an index of our own.
+    `snap() {`,
+    `  head=$(g rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)`,
+    `  branch=$(g symbolic-ref -q --short HEAD 2>/dev/null || true)`,
+    `  if [ ! -f "$W/snap.index" ]; then if [ -n "$head" ]; then GIT_INDEX_FILE="$W/snap.index" g read-tree "$head"; else GIT_INDEX_FILE="$W/snap.index" g read-tree --empty; fi; fi`,
+    `  GIT_INDEX_FILE="$W/snap.index" GIT_WORK_TREE="$D" g -c core.excludesFile="$W/exclude" add -A 2>/dev/null`,
+    `  tree=$(GIT_INDEX_FILE="$W/snap.index" g write-tree)`,
+    `}`,
+  ].join("\n");
+}
+
+const b64 = (b: Uint8Array) => Buffer.from(b).toString("base64");
+
+function sendScript(o: {
+  w: string;
+  d: string;
+  mode: Mode;
+  format: string;
+  expect: (Side & { wip: string | null }) | null;
+  target: Side;
+  wip: string;
+  pack: { inline: Uint8Array } | { path: string } | null;
+  commits: string[];
+  kept: { dir: string; tree: string; paths: string[] } | null;
+  who: Record<string, string>;
+  remotes: [name: string, url: string][];
+}): string {
+  const t = o.target;
+  const e = o.expect;
+  const lines = [
+    machinePrelude(o.w, o.d, o.mode),
+    `if [ ! -e "$GIT_DIR" ]; then`,
+    o.mode === "git" ? `  env -u GIT_DIR git init -q --object-format=${o.format} "$D"` : `  env -u GIT_DIR git init -q --bare --object-format=${o.format} "$GIT_DIR"; printf '%s\\n' ${PLAIN_EXCLUDE.map(q).join(" ")} > "$GIT_DIR/info/exclude"`,
+    `  g config user.name ${q(o.who.GIT_AUTHOR_NAME!)}; g config user.email ${q(o.who.GIT_AUTHOR_EMAIL!)}`,
+    ...o.remotes.map(([name, url]) => `  g remote add ${q(name)} ${q(url)}`),
+    `fi`,
+  ];
+  if (o.pack && "inline" in o.pack) lines.push(`printf '%s' ${q(b64(o.pack.inline))} | base64 -d > "$W/in.pack"`);
+  if (o.pack) lines.push(`g index-pack --stdin < "$W/in.pack" >/dev/null`, `rm -f "$W/in.pack"`);
+  // A commit whose parent never came stands at the start of the history there, as in a shallow clone.
+  if (o.commits.length) {
+    lines.push(
+      `for c in ${o.commits.join(" ")}; do for p in $(g cat-file commit "$c" | sed -n '/^$/q;s/^parent //p'); do g cat-file -e "$p^{commit}" 2>/dev/null || { grep -qx "$c" "$GIT_DIR/shallow" 2>/dev/null || echo "$c" >> "$GIT_DIR/shallow"; }; done; done`,
+    );
+  }
+  const head = (h: string | null) => q(h ?? "");
+  lines.push(
+    `snap`,
+    `if [ "$head" = ${head(t.head)} ] && [ "$branch" = ${q(t.branch ?? "")} ] && [ "$tree" = ${q(t.tree)} ]; then rm -f "$W/sending"; echo already; exit 0; fi`,
+    // The agent's work that never came back is never overwritten: it comes back first. A send that stopped part way is no work of the agent's.
+    e ? `if [ ! -e "$W/sending" ] && { [ "$head" != ${head(e.head)} ] || [ "$branch" != ${q(e.branch ?? "")} ] || [ "$tree" != ${q(e.tree)} ]; }; then echo changed; exit 0; fi` : `:`,
+    `echo ${q(t.tree)} > "$W/sending"`,
+  );
+  if (o.kept && o.kept.paths.length) {
+    lines.push(
+      `mkdir -p ${q(o.kept.dir)}`,
+      `printf '%s' ${q(b64(new TextEncoder().encode(o.kept.paths.join("\0") + "\0")))} | base64 -d > "$W/kept.paths"`,
+      `GIT_INDEX_FILE="$W/kept.index" g read-tree ${q(o.kept.tree)}`,
+      `GIT_INDEX_FILE="$W/kept.index" GIT_WORK_TREE="$D" g checkout-index -q -f -z --stdin --prefix=${q(`${o.kept.dir}/`)} < "$W/kept.paths" || true`,
+      `rm -f "$W/kept.index" "$W/kept.paths"`,
+    );
+  }
+  lines.push(`GIT_INDEX_FILE="$W/snap.index" GIT_WORK_TREE="$D" g read-tree -m -u --exclude-per-directory=.gitignore "$tree" ${q(t.tree)}`);
+  if (o.mode === "git") {
+    if (t.branch) {
+      lines.push(t.head ? `g update-ref refs/heads/${q(t.branch)} ${t.head}` : `g update-ref -d refs/heads/${q(t.branch)} 2>/dev/null || true`, `g symbolic-ref HEAD refs/heads/${q(t.branch)}`);
+    } else lines.push(`g update-ref --no-deref HEAD ${t.head}`);
+    // The agent's own index follows its HEAD as a checkout would: what it staged stays where it can.
+    const empty = `$(g mktree </dev/null)`;
+    lines.push(
+      `if [ "$head" != ${head(t.head)} ] || [ ! -f "$GIT_DIR/index" ]; then`,
+      t.head ? `  g read-tree -m "\${head:-${empty}}" ${t.head} 2>/dev/null || g read-tree ${t.head}` : `  g read-tree --empty`,
+      `fi`,
+      `g update-index -q --refresh >/dev/null 2>&1 || true`,
+    );
+  }
+  lines.push(`g update-ref refs/plannotator/sent ${o.wip}`, `rm -f "$W/sending"`, `echo sent`);
+  return lines.join("\n");
+}
+
+function bringScript(o: { w: string; d: string; mode: Mode; expect: Side & { wip: string | null } }): string {
+  const e = o.expect;
+  return [
+    machinePrelude(o.w, o.d, o.mode),
+    `[ -e "$GIT_DIR" ] || { echo none; exit 0; }`,
+    `[ -e "$W/sending" ] && { echo sending; exit 0; }`,
+    `snap`,
+    `if [ "$head" = ${q(e.head ?? "")} ] && [ "$branch" = ${q(e.branch ?? "")} ] && [ "$tree" = ${q(e.tree)} ]; then echo same; exit 0; fi`,
+    `wip=$(GIT_AUTHOR_NAME=${q(PLANNOTATOR.GIT_AUTHOR_NAME)} GIT_AUTHOR_EMAIL=${q(PLANNOTATOR.GIT_AUTHOR_EMAIL)} GIT_COMMITTER_NAME=${q(PLANNOTATOR.GIT_COMMITTER_NAME)} GIT_COMMITTER_EMAIL=${q(PLANNOTATOR.GIT_COMMITTER_EMAIL)} g commit-tree "$tree" \${head:+-p "$head"} -m "Uncommitted work")`,
+    `g update-ref refs/plannotator/wip "$wip"`,
+    `{ echo "$wip"; echo --not; ${[e.head, e.wip, e.tree].filter(isSha).map((s) => `g cat-file -e ${s} 2>/dev/null && echo ${s};`).join(" ")} :; } | g pack-objects -q --revs --stdout > "$W/out.pack"`,
+    `echo "head $head"`,
+    `echo "tree $tree"`,
+    `echo "wip $wip"`,
+    `printf 'branch %s\\n' "$branch"`,
+    `if [ "$(wc -c < "$W/out.pack")" -le ${INLINE} ]; then printf 'pack '; base64 < "$W/out.pack" | tr -d '\\n'; echo; rm -f "$W/out.pack"; else echo "packfile $W/out.pack"; fi`,
+  ].join("\n");
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** One at a time per key: two launches in one folder take turns with it, as two agents writing one file here would. */
+const queues = new Map<string, Promise<unknown>>();
+function serial<T>(key: string, job: () => Promise<T>): Promise<T> {
+  const before = queues.get(key) ?? Promise.resolve();
+  const run = before.then(job, job);
+  const tail = run.catch(() => {});
+  queues.set(key, tail);
+  void tail.then(() => queues.get(key) === tail && queues.delete(key));
+  return run;
+}
+const folderKey = (folder: string) => {
+  try {
+    return `folder:${realpathSync(folder)}`;
+  } catch {
+    return `folder:${folder}`;
+  }
+};
+
+export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoatWork {
+  const stateFile = (place: BoatPlace) => join(place.dir, "work.json");
+  const load = (place: BoatPlace): WorkState | null => {
+    try {
+      return JSON.parse(readFileSync(stateFile(place), "utf8")) as WorkState;
+    } catch {
+      return null;
+    }
+  };
+  const save = (place: BoatPlace, st: WorkState) => writeAgentFileAtomic(stateFile(place), JSON.stringify(st), 0o600);
+  const workDir = (place: BoatPlace) => `${dirname(place.there)}/.plannotator-work/${place.launchId}`;
+  const keptDir = (place: BoatPlace, n: number) => `${workDir(place)}/kept-${n}`;
+
+  const wordsOf = (note: WorkState["note"]): string | null => {
+    if (!note) return null;
+    const said: string[] = [];
+    if (note.files.length) {
+      const names = note.files.map((f) => `\`${f}\``).join(", ");
+      said.push(
+        `While you worked, the person changed the same ${note.files.length === 1 ? "file" : "files"} as you: ${names}. ` +
+          `The folder now has their version, and yours is kept in ${note.dir}. Merge your changes into theirs.`,
+      );
+    }
+    if (note.unlanded) said.push("Your commits could not go on the branch as they were, because it changed meanwhile: what they changed is in the folder, not committed.");
+    return said.join(" ") || null;
+  };
+
+  async function oursOf(place: BoatPlace, st: WorkState | null): Promise<Ours> {
+    const repo = await repoOf(place.here);
+    if (st && st.mode !== repo.mode) repo.mode = st.mode;
+    const ours = new Ours(place, repo);
+    await ours.init();
+    return ours;
+  }
+
+  /** The objects for `wants` that the machine does not have: commits it lacks (a shallow tip at first) and their files. */
+  async function packFor(ours: Ours, head: string | null, wip: string): Promise<{ pack: Uint8Array; commits: string[] }> {
+    const known = (await ours.p(["for-each-ref", "--format=%(objectname)", "refs/m/"])).split("\n").filter(isSha);
+    let commits: string[] = [];
+    if (head) {
+      commits = known.length ? (await ours.p(["rev-list", `--max-count=${WALK + 1}`, head, "--not", ...known])).split("\n").filter(isSha) : [head];
+      if (commits.length > WALK) commits = [head];
+    }
+    // A commit it has stands for its files only when it is a parent: its tree is named too, or what it has goes again.
+    const trees = await Promise.all(known.map((k) => ours.treeOf(k)));
+    const list = await spawnGit(["--git-dir", ours.dir, "rev-list", "--objects", "--no-walk", ...commits, wip, ...(known.length ? ["--not", ...known, ...new Set(trees)] : [])]);
+    const pack = (await spawnGit(["--git-dir", ours.dir, "pack-objects", "-q", "--stdout"], { input: list.out })).out;
+    return { pack, commits };
+  }
+
+  async function sendNow(place: BoatPlace, again = true): Promise<string | null> {
+    if (load(place)?.owed) await bringNow(place);
+    let st = load(place);
+    const ours = await oursOf(place, st);
+    const now = await serial(folderKey(place.here), () => ours.snapshot());
+    if (st && !st.pending && !st.landing) {
+      const inSync = st.here.tree === st.there.tree && st.here.branch === st.there.branch && st.here.head === st.there.head;
+      if (inSync && now.tree === st.here.tree && now.head === st.here.head && now.branch === st.here.branch) return wordsOf(st.note);
+    }
+    const wip = await ours.p(["commit-tree", now.tree, ...(now.head ? ["-p", now.head] : []), "-m", "Uncommitted work"], { env: PLANNOTATOR });
+    const { pack, commits } = await packFor(ours, now.head, wip);
+    const machine = options.machine(place.machine);
+    let packed: { inline: Uint8Array } | { path: string } = { inline: pack };
+    if (pack.length > INLINE) {
+      const path = `${workDir(place)}/in.pack`;
+      await machine.put(path, pack);
+      packed = { path };
+    }
+    const pending = st?.pending ?? null;
+    const n = pending?.n ?? 0;
+    const kept = pending && st ? { dir: keptDir(place, n), tree: st.there.tree, paths: [...(await entriesAt(ours, st.there.tree, pending.files)).keys()] } : null;
+    const answer = (
+      await machine.run(sendScript({ w: workDir(place), d: place.there, mode: ours.repo.mode, format: ours.repo.format, expect: st?.there ?? null, target: now, wip, pack: packed, commits, kept, who: await identity(ours), remotes: st || ours.repo.mode === "plain" ? [] : await remotesOf(ours) }))
+    ).trim().split("\n").pop();
+    if (answer === "changed") {
+      if (!again) throw new Error("The folder on the agent's machine changed while its work was being sent.");
+      await bringNow(place);
+      return sendNow(place, false);
+    }
+    if (answer !== "sent" && answer !== "already") throw new Error(`The work did not reach the agent's machine (${answer ?? "no answer"}).`);
+    st = load(place) ?? st;
+    const next: WorkState = {
+      v: 1,
+      mode: ours.repo.mode,
+      here: now,
+      there: { ...now, wip },
+      pending: null,
+      note: pending ? { ...pending, files: [...new Set([...(st?.note?.files ?? []), ...pending.files])].sort(), unlanded: pending.unlanded || !!st?.note?.unlanded, dir: keptDir(place, n) } : (st?.note ?? null),
+      kept: st?.kept ?? 0,
+      landing: null,
+    };
+    for (const [ref, sha] of [["refs/m/here", now.head], ["refs/m/there-head", now.head], ["refs/m/there-wip", wip]] as const) {
+      if (sha) await ours.p(["update-ref", ref, sha]);
+      else await ours.p(["update-ref", "-d", ref], { ok: [1] });
+    }
+    save(place, next);
+    return wordsOf(next.note);
+  }
+
+  async function identity(ours: Ours): Promise<Record<string, string>> {
+    if (ours.repo.mode === "plain") return PLANNOTATOR;
+    const of = async (v: string) => /^(.*) <(.*)> \d+ [+-]\d{4}$/.exec(await ours.person(["var", v]).catch(() => ""));
+    const a = await of("GIT_AUTHOR_IDENT");
+    const c = await of("GIT_COMMITTER_IDENT");
+    if (!a || !c) return PLANNOTATOR;
+    return { GIT_AUTHOR_NAME: a[1]!, GIT_AUTHOR_EMAIL: a[2]!, GIT_COMMITTER_NAME: c[1]!, GIT_COMMITTER_EMAIL: c[2]! };
+  }
+
+  async function remotesOf(ours: Ours): Promise<[string, string][]> {
+    const names = (await ours.person(["remote"])).split("\n").filter((name) => /^[A-Za-z0-9][\w./-]*$/.test(name));
+    const all = await Promise.all(names.map(async (name) => [name, remoteThere((await ours.person(["remote", "get-url", name]).catch(() => "")).trim())] as const));
+    return all.flatMap(([name, url]) => (url ? [[name, url] as [string, string]] : []));
+  }
+
+  /** The agent's commits one by one on top of `onto`, where they do not follow it; null when one does not go on cleanly. */
+  async function replay(ours: Ours, commits: string[], onto: string | null): Promise<string | null> {
+    const who = await identity(ours);
+    let cur = onto;
+    for (const c of commits) {
+      const raw = await ours.p(["cat-file", "commit", c]);
+      const head = raw.slice(0, raw.indexOf("\n\n"));
+      const message = raw.slice(raw.indexOf("\n\n") + 2);
+      const parent = /^parent (\S+)$/m.exec(head)?.[1] ?? null;
+      const date = /^author .* (\d+ [+-]\d{4})$/m.exec(head)?.[1];
+      let tree: string;
+      if ((await ours.treeOf(cur)) === (await ours.treeOf(parent))) tree = await ours.treeOf(c);
+      else {
+        const base = parent ?? (await ours.emptyCommit());
+        const at = cur ?? (await ours.emptyCommit());
+        const merged = await spawnGit(["--git-dir", ours.dir, "merge-tree", "--write-tree", "--no-messages", `--merge-base=${base}`, at, c], { ok: [1] }).catch(() => null);
+        if (!merged || merged.code !== 0) return null;
+        tree = text(merged.out).split("\n")[0]!;
+      }
+      cur = await ours.p(["commit-tree", "--no-gpg-sign", tree, ...(cur ? ["-p", cur] : []), "-F", "-"], { input: message, env: { ...who, ...(date ? { GIT_AUTHOR_DATE: date } : {}) } });
+    }
+    return cur;
+  }
+
+  async function bringNow(place: BoatPlace): Promise<void> {
+    const found = load(place);
+    if (!found) return;
+    if (!found.owed) save(place, { ...found, owed: true });
+    const { owed: _, ...st } = found;
+    const ours = await oursOf(place, st);
+    const machine = options.machine(place.machine);
+    const out = (await machine.run(bringScript({ w: workDir(place), d: place.there, mode: st.mode, expect: st.there }))).split("\n");
+    const word = out.map((l) => l.trim()).filter(Boolean).pop();
+    if (word === "none" || word === "sending") return save(place, st);
+    if (word === "same") return save(place, { ...st, note: null });
+    const field = (k: string) => {
+      const line = out.find((l) => l.startsWith(`${k} `));
+      return line === undefined ? null : line.slice(k.length + 1);
+    };
+    const M = { head: field("head") || null, tree: field("tree") ?? "", wip: field("wip") ?? "", branch: field("branch") || null };
+    if (!isSha(M.tree) || !isSha(M.wip) || (M.head && !isSha(M.head))) throw new Error("The agent's machine answered with something that is not its work.");
+    if (M.branch && (await spawnGit(["check-ref-format", `refs/heads/${M.branch}`], { ok: [1] })).code !== 0) M.branch = null;
+    const packLine = field("pack");
+    const pack = packLine !== null ? new Uint8Array(Buffer.from(packLine, "base64")) : await machine.get(field("packfile") ?? "");
+    if (pack.length) await spawnGit(["--git-dir", ours.dir, "index-pack", "--stdin", "--strict"], { input: pack });
+    await ours.p(["update-ref", "refs/m/there-wip", M.wip]);
+    if (M.head) await ours.p(["update-ref", "refs/m/there-head", M.head]);
+
+    await serial(folderKey(place.here), () => land(place, ours, st, M));
+  }
+
+  /** The agent's state `M` into the person's folder, against what both last agreed on. */
+  async function land(place: BoatPlace, ours: Ours, st: WorkState, M: Side & { wip: string }): Promise<void> {
+    const isGit = ours.repo.mode === "git";
+    const agent = await diff(ours, st.there.tree, M.tree);
+    const apart = await diff(ours, st.here.tree, st.there.tree);
+    let lastError: unknown = null;
+    /** Tries stopped by something in the way of a file (not by a lock, which only waits). */
+    let blocked = 0;
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const H = await ours.snapshot();
+      // The commits: where they go, what they become there, and whether they can.
+      // Past three tries something here keeps it from going in (an ignored file in its way): all of it is kept instead.
+      const keepAll = blocked >= 3;
+      let landing = st.landing && st.landing.headM === M.head ? st.landing : null;
+      if (landing) {
+        // A landing begun before: done again only from where it began or where it ends; the person moved the branch since: worked out anew.
+        const now = (await ours.person(["rev-parse", "-q", "--verify", `${landing.ref}^{commit}`], { ok: [1] })) || null;
+        if (now !== landing.to && (now !== landing.from || keepAll)) landing = null;
+      }
+      let unlanded = keepAll && !landing && !!M.head && M.head !== st.there.head;
+      if (isGit && !keepAll && !landing && M.head && M.head !== st.there.head) {
+        const ref = M.branch ? `refs/heads/${M.branch}` : "HEAD";
+        const cur = M.branch ? (await ours.person(["rev-parse", "-q", "--verify", `${ref}^{commit}`], { ok: [1] })) || null : H.branch === null ? H.head : null;
+        const switching = M.branch !== st.there.branch;
+        const onto = switching && !cur ? st.here.head : cur;
+        const descends = !st.there.head || (await spawnGit(["--git-dir", ours.dir, "merge-base", "--is-ancestor", st.there.head, M.head], { ok: [1] })).code === 0;
+        const personDetachedAway = !M.branch && H.branch !== null;
+        if (!descends || personDetachedAway) unlanded = true;
+        else {
+          const follows = !onto || (await spawnGit(["--git-dir", ours.dir, "merge-base", "--is-ancestor", onto, M.head], { ok: [1] })).code === 0;
+          const commits = follows ? [] : (await ours.p(["rev-list", "--reverse", "--first-parent", M.head, ...(st.there.head ? [`^${st.there.head}`] : []), ...(onto ? [`^${onto}`] : [])])).split("\n").filter(isSha);
+          const to = follows ? M.head : commits.length ? await replay(ours, commits, onto) : onto;
+          if (to === null) unlanded = true;
+          else if (to !== cur || switching) {
+            const atHead = M.branch ? H.branch === M.branch : H.branch === null;
+            const switchTo = switching && M.branch && H.branch === st.here.branch && H.head === st.here.head ? M.branch : null;
+            landing = { headM: M.head, ref, from: cur, to: to!, index: atHead || !!switchTo, switchTo };
+          }
+        }
+      } else if (!isGit && M.head) unlanded = true;
+      // The files.
+      const person = await diff(ours, st.here.tree, H.tree);
+      const headTo = landing?.index ? landing.to : null;
+      const both = [...agent.keys()].filter((p) => person.has(p) || apart.has(p));
+      const [atHeadH, atHeadM, atNew] = headTo && both.length ? await Promise.all([entriesAt(ours, H.head ?? (await ours.emptyTree()), both), entriesAt(ours, M.head!, both), entriesAt(ours, headTo, both)]) : [null, null, null];
+      const decided = decide({
+        agent,
+        person,
+        apart,
+        onDisk: (path) => {
+          try {
+            lstatSync(join(place.here, path));
+            return true;
+          } catch {
+            return false;
+          }
+        },
+        merged: (path, ours, theirs) => {
+          if (!atHeadH || !atHeadM || !atNew) return undefined;
+          if (!same(ours, atHeadH.get(path)) || !same(theirs, atHeadM.get(path))) return undefined;
+          return atNew.get(path) ?? null;
+        },
+      });
+      const take = keepAll ? new Map<string, Entry | null>() : decided.take;
+      const conflicts = keepAll ? [...new Set([...decided.conflicts, ...decided.take.keys()])].sort() : decided.conflicts;
+      const newTree = await treeWith(ours, H.tree, take);
+      const keep = conflicts.length > 0 || unlanded;
+      const n = keep ? (st.pending?.n ?? st.kept + 1) : 0;
+      st.landing = landing;
+      save(place, { ...st, owed: true });
+      try {
+        // Objects that land in the person's repository: the new commits and the agent's kept version.
+        if (isGit && (landing || keep)) {
+          const wants = [landing?.to, keep ? M.wip : null].filter(isSha);
+          const list = await spawnGit(["--git-dir", ours.dir, "rev-list", "--objects", ...wants, ...(H.head ? ["--not", H.head] : [])]);
+          if (list.out.length) {
+            const packed = await spawnGit(["--git-dir", ours.dir, "pack-objects", "-q", "--stdout"], { input: list.out });
+            await spawnGit(["-C", place.here, ...["index-pack", "--stdin"]], { input: packed.out });
+          }
+          if (keep) await ours.person(["update-ref", "-m", "plannotator: the agent's version, kept", `refs/plannotator/kept/${place.launchId}/${n}`, M.wip]);
+        }
+        // The folder, through git's own checkout from what it was a moment ago: a file the person touches meanwhile stops it whole.
+        if (newTree !== H.tree) {
+          const applyIndex = join(place.dir, "work.apply-index");
+          copyFileSync(ours.snapIndex, applyIndex);
+          await ours.h(["read-tree", "-m", "-u", H.tree, newTree], { env: { GIT_INDEX_FILE: applyIndex } });
+          renameSync(applyIndex, ours.snapIndex);
+        }
+        if (isGit && landing) await landCommits(ours, landing, H.head);
+      } catch (error) {
+        lastError = error;
+        if (error instanceof GitError && /index\.lock|cannot lock ref|Unable to create .*\.lock/i.test(error.stderr)) {
+          await Bun.sleep(100 * (attempt + 1));
+          continue;
+        }
+        if (error instanceof GitError && /not uptodate|would be overwritten|needs update|unable to (?:create|write|unlink)|cannot create directory|is beyond a symbolic link/i.test(error.stderr)) {
+          blocked++;
+          await Bun.sleep(50);
+          continue;
+        }
+        throw error;
+      }
+      const after = isGit ? await ours.snapshot() : { ...H, tree: newTree };
+      const pending: Pending | null = keep
+        ? { n, files: [...new Set([...(st.pending?.files ?? []), ...conflicts])].sort(), unlanded: unlanded || !!st.pending?.unlanded }
+        : st.pending;
+      save(place, {
+        ...st,
+        here: { head: after.head, branch: after.branch, tree: newTree },
+        there: { ...M },
+        pending,
+        note: null,
+        kept: Math.max(st.kept, n),
+        landing: null,
+      });
+      return;
+    }
+    throw lastError instanceof Error ? lastError : new Error("The agent's work could not come into the folder.");
+  }
+
+  /** The person's index follows the new commits where they had not staged anything of their own, then the ref moves. */
+  async function landCommits(ours: Ours, l: NonNullable<WorkState["landing"]>, headNow: string | null) {
+    const zeroLen = l.to.length;
+    if (l.index) {
+      const from = l.switchTo ? headNow : l.from;
+      const changes = await diff(ours, from ? await ours.treeOf(from) : await ours.emptyTree(), await ours.treeOf(l.to));
+      const paths = [...changes.keys()];
+      const staged = new Map<string, Entry | "conflict">();
+      for (let i = 0; i < paths.length; i += 500) {
+        const out = text((await spawnGit(["-C", ours.repo.folder, "ls-files", "-s", "-z", "--", ...paths.slice(i, i + 500)])).out);
+        for (const rec of out.split("\0")) {
+          const tab = rec.indexOf("\t");
+          if (tab < 0) continue;
+          const [mode, sha, stage] = rec.slice(0, tab).split(" ");
+          const path = rec.slice(tab + 1);
+          staged.set(path, stage !== "0" || staged.has(path) ? "conflict" : { mode: mode!, sha: sha! });
+        }
+      }
+      const lines = paths.flatMap((p) => {
+        const s = staged.get(p);
+        if (s === "conflict") return [];
+        const c = changes.get(p)!;
+        return same(s ?? null, c.old) ? [indexLine(p, c.new, "0".repeat(zeroLen))] : [];
+      });
+      if (lines.length) await ours.person(["update-index", "-z", "--index-info"], { input: lines.join("") });
+      await spawnGit(["-C", ours.repo.folder, "update-index", "-q", "--refresh"], { ok: [1] });
+    }
+    const zero = "0".repeat(zeroLen);
+    const now = l.ref === "HEAD" ? (await ours.person(["rev-parse", "-q", "--verify", "HEAD"], { ok: [1] })) || null : (await ours.person(["rev-parse", "-q", "--verify", l.ref], { ok: [1] })) || null;
+    if (now !== l.to) {
+      if (l.ref === "HEAD") await ours.person(["update-ref", "--no-deref", "-m", "plannotator: the agent's commits", "HEAD", l.to, l.from ?? zero]);
+      else await ours.person(["update-ref", "-m", "plannotator: the agent's commits", l.ref, l.to, l.from ?? zero]);
+    }
+    if (l.switchTo) await ours.person(["symbolic-ref", "-m", "plannotator: the agent's branch", "HEAD", `refs/heads/${l.switchTo}`]);
+  }
+
+  return {
+    send: (place) => serial(`place:${place.dir}`, () => sendNow(place)),
+    bring: (place) => serial(`place:${place.dir}`, () => bringNow(place)),
+  };
+}
