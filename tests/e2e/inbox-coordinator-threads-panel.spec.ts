@@ -9,6 +9,7 @@
  *     nothing that happened, no proposed next step.
  *  3. Done reads as Working and In review: no line above it, no chevron before it, folded at first; a press opens it and
  *     a chevron after the count shows while pointed at.
+ *  4. Asks read as the worker rows: one line cut with an ellipsis, no state words, a heading like the others.
  *
  * On a phone the panel is full width (no edge), and the drop-down and Done are the same.
  *
@@ -103,6 +104,12 @@ async function questionsOf(thread: string): Promise<{ id: string; prompt: string
 }
 
 const question = (prompt: string, ...choices: string[]) => `:::question\n${prompt}\n\n${choices.map((c) => `- [ ] ${c}`).join('\n')}\n:::`;
+const ASKS: [string, string, string][] = [
+  ['reply-box', "Coordinator chat uses the threads' reply box, so a tap on a phone opens the editor (phone tap bug)", 'in-progress'],
+  ['dropdown', 'Threads panel drop-down: checklist and open question only', 'in-progress'],
+  ['icon', "Choose the coordinator's icon", 'open'],
+  ['tabs', 'Artifacts in tabs in 0.29.32', 'complete'],
+];
 const LONG_ANSWER = 'Keep it in this repo under apps/desktop, as a small shell that copies the good parts. It must never slow the CI down: big desktop builds run only when the desktop folder changes, and on the larger runners only.';
 
 test.describe.configure({ mode: 'serial' });
@@ -159,6 +166,16 @@ test.beforeAll(async () => {
   await say('ses-laptop-desktop', { reply_to: d1.message_id, body: 'The traffic lights follow the sidebar now; no need to choose.', supersedes: [lights!.id] });
   await say('ses-laptop-reply', { reply_to: first.message_id, body: question('Should Send keep the reply box open?', 'Keep it open', 'Close it') });
   for (const thread of done) await coordinatorSays({ verb: 'done', thread });
+  // The person's requests in the chat, logged as asks: long names too, as agents write them today.
+  const chatFirst = (await read<{ thread: { messages: { id: string }[] } }>(laptop, `/api/inbox/threads/${chat}`)).thread.messages[0]!.id;
+  const wrote = await fetch(`${base(laptop)}/api/inbox/messages/${chatFirst}/reply`, {
+    method: 'POST',
+    headers: { Origin: base(laptop), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ serverSession: (await read<{ serverSession: string }>(laptop, '/api/inbox/health')).serverSession, idempotency_key: 'asks', words: 'A few things for this week.' }),
+  });
+  expect(wrote.status, await wrote.clone().text()).toBe(200);
+  const from = ((await wrote.json()) as { reply: { id: string } }).reply.id;
+  for (const [key, name, state] of ASKS) await coordinatorSays({ verb: 'ask', key, from, name, state });
 });
 
 test.afterAll(async () => removeInboxScratch());
@@ -210,6 +227,23 @@ async function dropDownShowsOnlyWhatIsOpen(page: Page): Promise<void> {
   await expect(d).not.toContainText('Took it on');
 }
 
+async function asksReadAsRows(page: Page): Promise<void> {
+  const asks = page.locator('[data-co-ask]');
+  await expect(asks).toHaveCount(ASKS.length);
+  const rowHeight = Math.round((await row(page, desktop).boundingBox())!.height);
+  for (const [key, name] of ASKS) {
+    const ask = page.locator(`[data-co-ask="${key}"]`);
+    await expect(ask).toHaveAttribute('title', name);
+    expect(Math.round((await ask.boundingBox())!.height)).toBe(rowHeight);
+    await expect(ask).not.toContainText(/In progress|Complete/);
+  }
+  // The long one is cut on its line, not wrapped.
+  const name = page.locator('[data-co-ask="reply-box"] .ib-co-ask-name');
+  expect(await name.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  const look = (sel: string) => page.locator(sel).first().evaluate((el) => { const st = getComputedStyle(el); return { size: st.fontSize, weight: st.fontWeight, color: st.color }; });
+  expect(await look('.ib-co-asks .ib-co-fold')).toEqual(await look('[data-co-group-of] .ib-co-gh'));
+}
+
 for (const where of ['Laptop', 'Studio'] as const) {
   test(`desktop, ${where}'s window${where === 'Studio' ? ' (the coordinator on a linked computer)' : ''}: the drag edge, the drop-down and Done`, async ({ browser }: { browser: Browser }) => {
     test.setTimeout(180_000);
@@ -236,6 +270,10 @@ for (const where of ['Laptop', 'Studio'] as const) {
         await shot(page, `${tag}-done-hover`, 'dock');
         await doneFold(page).click();
         await shot(page, `${tag}-done-open`, 'dock');
+        await doneFold(page).click();
+        await page.locator('.ib-co-asks').scrollIntoViewIfNeeded();
+        await page.mouse.move(1, 1);
+        await shot(page, `${tag}-asks`, 'dock');
         return;
       }
 
@@ -312,6 +350,12 @@ for (const where of ['Laptop', 'Studio'] as const) {
       await shot(page, `${tag}-done-open`, 'dock');
       await fold.click();
       await expect(row(page, done[0]!)).toHaveCount(0);
+
+      // 4. Asks: one line each at a worker row's height, no state words, a heading like the others.
+      await asksReadAsRows(page);
+      await page.locator('.ib-co-asks').scrollIntoViewIfNeeded();
+      await page.mouse.move(1, 1);
+      await shot(page, `${tag}-asks`, 'dock');
     } finally {
       await context.close();
     }
@@ -344,6 +388,9 @@ test('phone: the panel is full width with no edge; the drop-down and Done are th
       expect((await doneFold(page).boundingBox())!.height).toBeGreaterThanOrEqual(44);
     }
     await shot(page, 'phone-done-open');
+    if (!before) await asksReadAsRows(page);
+    await page.locator('.ib-co-asks').scrollIntoViewIfNeeded();
+    await shot(page, 'phone-asks');
     expect(errors).toEqual([]);
   } finally {
     await context.close();
