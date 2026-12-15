@@ -57,6 +57,7 @@ import { HostMark, Icon } from '../icons';
 import { createCountStore, NewPill } from '../parts/NewPill';
 import { HoldingChips, SnippetText } from '../parts/FoldLine';
 import { useOpenNewLast, waitTogether, waitingWith } from '../waitingTogether';
+import { useFollowEnd } from '../followEnd';
 import { atEnd, followBy, lookThrough, measureFirstLines, unseenArrivals, useSeenOnSight } from '../seenOnSight';
 import { GuideCard } from './GuideCard';
 import { ReviewCard } from './ReviewCard';
@@ -586,6 +587,8 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
   // it carries are the words in the box, and nothing typed meanwhile can be saved as a draft the Send then clears.
   const textRef = replyComposer.handle.textRef;
   const bodyRef = useRef<HTMLDivElement>(null);
+  // After a Send the thread stays at its end until the person scrolls up.
+  const followEnd = useFollowEnd(bodyRef, thread.thread_id, phone);
   // The bottom bar's line shows only while thread text scrolls under it (approval "inbox-reaction-tray", B1; footLine.ts).
   const textUnder = useTextUnderFoot(bodyRef, thread.thread_id);
   // The coordinator chat's reply box floats over its messages (the owner, 2026-12-14: "it should just float above the
@@ -601,6 +604,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
       const top = foot.getBoundingClientRect().top;
       const bottom = Math.max(top, ...[...foot.children].map((el) => el.getBoundingClientRect()).filter((r) => r.height > 1).map((r) => r.bottom));
       pane.style.setProperty('--co-foot', `${Math.ceil(bottom - top)}px`);
+      followEnd.settle();
     };
     set();
     const watch = new ResizeObserver(set);
@@ -617,7 +621,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
       parts.disconnect();
       pane.style.removeProperty('--co-foot');
     };
-  }, [coordinatorChat]);
+  }, [coordinatorChat, followEnd]);
   const sendRef = replyComposer.handle.sendRef;
   const guardRef = useRef<HTMLDivElement>(null);
 
@@ -746,9 +750,19 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
   }, []);
   /** Stops holding the place put back after a file (threadPlace.ts `holdPlace`); everything that scrolls the thread calls it first. */
   const holdRef = useRef<(() => void) | null>(null);
-  const stopHold = () => {
+  const endHold = () => {
     holdRef.current?.();
     holdRef.current = null;
+  };
+  const stopHold = () => {
+    endHold();
+    followEnd.stop();
+  };
+  /** A Send: the thread goes to its end, with no borrowed room under it, and stays there (followEnd.ts). */
+  const toEnd = () => {
+    endHold();
+    if (roomRef.current) roomRef.current.style.height = '0px';
+    followEnd.start();
   };
   useEffect(() => () => holdRef.current?.(), []);
   const [announced, setAnnounced] = useState('');
@@ -1881,9 +1895,8 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
     // Room a fold step borrowed keeps only its part still in view under the arrival, so following it ends on the thread, not in blank.
     shrinkRoom();
     const body = bodyRef.current;
-    if (!body || !atEndRef.current) return;
     const article = articleOf(first.id);
-    if (!article) return;
+    if (!body || !article || followEnd.arrived(article) || !atEndRef.current) return;
     const by = followBy(measureFirstLines(article), body.getBoundingClientRect());
     if (by > 0) {
       stopHold();
@@ -1955,6 +1968,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
     anchorRef.current = null;
     const body = bodyRef.current;
     if (anchor && body) {
+      followEnd.pressed();
       const article = anchor.id ? articleOf(anchor.id) : null;
       if (article) {
         body.scrollTop += article.getBoundingClientRect().top - anchor.top;
@@ -3047,7 +3061,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
     if (drawnWords !== '') {
       setWordsAway(box.open ? sendThread : null);
       announce(`Sending your reply to ${replyToNames}.`);
-      requestAnimationFrame(() => bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight }));
+      toEnd();
     }
     const sendEnds = replySendStarts(thread.thread_id);
     setError(null);
@@ -3316,7 +3330,8 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
       await reloadFiles();
       requestAnimationFrame(() => {
         if (!here()) return;
-        bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight });
+        if (drawnWords === '') toEnd();
+        else followEnd.landed();
         if (!focusSent.current) return;
         focusSent.current = false;
         const active = document.activeElement;
@@ -3692,7 +3707,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
       setRoute(CLOSED_ROUTE);
       setRouteFor('reply');
       await onChanged();
-      requestAnimationFrame(() => bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight }));
+      toEnd();
     } catch (cause) {
       if (to && cause instanceof InboxApiError && cause.code === 'session_not_live') {
         setRoute((current) => routeRace(current, to.session, { went, total }));
@@ -3743,7 +3758,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
       guideKey.current = null;
       announce(`Asked ${hostName(target.to.host)} for a guided review.`);
       await onChanged();
-      requestAnimationFrame(() => bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight }));
+      toEnd();
     } catch (cause) {
       setError(`The guided review request was not sent. ${cause instanceof InboxApiError ? cause.message : 'Try again.'}`);
     } finally {
@@ -5220,7 +5235,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
             onSent={async () => {
               setNewMessage(null);
               await onChanged();
-              requestAnimationFrame(() => bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight }));
+              toEnd();
             }}
           />
         ) : box.open ? (

@@ -1,0 +1,127 @@
+/**
+ * After a Send the thread stays at its end (followEnd.ts), without a browser: what moves the view and what lets go of
+ * it. inbox-send-lands-at-end.spec.ts proves the same in Chromium and WebKit, painted frame by painted frame.
+ */
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { followEnd } from './followEnd';
+
+type Listener = (event?: unknown) => void;
+const real = { ResizeObserver: globalThis.ResizeObserver, MutationObserver: globalThis.MutationObserver, window: globalThis.window, document: globalThis.document };
+let resized: Listener[] = [];
+
+beforeEach(() => {
+  resized = [];
+  globalThis.ResizeObserver = class {
+    constructor(callback: Listener) {
+      resized.push(callback);
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+  globalThis.MutationObserver = undefined as unknown as typeof MutationObserver;
+  globalThis.window = { addEventListener() {}, removeEventListener() {} } as unknown as typeof window;
+  globalThis.document = { getSelection: () => null } as unknown as typeof document;
+});
+afterEach(() => {
+  Object.assign(globalThis, real);
+});
+
+/** A thread's scrolling body as a browser keeps it: scrollTop between 0 and the end, a scroll event for each move. */
+function thread(scrollHeight: number, clientHeight: number, at: number) {
+  let top = at;
+  const listeners: Listener[] = [];
+  const body = {
+    clientHeight,
+    scrollHeight,
+    children: [],
+    contains: () => true,
+    get scrollTop() {
+      return top;
+    },
+    set scrollTop(value: number) {
+      top = Math.max(0, Math.min(value, body.scrollHeight - body.clientHeight));
+    },
+    addEventListener: (type: string, listener: Listener) => type === 'scroll' && listeners.push(listener),
+    removeEventListener() {},
+  };
+  const follow = followEnd(body as unknown as HTMLElement);
+  const scrolled = () => listeners.forEach((listener) => listener());
+  return {
+    follow,
+    at: () => top,
+    end: () => body.scrollHeight - body.clientHeight,
+    /** The content changes height: the browser clamps, the observers run, then the scroll event comes. */
+    grow(by: number) {
+      body.scrollHeight += by;
+      body.scrollTop = top;
+      resized.forEach((callback) => callback());
+      scrolled();
+    },
+    /** The view changes height (the reply box opens or closes, a phone's keyboard). */
+    view(height: number) {
+      body.clientHeight = height;
+      body.scrollTop = top;
+      resized.forEach((callback) => callback());
+      scrolled();
+    },
+    scroll(by: number) {
+      body.scrollTop = top + by;
+      scrolled();
+    },
+    message: (y: number) => ({ isConnected: true, offsetTop: y, clientTop: 0, hasAttribute: () => false }) as unknown as HTMLElement,
+  };
+}
+
+test('from a Send, whatever grows, shrinks or resizes leaves the view at the end', () => {
+  const t = thread(3000, 600, 800);
+  t.follow.start();
+  expect(t.at()).toBe(2400);
+  for (const change of [() => t.grow(70), () => t.grow(48), () => t.view(760), () => t.grow(-30), () => t.view(520), () => t.grow(200)]) {
+    change();
+    expect(t.at()).toBe(t.end());
+  }
+});
+
+test('a scroll up lets go, also before the Send lands; a scroll back to the end, or the next Send, holds again', () => {
+  const t = thread(3000, 600, 800);
+  t.follow.start();
+  t.scroll(-10);
+  const reading = t.at();
+  t.follow.landed();
+  t.grow(300);
+  expect(t.at()).toBe(reading);
+  t.scroll(1000);
+  t.grow(90);
+  expect(t.at()).toBe(t.end());
+  t.scroll(-500);
+  t.follow.start();
+  expect(t.at()).toBe(t.end());
+});
+
+test('with no Send, a thread read to its end is not held there', () => {
+  const t = thread(3000, 600, 800);
+  t.scroll(5000);
+  t.grow(400);
+  expect(t.at()).toBe(2400);
+});
+
+test('a reply taller than the view stops at its first line, and what follows it does not move it', () => {
+  const t = thread(3000, 600, 2400);
+  t.follow.start();
+  expect(t.follow.arrived(t.message(3000))).toBe(true);
+  t.grow(1500);
+  expect(t.at()).toBe(3000);
+  t.follow.arrived(t.message(4500));
+  t.grow(100);
+  expect(t.at()).toBe(3000);
+});
+
+test('a jump elsewhere lets go', () => {
+  const t = thread(3000, 600, 800);
+  t.follow.start();
+  t.follow.stop();
+  t.grow(400);
+  expect(t.at()).toBe(2400);
+  expect(t.follow.arrived(t.message(3000))).toBe(false);
+});

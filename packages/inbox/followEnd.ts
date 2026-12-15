@@ -1,0 +1,202 @@
+/**
+ * After a Send, the thread stays at its end (the owner, 2026-12-14: "After sending a message, I want it to auto-scroll
+ * me down. I don't like the whole half-scroll thing it does"). One scroll at the press and one at the landing left
+ * below the view whatever was drawn after them: the working line, the box closing, the delivery line, the reply. So a
+ * Send starts following the end: every change of the thread's content, of its view or of the foot puts the view back
+ * at the end before it is painted, with no smooth scroll that a later change could cut short.
+ *
+ * It stops when the person scrolls up, or when the window takes them somewhere else (`stop`: a jump, a file). Their own
+ * scroll back to the end starts it again. A press in the thread (a fold, a selection, a tile) leaves the view alone,
+ * and following goes on after it only if the view is still at the end.
+ *
+ * A message taller than the view is never scrolled past its first line: the view stops with it at the top.
+ */
+
+import { useCallback, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
+import { AT_END_PX } from './seenOnSight';
+import { landingTop } from './threadPlace';
+
+/** After a press in the thread, how long what it opens may take to draw before the view is looked at again. */
+export const PRESS_SETTLE_MS = 400;
+
+export interface EndFollow {
+  /** The person sent: to the end, and stay there. */
+  start(): void;
+  /** Their Send landed: the same, unless they scrolled up since `start`. */
+  landed(): void;
+  /** The window scrolls the thread somewhere else. */
+  stop(): void;
+  /** A fold or an unfold keeps the message acted on where it was: as a press in the thread. */
+  pressed(): void;
+  /** An agent's message was drawn. True while following: the view is taken care of. */
+  arrived(article: HTMLElement): boolean;
+  /** The layout changed in a way no size shows in time (the foot's height given to the feed). */
+  settle(): void;
+  dispose(): void;
+}
+
+export function followEnd(body: HTMLElement, phone: () => boolean = () => false): EndFollow {
+  let on = false;
+  /** A Send started it once: from then on the person's own scroll to the end starts it again. */
+  let sent = false;
+  /** The person scrolled up since the last `start`. */
+  let away = false;
+  /** A press in the thread is under way, or what it opened is still being drawn. */
+  let pressing: ReturnType<typeof setTimeout> | true | null = null;
+  let arrivedInPress = false;
+  /** The first message that arrived and was not seen yet: the view never goes past its top. */
+  let first: HTMLElement | null = null;
+  /** The view stands at `first`'s top, short of the end. */
+  let heldAtFirst = false;
+  /** Where the view was last known to be: a scroll event that finds it elsewhere is the person's, or a jump's. */
+  let last = body.scrollTop;
+
+  const end = () => Math.max(0, body.scrollHeight - body.clientHeight);
+
+  const settle = () => {
+    if (!on || pressing !== null || body.clientHeight === 0) return;
+    const to = end();
+    const top = first?.isConnected ? Math.max(0, landingTop(first, phone())) : to;
+    heldAtFirst = top < to;
+    const want = Math.min(to, top);
+    if (Math.abs(body.scrollTop - want) > 0.5) body.scrollTop = want;
+    last = body.scrollTop;
+  };
+
+  const start = () => {
+    if (pressing !== null && pressing !== true) clearTimeout(pressing);
+    pressing = null;
+    on = true;
+    sent = true;
+    away = false;
+    first = null;
+    settle();
+  };
+
+  const stop = () => {
+    on = false;
+    first = null;
+  };
+
+  const onScroll = () => {
+    const was = last;
+    last = body.scrollTop;
+    if (Math.abs(last - was) <= 1) return;
+    const short = end() - last;
+    if (last < was) {
+      // The content got shorter under a view at its end, and the browser moved the view up to the new end.
+      if (short <= 1) return;
+      stop();
+      away = true;
+      return;
+    }
+    if (short > AT_END_PX) return stop();
+    if (!sent) return;
+    on = true;
+    away = false;
+    first = null;
+  };
+
+  const released = () => {
+    pressing = null;
+    if (!on) return;
+    const selection = document.getSelection?.();
+    const selecting = !!selection && !selection.isCollapsed && body.contains(selection.anchorNode);
+    if (selecting || (!arrivedInPress && !heldAtFirst && end() - body.scrollTop > AT_END_PX)) return stop();
+    settle();
+  };
+  const release = () => {
+    if (pressing === null) return;
+    if (pressing !== true) clearTimeout(pressing);
+    pressing = setTimeout(released, PRESS_SETTLE_MS);
+  };
+  const press = () => {
+    if (!on) return;
+    if (pressing === null) arrivedInPress = false;
+    else if (pressing !== true) clearTimeout(pressing);
+    pressing = true;
+  };
+  const pressed = () => {
+    press();
+    release();
+  };
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key === 'Enter' || event.key === ' ') pressed();
+  };
+
+  const sizes = typeof ResizeObserver === 'function' ? new ResizeObserver(settle) : null;
+  const watch = () => {
+    sizes?.observe(body);
+    for (const child of body.children) sizes?.observe(child);
+  };
+  // A part that comes or goes is followed at once, before the frame it is in is painted.
+  const parts = typeof MutationObserver === 'function' ? new MutationObserver((changes) => {
+    for (const change of changes) for (const node of change.removedNodes) if (node instanceof Element) sizes?.unobserve(node);
+    watch();
+    settle();
+  }) : null;
+  watch();
+  parts?.observe(body, { childList: true });
+  body.addEventListener('scroll', onScroll, { passive: true });
+  body.addEventListener('pointerdown', press, { capture: true, passive: true });
+  body.addEventListener('keydown', onKey, true);
+  window.addEventListener('pointerup', release, true);
+  window.addEventListener('pointercancel', release, true);
+
+  return {
+    start,
+    landed: () => {
+      if (!away) start();
+    },
+    stop,
+    pressed,
+    arrived: (article) => {
+      if (!on) return false;
+      if (pressing !== null) arrivedInPress = true;
+      // One still not seen keeps its place at the top, and so does one the person is reading there.
+      if (!first?.isConnected || (!heldAtFirst && first.hasAttribute('data-sighted'))) first = article;
+      return true;
+    },
+    settle,
+    dispose: () => {
+      stop();
+      if (pressing !== null && pressing !== true) clearTimeout(pressing);
+      sizes?.disconnect();
+      parts?.disconnect();
+      body.removeEventListener('scroll', onScroll);
+      body.removeEventListener('pointerdown', press, true);
+      body.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('pointerup', release, true);
+      window.removeEventListener('pointercancel', release, true);
+    },
+  };
+}
+
+/** The open thread's `followEnd`: a new one per thread, so a Send in one never moves another. */
+export function useFollowEnd(bodyRef: RefObject<HTMLElement | null>, threadId: string, phone: boolean): Omit<EndFollow, 'dispose'> {
+  const follow = useRef<EndFollow | null>(null);
+  const phoneRef = useRef(phone);
+  phoneRef.current = phone;
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (!body) return;
+    const own = followEnd(body, () => phoneRef.current);
+    follow.current = own;
+    return () => {
+      own.dispose();
+      if (follow.current === own) follow.current = null;
+    };
+  }, [bodyRef, threadId]);
+  const arrived = useCallback((article: HTMLElement) => follow.current?.arrived(article) ?? false, []);
+  return useMemo(
+    () => ({
+      start: () => follow.current?.start(),
+      landed: () => follow.current?.landed(),
+      stop: () => follow.current?.stop(),
+      pressed: () => follow.current?.pressed(),
+      settle: () => follow.current?.settle(),
+      arrived,
+    }),
+    [arrived],
+  );
+}
