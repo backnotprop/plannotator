@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
-import { HostMark, Icon } from '../icons';
+import { AgentPlaceName, agentPlaceWords, PlacedHostMark } from '../agents/AgentPlace';
+import { Icon } from '../icons';
 import { shortTime } from '../format';
 import { rowTimeIso } from '../rowDelivery';
 import { titleOf } from '../components/rowParts';
@@ -10,9 +11,9 @@ import { coordinatorFocus, linkHandlers, POINT_FRESH_MS, POINT_SHOWN_MS, useCoor
 import { heldEntries, type CoordinatorLine, type CoordinatorLines } from './useCoordinatorLines';
 import { CoordinatorPeek, OpenThread } from './CoordinatorPeek';
 
-/** The tooltip: project, computer, PR and time, the line's quiet facts. */
+/** The tooltip: project, where the agent runs, PR and time, the line's quiet facts. */
 export function lineTip(line: CoordinatorLine): string {
-  return [line.row.snoozed && 'Snoozed in Inbox', line.row.project?.name, line.machine, line.place.pr, shortTime(rowTimeIso(line.row))].filter(Boolean).join(' · ');
+  return [line.row.snoozed && 'Snoozed in Inbox', line.row.project?.name, agentPlaceWords({ agent: line.thread.agent, machine: line.machine }), line.place.pr, shortTime(rowTimeIso(line.row))].filter(Boolean).join(' · ');
 }
 
 interface PeekProps {
@@ -70,8 +71,9 @@ function Row({ line, onOpen, history, peekOpen, onPeek }: { line: CoordinatorLin
             </span>
           )}
           {line.row.snoozed && <span className="ib-co-snoozed" aria-label="Snoozed in Inbox"><Icon name="clock" size={13} /></span>}
+          <AgentPlaceName agent={agent} machine={line.machine} />
           {/* Two fixed columns at the row's end, so every agent mark and every count sits on one edge. */}
-          <span className="ib-co-agent">{agent?.host && <HostMark host={agent.host} />}</span>
+          <span className="ib-co-agent"><PlacedHostMark agent={agent} machine={line.machine} /></span>
           <span className="ib-co-steps">{count}</span>
         </span>
         {!peekOpen && reason && (

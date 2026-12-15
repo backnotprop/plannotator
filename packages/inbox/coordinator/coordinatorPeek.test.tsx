@@ -416,3 +416,17 @@ test.skipIf(!hasDom)('Done reads as Working and In review: no chevron before it,
   await act(async () => fold.click());
   expect(rowButton(done.id)).toBeNull();
 });
+
+// Where a worker runs (the person, 2026-12-14): nothing for this computer, a linked computer's name, boat's badge on the
+// agent's icon. What this catches: a row that says nothing of a linked computer, or marks this computer's own.
+test.skipIf(!hasDom)('each row says where its agent runs: nothing here, a linked computer by name, boat by its badge alone, a cloud agent as Cloud', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const mini: CoordinatorLine = { ...LEDGER, machine: "Romulus's Mac mini" };
+  const boat: CoordinatorLine = { ...QUIET, thread: { ...QUIET.thread, agent: { ...QUIET.thread.agent!, cloud: 'boat' } }, machine: "Romulus's Mac mini" };
+  const routine: CoordinatorLine = { ...BARE, thread: { ...BARE.thread, agent: { ...BARE.thread.agent!, cloud: 'cloud' } }, machine: "Romulus's Mac mini" };
+  await render(<CoordinatorList coordinator={coordinator()} lines={linesOf([PAGE, mini, boat, routine])} onOpen={() => {}} />);
+  const places = [...host!.querySelectorAll<HTMLElement>('[data-co-row]')].map((r) => [
+    r.dataset.coRow, r.querySelector('[data-agent-place]')?.textContent ?? null, r.querySelector('.ib-place [role="img"]')?.getAttribute('aria-label') ?? null,
+  ]);
+  expect(places).toEqual([['msg_page', null, null], ['msg_ledger', "on Romulus's Mac mini", null], ['msg_quiet', null, 'On boat'], ['msg_bare', 'in the Cloud', null]]);
+});

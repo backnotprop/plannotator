@@ -33,7 +33,8 @@ import { INBOX_PRIORITY_GROUP, inboxEverySection, inboxGroupWaitsOnPerson } from
 import type { InboxAgent, InboxAgentsGroup, InboxListGroupId, InboxListRow, InboxListSection, InboxParticipant } from '@plannotator/core/inbox-types';
 import { INBOX_SNOOZED_BAND } from '@plannotator/core/inbox-snooze';
 import { INBOX_DONE_BAND } from '@plannotator/core/inbox-types';
-import { agentHostName, agentRowName, agentSessions, namedAgents } from '../agents/model';
+import { agentCloudOf, agentHostName, agentRowName, agentSessions, namedAgents } from '../agents/model';
+import type { GridAgentCloud } from '../../shared/inbox/grid';
 import type { MachinesModel } from '../machines';
 import type { ListSort } from '../listView';
 import { rowTimeIso } from '../rowDelivery';
@@ -74,6 +75,8 @@ export interface ViewAgent {
   endedAt: string | null;
   /** The list names it (else it was rebuilt from a row's session). */
   listed: boolean;
+  /** Where it runs when on no computer (`agentCloudOf`). */
+  cloud?: GridAgentCloud;
 }
 
 export interface AgentRow {
@@ -157,6 +160,8 @@ export function agentFinder({ groups, machines, labels = {}, chains }: AgentsInp
         endedAt: agent.state === 'ended' ? agent.last_seen_at : null,
         listed: true,
       };
+      const cloud = agentCloudOf(agent);
+      if (cloud) view.cloud = cloud;
       if (agent.launch) byLaunch.set(at(machine, agent.launch.thread_id), view);
       for (const session of sessions) if (!bySession.has(at(machine, session))) bySession.set(at(machine, session), view);
     }
@@ -191,6 +196,8 @@ export function agentFinder({ groups, machines, labels = {}, chains }: AgentsInp
       endedAt: null,
       listed: false,
     };
+    const cloud = agentCloudOf(who);
+    if (cloud) view.cloud = cloud;
     rebuilt.set(key, view);
     return view;
   };

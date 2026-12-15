@@ -38,6 +38,7 @@
  *
  * Pure: no runtime APIs, so the window and the tests share it.
  */
+import type { InboxCloudProvider } from "@plannotator/core/inbox-cloud-accounts";
 import type { InboxGridNudgeRow } from "@plannotator/core/inbox-types";
 
 export type GridGroup = "you" | "move" | "quiet" | "stale" | "land" | "plan" | "drop";
@@ -137,12 +138,15 @@ export interface GridStepsIn {
 }
 
 /** One thread as Grid reads it (packages/inbox/grid/gridInput.ts makes it from a list row and its agent). Times on this computer's clock. */
+/** Where an agent runs when on no computer of the person's: their boat or Conductor account, or a cloud agent's own cloud. */
+export type GridAgentCloud = InboxCloudProvider | "cloud";
+
 export interface GridThreadIn {
   id: string;
   name: string;
   /** The computer whose thread it is (`ibx_…`) when another computer's; null for this one's. */
   machine: string | null;
-  agent: { key: string; name: string; host: string | null } | null;
+  agent: { key: string; name: string; host: string | null; cloud?: GridAgentCloud } | null;
   /** The agent's state now (null: not known), and whether this thread is the one it last worked in. */
   agentState: "working" | "idle" | "ended" | "waiting" | null;
   agentHere: boolean;

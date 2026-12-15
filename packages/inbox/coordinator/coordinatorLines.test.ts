@@ -1,6 +1,6 @@
 /** A done thread in the coordinator's list, from the rows the Inbox list has: under Working only while its agent works on it. */
 import { expect, test } from 'bun:test';
-import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
+import type { InboxAgentsGroup, InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { machinesModel } from '../machines';
 import { coordinatorLinesOf, panelGroups } from './useCoordinatorLines';
@@ -61,4 +61,14 @@ test('snooze keeps a worker, merged, finished and archived rows share one newest
 test('a draft answer keeps even a finished worker in Needs you until it is sent', () => {
   expect(groupOfA(row('msg_a', { answered_not_sent: true, questions: { picked: 1, open: 0 } }))).toBe('needs_you');
   expect(groupOfA(row('msg_a', { answered_not_sent: false }))).toBe('done');
+});
+
+test('a worker whose agent moved to boat is on boat, also on its way back, not before the move lands; a cloud agent is in the cloud', () => {
+  const cloud = (state: string, host = 'codex') => {
+    const agent = { id: 'ses_1', session: 'ses_1', host, project: null, state: 'working', waiting: 0, live: true, started_at: null, last_seen_at: null, moved: { to: 'boat', state, thread_id: 'msg_a', home: 'Laptop', branch: null, uncommitted: null, error: null } };
+    const groups = [{ machine: null, agents: [agent] }] as unknown as InboxAgentsGroup[];
+    return coordinatorLinesOf(coordinator, { sections: [{ id: 'quiet', threads: [row('msg_a', {})] }] as unknown as InboxListSection[], groups, machines: machinesModel(undefined), labels: {} }, NOW)[0]!.thread.agent?.cloud ?? null;
+  };
+  expect(['moving', 'there', 'back', 'failed'].map((state) => cloud(state))).toEqual([null, 'boat', 'boat', null]);
+  expect(cloud('failed', 'cloud-claude')).toBe('cloud');
 });
