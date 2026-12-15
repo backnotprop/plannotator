@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { TooltipProvider, TOOLTIP_SKIP_DELAY_MS } from '@plannotator/ui/components/Tooltip';
 import { StepIcon } from '@plannotator/ui/components/space/icons';
 import type { InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
 import { placeOf } from '../agents/places';
 import { HostMark, Icon } from '../icons';
 import { titleOf } from '../components/rowParts';
+import { Tip, TIP_DELAY_MS } from '../components/Tip';
+import { useAskDetails } from './askDetails';
 import { useLinkRow, type AskLinks } from './askLinks';
 import type { CoordinatorLines } from './useCoordinatorLines';
 
@@ -12,29 +15,42 @@ const labels = { 'in-progress': 'In progress', open: 'Open', complete: 'Complete
 const icons = { 'in-progress': 'doing', open: 'todo', complete: 'done' } as const;
 
 interface Props {
+  /** The coordinator's id: its asks' details are read by it. */
+  coordinator: string;
   asks: readonly InboxCoordinatorAsk[];
   threads: CoordinatorLines['byId'];
   links: AskLinks;
   onJump: (message: string) => void;
 }
 
-/** One ask, ending with the agent of the first thread working on it (askLinks.ts lights them). */
-function AskRow({ ask, threads, links, selected, onPress }: Pick<Props, 'threads' | 'links'> & { ask: InboxCoordinatorAsk; selected: boolean; onPress: () => void }) {
+/**
+ * One ask, ending with the agent of the first thread working on it (askLinks.ts lights them). Its tooltip is the whole
+ * name and those threads, then the coordinator's details of it, which a screen reader hears as the row's description.
+ */
+function AskRow({ coordinator, ask, threads, links, selected, onPress }: Pick<Props, 'coordinator' | 'threads' | 'links'> & { ask: InboxCoordinatorAsk; selected: boolean; onPress: () => void }) {
   const row = useRef<HTMLButtonElement>(null);
   const link = useLinkRow(links, 'ask', ask.key, row);
+  const { text, read } = useAskDetails(coordinator, ask, row);
+  const describedBy = useId();
   const workers = (ask.threads ?? []).flatMap((id) => threads.get(id) ?? []);
   const host = workers[0]?.thread.agent?.app ?? workers[0]?.thread.agent?.host;
   const names = workers.map((w) => titleOf(w.row)).join(', ');
+  const title = names ? `${ask.name} · ${names}` : ask.name;
   return (
-    <button ref={row} type="button" className="ib-co-askrow" data-co-ask={ask.key} data-co-link={link} data-state={ask.state}
-      data-selected={selected || undefined}
-      title={names ? `${ask.name} · ${names}` : ask.name}
-      onClick={onPress}>
-      <StepIcon status={icons[ask.state]} />
-      <span className="ib-co-askrow-name" dir="auto">{ask.name}</span>
-      <span className="ib-sr">{`, ${labels[ask.state]}`}{names ? `, ${names}` : ''}</span>
-      <span className="ib-co-agent">{host && <HostMark host={host} place={placeOf(workers[0]?.thread.agent)} />}</span>
-    </button>
+    <>
+      <Tip side="left" align="start" wide={false}
+        content={<div className="ib-co-asktip" data-co-asktip="" dir="auto"><div className="ib-co-asktip-name">{title}</div>{text && <div className="ib-co-asktip-text">{text}</div>}</div>}>
+        <button ref={row} type="button" className="ib-co-askrow" data-co-ask={ask.key} data-co-link={link} data-state={ask.state}
+          data-selected={selected || undefined} aria-describedby={text ? describedBy : undefined}
+          onPointerEnter={read} onFocus={read} onClick={onPress}>
+          <StepIcon status={icons[ask.state]} />
+          <span className="ib-co-askrow-name" dir="auto">{ask.name}</span>
+          <span className="ib-sr">{`, ${labels[ask.state]}`}{names ? `, ${names}` : ''}</span>
+          <span className="ib-co-agent">{host && <HostMark host={host} place={placeOf(workers[0]?.thread.agent)} />}</span>
+        </button>
+      </Tip>
+      {text && <span id={describedBy} hidden>{text}</span>}
+    </>
   );
 }
 
@@ -43,7 +59,7 @@ function AskRow({ ask, threads, links, selected, onPress }: Pick<Props, 'threads
  * keeps its place when its state changes. These are links to chat, never task toggles. Each reads as a worker row
  * above it: one line cut with an ellipsis, its icon and no state word; the heading as Working's, folding on a press as Done does, but open at first: these are the person's own requests.
  */
-export function CoordinatorAsks({ asks, threads, links, onJump }: Props) {
+export function CoordinatorAsks({ coordinator, asks, threads, links, onJump }: Props) {
   const [selected, select] = useState<InboxCoordinatorAsk | null>(null);
   const [open, setOpen] = useState(true);
   // A message id is `msg_<ulid>`: its order is the order the messages were written. Requests of one message keep log order.
@@ -62,9 +78,12 @@ export function CoordinatorAsks({ asks, threads, links, onJump }: Props) {
           <span className="ib-co-fold-ic" aria-hidden="true"><Icon name={open ? 'chevD' : 'chevR'} size={12} /></span>
         </button>
       </h3>
-      {open && newest.map((ask) => (
-        <AskRow key={ask.key} ask={ask} threads={threads} links={links} selected={selected?.key === ask.key} onPress={() => { select(ask); onJump(ask.message_id); }} />
-      ))}
+      {/* The window's tooltips close as the pointer leaves the row; these stay while it is on them, so long details scroll. */}
+      <TooltipProvider delayDuration={TIP_DELAY_MS} skipDelayDuration={TOOLTIP_SKIP_DELAY_MS}>
+        {open && newest.map((ask) => (
+          <AskRow key={ask.key} coordinator={coordinator} ask={ask} threads={threads} links={links} selected={selected?.key === ask.key} onPress={() => { select(ask); onJump(ask.message_id); }} />
+        ))}
+      </TooltipProvider>
     </section>
   );
 }

@@ -16,6 +16,7 @@ import { panelGroups } from './useCoordinatorLines';
 import { coordinatorPlaceOf } from '../../shared/inbox/coordinator-groups';
 import type { GridThreadIn } from '../../shared/inbox/grid';
 import { expectFocusOn } from '../../../tests/helpers/focus';
+import { hover, openTooltips, settle, tooltipOf, unhover } from '../testing/tooltip';
 import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
 
 const hasDom = typeof document !== 'undefined';
@@ -108,7 +109,6 @@ test.skipIf(!hasDom)('Asks follows worker groups and keeps completed links and s
   // Each reads as a worker row (the person, 2026-12-14): its name on one line, the full name on hover, and no state word
   // on screen (the icon says it; a screen reader still hears it).
   expect(rows().map((r) => r.querySelector('.ib-co-askrow-name')!.textContent)).toEqual(['Verify', 'Test', 'Hold']);
-  expect(rows().map((r) => r.title)).toEqual(['Verify', 'Test', 'Hold']);
   expect(rows().map((r) => [...r.children].filter((c) => !c.classList.contains('ib-sr')).map((c) => c.textContent).join(''))).toEqual(['Verify', 'Test', 'Hold']);
   expect(rows().map((r) => r.querySelector('.ib-sr')!.textContent)).toEqual([', Complete', ', In progress', ', Open']);
   expect(panel.querySelector('.ib-co-ask-status, [data-co-ask] .ib-ic')).toBeNull();
@@ -147,7 +147,8 @@ test.skipIf(!hasDom)('asks and threads link both ways: a worker counts the asks 
   expect(['msg_one', 'msg_two', 'msg_idle'].map((id) => row(id).querySelector('.ib-co-askn')?.textContent ?? null)).toEqual(['2', '1', null]);
   // A screen reader hears which asks are on a worker, not only how many.
   expect(['msg_one', 'msg_two'].map((id) => row(id).querySelector('.ib-co-askn + .ib-sr')!.textContent)).toEqual([', Asks: Reply box on the phone, Add account works', ', Asks: Add account works']);
-  expect(ask('both').title).toBe('Add account works · Reply box, Threads panel');
+  expect(await tooltipOf(ask('both'))).toBe('Add account works · Reply box, Threads panel');
+  unhover(ask('both'));
   expect(ask('icon').querySelector('.ib-co-agent .ib-mk, .ib-co-agent svg')).toBeNull();
   // A worker under focus (the pointer does the same) lights its asks; the others step back.
   await act(async () => row('msg_one').focus());
@@ -165,6 +166,55 @@ test.skipIf(!hasDom)('asks and threads link both ways: a worker counts the asks 
   await act(async () => ask('flaky').focus());
   expect([lit(), side.hasAttribute('data-co-ask-links')]).toEqual([[], false]);
   await act(async () => ask('flaky').blur());
+});
+
+test.skipIf(!hasDom)("an ask's details show on hover and to a screen reader: read once, again when they change, and a read that failed again at the next look", async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const reads: string[] = [];
+  let details: Record<string, { text: string; at: string }> | null = null;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    reads.push(String(input));
+    return details ? Response.json({ serverSession: 's', details }) : Response.json({ error: 'That computer cannot be reached now.', code: 'machine_offline' }, { status: 503 });
+  }) as typeof fetch;
+  const ID = 'coo_01KBZ0000000000000000000DT';
+  const show = (at?: string) => <CoordinatorList coordinator={coordinator({ id: ID, managed: [], asks: [
+    { key: 'mac', name: 'Clean Mac install', state: 'open', message_id: 'msg_01KC00000000000000000000A2', ...(at ? { details_at: at } : {}) },
+    // None, or an older linked computer that does not say: its name alone, and nothing is asked.
+    { key: 'old', name: 'Older ask', state: 'open', message_id: 'msg_01KC00000000000000000000A1' },
+  ] })} lines={linesOf([])} onOpen={() => {}} onJumpToAsk={() => {}} />;
+  const ask = (key: string) => document.querySelector<HTMLButtonElement>(`[data-co-ask="${key}"]`)!;
+  const heard = (key: string) => document.getElementById(ask(key).getAttribute('aria-describedby') ?? '-')?.textContent ?? null;
+  await render(show(iso(5 * MIN)));
+  expect(await tooltipOf(ask('old'))).toBe('Older ask');
+  unhover(ask('old'));
+  await settle(200);
+  expect(reads).toEqual([]);
+
+  expect(await tooltipOf(ask('mac'))).toBe('Clean Mac install');
+  expect(heard('mac')).toBeNull();
+  unhover(ask('mac'));
+  await settle(200);
+  details = { mac: { text: 'Wants: a clean Mac.\nLeft: the dialog.', at: iso(5 * MIN) } };
+  hover(ask('mac'));
+  await settle();
+  expect(openTooltips()).toEqual(['Clean Mac installWants: a clean Mac.\nLeft: the dialog.']);
+  expect(heard('mac')).toBe('Wants: a clean Mac.\nLeft: the dialog.');
+  expect(reads).toEqual(Array(2).fill(`/api/inbox/coordinators/${ID}/asks?keys=mac`));
+  // The row itself says only what it said: no words of the details, no mark.
+  expect(ask('mac').textContent).toBe('Clean Mac install, Open');
+
+  unhover(ask('mac'));
+  await act(async () => ask('mac').focus());
+  expect(reads).toHaveLength(2);
+  details = { mac: { text: 'Left: nothing.', at: iso(MIN) } };
+  await rerender(show(iso(MIN)));
+  await act(async () => ask('old').focus());
+  await act(async () => ask('mac').focus());
+  await settle(50);
+  expect([reads.length, heard('mac')]).toEqual([3, 'Left: nothing.']);
+  // Cleared: none, at once.
+  await rerender(show());
+  expect(heard('mac')).toBeNull();
 });
 
 test.skipIf(!hasDom)('the list: groups in order with counts; a quiet second line only for needs you and stuck; project and time in the tooltip', async () => {

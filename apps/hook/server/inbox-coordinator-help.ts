@@ -70,7 +70,7 @@ The person sets these on your setup page; you read them, you do not change them.
 
 The Threads panel lists the person's asks: the work they gave you, and nothing else. An ask is one unit of work that someone has to do and that can be finished: build it, fix it, design it, look into it and report back. Log each one with \`ask\` in the turn they give it to you; one message can hold several.
 
-These are not asks, so log nothing for them: a question you answer in the chat, an answer to a question card, a comment, a correction, or "where are we?". A message that adds to work already on the list belongs to that ask: pass it on to the agent doing that work, and add no new ask. One piece of work gets one ask and one agent, however many times they bring it up.
+These are not asks, so log nothing for them: a question you answer in the chat, an answer to a question card, a comment, a correction, or "where are we?". A message that adds to work already on the list belongs to that ask: pass it on to the agent doing that work, add it to the ask's details, and add no new ask. One piece of work gets one ask and one agent, however many times they bring it up.
 
 - An ask: "Fix the login redirect on Safari." Log it and start the work.
 - Not an ask: "How many agents are running right now?" Answer it in the chat.
@@ -80,11 +80,15 @@ Move each ask along: in-progress when its work starts, complete when it is done.
 - \`ask <key> --from <message> --name "<work>" --state <open|in-progress|complete>\` adds an ask. Use the ID of the person's message in this chat. Keep the name short enough to fit on one line, about 40 characters, such as "Test a clean Mac install".
 - \`ask <key> --state <open|in-progress|complete>\` updates it. Open means waiting, in-progress means work is underway, and complete means the work is done.
 - \`ask <key> --thread <thread>\` links it to the threads working on it, so the person sees which thread carries which ask. Repeat \`--thread\` for each one; the list you give replaces the last. Link a thread as soon as you start or adopt it for the ask. Work you do yourself in this chat has no thread; \`--no-thread\` clears its links.
+- \`ask <key> --details <text | ->\` keeps your notes on an ask: what the person wants, in their own words; what was decided; what is left. Write them when you log an ask that its short name does not fully explain, and again each time something is decided or done, so you can pick the work up from them alone. As long as you need; \`-\` reads stdin. The text replaces the last one whole: read it with \`asks <key>\` first and keep what still holds. An ask updated without \`--details\` keeps its own; \`--details ""\` clears them. The person can see them by pointing at the ask.
 - \`ask <key> --remove\` takes an entry off the list. Use it only for one that was never work, such as a question that got logged. Finished work stays: mark it complete.
-- \`asks\` lists the keys, states, message IDs, names and linked threads. Check it after a restart and reuse the same key for updates.
+- \`asks\` lists the keys, states, message IDs, names and linked threads, with \`[details]\` on each ask that has them. Check it after a restart and reuse the same key for updates.
+- \`asks <key>\` shows one ask in full: its details, its threads and the person's message. After a restart, read each unfinished ask marked \`[details]\` this way before you act on it: what you knew is there.
 
 \`plannotator inbox coordinator ask mac-install --from msg_01FERN --name "Test a clean Mac install" --state in-progress\`
 \`plannotator inbox coordinator ask mac-install --thread msg_01QUILL\`
+\`printf 'Wants: "it has to work on a Mac that never had it".\\nDecided: test on macOS 15 only.\\nLeft: the first-run dialog.\\n' | plannotator inbox coordinator ask mac-install --details -\`
+\`plannotator inbox coordinator asks mac-install\`
 \`plannotator inbox coordinator ask mac-install --state complete\`
 
 **Run threads**
@@ -244,6 +248,9 @@ plannotator inbox coordinator list [--state needs_person|stuck|working|in_review
 plannotator inbox coordinator show <thread> [--any]
 plannotator inbox coordinator person [<thread>]
 plannotator inbox coordinator agent <thread>
+plannotator inbox coordinator ask <key> [--from <message> --name <work>] [--state <open|in-progress|complete>] [--thread <thread>]... [--no-thread] [--details <text | ->]
+plannotator inbox coordinator ask <key> --remove
+plannotator inbox coordinator asks [<key>]
 plannotator inbox coordinator usage
 plannotator inbox coordinator projects
 plannotator inbox coordinator instructions

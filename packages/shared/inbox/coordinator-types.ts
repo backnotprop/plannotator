@@ -133,6 +133,24 @@ export interface InboxCoordinatorAsk {
   state: "in-progress" | "open" | "complete";
   /** The held threads working on it (`ask --thread`). None: answered in the chat. */
   threads?: string[];
+  /**
+   * It has details (`ask --details`), last changed then. Every read of the record carries this mark and never their
+   * text, which may be long: the window reads it for the asks in view (`InboxCoordinatorAskDetailsWire`), the
+   * coordinator with `asks <key>`. Absent: none, or an older linked computer.
+   */
+  details_at?: string;
+}
+
+/** What the person wants, what was decided and what is left, as the coordinator last wrote it. */
+export interface InboxCoordinatorAskDetails {
+  text: string;
+  at: string;
+}
+
+/** `GET /api/inbox/coordinators/:id/asks?keys=<key>,…`: by key, those that have details now. */
+export interface InboxCoordinatorAskDetailsWire {
+  serverSession: string;
+  details: Record<string, InboxCoordinatorAskDetails>;
 }
 
 /** `file`: a message's first attachment in the chat or a held thread; `path`: a file on this computer, shown as one the chat's newest message names. */

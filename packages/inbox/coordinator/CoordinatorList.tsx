@@ -214,7 +214,7 @@ export function CoordinatorList({ coordinator, lines, onOpen, onJumpToAsk, histo
             ))}
           </WorkerGroup>
         ))}
-        {onJumpToAsk && asks.length > 0 && <CoordinatorAsks asks={asks} threads={lines.byId} links={links} onJump={onJumpToAsk} />}
+        {onJumpToAsk && asks.length > 0 && <CoordinatorAsks coordinator={coordinator.id} asks={asks} threads={lines.byId} links={links} onJump={onJumpToAsk} />}
       </div>
     </aside>
   );

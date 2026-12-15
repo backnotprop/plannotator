@@ -6974,6 +6974,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     fromDeviceDoor: (req) => fromDeviceDoor.has(req),
     machineDoor: (req) => ((door) => (door?.platform === MACHINE_PLATFORM ? { window: door.window } : null))(fromDeviceDoor.get(req)),
     far: () => machines.farCoordinators.read(),
+    farAskDetails: (id, keys) => machines.farCoordinators.askDetails(id, keys),
     holds: (threadId) => !!store.thread(threadId),
     readBody: (req) => readBody(req),
     json,

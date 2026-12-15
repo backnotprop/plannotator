@@ -408,6 +408,47 @@ describe("coordinator asks", () => {
     expect(createInboxCoordinators(dir).get(id)!.asks).toEqual([{ key: "mac", name: "Test on a Mac", message_id: "msg_chat", state: "complete" }]);
   });
 
+  test("details: kept whole with the ask, replaced, left alone, cleared; the list only marks them, and asks <key> reads one in full", async () => {
+    const { call, coordinators, dir, id, state } = setup();
+    let updates = 0;
+    coordinators.subscribe(() => updates++);
+    // Long, with lines of its own: nothing is cut.
+    const long = `Wants: "a Mac that never had it".\n\nDecided: ${"macOS 15 only. ".repeat(4000)}end`;
+    const made = await call({ ...create, threads: ["msg_led"], details: `\u0007${long}\n` });
+    expect(made!.json.json).toEqual({ key: "mac", name: "Test on a Mac", message_id: "msg_chat", state: "open", threads: ["msg_led"], details_at: expect.any(String) });
+    expect(updates).toBe(1);
+    await call({ ...create, key: "plain", name: "No notes" });
+    const list = (await call({ verb: "asks" }))!.json;
+    expect(list.text).toBe("mac  open  msg_chat  Test on a Mac  msg_led  [details]\nplain  open  msg_chat  No notes");
+    expect(JSON.stringify(list)).not.toContain("macOS 15");
+    // Another change leaves them alone.
+    await call({ verb: "ask", key: "mac", state: "in-progress" });
+    const one = (await call({ verb: "asks", key: "mac" }))!.json;
+    expect(one.json).toEqual({ key: "mac", name: "Test on a Mac", state: "in-progress", details: { text: long, at: made!.json.json.details_at }, threads: [{ id: "msg_led", name: "Ledger rounding bug" }], message: { id: "msg_chat", at: at(20), words: "Where are we?" } });
+    for (const part of ["mac  in-progress  Test on a Mac", "Wants:", "msg_led  Ledger rounding bug", "The person's message (msg_chat, 20 h ago):\n  Where are we?"]) expect(one.text).toContain(part);
+    // A new coordinator process, the Inbox restarted: still there.
+    expect(createInboxCoordinators(dir).askDetails(id, ["mac", "plain"])).toEqual({ mac: one.json.details });
+    // Replaced: told once, and its time moves, so a window reads it again. The same text again changes nothing.
+    updates = 0;
+    const again = await call({ verb: "ask", key: "mac", details: "Left: the dialog." });
+    expect(again!.json.json.details_at > made!.json.json.details_at).toBe(true);
+    await call({ verb: "ask", key: "mac", details: "Left: the dialog." });
+    expect(updates).toBe(1);
+    // Blank clears them, and only them.
+    expect((await call({ verb: "ask", key: "mac", details: " " }))!.json.text).toBe("mac  in-progress  msg_chat  Test on a Mac  msg_led");
+    expect((await call({ verb: "asks", key: "mac" }))!.json).toMatchObject({ json: { details: null }, text: expect.stringContaining("No details.") });
+    // Removed with its ask: the same key used again for other work starts with none.
+    await call({ verb: "ask", key: "mac", details: "Old work." });
+    await call({ verb: "ask", key: "mac", remove: true });
+    expect((await call(create))!.json.json.details_at).toBeUndefined();
+    expect(await call({ verb: "asks", key: "gone" })).toMatchObject({ status: 404, json: { code: "ask_not_found" } });
+    for (const body of [{ verb: "ask", key: "mac", remove: true, details: "x" }, { verb: "ask", key: "mac", details: 3 }, { verb: "asks", details: "x" }, { verb: "asks", key: "two words" }]) expect((await call(body))!.status).toBe(422);
+    // Another session neither reads nor writes them.
+    state.owner = "ses_new";
+    expect((await call({ verb: "asks", key: "mac" }))!.status).toBe(403);
+    expect((await call({ verb: "ask", key: "mac", details: "Mine." }))!.status).toBe(403);
+  });
+
   test("ask --remove takes an entry that was never work off the list, tells the window at once, and keeps the others", async () => {
     const { call, coordinators, dir, id, state } = setup();
     await call(create);

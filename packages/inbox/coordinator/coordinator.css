@@ -70,6 +70,11 @@
   .ib-co-asks .ib-co-fold { min-height: 44px; padding-block: 12px 4px; }
 }
 
+/* An ask's tooltip: its whole name, then the coordinator's details as they were written, scrolling once they are long. */
+.ib-co-asktip { width: max-content; max-width: min(420px, calc(100vw - 2rem)); max-height: min(60vh, 520px); overflow-y: auto; overscroll-behavior: contain; white-space: normal; overflow-wrap: anywhere; line-height: 1.45; padding: 2px 0; }
+.ib-co-asktip-name { font-weight: 600; }
+.ib-co-asktip-text { margin-top: 4px; white-space: pre-wrap; }
+
 /* Asks and threads linked (the person, 2026-12-14, option C): a worker's count of the person's asks; under the pointer
    or focus, one side lights what it links on the other and the rest of that side steps back. */
 .ib-co-askn {
