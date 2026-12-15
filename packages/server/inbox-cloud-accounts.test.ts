@@ -103,13 +103,13 @@ test("the coordinator's read: what is linked, and its room from boat's own limit
   await accounts.route(post("boat", GOOD), "/api/inbox/cloud-accounts/boat", "local");
   await accounts.route(post("conductor", CONDUCTOR), "/api/inbox/cloud-accounts/conductor", "local");
   expect(await accounts.room()).toEqual([
-    "boat (stand-in): 3 of 100 machines running, 103 starts left today; cloud starts are not on yet.",
-    "Conductor (Stand-in): linked; cloud starts are not on yet.",
+    "boat (stand-in): 3 of 100 machines running, 103 starts left today; the Inbox can't start new agents there yet.",
+    "Conductor (Stand-in): linked; the Inbox can't start new agents there yet.",
   ]);
 });
 
 test("boat's own answer: no start limit on an unlimited account", async () => {
   const { accounts } = setup({ limits: { canStart: true, activeSandboxes: 12, maxActiveSandboxes: null, starts: { unlimited: true } } });
   await accounts.route(post("boat", GOOD), "/api/inbox/cloud-accounts/boat", "local");
-  expect(await accounts.room()).toEqual(["boat (stand-in): 12 machines running; cloud starts are not on yet."]);
+  expect(await accounts.room()).toEqual(["boat (stand-in): 12 machines running; the Inbox can't start new agents there yet."]);
 });

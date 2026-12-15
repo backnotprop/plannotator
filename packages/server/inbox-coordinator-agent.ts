@@ -35,7 +35,7 @@ import { coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordin
 import { COORDINATOR_RUN_VERBS, isCoordinatorRunVerb, type CoordinatorRunAsk } from "./inbox-coordinator-run";
 import { COORDINATOR_REMIND_VERBS, isCoordinatorRemindVerb, type CoordinatorRemindAsk } from "./inbox-coordinator-remind";
 import { COORDINATOR_ANSWER_VERBS, isCoordinatorAnswerVerb, type CoordinatorAnswerAsk } from "./inbox-coordinator-answer";
-import { computerAgents, coordinatorUsage, coordinatorUsageText, type ComputerLoad, type CoordinatorUsageReads } from "@plannotator/shared/inbox/coordinator-usage";
+import { cloudAgentsLine, computerAgents, coordinatorUsage, coordinatorUsageText, type ComputerLoad, type CoordinatorUsageReads } from "@plannotator/shared/inbox/coordinator-usage";
 import { passedUpLine, passedUpNow, type PassedUpNow } from "@plannotator/shared/inbox/coordinator-pass-up";
 
 export const INBOX_COORDINATOR_AGENT_ROUTE = "/api/inbox/coordinator";
@@ -480,9 +480,11 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       cloudLines(),
       deps.refreshUsage?.(),
     ]);
-    const computer = load && { ...load, agents: computerAgents(deps.list().agents) };
+    const { agents } = deps.list();
+    const computer = load && { ...load, agents: computerAgents(agents) };
+    const connected = cloudAgentsLine(agents);
     const t = now();
-    const usage = coordinatorUsage(deps.usage?.() ?? { claude: null, codex: null, opencode: null }, computer, cloud, t);
+    const usage = coordinatorUsage(deps.usage?.() ?? { claude: null, codex: null, opencode: null }, computer, connected ? [connected, ...cloud] : cloud, t);
     return { text: coordinatorUsageText(usage, t), json: usage };
   };
 

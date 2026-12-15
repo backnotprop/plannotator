@@ -89,10 +89,19 @@ export function computerAgents(agents: readonly InboxAgent[]): ComputerAgents {
   return out;
 }
 
+/**
+ * The line for the cloud agents connected here: each can be given work now, whether or not the linked accounts below
+ * can start new ones. Null: none.
+ */
+export function cloudAgentsLine(agents: readonly InboxAgent[]): string | null {
+  const n = agents.filter((a) => a.live && a.state !== "ended" && a.session.startsWith("cloud.")).length;
+  return n === 0 ? null : `${n} cloud agent${n === 1 ? "" : "s"} connected, off this computer: \`agents\` lists ${n === 1 ? "it" : "them"}, \`send\` gives ${n === 1 ? "it" : "one"} work`;
+}
+
 export interface CoordinatorUsage {
   /** Null: not read. */
   computer: (ComputerLoad & { agents: ComputerAgents }) | null;
-  /** One line per linked cloud account, in its own words: what room it has. Empty: none is linked. */
+  /** The connected cloud agents' line, then one per linked cloud account, in its own words: what room it has. Empty: none of either. */
   cloud: string[];
   accounts: CoordinatorUsageAccount[];
   /** Agent kinds with no reading at all. */
