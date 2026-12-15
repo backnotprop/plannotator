@@ -97,6 +97,10 @@ export function inboxSentLinkBefore(index: InboxSentBefore, record: InboxQuestio
  */
 export function inboxUnsentRecord(record: InboxQuestionRecord, earlier: InboxSentLink = NOT_SENT): InboxQuestionRecord {
   const skippedByReply = record.answer?.skipped === true && record.answer.by_reply === true;
+  // A card skip (closed with no reply) the reply only carried: closed and untold again, so the next Send carries it.
+  if (record.answer?.skipped && !skippedByReply && earlier.sent_reply_id === null && earlier.sent_revision === record.revision) {
+    return { ...record, revision: record.revision + 1, sent_revision: record.revision + 1, sent_reply_id: null };
+  }
   // A mark the timer sent (the phone door, an older window) waits in the draft now, as a staged mark does: the timer
   // (`settleActions`) never sends it again, only the person's next Send.
   const timed = record.action_result?.by === "person" && !record.action_result.staged;

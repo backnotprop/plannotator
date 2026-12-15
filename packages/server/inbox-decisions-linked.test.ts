@@ -225,6 +225,34 @@ describe("decision mode on a linked computer's thread", () => {
     }
   }, 180_000);
 
+  test("Skip on a card of the other computer's thread closes it there with no reply, the other card stays open, and Undo opens it again", async () => {
+    const dataStudio = dataDir("studio-skip");
+    const dataLaptop = dataDir("laptop-skip");
+    const studio = await start(dataStudio);
+    const laptop = await start(dataLaptop);
+    try {
+      const offered = (await (await fetch(`${at(laptop.port)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+      expect((await fetch(`${at(studio.port)}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: at(laptop.port), back: at(studio.port) }) })).status).toBe(201);
+      const laptopId = (JSON.parse(readFileSync(join(dataStudio, "inbox", "machines.json"), "utf8")) as Json).links[0].id as string;
+      await waitFor("Laptop's list on Studio", async () => ((await get(studio.port, "/api/inbox/machines")).machines as Json[]).some((m) => m.id === laptopId && m.marks?.includes("decisions")), 15_000);
+      const onLaptop = await ask(laptop, "ses_laptop");
+      const [q1, q2] = (await get(laptop.port, `/api/inbox/threads/${onLaptop.thread_id}`)).thread.messages.find((m: Json) => m.id === onLaptop.message_id).questions as Json[];
+      const far = `/api/inbox/m/${laptopId}/messages/${onLaptop.message_id}/picks`;
+      const skip = { v: 1, key: q1!.key, kind: "single", prompt: q1!.prompt, selected: [], skipped: true };
+      expect((await press(studio.port, far, { unsent_only: true, skip_now: true, questions: [{ key: q1!.key, revision: 0, answer: skip }] })).status).toBe(200);
+      const there = (key: string) => question(laptop, onLaptop.thread_id, onLaptop.message_id, key);
+      expect([(await there(q1!.key)).state, (await there(q1!.key)).sent_reply_id, (await there(q2!.key)).state]).toEqual(["sent", null, "open"]);
+      expect(laptop.store.threadMessageIds(onLaptop.thread_id).map((id) => laptop.store.message(id)!).filter((m) => m.author.kind === "person")).toEqual([]);
+      expect(laptop.store.pendingReplies("ses_laptop")).toEqual([]);
+      // Undo: no answer, without unsent_only.
+      expect((await press(studio.port, far, { questions: [{ key: q1!.key, revision: 1, answer: null }] })).status).toBe(200);
+      expect((await there(q1!.key)).state).toBe("open");
+    } finally {
+      studio.stop();
+      laptop.stop();
+    }
+  }, 120_000);
+
   test("a held Send whose held pick is refused there is refused with it: the agent never reads an answer made there instead", async () => {
     const dataStudio = dataDir("studio-collide");
     const dataLaptop = dataDir("laptop-collide");
