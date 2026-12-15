@@ -83,7 +83,7 @@ async function agentSends(send: Record<string, unknown>): Promise<string> {
 }
 
 /** One seeded world per test (and one to spare): raise it with each test added. */
-const TESTS = 30;
+const TESTS = 32;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -506,8 +506,49 @@ test.skipIf(!hasDom)('Send sends only what is answered, one reply per agent sess
   // Nothing more to send; the open one is still in the sitting.
   await until(() => sendButton().disabled, 'nothing left to send');
   expect(dialog()).not.toBeNull();
-  await goTo('Page on-call after 5 tries?');
+  await until(() => prompt() === 'Page on-call after 5 tries?', 'the open card without navigating');
   expect(checkedChoice()).toBeUndefined();
+}, 30_000);
+
+test.skipIf(!hasDom)('the Inbox count advances through every answer and closes on the last Send', async () => {
+  const el = await renderApp();
+  await until(() => el.querySelector('[data-decide-nav]')?.textContent === '3', 'the Inbox count');
+  act(() => el.querySelector<HTMLButtonElement>('[data-decide-nav]')!.click());
+  for (let i = 0; i < 3; i++) {
+    await until(() => options().length > 0, 'a question');
+    const before = prompt();
+    choose(optionText(options()[0]!));
+    await until(() => !sendButton().disabled, 'Send ready');
+    act(() => sendButton().click());
+    if (i < 2) await until(() => prompt() !== null && prompt() !== before, 'the next card');
+  }
+  await until(() => !dialog(), 'closed on Send');
+  expect(replies()).toHaveLength(3);
+}, 30_000);
+
+test.skipIf(!hasDom)('the last thread answer stays editable on failure and a follow-up after retry does not reopen Decide', async () => {
+  const el = await renderApp();
+  await openDecide(el);
+  choose('Retry with the same key');
+  await until(() => prompt() === 'Page on-call after 5 tries?', 'the second card');
+  choose('Yes, page on-call');
+  await until(() => prompt() === 'Ship the new flag off by default?', 'the last card');
+  choose('Yes');
+  await until(() => !!dialog()?.querySelector('[data-decision-end]'), 'the draft summary');
+  intercept = (path) => path.endsWith('/reply') && path.includes(world.decide.b) ? { status: 500, body: { error: 'Write failed' } } : null;
+  act(() => sendButton().click());
+  await until(() => !!checkedChoice() && !!dialog()?.querySelector('[role="alert"]'), 'the failed pick and error');
+  expect(prompt()).toBe('Ship the new flag off by default?');
+  expect(optionText(checkedChoice()!)).toContain('Yes');
+  intercept = null;
+  act(() => sendButton().click());
+  await until(() => !dialog(), 'closed after retry');
+  expect(replies().filter(r => r.path.includes(world.decide.a))).toHaveLength(1);
+  const follow = await agentSends({ project: world.project, session: world.decide.sessionA, reply_to: world.decide.a,
+    body: ':::question\nKeep the key?\n\n- [ ] Yes\n- [ ] No\n:::' });
+  await pokeQuestion((await questionsOf(follow))[0]!);
+  await until(() => el.querySelector('[data-decide-nav]')?.textContent === '1', 'new question counted');
+  expect(dialog()).toBeNull();
 }, 30_000);
 
 test.skipIf(!hasDom)('closing asks nothing and sends nothing: every answer stays a draft on its card in the thread; Escape closes the same way', async () => {

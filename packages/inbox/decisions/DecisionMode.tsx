@@ -648,6 +648,19 @@ export function DecisionMode(props: DecisionModeProps) {
   const sendableKeys = groupKeys(queue).filter((key) => freshPicks(queue, key, carried.get(key)).length > 0);
   const answeredCount = sendableKeys.reduce((n, key) => n + freshPicks(queue, key, carried.get(key)).length, 0);
   const sendingAny = inFlightKeys.size > 0;
+  // Only a successful press can finish the sitting. A refresh, an empty first read or a pick
+  // reaching the end of the queue must never close it. Read the queue after React has applied
+  // every group's carried answers (including the Inbox queue's sentAndNext).
+  const [finishSend, setFinishSend] = useState(false);
+  useLayoutEffect(() => {
+    if (!finishSend) return;
+    const waiting = [...sends.values()].some((s) => s.kind === 'sent' && s.held?.some((key) => props.outbox?.get(key)?.state !== 'delivered'));
+    if (waiting && !leftCount(queue) && props.open) return;
+    setFinishSend(false);
+    if (!props.open || swapPending || sendingAny || answeredCount || [...sends.values()].some((s) => s.kind === 'failed' || s.kind === 'draft')) return;
+    if (!leftCount(queue)) close();
+    else if (current && sentIds.has(current.id)) advance(current.id);
+  }, [finishSend, sends, props.outbox, props.open, queue, swapPending, sendingAny, answeredCount, current, sentIds]);
   /** An Other answer being dictated: Send waits for its words. */
   const otherVoice = useOtherFieldVoice();
   /**
@@ -665,6 +678,9 @@ export function DecisionMode(props: DecisionModeProps) {
       return;
     }
     setError(null);
+    // A click can have a delayed move queued. Do not let it take the card away on failure.
+    stopLanding();
+    setStamp(null);
     const told = savesToldAway.current;
     const release = await saves.forSend();
     if (!release) {
@@ -686,6 +702,13 @@ export function DecisionMode(props: DecisionModeProps) {
       if (failed > 0 || results.includes('draft')) away('send');
     } else if (failed > 0 && !results.includes('failed')) setError(QUESTION_CHANGED_WORDS);
     else if (failed > 0) setError(`${failed === 1 ? 'A reply was' : `${formatCount(failed)} replies were`} not sent. Your answers wait as drafts in the thread.`);
+    else if (results.length && results.every((r) => r === 'sent')) setFinishSend(true);
+    // A pointer pick can already have advanced to the draft summary before Send.
+    if (failed && !awayRef.current && !queueRef.current.current) {
+      const key = keys[results.findIndex((r) => r === 'failed' || r === 'changed')]!;
+      const id = freshPicks(state, key, carried.get(key))[0];
+      if (id) goTo(id);
+    }
   };
   /**
    * A group whose send would carry an answer the person has not seen: its Send was refused because a question changed,
