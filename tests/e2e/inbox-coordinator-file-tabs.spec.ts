@@ -291,6 +291,75 @@ test('an HTML page from the chat opens in its tab, and Full screen and back leav
   }
 });
 
+test('desktop Back skips closed chat and worker files, including a full-screen visit', async ({ browser }) => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  try {
+    await page.goto(`${url}#settings/appearance`);
+    await expect(page.locator('[data-settings-split-view]')).toBeVisible();
+    await page.goto(`${url}#thread=${chat}`);
+    await expect(dock(page)).toBeVisible();
+    const length = () => page.evaluate(() => history.length);
+    const before = await length();
+    await chatPane(page).locator('[data-attachment-name="landing.png"]').first().click();
+    await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
+    await viewer(page).locator('[data-full-screen-toggle]').click();
+    await expect(viewer(page)).toHaveClass(/ib-full/);
+    await page.keyboard.press('Escape');
+    await expect(viewer(page)).not.toHaveClass(/ib-full/);
+    await threadTab(page, 'threads').click();
+    await dock(page).locator(`[data-co-row="${worker}"]`).click();
+    await dock(page).locator(`[data-co-peek="${worker}"] .ib-co-open-thread`).click();
+    await dock(page).locator('[data-attachment-name="notes.md"]').first().click();
+    await expect(fileTab(page, worker)).toHaveAttribute('aria-selected', 'true');
+    await closeOf(fileTab(page, worker)).click();
+    await fileTab(page, 'chat').click();
+    await closeOf(fileTab(page, 'chat')).click();
+    await expect(fileTab(page, 'chat')).toHaveCount(0);
+    expect(await length()).toBe(before);
+    await page.goBack();
+    await expect(page.locator('[data-settings-split-view]')).toBeVisible();
+    await page.goForward();
+    await expect(chatPane(page)).toBeVisible();
+    await expect(threadTab(page, 'threads')).toHaveAttribute('aria-selected', 'true');
+    await expect(viewer(page)).toHaveCount(0);
+    await page.reload();
+    await expect(chatPane(page)).toBeVisible();
+    await expect(viewer(page)).toHaveCount(0);
+  } finally {
+    await page.close();
+  }
+});
+
+test('phone Back covers one screen of tabs and Forward respects a closed image', async ({ browser }) => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+  try {
+    await page.goto(`${url}#thread=${chat}`);
+    await chatPane(page).locator('[data-co-phone-toggle]').first().tap();
+    await expect(dock(page)).toBeVisible();
+    await page.goBack();
+    await expect(chatPane(page)).toBeVisible();
+    await page.goForward();
+    await expect(dock(page)).toBeVisible();
+    await dock(page).getByRole('button', { name: '‹ Chat' }).tap();
+    await expect(chatPane(page)).toBeVisible();
+    await chatPane(page).locator('[data-attachment-name="landing.png"]').first().tap();
+    await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
+    await page.goBack();
+    await expect(chatPane(page)).toBeVisible();
+    await page.goForward();
+    await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
+    await closeOf(fileTab(page, 'chat')).tap();
+    await expect(fileTab(page, 'chat')).toHaveCount(0);
+    await page.goBack();
+    await expect(chatPane(page)).toBeVisible();
+    await page.goForward();
+    await expect(threadTab(page, 'threads')).toHaveAttribute('aria-selected', 'true');
+    await expect(viewer(page)).toHaveCount(0);
+  } finally {
+    await page.close();
+  }
+});
+
 test('with Open to the side on, the chat\'s file is still drawn in its tab', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
   const page = await context.newPage();
@@ -313,6 +382,7 @@ test('with Open to the side on, the chat\'s file is still drawn in its tab', asy
 });
 
 // Last: an `opened` stays fresh for two minutes, and a window loaded in that time opens it again.
+// A reload in the same window after an explicit close must leave the tab closed.
 test('the coordinator opens a picture by its path: on a computer its tab opens at once', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, reducedMotion: 'reduce' });
   const page = await context.newPage();
@@ -340,6 +410,10 @@ test('the coordinator opens a picture by its path: on a computer its tab opens a
     await shots2(page, '4-open-picture-tab');
     await closeOf(fileTab(page, 'chat')).click();
     await expect(viewer(page)).toHaveCount(0);
+    await page.reload();
+    await expect(dock(page)).toBeVisible();
+    await expect(threadTab(page, 'threads')).toHaveAttribute('aria-selected', 'true');
+    await expect(fileTab(page, 'chat')).toHaveCount(0);
   } finally {
     await context.close();
   }

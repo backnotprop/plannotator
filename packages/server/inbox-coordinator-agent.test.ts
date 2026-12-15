@@ -275,10 +275,10 @@ describe("keep what the person sees true", () => {
     expect(coordinators.get(id)!.summary).toBeUndefined();
   });
 
-  test("summary: a list marker the agent wrote before a line is not kept (the window draws its own bullet); a line that starts with a sign keeps it", async () => {
+  test("summary preserves Markdown list markers and indentation through the command and store", async () => {
     const { call, coordinators, id } = setup();
-    await call({ verb: "summary", text: "- Merged: harbor docs links, #212\n* Stuck: ledger rounding\n\u2022 Waiting on you: fern-api\n2. quill-docs draft\n3) Bob asked\n-5 tests since 08:50" });
-    expect(coordinators.get(id)!.summary!.text.split("\n")).toEqual(["Merged: harbor docs links, #212", "Stuck: ledger rounding", "Waiting on you: fern-api", "quill-docs draft", "Bob asked", "-5 tests since 08:50"]);
+    await call({ verb: "summary", text: "  **Release**\r\n1. Check builds\n  - Windows\n2. Publish\n-5 tests  " });
+    expect(coordinators.get(id)!.summary!.text).toBe("**Release**\n1. Check builds\n  - Windows\n2. Publish\n-5 tests");
   });
 
   test("quieting and restoring workers in a burst leaves the last choice in effect", async () => {
