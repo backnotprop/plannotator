@@ -1,4 +1,5 @@
 @import "./chatBox.css";
+@import "./reviewWall.css";
 /*
  * The `coordinator` switch's screen (packages/inbox/coordinator/; docs/agent-guides/inbox-coordinator.md): the list of
  * its threads beside its chat, its pieces in the chat, its page, its sidebar entry. Existing tokens only, so light and
