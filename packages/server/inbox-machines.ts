@@ -851,6 +851,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
       onRevoked: () => forget(link.id),
       onDraftsKept: () => context.onDraftsKept?.(),
       gridOn: context.gridOn,
+      coordinatorOn: context.coordinatorOn,
       canvasOn: context.canvasOn,
     });
     peers.set(link.id, peer);
@@ -1975,7 +1976,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     canvasChanged: () => {
       for (const peer of peers.values()) peer.canvasChanged();
     },
-    /** Grid was turned on or off here: every link asks its machine again (inbox-peer-link.ts `gridChanged`). */
+    /** Grid or the coordinator was turned on or off here: every link asks its machine again (inbox-peer-link.ts `gridChanged`). */
     gridChanged: () => {
       for (const peer of peers.values()) peer.gridChanged();
       machinesChanged();
