@@ -172,6 +172,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   folder = scratchProject(join(laptop.root, 'src'), 'harbor');
   context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
   page = await context.newPage();
+  await readyVoice(page);
   page.on('pageerror', (error) => errors.push(error.message));
 });
 
@@ -382,7 +383,6 @@ async function sendFromLinkedChat(pane: Locator, owner: Machine, threadId: strin
 }
 
 test("3. From Studio's window, Laptop's chat sends from the right, and its Tot is picked on Laptop's record", async () => {
-  await readyVoice(page);
   await page.locator(`[data-coordinator-nav="${coordinator}"]`).click();
   const chatPane = page.locator(`section.ib-pane[data-thread-id="${chat}"]:not(.ib-co-page)`);
   await expect(chatPane.locator('[data-co-head]')).toBeVisible({ timeout: 20_000 });

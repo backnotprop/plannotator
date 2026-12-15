@@ -429,8 +429,14 @@ for (const { what, of, at } of CASES) {
       m.fake.configure({ hold: true });
       await page.goto(`${studio.url}#thread=${thread}`);
       const field = pane.locator('.ib-rbox textarea');
-      if (at === 'chat') await expect(field).toBeVisible();
-      const restingHeight = at === 'chat' ? (await pane.locator('.ib-rbox').boundingBox())!.height : 0;
+      // The first layout during navigation may still be the ordinary thread's editor.
+      // Require the one-line chat field before typing and on every frame from Send.
+      const restingHeight = at === 'chat' ? (phone ? 54 : 52) : 0;
+      if (at === 'chat') {
+        await expect(pane).toHaveAttribute('data-co-chat', '');
+        await expect(field).toHaveValue('');
+        await expect(pane.locator('.ib-rbox')).toHaveCSS('height', `${restingHeight}px`);
+      }
       const send = await write(pane, words, phone);
       if (at === 'chat') await expect(pane.locator('[data-work-strip]')).toHaveCount(0);
       await page.route(/\/messages\/[^/]+\/reply$/, async route => {
