@@ -3249,6 +3249,12 @@ export class InboxStore {
     const handedVersion = presence ? null : this.handover.handedVersion();
     const seen = new Map<string, unknown>();
     const now = this.now().getTime();
+    // A clock correction during a read can put a queued row back inside its sending minute.
+    // Rebuild once without caching, even if the clock keeps moving backwards.
+    const afterRollback = () => {
+      this.rowsMemo = null;
+      return this.buildRows(filter);
+    };
     // Before `at`: the clock was set back, and a tick that turned `queued` may be `sending` again.
     if (memo && memo.changes === this.changes && memo.presence === presence && memo.handedVersion === handedVersion && now >= memo.at && now < memo.until) {
       let same = true;
@@ -3261,7 +3267,7 @@ export class InboxStore {
         }
       }
       if (!same) memo = null;
-      else if (!memo.dirty.size) return memo.rows.slice();
+      else if (!memo.dirty.size) return this.now().getTime() < now ? afterRollback() : memo.rows.slice();
     } else memo = null;
     // Keep checking every presence dependency of the retained rows, and
     // record dependencies introduced by the new messages as well.
@@ -3287,7 +3293,9 @@ export class InboxStore {
     } else {
       rows = build();
     }
-    this.rowsMemo = { dirty: new Set(), changes, presence, handedVersion, calls, rows, at: this.now().getTime(), until: sendingEndsAt(rows) };
+    const at = this.now().getTime();
+    if (at < now) return afterRollback();
+    this.rowsMemo = { dirty: new Set(), changes, presence, handedVersion, calls, rows, at, until: sendingEndsAt(rows) };
     return rows.slice();
   }
 

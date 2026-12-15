@@ -194,6 +194,50 @@ test("a corrected clock and an unrelated agent message agree with a freshly comp
   }
 });
 
+test("a backwards clock step during presence validation does not freeze a queued delivery", () => {
+  const dir = scratch();
+  try {
+    const start = Date.parse("2026-12-01T09:00:00Z");
+    let elapsed = 0;
+    let adjust = false;
+    const store = InboxStore.open(dir, { now: () => new Date(start + elapsed) });
+    const project_id = store.ensureProject({ name: "shop", root: join(dir, "shop") }).id;
+    const { message } = store.sendMessage({ project_id, author: agent, body: "Ready?", wakes: true });
+    store.sendReply(message.id, { words: "Yes", idempotency_key: "yes" });
+    store.setDeliveryPresence({
+      connection: () => {
+        if (adjust) {
+          elapsed = 45_000;
+          adjust = false;
+        }
+        return { busy: false, send_now: true };
+      },
+      askerLive: () => true,
+      waitOf: () => ({ since: new Date(start).toISOString(), autoSince: null, sendingSince: null }),
+    });
+    const state = () => store.listRows().find((r) => r.thread_id === message.id)?.delivery?.state;
+    expect(state()).toBe("sending");
+    elapsed = 61_000;
+    expect(state()).toBe("queued");
+    store.sendMessage({ project_id, author: agent, body: "Other news", thread: "other" });
+    adjust = true;
+    expect(state()).toBe("sending");
+    expect(elapsed).toBe(45_000);
+    elapsed += 1_000;
+    store.sendMessage({ project_id, author: agent, body: "Another update", thread: "other" });
+    expect(store.listRow(message.id)?.delivery?.state).toBe("sending");
+    const kept = [state()];
+    elapsed = 59_999;
+    kept.push(state());
+    expect(store.listRow(message.id)?.delivery?.state).toBe("sending");
+    elapsed = 60_000;
+    kept.push(state());
+    expect(kept).toEqual(["sending", "sending", "queued"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a full peer list just inside the size limit still loads", async () => {
   const dir = mkdtempSync(join(tmpdir(), "list-size-"));
   try {
