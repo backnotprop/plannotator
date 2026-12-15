@@ -3034,8 +3034,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
     sendingAnywhere.current = true;
     setSendingThread(sendThread);
     const drawnWords = boxWords();
-    // Use the same quote from the press in the preview and POST, even after waiting for draft saves.
-    const sendQuote = quoteToSend(quote, thread.messages);
+    const sendQuote = quoteToSend(quote, thread.messages); // Keep the quote from the press through any draft saves.
     const previewTo = chosen ?? aimedAway;
     const preview = pendingReply(thread, drawnWords, pending, box.open ? replyFiles.uploaded : replyDraft.draft?.files ?? [], authors.nameOf, drawnWords ? sendQuote : undefined, noteOpenIn(bodyRef.current), previewTo);
     ownSends.current.add(preview.message.id);
