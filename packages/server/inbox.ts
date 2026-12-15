@@ -85,6 +85,7 @@ import {
   INBOX_ANTIGRAVITY_HOST,
   INBOX_ANTIGRAVITY_NAME,
   INBOX_MUSE_HOST,
+  INBOX_CONDUCTOR_HOST,
   INBOX_MUSE_NAME,
   INBOX_ANTIGRAVITY_LINK_COMMAND,
   antigravityConversationOfCall,
@@ -321,6 +322,8 @@ import { inboxAgentsEndedSince, inboxAgentsGroup, inboxFolderProject, inboxMerge
 import { createInboxFirstSeen } from "./inbox-first-seen";
 import { codexQueueMessage, createInboxCodexWake, type InboxCodexWake } from "./inbox-codex-wake";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
+import { createConductorApi } from "./inbox-conductor-api";
+import { createInboxConductorWake } from "./inbox-conductor-wake";
 import { antigravityLaunchOn } from "./inbox-launch-antigravity";
 import { createT3Local, INBOX_T3_PROBE_MS, type T3Route } from "./inbox-t3-local";
 import { t3SettingsStatus } from "./inbox-t3-settings";
@@ -358,7 +361,7 @@ import { linkedLaunchBoat } from "./inbox-launch-boat-linked";
 import { boatFiles } from "./inbox-launch-boat-files";
 import { createLaunchBoatTools } from "./inbox-launch-boat-tools";
 import { boatSay } from "./inbox-launch-boat-say";
-import { createBoatLanding, launchBoatWork } from "./inbox-launch-boat-work";
+import { changesNotOnOrigin, createBoatLanding, launchBoatWork } from "./inbox-launch-boat-work";
 import { createRunSteps, type RunSteps } from "./inbox-run-steps";
 import { createStepWatches, stepWatchLaunches } from "./inbox-machine-run-steps";
 import { createInboxRex, type InboxRex, type InboxRexReach, type InboxRexStatus } from "./inbox-rex";
@@ -775,6 +778,9 @@ export interface InboxServerOptions {
   boatHome?: (machine: string) => string;
   /** Tests: the `cloud-agents` experimental switch, without a config.json. */
   cloudAgents?: boolean | (() => boolean);
+  /** Tests: where Conductor's API is (the fake's origin), and how often its one check runs while an agent works (ms). */
+  conductorOrigin?: string;
+  conductorCheckMs?: number;
   superComposioApiBase?: string;
   superComposioVault?: InboxSecretVault;
   /** Tests: this computer's sign-in (plannotator-account.ts), with its own vault and sign-in service. */
@@ -2284,7 +2290,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       vibeWake.wakes(host, session) ||
       antigravityStartedWake.wakes(host, session) ||
       museStartedWake.wakes(host, session) ||
-      claudeBoatWake.wakes(host, session),
+      claudeBoatWake.wakes(host, session) ||
+      conductorWake.wakes(host, session),
     // An agy CLI conversation not handed over yet is told how, by the same rule as the person's line (`linkCommandOf`).
     antigravityLinkNeeded: (conversation, meta) => antigravityWake.linkNeeded(conversation, meta),
     bridgePolls: (host, session) => pollingWakeHost(host) && live.pollsNow(host, session),
@@ -6628,7 +6635,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     tools: (calls, home, files) => createLaunchBoatTools({ calls, mcp: mcpContext, home, files, admit: admitMcpCall, log: (line) => process.stderr.write(`${line}\n`) }),
     log: (line) => process.stderr.write(`${line}\n`),
   });
+  // Agents in Conductor's cloud (inbox-launch-conductor.ts), with the key Settings → Cloud agents links (made below).
+  let conductorAccount: { key: () => Promise<string | null>; linked: () => boolean; fetch: (url: string, init: RequestInit) => Promise<Response> } | null = null;
+  const conductorApi = createConductorApi({
+    key: async () => (conductorAccount ? await conductorAccount.key() : null),
+    fetch: (url, init) => (conductorAccount ? conductorAccount.fetch(url, init) : Promise.reject(new Error("not ready"))),
+    ...(options.conductorOrigin ? { origin: options.conductorOrigin } : {}),
+  });
   const launch = createInboxLaunch({
+    conductor: { api: conductorApi, linked: () => conductorAccount?.linked() === true, changes: (folder) => changesNotOnOrigin(folder, join(store.dir, "boat-folders")), ...(options.conductorCheckMs ? { quickMs: options.conductorCheckMs, slowMs: options.conductorCheckMs * 5, aloneMs: options.conductorCheckMs * 3 } : {}) },
     runSteps,
     rex,
     rexStatus: (session) => rexStatusOf(session),
@@ -6762,7 +6777,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // thread went while no account was linked: deleted now.
   const settleBoat = () => void launchBoat.settleLeft().then(() => launch.boatIsLinked());
   const cloudAccounts = createCloudAccounts({
-    onLinked: (provider) => provider === "boat" && settleBoat(),
+    onLinked: (provider) => (provider === "boat" ? settleBoat() : void launch.threadsGone()),
     on: cloudAgentsOn,
     dataDir,
     vault: composioVault,
@@ -6779,6 +6794,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   settleBoat();
   cloudReady.resolve();
+  conductorAccount = { key: () => cloudAccounts.keyOf("conductor"), linked: () => cloudAccounts.isLinked("conductor"), fetch: cloudAccounts.fetch };
+  // The person's items for a Conductor agent this Inbox started go into its Conductor session (inbox-conductor-wake.ts).
+  const conductorWake = createInboxConductorWake({
+    store,
+    deliver: (session, text, item) => (launchReady ? launch.deliver(INBOX_CONDUCTOR_HOST, session, text, item) : Promise.resolve("hold" as const)),
+    launched: () => new Set([...store.launchedRoots(), ...store.scheduledRunLaunches()].filter((m) => m.launch?.agent === INBOX_CONDUCTOR_HOST && !m.launch.deleted_at && m.to?.host === INBOX_CONDUCTOR_HOST).map((m) => m.to!.session)),
+  });
   // Move an agent to the person's boat account and back (inbox-cloud-move.ts), with the key Settings → Cloud agents keeps.
   const cloudMoves = createCloudMoves({
     dataDir,
@@ -11748,6 +11770,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     antigravityStartedWake.stop();
     museStartedWake.stop();
     claudeBoatWake.stop();
+    conductorWake.stop();
     orcaWake.stop();
     cloudWake.stop();
     voice.stop();
