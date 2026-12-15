@@ -2307,9 +2307,6 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 /* Add account and Remove (experimental.accounts; AccountAdd.tsx): inline in the Claude Code group, no dialog. */
 .ib-ov-where { margin-left: auto; display: flex; align-items: center; gap: 14px; }
 .pn-inbox .ib-ov-where a { color: var(--foreground); text-decoration: underline; text-underline-offset: 2px; text-decoration-color: color-mix(in oklch, currentColor 35%, transparent); }
-/* A Pierre icon (filled paths) beside the nav's Heroicons, in their muted colour. */
-.ib-nav .ib-pic { flex: none; color: var(--muted-foreground); }
-.ib-nav.ib-on .ib-pic { color: var(--primary); }
 .pn-inbox .ib-btn.ib-ov-ink { background: var(--foreground); border-color: var(--foreground); color: var(--background); }
 .pn-inbox .ib-ov-txt { border: 0; background: none; padding: 2px; font: inherit; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); cursor: pointer; }
 .pn-inbox .ib-ov-txt:hover:not(:disabled) { color: var(--foreground); }

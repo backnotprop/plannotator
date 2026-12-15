@@ -82,7 +82,8 @@ import { ArmScope, createMessageArms } from '../messageArming';
 import { usePassedNew, useReturnPlace, useWatchNew } from '../thread/pillWatch';
 import { ReplyDraftStamp, ReplyWriting, useDraftLine } from './reply/ReplyDraftStatus';
 import { useReloadFlush } from '../thread/reloadFlush';
-import { clearLateVoiceMiss, LATE_VOICE_MISSED, useLateVoiceMiss } from '../lateVoice';
+import { VoiceRecoveryActions } from '../thread/VoiceRecoveryActions';
+import { LATE_VOICE_MISSED, useLateVoiceMiss } from '../lateVoice';
 import { replyBoxSetAside } from '../floaters/model';
 import { inboxReplyDraftPage, landInReplyDraft, replySendStarts, uploadsGone, uploadsWent, type ReplyBoxTook, type ReplyDraftFiles } from '../replyDraft';
 import { keepsReplyDraft, lostDraftFilesOf, replyDraftHost } from '../machineDrafts';
@@ -1663,7 +1664,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
   // The Artifacts view in the messages' place covers them: none of the thread's keys act under it.
   const paneCovered = covered || fileCovers || artifactsOn;
   showingRef.current = !paneCovered;
-  // The status and Cancel go under the cover with the box (the pane stays mounted): a recording goes, nothing posted; a take being transcribed lands.
+  // The status and Cancel go under the cover with the box (the pane stays mounted): a recording is cancelled and a take waiting for its final words lands.
   useEffect(() => {
     if (paneCovered) coverVoice(voice.session);
   }, [paneCovered, voice.session]);
@@ -3840,19 +3841,10 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
    * writes through `changeReply`, so typing in either is the one draft; Send is this thread's Send.
    */
   const composerShown = !!file && shownFull && !resolved;
-  const lineError = error ?? (lateMiss ? LATE_VOICE_MISSED : null);
-  const lateMissActions = lateMiss && (
-    <>
-      {' '}
-      {lateMiss.retry && (
-        <button type="button" className="ib-dtlink ib-vstrong" data-late-voice-retry="" onClick={lateMiss.retry}>
-          Retry
-        </button>
-      )}{' '}
-      <button type="button" className="ib-dtlink" data-late-voice-discard="" onClick={() => clearLateVoiceMiss(thread.thread_id)}>
-        Discard
-      </button>
-    </>
+  const recovery = !box.open && voice.view.kept && !lateMiss;
+  const lineError = error ?? (recovery ? 'Unfinished dictation in this browser.' : lateMiss ? LATE_VOICE_MISSED : null);
+  const lateMissActions = (recovery || lateMiss) && (
+    <VoiceRecoveryActions threadId={thread.thread_id} session={voice.session} recovery={recovery} lateMiss={lateMiss} />
   );
   // The card reads the open box's words from `replyText` itself (`words`): a key re-renders the card, never this pane.
   const composer: FullScreenComposerValue | null =
@@ -3942,7 +3934,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
     // An empty box with nothing saved has nothing to discard: it only closes, and says nothing that is not so.
     const had = replyText.get().trim() !== '' || replyFiles.files.length > 0 || replyDraft.view.read().draft !== null;
     replyDraft.discard();
-    voice.session.covered();
+    voice.session.discard();
     forgetQuote();
     closeBox(true);
     if (had) announce('Draft discarded.');

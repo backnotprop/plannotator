@@ -323,7 +323,7 @@ export function FullScreenComposer({
   const commentsRef = useRef<HTMLButtonElement | null>(null);
   /** The card's height when the list opened: the list sits just above the card. */
   const [cardHeight, setCardHeight] = useState(0);
-  const voice = useVoiceSession(!value.covered && !value.tucked && mode === 'reply' && !state.minimized, reply.onLateVoice);
+  const voice = useVoiceSession(!value.covered && !value.tucked && mode === 'reply' && !state.minimized, reply.onLateVoice, undefined, `reply:${threadId}`);
   // The sheet, or the tools gathered into the corner, hide the status and Stop, so no microphone stays open behind
   // them. What was said still lands in the reply.
   const hidden = value.covered === true || value.tucked === true;
