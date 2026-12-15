@@ -25,11 +25,12 @@ import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { inboxHostName, inboxRunsInWords, isInboxActionReport, isInboxNote, isInboxSessionId, isT3ThreadId, type InboxAgent, type InboxListRow, type InboxSteps, type InboxThread } from "@plannotator/core/inbox-types";
 import { basename, isAbsolute } from "node:path";
 import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorOpenedWhat, InboxCoordinatorSettings, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
-import { ASK_KEY_ERROR, ASK_USAGE, isAskKey, isAskState, isAskThreads } from "@plannotator/shared/inbox/coordinator-asks";
+import { ASK_KEY_ERROR, ASK_STATES, ASK_USAGE, isAskKey, isAskState, isAskThreads } from "@plannotator/shared/inbox/coordinator-asks";
 import { isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, COORDINATOR_CAPS, COORDINATOR_PASS_STALE_MS, coordinatorLinked, coordinatorStartsWithNow, linkedProjectName, passOf, passRunning } from "@plannotator/shared/inbox/coordinator-fields";
 import { agentOf, ageWords, chatPersonOf, COORDINATOR_STATES, listLineOf, personOf, questionId, showOf, threadName, type CoordinatorAgentPlace, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
 import { itemNumber } from "@plannotator/shared/inbox/coordinator-items";
+import { coordinatorPage, coordinatorPageLines, holdsWords, tallyWords } from "@plannotator/shared/inbox/coordinator-pages";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
@@ -132,6 +133,7 @@ const STATUS: Record<string, number> = {
   thread_not_found: 404,
   question_not_found: 404,
   ask_not_found: 404,
+  not_in_list: 404,
   item_not_found: 404,
   question_not_open: 409,
   coordinator_ended: 409,
@@ -257,6 +259,11 @@ interface Ask {
   session: string;
 }
 
+/** The lists that come a page at a time (shared coordinator-pages.ts). */
+const LONG_LISTS: ReadonlySet<string> = new Set(["list", "person", "asks", "agents"]);
+/** The most threads an ask's row names; `asks <key>` names them all. */
+const ASK_ROW_THREADS = 3;
+
 const bad = (field: string, words: string) => new InboxError("validation_error", `${field}: ${words}`, { field });
 
 export function coordinatorAskOf(body: Record<string, unknown>): Ask {
@@ -303,7 +310,8 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
     if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string" && itemNumber(id) !== null)) throw bad(field, "items' ids (i4101 …).");
     ask[field] = ids as string[];
   }
-  for (const field of ["kind", "kinds", "after", "items", "except", "handled", "op", "every"] as const) if (ask[field] !== undefined && ask.verb !== "inbox") throw bad(field, "only coordinator inbox takes it.");
+  if (ask.after !== undefined && ask.verb !== "inbox" && !LONG_LISTS.has(ask.verb)) throw bad("after", `only ${[...LONG_LISTS].join(", ")} and inbox take it.`);
+  for (const field of ["kind", "kinds", "items", "except", "handled", "op", "every"] as const) if (ask[field] !== undefined && ask.verb !== "inbox") throw bad(field, "only coordinator inbox takes it.");
   if (ask.item !== undefined && !ITEM_RE.test(ask.item)) throw bad("item", "a message's id (msg_…), or a question's (<message id>/<key>).");
   if (ask.message !== undefined && !THREAD_RE.test(ask.message)) throw bad("message", "a message's id (msg_…).");
   if (ask.verb === "answer" && ask.question !== undefined && itemNumber(ask.question) === null && !QUESTION_RE.test(ask.question)) throw bad("question", "a question's id, <message id>/<key> (show lists them).");
@@ -315,6 +323,8 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
     if (!isAskKey(ask.key)) throw bad("key", ASK_KEY_ERROR);
     if (ask.state !== undefined && !isAskState(ask.state)) throw bad("state", ASK_USAGE);
     if (ask.remove && (ask.from !== undefined || ask.name !== undefined || ask.state !== undefined || ask.threads !== undefined || ask.details !== undefined)) throw bad("remove", "takes the ask off the list; give it the key alone.");
+  } else if (ask.verb === "asks") {
+    if (ask.state !== undefined && !isAskState(ask.state)) throw bad("state", `one of ${ASK_STATES.join(", ")}.`);
   } else if (ask.verb !== "inbox" && ask.state !== undefined && !(COORDINATOR_STATES as readonly string[]).includes(ask.state)) throw bad("state", `one of ${COORDINATOR_STATES.join(", ")}.`);
   if (ask.verb === "asks" && ask.key !== undefined && !isAskKey(ask.key)) throw bad("key", ASK_KEY_ERROR);
   if (ask.details !== undefined && ask.verb !== "ask") throw bad("details", "only coordinator ask takes it.");
@@ -405,7 +415,8 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       return entry;
     };
     if (ask.verb === "asks" || ask.verb === "ask") {
-      const row = (item: InboxCoordinatorAsk) => [item.key, item.state, item.message_id, item.name, item.threads?.join(" "), item.details_at && "[details]"].filter(Boolean).join("  ");
+      const threadsOf = (ids: readonly string[] | undefined) => (ids && ids.length > ASK_ROW_THREADS ? `${ids.slice(0, ASK_ROW_THREADS).join(" ")} and ${ids.length - ASK_ROW_THREADS} more threads` : ids?.join(" "));
+      const row = (item: InboxCoordinatorAsk) => [item.key, item.state, item.message_id, item.name, threadsOf(item.threads), item.details_at && "[details]"].filter(Boolean).join("  ");
       const noAsk = () => new InboxError("ask_not_found", `No ask has the key ${ask.key}. Your asks: plannotator inbox coordinator asks.`);
       if (ask.verb === "asks" && ask.key) {
         const item = c.asks?.find((one) => one.key === ask.key);
@@ -424,8 +435,15 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
         return { text: askText(json, t), json };
       }
       if (ask.verb === "asks") {
-        const asks = c.asks ?? [];
-        return { text: asks.map(row).join("\n") || "No asks yet.", json: { asks } };
+        const asks = (c.asks ?? []).filter((item) => !ask.state || item.state === ask.state);
+        if (!asks.length && ask.after === undefined) return { text: ask.state ? `No ask is ${ask.state}.` : "No asks yet.", json: { asks } };
+        const page = coordinatorPage(asks.map((item) => ({ id: item.key, text: row(item), rank: ASK_STATES.indexOf(item.state) })), {
+          command: "asks",
+          filter: { state: ask.state },
+          after: ask.after,
+          counts: () => `${asks.length} asks: ${tallyWords(asks.map((item) => item.state))}. Work still to do comes first.`,
+        });
+        return { text: coordinatorPageLines(page, ask.after, "asks").join("\n"), json: { asks } };
       }
       if (ask.remove) {
         const removed = deps.coordinators.removeAsk(c.id, ask.key!);
@@ -461,12 +479,19 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
           const on = deps.computerOf?.(entry) ?? null;
           return { ...listLineOf(one, t), ...(on ? { computer: on.name, ...(on.away ? { away: true } : {}) } : {}), passed_up: passedUpOf(one) };
         })
-        .filter((line) => !ask.state || line.state === ask.state);
+        .filter((line) => (!ask.state || line.state === ask.state) && (!ask.project || line.project === ask.project) && holdsWords(ask.text, line.name, line.line, line.question));
       const json = { open: live.length, person_last_here: chatPersonOf(chat).last_here, threads: lines };
-      const text = lines.length
-        ? lines.map((l) => [l.id, l.state, l.quiet && "[quiet]", l.name, l.agent, "computer" in l && `on ${l.computer}${"away" in l ? " (away now; this is how it last was)" : ""}`, l.steps && `steps ${l.steps}`, l.pr, l.question && `asks: ${l.question} (${l.question_age})`, l.line && `line: ${l.line}`, passedUpCount(l.passed_up)].filter(Boolean).join(" · ")).join("\n")
-        : ask.state ? `No thread you coordinate is ${ask.state}.` : "You coordinate no open threads.";
-      return { text, json };
+      const rowText = (l: (typeof lines)[number]) => [l.id, l.state, l.quiet && "[quiet]", l.name, l.agent, "computer" in l && `on ${l.computer}${"away" in l ? " (away now; this is how it last was)" : ""}`, l.steps && `steps ${l.steps}`, l.pr, l.question && `asks: ${l.question} (${l.question_age})`, l.line && `line: ${l.line}`, passedUpCount(l.passed_up)].filter(Boolean).join(" · ");
+      const filtered = ask.project !== undefined || ask.text !== undefined;
+      if (!lines.length && ask.after === undefined) return { text: filtered ? "No thread you coordinate matches." : ask.state ? `No thread you coordinate is ${ask.state}.` : "You coordinate no open threads.", json };
+      const states: readonly string[] = COORDINATOR_STATES;
+      const page = coordinatorPage(lines.map((l) => ({ id: l.id, text: rowText(l), rank: l.question ? 0 : states.includes(l.state) ? states.indexOf(l.state) : states.length })), {
+        command: "list",
+        filter: { state: ask.state, project: ask.project, text: ask.text },
+        after: ask.after,
+        counts: () => `${lines.length.toLocaleString("en-US")} threads: ${tallyWords(lines.map((l) => l.state))}. By project: ${tallyWords(lines.map((l) => l.project ?? "no project"))}. What needs someone comes first.`,
+      });
+      return { text: coordinatorPageLines(page, ask.after, "list").join("\n"), json };
     }
     if (ask.verb === "show" || ask.verb === "agent" || ask.verb === "person") {
       const read = coordinatorThreadReader(deps, deps.list(), ids);
@@ -491,7 +516,17 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
           ? [`Their instructions for you${Number.isFinite(savedAt) ? ` (saved ${ageWords(t - savedAt)} ago)` : ""}:`, ...instructions.text.split("\n").map((l) => (l ? `  ${l}` : ""))]
           : ["They gave you no instructions."];
         const clears = cleared.map((x) => `  summary line they cleared (${x.at}): ${x.text}`);
-        return { text: [head, ...wrote, settingsText(settings, deps.projects), ...clears, ...threads.map(personText)].join("\n"), json };
+        const asksThem = (p: (typeof threads)[number]) => p.questions.some((q) => q.state === "open" || q.state === "picked") || p.passed_up.some((x) => x.state === "waiting");
+        const page = coordinatorPage(threads.map((p) => ({ id: p.id, text: personText(p), rank: p.would_wonder.length ? 0 : asksThem(p) ? 1 : p.unseen > 0 ? 2 : 3 })), {
+          command: "person",
+          after: ask.after,
+          counts: () => {
+            const count = (is: (p: (typeof threads)[number]) => boolean) => threads.filter(is).length.toLocaleString("en-US");
+            return `${threads.length.toLocaleString("en-US")} threads: they would wonder about ${count((p) => p.would_wonder.length > 0)}, ${count(asksThem)} with an open question, ${count((p) => p.unseen > 0)} with something new to them, ${count((p) => p.never_opened)} never opened. In that order:`;
+          },
+        });
+        const shown = coordinatorPageLines(page, ask.after, "person");
+        return { text: (page.ok && !page.first ? shown : [head, ...wrote, settingsText(settings, deps.projects), ...clears, ...shown]).join("\n"), json };
       }
       let entry = liveEntry(c, ask.thread!);
       const on = entry ? (deps.computerOf?.(entry) ?? null) : null;

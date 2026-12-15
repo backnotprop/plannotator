@@ -103,6 +103,11 @@ export function createCoordinatorInbox(deps: CoordinatorInboxDeps) {
     const isAside = (thread: string) => put.snoozed.has(thread) || put.unfollowed.has(thread);
     const rowsAll = (of: CoordinatorItemFilter) => itemRows(items.find(c.id), of, (item) => waitsOf(c, item, at)?.on === "person");
     const rowsNow = (of: CoordinatorItemFilter) => rowsAll(of).filter((row) => (aside ? put[aside].has(row.thread) : !!of.thread || of.state === "handled" || !isAside(row.thread)));
+    // Several items can be one thread's: what acts on many threads (the command, one request each) asks first.
+    if (ask.op === "threads") {
+      const threads = Object.fromEntries((ask.items ?? []).map((id) => [id, threadOfItem(items, c, id)]));
+      return { text: Object.entries(threads).map((pair) => pair.join(" ")).join("\n"), json: { threads } };
+    }
     if (ask.op !== undefined) {
       if (!isCoordinatorInboxOp(ask.op)) throw bad("op", `one of ${COORDINATOR_INBOX_OPS.join(", ")}.`);
       const known = items.known(c.id);
