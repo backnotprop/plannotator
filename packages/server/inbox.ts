@@ -332,7 +332,7 @@ import { createConductorApi } from "./inbox-conductor-api";
 import { createInboxConductorWake } from "./inbox-conductor-wake";
 import { antigravityLaunchOn } from "./inbox-launch-antigravity";
 import { createT3Local, INBOX_T3_PROBE_MS, type T3Route } from "./inbox-t3-local";
-import { createT3Turns, t3TurnsHomeOf } from "./inbox-t3-turns";
+import { createT3CodexThreads, createT3Turns, t3SessionBusyOf, t3TurnsHomeOf } from "./inbox-t3-turns";
 import { t3SettingsStatus } from "./inbox-t3-settings";
 import { createInboxVoice } from "./inbox-voice";
 import { createInboxQwenWake, type InboxQwenWake } from "./inbox-qwen-wake";
@@ -6136,7 +6136,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     wakeOnlyStatus: (session) => codexWake.status(session) ?? qwenWake.status(session) ?? t3Wake.status(session) ?? antigravityWake.status(session) ?? vibeWake.status(session) ?? antigravityStartedWake.status(session) ?? museStartedWake.status(session) ?? claudeBoatWake.status(session) ?? cloudWake.status(session) ?? orcaWake.status(session),
     // An agy CLI conversation stays listed while its hand-over stands and its agy runs, however long since its last call.
     wakeOnlyHeld: (session) => antigravityHandovers.holds(session),
-    wakeOnlyBusy: (session, host) => (host === INBOX_T3_HOST && isT3ThreadId(session) ? t3Turns.busyOf(session) : null),
+    wakeOnlyBusy: (session, host) => t3SessionBusyOf(session, host, t3Turns, codexInT3),
     turnWaitsOf: (session) => vibeWake.waits(session) ?? antigravityStartedWake.waits(session) ?? museStartedWake.waits(session) ?? claudeBoatWake.waits(session),
     pollsItself: (session) => cloudPollsItself(session),
     sessionOff: offHold,
@@ -6181,6 +6181,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     );
   // T3 Code on this machine: both T3 wakes send through its `t3` command first, with no sign-in (inbox-t3-local.ts).
   const t3Local = createT3Local({ environment: agentEnvironment });
+  // A Codex thread the person started in T3 Code: its T3 thread, for whether a turn runs there (inbox-t3-turns.ts).
+  const codexInT3 = createT3CodexThreads({ ownedByT3: (codex) => codexWake.ownedByT3(codex), threadOf: (codex) => t3Local.threadOfCodexThread(codex) });
   // Which way each reply to a T3 thread went, one debug-log line each (`t3_route`); the log is made below.
   const t3Routes: { note: ((route: T3Route) => void) | null } = { note: null };
   const noteT3Route = (route: T3Route) => t3Routes.note?.(route);
