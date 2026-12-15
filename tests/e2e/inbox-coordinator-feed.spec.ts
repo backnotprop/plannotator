@@ -52,6 +52,13 @@ const footInView = (pane: Locator) =>
     return !!run && run.bottom <= body.bottom + 1 && run.top >= body.top;
   });
 
+/** Pixels between the newest line's bottom (the step now, or its detail) and the reel's: 0 is where the eye lands. */
+const newestGap = (reel: Locator) =>
+  reel.evaluate((el) => {
+    const newest = el.querySelector('.ib-rsl-dt') ?? el.querySelector('.ib-rsl-row[data-s="1"]');
+    return newest ? Math.round(el.getBoundingClientRect().bottom - newest.getBoundingClientRect().bottom) : null;
+  });
+
 test('the coordinator chat is a message feed: the person on the right, the coordinator on the left, nothing folded, and its work at the foot', async ({ browser }) => {
   test.setTimeout(240_000);
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
@@ -391,6 +398,8 @@ test('while the coordinator works, its face moves at the foot with its rolling l
   const faceBox = await foot.locator('.ib-co-face').boundingBox();
   expect(Math.abs(faceBox!.y - (await lineTop())) < 16).toBe(true);
   await expect(foot.locator('.ib-run-text')).toContainText('4 steps', { timeout: 30_000 });
+  // At the foot too, the newest line is on the reel's bottom row.
+  await expect.poll(() => newestGap(foot.locator('[data-run-steps-reel]'))).toBe(0);
   await expect(page.locator('[data-agents-section]').getByText('Release desk')).toHaveCount(0);
   if (shots) await page.screenshot({ path: join(shots, 'lines-desktop-light.png') });
 
@@ -401,6 +410,7 @@ test('while the coordinator works, its face moves at the foot with its rolling l
   const phoneFoot = phone.locator('section.ib-pane[data-co-chat] [data-co-run-foot]').first();
   await expect(phoneFoot.locator('[data-run-steps-reel]')).toBeVisible({ timeout: 30_000 });
   await expect(phoneFoot.locator('.ib-co-face[data-moving] .am')).toBeVisible();
+  await expect.poll(() => newestGap(phoneFoot.locator('[data-run-steps-reel]'))).toBe(0);
   if (shots) {
     await phone.waitForTimeout(400);
     await phone.screenshot({ path: join(shots, 'lines-phone-light.png') });
