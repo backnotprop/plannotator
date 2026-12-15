@@ -5,7 +5,7 @@ import { useEffect } from 'react';
  * header's words and count) and, with Decision mode, the "N decisions waiting" band. The list read and the settings
  * read start together in the page's head (build/inbox-first-list.ts); the list's answer waits for the rest at most
  * FIRST_ROWS_WAIT_MS, so a slow or failed settings read never keeps rows off the screen (past it the rows draw
- * first, and move once when the line and band come).
+ * first, and move as the line and the band come).
  */
 export const FIRST_ROWS_WAIT_MS = 300;
 
