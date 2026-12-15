@@ -245,3 +245,24 @@ test.if(hasDom)('starts in the same message gap share a receipt that opens to th
   await settle();
   expect(el.querySelector('.ib-sub-report')?.textContent).toBe('Second result.');
 });
+
+test.if(hasDom)('a terminal session without launch steps names the worker and holds just the newest action of a burst', async () => {
+  const { WorkLine } = await import('./parts/WorkLine');
+  const el = await show();
+  answer = [one('a', 'working', { doing: { label: 'Read index.ts' } }), one('b', 'working', { steps: 0 })];
+  setSubagentsSwitch(true);
+  act(() => root!.render(<WorkLine run={null} machine={null} workers={{ thread: 'msg_A', since: 1000 }} phone lists={[]} onWaiting={() => null} />));
+  await settle();
+  const phrase = () => el.querySelector('.ib-work-current')?.textContent;
+  expect(phrase()).toBe('Job a · Reading index.ts');
+  for (const label of ['Ran git status', 'Ran bun test --private']) {
+    answer = [answer[0]!, { ...answer[1]!, doing: { label }, steps: answer[1]!.steps + 1 }];
+    act(() => takeSubagentsFrame(JSON.stringify({ thread_id: 'msg_A' })));
+    await settle();
+  }
+  expect(phrase()).toBe('Job a · Reading index.ts');
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 2360)); });
+  expect(phrase()).toBe('Job b · Running the tests');
+  expect(el.textContent).not.toMatch(/--private|\d+ actions?\b/);
+  expect(el.querySelector('[aria-live]')).toBeNull();
+});

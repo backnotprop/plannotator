@@ -137,6 +137,8 @@ export function WorkLine({ run, machine, session, pending, workers, fallback = '
   if (!active && !pending && !shared) return <StepsButton {...props} />;
   const first = stepsButtonList(props.lists, props.answeredSince);
 
+  // The first real snapshot replaces the generic startup text immediately.
+  const reel = pending ?? turn?.turn_at ?? (shared && !subs ? 'starting' : 0);
   const phrase = pending ?? actor?.words ?? (current ? runAction(current) : fallback);
   const elapsed = since == null ? '' : age < 60_000 ? `${Math.max(1, Math.floor(age / 1000))} s` : `${Math.floor(age / 60_000)} min`;
   const silence = active ? inboxRunSilenceWords(run, now) : null;
@@ -148,7 +150,7 @@ export function WorkLine({ run, machine, session, pending, workers, fallback = '
       {first && edge && <Goal list={first} edge={edge} more={props.lists.length - 1} />}
       <span className="ib-work-activity">
         {!first && <span className="ib-work-dot" />}
-        <RollingAction key={visible ? pending ?? turn?.turn_at ?? 0 : 'hidden'} phrase={phrase} actor={actor} shared={shared} shown={shown.current} />
+        <RollingAction key={visible ? reel : 'hidden'} phrase={phrase} actor={actor} shared={shared} shown={shown.current} />
         {!stepTime && elapsed && <span className="ib-work-meta">{elapsed}</span>}
       </span>
       {silence && <span data-run-silent="">{silence}</span>}
