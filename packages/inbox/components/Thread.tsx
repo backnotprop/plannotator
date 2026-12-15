@@ -75,7 +75,7 @@ import { inboxThreadHadReview } from '@plannotator/core/inbox-review';
 import { ThreadMore, type CopyMenuHost, type ThreadMoreLaunch } from './CopyMenus';
 import { RunLine, RunLineAfter } from './RunLine';
 import { ChatAction } from './ChatAction';
-import { RunStopPlace, RunStopSlot } from './RunStop';
+import { RunStopPlace } from './RunStop';
 import { FootDescriptions } from './FootDescriptions';
 import { ReplyContext, replyContexts } from '../coordinator/ReplyContext';
 import { useWorkerLinks } from '../coordinator/workerLinks';
@@ -131,9 +131,6 @@ import { drawMessageHead, HeadMark } from '../parts/MessageHead';
 import { drawActionItems, drawMessageBody, type MessageBodyData } from '../parts/MessageBodyView';
 import { QuestionsOnlySwitch, QuestionsOnlyView, useQuestionsOnly } from '../thread/QuestionsOnly';
 import { speakerWords } from '../thread/speaker';
-import { handoffs, Subagents } from '../parts/Subagents';
-import { isWorking } from '../parts/sharedActivity';
-import { useThreadSubagents } from '../data/subagents';
 import { AuthorNamesProvider, useThreadAuthors } from '../thread/authorNames';
 import { LaunchDeleteConfirm } from '../parts/LaunchDeleteConfirm';
 import type { MessageActs } from '../parts/messageActs';
@@ -239,7 +236,7 @@ import { useShortcutScope } from '../panes/scope';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import { StepsButton, type StepsButtonProps } from '../steps/StepsButton';
 import { useChatSendLine } from '../coordinator/useChatSendLine';
-import { WorkLine } from '../parts/WorkLine';
+import { useThreadWork } from '../parts/ThreadWork';
 import '../parts/workFoot.css';
 import { stepsButtonSig, stepsWaitTarget } from '../steps/model';
 import { useThreadSteps } from '../steps/useThreadSteps';
@@ -3492,14 +3489,10 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
   // When an active turn and the checklist share the foot, the run still owns Stop and its notices.
   const listHome = !resolved && !(guard && staleQuestions.length > 0) && newMessage?.kind !== 'compose' && (box.open || !(route.open && asking));
   const footWork = listHome && shownRun?.state === 'working' && !shownRun.own;
-  // Only membership and state changes reach the feed. The rolling line subscribes
-  // to the actions itself so a step does not redraw the conversation.
-  const workers = useThreadSubagents(parked || covered ? null : thread.thread_id, machine?.id ?? null,
-    { rows: false, open: null, every: true })?.subagents;
-  const workerMarkers = useMemo(() => workers?.length ? handoffs(feed, workers) : null, [feed, workers]);
-  const running = workers?.filter(isWorking);
-  const workerFoot = listHome && !!workers?.length && !questionsOnly.on;
-  const workerActive = workerFoot && !!running?.length;
+  const work = useThreadWork({
+    threadId: thread.thread_id, machine: machine?.id ?? null, feed, hidden: parked || covered || questionsOnly.on,
+    inFoot: listHome, onJump: messageId => jumpTo({ kind: 'message', messageId }), onPanel: showSubagents,
+  });
   const runInMessage = !!shownRun && !coordinatorChat && !footWork;
   const [stopSlot, setStopSlot] = useState<HTMLElement | null>(null);
   // Replacing a receipt can briefly clamp WebKit's scrollTop during commit without a net resize.
@@ -4082,7 +4075,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
   const sendAria = useShortcutAria({ scope: inboxThreadShortcuts, action: 'send' });
   const openItemsKeyShown = useShortcutHintShown({ scope: inboxThreadShortcuts, action: 'openItems' });
   const typeKey = useInboxTypeKey();
-  const footSig = [footWork, workerFoot, workerActive, showAskerNote, anyOtherLive, footStatusShown, draftKept, picksCount, records.length, unanswered.length, keepOpen, skipIds.size, openQShown, openQ.questions.length, openActions.length, phone, replyKeyShown, openItemsKeyShown, stepsButtonSig(stepLists, stepsAnswered)].join('|');
+  const footSig = [footWork, work.inFoot, work.active, showAskerNote, anyOtherLive, footStatusShown, draftKept, picksCount, records.length, unanswered.length, keepOpen, skipIds.size, openQShown, openQ.questions.length, openActions.length, phone, replyKeyShown, openItemsKeyShown, stepsButtonSig(stepLists, stepsAnswered)].join('|');
   const rowFittedFor = useRef('');
   const fitRowRef = useRef<(force?: boolean) => void>(() => {});
   fitRowRef.current = (force = false) => {
@@ -4499,7 +4492,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
       <PlanWaitingChip messages={thread.messages} closed={resolved && !cameBack} onJump={(messageId) => jumpTo({ kind: 'message', messageId })} />
       {/* The session ended (the note above says so): what the person can do about it; one line on a phone too (thread/phoneFootFit.ts). */}
       {endedActions}
-      {!footWork && !chatSend && !workerActive && stepLists.length > 0 && <StepsButton {...stepsProps} />}
+      {!footWork && !chatSend && !work.active && stepLists.length > 0 && <StepsButton {...stepsProps} />}
     </>
   );
   /** What the open box shows and does (components/reply/ReplyBox.tsx), read by its controller as the box is drawn. */
@@ -4703,18 +4696,6 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
         )}
       </div>
   );
-  const workerProps = {
-    threadId: thread.thread_id, machine: machine?.id ?? null,
-    onJump: (messageId: string) => jumpTo({ kind: 'message', messageId }),
-  };
-  const markersAt = (i: number) => {
-    const gap = workerMarkers?.get(i);
-    if (!gap || questionsOnly.on) return null;
-    return Array.from(gap, ([session, all]) =>
-      <div className="ib-sub-marker" key={`sub-${session}-${Math.min(...all.map(one => one.started_at))}`}>
-        <Subagents {...workerProps} all={all} marker />
-      </div>);
-  };
   return (
     <CommentPictures thread={thread.thread_id} records={records}>
     <ReuseContext.Provider value={reuseApi}><HeldScopeContext.Provider value={footHeld.scope}><AuthorNamesProvider value={authors.sharedName} menu={authors.acts}><OwnStartMark name={runLine?.own?.name} session={startedTo?.session}>
@@ -4848,7 +4829,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
           // With more than 20 new, the older new ones start behind a fold (planFolds): the line sits above that fold.
           const backHere = snoozeBackPlace.current?.above === message.id;
           if (run < 0 && hiddenNow.has(message.id)) return before;
-          const markers = markersAt(index);
+          const markers = work.markersAt(index);
           if (markers) before.push(...markers);
           if (isNew && index > 0 && thread.messages.findIndex((m) => fresh.has(m.id)) === index) {
             before.push(
@@ -5184,7 +5165,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
             </article>,
           );
           return before;
-        }).concat(markersAt(feed.length) ?? [])}
+        }).concat(work.markersAt(feed.length) ?? [])}
         {threadMoves.end.map((move) => moveLine(move))}<CloudMoveLive threadId={thread.thread_id} />
         {(coordinatorChat || footWork) && shownRun && !runInCard && <RunStopPlace value={coordinatorChat && footWork && !chatStop ? false : stopSlot}><div className="ib-co-runfoot" data-co-run-foot={coordinatorChat ? '' : undefined}><RunLine coordinatorChat={coordinatorChat} footWork={footWork} run={shownRun} canOpen={!!openTerminal} canReaddress={waitingCanMove && anotherCanTake} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => onRunChanged?.()} onChangeUrl={changeCloneUrl} /></div></RunStopPlace>}
         {reviewView && <ReviewViewNote view={reviewView} />}
@@ -5245,15 +5226,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
             </button>
           </div>
         )}
-        {(footWork || chatSend || workerFoot) && (
-          <div className="ib-work-strip" data-work-strip="" data-work-sending={chatSend ? '' : undefined}>
-            {(footWork || chatSend || workerActive) && <WorkLine {...stepsProps} pending={chatSend} run={footWork ? shownRun : null}
-              workers={workerActive ? { thread: thread.thread_id, since: Math.min(...running!.map(one => one.started_at)) } : undefined}
-              machine={machine?.id ?? null} session={replySession ?? root.to?.session ?? null} />}
-            {workerFoot && <Subagents {...workerProps} all={workers} onPanel={showSubagents} />}
-            {!coordinatorChat && footWork && <RunStopSlot slot={setStopSlot} />}
-          </div>
-        )}
+        {work.strip({ ...stepsProps, pending: chatSend, run: footWork ? shownRun : null,
+          session: replySession ?? root.to?.session ?? null, stop: coordinatorChat ? undefined : setStopSlot })}
         {nextChat.choice}
         {listHome && box.open && (
           <ReplyBox
