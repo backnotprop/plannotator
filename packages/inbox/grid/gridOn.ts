@@ -9,7 +9,7 @@
  * changed anywhere (`event: grid-seen`), and, while the page shows, when a PR's checks or review changed
  * (`event: thread-pulls`, which reads no list for the rows' marks).
  */
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import type { SettingsModel } from '../api';
 import { listGridAsked, setListGrid } from '../listRead';
 import { setSidebarUnsaved } from '../sidebarLayout';
@@ -42,8 +42,11 @@ export function useGridOn(settings: Pick<SettingsModel, 'experimental'> | null, 
   }, [refreshList, on]);
   // An archived worker can be adopted or released without a change to the thread itself.
   const managed = useCoordinatorListIds();
+  // Adoption or release can also change which agents fit under the sidebar cap.
+  const previous = useRef(managed);
   useEffect(() => {
-    if (coordinatorShown > 0) listAgain();
+    if (coordinatorShown > 0 || previous.current !== managed) listAgain();
+    previous.current = managed;
   }, [managed]);
   return on;
 }

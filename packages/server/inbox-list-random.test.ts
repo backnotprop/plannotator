@@ -12,9 +12,11 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { InboxAgent, InboxListRow } from "@plannotator/core/inbox-types";
+import { workerOnly, workerSessions } from "@plannotator/shared/inbox/coordinator-agent-scope";
 import { InboxStore, type InboxDeliveryPresence } from "@plannotator/shared/inbox/store";
 import { changeRunner, HOSTS, random, SESSIONS, storeChanges, type Changes } from "../../tests/helpers/inbox-random-changes";
-import { coordinatorOwners, createInboxCoordinators } from "./inbox-coordinators";
+import { coordinatorOwners, coordinatorPanel, createInboxCoordinators } from "./inbox-coordinators";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -75,8 +77,10 @@ function world(seed: number) {
   const swarm = { on: true };
   ready();
   let owners = coordinatorOwners(coordinators, store);
+  let panel = coordinatorPanel(coordinators, store);
+  const heldNow = () => new Set(coordinators.list().flatMap((c) => (c.ended_at ? [] : c.managed.filter((m) => !m.released_at).map((m) => m.thread_id))));
 
-  const { int, pick, to, thread, messageBy, changes: made, counted } = storeChanges({ next, store: () => store, now, dir, seed });
+  const { int, pick, to, thread, messageBy, changes: made, personal, counted } = storeChanges({ next, store: () => store, now, dir, seed });
   const changes: Changes = {
     ...made,
     "a session comes": [5, () => live.set(pick(SESSIONS), { busy: int(2) === 1, send_now: int(2) === 1 })],
@@ -125,7 +129,7 @@ function world(seed: number) {
     "time passes": [8, () => (clock.now += pick([20_000, 61_000, 400_000, 4_000_000]))],
     "a chat becomes a coordinator's": [2, () => coordinators.make({ thread_id: thread(), name: null })],
     "a coordinator takes a thread": [5, () => coordinators.add(pick(coordinators.list()).id, { thread_id: thread(), how: "adopted", from_message_id: null })],
-    "a coordinator lets a thread go": [2, () => {
+    "a coordinator lets a thread go": [4, () => {
       const c = pick(coordinators.list());
       if (!coordinators.release(c.id, pick(c.managed).thread_id, now())) throw new TypeError("none");
     }],
@@ -133,6 +137,9 @@ function world(seed: number) {
       const c = pick(coordinators.list());
       if (!coordinators.done(c.id, pick(c.managed).thread_id, now())) throw new TypeError("none");
     }],
+    "a worker gets a thread of its own": [5, () => personal.gains(heldNow())],
+    "a worker has no thread of its own any more": [5, () => personal.loses(heldNow())],
+    "a chat's agent is switched": [1, () => coordinators.setSwitched(pick(coordinators.list()).id, { message_id: messageBy("person").id, text: "Switched" }, now())],
     "a coordinator ends": [0.5, () => coordinators.end(pick(coordinators.list()).id, now())],
     "a coordinator's note": [2, () => {
       const c = pick(coordinators.list());
@@ -149,6 +156,7 @@ function world(seed: number) {
       ready();
       listen();
       owners = coordinatorOwners(coordinators, store);
+      panel = coordinatorPanel(coordinators, store);
     }],
   };
 
@@ -181,6 +189,31 @@ function world(seed: number) {
     const held = owners();
     expect({ what, threads: [...held.threads] }).toEqual({ what, threads: [...ids] });
     expect({ what, sessions: [...held.sessions].sort() }).toEqual({ what, sessions: [...new Set([...ids].flatMap((id) => store.threadOwner(id)?.session ?? []))].sort() });
+    expect({ what, panel: drawn(panel(store.listRows(), null)) }).toEqual({ what, panel: drawn(panelFromNothing()) });
+  };
+  /** Who the panel draws and who takes no sidebar slot, worked out with nothing kept. */
+  const panelFromNothing = () => {
+    const all = coordinators.list().filter((c) => !c.ended_at);
+    if (!all.length) return;
+    const held = heldNow();
+    const sessionsOf = (ids: Iterable<string>) => new Set([...ids].flatMap((id) => store.threadOwner(id)?.session ?? []));
+    const chats = new Set(all.map((c) => c.thread_id));
+    const launches = new Set(all.filter((c) => !c.switched).map((c) => c.thread_id));
+    const [owners, workers] = [sessionsOf(chats), sessionsOf(held)];
+    const index = workerSessions((store as unknown as { buildRows(filter: object): InboxListRow[] }).buildRows({}), held, null);
+    const has = (set: Set<string>, agent: InboxAgent) => [agent.session, ...(agent.continues ?? [])].some((s) => set.has(s));
+    const chat = (agent: InboxAgent) => has(owners, agent) || (!!agent.launch && launches.has(agent.launch.thread_id));
+    return {
+      keep: (agent: InboxAgent) => chat(agent) || has(workers, agent) || (!!agent.launch && (held.has(agent.launch.thread_id) || chats.has(agent.launch.thread_id))),
+      apart: (agent: InboxAgent, listed: ReadonlySet<string>) => chat(agent) || workerOnly(agent, null, index, listed),
+    };
+  };
+  /** What it says of each session, alone, going on from another, and launched in each thread. */
+  const drawn = (says: ReturnType<typeof panel>) => {
+    if (!says) return null;
+    const listed = new Set(live.keys());
+    const agents = SESSIONS.flatMap((session, i) => [{ session }, { session, continues: [SESSIONS[(i + 1) % SESSIONS.length]!] }]).concat(store.threadIds().map((thread_id) => ({ session: "ses_new", launch: { id: "launch", thread_id } })) as never);
+    return (agents as InboxAgent[]).map((agent) => `${agent.session} ${agent.continues ?? agent.launch?.thread_id ?? ""}: ${says.keep(agent)} ${says.apart(agent, listed)}`);
   };
   /** And by a store that only has the files. */
   const checkDisk = (what: string) => {

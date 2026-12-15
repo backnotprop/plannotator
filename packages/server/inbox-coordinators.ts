@@ -18,7 +18,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { inboxLaunchedSession } from "@plannotator/core/inbox-run-line";
-import { ulid } from "@plannotator/core/inbox-types";
+import { ulid, type InboxAgent, type InboxListRow } from "@plannotator/core/inbox-types";
 import { COORDINATOR_EVENTS } from "@plannotator/shared/inbox/coordinator-types";
 import type {
   CoordinatorEvent,
@@ -40,6 +40,7 @@ import { cleanLine, cleanLines, COORDINATOR_ACTIVITY_KINDS, COORDINATOR_CAPS, CO
 import { askDetailsText, coordinatorAsksOf } from "@plannotator/shared/inbox/coordinator-asks";
 import { isCoordinatorTot, type CoordinatorTot } from "@plannotator/shared/inbox/coordinator-tot";
 import { boundedCleared, clearedOf, clearedStillIn, withCleared } from "@plannotator/shared/inbox/coordinator-cleared";
+import { workerOnly, workerSessions } from "@plannotator/shared/inbox/coordinator-agent-scope";
 import { coordinatorToldStarted } from "@plannotator/shared/inbox/coordinator-watch";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
@@ -54,6 +55,8 @@ export interface InboxCoordinatorStore {
   switchChats(): (Pick<InboxCoordinator, "id" | "thread_id" | "created_at" | "ended_at"> & { switchedId?: string })[];
   /** Chat and unreleased worker ids, including done threads shown in history. */
   agentThreads(): ReadonlySet<string>;
+  /** The same threads apart: the live chats, the chats whose first launch is still their agent, and the threads held. */
+  panelThreads(): { chats: ReadonlySet<string>; launches: ReadonlySet<string>; held: ReadonlySet<string> };
   workerSessions(store: Pick<InboxStore, "message" | "threadOwner">): ReadonlySet<string>;
   get(id: string): InboxCoordinator | null;
   /** A new coordinator for chat `thread_id`. Refused: `already_coordinator`, `thread_held`. */
@@ -411,8 +414,10 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
   };
 
   let agentThreads: Set<string> | undefined;
+  let panelThreads: ReturnType<InboxCoordinatorStore["panelThreads"]> | undefined;
   const save = () => {
     agentThreads = undefined;
+    panelThreads = undefined;
     writeFile(file, { v: 1, coordinators: load() });
     tell();
   };
@@ -472,6 +477,15 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
     switchChats: () => load().map(({ id, thread_id, created_at, ended_at, switched }) => ({ id, thread_id, created_at, ended_at, switchedId: switched?.message_id })),
     agentThreads() {
       return agentThreads ??= new Set(load().flatMap(c => c.ended_at ? [] : [c.thread_id, ...c.managed.filter(m => !m.released_at).map(m => m.thread_id)]));
+    },
+    panelThreads() {
+      if (panelThreads) return panelThreads;
+      const live = load().filter((c) => !c.ended_at);
+      return (panelThreads = {
+        chats: new Set(live.map((c) => c.thread_id)),
+        launches: new Set(live.filter((c) => !c.switched).map((c) => c.thread_id)),
+        held: new Set(live.flatMap((c) => c.managed.filter((m) => !m.released_at).map((m) => m.thread_id))),
+      });
     },
     workerSessions(store) {
       const workers = new Set<string>();
@@ -816,6 +830,28 @@ export function coordinatorOwners(coordinators: Pick<InboxCoordinatorStore, "age
       }
       if (held.session) sessions.add(held.session);
     }
-    return { sessions, threads };
+    return { sessions, threads, sessionOf: (id: string) => owners.get(id)?.session };
+  };
+}
+
+/**
+ * Which agents a coordinator's panel draws, apart from the sidebar's budget. Two decisions: `keep` (the panel draws it)
+ * stands on who owns the chats and the held threads, which is kept between reads; `apart` (it takes no sidebar slot)
+ * also on every other thread the agent has, so it is worked out from this read's rows. Owning an ordinary thread still
+ * wins for a worker. Undefined: no coordinator is live.
+ */
+export function coordinatorPanel(coordinators: Pick<InboxCoordinatorStore, "agentThreads" | "panelThreads">, store: Pick<InboxStore, "threadVersion" | "threadOwner">) {
+  const heldOwners = coordinatorOwners(coordinators, store);
+  return (rows: readonly InboxListRow[], self: string | null) => {
+    const { chats, launches, held } = coordinators.panelThreads();
+    if (!chats.size) return;
+    const { sessions, threads, sessionOf } = heldOwners();
+    const owners = new Set([...chats].flatMap((id) => sessionOf(id) ?? []));
+    const index = workerSessions(rows, held, self);
+    const chat = (agent: InboxAgent) => owners.has(agent.session) || agent.continues?.some((s) => owners.has(s)) === true || (!!agent.launch && launches.has(agent.launch.thread_id));
+    return {
+      keep: (agent: InboxAgent) => sessions.has(agent.session) || agent.continues?.some((s) => sessions.has(s)) === true || (!!agent.launch && threads.has(agent.launch.thread_id)),
+      apart: (agent: InboxAgent, listed: ReadonlySet<string>) => chat(agent) || workerOnly(agent, self, index, listed),
+    };
   };
 }

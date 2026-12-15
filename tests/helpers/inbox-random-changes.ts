@@ -96,11 +96,11 @@ export function storeChanges({ next, store: current, now, dir, seed }: ChangesCo
     "a reply that tags an agent": [3, () => current().sendReply(messageBy("agent").id, { words: "Both of you.", idempotency_key: key(), tags: [{ ...to(), name: null, wakes: int(2) === 1 }] } as never)],
     "a reply taken back": [3, () => current().takeBack(unsettled().id)],
     "a reply moved to another agent": [3, () => current().readdressMessage(unsettled().id, to(), { askerEnded: true, tookOver: int(2) === 1 })],
-    "a reply sent again": [1, () => {
+    "a reply sent again": [4, () => {
       const reply = messageBy("person");
       return current().sendAgain(reply.id, reply.delivery?.session ?? pick(SESSIONS));
     }],
-    "a re-ask": [2, () => current().sendReask(messageBy("agent").id, { idempotency_key: key() })],
+    "a re-ask": [4, () => current().sendReask(messageBy("agent").id, { idempotency_key: key() })],
     "a delivery": [8, () => {
       const session = pick(SESSIONS);
       return current().recordDelivery(current().pendingReplies(session)[0]!.id, { host: HOSTS[session]!, session, intoTurn: int(2) === 1 });
@@ -174,7 +174,23 @@ export function storeChanges({ next, store: current, now, dir, seed }: ChangesCo
     "a routine posts": [3, () => current().writeSuperLine({ project_id: project(), thread_id: int(2) ? thread() : null, name: "Morning", subject: `Run ${n}`, body: `Found ${n}.`, key: key(), super_event: { super_id: `sch_${int(3)}`, source: "github", key: key() } as never })],
     "a routine renamed": [1, () => current().putScheduledThread({ id: `sch_${int(3)}`, name: `Routine ${n}`, enabled: true, approved_at: null, prompt: "Look", schedule: { cron: "0 9 * * 1-5", tz: "UTC" }, if_missed: "skip", runs_on: "this_computer", folder: { kind: "project", project_id: project() }, agent: "codex", attachments: [], thread_id: null, created_at: now().toISOString(), updated_at: now().toISOString() } as never)],
   };
-  return { int, pick, to, thread, messageBy, changes, counted: () => n++ };
+  /** A worker's own threads beside the one a coordinator holds: with one, the sidebar lists it; without, only the panel. */
+  const ownThreads = (held: ReadonlySet<string>, worker: string) => threads().filter((id) => !held.has(id) && current().threadOwner(id)?.session === worker);
+  const workerOf = (held: ReadonlySet<string>) => pick([...held].flatMap((id) => current().threadOwner(id)?.session ?? []));
+  const personal = {
+    gains: (held: ReadonlySet<string>) => {
+      const session = workerOf(held);
+      return current().sendMessage({ project_id: project(), author: { kind: "agent", host: HOSTS[session] ?? "claude-code", session, name: null }, body: `Mine ${n}`, thread: `own-${n}` });
+    },
+    loses: (held: ReadonlySet<string>) => {
+      const session = workerOf(held);
+      const own = ownThreads(held, session);
+      if (!own.length) throw new TypeError("none");
+      if (int(2)) return current().deleteThreads(own);
+      for (const id of own) current().removeFromThread(id, session);
+    },
+  };
+  return { int, pick, to, thread, messageBy, changes, personal, counted: () => n++ };
 }
 
 /** Runs one of `changes`, picked by weight; `taken` counts those not refused. */

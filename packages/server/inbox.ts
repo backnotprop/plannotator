@@ -472,7 +472,7 @@ import { createShipReader } from "./inbox-ship-read";
 import { shipBinds, shipLaunchFailed, shipSessionEnded, shipShipper, type InboxShipAgentDeps } from "./inbox-ship-agent";
 import { inboxNoticeOf, shipActive, shipsMergedShown, type InboxShip } from "@plannotator/core/inbox-pull-handoff";
 import { createInboxShipRoutes } from "./inbox-ship-routes";
-import { coordinatorOwners, coordinatorSettings, createInboxCoordinators } from "./inbox-coordinators";
+import { coordinatorPanel, coordinatorSettings, createInboxCoordinators } from "./inbox-coordinators";
 import { coordinatorOpens } from "@plannotator/shared/inbox/coordinator-fields";
 import { coordinatorFolders } from "./inbox-coordinator-folders";
 import { coordinatorSetupLines } from "@plannotator/shared/inbox/coordinator-setup-words";
@@ -2752,12 +2752,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }
     },
   });
-  const heldOwners = coordinatorOwners(coordinators, store);
-  /** Whether an agent is a coordinator's chat's, or a thread's it holds: the ones its screen draws. */
-  const withCoordinator = (): ((agent: InboxAgent) => boolean) => {
-    const { sessions, threads } = heldOwners();
-    return (agent) => sessions.has(agent.session) || agent.continues?.some((old) => sessions.has(old)) === true || (!!agent.launch && threads.has(agent.launch.thread_id));
-  };
+  const withCoordinator = coordinatorPanel(coordinators, store);
   /** This Inbox's agents for the list model (inbox-agents-list.ts), from its own rows (decorated) and the live sessions. */
   const agentsOf = (own: InboxListRow[], now: Date, listed?: ReadonlySet<string>, agentsRead: "listed" | "held" | "every" = "listed", machineRead = false): InboxAgentsGroup => {
     const projectById = (id: string) => {
@@ -2783,6 +2778,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     }
     const runsIn = runsInNow();
     const details = machineRead || agentsRead === "held";
+    const panel = agentsRead === "held" ? withCoordinator(own, machines.selfId) : undefined;
     const group = inboxAgentsGroup({
       movedOf: cloudMoves.movedOf,
       // Every window and phone gets Conductor. Other places stay on linked and coordinator reads.
@@ -2826,7 +2822,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       launchTitleOf: (l) => (l.host === INBOX_ANTIGRAVITY_HOST ? ((keptTitles ??= sessionLabelStore.titles())[l.session] ?? null) : null),
       kept: agentFirstSeen,
       labels: true,
-    }, agentsRead === "every" ? Number.POSITIVE_INFINITY : undefined, agentsRead === "held" ? withCoordinator() : undefined);
+    }, agentsRead === "every" ? Number.POSITIVE_INFINITY : undefined, panel?.keep, panel && { apart: panel.apart, machineRead });
     if (INBOX_CLOUD_MOVE_OFFERED && cloudAccounts.isLinked("boat")) group.boat = true;
     // The person's "Agent status" setting, for every window that reads this list (inbox-agent-status-setting.ts).
     return agentStatus.on() ? { ...group, status_marks: true } : group;

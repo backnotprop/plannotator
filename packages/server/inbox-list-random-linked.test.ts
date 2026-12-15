@@ -169,7 +169,7 @@ async function machine(name: string, seed: number, next: () => number, options: 
   const door = line();
   door.state.target = at(server);
   const made = storeChanges({ next, store: () => server.store, now: () => new Date(Date.now() + clock.ahead), dir: join(root, `${seed}-${name}-work`), seed: `${seed}-${name}` });
-  const { int, pick, thread } = made;
+  const { int, pick, thread, personal } = made;
   const poll = (session: string, waitMs = 0) =>
     post(server, INBOX_BRIDGE_POLL_PATH, { session, host: HOSTS[session] ?? "claude-code", project_path: pick(server.store.allProjects()).root, waitMs, tags: true }, { Authorization: `Bearer ${server.token}` });
   const coordinators = async () => ((await (await fetch(`${at(server)}/api/inbox/coordinators`, { headers: own(server) })).json()) as Json).coordinators as Json[];
@@ -178,15 +178,25 @@ async function machine(name: string, seed: number, next: () => number, options: 
     const owner = server.store.threadOwner(c!.thread_id)!;
     return post(server, "/api/inbox/coordinator", { by: owner, verb, thread: verb === "adopt" ? thread() : pick(c!.managed as Json[]).thread_id });
   };
+  const heldNow = async () => new Set((await coordinators()).flatMap((c) => (c.ended_at ? [] : (c.managed as Json[]).filter((m) => !m.released_at).map((m) => m.thread_id as string))));
   const { "a PR on a thread": _pulls, ...changes } = made.changes;
   const run = changeRunner(
     {
       ...changes,
+      // By the route a window saves with: it, not the store, tells the other side.
+      "a reply draft": [4, () => {
+        const id = thread();
+        return post(server, `/api/inbox/threads/${id}/draft`, { serverSession: server.serverSession, body: `Draft ${int(1000)}`, base: server.store.replyDraft(id)?.updated_at ?? null }, own(server));
+      }],
+      "a draft dropped": [2, () => post(server, `/api/inbox/threads/${thread()}/draft/delete`, { serverSession: server.serverSession }, own(server))],
       "a session polls": [8, () => poll(pick(SESSIONS))],
       "time passes": [4, () => (clock.ahead += pick([20_000, 61_000, 400_000]))],
       "a chat becomes a coordinator's": [3, () => post(server, "/api/inbox/coordinators", { serverSession: server.serverSession, thread_id: thread(), name: "Mo" }, own(server))],
       "a coordinator takes a thread": [5, () => asCoordinator("adopt")],
       "a coordinator lets a thread go": [2, () => asCoordinator("release")],
+      // The sidebar's forty leave out an agent with none but held threads: the owner the server keeps stays the same.
+      "a worker gets a thread of its own": [4, async () => personal.gains(await heldNow())],
+      "a worker has no thread of its own any more": [4, async () => personal.loses(await heldNow())],
     },
     next,
     taken,
