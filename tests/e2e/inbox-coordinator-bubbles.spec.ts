@@ -151,12 +151,14 @@ test('every message sits in its bubble, with even gaps, on a computer and a phon
     await pane.locator('[data-reply-button]').click();
     await pane.getByRole('textbox', { name: /^(Reply|Message)/ }).fill(words);
     await pane.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
+    // Landed, not only on its way: what is written next comes after it.
+    await expect(pane.locator('article[data-author="person"]:not([data-sending])').filter({ hasText: words })).toHaveCount(1, { timeout: 30_000 });
+    await expect(pane.locator('article[data-sending]')).toHaveCount(0, { timeout: 30_000 });
   };
   // Two of the person's in a row: the first is being worked on, the second waits.
   fake.configure({ hold: true });
   await send('Wait for the signing fix, then ship. And tell the docs team before you tag, because they still want to change the install page and it takes them an hour.');
   await expect(articles).toHaveCount(11, { timeout: 30_000 });
-  await expect(pane.locator('article[data-sending]')).toHaveCount(0, { timeout: 30_000 });
   await send('Thanks');
   await expect(articles).toHaveCount(12, { timeout: 30_000 });
   await mcp({ reply_to: first.id, body: 'I checked the installer on a clean machine. It opens without a warning.', agent_session: 'ses-checker', agent_host: 'codex' });
