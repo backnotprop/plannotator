@@ -5,13 +5,12 @@
  * side, × Exit full screen, » Hide tools); the header, the changed line and
  * the bar under the file are gone, and there is no eye. Hide gathers the tools into one corner
  * control and one press brings them back. The count opens the comments
- * panel floating over the page, never opened by itself; it gathers with the
- * tools and closes when the person leaves the file.
+ * panel floating over the page. The window keeps the person's choice until reload.
  *
  * What is proved here, on the pane as the thread drives it: the single mode
  * and focus both ways; the gather and its way back, with focus never lost; no
- * hover reveal; the floating panel gathering with the tools and closing on
- * leaving the file (full screen ends, a step, a new mount); a new comment only
+ * hover reveal; the floating panel gathering with the tools and following
+ * a step or a change of view; a new comment only
  * bumping the count; the toolbar always starting out; ⌘⇧X on HTML only; the
  * ⋯ menu; the peek and a step keeping full screen with its chip; Escape's
  * ladder (one thing per press, full screen last; nothing asks about typed words); the changed chip and dot; a phone and a stacked window. The
@@ -133,6 +132,7 @@ function Pane({
   start,
   harness,
   startFull = true,
+  focus = null,
   phone = false,
   locked = false,
   records: initialRecords = [RECORD],
@@ -143,6 +143,7 @@ function Pane({
   start: InboxAttachmentState;
   harness: Harness;
   startFull?: boolean;
+  focus?: string | null;
   phone?: boolean;
   locked?: boolean;
   records?: InboxAnnotationRecord[];
@@ -174,7 +175,7 @@ function Pane({
         harness.picks.push(pick);
         setFull((v) => !v);
       }}
-      focusId={null}
+      focusId={open.id === start.id ? focus : null}
       readOnly={false}
       onSaved={noop}
       onRemoved={noop}
@@ -487,32 +488,37 @@ test.skipIf(!hasDom)('⌘⇧X with focus in the floating panel (HTML) gathers it
   expectFocusOn(handle(), 'the corner control');
 });
 
-test.skipIf(!hasDom)('the floating panel closes when the person leaves the file: full screen ends, a step to another file, the file closing', async () => {
+test.skipIf(!hasDom)('a link to a comment reveals it without changing the next file’s default', async () => {
   stubViews();
-  const harness = harnessOf();
-  await render(<Pane start={notes} harness={harness} />);
-  const isOpen = () => pane().classList.contains('ib-drawer');
-  const openPanel = async () => {
-    await click(host!.querySelector('[data-full-view-comments]'));
-    expect(isOpen()).toBe(true);
-  };
-  // Full screen ends (Side by side), and comes back: closed.
-  await openPanel();
-  await click(host!.querySelector('[data-full-view-exit="exit"]'));
-  await click(host!.querySelector('.ib-vhead [data-full-screen-toggle]'));
-  expect(bar()).not.toBeNull();
-  expect(isOpen()).toBe(false);
-  // A step to the next file keeps full screen; the panel closes.
-  await openPanel();
+  await render(<Pane start={notes} harness={harnessOf()} startFull={false} focus={RECORD.id} />);
+  const button = () => host!.querySelector('[data-annotations-sheet]')!;
+  expect(button().getAttribute('aria-expanded')).toBe('true');
+  expect(host!.querySelector(`.ib-apanel [data-annotation-id="${RECORD.id}"]`)).not.toBeNull();
   await key(pane(), { key: ']' });
   await settle();
   expect(pane().getAttribute('data-attachment-pane')).toBe(page.id);
-  expect(bar()).not.toBeNull();
-  expect(isOpen()).toBe(false);
-  // The file closed and opened again (a new pane): closed.
-  await openPanel();
-  await rerender(<Pane start={notes} harness={harnessOf()} />);
-  expect(isOpen()).toBe(false);
+  expect(button().getAttribute('aria-expanded')).toBe('false');
+});
+
+test.skipIf(!hasDom)('comments stay open across full screen, steps and reopening a file in the same window', async () => {
+  stubViews();
+  const { FilePanels } = await import('./components/filePanel');
+  const harness = harnessOf();
+  await render(<FilePanels><Pane start={notes} harness={harness} /></FilePanels>);
+  await click(host!.querySelector('[data-full-view-comments]'));
+  await click(host!.querySelector('[data-full-view-exit="exit"]'));
+  expect(host!.querySelector('[data-annotations-sheet]')!.getAttribute('aria-expanded')).toBe('true');
+  await click(host!.querySelector('.ib-vhead [data-full-screen-toggle]'));
+  expect(pane().classList.contains('ib-drawer')).toBe(true);
+  await key(pane(), { key: ']' });
+  await settle();
+  expect(pane().getAttribute('data-attachment-pane')).toBe(page.id);
+  expect(pane().classList.contains('ib-drawer')).toBe(true);
+  await act(async () => root!.render(<FilePanels><Pane key="new" start={notes} harness={harnessOf()} /></FilePanels>));
+  expect(pane().classList.contains('ib-drawer')).toBe(true);
+  await click(host!.querySelector('[data-full-view-comments]'));
+  await act(async () => root!.render(<FilePanels><Pane key="next" start={page} harness={harnessOf()} /></FilePanels>));
+  expect(pane().classList.contains('ib-drawer')).toBe(false);
 });
 
 test.skipIf(!hasDom)('⌘⇧X on an HTML file tucks and shows the toolbar; on markdown and beside the thread it does nothing; never while typing', async () => {
