@@ -45,6 +45,8 @@ export interface InboxCoordinatorThread {
   thread_id: string;
   /** `started`: a new agent it started; `sent`: a new thread it opened to an agent already running; `adopted`: an existing thread it took on. */
   how: "started" | "sent" | "adopted";
+  /** The linked computer the thread lives on (inbox-coordinator-linked.ts). Absent: this one. */
+  machine?: string;
   /** The coordinator's message this thread hangs under, when there is one. */
   from_message_id: string | null;
   added_at: string;

@@ -47,7 +47,8 @@ import { PrototypeWindow, openingOption, type PrototypeOption } from './Prototyp
 import { prototypeNames, questionPrototypePages } from '../prototypes';
 import { artifactKey, artifactOfFile, latestDiagramFor, newestViewableFile, openArtifactKey, threadArtifacts, threadLinkAttachments } from '../artifacts';
 import { ArtifactsView, HtmlArtifactOpen } from './ArtifactsView';
-import { ArtifactsBar, ThreadLinksView, ThreadViewSwitch } from './ThreadLinksView';
+import { useArtifactSize } from './ArtifactSize';
+import { ArtifactsBar, ThreadArtifactBody, ThreadArtifactControls } from './ThreadLinksView';
 import { threadLinks } from '../threadLinks';
 import { useDefaultRefHost } from '../defaultRefHost';
 import { fileViewFor, openingView, parseFileView, readFileViewChoice, writeFileViewChoice, type FileView } from '../fileView';
@@ -106,6 +107,7 @@ import { DeliveryLineText } from './DeliveryLineText';
 import { T3WaitLine } from './T3WaitLine';
 import { TakeBackButton, UndeliveredText } from './Undelivered';
 import { useThreadTakeBack } from '../thread/useThreadTakeBack';
+import { useBoxAway } from '../thread/useBoxAway';
 import { useSendNow } from '../useSendNow';
 import { TakeBackLine } from '../parts/TakeBackLines';
 import { useHandoffUndo } from '../useHandoffUndo';
@@ -125,6 +127,7 @@ import { drawMessageHead, HeadMark } from '../parts/MessageHead';
 import { drawActionItems, drawMessageBody, type MessageBodyData } from '../parts/MessageBodyView';
 import { QuestionsOnlySwitch, QuestionsOnlyView, useQuestionsOnly } from '../thread/QuestionsOnly';
 import { speakerWords } from '../thread/speaker';
+import { Subagents } from '../parts/Subagents';
 import { AuthorNamesProvider, useThreadAuthors } from '../thread/authorNames';
 import { LaunchDeleteConfirm } from '../parts/LaunchDeleteConfirm';
 import type { MessageActs } from '../parts/messageActs';
@@ -187,7 +190,7 @@ import {
   readsConnection,
   replyHandoff,
   sendTagsByTarget,
-  tagDeliveryLine,
+  replyTagLines,
   tagName,
   tagOptions,
   tagPeople,
@@ -484,8 +487,6 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   const draftPastes = box.open || replyDraft.conflict !== null ? 0 : (replyDraft.draft?.files?.length ?? 0);
   /** A draft put back in the box opens it without taking focus (the thread's keys and the page keep working). */
   const restoringRef = useRef(false);
-  /** The box as the focus effect last saw it, and the thread it was in: Reply takes focus only when that box closes. */
-  const boxSeen = useRef({ open: false, thread: thread.thread_id });
   /** The thread whose draft was put back already (once per visit). */
   const restoredFor = useRef<string | null>(null);
   const replyFiles = replyComposer.handle.wired!.files;
@@ -553,6 +554,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   };
   /** T6's down arrow or Escape: the box closes and keeps its draft, which floats in the corner (approval "inbox-reply-floaters"). */
   const setAside = () => {
+    if (boxAway.hide()) return;
     closeBox();
     replyBoxSetAside(thread.thread_id);
   };
@@ -713,6 +715,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   const hiddenNow = new Set([...fold.hidden.flatMap((ids, index) => stillHidden(ids, fold.shown[index])), ...hiddenEarlier]);
   const allOpen = thread.messages.every((m) => !fold.folded.has(m.id)) && hiddenNow.size === 0;
   const sectionRef = useRef<HTMLElement>(null);
+  const boxAway = useBoxAway({ threadId: thread.thread_id, open: box.open, mine: wordsAway === thread.thread_id, earlier: sendOutEarlier, textRef: replyComposer.handle.textRef, sectionRef, restoringRef, focusTaken: () => focusSent.current || sendingFromComposer.current });
   useWorkerLinks(sectionRef);
   const replyKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'reply' });
   const openItemsKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'openItems' });
@@ -2039,7 +2042,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
     // From a file in full screen, back beside the thread first, even with the box open (the composer opens it behind the file).
     // A file full screen is all a narrow window shows, so this leaves it: an unsaved comment on it waits as its draft.
     if (file && shownFull) (phone || fileStacked ? () => fileToThread(writeReplyFromFile) : writeReplyFromFile)();
-    else if (box.open) focusReplyEnd();
+    else if (boxAway.shown) focusReplyEnd();
     else openBox();
   };
   /** The file O opens: its tile shows the O keycap. */
@@ -2328,33 +2331,6 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
     takeDraftFiles(draftFilesWithMine(replyDraft.draft?.files ?? []), kept, 'add');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [replyDraft.loadedFor, replyDraft.draft, replyDraft.conflict, thread.thread_id]);
-
-  useEffect(() => {
-    const before = boxSeen.current;
-    boxSeen.current = { open: box.open, thread: thread.thread_id };
-    if (restoringRef.current) {
-      restoringRef.current = false;
-      return;
-    }
-    if (box.open) textRef.current?.focus();
-    // The box closed (Escape, Cancel, a Send that did not go) and took focus with it: the foot's Reply (or Edit
-    // draft) has it next. A Send that went gives focus to the reply in the thread instead (send, `focusSent`).
-    // Only a box that was open in THIS thread: a thread opening (this effect's first run) or another thread
-    // closing the last one's box leaves focus where the person put it, so a click or a tap that opens a thread
-    // never rings Reply (the browser draws a ring for a script's focus that no key or click of the page's came
-    // before, as on the first thread after a load).
-    else if (before.open && before.thread === thread.thread_id && !focusSent.current && !sendingFromComposer.current) {
-      const active = document.activeElement;
-      if (!active || active === document.body || !active.isConnected) {
-        requestAnimationFrame(() => {
-          const now = document.activeElement;
-          if (focusSent.current || sendingFromComposer.current || (now && now !== document.body && now.isConnected)) return;
-          sectionRef.current?.querySelector<HTMLElement>('[data-reply-button]')?.focus({ preventScroll: true });
-        });
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the box opens or closes, never on a thread change alone
-  }, [box.open]);
 
   // The update control's restart guard: an unsent reply is the one thing a
   // restart (a page reload) would lose.
@@ -2678,7 +2654,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   // when it is closed. Not where no reply can be written (archived, Artifacts, the replaced-questions guard, a New message).
   const paneDrop = useFileDrop(
     (list) => {
-      if (!boxRef.current.open) openBox();
+      if (!boxRef.current.open || boxAway.away) openBox();
       replyComposer.handle.addFiles(list);
     },
     // The same conditions that hide the box (the guard shows only while a replaced question waits).
@@ -2703,7 +2679,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   );
   const [draftCant, draftSkipped] = (['cant', 'skip'] as const).map((o) => draftActions.filter((a) => a.outcome === o && !a.seen).length);
   /** Picks, annotations or action items wait for a Send. */
-  const waiting = picksCount > 0 || records.length > 0 || draftActions.length > 0;
+  const waiting = !boxAway.away && (picksCount > 0 || records.length > 0 || draftActions.length > 0);
   /** The box is closed and its words are kept as a draft (Cancel or Escape kept them): Edit draft brings them back. */
   const draftKept = !box.open && (replyDraft.draft !== null || replyDraft.conflict !== null);
   // On a phone, holding Reply opens the reaction tray (owner, 2026-11-07, approval "inbox-reaction-tray"); a tap still replies.
@@ -2731,6 +2707,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   const { sentActionsByReply, sentAnswersByReply, sentCommentsByReply } = useSentReplies(thread.messages, files, authors.nameOf);
 
   const openBox = () => {
+    if (boxAway.reveal()) return;
     setNewMessage(null);
     setRoute((current) => ({ ...current, open: false, error: null }));
     if (boxRef.current.open) return setError(null); // open already: its words are newer than any draft
@@ -2761,7 +2738,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
     if (boxRef.current.open) closes ? focusReplyEnd() : requestAnimationFrame(() => textRef.current?.focus());
     openBox();
   };
-  const focusReplyEnd = () => focusReplyEndOf(textRef);
+  const focusReplyEnd = () => void (boxAway.reveal() || focusReplyEndOf(textRef));
   /**
    * From full screen to the thread, on the device's own route: beside the thread where there is room (as
    * Write the reply goes), else the file closes (a phone's or a stacked window's Back to the thread). A
@@ -2930,7 +2907,9 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
     const later = replyFiles.current().some((f) => !sentFiles.has(f.key));
     replyFiles.forget(sentFiles);
     if (!later) ownedFor.current = null;
-    setBox({ open: later, text: '' });
+    const wanted = boxAway.wanted();
+    setBox({ open: later || wanted, text: '' });
+    if (wanted) focusSent.current = false;
     if (carriedWords) forgetQuote();
     setTaggedIds([]);
     setTagMode('ask');
@@ -3415,8 +3394,9 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
           void replyDraft.keepRefused(sendThread, sendWords, { unknown: true });
         } else {
           replyDraft.release(sendThread);
-          const boxHere = here() && !!sectionRef.current && boxRef.current.open;
-          await replyDraft.keepRefused(sendThread, sendWords, { away: !boxHere });
+          const boxHere = here() && !!sectionRef.current && boxRef.current.open; // on the screen or away
+          // Not waited for: the words are marked as theirs at once, and the box comes back as the drawn message goes.
+          void replyDraft.keepRefused(sendThread, sendWords, { away: !boxHere });
           const text = boxHere ? replyText.get() : '';
           // The pane gone, its box cannot be read: the draft still holds the words and the files (or the conflict does).
           const files = boxHere ? replyFiles.draftFiles(text) : [];
@@ -3545,16 +3525,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   const ownerHost = lastTo?.host ?? (repliedTo?.author.kind === 'agent' ? (repliedTo.author.host ?? null) : null);
   const waitingTags = lastTags.filter((t) => readsConnection(t.wakes, t.host) && !t.delivery).map((t) => t.session);
   const { connections: tagConnections, load: loadTagConnections } = useTagConnections(thread.thread_id, waitingTags, waitingTags.length > 0, parked);
-  const tagLines = lastTags.map((tag) => {
-    const name = (tag.handed_away ? null : authors.sessionName(tag.session)) ?? tagName(tag, ownerHost, replySession);
-    const line = tagDeliveryLine(tag, name, tagConnections[tag.session], whenTime, last.id);
-    // The former owner of a handed-off thread was told to stop (approval "inbox-tag-handoff").
-    if (tag.handed_away && tag.delivery) return { tag, name, line: { ...line, text: `${name} was told to stop, ${whenTime(tag.delivery.at)}` } };
-    if (tag.handed_away && !last.handoff?.settled_at) return { tag, name, line: { state: 'queued' as const, text: `${name} is told to stop once the Undo window ends.` } };
-    // Settled, not taken yet: the notice goes in when its turn ends. No Send now: the notice never interrupts a turn.
-    if (tag.handed_away) return { tag, name, line: { state: 'queued' as const, text: `${name} is told to stop when its turn ends.` } };
-    return { tag, name, line };
-  });
+  const tagLines = replyTagLines(last, lastTags, (tag) => authors.sessionName(tag.session), (tag) => tagName(tag, ownerHost, replySession), tagConnections, whenTime);
   const lineInputs = {
     time: whenTime, sendingNow: !!last.deliver_now_at, connection: recipientConnection, stuck, handed: handedItem(recipientConnection, last.id), together: last.delivery?.together,
     ...waitInputs(recipientConnection, last.id, { ...last, into_turn: last.delivery?.into_turn ?? null }),
@@ -3990,7 +3961,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
     observer.observe(region);
     fit();
     return () => observer.disconnect();
-  }, [box.open]);
+  }, [boxAway.shown]);
   const showReplyFiles = () => {
     const region = replyScrollRef.current;
     const files = region?.querySelector<HTMLElement>('[data-reply-files]');
@@ -4030,7 +4001,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
     if (replyCommands || getCachedSkillCatalog().some(skillFilter)) return slash();
     void fetchSkillCatalog().then((catalog) => (catalog.some(skillFilter) ? slash() : none()));
   };
-  const { draftAboveRef, measure } = useDraftLine(phone && box.open && !routeChoiceOpen);
+  const { draftAboveRef, measure } = useDraftLine(phone && boxAway.shown && !routeChoiceOpen);
   const draftStamp = <ReplyDraftStamp view={replyDraft.view} text={replyText} files={replyFiles.files.length > 0} measure={measure} onDiscard={replyComposer.handle.discard} disabled={sending} />;
   // The reply's recipients, as the box's control takes them (reply/ReplyBoxRecipients.tsx): a phone's in the box's
   // row, a computer's the field's lead. A row picked alone, or ticked in or out, aims the reply and says to whom.
@@ -4082,7 +4053,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   // What the foot shows in the list's place, in the order the foot draws them. A list opened then would show only later, by itself.
   const listHome = !resolved && !(guard && staleQuestions.length > 0) && newMessage?.kind !== 'compose' && (box.open || !(route.open && asking));
   // The list lives where it opened: another thread, another view, the box opening or closing, or anything taking the foot's place, takes it away.
-  useEffect(() => setCommentsList(null), [thread.thread_id, shownFull, box.open, route.open, artifactsOn, listHome]);
+  useEffect(() => setCommentsList(null), [thread.thread_id, shownFull, box.open, route.open, artifactsOn, listHome, boxAway.away]);
   /**
    * Closes the foot's list. `back`: to the count that shows at this width; where the foot has none (a phone, approval
    * "reply-bar-pairs") to the highlight it was opened at; else the foot's first button (no comment left).
@@ -4099,7 +4070,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
     if (mark && !mark.hasAttribute('tabindex')) mark.setAttribute('tabindex', '-1');
     (link ?? mark ?? row?.querySelector<HTMLElement>('button'))?.focus({ preventScroll: true });
   };
-  const footRowShown = !resolved && !(guard && staleQuestions.length > 0) && newMessage?.kind !== 'compose' && !box.open && !(route.open && asking);
+  const footRowShown = !resolved && !(guard && staleQuestions.length > 0) && newMessage?.kind !== 'compose' && !boxAway.shown && (boxAway.away || !(route.open && asking));
   // What the row shows; a change re-fits it (with its width).
   // The Reply keycap (Show keys on buttons) takes room too: turning it on or off re-fits the row.
   // So does the checklist button ("3/6"), which arrives after its own read and changes width as steps tick, or as
@@ -4398,8 +4369,9 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
 
   // The view's header: in the phone's bar, in a row below the bar elsewhere. Nothing until the thread's files
   // are known: before that "Links" would stand alone and then turn into the toggle.
+  const artifactSize = useArtifactSize();
   const viewSwitch = files !== null && (
-    <ThreadViewSwitch links={linkList.count} artifacts={artifactList.length} linksOn={linksOn} onLinks={(on) => onLinks?.(on)} />
+    <ThreadArtifactControls sizes={artifactSize} links={linkList.count} artifacts={artifactList.length} linksOn={linksOn} onLinks={(on) => onLinks?.(on)} />
   );
 
   // The copy menus (CopyMenus.tsx): the header's ⋯ and each open message's.
@@ -4695,7 +4667,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
         ref={bodyRef}
         hidden={artifactsOn || questionsOnly.on}
         // A named session wrote here (issue #2450), or a model shows after a name: every head's name column is wider, so the rows still line up.
-        data-session-labels={thread.messages.some((m) => m.author.kind === 'agent' && (labelOf(sessionLabels, m.author.session) || authors.modelOf(m))) ? '' : undefined}
+        data-session-labels={thread.messages.some((m) => m.author.kind === 'agent' && (m.author.subagent || labelOf(sessionLabels, m.author.session) || authors.modelOf(m))) ? '' : undefined}
       >
         {/* The tick rail, pinned inside the scroller so the wheel over it scrolls the thread (computers, no file open, not in Artifacts); a new one per thread. */}
         {!fileOpen && !phone && !artifactsOn && <ThreadTickRail key={thread.thread_id} threadId={thread.thread_id} messages={thread.messages} bodyRef={bodyRef} onJump={jumpTo} launchOn={promptsOn} hidden={hiddenEarlier} />}
@@ -5124,6 +5096,8 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
           return before;
         })}
         {threadMoves.end.map((move) => moveLine(move))}<CloudMoveLive threadId={thread.thread_id} />
+        {/* A coordinator's are in its Threads panel (coordinator/CoordinatorList.tsx). */}
+        {!coordinatorChat && <Subagents threadId={thread.thread_id} machine={machine?.id ?? null} place="thread" />}
         {coordinatorChat && shownRun && !runInCard && <RunStopPlace value={stopSlot}><div className="ib-co-runfoot" data-co-run-foot=""><RunLine coordinatorChat run={shownRun} canOpen={!!openTerminal} canReaddress={waitingCanMove && anotherCanTake} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => onRunChanged?.()} onChangeUrl={changeCloneUrl} /></div></RunStopPlace>}
         {reviewView && <ReviewViewNote view={reviewView} />}
         {/* Held replies, "Sending…", the live regions (thread/SendStrip.tsx, the foot's held status): at the questions view's end while it is on. */}
@@ -5144,13 +5118,8 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
       {/* An html block opened big from the Artifacts grid or wall (HtmlArtifactOpen.tsx), with the message's own comments. */}
       <HtmlArtifactOpen threadId={thread.thread_id} messages={thread.messages} commentsOf={(m) => ((m.author.kind === 'agent' || !isInboxNote(m)) && liveMessage(m) ? (messageComments.get(m.id) ?? NO_ANNOTATIONS) : null)} acts={acts} />
       {artifactsOn && !phone && <ArtifactsBar onBack={() => onArtifacts?.(false)}>{viewSwitch}</ArtifactsBar>}
-      {linksOn && (
-        <div className="ib-pbody ib-artbody">
-          <ThreadLinksView ref={linksHeadingRef} links={linkList} />
-        </div>
-      )}
       {artifactsOn && (
-        <div className="ib-pbody ib-artbody" hidden={linksOn}>
+        <ThreadArtifactBody links={linksOn ? linkList : null} heading={linksHeadingRef} size={artifactSize.size}>
           <ArtifactsView
             ref={artifactsHeadingRef}
             focusTile={focusArtifact}
@@ -5168,9 +5137,9 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
             openIn={openIn}
             phone={phone}
           />
-        </div>
+        </ThreadArtifactBody>
       )}
-      <div className="ib-pfoot" data-sending-reply={sending ? '' : undefined} ref={footRef} hidden={artifactsOn} data-under={textUnder ? '' : undefined}>
+      <div className="ib-pfoot" onClickCapture={boxAway.onFootClick} data-sending-reply={sending ? '' : undefined} ref={footRef} hidden={artifactsOn} data-under={textUnder ? '' : undefined}>
         {footNote}
         {/* One status region, always mounted, so a screen reader announces the note when it appears. */}
         <div role="status" id={noteId} data-asker-note="">
@@ -5188,6 +5157,8 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
             </button>
           </div>
         )}
+        {/* The open box (components/reply/ReplyBox.tsx): drawn from what the thread holds; what it does comes back here. Hidden while its Send is out. */}
+        {listHome && box.open && <ReplyBox {...replyComposer.box.props} away={boxAway.away} sendWord={planThread.sendWord} aside={coordinatorChat && !boxAway.away && <RunStopSlot slot={setStopSlot} />} />}
         {resolved ? (
           <ArchivedFoot movedTo={root.moved_to} asker={asker} onUnarchive={() => void resolve(false)} />
         ) : guard && staleQuestions.length > 0 ? (
@@ -5223,10 +5194,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
               await onChanged();
             }}
           />
-        ) : box.open ? (
-          // The open box (components/reply/ReplyBox.tsx): drawn from what the thread holds; what it does comes back here.
-          <ReplyBox {...replyComposer.box.props} sendWord={planThread.sendWord} aside={coordinatorChat && <RunStopSlot slot={setStopSlot} />} />
-        ) : route.open && asking ? (
+        ) : boxAway.shown ? null : route.open && asking && !boxAway.away ? (
           routeChoice
         ) : (
           <>
@@ -5288,7 +5256,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
               {/* 👍 Looks good beside Reply: sent to the agent after the Undo window; hidden while a question waits.
                   Before the checklist: the actions first, the status after. */}
               {/* With its tray of reactions (approval "inbox-reaction-tray"): one click still marks it Looks good. */}
-              {ackOffered && !waiting && !planWaiting && !draftKept && (
+              {ackOffered && !boxAway.away && !waiting && !planWaiting && !draftKept && (
                 <ReactionTray
                   messageId={ackTarget!.id}
                   agent={authors.nameOf(ackTarget!)}

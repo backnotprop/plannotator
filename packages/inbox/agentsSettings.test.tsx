@@ -731,7 +731,7 @@ test.skipIf(!hasDom)("Codex's group shows the window's last read, never one of i
 test.skipIf(!hasDom)("OpenCode's group shows the window's last read, never one of its own: OpenCode Go's windows used; no row without a Console login", async () => {
   const asked: string[] = [];
   const read_at = '2026-11-09T10:00:00.000Z';
-  await heard({ usage: { state: 'signed_in', go: true, read_at, limits: [{ window: '5h', used_percent: 8, limited: false, resets_at: null }, { window: 'week', used_percent: 30, limited: false, resets_at: null }, { window: 'month', used_percent: 41, limited: false, resets_at: null }] } }, asked);
+  await heard({ usage: { state: 'signed_in', go: true, budgets: [], read_at, limits: [{ window: '5h', used_percent: 8, limited: false, resets_at: null }, { window: 'week', used_percent: 30, limited: false, resets_at: null }, { window: 'month', used_percent: 41, limited: false, resets_at: null }] } }, asked);
   const el = mount(model());
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
   expect(rows(group(el, 'opencode')).at(-1)).toEqual({ k: 'Usage', v: 'OpenCode Go', sw: null, sub: '5h 8% used · week 30% used · month 41% used' });
