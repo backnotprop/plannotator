@@ -710,3 +710,30 @@ test.skipIf(!hasDom)('Reply during a coordinator Send keeps the new quote even b
   act(() => el.querySelector<HTMLButtonElement>('[data-reply-quote-remove]')!.click());
   expect(line()).toBeUndefined();
 });
+
+test.skipIf(!hasDom)('Send at the same spot after reopening with a quote is a fresh press, even inside the double click window', async () => {
+  const el = await open();
+  const clickSend = () => act(() => {
+    el.querySelector('[data-reply-send]')!.dispatchEvent(new MouseEvent('click', {
+      bubbles: true, cancelable: true, detail: 1, clientX: 300, clientY: 20,
+    }));
+  });
+  const clock = performance.now;
+  const at = performance.now();
+  try {
+    // Keep slow runners inside the guard interval. The draft and POST run on real timers.
+    performance.now = () => at;
+    clickSend();
+    await until(() => stored.size === 1 && !sendingNow(el), LIMIT * 6);
+    act(() => el.querySelector<HTMLButtonElement>(`[data-message-reply="${THREAD}"]`)!.click());
+    type(el, 'Which terms?');
+    expect(state(el)).toEqual({ words: 'Which terms?', line: null, sendable: true });
+    expect(el.querySelector('[data-reply-quote]')).not.toBeNull();
+    clickSend();
+    expect(sendingNow(el)).toBe(true);
+    await until(() => stored.size === 2, LIMIT * 6);
+    expect(replyPosts.map(p => p.words)).toEqual([WORDS, 'Which terms?']);
+  } finally {
+    performance.now = clock;
+  }
+});
