@@ -657,7 +657,7 @@ test('in a 1180 px window, a note opened from the Wall waits folded as the pane 
   await note.locator('.ib-wall-tile').click();
   const held = page.locator('[data-file-pending]');
   await expect(held.locator('.ib-vhead')).toBeVisible({ timeout: 20_000 });
-  const parts = ['.ib-vhead', '[data-view-switch]', '.ib-docarea'];
+  const parts = ['.ib-vhead', '[data-full-screen-toggle]', '.ib-docarea'];
   const heldBoxes = await Promise.all(parts.map(async (part) => held.locator(part).boundingBox()));
   release();
   const pane = page.locator('[data-attachment-pane]');

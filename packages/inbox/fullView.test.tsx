@@ -254,21 +254,23 @@ const controls = () =>
     b.hasAttribute('data-full-view-exit') ? `leave:${b.getAttribute('data-full-view-exit')}` : b.hasAttribute('data-full-view-pen') ? 'pen' : b.hasAttribute('data-full-view-comments') ? 'count' : b.hasAttribute('data-full-view-position') ? 'position' : b.hasAttribute('data-full-view-more') ? 'more' : b.hasAttribute('data-full-view-hide') ? `hide:${b.getAttribute('data-full-view-hide')}` : b.hasAttribute('data-full-view-close') ? 'close' : '?',
   );
 
+async function chooseSide() {
+  await click(bar()!.querySelector('[data-full-view-more]'));
+  const item = document.querySelector<HTMLElement>('[data-view-side]')!;
+  expect(item.textContent).toBe('Side by side');
+  await click(item);
+}
+
 test.skipIf(!hasDom)('Full screen is one mode: the header, the changed line and the bar under the file go, one toolbar is left; Exit puts the file back beside the thread', async () => {
   stubViews();
   const harness = harnessOf();
   await render(<Pane start={notes} harness={harness} startFull={false} />);
   // Beside the thread: the header's Full screen, the stepper under the file, no eye anywhere.
-  // The header's view switch: Side by side pressed, Full screen not.
   const fullButton = host!.querySelector<HTMLButtonElement>('.ib-vhead [data-full-screen-toggle]')!;
-  const sideButton = host!.querySelector<HTMLButtonElement>('.ib-vhead [data-view-side]')!;
-  expect(fullButton.textContent).toBe('Full screen');
-  expect(sideButton.textContent).toBe('Side by side');
-  expect(sideButton.getAttribute('aria-pressed')).toBe('true');
-  expect(fullButton.getAttribute('aria-pressed')).toBe('false');
-  expect(host!.querySelector('[data-view-switch]')!.getAttribute('role')).toBe('group');
+  expect(fullButton.getAttribute('aria-label')).toBe('Full screen');
+  expect(host!.querySelector('.ib-vhead [data-step-label]')).not.toBeNull();
   expect(host!.querySelector('[data-html-tools-toggle]')).toBeNull();
-  expect(host!.querySelector('[data-view-foot]')).not.toBeNull();
+  expect(host!.querySelector('[data-view-foot]')).toBeNull();
   expect(bar()).toBeNull();
 
   await click(fullButton);
@@ -282,29 +284,25 @@ test.skipIf(!hasDom)('Full screen is one mode: the header, the changed line and 
   expect(bar()!.getAttribute('role')).toBe('toolbar');
   expect(pane().firstElementChild).toBe(dock());
   expect(barState()).toBe('pinned');
-  expect(controls()).toEqual(['count', 'position', 'more', 'leave:exit', 'close', 'hide:hide']);
+  expect(controls()).toEqual(['count', 'position', 'more', 'close', 'hide:hide']);
   expectFocusOn(bar()!.querySelector('button'), "the toolbar's first button");
-  expect(live()).toBe('Full screen. Side by side is in the toolbar.');
-  // The way back is named for where it goes.
-  const exit = host!.querySelector<HTMLButtonElement>('[data-full-view-exit="exit"]')!;
-  expect(exit.getAttribute('aria-label')).toBe('Side by side');
-  expect(exit.textContent).toBe('Side by side');
+  expect(live()).toBe('Full screen. Side by side is in More.');
   // The drawer starts closed (never opened by itself).
   expect(pane().classList.contains('ib-drawer')).toBe(false);
 
-  await click(host!.querySelector('[data-full-view-exit="exit"]'));
+  await chooseSide();
   expect(harness.toggles).toBe(2);
   // Both are picks with a button: the host remembers them.
   expect(harness.picks).toEqual([true, true]);
   expect(bar()).toBeNull();
   expect(host!.querySelector('.ib-vhead')).not.toBeNull();
-  expectFocusOn(host!.querySelector('.ib-vhead [data-view-side]'), 'Side by side');
+  expectFocusOn(host!.querySelector('.ib-vhead [data-full-screen-toggle]'), 'Full screen');
 });
 
 test.skipIf(!hasDom)('an HTML file: the pen leads the toolbar and flips Annotate / Interact', async () => {
   stubViews();
   await render(<Pane start={page} harness={harnessOf()} />);
-  expect(controls()).toEqual(['pen', 'count', 'position', 'more', 'leave:exit', 'close', 'hide:hide']);
+  expect(controls()).toEqual(['pen', 'count', 'position', 'more', 'close', 'hide:hide']);
   const pen = host!.querySelector<HTMLButtonElement>('[data-full-view-pen]')!;
   // Opens in Interact: a click does what the page says until the person turns Annotate on.
   expect(pen.getAttribute('aria-pressed')).toBe('false');
@@ -355,7 +353,7 @@ test.skipIf(!hasDom)('every opening of full screen starts with the toolbar showi
   expect(barState()).toBe('tucked');
   // Leave with the tools gathered (Exit is in the toolbar, so bring them back first).
   await press(handle());
-  await click(host!.querySelector('[data-full-view-exit]'));
+  await chooseSide();
   expect(bar()).toBeNull();
   await click(host!.querySelector('[data-full-screen-toggle]'));
   expect(barState()).toBe('pinned');
@@ -506,7 +504,7 @@ test.skipIf(!hasDom)('comments stay open across full screen, steps and reopening
   const harness = harnessOf();
   await render(<FilePanels><Pane start={notes} harness={harness} /></FilePanels>);
   await click(host!.querySelector('[data-full-view-comments]'));
-  await click(host!.querySelector('[data-full-view-exit="exit"]'));
+  await chooseSide();
   expect(host!.querySelector('[data-annotations-sheet]')!.getAttribute('aria-expanded')).toBe('true');
   await click(host!.querySelector('.ib-vhead [data-full-screen-toggle]'));
   expect(pane().classList.contains('ib-drawer')).toBe(true);
@@ -591,18 +589,17 @@ test.skipIf(!hasDom)('only the saved copy gets a notice, the dated choices live 
   await rerender(<Pane start={changed} harness={harness} startFull={false} records={[{ ...RECORD, version: changed.sent_sha256 }]} />);
   expect(host!.querySelector('[data-full-view-changed]')).toBeNull();
   expect(host!.querySelector('[data-changed-line]')).toBeNull();
-  await click(host!.querySelector<HTMLElement>('[data-versions]'));
+  await click(host!.querySelector<HTMLElement>('[data-full-view-more]'));
   const saved = document.querySelector<HTMLElement>('[data-full-view-version]')!;
   expect(saved.textContent).toContain('1 comment');
   await click(saved);
   expect(harness.versions).toEqual(['sent', 'sent']);
-  // The header's Download is an icon: no word, named by its aria-label, which says which version it gives.
-  const headerDownload = host!.querySelector<HTMLAnchorElement>('.ib-vhead [data-attachment-download]')!;
-  expect(headerDownload.textContent).toBe('');
-  expect(headerDownload.getAttribute('aria-label')).toBe(`Download ${changed.name}`);
+  await click(host!.querySelector('[data-full-view-more]'));
+  expect(document.querySelector('[data-attachment-download]')!.textContent).toBe('Download');
   await rerender(<Pane start={changed} harness={harnessOf()} startFull={false} version="sent" />);
   expect(host!.querySelector('[data-changed-line] button')!.textContent).toBe('View current file');
-  expect(host!.querySelector('.ib-vhead [data-attachment-download]')!.getAttribute('aria-label')).toBe(`Download ${changed.name} (the version it sent)`);
+  await click(host!.querySelector('[data-full-view-more]'));
+  expect(document.querySelector('[data-attachment-download]')!.textContent).toBe('Download the sent version');
 });
 
 test.skipIf(!hasDom)('a missing file still explains the fallback and offers no broken version link', async () => {
@@ -680,7 +677,7 @@ const afterLeaving = (harness: Harness) => ({
   full: bar() !== null,
   toggles: harness.toggles,
   picks: harness.picks,
-  focusOnSwitch: document.activeElement === host!.querySelector('.ib-vhead [data-view-side]'),
+  focusOnSwitch: document.activeElement === host!.querySelector('.ib-vhead [data-full-screen-toggle]'),
   said: live(),
 });
 
@@ -756,7 +753,7 @@ test.skipIf(!hasDom)('Escape closes one thing per press, innermost first, then l
   expectFocusOn(host!.querySelector('[data-full-view-comments]'), 'the comments count');
   expect(live()).toBe('Comments closed.');
   expect(harness.toggles).toBe(0);
-  // Nothing left: full screen ends, the file is beside the thread, focus on the switch's Side by side.
+  // Nothing left: full screen ends, the file is beside the thread, focus on Full screen.
   await escapeOn(document.activeElement!);
   // The count's tooltip, opened by that focus, takes a press of its own first (it is the innermost thing open).
   if (harness.toggles === 0) await escapeOn(document.activeElement!);
@@ -764,7 +761,7 @@ test.skipIf(!hasDom)('Escape closes one thing per press, innermost first, then l
   expect(bar()).toBeNull();
   // Escape's last rung is not a pick: nothing is remembered.
   expect(harness.picks).toEqual([false]);
-  expectFocusOn(host!.querySelector('.ib-vhead [data-view-side]'), 'Side by side');
+  expectFocusOn(host!.querySelector('.ib-vhead [data-full-screen-toggle]'), 'Full screen');
   expect(live()).toBe('Side by side: the file is beside the thread.');
   // Beside the thread there is no ladder.
   await escapeOn(pane());

@@ -32,6 +32,7 @@
  * and phone-{showing,gathered,comments}-{light,dark}, among others.
  */
 
+import { chooseSideBySide } from './file-toolbar';
 import { devices, expect, test, webkit, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -243,7 +244,8 @@ test('an HTML file opens full screen: the page fills the window, one toolbar is 
   await expect(bar().locator('[data-full-view-pen]')).toHaveAttribute('aria-pressed', 'false');
   await expect(count()).toHaveAccessibleName('Comments, 0');
   await expect(bar().locator('[data-full-view-position]')).toHaveText('1/3');
-  await expect(bar().getByRole('button', { name: 'Side by side' })).toBeVisible();
+  await expect(bar().locator('[data-full-view-more]')).toBeVisible();
+  await expect(bar().getByRole('button', { name: 'Side by side' })).toHaveCount(0);
   await expect(hide()).toHaveAccessibleName('Hide tools');
   // × sits just before », which keeps the corner. Opened from the thread alone, it goes back to the thread (fullScreenOrigin.ts).
   await expect(bar().locator('button').nth(-2)).toHaveAccessibleName('Back to the thread');
@@ -347,15 +349,16 @@ test('⋯ holds Open in and Download; Side by side puts the file beside the thre
   await expect(menu).toBeVisible();
   await expect(menu.locator('[data-attachment-download]')).toBeVisible();
   await expect(menu.getByText('Open in')).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Side by side' })).toBeVisible();
   await shot(page, 'html-menu', ['dark']);
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
 
   await hide().click();
   await handle().click();
-  await bar().getByRole('button', { name: 'Side by side' }).click();
+  await chooseSideBySide(page);
   await expect(pane()).not.toHaveClass(/ib-full/);
-  await expect(pane().locator('.ib-vhead [data-view-side]')).toBeFocused();
+  await expect(pane().locator('.ib-vhead [data-full-screen-toggle]')).toBeFocused();
   await expect(page.locator('[data-html-tools-toggle]')).toHaveCount(0);
   await shot(page, 'html-beside', ['dark']);
   await pane().locator('.ib-vhead [data-full-screen-toggle]').focus();
@@ -385,7 +388,7 @@ test('× Exit full screen, just before », leaves full screen as Escape\'s last 
     await close.click();
     await expect(pane()).not.toHaveClass(/ib-full/);
     await expect(bar()).toHaveCount(0);
-    await expect(pane().locator('.ib-vhead [data-view-side]')).toBeFocused();
+    await expect(pane().locator('.ib-vhead [data-full-screen-toggle]')).toBeFocused();
     // Not a pick, as with Escape: no view is remembered.
     expect((await world.context.cookies(world.url)).find((c) => c.name === 'plannotator-inbox-file-view')).toBeUndefined();
     // Back to full screen, then on to the next file.
@@ -400,7 +403,7 @@ test('× Exit full screen, just before », leaves full screen as Escape\'s last 
       await expect(tooltip()).toContainText('Exit full screen');
       await page.keyboard.press('Escape');
       await expect(bar()).toHaveCount(0);
-      await expect(pane().locator('.ib-vhead [data-view-side]')).toBeFocused();
+      await expect(pane().locator('.ib-vhead [data-full-screen-toggle]')).toBeFocused();
       await pane().locator('.ib-vhead [data-full-screen-toggle]').click();
       await expect(pane()).toHaveAttribute('data-full-view', '');
       await forgetFileViewChoice(page);
@@ -512,7 +515,7 @@ async function climbTheLadder(page: Page, from: 'side' | 'thread' = 'side') {
   await page.keyboard.press('Escape');
   if (from === 'side') {
     await expect(pane(page)).not.toHaveAttribute('data-full-view', '');
-    await expect(pane(page).locator('.ib-vhead [data-view-side]')).toBeFocused();
+    await expect(pane(page).locator('.ib-vhead [data-full-screen-toggle]')).toBeFocused();
     await expect(page.locator('[data-step-live]')).toHaveText('Side by side: the file is beside the thread.');
   } else {
     await expect(pane(page)).toHaveCount(0);

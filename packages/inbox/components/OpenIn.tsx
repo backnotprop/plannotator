@@ -1018,6 +1018,13 @@ export function TileMenu({
 }
 
 interface FullScreenMoreProps {
+  triggerRef?: Ref<HTMLButtonElement>;
+  from?: string;
+  files?: { index: number; total: number; open: () => void } | null;
+  keepSide?: () => void;
+  onSide?: () => void;
+  onHide?: () => void;
+  annotate?: { armed: boolean; toggle: () => void } | null;
   attachment: InboxAttachmentState;
   version: 'current' | 'sent';
   /** Where the window is (as the header's control); absent: no Open in. */
@@ -1091,11 +1098,23 @@ function FullScreenMoreMenu(props: FullScreenMoreProps & { openIn: React.ReactNo
   return (
     <DropdownMenu open={props.open} onOpenChange={props.onOpenChange}>
       <DropdownMenuTrigger
-        render={<button type="button" className={`ib-fvb ib-fvmore${props.open ? ' ib-open' : ''}`} aria-label={`More: ${named}`} data-full-view-more="" />}
+        render={<button ref={props.triggerRef} type="button" className={`ib-fvb ib-fvmore${props.open ? ' ib-open' : ''}`} aria-label={`More: ${named}`} data-full-view-more="" />}
       >
         <Icon name="dots" size={props.phone ? 20 : 17} />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" side={props.phone ? 'top' : 'bottom'} sideOffset={8} className="min-w-[14rem]" data-full-view-menu={attachment.id}>
+        {props.from && <div className="px-2 py-1 text-xs text-muted-foreground max-w-[17rem] break-words" data-header-from="">{props.from}</div>}
+        {props.annotate && (
+          <DropdownMenuItem className="text-xs" onClick={props.annotate.toggle} data-full-view-pen="">
+            <Icon name="pen" size={16} />{props.annotate.armed ? 'Stop annotating' : 'Annotate'}
+          </DropdownMenuItem>
+        )}
+        {props.files && (
+          <DropdownMenuItem className="text-xs" onClick={props.files.open} data-file-list="">
+            <Icon name="stack" size={16} /><span className="flex-1">Files in this thread</span>
+            <span className="text-muted-foreground">{props.files.index + 1} of {props.files.total}</span>
+          </DropdownMenuItem>
+        )}
         {props.pin && <ArtifactPinMenuItem threadId={props.pin.threadId} artifactKey={props.pin.key} name={props.pin.name} />}
         {props.reuse && <ReuseMenuItem file={attachment} version={version} />}
         {props.openIn}
@@ -1128,6 +1147,17 @@ function FullScreenMoreMenu(props: FullScreenMoreProps & { openIn: React.ReactNo
             <DropdownMenuSeparator />
             <VersionItems versions={props.versionAction} />
           </>
+        )}
+        {(props.keepSide || props.onSide || props.onHide) && <DropdownMenuSeparator />}
+        {(props.keepSide || props.onSide) && (
+          <DropdownMenuItem className="text-xs" onClick={props.onSide ?? props.keepSide} data-view-side="">
+            <Icon name="sideBySide" size={16} />{props.onSide ? 'Side by side' : 'Always open side by side'}
+          </DropdownMenuItem>
+        )}
+        {props.onHide && (
+          <DropdownMenuItem className="text-xs" onClick={props.onHide}>
+            <Icon name="eyeOff" size={16} />Hide tools
+          </DropdownMenuItem>
         )}
       </DropdownMenuContent>
     </DropdownMenu>

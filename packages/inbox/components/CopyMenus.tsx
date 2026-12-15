@@ -23,6 +23,7 @@ import type { InboxToastModel } from './Toast';
 import { TAKE_BACK_LABEL } from '../takeBack';
 import { PaneMenuItems } from '../panes/PaneMenu';
 import { PaneMenuItem } from '../threadPane/PaneMenuItem';
+import { WorkerPullsItem } from '../coordinator/WorkerPullsItem';
 import { QuestionsOnlyMenuItem } from '../thread/QuestionsOnlyMenuItem';
 import { TickRailMenuItem } from '../parts/TickRailMenu';
 import { CoordinatorMenuItem } from '../coordinator/CoordinatorMenuItem';
@@ -633,6 +634,7 @@ export function ThreadMore(
                   </>
                 )}
                 <PaneMenuItems />
+                {phone && <WorkerPullsItem trigger={ref} />}
                 {props.chatActions?.artifacts && (
                   <Menu.Item className="ib-pmi" label={props.chatActions.artifacts.label} onClick={props.chatActions.artifacts.open}>
                     <Icon name="artifacts" size={15} />{props.chatActions.artifacts.label}

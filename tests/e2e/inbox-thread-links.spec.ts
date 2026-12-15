@@ -16,6 +16,7 @@
  * PNGs land in PLANNOTATOR_E2E_SHOTS_DIR (default .local/proof/thread-links).
  */
 
+import { chooseSideBySide } from './file-toolbar';
 import { devices, expect, test, webkit, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -669,7 +670,7 @@ test('the row in a full-screen thread and beside a file', async ({ browser }: { 
 
   await side(page, 'Artifacts').click();
   await page.locator('[data-artifact-tile]', { hasText: 'checkout-spec.md' }).click();
-  await page.getByRole('button', { name: 'Side by side' }).click();
+  await chooseSideBySide(page);
   await expect(page.locator('section.ib-pane.ib-withfile')).toBeVisible();
   await expect(page.locator('[data-artifacts-bar]')).toBeVisible();
   await page.mouse.move(900, 700);

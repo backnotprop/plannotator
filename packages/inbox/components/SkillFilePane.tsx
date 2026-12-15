@@ -17,8 +17,7 @@ import { readSkillFile, type SkillFileView, type SkillFileWhere } from '../data/
 import { linkedMachineFacts, machineOf } from '../inboxUrl';
 import { Icon } from '../icons';
 import { holdSkillFile, returnFocusToSkillOpener } from '../skillOpener';
-import { FileName } from './FileName';
-import { Tip } from './Tip';
+import { ReferenceHead } from './ReferenceHead';
 
 const noop = () => {};
 const NO_ANNOTATIONS: [] = [];
@@ -87,31 +86,7 @@ export function SkillFilePane({
       aria-label={name}
       data-skill-file={name}
     >
-      <div className="ib-vhead">
-        {full && (
-          <Tip content="Back to the thread">
-            <button type="button" className="ib-iconbtn" onClick={close} aria-label="Back to the thread" data-ref-back="">
-              <Icon name="chevL" />
-            </button>
-          </Tip>
-        )}
-        <span className="ib-fn" data-header-name="">
-          <FileName name={name} />
-        </span>
-        {from && (
-          <span className="ib-from" data-header-from="">
-            {from}
-          </span>
-        )}
-        <span className="ib-sp" />
-        {!full && (
-          <Tip content="Close">
-            <button type="button" className="ib-iconbtn" onClick={close} aria-label={`Close ${name}`}>
-              <Icon name="x" />
-            </button>
-          </Tip>
-        )}
-      </div>
+      <ReferenceHead name={name} from={from} full={full} close={close} />
       <div />
       <div className="ib-vbody">
         <div className="ib-docarea">

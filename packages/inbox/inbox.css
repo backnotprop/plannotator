@@ -2675,7 +2675,7 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .pn-inbox .ib-steppos:hover, .pn-inbox .ib-steppos[aria-expanded="true"] { background: var(--muted); }
 .ib-steppos .ib-stepn { color: var(--muted-foreground); font-variant-numeric: tabular-nums; font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
 /* A file still read over a question's choices the carried records cannot place: the count's box, no number yet (filePending.tsx). */
-[data-count-unknown] :is(.ib-vfoot [data-step-label], .ib-fvposb) { visibility: hidden; }
+[data-count-unknown] :is([data-step-label], .ib-fvposb) { visibility: hidden; }
 .ib-steppos .ib-stepnm { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .ib-steppos .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-endnote { font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); background: var(--muted); border-radius: 6px; padding: 3px 8px; white-space: nowrap; opacity: 0; transition: opacity 160ms ease; pointer-events: none; }
@@ -14083,3 +14083,33 @@ html[data-desktop] .ib-brand .ib-brand-desk {
 .ib-pane:not([data-co-chat]):not(:has(> .ib-pfoot > [data-work-strip])) [data-send-tail] .ib-msg:not(:has(> :is(.ib-send-status, .ib-run, .ib-delivered, .ib-undl)))::after { content: ''; display: block; height: var(--ib-work-room, 36px); }
 /* While the feed follows its end, the browser must not anchor to an earlier paragraph. */
 .ib-pbody[data-follow-end] { overflow-anchor: none; }
+
+/* Files have one toolbar. The coordinator lends the active file the end of its tab row. */
+.pn-inbox .ib-view[data-tab-file]:not(.ib-fullview) { --ib-vhead-h: 0px; }
+.ib-tab-file-head, .ib-file-head { position: relative; z-index: 9; min-width: 0; }
+.ib-refview:has(> .ib-tab-file-head) { --ib-vhead-h: 0px; }
+.ib-tab-file-head { min-height: 0; }
+.ib-tab-verdict { position: absolute; top: 8px; right: 8px; }
+.ib-tab-verdict:empty { display: none; }
+.pn-inbox .ib-vhead.ib-file-head { gap: 3px; padding-inline: 14px 8px; }
+.ib-file-head .ib-fn { margin-inline-end: 6px; }
+.ib-file-head .ib-stepper { flex: none; margin-right: 6px; }
+.ib-file-head .ib-stepbox { border-color: transparent; background: transparent; padding-inline: 0; }
+.ib-file-head .ib-endnote, .ib-tab-file-head .ib-endnote { position: absolute; top: calc(100% + 6px); right: 8px; background: var(--popover); border-radius: 6px; }
+.ib-file-head .ib-filepeek, .ib-tab-file-head .ib-filepeek, .ib-fvdock > .ib-filepeek {
+  top: calc(100% + 6px); bottom: auto; right: 8px; left: auto; max-width: calc(100% - 16px); pointer-events: auto;
+}
+.ib-fvdock > .ib-filepeek { top: 6px; }
+.ib-tab-file-head .ib-filepeek, .ib-file-head .ib-filepeek { background: var(--popover); border-radius: 10px; box-shadow: var(--ib-float-s); }
+.ib-filepeek > [data-peek-opener] { padding: 4px 8px 0; }
+.ib-filepeek > [data-peek-opener] + [role="grid"] { max-height: min(50vh, 400px); }
+.ib-file-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.ib-file-actions[hidden] { display: none; }
+.pn-inbox .ib-file-actions .ib-vcomments { background: transparent; border-color: transparent; padding: 0 6px; gap: 4px; height: 30px; min-width: 30px; color: var(--muted-foreground); }
+.pn-inbox .ib-file-actions .ib-vcomments:is(:hover, .ib-on) { background: var(--muted); color: var(--foreground); }
+.ib-fv-name { max-width: min(21vw, 240px); min-width: 0; overflow: hidden; font-size: var(--ib-fs-12-5, 12.5px); padding-inline: 7px; }
+.ib-fvbar:not(.ib-fvbar-phone) .ib-fvpos { order: -1; }
+.ib-fvbar:not(.ib-fvbar-phone) .ib-fv-name { order: -2; }
+@media (max-width: 900px) {
+  .ib-fv-name { display: none; }
+}

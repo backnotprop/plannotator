@@ -1,5 +1,6 @@
 /** A coordinator augments the ordinary thread pane without remounting it. Its worker tabs
  * have their own focus and reading positions. The window route stays on the coordinator. */
+import { FileTools } from './fileTools';
 import { cloneElement, createContext, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinatorOpened } from '../../shared/inbox/coordinator-types';
@@ -63,6 +64,7 @@ function keepFocus(): void {
 }
 
 export interface ChatFileTabs {
+  tools?: (node: HTMLDivElement | null) => void;
   mount?: (node: HTMLDivElement | null) => void;
   tab: { name: string } | null;
   open: boolean;
@@ -93,6 +95,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   const refNow = fileNow ? null : (pane.props.namedFile ?? null);
   const fileKey = fileNow ? JSON.stringify(fileNow) : refNow ? `ref:${JSON.stringify(refNow)}` : '';
   const [seenFile, setSeenFile] = useState('');
+  const [tools, setTools] = useState<HTMLDivElement | null>(null);
   const [fileHost, setFileHost] = useState<HTMLDivElement | null>(null);
   const [chatFileTab, setChatFileTab] = useState<ChatFileState>({ state: 'none' });
   const [phoneOpened, setPhoneOpened] = useState<InboxCoordinatorOpened | null>(null);
@@ -207,7 +210,8 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     <StatusOnTop.Provider value={null}>
       <CoordinatorRecap>
         <PaneScopeContext.Provider value={scope}>
-          <WorkerLinks.Provider value={null}>{away ? cloneElement(pane, { coordinatorChat: true, tagSeam }) : pane}</WorkerLinks.Provider>
+          <WorkerLinks.Provider value={null}><FileTools.Provider value={undefined}>{away ? cloneElement(pane, { coordinatorChat: true, tagSeam }) : pane}</FileTools.Provider>
+          </WorkerLinks.Provider>
         </PaneScopeContext.Provider>
       </CoordinatorRecap>
       {null}
@@ -268,7 +272,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   };
   const props = { coordinator, thread, phone, open: (id: string) => show({ id }) };
   const chatFile: ChatFileTabs = {
-    mount: setFileHost,
+    mount: setFileHost, tools: setTools,
     tab: chatFileTab.state === 'none' ? null : chatFileTab,
     open: chatFileTab.state === 'open',
     show: () => {
@@ -310,6 +314,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
         {/* The file lives in the dock but keeps its owning thread’s keys, even when the chat is covered. */}
         <PaneScopeContext.Provider value={workerFocus || (covered && !fileNow && !refNow) ? { ...scope, active: false } : scope}>
           <WorkerLinks.Provider value={openWorker}>
+            <FileTools.Provider value={tools}>
             {cloneElement(pane, {
               notice, headLine, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}|coordinator|${narrow}`, speakerNames: speakers, tagSeam,
               // A tab only needs 360px for a file. The ordinary thread split reserves 480px.
@@ -319,6 +324,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
               onLanded: landingAsk ? () => setAskMessage(null) : pane.props.onLanded,
               covered: covered || pane.props.covered, parked: covered || pane.props.parked,
             })}
+            </FileTools.Provider>
           </WorkerLinks.Provider>
         </PaneScopeContext.Provider>
       </CoordinatorRecap>
