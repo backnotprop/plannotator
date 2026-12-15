@@ -482,7 +482,7 @@ import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
 import { createCoordinatorBrought } from "./inbox-coordinator-brought";
 import { createCoordinatorMadeNotes, type CoordinatorMadeNotes } from "./inbox-coordinator-made";
 import { createCoordinatorSwitch, type CoordinatorSwitch } from "./inbox-coordinator-switch";
-import { coordinatorThreadIn, createCoordinatorAgentRoute } from "./inbox-coordinator-agent";
+import { coordinatorThreadReader, createCoordinatorAgentRoute } from "./inbox-coordinator-agent";
 import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
 import { coordinatorNoteName, createCoordinatorRun } from "./inbox-coordinator-run";
 import { agentFailed, agentStopped } from "./inbox-coordinator-stop";
@@ -2559,7 +2559,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // thread whose checklist has a step waiting on the person; the row's still amber pause (and the Board lane card's,
     // which reads this flag). Only while the thread still waits: the person has written nothing there since that list
     // was last written, and its session has not ended (an ended session never updates the list). Off: never.
-    const stepsWaiting = stepsOn() ? new Set(store.allSteps().filter((list) => inboxStepsWaitOnPerson(list, now.getTime())).map((list) => list.thread_id)) : null;
+    const checklists = stepsOn() ? store.allSteps() : null;
+    const stepsWaiting = checklists ? new Set(checklists.filter((list) => inboxStepsWaitOnPerson(list, now.getTime())).map((list) => list.thread_id)) : null;
     const withStepsWaiting = (row: InboxListRow): InboxListRow => (stepsWaiting?.has(row.thread_id) ? { ...row, steps_waiting: true } : row);
     // `pulls` (additive, approval "inbox-pr-binding"): the thread's PRs, from their stored state, so a row paints its
     // mark without a read. The threads not archived have their PRs still in play read now, off the request path:
@@ -2584,12 +2585,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Grid (approval "inbox-agent-grid", inbox-grid-row.ts): the thread's last look on Grid and its checklist's progress.
     // Nudge (`grid_nudge`) on every read, Grid on or off: the Inbox list's picks nudge too.
     // Its stretch's start (`quiet_from`, Grid's own rule) is read at each read: PRs, check runs and steps move it without a new message.
-    const stretchOf = gridStretchReader(threadPulls, threadPullStates.live, stepsOn() ? store.allSteps() : null);
+    const stretchOf = gridStretchReader(threadPulls, threadPullStates.live, checklists);
     const nudgeNow = (row: InboxListRow) => {
       const nudge = gridNudgeOf(row);
       return nudge && { ...nudge, quiet_from: new Date(stretchOf(row, nudge.last, now.getTime())).toISOString() };
     };
-    const withGrid = grid ? gridRowDecorator(gridSeen, stepsOn() ? store.allSteps() : null, gridHidden, nudgeNow) : gridRowDecorator({ get: () => undefined }, null, undefined, nudgeNow);
+    const withGrid = grid ? gridRowDecorator(gridSeen, checklists, gridHidden, nudgeNow) : gridRowDecorator({ get: () => undefined }, null, undefined, nudgeNow);
     // `tags` (additive, approval "inbox-thread-tags"): the live tags a thread is in, on the window's and the phone's rows only.
     const tagsOf = store.allThreadTags();
     const withTags = (row: InboxListRow): InboxListRow => {
@@ -2597,7 +2598,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return tags ? { ...row, tags } : row;
     };
     // `done` (additive; the Done pile, core inbox-done.ts): how the thread's work ended, after `last_sent` is on the row.
-    const withDone = doneRowDecorator(threadPulls, stepsOn() ? store.allSteps() : null, (id) => store.threadMessageIds(id).flatMap((m) => store.message(m) ?? []));
+    const withDone = doneRowDecorator(threadPulls, checklists, (id) => store.threadMessageIds(id).flatMap((m) => store.message(m) ?? []));
     const allOwn = store
       .listRows()
       .map((row) => withDone(withGrid(withActed(withHidePulls(withTags(withPriority(withPulls(withSnooze(withStepsWaiting(decorate(pinnedAt.has(row.thread_id) ? { ...row, pinned_at: pinnedAt.get(row.thread_id)! } : row)), byThread, now)))))))));
@@ -7067,7 +7068,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     });
   /** A thread as its coordinator's `close` weighs it, from one read of the list. */
   const threadWork = (entry: InboxCoordinatorThread, list: ReturnType<typeof coordinatorReads.list>): CoordinatorThreadWork => {
-    const one = coordinatorThreadIn(coordinatorReads, entry, list, [entry.thread_id]);
+    const one = coordinatorThreadReader(coordinatorReads, list, [entry.thread_id])(entry);
     const steps = one.row?.steps_progress;
     return { state: stateOf(one, Date.now()), stepsLeft: steps ? Math.max(0, steps.total - steps.done) : 0, asks: questionsOf(one).some(waiting) };
   };
@@ -7237,7 +7238,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     look: () => coordinatorReads.list(),
     threads: (c, list) => {
       const live = c.managed.filter(isLiveEntry);
-      return live.map((entry) => coordinatorThreadIn(coordinatorReads, entry, list, live.map((m) => m.thread_id)));
+      return live.map(coordinatorThreadReader(coordinatorReads, list, live.map((m) => m.thread_id)));
     },
     run: (threadId) => launch.threadRun(threadId)?.run ?? null,
     // The coordinator's own stop is kept on the root launch's record (the launch it started): never news to it.

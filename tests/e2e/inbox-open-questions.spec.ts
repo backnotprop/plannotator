@@ -451,7 +451,7 @@ test('Skip from the list: "Skip…", tick two, "Skip 2" saves draft skips; Escap
   for (const id of [ids[0]!, ids[1]!]) {
     await expect.poll(async () => (await serverQuestion(id)).state).toBe('picked');
     const saved = await serverQuestion(id);
-    expect(skipShape(saved.answer)).toEqual({ kind: 'single', selected: [], skipped: true });
+    expect(skipShape(saved.answer)).toEqual({ v: 1, kind: 'single', selected: [], skipped: true });
     await expect(row(id)).toHaveAttribute('data-skipped', '');
     await expect(row(id).locator('.ib-oq-skipped')).toHaveText('Skipped');
     await expect(row(id).locator('.ib-oq-draft')).toHaveCount(0);
