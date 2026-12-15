@@ -419,7 +419,8 @@
    drop-down keeps the same two columns. */
 .ib-co-panel .ib-co-peek { padding-inline-start: 10px; }
 .ib-co-panel .ib-co-l1 { width: 100%; }
-.ib-co-panel .ib-co-name { max-width: min(70%, calc(100% - 107px)); }
+/* A goal count or snooze can take more room than a fixed allowance on a narrow row. */
+.ib-co-panel .ib-co-name { flex-shrink: 1; min-width: 0; max-width: 70%; }
 /* As wide as "10/12" on every row, a count or none, so the agent marks stand in one column (the person, 2026-12-15). */
 .ib-co-panel .ib-co-steps { width: auto; min-width: 36px; }
 /* Keep an action or terminal request visible until the disclosure actually contains that prompt. */
