@@ -7490,7 +7490,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     machines: () => machines?.machinesView().flatMap((m) => (m.id === machines.selfId ? [] : [m.id])) ?? [],
     takeOn: (c, machine, { thread, name, agent }) => {
       coordinators.add(c.id, { thread_id: thread, how: "started", from_message_id: null, machine });
-      coordinators.log(c.id, { kind: "started", thread_id: thread, text: `${name} (${agent}, on ${machines.nameOf(machine) ?? "a linked computer"})` });
+      // Its own start, found now: never the agent's whose command had these read.
+      coordinators.asItself(() => coordinators.log(c.id, { kind: "started", thread_id: thread, text: `${name} (${agent}, on ${machines.nameOf(machine) ?? "a linked computer"})` }));
     },
     changed: () => {
       coordinatorWatch?.changed();
@@ -7727,6 +7728,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }),
     agents: () => (launch.enabled() ? coordinatorStartAgents((kind) => launch.offers(kind)) : []),
     workers: coordinatorWorkers,
+    command: (ask, by) => coordinatorAgentRoute.fromLinked(ask, by),
     run: (held, host, from) =>
       createCoordinatorRun({
         ...coordinatorRunDeps,
@@ -7780,6 +7782,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       void linkedThreads.refresh(coordinatorId);
     },
     acted: (id) => coordinatorWatch?.acted(id),
+    far: {
+      list: async () => {
+        const read = await machines.farCoordinators.read(true);
+        return read.flatMap((coordinators) => {
+          const id = coordinators[0]?.machine;
+          return id ? [{ machine: { id, name: machines.nameOf(id) ?? "a linked computer" }, coordinators }] : [];
+        });
+      },
+      ask: (machine, body) => machines.askCoordinatorLinked(machine, body),
+    },
     on: coordinatorOn,
     coordinators,
     ...withLinked(commandReads),
@@ -7806,6 +7818,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
     formerAgents: (threadId) => store.coordinatorFormerAgents(threadId),
     arrived: (session) => coordinatorSwitch?.arrived(session),
+    continues: (session) => live.continuesOf(session),
     threadOfMessage: (messageId) => store.message(messageId)?.thread_id ?? null,
     projects: () => store.listProjects(),
     offered: (agent) => launch.offers(agent),

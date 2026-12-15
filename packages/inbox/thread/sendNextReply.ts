@@ -92,7 +92,7 @@ export function sendNextReply(next: NextReply) {
   return true;
 }
 
-type Delivery = Pick<NextReply, 'draw' | 'post' | 'onChanged' | 'onSentRead' | 'saves' | 'skillFilter'>;
+type Delivery = Pick<NextReply, 'linked' | 'draw' | 'post' | 'onChanged' | 'onSentRead' | 'saves' | 'skillFilter'>;
 
 function deliver(next: Delivery, saved: KeptReply, shown: InboxThread, recovered: boolean) {
   const { preview, requests, picks } = saved;
@@ -115,7 +115,8 @@ function deliver(next: Delivery, saved: KeptReply, shown: InboxThread, recovered
       try {
         // A reload can interrupt the response after the server has already written the reply.
         // Even a stale read is safe: the retry uses the exact same idempotency keys.
-        if (again && await replyLanded(shown.thread_id, key) === 'yes') {
+        // An unprepared reply was saved before the first request could leave.
+        if (again && saved.prepared && await replyLanded(shown.thread_id, key) === 'yes') {
           forget();
           drawing.went();
           void next.onChanged().then(drawing.read, drawing.read);
@@ -147,6 +148,10 @@ function deliver(next: Delivery, saved: KeptReply, shown: InboxThread, recovered
           const written = result.reply as InboxMessageWire | null;
           if (written) drawing.written(written.id);
           drawing.went();
+          if (next.linked) {
+            void next.onChanged().then(drawing.read, drawing.read);
+            return;
+          }
           if (!(result.thread_read && await next.onSentRead?.(result.thread_read))) await next.onChanged();
         }
         drawing.read();

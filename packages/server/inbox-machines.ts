@@ -1676,7 +1676,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     const peer = peers.get(machine);
     const older = () => new InboxError("machine_needs_update", `Plannotator on ${name} is too old for this. Nothing was done there; tell the person to update it.`);
     const away = (sent: boolean) =>
-      new InboxError("machine_offline", sent ? `${name} did not answer, so it is not known whether this was done there; if it was not, it will not be later. ${body.verb === "start" ? `If it did start, it comes onto your list by itself once ${name} answers: look at \`list\` before you start it again.` : "Look at the thread before you try again."}` : `${name} cannot be reached now. Nothing was done there: try again once it is back, or use another computer.`);
+      new InboxError("machine_offline", sent && body.op === "command" && body.acts !== true ? `${name} did not answer in time. Try again.` : sent ? `${name} did not answer, so it is not known whether this was done there; if it was not, it will not be later. ${body.verb === "start" ? `If it did start, it comes onto your list by itself once ${name} answers: look at \`list\` before you start it again.` : "Look at the thread before you try again."}` : `${name} cannot be reached now. Nothing was done there: try again once it is back, or use another computer.`);
     if (peer?.state === "needs_update") throw older();
     if (!peer || peer.state !== "online") {
       peer?.poke();
@@ -1685,7 +1685,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     // A command carries a pass (inbox-coordinator-linked.ts): what reaches that computer after this wait is refused there.
     let sent = body;
     let going: CommandGoing | null = null;
-    if (body.op === "run") {
+    if (body.op === "run" || (body.op === "command" && body.acts === true)) {
       going = { machine, coordinator: (body.coordinator as { id?: unknown } | undefined)?.id, pass: null, ended: false };
       commandsGoing.add(going);
       try {
@@ -1718,6 +1718,10 @@ export function createInboxMachines(context: InboxMachinesContext) {
     }
     const code = typeof answer?.code === "string" ? answer.code : null;
     if (status === 404 && (code === null || code === "device_route_not_found")) throw older();
+    // The build before `command` reads it as one of its own ops, all of which name a coordinator.
+    if (body.op === "command" && code === "validation_error" && (answer?.field === "coordinator" || answer?.field === "op")) throw older();
+    // The build that only reads them this way.
+    if (body.op === "command" && code === "of_reads_only") throw older();
     if (status !== 200 || !answer) {
       const said = typeof answer?.error === "string" ? answer.error.replace(/\p{Cc}/gu, " ").slice(0, 600) : "it did not say why.";
       throw new InboxError(code !== null && /^[a-z_]{1,40}$/.test(code) ? code : "validation_error", `On ${name}: ${said}`);
