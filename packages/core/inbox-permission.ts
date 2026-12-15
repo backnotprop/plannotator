@@ -15,7 +15,6 @@
  */
 
 import type { QuestionAnswer } from "./question-block";
-import { cutText } from "./text-cut";
 
 export const INBOX_PERMISSION_ALLOW_ONCE = "Allow once";
 export const INBOX_PERMISSION_DENY = "Deny";
@@ -578,62 +577,6 @@ export function readInboxPermissionBody(body: string): InboxPermissionBody {
     }
   }
   return out;
-}
-
-/**
- * A command's visible clues, across the entire script, including nested shells and heredocs.
- * These are reading aids, never a decision or a claim that an unmarked script is safe.
- * Keep them separate from the agent's own words so a long purpose cannot push them out of view.
- */
-export function inboxPermissionCommandSummary(body: InboxPermissionBody): { summary: string; effects: string[] } {
-  const command = body.detail?.text ?? "";
-  const first = command.trim().split("\n", 1)[0]!;
-  const summary = cutText(visible(body.purpose?.trim() || first).replace(/\s+/g, " "), 80) || "Run a command";
-  const effects: string[] = [];
-  // Join continuations and argv lists (e.g. subprocess.run(["git", "push"])) in embedded scripts.
-  const script = command.replace(/\\\n/g, "").replace(/["'],\s*["']/g, " ");
-  const deletes =
-    /\b(?:rm|rmdir|unlink|shred|trash|Remove-Item|del|erase)\s|(?:^|\s)-delete\b/i.test(script) ||
-    /\b(?:rmSync|rmdirSync|unlinkSync|remove|unlink|rm|rmtree)\s*\(/i.test(script) ||
-    /\bgit\s+(?:clean\b|reset\s+--hard\b)/i.test(script);
-  const sends =
-    /\b(?:curl|wget|scp|sftp|rsync|ssh|nc|ncat|mailx?|sendmail|Invoke-WebRequest|Invoke-RestMethod)\s/i.test(script) ||
-    /\b(?:fetch|send|sendmail|post|put|upload|request|urlopen)\s*\(/i.test(script) ||
-    /\b(?:gh\s+(?:api|(?:pr|issue)\s+(?:create|edit|comment))|(?:npm|pnpm|bun)\s+publish|aws\s+s3\s+(?:cp|sync))\b/i.test(script);
-  if (deletes) effects.push("Deletes files");
-  if (sends) effects.push("Sends data");
-  if (/\b(?:git|docker|podman|boat)\b[^\n;&|]*?\spush\b/i.test(script)) effects.push("Pushes changes");
-  if (outsideFolder(script, body.folder)) effects.push("Outside project");
-  if (body.unsandboxed) effects.push("Outside sandbox");
-  if (/⟨U\+[0-9A-F]{4,6}⟩/.test(command)) effects.push("Hidden characters");
-  return { summary, effects };
-}
-
-/** Use the same folder spelling the card has, including older cards with a shortened home directory.
- * Look for parent paths and explicit paths outside it. URLs are not filesystem paths. */
-function outsideFolder(script: string, folder: string | null): boolean {
-  const root = folder?.replaceAll("\\", "/").replace(/\/$/, "");
-  const paths = script
-    .replace(/(?:[a-z]:|\.\.|~|\$HOME)\\[^\s"']*/gi, (path) => path.replaceAll("\\", "/"))
-    .replace(/\$(?:HOME\b|\{HOME\})/g, "~");
-  if (/\$(?:\{?TMPDIR\b|\{?TEMP\b)|%USERPROFILE%/i.test(paths)) return true;
-  if (/(?:^|[\s"'=/<>;(])\.\.(?=[\s"'/;)]|$)/.test(paths)) return true;
-  for (const match of paths.matchAll(/(?:^|[\s"'=<>;(,|&])((?:~|[a-z]:)?\/[^\s"'<>;),|&]*)/gi)) {
-    const path = match[1]!;
-    if (path === "//" || path === "/dev/null" || path === "/dev/stdout" || path === "/dev/stderr") continue;
-    if (root != null && (path === root || path.startsWith(`${root}/`))) continue;
-    return true;
-  }
-  return false;
-}
-
-/** Single text field (row, notification). Put effects before the part a narrow view can clip. */
-export function inboxPermissionCommandLine(body: string, prompt: string): string | null {
-  if (!prompt.endsWith(" wants to run a command")) return null;
-  const read = readInboxPermissionBody(body);
-  if (read.detail?.on !== "block") return null;
-  const { summary, effects } = inboxPermissionCommandSummary(read);
-  return [...effects, summary].join(" · ");
 }
 
 /** Claude Code's PermissionRequest decision (`hookSpecificOutput.decision`). */
