@@ -33,6 +33,11 @@ export interface InboxLooked {
   note_id?: string | null;
 }
 
+/** Stored on the agent's message (`InboxMessage.look_seen`): this version was on the person's screen. Nothing is sent, and no yes is meant by it. */
+export interface InboxLookSeen {
+  at: string;
+}
+
 /**
  * `waiting`: a new version of something the person sent back (`redone`, or their words on the one before); shown one at a time, and counted.
  * `finished`: on the wall; holds nothing up.
@@ -86,6 +91,11 @@ export interface InboxLookItem {
   goal: { coordinator: string; key: string; name: string } | null;
   thread: { id: string; subject: string | null; thread_name: string | null; project: { id: string; name: string; repo?: InboxProjectRepo | null } };
   agent: { host: string | null; name: string | null; session: string | null };
+  /**
+   * When the person first had this version on their screen, or wrote about it, or said it looks good. Null: not yet; a
+   * newer version starts at null again. Absent: an older linked computer, which keeps no such mark.
+   */
+  seen_at?: string | null;
   /** With `good`: when, and until when Undo takes it back. */
   looked: { at: string; undo_until: string | null } | null;
   /** The linked computer it lives on; absent for this one's. */
@@ -99,6 +109,9 @@ export interface InboxLookItem {
  * `POST /api/inbox/messages/:id/look` `{ good: true | false }`: Looks good, or its Undo. Answers `{ look }`, the stored mark or null.
  * `POST /api/inbox/looks` `{ good: string[] }`: "All look good", in one write per computer. Answers `{ done, skipped }`.
  * Both are sent to a linked computer's item as every act on its messages is.
+ * `POST /api/inbox/messages/:id/look-seen` `{ seen: true | false }`: that version was on their screen, or Undo. Answers
+ * `{ seen_at }`. It is about that message only: a late one never marks the version that replaced it.
+ * `POST /api/inbox/looks` `{ seen: string[] }`: "Mark all as seen", in one write per computer. Answers `{ done, skipped }`.
  * "Not like this": the thread's own reply route with `reply_to` the item's id. Nothing new.
  */
 export interface InboxLooksWire {
@@ -141,6 +154,8 @@ export interface InboxLookMessage {
   views: InboxLookView[];
   mark: InboxLookMark | null;
   looked: InboxLooked | null;
+  /** When it was on the person's screen. */
+  seen: string | null;
   /** When the person put 👍 on it: the same as Looks good. */
   acked: string | null;
   /** A person's: the message their words answer, and the words ("" when they only marked the picture; null: neither). The Inbox's own notes and a coordinator's are not the person's. */
@@ -155,6 +170,8 @@ export interface InboxLookVersions {
   newest: InboxLookMessage;
   /** Newest first, with the person's words on each. */
   earlier: { message: InboxLookMessage; said: string | null }[];
+  /** When the person first saw the newest: on their screen, or by what they did with it. */
+  seenAt: string | null;
   /** Their words on the version before the newest, and when. */
   sentBack: { text: string; at: string; message_id: string } | null;
 }
@@ -225,6 +242,7 @@ export function inboxLooksOf(threadId: string, messages: readonly InboxLookMessa
       key,
       state,
       newest,
+      seenAt: [newest.seen, words?.at, good].reduce<string | null>((first, at) => (at && (!first || at < first) ? at : first), null),
       earlier: versions.slice(0, -1).reverse().map((message) => ({ message, said: said.get(message.id)?.words ?? null })),
       sentBack: back ? { text: back.words!, at: back.at, message_id: back.id } : null,
     };

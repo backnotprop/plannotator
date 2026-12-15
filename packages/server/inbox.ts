@@ -9209,6 +9209,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (req.method === "POST") {
           const body = await readBody(req);
           if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+          if (Array.isArray(body.seen)) return json(store.markLooksSeen(body.seen, true));
           if (!Array.isArray(body.good)) throw new InboxError("validation_error", "good: a list of message ids.", { field: "good" });
           return json(allLookGood(store, body.good, setAsideDelayMs));
         }
@@ -11300,6 +11301,19 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const look = store.markLook(lookMatch[1]!, body.good);
         if (look?.ship) scheduleAckSettle();
         return json({ look });
+      }
+
+      // Review: this version was on the person's screen, or Undo (store `markLooksSeen`).
+      const lookSeenMatch = /^\/api\/inbox\/messages\/([A-Za-z0-9_]+)\/look-seen$/.exec(path);
+      if (lookSeenMatch) {
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const body = await readBody(req);
+        if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+        if (typeof body.seen !== "boolean") throw new InboxError("validation_error", "seen: must be a boolean.", { field: "seen" });
+        const id = lookSeenMatch[1]!;
+        if (!store.message(id)) throw new InboxError("message_not_found", `No message ${id}.`);
+        if (store.markLooksSeen([id], body.seen).skipped.length) throw new InboxError("validation_error", "This message shows nothing to review.");
+        return json({ seen_at: store.message(id)!.look_seen?.at ?? null });
       }
 
       // An action item: the person's Done (with an optional note) or Can't do it

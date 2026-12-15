@@ -99,6 +99,48 @@ test("a thing made on either computer is in Review on both, and Looks good there
   }
 }, 60_000);
 
+test("seen on either computer is seen on both, for that version only, and nothing else happens", async () => {
+  const studio = await start("seen-studio", 300);
+  const laptop = await start("seen-laptop", 300);
+  try {
+    const offered = await post(`${at(laptop)}/api/inbox/machines/offer`, {});
+    expect((await post(`${at(studio)}/api/inbox/machines/link`, { link: offered.json.link, address: at(laptop), back: at(studio) })).status).toBe(201);
+    const there = await send(laptop, "phone", { body: "It fits.", subject: "Phone list", look: "new" }, ["List"]);
+    const here = await send(studio, "desk", { body: "It is in.", subject: "Menu", look: "new" }, ["Menu"]);
+    const seen = async (server: InboxServer, id: string) => ((await looks(server)).items as Json[]).find((i) => i.id === id)?.seen_at;
+    for (const [server, holder, far, folder] of [[studio, laptop, there, "phone"], [laptop, studio, here, "desk"]] as const) {
+      await waitFor("the other computer's thing", async () => (await looks(server)).items.length === 2, 15_000);
+      pull(holder, far, 1, "open");
+      const { machine } = ((await looks(server)).items as Json[]).find((i) => i.id === far)!;
+      const mark = (id: string, value: boolean, key: string) => post(`${at(server)}/api/inbox/m/${machine}/messages/${id}/look-seen`, { seen: value, idempotency_key: key });
+      expect(await seen(server, far)).toBeNull();
+      const first = await mark(far, true, `s1-${far}`);
+      expect(first.status).toBe(200);
+      await mark(far, true, `s2-${far}`);
+      for (const each of [studio, laptop]) expect(await seen(each, far)).toBe(first.json.seen_at);
+      // A yes would have told the agent to merge by now.
+      await Bun.sleep(700);
+      holder.store.settleLooks(0);
+      expect(repliesTo(holder, far)).toEqual([]);
+      expect(states(await looks(server))).toContainEqual([far, "finished"]);
+      // A newer version is new, also when the mark for the old one comes late.
+      const next = await send(holder, folder, { body: "Again.", reply_to: far, look: "new" }, ["Again"]);
+      expect((await mark(far, true, `late-${far}`)).status).toBe(200);
+      for (const each of [studio, laptop]) expect(await seen(each, next)).toBeNull();
+      expect((await post(`${at(holder)}/api/inbox/looks`, { seen: [next, "msg_nope"] })).json).toEqual({ done: [next], skipped: ["msg_nope"] });
+      expect(typeof (await seen(server, next))).toBe("string");
+      expect((await mark(next, false, `undo-${far}`)).json).toEqual({ seen_at: null });
+      for (const each of [studio, laptop]) expect(await seen(each, next)).toBeNull();
+      // Their words on it say they saw it.
+      holder.store.sendReply(next, { words: "Too dense.", questions: [], idempotency_key: `w-${far}` } as never);
+      expect(typeof (await seen(server, next))).toBe("string");
+    }
+  } finally {
+    studio.stop();
+    laptop.stop();
+  }
+}, 60_000);
+
 test("sent back, it waits again as the new version; the old one takes no more looks", async () => {
   const server = await start("back", 60_000);
   try {

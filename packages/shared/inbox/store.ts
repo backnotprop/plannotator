@@ -4423,6 +4423,29 @@ export class InboxStore {
     return looked;
   }
 
+  /**
+   * These versions were on the person's screen, or Undo (docs/agent-guides/inbox-review.md). Each is about its own
+   * message, so a late one never marks a newer version. The first time stands. Nothing is sent, read or approved by it.
+   */
+  markLooksSeen(ids: Iterable<unknown>, seen: boolean): { done: string[]; skipped: string[] } {
+    const done: string[] = [];
+    const skipped: string[] = [];
+    for (const id of new Set(ids)) {
+      if (typeof id !== "string") continue;
+      const message = this.messages.get(id);
+      const shown = message && threadLooks(this, message.thread_id).some((l) => l.newest.id === id || l.earlier.some((e) => e.message.id === id));
+      if (!message || !shown) {
+        skipped.push(id);
+        continue;
+      }
+      done.push(id);
+      if (seen === !!message.look_seen) continue;
+      const at = this.stamp();
+      this.appendMessage({ ...message, look_seen: seen ? { at } : null }, at);
+    }
+    return { done, skipped };
+  }
+
   /** Looks good still inside its Undo window, or a stop interrupted it there. */
   looksPending(): boolean {
     for (const { looked } of this.messages.values()) if (looked?.ship && !looked.note_id) return true;
@@ -5141,6 +5164,11 @@ export class InboxStore {
         // Looks good reaches an agent as the person's reply once its Undo is over; the mark is the window's.
         if (message.looked !== undefined) {
           const { looked: _looked, ...rest } = out;
+          out = rest as InboxMessageWire;
+        }
+        // So is what was on the person's screen: an agent reads it as Review lists it.
+        if (message.look_seen !== undefined) {
+          const { look_seen: _seen, ...rest } = out;
           out = rest as InboxMessageWire;
         }
         if (message.ack !== undefined) {

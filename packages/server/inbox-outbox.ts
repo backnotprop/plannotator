@@ -370,6 +370,8 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST messages/:id/ack": "set",
   // Review's Looks good (mark `looks`): a state on the message; a second copy changes nothing.
   "POST messages/:id/look": "set",
+  // Review: it was on their screen (mark `looks-seen`). About that one version, so one held for days is still true.
+  "POST messages/:id/look-seen": "set",
   "POST looks": "set",
   "POST messages/:id/send-now": "set",
   "POST messages/:id/take-back": "set",
