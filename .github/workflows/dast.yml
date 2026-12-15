@@ -1,11 +1,9 @@
 name: ZAP DAST
 
 on:
-  schedule:
-    - cron: "47 16 * * 0"
-  workflow_dispatch:
-  # The heavy run (heavy.yml) calls it, with every other heavy suite.
+  # The heavy run (heavy.yml) calls it: main every 3 hours, by hand, before a release.
   workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read

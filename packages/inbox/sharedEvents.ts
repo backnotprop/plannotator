@@ -45,6 +45,7 @@
 
 import { runEvents } from './data/runEvents';
 import { inboxUrl } from './inboxUrl';
+import { windowStamp } from './thisWindow';
 import { STREAM_STALE_MS, watchLiveStream, type LiveStreamTimers, type LiveStreamWatch } from './liveStream';
 import type { InboxEventFrame, InboxEventHandlers, InboxEventWindow } from './api';
 
@@ -221,7 +222,7 @@ function defaultChannel(name: string): ChannelLike {
 }
 
 function defaultSendGone(windowId: string, unloading: boolean): void {
-  const body = JSON.stringify({ window: windowId, gone: true });
+  const body = JSON.stringify({ window: windowId, gone: true, at: windowStamp() });
   try {
     if (unloading && typeof navigator.sendBeacon === 'function') {
       if (navigator.sendBeacon(inboxUrl('/window'), new Blob([body], { type: 'application/json' }))) return;
@@ -259,7 +260,7 @@ export function parseEventStreamText(text: string): InboxEventFrame[] {
   }
   return frames;
 }
-const INBOX_EVENT_FRAME_NAMES = ['hello', 'record', 'status', 'reach', 'deliveries', 'drafts', 'ask', 'pins', 'pulls-hidden', 'priority', 'artifact-pins', 'tags', 'snoozes', 'thread-pulls', 'runs', 'ships', 'coordinators', 'super-counts', 'rows', 'sound', 'sidebar', 'show-archived', 'agent-faces', 'reactions', 'capabilities', 'tailscale', 'machine', 'machines', 'cards', 'outbox', 'grid-seen', 'canvas', 'canvas-job', 'heartbeat'] as const;
+const INBOX_EVENT_FRAME_NAMES = ['hello', 'record', 'status', 'reach', 'deliveries', 'drafts', 'ask', 'pins', 'pulls-hidden', 'priority', 'artifact-pins', 'tags', 'snoozes', 'thread-pulls', 'runs', 'run-steps', 'ships', 'coordinators', 'super-counts', 'rows', 'sound', 'sidebar', 'show-archived', 'agent-faces', 'reactions', 'capabilities', 'tailscale', 'machine', 'machines', 'cards', 'outbox', 'grid-seen', 'spaces', 'canvas', 'canvas-job', 'heartbeat'] as const;
 
 async function defaultCatchUp(cursor: number): Promise<InboxEventFrame[]> {
   const res = await fetch(inboxUrl(`/events?cursor=${cursor}&once=1`), { headers: { Accept: 'text/event-stream' }, cache: 'no-store' });

@@ -47,7 +47,7 @@ export function useBodyLinks({
   const sentTags = message.author.kind === 'person' ? (message.tags ?? []) : [];
   const tagLabels = sentTags.map((t) => t.label ?? '').filter(Boolean).join('\u0000');
   // Each token's chip carries its agent's mark over the `@` (the approved shot 5), drawn in a layer of our own.
-  const tagHosts = new Map(sentTags.filter((t) => t.label).map((t) => [t.label!, t.host]));
+  const tagAgents = new Map(sentTags.filter((t) => t.label).map((t) => [t.label!, t]));
   const tagLayerRef = useRef<HTMLDivElement>(null);
   const [tagMarks, setTagMarks] = useState<TagMarkPlace[]>([]);
   useEffect(() => {
@@ -132,5 +132,5 @@ export function useBodyLinks({
     },
     [message.attachments, message.base_path, message.thread_id, message.id, projectRoot, threadAttachments, replyFileList, openInFiles, refsOn],
   );
-  return { tagLabels, tagHosts, tagLayerRef, tagMarks, resolveLocalLink };
+  return { tagLabels, tagAgents, tagLayerRef, tagMarks, resolveLocalLink };
 }

@@ -5,7 +5,7 @@
  */
 
 import type React from 'react';
-import { CHATGPT_DOT_FACE_PATH, ClaudeIcon, ClineIcon, CodexIcon, CursorIcon, GrokBotIcon, HermesAgentIcon, MuseIcon, OpenCodeIcon, PiIcon, T3Icon, VibeIcon } from '../icons/AgentIcons';
+import { CHATGPT_DOT_FACE_PATH, ClaudeIcon, DEVIN_D_PATH, ClineIcon, CodexIcon, CursorIcon, GrokBotIcon, HermesAgentIcon, MuseIcon, OpenCodeIcon, PiIcon, T3Icon, VibeIcon } from '../icons/AgentIcons';
 import { ANTIGRAVITY_MARK_DATA_URI } from '../icons/antigravityMark';
 import { OPENCLAW_MARK_DATA_URI } from '../icons/openclawMark';
 import { OH_MY_PI_MARK_DATA_URI } from '../icons/ohMyPiMark';
@@ -19,6 +19,7 @@ const PATHS = {
   // above it, an event landing in the Inbox. The tray is `inbox`'s own lip, walls and floor, so the two read as a family.
   superThreads:
     'M14.1 1.6 9.2 5.75h5.6L9.9 9.9M2.25 10.5V18a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V10.5M2.25 13.5h3.86a2.25 2.25 0 0 1 2.012 1.244l.256.512a2.25 2.25 0 0 0 2.013 1.244h3.218a2.25 2.25 0 0 0 2.013-1.244l.256-.512a2.25 2.25 0 0 1 2.013-1.244h3.859',
+  gauge: 'M4 18a10 10 0 1 1 16 0 M12 14l5-6 M4 18h16',
   settings:
     'M10.5 6h9.75M10.5 6a1.5 1.5 0 1 1-3 0m3 0a1.5 1.5 0 1 0-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-9.75 0h9.75',
   // Light and dark (Heroicons outline): sun, moon, and computer-desktop for "Match system".
@@ -102,11 +103,7 @@ const PATHS = {
   pen: 'm16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L6.832 19.82a4.5 4.5 0 0 1-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 0 1 1.13-1.897L16.863 4.487Zm0 0L19.5 7.125',
   cube: 'm21 7.5-9-5.25L3 7.5m18 0-9 5.25m9-5.25v9l-9 5.25M3 7.5l9 5.25M3 7.5v9l9 5.25m0-9v9',
   chevL: 'M15.75 19.5 8.25 12l7.5-7.5',
-  // Full screen's toolbar (approval "inbox-one-fullscreen"): » Hide tools (Heroicons chevron-double-right) and the pin that keeps it out (Lucide's pin, as the record draws it).
-  chevsR: 'm5.25 4.5 7.5 7.5-7.5 7.5m6-15 7.5 7.5-7.5 7.5',
-  // The full-screen composer (approval "inbox-fullscreen-composer"): its minimize, the same double chevron turned toward the foot, and its pill's way back.
-  chevsD: 'm4.5 5.25 7.5 7.5 7.5-7.5m-15 6 7.5 7.5 7.5-7.5',
-  chevsU: 'm4.5 18.75 7.5-7.5 7.5 7.5m-15-6 7.5-7.5 7.5 7.5',
+  // Full screen's toolbar (approval "inbox-one-fullscreen"): the pin that keeps it out (Lucide's pin, as the record draws it).
   pin: 'M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z',
   // Replaced questions (Heroicons outline): arrow-turn-down-right, warning, arrow-down.
   turnDown: 'm16.49 12 3.75 3.75m0 0-3.75 3.75m3.75-3.75H3.74V4.499',
@@ -250,6 +247,18 @@ export function Icon({ name, size, className }: { name: IconName; size?: number;
   );
 }
 
+/**
+ * IconBook, outline 16 px, of Pierre's icons 2.0 beta (Apache-2.0, https://github.com/pierrecomputer/pierre), colours
+ * through currentColor: a plan card's mark (plan-card/PlanCardView.tsx), on its band and its full plan's tile.
+ */
+export function PlanBookGlyph({ size = 16 }: { size?: number }) {
+  return (
+    <svg viewBox="0 0 16 16" width={size} height={size} fill="none" aria-hidden="true" focusable="false" data-plan-book="">
+      <path fill="currentColor" d="M12.5 0.375C13.3975 0.375 14.125 1.10254 14.125 2V11C14.125 11.6621 13.7283 12.2302 13.1602 12.4834C13.0631 12.5675 12.9688 12.6453 12.8818 12.7139C12.6484 12.8978 12.5 13.1814 12.5 13.5C12.5 13.8768 12.7087 14.2045 13.0166 14.375H13.5C13.8452 14.375 14.125 14.6548 14.125 15C14.125 15.3452 13.8452 15.625 13.5 15.625H4C2.82639 15.625 1.875 14.6736 1.875 13.5V3C1.875 1.55025 3.05025 0.375 4.5 0.375H12.5ZM4 12.625C3.51675 12.625 3.125 13.0168 3.125 13.5C3.125 13.9832 3.51675 14.375 4 14.375H11.7041C11.5749 14.1104 11.5 13.8143 11.5 13.5C11.5 13.1862 11.5724 12.8892 11.7012 12.625H4ZM4.5 1.625C3.74061 1.625 3.125 2.24061 3.125 3V11.5645C3.39199 11.4436 3.68785 11.375 4 11.375H4.5V1.625ZM5.5 11.375H12.5C12.7071 11.375 12.875 11.2071 12.875 11V2C12.875 1.79289 12.7071 1.625 12.5 1.625H5.5V11.375Z" />
+    </svg>
+  );
+}
+
 /** Monochrome tab glyphs for the harness picker (the record's, in the muted colour). */
 const TAB_GLYPHS: Partial<Record<string, string>> = {
   cursor: 'M12 2.5 20.5 7.25v9.5L12 21.5 3.5 16.75v-9.5Z M12 12l8.5-4.75 M12 12v9.5 M12 12 3.5 7.25',
@@ -258,6 +267,8 @@ const TAB_GLYPHS: Partial<Record<string, string>> = {
   // Qwen Code: its hexagon around a turned triangle, three bands as one pinwheel.
   qwen: 'M12 2.5 20.23 7.25v9.5L12 21.5 3.77 16.75v-9.5Z M8.97 10.25h6.06L12 15.5Z M8.97 10.25 12 2.5 M15.03 10.25l5.2 6.5 M12 15.5l-8.23 1.25',
   zed: 'M4 4h16v16H4Z M8 8.5h8l-8 7h8',
+  // Grok Build: the plain letter G its host mark draws (ownMark `grok`).
+  grok: 'M17.6 8.4A6.6 6.6 0 1 0 18.6 12H12.6',
   // DeepSeek Harness: a plain letter D over a wave, drawn here (no brand asset in the repo).
   dsh: 'M6 4h5a7 7 0 0 1 0 14H6Z M3 21c2-1.5 4-1.5 6 0s4 1.5 6 0 4-1.5 6 0',
   // Cline: its bot head (the rounded head with a bump on top, pointed sides, two upright eyes), traced from Cline's
@@ -352,6 +363,13 @@ function ownMark(host: string | null | undefined): React.ReactNode | null {
       return (
         <svg className="ib-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
           <path d="M17.6 8.4A6.6 6.6 0 1 0 18.6 12H12.6" />
+        </svg>
+      );
+    case 'cloud-devin':
+      // Devin in the cloud: a plain letter D, drawn here (no brand asset in the repo).
+      return (
+        <svg className="ib-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false" data-mark="cloud-devin">
+          <path d={DEVIN_D_PATH} />
         </svg>
       );
     default:

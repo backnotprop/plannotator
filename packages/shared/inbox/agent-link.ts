@@ -38,10 +38,14 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSyn
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import {
+  INBOX_ASK_POLL_FIELD,
+  inboxAskBridgeBase,
+  parseInboxAskWaits,
   INBOX_BRIDGE_EVENT_PATH,
   INBOX_BRIDGE_POLL_PATH,
   INBOX_CONTINUES_POLL_FIELD,
   INBOX_PLACE_POLL_FIELD,
+  INBOX_RULES_CHANGED_POLL_FIELD,
   INBOX_SEND_NOW_POLL_FIELD,
   INBOX_STEER_POLLS_POLL_FIELD,
   inboxClaimName,
@@ -57,7 +61,9 @@ import {
   inboxToolResultText,
   inboxToolsWithStyle,
   inboxWritingStyleOfConfigText,
-  inboxWakeText,
+  INBOX_TOGETHER_EVENT_FIELD,
+  inboxTogether,
+  inboxWakeTogetherText,
   mcpAnswerOfResponse,
   parseInboxBridgeCommands,
   parseInboxRegistry,
@@ -352,6 +358,12 @@ export class InboxAgentConnection {
     return { missing: true, exitCode: null, output: "" };
   }
 
+  /** Where this session's Ask AI client talks to the running Inbox (`inboxAskBridgeBase`), with its token; null with no Inbox. */
+  askBridge(session: string): { baseUrl: string; token: string } | null {
+    const registry = readRegistry(this.dataDir);
+    return registry ? { baseUrl: `http://127.0.0.1:${registry.port}${inboxAskBridgeBase(session)}`, token: registry.token } : null;
+  }
+
   /** One bridge request for `session` (bearer token from the registry, re-read every time); null when the Inbox did not answer. */
   async bridge(path: string, session: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<{ status: number; text: string } | null> {
     const registry = readRegistry(this.dataDir);
@@ -538,6 +550,16 @@ export interface InboxWakeTarget {
    * poll repeats it. Null once the prompt is answered or the turn ends. Optional: a host without it never says so.
    */
   blocked?(): InboxBlockedKind | null;
+  /**
+   * Ask AI on a thread this session owns ("Live answers come from the running session" in inbox-messages.md): run
+   * the question client against the Inbox's ask bridge for this session (`baseUrl`, with the Inbox's `token`) and
+   * resolve when it stops. Called when a poll answer says a question waits (`ask_waits`) and no client of this wake
+   * runs. `signal` aborts when the wake is disposed, or when another process takes the session over (it polls now,
+   * and the next question goes to its client): a client still answering may finish that answer first, then lets go
+   * (status `gone`), as the Claude Code mod's does. Optional: a host without it never says `ask`
+   * (INBOX_ASK_POLL_FIELD), so the Inbox never routes a question to it.
+   */
+  ask?(bridge: { baseUrl: string; token: string; signal: AbortSignal }): Promise<void>;
 }
 
 /** A poll's `plugin` as Pi, Oh My Pi and OpenCode 2 send it. */
@@ -575,6 +597,10 @@ export class InboxWake {
   private backoffMs = 0;
   private idleTicks = 0;
   private readonly abort = new AbortController();
+  /** An Ask AI client of this wake runs (`startAsk`). */
+  private asking = false;
+  /** Aborted when this process stops holding the session while its Ask AI client runs. */
+  private askRelease: AbortController | null = null;
   /** Handed out by the Inbox and not yet settled here, in arrival order. */
   private readonly pending = new Map<string, InboxReplyCommand>();
   /** Send now could not go into the running turn: these wait for idle, as before. */
@@ -583,6 +609,8 @@ export class InboxWake {
   private readonly settled = new Set<string>();
   /** Delivered, not yet acknowledged to the Inbox. */
   private readonly unacked = new Set<string>();
+  /** For a reply not acknowledged yet: how many messages went in as its turn. */
+  private readonly wentTogether = new Map<string, number>();
   /** Names this wake in the session's lease. */
   private readonly instanceId = randomUUID();
   private readonly leaseFile: string;
@@ -664,6 +692,8 @@ export class InboxWake {
     const foreign = !!lease?.owner && lease.owner !== this.instanceId && Math.abs(now - lease.at) < INBOX_LEASE_STALE_MS;
     if (foreign && lease && lease.touchedAt >= this.touchedAt) {
       this.leader = false;
+      // Another process polls for the session now: the next question goes to its client.
+      this.askRelease?.abort();
       return false;
     }
     writeLease(this.leaseFile, { owner: this.instanceId, at: now, touchedAt: this.touchedAt });
@@ -783,6 +813,33 @@ export class InboxWake {
   }
 
   /**
+   * A question from Ask AI waits on this session: the host's client runs on the Inbox's ask bridge, one at a time.
+   * Only the lease holder polls, so only it gets here. Once the client stops, the next `ask_waits` starts another.
+   */
+  private startAsk(): void {
+    const ask = this.target.ask;
+    if (!ask || this.asking || this.disposed) return;
+    const bridge = this.connection.askBridge(this.sessionId);
+    if (!bridge) return;
+    this.asking = true;
+    const release = new AbortController();
+    this.askRelease = release;
+    let run: Promise<void>;
+    try {
+      run = ask.call(this.target, { ...bridge, signal: AbortSignal.any([this.abort.signal, release.signal]) });
+    } catch (error) {
+      run = Promise.reject(error);
+    }
+    void run
+      // Nothing to tell the person here: the thread shows the question unanswered, and the next `ask_waits` starts again.
+      .catch(() => undefined)
+      .finally(() => {
+        this.asking = false;
+        if (this.askRelease === release) this.askRelease = null;
+      });
+  }
+
+  /**
    * The replies and messages waiting for this session (waitMs 0: now). The
    * poll says where the session works and whether a turn runs
    * (`project_path`, `started_at`, `busy`, `idle_since`), as the Claude Code
@@ -825,7 +882,7 @@ export class InboxWake {
       {
         waitMs,
         ...(typeof projectPath === "string" && projectPath ? { project_path: projectPath } : {}),
-        // Where the host lives (a Rex pane's ids): a hint the Inbox checks against Rex before it shows anything.
+        // Where the host lives: a hint the Inbox checks against Rex or Herdr before it shows a pane or closes one.
         ...(place ? { [INBOX_PLACE_POLL_FIELD]: place } : {}),
         // The host's title for the session (additive): the To picker's name for it; empty clears it.
         ...(this.target.label ? { label: this.lastLabel } : {}),
@@ -837,15 +894,21 @@ export class InboxWake {
         // A prompt up in its terminal (blocked.ts): said again on every poll while it lasts.
         ...inboxBlockedField(this.blocked, this.blockedAt),
         [INBOX_STEER_POLLS_POLL_FIELD]: true,
+        // Its wakes' words carry the "rules changed" paragraph (inboxWakeText).
+        [INBOX_RULES_CHANGED_POLL_FIELD]: true,
         // Tags (approval "inbox-tag-agents"): this connection words a reply it was tagged in truthfully.
         [INBOX_TAGS_POLL_FIELD]: true,
         [INBOX_OFF_POLL_FIELD]: this.off,
         // What this process loaded (additive): the Inbox says when the session runs an older one.
         ...(plugin?.version ? { plugin } : {}),
+        // Ask AI: a question for this session can run here, and `ask_waits` will be read.
+        ...(this.target.ask ? { [INBOX_ASK_POLL_FIELD]: true } : {}),
       },
       signal,
     );
-    return response && response.status === 200 ? parseInboxBridgeCommands(response.text) : null;
+    if (!response || response.status !== 200) return null;
+    if (this.target.ask && parseInboxAskWaits(response.text)) this.startAsk();
+    return parseInboxBridgeCommands(response.text);
   }
 
   private async poll(): Promise<void> {
@@ -923,59 +986,116 @@ export class InboxWake {
     // Who holds it: the Inbox calls it stuck only once this process is gone (never while it may still deliver).
     writeQuietly(join(claim, "by"), this.instanceId);
     writeQuietly(join(claim, "pid"), String(process.pid));
-    if (steering) {
-      try {
-        await this.target.steer!(inboxWakeText(command), command);
-      } catch {
-        // It did not go into the running turn: give the claim back, and the
-        // reply reads as queued again and waits for idle, as before.
+    // The ones waiting after it in its thread go in with it, as one turn, each under its own claim.
+    const group = [command, ...(await this.claimTogether(inboxTogether(fresh, command, steering).slice(1)))];
+    const text = inboxWakeTogetherText(group);
+    const giveBack = () => {
+      for (const one of group) {
         try {
-          rmSync(claim, { recursive: true, force: true });
+          rmSync(claimDirOf(this.connection.dataDir, one.id, this.sessionId), { recursive: true, force: true });
         } catch {
           // A leftover claim: this instance cannot take it again; another process reports it.
         }
-        this.noSteer.add(command.id);
-        void this.connection.bridge(INBOX_BRIDGE_EVENT_PATH, this.sessionId, { type: "send_now_failed", id: command.id }).catch(() => null);
+      }
+    };
+    const entered = async () => {
+      // Every one is marked here before the Inbox is told of any: a quit in between leaves none to go in twice.
+      for (const one of group) {
+        writeQuietly(join(claimDirOf(this.connection.dataDir, one.id, this.sessionId), "delivered"), new Date().toISOString());
+        this.settle(one.id);
+        this.unacked.add(one.id);
+        if (group.length > 1) this.wentTogether.set(one.id, group.length);
+      }
+      for (const one of group) await this.acknowledge(one.id);
+    };
+    // Asking again took a moment: the session may have been switched, or the person's own turn may have started.
+    if (group.length > 1 && !steering && (await this.target.isBusy())) {
+      this.idleTicks = 0;
+      giveBack();
+      return;
+    }
+    if (this.disposed) {
+      giveBack();
+      return;
+    }
+    if (steering) {
+      try {
+        await this.target.steer!(text, command);
+      } catch {
+        // It did not go into the running turn: give the claim back, and the
+        // reply reads as queued again and waits for idle, as before.
+        giveBack();
+        for (const one of group) {
+          this.noSteer.add(one.id);
+          if (one === command || one.now) void this.connection.bridge(INBOX_BRIDGE_EVENT_PATH, this.sessionId, { type: "send_now_failed", id: one.id }).catch(() => null);
+        }
         return;
       }
-      writeQuietly(join(claim, "delivered"), new Date().toISOString());
-      this.settle(command.id);
-      this.unacked.add(command.id);
-      await this.acknowledge(command.id);
+      await entered();
       return;
     }
     try {
-      await this.target.deliver(inboxWakeText(command), command);
+      await this.target.deliver(text, command);
     } catch (error) {
       if (isInboxDeliverLater(error)) {
         // Lost for a reason that passes (the session closed with it queued): give the claim back, so the
         // reply waits, as after a failed Send now, and a later wake of this session delivers it.
-        try {
-          rmSync(claim, { recursive: true, force: true });
-        } catch {
-          // A leftover claim: another process reports it.
-        }
+        giveBack();
         return;
       }
-      this.settle(command.id);
-      writeQuietly(join(claim, "reported"), "1");
+      for (const one of group) {
+        this.settle(one.id);
+        writeQuietly(join(claimDirOf(this.connection.dataDir, one.id, this.sessionId), "reported"), "1");
+      }
       this.target.notify(
-        `A reply in the Plannotator Inbox (${command.subject ?? "a thread"}) could not be delivered to this session (${errorText(error)}). Read it in the Inbox: ${command.url}`,
+        `${group.length > 1 ? `${group.length} messages` : "A reply"} in the Plannotator Inbox (${command.subject ?? "a thread"}) could not be delivered to this session (${errorText(error)}). Read it in the Inbox: ${command.url}`,
       );
       return;
     }
-    writeQuietly(join(claim, "delivered"), new Date().toISOString());
-    this.settle(command.id);
-    this.unacked.add(command.id);
-    await this.acknowledge(command.id);
+    await entered();
+  }
+
+  /**
+   * Claim the messages that go in with the one just claimed. One the person took back, or the Inbox moved, since the
+   * list was read is given up again: a claim stops a Take back, so the list is asked once more after the claims.
+   */
+  private async claimTogether(commands: readonly InboxReplyCommand[]): Promise<InboxReplyCommand[]> {
+    const won: InboxReplyCommand[] = [];
+    for (const one of commands) {
+      if (this.settled.has(one.id) || existsSync(join(this.connection.dataDir, "inbox", "claims", one.id))) break;
+      const claim = claimDirOf(this.connection.dataDir, one.id, this.sessionId);
+      try {
+        mkdirSync(claim, { mode: 0o700 });
+      } catch {
+        // Another process took it. Never out of order: the ones after it wait.
+        break;
+      }
+      writeQuietly(join(claim, "by"), this.instanceId);
+      writeQuietly(join(claim, "pid"), String(process.pid));
+      won.push(one);
+    }
+    if (won.length === 0) return won;
+    // Not `0`: that asks to take what is listed, which holds it from Take back, and nothing more is taken here.
+    const still = new Map((await this.pendingNow(1))?.map((one) => [one.id, one]) ?? []);
+    const kept: InboxReplyCommand[] = [];
+    for (const one of won) {
+      const now = still.get(one.id);
+      if (now) kept.push(now);
+      else rmSync(claimDirOf(this.connection.dataDir, one.id, this.sessionId), { recursive: true, force: true });
+    }
+    return kept;
   }
 
   /** Tell the Inbox a reply was delivered (retried every tick until it answers). */
   private async acknowledge(id: string): Promise<void> {
-    const response = await this.connection.bridge(INBOX_BRIDGE_EVENT_PATH, this.sessionId, { type: "delivered", id });
+    const together = this.wentTogether.get(id);
+    const response = await this.connection.bridge(INBOX_BRIDGE_EVENT_PATH, this.sessionId, { type: "delivered", id, ...(together ? { [INBOX_TOGETHER_EVENT_FIELD]: together } : {}) });
     if (!response) return;
     // 200, or a refusal that will not change (the reply is gone or not ours): done.
-    if (response.status === 200 || (response.status >= 400 && response.status < 500 && response.status !== 401)) this.unacked.delete(id);
+    if (response.status === 200 || (response.status >= 400 && response.status < 500 && response.status !== 401)) {
+      this.unacked.delete(id);
+      this.wentTogether.delete(id);
+    }
     // Recorded: the Inbox hands it out again only once it sends it again (Try again removes its claim), and that may
     // come while the next poll is held, so no answer without it ever clears it. Its claim keeps it from going in twice.
     if (response.status === 200) this.settled.delete(id);

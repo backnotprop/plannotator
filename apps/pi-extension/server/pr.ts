@@ -4,6 +4,7 @@
  */
 
 import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import { refRunnerKill } from "../generated/ref-cards.ts";
 import { forgeCliSpawn } from "../generated/cli-lookup.ts";
 import { loadConfig, resolveForgejoToken } from "../generated/config.ts";
@@ -62,11 +63,14 @@ const nodeCommandRuntime: PRRuntime = {
 			const done = () => signal?.removeEventListener("abort", stop);
 			let stdout = "";
 			let stderr = "";
+			// A decoder per stream keeps a UTF-8 character split across two chunks whole.
+			const outText = new StringDecoder("utf8");
+			const errText = new StringDecoder("utf8");
 			proc.stdout?.on("data", (chunk: Buffer) => {
-				stdout += chunk.toString();
+				stdout += outText.write(chunk);
 			});
 			proc.stderr?.on("data", (chunk: Buffer) => {
-				stderr += chunk.toString();
+				stderr += errText.write(chunk);
 			});
 			proc.on("error", (error) => {
 				done();
@@ -74,7 +78,7 @@ const nodeCommandRuntime: PRRuntime = {
 			});
 			proc.on("close", (exitCode) => {
 				done();
-				resolve({ stdout, stderr, exitCode: exitCode ?? 1 });
+				resolve({ stdout: stdout + outText.end(), stderr: stderr + errText.end(), exitCode: exitCode ?? 1 });
 			});
 		});
 	},
@@ -88,15 +92,18 @@ const nodeCommandRuntime: PRRuntime = {
 			});
 			let stdout = "";
 			let stderr = "";
+			// A decoder per stream keeps a UTF-8 character split across two chunks whole.
+			const outText = new StringDecoder("utf8");
+			const errText = new StringDecoder("utf8");
 			proc.stdout?.on("data", (chunk: Buffer) => {
-				stdout += chunk.toString();
+				stdout += outText.write(chunk);
 			});
 			proc.stderr?.on("data", (chunk: Buffer) => {
-				stderr += chunk.toString();
+				stderr += errText.write(chunk);
 			});
 			proc.on("error", reject);
 			proc.on("close", (exitCode) => {
-				resolve({ stdout, stderr, exitCode: exitCode ?? 1 });
+				resolve({ stdout: stdout + outText.end(), stderr: stderr + errText.end(), exitCode: exitCode ?? 1 });
 			});
 			// A gh that exits before reading its input (signed out, a bad flag) closes the pipe: the write then fails
 			// with EPIPE. Unhandled, that error ends the process; its exit code and stderr are the real answer.

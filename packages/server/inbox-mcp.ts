@@ -73,14 +73,15 @@ import type { InboxSearchIndex } from "@plannotator/shared/inbox/search";
 import { isInsideFolder, type InboxProjectRoot } from "./inbox-project-root";
 import { registerInboxSnoozeTool, type InboxSnoozeMcpContext } from "./inbox-mcp-snooze";
 import { registerInboxRenameTool, type InboxRenameMcpContext } from "./inbox-mcp-rename";
-import { registerInboxAddRuleTool, type InboxAddRuleMcpContext } from "./inbox-dont-ask";
+import { registerInboxAddRuleTool, withRulesChanged, type InboxAddRuleMcpContext } from "./inbox-dont-ask";
 import { registerInboxHelpTool, type InboxHelpMcpContext } from "./inbox-mcp-help";
 import { farReplyRefusal, farThreadRead, farThreadWords, type InboxFarReadMcpContext } from "./inbox-mcp-far-read";
 import { assistantRelayTarget, relayForPerson, type InboxAssistantMcpContext } from "./inbox-assistant-relay";
 import { farThreadsFor, mergedThreadRows, type InboxFarFindMcpContext } from "./inbox-mcp-far-find";
 import { notePullFoundLater, pullsToLookUp, quietHint, type InboxKnownPulls } from "./inbox-mcp-hints";
 import { registerInboxScheduledTool, type InboxScheduledMcpContext } from "./inbox-mcp-scheduled";
-import type { ProjectHostOf } from "./inbox-thread-pulls";
+import type { InboxSpacesMcpContext } from "./inbox-mcp-spaces";
+import { forgejoUrl, type ProjectHostOf } from "./inbox-thread-pulls";
 import { applyAgentPriority, priorityLine, PRIORITY_FIELD } from "./inbox-mcp-priority";
 import { BRANCH_FIELD, branchReportOf, checkBranchSend, planBranchSend, type BranchSendPlan, type InboxBranchMcpContext } from "./inbox-mcp-branch";
 import { inboxBranchReportedLine, inboxBranchSameLine } from "@plannotator/core/inbox-branch-reports";
@@ -309,8 +310,10 @@ export const SEND_ROUTING_FIELDS = {
   agent_host: z.string().optional().describe("Your agent host, e.g. claude-code, codex, cursor."),
 };
 
-export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpContext, InboxAddRuleMcpContext, InboxScheduledMcpContext, InboxBranchMcpContext, InboxFarReadMcpContext, InboxFarFindMcpContext, InboxHelpMcpContext, InboxAssistantMcpContext {
+export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpContext, InboxAddRuleMcpContext, InboxScheduledMcpContext, InboxBranchMcpContext, InboxFarReadMcpContext, InboxFarFindMcpContext, InboxHelpMcpContext, InboxAssistantMcpContext, InboxSpacesMcpContext {
   store: InboxStore;
+  /** Sessions whose reads change nothing in the person's Inbox (the Inbox assistant's runs): no read marks, no "saw it", nothing settled. */
+  quietReaders?: () => ReadonlySet<string>;
   /** The base of the links agents are handed (inbox-agent-links.ts): the set address, else the tailnet's while it works, else `http://localhost:<port>/`. */
   baseUrl: () => string;
   /** The project for a path an agent named (realpath, git toplevel, a linked worktree folding into its main repository), created on first use. */
@@ -376,6 +379,11 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpCo
    * Absent: the send's last sentence does not depend on it.
    */
   t3WakeReaches?: (session: string) => Promise<boolean>;
+  /**
+   * Whether a send reaches the person by itself: an Inbox window is open, or the message (null: a reply held for
+   * another computer, which pushes from there) pushes to a paired phone. Absent: yes.
+   */
+  noticeReaches?: (messageId: string | null) => boolean;
   /**
    * Whether this session's bridge polls the Inbox now, so a Tidy for that host
    * reaches it by itself. Never a Codex or Qwen Code wake. Absent: never.
@@ -522,7 +530,7 @@ export async function senderWakes(context: Pick<InboxMcpContext, "sessionWakes">
 async function withTidy(context: InboxMcpContext, result: ToolResult, input: Record<string, unknown>, ctx: unknown): Promise<ToolResult> {
   const session = typeof input?.agent_session === "string" ? input.agent_session.trim() : "";
   if (!session || result.isError) return result;
-  const note = context.store.pendingReplies(session).find((m) => m.tidy?.wake);
+  const note = context.store.pendingTidyWake(session);
   if (!note) return result;
   const host = typeof input.agent_host === "string" ? input.agent_host : undefined;
   if (await senderWakes(context, ctx, { agent_host: host, agent_session: session })) return result;
@@ -555,9 +563,19 @@ export const INBOX_REPLY_ARRIVES_TEXT =
 /** One more for Codex and Qwen: the Inbox sends their wake once, and a lost one is not sent again, so the agent has to look. */
 export const INBOX_REPLY_LOOK_TEXT = "If it has not arrived when you next work, call read_thread with this thread_id.";
 
-/** The same place for a sender nothing wakes (an MCP client, OpenCode 1, an older connection, a session whose bridge does not poll): it reads the thread itself. */
+/**
+ * The same place for a sender nothing wakes (a chat app, an MCP client, OpenCode 1, an older connection, a session
+ * whose bridge does not poll): it tells a person in its chat, and reads the thread itself. The owner approved these
+ * words: change them only with the owner.
+ */
 export const INBOX_REPLY_READ_LATER_TEXT =
-  "The person's reply won't arrive in this session by itself: go on with your work and call read_thread with this thread_id later.";
+  "The person's reply won't arrive in this session by itself. If the person is in this chat, tell them in your reply now: that you put this in their Plannotator Inbox, this link, what you are waiting for, and to tell you here when they have answered. When they next write here, call read_thread with this thread_id before you answer. With no one in the chat, go on with your work and call read_thread with this thread_id later.";
+
+/**
+ * One more line for that sender when nothing tells the person either: no Inbox window is open and no paired phone
+ * takes a push (`noticeReaches`). The owner approved these words: change them only with the owner.
+ */
+export const INBOX_NO_NOTICE_TEXT = "No Inbox window is open on this computer, so the person gets no notice of this: in your reply, ask them to open the link.";
 
 /**
  * A T3 Code thread whose Claude runs the Claude Code mod, with no T3 sign-in that can send into it: the mod puts
@@ -590,11 +608,22 @@ export function antigravityHandsOver(ctx: unknown, wakes: boolean, input: { agen
 /**
  * What a send tool's result ends with, for this caller. `t3WhileRunning`: woken only while T3 keeps the session.
  * `antigravityHandover`: an Antigravity CLI conversation that would be woken once it hands its agent API over.
+ * `unnoticed`: nothing tells the person of the send (`noticeMissed`).
  */
-export function replyNextStepText(wakes: boolean, host: string | undefined, t3WhileRunning = false, antigravityHandover = false): string {
-  if (!wakes) return antigravityHandover ? INBOX_REPLY_ANTIGRAVITY_HANDOVER_TEXT : INBOX_REPLY_READ_LATER_TEXT;
+export function replyNextStepText(wakes: boolean, host: string | undefined, t3WhileRunning = false, antigravityHandover = false, unnoticed = false): string {
+  if (!wakes) return antigravityHandover ? INBOX_REPLY_ANTIGRAVITY_HANDOVER_TEXT : unnoticed ? `${INBOX_REPLY_READ_LATER_TEXT}\n${INBOX_NO_NOTICE_TEXT}` : INBOX_REPLY_READ_LATER_TEXT;
   if (t3WhileRunning) return INBOX_REPLY_T3_WHILE_RUNNING_TEXT;
   return INBOX_MCP_WAKING_HOSTS.includes(host?.trim() ?? "") ? `${INBOX_REPLY_ARRIVES_TEXT} ${INBOX_REPLY_LOOK_TEXT}` : INBOX_REPLY_ARRIVES_TEXT;
+}
+
+/** Whether nothing tells the person of this send (`messageId`; null: a reply held for another computer): `noticeReaches`. */
+export function noticeMissed(context: Pick<InboxMcpContext, "noticeReaches">, messageId: string | null): boolean {
+  return context.noticeReaches?.(messageId) === false;
+}
+
+/** `noticeReaches` as the Inbox wires it: an Inbox window is open, or this message pushes to a paired phone (`relay.pushes`). */
+export function inboxNoticeReaches(reach: { windows: number }, messageId: string | null, relay: { pushes(messageId: string): boolean } | null): boolean {
+  return reach.windows > 0 || (messageId !== null && relay?.pushes(messageId) === true);
 }
 
 /**
@@ -1403,7 +1432,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
     register(name, withMendedInput(name, config), async (input: Record<string, unknown>, ctx: unknown) =>
       offFor(context, name, input)
         ? { content: [{ type: "text", text: INBOX_OFF_TOOL_TEXT }], isError: true }
-        : withAntigravityLink(context.antigravityLinkNeeded, name, await withTidy(context, await handler(input, ctx), input, ctx), input, ctx, INBOX_REPLY_ANTIGRAVITY_HANDOVER_TEXT))) as unknown as typeof server.registerTool;
+        : withAntigravityLink(context.antigravityLinkNeeded, name, withRulesChanged(context, await withTidy(context, await handler(input, ctx), input, ctx), input), input, ctx, INBOX_REPLY_ANTIGRAVITY_HANDOVER_TEXT))) as unknown as typeof server.registerTool;
 
   const writingStyle = context.writingStyle?.() ?? "";
   server.registerTool(
@@ -1443,7 +1472,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
     async (input, ctx) =>
       guarded(async () => {
         // A thread on another computer: the send runs there, with every field, by that computer's rules (inbox-mcp-far-reply.ts).
-        const farSent = input.reply_to && !store.message(ownMessageId(store, input.reply_to)) && context.farReply ? await context.farReply(input, async () => replyNextStepText(await senderWakes(context, ctx, input), input.agent_host), callerWorkingFolder(ctx), context.noLocalReads ? (context.inlineImageFiles ?? []) : undefined) : null;
+        const farSent = input.reply_to && !store.message(ownMessageId(store, input.reply_to)) && context.farReply ? await context.farReply(input, async () => replyNextStepText(await senderWakes(context, ctx, input), input.agent_host, false, false, noticeMissed(context, null)), callerWorkingFolder(ctx), context.noLocalReads ? (context.inlineImageFiles ?? []) : undefined) : null;
         if (farSent) {
           // The long-message note (long-message.ts), when that computer's answer has not given it already.
           const farLong = farSent.structured.long_message !== true && farSent.structured.replayed !== true && isLongInboxMessage(input.body);
@@ -1462,7 +1491,9 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           checkStepsInput(withSteps, stepsAgent(input));
         }
         // PRs that do not read are refused before anything is sent, so a message never lands without them.
-        let pullRefs = input.pulls ? checkPullRefs(input.pulls, "pulls") : [];
+        // A Forgejo link reads only once its project's host is looked up: such a list is checked with the project (below).
+        const pullsLater = Array.isArray(input.pulls) && input.pulls.some(forgejoUrl);
+        let pullRefs = input.pulls && !pullsLater ? checkPullRefs(input.pulls, "pulls") : [];
         const branchInput = (input as { branch?: unknown }).branch;
         const branchField = branchInput === undefined ? null : checkBranchSend(context, branchInput);
         let project = await sendProject(context, input);
@@ -1478,7 +1509,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           }
           project = branchPlan.project;
         }
-        if (pullRefs.length > 0) pullRefs = await checkProjectPullRefs(context, input.pulls, "pulls", project.id);
+        if (pullRefs.length > 0 || pullsLater) pullRefs = await checkProjectPullRefs(context, input.pulls, "pulls", project.id);
         const wakes = await senderWakes(context, ctx, input);
         const { steps: _steps, pulls: _pulls, branch: _branch, ...message } = input as typeof input & { steps?: unknown; branch?: unknown };
         // A report goes in its branch's thread, or (detached) starts its own: the agent's reply_to and thread then go.
@@ -1604,7 +1635,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         }
         return ok(
           // The link ends its line: a terminal links up to the next space, so a `).` after it would be part of the link.
-          `${sent.replayed ? "Already sent" : "Sent"} to the Plannotator Inbox${asked}, thread ${sent.structured.thread_id}: ${sent.structured.url}\n${`${branchLine}${stepsLine}${pullsLine}${priorityLine(sent.priority)}${namingLine(sent.naming)} ${replyNextStepText(wakes, input.agent_host, await t3WokenOnlyWhileRunning(context, wakes, input), antigravityHandsOver(ctx, wakes, input, context.antigravityLinkNeeded))}`.trimStart()}${hints.join("")}`,
+          `${sent.replayed ? "Already sent" : "Sent"} to the Plannotator Inbox${asked}, thread ${sent.structured.thread_id}: ${sent.structured.url}\n${`${branchLine}${stepsLine}${pullsLine}${priorityLine(sent.priority)}${namingLine(sent.naming)} ${replyNextStepText(wakes, input.agent_host, await t3WokenOnlyWhileRunning(context, wakes, input), antigravityHandsOver(ctx, wakes, input, context.antigravityLinkNeeded), noticeMissed(context, String(sent.structured.message_id)))}`.trimStart()}${hints.join("")}`,
           stale ? { ...sent.structured, not_read_since: lastContactOf(stale) } : sent.structured,
         );
       }),
@@ -1652,7 +1683,9 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           // A session the person only tagged here reads as a guest: what the owner still waits for stays queued.
           // So does a script that names no session. A raw MCP client's read that names none settles only the
           // replies to messages sent without a session; any read settles only what is owed to its reader.
-          const guest = store.isTaggedGuest(threadId, reader) || (reader === null && callerPeeks(ctx));
+          // The Inbox assistant's run reads quieter still: nothing of the person's Inbox moves at all.
+          const quiet = reader !== null && context.quietReaders?.().has(reader) === true;
+          const guest = quiet || store.isTaggedGuest(threadId, reader) || (reader === null && callerPeeks(ctx));
           if (input.format === "full") {
             // Only what this reader is owed: a reply to another session waits for that one (markAgentChecked).
             if (!guest) store.markAgentChecked(threadId, undefined, undefined, reader);
@@ -1661,12 +1694,12 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
             // The person's 👍 (settled acks) are read now too: the window says the agent saw it.
             if (!guest) store.markAcksSeen(threadId);
             // What this session was owed here and no wake is left to settle.
-            if (reader) store.recordOwnRead(threadId, reader);
+            if (reader && !quiet) store.recordOwnRead(threadId, reader);
             // This session has read the thread now (send_message's "not read since" line).
-            noteSessionRead(store, reader, threadId, clock());
+            if (!quiet) noteSessionRead(store, reader, threadId, clock());
             // The full records, as before the window (tests, scripts, a jq over the result).
             const records = store.agentThread(threadId, reader)!;
-            store.recordAgentRead([...records.messages.map((m) => m.id), ...repliesOfShownAnswers(store, records)], reader);
+            if (!quiet) store.recordAgentRead([...records.messages.map((m) => m.id), ...repliesOfShownAnswers(store, records)], reader);
             // What was on screen, and where the person wrote it, read the same here as in the transcript: the line, not its parts.
             // A paired cloud agent: without a person's pictures read from this disk (inbox-agent-files.ts).
             // The person's assistant's passed-on words carry the windowed read's author, never counted as the person's.
@@ -1686,11 +1719,13 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
             store.settleReadPast(threadId, reader, shown);
             store.markAcksSeen(threadId, shown);
           }
-          // What this session was owed in the messages it was shown, and no wake is left to settle.
-          if (reader) store.recordOwnRead(threadId, reader, shown, readThrough);
-          // And each reply whose sent answers it showed, though that reply was not shown (inbox-mcp-read-answers.ts).
-          store.recordAgentRead([...shown, ...repliesOfWindowAnswers(store, result)], reader);
-          noteSessionRead(store, reader, threadId, clock());
+          if (!quiet) {
+            // What this session was owed in the messages it was shown, and no wake is left to settle.
+            if (reader) store.recordOwnRead(threadId, reader, shown, readThrough);
+            // And each reply whose sent answers it showed, though that reply was not shown (inbox-mcp-read-answers.ts).
+            store.recordAgentRead([...shown, ...repliesOfWindowAnswers(store, result)], reader);
+            noteSessionRead(store, reader, threadId, clock());
+          }
           // The thread's steps (approval "inbox-thread-steps"), the reader's own first: only while the person has steps on.
           const steps = context.stepsOn?.() ? threadStepsText(store, threadId, reader, context.sessionName) : [];
           const lists = steps.length > 0 ? { steps: store.threadSteps(threadId).map(({ agent, steps: list, updated_at }) => ({ agent, steps: list, updated_at })) } : {};
@@ -1748,7 +1783,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           return { ...agentThreadRow(store, row, session), ...(found?.every ? { project: row.project.name } : {}), ...(tagged.has(row.thread_id) ? { tagged_you: true as const } : {}), ...(steps ? { steps } : {}) };
         });
         // The session saw these subjects (the check INBOX_REPLY_TO_CHECK asks for), unless a connection read them for it.
-        if (!peek) for (const row of local) noteSessionRead(store, session, row.thread_id, clock());
+        if (!peek && !(session !== null && context.quietReaders?.().has(session))) for (const row of local) noteSessionRead(store, session, row.thread_id, clock());
         const rows = farList ? mergedThreadRows(local, (row) => owed.has(row.thread_id), farList.rows.map(({ project: where, ...row }) => (found?.every || where.toLowerCase() !== (project?.name ?? "").toLowerCase() ? { ...row, project: where } : row)), limit) : local;
         const head = `${total} thread${total === 1 ? "" : "s"}${project ? ` in ${project.name}` : ""}${total > limit ? `, showing ${limit}` : ""}.`;
         const farLines = farList?.lines.length ? `\n${farList.lines.join("\n")}` : "";
@@ -1822,6 +1857,8 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
   if (context.stepsOn?.()) registerInboxStepsTool(server, context);
   // Routines: packages/server/inbox-mcp-scheduled.ts. Served only while the person has them on.
   if (context.scheduledOn?.()) registerInboxScheduledTool(server, context);
+  // Local spaces (inbox-spaces.md): packages/server/inbox-mcp-spaces.ts. Served only while the experimental switch `spaces` is on.
+  if (context.spacesOn?.()) (require("./inbox-mcp-spaces") as typeof import("./inbox-mcp-spaces")).registerInboxSpaceTools(server, context);
   // The guide `plannotator inbox --help` prints, for an agent with MCP alone: packages/server/inbox-mcp-help.ts.
   registerInboxHelpTool(server, context);
 

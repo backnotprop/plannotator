@@ -16,7 +16,7 @@ import { storage } from '@plannotator/ui/utils/storage';
 export const LIST_GROUPS_COOKIE = 'plannotator-inbox-list-groups';
 
 // Tagged you (drawn only from a Spaces server) folds like any group and starts open.
-const GROUPS: readonly InboxListGroupId[] = inboxEverySection(['priority', 'stopped', 'holding', 'waiting', 'tagged', 'new', 'sent', 'quiet', 'snoozed', 'done']);
+const GROUPS: readonly InboxListGroupId[] = inboxEverySection(['priority', 'stopped', 'holding', 'waiting', 'tagged', 'new', 'sent', 'quiet', 'snoozed', 'done', 'landed']);
 const CLOSED_BY_DEFAULT: ReadonlySet<InboxListGroupId> = new Set(['quiet', 'snoozed', 'done']);
 const PAGE_LOADED = Date.now();
 

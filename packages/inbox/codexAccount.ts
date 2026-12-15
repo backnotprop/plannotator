@@ -1,10 +1,15 @@
 /**
  * Settings → Agents' Codex account line (read-only, from `GET /api/inbox/codex/account`): what the row says. The
- * limits read as the Accounts page writes them ("5h 21% · week 40%": used, not left), and a limit at 90% or more
+ * limits read as the Accounts page writes them ("5h 21% used · week 40% used": used, not left), and a limit at 90% used or more
  * adds when it resets. No row while Codex is not found or its account could not be read.
  */
-import type { InboxCodexAccount, InboxCodexLimit } from '@plannotator/core/inbox-types';
+import type { InboxCodexAccount, InboxCodexLimit, InboxOpenCodeLimit, InboxOpenCodeUsage } from '@plannotator/core/inbox-types';
 import { clockTime, monthDay, weekdayName } from '@plannotator/core/inbox-format';
+import { get } from './api';
+import { inboxUrl } from './inboxUrl';
+
+/** Settings → Agents' OpenCode usage line: read from OpenCode on this computer (`GET /api/inbox/opencode/usage`), never polled. */
+export const readOpenCodeUsage = () => get<{ usage: InboxOpenCodeUsage }>(inboxUrl('/opencode/usage'));
 
 /** At this much used, the line says when the limit resets (the Accounts page's amber point). */
 export const CODEX_LIMIT_NEAR = 90;
@@ -44,11 +49,32 @@ export function codexAccountLine(account: InboxCodexAccount | null, now = new Da
   if (account.kind === 'api_key') return { value: 'API key', limits: null, signIn: false };
   if (account.kind === 'other') return { value: 'Signed in', limits: null, signIn: false };
   const limits = account.limits ?? [];
-  const parts = limits.map((limit, i) => `${codexLimitLabel(limit, i)} ${limit.used_percent}%`);
+  const parts = limits.map((limit, i) => `${codexLimitLabel(limit, i)} ${limit.used_percent}% used`);
   const near = limits.map((limit, i) => ({ limit, i })).filter(({ limit }) => limit.used_percent >= CODEX_LIMIT_NEAR);
   for (const { limit, i } of near) {
     const resets = codexResetText(limit.resets_at, now);
     if (resets) parts.push(`${codexLimitLabel(limit, i)} resets ${resets}`);
   }
   return { value: account.plan ?? 'ChatGPT', limits: parts.length > 0 ? parts.join(' · ') : null, signIn: false };
+}
+
+/** OpenCode Go's windows as the Accounts page names them. */
+const OPENCODE_WINDOW: Record<InboxOpenCodeLimit['window'], string> = { '5h': '5h', week: 'week', month: 'month' };
+
+/**
+ * Settings → Agents' OpenCode usage line (`GET /api/inbox/opencode/usage`): "OpenCode Go" and its windows used, like
+ * Codex's ("5h 8% used · week 30% used · month 41% used"), a window Go refuses now or at 90% used or more adding when it resets. A
+ * Console login without Go says so. No row when OpenCode has no Console login (it may use other providers), is not
+ * found, or could not be read.
+ */
+export function openCodeUsageLine(usage: InboxOpenCodeUsage | null, now = new Date()): { value: string; limits: string | null } | null {
+  if (!usage || usage.state !== 'signed_in') return null;
+  if (!usage.go) return { value: 'OpenCode Console', limits: 'No Go plan' };
+  const parts = usage.limits.map((limit) => `${OPENCODE_WINDOW[limit.window]} ${limit.used_percent}% used`);
+  for (const limit of usage.limits) {
+    if (!limit.limited && limit.used_percent < CODEX_LIMIT_NEAR) continue;
+    const resets = codexResetText(limit.resets_at, now);
+    if (resets) parts.push(`${OPENCODE_WINDOW[limit.window]} resets ${resets}`);
+  }
+  return { value: 'OpenCode Go', limits: parts.length > 0 ? parts.join(' · ') : null };
 }

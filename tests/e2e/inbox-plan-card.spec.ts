@@ -160,7 +160,7 @@ test('a plan card: comment on a step, Send back, version 2, Start, and the check
     // Start: the agent reads go-ahead and the checklist; the checklist holds the steps; the row says what was done.
     await two.locator('[data-plan-start]').click();
     const go = await claude.nextReply(v1.thread_id, 20, v2.message_id);
-    expect(go.body as string).toBe(`The person started your plan (message ${v2.message_id}, version 2): go ahead. Its 3 steps are now this thread's checklist: update them as you work.`);
+    expect(go.body as string).toBe(`The person approved your plan (message ${v2.message_id}, version 2): start now. Its 3 steps are now this thread's checklist: update them as you work.`);
     await expect(two.locator('[data-plan-status]')).toHaveText(/^Started \d{1,2}:\d{2}/);
     await page.locator('[data-steps-button]').click();
     const panel = page.locator('[data-steps-panel]');

@@ -102,6 +102,7 @@ let enabled = true;
 /** What a click on a notice does to the route. */
 let onOpenThread: (threadId: string) => void = () => {};
 let onOpenList: () => void = () => {};
+let failedTurns = 0;
 
 function Probe({ index }: { index: number }) {
   tabs[index] = useInboxNotifications({
@@ -119,6 +120,7 @@ function Probe({ index }: { index: number }) {
     },
     otherTabInFront: () => otherTabInFront,
     threadOnScreen: (threadId) => threadId === onScreen,
+    onFailedTurn: () => failedTurns++,
   });
   return null;
 }
@@ -227,6 +229,7 @@ describe.if(hasDom)('useInboxNotifications', () => {
     enabled = true;
     onOpenThread = () => {};
     onOpenList = () => {};
+    failedTurns = 0;
     tabs.length = 0;
     window.localStorage.clear();
     installStubs();
@@ -719,6 +722,18 @@ describe.if(hasDom)('useInboxNotifications', () => {
       onScreen = 'old';
       await batch([failedNote('n4', agents[2]!)], list([{ id: 'old', section: 'new' }]));
       expect(raised).toHaveLength(1);
+    });
+
+    test('the accounts read again once per failed turn, a limit or not, whether or not it notifies', async () => {
+      onScreen = 'old';
+      enabled = false;
+      act(() => root!.render(<Probe index={0} />));
+      await batch([failedNote('n1', agents[0]!), failedNote('n1', agents[0]!, false), failedNote('n1', agents[0]!)], list([{ id: 'old', section: 'new' }]));
+      await batch([message('plain', 'old', { body: "Claude Code's turn ended with an error: 429" })], list([{ id: 'old', section: 'new' }]));
+      expect(raised).toHaveLength(0);
+      expect(failedTurns).toBe(1);
+      await batch([failedNote('n2', agents[1]!)], list([{ id: 'old', section: 'new' }]));
+      expect(failedTurns).toBe(2);
     });
   });
 });

@@ -389,3 +389,28 @@ describe("a T3 whose CLI has no --option", () => {
     expect(t.background).toEqual([]);
   });
 });
+
+describe("settling a finished thread (a coordinator's `close`)", () => {
+  test("T3 is asked to settle that thread, never to archive it, under a token of two scopes revoked at once", async () => {
+    const t = t3LaunchSetup(cleanup, { used: USED, capabilities: CAPABILITIES });
+    const root = await t.send("Tighten the checkout copy.");
+    const thread = await until("the thread", () => t.store.message(root.id)!.launch!.session_ref);
+    t.mcp.threads.push(thread);
+    expect(await t.launch.t3Thread.settle(thread)).toBe("settled");
+    expect(t.mcp.organized).toEqual([{ threadId: thread, action: "settle" }]);
+    const [issued] = t.t3!.issued();
+    expect(issued!.scope).toBe("orchestration:read orchestration:operate");
+    await until("the token revoked", () => t.t3!.revoked().includes(issued!.sessionId));
+  });
+
+  test("T3's refusal, and T3 not open: never read as settled", async () => {
+    const t = t3LaunchSetup(cleanup, { used: USED, capabilities: CAPABILITIES });
+    const root = await t.send("Tighten the checkout copy.");
+    const thread = await until("the thread", () => t.store.message(root.id)!.launch!.session_ref);
+    t.mcp.threads.push(thread);
+    t.mcp.state.deny = { code: "capability_denied", message: "read-only" };
+    expect(await t.launch.t3Thread.settle(thread)).toBe("refused");
+    t.t3!.setState("down");
+    expect(await t.launch.t3Thread.settle(thread)).toBe("no_answer");
+  });
+});

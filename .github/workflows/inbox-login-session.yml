@@ -6,20 +6,8 @@ name: Inbox login session
 # whole release dry run.
 
 on:
-  # The heavy run (heavy.yml) calls it, with every other heavy suite.
+  # The heavy run (heavy.yml) calls it: main every 3 hours, by hand, before a release.
   workflow_call:
-  pull_request:
-    branches:
-      - main
-    paths:
-      - 'packages/server/inbox-launchd.ts'
-      - 'packages/server/inbox-scheduled-login.ts'
-      - 'packages/server/inbox-login-owner.ts'
-      - 'packages/server/inbox-login-item-path.ts'
-      - 'apps/hook/server/inbox-command.ts'
-      - 'scripts/smoke-inbox-login-session.sh'
-      - 'scripts/smoke-inbox-login-session-plist.ts'
-      - '.github/workflows/inbox-login-session.yml'
   workflow_dispatch:
 
 permissions:

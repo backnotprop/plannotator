@@ -196,14 +196,13 @@
   .pn-inbox .ib-rrow[data-phone] :is(.ib-rclip, .ib-ricon, .ib-vmic:not([data-state="live"])) { background: var(--ib-fill); }
   .pn-inbox .ib-rrow[data-phone] :is(.ib-rclip, .ib-ricon, .ib-vmic)::after { content: ''; position: absolute; inset: -4px; border-radius: 999px; }
   .pn-inbox .ib-rrow[data-phone] :is(.ib-rclip, .ib-ricon, .ib-vmic):active { transform: scale(0.96); }
-  /* Send: the round arrow. The word stays as its name; while it sends, the spinner takes the arrow's place. No border
+  /* Send: the round arrow. The word stays as its name; while it sends the arrow stays, dimmed, and the message says "Sending…". No border
      (it was the fill's own colour), so the 44 px press area is measured from the 36 px the eye sees. */
   .pn-inbox .ib-pfoot .ib-rrow[data-phone] .ib-rsend { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 36px; height: 36px; padding: 0; margin: 0; border: 0; border-radius: 999px; transition: background-color 120ms ease-out, opacity 120ms ease-out, transform 120ms ease-out; }
   .pn-inbox .ib-rrow[data-phone] .ib-rsend::after { content: ''; position: absolute; inset: -4px; border-radius: 999px; }
   .pn-inbox .ib-rrow[data-phone] .ib-rsend:active:not(:disabled) { transform: scale(0.96); }
   .pn-inbox .ib-rrow[data-phone] .ib-rsend .ib-rsend-w { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .pn-inbox .ib-rrow[data-phone] .ib-rsend-i { flex: none; stroke-width: 2.2; }
-  .pn-inbox .ib-rrow[data-phone] .ib-rsend:has(> .ib-spin) > .ib-rsend-i { visibility: hidden; }
 
   /* ---------- New message: the same card ---------- */
   /* The sheet covers the whole layout viewport and its own padding ends it at the keyboard's top (`--ib-kbd-inset`,
@@ -228,7 +227,8 @@
   :root.dark dialog.ib-cp[data-phone] .ib-cp-pcard, .dark dialog.ib-cp[data-phone] .ib-cp-pcard { background: color-mix(in oklch, var(--card) 94%, var(--foreground)); box-shadow: 0 10px 28px -14px rgb(0 0 0 / 0.6); }
   dialog.ib-cp[data-phone] .ib-cp-pcard .ib-cp-body, :root[data-ib-keyboard] dialog.ib-cp[data-phone] .ib-cp-pcard .ib-cp-body { padding: 16px 18px 6px; border-radius: 27px 27px 0 0; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot { position: relative; flex-wrap: nowrap; gap: 8px; min-height: 0; padding: 8px 10px 10px; border-top: 0; }
-  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot > .ib-sp { flex: 1 1 0; min-width: 0; }
+  /* When the spacer shrinks away, leave one 8px gap between To and the next control. */
+  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot > .ib-sp { flex: 1 1 0; min-width: 0; margin-inline-start: -8px; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-dtfoot { display: flex; align-items: center; gap: 8px; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot :is(.ib-cp-clip, .ib-vmic) { position: relative; width: 36px; height: 36px; border-radius: 999px; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot :is(.ib-cp-clip, .ib-vmic:not([data-state="live"])) { background: var(--ib-fill); }

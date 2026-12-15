@@ -264,6 +264,97 @@ describe.if(hasDom)('durable review progress binding', () => {
     expect(posts).toBe(1);
   });
 
+  // #4863: browsers cap the bodies of all keepalive requests in flight from a
+  // page at 64 KiB together; Chromium refuses a request past it before sending.
+  describe('the keepalive body cap', () => {
+    const CAP = 64 * 1024;
+    const bytesOf = (body: unknown) => new TextEncoder().encode(String(body)).byteLength;
+    const hex = (i: number) => i.toString(16).padStart(64, '0');
+
+    /** A fetch that behaves like the browser and a server that records what
+     * it saved. `fail` makes the nth POST answer 500. */
+    function browser(paths: string[], fail?: (n: number) => boolean) {
+      originalFetch = globalThis.fetch;
+      const saved = new Map<string, boolean>();
+      const state = { saved, refused: 0, inFlight: 0, posts: [] as Array<{ keepalive: boolean; bytes: number }> };
+      globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+        if (init?.method !== 'POST') {
+          return Response.json({ ...payload(), fingerprints: Object.fromEntries(paths.map((p, i) => [p, hex(i)])) });
+        }
+        const keepalive = init.keepalive === true;
+        const bytes = bytesOf(init.body);
+        const counted = keepalive ? bytes : 0;
+        if (state.inFlight + counted > CAP) {
+          state.refused++;
+          throw new TypeError('Failed to fetch');
+        }
+        state.inFlight += counted;
+        try {
+          state.posts.push({ keepalive, bytes });
+          if (fail?.(state.posts.length)) return new Response('{}', { status: 500 });
+          for (const change of JSON.parse(String(init.body)).changes) saved.set(change.path, change.viewed);
+          return Response.json({ ok: true });
+        } finally {
+          state.inFlight -= counted;
+        }
+      }) as typeof fetch;
+      return state;
+    }
+
+    const settle = () => act(async () => {
+      for (let i = 0; i < 20; i++) await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    const filePaths = (count: number) => Array.from({ length: count }, (_, i) => `packages/review-editor/components/file-${i}.tsx`);
+
+    for (const count of [600, 1500]) {
+      test(`marking ${count} files viewed while the page is open saves every mark`, async () => {
+        const paths = filePaths(count);
+        const state = browser(paths);
+        await render('one');
+        await act(async () => { api.persistViewed(paths, true); await api.flush(); });
+        expect(state.refused).toBe(0);
+        expect(state.saved.size).toBe(count);
+        expect([...state.saved.values()].every(Boolean)).toBe(true);
+      });
+    }
+
+    test('a small save still survives a tab close (keepalive); a large one is not refused', async () => {
+      const paths = filePaths(1500);
+      const state = browser(paths);
+      await render('one');
+      await act(async () => { api.persistViewed([paths[0]], true); await api.flush(); });
+      expect(state.posts).toEqual([{ keepalive: true, bytes: expect.any(Number) }]);
+      await act(async () => { api.persistViewed(paths, false); await api.flush(); });
+      expect(state.refused).toBe(0);
+      expect(state.posts.slice(1).map(post => post.keepalive)).toEqual([false, false]);
+      expect([...state.saved.values()].some(Boolean)).toBe(false);
+    });
+
+    test('a long non-ASCII path is counted in bytes, not characters', async () => {
+      // 3 bytes per character: this body is under 32K characters but well
+      // over the 64 KiB the cap counts in bytes.
+      const paths = Array.from({ length: 75 }, (_, i) => `${'评审进度'.repeat(75)}-${i}.md`);
+      const state = browser(paths);
+      await render('one');
+      await act(async () => { api.persistViewed(paths, true); await api.flush(); });
+      expect(state.refused).toBe(0);
+      expect(state.saved.size).toBe(75);
+    });
+
+    test('a chunk that fails is retried and no mark is lost', async () => {
+      const paths = filePaths(1500);
+      // The first POST fails once; the retry before leaving must save it.
+      const state = browser(paths, n => n === 1);
+      await render('one');
+      await act(async () => { api.persistViewed(paths, true); });
+      await settle();
+      expect(state.saved.size).toBeLessThan(1500);
+      await act(async () => { await api.flush(); });
+      expect(state.refused).toBe(0);
+      expect(state.saved.size).toBe(1500);
+    });
+  });
+
   test('a failure after a later success warns again', async () => {
     originalFetch = globalThis.fetch;
     const { toast } = await import('sonner');

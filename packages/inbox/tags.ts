@@ -11,8 +11,9 @@
  * "Claude Code (plannotator)" in another one, and a number after those when
  * two would still read the same.
  */
+import { formerAgents, isSwitchNote } from './thread/switchNotes';
 import { isInboxPermissionSession } from '@plannotator/core/inbox-permission';
-import { INBOX_ANTIGRAVITY_HOST, inboxActiveHandoff, inboxRemovedNow, type InboxMessageWire, type InboxParticipant, type InboxTag, type InboxThread } from '@plannotator/core/inbox-types';
+import { INBOX_ANTIGRAVITY_HOST, inboxActiveHandoff, inboxHandoffOwner, inboxRemovedNow, type InboxMessageWire, type InboxParticipant, type InboxTag, type InboxThread } from '@plannotator/core/inbox-types';
 import { sanitizeMentionLabel, type MentionPerson } from '@plannotator/ui/utils/mentions';
 import { agentName, namesList } from '@plannotator/ui/components/inbox-thread/reply';
 import type { TagMode, TaggableModel, TaggableSession } from './api';
@@ -244,12 +245,27 @@ export function effectiveTagMode(tagged: readonly TagOption[], chosen: TagMode):
  * Its `to` owns the thread now. Null: no hand-off. The rule is core's (inbox-words-target.ts), shared with Grid's Nudge.
  */
 export function activeHandoff(thread: InboxThread): InboxMessageWire | null {
-  return inboxActiveHandoff(thread.messages);
+  const held = inboxActiveHandoff(thread.messages);
+  // A coordinator given to another agent reads as that agent's chat, not as a thread handed on (thread/switchNotes.ts).
+  return held && isSwitchNote(held) ? null : held;
 }
 
 /** The name a hand-off's new owner reads by: the label the person picked, else its agent's name. */
 export function handoffName(message: InboxMessageWire): string {
   return message.handoff?.label || agentName(message.to?.host ?? null);
+}
+
+/**
+ * Where the words in the reply box go when a hand-off decides it: the mode a Send uses now, the agent it hands the thread
+ * to (`handingTo`), the hand-off the thread is already under (`handedOff`), and the name of whichever applies, else null
+ * (the reply goes to the agent that asked).
+ */
+export function replyHandoff(thread: InboxThread, taggedIds: readonly string[], options: readonly TagOption[], mode: TagMode) {
+  const tagged = taggedIds.flatMap((id) => options.filter((o) => o.id === id));
+  const sendMode = effectiveTagMode(tagged, mode);
+  const handingTo = sendMode === 'handoff' ? (tagged.find((o) => !o.owner) ?? null) : null;
+  const handedOff = activeHandoff(thread);
+  return { sendMode, handingTo, handedOff, replyName: handingTo ? handingTo.label : handedOff ? handoffName(handedOff) : null };
 }
 
 /** What one heads-up under the field says (the approved words). */
@@ -354,12 +370,15 @@ export function messageTags(message: InboxMessageWire): InboxTag[] {
 export function threadParticipants(thread: InboxThread, everyone = false): InboxParticipant[] {
   const out: InboxParticipant[] = [];
   const removed = everyone ? new Map() : inboxRemovedNow(thread.messages);
+  // A coordinator's chat given to another agent: the one it was taken from is not in it any more (thread/switchNotes.ts).
+  const former = everyone ? new Set<string>() : formerAgents(thread.messages);
   const add = (host: string | null, session: string | null | undefined, name?: string | null) => {
-    if (!session || isInboxPermissionSession(session) || removed.has(session) || out.some((p) => p.session === session)) return;
+    if (!session || isInboxPermissionSession(session) || removed.has(session) || former.has(session) || out.some((p) => p.session === session)) return;
     out.push({ host, session, ...(name ? { name } : {}) });
   };
   for (const message of thread.messages) {
     if (message.author.kind === 'agent') add(message.author.host ?? null, message.author.session, message.author.name);
+    else if (isSwitchNote(message)) { const to = inboxHandoffOwner(message); add(to?.host ?? null, to?.session); }
     else if (message.started_by_person && message.to) add(message.to.host, message.to.session);
     for (const tag of messageTags(message)) add(tag.host, tag.session, tag.name);
   }

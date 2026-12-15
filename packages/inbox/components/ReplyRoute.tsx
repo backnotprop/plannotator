@@ -412,12 +412,12 @@ export function redirectedName(to: { host: string; session: string }, asked: Inb
 export const isRedirected = (message: InboxMessageWire): boolean => message.author.kind === 'person' && !!message.to && !!message.reply_to;
 
 
-/** "Esc goes back": the keycap from the registry, the note gone with it when hints are off. */
-function EscNote() {
-  if (!useShortcutHintShown({ scope: inboxAppShortcuts, action: 'leavePage' })) return null;
+/** "Esc goes back": guidance, not a button's keycap, so it shows with Show keys on buttons off (not on a phone). */
+export function EscNote() {
+  if (!useShortcutHintShown({ scope: inboxAppShortcuts, action: 'leavePage' }, true)) return null;
   return (
-    <span className="ib-esc">
-      <ShortcutHint scope={inboxAppShortcuts} action="leavePage" className="" /> goes back
+    <span className="ib-esc" data-esc-note="">
+      <ShortcutHint scope={inboxAppShortcuts} action="leavePage" className="" listing /> goes back
     </span>
   );
 }

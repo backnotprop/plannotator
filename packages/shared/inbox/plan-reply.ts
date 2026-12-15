@@ -11,6 +11,7 @@ import {
   INBOX_PLAN_OUTCOMES,
   INBOX_PLAN_REFUSALS,
   inboxPlanChecklistLine,
+  inboxPlanDecisionChanges,
   inboxPlanReplyLead,
   inboxPlanStates,
   parseInboxPlanBlock,
@@ -78,9 +79,12 @@ export function planPlanReply(input: {
   if (!state || state.state === "started" || state.state === "sent_back") throw new InboxError("plan_settled", INBOX_PLAN_REFUSALS.settled, { field: "plan" });
   if (state.state === "superseded") throw new InboxError("plan_superseded", INBOX_PLAN_REFUSALS.superseded, { field: "plan" });
   const kind = outcome as InboxPlanOutcome;
+  // The key decisions the person switched: each one of this plan's, to a choice it turned down (inbox-plan-decisions.ts).
+  const changes = inboxPlanDecisionChanges(plan.decisions, (raw as { decisions?: unknown }).decisions);
+  if (!changes) throw new InboxError("validation_error", INBOX_PLAN_REFUSALS.decisions, { field: "plan" });
   // The count the card's button showed: comments on the plan's message and its files, never another message's riding along.
   const comments = input.carried.filter((r) => !r.guide && r.message_id === message.id && (!!r.message || r.attachment_id !== "")).length;
-  if (kind === "send_back" && comments === 0 && !input.carriesWords) throw new InboxError("validation_error", INBOX_PLAN_REFUSALS.nothing, { field: "plan" });
+  if (kind === "send_back" && comments === 0 && changes.length === 0 && !input.carriesWords) throw new InboxError("validation_error", INBOX_PLAN_REFUSALS.nothing, { field: "plan" });
   const starts = kind !== "send_back";
   const lines = planChecklistSteps(plan.steps.map((s) => s.title));
   // Start sent to another session (the person picked it, the plan's author ended): that session carries the plan out,
@@ -99,7 +103,8 @@ export function planPlanReply(input: {
     version: state.version,
     comments,
     ...(starts ? { checklist: checklist !== null } : {}),
+    ...(changes.length > 0 ? { decisions: changes } : {}),
   };
-  const lead = inboxPlanReplyLead({ outcome: kind, message_id: message.id, version: state.version, comments, steps: lines.length, checklist: checklist !== null, picked });
+  const lead = inboxPlanReplyLead({ outcome: kind, message_id: message.id, version: state.version, comments, steps: lines.length, checklist: checklist !== null, picked, changes });
   return { plan: message, result, lead, checklist, agent };
 }

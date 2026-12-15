@@ -262,7 +262,10 @@ test.beforeAll(async ({ browser }) => {
   billingSession = new LiveSession(studio, 'ses-billing', 'pi', scratchProject(join(studio.root, 'src'), 'billing-svc'));
   const context = await (browser as Browser).newContext({ viewport: { width: 1440, height: 900 }, permissions: browser.browserType().name() === 'chromium' ? ['notifications'] : [] });
   page = await context.newPage();
-  page.on('pageerror', (error) => errors.push(error.message));
+  // WebKit reports a read cut off by a navigation or close as "… due to access control checks": not an error of the page.
+  page.on('pageerror', (error) => {
+    if (!/due to access control checks/.test(error.message)) errors.push(error.message);
+  });
 });
 
 test.afterAll(async () => {
@@ -835,7 +838,9 @@ async function bigChanged(name: string, tint: [number, number, number]) {
         const response = await route.fetch();
         await route.fulfill({ response, body: (await response.text()).replaceAll(`"sha256":"${hash}"`, `"sha256":"${stat}"`) });
       }),
-    notListedByStat: () => page.unroute(/\/api\/inbox\/threads\/[^/]+\/attachments/),
+    // A plain unroute hands a read still in the handler back to the network, and its fulfill then throws. This is the
+    // page's only route here, so wait for that read to land, then remove it.
+    notListedByStat: () => page.unrouteAll({ behavior: 'wait' }),
   };
 }
 

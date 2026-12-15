@@ -29,6 +29,8 @@ import { InboxApiError, InboxHeldError, inboxApi, type OutboxView } from '../api
 import { sendReadMs } from '../apiWrite';
 import { awayThreadRead, farMachine, heldSendLine, outboxNotApplied, type HeldMark } from './farThread';
 import { machineOf } from '../inboxUrl';
+import { questionUploading } from '../questionUploads';
+import { UPLOADING_LINE } from '../sendFailure';
 import { replyKeysToRenew, type SendTarget, type SentContents } from '../sendTargets';
 import { agentName, formatCount } from '../format';
 import { HostMark, Icon } from '../icons';
@@ -38,6 +40,7 @@ import { registerReloadFlush } from '../stalePage';
 import { Tip } from '../components/Tip';
 import { inboxMessageImageUrl } from '../images';
 import { choiceName } from '../optionSets';
+import { plainLabel } from '../folding';
 import type { FileRef } from '../fileRefs';
 import { usePickSave } from '../data/actions/picks';
 import { useInboxQueryClient } from '../data/client';
@@ -103,6 +106,8 @@ export interface DecisionModeProps {
   start?: string | null;
   /** A new start: moves to `start` again. */
   startNonce?: number;
+  /** A single worker card. Other questions and actions, even from the same author, stay in their drafts. */
+  only?: string;
   phone: boolean;
   /** Read the projection again now. */
   refresh: () => void;
@@ -473,6 +478,11 @@ export function DecisionMode(props: DecisionModeProps) {
       const id = `${question.message_id}/${question.key}`;
       const state = queueRef.current;
       if (!state.order.includes(id) || state.gone.get(id) === 'replaced') return;
+      if (propsRef.current.only === id) {
+        // A new question needs its own disclosure and answer.
+        propsRef.current.onClose();
+        return;
+      }
       const replacement = replacementOf(question);
       const old = state.cache.get(id);
       setQueue((current) => markReplaced(current, question));
@@ -532,6 +542,7 @@ export function DecisionMode(props: DecisionModeProps) {
 
   const sendOnce = async (key: string): Promise<SendResult> => {
     const state = queueRef.current;
+    const only = propsRef.current.only;
     const first = groupIds(state, key).map((id) => state.cache.get(id)).find((d): d is InboxDecision => d !== undefined);
     if (!first) return 'sent';
     const before = sendsRef.current.get(key) ?? { kind: 'waiting' as const };
@@ -563,7 +574,7 @@ export function DecisionMode(props: DecisionModeProps) {
         return 'draft';
       }
       const { thread } = model;
-      const targets = groupSendTargets(thread, first.session.key);
+      const targets = groupSendTargets(thread, first.session.key, only);
       if (targets.length === 0) {
         // Sent from the thread meanwhile: nothing left here.
         setSend(key, before.kind === 'sent' ? before : { kind: 'waiting' });
@@ -630,6 +641,12 @@ export function DecisionMode(props: DecisionModeProps) {
   const sendGroups = async (keys: readonly string[]) => {
     // An Other answer still being dictated: every way to send (Send, a strip's Try again) waits for its words.
     if (otherVoice.busyNow()) return;
+    // A picture still uploading into one of these threads' cards: as the thread's Send, say so and send nothing yet.
+    const state = queueRef.current;
+    if (keys.some((key) => groupIds(state, key).some((id) => { const thread = state.cache.get(id)?.thread.id; return !!thread && questionUploading(thread); }))) {
+      setError(UPLOADING_LINE);
+      return;
+    }
     setError(null);
     const told = savesToldAway.current;
     const release = await saves.forSend();
@@ -1254,7 +1271,7 @@ function Strip(props: {
         const handled = chip.dots.filter((d) => d.state === 'done').length;
         return (
           <li key={chip.key} className="ib-dm-chip" data-on={on ? '' : undefined} data-decision-chip={chipDomKey(chip.key)} data-send={send.kind === 'words' ? send.text.toLowerCase() : send.kind}>
-            <HostMark host={chip.host} />
+            <HostMark host={chip.host} agent={chip.session} />
             {/* Scoped to one thread, the project is the same for every chip: the agent names it. */}
             <span className="ib-dm-chipname">{props.byAgent ? chip.name : chip.label}</span>
             <span className="ib-dm-dots" role="img" aria-label={`${chip.name}: ${formatCount(handled)} of ${formatCount(chip.dots.length)} answered`}>
@@ -1298,7 +1315,7 @@ function Overview({ queue, onPick }: { queue: QueueState; onPick: (id: string) =
       {chips.map((chip) => (
         <section key={chip.key} className="ib-dm-allg" aria-label={`${chip.name} · ${chip.label}`}>
           <h2>
-            <HostMark host={chip.host} />
+            <HostMark host={chip.host} agent={chip.session} />
             {chip.name} <span>· {chip.label}</span>
           </h2>
           <ul>
@@ -1308,7 +1325,7 @@ function Overview({ queue, onPick }: { queue: QueueState; onPick: (id: string) =
               return (
                 <li key={dot.id}>
                   <button type="button" className="ib-dm-allrow" data-on={dot.state === 'current' ? '' : undefined} onClick={() => onPick(dot.id)}>
-                    <span className="ib-dm-allp">{d.question.prompt}</span>
+                    <span className="ib-dm-allp">{plainLabel(d.question.prompt)}</span>
                     <span className="ib-dm-alls">{state}</span>
                   </button>
                 </li>
@@ -1366,7 +1383,7 @@ function EndScreen(props: { queue: QueueState; sends: ReadonlyMap<string, GroupS
                       : 'Nothing to send';
             return (
               <li key={chip.key} data-decision-end-row={chipDomKey(chip.key)}>
-                <HostMark host={chip.host} />
+                <HostMark host={chip.host} agent={chip.session} />
                 <span>
                   <b>{chip.name}</b> · {chip.label}
                 </span>

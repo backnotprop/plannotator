@@ -142,9 +142,9 @@ const click = async (el: HTMLElement) => {
   await act(async () => el.click());
   await settle();
 };
-/** Full screen and a phone keep the column closed until the comment button opens it. */
+/** All layouts keep the column closed until the comment button opens it. */
 const openColumn = async () => {
-  const comments = host!.querySelector<HTMLButtonElement>('[data-full-view-comments]');
+  const comments = host!.querySelector<HTMLButtonElement>('[data-full-view-comments], [data-annotations-sheet]');
   if (comments?.getAttribute('aria-expanded') === 'false') await click(comments);
 };
 
@@ -240,6 +240,9 @@ describe('nothing reads as gone', () => {
     expect(column().querySelector('[data-strip-chip]') === null).toBe(true);
     expect(text).toContain('Write the reply');
     expect(row().textContent).toBe('Earlier1');
+    // Its chevron comes after the words, never left of them.
+    expect(row().querySelectorAll('svg').length).toBe(1);
+    expect(row().lastElementChild?.matches('.ib-fold-chev')).toBe(true);
   });
 
   test.skipIf(!hasDom)('side by side the column is called Comments, with no empty message', async () => {
@@ -326,6 +329,7 @@ test.skipIf(!hasDom)('the list opening on its own moves nothing; only a press on
   };
   try {
     await render(<Pane full={false} />);
+    await openColumn();
     expect(scrolled.filter(Boolean)).toEqual([]);
     await click(row());
     await click(row());

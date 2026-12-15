@@ -6,19 +6,27 @@
  *
  * The counts come from the window's rows (one pass per list change, `superRowStats`). The records are read only once
  * the group is opened (the server's read can take seconds). Off (the switch): nothing draws, reads or listens.
+ *
+ * A right-click on a super thread (or a finger held on it), as a tag's: its Settings and Pause (SuperMenuItems.tsx),
+ * so one with no thread yet (no top line, no row ⋯) has a way into them too. No new key: the platform's menu key.
  */
-import { useId, useMemo, useSyncExternalStore } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { ContextMenu } from '@base-ui/react/context-menu';
+import { useContextMenuTrigger } from '../components/useContextMenuTrigger';
+import { SuperItems } from './SuperMenuItems';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { formatCount } from '@plannotator/core/inbox-format';
 import { storage } from '@plannotator/ui/utils/storage';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import { useListFilter } from '../listFilter';
-import { SuperMark, superRowStats, todayStart, type SuperRowStats } from './rowLook';
+import { recordApp, superRowStats, todayStart, type SuperRowStats } from './rowLook';
+import { AppStack, stackMarks, stackSlots } from './AppStack';
 import { useSuperOn } from './superOn';
 import { useSuperThreads } from './superStore';
 import { openSuperDialog } from './dialogState';
 import { lastCheckSays } from './githubWords';
+import { SUPER_WORDS as W } from './words';
 
 export const SUPER_OPEN_COOKIE = 'plannotator-inbox-super-open';
 const foldListeners = new Set<() => void>();
@@ -54,12 +62,43 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
   const shown = filter.supers ?? [];
   const list: SuperRowStats[] = useMemo(() => {
     if (!records) return [...stats.values()];
-    return records.map((r) => stats.get(r.id) ?? { id: r.id, name: r.name, source: r.triggers?.[0]?.kind, ...(r.icon ? { icon: r.icon } : {}), unread: 0, today: 0 });
+    return records.map((r) => {
+      const { toolkit, name } = recordApp(r);
+      const had = stats.get(r.id) ?? { id: r.id, name: r.name, source: r.triggers?.[0]?.kind, ...(r.icon ? { icon: r.icon } : {}), unread: 0, today: 0 };
+      const s = toolkit && !had.toolkit ? { ...had, toolkit, toolkit_name: name } : had;
+      // The apps it is focused on beside its source's, for the row's stack.
+      const apps = (r.apps ?? []).filter((a) => a.toolkit !== s.toolkit);
+      return apps.length > 0 ? { ...s, apps } : s;
+    });
   }, [records, stats]);
+  const paused = useMemo(() => new Set(records?.filter((r) => r.enabled === false).map((r) => r.id)), [records]);
   const fresh = [...stats.values()].filter((s) => s.unread > 0).length;
+  // Every row's icon slot is as wide as the group's widest stack, so the names share one left edge.
+  const slots = Math.max(1, ...list.map((s) => stackSlots(1 + (s.apps?.length ?? 0), 'tile')));
   const toggle = (superId: string) => {
     setFilter({ ...filter, supers: shown.length === 1 && shown[0] === superId ? [] : [superId] });
     toInbox?.();
+  };
+  const body = useRef<HTMLDivElement>(null);
+  const [portal, setPortal] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => setPortal(body.current?.closest<HTMLElement>('.pn-inbox') ?? null), []);
+  const [aimed, setAimed] = useState<string | null>(null);
+  const rowFor = (superId: string) => body.current?.querySelector<HTMLElement>(`[data-super-row="${CSS.escape(superId)}"]`) ?? null;
+  const menu = useContextMenuTrigger({
+    itemOf: (target) => (target instanceof Element ? target.closest<HTMLElement>('[data-super-row]') : null),
+    idOf: (row) => row.getAttribute('data-super-row'),
+    has: (superId) => list.some((s) => s.id === superId),
+    buttonFor: rowFor,
+    slotOf: () => ({ order: list.map((s) => s.id), fallback: () => document.getElementById(`${id}-h`) }),
+    stateOf: (superId) => list.find((s) => s.id === superId)?.name ?? '',
+    onTarget: setAimed,
+    longPress: true,
+  });
+  const target = menu.targetId ? (list.find((s) => s.id === menu.targetId) ?? null) : null;
+  // Settings: the dialog takes focus, so the menu's close moves none.
+  const openSettings = (run: () => void) => {
+    menu.keepFocus();
+    pick(run)();
   };
   return (
     <div className="ib-sheet-sec sp-sec" data-sheet-section="super" data-super-section="" data-closed={open ? undefined : ''}>
@@ -82,24 +121,27 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
           </button>
         </Tip>
       </div>
-      <div className="ib-tags sp-list" id={`${id}-b`} role="group" aria-labelledby={`${id}-h`} data-closed={open ? undefined : ''}>
+      <ContextMenu.Root {...menu.root}>
+      <ContextMenu.Trigger ref={body} className="ib-tags sp-list" id={`${id}-b`} role="group" aria-labelledby={`${id}-h`} data-closed={open ? undefined : ''} {...menu.trigger}>
         {open &&
           list.map((s) => {
             const current = shown.includes(s.id);
-            // Its last check of GitHub failed: a small mark, what went wrong in its Tip (and its accessible name).
-            const failed = lastCheckSays(counts[s.id]?.last_error_code, github);
+            const off = paused.has(s.id);
+            // Its last check failed: a small mark, what went wrong in its Tip (and its accessible name).
+            const failed = lastCheckSays(counts[s.id]?.last_error_code, github, s.toolkit ? (s.toolkit_name ?? s.toolkit) : null);
             return (
               <button
                 key={s.id}
                 type="button"
-                className={`ib-proj${s.unread === 0 ? ' ib-proj-quiet' : ''}${current ? ' ib-on' : ''}`}
+                className={`ib-proj${s.unread === 0 || off ? ' ib-proj-quiet' : ''}${current ? ' ib-on' : ''}`}
                 aria-current={current ? 'page' : undefined}
                 aria-pressed={current}
                 onClick={pick(() => toggle(s.id))}
                 data-super-row={s.id}
+                data-menu={aimed === s.id ? '' : undefined}
               >
-                <span className="sp-side-mk" aria-hidden="true">
-                  <SuperMark source={s.source} icon={s.icon} size={phone ? 18 : 15} />
+                <span className="sp-side-mk" aria-hidden="true" style={{ '--sp-side-n': slots } as CSSProperties}>
+                  <AppStack marks={stackMarks({ key: 'source', source: s.source, icon: s.icon, toolkit: s.toolkit, name: s.toolkit_name ?? s.name }, s.apps ?? [])} kind="tile" />
                 </span>
                 <span className="ib-name" dir="auto">
                   {s.name}
@@ -111,7 +153,11 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
                     </span>
                   </Tip>
                 )}
-                {s.unread > 0 && (
+                {off ? (
+                  <span className="ib-n" data-super-paused="">
+                    {W.paused}
+                  </span>
+                ) : s.unread > 0 && (
                   <span className="ib-n">
                     {formatCount(s.unread)}
                     <span className="ib-sr"> new</span>
@@ -120,7 +166,17 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
               </button>
             );
           })}
-      </div>
+      </ContextMenu.Trigger>
+        {open && records && list.length === 0 && <div className="ib-side-empty">{W.groupEmpty}</div>}
+        <ContextMenu.Portal container={portal ?? undefined}>
+          {phone && <ContextMenu.Backdrop className="ib-pm-scrim" />}
+          <ContextMenu.Positioner className="ib-pm-pos" data-phone={phone ? '' : undefined}>
+            <ContextMenu.Popup className="ib-pm" aria-label={target?.name ?? W.loading} data-super-menu={target?.id} {...menu.popup}>
+              {target && <SuperItems id={target.id} name={target.name} open={openSettings} sep={false} />}
+            </ContextMenu.Popup>
+          </ContextMenu.Positioner>
+        </ContextMenu.Portal>
+      </ContextMenu.Root>
     </div>
   );
 }

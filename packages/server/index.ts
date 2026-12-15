@@ -13,6 +13,7 @@
  *                        "qwen-code", "dsh".
  */
 
+import { rememberDeniedPlanPort, takeDeniedPlanPort } from "@plannotator/shared/storage";
 import { crossOriginRefusalBody, isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { likelyAppHtmlEncoding, prewarmAppHtml } from "@plannotator/shared/app-html";
 import { openPackedApp, packedAppResponse } from "@plannotator/shared/packed-app";
@@ -104,11 +105,6 @@ export interface ServerOptions {
   hostControlToken?: string;
   /** The plan markdown content */
   plan: string;
-  /**
-   * The agent session that submitted the plan (its host, session id and name), when the host knows it: recorded beside
-   * the history version (`NNN.agent.json`), so the Inbox's Spaces home can say that agent is working on the plan.
-   */
-  historyAgent?: { host: string; session: string; name: string | null } | null;
   /** Origin identifier (e.g., "claude-code", "opencode") */
   origin: Origin;
   /**
@@ -342,7 +338,7 @@ export async function startPlannotatorServer(
   let historySlug = "";
 
   // Lazy cache for in-session archive browsing (plan review sidebar tab)
-  let cachedArchivePlans: ReturnType<typeof listArchivedPlans> | null = null;
+  let cachedArchive: { customPath?: string; plans: ArchivedPlan[] } | null = null;
 
   // Plan-specific: repo info, version history, decision promise
   let repoInfo: Awaited<ReturnType<typeof getRepoInfo>> | null = null;
@@ -371,7 +367,7 @@ export async function startPlannotatorServer(
   if (mode !== "archive") {
     repoInfo = await getRepoInfo();
     ({ project, slug: historySlug } = resolveHistoryChain(await historyProjects(options.historyRoot), slug));
-    const historyResult = saveToHistory(project, historySlug, plan, { agent: options.historyAgent });
+    const historyResult = saveToHistory(project, historySlug, plan);
     currentPlanPath = historyResult.path;
     previousPlan =
       historyResult.version > 1
@@ -456,6 +452,7 @@ export async function startPlannotatorServer(
   const requestHostGuard = createRequestHostGuard();
   // The launch switch's reader (packages/shared/launch-switch.ts): in the background, never awaited.
   launchSwitchService().start();
+  const reusePort = mode !== "archive" && !isRemote && !process.env.PLANNOTATOR_PORT;
   const server = await startBunServerOnAvailablePort((port) =>
     Bun.serve(withPlannotatorServerHeader({
         hostname: getServerHostname(),
@@ -510,11 +507,13 @@ export async function startPlannotatorServer(
           }
 
           // API: List archived plans (from ~/.plannotator/plans/)
-          // Cached for session lifetime — new plans won't appear during a single review
+          // Keep just the last directory. Clients can have different plan save settings.
           if (url.pathname === "/api/archive/plans" && req.method === "GET") {
             const customPath = url.searchParams.get("customPath") || undefined;
-            if (!cachedArchivePlans) cachedArchivePlans = listArchivedPlans(customPath);
-            return Response.json({ plans: cachedArchivePlans });
+            if (!cachedArchive || cachedArchive.customPath !== customPath) {
+              cachedArchive = { customPath, plans: listArchivedPlans(customPath) };
+            }
+            return Response.json({ plans: cachedArchive.plans });
           }
 
           // API: Get a specific archived plan
@@ -854,6 +853,8 @@ export async function startPlannotatorServer(
             let draftGeneration: number | undefined;
             const rawApproveBody = (await req.json().catch(() => ({}))) as Record<string, unknown> | null;
             if (checkServerSession(rawApproveBody, serverSession) === "mismatch") return Response.json(serverSessionMismatchBody(), { status: 409 });
+            // Match Pi: a retry before shutdown must not archive a second decision.
+            if (decisionSettled) return Response.json({ ok: true, duplicate: true });
             if (isStaleRevision(rawApproveBody)) return staleRevisionResponse();
             decisionClaimed = true;
             try {
@@ -955,6 +956,7 @@ export async function startPlannotatorServer(
             let answersOnly = false;
             const rawDenyBody = (await req.json().catch(() => null)) as Record<string, unknown> | null;
             if (checkServerSession(rawDenyBody, serverSession) === "mismatch") return Response.json(serverSessionMismatchBody(), { status: 409 });
+            if (decisionSettled) return Response.json({ ok: true, duplicate: true });
             if (isStaleRevision(rawDenyBody)) return staleRevisionResponse();
             decisionClaimed = true;
             try {
@@ -990,6 +992,7 @@ export async function startPlannotatorServer(
             deleteDraft(draftKey, draftGeneration);
             planDocumentDrafts?.settle(url.searchParams.get("client"));
             decisionSettled = true;
+            if (reusePort && boundPort) rememberDeniedPlanPort(project, historySlug, boundPort);
             resolveDecision({ approved: false, feedback, savedPath, ...(answersOnly ? { answersOnly: true } : {}) });
             return Response.json({ ok: true, savedPath });
           }
@@ -1015,6 +1018,7 @@ export async function startPlannotatorServer(
           );
         },
     })),
+    reusePort ? takeDeniedPlanPort(project, historySlug) : undefined,
   );
 
   const port = server.port!;
@@ -1071,7 +1075,7 @@ export async function startPlannotatorServer(
       // Same bookkeeping a resubmission gets from a fresh server.
       slug = generateSlug(next);
       historySlug = resolveHistorySlug(project, slug, { current: historySlug });
-      const historyResult = saveToHistory(project, historySlug, next, { agent: options.historyAgent });
+      const historyResult = saveToHistory(project, historySlug, next);
       currentPlanPath = historyResult.path;
       previousPlan = historyResult.version > 1 ? getPlanVersion(project, historySlug, historyResult.version - 1) : null;
       versionInfo = { version: historyResult.version, totalVersions: getVersionCount(project, historySlug), project };

@@ -50,12 +50,13 @@
  * `ReplyDraftStore`); this Inbox's is HTTP (replyDraftHttp.ts).
  */
 import { isRemoteThread, keepRemoteWords, remoteKept, remoteWords, remoteWordsToSave, resetRemoteThreadsForTests, setRemoteThreads } from './remoteReplyWords';
-import { clearLateVoiceMiss, noteLateVoiceMiss } from './lateVoice';
+import { clearLateVoiceMiss, createHeldVoice, noteLateVoiceMiss } from './lateVoice';
 import { resetLostDraftFilesForTests } from './lostDraftFiles';
 import { countUsage } from './usageApi';
 import { heldOffered, heldOfferEnds, heldSettling, offerHeld, resetHeldOffersForTests, settleHeld } from './replyDraftHeldOffer';
 import { spaced } from './voiceField';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
+import { useDraftView } from './replyDraftView';
 import { INBOX_DRAFT_BODY_MAX, type InboxReplyDraft, type InboxUpload } from '@plannotator/core/inbox-types';
 import {
   applyReplyDraftFileOps,
@@ -146,8 +147,7 @@ let landing = 0;
 /** Per thread: raised by each Discard here. A file still landing from before one joins no draft (it was thrown away). */
 const discards = new Map<string, number>();
 const discardsOf = (threadId: string) => discards.get(threadId) ?? 0;
-/** A linked computer's thread whose draft is not kept there (machineDrafts.ts): dictated words for its closed box wait in this page for the box. */
-const heldVoice = new Map<string, string[]>();
+const { heldVoice, takeHeldVoiceWords } = createHeldVoice(unsavedChanged);
 /** Words the box shows for the thread that no draft holds: a save that did not land, or a remote thread's kept words. */
 const unsavedOf = (threadId: string): string | null => (isRemoteThread(threadId) ? remoteWords.get(threadId) : undefined) ?? failedWords.get(threadId) ?? null;
 /** Per thread: the `updated_at` of the draft this page last knew (the draft words kept here were typed over). */
@@ -233,13 +233,6 @@ async function takeKeptSlot(threadId: string, remote: boolean): Promise<boolean>
   dropKept(key);
   return true;
 }
-/** The dictated words waiting for this thread's box (`landWordsInReplyDraft` on another machine's thread), taken once. */
-function takeHeldVoiceWords(threadId: string): string[] {
-  const words = heldVoice.get(threadId) ?? [];
-  heldVoice.delete(threadId);
-  if (words.length > 0) unsavedChanged();
-  return words;
-}
 function replyDraftUnsaved(): boolean {
   return unsaved > 0 || landing > 0 || heldVoice.size > 0 || conflictWords.size > 0 || offerWords.size > 0 || tooLongThreads.size > 0 || refusedThreads.size > 0 || failedWords.size > 0 || remoteKept() || carriesFiles();
 }
@@ -248,7 +241,7 @@ function replyDraftUnsaved(): boolean {
  * on their way are left to end (their counts are theirs); this page's localStorage is the test's to keep or clear.
  */
 function resetReplyDraftPageForTests(): void {
-  for (const kept of [conflictWords, offers, offerWords, offerFrom, failedWords, failedOver, carried, discards, heldVoice, remoteWords, sendsOut, baseKnown, keepingMine, onTheirWay, keptHere]) kept.clear();
+  for (const kept of [conflictWords, offers, offerWords, offerFrom, failedWords, failedOver, carried, discards, heldVoice, remoteWords, sendsOut, baseKnown, keepingMine, onTheirWay, keptHere, uploadsGone]) kept.clear();
   tooLongThreads.clear();
   refusedThreads.clear();
   lookedForKept.clear();
@@ -273,6 +266,9 @@ function landInReplyDraft(threadId: string, upload: Promise<InboxUpload | null>,
   return (async () => {
     const done = await upload.catch(() => null);
     if (!done) return;
+    // A Send on its way clears the draft it carries, this file with it: joined after it, unless it went with the Send.
+    for (let sends = sendsOut.get(threadId); sends?.size; sends = sendsOut.get(threadId)) await Promise.all(sends);
+    if (uploadsGone.has(done.upload_id)) return;
     for (let attempt = 0; attempt < 4; attempt += 1) {
       if (discardsOf(threadId) !== discarded) return;
       const latest = await store.read(threadId).catch(() => undefined);
@@ -304,7 +300,11 @@ function landInReplyDraft(threadId: string, upload: Promise<InboxUpload | null>,
 /** Per thread: the Sends on their way. A draft read meanwhile may hold words the Send is carrying. */
 const sendsOut = new Map<string, Set<Promise<void>>>();
 
-/** A Send of this thread starts: words landing in its draft wait for it. Returns what ends the wait. */
+/** The uploads that went with a Send of this page: never put in a draft again (each file attached gets its own id). */
+const uploadsGone = new Set<string>();
+const uploadsWent = (ids: readonly string[]) => ids.forEach((id) => uploadsGone.add(id));
+
+/** A Send of this thread starts: words and files landing in its draft wait for it. Returns what ends the wait. */
 function replySendStarts(threadId: string): () => void {
   const sends = sendsOut.get(threadId) ?? new Set<Promise<void>>();
   sendsOut.set(threadId, sends);
@@ -320,7 +320,7 @@ function replySendStarts(threadId: string): () => void {
 /** This window discarded the thread's draft: a file or words already landing there stop. */
 function replyDraftDiscarded(threadId: string): void {
   discards.set(threadId, discardsOf(threadId) + 1);
-  heldVoice.delete(threadId);
+  takeHeldVoiceWords(threadId);
 }
 
 /**
@@ -330,9 +330,9 @@ function replyDraftDiscarded(threadId: string): void {
  * discard after this starts stops it (one before it threw away other words, not these). Words that could not be saved
  * stay for the thread to offer again (lateVoice.ts).
  */
-function landWordsInReplyDraft(threadId: string, words: string, store: ReplyDraftStore = httpReplyDraftStore, canPersist: (threadId: string) => boolean = () => true): Promise<void> {
+function landWordsInReplyDraft(threadId: string, words: string, store: ReplyDraftStore = httpReplyDraftStore, canPersist: (threadId: string) => boolean = () => true, landed?: () => void): Promise<void> {
   if (!canPersist(threadId)) {
-    heldVoice.set(threadId, [...(heldVoice.get(threadId) ?? []), words]);
+    heldVoice.set(threadId, [...(heldVoice.get(threadId) ?? []), { words, landed }]);
     unsavedChanged();
     return Promise.resolve();
   }
@@ -341,14 +341,14 @@ function landWordsInReplyDraft(threadId: string, words: string, store: ReplyDraf
   const discarded = discardsOf(threadId);
   const retry = () => {
     clearLateVoiceMiss(threadId);
-    void landWordsInReplyDraft(threadId, words, store, canPersist);
+    void landWordsInReplyDraft(threadId, words, store, canPersist, landed);
   };
   return (async () => {
     for (let sends = sendsOut.get(threadId); sends?.size; sends = sendsOut.get(threadId)) await Promise.all(sends);
     for (let attempt = 0; attempt < 4; attempt += 1) {
-      if (discardsOf(threadId) !== discarded) return;
+      if (discardsOf(threadId) !== discarded) return landed?.();
       const latest = await store.read(threadId).catch(() => undefined);
-      if (discardsOf(threadId) !== discarded) return;
+      if (discardsOf(threadId) !== discarded) return landed?.();
       if (latest === undefined) break;
       const body = latest?.body ?? '';
       try {
@@ -357,12 +357,13 @@ function landWordsInReplyDraft(threadId: string, words: string, store: ReplyDraf
           { body: `${body}${spaced(body.at(-1), undefined, words)}`, base: latest?.updated_at ?? null, baseBody: latest?.body ?? null, files: NO_FILE_OPS },
           { keepalive: false },
         );
+        landed?.();
         return;
       } catch (cause) {
         if (codeOf(cause) !== 'draft_conflict') break;
       }
     }
-    noteLateVoiceMiss(threadId, retry);
+    noteLateVoiceMiss(threadId, retry, landed);
   })().finally(() => {
     landing -= 1;
     unsavedChanged();
@@ -381,9 +382,8 @@ function unsavedChanged(): void {
 }
 
 function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
-  const [state, setState] = useState<ReplyDraftState>({ loadedFor: null, draft: null, conflict: null, tooLong: false, failed: false });
-  const stateRef = useRef(state);
-  stateRef.current = state;
+  const view = useDraftView(threadId, options.openField === true);
+  const setState = view.set;
   const storeRef = useRef(options.store ?? httpReplyDraftStore);
   storeRef.current = options.store ?? httpReplyDraftStore;
   const onFilesRef = useRef(options.onFiles);
@@ -1173,7 +1173,7 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
     // The version thrown away (a store for another computer discards only it, or the words this window saved last, which
     // a save on its way lands as newer), and whether a draft was shown: a host's one goes too, so it never comes back.
     const [base, baseBody] = [baseOf(target), sentWords.current.get(target)];
-    const shown = base !== null || stateRef.current.draft !== null;
+    const shown = base !== null || view.read().draft !== null;
     // A file still landing from an earlier Cancel or thread switch was thrown away with the rest.
     replyDraftDiscarded(target);
     if (shown) countUsage('inbox.drafts.discarded');
@@ -1290,24 +1290,24 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
    * read again (it gives up, answering undefined, after three reads). Once a Send claimed (or sent) the words, or a Discard dropped
    * them, the box's words are not edits: never written back as a draft.
    *
-   * Unchanged since this window's base: nothing moves. Changed, and the box has
-   * no edits since its last save or read (or is closed): the window takes the
-   * server's draft, and `replaceBox` tells the thread to put its words in the
-   * box (or close it when the draft is gone). Changed while the box HAS edits:
-   * the base does not move, so this window's save (made now) is refused and the
-   * conflict shows; neither window's words are lost. Held words offered now: `offered`.
-   *
-   * Answers undefined when it was not read (the thread changed, the read failed).
+   * An unchanged base leaves the box alone. With no edits, take the new draft
+   * and tell the thread to replace or close the box. With edits, keep the old
+   * base so the save reports a conflict and both versions survive. Held words
+   * arrive as `offered`. A failed read or a change of thread returns undefined.
    */
-  const reload = useCallback(async (boxWords: () => { text: string; files: ReplyDraftFiles } | null = () => null): Promise<{ draft: InboxReplyDraft | null; replaceBox: boolean; offered?: string } | undefined> => {
+  const reload = useCallback(async (boxWords: () => { text: string; files: ReplyDraftFiles } | null = () => null, revision?: string): Promise<{ draft: InboxReplyDraft | null; replaceBox: boolean; offered?: string } | undefined> => {
     const target = current.current;
-    const read = ++readSeq.current;
+    let read: number | undefined;
     const generation = generationOf(target);
     let draft: InboxReplyDraft | null | undefined;
     for (let attempt = 0; ; attempt += 1) {
       // After this window's queued saves and Discard, so a read again is never served before them.
       await chain.current;
       if (target !== current.current) return undefined;
+      // Our own echo may precede the POST response. Compare after the chain settles.
+      if (revision && revision === baseOf(target) && !offers.has(target)) return undefined;
+      // A confirmation does not start a read. It must not cancel one already fetching another window's edits.
+      read ??= ++readSeq.current;
       const knew = learned.current;
       draft = await readDraft(target);
       if (draft === undefined || target !== current.current || read !== readSeq.current) return undefined;
@@ -1390,7 +1390,7 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
     takeCarried(target);
     setState((s) => ({ ...s, conflict: null }));
     letOfferedGo(target, version);
-    return stateRef.current.draft;
+    return view.read().draft;
   }, []);
 
   /**
@@ -1470,17 +1470,17 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
     return draft ? { draft, typed, from } : null;
   }, []);
 
-  return { ...state, restoreOffer, save, flush, discard, sent, waiting, unsavedNow, claim, release, reload, keepMine, takeTheirs, expectOwnClear, boxTook, heldOf, withMyChanges, settle, aim, quote };
+  return { ...view.read(), view, restoreOffer, save, flush, discard, sent, waiting, unsavedNow, claim, release, reload, keepMine, takeTheirs, expectOwnClear, boxTook, heldOf, withMyChanges, settle, aim, quote };
 }
 
-return { useReplyDraft, replyDraftSaveEndedAt, takeHeldVoiceWords, replyDraftUnsaved, resetReplyDraftPageForTests, landInReplyDraft, replySendStarts, replyDraftDiscarded, landWordsInReplyDraft, onReplyDraftUnsavedChange };
+return { useReplyDraft, replyDraftSaveEndedAt, takeHeldVoiceWords, replyDraftUnsaved, resetReplyDraftPageForTests, landInReplyDraft, uploadsWent, uploadsGone: uploadsGone as ReadonlySet<string>, replySendStarts, replyDraftDiscarded, landWordsInReplyDraft, onReplyDraftUnsavedChange };
 }
 
 export type ReplyDraftPage = ReturnType<typeof createReplyDraftPage>;
 
 /** The Inbox's page: every thread pane and floater of the window, and its restart guard (unsent.ts). */
 export const inboxReplyDraftPage: ReplyDraftPage = createReplyDraftPage();
-export const { useReplyDraft, replyDraftSaveEndedAt, takeHeldVoiceWords, replyDraftUnsaved, resetReplyDraftPageForTests, landInReplyDraft, replySendStarts, replyDraftDiscarded, landWordsInReplyDraft, onReplyDraftUnsavedChange } = inboxReplyDraftPage;
+export const { useReplyDraft, replyDraftSaveEndedAt, takeHeldVoiceWords, replyDraftUnsaved, resetReplyDraftPageForTests, landInReplyDraft, uploadsWent, uploadsGone, replySendStarts, replyDraftDiscarded, landWordsInReplyDraft, onReplyDraftUnsavedChange } = inboxReplyDraftPage;
 
 /** The thread's draft in the store (null: none), or undefined when it could not be read. */
 async function readStoredDraft(store: ReplyDraftStore, threadId: string): Promise<InboxReplyDraft | null | undefined> {

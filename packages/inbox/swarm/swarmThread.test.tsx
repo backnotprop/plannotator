@@ -238,6 +238,23 @@ test.skipIf(!hasDom)('the ghost pane: each message from whom to whom, the box wr
   expect(q('[data-ghost-pane]')).toBeNull();
 });
 
+test.skipIf(!hasDom)('a ghost message draws its markdown as a thread message does: bold, a list, code, a link; no raw HTML runs', async () => {
+  adoptSwarmOn(true);
+  const body = ['**Plan** for `refunds`:', '', '- the routes', '- the [tests](https://example.com/tests)', '', '```ts', 'const a = 1;', '```', '', '<img src=x onerror="window.__ghostRan=1">'].join('\n');
+  ghost = [ghostMessage('msg_g1', { kind: 'agent', host: 'claude-code', session: 'ses_claude', name: 'Claude Code' }, body, [])];
+  await render(swarmThread({ ...SWARM, ghost_unread: 0 }));
+  await press(q('[data-ghost-button]'));
+  const words = q('[data-ghost-message="msg_g1"] .ib-ghost-words')!;
+  expect(words.querySelector('strong')?.textContent).toBe('Plan');
+  // The renderer's list items (ui BlockRenderer).
+  expect([...words.querySelectorAll('[data-rich-list-level]')].map((li) => li.textContent?.replace('•', '').trim())).toEqual(['the routes', 'the tests']);
+  expect(words.querySelector('a[href="https://example.com/tests"]')).not.toBeNull();
+  expect(words.querySelector('pre')?.textContent).toContain('const a = 1;');
+  expect(words.textContent).not.toContain('**');
+  expect(words.querySelector('img[onerror]')).toBeNull();
+  expect((window as unknown as { __ghostRan?: number }).__ghostRan).toBeUndefined();
+});
+
 test.skipIf(!hasDom)('the ghost pane with nothing in it says so', async () => {
   adoptSwarmOn(true);
   ghost = [];

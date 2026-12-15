@@ -28,7 +28,7 @@ afterEach(() => {
 });
 
 function groupShown(grouping: InboxSuperGrouping): string {
-  const draft: SuperDraft = { name: 'Customers', icon: 'bolt', repos: [], reasons: [], grouping, pending: '', pendingProblem: null };
+  const draft: SuperDraft = { name: 'Customers', icon: 'bolt', repos: [], reasons: [], grouping, pending: '', pendingProblem: null, reach: 'every', reader: null, prompt: '', app: null };
   const host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);

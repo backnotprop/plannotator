@@ -1,11 +1,11 @@
 /**
- * A Reviews group (approval "inbox-reviews-compact-list"): its plain label and count, then its rows; a folded one has a
- * chevron and shows its rows only open. Any rows: review rows (ReviewsList.tsx) or this computer's work
- * (OnThisComputer.tsx). Nothing drawn for no rows, unless the group has something to say for them (`empty`: drawn
- * without a count, its words where the rows would be).
+ * A Reviews group (approval "inbox-reviews-compact-list"): its plain label and count, then its rows; a folded one
+ * opens and closes on its whole heading (FoldChev after the count) and shows its rows only open. Any rows: review rows
+ * (ReviewsList.tsx) or this computer's work (OnThisComputer.tsx). Nothing drawn for no rows, unless the group has
+ * something to say for them (`empty`: drawn without a count, its words where the rows would be).
  */
 import { formatCount } from '@plannotator/core/inbox-format';
-import { Icon } from '../icons';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 
 export interface ReviewGroupFold {
   open: boolean;
@@ -24,16 +24,16 @@ export function ReviewGroup({ label, name, count, fold, empty = false, tool, box
       {(!fold || fold.open) && box}
       {fold && tool ? (
         <div className="ib-pr-foldhead">
-          <button type="button" className="ib-pr-foldbtn" onClick={fold.onToggle} aria-expanded={fold.open} data-reviews-fold={name}>
-            <Icon name={fold.open ? 'chevD' : 'chevR'} size={14} />
+          <button type="button" className="ib-pr-foldbtn" onClick={fold.onToggle} aria-expanded={fold.open} data-fold-row="" data-reviews-fold={name}>
             {label} {n}
+            <FoldChev open={fold.open} />
           </button>
           {tool}
         </div>
       ) : fold ? (
-        <button type="button" className="ib-pr-foldbtn" onClick={fold.onToggle} aria-expanded={fold.open} data-reviews-fold={name}>
-          <Icon name={fold.open ? 'chevD' : 'chevR'} size={14} />
+        <button type="button" className="ib-pr-foldbtn" onClick={fold.onToggle} aria-expanded={fold.open} data-fold-row="" data-reviews-fold={name}>
           {label} {n}
+          <FoldChev open={fold.open} />
         </button>
       ) : (
         <div className="ib-rvr-gl">

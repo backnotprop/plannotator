@@ -11,35 +11,8 @@ name: Inbox relay
 # the relay or the Inbox code it talks to could have changed.
 
 on:
-  # The heavy run (heavy.yml) calls it, with every other heavy suite.
+  # The heavy run (heavy.yml) calls it: main every 3 hours, by hand, before a release.
   workflow_call:
-  pull_request:
-    branches:
-      - main
-    paths:
-      - 'apps/relay/**'
-      - 'packages/server/inbox*'
-      - 'packages/shared/inbox/**'
-      - 'packages/core/crypto*'
-      - 'packages/core/fixtures/inbox-relay*'
-      - 'packages/core/inbox*'
-      - 'apps/hook/server/index.ts'
-      - 'apps/hook/server/inbox*'
-      - 'scripts/inbox-sim.ts'
-      - 'tests/helpers/inbox-world.ts'
-      - 'tests/helpers/inbox-process.ts'
-      - 'tests/helpers/inbox-sweep.ts'
-      - 'tests/helpers/real-data-dir.ts'
-      - 'tests/helpers/hook-dist-stub.ts'
-      - 'tests/setup/sandbox-data-dir.ts'
-      - 'packages/shared/data-dir.ts'
-      - 'bun.lock'
-      - '.github/workflows/relay.yml'
-  # On a PR it runs when one of these paths changes, with no label. Main is
-  # not run after every merge: a nightly run on main catches what a PR did not
-  # touch here, and a release dispatches it on main before the tag.
-  schedule:
-    - cron: "37 7 * * *"
   workflow_dispatch:
 
 permissions:

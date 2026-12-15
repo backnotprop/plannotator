@@ -640,6 +640,7 @@ export const INBOX_ACTION_GUIDE = [
 
 // The Inbox's other agent-written card, a plan to start (`:::plan`): reached through this subpath, no export of its own.
 export * from "./inbox-plan-block";
+export * from "./inbox-plan-decisions";
 export * from "./inbox-plan-words";
 
 /** send_message's (and submit_guide's) `done`, as an agent reads it. */

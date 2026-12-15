@@ -88,6 +88,7 @@ function usePaneCovers(active: boolean, host: RefObject<HTMLElement | null>, onT
 }
 
 export function useThreadSidePane(input: {
+  disabled?: boolean;
   threadId: string;
   messages: ThreadPaneInput['messages'];
   open: ThreadPaneInput['open'];
@@ -109,10 +110,10 @@ export function useThreadSidePane(input: {
 }): { button: ReactNode; pane: ReactNode; into: (tab: ThreadPaneTab) => (() => void) | null; sig: string } {
   const { messages, phone, fileOpen, jumpTo, host, other } = input;
   // Experimental, off by default (threadPaneOn.ts). Off: nothing is compared or built, and nothing of the pane is drawn.
-  const switchOn = useThreadPaneSwitch();
+  const switchOn = useThreadPaneSwitch() && !input.disabled;
   // The one-time offer (useWorkDecisionsIntro.tsx): whether this thread would fill the pane, only while it is armed;
   // and its "Turn it on" asking for the pane here.
-  useReportPaneFill(input.threadId, messages, input.open, input.checklist);
+  useReportPaneFill(input.threadId, messages, input.open, input.checklist, input.disabled);
   const openAsked = usePaneOpenAsked(input.threadId);
   // Built again only when what it reads changed: the foot's lists are new arrays on every render of the thread, so
   // they are kept as the held ones while equal.

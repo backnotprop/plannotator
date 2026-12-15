@@ -57,7 +57,7 @@ test("a plan waits on the person; Start writes the go-ahead, the result and the 
   const { store, plan } = world();
   expect(store.listRow(plan.thread_id)).toMatchObject({ section: "waiting", plan_waiting: true, latest_preview: null });
   const { reply } = store.sendReply(plan.id, { idempotency_key: "k1", words: "", questions: [], plan: { outcome: "start" } });
-  expect(reply.body).toBe(`The person started your plan (message ${plan.id}, version 1): go ahead. Its 3 steps are now this thread's checklist: update them as you work.`);
+  expect(reply.body).toBe(`The person approved your plan (message ${plan.id}, version 1): start now. Its 3 steps are now this thread's checklist: update them as you work.`);
   expect(reply.plan_result).toMatchObject({ message_id: plan.id, outcome: "start", version: 1, comments: 0, checklist: true });
   expect(store.stepsOf(plan.thread_id, "ses_a")!.steps.map((s) => [s.step, s.status])).toEqual([
     ["Check the import window", "todo"],
@@ -95,7 +95,7 @@ test("Start anyway sends the go-ahead and the comments in one reply; a Send back
   expect(refusal(() => store.sendReply(plan.id, { idempotency_key: "k0", words: "", questions: [], plan: { outcome: "send_back" } }))).toBe("validation_error");
   store.saveMessageAnnotation(plan.id, comment("ann-1", "Check the import window", "Include month-end."));
   const { reply } = store.sendReply(plan.id, { idempotency_key: "k1", words: "", questions: [], feedback: "Include month-end.", annotation_ids: ["ann-1"], plan: { outcome: "start_anyway" } });
-  expect(reply.body.split("\n\n")[0]).toBe(`The person started your plan (message ${plan.id}, version 1): go ahead, and take their 1 comment below into account. Its 3 steps are now this thread's checklist: update them as you work.`);
+  expect(reply.body.split("\n\n")[0]).toBe(`The person approved your plan (message ${plan.id}, version 1): start now, and take their 1 comment below into account. Its 3 steps are now this thread's checklist: update them as you work.`);
   expect(reply.body).toContain("Include month-end.");
   expect(reply.plan_result).toMatchObject({ outcome: "start_anyway", comments: 1, checklist: true });
 });
@@ -104,7 +104,7 @@ test("Start leaves the agent's own checklist alone when it holds other steps, an
   const { store, plan } = world();
   store.setThreadSteps({ thread_id: plan.thread_id, agent: AGENT, steps: [{ step: "Something else", status: "doing" }] });
   const { reply } = store.sendReply(plan.id, { idempotency_key: "k1", words: "", questions: [], plan: { outcome: "start" } });
-  expect(reply.body).toBe(`The person started your plan (message ${plan.id}, version 1): go ahead.`);
+  expect(reply.body).toBe(`The person approved your plan (message ${plan.id}, version 1): start now.`);
   expect(reply.plan_result!.checklist).toBe(false);
   expect(store.stepsOf(plan.thread_id, "ses_a")!.steps.map((s) => s.step)).toEqual(["Something else"]);
 });

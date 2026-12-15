@@ -32,7 +32,7 @@ const THREAD = [
 ];
 
 test("a plan card's Start reads as what the person did, never the lead line the agent gets", () => {
-  const started = msg('msg_p9', PERSON, 'The person started your plan (message msg_a9, version 1): go ahead.', { plan_result: { message_id: 'msg_a9', outcome: 'start', version: 1, comments: 0, checklist: true, at: '2026-11-29T09:05:00.000Z' } });
+  const started = msg('msg_p9', PERSON, 'The person approved your plan (message msg_a9, version 1): start now.', { plan_result: { message_id: 'msg_a9', outcome: 'start', version: 1, comments: 0, checklist: true, at: '2026-11-29T09:05:00.000Z' } });
   expect(threadTickEntries([...THREAD, started]).find((e) => e.id === 'msg_p9')?.title).toBe('Started the plan');
 });
 

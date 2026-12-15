@@ -235,6 +235,43 @@ function Harness({ start, rows: first, ask, floatDrafts: firstFloat = true }: { 
 const card = (id: string) => document.querySelector<HTMLElement>(`[data-rf-card="${id}"] .ib-rf-cardopen`);
 const floating = () => mods.floatEntries().map((entry) => entry.id);
 
+test('the corner measures the reply bar only while a draft can use it', async () => {
+  if (!hasDom) return;
+  const pane = document.createElement('section');
+  pane.className = 'ib-pane';
+  const foot = document.createElement('div');
+  foot.className = 'ib-pfoot';
+  pane.append(foot);
+  document.body.append(pane);
+  let reads = 0;
+  foot.getBoundingClientRect = () => {
+    reads++;
+    return new DOMRect(0, 600, 800, 60);
+  };
+  try {
+    fake.drafts.set('thr_a', draft('thr_a', 'Check the totals'));
+    await act(async () => root!.render(<Harness start={null} rows={[row('thr_a')]} ask={fakeAsk()} />));
+    expect(reads).toBe(0);
+    act(() => mods.floatThread('thr_a'));
+    await until(() => card('thr_a') !== null, 'the draft beside the reply bar');
+    expect(reads).toBeGreaterThan(0);
+    expect(host!.hasAttribute('data-rf-room')).toBe(true);
+    act(() => mods.unfloatThread('thr_a'));
+    expect(host!.hasAttribute('data-rf-room')).toBe(false);
+    reads = 0;
+    act(() => void window.dispatchEvent(new Event('resize')));
+    await wait(50);
+    expect(reads).toBe(0);
+    // The foot disappeared while nothing was watching. The next draft must start in the window corner.
+    foot.hidden = true;
+    act(() => mods.floatThread('thr_a'));
+    expect(document.querySelector('[data-rf-corner]')?.getAttribute('data-rf-spot')).toBe('corner');
+    expect(host!.hasAttribute('data-rf-room')).toBe(false);
+  } finally {
+    pane.remove();
+  }
+});
+
 test('a draft floats once its thread is left after typing, or its box closed; a thread only read floats nothing', async () => {
   if (!hasDom) return;
   for (const id of ['thr_a', 'thr_b', 'thr_c']) fake.threads.set(id, thread(id));
@@ -526,6 +563,16 @@ test('Discard while a file still uploads: the upload stops and no draft comes ba
   } finally {
     (globalThis as { XMLHttpRequest?: unknown }).XMLHttpRequest = RealXHR;
   }
+});
+
+test('a floating reply ignores other threads and catches up on changes missed offline', async () => {
+  if (!hasDom) return;
+  await openFloating('thr_a', 'Before the trip');
+  fake.drafts.set('thr_a', draft('thr_a', 'Changed on the phone', '2026-11-07T10:01:00.000Z'));
+  await act(async () => mods.emitFloaterEvent('draft', 'thr_b'));
+  expect(field('thr_a')!.value).toBe('Before the trip');
+  act(() => mods.emitFloaterEvent('reconnect', null));
+  await until(() => field('thr_a')?.value === 'Changed on the phone', 'the missing draft after reconnect');
 });
 
 test('emptying the words to rewrite them keeps the window open; Escape does not minimize it; minimized empty, it stops floating', async () => {

@@ -35,6 +35,7 @@ import { useHighlightCopy } from '../utils/highlightCopy';
 import { TOUCH_PRIMARY_QUERY, TOUCH_SELECTION_OFFER_SELECTOR, TOUCH_SELECTION_SETTLE_MS } from '../utils/touchSelection';
 import { onCommentDraftsReset } from '../utils/commentDraftStore';
 import { unionToolbarRect, type ToolbarRect } from '../utils/touchToolbarPlacement';
+import { useCodeMarksAcrossSwaps } from './useCodeMarksAcrossSwaps';
 
 // The state types are today's hook's: a host reads either hook the same way.
 import {
@@ -1010,6 +1011,22 @@ export function useAnnotationHighlighterTouchOffer({
   /** Paint the shelf's waiting drafts as draft marks (the highlighter has just started). */
   const paintShelvedDraftsRef = useRef<() => void>(() => {});
   const [quickLabelPicker, setQuickLabelPicker] = useState<QuickLabelPickerState | null>(null);
+  const annotationsRef = useRef(annotations);
+  annotationsRef.current = annotations;
+  // Highlights inside fenced code and code documents, painted back after a
+  // syntax-highlight swap (as in useAnnotationHighlighter).
+  const codeMarks = useCodeMarksAcrossSwaps(
+    containerRef,
+    highlighterRef,
+    (id) => pendingSourceRef.current?.id === id
+      || commentDraftsRef.current.some((draft) => draft.source?.id === id)
+      || annotationsRef.current.some((annotation) => annotation.id === id),
+    (id, first) => {
+      setCommentPopover((prev) => (prev?.source?.id === id ? { ...prev, anchorEl: first } : prev));
+      setQuickLabelPicker((prev) => (prev?.source?.id === id ? { ...prev, anchorEl: first } : prev));
+      setToolbarState((prev) => (prev?.source?.id === id ? { ...prev, element: first } : prev));
+    },
+  );
   // A selection made with a finger that has come to rest, offered and not painted (see the Mobile bridge below).
   const [touchOffer, setTouchOffer] = useState<TouchOfferView | null>(null);
   // The range offered (snapped as it is painted): what the offer's tap takes if the press cleared the page's selection.
@@ -1865,7 +1882,9 @@ export function useAnnotationHighlighterTouchOffer({
     /** The selection string of a drag let go outside the document, while its highlight is made. */
     let releasedOutsideQuote: string | null = null;
 
+    highlighter.on(Highlighter.event.REMOVE, ({ ids }: { ids: string[] }) => codeMarks.forget(ids));
     highlighter.on(Highlighter.event.CREATE, ({ sources, type }: { sources: any[]; type?: string }) => {
+      codeMarks.remember(highlighter, sources.map((created) => created?.id));
       if (type === 'from-store') return;
       // Store positions as if a host's `belowTitle` slot were not there, so
       // its contents never renumber a comment's parent element (identity
@@ -1949,7 +1968,8 @@ export function useAnnotationHighlighterTouchOffer({
           } else {
             // Selection mode — show toolbar
             pendingSourceRef.current = source;
-            const marks = [...doms] as HTMLElement[];
+            // Read when used: a syntax-highlight swap paints the marks again (useCodeMarksAcrossSwaps).
+            const liveMarks = (): HTMLElement[] => highlighter.getDoms(source.id);
             const selectionText = source.text;
             setToolbarState({
               element: doms[0] as HTMLElement,
@@ -1959,6 +1979,7 @@ export function useAnnotationHighlighterTouchOffer({
               // highlight's marks still bound the selected words, and the
               // sanitizer drops the marks themselves.
               getRichCopy: () => {
+                const marks = liveMarks();
                 const first = marks[0];
                 const last = marks[marks.length - 1];
                 if (!first?.isConnected || !last?.isConnected) return null;
@@ -1970,7 +1991,7 @@ export function useAnnotationHighlighterTouchOffer({
               // The marks split at every text node: the touch toolbar goes
               // below all of them, not under the first.
               getAnchorRect: () => unionToolbarRect(
-                marks.filter((m) => m.isConnected).flatMap((m) => Array.from(m.getClientRects())),
+                liveMarks().filter((m) => m.isConnected).flatMap((m) => Array.from(m.getClientRects())),
               ),
             });
           }

@@ -341,17 +341,26 @@ describe("the day files and the locks", () => {
   test("a heavy day stays one line per fact (a few KB) and loses no count", async () => {
     const dataDir = dir();
     noteUsageGroup("plan", base(dataDir));
-    for (let i = 0; i < 3_000; i++) {
+    // Each flush is a locked read-modify-write; 300 of them prove no count is
+    // lost (3,000 took over 5 s on a loaded CI machine).
+    for (let i = 0; i < 300; i++) {
       countUsage("plan.comment", 1, base(dataDir));
       if (i % 3 === 0) countUsage("plan.copy", 1, base(dataDir));
       await flushUsage(dataDir);
     }
     const file = join(dataDir, "usage", "2026-11-30.txt");
+    const day = await readUsageDay(dataDir, "2026-11-30");
+    expect([day.counts.get("plan.comment"), day.counts.get("plan.copy")]).toEqual([300, 100]);
+    // Then up to the day's cap (any count over 20 is "21+" anyway), in big steps.
+    for (let i = 0; i < USAGE_DAY_CAP / 100; i++) {
+      countUsage("plan.comment", 100, base(dataDir));
+      countUsage("plan.copy", 100, base(dataDir));
+      await flushUsage(dataDir);
+    }
     expect(statSync(file).size).toBeLessThan(200);
     expect(readFileSync(file, "utf-8").split("\n").filter(Boolean).length).toBe(3);
-    const day = await readUsageDay(dataDir, "2026-11-30");
-    // Counted up to the day's cap (any count over 20 is "21+" anyway).
-    expect([day.counts.get("plan.comment"), day.counts.get("plan.copy")]).toEqual([USAGE_DAY_CAP, USAGE_DAY_CAP]);
+    const capped = await readUsageDay(dataDir, "2026-11-30");
+    expect([capped.counts.get("plan.comment"), capped.counts.get("plan.copy")]).toEqual([USAGE_DAY_CAP, USAGE_DAY_CAP]);
     const { fetch, bodies } = recorder();
     expect(await checkUsageReport(base(dataDir, { now: TOMORROW, fetch }))).toBe("sent");
     expect(Object.fromEntries(parseUsageReport(bodies[0]!, "2026-12-01")!.facts)["plan.comment"]).toBe("21+");

@@ -588,15 +588,15 @@ for (const [width, height] of [[390, 844], [360, 800], [320, 700]] as const) {
     await expect(dialog.locator('.ib-cp-foot [data-swarm-badge], .ib-cp-foot [data-compose-add-agent]')).toHaveCount(0);
     // No mark of an agent beside the button: the row's only marks are its two.
     await expect(dialog.locator('.ib-cp-foot .ib-atile')).toHaveCount(2);
-    // The fullest row: the saved draft's check is in it too.
-    await expect(dialog.locator('[data-compose-saved]')).toBeVisible({ timeout: 20_000 });
+    // Autosave leaves the row to the recipients and controls.
+    await expect(dialog.locator('.ib-cp-bar [data-compose-saved]')).toBeVisible({ timeout: 20_000 });
     const fit = await page.evaluate(() => {
       const d = document.querySelector('dialog[data-compose]')!;
       const foot = d.querySelector<HTMLElement>('.ib-cp-foot')!;
       const box = foot.getBoundingClientRect();
       const inner = { left: box.left + parseFloat(getComputedStyle(foot).paddingLeft), right: box.right - parseFloat(getComputedStyle(foot).paddingRight) };
       const r = (selector: string) => d.querySelector(selector)!.getBoundingClientRect();
-      const parts = ['.ib-cp-foot > .ib-cp-clip', '[data-compose-skills]', '[data-swarm-to]', '[data-compose-saved]', '[data-compose-send]'].map(r);
+      const parts = ['.ib-cp-foot > .ib-cp-clip', '[data-compose-skills]', '[data-swarm-to]', '[data-compose-send]'].map(r);
       const send = r('[data-compose-send]');
       const word = d.querySelector<HTMLElement>('[data-swarm-to] .ib-swto-w')!;
       return {

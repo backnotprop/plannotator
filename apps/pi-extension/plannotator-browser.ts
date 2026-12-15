@@ -893,6 +893,7 @@ async function createCodeReviewBrowserSession(
 		liveReviewAgent: piLiveReviewAgent(ctx),
 		rawPatch,
 		gitRef,
+		patchCwd: options.patchFile !== undefined ? options.cwd ?? ctx.cwd : undefined,
 		error: diffError,
 		origin: "pi",
 		project: detectProjectName(options.includeReviewDirectory ? gitCtx?.cwd ?? workspace?.root ?? options.cwd : options.cwd),

@@ -35,7 +35,7 @@ const { resetMachineRoutes, setSelfMachine } = await import('../inboxUrl');
 const { resetMachineLaunchesForTests } = (hasDom ? await import('../compose/useMachineLaunches') : {}) as typeof import('../compose/useMachineLaunches');
 
 const PROJECT = { id: 'prj_harbor', name: 'harbor', root: '/Users/me/work/harbor', exists: true };
-const NOT_A_CHAT = 'Only a thread you started with an agent the Inbox launched can be one.';
+const NOT_A_CHAT = 'Only a thread with an agent in it can be one.';
 const coordinator = (n: number, thread = `msg_chat${n}`): InboxCoordinator => ({ id: `coo_01KBZ0000000000000000000A${n}`, thread_id: thread, name: `Charlie Dunn ${n}`, created_at: new Date().toISOString(), managed: [] });
 
 let root: Root | null = null;
@@ -198,15 +198,13 @@ test.skipIf(!hasDom)('switch off: no New coordinator anywhere in the sidebar', a
   expect(side.textContent).not.toContain('New coordinator');
 });
 
-test.skipIf(!hasDom)('switch on, no coordinator: New coordinator under Inbox opens New message set up to start one', async () => {
+test.skipIf(!hasDom)('switch on, no coordinator: New coordinator in its section opens New message set up to start one', async () => {
   setCoordinatorsForTest(true, []);
   const side = await sidebar();
   const entry = side.querySelector<HTMLButtonElement>('[data-coordinator-new]');
   expect(entry?.textContent).toBe('New coordinator');
-  // In a coordinator's own place: right under Inbox, and no group.
-  const navs = [...side.querySelectorAll('.ib-nav')];
-  expect(navs.indexOf(entry!)).toBe(navs.indexOf(side.querySelector('[data-inbox-nav]')!) + 1);
-  expect(side.querySelector('[data-coordinator-group]')).toBeNull();
+  expect(entry?.closest('[data-coordinator-group]')).not.toBeNull();
+  expect(side.querySelectorAll('[data-coordinator-new]')).toHaveLength(1);
   const asked: ComposerPrefill[] = [];
   const listen = (event: Event) => void asked.push((event as CustomEvent<ComposerPrefill>).detail);
   window.addEventListener(OPEN_COMPOSER_EVENT, listen);
@@ -229,30 +227,24 @@ function opensNewCoordinator(plus: HTMLButtonElement) {
   expect(asked).toEqual([NEW_COORDINATOR_PREFILL]);
 }
 
-test.skipIf(!hasDom)('switch on with one coordinator: its entry, with a "+" to start another; two: the group heading carries it', async () => {
+test.skipIf(!hasDom)('one or more coordinators: the same heading starts another even when folded', async () => {
   setCoordinatorsForTest(true, [coordinator(1)]);
-  let side = await sidebar();
+  const side = await sidebar();
   await until(() => side.querySelector('[data-coordinator-nav]') !== null, 'its entry');
-  // No heading with one, and no "New coordinator" row: the "+" on its entry is the way to a second.
-  expect(side.querySelector('[data-coordinator-group]')).toBeNull();
-  expect(side.textContent).not.toContain('New coordinator');
-  const onEntry = side.querySelector<HTMLButtonElement>('[data-coordinator-new="entry"]');
-  expect(onEntry?.getAttribute('aria-label')).toBe('New coordinator');
-  expect(onEntry?.hasAttribute('title')).toBe(false);
-  opensNewCoordinator(onEntry!);
-  act(() => root?.unmount());
-  host?.remove();
-  setCoordinatorsForTest(true, [coordinator(1), coordinator(2)]);
-  side = await sidebar();
-  await until(() => side.querySelector('[data-coordinator-group]') !== null, 'the group');
-  const plus = side.querySelector<HTMLButtonElement>('[data-coordinator-group] [data-coordinator-new="group"]');
-  expect(plus?.getAttribute('aria-label')).toBe('New coordinator');
-  opensNewCoordinator(plus!);
-  expect(side.querySelectorAll('[data-coordinator-nav]').length).toBe(2);
-  expect(side.querySelector('[data-coordinator-new="entry"]')).toBeNull();
-  // The heading stays the quiet one it was: never a section's sticky heading row (`.ib-secrow`, inbox.css), which
-  // sticks it to the scroll's top and, in the phone's sheet, draws it as the sheet's 44 px headings.
-  expect(side.querySelector('[data-coordinator-group] h3')?.closest('.ib-secrow')).toBeNull();
+  const heading = side.querySelector<HTMLButtonElement>('[data-sidebar-section="coordinators"]')!;
+  const plus = side.querySelector<HTMLButtonElement>('[data-coordinator-new="group"]')!;
+  expect(plus.getAttribute('aria-label')).toBe('New coordinator');
+  opensNewCoordinator(plus);
+  act(() => heading.click());
+  expect(heading.getAttribute('aria-expanded')).toBe('false');
+  expect(side.querySelector('[data-coordinator-nav]')).toBeNull();
+  opensNewCoordinator(plus);
+  act(() => setCoordinatorsForTest(true, [coordinator(1), coordinator(2)]));
+  act(() => heading.click());
+  await until(() => side.querySelectorAll('[data-coordinator-nav]').length === 2, 'both entries');
+  expect(heading.getAttribute('aria-expanded')).toBe('true');
+  expect(side.querySelectorAll('[data-coordinator-new]')).toHaveLength(1);
+  expect(side.querySelector('[data-coordinator-new]')).toBe(plus);
 });
 
 test.skipIf(!hasDom)('the composer in coordinator mode: the Coordinator chip pressed in the Board chip\'s place, To a new session', async () => {
@@ -279,14 +271,64 @@ test.skipIf(!hasDom)("Send: the thread starts, is made a coordinator through the
   expect(toasts).toEqual([]);
 });
 
-test.skipIf(!hasDom)('a running session in To is refused in the rules\' words before anything is sent', async () => {
+test.skipIf(!hasDom)('the project menu ticks several and stays open; the Send carries the others and the make says which it looks after', async () => {
+  setCoordinatorsForTest(true, []);
+  const ledger = { ...PROJECT, id: 'prj_ledger', name: 'ledger', root: '/Users/me/code/ledger' };
+  routes = (url) => {
+    if (url.pathname === '/api/inbox/sessions') return json({ serverSession: 's', home: '/Users/me', projects: [], launch: { agents: [{ agent: 'claude-code', name: 'Claude Code' }], projects: [PROJECT, ledger] } });
+    return null;
+  };
+  let sentTo: unknown = null;
+  const answer = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (new URL(String(input), 'http://127.0.0.1:4000').pathname === '/api/inbox/messages') {
+      sentTo = (JSON.parse(String(init!.body)) as { to: unknown }).to;
+      return json({ thread_id: 'thr_1', launch: { id: 'lch_1', state: 'starting' } });
+    }
+    return answer(input, init);
+  }) as typeof fetch;
+  await compose(composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'), { api: true });
+  await until(() => inDialog('[data-compose-folder]') !== null, 'where it starts');
+  act(() => inDialog('[data-compose-folder]')!.click());
+  const row = (id: string) => inDialog(`[data-compose-folder-option="${id}"]`)!;
+  const all = () => inDialog('[data-compose-folder-all]')!;
+  expect(all().getAttribute('aria-selected')).toBe('true');
+  expect(row(PROJECT.id).textContent).toContain('Sits here');
+  expect(row('prj_ledger').getAttribute('aria-selected')).toBe('false');
+  act(() => row('prj_ledger').click());
+  expect(row('prj_ledger').getAttribute('aria-selected')).toBe('true');
+  expect(inDialog('[data-compose-folder]')!.textContent).toBe(`${PROJECT.name}, ledger`);
+  act(() => all().click());
+  expect(all().getAttribute('aria-selected')).toBe('false');
+  typeWords();
+  act(() => inDialog('[data-compose-send]')!.click());
+  await until(() => makes.length === 1, 'the make');
+  expect(sentTo).toEqual({ launch: { agent: 'claude-code', project_id: PROJECT.id, also: [{ project_id: 'prj_ledger' }] } });
+  expect(makes[0]).toMatchObject({ thread_id: 'thr_1', looks_after: 'ticked' });
+});
+
+test.skipIf(!hasDom)('a session already running in To: the thread goes to it and is made a coordinator, its chat opens', async () => {
   setCoordinatorsForTest(true, []);
   await compose({ ...composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'), launch: null, session: 'ses_live' });
   await until(() => inDialog('[data-compose-to]')?.textContent?.includes('Claude Code') === true, 'the running session in To');
   typeWords();
   act(() => inDialog('[data-compose-send]')!.click());
-  await until(() => (inDialog('dialog [role="alert"], [role="alert"]')?.textContent ?? document.querySelector('dialog[data-compose]')!.textContent ?? '').includes(NOT_A_CHAT), 'the refusal');
-  await act(() => new Promise((r) => setTimeout(r, 30)));
+  await until(() => makes.length === 1, 'the make');
+  expect(starts).toEqual([{ host: 'claude-code', session: 'ses_live' }]);
+  expect(makes[0]).toMatchObject({ thread_id: 'thr_1' });
+  expect(document.querySelector('dialog[data-compose] [role="alert"]')).toBeNull();
+  await until(() => readRoute().thread === 'thr_1', 'its chat open');
+});
+
+test.skipIf(!hasDom)("a session already running in To that is a live coordinator's agent: nothing is sent or made, in the rules' words", async () => {
+  setCoordinatorsForTest(true, [{ ...coordinator(1), chat_agent: { session: 'ses_live', host: 'claude-code' } }]);
+  await compose({ ...composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'), launch: null, session: 'ses_live' });
+  await until(() => inDialog('[data-compose-to]')?.textContent?.includes('Claude Code') === true, 'the running session in To');
+  typeWords();
+  act(() => inDialog('[data-compose-send]')!.click());
+  await until(() => document.querySelector('dialog[data-compose] [role="alert"]') !== null, 'the refusal');
+  expect(document.querySelector('dialog[data-compose] [role="alert"]')?.textContent).toContain('Another coordinator holds that thread.');
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 30)));
   expect(starts).toEqual([]);
   expect(makes).toEqual([]);
 });

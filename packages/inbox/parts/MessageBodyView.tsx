@@ -14,8 +14,9 @@ import { ReviewAnchorLine } from '../components/ReviewAnchorLine';
 import type { MessageActsRef } from './messageActs';
 import { farChangeMessage } from '../scheduled/farLinks';
 import { SwarmPlanSlot } from '../swarm/SwarmPlanCard';
+import { BroughtLine } from '../super/BroughtLine';
 import { planCardFor } from '../plan/PlanCard';
-import { hasPlanBlock } from '../plan/planModel';
+import { hasPlanBlock } from '@plannotator/ui/components/plan-card/planModel';
 import { skillReactionShownBody } from '@plannotator/core/inbox-folding';
 import { inboxPlanShownWords } from '@plannotator/core/inbox-actions';
 import type { SentComments } from '../thread/useSentReplies';
@@ -96,7 +97,7 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
   const questions = message.questions ?? [];
   const at = (key: string) => questions.findIndex((q) => q.key === key);
   return (
-    <DontAskCards message={message} on={isAgent && !d.movedThread && !d.farMachine}>
+    <DontAskCards message={message} on={isAgent && !d.movedThread}>
       {message.review_anchor && !d.only && <ReviewAnchorLine anchor={message.review_anchor} resolved={!!message.review_resolved} />}
       <MessageBody
         message={message}
@@ -125,6 +126,7 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
         answers={d.answers}
         onPick={(key, answer) => acts.current.pick(id, key, answer)}
         footerFor={(key) => d.footers[at(key)] ?? null}
+        onReopenSkip={isAgent && d.live ? (key) => acts.current.reopenSkip(id, key) : undefined}
         renderReplacedCard={(key, number) => {
           const i = at(key);
           const q = questions[i];
@@ -165,6 +167,8 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
             : undefined
         }
       />
+      {/* A super thread's event its agent brought to the person: one quiet line of why (super/BroughtLine.tsx). */}
+      {message.super_event && !d.only && <BroughtLine event={message.super_event} />}
     </DontAskCards>
   );
 }

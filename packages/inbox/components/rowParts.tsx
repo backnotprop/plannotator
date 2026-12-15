@@ -8,10 +8,11 @@ import { HueDot, LetterMark, ListRowMarks, showsThreads, useGivenRowMarks, useRo
 import { RowHoverActs, type RowPrimary } from './RowHoverActs';
 import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-types';
 import { inboxSnoozeWhen } from '@plannotator/core/inbox-snooze';
-import { inboxRowBackFromDone } from '@plannotator/core/inbox-types';
+import { inboxWaitingWords } from '@plannotator/core/inbox-waiting';
+import { INBOX_ASSISTANT_WAITING_HOST, inboxHostName, inboxRowBackFromDone } from '@plannotator/core/inbox-types';
 import { fullTime, shortTime, whenTime } from '../format';
 import { rowRecipientName, rowWho } from '../scriptAuthor';
-import { reaskRowLine, sentRowLine, undeliveredLabel } from '../deliveryLine';
+import { inboxAge, reaskRowLine, sentRowLine, undeliveredLabel } from '../deliveryLine';
 import { sentRecipientsWords, tagsOnlyToWords } from '../tags';
 import { TagStack } from './TagPicker';
 import { LazyRowTips, opensTips, RowTip } from './RowTip';
@@ -19,6 +20,7 @@ import { RowSlotNames, useListSessionLabels } from './RowSlot';
 import { labelOf, type SessionLabels } from '../sessionLabels';
 import { ListRexMarksScope } from '../agents/rexMark';
 import { ListAgentFacesScope } from '../agents/listFaces';
+import { ListPlacesScope } from '../agents/placeMark';
 import { ListOhMyPiScope } from '../agents/ohMyPiMark';
 import { AuthorMark, Icon } from '../icons';
 import { canMarkUnread, offersRowMarkRead } from '../markRead';
@@ -66,7 +68,7 @@ export function RowMark({ row }: { row: InboxListRow }) {
   const { hideAgents } = useRowMarks();
   if (hideAgents) return null;
   if ((row.participants?.length ?? 0) > 1) return <TagStack participants={row.participants!} />;
-  return <AuthorMark author={rowWho(row, rowAgent(row))} />;
+  return <AuthorMark author={rowWho(row, rowAgent(row))} tip={false} />;
 }
 
 /** A blocked row's hover card (wide and three-line rows), or undefined: its filled marks' tooltip. */
@@ -121,7 +123,7 @@ export function ListRows({ timeBy, children }: { timeBy?: ((row: InboxListRow) =
             <ListRowMarks>
               <ListRexMarksScope>
                 <ListAgentFacesScope>
-                  <ListOhMyPiScope>{children}</ListOhMyPiScope>
+                  <ListOhMyPiScope><ListPlacesScope>{children}</ListPlacesScope></ListOhMyPiScope>
                 </ListAgentFacesScope>
               </ListRexMarksScope>
             </ListRowMarks>
@@ -254,11 +256,20 @@ function drawTitleMark({ row, children }: { row: InboxListRow; children: ReactNo
  * name; a wide row draws `long`, the full words (the owner, 2026-10-29: full words in full-width mode). Open action
  * items are no longer words here (approval "inbox-row-action-icon", 2026-10-29): they are the action pill beside `?N`.
  */
-export function countWords(row: InboxListRow, now: number, tickAlone = false, labels: SessionLabels | null = null): { short: ReactNode; long: ReactNode; full: string } | null {
+export function countWords(row: InboxListRow, now: number, tickAlone = false, labels: SessionLabels | null = null): { short: ReactNode; long: ReactNode; full: string; spoken?: string } | null {
   const same = (words: string) => ({ short: words, long: words, full: words });
   // A reply waiting on a busy agent (approval "inbox-busy-agent-reply"): how long, in place of the count.
-  const wait = rowWait(row.delivery);
-  if (wait) return { short: <UndeliveredBadge wait={wait} now={now} />, long: <UndeliveredBadge wait={wait} now={now} full />, full: undeliveredLabel(wait.since, now) };
+  const wait = rowWait(row.delivery, now);
+  if (wait) {
+    // The tick names the queue and recipient. The badge adds only the elapsed wait to that name.
+    const age = inboxAge(wait.since, now);
+    return {
+      short: <UndeliveredBadge wait={wait} now={now} />,
+      long: <UndeliveredBadge wait={wait} now={now} full />,
+      full: undeliveredLabel(wait.since, now),
+      spoken: age ? `Waiting ${age.spoken}` : '',
+    };
+  }
   // Settings → Rows' Status mark on a done row (the owner, 2026-11-07, q-8e0e9490): the tick alone says it, so none of
   // the words saying why a row is Quiet (Archived, Read, 👍 Looks good). Any other words stay.
   const why = !(tickAlone && rowStatus(row) === 'done');
@@ -273,12 +284,18 @@ export function countWords(row: InboxListRow, now: number, tickAlone = false, la
   if (row.answered_not_sent) return { short: 'Answered', long: 'Answered, not sent', full: 'Answered, not sent' };
   // An agent the person started from New message (launch): one muted word while it starts or works.
   if (row.run) return same(row.run === 'starting' ? 'Starting' : row.run === 'cloning' ? 'Cloning' : 'Working');
+  // At rest, but background work it started still runs (the agent's own record, inbox-waiting-jobs.ts): what, how long.
+  if (row.waiting_on) {
+    const words = inboxWaitingWords(row.waiting_on, now);
+    // A narrow row has no tooltip on a phone: it names the job too, cut, with the time kept.
+    return { short: <span className="ib-waiton"><span>{words.what}</span>{words.time && <span>{words.time}</span>}</span>, long: words.long, full: words.long };
+  }
   if (row.combining) return { short: <span className="ib-combining">Combining…</span>, long: <span className="ib-combining">Combining…</span>, full: 'Combining…' };
   // A message only its tagged agents get (Add an agent): whom it went to, not the thread's first agent. A session with
   // a name of its own (the list's labels, as the row's agent tiles read them) by that name where the thread names its
   // sessions so, with two or more agents (thread/authorNames.tsx); one agent's thread says its agent, as it does.
   const named = (session: string | null | undefined) => (labels && (row.participants?.length ?? 0) > 1 ? labelOf(labels, session) : null);
-  if (row.section === 'sent' && row.addressee) return same(tagsOnlyToWords(row.sent?.recipients, named) ?? `To ${named(row.addressee.session) ?? rowRecipient(row)}`);
+  if (row.section === 'sent' && row.addressee) return same(tagsOnlyToWords(row.sent?.recipients, named) ?? `To ${named(row.addressee.session) ?? (row.addressee.host === INBOX_ASSISTANT_WAITING_HOST ? inboxHostName(row.addressee.host) : rowRecipient(row))}`);
   return null;
 }
 
@@ -299,9 +316,16 @@ type CountWordsProps = { row: InboxListRow; tip?: boolean; wide?: boolean; statu
 export function CountWords(props: CountWordsProps) {
   const archivedGroup = useContext(InArchivedGroup);
   const labels = useListSessionLabels();
-  // Only a reply waiting on a busy agent counts minutes: the other rows (nearly all of the ~2,200 a large Inbox
-  // mounts) keep no clock. `countWords` reads the time for that wait alone.
-  return rowWait(props.row.delivery) !== null ? <TimedCountWords {...props} archivedGroup={archivedGroup} labels={labels} /> : drawCountWords(props, archivedGroup, 0, labels);
+  // Only a reply waiting on a busy agent and an agent waiting on its own background work count minutes: the other rows (nearly all of the ~2,200 a large Inbox
+  // mounts) keep no clock. `countWords` reads the time for those two alone.
+  if (rowWait(props.row.delivery) !== null) return <TimedCountWords {...props} archivedGroup={archivedGroup} labels={labels} />;
+  if (props.row.waiting_on) return <WaitingCountWords {...props} archivedGroup={archivedGroup} labels={labels} />;
+  return drawCountWords(props, archivedGroup, 0, labels);
+}
+
+/** What a resting agent still waits on: on the window's one shared clock, never a timer per row. */
+function WaitingCountWords({ archivedGroup, labels, ...props }: CountWordsProps & { archivedGroup: boolean; labels: SessionLabels | null }) {
+  return drawCountWords(props, archivedGroup, useRelativeClock(true), labels);
 }
 
 function TimedCountWords({ archivedGroup, labels, ...props }: CountWordsProps & { archivedGroup: boolean; labels: SessionLabels | null }) {
@@ -316,7 +340,8 @@ function drawCountWords({ row, tip = false, wide = false, status = false }: Coun
     return (
       <RowTip content={words.full} when={(cell) => cell.scrollWidth > cell.clientWidth + 0.5 || [...cell.querySelectorAll('.ib-cst, .ib-draft-l')].some((t) => t.scrollWidth > t.clientWidth + 0.5)}>
         <span className={`ib-c ib-cwords ib-cfull${quiet}`} data-count-words={words.full}>
-          <span className="ib-cs">{typeof words.long === 'string' ? <span className="ib-cst">{words.long}</span> : words.long}</span>
+          <span className="ib-cs" aria-hidden={words.spoken === undefined ? undefined : true}>{typeof words.long === 'string' ? <span className="ib-cst">{words.long}</span> : words.long}</span>
+          {words.spoken && <span className="ib-sr">{words.spoken}</span>}
         </span>
       </RowTip>
     );
@@ -326,7 +351,7 @@ function drawCountWords({ row, tip = false, wide = false, status = false }: Coun
       <span className="ib-cs" aria-hidden="true">
         {typeof words.short === 'string' ? <span className="ib-cst">{words.short}</span> : words.short}
       </span>
-      <span className="ib-sr">{words.full}</span>
+      <span className="ib-sr">{words.spoken ?? words.full}</span>
     </span>
   );
   return tip ? <RowTip content={words.full}>{cell}</RowTip> : cell;
@@ -334,7 +359,8 @@ function drawCountWords({ row, tip = false, wide = false, status = false }: Coun
 
 /** "Session ended": the session this row's thread would reach has ended (the server's `session_ended`; only a host that can tell). */
 export function EndedMark({ row }: { row: InboxListRow }) {
-  if (!row.session_ended) return <ScheduledBadge row={row} />;
+  // A message the Inbox assistant could not place never had a session to end: it waits for the person, not a resume.
+  if (!row.session_ended || row.addressee?.host === INBOX_ASSISTANT_WAITING_HOST) return <ScheduledBadge row={row} />;
   return (
     <span className="ib-gone ib-rended" data-row-ended="">
       Session ended

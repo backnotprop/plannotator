@@ -88,9 +88,8 @@ function buttonWidth(el: HTMLElement): number {
   if (el.hasAttribute('data-ended-send') && fit.includes('nosend')) return 0;
   let words = el.textContent ?? '';
   if (el.hasAttribute('data-ended-send') && fit.includes('send')) words = 'Send to…';
-  // 👍 Looks good (its tray's span holds the button): the emoji alone with `ack`, never under a 44 px tap.
-  const ack = el.querySelector('[data-ack]');
-  if (ack) return Math.max(fit.includes('ack') ? 44 : 0, Math.ceil((fit.includes('ack') ? 2 : ack.textContent!.length) * CHAR + (tight(el) ? 20 : 32)));
+  // 👍 (its tray's span holds the button): the emoji alone, a 44 px tap.
+  if (el.querySelector('[data-ack]')) return 44;
   if (el.hasAttribute('data-open-questions')) words = (el.querySelector('[data-oq-words]')?.textContent ?? '') + (tight(el) ? '' : '⌄⌄');
   const icon = el.querySelector('svg') ? 21 : 0;
   return Math.ceil(words.length * CHAR + icon + (tight(el) ? 20 : 32));
@@ -206,18 +205,17 @@ for (const [width, rowWidth] of [[390, 358], [320, 288]] as const) {
     expect(el.querySelector('[data-open-questions]')).toBeNull();
     expect(el.querySelector('[data-ack]')).not.toBeNull();
     expect(new Set([...shownTops(el), ...[...el.querySelectorAll<HTMLElement>('[data-foot-buttons] > .ib-react')].map((r) => r.getBoundingClientRect().top)]).size).toBe(1);
-    // Looks good shows its 👍 alone before Send to another session leaves the row.
     expect(shown(el, '[data-ended-send]')).toBe(true);
     expect(el.querySelector('[data-ack]')!.textContent).toContain('Looks good');
   });
 }
 
-test.skipIf(!hasDom)('on a phone the pair sits in the row after Reply, before the open questions: the order on screen is the tab order', async () => {
+test.skipIf(!hasDom)('the pair sits in the row after the answers (Reply, the open questions): the order on screen is the tab order', async () => {
   const el = await render(ASKED, 358);
   const parts = [...el.querySelector('[data-foot-buttons]')!.children];
   const at = (sel: string) => parts.findIndex((p) => p.matches(sel) || p.querySelector(sel) !== null);
-  expect(at('[data-foot-ended]')).toBeGreaterThan(at('[data-reply-button]'));
-  expect(at('[data-open-questions]')).toBe(at('[data-foot-ended]') + 1);
+  expect(at('[data-open-questions]')).toBeGreaterThan(at('[data-reply-button]'));
+  expect(at('[data-foot-ended]')).toBe(at('[data-open-questions]') + 1);
 });
 
 test.skipIf(!hasDom)('a new font (or text size) fits the row again, at the same width', async () => {
@@ -239,6 +237,46 @@ test.skipIf(!hasDom)('a new font (or text size) fits the row again, at the same 
   expect(new Set(shownTops(el)).size).toBe(1);
 });
 
+test.skipIf(!hasDom)('a step name too long for the line ends in "…" rather than cost the row Archive and Send: the first way whose buttons fit is kept', async () => {
+  const { fitPhoneFootRow } = await import('./thread/phoneFootFit');
+  const row = document.createElement('div');
+  row.innerHTML = '<div data-foot-buttons=""><button data-reply-button="">Reply</button><button data-ended-archive="">Archive</button><span class="ib-st-edge"><span class="ib-st-words"></span></span></div>';
+  document.body.appendChild(row);
+  restore.push(() => row.remove());
+  const rect = (left: number, width: number) => () => box(left, 0, width);
+  row.querySelector<HTMLElement>('[data-foot-buttons]')!.getBoundingClientRect = rect(0, 300);
+  row.querySelector<HTMLElement>('[data-reply-button]')!.getBoundingClientRect = rect(0, 100);
+  // Archive overflows the row until the `archive` step hands it to the ⋯ sheet.
+  row.querySelector<HTMLElement>('[data-ended-archive]')!.getBoundingClientRect = () => box(110, 0, (row.getAttribute('data-fit') ?? '').includes('archive') ? 0 : 250);
+  // The step's words never fit whole, at any step.
+  Object.defineProperties(row.querySelector('.ib-st-words')!, { scrollWidth: { value: 400 }, clientWidth: { value: 100 } });
+  expect(fitPhoneFootRow(row)?.tokens).toBe('archive');
+  expect(row.getAttribute('data-fit')).toBe('archive');
+});
+
+test.skipIf(!hasDom)('a group the row wrapped onto its own line is marked (there it starts at the start of the line, without the space a group takes); one beside the buttons is not', async () => {
+  const { markFootWraps } = await import('./footFit');
+  const row = document.createElement('div');
+  row.setAttribute('data-foot-row', '');
+  row.innerHTML = '<div data-foot-buttons=""><button data-reply-button="">Reply</button><span class="ib-st-edge"></span></div><div data-foot-status="">Draft</div>';
+  document.body.appendChild(row);
+  restore.push(() => row.remove());
+  const [buttons, reply, edge, status] = ['[data-foot-buttons]', '[data-reply-button]', '.ib-st-edge', '[data-foot-status]'].map((sel) => row.querySelector<HTMLElement>(sel)!);
+  row.getBoundingClientRect = () => box(0, 0, 600);
+  reply!.getBoundingClientRect = () => box(0, 52, 80);
+  buttons!.getBoundingClientRect = () => box(0, 52, 300);
+  // The step line beside Reply; the draft status on the line above the buttons (the row wraps in reverse).
+  edge!.getBoundingClientRect = () => box(96, 52, 200);
+  status!.getBoundingClientRect = () => box(16, 0, 120);
+  markFootWraps(row);
+  expect([edge!.hasAttribute('data-foot-wrapped'), status!.hasAttribute('data-foot-wrapped')]).toEqual([false, true]);
+  // Room again: the status back beside the buttons, the step line on a line under Reply.
+  edge!.getBoundingClientRect = () => box(16, 104, 200);
+  status!.getBoundingClientRect = () => box(316, 52, 120);
+  markFootWraps(row);
+  expect([edge!.hasAttribute('data-foot-wrapped'), status!.hasAttribute('data-foot-wrapped')]).toEqual([true, false]);
+});
+
 // The stylesheet: happy-dom computes the cascade, not the layout.
 test.skipIf(!hasDom)('the stylesheet: each token hides what it names, and a phone never gives the pair a row of its own', async () => {
   const css = await Bun.file(new URL('./inbox.css', import.meta.url)).text();
@@ -252,7 +290,7 @@ test.skipIf(!hasDom)('the stylesheet: each token hides what it names, and a phon
   // Archive alone in the pair (no other session live): the pair carries `data-archive-only`.
   const solo = (fit: string) => `<div class="ib-acts ib-footrow" data-foot-row="" data-fit="${fit}"><div class="ib-footbtns" data-foot-buttons=""><div class="ib-footended" data-foot-ended="" data-archive-only=""><button class="ib-btn" data-ended-archive="">Archive</button></div></div></div>`;
   wrap.innerHTML = [
-    ...['', 'archive', 'archive tight ack', 'archive tight ack send', 'archive tight ack send nosend'].map((fit) => `<div class="ib-pfoot" data-k="${fit}">${row(fit)}</div>`),
+    ...['', 'archive', 'archive tight', 'archive tight send', 'archive tight send nosend'].map((fit) => `<div class="ib-pfoot" data-k="${fit}">${row(fit)}</div>`),
     ...['', 'archive'].map((fit) => `<div class="ib-pfoot" data-k="solo ${fit}">${solo(fit)}</div>`),
   ].join('');
   document.body.appendChild(wrap);
@@ -264,17 +302,20 @@ test.skipIf(!hasDom)('the stylesheet: each token hides what it names, and a phon
     expect(at('archive', '[data-ended-archive]').display).toBe('none');
     expect(at('archive', '[data-ended-send]').display).not.toBe('none');
     expect(at('archive', '[data-foot-ended]').display).not.toBe('none');
-    expect(at('archive', '.ib-ack-l').position).not.toBe('absolute');
-    expect(at('archive', '[data-ack]').minWidth).not.toBe('44px');
-    expect(at('archive tight ack', '.ib-ack-l').position).toBe('absolute');
-    // 👍 alone keeps a 44 px wide tap, the emoji in its middle.
-    expect(at('archive tight ack', '[data-ack]').minWidth).toBe('44px');
-    expect(at('archive tight ack', '[data-ack]').justifyContent).toBe('center');
-    expect(at('archive tight ack', '.ib-ended-more').position).not.toBe('absolute');
-    expect(at('archive tight ack send', '.ib-ended-more').position).toBe('absolute');
+    // At rest the foot's controls are words: no fill and no edge ("Uniform A").
+    for (const sel of ['[data-ended-send]', '[data-ended-archive]', '[data-ack]']) {
+      expect([at('', sel).backgroundColor, at('', sel).borderTopColor], sel).toEqual(['transparent', 'transparent']);
+    }
+    // 👍 shows its emoji alone at every step, in the middle of its tap; its words stay its name (hidden text).
+    for (const fit of ['', 'archive', 'archive tight']) {
+      expect(at(fit, '.ib-ack-l').position).toBe('absolute');
+      expect(at(fit, '[data-ack]').justifyContent).toBe('center');
+    }
+    expect(at('archive tight', '.ib-ended-more').position).not.toBe('absolute');
+    expect(at('archive tight send', '.ib-ended-more').position).toBe('absolute');
     // "Send to…": the "…" is a box of its own (not `content: "…" / ""`, which Safari before 17.4 drops).
-    expect(at('archive tight ack send', '.ib-ended-dots').display).not.toBe('none');
-    expect(at('archive tight ack send nosend', '[data-foot-ended]').display).toBe('none');
+    expect(at('archive tight send', '.ib-ended-dots').display).not.toBe('none');
+    expect(at('archive tight send nosend', '[data-foot-ended]').display).toBe('none');
     // Archive was all the pair held: with Archive in the ⋯ sheet the pair leaves too, so no gap is drawn twice.
     expect(at('solo ', '[data-foot-ended]').display).not.toBe('none');
     expect(at('solo archive', '[data-foot-ended]').display).toBe('none');

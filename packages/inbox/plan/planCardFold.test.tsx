@@ -10,7 +10,7 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. Fetch is mocked: no server.
  */
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { inboxPlanChecklistLine, parseInboxPlanBlock } from '@plannotator/core/inbox-actions';
@@ -26,6 +26,8 @@ const ROOT_ID = 'msg_01M4XXVG0ZCPSD10B1KPG7DPMA';
 const PLAN_ID = 'msg_01M4XXVG0ZCPSD10B1KPG7DPMB';
 const V2_ID = 'msg_01M4XXVG0ZCPSD10B1KPG7DPMD';
 const AT = '2026-12-10T20:41:00.000Z';
+/** The clock, pinned a few minutes after the fixtures: "Started" shows only the time on the same day, a date after. */
+const NOW = new Date('2026-12-10T20:55:00.000Z');
 
 const BIG = [
   ':::plan',
@@ -72,6 +74,7 @@ let annotations: unknown[] = [];
 
 beforeEach(() => {
   if (!hasDom) return;
+  setSystemTime(NOW);
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
@@ -89,6 +92,7 @@ afterEach(() => {
   root = null;
   host = null;
   globalThis.fetch = savedFetch;
+  setSystemTime();
   annotations = [];
 });
 

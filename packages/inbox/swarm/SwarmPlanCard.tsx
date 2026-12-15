@@ -1,7 +1,8 @@
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { useState, type ReactNode } from 'react';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { InboxSwarmPlan, InboxThreadSwarm } from '@plannotator/core/inbox-swarm-types';
-import { HostMark, Icon } from '../icons';
+import { HostMark } from '../icons';
 import { inboxAgentsFlat, useInboxAgents } from '../agentsList';
 import { linkedMachineFacts, machineOf, selfMachineName } from '../inboxUrl';
 import { whenTime } from '../format';
@@ -10,7 +11,7 @@ import { GhostGlyph } from './GhostGlyph';
 import { useSharedThreadSwarm } from './swarmThreadShare';
 import { SWARM_PLAN_FOLD_AFTER, SWARM_PLAN_FOLD_SHOWN, swarmPlanCountWords, swarmPlanRows, swarmPlanStatusWords, type SwarmPlanRow } from './swarmPlanModel';
 import { swarmMemberComputer } from './swarmModel';
-import { PlanCardFrame } from '../plan/PlanCardFrame';
+import { PlanCardFrame } from '@plannotator/ui/components/plan-card/PlanCardFrame';
 
 /**
  * The body of the agent reply `swarm propose` wrote (`InboxMessage.swarm_plan`): the swarm's plan card while Swarm is
@@ -103,9 +104,9 @@ export function SwarmPlanCard({ threadId, plan, swarm, writer, onGhost }: { thre
         </ul>
       )}
       {folds && (
-        <button type="button" className="ib-sp-more" aria-expanded={all} onClick={() => setAll((was) => !was)} data-swarm-plan-more="">
+        <button type="button" className="ib-sp-more" data-fold-row="" aria-expanded={all} onClick={() => setAll((was) => !was)} data-swarm-plan-more="">
           <span>{all ? 'Show fewer' : `Show ${rows.length - SWARM_PLAN_FOLD_SHOWN} more`}</span>
-          <Icon name={all ? 'chevU' : 'chevD'} size={13} />
+          <FoldChev open={all} />
         </button>
       )}
     </PlanCardFrame>

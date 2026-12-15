@@ -165,6 +165,13 @@ describe("reviewDefaults persistence", () => {
     expect(cfg.reviewDefaults).toEqual({ other: { defaultDiffType: "x" }, jj: { defaultDiffType: "jj-evolog" } });
     expect(getServerConfig(null).reviewDefaults?.jj).toEqual({ defaultDiffType: "jj-evolog" });
   });
+
+  test("a config.json from an older build with the Plans switches loads, and a save keeps them", () => {
+    writeFileSync(join(tempDir, "config.json"), JSON.stringify({ inboxPlans: true, inboxSpaceShare: true, inboxSpacesView: "list", diffOptions: { defaultDiffType: "uncommitted" } }));
+    expect(loadConfig().diffOptions?.defaultDiffType).toBe("uncommitted");
+    saveConfig({ displayOptions: { textSize: 17 } });
+    expect(JSON.parse(readFileSync(join(tempDir, "config.json"), "utf8"))).toMatchObject({ inboxPlans: true, inboxSpaceShare: true, inboxSpacesView: "list", displayOptions: { textSize: 17 } });
+  });
 });
 
 describe("displayOptions persistence", () => {
@@ -1419,6 +1426,13 @@ describe("experimental features", () => {
     expect(resolveExperimental({ experimental: { grid: true } }, "grid", { PLANNOTATOR_EXPERIMENTAL: "-grid" })).toBe(false);
     expect(resolveExperimental({ experimental: { grid: true } }, "grid", { PLANNOTATOR_EXPERIMENTAL: "something-else" })).toBe(true);
     expect(parseExperimentalEnv("grid", { PLANNOTATOR_EXPERIMENTAL: "" })).toBeUndefined();
+  });
+
+  test("the Inbox assistant is off by default; its Settings switch saves experimental.assistant, and PLANNOTATOR_EXPERIMENTAL still overrides it both ways", () => {
+    expect(resolveExperimental({}, "assistant", {})).toBe(false);
+    expect(resolveExperimental({ experimental: { assistant: true } }, "assistant", {})).toBe(true);
+    expect(resolveExperimental({ experimental: { assistant: false } }, "assistant", { PLANNOTATOR_EXPERIMENTAL: "assistant" })).toBe(true);
+    expect(resolveExperimental({ experimental: { assistant: true } }, "assistant", { PLANNOTATOR_EXPERIMENTAL: "-assistant" })).toBe(false);
   });
 
   test("the thread pane (Work and decisions) is off by default: named thread-pane in the env var, saved as experimental.threadPane", () => {

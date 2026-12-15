@@ -397,6 +397,7 @@ function renderGeneralComment(ann: CodeAnnotation): string {
     output += `\n**Reasoning:** ${ann.reasoning}\n`;
   }
   output += formatCallFlowAnnotationTargets(ann);
+  output += attachedLines(ann.images);
   return output + '\n';
 }
 

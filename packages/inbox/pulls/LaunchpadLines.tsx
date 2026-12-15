@@ -69,7 +69,7 @@ export function LaunchpadLines({
 }) {
   const agentOf = (of: InboxPullLink) => (
     <>
-      <HostMark host={of.agent?.host ?? null} /> {linkAgentName(of) ?? 'The agent'}
+      <HostMark host={of.agent?.host ?? null} agent={of.agent?.session} /> {linkAgentName(of) ?? 'The agent'}
     </>
   );
   const ended = link?.agent?.ended === true;

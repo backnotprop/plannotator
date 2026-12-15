@@ -25,7 +25,7 @@ export interface StartsInPlaces {
  * A runtime's own logo (Orca's, Rex's, T3 Code's); a start command from config.json has a letter tile of its name; the
  * background has none: its name alone, its slot empty.
  */
-function StartInLogo({ id }: { id: InboxStartIn }) {
+export function StartInLogo({ id }: { id: InboxStartIn }) {
   if (isInboxStartInOwn(id)) return <LetterMark name={inboxOwnStartName(id)} seed={inboxOwnStartName(id)} size={16} solid className="ib-cp-sinlogo" />;
   if (id === 't3') return <T3Icon className="ib-cp-sinlogo" />;
   if (id === 'orca') return <OrcaIcon className="ib-cp-sinlogo" />;

@@ -289,6 +289,7 @@ async function expectWideGrid(page: Page, label: string) {
         cells: cells(r).length,
         tracks: style.gridTemplateColumns.split(' ').length,
         pinCell: !!r.querySelector(':scope > .ib-cpin'),
+        pinned: !!r.querySelector('[data-pin-mark]'),
         timeMid: Math.abs((tb.top + tb.bottom) / 2 - (rb.top + rb.bottom) / 2),
         timeEnd: Math.abs(tb.right - (rb.right - parseFloat(style.paddingRight))),
         cq: Math.round(r.querySelector(':scope > .ib-cq')!.getBoundingClientRect().width * 2) / 2,
@@ -302,8 +303,10 @@ async function expectWideGrid(page: Page, label: string) {
     expect(r.timeMid, `${label}: row ${nameOf(r.id!)}: the time on the row's line`).toBeLessThanOrEqual(2);
     expect(r.timeEnd, `${label}: row ${nameOf(r.id!)}: the time at the content edge`).toBeLessThanOrEqual(0.5);
   }
-  expect(new Set(rows.map((r) => r.cq)).size, `${label}: one counts column width`).toBe(1);
-  return rows[0]!.cq;
+  // Unpinned rows reclaim the empty space before their own counts.
+  const pinned = rows.filter((r) => r.pinned);
+  expect(new Set(pinned.map((r) => r.cq)).size, `${label}: counts align on pinned rows`).toBe(1);
+  return pinned[0]!.cq;
 }
 
 const desktop = (browser: Browser): Promise<BrowserContext> => browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: 'light', reducedMotion: 'reduce' });
@@ -386,6 +389,12 @@ test('unread pinned rows: the pin on the right of every shape and look; Mark rea
     const page = await hover.newPage();
     // A wide row: the hover's Mark read covers the time and the counts, right of the pin, which never paints over it.
     await show(hover, page, 'wide', []);
+    const bare = page.locator(`.ib-lbody .ib-row[data-thread-id="${pins.bare}"] [data-pin-mark]`);
+    const pinRight = () => bare.evaluate((el) => el.getBoundingClientRect().right);
+    const resting = await pinRight();
+    await bare.hover();
+    await expect(page.locator(`.ib-rw[data-row="${pins.bare}"] .ib-racts`)).toBeVisible();
+    expect(await pinRight(), 'hover actions do not move the pin under the pointer').toBeCloseTo(resting, 1);
     const wideRow = page.locator(`.ib-lbody .ib-row[data-thread-id="${pins.short}"]`);
     await wideRow.locator('.ib-p').hover();
     const wideAction = page.locator(`.ib-lbody .ib-rw[data-row="${pins.short}"] [data-row-mark-read]`);

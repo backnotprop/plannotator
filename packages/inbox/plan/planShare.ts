@@ -11,6 +11,16 @@ import type { InboxAnnotationRecord, InboxAttachmentState, InboxMessageWire, Inb
 export interface PlanSendMark {
   message_id: string;
   outcome: 'start' | 'send_back' | 'start_anyway';
+  /** The key decisions the person switched (plan/PlanDecisions.tsx), as the store checks them; absent for none. */
+  decisions?: PlanDecisionSwitch[];
+}
+
+/** One switched decision a press carries: its key and the choice used instead (`title` and `from` as the card read them). */
+export interface PlanDecisionSwitch {
+  key: number;
+  title: string;
+  from: string;
+  to: string;
 }
 
 export interface SharedPlanThread {
@@ -26,9 +36,9 @@ export interface SharedPlanThread {
   /** Open a tile's file as any attachment opens (beside the thread; full screen with a back bar on a phone). */
   open: (file: InboxAttachmentState) => void;
   /** Start with no comments waiting: the thread's Send, the go-ahead on its reply to the plan's session. */
-  start: (messageId: string) => Promise<void>;
+  start: (messageId: string, decisions?: PlanDecisionSwitch[]) => Promise<void>;
   /** Send back, or Start anyway: the thread's Send, carrying the comments, with the plan's answer on its reply. */
-  sendWith: (messageId: string, outcome: 'send_back' | 'start_anyway') => Promise<void>;
+  sendWith: (messageId: string, outcome: 'send_back' | 'start_anyway', decisions?: PlanDecisionSwitch[]) => Promise<void>;
   /** Change something: the reply box on this message, focus in it. */
   change: (message: InboxMessageWire) => void;
 }
