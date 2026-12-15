@@ -351,7 +351,12 @@ test.skipIf(!hasDom)('a linked chat keeps one strip from Send through a late wor
     act(() => { first = press(); });
     const line = strip();
     expect(line).not.toBeNull();
-    act(() => first.went());
+    act(() => first.held({
+      key: message.idempotency_key, machine: MINI, route: 'messages/' + ROOT + '/reply', state: 'sending',
+      queued_at: message.created_at, settled_at: null, status: null, answer: null, notice: null, dismissed: false,
+    }));
+    expect(strip()).toBe(line);
+    expect(line?.textContent).toContain('Mini');
     render(true, false);
     expect(strip()).toBe(line);
     expect(line?.textContent).not.toContain('Working');

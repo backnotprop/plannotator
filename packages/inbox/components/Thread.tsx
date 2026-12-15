@@ -4398,8 +4398,8 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   };
   // The questions view draws a held reply from this list, as it always did; the thread draws it as its own bubble.
   const visibleOutbox = outbox.filter(entry => (questionsOnly.on || !sendsDrawn.some(d => d.key === entry.key)) && !thread.messages.some(m => m.idempotency_key === entry.key));
-  const chatSend = useChatSendLine(coordinatorChat && listHome && launchResumes && (!shownRun || shownRun.state === 'starting') && !questionsOnly.on,
-    sendsDrawn.at(-1), last.idempotency_key ?? '', delivered);
+  const chatSend = useChatSendLine(coordinatorChat && listHome && launchResumes && !footWork && !shownRun?.own && !questionsOnly.on,
+    sendsDrawn.at(-1), last.idempotency_key ?? '', delivered, machine);
   const sendStrip = <SendStrip outbox={visibleOutbox} machine={machine} onDismiss={onDismissOutbox} sends={questionsOnly.on ? sendsDrawn : []} announced={announced} />;
   const permCard = (message: InboxMessageWire) => <PermissionCard message={message} time={whenTime(message.created_at)} run={isOthersPrompt(message, otherPrompts) ? null : (runLine ?? null)} phone={phone} newest={message.id === newestId} arrived={arrivedAfterOpen(message.id)} followUp={permFollowUp(message)} terminal={launchMenu && !isOthersPrompt(message, otherPrompts) ? { open: openTerminal, copyAttach: launchMenu.copyAttach } : null} fullUsed={permFullUsed(message)} machine={machine} onChanged={onChanged} />;
 

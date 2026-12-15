@@ -471,7 +471,7 @@ for (const { what, of, at } of CASES) {
                 if (!at || !view || !end || !bubble.isConnected || !last.isConnected) return;
                 const past = end.bottom - view.bottom;
                 const gap = [past + before, past + room()].sort((a, b) => Math.abs(a) - Math.abs(b))[0]!;
-                changes.push({ ...state, y: at.y, width: at.width, height: at.height, gap, parts: `view ${view.height}, foot ${under?.height}, message ${whole?.height}` });
+                changes.push({ ...state, y: at.y, width: at.width, height: at.height, gap, parts: `view ${view.height}, foot ${under?.height}, message ${whole?.height}, ${row.getAttribute('data-outbox-state') ?? row.querySelector('[data-delivery]')?.getAttribute('data-delivery') ?? 'no receipt'}` });
               });
               for (const el of new Set([bubble, body, last, row, foot])) drawn.observe(el);
             }
@@ -502,7 +502,7 @@ for (const { what, of, at } of CASES) {
       let was = '';
       for (const frame of changes) {
         expect(frame).toMatchObject({ count: 1, same: true, clear: true, open: false, opacity: '1', width, height, background });
-        if (at === 'chat') expect(frame.strip, 'Sending and Working share the foot from the first frame').toBe(true);
+        if (at === 'chat') expect(frame.strip, `Sending and Working share the foot from the first frame (${frame.n}, ${frame.parts})`).toBe(true);
         // "Undelivered …" with its buttons is news the reply brings: it makes its own room over the end while it shows.
         if (frame.receipt) continue;
         if (settled === undefined) {
