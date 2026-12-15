@@ -255,10 +255,10 @@ describe("its notes", () => {
     await settle();
     expect(w.notesOf(1)).toBe(notes);
     expect(readFileSync(notes, "utf8")).toContain("Normal: 0 open incidents.");
-    // Deleting the super thread keeps its notes for the window's Undo; a prune an hour on takes its folder.
+    // Deleting the super thread keeps its notes for the window's Undo; a prune a day on takes its folder.
     w.sup.remove(row.id);
     expect(existsSync(notes)).toBe(true);
-    w.advance(7 * 60 * MIN);
+    w.advance(25 * 60 * MIN);
     w.sup.tick();
     expect(existsSync(notes)).toBe(false);
   });

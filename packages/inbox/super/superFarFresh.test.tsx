@@ -75,7 +75,7 @@ async function settle() {
   });
 }
 const frame = async (name: 'hello' | 'machine' | 'machines' | 'outbox', data: unknown) => {
-  await act(async () => dispatchInboxFrame({ name, data: JSON.stringify(data), id: null }, {}));
+  await act(async () => dispatchInboxFrame({ name, data: JSON.stringify(data), id: null }, {} as Parameters<typeof dispatchInboxFrame>[1]));
   await settle();
 };
 
