@@ -258,13 +258,15 @@ test('Settings’ Inbox button, Usage’s sidebar and keyboard returns preserve 
     await expect(quiet.locator('button.ib-band')).toBeVisible();
     if (!(await quiet.locator('[data-thread-id]').count())) await quiet.locator('button.ib-band').click();
     const row = quiet.locator(`[data-thread-id="${world.order[400]}"]`);
-    await row.evaluate((el) => el.scrollIntoView({ block: 'center' }));
-    await expect(row).toBeInViewport();
-    const top = await list.evaluate((el) => el.scrollTop);
-    expect(top).toBeGreaterThan(10000);
+    await desktop.evaluate(() => document.fonts.ready);
+    const painted = () => desktop.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
     for (const action of ['Settings button', 'Usage sidebar', 'Settings Escape', 'Usage G I']) {
       const settings = action.startsWith('Settings');
-      await row.focus();
+      await row.evaluate((el) => { el.scrollIntoView({ block: 'center' }); el.focus({ preventScroll: true }); });
+      await painted();
+      await expect(row).toBeInViewport();
+      const top = await list.evaluate((el) => el.scrollTop);
+      expect(top).toBeGreaterThan(10000);
       await desktop.evaluate((hash) => { location.hash = hash; }, settings ? 'settings' : 'accounts');
       await expect(list).toBeHidden();
       const control = desktop.locator(settings ? '[data-settings-back]' : '[data-inbox-nav]');
@@ -276,7 +278,7 @@ test('Settings’ Inbox button, Usage’s sidebar and keyboard returns preserve 
         await desktop.keyboard.press('i');
       } else await control.click();
       await expect(list).toBeVisible();
-      await desktop.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+      await painted();
       if (action.endsWith('Escape') || action.endsWith('G I')) await expect(row).toBeFocused();
       await expect(row).toBeInViewport();
       expect(Math.abs((await list.evaluate((el) => el.scrollTop)) - top), action).toBeLessThanOrEqual(2);
