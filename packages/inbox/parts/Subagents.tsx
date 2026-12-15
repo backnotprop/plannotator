@@ -73,19 +73,23 @@ export function Subagents({ threadId, machine = null, place }: { threadId: strin
         <ul className="ib-sub-rows">
           {visible.map(({ one, depth }) => {
             const isOpen = open === one.key;
+            const steps = isOpen && held.open?.launch_id === one.key ? held.open : null;
+            // A paused one's last step was cut off when it was last heard, and is not going on now.
+            const cut = steps && one.state === 'paused' && steps.ended_at === undefined ? steps.heard_at : null;
             return (
               <li key={one.key} data-subagent={one.id} data-state={one.state}>
                 <button type="button" className="ib-sub-row" aria-expanded={isOpen} style={depth ? { paddingLeft: 8 + Math.min(depth, 4) * 14 } : undefined} onClick={() => setOpen(isOpen ? null : one.key)}>
                   <span className="ib-sub-dot" aria-hidden="true" />
                   <span className="ib-sub-name">{one.name}</span>
                   <span className="ib-sub-state">{STATE_WORDS[one.state]}</span>
-                  <i>{stepTime((one.ended_at ?? now) - one.started_at)}</i>
+                  {/* Paused, no clock runs: nothing does. */}
+                  <i>{one.state === 'paused' ? '' : stepTime((one.ended_at ?? now) - one.started_at)}</i>
                   {one.doing && inboxSubagentUnfinished(one.state) && (
                     <span className="ib-sub-doing">{one.doing.detail ? `${one.doing.label} · ${one.doing.detail}` : one.doing.label}</span>
                   )}
                 </button>
-                {isOpen && held.open?.launch_id === one.key && held.open.steps.length > 0 && (
-                  <div className="ib-sub-steps"><StepList steps={held.open} now={now} id={`ib-sub-${one.key}`} /></div>
+                {steps && steps.steps.length > 0 && (
+                  <div className="ib-sub-steps"><StepList steps={cut === null ? steps : { ...steps, ended_at: cut }} now={cut ?? now} id={`ib-sub-${one.key}`} /></div>
                 )}
               </li>
             );

@@ -20,14 +20,16 @@ let root: Root | null = null;
 let host: HTMLElement | null = null;
 let asked: string[] = [];
 let answer: InboxSubagentView[] = [];
+let openStep: object = {};
 beforeEach(() => {
   if (!hasDom) return;
   asked = [];
+  openStep = { n: 1, label: 'Read sync.ts', at: 1_500, end: 2_000 };
   globalThis.fetch = (async (input: unknown) => {
     const url = String(input);
     asked.push(url);
     const open = new URL(url, 'http://inbox').searchParams.get('open');
-    return Response.json({ subagents: answer, now: 61_000, open: open ? { launch_id: open, turn_at: 1_000, heard_at: 2_000, count: 1, steps: [{ n: 1, label: 'Read sync.ts', at: 1_500, end: 2_000 }] } : null });
+    return Response.json({ subagents: answer, now: 61_000, open: open ? { launch_id: open, turn_at: 1_000, heard_at: 2_000, count: 1, steps: [openStep] } : null });
   }) as unknown as typeof fetch;
 });
 afterEach(() => {
@@ -83,6 +85,17 @@ test.if(hasDom)('one line, then rows, then one row’s steps; another thread’s
   act(() => takeSubagentsFrame(JSON.stringify({ thread_id: 'msg_A' })));
   await settle();
   expect(asked.length).toBe(before + 1);
+});
+
+test.if(hasDom)('a paused one’s last step reads as cut off, not as going on now', async () => {
+  setSubagentsSwitch(true);
+  answer = [one('a1', 'paused')];
+  openStep = { n: 1, label: 'Ran bun test', at: 1_500 };
+  const el = await show();
+  await press(el.querySelector('.ib-sub-sum')!);
+  await press(el.querySelector('.ib-sub-row')!);
+  expect(el.querySelector('.ib-rsl-list')!.textContent).toBe('Ran bun test1 s');
+  expect(el.querySelector('.ib-sub-row i')!.textContent).toBe('');
 });
 
 test.if(hasDom)('a subagent’s own subagents follow it, and a loop of parents loses none', () => {
