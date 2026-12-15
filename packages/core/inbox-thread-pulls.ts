@@ -170,8 +170,8 @@ export function inboxThreadPullRefOfKey(key: string, url: string): ForgeRef | nu
   const match = /^([a-z0-9.-]+(?::\d+)?)\/(.+)#(\d+)(:pull)?$/.exec(key);
   if (!match) return null;
   // The key is lowercased; the URL keeps the forge's own spelling, so the parts come from it when they agree.
-  const fromUrl = parseForgePullRef(url);
-  if (fromUrl && forgeRefKey(fromUrl) === key) return fromUrl;
+  const fromUrl = parseForgeRefUrl(url);
+  if (fromUrl?.kind === "pull" && forgeRefKey(fromUrl) === key) return fromUrl;
   const path = match[2]!;
   const at = path.lastIndexOf("/");
   if (at <= 0) return null;

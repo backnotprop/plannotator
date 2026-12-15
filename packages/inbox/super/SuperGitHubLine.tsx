@@ -115,16 +115,17 @@ export function SuperGitHubLine({ github, record }: { github: SuperGitHub | null
           </button>
         )}
       </p>
-      {ok && tried && <TriedList tried={tried} />}
+      {ok && tried && <TriedList tried={tried} source="GitHub" />}
     </>
   );
 }
 
-export function TriedList({ tried }: { tried: Tried }) {
+/** `source`: the app's name, or GitHub. */
+export function TriedList({ tried, source }: { tried: Tried; source: string }) {
   if (tried.state === 'loading') {
     return (
       <p className="sp-note sp-tried" data-super-tried="loading">
-        {W.connectionReading}
+        {W.trying(source)}
       </p>
     );
   }
@@ -151,11 +152,12 @@ export function TriedList({ tried }: { tried: Tried }) {
     );
   }
   const now = Date.now();
+  const shown = result.sample.slice(0, SHOWN);
   return (
     <div className="sp-tried" data-super-tried="matched">
-      <p className="sp-note">{W.tryMatched(formatCount(result.matched), formatCount(result.total_fetched))}</p>
+      <p className="sp-note">{W.tryMatched(formatCount(result.matched), formatCount(result.total_fetched), shown.length < result.matched ? formatCount(shown.length) : null)}</p>
       <ul className="sp-recent">
-        {result.sample.slice(0, SHOWN).map((item) => (
+        {shown.map((item) => (
           <li key={item.key} data-super-sample={item.key}>
             {item.url ? (
               <a href={item.url} target="_blank" rel="noreferrer" dir="auto">

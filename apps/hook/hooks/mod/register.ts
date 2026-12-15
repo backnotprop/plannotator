@@ -93,6 +93,7 @@
  * logic lives behind `Host` in controller.ts.
  */
 
+import { stepTap, stepThrough, type StepSink } from './run-steps'
 import { AUTO_RELOAD_ARGS, AUTO_RELOAD_COMMAND, hidesReloadOutput } from './auto-reload'
 import { PlannotatorMod } from './controller'
 import {
@@ -158,11 +159,11 @@ import {
   withSessionStart,
   withSessionTitles,
 } from './inbox'
-import { inboxAgentTool, inboxOrcaChatFromEnv, inboxOrcaDoorbellContext, inboxPlaceFromEnv, inboxReminderFor, isInboxOrcaDoorbell, type InboxAgentWords, type InboxPlace, type InboxToolInfo } from './inbox-contract'
+import { inboxAgentTool, inboxOrcaChatFromEnv, inboxOrcaDoorbellContext, inboxPlaceFromEnv, inboxReminderFor, isInboxOrcaDoorbell, type InboxAgentWords, type InboxSessionPlace, type InboxToolInfo } from './inbox-contract'
 import { INBOX_OFF_AGENT_TEXT, INBOX_OFF_NOTICE, INBOX_ON_AGENT_TEXT, INBOX_ON_NOTICE, inboxOffArgument, inboxOffCarriesAcrossClear } from './inbox-contract'
 import { inboxOffState } from './inbox-off-state'
 import { endInboxSilence, inboxSilent, readInboxStartOff } from './inbox-start-off'
-import { inboxTurnedOnHere } from './inbox-turned-on'
+import { inboxMarkOnNow, inboxTurnedOnHere } from './inbox-turned-on'
 import { INBOX_DEFAULT_TOOLS } from './inbox-default-tools'
 import { COMMANDS, debugAppendArgv, hostPidArgv, INBOX_COMMAND, isModCommand, privateDirArgv, resolveDataDir, waitArgv } from './launch'
 import { isAbsolutePath } from './paths'
@@ -331,6 +332,7 @@ function hostOf($: Engine, debugPath: string | null, dataDir: string | null = nu
         return false
       }
     },
+    listSubagents: () => $.agent.list(),
     // Beside PLANNOTATOR_SESSION_TAG: the session's Inbox project folder (INBOX_SESSION_PROJECT_ENV in inbox.ts).
     setSessionProject: async (value) => {
       await $.env.set('PLANNOTATOR_SESSION_PROJECT', value)
@@ -397,6 +399,8 @@ interface Allowed {
   planReview: boolean
   /** Connect to the Plannotator Inbox (the inbox tool switch, on by default). */
   inboxTool: boolean
+  /** Only the mark kept the Inbox off at `session.start` (every switch allows it, and a session with the wake): a later turn may link (`linkLateInbox`). */
+  inboxLater: boolean
   /** Reload Plannotator by itself after an update (`autoReload`, on by default). Off: the manual notice. */
   autoReload: boolean
   /** With the Inbox tool: the one-line reminder at the start of each conversation (`inboxReminder`, on by default). */
@@ -956,16 +960,20 @@ async function homeOf($: Engine): Promise<string | undefined> {
 }
 
 /**
- * Where this session lives (INBOX_PLACE_POLL_FIELD): a Rex pane's ids, from the environment Claude Code started
- * with, only when Rex's own terminal runs it (`inboxPlaceFromEnv`). Each variable named as a literal
+ * Where this session lives (INBOX_PLACE_POLL_FIELD), from the environment Claude Code started with: a Rex or Herdr
+ * pane's ids, Conductor, or its terminal's name (`inboxPlaceFromEnv`). Each variable named as a literal
  * (env-get-literal.test.ts).
  */
-async function placeOf($: Engine): Promise<InboxPlace | null> {
+async function placeOf($: Engine): Promise<InboxSessionPlace | null> {
   const text = (value: unknown) => (typeof value === 'string' ? value : undefined)
   return inboxPlaceFromEnv({
     TERM_PROGRAM: text(await $.env.get('TERM_PROGRAM')),
     REX_SESSION: text(await $.env.get('REX_SESSION')),
     REX_BLOCK: text(await $.env.get('REX_BLOCK')),
+    HERDR_ENV: text(await $.env.get('HERDR_ENV')),
+    HERDR_PANE_ID: text(await $.env.get('HERDR_PANE_ID')),
+    HERDR_SOCKET_PATH: text(await $.env.get('HERDR_SOCKET_PATH')),
+    CONDUCTOR_WORKSPACE_ID: text(await $.env.get('CONDUCTOR_WORKSPACE_ID')),
     NODE_ENV: text(await $.env.get('NODE_ENV')),
     PLANNOTATOR_TEST_SANDBOX: text(await $.env.get('PLANNOTATOR_TEST_SANDBOX')),
   })
@@ -1158,10 +1166,8 @@ async function resolveAllowed($: Engine, e: { isInteractive?: unknown }): Promis
   const tmp = (await $.env.get('TMPDIR'))?.replace(/\/+$/, '')
   const scratch = /^(?:\/private)?\/(?:tmp|var\/folders)\//.test(dataDir) || (!!tmp && dataDir.startsWith(`${tmp}/`))
   const testOn = testKnob === '1' || (testKnob !== '0' && !!(await $.env.get('PLANNOTATOR_TEST_SANDBOX')) && scratch)
-  const inboxOn =
-    features.inboxTool &&
-    resolveInboxToolEnabled(await $.env.get('PLANNOTATOR_INBOX_TOOL'), configText) &&
-    (await inboxTurnedOnHere(hostOf($, debugPath), dataDir, testOn).catch(() => true))
+  const inboxAllowed = features.inboxTool && resolveInboxToolEnabled(await $.env.get('PLANNOTATOR_INBOX_TOOL'), configText)
+  const inboxOn = inboxAllowed && (await inboxTurnedOnHere(hostOf($, debugPath), dataDir, testOn).catch(() => true))
   return {
     dataDir,
     debugPath,
@@ -1169,6 +1175,7 @@ async function resolveAllowed($: Engine, e: { isInteractive?: unknown }): Promis
     // Another session's `0` (its marker names that session) counts as unset here.
     planReview: features.planReview && !host.hostPlanMode && resolvePlanReviewEnabled(planSwitch === 'clear' ? undefined : planSwitchValue, configText),
     inboxTool: inboxOn,
+    inboxLater: inboxAllowed && !inboxOn && features.wake,
     autoReload: resolveAutoReloadEnabled(await $.env.get('PLANNOTATOR_AUTO_RELOAD'), configText),
     inboxReminder: features.reminder && inboxOn && resolveInboxReminderEnabled(await $.env.get('PLANNOTATOR_INBOX_TOOL'), configText),
     inboxReminderCustom: resolveInboxReminderCustom(configText),
@@ -1245,6 +1252,37 @@ async function registerInboxTool($: Engine, settings: Allowed): Promise<void> {
     return
   }
   await registerInboxSpec($, spec, tools)
+}
+
+/** A late link in flight: two turn starts never make two. */
+let lateLink: Promise<void> | null = null
+
+/**
+ * A running session whose `session.start` found the Inbox off here only for want of its mark: at each main turn's
+ * start, one read of the mark (nothing once linked or when a switch keeps the Inbox off). Once it says on, the session
+ * links as a start would have: `plannotator_inbox` registered (or kept for `/plannotator-inbox on` while a
+ * PLANNOTATOR_INBOX=off start lasts) and the session's link made, so the reply wake, Ask AI and auto reload work.
+ * The link takes the process's off state as a start's does: an off session polls as off and delivers nothing.
+ * A refused registration links nothing and is not tried again, as at a start.
+ * The first prompt's reminder is not given: that prompt is past.
+ */
+async function linkLateInbox($: Engine): Promise<void> {
+  const settings = allowed
+  if (!settings?.inboxLater) return
+  lateLink ??= (async () => {
+    if (!(await inboxMarkOnNow(hostOf($, settings.debugPath), settings.dataDir))) return
+    settings.inboxLater = false
+    settings.inboxTool = true
+    await registerInboxTool($, settings)
+    const instance = inboxTools ? await currentMod($) : null
+    if (!instance || !inboxTools) return
+    instance.linkInbox(inboxTools)
+    // Off stays off: a session started with PLANNOTATOR_INBOX=off (or turned off since) polls as off, as at start.
+    instance.inbox?.setInboxOff(inboxOffState().off)
+  })().finally(() => {
+    lateLink = null
+  })
+  return lateLink
 }
 
 async function registerInboxSpec($: Engine, spec: NonNullable<ReturnType<typeof inboxAgentTool>>, tools: readonly InboxToolInfo[]): Promise<void> {
@@ -1618,7 +1656,16 @@ export function register(on: On) {
   // companion plugin's hook reports through openForCompanion, 2.1.326+) or settles. No other tool's permission prompt
   // is seen, so none is told.
   // The body stays inline: Claude Code's check of this module follows `$` only into functions at the top of the file.
-  on('tool.call', async ($: Engine, e: any, next: Next) => {
+  // Rolling lines: the main loop's steps, where a subagent is the one step of its call; a subagent has lines of its
+  // own while the Inbox shows subagents (subagents.ts).
+  const stepLink = () => (allowed && mod && !mod.isDisposed && mod.inbox?.wantsSteps ? mod.inbox : null)
+  const subagentLink = (id: unknown): StepSink | null => {
+    const feed = allowed && mod && !mod.isDisposed && typeof id === 'string' && id ? mod.inbox?.subagents : null
+    return feed?.on ? { step: (event) => feed.step(id as string, event) } : null
+  }
+  on('tool.call', async ($: Engine, e: any, passOn: Next) => {
+    const step = stepThrough(e?.agentId ? subagentLink(e.agentId) : stepLink(), e, passOn)
+    const next = step.next
     const callId = typeof e?.tool_use_id === 'string' && e.tool_use_id ? e.tool_use_id : null
     const candidate = allowed && callId && (e.tool === ASK_QUESTION_TOOL || e.tool === SHELL_TOOL) ? mod : null
     const watching = candidate && !candidate.isDisposed ? candidate : null
@@ -1637,7 +1684,7 @@ export function register(on: On) {
       if (allowed && inboxToolName && e.tool === inboxToolName) {
         const instance = await currentMod($)
         if (!instance?.inbox) return { deny: 'The Plannotator Inbox is not connected in this session; use the plannotator inbox mcp server instead.' }
-        const answer = await instance.inbox.callTool(toolArgsOf(e), String(await $.session.cwd()))
+        const answer = await instance.inbox.callTool(toolArgsOf(e), String(await $.session.cwd()), typeof e.agentId === 'string' ? e.agentId : undefined)
         return 'deny' in answer ? { deny: answer.deny } : { result: answer.text }
       }
       // Claude running `plannotator annotate|review|last` in Bash on the main
@@ -1673,6 +1720,7 @@ export function register(on: On) {
       }
     } finally {
       if (watching && callId) watching.onToolSettled(callId)
+      step.settled()
     }
   })
 
@@ -1874,6 +1922,7 @@ export function register(on: On) {
 
   on('turn.start', async ($: Engine, e: any, next: Next) => {
     if (!e.agentId) await plainReminderAgain($)
+    ;(e.agentId ? subagentLink(e.agentId) : stepLink())?.step({ kind: 'turn_start' })
     // A main turn no prompt.submit of ours saw start (our own plugin turns):
     // the conversation is classified here, before its first answer exists,
     // whatever session.start has decided yet.
@@ -1882,6 +1931,8 @@ export function register(on: On) {
         .then((id: unknown) => noteConversationStart($, reminderConversation(String(id))))
         .catch(() => undefined)
     }
+    // The Inbox turned on here since this session started: it links now, before the turn's first request.
+    if (!e.agentId) await linkLateInbox($).catch(() => undefined)
     if (allowed && typeof e.turnId === 'string') {
       const instance = await currentMod($).catch(() => null)
       // A subagent's start carries its id: the controller counts only the main loop's turns.
@@ -1902,12 +1953,13 @@ export function register(on: On) {
     if (instance && !instance.isDisposed) instance.onLoopStep(typeof e.agentId === 'string' ? e.agentId : undefined)
     // A main-loop model request is going out: a reply Send now put into the turn is in it (inbox.ts).
     if (instance && !instance.isDisposed && !e.agentId && typeof e.turnId === 'string') instance.onMainStep(e.turnId)
-    if (!instance || !instance.turns.ownsTurn(e.turnId)) return yield* next(e)
+    const tap = stepTap(e.agentId ? subagentLink(e.agentId) : stepLink())
+    if (!instance || !instance.turns.ownsTurn(e.turnId)) return yield* tap(next(e))
     // A question's turn that someone else's prompt entered settles here: this
     // request carries their prompt, so nothing it says is the question's answer.
     instance.onTurnStep(e.turnId)
-    if (!instance.turns.ownsTurn(e.turnId)) return yield* next(e)
-    const stream = next(e)
+    if (!instance.turns.ownsTurn(e.turnId)) return yield* tap(next(e))
+    const stream = tap(next(e))
     let step = await stream.next()
     while (!step.done) {
       const chunk = step.value
@@ -1921,6 +1973,7 @@ export function register(on: On) {
   })
 
   on('turn.complete', async ($: Engine, e: any, next: Next) => {
+    ;(e.agentId ? subagentLink(e.agentId) : stepLink())?.step({ kind: 'turn_end' })
     if (allowed && mod && !mod.isDisposed && !e.agentId && typeof e.turnId === 'string') {
       mod.onTurnComplete(e.turnId, typeof e.answer === 'string' ? e.answer : '', e.isAborted === true)
     }

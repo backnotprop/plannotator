@@ -27,7 +27,7 @@ export const COORDINATOR_WATCH_CLOSING = "[state: plannotator inbox coordinator 
  * coordinator-words.ts), not COORDINATOR_WATCH_NOTICE: it is about no thread. Not in the plan (draft, 2026-12-05).
  */
 export const COORDINATOR_MADE_NOTE =
-  "The person made this chat a coordinator in their Plannotator Inbox: you start and look after other threads for them from here. Run `plannotator inbox coordinator --help` now to read how, then wait for their words.";
+  "The person made this chat a coordinator in their Plannotator Inbox: you start and look after other threads for them from here. Run `plannotator inbox coordinator --help` now to read how, then wait for their words. When the person gives you a piece of work in this chat, log it with `plannotator inbox coordinator ask` in that same turn, before you start on it, with a description in `--details` (what they want, what is decided, what is left): one ask per unit of work that someone has to do and that can be finished (build, fix, design, look into it and report back). A question you answer in the chat, an answer to a question card, a comment, a correction or \"where are we?\" is not an ask: log nothing. Words that add to work already logged go to the agent doing it, not into a new ask, and one piece of work keeps one ask however often it comes up. \"Fix the login redirect on Safari\" is an ask; \"How many agents are running right now?\" is not. Move each ask along: in-progress when its work starts, complete when it is done.\n\n**Getting it done fast.** Your job is to get everything the person asks for done as quickly as it can be done well. No limits and no friction: give every separate piece of work its own agent right away and start them all at the same time, on cloud agents first when the person has them turned on. Never queue work or hold it back to wait for another agent. Agents that touch the same code still all start at once; their changes merge one after another, and conflicts get resolved then. Changes merge by each project's own rules.";
 
 /** At most this many threads named in one note or digest. */
 export const COORDINATOR_WATCH_NOTE_LINES = 10;
@@ -49,6 +49,8 @@ export type CoordinatorWatchChange =
   | { kind: "failed"; why: string | null }
   | { kind: "stopped" }
   | { kind: "finished"; said: string }
+  | { kind: "reported" }
+  | { kind: "silent" }
   | { kind: "stale" };
 
 /** Control characters, zero-width and direction marks, line and paragraph separators, the byte-order mark. */
@@ -76,6 +78,8 @@ export function coordinatorWatchLine(t: CoordinatorWatchThread, change: Coordina
   if (change.kind === "failed") return `Failed: ${head}.${flat(change.why) ? ` ${quoted(change.why, 160)}` : ""}`;
   if (change.kind === "stopped") return `Stopped: ${head}. Its agent stopped and nothing is running.`;
   if (change.kind === "finished") return `Finished: ${head}. ${capital(change.said)}.`;
+  if (change.kind === "reported") return `Reported: ${head}. Its agent wrote here and is idle.`;
+  if (change.kind === "silent") return `Silent: ${head}. Its agent reads as working, but nothing new for 30 min${t.steps ? `, steps ${t.steps.done}/${t.steps.total}` : ""}.`;
   return `Not moving: ${head}. Nothing new for 3 h${t.steps ? `, steps ${t.steps.done}/${t.steps.total}` : ""}.`;
 }
 
@@ -83,11 +87,36 @@ export function coordinatorWatchLine(t: CoordinatorWatchThread, change: Coordina
 const bounded = (lines: readonly string[]) => {
   const shown = lines.slice(0, COORDINATOR_WATCH_NOTE_LINES);
   const more = lines.length - shown.length;
-  return [...shown, ...(more > 0 ? [`And ${more} more: plannotator inbox coordinator list`] : [])];
+  return [...shown, ...(more > 0 ? [`And ${more} more: plannotator inbox coordinator inbox --state new`] : [])];
 };
 
 /** The change note's body: one line per change, then the closing line. */
 export const coordinatorWatchNote = (lines: readonly string[]) => [...bounded(lines), "", COORDINATOR_WATCH_CLOSING].join("\n");
+
+/** At most this many of the person's messages named by id in the asks line. */
+export const COORDINATOR_ASKS_LINE_IDS = 5;
+
+/**
+ * The asks line under a check's head line and a reminder's lines (the person, 2026-12-15: the coordinator "should know,
+ * and get reminders if it needs them, that the user still has asks that are in progress"): the person's messages since
+ * the last check that no ask points at, then the asks still open or in progress, their count and the oldest's age.
+ * Null when there is neither. `age` words a duration ("2 h").
+ */
+export function coordinatorAsksLine(check: { unlogged: readonly string[]; open: number; oldest_ms: number | null }, age: (ms: number) => string): string | null {
+  const parts: string[] = [];
+  const n = check.unlogged.length;
+  if (n > 0) {
+    const shown = check.unlogged.slice(0, COORDINATOR_ASKS_LINE_IDS).join(", ");
+    const more = n > COORDINATOR_ASKS_LINE_IDS ? ` and ${n - COORDINATOR_ASKS_LINE_IDS} more` : "";
+    parts.push(`The person wrote ${n === 1 ? "a message" : `${n} messages`} here since the last check that no ask points at: ${shown}${more}. If ${n === 1 ? "it gives" : "any of them gives"} you a new piece of work, log it with \`plannotator inbox coordinator ask\`. ${n === 1 ? "If it is a question, an answer, a comment or more on work already logged" : "If they are questions, answers, comments or more on work already logged"}, do nothing. ${n === 1 ? "It is" : "They are"} not named again.`);
+  }
+  if (check.open > 0) {
+    const one = check.open === 1;
+    const oldest = check.oldest_ms === null ? "" : `, ${one ? "" : "the oldest "}asked ${age(check.oldest_ms)} ago`;
+    parts.push(`${check.open} ${one ? "ask is" : "asks are"} still open or in progress${oldest}: move ${one ? "it" : "each"} along with \`ask <key> --state\` as its work starts and ends, or take one that was never work off the list with \`ask <key> --remove\`.`);
+  }
+  return parts.length ? `Asks: ${parts.join(" ")}` : null;
+}
 
 /** One open thread in a digest. */
 export interface CoordinatorDigestThread {
@@ -109,13 +138,17 @@ const STATE_WORDS: Record<string, string> = { needs_person: "needs the person", 
 
 /**
  * The digest's body (§3b; v2's head line): a head line, one line per open thread, changed ones first, then the closing
- * line. `unseen`: how many of the changed threads moved since the person was last in the chat.
+ * line. `unseen`: how many of the changed threads moved since the person was last in the chat. `asks`: the asks line
+ * (`coordinatorAsksLine`), under the head line.
  */
-export function coordinatorDigest(input: { threads: readonly CoordinatorDigestThread[]; since: string; last_here: string | null; unseen: number }): string {
+export function coordinatorDigest(input: { threads: readonly CoordinatorDigestThread[]; since: string; last_here: string | null; unseen: number; asks?: string | null }): string {
   const changed = input.threads.filter((t) => t.changed);
   const n = input.threads.length;
   const head = `${n} open thread${n === 1 ? "" : "s"}, ${changed.length} changed since ${input.since}.${input.last_here ? ` The person was last here ${input.last_here} ago${input.unseen ? ` and has not seen ${input.unseen} of the changes` : ""}.` : ""}`;
-  const lines = [...changed, ...input.threads.filter((t) => !t.changed)].map((d) => {
+  const shown = [...changed, ...input.threads.filter((t) => !t.changed)].slice(0, COORDINATOR_WATCH_NOTE_LINES);
+  const changedMore = Math.max(0, changed.length - shown.length);
+  const sameMore = n - shown.length - changedMore;
+  const lines = shown.map((d) => {
     const t = d.thread;
     const q = d.question;
     const parts = [
@@ -129,7 +162,7 @@ export function coordinatorDigest(input: { threads: readonly CoordinatorDigestTh
     const line = d.line ? ` Your line${d.line.age ? `, ${d.line.age} old` : ""}: ${quoted(d.line.text, 120)}.` : "";
     return `${t.id} ${name(t)}: ${parts.join(", ")}.${line} Changed: ${d.changed ?? "nothing"}.${d.wonder ? ` Would wonder: ${quoted(d.wonder, 200)}` : ""}`;
   });
-  return [head, ...bounded(lines), "", COORDINATOR_WATCH_CLOSING].join("\n");
+  return [head, ...(input.asks ? [input.asks] : []), ...lines, ...(changedMore ? [`And ${changedMore} more that changed: plannotator inbox coordinator inbox --state new`] : []), ...(sameMore ? [`${sameMore} ${sameMore === 1 ? "thread" : "threads"} with no change not shown: plannotator inbox coordinator list`] : []), "", COORDINATOR_WATCH_CLOSING].join("\n");
 }
 
 /** An ISO time without its milliseconds ("2026-12-04T09:00:00Z"). */
@@ -182,12 +215,12 @@ export type CoordinatorRecapState = "needs_person" | "stuck" | "working" | "in_r
 /**
  * The recap under the person's words (v1 §5, v2's pointer and reminders), the plan's line exactly: its live threads
  * counted in the plan's five states (a thread whose state is not known, or done, is left out of the counts), its
- * started threads against the person's limit, its reminders. "none open" when it holds none (not in the plan), with
+ * started threads open, its reminders. "none open" when it holds none (not in the plan), with
  * the help command, since no `list` is worth running then.
  */
-export function coordinatorRecap(input: { states: readonly CoordinatorRecapState[]; started: { open: number; limit: number }; reminders: number }): string {
+export function coordinatorRecap(input: { states: readonly CoordinatorRecapState[]; started: { open: number }; reminders: number }): string {
   const count = (...states: CoordinatorRecapState[]) => input.states.filter((s) => states.includes(s)).length;
-  const started = `${input.started.open} of ${input.started.limit} started threads open.`;
+  const started = `${input.started.open} started ${input.started.open === 1 ? "thread" : "threads"} open.`;
   const reminders = `${input.reminders} reminder${input.reminders === 1 ? "" : "s"} set.`;
   if (input.states.length === 0) return `[Threads you coordinate now: none open. ${started} ${reminders} Help: plannotator inbox coordinator --help]`;
   const needs = count("needs_person");

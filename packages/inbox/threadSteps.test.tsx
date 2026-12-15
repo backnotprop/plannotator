@@ -15,7 +15,7 @@
  * turning or no "as of", the waiting row going nowhere or to another agent's question, a list that never updates,
  * and a window that misses another window's switch.
  */
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, setSystemTime, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
@@ -23,11 +23,14 @@ import type { InboxAuthor, InboxListRow, InboxMessageWire, InboxProject, InboxQu
 import type { OpenActionItem, OpenQuestion } from '@plannotator/core/inbox-open-questions';
 import { dispatchInboxFrame, type InboxEventHandlers } from './api';
 import { pieGeometry } from '@plannotator/ui/components/inbox-thread/StepsMarks';
-import { stepMeta, stepsAsOf, stepsButtonList, stepsButtonMark, stepsButtonSig, stepsCount, stepsListLabels, stepsListWaits, stepsName, stepsWaitingNameTail, stepsWaitTarget, threadBoardCard } from './steps/model';
+import { stepMeta, stepsAsOf, stepsButtonList, stepsButtonMark, stepsButtonSig, stepsCount, stepsListLabels, stepsListWaits, stepsName, stepsWaitTarget, threadBoardCard } from './steps/model';
 import { createStepsBus } from './steps/useThreadSteps';
+import { stepsEdgeLine } from './steps/edgeLine';
+import { drawOpenQuestionsForm, drawStepsFit, markFootClose } from './footFit';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
+const { StepsButton } = (hasDom ? await import('./steps/StepsButton') : {}) as typeof import('./steps/StepsButton');
 const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
 
@@ -208,10 +211,10 @@ describe('the button (steps/model.ts)', () => {
     expect(stepsListWaits(waiting, answered(at(14, 45)))).toBe(false);
     expect(stepsListWaits(waiting, answered(at(14, 40)))).toBe(false);
     expect(stepsListWaits(waiting, answered(at(14, 30)))).toBe(true);
-    // Answered: the spinner of the step still worked on, and no "waiting on you" in the name.
+    // Answered: the step still worked on, and no "waits on you" on the line.
     expect(stepsButtonMark(waiting, answered(at(14, 45)))).toBe('doing');
-    expect(stepsWaitingNameTail(waiting)).toBe('; waiting on you: Retry worker on pg-boss');
-    expect(stepsWaitingNameTail(waiting, answered(at(14, 45)))).toBe('');
+    expect(stepsEdgeLine(waiting).said).toBe('Step 2 of 3 waits on you: Retry worker on pg-boss.');
+    expect(stepsEdgeLine(waiting, { answeredSince: answered(at(14, 45)) }).said).toBe('Step 3 of 3 in progress: Replay the failures in staging.');
     expect(stepsButtonMark({ ...waiting, presence: 'ended' })).toBe('doing');
   });
 
@@ -236,6 +239,41 @@ describe('the button (steps/model.ts)', () => {
     expect(stepsButtonSig([{ ...one, presence: 'ended' }])).not.toBe(sig);
     expect(stepsButtonSig([withStatuses(['done', 'done', 'doing'])])).not.toBe(sig);
     expect(stepsButtonSig([withStatuses(['done', 'waiting', 'todo'])])).not.toBe(sig);
+  });
+});
+
+// The edge line (the owner's pick "D · Edge line", 2026-12-13): what each state says, from the data the window has.
+describe('the edge line (steps/edgeLine.ts)', () => {
+  const shown = (l: ReturnType<typeof stepsEdgeLine>) => [l.mark, l.position, l.words, l.tail];
+  const doing = (presence: InboxStepsWire['presence']) => ({ ...withStatuses(['done', 'done', 'done', 'done', 'doing', 'todo', 'dropped'], presence), updated_at: at(12, 50) });
+
+  test('each state: working on a step, waiting on the person, idle ("quiet"), ended ("as of"), all done; dropped steps not counted', () => {
+    expect(shown(stepsEdgeLine(doing('working'), { now: NOW }))).toEqual(['working', 'Step 5 of 6', 'Admin retry view', '6 min']);
+    expect(shown(stepsEdgeLine(list('working'), { now: NOW }))).toEqual(['waiting', 'Step 4 of 6', 'Ship it behind a flag', 'Waiting on you']);
+    // Quiet counts from the later of the list's last write and the session's last message in the thread.
+    expect(shown(stepsEdgeLine(doing('idle'), { now: NOW }))).toEqual(['idle', 'Step 5 of 6', 'Admin retry view', 'quiet 2 hours']);
+    expect(stepsEdgeLine(doing('idle'), { now: NOW, lastHeard: at(14, 20) }).tail).toBe('quiet 30 min');
+    // The Inbox's age units (core inbox-delivery-line.ts `inboxAge`): days from 24 hours; spelled out in the name.
+    expect(stepsEdgeLine(doing('idle'), { now: new Date(2026, 10, 4, 13, 0) }).tail).toBe('quiet 1 day');
+    expect(stepsEdgeLine(doing('idle'), { now: NOW }).spokenTail).toBe('Quiet 2 hours.');
+    expect(stepsEdgeLine(doing('working'), { now: NOW }).spokenTail).toBe('6 minutes on this step.');
+    // Under a minute: no time (as everywhere in the Inbox), nothing invented.
+    expect(stepsEdgeLine(doing('working'), { now: new Date(2026, 10, 3, 14, 44, 30) }).tail).toBeNull();
+    expect(stepsEdgeLine(doing('idle'), { now: new Date(2026, 10, 3, 14, 20, 30), lastHeard: at(14, 20) }).tail).toBe('quiet');
+    expect(shown(stepsEdgeLine(doing('ended'), { now: NOW }))).toEqual(['ended', 'Step 5 of 6', 'Admin retry view', 'as of 12:50 PM']);
+    expect(shown(stepsEdgeLine(withStatuses(['done', 'done', 'dropped']), { now: NOW }))).toEqual(['done', null, 'All 2 steps done', '1:12 PM']);
+    // Nothing in progress: the first step not done, with no time on it.
+    expect(shown(stepsEdgeLine(withStatuses(['done', 'todo', 'todo']), { now: NOW }))).toEqual(['working', 'Step 2 of 3', 'Retry worker on pg-boss', null]);
+  });
+
+  test('the live words name the step and never the time; the key moves with the step, not with time or presence', () => {
+    const working = stepsEdgeLine(doing('working'), { now: NOW });
+    expect(working.said).toBe('Step 5 of 6 in progress: Admin retry view.');
+    expect(stepsEdgeLine(list('working'), { now: NOW }).said).toBe('Step 4 of 6 waits on you: Ship it behind a flag.');
+    expect(stepsEdgeLine(doing('idle'), { now: new Date(NOW.getTime() + 3_600_000) }).key).toBe(working.key);
+    const next = doing('working');
+    next.steps = next.steps.map((s, i) => (i === 4 ? { ...s, status: 'done' } : i === 5 ? { ...s, status: 'doing' } : s));
+    expect(stepsEdgeLine(next, { now: NOW }).key).not.toBe(working.key);
   });
 });
 
@@ -354,18 +392,22 @@ test.skipIf(!hasDom)('off: no button, and the steps are never read', async () =>
   expect(stepsReads).toBe(0);
 });
 
-test.skipIf(!hasDom)('on: "3/6" after the open questions, named for whose steps, with the amber pause while a step waits; a list cleared to nothing shows no button', async () => {
+const lineText = () => [...button()!.querySelectorAll('.ib-st-at:not(.ib-st-dot), .ib-st-name, [data-steps-tail]')].map((n) => n.textContent);
+const said = () => document.querySelector('[data-steps-said]')!.textContent;
+
+test.skipIf(!hasDom)('on: the edge line after the open questions, named for whose steps and which step, with the amber pause while a step waits; a list cleared to nothing shows nothing', async () => {
   const { el } = await render();
   await until(() => !!button(), 'the steps button');
   const foot = [...el.querySelectorAll<HTMLElement>('[data-foot-buttons] > *')];
   const oq = foot.findIndex((n) => n.hasAttribute('data-open-questions'));
   expect(oq).toBeGreaterThanOrEqual(0);
-  expect(foot[oq + 1]).toBe(button()!);
-  expect(button()!.textContent).toBe('3/6');
-  expect(button()!.getAttribute('aria-label')).toBe("Claude Code's checklist: 3 of 6 steps done; waiting on you: Ship it behind a flag");
-  // A step waits on the person (and another is worked on): the button wears the amber pause, not the pie.
+  expect(foot[oq + 1]).toBe(button()!.closest<HTMLElement>('[data-steps-line]')!);
+  expect(lineText()).toEqual(['Step 4 of 6', 'Ship it behind a flag', 'Waiting on you']);
+  expect(button()!.getAttribute('aria-label')).toBe("Claude Code's checklist: 3 of 6 steps done. Step 4 of 6 waits on you: Ship it behind a flag.");
   expect(button()!.querySelector('[data-step-mark]')!.getAttribute('data-step-mark')).toBe('waiting');
-  expect(button()!.querySelector('[data-steps-pie]')).toBeNull();
+  // Opening the thread is not a change: nothing moves and nothing is said.
+  expect(button()!.querySelector('[data-moved]')).toBeNull();
+  expect(said()).toBe('');
   act(() => root?.unmount());
   host?.remove();
   answer = async () => Response.json({ serverSession: 's', on: true, steps: [{ ...list('working'), steps: [] }] });
@@ -373,6 +415,187 @@ test.skipIf(!hasDom)('on: "3/6" after the open questions, named for whose steps,
   await until(() => stepsReads >= 2, 'the second read');
   await settle();
   expect(button()).toBeNull();
+  expect(document.querySelector('[data-steps-line]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('a new step: the words move once and the live region says the step; time and presence alone say nothing; idle is still', async () => {
+  const first = withStatuses(['done', 'doing', 'todo']);
+  answer = async () => Response.json({ serverSession: 's', on: true, steps: [first] });
+  const { bus } = await render();
+  await until(() => !!button(), 'the steps button');
+  expect(said()).toBe('');
+  // The session stops: the dot empties (a class, no animation), and the step is the same, so nothing is said.
+  answer = async () => Response.json({ serverSession: 's', on: true, steps: [{ ...first, presence: 'idle' }] });
+  act(() => bus.emit(M1));
+  await until(() => button()!.getAttribute('data-steps-state') === 'idle', 'idle');
+  expect(button()!.querySelector('[data-moved], .ib-stg-spin')).toBeNull();
+  expect(button()!.querySelector('[data-steps-tail]')!.textContent).toMatch(/^quiet /);
+  expect(said()).toBe('');
+  // The next step starts.
+  answer = async () => Response.json({ serverSession: 's', on: true, steps: [withStatuses(['done', 'done', 'doing'])] });
+  act(() => bus.emit(M1));
+  await until(() => said() !== '', 'the step said');
+  expect(said()).toBe('Step 3 of 3 in progress: Replay the failures in staging.');
+  expect(button()!.querySelector('[data-moved]')).not.toBeNull();
+  expect(button()!.getAttribute('aria-label')).toStartWith("Claude Code's checklist: 2 of 3 steps done. Step 3 of 3 in progress: Replay the failures in staging.");
+  // Back to the step it first showed: a change too, so it is said again.
+  answer = async () => Response.json({ serverSession: 's', on: true, steps: [first] });
+  act(() => bus.emit(M1));
+  await until(() => said() === 'Step 2 of 3 in progress: Retry worker on pg-boss.', 'the first step said again');
+  expect(button()!.querySelector('[data-moved]')).not.toBeNull();
+});
+
+test.skipIf(!hasDom)('the name shimmers only while the session works on that step: never waiting, next, idle, ended or done; never in what is said', () => {
+  host = document.createElement('div');
+  host.className = 'pn-inbox';
+  document.body.appendChild(host);
+  act(() => void (root = createRoot(host!)));
+  const live = (list: InboxStepsWire) => {
+    act(() => root!.render(<StepsButton lists={[list]} phone={false} onWaiting={() => null} />));
+    return [...button()!.querySelectorAll('[data-steps-live]')].map((n) => n.textContent);
+  };
+  expect(live(withStatuses(['done', 'doing', 'todo']))).toEqual(['Retry worker on pg-boss']);
+  expect(said()).toBe('');
+  expect(live(list('working'))).toEqual([]);
+  expect(live(withStatuses(['done', 'todo', 'todo']))).toEqual([]);
+  expect(live(withStatuses(['done', 'doing', 'todo'], 'idle'))).toEqual([]);
+  expect(live(withStatuses(['done', 'doing', 'todo'], 'ended'))).toEqual([]);
+  expect(live(withStatuses(['done', 'done', 'done']))).toEqual([]);
+});
+
+test.skipIf(!hasDom)("the shimmer band's half-width follows the name's length, 2 px a character; no band off the working step", () => {
+  host = document.createElement('div');
+  host.className = 'pn-inbox';
+  document.body.appendChild(host);
+  act(() => void (root = createRoot(host!)));
+  const spread = (list: InboxStepsWire) => {
+    act(() => root!.render(<StepsButton lists={[list]} phone={false} onWaiting={() => null} />));
+    return (button()!.querySelector('.ib-st-name') as HTMLElement).style.getPropertyValue('--ib-st-spread');
+  };
+  const named = (step: string) => {
+    const l = withStatuses(['done', 'doing', 'todo']);
+    l.steps[1] = { ...l.steps[1]!, step };
+    return l;
+  };
+  expect(spread(named('Retry worker on pg-boss'))).toBe('46px');
+  expect(spread(named('Ship it'))).toBe('14px');
+  expect(spread(named('Reconcile the acme supplier invoices against the bank export'))).toBe('120px');
+  expect(spread(withStatuses(['done', 'doing', 'todo'], 'idle'))).toBe('');
+  expect(spread(list('working'))).toBe('');
+});
+
+test.skipIf(!hasDom)('the groups close up by the width and the words alone: the same row is marked the same whether it grew or shrank to it, and keeps the fit it had', () => {
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  host.innerHTML = '<div data-foot-row=""><div data-foot-buttons=""><button data-open-questions="" data-oq-n="6"><span data-oq-words=""></span></button><span class="ib-st-edge"><button><span class="ib-st-name">Retry worker on pg-boss</span></button></span></div></div>';
+  const row = host.querySelector<HTMLElement>('[data-foot-row]')!;
+  const buttons = host.querySelector<HTMLElement>('[data-foot-buttons]')!;
+  const oq = host.querySelector<HTMLElement>('[data-open-questions]')!;
+  const name = host.querySelector<HTMLElement>('.ib-st-name')!;
+  // The name needs 150 px; each fit the row draws (the row's steps step, the step line narrowed, the count) gives it room.
+  name.getBoundingClientRect = () => ({ width: 100 }) as DOMRect;
+  Object.defineProperty(name, 'scrollWidth', { get: () => 150 });
+  Object.defineProperty(name, 'clientWidth', { get: () => 100 + (row.hasAttribute('data-fit') ? 20 : 0) + (buttons.hasAttribute('data-steps-fit') ? 30 : 0) + (oq.getAttribute('data-label-form') === 'count' ? 40 : 0) });
+  const drawn = () => [row.getAttribute('data-fit'), buttons.hasAttribute('data-steps-fit'), oq.getAttribute('data-label-form'), oq.hasAttribute('data-fit-tight'), oq.textContent];
+  const marked = () => (markFootClose(buttons), buttons.hasAttribute('data-foot-close'));
+  // Grown from narrow: drawn at the tightest fit.
+  row.setAttribute('data-fit', 'keys edit steps');
+  drawStepsFit(buttons, true);
+  drawOpenQuestionsForm(oq, { form: 'count', tight: true });
+  expect(marked()).toBe(true);
+  expect(drawn()).toEqual(['keys edit steps', true, 'count', true, '6']);
+  // Shrunk from wide: the same.
+  row.removeAttribute('data-fit');
+  drawStepsFit(buttons, false);
+  drawOpenQuestionsForm(oq, { form: 'full', tight: false });
+  expect(marked()).toBe(true);
+  expect(drawn()).toEqual([null, false, 'full', false, '6 open questions']);
+});
+
+test.skipIf(!hasDom)('the checklist gone, the marks its fit left on the row go with it', () => {
+  host = document.createElement('div');
+  host.className = 'pn-inbox';
+  document.body.appendChild(host);
+  act(() => void (root = createRoot(host!)));
+  const draw = (shown: boolean) => act(() => root!.render(<div data-foot-buttons="">{shown && <StepsButton lists={[list('working')]} phone={false} onWaiting={() => null} />}</div>));
+  draw(true);
+  const buttons = host.querySelector<HTMLElement>('[data-foot-buttons]')!;
+  buttons.setAttribute('data-foot-close', '');
+  buttons.setAttribute('data-steps-fit', '');
+  draw(false);
+  expect([buttons.hasAttribute('data-foot-close'), buttons.hasAttribute('data-steps-fit')]).toEqual([false, false]);
+});
+
+test.skipIf(!hasDom)('with the draft note the whole row fits itself, and the groups close mark is made fresh there: one left by a narrower width goes', async () => {
+  // A pick waits (the draft note shows) and Codex's question is open: the row's fit draws the open questions' form.
+  const picked: InboxThread = { ...THREAD, messages: THREAD.messages.map((m) => (m.id === M3 ? { ...m, questions: m.questions!.map((q) => ({ ...q, state: 'picked' as const, answer: { v: 1 as const, key: q.key, kind: 'single' as const, prompt: q.prompt, selected: ['Yes'] }, revision: 1 })) } : m)) };
+  let width = 900;
+  const saved = HTMLElement.prototype.getBoundingClientRect;
+  HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+    return this.closest('[data-foot-row]') ? ({ left: 0, right: width, top: 0, bottom: 20, width, height: 20, x: 0, y: 0 } as DOMRect) : saved.call(this);
+  };
+  try {
+    const { bus } = await render({ thread: picked });
+    await until(() => !!button() && !!document.querySelector('[data-foot-status]') && !!document.querySelector('[data-open-questions]'), 'the step line, the open questions and the draft note');
+    const buttons = document.querySelector<HTMLElement>('[data-foot-buttons]')!;
+    buttons.setAttribute('data-foot-close', '');
+    width = 1000;
+    answer = async () => Response.json({ serverSession: 's', on: true, steps: [withStatuses(['done', 'done', 'doing'])] });
+    act(() => bus.emit(M1));
+    await until(() => !buttons.hasAttribute('data-foot-close'), 'the close mark made fresh');
+  } finally {
+    HTMLElement.prototype.getBoundingClientRect = saved;
+  }
+});
+
+test.skipIf(!hasDom)('the time on the step follows the clock once a minute with no new read; never while the tab is hidden; none without a time; gone on unmount', () => {
+  const T0 = new Date(2026, 10, 3, 15, 0).getTime();
+  const fresh = withStatuses(['done', 'doing', 'todo']);
+  fresh.steps[1] = { ...fresh.steps[1]!, at: new Date(T0 - 30_000).toISOString() };
+  const visibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+  const showTab = (state: 'hidden' | 'visible') => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+  };
+  const tail = () => button()!.querySelector('[data-steps-tail]')?.textContent ?? null;
+  const clockAt = (ms: number) => void setSystemTime(new Date(T0 + ms));
+  jest.useFakeTimers();
+  clockAt(0);
+  host = document.createElement('div');
+  host.className = 'pn-inbox';
+  document.body.appendChild(host);
+  const draw = (lists: InboxStepsWire[]) => act(() => root!.render(<StepsButton lists={lists} phone={false} onWaiting={() => null} />));
+  try {
+    act(() => void (root = createRoot(host!)));
+    draw([fresh]);
+    expect(tail()).toBeNull();
+    // The fake timers move the clock with them.
+    act(() => void jest.advanceTimersByTime(60_000));
+    expect(tail()).toBe('1 min');
+    expect(said()).toBe('');
+    // Hidden: no timer runs, so the words stay; shown again: drawn at once.
+    showTab('hidden');
+    expect(jest.getTimerCount()).toBe(0);
+    act(() => void jest.advanceTimersByTime(4 * 60_000));
+    expect(tail()).toBe('1 min');
+    showTab('visible');
+    expect(tail()).toBe('5 min');
+    expect(jest.getTimerCount()).toBe(1);
+    // A line with no time (the step waits on the person) runs no tick.
+    draw([list('working')]);
+    expect(tail()).toBe('Waiting on you');
+    expect(jest.getTimerCount()).toBe(0);
+    draw([fresh]);
+    expect(jest.getTimerCount()).toBe(1);
+    act(() => root!.unmount());
+    root = null;
+    expect(jest.getTimerCount()).toBe(0);
+  } finally {
+    jest.useRealTimers();
+    setSystemTime();
+    if (visibility) Object.defineProperty(document, 'visibilityState', visibility);
+    else delete (document as unknown as { visibilityState?: unknown }).visibilityState;
+  }
 });
 
 test.skipIf(!hasDom)('the panel: "Checklist 3/6", one row per step in its state, times and notes at the right; the mark turns while the session works', async () => {
@@ -401,11 +624,11 @@ test.skipIf(!hasDom)('an ended session: the mark stops (no working class), and t
   answer = async () => Response.json({ serverSession: 's', on: true, steps: [list('ended')] });
   await render();
   await until(() => !!button(), 'the steps button');
-  // The owner (approval addendum): "2/4 · as of 2:40 PM" on the button too; its name says it.
+  // The line ends "as of 2:40 PM"; its name says it.
   expect(button()!.className).toContain('ib-st-ended');
   expect(button()!.className).not.toContain('ib-st-working');
-  expect(button()!.querySelector('[data-steps-as-of]')!.textContent).toMatch(/^as of /);
-  expect(button()!.getAttribute('aria-label')).toMatch(/^Claude Code's checklist: 3 of 6 steps done, as of .+/);
+  expect(button()!.querySelector('[data-steps-tail]')!.textContent).toMatch(/^as of /);
+  expect(button()!.getAttribute('aria-label')).toMatch(/^Claude Code's checklist: 3 of 6 steps done\. Step 5 of 6 in progress: Admin retry view\. As of .+\.$/);
   await openPanel();
   const group = panel()!.querySelector<HTMLElement>('[data-steps-group]')!;
   expect(group.className).toContain('ib-st-ended');
@@ -431,14 +654,14 @@ test.skipIf(!hasDom)('answered: a 👍 on the agent\'s message after the list wa
   });
   await render({ thread: acked(at(14, 45)) });
   await until(() => !!button(), 'the steps button');
-  expect(button()!.querySelector('[data-step-mark]')!.getAttribute('data-step-mark')).toBe('doing');
-  expect(button()!.getAttribute('aria-label')).toBe("Claude Code's checklist: 3 of 6 steps done");
+  expect(button()!.getAttribute('data-steps-state')).toBe('working');
+  expect(button()!.getAttribute('aria-label')).toStartWith("Claude Code's checklist: 3 of 6 steps done. Step 5 of 6 in progress: Admin retry view.");
   act(() => root?.unmount());
   host?.remove();
   await render({ thread: acked(at(14, 30)) });
   await until(() => !!button(), 'the steps button');
   expect(button()!.querySelector('[data-step-mark]')!.getAttribute('data-step-mark')).toBe('waiting');
-  expect(button()!.getAttribute('aria-label')).toBe("Claude Code's checklist: 3 of 6 steps done; waiting on you: Ship it behind a flag");
+  expect(button()!.getAttribute('aria-label')).toBe("Claude Code's checklist: 3 of 6 steps done. Step 4 of 6 waits on you: Ship it behind a flag.");
 });
 
 test.skipIf(!hasDom)('two sessions: each list under its agent\'s name; the button shows the one waiting on the person, else the newest', async () => {
@@ -447,8 +670,8 @@ test.skipIf(!hasDom)('two sessions: each list under its agent\'s name; the butto
   await render();
   await until(() => !!button(), 'the steps button');
   // "+1": another session's list is there too, and the button's name says so.
-  expect(button()!.textContent).toBe('3/6+1');
-  expect(button()!.getAttribute('aria-label')).toEndWith(', and 1 more checklist');
+  expect(button()!.querySelector('[data-steps-more]')!.textContent).toBe('+1');
+  expect(button()!.getAttribute('aria-label')).toEndWith('And 1 more checklist.');
   await openPanel();
   expect(button()!.getAttribute('aria-label')).toStartWith("Claude Code's checklist");
   // The panel keeps the server's order (the newest first).
@@ -474,6 +697,8 @@ test.skipIf(!hasDom)('an ended list beside a live one starts folded, its head op
   expect(steps('ses_b')).toBe(0);
   expect(fold().getAttribute('aria-expanded')).toBe('false');
   expect(fold().querySelector('[data-steps-as-of]')).not.toBeNull();
+  // Its chevron right after the words, before the space that fills the line.
+  expect(fold().querySelector('.ib-fold-chev')!.previousElementSibling!.matches('[data-steps-as-of]')).toBe(true);
 
   await act(async () => fold().click());
   expect(fold().getAttribute('aria-expanded')).toBe('true');
@@ -609,11 +834,12 @@ test.skipIf(!hasDom)('live: a change for this thread or every thread reads again
   four.steps[4] = { ...four.steps[4]!, status: 'done' };
   answer = async () => Response.json({ serverSession: 's', on: true, steps: [four] });
   act(() => bus.emit('*'));
-  await until(() => button()!.textContent === '4/6', 'the newer list');
+  const count = () => button()!.getAttribute('aria-label')!.split('.')[0];
+  await until(() => count() === "Claude Code's checklist: 4 of 6 steps done", 'the newer list');
   release();
   await settle();
   await settle();
-  expect(button()!.textContent).toBe('4/6');
+  expect(count()).toBe("Claude Code's checklist: 4 of 6 steps done");
 });
 
 // Break-ui #1: the step row's class once was `.ib-st`, which is also the foot's status words (the draft note, the
@@ -669,25 +895,26 @@ test.skipIf(!hasDom)('the foot: 👍 Looks good comes before the checklist', asy
   await until(() => !!button(), 'the steps button');
   const buttons = [...document.querySelector('[data-foot-buttons]')!.children];
   const ack = buttons.findIndex((el) => el.matches('[data-ack]') || !!el.querySelector('[data-ack]'));
-  const steps = buttons.findIndex((el) => el.matches('[data-steps-button]'));
+  const steps = buttons.findIndex((el) => el.matches('[data-steps-line]'));
   expect(ack).toBeGreaterThanOrEqual(0);
   expect(steps).toBeGreaterThan(ack);
 });
 
-// Amendment 3: the checklist gives way first (its chevron), from the row's `steps` step or the buttons' own fit; on
-// a phone a step's words wrap to two lines in the sheet. Checked with the window's stylesheet.
-test.skipIf(!hasDom)('the stylesheet: the checklist\'s chevron and its "as of" go at the steps fit, and phone steps wrap to two lines', async () => {
+// Amendment 3: the checklist gives way first ("Step 3 of 6" and its chevron), from the row's `steps` step or the
+// buttons' own fit; on a phone a step's words wrap to two lines in the sheet. Checked with the window's stylesheet.
+// The edge line is text at rest: no surface or border of its own (Reply's hover surface under the pointer or open).
+test.skipIf(!hasDom)('the stylesheet: the line is text at rest; "Step 3 of 6" and the chevron go at the steps fit; phone steps wrap to two lines', async () => {
   const css = await Bun.file(new URL('./inbox.css', import.meta.url)).text();
   const style = document.createElement('style');
   style.textContent = css;
   document.head.appendChild(style);
   const box = document.createElement('div');
   box.className = 'pn-inbox';
-  const chev = '<button class="ib-btn ib-st-btn"><span class="ib-st-asof">as of 2:40 PM</span><span class="ib-oq-chev">v</span></button>';
+  const chev = '<span class="ib-st-edge"><button class="ib-btn ib-st-line"><span class="ib-st-words"><span class="ib-st-at">Step 3 of 6</span></span><span class="ib-oq-chev">v</span></button></span>';
   box.innerHTML = [
-    `<div class="ib-footrow" data-k="plain"><div class="ib-footbtns">${chev}</div></div>`,
-    `<div class="ib-footrow" data-fit="keys skip edit steps" data-k="row"><div class="ib-footbtns">${chev}</div></div>`,
-    `<div class="ib-footrow" data-k="own"><div class="ib-footbtns" data-steps-fit="">${chev}</div></div>`,
+    `<div class="ib-pfoot"><div class="ib-footrow" data-k="plain"><div class="ib-footbtns">${chev}</div></div></div>`,
+    `<div class="ib-pfoot"><div class="ib-footrow" data-fit="keys skip edit steps" data-k="row"><div class="ib-footbtns">${chev}</div></div></div>`,
+    `<div class="ib-pfoot"><div class="ib-footrow" data-k="own"><div class="ib-footbtns" data-steps-fit="">${chev}</div></div></div>`,
     '<div class="ib-oq-pos" data-phone=""><ul class="ib-sts"><li class="ib-st-row"><span class="ib-st-t" data-k="sheet">A long step</span></li></ul></div>',
     '<div class="ib-oq-pos"><ul class="ib-sts"><li class="ib-st-row"><span class="ib-st-t" data-k="desk">A long step</span></li></ul></div>',
   ].join('');
@@ -697,15 +924,29 @@ test.skipIf(!hasDom)('the stylesheet: the checklist\'s chevron and its "as of" g
     expect(chevOf('plain')).not.toBe('none');
     expect(chevOf('row')).toBe('none');
     expect(chevOf('own')).toBe('none');
-    // An ended session's "as of" on the button gives way with the chevron (the name and the list's head keep it).
-    const asOfOf = (k: string) => getComputedStyle(box.querySelector(`[data-k="${k}"] .ib-st-asof`)!).display;
-    expect(asOfOf('plain')).not.toBe('none');
-    expect(asOfOf('row')).toBe('none');
-    expect(asOfOf('own')).toBe('none');
+    // "Step 3 of 6" gives way with the chevron (the name keeps it).
+    const atOf = (k: string) => getComputedStyle(box.querySelector(`[data-k="${k}"] .ib-st-at`)!).display;
+    expect(atOf('plain')).not.toBe('none');
+    expect(atOf('row')).toBe('none');
+    expect(atOf('own')).toBe('none');
+    const line = getComputedStyle(box.querySelector('[data-k="plain"] .ib-st-line')!);
+    expect(line.backgroundColor === 'transparent' || line.backgroundColor === 'rgba(0, 0, 0, 0)').toBe(true);
+    expect(['transparent', 'rgba(0, 0, 0, 0)']).toContain(line.borderTopColor);
     const text = (k: string) => getComputedStyle(box.querySelector(`[data-k="${k}"]`)!);
     // (happy-dom computes no line clamp: the wrap is what it can read.)
     expect(text('sheet').whiteSpace).toBe('normal');
     expect(text('desk').whiteSpace).toBe('nowrap');
+    // The name's shimmer exists only where motion is welcome: reduced motion gets the plain name.
+    const shimmer: string[] = [];
+    const walk = (rules: CSSRuleList, media: string | null) => {
+      for (const rule of [...rules]) {
+        if ('media' in rule && 'cssRules' in rule) walk((rule as CSSMediaRule).cssRules, (rule as CSSMediaRule).media.mediaText);
+        else if ((rule as CSSStyleRule).selectorText?.includes('data-steps-live')) shimmer.push(media ?? 'none');
+      }
+    };
+    walk(style.sheet!.cssRules, null);
+    expect(shimmer.length).toBeGreaterThan(0);
+    for (const media of shimmer) expect(media).toContain('prefers-reduced-motion: no-preference');
   } finally {
     box.remove();
     style.remove();
@@ -724,26 +965,21 @@ async function withStylesheet(run: () => Promise<void> | void) {
   }
 }
 
-// Mock 1: the button carries the current step's mark; the pie only when nothing is worked on or waits.
-test.skipIf(!hasDom)('the button\'s mark follows the list: the pie while fresh, the spinner while a step is worked on, the pie with every step done', async () => {
-  const cases: [InboxStepsWire, string | null, string][] = [
-    [withStatuses(['todo', 'todo', 'todo', 'todo']), null, '0/4'],
-    [withStatuses(['done', 'doing', 'todo', 'todo']), 'doing', '1/4'],
-    [withStatuses(['done', 'done', 'done', 'done']), null, '4/4'],
+// The line's words and mark per state, as the foot draws them (the rules' exact words are above).
+test.skipIf(!hasDom)('the line follows the list: the first step while fresh, the step in progress with its time, "All 4 steps done"; a phone drops "Step 2 of 4"', async () => {
+  const cases: [InboxStepsWire, string, (string | RegExp)[], boolean][] = [
+    [withStatuses(['todo', 'todo', 'todo', 'todo']), 'working', ['Step 1 of 4', 'Classify 30 days of failed charges'], false],
+    [withStatuses(['done', 'doing', 'todo', 'todo']), 'working', ['Step 2 of 4', 'Retry worker on pg-boss', /^\d+ (min|hours?|days?)$/], false],
+    [withStatuses(['done', 'done', 'done', 'done']), 'done', ['All 4 steps done', /\S/], false],
+    [withStatuses(['done', 'doing', 'todo', 'todo']), 'working', ['Retry worker on pg-boss', /^\d+ (min|hours?|days?)$/], true],
   ];
-  for (const [shown, mark, count] of cases) {
+  for (const [shown, state, words, phone] of cases) {
     answer = async () => Response.json({ serverSession: 's', on: true, steps: [shown] });
-    await render();
+    await render({ phone });
     await until(() => !!button(), 'the steps button');
-    expect(button()!.querySelector('.ib-st-num')!.textContent).toBe(count);
-    if (mark) {
-      expect(button()!.querySelector('[data-step-mark]')!.getAttribute('data-step-mark')).toBe(mark);
-      expect(button()!.querySelector('[data-steps-pie]')).toBeNull();
-    } else {
-      expect(button()!.querySelector('[data-steps-pie]')!.getAttribute('data-steps-pie')).toBe(count);
-      expect(button()!.querySelector('[data-step-mark]')).toBeNull();
-    }
-    // The presence class sits on the button, so its spinner turns only while the session works.
+    expect(button()!.getAttribute('data-steps-state')).toBe(state);
+    expect(lineText()).toEqual(words.map((w) => (typeof w === 'string' ? w : expect.stringMatching(w))));
+    expect(button()!.querySelector('.ib-stg-spin')).toBeNull();
     expect(button()!.className).toContain('ib-st-working');
     act(() => root?.unmount());
     host?.remove();
@@ -770,23 +1006,23 @@ test.skipIf(!hasDom)('the stylesheet: the spinner turns while a step is in progr
   });
 });
 
-// The owner (addendum): "Keep same basic color as reply button too (use theme obv)". The button is `.ib-btn`, as
-// Reply is, so it takes Reply's surface, text colour and border from the theme; no rule on the button itself may
-// paint it otherwise, closed or open (open takes Reply's own hover surface). (happy-dom computes no var() colours,
-// so the rules are read from the stylesheet.)
-test.skipIf(!hasDom)('the stylesheet: the checklist button keeps Reply\'s colours, closed and open', async () => {
+// The owner (addendum): "Keep same basic color as reply button too (use theme obv)". The line is `.ib-btn`, as Reply
+// is, so it takes Reply's text colour from the theme; at rest it has no surface, and under the pointer, open or
+// focused it takes Reply's own hover surface, never a tint of its own. (happy-dom computes no var() colours, so the
+// rules are read from the stylesheet.)
+test.skipIf(!hasDom)('the stylesheet: the checklist line keeps Reply\'s colours, at rest and open', async () => {
   await render();
   await until(() => !!button(), 'the steps button');
   expect(button()!.classList.contains('ib-btn')).toBe(true);
   const css = await Bun.file(new URL('./inbox.css', import.meta.url)).text();
   const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ selector: m[1]!.trim(), body: m[2]! }));
-  // Rules whose selector ends on the button itself (not a part inside it).
-  const own = rules.filter((rule) => rule.selector.split(',').some((one) => /\.ib-st-btn(\[[^\]]*\])*(:[a-z-]+)*\s*$/.test(one.trim())));
+  // Rules whose selector ends on the line itself (not a part inside it).
+  const own = rules.filter((rule) => rule.selector.split(',').some((one) => /\.ib-st-line(\[[^\]]*\])*(:[a-z-]+)*\s*$/.test(one.trim())));
   expect(own.length).toBeGreaterThan(0);
   for (const rule of own) {
-    expect(rule.body).not.toMatch(/(^|;)\s*(color|border(-color)?|border-[a-z]+-color)\s*:/);
+    expect(rule.body).not.toMatch(/(^|;)\s*color\s*:/);
     const background = /background(-color)?\s*:\s*([^;]+)/.exec(rule.body)?.[2];
-    if (background) expect(background.trim()).toBe('var(--ib-bt-hover-s, var(--ib-btn-rest, var(--card)))');
+    if (background) expect(['transparent', 'var(--ib-bt-hover-s, var(--ib-btn-rest, var(--card)))']).toContain(background.trim());
   }
 });
 

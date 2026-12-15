@@ -110,7 +110,7 @@ export function PinnedRow(props: PinnedRowProps) {
           data-pinned-row={row.thread_id}
           data-state={state.kind}
         >
-          <AuthorMark author={rowWho(row, rowAgent(row))} />
+          <AuthorMark author={rowWho(row, rowAgent(row))} tip={false} />
           {props.phone ? (
             // A phone's sheet (approval "inbox-phone-sidebar-sheet"): the name in full on up to two lines, then its project and state.
             <span className="ib-pin-t">

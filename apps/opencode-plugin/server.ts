@@ -46,8 +46,9 @@ import type { SessionBridge } from "@plannotator/ai/session-bridge";
 import { createOpenCodeSessionBridge, markPlanReviewPending } from "./opencode-session-bridge";
 import type { PlanEdit } from "./plan-edits";
 import { getPlanningPrompt } from "./planning-prompt";
-import { openCodeLaunchWatch } from "@plannotator/shared/inbox/opencode-launch";
+import { openCodeLaunchWatch, openCodeWatchFile } from "@plannotator/shared/inbox/opencode-launch";
 import { openCodeInboxOff, openCodeInboxSilent } from "./inbox-off";
+import { registerShellSession, type ShellSessionContext } from "./shell-session";
 import { readInboxStartOff } from "@plannotator/shared/inbox/session-start-off";
 import { dropInboxDuplicates, findInboxConnection, inboxReminderAlreadyAdded, registerInboxOpenCode2, type InboxToolDomainLike } from "./inbox";
 
@@ -229,11 +230,19 @@ const serverPlugin = {
           inboxFound = true;
           await registerInboxOpenCode2(ctx.tool as unknown as InboxToolDomainLike, v2, inbox, (sessionID) => resolveRootSession(v2, sessionID), {
             signal: lifetime.signal,
-            launch: openCodeLaunchWatch(process.env),
+            launch: { ...openCodeLaunchWatch(process.env), watchFile: openCodeWatchFile(process.env) },
           });
         }
       } catch (error) {
         console.error(`[Plannotator] Could not register the plannotator_inbox tool: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      // `plannotator inbox …` in the agent's shell says which session runs it (shell-session.ts): a coordinator's commands.
+      if (inboxFound) {
+        try {
+          await registerShellSession(ctx as unknown as ShellSessionContext, async (sessionID) => (await resolveRootSession(v2, sessionID)).root);
+        } catch (error) {
+          console.error(`[Plannotator] Could not name the session to its shell: ${error instanceof Error ? error.message : String(error)}`);
+        }
       }
       // The Inbox reminder (INBOX_REMINDER_TEXT): one fixed system line on
       // every request of a primary agent that carries plannotator_inbox, so

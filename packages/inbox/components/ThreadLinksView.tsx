@@ -10,7 +10,7 @@
 import { forwardRef, useEffect, useRef, useState } from 'react';
 import { GitHubIcon } from '@plannotator/ui/components/GitHubIcon';
 import { GitLabIcon } from '@plannotator/ui/components/GitLabIcon';
-import { BitbucketIcon } from '@plannotator/ui/components/PRPlatformIcon';
+import { BitbucketIcon, ForgejoIcon } from '@plannotator/ui/components/PRPlatformIcon';
 import { useRefHoverCards } from '@plannotator/ui/components/RefHoverCard';
 import { loadRefCard, refCardTarget } from '@plannotator/ui/utils/refCard';
 import type { ForgePlatform } from '@plannotator/core/forge-refs';
@@ -19,6 +19,7 @@ import { markStateWords, RefMarkIcon } from '../board/RefMark';
 import type { ForgeLinkKind, RepoGroup, ThreadLink, ThreadLinks } from '../threadLinks';
 import { Icon } from '../icons';
 import { Tip } from './Tip';
+import { ArtifactSizeContext, ArtifactSizes, type ArtifactSize, type useArtifactSize } from './ArtifactSize';
 
 /** Octicons (MIT), on the 16 grid the marks are drawn on. A PR's and an issue's are the Board's RefMarkIcon. */
 const GLYPHS: Record<Exclude<ForgeLinkKind, 'pull' | 'issue'> | 'site', string> = {
@@ -38,6 +39,7 @@ function Glyph({ name }: { name: keyof typeof GLYPHS }) {
 
 function ForgeMark({ platform }: { platform: ForgePlatform }) {
   if (platform === 'bitbucket') return <BitbucketIcon className="ib-tl-ic" />;
+  if (platform === 'forgejo') return <ForgejoIcon className="ib-tl-ic" />;
   return platform === 'github' ? <GitHubIcon className="ib-tl-ic" /> : <GitLabIcon className="ib-tl-ic" />;
 }
 
@@ -177,6 +179,39 @@ export function ThreadViewSwitch({ links, artifacts, linksOn, onLinks }: { links
         </button>
       ))}
     </div>
+  );
+}
+
+/** The phone header and the desktop bar share these controls. */
+export function ThreadArtifactControls({ sizes, ...sides }: React.ComponentProps<typeof ThreadViewSwitch> & { sizes: ReturnType<typeof useArtifactSize> }) {
+  return (
+    <>
+      <ThreadViewSwitch {...sides} />
+      {!sides.linksOn && sides.artifacts > 0 && <ArtifactSizes {...sizes} />}
+    </>
+  );
+}
+
+/** Links has a separate reading width. Keep the grid in place behind it. */
+export function ThreadArtifactBody({ links, heading, size, children }: {
+  links: ThreadLinks | null;
+  heading: React.Ref<HTMLHeadingElement>;
+  size: ArtifactSize;
+  children: React.ReactNode;
+}) {
+  return (
+    <>
+      {links && (
+        <div className="ib-pbody ib-artbody">
+          <ThreadLinksView ref={heading} links={links} />
+        </div>
+      )}
+      <ArtifactSizeContext.Provider value={size}>
+        <div className="ib-pbody ib-artbody" data-size={size} hidden={!!links}>
+          {children}
+        </div>
+      </ArtifactSizeContext.Provider>
+    </>
   );
 }
 

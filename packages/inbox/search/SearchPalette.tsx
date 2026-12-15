@@ -64,6 +64,7 @@ import { readSearchSort, SEARCH_SORT_OPTIONS, setSearchSort, useSearchSort } fro
 import { keepingRow, optionKey, searchPasses, unansweredWords } from './searchMachines';
 import { useSearchTip } from './searchTip';
 import { SearchTipCard } from './SearchTipCard';
+import { onSpacesPath } from '../spaces/spacesPath';
 
 /** How long typing settles before a query goes out. */
 export const SEARCH_DEBOUNCE_MS = 120;
@@ -247,8 +248,8 @@ function MetaLine({ chip, chipTerms, lead, project, projectMarks, section, at }:
 function RowMark({ row }: { row: InboxSearchRow }) {
   const mark = searchRowMark(row);
   return (
-    <span className="ib-sp-mark" data-row-mark={mark.kind === 'agent' ? `agent:${mark.host ?? ''}` : mark.icon} aria-hidden="true">
-      {mark.kind === 'agent' ? <HostMark host={mark.host} /> : <Icon name={mark.icon} />}
+    <span className="ib-sp-mark" data-row-mark={mark.kind === 'agent' ? `agent:${mark.host ?? ''}` : mark.icon} aria-hidden={mark.kind !== 'agent'}>
+      {mark.kind === 'agent' ? <HostMark host={mark.host} agent={row.type === 'message' ? row.author.session : null} /> : <Icon name={mark.icon} />}
     </span>
   );
 }
@@ -802,7 +803,8 @@ export default function SearchPalette(props: SearchPaletteProps) {
     const target = resultTarget(option.row, answered.model.terms ?? []);
     if (newTab) {
       // A new tab opens the same place; this palette stays open (as Workspaces').
-      window.open(`${window.location.pathname}${window.location.search}${target.hash}`, '_blank', 'noopener');
+      // From the Spaces page (`/spaces/<id>`) a result is a hash route on `/`.
+      window.open(`${onSpacesPath() ? '/' : window.location.pathname}${window.location.search}${target.hash}`, '_blank', 'noopener');
       return;
     }
     // Recent searches: written only when a result is opened, and only for words.
@@ -1160,7 +1162,7 @@ export default function SearchPalette(props: SearchPaletteProps) {
               const action = option.action;
               return (
                 <div key={action.kind !== 'message' ? `action-${action.kind}` : `action-${action.target.session}`} className="ib-sp-row" {...common} data-compose-action={action.kind}>
-                  <span className="ib-sp-mark" aria-hidden="true">
+                  <span className="ib-sp-mark" aria-hidden={action.kind !== 'message'}>
                     {action.kind !== 'message' ? <Icon name={action.kind === 'new' ? 'compose' : 'code'} className="ib-sp-mk" /> : <HostMark host={action.target.host} agent={action.target.session} />}
                   </span>
                   <span className="ib-sp-rs">

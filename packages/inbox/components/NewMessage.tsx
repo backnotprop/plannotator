@@ -278,11 +278,14 @@ export function NewMessageComposer({
   thread,
   target,
   onCancel,
+  onSending,
   onSent,
 }: {
   thread: InboxThread;
   target: LiveSession;
   onCancel: () => void;
+  /** Send was pressed and the message is on its way. */
+  onSending?: () => void;
   onSent: () => Promise<void>;
 }) {
   const [text, setText] = useState('');
@@ -294,7 +297,7 @@ export function NewMessageComposer({
   const textRef = useRef<HTMLTextAreaElement>(null);
   const name = hostName(target.host, target.runtime);
   const phone = usePhone();
-  const voice = useVoiceSession();
+  const voice = useVoiceSession(true, undefined, undefined, `message:${thread.thread_id}:${target.session}`);
   useEffect(() => textRef.current?.focus(), []);
 
   const send = async () => {
@@ -307,6 +310,7 @@ export function NewMessageComposer({
     if (keyWords.current !== null && keyWords.current !== body) key.current = newUuid();
     keyWords.current = body;
     setSending(true);
+    onSending?.();
     setError(null);
     try {
       // The skills the words reference ride at the end, as one block (skills.ts).

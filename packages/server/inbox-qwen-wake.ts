@@ -69,6 +69,7 @@ import { stripJsonComments } from "./agent-files";
 import { codexQueueMessage } from "./inbox-codex-wake";
 import type { AgentEnvironment } from "./inbox-agents";
 import { checkQwenTrust, qwenTrustHome, qwenWakeToken } from "./inbox-qwen-trust";
+import { ghostTagUnsettled } from "./inbox-wake-claims";
 
 /** One send (connect, write, the peer's close) may take this long. */
 export const INBOX_QWEN_SEND_TIMEOUT_MS = 5_000;
@@ -785,9 +786,9 @@ export function createInboxQwenWake(options: {
         work.push({ item, session, record });
       }
     }
-    // A claim whose item no longer waits (delivered, read, deleted) is done with.
-    for (const key of [...claims.keys()]) {
-      if (pendingKeys.has(key) || receiptTimers.has(key)) continue;
+    // A claim whose item no longer waits (delivered, read, deleted) is done with; one awaiting its receipt or transiently hidden is kept.
+    for (const [key, claim] of [...claims]) {
+      if (pendingKeys.has(key) || receiptTimers.has(key) || ghostTagUnsettled(store, claim.itemId, claim.session)) continue;
       dropClaim(key);
     }
     for (const key of [...retryAt.keys()]) if (!pendingKeys.has(key)) retryAt.delete(key);

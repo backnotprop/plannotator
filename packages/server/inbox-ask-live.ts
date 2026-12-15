@@ -139,13 +139,18 @@ export function createInboxAskLive(options: {
   /** The Inbox's token: the connection gate's secret is the bridge's too, so no new one travels. */
   token: string;
   dir: string;
-  /** The host of a live session whose connection can answer Ask AI, else null. */
-  hostOf: (session: string) => string | null;
+  /** The live session whose connection answers Ask AI for a thread's owner (agent `host`), and its host, else null. */
+  askerOf: (session: string, host: string | null) => { session: string; host: string } | null;
   /** A conversation changed, or a turn stopped running. */
   onChange: (threadId: string) => void;
   times?: InboxAskTimes;
 }) {
-  const { token, dir, hostOf, onChange } = options;
+  const { token, dir, onChange } = options;
+  /** Who answers for an owner now: its own session, or the same agent's continuing one. */
+  const askerOf = (session: string, host: string | null) => {
+    const asker = options.askerOf(session, host);
+    return asker && BRIDGE_HOSTS.has(asker.host) ? asker : null;
+  };
   const connectWaitMs = options.times?.connectWaitMs ?? 5_000;
   const slotMs = options.times?.slotMs ?? 30_000;
   const idleMs = options.times?.idleMs ?? 10 * 60_000;
@@ -311,24 +316,25 @@ export function createInboxAskLive(options: {
    * ran. One no query started leaves the old owner, so the owner of now answers.
    * A thread runs one turn at a time, whoever owns it.
    */
-  const claim = (turn: { threadId: string; turnId: string; session: string }): InboxAskClaim => {
+  const claim = (turn: { threadId: string; turnId: string; session: string; host: string | null }): InboxAskClaim => {
     const held = slotOf(turn.threadId);
-    const existing = bridges.get(turn.session);
+    // The bridge is the answering session's: the one whose poll is told a question waits, and whose client connects.
+    const asker = askerOf(turn.session, turn.host);
+    const existing = bridges.get(asker?.session ?? turn.session);
     const sameTurn = held?.slot.turnId === turn.turnId;
     if (sameTurn && (held.slot.query || held.bridge === existing)) return held;
     if ((held && !sameTurn) || existing?.slot) throw new InboxError("ask_busy", "This agent is answering another question. Ask again when it finishes.");
     if (held) free(held.bridge, held.slot);
-    const host = hostOf(turn.session);
-    if (!host || !BRIDGE_HOSTS.has(host)) throw new InboxError("ask_no_live_path", "This agent can't answer live.");
+    if (!asker) throw new InboxError("ask_no_live_path", "This agent can't answer live.");
     if (existing && existing.pull.bridge.status() === "gone") close(existing);
-    const bridge = bridges.get(turn.session) ?? makeBridge(turn.session, host as SessionBridgeHost);
+    const bridge = bridges.get(asker.session) ?? makeBridge(asker.session, asker.host as SessionBridgeHost);
     if (bridge.idle) clearTimeout(bridge.idle);
     bridge.idle = null;
     const slot: Slot = { threadId: turn.threadId, turnId: turn.turnId, query: null, timer: null, text: null, watch: null, settled: false };
     bridge.slot = slot;
     slot.timer = setTimeout(() => free(bridge, slot), slotMs);
     (slot.timer as { unref?: () => void }).unref?.();
-    if (!bridge.pull.connected) for (const listener of waitListeners) listener(turn.session);
+    if (!bridge.pull.connected) for (const listener of waitListeners) listener(asker.session);
     return { bridge, slot };
   };
 
@@ -403,7 +409,9 @@ export function createInboxAskLive(options: {
     /** What POST /ask hands the window for the turn holding this slot. */
     providerOf: ({ bridge, slot }: InboxAskClaim): string => turnProvider(bridge, slot),
     /** Whether this session's connection can answer now: the icons' rule. */
-    canAnswer: (session: string): boolean => BRIDGE_HOSTS.has(hostOf(session) ?? ""),
+    canAnswer: (session: string, host: string | null): boolean => askerOf(session, host) !== null,
+    /** Whether this agent can ever answer live: a host with the pull bridge's client. */
+    hostAnswers: (host: string | null): boolean => BRIDGE_HOSTS.has(host ?? ""),
     waits,
     onWaits(listener: (session: string) => void): () => void {
       waitListeners.add(listener);

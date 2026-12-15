@@ -36,7 +36,7 @@ describe("the change note", () => {
   test("past its lines, one overflow line; the closing line last", () => {
     const body = coordinatorWatchNote(Array.from({ length: COORDINATOR_WATCH_NOTE_LINES + 3 }, (_, i) => `line ${i}`));
     expect(body.split("\n")).toHaveLength(COORDINATOR_WATCH_NOTE_LINES + 3);
-    expect(body).toContain("And 3 more: plannotator inbox coordinator list");
+    expect(body).toContain("And 3 more: plannotator inbox coordinator inbox --state new");
     expect(body.endsWith("· help: plannotator inbox coordinator --help]")).toBe(true);
     expect(coordinatorWatchNoticeOf(body)).toBe(COORDINATOR_WATCH_NOTICE);
   });
@@ -71,11 +71,11 @@ test("a reminder's line, and its notice; its time in the local form --at was typ
 });
 
 test("the recap is the plan's line: a thread done or not known is left out of the counts, never called 'not known'", () => {
-  expect(coordinatorRecap({ states: ["needs_person", "needs_person", "stuck", "unknown", "done", "merged"], started: { open: 4, limit: 6 }, reminders: 2 })).toBe(
-    "[Threads you coordinate now: 2 need the person, 1 stuck, 0 working, 0 in review, 1 merged or shipped. 4 of 6 started threads open. 2 reminders set. Each one: plannotator inbox coordinator list]",
+  expect(coordinatorRecap({ states: ["needs_person", "needs_person", "stuck", "unknown", "done", "merged"], started: { open: 4 }, reminders: 2 })).toBe(
+    "[Threads you coordinate now: 2 need the person, 1 stuck, 0 working, 0 in review, 1 merged or shipped. 4 started threads open. 2 reminders set. Each one: plannotator inbox coordinator list]",
   );
   // None open: the help command, since a list would show nothing.
-  expect(coordinatorRecap({ states: [], started: { open: 0, limit: 6 }, reminders: 1 })).toBe("[Threads you coordinate now: none open. 0 of 6 started threads open. 1 reminder set. Help: plannotator inbox coordinator --help]");
+  expect(coordinatorRecap({ states: [], started: { open: 0 }, reminders: 1 })).toBe("[Threads you coordinate now: none open. 0 started threads open. 1 reminder set. Help: plannotator inbox coordinator --help]");
 });
 
 test("the note that the chat was just made a coordinator wakes it as the Inbox's notice, its words whole, never a watch change", () => {
@@ -85,7 +85,7 @@ test("the note that the chat was just made a coordinator wakes it as the Inbox's
     "Plannotator Inbox: Release desk (msg_01NOTE)",
     INBOX_MOVED_WAKE_INSTRUCTION,
     "",
-    COORDINATOR_MADE_NOTE,
+    ...COORDINATOR_MADE_NOTE.split("\n"),
     "",
     "[thread msg_01CHAT]",
   ]);

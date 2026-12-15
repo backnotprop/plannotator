@@ -33,7 +33,8 @@ const KEEP_TEXT_CHILD_EMPTY = '';
  * With `dir="auto"`, on the textarea and on its mirror alike: each line takes its own direction from its first
  * letter (a Hebrew or Arabic line from the right, an English line from the left), and both boxes lay the words out
  * the same way, so a token's highlight stays on its word. English text lays out as before. A class, not a style
- * attribute: the mirror carries no `style` unless it has to (the gutter sync below writes there).
+ * attribute: the mirror's `style` is left to its visibility (hidden while the textarea draws the words) and the
+ * gutter sync below.
  */
 const LINE_DIRECTION = '[unicode-bidi:plaintext]';
 
@@ -247,9 +248,10 @@ export interface ComposerMirrorPaint {
  * font/padding/wrapping metrics and mirrors scroll position, and token spans
  * obey the metric rule on `renderTokenSpan` (paint only, never layout), so
  * the glyphs the browser lays out in the textarea and the glyphs the overlay
- * paints coincide. During IME composition the overlay hides and the textarea
- * text becomes visible again (`.pn-ref-composing`), keeping native
- * composition rendering (underlines, candidate highlights) intact.
+ * paints coincide. During IME composition, and whenever there is nothing to
+ * paint, the overlay hides and the textarea text becomes visible again
+ * (`.pn-ref-composing`), keeping native composition rendering (underlines,
+ * candidate highlights) intact.
  */
 export const ComposerTokenTextarea: React.FC<ComposerTokenTextareaProps> = ({
   value,
@@ -319,6 +321,10 @@ export const ComposerTokenTextarea: React.FC<ComposerTokenTextareaProps> = ({
       ]),
     [value, tokens, skillReferences, mentionPeople],
   );
+  // With nothing to paint, the textarea draws its own words (as during composition) and the mirror only lays out:
+  // the words then sit exactly where the caret does, even where an engine lays a textarea out a little differently
+  // from a div (iOS insets a textarea's text, so the two could wrap a line apart).
+  const ownGlyphs = composing || (ranges.length === 0 && mirrorPaint === undefined);
 
   // Keep the mirror aligned when the value changes without a scroll event
   // (e.g. programmatic insertion moving the caret into a scrolled region).
@@ -441,7 +447,7 @@ export const ComposerTokenTextarea: React.FC<ComposerTokenTextareaProps> = ({
         className={`${textClassName} ${sizeClassName} pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words ${LINE_DIRECTION}${extra(mirrorClassName)}`}
         // The same direction rules as the textarea's, so a highlight stays on its word in a Hebrew or Arabic line.
         dir="auto"
-        style={composing ? { visibility: 'hidden' } : undefined}
+        style={ownGlyphs ? { visibility: 'hidden' } : undefined}
       >
         {segments}
         {'\n'}
@@ -466,7 +472,7 @@ export const ComposerTokenTextarea: React.FC<ComposerTokenTextareaProps> = ({
         onCompositionEnd={() => setComposing(false)}
         placeholder={placeholder}
         className={`${textClassName} placeholder:text-muted-foreground resize-none focus:outline-none relative pn-ref-input ${
-          composing ? 'pn-ref-composing' : ''
+          ownGlyphs ? 'pn-ref-composing' : ''
         } ${LINE_DIRECTION} ${sizeClassName}${extra(inputClassName)}`}
         dir="auto"
         style={{ fieldSizing: 'content' } as React.CSSProperties}

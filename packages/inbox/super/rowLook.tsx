@@ -113,6 +113,8 @@ export interface SuperRowStats {
   /** The Composio app it watches (slug, name), for its mark. */
   toolkit?: string;
   toolkit_name?: string;
+  /** The apps it is focused on beside its source's (the record's `apps`), once the records are read. */
+  apps?: readonly { toolkit: string; toolkit_name?: string }[];
   /** Rows of this super thread drawn bold (`unread`). */
   unread: number;
   /** Events in its rows that last changed today. */

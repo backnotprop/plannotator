@@ -10,7 +10,7 @@
  */
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { InboxScheduledThread } from '@plannotator/core/inbox-scheduled-types';
-import type { InboxSuperComposioTrigger, InboxSuperCountEntry, InboxSuperGitHubStatus, InboxSuperGrouping, InboxSuperQuietPage, InboxSuperWatchTrigger } from '@plannotator/core/inbox-types';
+import type { InboxSuperApp, InboxSuperComposioTrigger, InboxSuperCountEntry, InboxSuperGitHubStatus, InboxSuperGrouping, InboxSuperQuietPage, InboxSuperWatchTrigger } from '@plannotator/core/inbox-types';
 import type { SuperDryRunResult, SuperPollResult } from './superTypes';
 import { get, post } from '../api';
 import { inboxUrl } from '../inboxUrl';
@@ -46,6 +46,7 @@ export type SuperInput = {
   grouping: InboxSuperGrouping;
   icon?: string;
   enabled?: boolean;
+  apps?: InboxSuperApp[];
 } & ({ reach: 'every'; agent?: string; model?: string; effort?: string } | CurateInput);
 
 const NO_COUNTS: Counts = {};

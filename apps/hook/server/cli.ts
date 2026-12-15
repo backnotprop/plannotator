@@ -218,7 +218,7 @@ export function formatTopLevelHelp(options: { board?: boolean; scheduled?: boole
     "  plannotator guide import --guide <guide.json> --patch <diff.patch> | --snapshot <snapshot.json> [--pr <url>]",
     "  plannotator sessions",
     "  plannotator data-dir",
-    "  plannotator inbox [--background | --no-open | --open [<thread>]] [--tailscale]",
+    "  plannotator inbox [--background | --no-open | --open [<thread>]] [--no-connect] [--tailscale]",
     "  plannotator inbox mcp [--t3]",
     "  plannotator inbox status [--json] | stop | restart",
     "  plannotator inbox projects [combine <project id> --into <project id> | undo <project id>] [--json]",
@@ -257,11 +257,11 @@ export function formatTopLevelHelp(options: { board?: boolean; scheduled?: boole
  * `t3` (the T3 Code connection) was the last one to launch. Today:
  * `t3-hook`, the T3 Claude hook's settings helper, which only the installer
  * runs; `system`, System's drawing commands, until the Inbox's
- * System surfaces ship; `plans`, Plans' switch and list, until its screens ship; and `login`, `logout` and
+ * System surfaces ship; and `login`, `logout` and
  * `whoami` (computer sign-in, ACCOUNT_COMMAND_USAGE) until the owner approves their help and the first real sign-in;
  * and `space` (the hosted service's spaces, SPACE_COMMAND_USAGE) until the owner approves its help.
  */
-export const HIDDEN_SUBCOMMANDS: ReadonlySet<string> = new Set<string>(["t3-hook", "system", "plans", "login", "logout", "whoami", "space"]);
+export const HIDDEN_SUBCOMMANDS: ReadonlySet<string> = new Set<string>(["t3-hook", "system", "login", "logout", "whoami", "space"]);
 
 /**
  * `plannotator card …` (card-command.ts): the Board's card call from a shell,
@@ -499,9 +499,6 @@ export const ROUTINE_OP_USAGE: Record<RoutineOp, string> = {
     ROUTINE_OP_FOOTER,
   ].join("\n"),
 };
-
-/** `plannotator plans …` (plans-command.ts): Plans' switch and list. Unreleased (HIDDEN_SUBCOMMANDS): the usage line only. */
-export const PLANS_COMMAND_USAGE = ["Usage:", "  plannotator plans [off | list]"].join("\n");
 
 /**
  * `plannotator feedback` (feedback-command.ts): sends the person's feedback
@@ -803,7 +800,7 @@ export const INBOX_CALL_USAGE = [
  */
 export const INBOX_COMMAND_USAGE = [
   "Usage:",
-  "  plannotator inbox [--background | --no-open | --open [<thread>]] [--tailscale]",
+  "  plannotator inbox [--background | --no-open | --open [<thread>]] [--no-connect] [--tailscale]",
   "  plannotator inbox mcp [--t3]",
   "  plannotator inbox status [--json]",
   "  plannotator inbox stop",
@@ -823,6 +820,7 @@ export const INBOX_COMMAND_USAGE = [
   "  plannotator inbox unlink <machine>",
   "  plannotator inbox --notes <ids>",
   "  plannotator inbox permission-hook",
+  "  plannotator inbox waiting-hook",
   "",
   "  plannotator inbox               Start the Inbox and open it in the browser,",
   "                                  or open the one already running",
@@ -830,6 +828,7 @@ export const INBOX_COMMAND_USAGE = [
   "                                  print its URL and exit (refused until the Inbox",
   "                                  is turned on: plannotator inbox --open)",
   "  plannotator inbox --no-open     Run it here without opening a browser",
+  "  plannotator inbox --no-connect  Start or open it without connecting any agent",
   "  plannotator inbox --open        Open it in the browser and print its URL, starting it",
   "                                  detached first when it is not running. Never blocks:",
   "                                  what the /plannotator-inbox commands run, and how to",
@@ -884,6 +883,8 @@ export const INBOX_COMMAND_USAGE = [
   "  plannotator inbox permission-hook",
   "                                  Claude Code's permission hook in sessions the Inbox",
   "                                  started (their settings file runs it). Never run it.",
+  "  plannotator inbox waiting-hook  Claude Code's Stop hook in the same sessions: what they",
+  "                                  still wait on in the background. Never run it.",
   "",
   "Over the tailnet at every start: the Inbox's Settings, PLANNOTATOR_INBOX_TAILSCALE=1,",
   "or { \"inboxTailscale\": true } in config.json. Agents and MCP stay on this computer;",
@@ -1375,7 +1376,6 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
   t3: T3_CLI_USAGE,
   card: CARD_COMMAND_USAGE,
   routine: ROUTINE_COMMAND_USAGE,
-  plans: PLANS_COMMAND_USAGE,
   feedback: FEEDBACK_COMMAND_USAGE,
   system: SYSTEM_COMMAND_USAGE,
   login: ACCOUNT_COMMAND_USAGE.login,

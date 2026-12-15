@@ -23,7 +23,8 @@
  *   its agent dir counts too.
  * - `--allow-home`: Oh My Pi moves a session started in the home folder to a temp folder; the Inbox starts it where
  *   the person picked.
- * - No model or effort menus and no Rex tab yet; it starts in the background only.
+ * - Its model and thinking menus come from its help's `--thinking=<value>` and `omp models --json` (it has no
+ *   `--list-models`), each model with its own levels (`parseOmpChoices`). No Rex tab yet; it starts in the background only.
  * - It asks before it acts (its approval mode), and the Inbox answers its other dialogs Cancel: so it starts with
  *   `--config <launch dir>/omp.yml` allowing its own Inbox tool, and with `--approval-mode yolo` when the launch has
  *   full permissions (`ompLaunchArgs`). An Oh My Pi that ends at once with them is started again without them.
@@ -35,6 +36,7 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import { parseOmpChoices } from "@plannotator/core/inbox-launch-choice";
 import { INBOX_OMP_EXTENSION_INSTALL } from "@plannotator/core/inbox-launch-ready";
 import type { InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { INBOX_TOOL_NAME } from "@plannotator/shared/inbox/connection";
@@ -56,6 +58,10 @@ const EXTENSION = "@plannotator/pi-extension";
  * sent."): the same fix a linked machine's line gives (`inboxLaunchNotReadyWords`, `plugin_off`).
  */
 export const OMP_NOT_INSTALLED = `Plannotator's Pi extension isn't installed for it. Run \`${INBOX_OMP_EXTENSION_INSTALL}\` on this computer, then try again`;
+/** How much of `omp models --json` is kept (UTF-16 code units), as OpenCode's list (`OPENCODE_LIST_OUTPUT_CAP`). */
+export const OMP_MODELS_OUTPUT_CAP = 16 * 1024 * 1024;
+/** How long `omp models --json` may take, as OpenCode's list read (`OPENCODE_LIST_RUN_MS`): a timeout is no lists, asked again later. */
+export const OMP_MODELS_RUN_MS = 30_000;
 /** The stopped line after an Inbox restart. */
 export const OMP_STOPPED_NOTE = piStoppedNote(OMP_NAME);
 
@@ -201,7 +207,8 @@ export const OMP_FLAVOR: PiLaunchFlavor = {
   minVersion: OMP_LAUNCH_MIN_VERSION,
   shellNames: ["PI_CODING_AGENT_DIR", "PI_CONFIG_DIR", "OMP_PROFILE", "PI_PROFILE", "XDG_DATA_HOME", "TMPDIR"],
   ids: "agent",
-  argv: (path, session) => [path, "--mode", "rpc", "--allow-home", ...(session ? ["--resume", session] : [])],
+  // The launch's model and thinking (`choice`) on a resume too, as Pi's: a reply continues on what the thread started with.
+  argv: (path, session, _name, choice) => [path, "--mode", "rpc", "--allow-home", ...(session ? ["--resume", session] : []), ...choice],
   // `--session` and `-r` are its other names for `--resume`.
   sessionFlag: "--resume|--session|-r",
   terminalArgs: (session) => ["omp", "--resume", session],
@@ -220,7 +227,10 @@ export const OMP_FLAVOR: PiLaunchFlavor = {
     const root = ompSessionsRoot(env, home);
     return [...new Set([env("TMPDIR"), tmpdir(), "/tmp"].filter((t): t is string => !!t).map((temp) => ompSessionDirIn(root, cwd, home, temp)))];
   },
-  choices: false,
+  choices: true,
+  // The models of every provider the person is signed in to, each with all of `toModelJson`'s fields: a big catalog is
+  // past the 64 Ki default. A cold cache loads extensions and asks providers, so it gets more time than a help read.
+  lists: { help: /--thinking=<value>/, models: ["models", "--json"], runMs: OMP_MODELS_RUN_MS, outputCap: OMP_MODELS_OUTPUT_CAP, parse: parseOmpChoices },
   launchArgs: ompLaunchArgs,
   approval: ompApprovalAnswer,
   cards: (context, respond, steer) => createOmpApprovalCards({ ...context, agent: OMP, name: OMP_NAME, respond, steer }),
@@ -305,8 +315,8 @@ export function ompLaunchArgs(launch: Pick<InboxLaunchRecord, "full_permissions"
   return [...config, ...(launch.full_permissions === true ? ["--approval-mode", "yolo"] : [])];
 }
 
-/** Oh My Pi's host: the Pi launcher with its flavor, its sessions as host `pi`, and no menus or Rex start (not yet). */
+/** Oh My Pi's host: the Pi launcher with its flavor, its sessions as host `pi`, and no Rex start (not yet). */
 export function createOhMyPiLaunchHost(ctx: LaunchHostContext, options: Parameters<typeof createPiLaunchHost>[1] = {}) {
-  const { choices: _choices, rexCommand: _rex, runsSession: _runs, sessionPids: _pids, ...host } = createPiLaunchHost(ctx, options, OMP_FLAVOR);
+  const { rexCommand: _rex, runsSession: _runs, sessionPids: _pids, ...host } = createPiLaunchHost(ctx, options, OMP_FLAVOR);
   return { ...host, sessionHost: "pi" } satisfies LaunchHost;
 }

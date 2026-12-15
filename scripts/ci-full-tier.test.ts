@@ -12,7 +12,9 @@
  *    already had a heavy run), its manual trigger, or a concurrency group that
  *    queues instead of cancelling a running heavy run;
  *  - its one check (Heavy CI (all green)) not waiting for every suite, or
- *    running in a scheduled run that skipped;
+ *    running in a scheduled run that skipped, or waiting (with any re-run of
+ *    failed jobs) for the hunt for the breaking merge, which must start on
+ *    its own when a red heavy run on main ends;
  *  - test.yml's heavy jobs running on a PR or a push, or skipped on a heavy run;
  *  - a release that can attest, release or publish without the heavy gate;
  *  - during the draft-lanes trial, Test's unit and DOM lanes running on a
@@ -27,6 +29,7 @@ import { describe, expect, test } from 'bun:test';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { HUNT_TITLE } from './ci-heavy';
 
 const repoRoot = resolve(import.meta.dir, '..');
 const WF_DIR = join(repoRoot, '.github/workflows');
@@ -37,14 +40,17 @@ const HEAVY_ONLY = CALLED.filter((f) => f !== 'test.yml').concat('e2e-slice.yml'
 /** The light tier: every PR and every push to main. */
 const LIGHT = ['test.yml', 'security.yml'];
 
-type Job = { name?: string; if?: string; needs?: string | string[]; uses?: string; permissions?: Record<string, string>; outputs?: Record<string, string>; steps?: { name?: string; if?: string; run?: string; env?: Record<string, string> }[] };
+type Job = { name?: string; if?: string; needs?: string | string[]; uses?: string; permissions?: Record<string, string>; outputs?: Record<string, string>; steps?: { name?: string; if?: string; run?: string; uses?: string; with?: Record<string, unknown>; env?: Record<string, string> }[] };
 type Workflow = {
+  name?: string;
+  'run-name'?: string;
   on: {
     pull_request?: { types?: string[]; paths?: string[] } | null;
     push?: { branches?: string[]; tags?: string[] } | null;
     schedule?: { cron: string }[];
     workflow_dispatch?: unknown;
     workflow_call?: unknown;
+    workflow_run?: unknown;
   };
   concurrency?: { group: string; 'cancel-in-progress'?: boolean | string };
   jobs: Record<string, Job>;
@@ -71,11 +77,11 @@ function evaluate(expression: string, ctx: Ctx): unknown {
     return expression.replace(/\$\{\{([\s\S]*?)\}\}/g, (_, inner: string) => String(evaluate(inner, ctx)));
   }
   const body = (whole ? whole[1]! : expression).replace(/\.labels\.\*\.name/g, '.labelNames');
-  if (/[^\w\s.'!=&|(),{}\-\[\]:]/.test(body)) throw new Error(`unsupported expression: ${body}`);
+  if (/[^\w\s.'!=&|(),{}\-\[\]:/]/.test(body)) throw new Error(`unsupported expression: ${body}`);
   const contains = (hay: unknown, needle: string) => (Array.isArray(hay) || typeof hay === 'string' ? hay.includes(needle) : false);
   const format = (pattern: string, ...args: unknown[]) => pattern.replace(/\{(\d+)\}/g, (_, i) => String(args[Number(i)]));
-  return new Function('github', 'needs', 'steps', 'inputs', 'contains', 'format', 'cancelled', `return (${body});`)(
-    ctx.github, ctx.needs ?? {}, ctx.steps ?? {}, ctx.inputs ?? {}, contains, format, () => false,
+  return new Function('github', 'needs', 'steps', 'inputs', 'contains', 'format', 'cancelled', 'fromJSON', `return (${body});`)(
+    ctx.github, ctx.needs ?? {}, ctx.steps ?? {}, ctx.inputs ?? {}, contains, format, () => false, (s: string) => JSON.parse(s),
   );
 }
 
@@ -126,7 +132,7 @@ describe('CI tiers', () => {
 
   describe('heavy.yml: the heavy run', () => {
     const wf = workflow('heavy.yml');
-    const { head, 'heavy-ci': gate, ...suites } = wf.jobs;
+    const { head, pick, 'heavy-ci': gate, ...suites } = wf.jobs;
 
     test('runs on main every 3 hours and by hand, never on a PR or a push, and calls every heavy suite', () => {
       expect(wf.on.schedule?.map((s) => s.cron)).toEqual([expect.stringMatching(/^\d+ \*\/3 \* \* \*$/)]);
@@ -162,11 +168,58 @@ describe('CI tiers', () => {
       }
     });
 
+    test('a partial run (`lanes`) runs only the picked suites, and its check never carries the full run\'s name', () => {
+      const dispatch = { event_name: 'workflow_dispatch' };
+      const name = (inputs: Record<string, unknown>, github: Record<string, unknown> = dispatch) => evaluate(gate!.name!, { github, inputs });
+      expect(name({}, { event_name: 'schedule' })).toBe(GATE);
+      expect(name({ lanes: '' })).toBe(GATE);
+      expect(name({ lanes: 'Test / Unit tests (unit-4)' })).not.toBe(GATE);
+      expect(Boolean(evaluate(pick!.if!, { github: { event_name: 'schedule' } })), 'no pick job in a scheduled run').toBe(false);
+      expect(Boolean(evaluate(pick!.if!, { github: dispatch, inputs: { lanes: '' } })), 'nor in a full run by hand').toBe(false);
+      expect(Boolean(evaluate(pick!.if!, { github: dispatch, inputs: { lanes: 'Test' } }))).toBe(true);
+      const needs = { head: { outputs: {} }, pick: { outputs: { suites: '["test"]' } } };
+      for (const [id, job] of Object.entries(suites)) {
+        expect(needsOf(job), id).toContain('pick');
+        expect(Boolean(evaluate(job.if!, { github: dispatch, needs, inputs: { lanes: 'Test / Unit tests (unit-4)' } })), id).toBe(id === 'test');
+        expect(Boolean(evaluate(job.if!, { github: dispatch, needs: { head: { outputs: {} }, pick: { outputs: {} } }, inputs: { lanes: 'x' } })), `${id}, pick failed`).toBe(false);
+      }
+    });
+
     test('its one check waits for every suite and gives the verdict', () => {
-      expect(gate!.name).toBe(GATE);
-      expect([...needsOf(gate!)].sort()).toEqual(['head', ...Object.keys(suites)].sort());
+      expect(evaluate(gate!.name!, { github: { event_name: 'schedule' } })).toBe(GATE);
+      expect([...needsOf(gate!)].sort()).toEqual(['head', 'pick', ...Object.keys(suites)].sort());
       expect(gate!.steps?.some((step) => step.run?.trim() === 'bun run scripts/ci-heavy.ts summary')).toBe(true);
       expect(gate!.permissions).toEqual({ contents: 'read', actions: 'read' });
+    });
+
+    // Inside the run, the hunt (up to 3 hours) held back the verdict and any re-run of failed jobs by 15 to 181 minutes.
+    test('its check never waits for the hunt for the breaking merge: no suite runs it, and it starts when a red heavy run on main ends', () => {
+      const hunts = (file: string) => Object.values(workflow(file).jobs).some((job) => job.steps?.some((step) => step.run?.includes('ci-e2e-main.ts blame')));
+      for (const file of ['heavy.yml', ...CALLED]) expect(hunts(file), file).toBe(false);
+      const blame = workflow('e2e-blame.yml');
+      expect(hunts('e2e-blame.yml')).toBe(true);
+      expect(blame.on.workflow_run).toEqual({ workflows: [wf.name], types: ['completed'], branches: ['main'] });
+      const ended = (run: Record<string, unknown>) =>
+        Boolean(evaluate(blame.jobs.blame!.if!, { github: { event_name: 'workflow_run', repository: 'acme/p', event: { workflow_run: { conclusion: 'failure', path: '.github/workflows/heavy.yml', event: 'schedule', head_branch: 'main', head_repository: { full_name: 'acme/p' }, ...run } } } }));
+      expect(ended({}), 'a red heavy run on main').toBe(true);
+      expect(ended({ event: 'workflow_dispatch' }), 'one started by hand on main').toBe(true);
+      for (const [why, run] of [
+        ['green', { conclusion: 'success' }],
+        ['cancelled', { conclusion: 'cancelled' }],
+        ['on a branch', { head_branch: 'feat' }],
+        ['from a fork', { head_repository: { full_name: 'fork/p' } }],
+        ['another workflow', { path: '.github/workflows/e2e-slice.yml' }],
+        ['a push', { event: 'push' }],
+      ] as const) expect(ended(run), why).toBe(false);
+      // It hunts the attempt that ended, and downloads that attempt's failed specs, even when a re-run is already going.
+      const steps = blame.jobs.blame!.steps!;
+      const huntStep = steps.find((step) => step.run?.includes('ci-e2e-main.ts hunt'))!;
+      expect(evaluate(huntStep.env!.RED_ATTEMPT!, { github: { event: { workflow_run: { run_attempt: 1 } } } })).toBe(1);
+      const download = steps.find((step) => step.uses?.startsWith('actions/download-artifact@'))!;
+      expect(evaluate(String(download.with!.pattern), { github: {}, steps: { hunt: { outputs: { attempt: '1' } } } })).toBe('e2e-failed-*-1');
+      // The red summary tells where the hunt appears by this title.
+      expect(evaluate(blame['run-name']!, { github: { event: { workflow_run: { id: 123 } } } })).toBe(`${HUNT_TITLE}123`);
+      expect(evaluate(blame['run-name']!, { github: { event: {} }, inputs: { run: '77' } })).toBe(`${HUNT_TITLE}77`);
     });
   });
 
@@ -293,6 +346,8 @@ describe('CI tiers', () => {
     expect(gate.if).toBe(jobs['release-eligibility']!.if);
     expect(gate.steps?.some((step) => step.run?.trim() === 'bun run scripts/ci-heavy.ts gate')).toBe(true);
     expect(gate.permissions).toEqual({ contents: 'read', actions: 'read' });
+    const checkout = gate.steps?.find((step) => step.uses?.startsWith('actions/checkout@'));
+    expect(checkout?.with?.['fetch-depth'], 'the test-only fix rule diffs the tag against an earlier commit: it needs main\'s history').toBe(0);
     for (const id of ['attest', 'npm-publish']) expect(needsOf(jobs[id]!), id).toContain('heavy-gate');
     expect(needsOf(jobs.release!)).toContain('attest');
   });
