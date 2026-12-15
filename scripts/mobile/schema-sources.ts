@@ -18,6 +18,7 @@ export const SCHEMA_SOURCES = [
   'packages/core/inbox-branch-reports.ts',
   'packages/core/inbox-capability-switches.ts',
   'packages/core/inbox-cards.ts',
+  'packages/core/inbox-cloud-accounts.ts',
   'packages/core/inbox-cloud.ts',
   'packages/core/inbox-codex.ts',
   'packages/core/inbox-combine.ts',

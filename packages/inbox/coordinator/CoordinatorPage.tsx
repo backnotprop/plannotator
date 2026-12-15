@@ -39,6 +39,7 @@ const ACTIVITY_ICON: Record<InboxCoordinatorActivity['kind'], Parameters<typeof 
   note: 'comment',
   stopped: 'stop',
   restarted: 'restart',
+  closed: 'stop',
   switched: 'swap',
   passed_up: 'minus',
   answered: 'reply',

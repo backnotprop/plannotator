@@ -25,7 +25,7 @@
 import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readSync, type Stats } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { antigravityLoopbackAddress, isAntigravityConversationId, isAntigravityToken } from "@plannotator/core/inbox-types";
-import { parseInboxPlace, type InboxPlace } from "@plannotator/shared/inbox/connection";
+import { parseInboxPlace, type InboxSessionPlace } from "@plannotator/shared/inbox/connection";
 
 const MAX_BYTES = 64 * 1024;
 
@@ -37,7 +37,7 @@ export interface AntigravityHandover {
   /** Loopback `host:port` of its agy's server. */
   address: string;
   cwd: string | null;
-  place: InboxPlace | null;
+  place: InboxSessionPlace | null;
   /** When it was written (the earlier of its `at` and its file's time). */
   writtenAt: number;
 }
