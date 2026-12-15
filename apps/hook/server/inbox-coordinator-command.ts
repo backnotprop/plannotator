@@ -83,14 +83,14 @@ export const COORDINATOR_ANSWER_USAGE = {
 } as const;
 
 const VALUE_FLAGS = ["--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments"];
-const BOOL_FLAGS = ["--json", "--any", "--clear", "--all"];
+const BOOL_FLAGS = ["--json", "--any", "--clear", "--all", "--no-thread"];
 /** Which flags each verb takes (besides --json and --session). */
 const TAKES: Record<Verb, string[]> = {
   list: ["--state"],
   show: ["--any"],
   person: [],
   agent: [],
-  ask: ["--from", "--name", "--state", "--thread"],
+  ask: ["--from", "--name", "--state", "--thread", "--no-thread"],
   asks: [],
   status: [],
   summary: ["--clear"],
@@ -153,10 +153,11 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
     case "ask": {
       const [key] = rest;
       const from = value("--from"), name = value("--name"), state = value("--state");
-      const stateOk = state === undefined ? threads.length > 0 : isAskState(state);
-      if (rest.length !== 1 || !stateOk || (name !== undefined && !name.trim()) || (from !== undefined && !from.trim())) return { ok: false, error: ASK_USAGE };
+      const unlink = flags.has("--no-thread");
+      const stateOk = state === undefined ? unlink || threads.length > 0 : isAskState(state);
+      if (rest.length !== 1 || !stateOk || (unlink && threads.length > 0) || (name !== undefined && !name.trim()) || (from !== undefined && !from.trim())) return { ok: false, error: ASK_USAGE };
       if (!isAskKey(key)) return { ok: false, error: ASK_KEY_ERROR };
-      return done({ key, ...(state ? { state } : {}), ...(from ? { from } : {}), ...(name ? { name } : {}), ...(threads.length ? { threads } : {}) });
+      return done({ key, ...(state ? { state } : {}), ...(from ? { from } : {}), ...(name ? { name } : {}), ...(unlink || threads.length ? { threads } : {}) });
     }
     case "list": {
       if (rest.length) return { ok: false, error: "coordinator list takes no words; --state to pick a group." };

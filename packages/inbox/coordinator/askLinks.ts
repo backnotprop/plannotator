@@ -1,51 +1,97 @@
-import { useEffect, useRef, type RefObject } from 'react';
+import { useLayoutEffect, useState, type FocusEvent, type MouseEvent, type RefObject } from 'react';
 import type { InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
 
+/** A row's name here, also its `data-co-link`: `ask:<key>` or `thread:<id>`. */
+const askRow = (key: string) => `ask:${key}`;
+const threadRow = (id: string) => `thread:${id}`;
+
 /**
- * Asks and threads, linked: under the pointer or focus, a row of one list lights the rows it links in the other
- * (`data-co-linked`), and the list says which side steps back. One listener for the panel, writing only to the linked
- * rows: no row subscribes or redraws, so it costs the same with a thousand threads. A link folded away dims nothing.
+ * Asks and threads, linked: the row under the pointer or focus lights the rows it links in the other list
+ * (`data-co-linked`), and the panel says which list steps back. Drawn rows register by name, so a hover looks up only
+ * its own links and no row redraws, however many there are. A link that is folded away dims nothing.
  */
-export function useAskLinks(root: RefObject<HTMLElement | null>, asks: readonly InboxCoordinatorAsk[]) {
-  const at = useRef<HTMLElement | null>(null);
-  useEffect(() => {
-    const el = root.current;
-    if (!el) return;
-    const threadsOf = new Map(asks.map((ask) => [ask.key, ask.threads ?? []]));
-    const asksOf = new Map<string, string[]>();
-    for (const [key, threads] of threadsOf) for (const thread of threads) asksOf.set(thread, [...(asksOf.get(thread) ?? []), key]);
-    let lit: Element[] = [];
-    const draw = () => {
-      for (const row of lit) row.removeAttribute('data-co-linked');
-      const ask = at.current?.dataset.coAsk;
-      const thread = at.current?.querySelector<HTMLElement>('[data-co-row]')?.dataset.coRow;
-      const links = ask !== undefined ? threadsOf.get(ask) : thread !== undefined ? asksOf.get(thread) : undefined;
-      const attr = ask !== undefined ? 'data-co-row' : 'data-co-ask';
-      lit = links?.length ? [...el.querySelectorAll(links.map((id) => `[${attr}="${CSS.escape(id)}"]`).join())] : [];
-      for (const row of lit) row.setAttribute('data-co-linked', '');
-      el.toggleAttribute('data-co-ask-links', ask !== undefined && lit.length > 0);
-      el.toggleAttribute('data-co-thread-links', ask === undefined && lit.length > 0);
-    };
-    const show = (target: EventTarget | null) => {
-      const row = target instanceof Element && el.contains(target) ? target.closest<HTMLElement>('.ib-co-li, [data-co-ask]') : null;
-      if (row === at.current) return;
-      at.current = row;
-      draw();
-    };
-    const on = (event: Event) => show(event.target);
-    const out = (event: FocusEvent) => show(event.relatedTarget);
-    const leave = () => show(null);
-    el.addEventListener('mouseover', on);
-    el.addEventListener('mouseleave', leave);
-    el.addEventListener('focusin', on);
-    el.addEventListener('focusout', out);
+function createAskLinks() {
+  const rows = new Map<string, HTMLElement>();
+  let links = new Map<string, string[]>();
+  let panel: HTMLElement | null = null;
+  let pointer: string | null = null;
+  let focus: string | null = null;
+  /** The one that moved last leads; when it leaves, the other still shows. */
+  let focusLeads = false;
+  let wanted = new Set<string>();
+  let lit: HTMLElement[] = [];
+
+  const draw = () => {
+    for (const row of lit) row.removeAttribute('data-co-linked');
+    const from = focusLeads ? focus ?? pointer : pointer ?? focus;
+    wanted = new Set(from ? links.get(from) : undefined);
+    lit = [...wanted].flatMap((name) => rows.get(name) ?? []);
+    for (const row of lit) row.setAttribute('data-co-linked', '');
+    panel?.toggleAttribute('data-co-ask-links', lit.length > 0 && !!from?.startsWith('ask:'));
+    panel?.toggleAttribute('data-co-thread-links', lit.length > 0 && !!from?.startsWith('thread:'));
+  };
+  const nameAt = (target: EventTarget | null) => (target instanceof Element && target.closest<HTMLElement>('[data-co-link]')?.dataset.coLink) || null;
+  const point = (name: string | null) => {
+    if (name === pointer) return;
+    pointer = name;
+    focusLeads = false;
     draw();
-    return () => {
-      el.removeEventListener('mouseover', on);
-      el.removeEventListener('mouseleave', leave);
-      el.removeEventListener('focusin', on);
-      el.removeEventListener('focusout', out);
-      for (const row of lit) row.removeAttribute('data-co-linked');
-    };
-  }, [root, asks]);
+  };
+
+  return {
+    read(el: HTMLElement | null, asks: readonly InboxCoordinatorAsk[]) {
+      panel = el;
+      links = new Map();
+      for (const ask of asks) {
+        if (!ask.threads) continue;
+        links.set(askRow(ask.key), ask.threads.map(threadRow));
+        for (const thread of ask.threads) {
+          const to = links.get(threadRow(thread));
+          if (to) to.push(askRow(ask.key));
+          else links.set(threadRow(thread), [askRow(ask.key)]);
+        }
+      }
+      draw();
+    },
+    add(name: string, el: HTMLElement) {
+      rows.set(name, el);
+      if (wanted.has(name)) draw();
+      return () => {
+        if (rows.get(name) !== el) return;
+        rows.delete(name);
+        const led = name === pointer || name === focus;
+        if (name === pointer) pointer = null;
+        if (name === focus) focus = null;
+        if (led || wanted.has(name)) draw();
+      };
+    },
+    handlers: {
+      onMouseOver: (event: MouseEvent) => point(nameAt(event.target)),
+      onMouseLeave: () => point(null),
+      onFocus: (event: FocusEvent) => {
+        focus = nameAt(event.target);
+        focusLeads = true;
+        draw();
+      },
+      onBlur: () => {
+        focus = null;
+        draw();
+      },
+    },
+  };
+}
+export type AskLinks = ReturnType<typeof createAskLinks>;
+
+/** One per Threads panel: spread its `handlers` on the panel. */
+export function useAskLinks(panel: RefObject<HTMLElement | null>, asks: readonly InboxCoordinatorAsk[]): AskLinks {
+  const [links] = useState(createAskLinks);
+  useLayoutEffect(() => links.read(panel.current, asks), [links, panel, asks]);
+  return links;
+}
+
+/** Registers a drawn row; returns its `data-co-link`, for the element the pointer is over. */
+export function useLinkRow(links: AskLinks, kind: 'ask' | 'thread', id: string, row: RefObject<HTMLElement | null>): string {
+  const name = kind === 'ask' ? askRow(id) : threadRow(id);
+  useLayoutEffect(() => (row.current ? links.add(name, row.current) : undefined), [links, name, row]);
+  return name;
 }

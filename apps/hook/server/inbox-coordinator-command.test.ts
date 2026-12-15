@@ -18,6 +18,8 @@ describe("parse", () => {
     expect(parseCoordinatorCommand(["ask", "mac", "--state", "complete"])).toMatchObject({ ok: true, call: { key: "mac", state: "complete" } });
     expect(parseCoordinatorCommand(["asks"])).toMatchObject({ ok: true, call: { verb: "asks" } });
     expect(parseCoordinatorCommand(["ask", "mac", "--thread", "msg_a", "--thread", "msg_b"])).toEqual({ ok: true, session: null, json: false, stdin: false, call: { verb: "ask", key: "mac", threads: ["msg_a", "msg_b"] } });
+    expect(parseCoordinatorCommand(["ask", "mac", "--no-thread"])).toMatchObject({ ok: true, call: { verb: "ask", key: "mac", threads: [] } });
+    expect(parseCoordinatorCommand(["ask", "mac", "--no-thread", "--thread", "msg_a"])).toMatchObject({ ok: false });
     for (const argv of [["ask", "mac"], ["ask", "a b", "--state", "open"], ["ask", "mac", "--state", "working"], ["asks", "--from", "msg_one"], ["list", "--state", "complete"]]) {
       expect(parseCoordinatorCommand(argv).ok).toBe(false);
     }

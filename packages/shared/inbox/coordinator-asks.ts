@@ -1,7 +1,7 @@
 import type { InboxCoordinatorAsk } from "./coordinator-types";
 import { cleanLine, COORDINATOR_CAPS } from "./coordinator-fields";
 
-export const ASK_USAGE = 'coordinator ask <key> --from <message> --name "<request>" --state <open|in-progress|complete> [--thread <thread>]...\ncoordinator ask <key> [--state <open|in-progress|complete>] [--thread <thread>]...';
+export const ASK_USAGE = 'coordinator ask <key> --from <message> --name "<request>" --state <open|in-progress|complete> [--thread <thread>]...\ncoordinator ask <key> [--state <open|in-progress|complete>] [--thread <thread>]... [--no-thread]';
 const THREAD_ID = /^[a-zA-Z0-9_]{1,80}$/;
 export const isAskThreads = (value: unknown): value is string[] => Array.isArray(value) && value.length > 0 && value.every((t) => typeof t === "string" && THREAD_ID.test(t));
 export const ASK_KEY_ERROR = "Use a short key with letters, digits, hyphens or underscores.";

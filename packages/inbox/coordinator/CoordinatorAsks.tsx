@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { StepIcon } from '@plannotator/ui/components/space/icons';
 import type { InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
 import { HostMark, Icon } from '../icons';
 import { titleOf } from '../components/rowParts';
+import { useLinkRow, type AskLinks } from './askLinks';
 import type { CoordinatorLines } from './useCoordinatorLines';
 
 /** Said to a screen reader only: the icon says it on screen (the person, 2026-12-14). */
@@ -12,16 +13,19 @@ const icons = { 'in-progress': 'doing', open: 'todo', complete: 'done' } as cons
 interface Props {
   asks: readonly InboxCoordinatorAsk[];
   threads: CoordinatorLines['byId'];
+  links: AskLinks;
   onJump: (message: string) => void;
 }
 
 /** One ask, ending with the agent of the first thread working on it (askLinks.ts lights them). */
-function AskRow({ ask, threads, selected, onPress }: { ask: InboxCoordinatorAsk; threads: Props['threads']; selected: boolean; onPress: () => void }) {
+function AskRow({ ask, threads, links, selected, onPress }: Pick<Props, 'threads' | 'links'> & { ask: InboxCoordinatorAsk; selected: boolean; onPress: () => void }) {
+  const row = useRef<HTMLButtonElement>(null);
+  const link = useLinkRow(links, 'ask', ask.key, row);
   const workers = (ask.threads ?? []).flatMap((id) => threads.get(id) ?? []);
   const host = workers[0]?.thread.agent?.host;
   const names = workers.map((w) => titleOf(w.row)).join(', ');
   return (
-    <button type="button" className="ib-co-askrow" data-co-ask={ask.key} data-state={ask.state}
+    <button ref={row} type="button" className="ib-co-askrow" data-co-ask={ask.key} data-co-link={link} data-state={ask.state}
       data-selected={selected || undefined}
       title={names ? `${ask.name} · ${names}` : ask.name}
       onClick={onPress}>
@@ -38,7 +42,7 @@ function AskRow({ ask, threads, selected, onPress }: { ask: InboxCoordinatorAsk;
  * keeps its place when its state changes. These are links to chat, never task toggles. Each reads as a worker row
  * above it: one line cut with an ellipsis, its icon and no state word; the heading as Working's, folding on a press as Done does, but open at first: these are the person's own requests.
  */
-export function CoordinatorAsks({ asks, threads, onJump }: Props) {
+export function CoordinatorAsks({ asks, threads, links, onJump }: Props) {
   const [selected, select] = useState<InboxCoordinatorAsk | null>(null);
   const [open, setOpen] = useState(true);
   // A message id is `msg_<ulid>`: its order is the order the messages were written. Requests of one message keep log order.
@@ -58,7 +62,7 @@ export function CoordinatorAsks({ asks, threads, onJump }: Props) {
         </button>
       </h3>
       {open && newest.map((ask) => (
-        <AskRow key={ask.key} ask={ask} threads={threads} selected={selected?.key === ask.key} onPress={() => { select(ask); onJump(ask.message_id); }} />
+        <AskRow key={ask.key} ask={ask} threads={threads} links={links} selected={selected?.key === ask.key} onPress={() => { select(ask); onJump(ask.message_id); }} />
       ))}
     </section>
   );

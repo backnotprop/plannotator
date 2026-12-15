@@ -178,7 +178,7 @@ interface Ask {
   path?: string;
   item?: string;
   pick?: string[];
-  /** `ask --thread`: the held threads working on the request. */
+  /** `ask --thread`: the held threads working on the request; none clears them (`--no-thread`). */
   threads?: string[];
   words?: string;
   message?: string;
@@ -214,8 +214,10 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   if (body.outcome !== undefined && body.outcome !== "start" && body.outcome !== "send_back") throw bad("outcome", '"start" or "send_back".');
   if (body.outcome !== undefined) ask.outcome = body.outcome as "start" | "send_back";
   if (body.threads !== undefined) {
-    if (!isAskThreads(body.threads)) throw bad("threads", "one or more thread ids (msg_…) you hold.");
-    ask.threads = [...new Set(body.threads)];
+    const { threads } = body;
+    if (Array.isArray(threads) && !threads.length) ask.threads = [];
+    else if (isAskThreads(threads)) ask.threads = [...new Set(threads)];
+    else throw bad("threads", "thread ids (msg_…) on your list, or none to clear them.");
   }
   if (body.pick !== undefined) {
     if (!Array.isArray(body.pick) || body.pick.length === 0 || !body.pick.every((p) => typeof p === "string" && p.trim() !== "")) throw bad("pick", "one or more choices' labels.");
@@ -302,7 +304,8 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       }
       const state = ask.state ?? existing?.state;
       if (!isAskState(state)) throw bad("state", ASK_USAGE);
-      const notHeld = ask.threads?.find((thread) => !c.managed.some((m) => m.thread_id === thread));
+      const held = new Set(ask.threads?.length ? c.managed.filter((m) => !m.released_at).map((m) => m.thread_id) : []);
+      const notHeld = ask.threads?.find((thread) => !held.has(thread));
       if (notHeld) throw new InboxError("thread_not_managed", `${notHeld} is not on your list of threads. Your threads: plannotator inbox coordinator list.`);
       const item = deps.coordinators.setAsk(c.id, { key: ask.key!, state, message_id: messageId, name, ...(ask.threads ? { threads: ask.threads } : {}) });
       return { text: row(item), json: item };
