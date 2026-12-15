@@ -23,6 +23,7 @@ export interface FakeMachine {
   home: string;
   state: string;
   ttlSeconds: number | null;
+  labels: Record<string, string>;
   procs: Map<number, Proc>;
 }
 
@@ -95,15 +96,17 @@ export async function fakeBoat(options: { answer?: (command: string) => string; 
       const id = `bx_${String(++made).padStart(8, "a")}`;
       const home = join(root, id);
       mkdirSync(home);
-      const m: FakeMachine = { home, state: "", ttlSeconds: body.ttlSeconds ?? 3600, procs: new Map() };
+      const m: FakeMachine = { home, state: "", ttlSeconds: body.ttlSeconds ?? 3600, labels: body.labels ?? {}, procs: new Map() };
       machines.set(id, m);
       if (key) once.set(key, id);
       coming(m);
       return Response.json({ sandbox: { id, state: m.state } }, { status: 202 });
     }
     if (path.startsWith("/sandboxes?")) {
-      const all = [...machines].map(([id, m]) => ({ id, state: m.state }));
-      const at = Number(new URLSearchParams(path.split("?")[1]).get("cursor") ?? 0);
+      const query = new URLSearchParams(path.split("?")[1]);
+      const [label, value] = (query.get("label") ?? "").split("=") as [string, string | undefined];
+      const all = [...machines].flatMap(([id, m]) => (!label || m.labels[label] === value ? [{ id, state: m.state }] : []));
+      const at = Number(query.get("cursor") ?? 0);
       return Response.json({ sandboxes: all.slice(at, at + 200), pageInfo: { hasMore: at + 200 < all.length, nextCursor: String(at + 200) } });
     }
     const [, id, rest = ""] = /^\/sandboxes\/(\w+)(\/.*)?$/.exec(path) ?? [];

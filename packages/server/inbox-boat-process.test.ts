@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fakeBoat, FAKE_BOAT_KEY } from "../../tests/helpers/fake-boat";
 import { boatFleet } from "./inbox-boat-fleet";
-import { attachBoatProcess, startBoatProcess, type BoatExit, type BoatProcessRef } from "./inbox-boat-process";
+import type { BoatFetch } from "./inbox-boat-machine";
+import { attachBoatProcess, BoatWriteUnsure, endBoatProcesses, startBoatProcess, type BoatExit, type BoatProcessRef } from "./inbox-boat-process";
 import { boatStreams } from "./inbox-boat-streams";
 
 const ends: (() => void)[] = [];
@@ -97,6 +101,123 @@ describe("a process on boat", () => {
     attachBoatProcess(calls, slept.ref, c.on);
     await until(() => c.h.exit !== null);
     expect(c.h.exit!.lost).toBe(true);
+  });
+});
+
+describe("nothing runs that the Inbox doesn't know of", () => {
+  const running = (boat: Awaited<ReturnType<typeof fakeBoat>>, id: string) => [...boat.machines.get(id)!.procs.values()].filter((p) => p.exit === null).length;
+  const journal = () => {
+    const dir = mkdtempSync(join(tmpdir(), "boat-journal-"));
+    ends.push(() => rmSync(dir, { recursive: true, force: true }));
+    return join(dir, "boat.json");
+  };
+  const quick = { wait: () => Bun.sleep(2) };
+
+  test("an Inbox killed before it heard of its new machine: the next one deletes it, and no other", async () => {
+    const boat = await fakeBoat();
+    ends.push(boat.stop);
+    const file = journal();
+    // The create reaches boat; its answer never comes back to this Inbox.
+    const dying: BoatFetch = async (url, init) => {
+      const res = await boat.fetch(url, init);
+      return init.method === "POST" ? new Promise(() => {}) : res;
+    };
+    const kept = boatFleet(FAKE_BOAT_KEY, boat.fetch, { ...quick, journal: file });
+    const mine = await kept.up(null, "kept");
+    kept.close();
+    const killed = boatFleet(FAKE_BOAT_KEY, dying, { ...quick, journal: file });
+    void killed.up(null, "agent");
+    await until(() => boat.machines.size === 2);
+    killed.close();
+    ends.push(boatFleet(FAKE_BOAT_KEY, boat.fetch, { ...quick, journal: file }).close);
+    await until(() => boat.machines.size === 1);
+    expect([...boat.machines.keys()]).toEqual([mine]);
+  });
+
+  test("deleted while boat can't be reached: gone once it can, also after a restart", async () => {
+    const boat = await fakeBoat();
+    ends.push(boat.stop);
+    const file = journal();
+    let down = false;
+    const f: BoatFetch = (url, init) => (down ? Promise.reject(new Error("offline")) : boat.fetch(url, init));
+    const fleet = boatFleet(FAKE_BOAT_KEY, f, { ...quick, journal: file });
+    const [a, b] = [await fleet.up(null, "a"), await fleet.up(null, "b")];
+    down = true;
+    await fleet.remove(a);
+    expect(boat.machines.size).toBe(2);
+    down = false;
+    await until(() => !boat.machines.has(a));
+    down = true;
+    await fleet.remove(b);
+    fleet.close();
+    down = false;
+    ends.push(boatFleet(FAKE_BOAT_KEY, f, { ...quick, journal: file }).close);
+    await until(() => boat.machines.size === 0);
+  });
+
+  test("boat still makes it when the create is sent again: waited for, not given up on", async () => {
+    const boat = await fakeBoat();
+    let first = true;
+    const f: BoatFetch = async (url, init) => {
+      if (init.method !== "POST" || !url.endsWith("/sandboxes")) return boat.fetch(url, init);
+      if (first) return (first = false), void (await boat.fetch(url, init)), Promise.reject(new Error("connection lost"));
+      if (boat.calls.filter((c) => c.path === "/sandboxes").length === 1) {
+        boat.calls.push({ method: "POST", path: "/sandboxes", body: null });
+        return Response.json({ code: "idempotency_in_progress", message: "in progress" }, { status: 409 });
+      }
+      return boat.fetch(url, init);
+    };
+    const fleet = boatFleet(FAKE_BOAT_KEY, f, quick);
+    ends.push(boat.stop, fleet.close);
+    expect(boat.machines.has(await fleet.up(null, "agent"))).toBe(true);
+    expect(boat.machines.size).toBe(1);
+  });
+
+  test("a start that reaches the machine only after it was called off never begins", async () => {
+    const { boat, fleet, calls } = await world();
+    const machine = await fleet.up(null, "agent");
+    let late!: () => Promise<Response>;
+    const f: BoatFetch = (url, init) => {
+      if (!JSON.parse(String(init.body)).detached) return boat.fetch(url, init);
+      late = () => boat.fetch(url, init);
+      return Promise.reject(new Error("connection lost"));
+    };
+    await expect(startBoatProcess({ ...calls, fetch: f }, machine, { argv: ["sleep", "30"] }, heard().on)).rejects.toThrow("connection lost");
+    await late();
+    await until(() => running(boat, machine) === 0);
+  });
+
+  test("before another agent starts there, what is left goes, with what it started and though it won't listen", async () => {
+    const { boat, fleet, calls } = await world();
+    const machine = await fleet.up(null, "agent");
+    const { h, on } = heard();
+    const p = await startBoatProcess(calls, machine, { argv: ["bash", "-c", "trap '' TERM; sleep 300 & echo $!; wait; wait; sleep 300"] }, on);
+    await until(() => h.out !== "");
+    p.detach();
+    await endBoatProcesses(calls, machine);
+    await until(() => running(boat, machine) === 0);
+    expect(() => process.kill(Number(h.out), 0)).toThrow();
+  }, 20_000);
+
+  test("a write given up on without an answer says so, and can't land after the next one", async () => {
+    const { boat, fleet, calls } = await world();
+    const { h, on } = heard();
+    const held: (() => Promise<Response>)[] = [];
+    let holding = false;
+    const f: BoatFetch = (url, init) => {
+      if (!holding || init.method !== "POST") return boat.fetch(url, init);
+      held.push(() => boat.fetch(url, init));
+      return Promise.reject(new Error("connection lost"));
+    };
+    const p = await startBoatProcess({ ...calls, fetch: f }, await fleet.up(null, "agent"), { argv: ECHO }, on);
+    holding = true;
+    await expect(p.write("lost\n")).rejects.toBeInstanceOf(BoatWriteUnsure);
+    holding = false;
+    await p.write("next\n");
+    for (const send of held) await send();
+    await p.write("last\n");
+    await until(() => h.out.includes("got last"));
+    expect(h.out).toBe("hello \ngot next\ngot last\n");
   });
 });
 

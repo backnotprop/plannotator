@@ -16,7 +16,7 @@ import { basename, join } from "node:path";
 import { writeAgentFileAtomic } from "./agent-files";
 import type { BoatFleet } from "./inbox-boat-fleet";
 import { boatMachine } from "./inbox-boat-machine";
-import { startBoatProcess, type BoatCalls, type BoatProcess } from "./inbox-boat-process";
+import { endBoatProcesses, startBoatProcess, type BoatCalls, type BoatProcess } from "./inbox-boat-process";
 import type { LaunchChild } from "./inbox-launch-host";
 
 const HOME = "/home/user";
@@ -41,12 +41,11 @@ export function createLaunchBoat(options: { calls: BoatCalls; fleet: BoatFleet; 
   };
   return {
     async spawn(launch, argv, env) {
-      const had = machineOf(launch.id);
-      const machine = await fleet.up(had, basename(launch.folder));
-      if (machine !== had) writeAgentFileAtomic(fileOf(launch.id), JSON.stringify({ machine }), 0o600);
+      const machine = await fleet.up(machineOf(launch.id), basename(launch.folder), (made) => writeAgentFileAtomic(fileOf(launch.id), JSON.stringify({ machine: made }), 0o600));
       const folder = `${options.home?.(machine) ?? HOME}/${basename(launch.folder).replace(/[^A-Za-z0-9._-]/g, "-") || "work"}`;
       // An agent this Inbox lost hold of (it was killed) may still run there: one at a time writes the conversation.
-      await boatMachine(machine, calls.key, calls.fetch).run(`mkdir -p '${folder}'; for d in "$HOME"/.plannotator/proc/*/; do [ -f "$d/reader" ] && kill "$(cat "$d/reader")" 2>/dev/null; done; rm -rf "$HOME/.plannotator/proc"; true`);
+      await endBoatProcesses(calls, machine);
+      await boatMachine(machine, calls.key, calls.fetch).run(`mkdir -p '${folder}'`);
       return boatChild(calls, machine, { argv, cwd: folder, env }, { here: launch.folder, there: folder });
     },
     turn(launchId, working) {

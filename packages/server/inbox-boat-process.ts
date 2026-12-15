@@ -4,7 +4,10 @@
  * its `ref` (kept by the caller) the next Inbox goes on reading at the exact byte, nothing lost or repeated.
  *
  * boat gives a running command no input, so its input is a file on the machine that it reads as it grows. Each write
- * has its own number and the machine takes a number once: a write sent again after a lost answer is not taken twice.
+ * has its own name and the machine takes a name once: a write sent again after a lost answer is not taken twice.
+ *
+ * Nor does boat say that a start can be sent twice. So the process's folder, named here before the start is sent, is
+ * what lets it begin: a start without an answer is called off by that name, and ends whether it began already or not yet.
  */
 import { randomBytes } from "node:crypto";
 import { BoatError, boatCall, type BoatFetch } from "./inbox-boat-machine";
@@ -15,23 +18,50 @@ const DIR = "$HOME/.plannotator/proc";
 const WRITE_MAX = 1_000_000;
 const RETRY_MS = [500, 1_000, 2_000, 5_000, 10_000, 30_000];
 
-/** The command, with `in` as its input; when it ends, so does the reader, and its exit code is this script's. */
+/**
+ * The command, with `in` as its input; when it ends, so does the reader, and its exit code is this script's. It is a
+ * group of its own (`set -m`), so calling it off takes what it started too.
+ */
 const RUN = `d="${DIR}/$1"; shift
 exec 3< <(exec sh -c 'echo $$ > "$1/reader"; exec tail -c +1 -f "$1/in" 2>/dev/null' _ "$d")
+set -m
 "$@" <&3 3<&- &
 p=$!; exec 3<&-
+trap 'kill -TERM -- -$p 2>/dev/null; kill "$(cat "$d/reader")" 2>/dev/null; exit 143' TERM
+echo "$p $$" > "$d/pid.new"; mv "$d/pid.new" "$d/pid"
 wait $p; code=$?
 kill "$(cat "$d/reader")" 2>/dev/null
 exit $code`;
 
-/** The end of its input, as a local child's stdin closes. */
-const END = `kill "$(cat "${DIR}/$1/reader")" 2>/dev/null; true`;
+/**
+ * Ends the process `$1`, or sees to it that it never begins: whoever makes the folder first decides. \`$2\` seconds to
+ * end by itself, then it is killed. It is over when this is.
+ */
+const CALL_OFF = `mkdir -p "${DIR}"; cd "${DIR}"
+mkdir "$1" 2>/dev/null && exit 0
+n=0; until [ -f "$1/pid" ] || [ $n -ge 50 ]; do sleep 0.1; n=$((n+1)); done
+read -r p run < "$1/pid" || exit 1
+kill -TERM "$run" 2>/dev/null; kill -TERM -- "-$p" 2>/dev/null
+n=0; while kill -0 "$run" 2>/dev/null || kill -0 -- "-$p" 2>/dev/null; do
+  [ $n -eq 50 ] && { kill -KILL "$run" 2>/dev/null; kill -KILL -- "-$p" 2>/dev/null; }
+  [ $n -ge 100 ] && exit 1
+  sleep 0.1; n=$((n+1))
+done
+kill "$(cat "$1/reader" 2>/dev/null)" 2>/dev/null; true`;
 
-/** `ln` makes a name once, whoever else tries: only the first of two sends of one write goes on to the input. */
+/**
+ * `ln` makes a name once, whoever else tries: only the first of two sends of one write goes on to the input. The names
+ * after it are writes given up on: taken now, so none of them can still land.
+ */
 const WRITE = `cd "${DIR}/$1" || exit 1
 cat > "t.$$"
-if ln "t.$$" "w.$2" 2>/dev/null; then cat "t.$$" >> in && : > "w.$2"; fi
-rm -f "t.$$"`;
+for old in "\${@:3}"; do ln "t.$$" "w.$old" 2>/dev/null; done
+if ln "t.$$" "w.$2" 2>/dev/null; then cat "t.$$" >> in; fi
+rm -f "t.$$"
+find . -name 'w.*' -mmin +60 -delete`;
+
+/** The end of its input, as a local child's stdin closes. */
+const END = `kill "$(cat "${DIR}/$1/reader")" 2>/dev/null; true`;
 
 export interface BoatProcessRef {
   machine: string;
@@ -57,9 +87,15 @@ export interface BoatProcessEvents {
   exit: (exit: BoatExit) => void;
 }
 
+/** A write that has no answer after every try: the process may have it. Every other failed write never reached it. */
+export class BoatWriteUnsure extends Error {}
+
 export interface BoatProcess {
   /** As it is now: keep it to go on after a restart. */
   readonly ref: Readonly<BoatProcessRef>;
+  /**
+   * Resolves once the process has it. A write that fails takes the ones behind it along: none of them is sent later.
+   */
   write(text: string): Promise<void>;
   /** No more input, once what was written is there. */
   end(): Promise<void>;
@@ -82,13 +118,44 @@ export async function startBoatProcess(
   on: BoatProcessEvents,
 ): Promise<BoatProcess> {
   const name = randomBytes(8).toString("hex");
-  const made = `mkdir -p "${DIR}/${name}" && cd "${DIR}/${name}" && : > in`;
-  const started = await boatCall(calls.fetch, calls.key, "POST", `/sandboxes/${machine}/commands`, {
+  const path = `/sandboxes/${machine}/commands`;
+  const made = `mkdir -p "${DIR}" && mkdir "${DIR}/${name}" && cd "${DIR}/${name}" && : > in`;
+  const started = await boatCall(calls.fetch, calls.key, "POST", path, {
     command: `${made} && cd ${command.cwd ? quote(command.cwd) : '"$HOME"'} && exec bash -c ${quote(RUN)} _ ${[name, ...command.argv].map(quote).join(" ")}`,
     ...(command.env ? { env: command.env } : {}),
     detached: true,
+  }).catch(async (error) => {
+    // boat said no: nothing began. No answer: it may have, or still may, so it is called off before anyone starts again.
+    if (!(error instanceof BoatError) || error.status >= 500) await callOff(calls, path, name);
+    throw error;
   });
   return attachBoatProcess(calls, { machine, name, id: started.processId, stdout: 0, stderr: 0 }, on);
+}
+
+async function callOff(calls: BoatCalls, path: string, name: string): Promise<void> {
+  const wait = calls.wait ?? ((ms: number) => Bun.sleep(ms));
+  for (let tries = 0; ; tries++) {
+    try {
+      const done = await boatCall(calls.fetch, calls.key, "POST", path, { command: `bash -c ${quote(CALL_OFF)} _ ${name}`, timeoutSeconds: 30 });
+      if (done.exitCode === 0) return;
+      throw new BoatError("boat: an agent that may have started could not be ended.", 500);
+    } catch (error) {
+      // Its machine is gone or asleep, and it with it.
+      if (error instanceof BoatError && (error.status === 404 || error.status === 409)) return;
+      if (tries >= RETRY_MS.length) throw error;
+      await wait((error instanceof BoatError && error.retryAfterMs) || RETRY_MS[tries]!);
+    }
+  }
+}
+
+/**
+ * Ends every process of the Inbox's on a machine: what an Inbox that was killed, or a start that could not be called
+ * off, may have left. Before a new agent starts on it, so one at a time works there.
+ */
+export async function endBoatProcesses(calls: BoatCalls, machine: string): Promise<void> {
+  const all = `mkdir -p "${DIR}"; cd "${DIR}"; for d in */; do [ -d "$d" ] || continue; bash -c ${quote(CALL_OFF)} _ "\${d%/}" || exit 1; done; rm -rf "${DIR}"`;
+  const done = await boatCall(calls.fetch, calls.key, "POST", `/sandboxes/${machine}/commands`, { command: `bash -c ${quote(all)}`, timeoutSeconds: 120 });
+  if (done.exitCode !== 0) throw new Error("boat: an agent still runs on the machine and could not be ended.");
 }
 
 /** Goes on with a process from its `ref`: what it wrote meanwhile comes first. */
@@ -104,6 +171,7 @@ export function attachBoatProcess(calls: BoatCalls, from: BoatProcessRef, on: Bo
     if (over) return;
     over = true;
     closeStream();
+    drop(ENDED());
     on.exit(exit);
   };
 
@@ -131,46 +199,87 @@ export function attachBoatProcess(calls: BoatCalls, from: BoatProcessRef, on: Bo
   };
   listen();
 
-  // One write at a time, in order; what is written while one is on its way goes together in the next.
-  // Numbered by the clock, so a write of this Inbox never has a number the one before it used.
-  let last = 0;
-  let pending = "";
-  let sending: Promise<void> | null = null;
-  const send = async () => {
-    while (pending && !over) {
-      const text = take();
-      last = Math.max(last + 1, Date.now());
-      for (let tries = 0; ; tries++) {
-        try {
-          const done = await boatCall(calls.fetch, calls.key, "POST", base, { command: `bash -c ${quote(WRITE)} _ ${ref.name} ${last}`, stdin: text });
-          if (done.exitCode !== 0) throw new BoatError("boat: the agent's input could not be written.", 409);
-          break;
-        } catch (error) {
-          const refused = error instanceof BoatError && error.status < 500 && error.status !== 429;
-          if (refused || over || tries >= RETRY_MS.length) throw error;
-          await wait((error instanceof BoatError && error.retryAfterMs) || RETRY_MS[tries]!);
+  // One call at a time, in order; what is written while one is on its way goes together in the next. A write is done
+  // when the call with its last piece is.
+  const ENDED = () => new Error("The agent's process has ended.");
+  interface Write {
+    text: string;
+    resolve: () => void;
+    reject: (error: Error) => void;
+  }
+  let queue: Write[] = [];
+  /** Writes given up on without an answer, until the machine has taken their names. */
+  let unsure: string[] = [];
+  let sending: Promise<void> = Promise.resolve();
+  let busy = false;
+  /** The writes not sent yet fail, and never go. */
+  const drop = (error: Error) => {
+    const all = queue;
+    queue = [];
+    for (const w of all) w.reject(error);
+  };
+  /** The next call's text, and the writes that end in it. */
+  const take = (): { text: string; whole: Write[] } => {
+    let text = "";
+    const whole: Write[] = [];
+    while (queue.length > 0 && text.length < WRITE_MAX) {
+      const first = queue[0]!;
+      let cut = Math.min(first.text.length, WRITE_MAX - text.length);
+      if (cut < first.text.length && /[\uD800-\uDBFF]/.test(first.text[cut - 1]!)) cut--;
+      text += first.text.slice(0, cut);
+      first.text = first.text.slice(cut);
+      if (first.text) break;
+      whole.push(queue.shift()!);
+    }
+    return { text, whole };
+  };
+  const sendOne = async (text: string) => {
+    const name = randomBytes(8).toString("hex");
+    for (let tries = 0; ; tries++) {
+      try {
+        const taken = await boatCall(calls.fetch, calls.key, "POST", base, { command: `bash -c ${quote(WRITE)} _ ${[ref.name, name, ...unsure].join(" ")}`, stdin: text });
+        if (taken.exitCode !== 0) throw new BoatError("boat: the agent's input could not be written.", 409);
+        unsure = [];
+        return;
+      } catch (error) {
+        const refused = error instanceof BoatError && error.status < 500 && error.status !== 429;
+        // Refused at first: it never arrived. After a try without an answer: it may have.
+        if (refused && tries === 0) throw error;
+        if (refused || over || tries >= RETRY_MS.length) {
+          unsure.push(name);
+          throw new BoatWriteUnsure(error instanceof Error ? error.message : String(error));
         }
+        await wait((error instanceof BoatError && error.retryAfterMs) || RETRY_MS[tries]!);
       }
     }
   };
-  const take = () => {
-    let cut = Math.min(pending.length, WRITE_MAX);
-    if (cut < pending.length && /[\uD800-\uDBFF]/.test(pending[cut - 1]!)) cut--;
-    const text = pending.slice(0, cut);
-    pending = pending.slice(cut);
-    return text;
+  const send = async () => {
+    busy = true;
+    while (queue.length > 0 && !over) {
+      const { text, whole } = take();
+      try {
+        await sendOne(text);
+        for (const w of whole) w.resolve();
+      } catch (error) {
+        for (const w of whole) w.reject(error as Error);
+        drop(error as Error);
+      }
+    }
+    // With the last look at the queue, not after it: what is written next starts the next one.
+    busy = false;
   };
 
   return {
     ref,
     write(text) {
-      if (over) return Promise.reject(new Error("The agent's process has ended."));
-      pending += text;
-      sending ??= send().finally(() => (sending = null));
-      return sending;
+      if (over) return Promise.reject(ENDED());
+      return new Promise<void>((resolve, reject) => {
+        queue.push({ text, resolve, reject });
+        if (!busy) sending = send();
+      });
     },
     async end() {
-      await sending?.catch(() => {});
+      await sending;
       if (!over) await boatCall(calls.fetch, calls.key, "POST", base, { command: `bash -c ${quote(END)} _ ${ref.name}` }).catch(() => {});
     },
     async stop() {
