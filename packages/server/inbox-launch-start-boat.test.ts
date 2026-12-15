@@ -334,6 +334,25 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     fake.set({ turnMs: 200 });
   }, 60_000);
 
+  for (const from of ["this computer", "a linked computer"] as const) test(`the agent asks, the person answers from ${from}: the answer reaches it, with no Codex on this computer at all`, async () => {
+    // Laptop's window goes to Studio's thread through the forward.
+    const [at, base, n] = from === "this computer" ? [studio, "/api/inbox", 1] : [laptop, `/api/inbox/m/${studio.id}`, 2];
+    const sent = await windowPost(studio, "/api/inbox/messages", send(project.id, `Ask me ASKS${n}`, { start_in: "boat" }));
+    const { thread_id } = (await sent.json()) as Json;
+    await answered(thread_id, `Ask me ASKS${n}`);
+    const question = ["The header:", "", ":::question", `Which colour ${n}?`, "", "- [ ] Red", "- [ ] Blue", ":::"].join("\n");
+    const words = `TOOL:${JSON.stringify({ name: "send_message", arguments: { reply_to: thread_id, body: question } })}`;
+    expect((await windowPost(studio, `/api/inbox/messages/${thread_id}/reply`, { words, idempotency_key: `asks-${n}` })).status).toBe(200);
+    const messages = async () => (await getJson(studio, `/api/inbox/threads/${thread_id}`)).thread.messages as Json[];
+    const card = await waitFor("the question", async () => (await messages()).find((m) => m.body.startsWith("The header:") && m.questions?.length), 20_000);
+    const q = card.questions[0];
+    const answer = { v: 1, key: q.key, kind: "single", prompt: q.prompt, selected: ["Blue"] };
+    const picked = (await (await windowPost(at, `${base}/messages/${card.id}/picks`, { unsent_only: true, questions: [{ key: q.key, revision: q.revision, answer }], idempotency_key: `asks-pick-${n}` })).json()) as Json;
+    const revision = picked.questions.find((one: Json) => one.key === q.key).revision;
+    expect((await windowPost(at, `${base}/messages/${card.id}/reply`, { questions: [{ key: q.key, revision }], idempotency_key: `asks-answer-${n}` })).status).toBe(200);
+    await waitFor("the answer reaches it", () => fake.turnTexts().some((text) => text.includes(`Which colour ${n}?`) && text.includes("Blue") && !text.includes("TOOL:")), 20_000);
+  }, 60_000);
+
   test("boat is unlinked while a turn runs, and the Inbox restarts: linked again, that turn is followed to its end", async () => {
     fake.set({ turnMs: 6_000 });
     const sent = await windowPost(studio, "/api/inbox/messages", send(project.id, "Unlinked on the way UNLINK1", { start_in: "boat" }));
