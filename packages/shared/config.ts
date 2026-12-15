@@ -499,6 +499,8 @@ export interface PlannotatorConfig {
   inboxRulesPrevious?: { rules: { shared: string | null; runtimes: Record<string, string | null> }; at: string };
   /** Who saved each rule an agent saved through `add_rule`, by the rule's text; synced with the rules (server/inbox-rules-shared.ts). */
   inboxRulesSavedBy?: { text: string; session: string; host: string | null; at: string }[];
+  /** How often each rule ever taken out was taken out and put back (odd: gone), so no linked machine brings it back (server/inbox-rules-shared.ts). */
+  inboxRulesRemoved?: { slot: "shared" | "claude-code" | "pi" | "opencode"; text: string; turns: number }[];
   /**
    * How the Inbox list's rows look: the names of the row options that are on
    * (core `INBOX_ROWS_OPTIONS`), every other one off. Unset: none written yet

@@ -326,6 +326,88 @@ describe("three-way merge", () => {
   });
 });
 
+describe("three linked machines", () => {
+  type Three = { a: ReturnType<typeof machine>; b: ReturnType<typeof machine>; c: ReturnType<typeof machine> };
+  const three = (): Three => {
+    const all = { a: machine("Be brief."), b: machine(), c: machine() };
+    settle(all);
+    return all;
+  };
+  const texts = ({ a, b, c }: Three) => [a, b, c].map((m) => m.rules());
+  const added: Record<number, string[]> = {};
+  const deleted: Record<number, string[]> = {};
+
+  test("a rule added on C, read by B alone, then deleted on C stays deleted on all three, whoever reads first", () => {
+    const all = three();
+    const { a, b, c } = all;
+    c.type("Be brief.\nShip on Fridays.");
+    b.shared.adopt("c", c.list("b"));
+    c.shared.save({ inbox: { remove_rule: "Ship on Fridays." } });
+    // A hears of it from B, which has not read the delete; then each reads the others in turn.
+    a.shared.adopt("b", b.list("a"));
+    c.shared.adopt("a", a.list("c"));
+    b.shared.adopt("c", c.list("b"));
+    settle(all);
+    expect(texts(all)).toEqual(["Be brief.", "Be brief.", "Be brief."]);
+    // Put back by the person, it is back everywhere, and a delete after that holds too.
+    a.type("Be brief.\nShip on Fridays.");
+    settle(all);
+    expect(texts(all)).toEqual(Array(3).fill("Be brief.\nShip on Fridays."));
+    b.shared.save({ inbox: { remove_rule: "Ship on Fridays." } });
+    settle(all);
+    expect(texts(all)).toEqual(["Be brief.", "Be brief.", "Be brief."]);
+  });
+
+  test("a machine linked for the first time keeps a rule of its own that another one once deleted", () => {
+    const a = machine("Be brief.\nMerge when green.");
+    a.shared.save({ inbox: { remove_rule: "Merge when green." } });
+    const b = machine("Merge when green.");
+    settle({ a, b });
+    expect(ruleUnits(a.rules()).sort()).toEqual(["Be brief.", "Merge when green."]);
+    expect(b.rules()).toBe(a.rules());
+  });
+
+  test("a machine with no Pi list of its own puts nothing back into, and takes nothing out of, the others' Pi lists", () => {
+    const all = { a: machine("Be brief."), b: machine("Be brief.", { pi: "Pi only.\nAsk first." }), c: machine("Be brief.", { pi: "Pi only." }) };
+    settle(all);
+    const pi = () => [all.a, all.b, all.c].map((m) => rulesOfConfig(m.config).runtimes.pi);
+    expect(pi()).toEqual([null, "Pi only.\nAsk first.", "Pi only.\nAsk first."]);
+    all.b.shared.save({ inbox: { remove_rule: "Ask first." } });
+    settle(all);
+    expect(pi()).toEqual([null, "Pi only.", "Pi only."]);
+    all.c.shared.save({ inbox: { runtimes: { pi: { rules: "Pi only.\nAsk first." } } } });
+    settle(all);
+    expect(pi()).toEqual([null, "Pi only.\nAsk first.", "Pi only.\nAsk first."]);
+  });
+
+  test("any order of saves, deletes and missed reads settles on one list: the last word on each rule, none back, none lost", () => {
+    for (let seed = 1; seed <= 400; seed++) {
+      let state = seed;
+      const roll = (n: number) => (state = (state * 48271) % 2147483647) % n;
+      const all = three();
+      const machines = Object.entries(all);
+      for (let step = 0; step < 24; step++) {
+        const [id, m] = machines[roll(3)]!;
+        const rules = ruleUnits(m.rules());
+        const did = roll(4);
+        // Each rule is added once, so the one right end is every rule never deleted.
+        if (did === 0) m.type([...rules, `Rule ${step}.`].join("\n"));
+        else if (did === 1 && rules.length > 0) m.shared.save({ inbox: { remove_rule: rules[roll(rules.length)]! } });
+        else {
+          const [other, o] = machines[roll(3)]!;
+          if (other !== id) m.shared.adopt(other, o.list(id));
+        }
+        if (did === 0) (added[seed] ??= []).push(`Rule ${step}.`);
+        if (did === 1 && rules.length > 0) (deleted[seed] ??= []).push(...rules.filter((rule) => !ruleUnits(m.rules()).includes(rule)));
+      }
+      settle(all);
+      const want = ["Be brief.", ...(added[seed] ?? [])].filter((rule) => !(deleted[seed] ?? []).includes(rule)).sort();
+      expect({ seed, rules: ruleUnits(all.a.rules()).sort() }).toEqual({ seed, rules: want });
+      expect(new Set(texts(all)).size).toBe(1);
+    }
+  });
+});
+
 describe("who saved each rule", () => {
   const ADA = { session: "ses-ada", host: "codex" };
   const BOB = { session: "ses-bob", host: "claude-code" };
