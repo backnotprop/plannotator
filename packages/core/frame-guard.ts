@@ -407,7 +407,6 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
     var startFrom = null;
     var roving = null;
     var queryDoc = callOf(Document.prototype.querySelectorAll);
-    var activeOf = getterOf(Document.prototype, 'activeElement');
     var bodyOf = getterOf(Document.prototype, 'body');
     var rootOf = getterOf(Document.prototype, 'documentElement');
     var countOf = getterOf(NodeList.prototype, 'length');
