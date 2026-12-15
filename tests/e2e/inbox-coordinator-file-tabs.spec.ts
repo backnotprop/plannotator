@@ -595,6 +595,41 @@ test('six goals keep readable beginnings, a stable desktop header and the pictur
     await expect(overlay).toHaveCount(0);
     await expect(goal).toBeVisible();
     await expect(picker).toHaveText('7');
+
+    // Leave both kinds of file open. A return visit restores all the tabs
+    // without adding a file to the address or bringing back a dismissed one.
+    await threadTab(page, 'threads').click();
+    await dock(page).locator(`[data-co-row="${worker}"]`).click();
+    await dock(page).locator(`[data-co-peek="${worker}"] .ib-co-open-thread`).click();
+    await dock(page).locator('[data-attachment-name="notes.md"]').first().click();
+    await expect(fileTab(page, worker)).toHaveAttribute('aria-selected', 'true');
+    const visit = async () => {
+      await page.goto(url + '#settings/appearance');
+      await expect(page.locator('[data-settings-split-view]')).toBeVisible();
+      await page.goBack();
+      await expect(chatPane(page)).toBeVisible();
+    };
+    await visit();
+    await expect(picker).toHaveText('9');
+    const pick = async (key: string) => {
+      await picker.click();
+      await page.locator(`[data-co-option="${key}"]`).click();
+      await expect(threadTab(page, key)).toHaveAttribute('aria-selected', 'true');
+    };
+    await pick('goal:release-0');
+    await expect(goal).toBeVisible();
+    await pick('file:' + worker);
+    await expect(dock(page).locator('.ib-co-worker .ib-view')).toContainText('The hero is shorter.');
+    await closeOf(fileTab(page, worker)).click();
+    await pick('file:chat');
+    await expect(viewer(page)).toContainText('ARM runner migration plan');
+    await closeOf(fileTab(page, 'chat')).click();
+    await visit();
+    await expect(picker).toHaveText('7');
+    await expect(strip.locator('[data-key^="file:"]')).toHaveCount(0);
+    await page.reload();
+    await expect(dock(page)).toBeVisible();
+    await expect(strip.locator('[role="tab"]')).toHaveCount(1);
   } finally {
     await page.close();
   }
