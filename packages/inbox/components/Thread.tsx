@@ -5147,7 +5147,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
           />
         </div>
       )}
-      <div className="ib-pfoot" data-sending-reply={sending ? '' : undefined} ref={footRef} hidden={artifactsOn} data-under={textUnder ? '' : undefined}>
+      <div className="ib-pfoot" onClickCapture={boxAway.onFootClick} data-sending-reply={sending ? '' : undefined} ref={footRef} hidden={artifactsOn} data-under={textUnder ? '' : undefined}>
         {footNote}
         {/* One status region, always mounted, so a screen reader announces the note when it appears. */}
         <div role="status" id={noteId} data-asker-note="">
@@ -5212,7 +5212,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
               per line aligns to the start), so it never wraps between them. Approval "reply-bar-pairs": one count per
               thing. The open questions count the unanswered ones and hold the skip for this Send; on a phone Edit draft
               carries the draft's count ("Draft 2") and no status is drawn. */}
-          <div className="ib-acts ib-footrow" data-foot-row="" onClickCapture={boxAway.onRowClick} data-fit={rowLevel ? footRowTokens(rowLevel) : phoneFit?.tokens || undefined} ref={footRowRef}>
+          <div className="ib-acts ib-footrow" data-foot-row="" data-fit={rowLevel ? footRowTokens(rowLevel) : phoneFit?.tokens || undefined} ref={footRowRef}>
             <div className="ib-footbtns" data-foot-buttons="">
               {(waiting || draftKept) && (
                 <button type="button" className="ib-btn ib-pri" ref={sendRef} onClick={() => void pressSend()} disabled={sending || passedSending || voice.others.busy} aria-describedby={footStatusIds}>

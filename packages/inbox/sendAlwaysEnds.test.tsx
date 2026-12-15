@@ -1401,13 +1401,15 @@ for (const refused of [true, false]) {
 test.skipIf(!hasDom)('Reply pressed while a Send is out shows the box, empty and locked; it stays for the next words once that Send went', async () => {
   const release = holdReplies();
   const el = await open();
-  await pressSend(el);
-  await settle(2);
-  const reply = () => el.querySelector<HTMLButtonElement>('[data-reply-button]');
-  // The second click of a double click on Send lands on what is under the pointer now: it does nothing.
-  act(() => void reply()!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 2 })));
+  const clickAt = (button: Element | null, clientX: number) => act(() => void button!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX, clientY: 20 })));
+  const reply = () => el.querySelector('[data-reply-button]');
+  clickAt(el.querySelector('.ib-rbox [data-reply-send]'), 300);
+  expect([boxShown(el), sendingNow(el)]).toEqual([false, true]);
+  // The second click of a double click on Send lands on what is there now: it does nothing. One elsewhere, as soon, counts.
+  clickAt(reply(), 302);
   expect(boxShown(el)).toBe(false);
-  act(() => reply()!.click());
+  clickAt(reply(), 40);
+  expect(boxShown(el)).toBe(true);
   const field = () => el.querySelector<HTMLTextAreaElement>('.ib-rbox:not([hidden]) textarea')!;
   expect([field().value, field().readOnly]).toEqual(['', true]);
   release();

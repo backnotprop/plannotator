@@ -6,8 +6,9 @@
  */
 import { useEffect, useRef, useState, type MouseEvent, type RefObject } from 'react';
 
-/** A second click this soon after Send's is a double click on Send, not a press on what is now under the pointer. */
+/** A second click this soon and this near (px) after Send's is a double click on Send, not a press on what is now there. */
 const SAME_PRESS_MS = 400;
+const SAME_PRESS_NEAR = 12;
 
 interface BoxAwayInput {
   threadId: string;
@@ -38,6 +39,7 @@ export function useBoxAway({ threadId, open, mine, earlier, textRef, sectionRef,
   const away = open && out && !back;
   const shown = open && !away;
   const leftAt = useRef(-Infinity);
+  const lastClick = useRef({ x: 0, y: 0, at: -Infinity });
   const now = useRef({ away, back });
   now.current = { away, back: out && back };
   /** The box as the focus effect last saw it, and the thread it was in: Reply takes focus only when that box closes. */
@@ -90,9 +92,17 @@ export function useBoxAway({ threadId, open, mine, earlier, textRef, sectionRef,
       setBack(false);
       return true;
     },
-    /** The closed row's clicks (a key's or a script's click has no `detail`): none from a double click on Send reaches Archive. */
-    onRowClick: (event: MouseEvent) => {
-      if (event.detail > 0 && performance.now() - leftAt.current < SAME_PRESS_MS) event.stopPropagation();
+    /**
+     * The foot's clicks, as they come down (a key's or a script's has no `detail`): the second of a double click on
+     * Send never reaches what took its place, such as Archive. A press anywhere else, Reply at once too, always counts.
+     */
+    onFootClick: (event: MouseEvent) => {
+      if (event.detail === 0) return;
+      const last = lastClick.current;
+      const click = { x: event.clientX, y: event.clientY, at: performance.now() };
+      const same = leftAt.current >= last.at && click.at - last.at < SAME_PRESS_MS && Math.hypot(click.x - last.x, click.y - last.y) <= SAME_PRESS_NEAR;
+      if (same) event.stopPropagation();
+      else lastClick.current = click;
     },
     /** The person asked for the box while its Send was out: it stays open, empty, once that one went. */
     wanted: (): boolean => now.current.back,
