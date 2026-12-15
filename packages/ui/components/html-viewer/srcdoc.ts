@@ -403,7 +403,7 @@ export function injectSandboxShim(html: string): string {
  * the finished srcdoc, after {@link injectSandboxShim}, so it lands before the
  * shim too; {@link injectNoNetworkCsp} after it puts the policy first.
  */
-export function injectLinkGuard(html: string, key: string, options: { actions?: boolean } = {}): string {
+export function injectLinkGuard(html: string, key: string, options: { actions?: boolean; files?: boolean } = {}): string {
   const at = documentStart(html);
   return `${html.slice(0, at)}${linkGuardScriptTag(key, options)}${html.slice(at)}`;
 }
