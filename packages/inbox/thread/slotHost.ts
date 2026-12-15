@@ -39,6 +39,8 @@ export interface ThreadSlotHost {
   routeRef: RefObject<Route>;
   /** The window's own wait before drawing a thread (a link into Reviews waits for its rows). */
   rowsPending: boolean;
+  /** The full-window coordinator owns the view, including while its first read is in flight. */
+  chatPage?: boolean;
   outbox: ReadonlyMap<string, OutboxView>;
   dismissOutbox: (key: string) => void;
   /** Each pane's reads, its load, what it opened with and its look (panes/paneReads.ts). */
