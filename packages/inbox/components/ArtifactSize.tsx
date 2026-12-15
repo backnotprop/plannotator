@@ -1,7 +1,7 @@
 import { createContext, useContext, useState } from 'react';
 import { Tip } from './Tip';
 
-const sizes = ['standard', 'large'] as const;
+const sizes = ['mini', 'standard', 'large'] as const;
 export type ArtifactSize = typeof sizes[number];
 export const ArtifactSizeContext = createContext<ArtifactSize>('standard');
 export const useGridSize = () => useContext(ArtifactSizeContext);
@@ -12,7 +12,7 @@ export function useArtifactSize(wall = false) {
   const [size, setSize] = useState<ArtifactSize>(() => {
     try {
       const saved = localStorage.getItem(preference);
-      if (saved === 'standard' || saved === 'large') return saved;
+      if (saved === 'mini' || saved === 'standard' || saved === 'large') return saved;
       if (wall && localStorage.getItem('plannotator-inbox-artifacts-wall-size') === 'large') return 'large';
     } catch {
       // Storage may be disabled.
@@ -34,8 +34,8 @@ export function ArtifactSizes({ size, pick }: ReturnType<typeof useArtifactSize>
   return (
     <div className="ib-wall-size" role="group" aria-label="Artifact size">
       {sizes.map((value, index) => {
-        const label = value === 'large' ? 'Large' : 'Standard';
-        const side = 3 - index;
+        const label = ['Mini', 'Standard', 'Large'][index]!;
+        const side = 4 - index;
         const step = 16 / side;
         return (
           <Tip key={value} content={label}>

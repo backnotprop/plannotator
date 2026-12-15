@@ -13363,9 +13363,22 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-wall-day-h { margin: 0 0 10px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; color: var(--foreground); }
 .ib-wall-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 18px 12px; }
 /* Keep the default dimensions on each surface, including the compact pinned row. */
+.ib-artbody[data-size='mini'] .ib-art .ib-art-grid, .ib-wall[data-size='mini'] .ib-wall-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 112px), 1fr)); gap: 9px;
+}
 .ib-artbody[data-size='large'] .ib-art .ib-art-grid, .ib-wall[data-size='large'] .ib-wall-grid {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); gap: 18px;
 }
+/* Mini has the same geometry before a picture arrives and after a row is reused. */
+.pn-inbox :is(.ib-art-tile, .ib-wall-tile).ib-art-mini {
+  display: block; position: relative; width: 100%; padding: 3px; font-size: var(--ib-fs-12, 12px);
+  line-height: 1.5; font-weight: 500; text-align: start; border-radius: 7px;
+}
+.ib-art-mini > :is(img, i) { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; object-position: top; border-radius: 5px; background: var(--muted); }
+.ib-art-mini > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 2px 0; }
+.ib-art-mini::after { content: attr(data-badge); position: absolute; bottom: calc(1.5em + 11px); right: 7px; padding: 1px 4px; color: white; background: rgb(0 0 0 / 65%); border-radius: 4px; }
+.ib-art-mini:not([data-badge])::after { display: none; }
+.pn-inbox .ib-wall-tile.ib-art-mini:focus-visible { outline: 2px solid var(--ring); }
 .ib-artbody[data-size='large'] .ib-art-prev { aspect-ratio: 16 / 10; }
 .ib-artbody[data-size='large'] .ib-art-f-img :is(img, video) { object-fit: contain; object-position: center; }
 .ib-wall-cell { position: relative; min-width: 0; }
@@ -13462,6 +13475,7 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
   .pn-inbox .ib-wall-type { height: 36px; }
   .ib-wall-day { padding: 0 12px; }
   .ib-wall-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 10px; }
+  .ib-artbody[data-size='mini'] .ib-art .ib-art-grid, .ib-wall[data-size='mini'] .ib-wall-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 6px; }
   .ib-artbody[data-size='large'] .ib-art .ib-art-grid, .ib-wall[data-size='large'] .ib-wall-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .pn-inbox .ib-wall-sizeb { width: 36px; height: 36px; }
   .ib-phead[data-artifacts-on]:has(.ib-wall-size) .ib-pback-l { display: none; }
