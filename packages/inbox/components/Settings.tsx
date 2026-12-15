@@ -25,6 +25,7 @@ import { blockedSteps, browserName, isMac, notifyStatusKind, notifyStatusText, r
 import { DevicesSection, devicesNeedAttention, usePhones } from './Devices';
 import { CloudAgentsSection } from '../cloud/CloudAgents';
 import { CloudAccountsSection } from '../cloud/CloudAccounts';
+import { cloudAgentsOnOf } from '../cloud/cloudAgentsOn';
 import { useCloudAgentsGate } from '../cloud/useCloudAgentsGate';
 import { CloudHowButton } from '../cloud/how/CloudHowButton';
 import { MachinesSection } from './Machines';
@@ -1129,8 +1130,8 @@ export function SettingsPage(props: SettingsPageProps) {
       case 'cloud-agents':
         body = (
           <>
-            <CloudAccountsSection />
-            <CloudAgentsSection />
+            {cloudAgentsOnOf(settings) && <CloudAccountsSection />}
+            <CloudAgentsSection grouped={cloudAgentsOnOf(settings)} />
           </>
         );
         break;
