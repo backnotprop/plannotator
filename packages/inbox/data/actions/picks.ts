@@ -2,7 +2,7 @@ import { useMutation, type QueryClient } from '@tanstack/react-query';
 import { useInboxQueryClient } from '../client';
 import type { InboxQuestion } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
-import { inboxApi } from '../../api';
+import { InboxHeldError, inboxApi } from '../../api';
 import { withSavedQuestions, type HeldThread } from '../apply/record';
 import { inboxKeys } from '../keys';
 import { changeThread } from '../queries/thread';
@@ -25,8 +25,59 @@ function changeHeldThreads(client: QueryClient, messageId: string, change: (thre
   }
 }
 
+/** A card's press on its way (`was`: the question as the Inbox last answered it), drawn until its own save answers. */
+interface Press {
+  card: 'skip' | 'reopen';
+  answer: QuestionAnswer | null;
+  at: string;
+  was: InboxQuestion;
+}
+const pressesByClient = new WeakMap<QueryClient, Map<string, Press>>();
+function pressesOf(client: QueryClient): Map<string, Press> {
+  const known = pressesByClient.get(client);
+  if (known) return known;
+  const presses = new Map<string, Press>();
+  pressesByClient.set(client, presses);
+  return presses;
+}
+const drawnBy = (press: Press, q: InboxQuestion): InboxQuestion =>
+  press.card === 'skip' ? { ...q, state: 'sent', answer: press.answer, sent_reply_id: null, picked_at: press.at } : { ...q, state: 'open', answer: null };
+
+/** This save's press, taken out of the drawn ones (none: a newer press of its card decides). */
+function takePress(client: QueryClient, save: PickSave): Press | undefined {
+  const id = `${save.messageId}/${save.key}`;
+  const press = pressesOf(client).get(id);
+  if (!press || press.card !== save.card || press.answer !== save.answer) return undefined;
+  pressesOf(client).delete(id);
+  return press;
+}
+
+/**
+ * A card's Skip draws closed at the press, and its Undo open, even while another question's save runs ahead of it in
+ * the line; an earlier save landing meanwhile does not draw it back. Answers the save's `card`.
+ */
+export function drawCardPress(client: QueryClient, save: Pick<PickSave, 'messageId' | 'key' | 'answer' | 'card'>): Pick<PickSave, 'card'> {
+  const card = save.card;
+  if (!card) return {};
+  const id = `${save.messageId}/${save.key}`;
+  const earlier = pressesOf(client).get(id);
+  drawQuestion(client, save.messageId, save.key, (q) => {
+    const press: Press = { card, answer: save.answer, at: new Date().toISOString(), was: earlier?.was ?? q };
+    pressesOf(client).set(id, press);
+    return drawnBy(press, q);
+  });
+  return { card };
+}
+
 export function keepSavedQuestions(client: QueryClient, messageId: string, questions: readonly InboxQuestion[]): void {
-  changeHeldThreads(client, messageId, (thread) => withSavedQuestions(thread, messageId, questions));
+  const presses = pressesOf(client);
+  const drawn = questions.map((q) => {
+    const press = presses.get(`${messageId}/${q.key}`);
+    if (!press) return q;
+    press.was = q;
+    return drawnBy(press, q);
+  });
+  changeHeldThreads(client, messageId, (thread) => withSavedQuestions(thread, messageId, drawn));
 }
 
 /** One question of the held threads changed in place, its revision kept (the save's answer replaces it). */
@@ -41,28 +92,23 @@ export function pickSaveOptions(client: QueryClient) {
   return {
     mutationKey: inboxKeys.pickSave(),
     mutationFn: (save: PickSave) => inboxApi.pick(save.messageId, save.key, save.revision, save.answer, { unsentOnly: save.card !== 'reopen', keepalive: save.keepalive, skipNow: save.card === 'skip' }),
-    // A card's Skip draws closed at once, and its Undo open, so no draft look shows while the save runs; a failed save
-    // puts the question back as it was (its error line says why).
-    onMutate: (save: PickSave) => {
-      const back: { was?: InboxQuestion } = {};
-      if (!save.card) return back;
-      const at = new Date().toISOString();
-      drawQuestion(client, save.messageId, save.key, (q) => {
-        back.was = q;
-        return save.card === 'skip' ? { ...q, state: 'sent', answer: save.answer, sent_reply_id: null, picked_at: at } : { ...q, state: 'open', answer: null };
-      });
-      return back;
+    // Drawn at the press already (`drawCardPress`); again here for a save that goes once more after a conflict.
+    onMutate: (save: PickSave) => void drawCardPress(client, save),
+    // A failed save puts the question back as the Inbox last answered it (its error line says why), while no newer
+    // answer of it landed (one landing raises the revision). A held one stays closed: it applies when that machine takes it.
+    onError: (cause: unknown, save: PickSave) => {
+      const press = takePress(client, save);
+      if (!press || cause instanceof InboxHeldError) return;
+      drawQuestion(client, save.messageId, save.key, (q) => (q.revision === press.was.revision ? press.was : q));
     },
-    // Put back only while no newer answer of it landed (one landing raises the revision).
-    onError: (_cause: unknown, save: PickSave, back: { was?: InboxQuestion } | undefined) => {
-      const was = back?.was;
-      if (was) drawQuestion(client, save.messageId, save.key, (q) => (q.revision === was.revision ? was : q));
+    onSuccess: (result: { questions: InboxQuestion[] }, save: PickSave) => {
+      takePress(client, save);
+      keepSavedQuestions(client, save.messageId, result.questions);
     },
-    onSuccess: (result: { questions: InboxQuestion[] }, save: PickSave) => keepSavedQuestions(client, save.messageId, result.questions),
   };
 }
 
 export function usePickSave() {
   const client = useInboxQueryClient();
-  return useMutation(pickSaveOptions(client), client);
+  return { ...useMutation(pickSaveOptions(client), client), press: (save: Pick<PickSave, 'messageId' | 'key' | 'answer' | 'card'>) => drawCardPress(client, save) };
 }

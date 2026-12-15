@@ -9,7 +9,8 @@ import type { InboxQuestion } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { inboxKeys } from '../keys';
 import type { HeldThread } from '../apply/record';
-import { pickSaveOptions } from './picks';
+import { InboxHeldError } from '../../api';
+import { drawCardPress, pickSaveOptions } from './picks';
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -38,4 +39,45 @@ test("a card's Skip draws closed at once; a failed save puts the question back",
   answer(new Response(JSON.stringify({ error: 'Nope.', code: 'internal' }), { status: 500, headers: { 'Content-Type': 'application/json' } }));
   await saving.catch(() => {});
   expect(drawn(client)).toEqual(open);
+});
+
+const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+
+test("a Skip pressed while another question's save is out draws closed at the press, and that save landing keeps it closed", async () => {
+  const q2 = { ...open, key: 'q2', prompt: 'Tag it?' } as InboxQuestion;
+  const skip2: QuestionAnswer = { ...skip, key: 'q2', prompt: 'Tag it?' };
+  const client = held();
+  client.setQueryData<HeldThread>(inboxKeys.thread(T), (h) => ({ ...h!, thread: { ...h!.thread, messages: [{ ...h!.thread.messages[0]!, questions: [open, q2] }] } }));
+  const answers: ((response: Response) => void)[] = [];
+  globalThis.fetch = (() => new Promise<Response>((done) => answers.push(done))) as unknown as typeof fetch;
+  const asked = async (n: number) => {
+    for (let i = 0; i < 50 && answers.length < n; i += 1) await new Promise((done) => setTimeout(done, 0));
+  };
+  const yes: QuestionAnswer = { v: 1, key: 'q1', kind: 'single', prompt: 'Ship harbor today?', selected: ['Yes'] };
+  const first = new MutationObserver(client, pickSaveOptions(client)).mutate({ messageId: T, key: 'q1', revision: 0, answer: yes });
+  // Q1's save is out; Skip on Q2 waits behind it in the line, and draws now.
+  drawCardPress(client, { messageId: T, key: 'q2', answer: skip2, card: 'skip' });
+  const q2Drawn = () => client.getQueryData<HeldThread>(inboxKeys.thread(T))!.thread.messages[0]!.questions![1]!;
+  expect(q2Drawn()).toMatchObject({ state: 'sent', answer: { skipped: true } });
+  // Q1 lands, its answer naming Q2 still open (the Inbox has not seen the skip yet).
+  await asked(1);
+  answers[0]!(json({ questions: [{ ...open, state: 'picked', revision: 1, answer: yes }, q2] }));
+  await first;
+  expect(drawn(client)).toMatchObject({ state: 'picked', revision: 1 });
+  expect(q2Drawn()).toMatchObject({ state: 'sent', answer: { skipped: true } });
+  // Q2's own save lands: the Inbox's answer is drawn.
+  const second = new MutationObserver(client, pickSaveOptions(client)).mutate({ messageId: T, key: 'q2', revision: 0, answer: skip2, card: 'skip' });
+  await asked(2);
+  answers[1]!(json({ questions: [{ ...q2, state: 'sent', revision: 1, answer: skip2 }] }));
+  await second;
+  expect(q2Drawn()).toMatchObject({ state: 'sent', revision: 1 });
+});
+
+test('a skip held for an offline linked machine stays closed (no flip back to the draft look)', async () => {
+  const client = held();
+  const outbox = { key: 'k', machine: 'mch_mini', route: `messages/${T}/picks`, state: 'queued', queued_at: '2026-12-14T10:01:00.000Z', settled_at: null, status: null, answer: null, notice: null, dismissed: false } as const;
+  const options = { ...pickSaveOptions(client), mutationFn: () => Promise.reject(new InboxHeldError(outbox, { id: 'mch_mini', name: 'Mac mini', state: 'offline' } as never)) };
+  drawCardPress(client, { messageId: T, key: 'q1', answer: skip, card: 'skip' });
+  await new MutationObserver(client, options).mutate({ messageId: T, key: 'q1', revision: 0, answer: skip, card: 'skip' }).catch(() => {});
+  expect(drawn(client)).toMatchObject({ state: 'sent', sent_reply_id: null, answer: { skipped: true } });
 });
