@@ -259,6 +259,23 @@ describe.if(hasDom)('useInboxNotifications', () => {
     });
   }
 
+  test('a linked approval notice shows the summary of the card it opens', async () => {
+    away();
+    await updateQueue([]);
+    await updateQueue([{ ...decision('m4/q1', 'checkout', 'Laptop'), command_preview: 'echo check · +1 line · Pushes changes' }]);
+    expect(raised[0]!.body).toContain('echo check');
+    expect(raised[0]!.body).toMatch(/push/i);
+  });
+
+  test('outside the queue a permission notice reads the request, with the first command line instead of a stale subject', async () => {
+    away();
+    const body = ['```', 'echo inside-the-script', 'git push origin main', '```', '', 'Purpose: Publish the build', '', ':::question', 'Codex wants to run a command', '', '- [ ] Allow once', '- [ ] Deny', ':::'].join('\n');
+    await batch([message('m1', 'old', { body, author: { ...claude, session: 'perm:ses_a' } }), question('m1', 'q1')], list([{ id: 'old', section: 'waiting' }]));
+    expect(raised[0]!.body).toStartWith('echo inside-the-script · +1 line');
+    expect(raised[0]!.body).toMatch(/push/i);
+    expect(raised[0]!.body).not.toContain('Publish the build');
+  });
+
   test('only passed-up worker questions alert, alongside linked decisions, from one updating queue', async () => {
     away();
     const existing = decision('m1/q1', 'old');

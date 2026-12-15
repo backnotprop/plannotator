@@ -285,7 +285,27 @@ function LeadLine({ row, project, filtered, tip = true }: { row: InboxListRow; p
 /** A three-line row's grey preview (`previewOf`), cut with "…" (its tooltip shows it whole), or nothing. */
 function Preview({ row, off = false }: { row: InboxListRow; off?: boolean }) {
   const preview = useListPreview(row) ?? (off ? null : previewOf(row));
-  return preview ? <ClipText className="ib-pv" text={preview} /> : null;
+  return preview ? <PreviewLine row={row} text={preview} /> : null;
+}
+
+/** Keep the count next to the command, even when the folder and effects have to give way. */
+function PreviewLine({ row, text, phone = false }: { row: InboxListRow; text: string; phone?: boolean }) {
+  const end = text === row.latest_preview && row.latest_command;
+  if (!end) return phone ? <span className="ib-pv" dir="auto">{text}</span> : <ClipText className="ib-pv" text={text} />;
+  const rest = text.slice(end);
+  const count = /^ · \+\d+ lines?\b/.exec(rest)?.[0] ?? '';
+  const line = (
+    <span className="ib-pv ib-pv-command" dir="ltr">
+      <code className="ib-mono">{text.slice(0, end)}</code>
+      {count && <span>{count}</span>}
+      <span>{rest.slice(count.length)}</span>
+    </span>
+  );
+  return phone ? line : <RowTip content={text} when={commandCut}>{line}</RowTip>;
+}
+
+function commandCut(trigger: Element): boolean {
+  return trigger.scrollWidth > trigger.clientWidth || Array.from(trigger.children).some((part) => part.scrollWidth > part.clientWidth);
 }
 
 const guideWord = (row: InboxListRow) => (row.guide_walkthrough ? 'Walkthrough' : 'Guided review');
@@ -310,11 +330,10 @@ function GuideMark({ row }: { row: InboxListRow }) {
  * tooltip. The mark drops its label to its icon.
  */
 function TitleCell({ row, pill = false, noPreview = false }: { row: InboxListRow; pill?: boolean; noPreview?: boolean }) {
-  const preview = useListPreview(row) ?? (noPreview ? null : previewOf(row));
   return (
     <>
       <RowTitle row={row} className="ib-title" pill={pill} tip />
-      {preview && <ClipText className="ib-pv" text={preview} />}
+      <Preview row={row} off={noPreview} />
       <GuideMark row={row} />
     </>
   );
@@ -638,11 +657,7 @@ function PhoneRow({ row, project, away, filtered, lit, menu, pinned, keys, pill,
       {/* Line 3: the preview (cut first), then the book, the pin, the badge and the count. None on a two-line row. */}
       {!twoLines && (
         <span className="ib-m3">
-          {preview && (
-            <span className="ib-pv" dir="auto">
-              {preview}
-            </span>
-          )}
+          {preview && <PreviewLine row={row} text={preview} phone />}
           {guide && (
             <span className="ib-att" data-guide-mark="" role="img" aria-label={guideWord(row)}>
               <Icon name="book" size={13} />

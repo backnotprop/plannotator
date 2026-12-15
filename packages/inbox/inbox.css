@@ -1275,6 +1275,11 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-row .ib-subj { display: flex; align-items: center; gap: 12px; min-width: 0; overflow: hidden; container-type: inline-size; }
 .ib-row .ib-title { flex: 0 1 auto; min-width: 0; font-size: var(--ib-fs-14-5, 14.5px); line-height: 1.35; letter-spacing: -0.006em; color: var(--foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-row .ib-pv { flex: 0 1000000 auto; min-width: 0; font-size: var(--ib-fs-14, 14px); line-height: 1.35; color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-pv-command { display: flex; align-items: baseline; }
+.ib-pv-command > * { white-space: pre; flex: none; }
+.ib-pv-command > code, .ib-pv-command > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ib-pv-command > code { flex-shrink: 1; font-size: 0.94em; }
+.ib-pv-command > :last-child { flex-shrink: 1000000; }
 .ib-row .ib-subj > .ib-att { flex: none; }
 @container (max-width: 300px) { .ib-row .ib-att .ib-att-l { display: none; } }
 .ib-nrow .ib-att .ib-att-l { display: none; }
@@ -10257,7 +10262,7 @@ dialog.ib-rl .ib-rl-card .ib-listcol.ib-rl-list { position: relative; inset: aut
 .ib-lk-dot .ib-row.ib-u::after { top: calc(50% - 3px); }
 .ib-lk-dot .ib-mrow.ib-u::after { left: 6px; top: 20px; }
 /* "Grey line under the name" 2 lines: the preview wraps to two lines, then "…" (three-line and phone rows). */
-.ib-lk-pv2 :is(.ib-nrow .ib-l3, .ib-m3) > .ib-pv { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; }
+.ib-lk-pv2 :is(.ib-nrow .ib-l3, .ib-m3) > .ib-pv:not(.ib-pv-command) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; }
 /* With the preview on two lines, the open counts, pin, badge and book sit on its first line, as on a one-line
    preview, not halfway between its lines (the line centres its parts): each is a line of the preview's height,
    centred on it. The badge, taller than that line, starts at its top. A one-line preview looks as before. */

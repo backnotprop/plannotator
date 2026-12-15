@@ -15,6 +15,8 @@
  */
 
 import type { QuestionAnswer } from "./question-block";
+import { inboxCommandPreview } from "./inbox-command-preview";
+import { cutText } from "./text-cut";
 
 export const INBOX_PERMISSION_ALLOW_ONCE = "Allow once";
 export const INBOX_PERMISSION_DENY = "Deny";
@@ -577,6 +579,112 @@ export function readInboxPermissionBody(body: string): InboxPermissionBody {
     }
   }
   return out;
+}
+
+/**
+ * A command's visible clues, across the entire script, including nested shells and heredocs.
+ * These are reading aids, never a decision or a claim that an unmarked script is safe.
+ * Keep them separate from the agent's own words so a long purpose cannot push them out of view.
+ */
+export function inboxPermissionCommandSummary(body: InboxPermissionBody) {
+  const command = body.detail?.text ?? "";
+  const purpose = body.purpose && cutText(body.purpose, 80);
+  const effects: string[] = [];
+  // Join continuations and argv lists (e.g. subprocess.run(["git", "push"])) in embedded scripts.
+  const script = commandClues(command).replace(/["'],\s*["']/g, " ");
+  const deletes =
+    /\b(?:rm|rmdir|unlink|shred|trash|Remove-Item|del|erase)\s|(?:^|\s)-delete\b/i.test(script) ||
+    /\b(?:rmSync|rmdirSync|unlinkSync|remove|unlink|rm|rmtree)\s*\(/i.test(script) ||
+    /\bgit\s+(?:clean\b|reset\s+--hard\b)/i.test(script);
+  const sends =
+    /\b(?:curl|wget|scp|sftp|rsync|ssh|nc|ncat|mailx?|sendmail|Invoke-WebRequest|Invoke-RestMethod)\s/i.test(script) ||
+    /\b(?:fetch|send|sendmail|post|put|upload|request|urlopen)\s*\(/i.test(script) ||
+    /\b(?:gh\s+(?:api|(?:pr|issue)\s+(?:create|edit|comment))|(?:npm|pnpm|bun)\s+publish|aws\s+s3\s+(?:cp|sync))\b/i.test(script);
+  if (deletes) effects.push("Deletes files");
+  if (sends) effects.push("Sends data");
+  if (/\b(?:git|docker|podman|boat)\b[^\n;&|]*?\spush\b/i.test(script)) effects.push("Pushes changes");
+  if (outsideFolder(script, body.folder)) effects.push("Outside project");
+  if (body.unsandboxed) effects.push("Outside sandbox");
+  if (/⟨U\+[0-9A-F]{4,6}⟩/.test(command)) effects.push("Hidden characters");
+  return { ...inboxCommandPreview(command), purpose, effects };
+}
+
+/** Only look for clues where the words can have that effect. A tool's path isn't
+ * a file operand, and printed text and search patterns aren't instructions.
+ * Keep unknown arguments intact: interpreters take scripts as arguments.
+ * This only narrows the display hints, it doesn't parse or evaluate the shell. */
+function commandClues(command: string): string {
+  const script = command.replace(/\\\n/g, "");
+  let role: "program" | "search" | "print" | "git" | "other" = "program";
+  let pattern = false;
+  // Keep quotes together, including embedded spaces and command separators.
+  const words = /#[^\n]*|[;&|\n<>]|(?:'[^']*'|"(?:[^"\\]|\\.)*"|\\.|[^\s;&|<>'"\\])+/g;
+  return script.replace(words, (word, offset: number) => {
+    if (word.startsWith("#")) return "";
+    if (/^[;&|\n]$/.test(word)) {
+      role = "program";
+    } else if (word === ">" || word === "<") {
+      role = "other"; // Even after echo, the redirection target is a path.
+    } else if (role === "program") {
+      if (/^\w+=/.test(word)) return word;
+      const executable = word.replace(/^(['"])([^'"]+)\1$/, "$2");
+      const program = executable.replace(/^\/(?:usr\/(?:local\/)?|opt\/homebrew\/)?s?bin\/([^/]+)$/, "$1");
+      role = "other";
+      if (/^(?:[ef]?grep|rg)$/.test(program)) {
+        role = "search";
+        pattern = true;
+      } else if (program === "git") role = "git";
+      // Printed text fed into another program can itself be a script.
+      else if ((program === "echo" || program === "printf") && !/^[^;&|\n]*\|/.test(script.slice(offset))) role = "print";
+      return program;
+    } else {
+      const literal = word.startsWith("'") || !/\$\(|`/.test(word);
+      if (role === "print") {
+        if (literal) return "";
+        role = "other"; // The following words can be inside a substitution.
+      } else if (role === "search") {
+        if (word === "-e") pattern = true;
+        if (word === "-f" || word.startsWith("--file")) pattern = false;
+        if (word.startsWith("--regexp=") || (pattern && !word.startsWith("-"))) {
+          pattern = false;
+          if (literal) return "";
+        }
+      } else if (role === "git" && word.startsWith("--grep=") && literal) return "";
+    }
+    return word;
+  });
+}
+
+/** Use the same folder spelling the card has, including older cards with a shortened home directory.
+ * Look for parent paths and explicit paths outside it. URLs are not filesystem paths. */
+function outsideFolder(script: string, folder: string | null): boolean {
+  const root = folder?.replaceAll("\\", "/").replace(/\/$/, "");
+  const paths = script
+    .replace(/(?:[a-z]:|\.\.|~|\$HOME)\\[^\s"']*/gi, (path) => path.replaceAll("\\", "/"))
+    .replace(/\$(?:HOME\b|\{HOME\})/g, "~");
+  if (/\$(?:\{?TMPDIR\b|\{?TEMP\b)|%USERPROFILE%/i.test(paths)) return true;
+  if (/(?:^|[\s"'=/<>;(])\.\.(?=[\s"'/;)]|$)/.test(paths)) return true;
+  for (const match of paths.matchAll(/(?:^|[\s"'=<>;(,|&])((?:~|[a-z]:)?\/[^\s"'<>;),|&]*)/gi)) {
+    const path = match[1]!;
+    if (path === "//" || path === "/dev/null" || path === "/dev/stdout" || path === "/dev/stderr") continue;
+    if (root != null && (path === root || path.startsWith(`${root}/`))) continue;
+    return true;
+  }
+  return false;
+}
+
+/** The first command line is always the first thing shown, even in a narrow list. */
+export function inboxPermissionCommandPreview(body: string, prompt: string): { text: string; start: string } | null {
+  if (!prompt.endsWith(" wants to run a command")) return null;
+  const read = readInboxPermissionBody(body);
+  if (read.detail?.on !== "block") return null;
+  const { start, summary, effects } = inboxPermissionCommandSummary(read);
+  const text = [summary, read.folder, effects.join(" · ") || "Effects unknown"].filter(Boolean).join(" · ");
+  return { text, start };
+}
+
+export function inboxPermissionCommandLine(body: string, prompt: string): string | null {
+  return inboxPermissionCommandPreview(body, prompt)?.text ?? null;
 }
 
 /** Claude Code's PermissionRequest decision (`hookSpecificOutput.decision`). */
