@@ -35,6 +35,7 @@ import { inboxMarkHost } from '@plannotator/core/agents';
 import { INBOX_SNOOZED_BAND } from '@plannotator/core/inbox-snooze';
 import { INBOX_DONE_BAND } from '@plannotator/core/inbox-types';
 import { agentCloudOf, agentHostName, agentRowName, agentSessions, namedAgents } from '../agents/model';
+import { agentPlaces } from '../agents/places';
 import type { GridAgentCloud } from '../../shared/inbox/grid';
 import type { MachinesModel } from '../machines';
 import type { ListSort } from '../listView';
@@ -154,6 +155,7 @@ export function agentFinder({ groups, machines, labels = {}, chains, ownComputer
   const machineOf = (row: InboxListRow) => (machines.all.length === 0 ? null : (row.machine ?? self ?? null));
   const known = new Map<string | null, boolean>();
   // Older launches still supply the icon, without changing how an unlisted agent is grouped or sorted.
+  const places = agentPlaces(groups);
   const past = new Map<string, InboxAgent>();
   const byLaunch = new Map<string, ViewAgent>();
   const bySession = new Map<string, ViewAgent>();
@@ -225,8 +227,13 @@ export function agentFinder({ groups, machines, labels = {}, chains, ownComputer
       endedAt: null,
       listed: false,
     };
-    const cloud = agentCloudOf(older ?? who);
+    const place = places.get(who.session) ?? places.get(id);
+    const cloud = place && place !== 'conductor-app' ? place : agentCloudOf(older ?? who);
     if (cloud) view.cloud = cloud;
+    else if (place === 'conductor-app') {
+      view.inConductor = true;
+      view.runsIn = inboxRunsInWords({ in: 'conductor' });
+    }
     // Not listed, so no `runtime`: its messages carry the app's name.
     const app = inboxMarkHost(who.host, undefined, who.name ?? row.participants?.find((p) => p.session === who.session)?.name);
     if (app && app !== who.host) view.app = app;
@@ -263,7 +270,7 @@ export function agentsLayout(inputs: AgentsInputs, places: AgentPlaces | null, s
         // The agent's words as the list names it now; one it no longer names keeps its words, its state as now.
         const now = find(row);
         const was = agent === null ? undefined : places?.agents.get(agent)?.agent;
-        if (agent !== null && now?.key === agent) found.set(agent, now.listed || !was?.listed ? now : { ...was, state: now.state });
+        if (agent !== null && now?.key === agent) found.set(agent, now.listed || !was?.listed ? now : { ...was, state: now.state, cloud: now.cloud, inConductor: now.inConductor, runsIn: now.runsIn });
       } else {
         const now = find(row);
         agent = now?.key ?? null;

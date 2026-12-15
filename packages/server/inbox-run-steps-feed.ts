@@ -68,6 +68,25 @@ export interface RunStepFeeds {
   jobsGone(launchId: string): void;
 }
 
+/**
+ * The command Codex was asked to run. It says it inside the shell it starts (`/bin/zsh -lc 'bun test'`, the script
+ * quoted as one shell word): that script, unquoted. Anything else as it is.
+ */
+export function codexCommand(raw: unknown): string {
+  const command = text(raw);
+  const script = /^(?:\S*\/)?(?:ba|z|da)?sh\s+-l?c\s+/.exec(command)?.[0];
+  if (!script) return command;
+  const piece = /'([^']*)'|"((?:[^"\\]|\\[\s\S])*)"|\\([\s\S])|([^\s'"\\]+)/y;
+  piece.lastIndex = script.length;
+  let word = "";
+  while (piece.lastIndex < command.length) {
+    const part = piece.exec(command);
+    if (!part) return command;
+    word += part[1] ?? part[2]?.replace(/\\(["\\$`\n])/g, "$1") ?? part[3] ?? part[4];
+  }
+  return word.trim() ? word : command;
+}
+
 export function createRunStepFeeds(steps: RunSteps, jobs?: WaitingJobs): RunStepFeeds {
   // OpenCode names a tool when its input starts and gives the input later with no name; by launch, then call id.
   const opencodeTools = new Map<string, Map<string, string>>();
@@ -98,13 +117,13 @@ export function createRunStepFeeds(steps: RunSteps, jobs?: WaitingJobs): RunStep
           const key = id(item.id);
           const type = text(item.type);
           // A command with a process of its own runs until that process exits, past its turn's end when left running.
-          if (key && type === "commandExecution" && id(item.processId)) jobs?.start(launchId, key, item.command);
+          if (key && type === "commandExecution" && id(item.processId)) jobs?.start(launchId, key, codexCommand(item.command));
           if (!type || CODEX_NOT_STEPS.has(type)) return;
           if (type === "contextCompaction") return steps.begin(launchId, { key: key ?? undefined, label: "Compacting its context" });
           if (type === "mcpToolCall") return steps.begin(launchId, { key: key ?? undefined, label: `Used ${text(item.tool) || text(item.server) || "a tool"}` });
           if (type === "webSearch") return steps.begin(launchId, { key: key ?? undefined, ...inboxToolStepWords({ name: "web_search", input: { query: item.query } }) });
           const changes = Array.isArray(item.changes) ? item.changes.map(obj) : [];
-          const words = inboxToolStepWords({ name: type, input: type === "fileChange" ? { changes } : { command: item.command } });
+          const words = inboxToolStepWords({ name: type, input: type === "fileChange" ? { changes } : { command: codexCommand(item.command) } });
           const detail = type === "fileChange" ? diffDetail(changes.map((change) => text(change.diff))) : undefined;
           return steps.begin(launchId, { key: key ?? undefined, label: words.label, detail: detail ?? words.detail });
         }

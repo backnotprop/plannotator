@@ -46,21 +46,32 @@ export interface InboxListDelta {
 /**
  * The agents past the list's first 40, apart from the groups (`apart=1`): with 1,000 of them a read would else carry
  * every one's record whenever one moved. `agents_more`: a coordinator's, by machine and id, sent as `delta.maps` has it;
- * `boats`: the ids on boat (`InboxAgentsGroup.boats`), left out while they are the same.
+ * `boats` and `places`: the ids for place badges, left out while they are the same.
  */
 export interface InboxAgentsApart {
   agents?: InboxAgentsGroup[];
   agents_more?: Record<string, InboxAgent>;
   boats?: string[];
+  places?: InboxAgentsGroup["places"];
 }
 
 export function inboxAgentsApart(groups: readonly InboxAgentsGroup[]): Required<InboxAgentsApart> {
   const agents_more: Record<string, InboxAgent> = {};
   for (const group of groups) for (const agent of group.past_cap ?? []) agents_more[`${group.machine ?? ""}\n${agent.id}`] = agent;
-  return { agents: groups.map(({ past_cap: _past, boats: _boats, ...group }) => group), agents_more, boats: groups.flatMap((group) => group.boats ?? []).sort() };
+  const places: NonNullable<InboxAgentsGroup["places"]> = {};
+  for (const badge of ["conductor-app", "conductor"] as const) {
+    const ids = groups.flatMap((group) => group.places?.[badge] ?? []).sort();
+    if (ids.length) places[badge] = ids;
+  }
+  return {
+    agents: groups.map(({ past_cap: _past, boats: _boats, places: _places, ...group }) => group),
+    agents_more,
+    boats: groups.flatMap((group) => group.boats ?? []).sort(),
+    places,
+  };
 }
 
-/** The groups as they were before `inboxAgentsApart` (the boats on the first). */
+/** The groups as they were before `inboxAgentsApart` (all badge ids on the first). */
 export function inboxAgentsTogether(model: InboxAgentsApart): InboxAgentsGroup[] | undefined {
   if (!model.agents || !model.agents_more) return model.agents;
   const more = new Map<string, InboxAgent[]>();
@@ -72,7 +83,12 @@ export function inboxAgentsTogether(model: InboxAgentsApart): InboxAgentsGroup[]
   }
   return model.agents.map((group, i) => {
     const past = more.get(group.machine ?? "");
-    return { ...group, ...(past ? { past_cap: past } : {}), ...(i === 0 && model.boats?.length ? { boats: model.boats } : {}) };
+    return {
+      ...group,
+      ...(past ? { past_cap: past } : {}),
+      ...(i === 0 && model.boats?.length ? { boats: model.boats } : {}),
+      ...(i === 0 && model.places && Object.keys(model.places).length ? { places: model.places } : {}),
+    };
   });
 }
 
