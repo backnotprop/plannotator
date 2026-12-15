@@ -2278,8 +2278,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
   // it went (`uploadsWent`). Never one the draft held: gone from it then, it was discarded on another device.
   const filesInSend = useRef<readonly InboxUpload[]>([]);
   useEffect(() => {
-    const held = new Set(replyDraft.draft?.files?.map((f) => f.upload_id));
-    filesInSend.current = sending && keepsReplyDraft(thread.thread_id) ? replyFiles.uploaded.filter((f) => !held.has(f.upload_id)) : [];
+    filesInSend.current = sending && keepsReplyDraft(thread.thread_id) ? replyFiles.uploaded.filter((f) => !replyDraft.draft?.files?.some((d) => d.upload_id === f.upload_id)) : [];
   });
   useEffect(() => {
     const id = thread.thread_id;
