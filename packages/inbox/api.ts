@@ -1126,7 +1126,6 @@ export function saveRecentSearch(input: { q: string } | { clear: true }): Promis
   return post<{ recent_searches: string[] }>(inboxUrl('/search/recent'), input);
 }
 
-// List response shape and timeouts are shared with the first read (earlyList.ts, listRead.ts).
 const listReader = createListReader<ListModel>((since) =>
   getWithin<ListReadAnswer<ListModel>>(listPath(since, listGridAsked()), LIST_READ_MS),
 );

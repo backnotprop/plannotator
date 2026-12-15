@@ -23,6 +23,8 @@ type FieldProps = ComponentProps<typeof ReplyTextField>;
 type ReplyQuote = ReturnType<typeof useReplyQuote>;
 
 export interface ReplyBoxProps {
+  /** Compact, expanding chat layout. An ordinary thread keeps its reply row. */
+  variant?: { kind: 'chat'; action: ReactNode };
   phone: boolean;
   /** The thread the reply answers: its mentions (a dragged row, a pasted link) are taken by its field. */
   threadId: string;

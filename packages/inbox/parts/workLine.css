@@ -1,0 +1,70 @@
+.ib-run[data-work-in-foot]:has(.ib-run-text:empty):not(:has(button, [role="alert"], [role="status"])),
+.ib-co-runfoot:has([data-work-in-foot] .ib-run-text:empty):not(:has(button, [role="alert"], [role="status"])) { display: none; }
+
+/* Outside the floating chat, the progress strip replaces the pending receipt.
+   The empty live region in RunLine must not keep a second, blank row. */
+.ib-pane:not([data-co-chat]) { --ib-work-room: 44px; }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .ib-pane:not([data-co-chat]) { --ib-work-room: 56px; }
+}
+.ib-pane:not([data-co-chat]) .ib-co-runfoot:has([data-work-in-foot] .ib-run-text:empty):not(:has(button, [role="alert"], [role="status"]:not(:empty))) {
+  display: none;
+}
+.ib-pane:not([data-co-chat]) [data-work-strip] { min-height: var(--ib-work-room); }
+.ib-pane:not([data-co-chat]) [data-send-tail] .ib-msg > :is(.ib-send-status, .ib-run, .ib-delivered:not(.ib-undl)) {
+  min-height: var(--ib-work-room);
+  margin-top: 0;
+  padding-top: 10px;
+}
+.ib-pane:not([data-co-chat]):has(> .ib-pfoot > [data-work-strip]) [data-send-tail] .ib-msg > .ib-send-status {
+  display: none;
+}
+
+.ib-run-main:has(.ib-work-line), .ib-run-text:has(.ib-work-line) { flex: 1; }
+.ib-work-line { display: block; flex: 1 1 0; min-width: 0; width: 100%; container-type: inline-size; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
+.ib-work-edge { display: block; width: 100%; }
+.pn-inbox .ib-work-button {
+  display: block; width: 100%; padding: 0; margin: 0; border: 0; border-radius: 7px;
+  background: none; color: inherit; font: inherit; text-align: start; cursor: pointer;
+}
+.pn-inbox .ib-work-button:focus-visible { outline: 2px solid var(--ring); }
+.pn-inbox .ib-work-button[data-popup-open] { background: var(--muted); }
+@media (hover: hover) and (pointer: fine) {
+  .pn-inbox .ib-work-button:hover { background: var(--ib-hover); }
+}
+.ib-work-pair { display: flex; min-height: 32px; align-items: center; gap: 12px; padding: 0 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ib-work-goal, .ib-work-activity { display: flex; min-width: 0; gap: 7px; align-items: center; }
+.ib-work-goal { flex: 1 1 0; }
+.ib-work-goal svg { flex: none; color: var(--primary); }
+.ib-work-activity { flex: 1 1 0; }
+.ib-work-title { min-width: 0; text-overflow: ellipsis; overflow: hidden; font-weight: 520; color: var(--foreground); }
+.ib-work-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--primary); flex: none; }
+.ib-work-meta, .ib-work-time, .ib-work-position { flex: none; font-size: var(--ib-fs-12, 12px); }
+.ib-work-time { margin-left: auto; }
+.ib-work-window { position: relative; flex: 1; min-width: 0; height: 21px; overflow: hidden; color: var(--foreground); }
+.ib-work-window > span { position: absolute; inset: 0; line-height: 21px; overflow: hidden; text-overflow: ellipsis; }
+.ib-work-previous { opacity: 0; }
+.ib-work-pair[data-goal], .ib-work-pair[data-silent] { flex-direction: column; align-items: stretch; gap: 0; padding-block: 4px; }
+.ib-work-pair[data-goal] > span, .ib-work-pair[data-silent] > span { flex: none; min-height: 21px; }
+.ib-work-goal + .ib-work-activity { padding-inline-start: 21px; }
+.ib-work-pair[data-goal] .ib-work-window { color: var(--muted-foreground); }
+@container (max-width: 480px) {
+  .ib-work-pair { min-height: 40px; }
+  .ib-work-pair[data-goal] { padding: 3px 4px; }
+}
+@container (max-width: 280px) {
+  .ib-work-goal + .ib-work-activity { padding-inline-start: 0; }
+  .ib-work-pair { font-size: var(--ib-fs-12, 12px); }
+}
+.ib-work-history { color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); padding: 6px 8px; }
+.ib-work-history strong { display: block; font-weight: 550; color: var(--foreground); margin-bottom: 3px; }
+.ib-work-under { list-style: none; margin: 0 8px 4px 17px; border-left: 1px solid var(--border); padding-left: 6px; }
+.ib-work-history .ib-rsl-list { max-height: min(28vh, 170px); padding-right: 5px; }
+.ib-work-history .ib-rsl-list li .ib-rsl-label { white-space: normal; overflow-wrap: anywhere; max-width: calc(100% - 48px); }
+.ib-work-history .ib-rsl-list li:last-child { color: var(--foreground); }
+@media (prefers-reduced-motion: no-preference) {
+  .ib-work-current[data-change] { animation: ib-work-in 240ms cubic-bezier(.22,.76,.28,1) both; }
+  .ib-work-previous { animation: ib-work-out 240ms cubic-bezier(.22,.76,.28,1) both; }
+}
+@keyframes ib-work-in { from { transform: translateY(100%); opacity: 0; } }
+@keyframes ib-work-out { from { transform: translateY(0); opacity: 1; } to { transform: translateY(-100%); opacity: 0; } }
