@@ -128,7 +128,7 @@ test('the coordinator chat is a message feed: the person on the right, the coord
     const text = await res.text();
     return JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as { result: { structuredContent: { thread_id: string; message_id: string } } };
   };
-  await mcp({ body: 'harbor is ready.', agent_session: 'ses-harbor-seed', agent_host: 'claude-code' });
+  const seeded = (await mcp({ body: 'harbor is ready.', agent_session: 'ses-harbor-seed', agent_host: 'claude-code' })).result.structuredContent;
 
   const desk = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: 'light' });
   const page = await desk.newPage();
@@ -281,7 +281,7 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   };
   await shoot(page, 'desktop');
 
-  // A click on a file in a message that follows another of its messages leaves the time strip hidden: shown, it would cover the first line.
+  // A click on a file in a message that follows another of its messages leaves its time row hidden.
   const shotMessage = pane.locator('article.ib-message').filter({ has: page.getByAltText('The new download page') });
   await shotMessage.locator('button[data-attachment-id]').first().click();
   await page.keyboard.press('Escape');
@@ -311,7 +311,9 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await phone.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await expect(phoneMine.locator('[data-message-more]')).toBeHidden();
   await shoot(phone, 'phone');
-  const phoneGrouped = phonePane.locator('article[data-author="agent"] + article[data-author="agent"]').filter({ hasText: 'Two of the three are ready' });
+  // Any pair: "New since you looked" can sit between two of them here.
+  const phoneGrouped = phonePane.locator('article.ib-message[data-author="agent"] + article.ib-message[data-author="agent"]').last();
+  await expect(phoneGrouped).toBeVisible({ timeout: 10_000 });
   const phoneCovered = await stripMeetsFirstLine(phoneGrouped);
   await shootGrouped(phone, phoneGrouped, 'grouped-phone', false);
   expect.soft(phoneCovered.meets, `on a phone the time row covers the first line: ${JSON.stringify(phoneCovered)}`).toBe(false);
@@ -325,6 +327,18 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await expect(pane.locator('.ib-co-head > .ib-co-face')).toBeVisible();
   // The title stays where it was when the face comes back.
   expect(Math.abs((await title.boundingBox())!.x - titleAt)).toBeLessThanOrEqual(1);
+
+  // An ordinary thread: two messages in a row from one agent, the second hovered.
+  await mcp({ reply_to: seeded.message_id, body: 'The harbor build is green on every platform, and the installer opens on a clean machine without a warning. Nothing here needs you before Friday.', agent_session: 'ses-harbor-seed', agent_host: 'claude-code' });
+  const plain = await desk.newPage();
+  plain.on('pageerror', (error) => errors.push(`thread: ${error.message}`));
+  await plain.goto(`${started.stdout.trim()}#thread=${seeded.thread_id}`);
+  const second = plain.locator('section.ib-pane:not([data-co-chat]) article.ib-message').filter({ hasText: 'The harbor build is green' });
+  await expect(second.locator('.ib-body').first()).toBeVisible({ timeout: 30_000 });
+  await second.locator('.ib-body').first().hover();
+  const plainCovered = await stripMeetsFirstLine(second);
+  await shootGrouped(plain, second, 'thread-desktop', true);
+  expect.soft(plainCovered.meets, `in a thread the header covers the first line: ${JSON.stringify(plainCovered)}`).toBe(false);
   expect(errors).toEqual([]);
   fake.stopAll();
   await phoneCtx.close();
