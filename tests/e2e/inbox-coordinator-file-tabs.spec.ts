@@ -536,9 +536,9 @@ test('six goals keep readable beginnings, a stable desktop header and the pictur
     attachments: ['design/hero.png', 'design/cards.png', 'design/' + filename] });
   const names = ['Faster cold start', 'Check nightly logs', 'Hold the download page', 'Move the ARM runner', 'Move the docs with a command to copy', 'Rate limits for the webhook endpoints'];
   for (const [i, name] of names.entries()) {
-    const reply = await coordinator({ verb: 'ask', key: 'release-' + i, name, from, state: 'in-progress',
+    const reply = await coordinator({ verb: 'ask', key: 'release-' + i, name, from, state: i === 0 ? 'complete' : 'in-progress',
       ...(i === 0 ? { result: 'The landing page now loads in half the time.', show: proof.message_id + '/1,' + proof.message_id + '/2' } : {}) });
-    expect(reply.json?.name).toBe(name);
+    expect(reply.json?.name, reply.error).toBe(name);
   }
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
   try {
@@ -594,6 +594,7 @@ test('six goals keep readable beginnings, a stable desktop header and the pictur
     await page.keyboard.press('Escape');
     await expect(overlay).toHaveCount(0);
     await expect(goal).toBeVisible();
+    await page.screenshot({ path: join(shots, 'goal-after-escape.png') });
     await expect(picker).toHaveText('7');
 
     // Leave both kinds of file open. A return visit restores all the tabs
@@ -611,6 +612,11 @@ test('six goals keep readable beginnings, a stable desktop header and the pictur
     };
     await visit();
     await expect(picker).toHaveText('9');
+    await picker.click();
+    await expect(page.locator('[data-co-option]')).toHaveCount(10);
+    await page.screenshot({ path: join(shots, 'tabs-on-return.png') });
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-co-option]')).toHaveCount(0);
     const pick = async (key: string) => {
       await picker.click();
       await page.locator(`[data-co-option="${key}"]`).click();
