@@ -6,7 +6,6 @@ import { postDecisions, threadHasQuestionCards } from '../decisionExport';
 import { ThreadPullsButton } from '../threadPulls/ThreadPulls';
 import { machineOf } from '../inboxUrl';
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { flushSync } from 'react-dom';
 import { capturePlace, holdPlace, landingBlock, landingTop, latestInViewTop, openerOf, opensFile, parsePlaceLayout, placeInView, placeLayoutKey, placeSelector, placeShown, restorePlace, type ThreadPlace } from '../threadPlace';
 import { AnnotationType, type Annotation } from '@plannotator/ui/types';
 import type { InboxNoteBlock } from '@plannotator/core/inbox-context-notes';
@@ -563,7 +562,13 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
    */
   const [skipArmed, setSkipArmed] = useState<ReadonlySet<string> | null>(null);
   const [sendingThread, setSendingThread] = useState<string | null>(null);
-  const sending = sendingThread === thread.thread_id;
+  /** The Sends this pane pressed, by their bubble's key. */
+  const ownSends = useRef(new Set<string>());
+  /** Left and opened again while its Send is out: the box is as it would be had the person stayed, until that one ends. */
+  const earlierSend = sendsDrawn.find((d) => !d.held && !d.went && !ownSends.current.has(d.message.id));
+  const [earlierOut, setEarlierOut] = useState<string | null>(null);
+  const sendOutEarlier = !!earlierSend || earlierOut === thread.thread_id;
+  const sending = sendingThread === thread.thread_id || sendOutEarlier;
   const sendingAnywhere = useRef(false);
   const [restored, setRestored] = useState(0); // a Send given up that a gone page kept, taken back (`lateKeysOf`)
   const [wordsAway, setWordsAway] = useState<string | null>(null);
@@ -2198,12 +2203,12 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
   const hasFilesRef = useRef(false);
   hasFilesRef.current = replyFiles.files.length > 0;
   /** Read the reply draft again: another window (or this one) saved or discarded it (`event: drafts`). */
-  const draftMoved = () => {
+  const draftMoved = (said?: string) => {
     // The box's words as the answer comes (a restore or typing may change them meanwhile): edits there win, and the
     // next save is refused if the draft moved. Words held for another computer, put to the person now, go in the box.
-    void reloadDraft(() => (boxRef.current.open ? { text: boxRef.current.text, files: replyFiles.draftFiles(boxRef.current.text) } : null)).then((answer) => {
-      if (answer?.offered !== undefined && boxRef.current.open) return void (setBox({ open: true, text: answer.offered }), takeDraftFiles(draftFilesWithMine(answer.draft?.files ?? []), answer.offered));
-      if (!answer?.replaceBox) return;
+    return reloadDraft(() => (boxRef.current.open ? { text: boxRef.current.text, files: replyFiles.draftFiles(boxRef.current.text) } : null)).then((answer) => {
+      if (answer?.offered !== undefined && boxRef.current.open) return void (setBox({ open: true, text: answer.offered }), takeDraftFiles(draftFilesWithMine(answer.draft?.files ?? []), answer.offered)), answer;
+      if (!answer?.replaceBox) return answer;
       if (answer.draft) {
         setBox({ open: true, text: answer.draft.body });
         takeDraftFiles(answer.draft.files ?? [], answer.draft.body);
@@ -2214,18 +2219,43 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
         const others = replyFiles.current().length > 0;
         setBox({ open: others, text: '' });
         if (!others) setTaggedIds([]);
-        announce('This reply was sent or discarded in another window.');
+        announce(said ?? 'This reply was sent or discarded in another window.');
       }
+      return answer;
     });
   };
   const draftMovedNow = useRef(draftMoved);
   draftMovedNow.current = draftMoved;
   useEffect(() => {
     if (draftChanged === 0) return;
-    draftMovedNow.current();
+    void draftMovedNow.current();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftChanged, reloadDraft]);
-  useEffect(() => draftSignal?.subscribe(() => draftMovedNow.current()), [draftSignal]);
+  // The earlier Send ends (`earlierSend`). It went: the draft is read again, which empties the box, or keeps what another
+  // device added to it meanwhile. It did not: the words are back, and the line says why.
+  useLayoutEffect(() => {
+    if (!earlierSend) return;
+    const id = thread.thread_id;
+    setEarlierOut(id);
+    void earlierSend.ended.then(async (went) => {
+      const here = () => threadRef.current.thread_id === id && !!sectionRef.current;
+      if (!here()) return setEarlierOut((now) => (now === id ? null : now));
+      if (went) {
+        const answer = await draftMovedNow.current('Your reply went.').catch(() => undefined);
+        // Not read, or nothing of it is left there: the words in the box are the ones that went.
+        if (here() && !answer?.draft && boxRef.current.open && boxRef.current.text.trim() === earlierSend.words.trim()) {
+          replyDraft.expectOwnClear(earlierSend.words);
+          setBox({ open: false, text: '' });
+        }
+      } else if (sendErrors.has(id)) {
+        setError(sendErrors.get(id)!);
+        sendErrors.delete(id);
+      }
+      setEarlierOut((now) => (now === id ? null : now));
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once for each Send found on its way
+  }, [earlierSend?.message.id, thread.thread_id]);
+  useEffect(() => draftSignal?.subscribe(() => void draftMovedNow.current()), [draftSignal]);
 
   // A file finished uploading, or a tile was removed (its ×): the draft keeps the tiles as they are now (the words
   // unchanged). A Send on its way, a closed box (Cancel kept the draft as it was) and a draft's own tiles save nothing.
@@ -2904,24 +2934,6 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
     // A plan card's Start / Send back, this Send's own (plan/usePlanThread.ts); a new press asks again where an ended session's reply goes (its list open: a second Send).
     const planMark = planThread.markOf(options, () => void (rcptAsked.current = false));
     if (sending || voice.busy || voice.others.busyNow() || checkingEnded.current || (!planMark && sideCommand.wants(boxWords()) && (await sideCommand.take(boxWords())))) return;
-    // This thread left and opened again while its Send is out: this press waits for that one. The box may hold the same
-    // words (their draft): once they went, there is nothing more to send. Other words, or a first one that failed, go now.
-    const out = sendsDrawn.find((d) => !d.held && !d.went);
-    if (out) {
-      const same = boxWords().trim() === out.words.trim();
-      setSendingThread(thread.thread_id);
-      if (same && box.open) setWordsAway(thread.thread_id);
-      const went = await out.ended;
-      const here = threadRef.current.thread_id === thread.thread_id && !!sectionRef.current?.isConnected;
-      flushSync(() => {
-        setSendingThread(null);
-        setWordsAway(null);
-        if (here && went && same) finishSent((out.message.attachments ?? []).map((a) => a.id), true);
-      });
-      if (!here || (went && same)) return;
-      sentByChord.current = byChord;
-      return latestSend.current(options);
-    }
     if (sendingAnywhere.current) {
       setError('Your reply in another thread is still sending. Send again in a moment.');
       return;
@@ -3026,7 +3038,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
     const sendThread = thread.thread_id;
     const here = () => threadRef.current.thread_id === sendThread;
     const fail = (line: string | null) => {
-      if (here()) setError(line);
+      if (here() && sectionRef.current) setError(line);
       else if (line) sendErrors.set(sendThread, line);
     };
     const left = () => !here() && (fail('Not sent: you left the thread before it went. Your words are kept in its draft.'), true);
@@ -3034,6 +3046,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
     setSendingThread(sendThread);
     const drawnWords = boxWords();
     const preview = pendingReply(thread, drawnWords, pending, box.open ? replyFiles.uploaded : replyDraft.draft?.files ?? [], authors.nameOf, drawnWords ? quoteToSend(quoteRef.current, thread.messages) : undefined, noteOpenIn(bodyRef.current));
+    ownSends.current.add(preview.message.id);
     const drawing = drawSend(preview);
     if (!empty || drawnWords !== '') {
       setWordsAway(box.open ? sendThread : null);
@@ -3266,7 +3279,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
       // The tiles this Send carries, by the uploads its requests carry: a file pasted while it is in flight stays.
       sentUploads = requests.flatMap((r) => r.input.uploads ?? []);
       total = requests.length;
-      drawing.carries(requests.at(-1)!.input.idempotency_key);
+      drawing.carries(requests.at(-1)!.input.idempotency_key, preview.answers.length ? pendingReply(threadRef.current, drawnWords, new Map(), [], authors.nameOf, undefined) : undefined);
       /** The reply that handed the thread over (approval "inbox-tag-handoff"), for the toast's Undo. */
       let handedReply: InboxMessageWire | null = null;
       /** The thread as the last reply's answer brought it (that reply asks for it on this Inbox's own threads). */
@@ -3814,7 +3827,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
           phone,
           reply: {
             to: coordinatorReply ?? replyTo,
-            value: box.open ? '' : (replyDraft.conflict ?? replyDraft.unsaved ?? replyDraft.draft?.body ?? ''),
+            value: box.open || sendOutEarlier ? '' : (replyDraft.conflict ?? replyDraft.unsaved ?? replyDraft.draft?.body ?? ''),
             words: box.open && !sending ? replyText : undefined, hasWords,
             onChange: (text) => changeReply(text, true),
             quote: quote && quotedMessage ? { message: quotedMessage, words: quote.words, onRemove: () => setQuote(null) } : null,
@@ -4476,7 +4489,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
   const replyBoxView = (): ReplyComposerWiringView => ({
     open: box.open,
     sending,
-    sendingWords: wordsAway === thread.thread_id,
+    sendingWords: wordsAway === thread.thread_id || sendOutEarlier,
     slots: {
       phone, offerShown, onRestoreDraft: restoreDraft, takeBack: takeBack.state, onJump: jumpTo, draftStamp, draftAboveRef,
       conflict:

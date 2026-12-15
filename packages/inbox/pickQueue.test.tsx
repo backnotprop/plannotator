@@ -1090,3 +1090,19 @@ test.skipIf(!hasDom)('"Other…" begun after the press on a plain pick, the pick
   }
   expect(replies[0]!.saved[FIRST]).toBe('both');
 });
+
+test.skipIf(!hasDom)('a pick changed after the press, the first one still saving: the reply on its way shows the pick that goes', async () => {
+  gate = [];
+  const el = await render();
+  act(() => option(el, 'Pin it').click());
+  await until(() => gate!.length === 1, 'the pick on its way');
+  await sendWithWords(el);
+  act(() => option(el, 'Loosen it').click());
+  while (replies.length === 0 || gate!.length > 0) {
+    if (gate!.length > 0) await release();
+    await settle(20);
+  }
+  expect(saved.get(FIRST)!.answer?.selected).toEqual(['Loosen it']);
+  const bubble = el.querySelector('article[data-sending]')!.textContent!;
+  expect([bubble.includes('Loosen it'), bubble.includes('Pin it')]).toEqual([true, false]);
+});

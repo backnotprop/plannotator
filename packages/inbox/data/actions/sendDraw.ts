@@ -68,7 +68,7 @@ export function useSendsDrawn(threadId: string, messages: readonly InboxMessageW
 
   // Gone from the held writes with no read that brings it: delivered, and the thread's read is close behind; or refused,
   // and dismissed in another window while this thread was closed. It is not left looking sent.
-  const gone = pending.filter(d => d.listed && !outbox.some(entry => entry.key === d.key)).map(d => d.message.id).join(' ');
+  const gone = pending.filter(d => (d.listed || d.held) && !outbox.some(entry => entry.key === d.key)).map(d => d.message.id).join(' ');
   useEffect(() => {
     if (!gone) return;
     const ids = gone.split(' ');
@@ -95,10 +95,11 @@ export function useSendsDrawn(threadId: string, messages: readonly InboxMessageW
         if (read().some(d => d.message.id === draw.message.id)) setTimeout(() => update(all => all.filter(d => d.message.id !== draw.message.id || !!d.held)), READ_MS);
       },
       stopped: () => { end(false); update(all => all.filter(d => d.message.id !== draw.message.id)); },
-      // The request leaves now, with this key (a retry can carry the earlier one's).
-      carries: (id: string) => {
+      // The request leaves now, with this key (a retry can carry the earlier one's) and the answers as they were saved
+      // last (`now`): one changed while the press waited for its save shows as it goes.
+      carries: (id: string, now?: Pick<SendDrawn, 'message' | 'answers'>) => {
         if (id !== draw.key) retries.current.set(id, draw.key);
-        update(all => all.map(d => d.message.id === draw.message.id ? { ...d, key: id, leaving: true } : d));
+        update(all => all.map(d => d.message.id === draw.message.id ? { ...d, key: id, leaving: true, ...(now?.answers.length ? { answers: now.answers, message: { ...d.message, body: now.message.body } } : {}) } : d));
       },
     };
   }

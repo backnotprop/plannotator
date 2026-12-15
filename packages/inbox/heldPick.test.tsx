@@ -401,13 +401,25 @@ test.skipIf(!hasDom)('a held reply refused and dismissed elsewhere while its thr
   expect(el.querySelectorAll('article[data-sending]').length).toBe(0);
 }, 10_000);
 
-test.skipIf(!hasDom)('Send pressed again after leaving and coming back, on a linked computer still answering the first one: one reply', async () => {
+test.skipIf(!hasDom)('a held reply this thread never saw in the held writes, refused and dismissed while it was closed, goes too', async () => {
   const inner = globalThis.fetch;
-  let answer = () => {};
-  const out = new Promise<void>((done) => (answer = done));
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const response = await inner(input, init);
+    if (!String(input).endsWith('/reply')) return response;
+    return Response.json({ outbox: { ...held(replyKey), route: `messages/${M1}/reply`, thread: M1 }, machine: MACBOOK }, { status: 202 });
+  }) as typeof fetch;
+  await replyHeld('Ship the ledger fix.');
+  await settle();
+  const el = await closeAndOpen([]);
+  for (let i = 0; i < 70 && el.querySelector('article[data-sending]'); i += 1) await act(async () => void (await new Promise((done) => setTimeout(done, 100))));
+  expect(el.querySelectorAll('article[data-sending]').length).toBe(0);
+}, 10_000);
+
+test.skipIf(!hasDom)('back in a linked computer\'s thread while it still answers the Send: the Send is on its way there too, so it cannot go twice', async () => {
+  const inner = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const response = inner(input, init);
-    if (String(input).endsWith('/reply')) await out;
+    if (String(input).endsWith('/reply')) await new Promise(() => {});
     return response;
   }) as typeof fetch;
   const words = 'Ship the ledger fix.';
@@ -419,15 +431,7 @@ test.skipIf(!hasDom)('Send pressed again after leaving and coming back, on a lin
   const el = await closeAndOpen([entry]);
   await act(async () => ([...el.querySelectorAll('section.ib-pane .ib-pfoot button')].find((b) => b.textContent?.trim() === 'Reply') as HTMLButtonElement | undefined)?.click());
   await settle();
-  const text = el.querySelector('textarea:not([data-question-other])') as HTMLTextAreaElement;
-  act(() => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(text, words);
-    text.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-  await settle();
-  await act(async () => ([...el.querySelectorAll('section.ib-pane button')].find((b) => b.textContent?.trim() === 'Send') as HTMLButtonElement).click());
-  await settle();
-  answer();
-  for (let i = 0; i < 10; i += 1) await settle();
+  const field = el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea');
+  expect(field === null || field.readOnly).toBe(true);
   expect(replies).toBe(1);
 });
