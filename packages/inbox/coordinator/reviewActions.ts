@@ -2,7 +2,7 @@ import { newUuid } from '@plannotator/ui/utils/uuid';
 import type { InboxLookItem } from '@plannotator/core/inbox-looks';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { inboxApi, post } from '../api';
-import { inboxUrl, messageUrl } from '../inboxUrl';
+import { messageUrl } from '../inboxUrl';
 import { attachmentFeedback } from '../attachments';
 import { releaseWords } from './GoalRelease';
 import { shortTime } from '../format';
@@ -39,18 +39,6 @@ export function present(item: InboxLookItem, files: InboxAttachmentState[], rele
 
 export const markGood = (id: string, good: boolean) => post(messageUrl(id, '/look'), { good });
 
-export async function approveFinished(items: readonly InboxLookItem[]) {
-  const byMachine = new Map<string | undefined, string[]>();
-  for (const item of items) {
-    if (item.ships || item.state !== 'finished') continue;
-    const ids = byMachine.get(item.machine) ?? [];
-    ids.push(item.id);
-    byMachine.set(item.machine, ids);
-  }
-  const results = await Promise.allSettled([...byMachine].map(([machine, good]) =>
-    post<{ skipped: string[] }>(inboxUrl('/looks', undefined, machine), { good })));
-  if (results.some(r => r.status === 'rejected' || r.value.skipped?.length)) throw new Error('Some items changed or could not be saved. Check the remaining ones.');
-}
 
 /** Keep Send retries idempotent even if the acknowledgement was lost. */
 export function feedbackSender() {

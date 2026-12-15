@@ -229,7 +229,7 @@ The unfinished window is hidden. For a sandbox preview, set `localStorage.setIte
 
 `packages/inbox/coordinator/useReview.ts` scopes Decide’s queue to this coordinator and its active threads. It combines the count with waiting results from `GET /api/inbox/looks?machines=1&coordinator=<id>`. When neither is waiting, the muted count is Finished. The chat stays mounted when Review covers it. The current item follows its stable key, while words and marks follow the exact version. A reposted image matches the original by sent hash.
 
-Questions use Decide’s cards. Finished uses the artifact sizes and the Threads panel’s measured rows. Bulk approval groups finished items by their owning computer and omits anything that would ship. The linked coordinator browser test exercises both directions, including opening the thread, returning to a chosen picture, Undo and sending a mark with a reply.
+Questions use Decide’s cards. A named link opens the source thread. Reworded questions use the original question’s thread and key, while new coordinator questions can name a managed thread above the block. A passed-up question keeps the coordinator’s explanation. Finished uses the artifact sizes and the Threads panel’s measured rows. Ordinary results ask for no verdict. Suggest a change or mark the picture to write back. Only a held shipment has a Ship it button. The linked browser tests cover both directions.
 
 ## Where it starts agents
 

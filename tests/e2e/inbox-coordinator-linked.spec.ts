@@ -1025,6 +1025,7 @@ for (const phone of [false, true]) {
       await expect(from).toHaveText(name, { timeout: 15000 });
       await expect(from).toHaveAttribute('href', new RegExp('#thread=' + worker));
       await expect(pane).toContainText(context);
+      await from.scrollIntoViewIfNeeded();
       await settled(page);
       await page.screenshot({path: join(shots, 'chat-source-' + reader.name + '.png')});
       await pane.locator('.ib-flip button').last().click();
@@ -1140,10 +1141,10 @@ for (const phone of [false, true]) {
       await review.getByRole('button', { name: 'Chat', exact: true }).click();
       await expect.poll(() => scroll.evaluate(node => node.scrollTop)).toBe(120);
       await toggle.click();
-      await review.getByRole('button', { name: 'Looks good', exact: true }).click();
-      await expect(review.locator('.ib-review-wall')).toBeVisible();
-      await review.getByRole('button', { name: 'Undo' }).click();
-      await expect(review.locator('.ib-look-words')).toContainText(words);
+      await expect(review.locator('.ib-look-foot')).toHaveCount(0);
+      await review.getByRole('button', { name: 'Suggest a change' }).click();
+      await expect(review.getByRole('textbox', { name: 'Feedback' })).toBeVisible();
+      await review.getByRole('button', { name: 'Cancel' }).click();
       await review.getByRole('button', { name: 'Enlarge After' }).click();
       await review.getByPlaceholder('Comment on this image…').fill('Move this date up.');
       await review.getByRole('button', { name: 'Comment', exact: true }).click();
@@ -1157,9 +1158,10 @@ for (const phone of [false, true]) {
       const reply = (await messages()).at(-1)?.body;
       expect(reply).toContain(note);
       expect(reply).toContain('Move this date up.');
-      await review.locator('.ib-review-all').click();
-      await expect(review.locator('.ib-review-done')).toBeVisible();
-      await expect.poll(async () => (await read<{items: {id:string}[]}>(owner, '/api/inbox/looks')).items.some(i => i.id === finished)).toBe(false);
+      await review.locator('[data-review-tile]').click();
+      await expect(review.locator('.ib-look-copy')).toContainText('Release notes');
+      await expect(review.locator('.ib-look-foot')).toHaveCount(0);
+      expect((await read<{items: {id:string}[]}>(owner, '/api/inbox/looks')).items.some(i => i.id === finished)).toBe(true);
     } finally { await view.close(); }
   });
 }

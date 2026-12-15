@@ -13,7 +13,7 @@ import type { Review } from './useReview';
 import { ReviewItem } from './ReviewItem';
 import { ReviewWall } from './ReviewWall';
 import { questionSource, SourceLink } from './QuestionSource';
-import { approveFinished, feedbackSender, markGood, present } from './reviewActions';
+import { feedbackSender, markGood, present } from './reviewActions';
 
 export function ReviewSwitch({ review }: { review: Review }) {
   const count = review.count || review.groups.finished.length;
@@ -77,10 +77,10 @@ export function ReviewWindow({ coordinator, thread, review, host, open }: {
     if (draft.words.trim() || draft.marks.length) {
       const sent = await send(current, draft, files.data);
       if (sent.held) setError('Reply queued until the other computer reconnects.');
-    } else {
+    } else if (current.ships) {
       await markGood(current.id, true);
       setUndo(current.id);
-    }
+    } else return;
     await result.refetch();
     review.complete(current);
   });
@@ -136,11 +136,7 @@ export function ReviewWindow({ coordinator, thread, review, host, open }: {
         files.data ? <ReviewItem key={current.id} item={present(current, files.data, release.data ?? undefined)} draft={draft}
           change={patch => review.change(current.id, patch)} pending={pending} send={answer}
           source={{ id: current.thread.id, messageId: current.id, name: current.thread.thread_name || current.thread.subject || current.title }}
-          thread={() => full({ id: current.thread.id, messageId: current.id })}
-          later={current.state === 'waiting' && (groups.waiting.length > 1 || groups.finished.length) ? () => {
-            if (groups.waiting.length > 1) review.later(current.key);
-            else show(true, 'wall');
-          } : undefined} />
+          thread={() => full({ id: current.thread.id, messageId: current.id })} />
           : files.isError ? <button className="ib-co-btn" onClick={() => void files.refetch()}>Try loading pictures again</button> : <p role="status">Loading pictures…</p>
       ) : null}
     {wall && (result.isError ? <button className="ib-co-btn" onClick={() => void result.refetch()}>Try loading Review again</button>
@@ -148,11 +144,6 @@ export function ReviewWindow({ coordinator, thread, review, host, open }: {
       : !hasItems && result.data.away.length ? <button className="ib-co-btn" onClick={() => void result.refetch()}>A linked computer is offline. Try again</button>
       : !hasItems ? <p className="ib-review-done" role="status">That’s everything.</p>
       : <ReviewWall {...groups} place={wallPlace.current}
-        questions={review.questions} decide={() => show(true, 'queue')} pending={pending} open={id => review.select(result.data!.items.find(i => i.id === id)!)}
-        approve={ids => void write(async () => {
-          const eligible = new Set(ids);
-          await approveFinished(groups.finished.filter(i => eligible.has(i.id)));
-          await review.restart();
-        })} />)}
+        questions={review.questions} decide={() => show(true, 'queue')} open={id => review.select(result.data!.items.find(i => i.id === id)!)} />)}
   </section>;
 }

@@ -19,7 +19,7 @@ const emptyRows = new Map<string, InboxListRow>();
 const empty: InboxLookItem[] = [];
 const blank = (): ReviewDraft => ({ words: '', marks: [] });
 type Place = 'queue' | 'wall' | { key: string };
-const initial = () => ({ open: false, place: 'queue' as Place, later: [] as string[], drafts: new Map<string, ReviewDraft>() });
+const initial = () => ({ open: false, place: 'queue' as Place, drafts: new Map<string, ReviewDraft>() });
 
 export function useReview(coordinator: InboxCoordinator | null, chat: InboxThread, host?: ThreadSlotHost, parked = false) {
   const [enabled] = useState(reviewEnabled);
@@ -51,14 +51,12 @@ export function useReview(coordinator: InboxCoordinator | null, chat: InboxThrea
   });
   const items = result.data?.items ?? empty;
   const groups = useMemo(() => {
-    const later = new Map(session.later.map((key, i) => [key, i]));
-    const waiting = items.filter(i => i.state === 'waiting');
     return {
-      waiting: waiting.sort((a, b) => (later.get(a.key) ?? -1) - (later.get(b.key) ?? -1)),
+      waiting: items.filter(i => i.state === 'waiting'),
       finished: items.filter(i => i.state === 'finished'),
       picked: items.filter(i => i.state === 'picked'),
     };
-  }, [items, session.later]);
+  }, [items]);
   const count = questions + groups.waiting.length;
   const { place } = session;
   const chosen = typeof place === 'object' ? items.find(i => i.key === place.key && i.state !== 'sent_back' && i.state !== 'good') : undefined;
@@ -113,7 +111,6 @@ export function useReview(coordinator: InboxCoordinator | null, chat: InboxThrea
       await result.refetch();
       set(s => ({ ...s, place: 'queue' }));
     },
-    later: (key: string) => set(s => ({ ...s, place: 'queue', later: [...s.later.filter(k => k !== key), key] })),
     complete: (item: InboxLookItem) => set(s => {
       const drafts = new Map(s.drafts);
       drafts.delete(item.id);

@@ -47,18 +47,15 @@ function Tiles({ items, columns, size, open }: { items: readonly Tile[]; columns
 }
 
 /** A row is the unit the Threads panel measures. Reflow the rows when the pane or the artifact size changes. */
-export function ReviewWall({ waiting, finished, picked, open, approve, pending, place, questions = 0, decide }: {
+export function ReviewWall({ waiting, finished, picked, open, place, questions = 0, decide }: {
   waiting: readonly Tile[];
   finished: readonly Tile[];
   picked: readonly Tile[];
   open: (id: string) => void;
-  approve: (ids: string[]) => void;
-  pending: boolean;
   place?: { top: number; expanded: boolean };
   questions?: number;
   decide?: () => void;
 }) {
-  const eligible = finished.filter(item => !item.ships);
   const sizes = useArtifactSize(true);
   const grid = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -94,8 +91,5 @@ export function ReviewWall({ waiting, finished, picked, open, approve, pending, 
         </button>{expanded && tiles(picked)}</>}
       </div>
     </div>
-    {!!eligible.length && <button type="button" className="ib-review-all" disabled={pending} onClick={() => approve(eligible.map(item => item.id))}>
-      {pending ? 'Saving…' : eligible.length < finished.length ? `Mark ${eligible.length} finished as good` : eligible.length === 1 ? 'Looks good' : `All ${eligible.length} look good`}
-    </button>}
   </section>;
 }

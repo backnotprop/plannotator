@@ -926,8 +926,11 @@ test.skipIf(!hasDom)('Review switches the sent picture without losing feedback, 
   }
   await render(<Example />);
   const send = host!.querySelector<HTMLButtonElement>('.ib-look-go')!;
-  const field = host!.querySelector('textarea')!;
   expect(send.textContent).toBe('Ship it');
+  expect(host!.querySelector('textarea')).toBeNull();
+  act(() => host!.querySelector<HTMLButtonElement>('.ib-look-copy button')!.click());
+  const field = host!.querySelector('textarea')!;
+  expect(send.disabled).toBe(true);
   expect(host!.querySelector('video')!.src).toContain('/After/video?version=sent');
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Keep the margin');

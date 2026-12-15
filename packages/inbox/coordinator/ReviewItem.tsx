@@ -39,15 +39,15 @@ interface Props {
   change: (patch: Partial<ReviewDraft>) => void;
   thread: () => void;
   source?: Source;
-  later?: () => void;
   send: () => void;
   pending: boolean;
   error?: string;
 }
 
 /** Only the selected state loads full size. A mark stays with its exact sent file. */
-export function ReviewItem({ item, draft, change, thread, source, later, send, pending, error }: Props) {
+export function ReviewItem({ item, draft, change, thread, source, send, pending, error }: Props) {
   const [zoom, setZoom] = useState(false);
+  const [writing, setWriting] = useState(false);
   const [failure, setFailure] = useState('');
   const [recording, setRecording] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -64,6 +64,7 @@ export function ReviewItem({ item, draft, change, thread, source, later, send, p
   const file = picture?.file;
   const marks = draft.marks.filter(m => m.file === file?.id).map(m => m.annotation);
   const feedback = !!(draft.words.trim() || draft.marks.length);
+  const editing = writing || feedback;
   const choose = (picture: number) => {
     setFailure('');
     change({ picture });
@@ -81,6 +82,7 @@ export function ReviewItem({ item, draft, change, thread, source, later, send, p
           <div className="ib-look-status" data-waiting={item.waiting || undefined}>{item.status}</div>
           {item.words && <p className="ib-look-words" dir="auto"><strong>You{item.time && ', ' + item.time}</strong> {item.words}</p>}
           {item.summary && item.summary !== item.title && <p dir="auto">{item.summary}</p>}
+          {!editing && <button type="button" className="ib-co-btn" onClick={() => setWriting(true)}>Suggest a change</button>}
         </div>}
         {item.pictures.length > 1 && <GoalMediaSwitch labels={item.pictures.map(p => p.label)} active={index} choose={choose} />}
         {zoom && <button type="button" className="ib-iconbtn" aria-label="Close picture" autoFocus onClick={close}><Icon name="x" size={18} /></button>}
@@ -103,16 +105,16 @@ export function ReviewItem({ item, draft, change, thread, source, later, send, p
       </div>
     </div>
     {error && <p className="ib-look-error" role="alert">{error}</p>}
-    {!zoom && <div className="ib-look-foot">
-      {later && <button type="button" className="ib-co-btn" disabled={pending || recording} onClick={later}>Later</button>}
-      <div className="ib-look-field">
-        <textarea rows={1} ref={field} data-field-voice-room="" dir="auto" aria-label="Feedback" placeholder="Not like this…"
+    {!zoom && (editing || item.ships) && <div className="ib-look-foot">
+      {editing && !feedback && <button type="button" className="ib-co-btn" disabled={pending || recording} onClick={() => setWriting(false)}>Cancel</button>}
+      {editing && <div className="ib-look-field">
+        <textarea autoFocus={writing} rows={1} ref={field} data-field-voice-room="" dir="auto" aria-label="Feedback" placeholder="What would you change?"
           readOnly={pending} value={draft.words} onChange={e => change({ words: e.target.value })} />
         <FieldVoice textareaRef={field} onBusyChange={setRecording} />
-      </div>
+      </div>}
       {!!draft.marks.length && <span>{draft.marks.length} {draft.marks.length === 1 ? 'mark' : 'marks'}</span>}
-      <button type="button" className="ib-look-go" disabled={pending || recording} onClick={send}>
-        {pending ? 'Sending…' : feedback ? 'Send back' : item.ships ? 'Ship it' : 'Looks good'}
+      <button type="button" className="ib-look-go" disabled={pending || recording || (editing && !feedback)} onClick={send}>
+        {pending ? 'Sending…' : editing ? 'Send back' : 'Ship it'}
       </button>
     </div>}
   </article>;
