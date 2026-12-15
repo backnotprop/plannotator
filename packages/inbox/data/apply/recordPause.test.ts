@@ -113,3 +113,37 @@ test('a look and a forced save each get a fresh read even while earlier reads ar
     jest.useRealTimers();
   }
 });
+
+for (const [list, delay] of [['local', 80], ['linked', 60]] as const) {
+  test(`${list} arrivals keep reaching the list during a ten-second stall`, async () => {
+    jest.useFakeTimers();
+    const held = Promise.withResolvers<void>();
+    let latest = 0;
+    const seen: number[] = [];
+    const pause = createRecordPause(async () => {
+      if (!latest) return held.promise;
+      seen.push(latest);
+    }, delay);
+    try {
+      pause.ask(false);
+      jest.advanceTimersByTime(delay);
+      for (let i = 1; i <= 500; i++) {
+        latest = i;
+        pause.ask(false);
+        jest.advanceTimersByTime(20);
+        await Promise.resolve();
+        if (i === 50) expect(seen).toEqual([50]);
+      }
+      expect(seen.at(-1)).toBeGreaterThanOrEqual(497);
+      const count = seen.length;
+      held.resolve();
+      await Promise.resolve();
+      jest.advanceTimersByTime(1000);
+      expect(seen.at(-1)).toBe(500);
+      expect(seen.length).toBeLessThanOrEqual(count + 1);
+    } finally {
+      pause.stop();
+      jest.useRealTimers();
+    }
+  });
+}
