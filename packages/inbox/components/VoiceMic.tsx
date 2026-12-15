@@ -202,17 +202,17 @@ function troubleNote(trouble: VoiceTrouble, api: boolean, where: string): Note {
     case 'keyrefused':
       return { tone: 'error', text: 'OpenAI refused this API key.', settings: true };
     case 'offline':
-      return { tone: 'error', text: `Could not reach ${service}. Your clip is kept until you close this box.` };
+      return { tone: 'error', text: `Could not reach ${service}. Retry to finish this recording.` };
     case 'inboxgone':
-      return { tone: 'error', text: 'Could not reach the Inbox. Your clip is kept until you close this box.' };
+      return { tone: 'error', text: 'Could not reach the Inbox. Retry to finish this recording.' };
     case 'codexfailed':
-      return { tone: 'error', text: `Codex didn’t answer on ${where}. Your clip is kept until you close this box.` };
+      return { tone: 'error', text: `Codex didn’t answer on ${where}. Retry to finish this recording.` };
     case 'notready':
       return { tone: 'quiet', text: notReadyText(api, where), settings: true };
     case 'voiceoff':
       return { tone: 'quiet', text: `Voice is off on ${where}.`, settings: true };
     case 'failed':
-      return { tone: 'error', text: 'Couldn’t transcribe this clip. Your clip is kept until you close this box.' };
+      return { tone: 'error', text: 'Couldn’t transcribe this clip. Retry to finish this recording.' };
   }
 }
 
@@ -239,7 +239,7 @@ export function VoiceNote({ voice, glide = false }: { voice: VoiceHandle; glide?
   const api = (view.engine ?? settings?.engine) === 'api';
   const where = voiceWhere(settings);
   const warning = useSyncExternalStore(session.subscribeMeter, () => voiceWarning(view, session.meter()));
-  const problem = view.trouble ? troubleNote(view.trouble, api, where) : block ? blockNote(block, api, where) : null;
+  const problem: Note | null = view.recovered ? { tone: 'quiet', text: 'Unfinished dictation in this browser.' } : view.trouble ? troubleNote(view.trouble, api, where) : block ? blockNote(block, api, where) : null;
   const note: Note | null = !shown ? null : warning ? { tone: 'error', text: <>{problem?.text} {warning}</>, settings: problem?.settings } : problem;
   const [leaving, setLeaving] = useState<ShownNote | null>(null);
   const last = useRef<ShownNote | null>(null);

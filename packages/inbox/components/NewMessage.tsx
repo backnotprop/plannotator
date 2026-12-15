@@ -297,7 +297,7 @@ export function NewMessageComposer({
   const textRef = useRef<HTMLTextAreaElement>(null);
   const name = hostName(target.host, target.runtime);
   const phone = usePhone();
-  const voice = useVoiceSession();
+  const voice = useVoiceSession(true, undefined, undefined, `message:${thread.thread_id}:${target.session}`);
   useEffect(() => textRef.current?.focus(), []);
 
   const send = async () => {

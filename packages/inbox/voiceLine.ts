@@ -43,6 +43,6 @@ export function voiceWarning(view: VoiceView, meter: VoiceMeter): string {
   const temporary = (view.phase === 'listening' || view.phase === 'sending' || view.kept) && meter.storageFull;
   if (!paused && !temporary) return '';
   const retry = paused ? 'Transcription paused. Keep talking and retry after you stop.' : '';
-  const local = temporary ? 'Audio is only in this tab. Keep it open until the words arrive.' : '';
+  const local = temporary ? 'This browser couldn’t save the recording. Reloading this tab could lose it.' : '';
   return `${retry} ${local}`.trim();
 }

@@ -148,7 +148,7 @@ let landing = 0;
 const discards = new Map<string, number>();
 const discardsOf = (threadId: string) => discards.get(threadId) ?? 0;
 /** A linked computer's thread whose draft is not kept there (machineDrafts.ts): dictated words for its closed box wait in this page for the box. */
-const heldVoice = new Map<string, string[]>();
+const heldVoice = new Map<string, { words: string; landed?: () => void }[]>();
 /** Words the box shows for the thread that no draft holds: a save that did not land, or a remote thread's kept words. */
 const unsavedOf = (threadId: string): string | null => (isRemoteThread(threadId) ? remoteWords.get(threadId) : undefined) ?? failedWords.get(threadId) ?? null;
 /** Per thread: the `updated_at` of the draft this page last knew (the draft words kept here were typed over). */
@@ -239,7 +239,8 @@ function takeHeldVoiceWords(threadId: string): string[] {
   const words = heldVoice.get(threadId) ?? [];
   heldVoice.delete(threadId);
   if (words.length > 0) unsavedChanged();
-  return words;
+  for (const item of words) item.landed?.();
+  return words.map(item => item.words);
 }
 function replyDraftUnsaved(): boolean {
   return unsaved > 0 || landing > 0 || heldVoice.size > 0 || conflictWords.size > 0 || offerWords.size > 0 || tooLongThreads.size > 0 || refusedThreads.size > 0 || failedWords.size > 0 || remoteKept() || carriesFiles();
@@ -328,6 +329,7 @@ function replySendStarts(threadId: string): () => void {
 /** This window discarded the thread's draft: a file or words already landing there stop. */
 function replyDraftDiscarded(threadId: string): void {
   discards.set(threadId, discardsOf(threadId) + 1);
+  for (const item of heldVoice.get(threadId) ?? []) item.landed?.();
   heldVoice.delete(threadId);
 }
 
@@ -338,9 +340,9 @@ function replyDraftDiscarded(threadId: string): void {
  * discard after this starts stops it (one before it threw away other words, not these). Words that could not be saved
  * stay for the thread to offer again (lateVoice.ts).
  */
-function landWordsInReplyDraft(threadId: string, words: string, store: ReplyDraftStore = httpReplyDraftStore, canPersist: (threadId: string) => boolean = () => true): Promise<void> {
+function landWordsInReplyDraft(threadId: string, words: string, store: ReplyDraftStore = httpReplyDraftStore, canPersist: (threadId: string) => boolean = () => true, landed?: () => void): Promise<void> {
   if (!canPersist(threadId)) {
-    heldVoice.set(threadId, [...(heldVoice.get(threadId) ?? []), words]);
+    heldVoice.set(threadId, [...(heldVoice.get(threadId) ?? []), { words, landed }]);
     unsavedChanged();
     return Promise.resolve();
   }
@@ -349,14 +351,14 @@ function landWordsInReplyDraft(threadId: string, words: string, store: ReplyDraf
   const discarded = discardsOf(threadId);
   const retry = () => {
     clearLateVoiceMiss(threadId);
-    void landWordsInReplyDraft(threadId, words, store, canPersist);
+    void landWordsInReplyDraft(threadId, words, store, canPersist, landed);
   };
   return (async () => {
     for (let sends = sendsOut.get(threadId); sends?.size; sends = sendsOut.get(threadId)) await Promise.all(sends);
     for (let attempt = 0; attempt < 4; attempt += 1) {
-      if (discardsOf(threadId) !== discarded) return;
+      if (discardsOf(threadId) !== discarded) return landed?.();
       const latest = await store.read(threadId).catch(() => undefined);
-      if (discardsOf(threadId) !== discarded) return;
+      if (discardsOf(threadId) !== discarded) return landed?.();
       if (latest === undefined) break;
       const body = latest?.body ?? '';
       try {
@@ -365,12 +367,13 @@ function landWordsInReplyDraft(threadId: string, words: string, store: ReplyDraf
           { body: `${body}${spaced(body.at(-1), undefined, words)}`, base: latest?.updated_at ?? null, baseBody: latest?.body ?? null, files: NO_FILE_OPS },
           { keepalive: false },
         );
+        landed?.();
         return;
       } catch (cause) {
         if (codeOf(cause) !== 'draft_conflict') break;
       }
     }
-    noteLateVoiceMiss(threadId, retry);
+    noteLateVoiceMiss(threadId, retry, landed);
   })().finally(() => {
     landing -= 1;
     unsavedChanged();

@@ -7,6 +7,7 @@ import { useCallback, useSyncExternalStore } from 'react';
 
 export interface LateVoiceMiss {
   retry: (() => void) | null;
+  discard?: () => void;
 }
 
 export const LATE_VOICE_MISSED = 'Dictation failed, so those words are not in the reply.';
@@ -18,8 +19,8 @@ const subscribe = (listener: () => void) => {
   return () => listeners.delete(listener);
 };
 
-export function noteLateVoiceMiss(threadId: string, retry: (() => void) | null): void {
-  misses.set(threadId, { retry });
+export function noteLateVoiceMiss(threadId: string, retry: (() => void) | null, discard?: () => void): void {
+  misses.set(threadId, { retry, discard });
   for (const listener of listeners) listener();
 }
 
