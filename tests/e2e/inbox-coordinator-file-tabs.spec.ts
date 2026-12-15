@@ -13,12 +13,13 @@ import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 import { expect, test, type Browser, type Page } from './inbox-test';
+import { coordinatorTyping } from './coordinator-typing';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
 const shots = resolve(process.env.PLANNOTATOR_COORDINATOR_FILE_TABS_SHOTS ?? join(resolve(process.env.PLANNOTATOR_E2E_PROOF_DIR ?? join(repo, '.local/proof')), 'coordinator-file-tabs'));
 const PI = 'ses-pi-coord';
-let port = 0, token = '', url = '', folder = '', chat = '', worker = '';
+let port = 0, token = '', url = '', folder = '', chat = '', worker = '', other = '';
 const stops: (() => void)[] = [];
 
 async function tool(args: Record<string, unknown>): Promise<{ thread_id: string; message_id: string }> {
@@ -90,6 +91,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   await page.close();
   for (const thread of [w1.thread_id, w2.thread_id]) expect((await coordinator({ verb: 'adopt', thread })).json?.state).toBe('adopted');
   worker = w1.thread_id;
+  other = w2.thread_id;
   writeFileSync(join(folder, 'design', 'editor.webm'), readFileSync(join(repo, 'packages/review-editor/assets/edit-mode-demo.webm')));
   writeFileSync(join(folder, 'design', 'layout.ts'), 'export const columns = 3;');
   writeFileSync(join(folder, 'design', 'outline.md'), '# Release week\n\nOne headline and three cards.');
@@ -762,6 +764,20 @@ test('opening and closing a file beside a coordinator draft keeps the reply box 
       expect(frames.length).toBeGreaterThan(1);
       for (const [i, frame] of frames.entries()) expect(frame, `${action} frame ${i}`).toEqual(initial);
     }
+  } finally {
+    await page.close();
+  }
+});
+
+test('agent opens keep typing in chat, Search and a worker including remembered tabs', async ({ browser }) => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  const path = join(folder, 'typing.md');
+  writeFileSync(path, 'A file by path');
+  try {
+    await coordinatorTyping(page, url, chat, worker, other, path, async what => {
+      const result = await coordinator({ verb: 'open', ...what });
+      expect(result.json?.at, result.error).toBeTruthy();
+    });
   } finally {
     await page.close();
   }
