@@ -376,7 +376,6 @@ describe("install.sh", () => {
       'mv -f "$staged_file" "$INSTALL_DIR/plannotator"',
     );
     const minimalExit = script.indexOf('if [ "$minimal" -eq 1 ]; then');
-    const agentTerminal = script.indexOf("install_agent_terminal_runtime\n");
     const callFlow = script.indexOf("install_call_flow_runtime\n");
     const codexBlock = script.indexOf(
       "# --- Codex CLI / Desktop app support",
@@ -388,7 +387,6 @@ describe("install.sh", () => {
     expect(binaryInstalled).toBeGreaterThan(0);
     expect(minimalExit).toBeGreaterThan(binaryInstalled);
     // Everything the reporter called "trash" runs strictly after the exit gate.
-    expect(agentTerminal).toBeGreaterThan(minimalExit);
     expect(callFlow).toBeGreaterThan(minimalExit);
     expect(codexBlock).toBeGreaterThan(minimalExit);
     expect(skillsCheckout).toBeGreaterThan(minimalExit);
@@ -741,7 +739,7 @@ describe("install.ps1", () => {
     const resolvedEnd = "if ($NoMinimal) { $minimalResolved = $false }";
     const headEnd = script.indexOf(resolvedEnd);
     const flagsStart = script.indexOf("function Write-InstallFlags {");
-    const flagsEnd = script.indexOf("function Install-AgentTerminalRuntime");
+    const flagsEnd = script.indexOf("function Install-CallFlowRuntime");
     expect(headEnd).toBeGreaterThan(0);
     expect(flagsEnd).toBeGreaterThan(flagsStart);
 
@@ -1750,25 +1748,6 @@ describe("install shared behavior", () => {
     expect(cmdScript).toContain("predates");
   });
 
-  test("all installers install agent terminal runtime as a non-fatal optional dependency", () => {
-    const cmdScript = readScript("install.cmd");
-
-    expect(sh).toContain("install_agent_terminal_runtime");
-    expect(sh).toContain('"$INSTALL_DIR/plannotator" install-runtime agent-terminal');
-    expect(sh).toContain("Skipping agent terminal runtime install");
-    expect(sh).toContain("PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL=1");
-
-    expect(ps).toContain("function Install-AgentTerminalRuntime");
-    expect(ps).toContain("& $plannotatorPath install-runtime agent-terminal");
-    expect(ps).toContain("Skipping agent terminal runtime install");
-    expect(ps).toContain("PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL");
-
-    expect(cmdScript).toContain("call :InstallAgentTerminalRuntime");
-    expect(cmdScript).toContain('"!INSTALL_PATH!" install-runtime agent-terminal');
-    expect(cmdScript).toContain("Skipping agent terminal runtime install");
-    expect(cmdScript).toContain("PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL");
-  });
-
   test("the CallDiff runtime is strictly opt-in: default sequence never installs it", () => {
     const cmdScript = readScript("install.cmd");
 
@@ -2453,7 +2432,6 @@ function runInstallSh(
         STUB_CHECKSUM: sandbox.binaryChecksum ?? FAKE_BINARY_SHA256,
         STUB_BINARY_SOURCE: sandbox.binarySource ?? "",
         STUB_ATT_JSON: ATTESTATION_FIXTURE,
-        PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL: "1",
         // Tests never show a real notification: the alert tests turn it back
         // on with a fake notifier first on PATH.
         PLANNOTATOR_INSTALL_NOTIFY: "0",
@@ -2468,6 +2446,26 @@ function runInstallSh(
     out: r.stdout.toString() + r.stderr.toString(),
   };
 }
+
+describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
+  "install.sh legacy runtime cleanup",
+  () => {
+    test("obsolete flags succeed without being saved, and vendor links are left alone", () => {
+      const sandbox = setupInstallSandbox({ gh: "pass-all" });
+      const data = join(sandbox.home, "data");
+      const target = join(sandbox.home, "elsewhere");
+      mkdirSync(data);
+      mkdirSync(join(target, "agent-terminal"), { recursive: true });
+      symlinkSync(target, join(data, "vendor"));
+      const result = runInstallSh(sandbox, ["--version", "v99.9.9", "--skip-agent-terminal", "--skip-agent-terminal-install", "--minimal"], {
+        PLANNOTATOR_DATA_DIR: data,
+      });
+      expect(result.code).toBe(0);
+      expect(JSON.parse(readFileSync(join(data, "install-flags.json"), "utf8")).flags).toEqual(["minimal"]);
+      expect(existsSync(join(target, "agent-terminal"))).toBe(true);
+    });
+  },
+);
 
 describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
   "install.sh latest version without the GitHub API (#1994)",

@@ -1,5 +1,6 @@
 /** The coordinator chat as a message feed (approval "coordinator-chat-feed"). FEED_SHOTS=<dir> also writes pictures. */
 import { expect, test, devices, type Locator, type Page } from './inbox-test';
+import { backThroughWall, backToCoordinator } from './coordinator-back';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -373,6 +374,10 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   };
   await recapIn(page, 'desktop', false);
   await recapIn(phone, 'phone', true);
+  await backToCoordinator(page);
+  await backToCoordinator(page, seeded.thread_id);
+  await backToCoordinator(phone);
+  await backThroughWall(page, seeded.thread_id);
   expect(errors).toEqual([]);
   fake.stopAll();
   await phoneCtx.close();
