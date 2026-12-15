@@ -290,8 +290,8 @@ test.skipIf(!hasDom)('a shared opening gives way to the differing words on local
   const draw = () => mount(<Sidebar {...sidebarProps({ machines: three() })} />);
   draw();
   const name = (id: string) => surface()!.querySelector(`[data-sidebar-agent="${id}"] .ib-name`)!;
-  expect(name('ses_local').textContent).toBe(local.label);
-  expect(name('ses_linked').textContent).toBe(linked.label);
+  expect(name('ses_local').textContent).toBe(shared + 'settings');
+  expect(name('ses_linked').textContent).toBe(shared + 'reports');
   expect(name('ses_other').querySelector('[data-name-detail]')).toBeNull();
   expect(name('ses_local').querySelector('[data-name-detail]')?.textContent?.trim()).toBe('settings');
   expect(name('ses_linked').querySelector('[data-name-detail]')?.textContent?.trim()).toBe('reports');
