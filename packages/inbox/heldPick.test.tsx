@@ -446,7 +446,8 @@ test.skipIf(!hasDom)('back in a linked computer\'s thread while it still answers
   const el = await closeAndOpen([entry]);
   await act(async () => ([...el.querySelectorAll('section.ib-pane .ib-pfoot button')].find((b) => b.textContent?.trim() === 'Reply') as HTMLButtonElement | undefined)?.click());
   await settle();
-  const field = el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea');
-  expect(field === null || field.readOnly).toBe(true);
+  // The box is for the next reply (one can be written while another goes): never the words on their way, which show once above it.
+  expect(el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')?.value ?? '').toBe('');
+  expect([...el.querySelectorAll('article[data-sending]')].map((sent) => sent.textContent?.split(words).length)).toEqual([2]);
   expect(replies).toBe(1);
 });
