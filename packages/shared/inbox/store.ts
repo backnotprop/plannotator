@@ -2823,8 +2823,9 @@ export class InboxStore {
       // The person's reply is a look; the Inbox's own notes (Mark read's
       // set-aside note, a late Undo's reopened note) are not.
       // An action item's report (written by the Inbox after the Undo window) is not a look either, nor a routine's
-      // run divider (written on the routine's clock: an earlier run's result the person has not opened stays new).
-      if (message.author.kind === "person" && !isInboxNote(message) && !isInboxActionReport(message) && !isInboxRunDivider(message) && !isInboxCoordinatorReply(message)) lastPersonSeq = seqOf(message);
+      // run divider (written on the routine's clock: an earlier run's result the person has not opened stays new),
+      // nor what a page sent (a page never answers for the person).
+      if (message.author.kind === "person" && !message.page_actions && !isInboxNote(message) && !isInboxActionReport(message) && !isInboxRunDivider(message) && !isInboxCoordinatorReply(message)) lastPersonSeq = seqOf(message);
       if (message.author.kind === "agent") lastAgentAt = message.created_at;
       if (waitingSince === null || (askingStates && message.author.kind === "agent")) {
         const questions = this.questionsOf(message.id);
@@ -4234,7 +4235,7 @@ export class InboxStore {
     const latest = [...members].reverse().find((m) => m.author.kind === "agent");
     if (latest?.id !== message.id) return false;
     const after = members.slice(members.findIndex((m) => m.id === message.id) + 1);
-    return !after.some((m) => m.author.kind === "person" && !isInboxNote(m));
+    return !after.some((m) => m.author.kind === "person" && !m.page_actions && !isInboxNote(m));
   }
 
   /** A question or action item of an agent's in the thread is open or picked: it waits on the person. */
@@ -4309,14 +4310,14 @@ export class InboxStore {
    * Why a 👍 can no longer go to the agent when its Undo window ends
    * (`ackMessage`'s rules, again): the agent wrote again after the message
    * (the 👍 would read as the answer to the newer one), or the person wrote
-   * back after it (their reply is the answer). The Inbox's own notes do not
-   * count. Null when it can go.
+   * back after it (their reply is the answer). The Inbox's own notes and what
+   * a page sent do not count. Null when it can go.
    */
   private ackNotSentReason(message: InboxMessage): "replied" | "wrote_again" | null {
     const members = this.threadMessages(message.thread_id);
     const after = members.slice(members.findIndex((m) => m.id === message.id) + 1);
     if (after.some((m) => m.author.kind === "agent")) return "wrote_again";
-    if (after.some((m) => m.author.kind === "person" && !isInboxNote(m))) return "replied";
+    if (after.some((m) => m.author.kind === "person" && !m.page_actions && !isInboxNote(m))) return "replied";
     return null;
   }
 
