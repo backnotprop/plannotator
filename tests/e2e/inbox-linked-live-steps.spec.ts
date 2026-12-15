@@ -139,7 +139,7 @@ async function startPi(browser: Browser, m: Machine): Promise<void> {
   await d.locator('[data-compose-send]').click();
   m.thread = (await answer()).thread_id;
   await p.goto(`${m.url}#thread=${m.thread}`);
-  await expect(p.locator('.ib-work-current')).toContainText('Ran bun test berths', { timeout: 30_000 });
+  await expect(p.locator('.ib-work-current')).toHaveText('Running the tests', { timeout: 30_000 });
   await p.context().close();
 }
 
