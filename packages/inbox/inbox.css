@@ -14112,5 +14112,5 @@ html[data-desktop] .ib-brand .ib-brand-desk {
 dialog.ib-cp[data-phone] .ib-cp-welcome { flex: 1 1 auto; padding: 10px 18px 14px; border: 0; }
 .ib-co-fold { display: block; flex: none; padding: 10px 16px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); text-align: left; min-height: 44px; }
 .ib-co-fold:hover { color: var(--foreground); }
-.ib-co-pagemain:has(> .ib-wc) > :not(.ib-wc) { display: none; }
+.pn-inbox .ib-co-pagemain > .ib-wc ~ * { display: none; }
 .ib-co-pagemain > [data-welcome-open] { align-self: flex-start; }
