@@ -19,6 +19,10 @@ import { landingTop } from './threadPlace';
 /** After a press in the thread, how long what it opens may take to draw before the view is looked at again. */
 export const PRESS_SETTLE_MS = 400;
 
+/** How long after a wheel, a finger or a scroll key a scroll is still the person's (a flick runs on after the finger). */
+const HAND_MS = 1500;
+const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']);
+
 export interface EndFollow {
   /** The person sent: to the end, and stay there. */
   start(): void;
@@ -50,6 +54,10 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
   let heldAtFirst = false;
   /** Where the view was last known to be: a scroll event that finds it elsewhere is the person's, or a jump's. */
   let last = body.scrollTop;
+  /** The end when the view was last looked at. One that differs means the layout changed, and may have moved the view. */
+  let lastEnd = -1;
+  /** When the person last scrolled by hand (a wheel, a finger, a scroll key). */
+  let handAt = -Infinity;
 
   const end = () => Math.max(0, body.scrollHeight - body.clientHeight);
 
@@ -61,6 +69,7 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
     const want = Math.min(to, top);
     if (Math.abs(body.scrollTop - want) > 0.5) body.scrollTop = want;
     last = body.scrollTop;
+    lastEnd = to;
   };
 
   const start = () => {
@@ -80,11 +89,16 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
 
   const onScroll = () => {
     const was = last;
+    const to = end();
+    const changed = to !== lastEnd;
     last = body.scrollTop;
+    lastEnd = to;
     if (Math.abs(last - was) <= 1) return;
-    const short = end() - last;
+    // The layout changed with it: the browser moved the view (WebKit and a shorter thread both do), not the person,
+    // unless their hand is on it. A dragged scrollbar is no such hand, but it changes no layout.
+    if (on && changed && performance.now() - handAt > HAND_MS) return settle();
+    const short = to - last;
     if (last < was) {
-      // The content got shorter under a view at its end, and the browser moved the view up to the new end.
       if (short <= 1) return;
       stop();
       away = true;
@@ -120,7 +134,11 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
     press();
     release();
   };
+  const hand = () => {
+    handAt = performance.now();
+  };
   const onKey = (event: KeyboardEvent) => {
+    if (SCROLL_KEYS.has(event.key)) hand();
     if (event.key === 'Enter' || event.key === ' ') pressed();
   };
 
@@ -139,6 +157,8 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
   body.addEventListener('scroll', onScroll, { passive: true });
   body.addEventListener('pointerdown', press, { capture: true, passive: true });
   body.addEventListener('keydown', onKey, true);
+  body.addEventListener('wheel', hand, { passive: true });
+  body.addEventListener('touchmove', hand, { passive: true });
   window.addEventListener('pointerup', release, true);
   window.addEventListener('pointercancel', release, true);
 
@@ -165,6 +185,8 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
       body.removeEventListener('scroll', onScroll);
       body.removeEventListener('pointerdown', press, true);
       body.removeEventListener('keydown', onKey, true);
+      body.removeEventListener('wheel', hand);
+      body.removeEventListener('touchmove', hand);
       window.removeEventListener('pointerup', release, true);
       window.removeEventListener('pointercancel', release, true);
     },

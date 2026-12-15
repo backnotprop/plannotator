@@ -65,6 +65,12 @@ function thread(scrollHeight: number, clientHeight: number, at: number) {
       resized.forEach((callback) => callback());
       scrolled();
     },
+    /** The browser moves the view while the content grows, and its scroll event comes before any observer. */
+    shift(by: number, grown: number) {
+      body.scrollHeight += grown;
+      body.scrollTop = top + by;
+      scrolled();
+    },
     scroll(by: number) {
       body.scrollTop = top + by;
       scrolled();
@@ -96,6 +102,13 @@ test('a scroll up lets go, also before the Send lands; a scroll back to the end,
   expect(t.at()).toBe(t.end());
   t.scroll(-500);
   t.follow.start();
+  expect(t.at()).toBe(t.end());
+});
+
+test('the browser moving the view up as the thread changes size, and growing before it says so, is not the person', () => {
+  const t = thread(3000, 600, 800);
+  t.follow.start();
+  t.shift(-120, 20);
   expect(t.at()).toBe(t.end());
 });
 
