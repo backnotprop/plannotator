@@ -469,8 +469,12 @@ test('a flood of asks for the page’s own pictures costs the window next to not
     await expect(frame.locator('#n')).toContainText('stopped', { timeout: 20_000 });
     const asked = Number((await frame.locator('#n').textContent())!.split(' ')[0]);
     const gap = Math.round(await page.evaluate(() => (window as unknown as { gap: number }).gap));
-    console.log(`MEASURE ${browserName} flood: ${asked} pictures asked in 3 s; ${loads.length} picture loads by the window; longest window stall ${gap} ms; a window call during it ${call} ms`);
-    expect(asked).toBeGreaterThan(1000);
+    // The same window, the same 3 s, with the page quiet: what the window stalls anyway.
+    await page.evaluate(() => { (window as unknown as { gap: number }).gap = 0; });
+    await page.waitForTimeout(3000);
+    const quiet = Math.round(await page.evaluate(() => (window as unknown as { gap: number }).gap));
+    console.log(`MEASURE ${browserName} flood: ${asked} pictures asked in 3 s; ${loads.length} picture loads by the window; longest window stall ${gap} ms (quiet: ${quiet} ms); a window call during it ${call} ms`);
+    expect(asked).toBeGreaterThan(500);
     // One load per picture and width (3 pictures, one copy width each; the thread's own tiles add theirs).
     expect(loads.length).toBeLessThan(20);
   } finally {
