@@ -94,11 +94,11 @@ export function FilePeek(props: {
   onClose: (reason: 'key' | 'outside') => void;
   onGo: (index: number) => void;
   /**
-   * What ‹ Previous and Next › step through when it is not `steps` (a
-   * question's picture choices, the sheet still listing every file), and
+   * What ‹ Previous and Next › step through when it is not `steps` (one
+   * message or question, the sheet still listing every file), and
    * what they call each one. Absent: `steps`, files.
    */
-  within?: { steps: readonly AttachmentStep[]; index: number; noun: 'option' };
+  within?: { steps: readonly AttachmentStep[]; index: number; noun: 'file' | 'option' };
   /**
    * A phone's sheet: ‹ Previous and Next › above the files (the owner's answer
    * for files a swipe cannot step; shown for every file, so the sheet is the
@@ -237,7 +237,19 @@ export function AttachmentStepper(props: AttachmentStepperProps) {
   };
 
   const listed = props.peek ?? { steps, index, onGo: props.onGo };
-  const peek = menuOpen && <FilePeek onStep={props.menuTrigger ? (dir) => props.onStep(dir, 'button') : undefined} id={peekId} steps={listed.steps} index={listed.index} phone={false} annotationCounts={props.annotationCounts} onClose={close} onGo={listed.onGo} />;
+  const peek = menuOpen && (
+    <FilePeek
+      id={peekId}
+      steps={listed.steps}
+      index={listed.index}
+      within={{ steps, index, noun }}
+      phone={false}
+      annotationCounts={props.annotationCounts}
+      onClose={close}
+      onGo={listed.onGo}
+      onStep={props.menuTrigger ? (dir) => props.onStep(dir, 'button') : undefined}
+    />
+  );
 
   const endNote = (
     <span className={`ib-endnote${props.endNote ? ' ib-on' : ''}`} aria-hidden="true" data-step-end-note="">

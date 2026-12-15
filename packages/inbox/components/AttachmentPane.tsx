@@ -2951,7 +2951,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                 id={fullViewPeekId}
                 steps={allSteps}
                 index={allIndex}
-                within={optionSet ? { steps, index, noun: 'option' } : undefined}
+                within={{ steps, index, noun: optionSet ? 'option' : 'file' }}
                 phone
                 annotationCounts={annotationCounts}
                 onClose={() => {

@@ -510,8 +510,11 @@ test("a phone: no button rests on a picture; every file tile's ⋯ rests at 44 p
     await preview(phone, REF_A).tap();
     const bar = await viewerReuse(phone);
     await expect(bar).toBeVisible();
-    const box = (await bar.boundingBox())!;
-    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+    // More scales in from 95%. Measure the settled touch target.
+    await expect.poll(async () => {
+      const box = await bar.boundingBox();
+      return box ? Math.min(box.width, box.height) : 0;
+    }).toBeGreaterThanOrEqual(44);
     await bar.tap();
     await expectAdded(phone);
     await expect(phone.locator(`[data-fcomp-mode-on="reply"] [data-compose-file-name="${REF_A}"]`)).toBeVisible();

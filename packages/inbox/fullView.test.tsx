@@ -138,6 +138,7 @@ function Pane({
   locked = false,
   records: initialRecords = [RECORD],
   steps = STEPS,
+  allSteps = steps,
   version = 'current',
   replyLeaves = false,
 }: {
@@ -149,6 +150,7 @@ function Pane({
   locked?: boolean;
   records?: InboxAnnotationRecord[];
   steps?: AttachmentStep[];
+  allSteps?: AttachmentStep[];
   version?: 'current' | 'sent';
   /** Write the reply leaves full screen, as the thread does. */
   replyLeaves?: boolean;
@@ -158,7 +160,7 @@ function Pane({
   const [records, setRecords] = useState(initialRecords);
   harness.setRecords = setRecords;
   const noop = () => {};
-  const all = steps.map((s) => s.attachment);
+  const all = allSteps.map((s) => s.attachment);
   return (
     <AttachmentPane
       attachment={open}
@@ -191,6 +193,7 @@ function Pane({
         },
       }}
       steps={steps}
+      allSteps={allSteps}
       phone={phone}
       onStep={(id) => setOpen(all.find((a) => a.id === id)!)}
     />
@@ -255,13 +258,13 @@ const controls = () =>
     b.hasAttribute('data-full-view-exit') ? `leave:${b.getAttribute('data-full-view-exit')}` : b.hasAttribute('data-full-view-pen') ? 'pen' : b.hasAttribute('data-full-view-comments') ? 'count' : b.hasAttribute('data-full-view-position') ? 'position' : b.hasAttribute('data-full-view-more') ? 'more' : b.hasAttribute('data-full-view-hide') ? `hide:${b.getAttribute('data-full-view-hide')}` : b.hasAttribute('data-full-view-close') ? 'close' : '?',
   );
 
-function TabFile({ phone = false }: { phone?: boolean }) {
+function TabFile({ phone = false, steps = STEPS }: { phone?: boolean; steps?: AttachmentStep[] }) {
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   return (
     <div className="ib-co-dock">
       <div ref={setSlot} className="ib-co-tools-slot" />
       <FileTools.Provider value={slot}>
-        <Pane start={page} harness={harnessOf()} startFull={false} phone={phone} />
+        <Pane start={page} harness={harnessOf()} startFull={false} phone={phone} steps={steps} allSteps={STEPS} />
       </FileTools.Provider>
     </div>
   );
@@ -297,6 +300,19 @@ test.skipIf(!hasDom)('a phone tab keeps Comments and puts file navigation in Mor
   await click(document.querySelector('[data-file-list]'));
   expect(document.querySelector('.pn-inbox-peek [role="grid"]')).not.toBeNull();
 });
+
+for (const phone of [false, true]) {
+  test.skipIf(!hasDom)(`Files lists the whole thread but steps only within the open message on ${phone ? 'phone' : 'desktop'}`, async () => {
+    stubViews();
+    await render(<TabFile phone={phone} steps={STEPS.slice(0, 2)} />);
+    await click(host!.querySelector('[data-full-view-more]'));
+    await click(document.querySelector('[data-file-list]'));
+    expect(document.querySelectorAll('[role="gridcell"]').length).toBe(3);
+    expect(document.querySelector('[data-peek-step]')!.textContent).toContain('2 of 2');
+    expect(document.querySelector('[data-peek-step-next]')!.getAttribute('aria-disabled')).toBe('true');
+    expect(document.querySelector('[data-peek-step-prev]')!.getAttribute('aria-label')).toContain(notes.name);
+  });
+}
 
 async function chooseSide() {
   await click(bar()!.querySelector('[data-full-view-more]'));

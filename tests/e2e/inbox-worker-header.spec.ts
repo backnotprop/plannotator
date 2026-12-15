@@ -261,6 +261,7 @@ for (const phone of [false, true]) {
       await menu.getByRole('menuitem', { name: /Steps/ }).click();
       await expect(page.locator('[data-steps-panel]')).toContainText('Compare icons');
       await page.keyboard.press('Escape');
+      await expect(page.locator('[data-steps-panel]')).toBeHidden();
       if (!phone) {
         await tools.locator('[data-questions-only-switch]').click();
         await expect(tools.locator('[data-questions-only-switch]')).toHaveAttribute('aria-pressed','true');
