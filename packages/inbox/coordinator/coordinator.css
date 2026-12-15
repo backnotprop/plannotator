@@ -811,6 +811,10 @@
 /* Reserve the working line from the press, including the interval between a thread read and its run: its 22px and 26px
    (`.ib-co-runfoot`), less the 8px `gap` of the message's own column, which the line at the foot does not have. */
 .pn-inbox [data-co-chat] .ib-message[data-send-tail] .ib-msg > :is(.ib-send-status, .ib-delivered) { margin-top: 14px; min-height: 26px; }
+/* "Queued · Claude Code is working; it gets this when its turn ends." shows between the reply and its run, often for a moment
+   only: wrapped, its second line hangs into the room under it, so the message above never moves. Lines with more to do or
+   read (a command, a restart, an undelivered band) keep their height. */
+.pn-inbox [data-co-chat] .ib-message[data-send-tail] .ib-msg > .ib-delivered[data-delivery="queued"]:last-child:not(.ib-undl, [data-t3-wait], [data-link-command], :has(> .ib-rw-note)) { height: 26px; }
 .pn-inbox [data-co-chat] .ib-pbody:has(.ib-co-runfoot) [data-send-tail] .ib-send-status { display: none; }
 .pn-inbox [data-co-chat] .ib-pbody:not(:has(.ib-co-runfoot)) [data-send-tail] .ib-msg:not(:has(.ib-send-status, .ib-delivered))::after { content: ''; height: 40px; }
 
