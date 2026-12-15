@@ -4,8 +4,8 @@
  *
  * - boat sleeps a machine by itself. A working one has `WORKING_S` to go, renewed by one timer for all of them, so none
  *   runs on when this computer is off; when its agent's turn ends it has `IDLE_S`. A sleeping one keeps its disk.
- * - Starts go a few at a time, in order. When boat says wait (its starts a minute, its machines at once) they all wait
- *   as long as it asks, and then go on.
+ * - Starts all go at once, in order; none waits behind another's. When boat says wait (its starts a minute, its machines
+ *   at once) they all wait as long as it asks, and then go on.
  * - Every machine that is starting is watched in one read, and nothing is read while none is.
  *
  * No machine is left that the Inbox doesn't know of: each costs the person money. A create is in the journal before it
@@ -21,7 +21,6 @@ import { BoatError, boatCall, type BoatFetch } from "./inbox-boat-machine";
 
 const WORKING_S = 2 * 60 * 60;
 const IDLE_S = 10 * 60;
-const STARTS_AT_ONCE = 8;
 const STARTING_MAX_MS = 5 * 60_000;
 /** A create without an answer has made its machine by now, or never will (boat lets its key go after 2 minutes). */
 const UNANSWERED_MAX_MS = 10 * 60_000;
@@ -62,34 +61,45 @@ export function boatFleet(
   const gone = (error: unknown) => error instanceof BoatError && error.status === 404;
   let closed = false;
 
-  // Starts: in order, a few at once, all held while boat asks to wait.
-  const queue: (() => Promise<void>)[] = [];
-  let starting = 0;
+  // Starts: all at once, none behind a number picked here. Once boat refuses one (429), all wait as long as it asks, and
+  // until nothing waits, as many go at once as boat took in the window it refused: its own limit, learned, so a wait
+  // costs a refused call or two and not one per start held. In order; one tried again goes first.
   let notBefore = 0;
+  const queue: (() => void)[] = [];
+  let out = 0;
+  let room = Number.POSITIVE_INFINITY;
+  let took = 0;
   const pump = () => {
-    while (starting < STARTS_AT_ONCE && queue.length > 0) {
-      const next = queue.shift()!;
-      starting++;
-      void next().finally(() => (starting--, pump()));
+    while (queue.length > 0 && out < room) {
+      out++;
+      queue.shift()!();
+    }
+    if (queue.length === 0 && out === 0) room = Number.POSITIVE_INFINITY;
+  };
+  const slot = (first: boolean) => new Promise<void>((go) => (first ? queue.unshift(go) : queue.push(go), pump()));
+  const inTurn = async <T>(start: () => Promise<T>): Promise<T> => {
+    for (let failures = 0, again = false; ; again = true) {
+      await slot(again);
+      try {
+        while (notBefore > now()) await wait(notBefore - now());
+        const done = await start();
+        took++;
+        return done;
+      } catch (error) {
+        if (error instanceof BoatError && error.status === 429) {
+          // The first refusal of a window learns how many boat took in it.
+          if (notBefore <= now()) (room = Math.max(1, took)), (took = 0);
+          notBefore = Math.max(notBefore, now() + (error.retryAfterMs ?? 5_000));
+        }
+        // `idempotency_in_progress`: the first send of this create is still making the machine.
+        else if ((!(error instanceof BoatError) || error.status >= 500 || error.code === "idempotency_in_progress") && ++failures < 4) await wait(failures * 1_000);
+        else throw error;
+      } finally {
+        out--;
+        pump();
+      }
     }
   };
-  const inTurn = <T>(start: () => Promise<T>): Promise<T> =>
-    new Promise((resolve, reject) => {
-      queue.push(async () => {
-        for (let failures = 0; ; ) {
-          while (notBefore > now()) await wait(notBefore - now());
-          try {
-            return resolve(await start());
-          } catch (error) {
-            if (error instanceof BoatError && error.status === 429) notBefore = Math.max(notBefore, now() + (error.retryAfterMs ?? 5_000));
-            // `idempotency_in_progress`: the first send of this create is still making the machine.
-            else if ((!(error instanceof BoatError) || error.status >= 500 || error.code === "idempotency_in_progress") && ++failures < 4) await wait(failures * 1_000);
-            else return reject(error);
-          }
-        }
-      });
-      pump();
-    });
 
   // The journal, and the one loop that settles what is owed.
   const owed = new Set<Owed>(readJournal(options.journal));
