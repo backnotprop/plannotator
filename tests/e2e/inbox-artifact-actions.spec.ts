@@ -339,6 +339,8 @@ test('a tap whose release the page already sent from is one action; a second tap
       // A row arriving under the message can move the page: measure once it sits still.
       let box = (await frame.locator(selector).boundingBox())!;
       await expect.poll(async () => { const was = box; box = (await frame.locator(selector).boundingBox())!; return box.y === was.y; }, { intervals: [150] }).toBe(true);
+      // Past Chromium's double-tap wait, so this tap is not read as the second half of the last one (no click).
+      await page.waitForTimeout(350);
       await cdp.send('Input.synthesizeTapGesture', { x: box.x + box.width / 2, y: box.y + box.height / 2, gestureSourceType: 'touch' });
     };
     const out = frame.locator('#out');
