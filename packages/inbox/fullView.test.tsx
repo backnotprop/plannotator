@@ -487,32 +487,25 @@ test.skipIf(!hasDom)('⌘⇧X with focus in the floating panel (HTML) gathers it
   expectFocusOn(handle(), 'the corner control');
 });
 
-test.skipIf(!hasDom)('the floating panel closes when the person leaves the file: full screen ends, a step to another file, the file closing', async () => {
+test.skipIf(!hasDom)('comments stay open across full screen, steps and reopening a file in the same window', async () => {
   stubViews();
+  const { FilePanels } = await import('./components/filePanel');
   const harness = harnessOf();
-  await render(<Pane start={notes} harness={harness} />);
-  const isOpen = () => pane().classList.contains('ib-drawer');
-  const openPanel = async () => {
-    await click(host!.querySelector('[data-full-view-comments]'));
-    expect(isOpen()).toBe(true);
-  };
-  // Full screen ends (Side by side), and comes back: closed.
-  await openPanel();
+  await render(<FilePanels><Pane start={notes} harness={harness} /></FilePanels>);
+  await click(host!.querySelector('[data-full-view-comments]'));
   await click(host!.querySelector('[data-full-view-exit="exit"]'));
+  expect(host!.querySelector('[data-annotations-sheet]')!.getAttribute('aria-expanded')).toBe('true');
   await click(host!.querySelector('.ib-vhead [data-full-screen-toggle]'));
-  expect(bar()).not.toBeNull();
-  expect(isOpen()).toBe(false);
-  // A step to the next file keeps full screen; the panel closes.
-  await openPanel();
+  expect(pane().classList.contains('ib-drawer')).toBe(true);
   await key(pane(), { key: ']' });
   await settle();
   expect(pane().getAttribute('data-attachment-pane')).toBe(page.id);
-  expect(bar()).not.toBeNull();
-  expect(isOpen()).toBe(false);
-  // The file closed and opened again (a new pane): closed.
-  await openPanel();
-  await rerender(<Pane start={notes} harness={harnessOf()} />);
-  expect(isOpen()).toBe(false);
+  expect(pane().classList.contains('ib-drawer')).toBe(true);
+  await act(async () => root!.render(<FilePanels><Pane key="new" start={notes} harness={harnessOf()} /></FilePanels>));
+  expect(pane().classList.contains('ib-drawer')).toBe(true);
+  await click(host!.querySelector('[data-full-view-comments]'));
+  await act(async () => root!.render(<FilePanels><Pane key="next" start={page} harness={harnessOf()} /></FilePanels>));
+  expect(pane().classList.contains('ib-drawer')).toBe(false);
 });
 
 test.skipIf(!hasDom)('⌘⇧X on an HTML file tucks and shows the toolbar; on markdown and beside the thread it does nothing; never while typing', async () => {

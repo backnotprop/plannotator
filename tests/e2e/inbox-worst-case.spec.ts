@@ -414,7 +414,7 @@ async function openFile(page: Page, thread: string, name: string): Promise<void>
 
 // 930: near the narrowest window with a file beside its thread (a 440 px thread, a 480 px file and the panes' 4 px left gutter: 924; the panes sit flush).
 for (const width of [930, 1024,1180, 1280]) {
-  test(`${width}: a file beside the thread keeps a readable column; the comments fold into a button below 1280 (rows 45 to 47, 50)`, async ({ browser }) => {
+  test(`${width}: a file beside the thread keeps a readable column; comments overlay the file only below 780 px of pane width (rows 45 to 47, 50)`, async ({ browser }) => {
     const { context, page } = await open(browser, { name: String(width), width, height: 800 });
     try {
       // A YAML file (drawn as code, row 44) beside the thread.
@@ -449,8 +449,11 @@ for (const width of [930, 1024,1180, 1280]) {
         // The file stays open: Escape went to the sheet only.
         await expect(view).toBeVisible();
       } else {
-        await expect(view.locator('[data-annotations-sheet]')).toHaveCount(0);
+        await expect(view.locator('.ib-apanel')).toBeHidden();
+        await view.locator('[data-annotations-sheet]').click();
         await expect(view.locator('.ib-apanel')).toBeVisible();
+        expect((await view.locator('.ib-docarea').boundingBox())!.width).toBeCloseTo(pane.width - 300, 0);
+        await view.locator('[data-annotations-sheet]').click();
       }
       expect(doc.width, 'the file keeps a readable column').toBeGreaterThanOrEqual(480);
       await shot(page, `fold-${width}-yaml`);

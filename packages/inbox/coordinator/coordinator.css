@@ -337,19 +337,18 @@
 
 /* A narrow dock replaces only its own chat. Keep the chat mounted with its draft and reading position. */
 .ib-co-dock {
-  flex: none; display: flex; flex-direction: column; width: var(--co-dock-w, clamp(360px, 37%, 452px));
+  flex: none; display: flex; flex-direction: column; position: relative; width: min(var(--co-dock-user-w, 480px), calc(100% - 480px));
   min-width: 0; min-height: 0; overflow: hidden; background: var(--card);
   border-inline-start: 1px solid var(--ib-hair); font-size: var(--ib-fs-13, 13px);
 }
 .ib-co-dock[data-compact] { flex: 1; width: auto; border: 0; }
 /* Beside the chat the panel has the Inbox sidebar's resize edge (CoordinatorDockEdge.tsx): the dragged width, never
    leaving the chat less than its 480 px. The edge sits on the panel's left border, its grab area inside the panel. */
-.ib-co-dock:has(> .ib-co-dockedge) { position: relative; width: min(var(--co-dock-user-w, var(--co-dock-w, 480px)), calc(100% - 480px)); }
-.ib-co-dockedge { position: absolute; top: 0; bottom: 0; left: 0; z-index: 5; display: flex; }
+.ib-co-dockedge { position: absolute; top: 0; bottom: 0; left: 0; z-index: 12; display: flex; }
 .ib-co-dockedge .ib-handle-hit { left: 0; right: -10px; }
 .ib-co-dockedge .ib-handle-track { left: 0; right: -3px; pointer-events: none; }
 .ib-co-dock[hidden], .ib-co-panel[hidden] { display: none; }
-.pn-inbox [data-co-chat]:has(~ .ib-co-dock:is([data-compact], [data-co-wide]):not([hidden])) { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
+.pn-inbox [data-co-chat][inert] { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
 .ib-co-panel { display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
 .ib-co-panel > .ib-co-side { flex: 1; width: auto; }
 .ib-co-panel .ib-co-sidehead { display: none; }
@@ -383,22 +382,10 @@
 .pn-inbox .ib-co-tabs .ib-co-wide:hover { background: var(--muted); color: var(--foreground); }
 .ib-co-dock[data-co-wide] { flex: 1; width: auto; border-inline-start: 0; }
 
-/* A file tab: the owning thread's own viewer, placed over the tabs' panels. The chat's is the dock's sibling, in
-   .ib-main or, with split view, in its .ib-panedock; the viewer's own full screen stays the window's on a wide window. */
-.pn-inbox .ib-main:has(.ib-co-dock) { position: relative; }
-.pn-inbox :is(.ib-main, .ib-panedock):has(> .ib-co-dock) { --co-dock-w: clamp(360px, 37%, 452px); }
-.pn-inbox :is(.ib-main, .ib-panedock):has(> .ib-co-dock[data-co-file]:not([data-compact])) { --co-dock-w: clamp(420px, 56%, 980px); }
-.pn-inbox :is(.ib-main, .ib-panedock):has(> .ib-co-dock[data-co-wide]) { --co-dock-w: 100%; }
-.pn-inbox :is(.ib-main, .ib-panedock):has(> .ib-co-dock[data-co-file="chat"]:not([hidden]):not([data-compact])) > .ib-view:not(.ib-full),
-.pn-inbox :is(.ib-main, .ib-panedock):has(> .ib-co-dock[data-co-file="chat"][data-compact]:not([hidden])) > .ib-view {
-  position: absolute; top: var(--co-file-top, 53px); left: var(--co-file-left, auto); width: var(--co-file-w, var(--co-dock-w)); height: var(--co-file-h, auto);
-  right: auto; bottom: auto; z-index: 2; border-radius: 0; box-shadow: none; border: 0;
-}
-.pn-inbox :is(.ib-main, .ib-panedock):has(> .ib-co-dock[data-co-file="chat"]:not([hidden])) > .ib-pane.ib-withfile { flex: 1 1 auto; width: auto; border-right: 0; }
+/* Both owners render the viewer in a tab panel. Only an explicit desktop full screen leaves it. */
 .ib-co-worker[data-co-file] { position: relative; }
 .pn-inbox .ib-co-worker[data-co-file] section.ib-pane { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
-.pn-inbox .ib-co-worker[data-co-file] .ib-view:not(.ib-full),
-.pn-inbox .ib-co-dock[data-compact] .ib-co-worker[data-co-file] .ib-view { position: absolute; inset: 0; z-index: 2; border-radius: 0; box-shadow: none; }
+.pn-inbox .ib-co-dock[data-compact] .ib-co-panel > .ib-view.ib-full { position: relative; inset: auto; }
 /* One column grid for the whole panel (the person, 2026-12-14: "Asks may have the best width, and it's the others that need
    to conform"): every row's mark starts under its heading's words, as an ask's does (`.ib-co-askrow`), and a row's
    drop-down keeps the same two columns. */

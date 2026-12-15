@@ -112,6 +112,7 @@ import { copyMarkdown, threadCopyCount, threadMarkdown } from './copyMarkdown';
 import { shellLine, type ConnectContext } from './harnesses';
 import { Sidebar } from './components/Sidebar';
 import { ActivityChart } from './components/ActivityChart';
+import { FilePanels } from './components/filePanel';
 import { AccountsProvider } from './useAccounts';
 import { OverviewProvider, useOverview } from './useOverview';
 import { InitiativeTagsContext, LiveInitiativesContext, type InitiativeTags } from './hashtags';
@@ -6091,11 +6092,10 @@ export function InboxApp() {
       <ThemeProvider defaultTheme="system">
         <WarmCodeHighlight />
         <WarmWindowParts preloadPages={preloadPages} />
-        {/* Every tooltip in the window (Tip): 150 ms to open, and the next one at once within 400 ms. */}
         <TooltipProvider delayDuration={TIP_DELAY_MS} skipDelayDuration={TOOLTIP_SKIP_DELAY_MS} disableHoverableContent>
           <AccountsProvider>
             <OverviewProvider>
-              <Inbox />
+              <FilePanels><Inbox /></FilePanels>
             </OverviewProvider>
           </AccountsProvider>
         </TooltipProvider>

@@ -357,25 +357,23 @@ test('putting the top bar or the reply card away takes the panel with them; the 
   await context.close();
 });
 
-test('the panel closes on its own when full screen ends or another file opens', async ({ browser }) => {
+test('the open comments panel follows a step, Side by side and Full screen', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await open(context, world.two, 'pricing.html');
   await count(page).click();
   await expect(panel(page)).toBeVisible();
-  // Another file of the thread (`]`, from the window): full screen stays, the panel goes.
+  // Another file of the thread (`]`, from the window): full screen stays, the panel stays.
   await pane(page).focus();
   await page.keyboard.press(']');
   await expect(pane(page)).toHaveAttribute('data-attachment-pane', world.two.files['checkout.png']!);
   await expect(pane(page)).toHaveAttribute('data-full-view', '');
-  await expect(panel(page)).toBeHidden();
-  // Full screen ends (Side by side), and starts again: the panel stays closed.
-  await count(page).click();
   await expect(panel(page)).toBeVisible();
   await page.locator('[data-full-view-exit="exit"]').click();
   await expect(pane(page)).not.toHaveAttribute('data-full-view', '');
+  await expect(panel(page)).toBeVisible();
   await pane(page).locator('.ib-vhead [data-full-screen-toggle]').click();
   await expect(pane(page)).toHaveAttribute('data-full-view', '');
-  await expect(panel(page)).toBeHidden();
+  await expect(panel(page)).toBeVisible();
   await context.close();
 });
 

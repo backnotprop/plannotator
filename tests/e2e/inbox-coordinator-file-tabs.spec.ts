@@ -90,6 +90,10 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   await page.close();
   for (const thread of [w1.thread_id, w2.thread_id]) expect((await coordinator({ verb: 'adopt', thread })).json?.state).toBe('adopted');
   worker = w1.thread_id;
+  writeFileSync(join(folder, 'design', 'editor.webm'), readFileSync(join(repo, 'packages/review-editor/assets/edit-mode-demo.webm')));
+  writeFileSync(join(folder, 'design', 'layout.ts'), 'export const columns = 3;');
+  writeFileSync(join(folder, 'design', 'outline.md'), '# Release week\n\nOne headline and three cards.');
+  await tool({ reply_to: chat, body: 'The editor, its layout and the outline.', agent_host: 'pi', agent_session: PI, attachments: ['design/editor.webm', 'design/layout.ts', 'design/outline.md'] });
   await tool({ reply_to: chat, body: 'You asked what the new landing page looks like. Here it is, and the page itself if you want to click around.', agent_host: 'pi', agent_session: PI, attachments: ['design/landing.png', 'design/landing.html'] });
   writeFileSync(join(folder, 'design', 'notes.md'), '# Landing page\n\n- The hero is shorter.\n- Three cards under it.\n');
   await tool({ reply_to: worker, body: 'My notes on the new hero.', agent_host: 'pi', agent_session: 'ses-pi-landing', attachments: ['design/notes.md'] });
@@ -109,7 +113,7 @@ const fileTab = (page: Page, owner: string) => page.locator(`.ib-co-tabs [role="
 const threadTab = (page: Page, key: string) => page.locator(`.ib-co-tabs [role="tab"][data-key="${key}"]`);
 /** A tab's ×: Spaces keeps it out of the accessibility tree (Delete closes the focused tab), so by its place. */
 const closeOf = (tab: ReturnType<typeof threadTab>) => tab.locator('xpath=ancestor::*[contains(@class, "pn-space-tab")][1]').locator('.pn-space-tab-close');
-const viewer = (page: Page) => page.locator('.ib-main > .ib-view');
+const viewer = (page: Page) => dock(page).locator('.ib-co-panel:not([hidden]) > .ib-view');
 const route = (page: Page) => decodeURIComponent(new URL(page.url()).hash);
 
 /** Light, then dark: the same screen in both themes. */
@@ -150,9 +154,10 @@ test('the chat\'s picture opens as a tab beside Threads; another tab keeps it, i
     // The chat and the tabs fill the row between them: no strip left empty at the window's edge.
     const row = (await page.locator('.ib-main').boundingBox())!;
     expect(row.x + row.width - (dockBox.x + dockBox.width)).toBeLessThanOrEqual(16);
-    // The tabs take about half the room while a file is in front (as Spaces' split view); the chat stays readable.
+    // The same edge and split as Threads, even when a file is in front.
     const beside = (await chatPane(page).boundingBox())!.width;
-    expect(beside).toBeGreaterThanOrEqual(Math.min(chatWidth, 400));
+    expect(beside).toBe(chatWidth);
+    await expect(dock(page).getByRole('separator')).toBeVisible();
     await shots2(page, '1-chat-picture-tab');
 
     // Full screen (as in Spaces): the tabs over the chat; ‹ Chat brings the chat back as it was.
@@ -312,12 +317,86 @@ test('with Open to the side on, the chat\'s file is still drawn in its tab', asy
   }
 });
 
+test('one edge resizes over an iframe and holds across files, Threads, a worker and reload', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1680, height: 920 }, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  const width = async () => Math.round((await dock(page).boundingBox())!.width);
+  const edge = dock(page).getByRole('separator', { name: 'Threads width' });
+  const file = viewer(page);
+  const comments = file.locator('[data-annotations-sheet]');
+  const panel = file.locator('.ib-apanel');
+  const open = async (name: string, content: string) => {
+    await chatPane(page).locator(`[data-attachment-name="${name}"]`).first().click();
+    await expect(file.locator(content).first()).toBeVisible();
+    await expect(edge).toBeVisible();
+  };
+  try {
+    await page.goto(`${url}#thread=${chat}`);
+    await open('landing.html', 'iframe');
+    const box = (await dock(page).boundingBox())!;
+    // One jump right into the iframe, then release over it before another move.
+    await page.mouse.move(box.x + 3, box.y + 350);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 180, box.y + 350);
+    await page.mouse.up();
+    await expect.poll(width).toBe(360);
+    await expect(edge).toHaveAttribute('aria-valuenow', '360');
+    await expect(panel).toBeHidden();
+    await file.getByRole('button', { name: /^More:/ }).click();
+    await expect(page.getByRole('menuitem', { name: /Download/ }).first()).toBeVisible();
+    await page.keyboard.press('Escape');
+    for (const [name, content] of [['landing.html', 'iframe'], ['landing.png', '.ib-imgstage img'], ['editor.webm', 'video'], ['layout.ts', '[data-code-view]'], ['outline.md', '.ib-docscroll']] as const) {
+      if (name !== 'landing.html') await open(name, content);
+      expect(await width()).toBe(360);
+      await expect(panel).toBeHidden();
+      await expect.poll(() => file.evaluate((root) => {
+        const rect = root.getBoundingClientRect();
+        const parts = root.querySelectorAll('.ib-vhead, .ib-vfoot, .ib-imgbar, .ib-ccard, .ib-docscroll, .ib-toolstrip, .ib-codehint, .ib-video, iframe');
+        return [...parts].filter((part) => {
+          const b = part.getBoundingClientRect();
+          return b.width && (b.left < rect.left - 1 || b.right > rect.right + 1 || part.scrollWidth > part.clientWidth + 1);
+        }).map((el) => el.className);
+      })).toEqual([]);
+      await dock(page).screenshot({ path: join(shots, `360-${name}.png`) });
+    }
+    await comments.click();
+    await expect(panel).toBeVisible();
+    expect((await file.locator('.ib-docarea').boundingBox())!.width).toBeGreaterThan(350);
+    await edge.press('End');
+    const wide = await width();
+    expect(wide).toBeGreaterThan(780);
+    await expect(panel).toBeVisible();
+    await expect.poll(async () => Math.round((await file.locator('.ib-docarea').boundingBox())!.width)).toBe(wide - 301);
+    await threadTab(page, 'threads').click();
+    expect(await width()).toBe(wide);
+    await dock(page).locator(`[data-co-row="${worker}"]`).click();
+    await dock(page).locator(`[data-co-peek="${worker}"] .ib-co-open-thread`).click();
+    expect(await width()).toBe(wide);
+    await dock(page).locator('[data-attachment-name="notes.md"]').first().click();
+    await expect(panel).toBeVisible();
+    expect(await width()).toBe(wide);
+    await edge.press('Home');
+    await expect.poll(width).toBe(360);
+    await closeOf(fileTab(page, worker)).click();
+    await expect(threadTab(page, worker)).toHaveAttribute('aria-selected', 'true');
+    expect(await width()).toBe(360);
+    await fileTab(page, 'chat').click();
+    await expect(panel).toBeVisible();
+    await page.reload();
+    await expect(file).toBeVisible();
+    await expect(comments).toHaveAttribute('aria-expanded', 'false');
+    expect(await width()).toBe(360);
+  } finally {
+    await context.close();
+  }
+});
+
 // Last: an `opened` stays fresh for two minutes, and a window loaded in that time opens it again.
 test('the coordinator opens a picture by its path: on a computer its tab opens at once', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, reducedMotion: 'reduce' });
   const page = await context.newPage();
   try {
-    // Open to the side back off (the test before turned it on): the chat's viewer is then `.ib-main > .ib-view`.
+    // Open to the side back off (the test before turned it on).
     await page.goto(`${url}#settings/appearance`);
     const toggle = page.locator('[data-settings-split-view] button[role="switch"]');
     if ((await toggle.getAttribute('aria-checked')) === 'true') await toggle.click();
