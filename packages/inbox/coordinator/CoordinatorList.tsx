@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { InboxCoordinator, InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
-import { HostMark, Icon } from '../icons';
+import { agentAppWords, AgentPlaceName, agentPlaceWords, PlacedHostMark } from '../agents/AgentPlace';
+import { Icon } from '../icons';
 import { shortTime } from '../format';
 import { rowTimeIso } from '../rowDelivery';
 import { titleOf } from '../components/rowParts';
@@ -14,9 +15,9 @@ import { CoordinatorPeek, OpenThread } from './CoordinatorPeek';
 const NO_ASKS: readonly InboxCoordinatorAsk[] = [];
 const NO_NAMES: readonly string[] = [];
 
-/** The tooltip: project, computer, PR and time, the line's quiet facts. */
+/** The tooltip: project, the agent's app and what it runs in, its place, PR and time, the line's quiet facts. */
 export function lineTip(line: CoordinatorLine): string {
-  return [line.row.snoozed && 'Snoozed in Inbox', line.row.project?.name, line.machine, line.place.pr, shortTime(rowTimeIso(line.row))].filter(Boolean).join(' · ');
+  return [line.row.snoozed && 'Snoozed in Inbox', line.row.project?.name, agentAppWords(line.thread.agent), agentPlaceWords({ agent: line.thread.agent, machine: line.machine }), line.place.pr, shortTime(rowTimeIso(line.row))].filter(Boolean).join(' · ');
 }
 
 interface PeekProps {
@@ -80,8 +81,9 @@ function Row({ line, onOpen, history, peekOpen, onPeek, asks, links }: { line: C
             <span className="ib-co-askn" title={`Asks: ${asks.join(', ')}`} aria-hidden="true">{asks.length}</span>
             <span className="ib-sr">{`, Asks: ${asks.join(', ')}`}</span>
           </>}
+          <AgentPlaceName agent={agent} machine={line.machine} />
           {/* Two fixed columns at the row's end, so every agent mark and every count sits on one edge. */}
-          <span className="ib-co-agent">{agent?.host && <HostMark host={agent.host} />}</span>
+          <span className="ib-co-agent"><PlacedHostMark agent={agent} machine={line.machine} /></span>
           <span className="ib-co-steps">{count}</span>
         </span>
         {!peekOpen && reason && (

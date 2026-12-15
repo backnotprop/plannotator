@@ -8257,12 +8257,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const listed = faces ? rows.agents.map((group) => ({ ...group, faces: faces.faces, faces_rev: faces.rev, face_tiles: true as const })) : rows.agents;
         // Where this computer's agents live and what their panes say, as Rex says now, in every window; Show in Rex by where the window is.
         const placed = withMoves(withRexPlaces(listed, phone ? null : thisComputersWindow(req, via) ? "here" : "away"));
-        // What each runs in, for a coordinator on the linked machine that asks (`InboxAgent.runs_in`): no window draws it.
-        const runsIn = fromMachine ? runsInNow() : null;
-        const agents = runsIn ? placed.map((group) => ({ ...group, agents: group.agents.map((agent) => {
-          const runs = agent.live ? runsIn(agent.session, agent.host) : null;
+        // What each of this computer's agents runs in (`InboxAgent.runs_in`), for a linked machine that asks (its coordinator,
+        // and its Threads panel) and for this computer's own window while the `coordinator` switch is on.
+        const runsIn = fromMachine || coordinatorWindow ? runsInNow() : null;
+        const withRunsIn = (agent: InboxAgent): InboxAgent => {
+          const runs = agent.live ? runsIn!(agent.session, agent.host) : null;
           return runs ? { ...agent, runs_in: runs } : agent;
-        }) })) : placed;
+        };
+        const agents = runsIn
+          ? placed.map((group) => (group.machine && group.machine !== machines.selfId ? group : { ...group, agents: group.agents.map(withRunsIn), ...(group.past_cap ? { past_cap: group.past_cap.map(withRunsIn) } : {}) }))
+          : placed;
         // And the "Show archived" switch, which every linked machine keeps the same (inbox-show-archived.ts), the
         // artifacts pinned here (mark `artifact-pins`): that machine's windows show them on this Inbox's threads, and the
         // saved reaction emoji (inbox-reactions-shared.ts), the capability switches with their flips (inbox-capability-set.ts),
