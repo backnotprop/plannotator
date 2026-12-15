@@ -3,13 +3,15 @@
  * against a stand-in Inbox: no real Claude Code, no real Inbox.
  */
 import { afterEach, expect, test } from 'bun:test';
-import { act } from 'react';
+import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
 const hasDom = typeof document !== 'undefined';
 const { AccountsPage } = (hasDom ? await import('./components/AccountsPage') : {}) as typeof import('./components/AccountsPage');
+const { AccountsRow } = (hasDom ? await import('./components/AccountsPage') : {}) as typeof import('./components/AccountsPage');
+const { AccountsSwitchRow } = (hasDom ? await import('./components/AccountsSwitchRow') : {}) as typeof import('./components/AccountsSwitchRow');
 const { AccountsProvider } = (hasDom ? await import('./useAccounts') : {}) as typeof import('./useAccounts');
-const { OverviewProvider } = (hasDom ? await import('./useOverview') : {}) as typeof import('./useOverview');
+const { OverviewProvider, useOverview } = (hasDom ? await import('./useOverview') : {}) as typeof import('./useOverview');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
 
 const realFetch = globalThis.fetch;
@@ -254,4 +256,51 @@ test.skipIf(!hasDom)('a refused code says so and keeps the box; a taken one show
   await until(() => row()?.textContent?.includes('Checking the code…') === true, 'the checking line');
   expect(row()!.querySelector('[aria-label="Code from the sign-in page"]')).toBeNull();
   await click(button(row()!, 'Cancel'));
+}, 20_000);
+
+test.skipIf(!hasDom)('turned on or off while a read is out: that read was answered for the switch as it was, so it is asked again', async () => {
+  let on = false;
+  let held: (() => void)[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    if (!String(input).startsWith('/api/inbox/accounts')) return json({ machines: [], account: { state: 'missing' }, usage: { state: 'missing' } });
+    const answer = on ? { state: 'accounts', accounts: [{ ...account(1, 'Main'), usage: usage(95) }] } : { state: 'off' };
+    await new Promise<void>((go) => held.push(go));
+    return json(answer);
+  }) as typeof fetch;
+  /** Asks for the first read at once, as opening the Usage page does. */
+  const Opened = () => {
+    const { readIfNone } = useOverview();
+    useEffect(() => readIfNone(), [readIfNone]);
+    return null;
+  };
+  const draw = () =>
+    root!.render(
+      <AccountsProvider>
+        <OverviewProvider>
+          <AccountsSwitchRow experimental={{ accounts: { on, env: null } }} onToggleExperimental={() => {}} />
+          <AccountsRow on={false} onOpen={() => {}} />
+          <Opened />
+        </OverviewProvider>
+      </AccountsProvider>,
+    );
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  const letGo = () => {
+    for (const go of held.splice(0)) go();
+  };
+  act(draw);
+  await until(() => held.length === 1, 'the first read');
+  const figure = () => host!.querySelector('[data-accounts-figure]')?.textContent;
+  // On while the first read, answered as off, is still out; then off while the next one, answered as on, is.
+  for (const [next, shown] of [[true, undefined], [false, '95%']] as const) {
+    on = next;
+    act(draw);
+    letGo();
+    await until(() => held.length === 1, 'the read the switch asked for');
+    expect(figure()).toBe(shown);
+  }
+  letGo();
+  await until(() => figure() === undefined, 'the figure to go');
 }, 20_000);
