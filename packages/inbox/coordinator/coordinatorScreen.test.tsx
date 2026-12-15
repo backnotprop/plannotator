@@ -466,6 +466,7 @@ test.skipIf(!hasDom)('the page: where it starts agents shows once boat or Conduc
     const asked: string[] = [];
     globalThis.fetch = Object.assign(
       async (input: RequestInfo | URL) => {
+        if (/^\/api\/inbox\/(settings|coordinators)/.test(String(input))) return Response.json({ coordinators: [] });
         asked.push(String(input));
         return Response.json({ linked });
       },
@@ -480,6 +481,88 @@ test.skipIf(!hasDom)('the page: where it starts agents shows once boat or Conduc
     act(() => root?.unmount());
     root = null;
   }
+});
+
+test.skipIf(!hasDom)('the page: the rules this coordinator saved, from any session of its chat, with Edit and Delete; another agent\'s are not its, and none draws nothing', async () => {
+  const { CoordinatorPage } = await import('./CoordinatorPage');
+  const { rulesEvents } = await import('./coordinatorEvents');
+  const by = (text: string, session: string, ago: number) => ({ text, session, host: 'claude-code', at: iso(ago) });
+  let saved = [by('Saved by another agent.', 'ses_other', 9 * MIN)];
+  let refuse = false;
+  let answer: Promise<void> = Promise.resolve();
+  const posted: unknown[] = [];
+  const model = () => ({ prompts: { rules: { shared: saved.map((rule) => rule.text).join('\n'), runtimes: {}, saved_by: saved } } });
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (path.startsWith('/api/inbox/coordinators')) return Response.json({ coordinators: [] });
+    if (!path.startsWith('/api/inbox/settings')) return Response.json({ linked: [] });
+    if (init?.method === 'POST') {
+      const { inbox } = (JSON.parse(String(init.body)) as { prompts: { inbox: { remove_rule?: string; replace_rule?: { from: string; to: string } } } }).prompts;
+      posted.push(inbox);
+      await answer;
+      if (refuse) return Response.json({ error: 'config.json could not be saved.' }, { status: 500 });
+      saved = saved.filter((rule) => rule.text !== inbox.remove_rule).map((rule) => (rule.text === inbox.replace_rule?.from ? { ...rule, text: inbox.replace_rule.to } : rule));
+    }
+    return Response.json(model());
+  }) as typeof fetch;
+  const settle = () => act(async () => new Promise<void>((r) => setTimeout(r, 0)));
+  await render(<CoordinatorPage coordinator={coordinator({ chat_agent: { session: 'ses_now', host: 'claude-code' }, chat_sessions: ['ses_now', 'ses_before'] })} name="Coordinator" agent="claude-code" lines={linesOf(LINES)} onOpen={() => {}} />);
+  await settle();
+  const section = () => document.querySelector('[data-co-learned]');
+  expect(section()).toBeNull();
+
+  // It saves two while the page is open: drawn by themselves, newest first.
+  saved = [...saved, by('Keep long test runs off this Mac.', 'ses_before', 5 * MIN), by('Codex reviews can run here.', 'ses_now', MIN)];
+  await act(async () => rulesEvents.emit());
+  await settle();
+  const rules = () => [...section()!.querySelectorAll('.ib-co-rulet')].map((el) => el.textContent);
+  expect(rules()).toEqual(['Codex reviews can run here.', 'Keep long test runs off this Mac.']);
+
+  const edit = (rule: string) => section()!.querySelector<HTMLButtonElement>(`[aria-label="Edit the rule: ${rule}"]`)!;
+  const type = (words: string) => act(async () => {
+    const area = section()!.querySelector('textarea')!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, words);
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => edit('Codex reviews can run here.').click());
+  expectFocusOn(section()!.querySelector('textarea')!, 'the rule being edited');
+  await type('Codex reviews run in the cloud.');
+  // Refused: the words stay in the field, and the list is as it was.
+  refuse = true;
+  await act(async () => section()!.querySelector<HTMLButtonElement>('[data-co-rule-save]')!.click());
+  await settle();
+  expect(section()!.querySelector('textarea')!.value).toBe('Codex reviews run in the cloud.');
+  expect(section()!.querySelector('[role="alert"]')!.textContent).toBe('The rule was not saved.');
+  refuse = false;
+  await act(async () => section()!.querySelector<HTMLButtonElement>('[data-co-rule-save]')!.click());
+  await settle();
+  expect(posted.at(-1)).toEqual({ replace_rule: { from: 'Codex reviews can run here.', to: 'Codex reviews run in the cloud.' } });
+  expect(rules()).toEqual(['Codex reviews run in the cloud.', 'Keep long test runs off this Mac.']);
+  expectFocusOn(edit('Codex reviews run in the cloud.'), 'Edit, after Save');
+
+  // Saved as the Inbox keeps it (a joined emoji's joiner goes): no error over a rule that was saved. The words are held
+  // while the save is out, and a field the person went to meanwhile keeps focus.
+  await act(async () => edit('Codex reviews run in the cloud.').click());
+  await type('Codex reviews: ask 👩\u200d💻 first.');
+  let land = () => {};
+  answer = new Promise((resolve) => (land = resolve));
+  await act(async () => section()!.querySelector<HTMLButtonElement>('[data-co-rule-save]')!.click());
+  expect(section()!.querySelector('textarea')!.readOnly).toBe(true);
+  await act(async () => document.querySelector<HTMLElement>('[data-co-stop]')!.focus());
+  await act(async () => land());
+  await settle();
+  expect(rules()).toEqual(['Codex reviews: ask 👩💻 first.', 'Keep long test runs off this Mac.']);
+  expect(section()!.querySelector('[role="alert"]')).toBeNull();
+  expectFocusOn(document.querySelector<HTMLElement>('[data-co-stop]')!, 'where the person went during the save');
+  await act(async () => document.querySelector<HTMLElement>('[data-co-stop]')!.blur());
+
+  for (const rule of ['Codex reviews: ask 👩💻 first.', 'Keep long test runs off this Mac.']) {
+    await act(async () => section()!.querySelector<HTMLButtonElement>(`[aria-label="Delete the rule: ${rule}"]`)!.click());
+    await settle();
+    expect(posted.at(-1)).toEqual({ remove_rule: rule });
+  }
+  expect(section()).toBeNull();
+  expectFocusOn(document.querySelector<HTMLElement>('[data-co-back]')!, 'Back, after the last rule went');
 });
 
 test.skipIf(!hasDom)('a focused ask stops dimming the remaining workers when its worker moves under Done', async () => {

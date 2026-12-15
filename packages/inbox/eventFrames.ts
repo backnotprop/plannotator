@@ -9,7 +9,7 @@ import { readRunStateFrame, runEvents } from './data/runEvents';
 import { runStepsReconnected, takeRunStepsFrame } from './data/runSteps';
 import { observePinReceipts } from './outboxReceipt';
 import { shipEvents } from './data/shipEvents';
-import { coordinatorEvents } from './coordinator/coordinatorEvents';
+import { coordinatorEvents, rulesEvents } from './coordinator/coordinatorEvents';
 import { superCountsFrame } from './super/superStore';
 import { gridHeard } from './grid/gridOn';
 import { experimentalOfFrame } from './capabilities';
@@ -31,7 +31,7 @@ export interface InboxEventWindow {
   origin: string;
 }
 
-export const INBOX_EVENT_FRAMES = ['hello', 'record', 'status', 'reach', 'deliveries', 'drafts', 'ask', 'pins', 'pulls-hidden', 'priority', 'artifact-pins', 'tags', 'show', 'snoozes', 'thread-pulls', 'runs', 'run-steps', 'ships', 'coordinators', 'super-counts', 'rows', 'sound', 'sidebar', 'show-archived', 'agent-faces', 'reactions', 'capabilities', 'tailscale', 'machine', 'machines', 'cards', 'outbox', 'grid-seen', 'spaces', 'canvas', 'canvas-job', 'heartbeat'] as const;
+export const INBOX_EVENT_FRAMES = ['hello', 'record', 'status', 'reach', 'deliveries', 'drafts', 'ask', 'pins', 'pulls-hidden', 'priority', 'artifact-pins', 'tags', 'show', 'snoozes', 'thread-pulls', 'runs', 'run-steps', 'ships', 'coordinators', 'rules', 'super-counts', 'rows', 'sound', 'sidebar', 'show-archived', 'agent-faces', 'reactions', 'capabilities', 'tailscale', 'machine', 'machines', 'cards', 'outbox', 'grid-seen', 'spaces', 'canvas', 'canvas-job', 'heartbeat'] as const;
 export type InboxEventFrameName = (typeof INBOX_EVENT_FRAMES)[number];
 export interface InboxEventFrame {
   name: InboxEventFrameName;
@@ -88,6 +88,7 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
       runStepsReconnected();
       // A change while the stream was away (or not yet open): the coordinator's record is read again.
       coordinatorEvents.emit();
+      rulesEvents.emit();
       handlers.onConnect?.(readHello(frame.data) ?? undefined);
       scheduledFrame('connect');
       spacesHeard(null);
@@ -182,6 +183,10 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
     case 'coordinators':
       // The `coordinator` switch's record changed: it is read again (coordinator/coordinatorStore.ts).
       coordinatorEvents.emit();
+      return;
+    case 'rules':
+      // The person's rules changed (an agent's save, Settings, a linked computer): a coordinator's page reads the ones it saved again.
+      rulesEvents.emit();
       return;
     case 'super-counts':
       // Super threads' counts moved (sent only while that switch is on): merged into their store (super/superStore.ts).

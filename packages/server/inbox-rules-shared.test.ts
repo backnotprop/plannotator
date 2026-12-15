@@ -356,6 +356,54 @@ describe("who saved each rule", () => {
     expect(who(b)).toEqual([]);
   });
 
+  test("the person's own rewording of a saved rule keeps who saved it, in its place, on both machines; a rule already gone, or words that are a rule already, invent no record", () => {
+    const a = machine("Be brief.", { pi: "Pi only." });
+    const b = machine();
+    settle({ a, b });
+    a.shared.save({ inbox: { rules: "Be brief.\n\nShip on Fridays.\nMerge when green.", runtimes: { pi: { rules: "Pi only.\nShip on Fridays." } } } }, ADA);
+    settle({ a, b });
+    // Pressed on the other machine, as in a window there.
+    b.shared.save({ inbox: { replace_rule: { from: "Ship on Fridays.", to: "Ship on Mondays." } } });
+    expect(b.rules()).toBe("Be brief.\n\nShip on Mondays.\nMerge when green.");
+    settle({ a, b });
+    expect(ruleUnits(a.rules())).toContain("Ship on Mondays.");
+    expect(ruleUnits(a.rules())).not.toContain("Ship on Fridays.");
+    expect(rulesOfConfig(a.config).runtimes.pi).toBe("Pi only.\nShip on Mondays.");
+    expect(who(a).find((one) => one.text === "Ship on Mondays.")).toEqual({ text: "Ship on Mondays.", ...ADA });
+    // Deleted there too: out of the Pi list this machine keeps and that one does not.
+    a.shared.save({ inbox: { rules: `${a.rules()}\nAsk before deploys.`, runtimes: { pi: { rules: "Pi only.\nShip on Mondays.\nAsk before deploys." } } } }, ADA);
+    settle({ a, b });
+    b.shared.save({ inbox: { remove_rule: "Ask before deploys." } });
+    settle({ a, b });
+    expect(rulesOfConfig(a.config).runtimes.pi).toBe("Pi only.\nShip on Mondays.");
+    expect(who(a).map((one) => one.text)).not.toContain("Ask before deploys.");
+    const held = a.rules();
+    a.shared.save({ inbox: { replace_rule: { from: "Ship on Fridays.", to: "Never ship." } } });
+    expect(a.rules()).toBe(held);
+    a.shared.save({ inbox: { replace_rule: { from: "Ship on Mondays.", to: "Be brief." } } });
+    expect(ruleUnits(a.rules())).toEqual(["Be brief.", "Merge when green."]);
+    expect(who(a).map((one) => one.text)).toEqual(["Merge when green."]);
+  });
+
+  test("a saved rule an agent on the other machine rewords changes in the Pi list kept only here; several coming and going at once leave that list its words", () => {
+    const both = () => {
+      const a = machine("Be brief.");
+      const b = machine("Be brief.", { pi: "Pi only." });
+      settle({ a, b });
+      b.shared.save({ inbox: { rules: "Be brief.\nShip on Fridays.", runtimes: { pi: { rules: "Pi only.\nShip on Fridays." } } } }, ADA);
+      settle({ a, b });
+      return { a, b };
+    };
+    const one = both();
+    one.a.shared.save({ inbox: { rules: "Be brief.\nShip on Mondays." } }, BOB);
+    settle(one);
+    expect(rulesOfConfig(one.b.config).runtimes.pi).toBe("Pi only.\nShip on Mondays.");
+    const many = both();
+    many.a.type("Short replies.\nAsk before deploys.");
+    settle(many);
+    expect(rulesOfConfig(many.b.config).runtimes.pi).toBe("Pi only.\nShip on Fridays.");
+  });
+
   test("an older linked machine that sends none keeps its rules and loses none of this side's records; one rule, the older record", () => {
     const a = machine("Be brief.");
     const b = machine();
