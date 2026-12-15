@@ -15,6 +15,7 @@
  */
 
 import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { backFromArtifacts } from './coordinator-back';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -102,21 +103,21 @@ async function start(m: Machine): Promise<void> {
   await expect.poll(async () => (m.id = (await read<{ inbox_id: string }>(m, '/api/inbox/health').catch(() => ({ inbox_id: '' }))).inbox_id), { timeout: 15_000 }).not.toBe('');
 }
 
-/** An agent on Laptop writes a new thread (its `send_message`). */
-async function say(session: string, subject: string, body: string): Promise<string> {
-  const res = await fetch(`${base(laptop)}/mcp`, {
+/** An agent writes a new thread (its `send_message`). */
+async function say(session: string, subject: string, body: string, machine = laptop, path = folder): Promise<string> {
+  const res = await fetch(`${base(machine)}/mcp`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: folder, agent_host: 'claude-code', agent_session: session, subject, body } } }),
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: path, agent_host: 'claude-code', agent_session: session, subject, body } } }),
   });
   const text = await res.text();
   return (JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as { result: { structuredContent: { thread_id: string } } }).result.structuredContent.thread_id;
 }
 
-/** A press in Laptop's own window (its Origin and page session). */
-async function pressOnLaptop(path: string, body: Record<string, unknown>): Promise<Record<string, any>> {
-  const { serverSession } = await read<{ serverSession: string }>(laptop, '/api/inbox/health');
-  const res = await fetch(`${base(laptop)}${path}`, { method: 'POST', headers: { Origin: base(laptop), 'Content-Type': 'application/json' }, body: JSON.stringify({ serverSession, ...body }) });
+/** A press on the owning machine (its Origin and page session). */
+async function pressOn(path: string, body: Record<string, unknown>, machine = laptop): Promise<Record<string, any>> {
+  const { serverSession } = await read<{ serverSession: string }>(machine, '/api/inbox/health');
+  const res = await fetch(`${base(machine)}${path}`, { method: 'POST', headers: { Origin: base(machine), 'Content-Type': 'application/json' }, body: JSON.stringify({ serverSession, ...body }) });
   expect(res.status, await res.clone().text()).toBe(200);
   return (await res.json()) as Record<string, any>;
 }
@@ -183,7 +184,7 @@ test("1. Before: Laptop's chat and its workers are ordinary rows in Studio's lis
 });
 
 test("2. Made a coordinator on Laptop: Studio's window folds its workers under its entry, and its chat leaves the list", async () => {
-  coordinator = (await pressOnLaptop('/api/inbox/coordinators', { thread_id: chat, name: 'Release week' })).coordinator.id;
+  coordinator = (await pressOn('/api/inbox/coordinators', { thread_id: chat, name: 'Release week' })).coordinator.id;
   for (const thread of workers) {
     const res = await fetch(`${base(laptop)}/api/inbox/coordinator`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: { host: 'claude-code', session: CHAT_SESSION }, verb: 'adopt', thread }) });
     expect(res.status, await res.clone().text()).toBe(200);
@@ -211,8 +212,27 @@ test("2. Made a coordinator on Laptop: Studio's window folds its workers under i
   for (const thread of [chat, ...workers]) await expect(row(thread)).toHaveCount(0);
 });
 
+test('Back restores a linked coordinator on either computer', async () => {
+  await entry().locator('.ib-co-inbox-head button:not([aria-expanded])').click();
+  await backFromArtifacts(page);
+  await page.goto(studio.url);
+
+  const reverse = await context.newPage();
+  try {
+    const project = scratchProject(join(studio.root, 'src'), 'island');
+    const id = await say('ses-studio-build', 'Build desk', 'The staging build passed.', studio, project);
+    const made = await pressOn('/api/inbox/coordinators', { thread_id: id, name: 'Build desk' }, studio);
+    await reverse.goto(laptop.url);
+    await reverse.locator(`[data-co-inbox="${made.coordinator.id}"] .ib-co-inbox-head button:not([aria-expanded])`).click({ timeout: 20_000 });
+    await backFromArtifacts(reverse);
+    await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, studio);
+  } finally {
+    await reverse.close();
+  }
+});
+
 test("3. Ended on Laptop: Studio's window unfolds the rows by itself", async () => {
-  await pressOnLaptop(`/api/inbox/coordinators/${coordinator}/end`, {});
+  await pressOn(`/api/inbox/coordinators/${coordinator}/end`, {});
   await expect(entry()).toHaveCount(0, { timeout: 20_000 });
   await expect(page.locator('[data-coordinator-nav]')).toHaveCount(0);
   for (const thread of [chat, ...workers, other]) await expect(row(thread)).toBeVisible({ timeout: 20_000 });

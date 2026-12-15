@@ -17,6 +17,7 @@ import { machineOf } from '../inboxUrl';
 import { threadStepsRead } from '../linkedReads';
 import { useFarStepsReread } from './useFarStepsReread';
 import { machineTakes, rowSnoozes, snoozeBlockedBy, threadAwayLine, threadOutbox } from '../machines';
+import { CHAT_PANE } from '../panes/coordinatorPane';
 import { MAIN_PANE } from '../panes/model';
 import type { PaneOnScreen } from '../panes/onScreen';
 import { DiagramThreadScope } from '../ask/DiagramThreadScope';
@@ -63,7 +64,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
   const reportScreen = () => {
     const state = onPage ? screen.current : null;
     host.panesOnScreen.set(paneId, state);
-    if (paneId === MAIN_PANE) host.setOpenThreadCovered(state?.covered ?? false);
+    if (paneId === MAIN_PANE || (paneId === CHAT_PANE && onPage)) host.setOpenThreadCovered(state?.covered ?? false);
   };
   const pageRef = useRef(onPage);
   useEffect(() => {

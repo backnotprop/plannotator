@@ -4,6 +4,7 @@ import { cloneElement, createContext, type ReactNode, useCallback, useEffect, us
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinatorOpened } from '../../shared/inbox/coordinator-types';
 import type { OpenFileRef } from '../components/ReferencedFilePane';
+import { CHAT_PANE } from '../panes/coordinatorPane';
 import { PaneScopeContext, usePaneScope } from '../panes/scope';
 import type { ThreadSlotHost } from '../thread/slotHost';
 import type { ThreadPaneProps } from '../thread/paneProps';
@@ -139,13 +140,17 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
       revealLatest.current(opened);
     }
   }, [coordinator?.id, opened?.at, scope.active]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (owner !== coordinator?.id) {
+  // Leaving the workspace closes its worker tabs, even when the chat itself stays parked.
+  const away = scope.paneId === CHAT_PANE && pane.props.parked;
+  if (owner !== coordinator?.id || (away && (target || showSide || wideTabs || chatFileTab.state !== 'none'))) {
     setOwner(coordinator?.id);
     setShowSide(false);
     setTarget(null);
     setAskMessage(null);
-    setSpeakers(null);
-    setOnTop(null);
+    if (owner !== coordinator?.id) {
+      setSpeakers(null);
+      setOnTop(null);
+    }
     setWorkerFocus(false);
     setChatFileTab({ state: 'none' });
     setPhoneOpened(null);
@@ -232,10 +237,10 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
           })}
         </PaneScopeContext.Provider>
       </CoordinatorRecap>
-      <CoordinatorBoundary retry={CoordinatorSidePart.retry}>
+      {!away && <CoordinatorBoundary retry={CoordinatorSidePart.retry}>
         <CoordinatorSidePart.Part key={coordinator.id} {...props} host={host} target={target} show={show} compact={narrow} visible={!narrow || showSide} obscured={pane.props.parked || pane.props.covered}
           chatFile={chatFile} wide={wide} onWide={() => setWideTabs(!wide)} onJumpToAsk={jumpToAsk} onCompact={setCompact} onBack={back} workerFocus={workerFocus && scope.active} onWorkerFocus={setWorkerFocus} openOutside={open} />
-      </CoordinatorBoundary>
+      </CoordinatorBoundary>}
     </StatusOnTop.Provider>
   );
 }

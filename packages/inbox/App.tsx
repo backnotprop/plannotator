@@ -141,6 +141,7 @@ import { BesideContext, besideOf, splitViewOn } from './panes/beside';
 import { useSidebarHold } from './panes/sidebarHold';
 import { createPanesOnScreen } from './panes/onScreen';
 import { usePaneOpening, usePaneReads, useShownReads } from './panes/usePaneOpens';
+import { useCoordinatorPane, CHAT_PANE } from './panes/coordinatorPane';
 import { useActiveHeld, useRoutePanes } from './panes/useRoutePanes';
 import { EmptyThreadPanel } from './components/EmptyThreadPanel';
 import { AgentNoteDialog } from './components/AgentNoteDialog';
@@ -461,14 +462,11 @@ function Inbox() {
   }, []);
   const [settings, setSettings] = useState<SettingsModel | null>(null);
   /** The thread panes (panes/model.ts): the address names the active pane's thread. A second opens beside (panes/beside.ts). */
-  const windowPanes = useRoutePanes(route.thread ?? null, route.page === 'inbox', splitViewOn(settings), (thread, replace) => writeRoute(paneRoute(routeRef.current, thread), { replace }));
+  const routed = useRoutePanes(route.thread ?? null, route.page === 'inbox', splitViewOn(settings), (thread, replace) => writeRoute(paneRoute(routeRef.current, thread), { replace }));
+  const windowPanes = useCoordinatorPane(routed, route);
   const { panes } = windowPanes;
-  /**
-   * The open thread as the cache holds it (data/queries/thread.ts): its read, with the stream's records applied in
-   * place since. Its own list row (an archived thread has none in the list) and a launched thread's run line (null
-   * while the agent rests) come with it.
-   */
-  const openHeld = useActiveHeld(panes, windowPanes.allowed);
+  // The active thread, its row and run line, with the stream’s records applied since its read.
+  const openHeld = useActiveHeld(panes, windowPanes.allowed || !!windowPanes.coordinator);
   const thread = openHeld?.thread ?? null;
   const threadRow = openHeld?.row ?? null;
   /**
@@ -1078,7 +1076,7 @@ function Inbox() {
     [lookPoster, paneReads],
   );
   const refreshThread = paneReads.refreshThread;
-  const shownReads = useShownReads(paneReads, { latest: () => latestRef.current, filesSignals, split: windowPanes.allowed, open: () => routeRef.current.thread ?? null }, queryClient);
+  const shownReads = useShownReads(paneReads, { latest: () => latestRef.current, filesSignals, split: windowPanes.allowed || !!windowPanes.coordinator, open: () => routeRef.current.thread ?? null }, queryClient);
 
   /** A settings read arrived: the moment the Inbox named for the line, kept on this page's clock (`useLineLatch`). */
   const noteLineAgain = useCallback((reveal: SettingsModel['reveal']) => {
@@ -4871,6 +4869,7 @@ function Inbox() {
   const prsBack = (from: Route): Route =>
     from.prsFrom === 'reviews' ? { page: 'reviews', project: from.project ?? null, view: from.view, thread: null } : from.prsFrom === 'sheet' ? prsHome(from) : { ...from, layer: null, scope: 'layer', prsFrom: 'stack' };
   let main: ReactNode;
+  let drawPanes = false;
   if (tourOn && !tourFixture) {
     main = <TourLoading />;
   } else if (tourOn && tourFixture && tourState.step < TOUR_STEPS) {
@@ -5233,6 +5232,7 @@ function Inbox() {
     if (settings === null) firstRunDrawnBare.current = true;
     main = firstRunScreen({ tour: false });
   } else {
+    drawPanes = true;
     main = (
       <>
         {/* In full screen the list stays drawn, hidden (inbox.css `data-thread-full`): J/K and G I read its order, and
@@ -5257,7 +5257,7 @@ function Inbox() {
           hideAway={hideAway}
           onHideAway={setHideAway}
           // A stacked thread covers the list, which keeps its own width (and scroll) under it.
-          narrow={(route.thread !== null || panelView || quietOpen) && !stack.thread}
+          narrow={((route.thread !== null && panes.active !== CHAT_PANE) || panelView || quietOpen) && !stack.thread}
           onHide={route.thread !== null && !stack.thread ? () => setThreadFull(true) : undefined}
           threadPanel={phone ? undefined : { on: threadPanelOn, onChange: setThreadPanelOn }}
           onCustomizeRows={() => go({ page: 'settings', project: null, thread: null, section: 'rows' })}
@@ -5357,19 +5357,6 @@ function Inbox() {
             <EmptyThreadPanel onOpen={(thread_id) => openRow({ thread_id })} />
           </div>
         ))}
-        <ThreadPanes windowPanes={windowPanes} held={openHeld} host={{
-            route, routeRef, rowsPending: reviewRowsPending, paneReads, outbox, dismissOutbox,
-            phone, stack, full, fromCard, fileOpen, staleNotice, reconnectLine, notifyAgainIn: notifyAgain ? notifyAgainThread : null, notifications,
-            soundOn: sound.settings.enabled, settings, saveTour, go, leave, close, openCompose, pullReviewOf, reviewView, pullsShown, stepsBus,
-            boardEnabled, cards, backToCard, openThreadRow, rowOf: (id) => latestRows.get(id) ?? null, snoozeBack, refreshThread, refreshList, shown,
-            markRead, markUnread, acknowledge, markAction, archive, pinnedIds, pinsOn, machines, setPin, setPriority, snoozeOn, snooze, unsnooze,
-            setMachineUpdateOpen, threadAgentContext, replyFor, setReplyFor, draftSignals, filesSignals, ask, askReply, setAskReply,
-            patchQuestions, onPickSaves, afterWrite, rowPatches, decideInThread, decideQuestion, searchLanding, decideLanding, landed, canvasReply, setCanvasReply,
-            seenOnSight, trackLook, panesOnScreen, setOpenThreadCovered, listTitle, setThreadFull, leaveFull, showToast,
-            covered: !!route.guide || updateDialog !== null || soundDialog === 'open' || agentNoteOpen || feedbackOpen !== false || compose !== null,
-            fullSidebar: sidebarOpen && !sidebarHeld, inboxLink, holdSidebarIfTight, backFromFile,
-          }}
-        />
       </>
     );
   }
@@ -5571,8 +5558,21 @@ function Inbox() {
           )
         }
       >
-        <main className="ib-main">
+        <main className="ib-main" data-coordinator-chat={panes.active === CHAT_PANE && threadReady || undefined}>
           {main}
+          {(drawPanes || windowPanes.coordinator) && <ThreadPanes windowPanes={windowPanes} held={openHeld} host={{
+            route, routeRef, rowsPending: reviewRowsPending, paneReads, outbox, dismissOutbox,
+            phone, stack, full, fromCard, fileOpen, staleNotice, reconnectLine, notifyAgainIn: notifyAgain ? notifyAgainThread : null, notifications,
+            soundOn: sound.settings.enabled, settings, saveTour, go, leave, close, openCompose, pullReviewOf, reviewView, pullsShown, stepsBus,
+            boardEnabled, cards, backToCard, openThreadRow, rowOf: (id) => latestRows.get(id) ?? null, snoozeBack, refreshThread, refreshList, shown,
+            markRead, markUnread, acknowledge, markAction, archive, pinnedIds, pinsOn, machines, setPin, setPriority, snoozeOn, snooze, unsnooze,
+            setMachineUpdateOpen, threadAgentContext, replyFor, setReplyFor, draftSignals, filesSignals, ask, askReply, setAskReply,
+            patchQuestions, onPickSaves, afterWrite, rowPatches, decideInThread, decideQuestion, searchLanding, decideLanding, landed, canvasReply, setCanvasReply,
+            seenOnSight, trackLook, panesOnScreen, setOpenThreadCovered, listTitle, setThreadFull, leaveFull, showToast,
+            covered: !!route.guide || updateDialog !== null || soundDialog === 'open' || agentNoteOpen || feedbackOpen !== false || compose !== null,
+            fullSidebar: sidebarOpen && !sidebarHeld, inboxLink, holdSidebarIfTight, backFromFile,
+          }}
+        />}
         </main>
       </SidebarShell>
       {mapOpen && (

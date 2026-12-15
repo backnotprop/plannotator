@@ -6,8 +6,10 @@
  */
 /* Beside the coordinator's list the Inbox list steps aside, drawn and hidden as full screen keeps it (inbox.css
    `data-thread-full`): J/K still read its order; the sidebar stays. */
-.pn-inbox .ib-main:has(> :is(.ib-co-dock, .ib-co-page)) { position: relative; }
-.pn-inbox .ib-main:has(> :is(.ib-co-dock, .ib-co-page)) > .ib-listcol { position: absolute; inset: 0; visibility: hidden; }
+.pn-inbox .ib-main[data-coordinator-chat] > .ib-listcol { display: none; }
+.pn-inbox .ib-main[data-coordinator-chat] > .ib-panehost > .ib-panedock {
+  position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; gap: var(--ib-pane-gap);
+}
 .ib-co-side {
   --co-step: color-mix(in oklch, var(--muted) 75%, transparent);
   --co-amber: var(--ib-st-amber, var(--warning));
