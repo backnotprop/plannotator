@@ -233,7 +233,9 @@ function drawReadyDefault(attachment: InboxAttachmentState, view: AttachmentView
 
 /** Stops a picture's load and lets its decoded copy go. */
 function unload(img: HTMLImageElement): void {
-  img.removeAttribute('src');
+  // Removing the attribute leaves a broken-image shadow tree and its
+  // viewport listener alive in Chromium, even after the stage is gone.
+  img.src = '';
 }
 
 interface TextRead {
