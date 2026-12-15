@@ -1498,3 +1498,23 @@ for (const refused of [false, true]) {
     expect(draftNow).toBe('And check the dates.');
   });
 }
+
+test.skipIf(!hasDom)('a coordinator ignores the second click after a fast refusal, but accepts an immediate retry', async () => {
+  replyModes = ['refuse-4xx'];
+  const el = await mount(false, true);
+  const send = (detail: number) => act(async () => {
+    const button = el.querySelector<HTMLButtonElement>('.ib-rbox [data-reply-send]')!;
+    const press = { bubbles: true, cancelable: true, detail, clientX: 300, clientY: 20 };
+    button.dispatchEvent(new MouseEvent('pointerdown', press));
+    button.dispatchEvent(new MouseEvent('click', press));
+  });
+  await send(1);
+  await until(() => replyPosts.length === 1 && state(el).sendable, LIMIT * 6);
+  expect(state(el).words).toBe(WORDS);
+  await send(2);
+  expect(replyPosts).toHaveLength(1);
+  expect(state(el).sendable).toBe(true);
+  await send(1);
+  await until(() => stored.size === 1, LIMIT * 6);
+  expect(replyPosts).toHaveLength(2);
+});

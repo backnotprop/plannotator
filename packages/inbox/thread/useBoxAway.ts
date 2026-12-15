@@ -105,9 +105,15 @@ export function useBoxAway({ persistent, threadId, open, mine, earlier, textRef,
       const last = lastClick.current;
       const click = { x: event.clientX, y: event.clientY, at: performance.now() };
       const same = leftAt.current >= last.at && click.at - last.at < SAME_PRESS_MS && Math.hypot(click.x - last.x, click.y - last.y) <= SAME_PRESS_NEAR;
-      const onReply = event.target instanceof Element && event.target.closest('[data-reply-button]') !== null;
+      const target = event.target instanceof Element ? event.target : null;
+      // A chat never closes. Stop can still replace Send under a second click.
+      // A fresh Send (including an immediate retry) must still work.
+      const onReply = target?.closest(persistent ? '[data-reply-send]' : '[data-reply-button]');
       if (same && (event.detail > 1 || !onReply)) event.stopPropagation();
-      else lastClick.current = click;
+      else {
+        lastClick.current = click;
+        if (persistent && onReply) leftAt.current = click.at;
+      }
     },
     /** The person asked for the box while its Send was out: it stays open, empty, once that one went. */
     wanted: (): boolean => now.current.back,
