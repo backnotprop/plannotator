@@ -3,9 +3,10 @@
 // window's first list and an idle moment: nothing is read at window start.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAccounts, type AccountsView } from './useAccounts';
-import { overviewGroups, runningAgents, type OverviewGroup, type Timed } from './accountsOverview';
+import { overviewGroups, piRuns, runningAgents, type OverviewGroup, type Timed } from './accountsOverview';
 import { useInboxAgents } from './agentsList';
 import { firstListDrawn } from './perfMarks';
+import { selfMachineId } from './inboxUrl';
 import { readLinkedUsage, readUsage, useUsageReads } from './usageReads';
 
 export const EVERY_MS = 15 * 60_000;
@@ -100,7 +101,7 @@ export function OverviewProvider({ children }: { children: ReactNode }) {
 
   const claudeOn = view ? view.state !== 'off' : null;
   const value = useMemo<Overview>(() => {
-    const groups = overviewGroups({ claude, machines, machinesAt, codex, opencode, antigravity, linked, running: runningAgents(agents), now });
+    const groups = overviewGroups({ claude, machines, machinesAt, codex, opencode, antigravity, linked, pi: piRuns(agents, selfMachineId()), running: runningAgents(agents, selfMachineId()), now });
     const readAts = groups.flatMap((group) => group.rows.map((row) => row.readAt)).filter((at): at is number => at !== null);
     return { groups, busy: reading || others > 0, newest: readAts.length > 0 ? Math.max(...readAts) : null, now, refresh, switched, claudeOn, readIfNone };
   }, [claude, machines, machinesAt, codex, opencode, antigravity, linked, agents, now, reading, others, refresh, switched, claudeOn, readIfNone]);

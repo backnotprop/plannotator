@@ -1624,6 +1624,13 @@ export type InboxOpenCodeUsage =
   | { state: "missing" }
   | { state: "unknown" };
 
+/** What a Pi session's model runs on: Pi's provider id, its name, and whether Pi is signed in to it (else a key). Words: `inbox-pi-plan.ts`. */
+export interface InboxRunsOn {
+  provider: string;
+  name: string;
+  signed_in: boolean;
+}
+
 /** `GET /api/inbox/accounts/<machine>/opencode`: a linked machine's, or why there is none (as `InboxMachineAccountsRead`). */
 export type InboxMachineOpenCodeUsage = InboxOpenCodeUsage | { state: "offline" } | { state: "needs_update" } | { state: "unreachable" };
 
@@ -4765,6 +4772,8 @@ export interface InboxAgent {
   model?: string;
   effort?: string;
   context?: number;
+  /** Pi: what its model runs on, as its latest poll said (live only). Absent: not said. Additive. */
+  runs_on?: InboxRunsOn;
   /** Where it lives (`InboxAgentPlace`): a Rex pane Rex confirmed for this read. Absent when none. Additive. */
   place?: InboxAgentPlace;
   /** What it runs in now (`InboxRunsIn`). Conductor in every list for its badge, other places on linked and coordinator reads. Absent: not known, or not running. Additive. */

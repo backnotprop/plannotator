@@ -1,11 +1,12 @@
 // Figures are used, not left (approval "accounts-page", 2026-11-01). A limit whose reset has passed shows no figure.
-import type { InboxAccount, InboxAgentsGroup, InboxAntigravityLimit, InboxAntigravityUsage, InboxCodexAccount, InboxOpenCodeUsage, InboxUsageWindow } from '@plannotator/core/inbox-types';
+import type { InboxAccount, InboxAgentsGroup, InboxAntigravityLimit, InboxAntigravityUsage, InboxCodexAccount, InboxOpenCodeUsage, InboxRunsOn, InboxUsageWindow } from '@plannotator/core/inbox-types';
 import { clockTime, monthDay, weekdayName } from '@plannotator/core/inbox-format';
 import { openCodeBudgetName, openCodeBudgetPercent, openCodeBudgetSpend } from '@plannotator/core/inbox-opencode-budget';
+import { piPlansOf } from '@plannotator/core/inbox-pi-plan';
 import type { AccountsView, MachineAccounts } from './useAccounts';
 import { rowName } from './components/Accounts';
 
-export type OverviewTool = 'claude-code' | 'codex' | 'antigravity' | 'opencode';
+export type OverviewTool = 'claude-code' | 'codex' | 'antigravity' | 'opencode' | 'pi';
 
 export const OVERVIEW_HIGH_PCT = 90;
 export const STALE_AFTER_MS = 15 * 60_000;
@@ -52,15 +53,19 @@ export interface Timed<T> {
 /** Agents not ended, by machine (`self`: this Inbox) and tool. */
 export type RunningAgents = ReadonlyMap<string, Partial<Record<OverviewTool, number>>>;
 
-export function runningAgents(groups: readonly InboxAgentsGroup[] | null): RunningAgents {
+/** This Inbox's own group has no machine, or, once computers are linked, its own id (`self`). */
+const machineOf = (group: InboxAgentsGroup, self: string | null): string | null => (!group.machine || group.machine === self ? null : group.machine);
+
+export function runningAgents(groups: readonly InboxAgentsGroup[] | null, self: string | null = null): RunningAgents {
   const out = new Map<string, Partial<Record<OverviewTool, number>>>();
   for (const group of groups ?? []) {
-    const counts = out.get(group.machine ?? 'self') ?? {};
+    const machine = machineOf(group, self) ?? 'self';
+    const counts = out.get(machine) ?? {};
     for (const agent of group.agents) {
       if (agent.state === 'ended' || (agent.host !== 'claude-code' && agent.host !== 'codex' && agent.host !== 'opencode')) continue;
       counts[agent.host] = (counts[agent.host] ?? 0) + 1;
     }
-    out.set(group.machine ?? 'self', counts);
+    out.set(machine, counts);
   }
   return out;
 }
@@ -227,6 +232,24 @@ function openCodeGroup({ opencode, linked, now }: OverviewInput, running: Runnin
   return rows.length > 0 ? { tool: 'opencode', name: 'OpenCode', columns: OPENCODE_COLUMNS, rows, line: null } : null;
 }
 
+/** What each machine's Pi sessions run on now, by machine (`self`: this Inbox), from the agents list: a linked machine's too. */
+export function piRuns(groups: readonly InboxAgentsGroup[] | null, self: string | null = null): PiRuns[] {
+  return (groups ?? []).map((group) => ({ machine: machineOf(group, self), runs: group.agents.flatMap((agent) => (agent.host === 'pi' && agent.state !== 'ended' && agent.runs_on ? [agent.runs_on] : [])) })).filter(({ runs }) => runs.length > 0);
+}
+export interface PiRuns {
+  machine: string | null;
+  runs: InboxRunsOn[];
+}
+
+/** Pi has no plan of its own: a row per plan or provider its sessions run on now, saying whose limit that is. Never a figure, so nothing is counted twice. */
+function piGroup({ pi, machines }: OverviewInput): OverviewGroup | null {
+  const rows = (pi ?? []).flatMap(({ machine, runs }) => {
+    const name = machine === null ? null : (machines.find(({ id }) => id === machine)?.name ?? 'another computer');
+    return piPlansOf(runs).map((plan): OverviewRow => ({ key: `pi:${machine ?? 'self'}:${plan.name}`, name: plan.name, plan: null, note: name && `on ${name}`, cells: [], extra: null, problem: { text: `${plan.text}.` }, readAt: null, stale: false, agents: plan.agents }));
+  });
+  return rows.length > 0 ? { tool: 'pi', name: 'Pi', columns: [], rows, line: null } : null;
+}
+
 export interface OverviewInput {
   claude: Timed<AccountsView> | null;
   machines: MachineAccounts[];
@@ -235,13 +258,14 @@ export interface OverviewInput {
   opencode: Timed<InboxOpenCodeUsage> | null;
   antigravity?: Timed<InboxAntigravityUsage> | null;
   linked?: LinkedUsage[];
+  pi?: PiRuns[];
   running?: RunningAgents;
   now: number;
 }
 
 export function overviewGroups(input: OverviewInput): OverviewGroup[] {
   const running = input.running ?? new Map();
-  return [claudeGroup(input.claude, input.machines, input.machinesAt, input.now, running), codexGroup(input.codex, input.now, running), antigravityGroup(input), openCodeGroup(input, running)].filter((group): group is OverviewGroup => group !== null);
+  return [claudeGroup(input.claude, input.machines, input.machinesAt, input.now, running), codexGroup(input.codex, input.now, running), antigravityGroup(input), openCodeGroup(input, running), piGroup(input)].filter((group): group is OverviewGroup => group !== null);
 }
 
 // An old reading, or a limit reset since, is no warning.

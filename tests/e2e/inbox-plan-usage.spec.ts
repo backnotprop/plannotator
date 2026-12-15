@@ -1,5 +1,5 @@
 /**
- * Antigravity's limits, and OpenCode's with its budgets, on the Usage page in a real browser: two compiled Inboxes linked
+ * Antigravity's limits, OpenCode's with its budgets, and whose limits Pi's sessions use up, on the Usage page in a real browser: two compiled Inboxes linked
  * on loopback, Studio and Mini, each in a scratch HOME with a fake `agy` and `opencode2` of its own
  * (tests/helpers/fake-agy-usage.ts, fake-opencode-usage.ts) and made-up figures. The real ones never run. The accounts switch stays off, as every install starts: this read does not need it.
  *
@@ -12,6 +12,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { agyUsage, fakeAgyCalls, writeFakeAgy } from '../helpers/fake-agy-usage';
+import { INBOX_BRIDGE_POLL_PATH } from '../../packages/shared/inbox/connection';
 import { openCodeBudget, writeFakeOpenCode } from '../helpers/fake-opencode-usage';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
@@ -148,6 +149,44 @@ test('OpenCode: a row per budget under Go, in dollars; the linked machine with n
   await opencode('self:budget:2').scrollIntoViewIfNeeded();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await shot(page, 'opencode-phone');
+});
+
+/** A live Pi session on `m`, as Plannotator's Pi extension polls for it, until the returned call. */
+function piSession(m: Machine, session: string, runs_on: { provider: string; name: string; signed_in: boolean }): () => void {
+  const { port, token } = JSON.parse(readFileSync(join(m.dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number; token: string };
+  const started_at = Date.now();
+  let going = true;
+  void (async () => {
+    while (going) {
+      await fetch(`http://127.0.0.1:${port}${INBOX_BRIDGE_POLL_PATH}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ host: 'pi', session, waitMs: 500, started_at, busy: false, idle_since: started_at, runs_on }) }).catch(() => null);
+      await new Promise((done) => setTimeout(done, 50));
+    }
+  })();
+  return () => {
+    going = false;
+  };
+}
+
+test('Pi: whose limit its live sessions use up, with no bar; a linked machine says its own', async ({ page }) => {
+  const stops = [
+    piSession(studio, '0199aaaa-0000-7000-8000-000000000001', { provider: 'openai-codex', name: 'ChatGPT Codex', signed_in: true }),
+    piSession(studio, '0199aaaa-0000-7000-8000-000000000002', { provider: 'anthropic', name: 'Anthropic', signed_in: false }),
+    piSession(mini, '0199aaaa-0000-7000-8000-000000000003', { provider: 'anthropic', name: 'Anthropic', signed_in: true }),
+  ];
+  try {
+    await page.setViewportSize({ width: 1440, height: 1040 });
+    await page.goto(`${studio.url}#accounts`);
+    const pi = page.locator('[data-ov-tool="pi"]');
+    await expect(pi.locator('[data-ov-row="pi:self:Codex"]')).toContainText('Counts toward your Codex limits.', { timeout: 20_000 });
+    await expect(pi.locator('[data-ov-row="pi:self:Codex"]')).toContainText('1 agent');
+    await expect(pi.locator('[data-ov-row="pi:self:Anthropic API key"]')).toContainText('Billed per use.');
+    await expect(pi.locator('[data-ov-row]', { hasText: 'on Mini' })).toContainText('Billed as extra usage, not from your plan’s limits.', { timeout: 30_000 });
+    await expect(pi.locator('.ib-ov-tr')).toHaveCount(0);
+    await pi.scrollIntoViewIfNeeded();
+    await shot(page, 'pi');
+  } finally {
+    for (const stop of stops) stop();
+  }
 });
 
 test('an Antigravity too old to say asks for an update, and is asked nothing more', async ({ page }) => {

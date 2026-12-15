@@ -546,7 +546,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     const computer = load && { ...load, agents: computerAgents(agents) };
     const connected = cloudAgentsLine(agents);
     const t = now();
-    const usage = coordinatorUsage(deps.usage?.() ?? { claude: null, codex: null, opencode: null, antigravity: null }, computer, connected ? [connected, ...cloud] : cloud, t);
+    const usage = coordinatorUsage(deps.usage?.() ?? { claude: null, codex: null, opencode: null, antigravity: null }, computer, connected ? [connected, ...cloud] : cloud, t, agents.flatMap((a) => (a.live && a.state !== "ended" && a.runs_on ? [a.runs_on] : [])));
     return { text: coordinatorUsageText(usage, t), json: usage };
   };
 
