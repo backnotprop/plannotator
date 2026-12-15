@@ -974,6 +974,24 @@ describe("a linked machine's reply draft, from this Inbox", () => {
     });
   }
 
+  for (const asleep of [false, true]) {
+    test(`a file added here after a Send whose answer never came${asleep ? ", while that machine sleeps" : ""}: that Send landing late takes its words, and the file stays`, async () => {
+      const l = linked();
+      l.peer.state = "online";
+      const file = await receiveInboxUpload(l.far.store.dir, "late.txt", new Response("bytes").body, { at: new Date().toISOString() });
+      l.drafts.noteUpload(Response.json({ upload: file }));
+      const { draft } = (await answerOf(await l.save({ body: "Check the logs", base: null }))).body;
+      await Bun.sleep(5);
+      if (asleep) l.peer.state = "offline";
+      await answerOf(await l.save({ body: "Check the logs", base: draft.updated_at, files_add: [{ upload_id: file.upload_id }], files_remove: [], files_place: [], sent_as: draft.updated_at }));
+      if (asleep) await l.back();
+      expect(l.far.store.replyDraft(l.far.thread)?.files?.map((f) => f.name)).toEqual(["late.txt"]);
+      expect(l.far.store.clearSentReplyDraft(l.far.thread, draft.updated_at, "Check the logs", [])).toBe(true);
+      const left = l.far.store.replyDraft(l.far.thread)!;
+      expect([left.body, left.files?.map((f) => f.name)]).toEqual(["", ["late.txt"]]);
+    });
+  }
+
   test("that machine says its draft changed and its list names the version last heard (this Inbox's own write): while it sleeps, that draft still shows", async () => {
     const l = linked();
     l.peer.state = "online";

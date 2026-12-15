@@ -98,11 +98,24 @@ export function fileFilter(file: string): string {
   return `${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`;
 }
 
-/** Runs Playwright on these spec files, with the JSON report the workflow reads. Returns its exit code. Also the PR slice's runner (scripts/e2e-slice.ts). */
-export function runSpecs(files: string[], passWithNoTests: boolean, reportPath?: string): number {
-  const report = resolve(reportPath ?? process.env.E2E_REPORT ?? join(repoRoot, '.local/e2e-report/report.json'));
+/**
+ * How many times the full run's shards and Browser smoke run a failed test again (the owner, 2026-12-15: "Yes, retry
+ * once"). Only they pass it: playwright.config.ts keeps 0, so a local run, the PR slice (which retries a failed spec
+ * file itself) and the hunt's probes (scripts/ci-e2e-main.ts) see the raw result. A test that passes on its retry is
+ * listed as flaky (scripts/e2e-flaky.ts). A serial spec is retried from its first test, in a fresh worker.
+ */
+export const CI_RETRIES = 1;
+
+/** Playwright's arguments for these spec files, with the JSON report the workflow reads. */
+export function playwrightArgs(files: string[], passWithNoTests: boolean, retries: number): string[] {
   const noTests = passWithNoTests ? ['--pass-with-no-tests'] : [];
-  const child = Bun.spawnSync(['bunx', 'playwright', 'test', '-c', E2E_CONFIG, '--reporter=list,json', ...noTests, ...files.map(fileFilter)], {
+  return ['bunx', 'playwright', 'test', '-c', E2E_CONFIG, '--reporter=list,json', `--retries=${retries}`, ...noTests, ...files.map(fileFilter)];
+}
+
+/** Runs Playwright on these spec files, with the JSON report the workflow reads. Returns its exit code. Also the PR slice's runner (scripts/e2e-slice.ts). */
+export function runSpecs(files: string[], passWithNoTests: boolean, reportPath?: string, retries = 0): number {
+  const report = resolve(reportPath ?? process.env.E2E_REPORT ?? join(repoRoot, '.local/e2e-report/report.json'));
+  const child = Bun.spawnSync(playwrightArgs(files, passWithNoTests, retries), {
     cwd: repoRoot,
     env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: report },
     stdio: ['inherit', 'inherit', 'inherit'],
@@ -112,7 +125,7 @@ export function runSpecs(files: string[], passWithNoTests: boolean, reportPath?:
 
 if (import.meta.main && process.argv[2] === 'smoke') {
   console.log(`e2e smoke: ${SMOKE_SPECS.length} specs\n  ${SMOKE_SPECS.join('\n  ')}`);
-  process.exit(runSpecs(SMOKE_SPECS, false));
+  process.exit(runSpecs(SMOKE_SPECS, false, undefined, CI_RETRIES));
 } else if (import.meta.main) {
   const planFile = process.env.E2E_PLAN;
   // A missing plan would mean the 16-shard split on a smaller matrix, which drops specs: fail instead.
@@ -137,5 +150,5 @@ if (import.meta.main && process.argv[2] === 'smoke') {
   // No file filter would run every spec: a shard the plan left empty runs nothing.
   if (files.length === 0) process.exit(0);
   // A planned shard may hold only specs whose every test is quarantined in CI.
-  process.exit(runSpecs(files, Boolean(plan?.specs)));
+  process.exit(runSpecs(files, Boolean(plan?.specs), undefined, CI_RETRIES));
 }

@@ -24,7 +24,6 @@ test('every form an agent writes a thread link in becomes a chip in a sentence',
     `What I need is in <${ORIGIN}/#thread=${A}>.`,
     `What I need is in [the berth plan](${ORIGIN}/#thread=${A}).`,
     `What I need is in [the berth plan](#thread=${A}).`,
-    `What I need is in #thread=${A} today.`,
     `What I need is in http://localhost:4810/#thread=${A}.`,
   ];
   for (const text of forms) {
@@ -33,11 +32,11 @@ test('every form an agent writes a thread link in becomes a chip in a sentence',
   }
   // The sentence's own marks stay outside the link.
   expect(markThreadRefs(forms[0]!, ORIGIN)).toEndWith('&threadref=chip), so read it first.');
-  // The agent's words are kept, to show while the thread is looked up or when it is not found.
+  // The agent’s label survives even if the list name changes.
   expect(refs(forms[2]!)[0]?.said).toBe('the berth plan');
 });
 
-test('a link on a line of its own is a card: the whole line, or the whole of a list item or a quote line', () => {
+test('a standalone address gets a card, while a named link stays inline', () => {
   const text = [
     'The tide numbers are settled there:',
     `${ORIGIN}/#thread=${A}`,
@@ -48,7 +47,7 @@ test('a link on a line of its own is a card: the whole line, or the whole of a l
     `> ${ORIGIN}/#thread=${A}`,
     `- Fern routes: ${ORIGIN}/#thread=${B}`,
   ].join('\n');
-  expect(refs(text).map((r) => r?.kind)).toEqual(['card', 'card', 'card', 'card', 'card', 'chip']);
+  expect(refs(text).map((r) => r?.kind)).toEqual(['card', 'chip', 'card', 'card', 'card', 'chip']);
 });
 
 test('the thread url send_message returns, pasted as it is, is the thread: a card alone, a chip in a sentence', () => {
@@ -180,4 +179,15 @@ test("a link at an address this Inbox advertises (its tailnet's, its public one)
   expect(found).toMatchObject([{ id: A, from: null }, { id: B, from: null }]);
   // Without them, each is another Inbox's.
   expect(refs(text)).toMatchObject([{ id: A, from: `${tailnet}/#thread=${A}` }, { id: B, from: `https://inbox.example.test/#thread=${B}` }]);
+});
+
+test('whole ids and hashes survive punctuation and emphasis, outside code and other links', () => {
+  expect(refs(`Read (${A}), **${B}** and #thread=${A}&msg=${B}.`)).toMatchObject([
+    { id: A, kind: 'id' }, { id: B, kind: 'id' }, { id: A, kind: 'hash', msg: B },
+  ]);
+  for (const text of [
+    `path/${A} and pre_${A} or ${A}X`, `https://example.org/${A}`, `[${A}](https://example.org)`,
+    `![${A}](photo.jpg)`, '`' + A + '`', ['```', A, '```'].join('\n'), `[link](${A})`,
+    `msg_01K7AAAAAAAAAAAAAAAAAAAAAI`, `see ?msg=${A}`,
+  ]) expect(markThreadRefs(text, ORIGIN)).toBe(text);
 });

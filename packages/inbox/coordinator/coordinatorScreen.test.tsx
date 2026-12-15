@@ -271,15 +271,19 @@ test.skipIf(!hasDom)("asks' details are read ahead for the rows near view, toget
   }
 });
 
-test.skipIf(!hasDom)('the list: groups in order with counts; a quiet second line only for needs you and stuck; project and time in the tooltip', async () => {
+test.skipIf(!hasDom)('the list: groups in order with counts; reasons in the accessible name and open details; project and time in the tooltip', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   await render(<CoordinatorList coordinator={coordinator()} lines={linesOf(LINES)} onOpen={() => {}} />);
   const groups = [...document.querySelectorAll('[data-co-group-of]')].map((g) => [g.getAttribute('data-co-group-of'), g.querySelector('.ib-co-gh')!.textContent]);
   expect(groups).toEqual([['needs_you', 'Needs you 1'], ['stuck', 'Stuck 1'], ['working', 'Working 2'], ['done', 'Done 1']]);
   const row = (id: string) => document.querySelector(`[data-co-row="${id}"]`)!;
-  expect(row('msg_retry').querySelector('.ib-co-l2')?.textContent).toBe('Retry on 429, or return the error?');
-  expect(row('msg_ledger').querySelector('.ib-co-l2')?.textContent).toBe('tests failing');
-  expect(row('msg_export').querySelector('.ib-co-l2')).toBeNull();
+  expect(row('msg_retry').querySelector(':scope > .ib-sr')?.textContent).toBe('Retry on 429, or return the error?');
+  expect(row('msg_ledger').querySelector(':scope > .ib-sr')?.textContent).toBe('tests failing');
+  expect(row('msg_export').querySelector(':scope > .ib-sr')).toBeNull();
+  expect(document.querySelector('.ib-co-reason')).toBeNull();
+  await act(async () => (row('msg_ledger') as HTMLButtonElement).click());
+  expect(document.querySelector('.ib-co-reason')?.textContent).toBe('tests failing');
+  expect(row('msg_ledger').textContent).toContain('tests failing');
   expect(row('msg_export').querySelector('.ib-co-steps')?.textContent).toBe('2/6');
   expect(row('msg_retry').querySelector('.ib-co-status')?.textContent).toBe('waiting on you 2 h');
   // Needs you wears the Inbox's animated question bubble; working its live ring.
@@ -289,7 +293,7 @@ test.skipIf(!hasDom)('the list: groups in order with counts; a quiet second line
   expect(document.querySelector('[data-coordinator-list] h2')?.textContent).toBe('Threads');
 });
 
-test.skipIf(!hasDom)('a thread whose agent is at rest but still waits on background work it started: what and how long on its quiet second line; a needs-you reason wins', async () => {
+test.skipIf(!hasDom)('a thread whose agent is at rest but still waits on background work it started: what and how long in its details; a needs-you reason wins', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   const waiting_on = { what: 'Run the boat tests', since: iso(8 * MIN + 5_000), more: 0 };
   const waiting = line('msg_wait', 'Boat tests', { agentState: 'idle' });
@@ -299,8 +303,10 @@ test.skipIf(!hasDom)('a thread whose agent is at rest but still waits on backgro
   await render(<CoordinatorList coordinator={coordinator({ managed: [waiting.entry, asks.entry] })} lines={linesOf([waiting, asks])} onOpen={() => {}} />);
   const row = (id: string) => document.querySelector(`[data-co-row="${id}"]`)!;
   expect(row('msg_wait').querySelector('[data-co-waiting]')?.textContent).toBe('Waiting on Run the boat tests · 8 min');
-  expect(row('msg_ask').querySelector('.ib-co-l2')?.textContent).toBe('Retry on 429?');
+  expect(row('msg_ask').querySelector(':scope > .ib-sr')?.textContent).toBe('Retry on 429?');
   expect(row('msg_ask').querySelector('[data-co-waiting]')).toBeNull();
+  await act(async () => (row('msg_wait') as HTMLButtonElement).click());
+  expect(document.querySelector('.ib-co-reason')?.textContent).toContain('Run the boat tests');
 });
 
 test.skipIf(!hasDom)('the list holding no thread says what will show there; one thread held, and the line goes', async () => {
@@ -553,7 +559,7 @@ for (const phone of [false, true]) {
       expect(asked).toEqual([{ path: '/work/site/design/landing.png', messageId: 'msg_chat' }]);
       expect(tab()?.getAttribute('aria-selected')).toBe('true');
       expect(host!.querySelector('.ib-co-dock')!.getAttribute('data-co-file')).toBe('chat');
-      expect(host!.querySelector('.ib-refview')).not.toBeNull();
+      expect(host!.querySelector('.ib-co-dock [role="tabpanel"]:not([hidden]) .ib-refview')).not.toBeNull();
       // Leaving the chat and coming back with the same `at` still on the record: nothing opens twice.
       await rerender(<div className="pn-inbox" />);
       await rerender(<div className="pn-inbox"><Chat /></div>);
@@ -706,4 +712,47 @@ test.skipIf(!hasDom)('leaving the panel with the mouse restores the keyboard-foc
   await act(async () => side.dispatchEvent(new MouseEvent('mouseleave')));
   expectFocusOn(ask);
   expect(side.querySelector('[data-co-linked]')?.getAttribute('data-co-row')).toBe(worker.id);
+});
+
+test.skipIf(!hasDom)('a mention opens a tab in the owning chat, then navigates normally after release', async () => {
+  const { withCoordinator } = await import('./CoordinatorScreen');
+  const { CoordinatorHeadPart, CoordinatorNoticePart, CoordinatorSidePart } = await import('./coordinatorLazy');
+  await Promise.all([CoordinatorHeadPart.preload(), CoordinatorNoticePart.preload(), CoordinatorSidePart.preload()]);
+  const { ThreadPane } = await import('../components/Thread');
+  const { useInboxLinkClicks } = await import('../app/useInboxLinkClicks');
+  const { setCoordinatorsForTest, resetCoordinatorsForTest } = await import('./coordinatorStore');
+  const id = 'msg_01K7AAAAAAAAAAAAAAAAAAAAAA';
+  const c = coordinator({ managed: [line(id, 'Compute Ops', {}).entry] });
+  const thread = {
+    thread_id: c.thread_id, subject: 'Release checks', thread_name: null, resolved_at: null,
+    project: { id: 'prj_1', key: 'release', name: 'Release', root: '/release', created_at: iso(MIN) },
+    messages: [{ id: c.thread_id, thread_id: c.thread_id, project_id: 'prj_1', seq: 1, reply_to: null, subject: null, idempotency_key: null, resolved_at: null,
+      body: `Check [the estimate](#thread=${id}).`, author: { kind: 'agent', host: 'codex', session: 'lead' }, created_at: iso(MIN), person_seen_seq: 1 }],
+  } as unknown as import('@plannotator/core/inbox-types').InboxThread;
+  globalThis.fetch = Object.assign(async () => Response.json({ files: [], questions: [] }), { preconnect: realFetch.preconnect });
+  const visited: string[] = [];
+  function Chat() {
+    useInboxLinkClicks((href) => () => { visited.push(href); });
+    return withCoordinator({ thread, phone: false, open: () => {} },
+      <ThreadPane thread={thread} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} />);
+  }
+  const tab = () => host!.querySelector(`[role="tab"][data-key="${id}"]`);
+  const click = () => act(async () => host!.querySelector<HTMLAnchorElement>('.ib-body .ib-tref')!.click());
+  const { happyDOM } = window as unknown as { happyDOM: { setURL(url: string): void } };
+  const before = location.href;
+  try {
+    happyDOM.setURL('http://localhost:4000/');
+    setCoordinatorsForTest(true, [c]);
+    await render(<div className="pn-inbox"><Chat /></div>);
+    await click();
+    expect(tab()?.getAttribute('aria-selected')).toBe('true');
+    expect(visited).toEqual([]);
+    await act(async () => setCoordinatorsForTest(true, [{ ...c, managed: [{ ...c.managed[0]!, released_at: iso(0) }] }]));
+    expect(tab()).toBeNull();
+    await click();
+    expect(visited).toEqual([`#thread=${id}`]);
+  } finally {
+    happyDOM.setURL(before);
+    await act(async () => resetCoordinatorsForTest());
+  }
 });

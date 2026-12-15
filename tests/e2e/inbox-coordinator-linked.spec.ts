@@ -402,7 +402,10 @@ test("3. From Studio's window, Laptop's chat replies through the threads' box, a
   await page.goto(`${studio.url}#thread=${workers[0]}`);
   const words = page.locator(`section.ib-pane[data-thread-id="${workers[0]}"] .ib-message`).filter({ hasText: 'Ask Bob Tully about the three entries today.' });
   await expect(words.locator('[data-co-tot="codex"] img')).toBeVisible({ timeout: 20_000 });
+  await expect(words.locator('[data-mood]')).toHaveCount(0);
   await shot('03b-its-tot-on-its-words-in-a-thread');
+  await say(CHAT_SESSION, '', ':::question\nPublish the changelog?\n\n- [ ] Yes\n- [ ] No\n:::', chat);
+  await expect(page.locator(`[data-coordinator-nav="${coordinator}"] [data-mood]`)).toHaveAttribute('data-mood', 'ask', { timeout: 20_000 });
 });
 
 test("4. Ended on Laptop: the workers are rows again by themselves", async () => {
@@ -410,11 +413,14 @@ test("4. Ended on Laptop: the workers are rows again by themselves", async () =>
   await expect(page.locator('[data-coordinator-nav]')).toHaveCount(0);
   for (const thread of [chat, ...workers, other]) await expect(row(thread)).toBeVisible({ timeout: 20_000 });
   await shot('04-ended-on-laptop-rows-back-in-studio');
+  // Close the test question before the later sidebar test counts waiting agents.
+  await pressOn(`/api/inbox/threads/${chat}/read`, {});
   expect(errors).toEqual([]);
 });
 
 test('5. On a phone the remote author stays accessible and Tot changes reach both windows in reverse', async ({ browser }) => {
-  const thread = await say('ses-studio-docs', 'Docs', 'The index is ready.', undefined, studio, scratchProject(join(studio.root, 'src'), 'docs'));
+  const project = scratchProject(join(studio.root, 'src'), 'docs');
+  const thread = await say('ses-studio-docs', 'Docs', 'The index is ready.', undefined, studio, project);
   const made = await pressOn('/api/inbox/coordinators', { thread_id: thread, name: 'Docs desk' }, studio);
   const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   try {
@@ -438,9 +444,12 @@ test('5. On a phone the remote author stays accessible and Tot changes reach bot
     await expect(owner).toHaveAttribute('data-co-tot', 'kiro', { timeout: 20_000 });
     await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/tot`, { tot: 'night-owl' }, studio);
     await expect(head).toHaveAttribute('data-co-tot', 'night-owl', { timeout: 20_000 });
+    await say('ses-studio-docs', '', ':::question\nPublish the index?\n\n- [ ] Yes\n- [ ] No\n:::', thread, studio, project);
+    for (const face of [head, owner]) await expect(face.locator('[data-mood]')).toHaveAttribute('data-mood', 'ask', { timeout: 20_000 });
   } finally {
     await phone.close();
-    // The tests after this one count the coordinators in the sidebar.
+    // The later sidebar test counts both coordinators and agents waiting on a question.
+    await pressOn(`/api/inbox/threads/${thread}/read`, {}, studio);
     await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, studio);
   }
 });
@@ -584,6 +593,77 @@ test('Sidebar agents on both computers and phone follow adoption, release and st
     await Promise.all(polls);
     await desktop.close();
     await phone.close();
+  }
+});
+
+test('thread mentions across two Inboxes open a worker tab only from its own chat', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const proof = join(process.env.PLANNOTATOR_E2E_PROOF_DIR ?? join(repo, '.local/proof'), 'thread-mentions');
+  mkdirSync(proof, { recursive: true });
+  for (const [owner, viewer] of [[laptop, studio], [studio, laptop]] as const) {
+    const project = scratchProject(join(owner.root, 'src'), 'fleet');
+    const send = (session: string, title: string, body: string, reply?: string) => say(session, title, body, reply, owner, project);
+    const lead = 'fleet-lead';
+    const task = await send('fleet-costs', 'Compute Ops', 'The estimate covers the next three months.');
+    await send('fleet-costs', '', Array.from({ length: 32 }, (_, i) => `Cluster ${i + 1} is included in the estimate.`).join('\n\n'), task);
+    const personal = await send('fleet-docs', 'Release notes', `The docs shipped. See ${task} for the cost breakdown.`);
+    const root = await send(lead, 'Release desk', `I checked [the estimate](#thread=${task}&msg=${task}). The [release notes](#thread=${personal}) are ready.`);
+    const made = await pressOn('/api/inbox/coordinators', { thread_id: root }, owner);
+    const adopt = await fetch(`${base(owner)}/api/inbox/coordinator`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: { host: 'claude-code', session: lead }, verb: 'adopt', thread: task }),
+    });
+    expect(adopt.status, await adopt.text()).toBe(200);
+    const phone = owner === studio;
+    const on = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }, isMobile: phone, hasTouch: phone, reducedMotion: 'reduce', deviceScaleFactor: 2 });
+    try {
+      const address = `${viewer.url}#thread=${root}`;
+      await on.goto(address);
+      const chat = on.locator(`[data-co-chat][data-thread-id="${root}"]`);
+      const worker = chat.locator(`[data-tref-chip="${task}"]`);
+      await expect(worker).toHaveAttribute('data-tref-state', /^(?!looking|unlisted).+$/, { timeout: 30_000 });
+      const capture = async (name: string, pane: typeof chat) => {
+        if (phone) return;
+        await on.mouse.move(1, 1);
+        for (const colorScheme of ['light', 'dark'] as const) {
+          await on.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+          await on.waitForTimeout(300);
+          await pane.locator('article.ib-message').first().screenshot({ path: join(proof, `${name}-${colorScheme}.png`), animations: 'disabled' });
+        }
+      };
+      await capture('chat', chat);
+      if (!phone) {
+        const [tab] = await Promise.all([on.context().waitForEvent('page'), worker.click({ modifiers: ['ControlOrMeta'] })]);
+        await expect(tab).toHaveURL(new RegExp(`#thread=${task}`));
+        await tab.close();
+        await expect(on.locator('.ib-co-worker:visible')).toHaveCount(0);
+      }
+      const before = await on.evaluate(() => history.length);
+      if (phone) await worker.tap();
+      else await worker.click();
+      const dock = on.locator('.ib-co-dock');
+      await expect(dock.locator(`[role="tab"][data-key="${task}"]`)).toHaveAttribute('aria-selected', 'true');
+      await expect(dock.locator(`[data-message-id="${task}"]`)).toBeInViewport();
+      if (phone) {
+        expect((await dock.boundingBox())!.width).toBeGreaterThan(350);
+        continue;
+      }
+      await expect(on).toHaveURL(address);
+      expect(await on.evaluate(() => history.length)).toBe(before);
+      await chat.locator(`[data-tref-chip="${personal}"]`).click();
+      const ordinary = on.locator(`section.ib-pane[data-thread-id="${personal}"]`);
+      const bare = ordinary.locator(`a[href="#thread=${task}"]`);
+      await expect(bare).toContainText('Compute Ops');
+      await capture('message', ordinary);
+      await on.goBack();
+      await expect(worker).toBeInViewport();
+      await chat.locator(`[data-tref-chip="${personal}"]`).click();
+      await bare.click();
+      await expect(on).toHaveURL(new RegExp(`#thread=${task}`));
+      await expect(on.locator(`section.ib-pane[data-thread-id="${task}"]:visible`)).toHaveCount(1);
+    } finally {
+      await on.close();
+      await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, owner);
+    }
   }
 });
 
