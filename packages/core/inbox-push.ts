@@ -12,7 +12,7 @@
  * additive to version 1 (`v` stays 1): `kind`, `badge`, `time_sensitive` and `actions` are new
  * keys. An app that knows only version 1 reads the same `question` and opens the thread for the rest.
  */
-import { INBOX_PERMISSION_AUTO, INBOX_PERMISSION_FULL, INBOX_PERMISSION_TERMINAL } from "./inbox-permission";
+import { inboxPermissionCommandLine, INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_AUTO, INBOX_PERMISSION_FULL, INBOX_PERMISSION_TERMINAL } from "./inbox-permission";
 
 /** Apple's ceiling on a push body. */
 export const APNS_BODY_LIMIT = 4096;
@@ -101,6 +101,8 @@ export interface InboxPushInput {
   questions: readonly InboxPushInputQuestion[];
   /** A launched session's permission prompt (its author is a `perm:` session). */
   permission?: boolean;
+  /** Only the derived one-line summary is sent to the phone. */
+  permissionBody?: string;
   /** A launched session's failed turn, not yet resolved. */
   turn_error?: boolean;
   /** A guided review. */
@@ -150,13 +152,15 @@ export function inboxPushPlaintext(input: InboxPushInput): InboxPushPlaintext | 
   const only = open.length === 1 && open[0]!.kind === "single" ? open[0]! : null;
   // A permission prompt offers only what one tap can answer; any other question offers all its choices.
   const offered = only ? (kind === "permission" ? only.choices.filter((choice) => !NOT_ONE_TAP.has(choice.label)) : only.choices) : [];
+  // The phone displays context. Keep the actual prompt and choice labels intact for its answer.
+  const command = kind === "permission" && only && input.permissionBody ? inboxPermissionCommandLine(input.permissionBody, only.prompt) : null;
   const question: InboxPushQuestion | null =
     only && offered.length > 0 && offered.length <= ACTIONS_MAX
       ? {
           key: only.key,
           revision: only.revision,
           prompt: only.prompt,
-          context: only.context || null,
+          context: command || only.context || null,
           choices: offered.map((choice) => ({ label: choice.label, recommended: choice.recommended })),
         }
       : null;
@@ -165,7 +169,7 @@ export function inboxPushPlaintext(input: InboxPushInput): InboxPushPlaintext | 
     ? question.choices
         .map((choice, index) => ({ id: `choice.${index}`, label: choice.label, recommended: choice.recommended }))
         .sort((a, b) => Number(b.recommended) - Number(a.recommended))
-        .map(({ id, label }) => ({ id, label }))
+        .map(({ id, label }) => ({ id, label: kind === "permission" && label === INBOX_PERMISSION_ALLOW_ONCE ? "Approve" : label }))
     : [];
   return {
     v: 1,
@@ -194,7 +198,8 @@ export function inboxPushFallbacks(plain: InboxPushPlaintext): InboxPushPlaintex
   const steps: InboxPushPlaintext[] = [];
   let step = plain;
   if (step.actions?.some((action) => action.label !== undefined)) steps.push((step = { ...step, actions: step.actions.map(({ id }) => ({ id })) }));
-  if (step.question?.context) steps.push((step = { ...step, question: { ...step.question, context: null } }));
+  // A command's context carries the effects of the folded script. Keep it as long as there are approval buttons.
+  if (kind !== "permission" && step.question?.context) steps.push((step = { ...step, question: { ...step.question, context: null } }));
   if (step.question) {
     const { actions: _dropped, ...rest } = step;
     steps.push((step = { ...rest, question: null }));

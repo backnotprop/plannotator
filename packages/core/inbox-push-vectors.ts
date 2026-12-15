@@ -46,11 +46,12 @@ export const INBOX_PUSH_VECTOR_INPUTS: { name: string; input: InboxPushInput }[]
       message_id: REPLY,
       subject: "Migrate the ledger",
       permission: true,
+      permissionBody: "```\nbun run migrate\n```\n\nPurpose: Apply ledger migrations\n\nin `~/billing-svc`",
       questions: [
         {
           ...asks,
           key: "perm-req_0001",
-          prompt: "Claude Code wants to run `bun run migrate`",
+          prompt: "Claude Code wants to run a command",
           context: null,
           choices: [INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_AUTO, INBOX_PERMISSION_FULL, INBOX_PERMISSION_TERMINAL, INBOX_PERMISSION_DENY].map((label) => ({ label, recommended: false })),
         },
