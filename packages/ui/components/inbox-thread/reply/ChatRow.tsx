@@ -30,6 +30,7 @@ interface ChatRowProps {
   text: ReplyText;
   action: ReactNode;
   extra: boolean;
+  placeholder: string;
   close: ReactNode;
   editor: ReactNode;
   clip: ReactNode;
@@ -42,7 +43,7 @@ interface ChatRowProps {
 }
 
 /** A coordinator's open box. The controls keep their places even when the editor grows above them. */
-export function ChatRow({ phone, text, action, extra, close, editor, clip, mic, status, files, pill, summary, hint }: ChatRowProps) {
+export function ChatRow({ phone, text, action, extra, placeholder, close, editor, clip, mic, status, files, pill, summary, hint }: ChatRowProps) {
   return (
     <>
       {(pill || files || summary || hint) && (
@@ -57,6 +58,7 @@ export function ChatRow({ phone, text, action, extra, close, editor, clip, mic, 
       <div
         className="ib-rrow ib-chatbar"
         data-reply-row=""
+        data-prompt={extra ? undefined : placeholder}
         data-touch={phone ? '' : undefined}
         data-extra={extra ? '' : undefined}
       >

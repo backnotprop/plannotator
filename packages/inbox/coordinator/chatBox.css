@@ -21,8 +21,15 @@
   padding: 0 4px; min-height: 0; font-size: var(--ib-fs-15, 15px); line-height: 1.5;
 }
 .ib-chatbar[data-touch] .ib-chat-fit, .pn-inbox .ib-pfoot .ib-chatbar[data-touch] .ib-rscroll :is(.ib-rtext, .ib-rmirror) { font-size: 16px; }
-.ib-chatbar .ib-rtext:placeholder-shown { text-overflow: ellipsis; overflow: hidden; }
-.ib-chatbar .ib-rtext::placeholder { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+/* Textareas clip a long placeholder mid-letter. Keep its accessible text
+   on the field and ellipsize the visible copy in the compact column. */
+.ib-chatbar[data-prompt]:not(:has(.ib-vnote)) .ib-rtext::placeholder { color: transparent; }
+.ib-chatbar[data-prompt]:not(:has(.ib-vnote)):has(.ib-rtext:placeholder-shown:not([placeholder=""]))::after {
+  content: attr(data-prompt); grid-area: 2 / 2; min-width: 0; padding: 0 4px;
+  white-space: nowrap; text-overflow: ellipsis; overflow: hidden; pointer-events: none;
+  font-size: var(--ib-fs-15, 15px); color: var(--muted-foreground); line-height: 1.5;
+}
+.ib-chatbar[data-prompt][data-touch]:not(:has(.ib-vnote))::after { font-size: 16px; }
 .ib-chatbar:is([data-extra], :has([data-wrap], .ib-vnote)) .ib-rscroll { grid-area: 1 / 1 / 2 / -1; margin-block: 5px 8px; }
 .pn-inbox .ib-pfoot .ib-chatbar:is([data-extra], :has([data-wrap], .ib-vnote)) .ib-rscroll :is(.ib-rtext, .ib-rmirror) { padding-inline: 8px; }
 
@@ -41,7 +48,7 @@
 /* The same right edge and centre point, including the closed Reply row. */
 .ib-chat-action { display: inline-grid; place-items: center; width: var(--chat-size, 34px); height: var(--chat-size, 34px); }
 .ib-footrow > .ib-chat-action { position: absolute; right: 8px; bottom: 7px; }
-.pn-inbox .ib-chat-action :is(.ib-rstop, .ib-rstop-b, .ib-chat-main) {
+.pn-inbox .ib-chat-action :is(.ib-rstop, .ib-rstop-b, .ib-chat-main, .ib-rstop > .ib-tipwrap) {
   display: inline-flex; align-items: center; justify-content: center; position: relative;
   width: 100%; height: 100%; padding: 0; margin: 0; border: 0; border-radius: 50%;
 }

@@ -107,7 +107,8 @@ async function expectStopInBox(pane: Locator, phone = false) {
   await expect(pane.locator('.ib-pfoot [data-run-stop]')).toBeVisible();
   await expect(pane.locator('.ib-pfoot [data-reply-send]')).toBeHidden();
   const stop = (await pane.locator('.ib-pfoot [data-run-stop-slot] [data-run-stop]').boundingBox())!;
-  const { box, buttons } = await boxParts(pane);
+  const { box, buttons, slot } = await boxParts(pane);
+  expect([stop.x, stop.y, stop.width, stop.height].map(Math.round)).toEqual(slot);
   const [left, top, width, height] = box!;
   expect(stop.x).toBeGreaterThan(left! + width! * 0.5);
   expect(stop.x + stop.width).toBeLessThanOrEqual(left! + width!);
