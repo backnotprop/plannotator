@@ -14071,6 +14071,12 @@ html[data-desktop] .ib-brand .ib-brand-desk {
 /* The receipt and the run share a baseline. A pending send already occupies that space. */
 .ib-send-status { display: block; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.5; margin-top: 10px; }
 .ib-message[data-send-tail] .ib-msg > :is(.ib-send-status, .ib-run, .ib-delivered) { min-height: 26px; }
+/* Without a run, Take back can arrive one paint after Saved. Give all three
+   states the button's height from the first paint of the reply. */
+.ib-pane:not([data-co-chat]) .ib-message:last-of-type:not([data-send-tail]) .ib-msg > :is(.ib-send-status, .ib-delivered:not(.ib-undl)) {
+  min-height: 26px;
+  align-content: center;
+}
 .ib-message[data-sending]:has(.ib-run) .ib-send-status { display: none; }
 .ib-pfoot[data-sending-reply] :is([data-reply-files], [data-reply-files-count]) { display: none; }
 .ib-pane:not([data-co-chat]):not(:has(> .ib-pfoot > [data-work-strip])) [data-send-tail] .ib-msg:not(:has(> :is(.ib-send-status, .ib-run, .ib-delivered, .ib-undl)))::after { content: ''; display: block; height: var(--ib-work-room, 36px); }
