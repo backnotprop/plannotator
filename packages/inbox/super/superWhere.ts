@@ -29,3 +29,8 @@ export const superHereUrl = (rest: string, query?: string): string => inboxUrl(`
 
 /** A linked computer's name, as the machines list says it. */
 export const superComputerName = (machine: string): string => linkedMachineFacts(machine)?.name ?? 'another computer';
+/** The name of the linked computer the open dialog is about, or null for this one. */
+export const superDialogComputer = (): string | null => {
+  const machine = superDialogMachine();
+  return machine ? superComputerName(machine) : null;
+};

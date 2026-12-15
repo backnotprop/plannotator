@@ -26,6 +26,7 @@ import { Modal } from '../components/Updates';
 import { usePhone } from '../phone';
 import { SuperMark } from './rowLook';
 import { closeSuperDialog, superDialogMachine, useSuperDialogMachine } from './dialogState';
+import { superComputerName, superDialogComputer } from './superWhere';
 import { createSuperThread, useSuperSources } from './superStore';
 import { SuperRunsOn } from './SuperComputers';
 import { GITHUB_DEFAULT, SUPER_STARTERS, superErrorWords } from './superInput';
@@ -54,7 +55,7 @@ const SOURCES: readonly { id: 'github'; name: string; what: string }[] = [{ id: 
 
 /** "On this computer": a watch from the start, with no app (its Listen for offers only the schedule). */
 const LOCAL = 'local';
-const localDraft = (): SuperDraft => ({ ...draftOf(null, 'every'), name: W.onComputerName, icon: '', reasons: [], grouping: 'rolling', watch: { every: 10, what: '' }, local: true });
+const localDraft = (computer: string | null): SuperDraft => ({ ...draftOf(null, 'every'), name: computer ? W.onComputerThere(computer) : W.onComputerName, icon: '', reasons: [], grouping: 'rolling', watch: { every: 10, what: '' }, local: true });
 
 const draftOf = (starter: Starter | null, reach: SuperDraft['reach'], app: InboxComposioToolkit | null = null): SuperDraft => ({
   name: app?.name ?? starter?.name ?? W.defaultName,
@@ -136,7 +137,7 @@ export function NewSuperThread() {
     if (app && !apps.some((a) => a.slug === app.slug)) setApps((had) => [...had, app]);
     if (key !== from) {
       setFrom(key);
-      setDraft(key === LOCAL ? localDraft() : draftOf(starter, mode, app));
+      setDraft(key === LOCAL ? localDraft(superDialogComputer()) : draftOf(starter, mode, app));
     }
     setError(null);
     setStep(2);
@@ -248,7 +249,7 @@ export function NewSuperThread() {
                     <Icon name="terminal" size={20} />
                   </span>
                   <span className="sp-src-t">
-                    <b>{W.onComputer}</b>
+                    <b>{machine ? W.onComputerThere(superComputerName(machine)) : W.onComputer}</b>
                     <span>{W.onComputerWhat}</span>
                   </span>
                 </button>
