@@ -8,6 +8,7 @@ import { pickWords } from '../components/ReplacedQuestion';
 import { useInboxQueryClient } from '../data/client';
 import { useHeldThread, putThread, readThread } from '../data/queries/thread';
 import { whenTime } from '../format';
+import { Icon } from '../icons';
 import { inboxMessageImageUrl } from '../images';
 import type { WorkerTarget } from './CoordinatorScreen';
 import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
@@ -109,7 +110,7 @@ export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }:
           const pulls = lines.byId.get(id)?.row.pulls;
           return pulls && <GoalRelease key={id} id={id} summary={pulls} active={active} />;
         })}
-        {text && <details><summary>Goal details</summary><p>{text}</p></details>}
+        {text && <details><summary>Goal details <Icon name="chevR" size={12} /></summary><p>{text}</p></details>}
         <h3>Conversation</h3>
         {shared && <small>Other goals started in this message too.</small>}
         {!source && <button className="ib-goal-link" onClick={() => jump(goal.message_id)}>Original message ↗</button>}
@@ -127,7 +128,10 @@ export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }:
           {workers.map(id => !sharedWorker(id) && lines.byId.has(id) && <WorkerDecisions key={id} id={id} open={open} active={active} />)}
         </div>
         {hasWork && <details className="ib-goal-work">
-          <summary>The work {workers.length > 0 && <small> · {workers.length} {workers.length === 1 ? 'thread' : 'threads'}</small>}</summary>
+          <summary>
+            The work {workers.length > 0 && <small>· {workers.length} {workers.length === 1 ? 'thread' : 'threads'}</small>}
+            <Icon name="chevR" size={12} />
+          </summary>
           <Files messages={history} jump={jump} />
           {workers.map(id => {
             const line = lines.byId.get(id);
