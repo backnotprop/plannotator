@@ -122,7 +122,6 @@ const wallTop = (page: Page) => wallOf(page).evaluate((el) => el.scrollTop);
 
 // The fixture is one day's list. Only the rows near the viewport are mounted.
 const atIndex = (page: Page, index: number) => wallOf(page).locator(`[data-wall-artifact][aria-posinset="${index + 1}"]`);
-const listSize = async (page: Page) => Number(await tilesOf(page).first().getAttribute('aria-setsize'));
 
 async function seek(page: Page, tile: Locator, direction = 1) {
   await expect.poll(async () => {
@@ -150,12 +149,18 @@ async function showDocuments(page: Page): Promise<void> {
 }
 
 async function loadAll(page: Page, count: number): Promise<void> {
-  await expect
-    .poll(async () => {
-      await wallOf(page).evaluate((el) => el.scrollTo(0, el.scrollHeight));
-      return listSize(page);
-    })
-    .toBe(count);
+  // This fixture has two pages. Appending the last one must not move the person.
+  const wall = wallOf(page);
+  const top = await wall.evaluate((el) => {
+    el.scrollTo(0, el.scrollHeight);
+    return el.scrollTop;
+  });
+  await expect(tilesOf(page).first()).toHaveAttribute('aria-setsize', String(count));
+  expect(await wallTop(page), 'loading the final page keeps the scroll position').toBe(top);
+
+  // The total changes before the last scroll replaces the old rows. Seek back only once the end is in view.
+  await wall.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await expect(atIndex(page, count - 1)).toBeInViewport();
 }
 
 async function scrollTo(page: Page, tile: Locator): Promise<number> {
@@ -168,6 +173,7 @@ async function expectBackOnWall(page: Page, what: string, hash: string, top: num
   await expect(wallOf(page), `${what}: back on the Wall`).toBeVisible();
   expect(new URL(page.url()).hash, `${what}: the address`).toBe(hash);
   await expect(tile.locator('.ib-wall-tile'), `${what}: focus on the tile`).toBeFocused();
+  await expect(tile).toBeInViewport();
   await expect.poll(() => wallTop(page), { message: `${what}: the Wall's scroll` }).toBe(top);
 }
 
