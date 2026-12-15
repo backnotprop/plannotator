@@ -80,9 +80,10 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   const coordinator = coordinatorOfChat(useCoordinators(), thread.thread_id);
   const scope = usePaneScope();
   const away = scope.paneId === MAIN_PANE && pane.props.parked;
-  const review = useReview(away ? null : coordinator, thread, host);
+  const review = useReview(coordinator, thread, host, away);
   const [owner, setOwner] = useState(coordinator?.id);
   const [compact, setCompact] = useState(phone);
+  const [fromReview, setFromReview] = useState(false);
   const [showSide, setShowSide] = useState(false);
   const [askMessage, setAskMessage] = useState<string | null>(null);
   const [target, setTarget] = useState<WorkerTarget | null>(null);
@@ -142,6 +143,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     return () => window.removeEventListener('popstate', restore);
   }, [chat]);
   const show = useCallback((next: WorkerTarget | null) => {
+    setFromReview(false);
     if (chat && readRoute().thread === chat) showPhoneTabs(chat, next, !!(latest.current.file || latest.current.ref));
     closeChatFile('behind');
     setPhoneOpened(null);
@@ -339,11 +341,18 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
       </CoordinatorRecap>
       {review.enabled && host && <CoordinatorBoundary retry={ReviewPart.retry}>
         <ReviewPart.Part key={coordinator.id} coordinator={coordinator} thread={thread} review={review} host={host}
-          open={next => next.id === thread.thread_id ? jumpToAsk(next.messageId ?? next.id) : show(next)} />
+          open={next => {
+            if (next.id === thread.thread_id) jumpToAsk(next.messageId ?? next.id);
+            else { show(next); setFromReview(true); }
+          }} />
       </CoordinatorBoundary>}
       <CoordinatorBoundary retry={CoordinatorSidePart.retry}>
         <CoordinatorSidePart.Part key={coordinator.id} {...props} host={host} target={target} show={show} compact={narrow} visible={!review.active && (!narrow || showSide)} obscured={pane.props.parked || pane.props.covered}
-          showWorkers={showWorkers} chatFile={chatFile} wide={wide} onWide={() => setWideTabs(!wide)} onJumpToAsk={jumpToAsk} onCompact={setCompact} onBack={() => back()} workerFocus={workerFocus && scope.active} onWorkerFocus={setWorkerFocus} openOutside={open} />
+          showWorkers={showWorkers} chatFile={chatFile} wide={wide} onWide={() => setWideTabs(!wide)} onJumpToAsk={jumpToAsk} onCompact={setCompact} onBack={() => back()} returnReview={fromReview && target ? () => {
+            if (narrow) back(false);
+            setFromReview(false);
+            review.show(true);
+          } : undefined} workerFocus={workerFocus && scope.active} onWorkerFocus={setWorkerFocus} openOutside={open} />
       </CoordinatorBoundary>
     </StatusOnTop.Provider>
     </PassedUpAnswersProvider>

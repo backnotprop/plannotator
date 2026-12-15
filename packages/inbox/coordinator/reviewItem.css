@@ -50,3 +50,6 @@
   .ib-look-foot .ib-co-btn { min-height: 44px; }
 }
 .ib-look-media > .ib-dm-look-page { height: 100%; }
+.pn-inbox .ib-look .ib-co-btn { border: none; background-color: transparent; color: var(--muted-foreground); }
+.pn-inbox .ib-look-copy .ib-co-btn { padding-inline: 0; }
+.pn-inbox .ib-look .ib-goal-switch button[aria-pressed=true] { background: var(--muted); color: var(--foreground); }

@@ -661,7 +661,10 @@ export function DecisionMode(props: DecisionModeProps) {
     if (waiting && !leftCount(queue) && props.open) return;
     setFinishSend(false);
     if (!props.open || swapPending || sendingAny || answeredCount || [...sends.values()].some((s) => s.kind === 'failed' || s.kind === 'draft')) return;
-    if (!leftCount(queue)) close();
+    // Review keeps its header up. The refreshed queue hands off to the next result.
+    if (!leftCount(queue)) {
+      if (!props.embedded) close();
+    }
     else if (current && sentIds.has(current.id)) advance(current.id);
   }, [finishSend, sends, props.outbox, props.open, queue, swapPending, sendingAny, answeredCount, current, sentIds]);
   /** An Other answer being dictated: Send waits for its words. */

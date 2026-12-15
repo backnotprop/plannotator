@@ -4,17 +4,23 @@ import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { inboxApi, post } from '../api';
 import { inboxUrl, messageUrl } from '../inboxUrl';
 import { attachmentFeedback } from '../attachments';
+import { releaseWords } from './GoalRelease';
 import { shortTime } from '../format';
 import { pullStateWord } from '../threadPulls/model';
 import type { ReviewDraft, ReviewLook } from './ReviewItem';
 
-export function present(item: InboxLookItem, files: InboxAttachmentState[]): ReviewLook {
+export function reviewViews(item: InboxLookItem) {
   const previous = item.earlier[0];
   const before = previous?.views.find(v => v.side === 'after') ?? previous?.views[0];
   const views = [...item.views];
-  if (before && !views.some(v => v.attachment_id === before.attachment_id)) {
+  if (before && !views.some(v => v.sent_sha256 === before.sent_sha256)) {
     views.push({ ...before, label: previous.said ? 'What you sent back' : 'Previous version' });
   }
+  return views;
+}
+
+export function present(item: InboxLookItem, files: InboxAttachmentState[], release?: string): ReviewLook {
+  const views = reviewViews(item);
   const first = item.views.find(v => v.side === 'after') ?? item.views.find(v => v.side !== 'before') ?? item.views[0];
   const pictures = views.flatMap(v => {
     const file = files.find(f => f.id === v.attachment_id);
@@ -22,10 +28,10 @@ export function present(item: InboxLookItem, files: InboxAttachmentState[]): Rev
   });
   const pull = item.pulls[0];
   const status = item.ships ? 'Ships when you say so.'
-    : pull ? pullStateWord(pull.state) : item.state === 'picked' ? 'As you picked' : item.state === 'waiting' ? '' : 'Finished';
+    : release ? releaseWords(release, undefined) : pull ? pullStateWord(pull.state) : item.state === 'picked' ? 'As you picked' : item.state === 'waiting' ? '' : 'Finished';
   return {
     id: item.id, title: item.title, words: item.asked?.text ?? '', time: item.asked && shortTime(item.asked.at) || undefined,
-    summary: item.line ?? '', status: [item.state === 'waiting' && 'Redone with your words.', status].filter(Boolean).join(' '),
+    summary: item.line ?? '', status: [item.state === 'waiting' && (item.asked?.text ? 'Redone with your words.' : 'Redone.'), status].filter(Boolean).join(' '),
     waiting: item.state === 'waiting', ships: item.ships, pictures,
     start: Math.max(0, pictures.findIndex(p => p.file.id === first?.attachment_id)),
   };

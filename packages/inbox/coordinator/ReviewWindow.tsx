@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import type { ThreadSlotHost } from '../thread/slotHost';
+import { InboxApiError } from '../apiError';
 import { inboxApi } from '../api';
 import { DecisionMode } from '../decisions/DecisionMode';
 import { Icon } from '../icons';
@@ -28,13 +29,14 @@ export function ReviewWindow({ coordinator, thread, review, host, open }: {
   open: (target: WorkerTarget) => void;
 }) {
   const { current, groups, queue, result, draft, show, active } = review;
+  const wallPlace = useRef({ top: 0, expanded: false });
   const [send] = useState(feedbackSender);
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const [undo, setUndo] = useState<string | null>(null);
   useEffect(() => {
     if (!undo) return;
-    const timer = setTimeout(() => setUndo(null), 5000);
+    const timer = setTimeout(() => setUndo(null), 9500);
     return () => clearTimeout(timer);
   }, [undo]);
   const files = useQuery({
@@ -44,65 +46,89 @@ export function ReviewWindow({ coordinator, thread, review, host, open }: {
       return [...model.attachments, ...(model.inline_images ?? [])];
     },
   });
+  const pull = current?.pulls[0];
+  const release = useQuery({
+    queryKey: ['review-release', current?.thread.id, pull?.ref], enabled: active && pull?.state === 'merged',
+    queryFn: async () => {
+      const model = await inboxApi.threadPulls(current!.thread.id, undefined, { releases: true });
+      return model.pulls.find(p => p.pull === pull!.ref)?.release ?? null;
+    },
+  });
   const write = async (action: () => Promise<void>) => {
     if (pending) return;
     setPending(true);
     setError('');
     try { await action(); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not save. Try again.'); }
-    finally { await result.refetch(); setPending(false); }
+    catch (cause) {
+      await result.refetch();
+      if (cause instanceof InboxApiError && cause.code === 'look_sent') {
+        setUndo(null);
+        setError('The agent already received the request to merge.');
+      } else if (cause instanceof InboxApiError && cause.code === 'look_replaced') {
+        setError('A newer version is ready. Your reply was not sent.');
+      } else setError(cause instanceof Error ? cause.message : 'Could not save. Try again.');
+    }
+    finally { setPending(false); }
   };
   const answer = () => write(async () => {
     if (!current || !files.data) return;
-    if (draft.words.trim() || draft.marks.length) await send(current, draft, files.data);
-    else {
+    if (draft.words.trim() || draft.marks.length) {
+      const sent = await send(current, draft, files.data);
+      if (sent.held) setError('Reply queued until the other computer reconnects.');
+    } else {
       await markGood(current.id, true);
       setUndo(current.id);
     }
+    await result.refetch();
     review.complete(current);
   });
   const wall = !current && !review.deciding;
   const hasItems = !!(review.count || groups.finished.length || groups.picked.length);
   const full = (target: WorkerTarget) => { show(false); open(target); };
-  return <section className="ib-review-window" hidden={!active} aria-label="Review">
+  if (!active) return null;
+  return <section className="ib-review-window" aria-label="Review">
     <header>
       <CoordinatorTitle coordinator={coordinator} thread={thread} />
       <ReviewSwitch review={review} />
       <div className="ib-review-tools">
         {undo && <button type="button" className="ib-co-btn" disabled={pending} onClick={() => void write(async () => {
-          await markGood(undo, false); setUndo(null); show(true, 'queue');
+          await markGood(undo, false); setUndo(null); await review.restart();
         })}>Undo</button>}
         {hasItems && <>
           <button type="button" className="ib-iconbtn" aria-label="One at a time" aria-pressed={!wall} onClick={() => {
             if (!review.count && groups.finished.length) review.select(groups.finished[0]!);
             else show(true, 'queue');
           }}><svg width="17" height="17" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="2" width="14" height="14" rx="3" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg></button>
-          <button type="button" className="ib-iconbtn" aria-label="Wall" aria-pressed={wall} onClick={() => show(true, 'wall')}><Icon name="artifacts" size={18} /></button>
+          <button type="button" className="ib-iconbtn" aria-label="Wall" aria-pressed={wall} onClick={() => show(true, 'wall')}><Icon name="grid" size={18} /></button>
         </>}
       </div>
     </header>
     {error && <p role="alert" className="ib-look-error">{error}</p>}
-    {active && review.deciding && host.review ? <DecisionMode open embedded globalQueue decisions={review.cards}
+    {review.deciding && host.review ? <DecisionMode open embedded globalQueue decisions={review.cards}
       phone={host.phone} {...host.review} outbox={host.outbox} refresh={queue.refresh} readFailed={queue.failed} onReadAgain={queue.refresh}
-      onTuck={(id, file, question) => full({ id, messageId: question?.messageId, questionKey: question?.key,
+      onTuck={(id, file, question) => full({ id, messageId: question?.messageId ?? (typeof file === 'object' ? file.messageId : undefined),
+        fileName: typeof file === 'object' ? file.path : undefined, questionKey: question?.key,
         file: typeof file === 'string' ? { id: file, version: 'sent', focus: null } : undefined })}
-      onClose={() => show(false)} /> : active && current ? (
-        files.data ? <ReviewItem key={current.id} item={present(current, files.data)} draft={draft}
+      onClose={() => show(false)} /> : current ? (
+        files.data ? <ReviewItem key={current.id} item={present(current, files.data, release.data ?? undefined)} draft={draft}
           change={patch => review.change(current.id, patch)} pending={pending} send={answer}
           thread={() => full({ id: current.thread.id, messageId: current.id })}
-          later={groups.waiting.length > 1 || (current.state === 'waiting' && groups.finished.length) ? () => {
+          later={current.state === 'waiting' && (groups.waiting.length > 1 || groups.finished.length) ? () => {
             if (groups.waiting.length > 1) review.later(current.key);
             else show(true, 'wall');
           } : undefined} />
           : files.isError ? <button className="ib-co-btn" onClick={() => void files.refetch()}>Try loading pictures again</button> : <p role="status">Loading pictures…</p>
       ) : null}
-    {active && wall && (result.isError ? <button className="ib-co-btn" onClick={() => void result.refetch()}>Try loading Review again</button>
-      : !result.data ? <p role="status">Loading…</p> : !hasItems ? <p className="ib-review-done" role="status">That’s everything.</p>
-      : <ReviewWall {...groups} pending={pending} open={id => review.select(result.data!.find(i => i.id === id)!)}
+    {wall && (result.isError ? <button className="ib-co-btn" onClick={() => void result.refetch()}>Try loading Review again</button>
+      : !result.data ? <p role="status">Loading…</p>
+      : !hasItems && result.data.away.length ? <button className="ib-co-btn" onClick={() => void result.refetch()}>A linked computer is offline. Try again</button>
+      : !hasItems ? <p className="ib-review-done" role="status">That’s everything.</p>
+      : <ReviewWall {...groups} place={wallPlace.current}
+        questions={review.questions} decide={() => show(true, 'queue')} pending={pending} open={id => review.select(result.data!.items.find(i => i.id === id)!)}
         approve={ids => void write(async () => {
           const eligible = new Set(ids);
           await approveFinished(groups.finished.filter(i => eligible.has(i.id)));
-          show(true, 'queue');
+          await review.restart();
         })} />)}
   </section>;
 }

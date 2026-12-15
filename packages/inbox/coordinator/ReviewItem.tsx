@@ -94,7 +94,7 @@ export function ReviewItem({ item, draft, change, thread, later, send, pending, 
       </div>
     </div>
     {error && <p className="ib-look-error" role="alert">{error}</p>}
-    <div className="ib-look-foot">
+    {!zoom && <div className="ib-look-foot">
       {later && <button type="button" className="ib-co-btn" disabled={pending || recording} onClick={later}>Later</button>}
       <div className="ib-look-field">
         <textarea rows={1} ref={field} data-field-voice-room="" dir="auto" aria-label="Feedback" placeholder="Not like this…"
@@ -105,6 +105,6 @@ export function ReviewItem({ item, draft, change, thread, later, send, pending, 
       <button type="button" className="ib-look-go" disabled={pending || recording} onClick={send}>
         {pending ? 'Sending…' : feedback ? 'Send back' : item.ships ? 'Ship it' : 'Looks good'}
       </button>
-    </div>
+    </div>}
   </article>;
 }

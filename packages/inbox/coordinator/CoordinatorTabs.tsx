@@ -43,6 +43,7 @@ export interface TabsProps {
   obscured?: boolean;
   onCompact: (compact: boolean) => void;
   onBack: () => void;
+  returnReview?: () => void;
   onJumpToAsk?: (messageId: string) => void;
   workerFocus: boolean;
   onWorkerFocus: (active: boolean) => void;
@@ -62,7 +63,7 @@ interface DockProps extends TabsProps {
 /** The list stays mounted under worker tabs, including its open disclosure and scroll position.
  * The width that matters is what's left beside the sidebar, even when the dock itself is hidden. */
 export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host, target, show, compact, visible, obscured, phone,
-  onCompact, onBack, onJumpToAsk, workerFocus, onWorkerFocus, openOutside, chatFile, wide = false, onWide }: DockProps) {
+  onCompact, onBack, returnReview, onJumpToAsk, workerFocus, onWorkerFocus, openOutside, chatFile, wide = false, onWide }: DockProps) {
   const dock = useRef<HTMLDivElement>(null);
   const jumpToAsks = useRef<(() => void) | null>(null);
   const [capacity, setCapacity] = useState<TabCapacity>(1);
@@ -213,7 +214,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
       data-co-file={chatOpen ? 'chat' : fileOf ? 'worker' : undefined} data-co-wide={wide || undefined}>
       {beside && <CoordinatorDockEdge controls={dockId} />}
       <nav className="ib-co-tabs" aria-label="Coordinator threads">
-        {(compact || wide) && <button type="button" className="ib-co-btn" onClick={compact ? onBack : () => {
+        {returnReview ? <button type="button" className="ib-co-btn" onClick={returnReview}>Review</button> : (compact || wide) && <button type="button" className="ib-co-btn" onClick={compact ? onBack : () => {
           onWide?.();
           requestAnimationFrame(() => dock.current?.querySelector<HTMLButtonElement>('[data-co-wide-toggle]')?.focus());
         }}>‹ Chat</button>}

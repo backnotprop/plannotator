@@ -980,3 +980,88 @@ for (const phone of [false, true]) {
     }
   });
 }
+
+for (const phone of [false, true]) {
+  test('Review flips to a linked coordinator’s work and replies to its owner ' + (phone ? 'on phone' : 'on desktop'), async ({ browser }) => {
+    const [owner, reader] = phone ? [studio, laptop] : [laptop, studio];
+    const session = 'ses-review-' + owner.name;
+    const project = scratchProject(join(owner.root, 'src'), 'review');
+    const sample = await browser.newPage({ viewport: { width: 740, height: 360 } });
+    for (const title of ['Before', 'After', 'Finished', 'Old']) {
+      await sample.setContent(`<style>body{font:24px system-ui;color:#252337;padding:40px;background:#f5f6fa}</style>
+        <h1>Release notes</h1><p>${title} · December 15</p>`);
+      await sample.screenshot({ path: join(project, title + '.png') });
+    }
+    await sample.close();
+    const write = (agent: string, name: string, body: string, replyTo?: string) => say(agent, name, body, replyTo, owner, project);
+    const root = await write(session, 'Coordinator', 'The date is beside the heading.\n\n![Result](After.png)');
+    await pressOn('/api/inbox/coordinators', { thread_id: root, name: 'Coordinator' }, owner);
+    const worker = await write(session + '-date', 'Date beside the heading', 'The date moved.\n\n![Before](Old.png)\n\n![After](Before.png)');
+    const finished = await write(session + '-notes', 'Release notes', 'Notes updated.\n\n![Before](Old.png)\n\n![After](Finished.png)');
+    for (const id of [worker, finished]) {
+      const adopted = cli(owner, 'coordinator', 'adopt', id, '--session', session);
+      expect(adopted.status, adopted.err).toBe(0);
+    }
+    const words = 'Keep the title on one line.';
+    await pressOn(`/api/inbox/messages/${worker}/reply`, { words, idempotency_key: 'one-line' }, owner);
+    await write(session + '-date', '', 'The title fits on one line.\n\n![Before](Before.png)\n\n![After](After.png)', worker);
+    await write(session, '', Array.from({ length: 6 }, () => 'I’ve updated the release preview.\n\n![Notes](Finished.png)').join('\n\n'), root);
+    await write(session, '', ':::question\nWhich day for release?\n\n- [ ] Tuesday\n- [ ] Thursday\n:::', root);
+    const view = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+      isMobile: phone, hasTouch: phone, colorScheme: phone ? 'light' : 'dark', reducedMotion: 'reduce' });
+    try {
+      view.setDefaultTimeout(8000);
+      await view.addInitScript(() => localStorage.setItem('plannotator-coordinator-review', '1'));
+      await view.goto(`${reader.url}#thread=${root}`);
+      const chat = view.locator('[data-co-chat]');
+      const review = view.locator('.ib-review-window');
+      const toggle = chat.locator('.ib-flip button').last();
+      await expect(toggle).toHaveText(/Review\s*2/, { timeout: 30000 });
+      const draft = chat.locator('.ib-rbox').getByRole('textbox').first();
+      await draft.fill('Back to this');
+      await toggle.click();
+      await review.getByText('Tuesday', { exact: true }).first().click();
+      await view.screenshot({ path: join(shots, 'question-' + reader.name + '.png') });
+      await review.locator('[data-decision-send]').click();
+      await expect(review.locator('.ib-look-words')).toContainText(words);
+      await expect(review.locator('.ib-look-media img')).toHaveJSProperty('complete', true);
+      await review.getByRole('button', { name: 'Before', exact: true }).click();
+      await review.getByRole('button', { name: 'Open thread' }).click();
+      await expect(view.locator('.ib-co-worker:visible')).toContainText('The title fits');
+      await view.locator('.ib-co-tabs').getByRole('button', { name: 'Review', exact: true }).click();
+      await expect(review.getByRole('button', { name: 'Before', exact: true })).toHaveAttribute('aria-pressed', 'true');
+      await review.getByRole('button', { name: 'Chat', exact: true }).click();
+      await expect(draft).toHaveValue('Back to this');
+      await chat.locator('img[alt="Result"]').first().click();
+      await expect(review.getByRole('button', { name: 'After', exact: true })).toHaveAttribute('aria-pressed', 'true');
+      const scroll = chat.locator('.ib-pbody').first();
+      await review.getByRole('button', { name: 'Chat', exact: true }).click();
+      await scroll.evaluate(node => { node.scrollTop = 120; });
+      await expect.poll(() => scroll.evaluate(node => node.scrollTop)).toBe(120);
+      await toggle.click();
+      await review.getByRole('button', { name: 'Chat', exact: true }).click();
+      await expect.poll(() => scroll.evaluate(node => node.scrollTop)).toBe(120);
+      await toggle.click();
+      await review.getByRole('button', { name: 'Looks good', exact: true }).click();
+      await expect(review.locator('.ib-review-wall')).toBeVisible();
+      await review.getByRole('button', { name: 'Undo' }).click();
+      await expect(review.locator('.ib-look-words')).toContainText(words);
+      await review.getByRole('button', { name: 'Enlarge After' }).click();
+      await review.getByPlaceholder('Comment on this image…').fill('Move this date up.');
+      await review.getByRole('button', { name: 'Comment', exact: true }).click();
+      await review.getByRole('button', { name: 'Close picture' }).click();
+      await expect(review.locator('.ib-look-go')).toHaveText('Send back');
+      const note = 'Use a shorter month name.';
+      await review.getByRole('textbox', { name: 'Feedback' }).fill(note);
+      await review.getByRole('button', { name: 'Send back' }).click();
+      await expect(review.locator('[data-review-tile]')).toHaveCount(1);
+      const messages = async () => (await read<{ thread: { messages: { body: string }[] } }>(owner, `/api/inbox/threads/${worker}`)).thread.messages;
+      const reply = (await messages()).at(-1)?.body;
+      expect(reply).toContain(note);
+      expect(reply).toContain('Move this date up.');
+      await review.locator('.ib-review-all').click();
+      await expect(review.locator('.ib-review-done')).toBeVisible();
+      await expect.poll(async () => (await read<{items: {id:string}[]}>(owner, '/api/inbox/looks')).items.some(i => i.id === finished)).toBe(false);
+    } finally { await view.close(); }
+  });
+}
