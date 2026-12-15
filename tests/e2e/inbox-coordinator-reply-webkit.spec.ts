@@ -7,7 +7,8 @@
  * own entry (a "Message <agent>" button, a paperclip over a file input, a Send): now its foot is a thread's, the same
  * Reply / Draft N and Send, and Reply opens the threads' reply box with the picks, files and Send a thread has.
  *
- * And, the same day: the foot floats over the feed, and no frame after Send draws a line in the feed or over the box.
+ * And, the same day: the foot floats over the feed, and no frame after Send draws a line in the feed or over the box. The
+ * last message stays clear of it at the feed's end, a reply growing or the keyboard up, and so does "↓ N new".
  *
  * Pictures: PLANNOTATOR_COORDINATOR_REPLY_SHOTS (default .local/proof/coordinator-reply). With
  * PLANNOTATOR_COORDINATOR_REPLY_VIDEO=1 the Send tests also record there.
@@ -29,6 +30,8 @@ const NOTES = { name: 'release-notes.md', mimeType: 'text/markdown', buffer: Buf
 let url = '';
 let pi: ReturnType<typeof installFakePi>;
 let send: (session: string, subject: string, body: string) => Promise<string>;
+/** The same agent's next message in its thread. */
+let say: (session: string, thread: string, body: string) => Promise<void>;
 
 test.beforeAll(async () => {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
@@ -72,6 +75,14 @@ test.beforeAll(async () => {
   const folder = realpathSync(join(home, 'harbor'));
   spawnSync('/usr/bin/git', ['init', '-q'], { cwd: folder, env: { ...env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
   writeFileSync(join(folder, 'plan.md'), '# Plan\n\nThree threads.\n');
+  say = async (session, thread, body) => {
+    const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: folder, agent_host: 'claude-code', agent_session: session, reply_to: thread, body } } }),
+    });
+    expect(await res.text()).toContain('thread_id');
+  };
   send = async (session, subject, body) => {
     const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
       method: 'POST',
@@ -298,3 +309,125 @@ test('Send in a chat that scrolls: no line or shadow over the box, nor over the 
     await context.close();
   }
 });
+
+/** The last message's lowest words and the top of the box's own edge, from the window's top, and how far the feed is from its end. */
+const clearance = (p: Locator) =>
+  p.evaluate((pane) => {
+    const body = pane.querySelector<HTMLElement>(':scope > .ib-pbody')!;
+    const last = [...body.querySelectorAll<HTMLElement>('[data-message-article]')].at(-1)!;
+    const box = pane.querySelector<HTMLElement>(':scope > .ib-pfoot > .ib-rbox, :scope > .ib-pfoot > [data-foot-row]')!;
+    // A foot scrolled inside itself (the keyboard up) starts at its own edge, not at the box's.
+    const edge = Math.max(box.getBoundingClientRect().top, pane.querySelector(':scope > .ib-pfoot')!.getBoundingClientRect().top);
+    return { over: last.getBoundingClientRect().bottom - edge, left: body.scrollHeight - body.clientHeight - body.scrollTop, top: body.scrollTop };
+  });
+const toEnd = (p: Locator) => p.locator(':scope > .ib-pbody').evaluate((body) => void (body.scrollTop = body.scrollHeight));
+const DRAFT = Array.from({ length: 7 }, (_, i) => `Line ${i + 1} of a longer reply.`).join('\n');
+
+for (const phone of [true, false]) {
+  const name = phone ? 'phone' : 'desktop';
+  test(`${name}: at the end of a long chat the last message stays clear of the box as a reply grows; read higher up, nothing moves`, async ({ browser }) => {
+    const context = await contextOf(browser, phone);
+    const page = await context.newPage();
+    try {
+      const { chat } = await openCoordinator(page, `ses-clear-${name}`, LONG);
+      const p = pane(page, chat);
+      const press = (target: Locator) => (phone ? target.tap() : target.click());
+      await toEnd(p);
+      expect((await clearance(p)).over).toBeLessThanOrEqual(0);
+      await press(p.locator('[data-reply-button]'));
+      const field = p.locator('.ib-rbox').getByRole('textbox');
+      await expect(field).toBeFocused();
+      const held = async () => {
+        await expect.poll(async () => (await clearance(p)).left, { timeout: 5_000 }).toBeLessThanOrEqual(1);
+        expect((await clearance(p)).over).toBeLessThanOrEqual(0);
+      };
+      await held();
+      const before = (await p.locator('.ib-rbox').boundingBox())!.height;
+      await field.fill(DRAFT);
+      expect((await p.locator('.ib-rbox').boundingBox())!.height).toBeGreaterThan(before + 40);
+      await held();
+      mkdirSync(shots, { recursive: true });
+      await page.screenshot({ path: join(shots, `${name}-5-long-reply-at-the-end.png`) });
+
+      // Higher up: the same growth moves nothing.
+      await field.fill('');
+      await p.locator(':scope > .ib-pbody').evaluate((body) => void (body.scrollTop = 120));
+      const { top } = await clearance(p);
+      await field.fill(DRAFT);
+      await page.waitForTimeout(300);
+      expect((await clearance(p)).top).toBe(top);
+
+      // What takes the thread's own padding leaves the box's room: decision mode's pill, and a short screen's keyboard
+      // (phone.ts sets its mark only where the system's keyboard is; the rule is the page's).
+      const rules: [string, () => Promise<unknown>][] = [
+        ['the decision pill', () => page.evaluate(() => void document.querySelector('.pn-inbox')!.appendChild(Object.assign(document.createElement('i'), { className: 'ib-dm-pill', hidden: true })))],
+        ...(phone ? [['the keyboard', () => page.evaluate(() => void (document.documentElement.dataset.ibKeyboardPin = 'tight'))] as [string, () => Promise<unknown>]] : []),
+      ];
+      for (const [what, on] of rules) {
+        await on();
+        if (what === 'the keyboard') await page.setViewportSize({ width: 390, height: 380 });
+        await page.waitForTimeout(300);
+        await toEnd(p);
+        expect((await clearance(p)).over, what).toBeLessThanOrEqual(0);
+        await page.screenshot({ path: join(shots, `${name}-6-clear-with-${what.replaceAll(' ', '-')}.png`) });
+      }
+    } finally {
+      await context.close();
+    }
+  });
+
+  test(`${name}: a message that arrives out of view offers one way to it, clear of the box; a pick that was not saved says so on a solid ground`, async ({ browser }) => {
+    const context = await contextOf(browser, phone);
+    const page = await context.newPage();
+    try {
+      const { chat } = await openCoordinator(page, `ses-new-${name}`, `${LONG}\n\n${QUESTIONS}`);
+      const p = pane(page, chat);
+      const press = (target: Locator) => (phone ? target.tap() : target.click());
+      await p.locator(':scope > .ib-pbody').evaluate((body) => void (body.scrollTop = 0));
+      await say(`ses-new-${name}`, chat, LONG);
+      const pill = p.locator('[data-new-pill]:not([aria-hidden="true"])');
+      await expect(pill).toHaveCount(1, { timeout: 20_000 });
+      const clear = async () => {
+        const [a, b] = [(await pill.boundingBox())!, (await p.locator(':scope > .ib-pfoot > .ib-rbox, :scope > .ib-pfoot [data-reply-button]').first().boundingBox())!];
+        expect(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y).toBe(true);
+      };
+      await clear();
+      mkdirSync(shots, { recursive: true });
+      await page.screenshot({ path: join(shots, `${name}-7-new-message-button.png`) });
+      await press(p.locator('[data-reply-button]'));
+      await p.locator('.ib-rbox').getByRole('textbox').fill(DRAFT);
+      await expect(pill).toHaveCount(1);
+      await clear();
+      await page.screenshot({ path: join(shots, `${name}-8-new-message-button-over-the-box.png`) });
+      // The browser's own press lands on it: nothing lies over it.
+      await press(pill);
+      await expect(pill).toHaveCount(0);
+
+      await page.reload();
+      await expect(p.locator('[data-co-head]')).toBeVisible({ timeout: 30_000 });
+      await page.route(/\/picks$/, (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'store_failed', message: 'The pick was not saved.' }) }));
+      await press(p.getByRole('radio', { name: 'Yes' }));
+      const error = p.locator('.ib-pfoot').getByRole('alert');
+      await expect(error.first()).toBeVisible({ timeout: 15_000 });
+      for (const scheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: scheme });
+        await page.waitForTimeout(200);
+        // What is drawn behind its words: its own opaque ground, or a parent's inside the foot.
+        const solid = await error.first().evaluate((el) => {
+          const canvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+          for (let at: HTMLElement | null = el as HTMLElement; at && !at.classList.contains('ib-pfoot'); at = at.parentElement) {
+            canvas.clearRect(0, 0, 1, 1);
+            canvas.fillStyle = getComputedStyle(at).backgroundColor;
+            canvas.fillRect(0, 0, 1, 1);
+            if (canvas.getImageData(0, 0, 1, 1).data[3] === 255) return true;
+          }
+          return false;
+        });
+        expect(solid, scheme).toBe(true);
+        await page.screenshot({ path: join(shots, `${name}-9-pick-not-saved-${scheme}.png`) });
+      }
+    } finally {
+      await context.close();
+    }
+  });
+}

@@ -1,10 +1,23 @@
 /**
  * The coordinator chat's reply box floats over its messages (the owner, 2026-12-14: "it should just float above the
  * messages ... instead of the shadow and the line above"). The feed runs under the foot by the foot's height
- * (`--co-foot` on the pane, coordinator.css), so its last message still scrolls clear of the box. Every other thread
- * keeps its bar: with `on` false nothing is measured or set.
+ * (`--co-foot` on the pane, coordinator.css), so its last message still scrolls clear of the box. A reader at the end
+ * stays there while the box grows or the view gets shorter (a longer draft, the keyboard); one higher up is not moved.
+ * Every other thread keeps its bar: with `on` false nothing is measured or set.
  */
 import { useLayoutEffect, useRef, type RefObject } from 'react';
+
+/** Within this of the bottom, the reader is at the end (seenOnSight.ts `AT_END_PX`, which imports this file). */
+const AT_END = 24;
+
+/** The part of a thread's scroll area that shows its messages: in a coordinator's chat, down to the foot floating over it. */
+export function shownFeed(body: HTMLElement): { top: number; bottom: number; left: number; right: number } {
+  const { top, bottom, left, right } = body.getBoundingClientRect();
+  const pane = body.parentElement;
+  if (!pane?.hasAttribute('data-co-chat')) return { top, bottom, left, right };
+  const foot = [...pane.children].find((el) => el.classList.contains('ib-pfoot'))?.getBoundingClientRect();
+  return { top, bottom: foot && foot.height > 0 ? Math.min(bottom, foot.top) : bottom, left, right };
+}
 
 /** The ref for the pane's foot (`.ib-pfoot`); its height is kept on the pane while `on`. */
 export function useFloatingFoot(on: boolean): RefObject<HTMLDivElement | null> {
@@ -13,15 +26,30 @@ export function useFloatingFoot(on: boolean): RefObject<HTMLDivElement | null> {
     const foot = footRef.current;
     const pane = foot?.parentElement;
     if (!on || !foot || !pane || typeof ResizeObserver === 'undefined') return;
-    // Up to the box's bottom edge: the room under it (the foot's own padding, the phone's home bar) shows no message.
+    const body = [...pane.children].find((el): el is HTMLElement => el instanceof HTMLElement && el.classList.contains('ib-pbody')) ?? null;
+    // The feed's end as the last change left it: the room under its last message, and the view's height.
+    const room = () => (body ? parseFloat(getComputedStyle(body).paddingBottom) || 0 : 0);
+    let was = { room: room(), view: body?.clientHeight ?? 0 };
     const set = () => {
-      const top = foot.getBoundingClientRect().top;
-      const bottom = Math.max(top, ...[...foot.children].map((el) => el.getBoundingClientRect()).filter((r) => r.height > 1).map((r) => r.bottom));
-      pane.style.setProperty('--co-foot', `${Math.ceil(bottom - top)}px`);
+      const end = body?.lastElementChild instanceof HTMLElement ? body.lastElementChild.offsetTop + body.lastElementChild.offsetHeight : 0;
+      const short = body ? end + was.room - body.scrollTop - was.view : 0;
+      // Up to the box's bottom edge: the room under it (the foot's own padding, the phone's home bar) shows no message.
+      // A foot scrolled inside itself (the keyboard up on a short screen) ends at its own edge, not its parts'.
+      const box = foot.getBoundingClientRect();
+      const parts = [...foot.children].map((el) => el.getBoundingClientRect()).filter((r) => r.height > 1);
+      const bottom = Math.min(box.bottom, Math.max(box.top, ...parts.map((r) => r.bottom)));
+      pane.style.setProperty('--co-foot', `${Math.ceil(bottom - box.top)}px`);
+      if (!body) return;
+      was = { room: room(), view: body.clientHeight };
+      // Hidden (a file over the thread): nothing to keep.
+      if (was.view === 0 || short > AT_END) return;
+      const to = body.scrollHeight - was.view - Math.max(0, short);
+      if (Math.abs(body.scrollTop - to) > 0.5) body.scrollTop = to;
     };
     set();
     const watch = new ResizeObserver(set);
     watch.observe(foot);
+    if (body) watch.observe(body);
     for (const el of foot.children) watch.observe(el);
     // A part that comes or goes (the box opening, an error line) is watched from then on.
     const parts = new MutationObserver(() => {

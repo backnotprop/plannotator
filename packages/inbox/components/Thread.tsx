@@ -89,7 +89,7 @@ import { canMarkUnread, canToggleRead } from '../markRead';
 import { NewMessageButton, NewMessageComposer, NewMessagePopover, hostName, useLiveSessions, type NewMessageMode } from './NewMessage';
 import { deliveryLine, handedItem, restartNote, uncertainItem, waitInputs, type DeliveryLine } from '../deliveryLine';
 import { ReplyDelivery } from '../parts/ReplyDelivery';
-import { useFloatingFoot } from '../coordinator/floatingFoot';
+import { shownFeed, useFloatingFoot } from '../coordinator/floatingFoot';
 import { DeliveryLineText } from './DeliveryLineText';
 import { T3WaitLine } from './T3WaitLine';
 import { TakeBackButton, UndeliveredText } from './Undelivered';
@@ -1856,7 +1856,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
     if (!body || !atEndRef.current) return;
     const article = articleOf(first.id);
     if (!article) return;
-    const by = followBy(measureFirstLines(article), body.getBoundingClientRect());
+    const by = followBy(measureFirstLines(article), shownFeed(body));
     if (by > 0) {
       stopHold();
       body.scrollBy?.({ top: by, behavior: reducedMotion() ? 'auto' : 'smooth' });
@@ -5101,7 +5101,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
         {reviewView && <ReviewViewNote view={reviewView} />}
         {/* Held replies, "Sending…", the live regions (thread/SendStrip.tsx, the foot's held status): at the questions view's end while it is on. */}
         {!questionsOnly.on && sendStrip}
-        {(showNew || returnPlace.here !== null) && (!phone || coordinatorChat) && newPill}
+        {(showNew || returnPlace.here !== null) && (!phone || (coordinatorChat && !(pillOnRow && footRowShown))) && newPill}
         {!questionsOnly.on && footHeld.live(error, true)}
         {/* The room a step of the middle fold borrows (roomRef, shrinkRoom). */}
         <div className="ib-fold-room" ref={roomRef} aria-hidden="true" data-fold-room="" />
