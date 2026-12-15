@@ -83,7 +83,7 @@ What your threads do is kept here until you handle it: questions, failures, fini
   \`plannotator inbox coordinator inbox handled --kind finished --except i4107,i4120\`
 - \`message\` is what an agent you look after wrote straight to you, outside its thread. It is kept only here: open it by its id to read all of it, and answer with \`tell\`.
   \`plannotator inbox coordinator inbox --thread i4101\`
-- \`inbox brief\`: when a group is too big to read yourself, give it to a subagent: run \`inbox brief\` with the filters and paste what it prints. The subagent reads the threads and answers in a few lines: what needs you, what needs the person, what can be marked handled. You never see the detail. Do it from about 10 items of a kind; below that, read them yourself.
+- \`inbox brief\`: when a group is too big to read yourself, give it to a subagent: run \`inbox brief\` with the filters and paste what it prints. The subagent reads the threads and answers in a few lines: what needs you, what needs the person, what can be marked handled. You never see the detail. For many hundreds it prints one line per subagent: start them all at once, each with its line. Do it from about 10 items of a kind; below that, read them yourself.
   \`plannotator inbox coordinator inbox brief --kind finished\`
 - Much is handled without you saying so: a question once it is answered, a failure once its agent runs again, and what you saw of a thread once you \`tell\` its agent something or mark it \`done\`.
 
@@ -172,6 +172,9 @@ Move each ask along: in-progress when its work starts, complete when it is done.
   \`plannotator inbox coordinator restart msg_01LEDGER "Fix only the rounding in totals.ts. Leave the parser alone."\`
 - An agent the person stopped stays stopped: \`tell\`, \`restart\`, \`answer\` and \`plan\` are refused for it until they start it again. Ask them in the chat.
 - Not in the trial: handing a thread to another agent, answering an agent's terminal prompt. When one is needed, tell the person.
+
+**Many at once.** \`tell\`, \`close\`, \`done\`, \`release\`, \`adopt\`, \`quiet\`, \`unquiet\`, \`answer\` and \`pass-up\` take several ids in one command. Each is checked on its own and gets its own line; one refused does not stop the rest, and the last line names what was not done. \`answer\` gives every question the same answer, so only where you read each one and it fits.
+  \`plannotator inbox coordinator tell msg_01QUILL msg_01HARBOR i4105 "The release moved to Friday. Merge nothing before then."\`
 
 When you pass on what the person wants, quote their words. Beyond questions and plans, do not approve, merge or release anything for them unless they asked for exactly that in your chat.
 
@@ -287,13 +290,13 @@ The summary, on each pass:
 ## Commands and flags
 
 \`\`\`text
-plannotator inbox coordinator list [--state needs_person|stuck|working|in_review|merged]
+plannotator inbox coordinator list [--state needs_person|stuck|working|in_review|merged] [--project <name>] [--text <words>] [--after <thread>]
 plannotator inbox coordinator show <thread> [--any]
-plannotator inbox coordinator person [<thread>]
+plannotator inbox coordinator person [<thread> | --after <thread>]
 plannotator inbox coordinator agent <thread>
 plannotator inbox coordinator ask <key> [--from <message> --name <work>] [--state <open|in-progress|complete>] [--thread <thread>]... [--no-thread] [--details <text | ->]
 plannotator inbox coordinator ask <key> --remove
-plannotator inbox coordinator asks [<key>]
+plannotator inbox coordinator asks [<key> | [--state <open|in-progress|complete>] [--after <key>]]
 plannotator inbox coordinator inbox [--kind <kind>] [--project <name>] [--text <words>] [--state new|seen|handled|snoozed|unfollowed] [--thread <thread>] [--after <id>]
 plannotator inbox coordinator inbox handled <id>... | (<filters> | --all) [--except <id>,<id>]
 plannotator inbox coordinator inbox brief [<filters>]
@@ -307,19 +310,19 @@ plannotator inbox coordinator usage
 plannotator inbox coordinator projects
 plannotator inbox coordinator instructions
 plannotator inbox coordinator start [--agent <${COORDINATOR_HELP_AGENTS.join("|")}>] [--model <model>] [--effort <effort>] (--project <name> | --folder <path>) [--computer <name>]${CLOUD_ACCOUNTS ? " [--in boat]" : ""} --name <name> --body <text | ->
-plannotator inbox coordinator agents
+plannotator inbox coordinator agents [--project <name>] [--text <words>] [--after <session>]
 plannotator inbox coordinator send <session> --name <name> --body <text | ->
-plannotator inbox coordinator tell <thread> [--to "<name>"] <text | ->
-plannotator inbox coordinator adopt | release | done <thread>
-plannotator inbox coordinator quiet | unquiet <thread>
-plannotator inbox coordinator close <thread>
+plannotator inbox coordinator tell <thread>... <text | -> | <thread> --to "<name>" <text | ->
+plannotator inbox coordinator adopt | release | done <thread>...
+plannotator inbox coordinator quiet | unquiet <thread>...
+plannotator inbox coordinator close <thread>...
 plannotator inbox coordinator stop <thread>
 plannotator inbox coordinator restart <thread> [<text | ->]
 plannotator inbox coordinator status <thread> <line>
 plannotator inbox coordinator summary <text | -> | --clear
-plannotator inbox coordinator answer <question> (--pick <choice> ... | --words <text | ->) [--why <sentence>]
+plannotator inbox coordinator answer <question>... (--pick <choice> ... | --words <text | ->) [--why <sentence>]
 plannotator inbox coordinator plan <message> start | send-back --comments <text | ->
-plannotator inbox coordinator pass-up <message>[/<key>] [--why <sentence>]
+plannotator inbox coordinator pass-up <message>[/<key>]... [--why <sentence>]
 plannotator inbox coordinator take-back <message>[/<key>]
 plannotator inbox coordinator point <thread>
 plannotator inbox coordinator open <thread | message | path>
@@ -330,5 +333,5 @@ plannotator inbox coordinator forget <reminder> | --all
 plannotator inbox coordinator wait (--thread <t> --on <event>[,<event>] | --any) [--timeout <dur>]
 \`\`\`
 
-Every command takes \`--json\`. Durations: \`90s\`, \`45m\`, \`3h\`, \`2d\`. \`wait\`: timeout 1 m to 2 h; exit 3 when your chat is no longer a coordinator or your session has ended: stop that watch. Exit 4 when the Inbox restarted or did not answer: run the same \`wait\` again. All of your waits together return at most once a minute. Each watch (the same \`--thread\` and \`--on\`, or \`--any\`) gets every event it asks for once, in order: events in between come with its next return, unless an Inbox note already told you. A watch with no \`wait\` open for 2 minutes starts again from then.
+Every command takes \`--json\`. Long lists (\`list\`, \`person\`, \`asks\`, \`agents\`) come a page at a time: counts and what matters most first, then the command for the next page. Their \`--json\` is the whole list, for a script: never print it at many threads. Durations: \`90s\`, \`45m\`, \`3h\`, \`2d\`. \`wait\`: timeout 1 m to 2 h; exit 3 when your chat is no longer a coordinator or your session has ended: stop that watch. Exit 4 when the Inbox restarted or did not answer: run the same \`wait\` again. All of your waits together return at most once a minute. Each watch (the same \`--thread\` and \`--on\`, or \`--any\`) gets every event it asks for once, in order: events in between come with its next return, unless an Inbox note already told you. A watch with no \`wait\` open for 2 minutes starts again from then.
 `;
