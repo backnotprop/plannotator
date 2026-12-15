@@ -31,6 +31,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { inboxLaunchFullPermissions } from "@plannotator/core/inbox-permission";
 import { CLAUDE_CODE_MOD_MIN_VERSION, claudeCodeTooOldForMod, type InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { getDefaultPlannotatorDataDir } from "@plannotator/shared/data-dir";
@@ -122,7 +123,7 @@ export function claudeAuthState(result: AgentRunResult): "signed_in" | "signed_o
 
 /** The short id and name `claude --bg` printed, or null. */
 export function parseBackgrounded(stdout: string): { short: string; name: string } | null {
-  const match = /backgrounded · ([0-9a-f]{8}) · ([^\n]*?)(?: \(idle[^\n]*\))?\s*$/m.exec(stdout);
+  const match = /backgrounded · ([0-9a-f]{8}) · ([^\n]*?)(?: \(idle[^\n]*\))?\s*$/m.exec(stripVTControlCharacters(stdout));
   return match ? { short: match[1]!, name: match[2]!.trim() } : null;
 }
 
@@ -318,6 +319,12 @@ export function claudeTranscriptPath(configDir: string, folder: string, session:
 }
 
 /**
+ * Claude Code's own words for a limit of the person's plan (code.claude.com/docs/en/errors.md). Its `rate_limit` alone
+ * does not say so: a server slowdown has it too, and a spend limit or fast mode's has no reset to use.
+ */
+const CLAUDE_PLAN_LIMIT = /^You['’]ve (?:hit|reached) your (?:(?:session|weekly|usage|opus|sonnet|haiku|fable)[\w .]* )?limit\b/i;
+
+/**
  * How the last turn in a transcript's end ended: the error Claude Code wrote down for it, or null (it ended well,
  * a new prompt came after, or the end holds no turn). Claude Code (2.1.322) writes a turn the API refused as an
  * assistant entry with `isApiErrorMessage: true`, its words in the text, and `error` one of authentication_failed,
@@ -357,7 +364,7 @@ export function claudeTurnErrorOf(tail: string): LaunchTurnError | null {
         ? content
         : "";
     const at = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN;
-    return { key, text, at: Number.isFinite(at) ? at : Date.now() };
+    return { key, text, at: Number.isFinite(at) ? at : Date.now(), ...(CLAUDE_PLAN_LIMIT.test(text) ? { limit: true } : {}) };
   }
   return null;
 }

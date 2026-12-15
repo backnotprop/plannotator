@@ -59,7 +59,7 @@ const row = (page: Page, id: string) => page.locator(`.ib-lbody [data-thread-id=
 const band = (page: Page) => page.locator('[data-section-id="snoozed"]');
 const bandButton = (page: Page) => band(page).locator('.ib-band');
 const groupOf = (page: Page, id: string) => row(page, id).evaluate((el) => el.closest('[data-section-id]')?.getAttribute('data-section-id') ?? null);
-const inboxCount = (page: Page) => page.locator('.ib-nav-inbox .ib-n');
+const inboxCount = (page: Page) => page.getByRole('complementary', { name: 'Inbox navigation' }).getByRole('button', { name: /^Open \d+ decisions?$/ });
 const toast = (page: Page) => page.locator('[data-inbox-toast]');
 
 async function shot(page: Page, name: string) {

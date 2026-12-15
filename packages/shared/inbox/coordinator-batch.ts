@@ -29,7 +29,7 @@ export const COORDINATOR_BATCH_CHARS = 1_500;
 const NAME = 50;
 const DETAIL = 120;
 
-const CAUSES: ReadonlySet<CoordinatorItemKind> = new Set(["blocked", "question", "failed", "stopped", "finished", "report", "silent", "stale", "checks", "machine", "message"]);
+const CAUSES: ReadonlySet<CoordinatorItemKind> = new Set(["blocked", "question", "failed", "stopped", "finished", "report", "silent", "stale", "checks", "machine", "message", "back"]);
 /** An agent that cannot go on, or work that may be lost. */
 const BREAKS_GAP: ReadonlySet<CoordinatorItemKind> = new Set(["blocked", "failed", "stopped", "machine"]);
 
@@ -42,19 +42,20 @@ export interface CoordinatorBatchPace {
   early: number;
 }
 
-export const batchGap = (pace: CoordinatorBatchPace) => (pace.full >= COORDINATOR_BATCH_FULL_AFTER ? COORDINATOR_BATCH_FULL_GAP_MS : COORDINATOR_BATCH_GAP_MS);
+/** `every`: the gap the coordinator set itself; it decides then. */
+export const batchGap = (pace: CoordinatorBatchPace, every: number | null = null) => every ?? (pace.full >= COORDINATOR_BATCH_FULL_AFTER ? COORDINATOR_BATCH_FULL_GAP_MS : COORDINATOR_BATCH_GAP_MS);
 
 /** When the next batch goes (ms). `urgent`: what makes it go breaks the gap. `first`: when its oldest cause happened. */
-export function batchDue(input: { last: number | null; first: number; urgent: boolean; pace: CoordinatorBatchPace }): number {
+export function batchDue(input: { last: number | null; first: number; urgent: boolean; pace: CoordinatorBatchPace; every?: number | null }): number {
   if (input.last === null) return input.urgent ? input.first : input.first + COORDINATOR_BATCH_GATHER_MS;
-  const gap = batchGap(input.pace);
+  const gap = batchGap(input.pace, input.every);
   if (input.urgent) return input.last + Math.min(gap, COORDINATOR_BATCH_GATHER_MS * 2 ** input.pace.early);
   return Math.max(input.last + gap, input.first + COORDINATOR_BATCH_GATHER_MS);
 }
 
 /** The pace after a batch. A gap broken again soon after the last time is broken more slowly; a quiet stretch starts anew. */
-export function nextBatchPace(pace: CoordinatorBatchPace, batch: { full: boolean; urgent: boolean; since: number | null }): CoordinatorBatchPace {
-  const gap = batchGap(pace);
+export function nextBatchPace(pace: CoordinatorBatchPace, batch: { full: boolean; urgent: boolean; since: number | null; every?: number | null }): CoordinatorBatchPace {
+  const gap = batchGap(pace, batch.every);
   const quiet = batch.since === null || batch.since >= 2 * gap;
   const early = quiet ? 0 : pace.early;
   return { full: batch.full ? Math.min(pace.full + 1, COORDINATOR_BATCH_FULL_AFTER) : 0, early: batch.urgent ? Math.min(early + 1, 4) : Math.max(0, early - 1) };
@@ -104,12 +105,12 @@ export interface CoordinatorBatch {
 
 /**
  * `rows`: the threads with something new since the last batch. `events`: how many new events those are. `older`: threads
- * not handled and not in it. `asks`: the asks line, when there is one.
+ * not handled and not in it. `asks`: the asks line, when there is one. `silenced`: the events it chose not to hear of.
  */
-export function coordinatorBatch(input: { rows: readonly CoordinatorItemRow[]; events: number; older: number; since: string; now: number; waits: (item: CoordinatorItem) => ItemWaits | null; place: (thread: string) => string | null; asks?: string | null }): CoordinatorBatch {
+export function coordinatorBatch(input: { rows: readonly CoordinatorItemRow[]; events: number; older: number; since: string; now: number; waits: (item: CoordinatorItem) => ItemWaits | null; place: (thread: string) => string | null; asks?: string | null; silenced?: readonly CoordinatorItem[] }): CoordinatorBatch {
   const { rows, now } = input;
   const older = input.older ? `${n(input.older)} older ${input.older === 1 ? "thread" : "threads"} not handled.` : "";
-  if (rows.length === 0) return { body: [`Batch since ${input.since}: nothing new in your threads.${older ? ` ${older}` : ""}`, ...(input.asks ? [input.asks] : []), "", COORDINATOR_WATCH_CLOSING].join("\n"), shown: [], threads: [], full: false };
+  if (rows.length === 0) return { body: [input.asks || `Batch since ${input.since}: nothing new in your threads.${older ? ` ${older}` : ""}`, "", COORDINATOR_WATCH_CLOSING].join("\n"), shown: [], threads: [], full: false };
   const byLead = new Map(rows.map((row) => [row.lead.n, row]));
   const groups = grouped(inItemOrder(rows.map((row) => row.lead)).map((lead) => byLead.get(lead.n)!));
   const lines: Line[] = groups.map((group) => {
@@ -143,6 +144,7 @@ export function coordinatorBatch(input: { rows: readonly CoordinatorItemRow[]; e
       "",
       ...shown.map((line) => line.text),
       ...(left.length ? [`Not shown: ${itemCounts(left.map((row) => row.lead))}. By project: ${tally(rows, (row) => plain(row.lead.project ?? "none"), 4)}. Read them: plannotator inbox coordinator inbox --state new`] : []),
+      ...(input.silenced?.length ? [`Silenced by you: ${itemCounts(input.silenced)}.`] : []),
       ...(older ? [`${older} Every one: plannotator inbox coordinator inbox`] : []),
       "",
       COORDINATOR_WATCH_CLOSING,

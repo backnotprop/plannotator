@@ -596,3 +596,18 @@ test.skipIf(!hasDom)('Back from a coordinator reply jump restores the preview an
   expect(scrolled()).toBe(start);
   expectFocusOn(quote, 'the preview that opened the original');
 });
+
+test.skipIf(!hasDom)('Back to a folded batch in a coordinator chat opens the comments', async () => {
+  const chat = thread();
+  chat.messages[3] = message('msg_A4', 4, 'Check the totals.', { author: { kind: 'person' }, sent_annotations: 6 });
+  const el = await render(chat, null, 4, true);
+  const batch = el.querySelector<HTMLDetailsElement>('[data-message-article="msg_A4"] details')!;
+  expect(batch.open).toBe(false);
+  scrollTo(2000);
+  await rerender(chat, linkTo(ROOT), 4, true);
+  await landed();
+  expect(pillSays()).toBe('down:Back');
+  act(() => pill()!.click());
+  expect(batch.open).toBe(true);
+  expect(scrolled()).toBe(2000);
+});

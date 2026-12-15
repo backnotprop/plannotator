@@ -135,7 +135,7 @@ Herdr (`packages/server/inbox-herdr.ts`) is asked over its socket (`HERDR_SOCKET
 
 ### The rolling lines
 
-While a session works, one line above Reply shows its action, elapsed time and action count. With a checklist, its goal stays above the action, with the time on that step once it reaches a minute. A checklist with nothing started says “Next”. Parallel goals show how many are in progress. Ordinary threads keep Stop to the right of progress. The coordinator's chat shares the rightmost button between Stop and Send (see [Coordinator](inbox-coordinator.md)). Waiting, failed and stopped runs keep their own run lines.
+While a session works, the line above the composer shows its action and elapsed time without an action count. With a checklist, its goal stays above the action, with the time on that step once it reaches a minute. A checklist with nothing started says “Next”. Parallel goals show how many are in progress. Ordinary threads keep Stop to the right of progress. The coordinator's chat shares the rightmost button between Stop and Send (see [Coordinator](inbox-coordinator.md)). Waiting, failed and stopped runs keep their own run lines.
 
 `packages/inbox/parts/runAction.ts` turns known step labels into short phrases such as “Reading inbox.css” or “Running the tests”. An unknown command says “Running a command”, another unknown tool says “Working”. The original command and details stay in the list. `WorkLine.tsx` holds each phrase for 1.15 seconds and then shows the newest, skipping intermediate actions. The words move up for 240 ms using transform and opacity. Reduced motion swaps them in place. The checklist announces goal changes, the action stays out of live regions, and a hidden or offscreen line releases its clock and live watch.
 

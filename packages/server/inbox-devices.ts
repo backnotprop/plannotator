@@ -45,7 +45,7 @@
  * (`machines=1`), so two Inboxes linked both ways cannot echo each other.
  */
 
-import { INBOX_CAPABILITY_SWITCH_KEYS, isInboxRecipientSessionId } from "@plannotator/core/inbox-types";
+import { INBOX_CAPABILITY_SWITCH_KEYS, isInboxRecipientSessionId, type InboxCodexAccount, type InboxLimitReset } from "@plannotator/core/inbox-types";
 import { CAPABILITY_NOTE_FIELD } from "./inbox-capability-note";
 import { computerName } from "./computer-name";
 import { accountName } from "./inbox-claude-accounts";
@@ -68,6 +68,7 @@ import { INBOX_DEVICE_MARKUP_MAX_BYTES } from "@plannotator/shared/inbox/markups
 import { inboxDiskFullError, INBOX_UPLOAD_MAX_BYTES } from "@plannotator/shared/inbox/uploads";
 import { describeTailscaleFailure, runTailscale, serveStatusProxy, TAILSCALE_CLI_TIMEOUT_MS, TAILSCALE_SERVE_TIMEOUT_MS, type TailscaleRunner, type TailscaleRunResult } from "@plannotator/shared/tailscale";
 import { MACHINE_WINDOW_HEADER } from "./inbox-outbox";
+import { INBOX_RESET_WINDOW_ONLY_BODY } from "./inbox-cross-site";
 import { cameFromThisComputer } from "./inbox-same-computer";
 import { INBOX_SENT_FROM_HEADER, inboxSentFromPlaceOf, type InboxSentFromPlace } from "@plannotator/core/inbox-types";
 import { formatInboxAppHeader } from "@plannotator/core/inbox-door-version";
@@ -559,6 +560,9 @@ const DOOR_OWN_ROUTES = [
   // This Inbox's Antigravity and OpenCode plan usage (inbox-antigravity-usage.ts, inbox-opencode-usage.ts), for a linked computer's Usage page.
   { method: "GET", route: "accounts-antigravity", grant: "machine", needs: "machines" },
   { method: "GET", route: "accounts-opencode", grant: "machine", needs: "machines" },
+  // Codex's, and one of its banked resets, for a press in that computer's window only (inbox-codex-account.ts).
+  { method: "GET", route: "accounts-codex", grant: "machine", needs: "machines" },
+  { method: "POST", route: "accounts-codex-reset", grant: "machine", needs: "machines" },
   // A linked machine's agent reads this Inbox's threads and fetches the files they list (inbox-far-read.ts, mark `agent-read`).
   { method: "GET", route: "agent-read", grant: "machine", needs: "machines" },
   { method: "GET", route: "agent-file", grant: "machine", needs: "machines" },
@@ -889,7 +893,7 @@ export interface InboxDevicesContext {
     remove: (id: string) => Promise<unknown>;
   };
   /** This Inbox's own plan usage by agent, for a linked computer's window. */
-  planUsage?: Record<PlanUsageTool, () => Promise<unknown>>;
+  planUsage?: Record<PlanUsageTool, () => Promise<unknown>> & { codex: () => Promise<InboxCodexAccount>; useCodexReset: (seen: number) => Promise<InboxLimitReset> };
   /** Tests: the door's look-again clock (`INBOX_DOOR_REPUBLISH`). Default: unref'd timers. */
   doorTimers?: InboxDoorTimers;
   /** The door was published again by itself (Tailscale came back, or its mapping was lost): the windows hear it. */
@@ -1591,6 +1595,12 @@ export function createInboxDevices(context: InboxDevicesContext) {
     "GET accounts": (req, url, device) => toWindow(req, device, "/api/inbox/accounts", url.searchParams.get("fresh") === "1" ? "?fresh=1" : "", null, req.signal),
     "GET accounts-antigravity": async (_req, _url, device) => (context.planUsage ? json({ usage: await context.planUsage.antigravity() }) : routeNotFound(device)),
     "GET accounts-opencode": async (_req, _url, device) => (context.planUsage ? json({ usage: await context.planUsage.opencode() }) : routeNotFound(device)),
+    "GET accounts-codex": async (_req, _url, device) => (context.planUsage ? json({ state: "accounts", accounts: [{ number: 1, name: "Main", account: await context.planUsage.codex() }] }) : routeNotFound(device)),
+    "POST accounts-codex-reset": async (req, _url, device) => {
+      if (!context.planUsage) return routeNotFound(device);
+      if (req.headers.get(MACHINE_WINDOW_HEADER) !== "1") return json(INBOX_RESET_WINDOW_ONLY_BODY, 403);
+      return json(await context.planUsage.useCodexReset(Number((await context.readBody(req)).seen)));
+    },
     // read_thread's read of one of this Inbox's threads, and a file it lists: reads only, as a guest's.
     "GET agent-read": async (_req, url, device) => context.agentRead?.read(url, device) ?? routeNotFound(device),
     "GET agent-file": async (_req, url, device) => (context.agentRead ? await context.agentRead.file(url) : routeNotFound(device)),
