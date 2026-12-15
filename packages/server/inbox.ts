@@ -4094,6 +4094,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const subagentsOn = () => resolveExperimental(loadConfig(), "subagents");
   /** Another word each time this Inbox starts, so every session tells it its whole list again. */
   const subagentsWanted = crypto.randomUUID();
+  /** Each session's connection that was told so: its first poll is answered at once, so one that starts a subagent right away shows it. */
+  const subagentsToldTo = new Map<string, unknown>();
   /**
    * Agents in the cloud on the person's boat and Conductor accounts: hidden, off by default. Off, no request goes to
    * either (every one goes through `cloudAccounts.fetch` below), their routes answer as unknown ones do, and no window
@@ -5808,7 +5810,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const items = handedOut();
       const now = commands(items);
       if (requested === 0) store.handover.asked(items.map((item) => item.message), session);
-      if (now.length > 0 || waitMs === 0 || ask.waits(session)) {
+      const firstAsked = INBOX_SUBAGENTS_WANTED_FIELD in subagentsAsked && subagentsToldTo.get(session) !== (body.started_at ?? null);
+      if (firstAsked) subagentsToldTo.set(session, body.started_at ?? null);
+      if (now.length > 0 || waitMs === 0 || ask.waits(session) || firstAsked) {
         answered();
         return json({ commands: now, ...askWaits(), ...reloadOffer(), ...stepsWanted, ...subagentsAsked });
       }
