@@ -449,7 +449,8 @@ test("a dropped answer and an Inbox stopped in the middle: the folder is as it w
   // The bring stops after the files came in but before the commit landed (git's index is locked here).
   p.onBoat("printf 'c\\n' > c.txt && git add c.txt && git commit -qm 'agent: c' && printf 'u\\n' > u.txt");
   writeFileSync(join(here, ".git/index.lock"), "");
-  await expect(w.work.bring(p)).rejects.toThrow();
+  await w.work.bring(p);
+  expect(w.work.landing!.waiting(p)).toBe(1);
   expect(sh(here, "git log --format=%s -1")).toBe("two");
   rmSync(join(here, ".git/index.lock"));
   await w.work.bring(p);
@@ -774,11 +775,11 @@ test("many agents on one folder: one read for all who wait, none lost, and what 
     const mine = JSON.stringify(listing(here, (path) => /^(\.env|node_modules|debug\.log)/.test(path)));
     for (const p of agents) expect(JSON.stringify(listing(p.there))).toBe(mine);
   }
-  for (const p of agents.slice(1)) await w.work.ended!(p);
+  for (const p of agents.slice(1)) await w.work.landing!.finish(p);
   agents[0]!.onBoat("printf 'last\\n' > last.txt");
   await w.work.bring(agents[0]!);
   expect(readFileSync(join(here, "last.txt"), "utf8")).toBe("last\n");
-  await w.work.ended!(agents[0]!);
+  await w.work.landing!.finish(agents[0]!);
   expect(readdirSync(join(launches, "boat-folders"))).toEqual([]);
 }, 120_000);
 

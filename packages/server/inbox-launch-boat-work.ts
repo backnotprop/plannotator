@@ -22,16 +22,23 @@
  * repository there (`refs/plannotator/sent`), and what comes back without it (an empty new machine, a repository the agent
  * made anew) lands nothing. All of it is kept beside, the thread says so, and the agent gets the person's folder again.
  *
- * A bring is two steps. The agent's state and its pack come to this computer first (`came.json`, `came.pack` in the
- * launch's folder); from then on its machine is not needed for them. Then they go into the folder, at once or, while that
- * can't be (`WorkKept`: its drive is out of reach, it is no repository any more), later.
+ * Coming back has two halves that know nothing of each other.
+ *
+ * - **Here** (`bring`, needs the machine). What the agent did since the last time comes as one parcel (`came/<n>` in the
+ *   launch's folder): its state and a pack. It counts only once it is whole, checked and on disk; from then on its
+ *   machine may sleep or go. Each has a number of its own: a later one never takes an earlier one's place.
+ * - **In** (`BoatLanding`, needs nothing of boat: no key, no machine, no link). The parcels go into the person's folder in
+ *   their order. One that can't (`WorkKept`: the folder's drive is out, it is no repository any more) waits, and is
+ *   tried again until it can.
+ *
+ * The thread says where the work is whenever it isn't simply in the folder: waiting here, or beside the person's version.
  *
  * Nothing that comes back runs here: packs are checked (`index-pack --strict` refuses a `.git` path), every write to the
  * folder goes through git's own checkout (no path through a symlink), and every git command here runs without hooks or
  * fsmonitor. Of the person's config only their name, email and remotes go there, a remote without any login in it: the
  * agent fetches and pushes with the sign-in of its machine. No credentials or hooks.
  */
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
@@ -96,8 +103,6 @@ interface WorkState {
   /** What the agent is told before its next turn; cleared once it had one. */
   note: (Pending & { dir: string }) | null;
   kept: number;
-  /** A bring was asked for and has not come in (its answer was lost, the Inbox stopped): it comes before anything goes. */
-  owed?: true;
   /** A landing that began: done again (never twice) if the Inbox stopped in the middle. */
   landing: { headM: string; ref: string; from: string | null; to: string; index: boolean; switchTo: string | null } | null;
   /** What a `send` with no answer yet makes of this: what comes back with its mark is compared with that. */
@@ -112,18 +117,43 @@ export interface LaunchBoatWorkOptions {
   /** Where our repositories of the person's folders are; default: beside the launches' folders. */
   folders?: string;
   log?: (line: string) => void;
-  /** A line in the launch's thread, once per `key`. */
   say?: BoatSay;
+  /** The half that needs no machine, one per Inbox. Absent: one of its own. */
+  landing?: BoatLanding;
 }
 
 /** What the agent did is on this computer, and can't go into the folder now: why. */
 export class WorkKept extends Error {}
-/** The agent's state as it came, not in the folder yet; its pack is the file beside it. */
+/** What an agent did since the parcel before it, as it came from its machine: `<n>.json`, and its pack beside it. */
 interface Came {
+  n: number;
   at: string;
   M: Side & { wip: string };
-  mark: string;
+  /** Its folder was not the copy it was sent: none of it lands. */
+  strange: boolean;
 }
+/** A pack ends in the checksum of all before it. */
+function wholePack(pack: Uint8Array, format: string): boolean {
+  const size = format === "sha256" ? 32 : 20;
+  if (pack.length < 12 + size) return false;
+  return Buffer.from(pack.subarray(-size)).equals(createHash(format === "sha256" ? "sha256" : "sha1").update(pack.subarray(0, -size)).digest());
+}
+/** On disk, not only with the system: what it was copied from may go right after. */
+function writeDurably(file: string, bytes: Uint8Array | string): void {
+  const fd = openSync(`${file}.new`, "w", 0o600);
+  try {
+    writeFileSync(fd, bytes);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(`${file}.new`, file);
+}
+/** How long work waits here for a folder that can't take it, once its agent is deleted. */
+const KEPT_DAYS = 30;
+const AGAIN_MS = [10_000, 30_000, 60_000, 300_000];
+const reason = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 200);
+const named = (files: readonly string[]) => `${files.slice(0, 10).map((f) => `\`${f}\``).join(", ")}${files.length > 10 ? ` and ${files.length - 10} more` : ""}`;
 /**
  * What an old history may hold that does no harm and git's strict check would refuse it for (dates and names an early
  * tool wrote, a zero before a file's mode). A path into `.git`, a broken or a missing object is refused as ever.
@@ -645,11 +675,10 @@ const realOf = (folder: string) => {
 };
 /** What a thread says of files that did not go along for their name. */
 export function stayedWords(files: readonly string[], where: "here" | "there"): string {
-  const names = `${files.slice(0, 10).map((f) => `\`${f}\``).join(", ")}${files.length > 10 ? ` and ${files.length - 10} more` : ""}`;
   const one = files.length === 1;
   return where === "here"
-    ? `${one ? "This file" : "These files"} stayed on this computer, because ${one ? "it" : "they"} may hold secrets: ${names}. The agent works without ${one ? "it" : "them"}.`
-    : `${one ? "This file" : "These files"} of the agent's stayed on its boat machine, because ${one ? "it" : "they"} may hold secrets: ${names}. ${one ? "It goes" : "They go"} when the machine does.`;
+    ? `${one ? "This file" : "These files"} stayed on this computer, because ${one ? "it" : "they"} may hold secrets: ${named(files)}. The agent works without ${one ? "it" : "them"}.`
+    : `${one ? "This file" : "These files"} of the agent's stayed on its boat machine, because ${one ? "it" : "they"} may hold secrets: ${named(files)}. ${one ? "It goes" : "They go"} when the machine does.`;
 }
 /** The folders at work, by the path of our repository for each. */
 const folders = new Map<string, Promise<Folder>>();
@@ -698,18 +727,30 @@ export async function changesNotOnOrigin(here: string, root: string): Promise<Lo
   return { branch, patch, files, stayed: await ours.stayed().catch(() => []) };
 }
 
-export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoatWork {
+/**
+ * The half that puts what came into the person's folder: one per Inbox, whatever account an agent's machine is on, or
+ * was. Nothing here asks boat for anything.
+ */
+export interface BoatLanding {
+  /** All that waits for this launch, in order. Rejects with `WorkKept`, and tries again by itself, when it can't go in now. */
+  land(place: BoatPlace): Promise<void>;
+  /** How many parcels wait. */
+  waiting(place: BoatPlace): number;
+  /** At the Inbox's start: what an earlier one left waiting. */
+  follow(place: BoatPlace): void;
+  /** The agent is deleted: all of its work goes in, and what is kept here for it goes. Rejects while some still waits; asked again later. */
+  finish(place: BoatPlace): Promise<void>;
+  close(): void;
+}
+type LandingParts = BoatLanding & ReturnType<typeof landingOf>["parts"];
+
+export const createBoatLanding = (options: { folders?: string; say?: BoatSay; log?: (line: string) => void; wait?: (ms: number) => Promise<void> } = {}): BoatLanding => {
+  const { landing, parts } = landingOf(options);
+  return Object.assign(landing, parts);
+};
+
+function landingOf(options: { folders?: string; say?: BoatSay; log?: (line: string) => void; wait?: (ms: number) => Promise<void> }) {
   const stateFile = (place: BoatPlace) => join(place.dir, "work.json");
-  const cameFile = (place: BoatPlace) => join(place.dir, "came.json");
-  const packFile = (place: BoatPlace) => join(place.dir, "came.pack");
-  const cameOf = (place: BoatPlace): Came | null => {
-    try {
-      return existsSync(cameFile(place)) ? (JSON.parse(readFileSync(cameFile(place), "utf8")) as Came) : null;
-    } catch {
-      return null;
-    }
-  };
-  const forget = (place: BoatPlace) => [cameFile(place), packFile(place)].forEach((file) => rmSync(file, { force: true }));
   const load = (place: BoatPlace): WorkState | null => {
     try {
       return JSON.parse(readFileSync(stateFile(place), "utf8")) as WorkState;
@@ -718,117 +759,44 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
     }
   };
   const save = (place: BoatPlace, st: WorkState) => writeAgentFileAtomic(stateFile(place), JSON.stringify(st), 0o600);
-  const workDir = (place: BoatPlace) => `${dirname(place.there)}/.plannotator-work/${place.launchId}`;
-  const keptDir = (place: BoatPlace, n: number) => `${workDir(place)}/kept-${n}`;
 
-  const wordsOf = (note: WorkState["note"]): string | null => {
-    if (!note) return null;
-    const said: string[] = [];
-    if (note.strange) return `The folder you worked in was not the copy you were given, so none of it went to the person. It is kept in ${note.dir}, and the folder is the person's again. Put back there what should be theirs.`;
-    if (note.files.length) {
-      const names = note.files.map((f) => `\`${f}\``).join(", ");
-      said.push(
-        `While you worked, the person changed the same ${note.files.length === 1 ? "file" : "files"} as you: ${names}. ` +
-          `The folder now has their version, and yours is kept in ${note.dir}. Merge your changes into theirs.`,
-      );
-    }
-    if (note.unlanded) said.push("Your commits could not go on the branch as they were, because it changed meanwhile: what they changed is in the folder, not committed.");
-    return said.join(" ") || null;
+  // The parcels.
+  const cameDir = (place: BoatPlace) => join(place.dir, "came");
+  const cameFile = (place: BoatPlace, n: number, kind: "json" | "pack") => join(cameDir(place), `${String(n).padStart(6, "0")}.${kind}`);
+  const waitingOf = (place: BoatPlace): Came[] =>
+    existsSync(cameDir(place))
+      ? readdirSync(cameDir(place))
+          .filter((name) => name.endsWith(".json"))
+          .sort()
+          .map((name) => JSON.parse(readFileSync(join(cameDir(place), name), "utf8")) as Came)
+      : [];
+  /** It is here from this moment: its pack first, then the record that says so. */
+  const keepParcel = (place: BoatPlace, came: Omit<Came, "n" | "at">, pack: Uint8Array): void => {
+    mkdirSync(cameDir(place), { recursive: true, mode: 0o700 });
+    const n = (waitingOf(place).at(-1)?.n ?? 0) + 1;
+    writeDurably(cameFile(place, n, "pack"), pack);
+    writeDurably(cameFile(place, n, "json"), JSON.stringify({ ...came, n, at: new Date().toISOString() } satisfies Came));
   };
 
-  /** Says once which files stay on the side they are on for their name. */
-  const sayStayed = (place: BoatPlace, told: string[], now: string[], where: "here" | "there"): string[] => {
-    const fresh = now.filter((file) => !told.includes(`${where}:${file}`));
-    if (fresh.length === 0) return told;
-    options.say?.(
-      place.launchId,
-      `stayed-${where}-${createHash("sha256").update(fresh.join("\0")).digest("hex").slice(0, 12)}`,
-      stayedWords(fresh, where),
-    );
-    return [...told, ...fresh.map((file) => `${where}:${file}`)];
-  };
-
-  const root = (place: BoatPlace) => options.folders ?? join(dirname(place.dir), "boat-folders");
   async function folderOf(place: BoatPlace, st: WorkState | null): Promise<Folder> {
     // Looked at each time: its drive may be out, and come back.
     if (!existsSync(place.here)) throw new WorkKept(`${place.here} isn't there now`);
     if (st?.mode === "git" && !existsSync(join(place.here, ".git"))) throw new WorkKept(`${place.here} is no git repository any more`);
-    return folderAt(root(place), place.here, st?.mode ?? (await repoOf(place.here)).mode);
+    return folderAt(options.folders ?? join(dirname(place.dir), "boat-folders"), place.here, st?.mode ?? (await repoOf(place.here)).mode);
   }
   /** What a launch's state names stays while the launch does. */
   const refs = (place: BoatPlace) => `refs/l/${createHash("sha256").update(place.launchId).digest("hex").slice(0, 24)}`;
   const hold = (ours: Folder, place: BoatPlace, shas: Record<string, string | null>) =>
     ours.p(["update-ref", "--stdin"], { input: Object.entries(shas).map(([name, sha]) => (sha ? `update ${refs(place)}/${name} ${sha}\n` : `delete ${refs(place)}/${name}\n`)).join("") });
 
-  /** What a machine that has `known` lacks of `now`: the commits (a shallow tip at first), the files, and who and where from. */
-  async function pack(ours: Folder, now: Side, known: string[]): Promise<Parcel> {
-    const wip = await ours.p(["commit-tree", now.tree, ...(now.head ? ["-p", now.head] : []), "-m", "Uncommitted work"], { env: { ...PLANNOTATOR, GIT_AUTHOR_DATE: "@0 +0000", GIT_COMMITTER_DATE: "@0 +0000" } });
-    let commits: string[] = [];
-    if (now.head) {
-      commits = known.length ? (await ours.p(["rev-list", `--max-count=${WALK + 1}`, now.head, "--not", ...known])).split("\n").filter(isSha) : [now.head];
-      if (commits.length > WALK) commits = [now.head];
-    }
-    // A commit it has stands for its files only when it is a parent: its tree is named too, or what it has goes again.
-    const list = await spawnGit(["--git-dir", ours.dir, "rev-list", "--objects", "--no-walk", ...commits, wip, ...(known.length ? ["--not", ...known, ...known.map((k) => `${k}^{tree}`)] : [])]);
-    const bytes = (await spawnGit(["--git-dir", ours.dir, "pack-objects", "-q", "--stdout"], { input: list.out })).out;
-    return { wip, commits, pack: bytes, who: await identity(ours), remotes: known.length || ours.repo.mode === "plain" ? [] : await remotesOf(ours) };
-  }
-
-  async function sendNow(place: BoatPlace, again = true): Promise<string | null> {
-    if (load(place)?.owed) await bringNow(place);
-    const found = load(place);
-    // A new machine in place of the one before has nothing of it: all of it goes, and nothing is taken for the agent's change.
-    const st = found?.machine === place.machine ? found : null;
-    const ours = await folderOf(place, st);
-    const now = await ours.now();
-    if (st && !st.pending && !st.landing) {
-      const inSync = st.here.tree === st.there.tree && st.here.branch === st.there.branch && st.here.head === st.there.head;
-      if (inSync && now.tree === st.here.tree && now.head === st.here.head && now.branch === st.here.branch) return wordsOf(st.note);
-    }
-    const known = st ? [st.there.head, st.there.wip].filter(isSha) : [];
-    const { wip, commits, pack: bytes, who, remotes } = await ours.parcelFor([now.head, now.tree, ...known].join(" "), () => pack(ours, now, known));
-    const machine = options.machine(place.machine);
-    let packed: { inline: Uint8Array } | { path: string } = { inline: bytes };
-    if (bytes.length > INLINE) {
-      const path = `${workDir(place)}/in.pack`;
-      await machine.put(path, bytes);
-      packed = { path };
-    }
-    const pending = st?.pending ?? null;
-    const n = pending?.n ?? 0;
-    const kept = pending && st ? { dir: keptDir(place, n), tree: st.there.tree, paths: [...(await entriesAt(ours, st.there.tree, pending.files)).keys()] } : null;
-    const stayed = sayStayed(place, found?.stayed ?? [], await ours.stayed().catch(() => []), "here");
-    const next: WorkState = {
-      v: 1,
-      mode: ours.repo.mode,
-      format: ours.repo.format,
-      dir: ours.dir,
-      machine: place.machine,
-      mark: wip,
-      here: now,
-      there: { ...now, wip },
-      pending: null,
-      note: pending
-        ? { ...pending, files: [...new Set([...(st?.note?.files ?? []), ...pending.files])].sort(), unlanded: pending.unlanded || !!st?.note?.unlanded, dir: keptDir(place, n) }
-        : (st?.note ?? null),
-      kept: found?.kept ?? 0,
-      landing: null,
-      ...(stayed.length ? { stayed } : {}),
-    };
-    if (st) save(place, { ...st, sending: next });
-    const answer = (
-      await machine.run(sendScript({ w: workDir(place), d: place.there, mode: ours.repo.mode, format: ours.repo.format, expect: st?.there ?? null, target: now, wip, pack: packed, commits, kept, who, remotes }))
-    ).trim().split("\n").pop();
-    if (answer === "changed") {
-      if (!again) throw new Error("The folder on the agent's machine changed while its work was being sent.");
-      await bringNow(place);
-      return sendNow(place, false);
-    }
-    if (answer !== "sent" && answer !== "already") throw new Error(`The work did not reach the agent's machine (${answer ?? "no answer"}).`);
-    await hold(ours, place, { here: now.head, "here-tree": now.tree, "there-wip": wip });
-    save(place, next);
-    return wordsOf(next.note);
-  }
+  /**
+   * A parcel's objects into our repository, checked by git: none of them broken, no path into `.git`, and everything the
+   * agent's state names is there, down to what both sides had before (`known`).
+   */
+  const take = async (ours: Folder, pack: Uint8Array, M: Came["M"], known: (string | null)[]): Promise<void> => {
+    await spawnGit(["--git-dir", ours.dir, "index-pack", "--stdin", STRICT], { input: pack });
+    await spawnGit(["--git-dir", ours.dir, "rev-list", "--objects", "--quiet", M.wip, "--not", ...known.filter(isSha)]);
+  };
 
   async function identity(ours: Folder): Promise<Record<string, string>> {
     if (ours.repo.mode === "plain") return PLANNOTATOR;
@@ -837,12 +805,6 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
     const c = await of("GIT_COMMITTER_IDENT");
     if (!a || !c) return PLANNOTATOR;
     return { GIT_AUTHOR_NAME: a[1]!, GIT_AUTHOR_EMAIL: a[2]!, GIT_COMMITTER_NAME: c[1]!, GIT_COMMITTER_EMAIL: c[2]! };
-  }
-
-  async function remotesOf(ours: Folder): Promise<[string, string][]> {
-    const names = (await ours.person(["remote"])).split("\n").filter((name) => /^[A-Za-z0-9][\w./-]*$/.test(name));
-    const all = await Promise.all(names.map(async (name) => [name, remoteThere((await ours.person(["remote", "get-url", name]).catch(() => "")).trim())] as const));
-    return all.flatMap(([name, url]) => (url ? [[name, url] as [string, string]] : []));
   }
 
   /** The agent's commits one by one on top of `onto`, where they do not follow it; null when one does not go on cleanly. */
@@ -867,51 +829,6 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
       cur = await ours.p(["commit-tree", "--no-gpg-sign", tree, ...(cur ? ["-p", cur] : []), "-F", "-"], { input: message, env: { ...who, ...(date ? { GIT_AUTHOR_DATE: date } : {}) } });
     }
     return cur;
-  }
-
-  async function bringNow(place: BoatPlace): Promise<void> {
-    const found = load(place);
-    if (!found || found.machine !== place.machine) return;
-    if (!found.owed) save(place, { ...found, owed: true });
-    const { owed: _, sending, ...before } = found;
-    let st: WorkState = before;
-    let came = cameOf(place);
-    if (!came) {
-      const machine = options.machine(place.machine);
-      const out = (await machine.run(bringScript({ w: workDir(place), d: place.there, mode: st.mode, format: st.format, expect: st.there }))).split("\n");
-      const held = Buffer.from(out.find((l) => l.startsWith("held "))?.slice(5) ?? "", "base64").toString("utf8").split("\0").filter((name) => name && !name.endsWith("/"));
-      const stayed = sayStayed(place, st.stayed ?? [], held, "there");
-      if (stayed.length) st = { ...st, stayed };
-      const word = out.map((l) => l.trim()).filter(Boolean).pop();
-      if (word === "none" || word === "sending") return save(place, st);
-      if (word === "same") return save(place, { ...st, note: null });
-      const field = (k: string) => {
-        const line = out.find((l) => l.startsWith(`${k} `));
-        return line === undefined ? null : line.slice(k.length + 1);
-      };
-      const M = { head: field("head") || null, tree: field("tree") ?? "", wip: field("wip") ?? "", branch: field("branch") || null };
-      if (!isSha(M.tree) || !isSha(M.wip) || (M.head && !isSha(M.head))) throw new BoatScriptError("The agent's machine answered with something that is not its work.");
-      const packLine = field("pack");
-      const pack = packLine !== null ? new Uint8Array(Buffer.from(packLine, "base64")) : await machine.get(field("packfile") ?? "");
-      writeFileSync(packFile(place), pack, { mode: 0o600 });
-      came = { at: new Date().toISOString(), M, mark: field("sent") ?? "" };
-      writeAgentFileAtomic(cameFile(place), JSON.stringify(came), 0o600);
-      if (stayed.length) save(place, { ...st, owed: true, ...(sending ? { sending } : {}) });
-    }
-    const { M, mark } = came;
-    // The send whose answer was lost did arrive: what came back is told from that one.
-    if (sending && mark === sending.mark) st = { ...sending, ...(st.stayed ? { stayed: st.stayed } : {}) };
-    try {
-      if (M.branch && (await spawnGit(["check-ref-format", `refs/heads/${M.branch}`], { ok: [1] })).code !== 0) M.branch = null;
-      const ours = await folderOf(place, st);
-      const pack = readFileSync(packFile(place));
-      if (pack.length) await spawnGit(["--git-dir", ours.dir, "index-pack", "--stdin", STRICT], { input: pack });
-      await hold(ours, place, { "there-wip": M.wip, ...(st.there.wip ? { "there-old": st.there.wip } : {}) });
-      await ours.alone(() => land(place, ours, st, M, mark !== st.mark));
-    } catch (error) {
-      throw error instanceof WorkKept ? error : new WorkKept(error instanceof Error ? error.message : String(error));
-    }
-    forget(place);
   }
 
   /**
@@ -989,7 +906,7 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
       const keep = conflicts.length > 0 || unlanded;
       const n = keep ? (st.pending?.n ?? st.kept + 1) : 0;
       st.landing = landing;
-      save(place, { ...st, owed: true });
+      save(place, st);
       try {
         // Objects that land in the person's repository: the new commits and the agent's kept version.
         if (!isGit && keep) await keepHere(place, ours, M.tree, conflicts, n);
@@ -1029,12 +946,6 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
       const pending: Pending | null = keep
         ? { n, files: [...new Set([...(st.pending?.files ?? []), ...conflicts])].sort(), unlanded: unlanded || !!st.pending?.unlanded, ...(strange || st.pending?.strange ? { strange: true } : {}) }
         : st.pending;
-      if (strange && keep)
-        options.say?.(
-          place.launchId,
-          `strange-${n}`,
-          `What the agent has on its boat machine did not start from the copy of your folder it was given, so nothing here was changed. Its version is kept ${isGit ? `in git, at \`refs/plannotator/kept/${place.launchId}/${n}\`` : `in \`${keptHere(place, ours, n)}\``}, and with its next message the agent gets your folder again.`,
-        );
       save(place, {
         ...st,
         here: after,
@@ -1044,17 +955,18 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
         kept: Math.max(st.kept, n),
         landing: null,
       });
+      if (keep) sayBeside(place, false);
       return;
     }
     throw lastError instanceof Error ? lastError : new Error("The agent's work could not come into the folder.");
   }
 
   /** Where the agent's version of a folder without git is kept here: no ref of the person's can hold it. */
-  const keptHere = (place: BoatPlace, ours: Folder, n: number) => join(dirname(ours.dir), "kept", `${place.launchId}-${n}`);
+  const keptHere = (place: BoatPlace, dir: string, n: number) => join(dirname(dir), "kept", `${place.launchId}-${n}`);
   async function keepHere(place: BoatPlace, ours: Folder, tree: string, paths: string[], n: number): Promise<void> {
     const there = [...(await entriesAt(ours, tree, paths)).keys()];
     if (there.length === 0) return;
-    const dir = keptHere(place, ours, n);
+    const dir = keptHere(place, ours.dir, n);
     mkdirSync(dir, { recursive: true });
     const env = { GIT_INDEX_FILE: join(ours.dir, "work.kept-index") };
     await ours.p(["read-tree", tree], { env });
@@ -1097,22 +1009,105 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
     if (l.switchTo) await ours.person(["symbolic-ref", "-m", "plannotator: the agent's branch", "HEAD", `refs/heads/${l.switchTo}`]);
   }
 
-  return {
-    send: (place) => serial(`place:${place.dir}`, () => sendNow(place)),
-    bring: (place) => serial(`place:${place.dir}`, () => bringNow(place)),
-    sent: (place) => load(place)?.machine === place.machine,
-    came: (place) => cameOf(place)?.at ?? null,
-    began: (place) => forget(place),
-    setAside(place) {
-      if (!cameOf(place)) return null;
-      const to = join(place.dir, `came-${Date.now()}.pack`);
-      renameSync(packFile(place), to);
-      forget(place);
-      return to;
-    },
-    // In our repository alone: the person's folder may be gone by now.
-    ended: (place) =>
+  // Where the work is, in words.
+  /** The agent's version that is beside the person's, with no agent yet to have merged it. */
+  const sayBeside = (place: BoatPlace, deleted: boolean): boolean => {
+    const st = load(place);
+    const one = st?.pending ?? st?.note;
+    if (!st || !one) return false;
+    const at = st.mode === "git" ? `in git, at \`refs/plannotator/kept/${place.launchId}/${one.n}\`` : `in \`${keptHere(place, st.dir, one.n)}\``;
+    const many = one.files.length !== 1;
+    const what = one.strange
+      ? `What ${deleted ? "this" : "the"} agent had on boat did not start from the copy of ${place.here} it was given, so nothing there was changed. Its version is kept ${at}.${deleted ? "" : " With its next message the agent gets your folder again."}`
+      : one.files.length === 0
+        ? `The agent's commits could not go on the branch in ${place.here}: what they changed is in the folder, not committed. They are kept ${at}.`
+        : `You changed the same ${many ? "files" : "file"} in ${place.here} as the agent on boat: ${named(one.files)}. Yours ${many ? "are" : "is"} there; the agent's version is kept ${at}.${deleted ? "" : " The agent is told to merge it with its next message."}`;
+    options.say?.(place, `beside-${one.n}`, what, deleted);
+    return true;
+  };
+  const waitsFile = (place: BoatPlace) => join(cameDir(place), "said");
+  const sayWaits = (place: BoatPlace, error: unknown, deleted: boolean) => {
+    if (deleted || !existsSync(waitsFile(place)))
+      options.say?.(place, `waits-${waitingOf(place)[0]?.at ?? ""}${deleted ? "-deleted" : ""}`, `What the agent did on boat is on this computer, but can't go into ${place.here}: ${reason(error)}. The Inbox keeps it in \`${cameDir(place)}\`${deleted ? ` for ${KEPT_DAYS} days` : ""}, and puts it there as soon as it can.`, deleted);
+    writeFileSync(waitsFile(place), "");
+  };
+  const sayIn = (place: BoatPlace, deleted: boolean) => {
+    if (!existsSync(waitsFile(place))) return;
+    rmSync(waitsFile(place), { force: true });
+    options.say?.(place, `in-${Date.now()}`, `What the agent did on boat is in ${place.here} now.`, deleted);
+  };
+
+  /** Every parcel that waits, in order. One that went in just before the Inbox was killed changes nothing again: it is where both sides last met. */
+  async function landNow(place: BoatPlace): Promise<void> {
+    for (const came of waitingOf(place)) {
+      const st = load(place);
+      if (!st) throw new WorkKept("what it was told from is gone");
+      try {
+        const ours = await folderOf(place, st);
+        await take(ours, readFileSync(cameFile(place, came.n, "pack")), came.M, [st.there.head, st.there.wip]);
+        await hold(ours, place, { "there-wip": came.M.wip, ...(st.there.wip ? { "there-old": st.there.wip } : {}) });
+        await ours.alone(() => land(place, ours, st, came.M, came.strange));
+      } catch (error) {
+        throw error instanceof WorkKept ? error : new WorkKept(reason(error));
+      }
+      rmSync(cameFile(place, came.n, "json"), { force: true });
+      rmSync(cameFile(place, came.n, "pack"), { force: true });
+    }
+  }
+
+  // One loop for every launch whose work waits; nothing runs while none does.
+  const waits = new Map<string, BoatPlace>();
+  let looping = false;
+  let tries = 0;
+  let closed = false;
+  const loop = async (): Promise<void> => {
+    if (looping) return;
+    looping = true;
+    while (waits.size > 0 && !closed) {
+      await (options.wait ?? Bun.sleep)(AGAIN_MS[Math.min(tries++, AGAIN_MS.length - 1)]!);
+      for (const [id, place] of [...waits]) {
+        if (closed || !existsSync(place.dir)) waits.delete(id);
+        else await landing.land(place).catch(() => {});
+      }
+    }
+    looping = false;
+  };
+
+  const landing: BoatLanding = {
+    waiting: (place) => waitingOf(place).length,
+    land: (place) =>
       serial(`place:${place.dir}`, async () => {
+        try {
+          await landNow(place);
+          waits.delete(place.launchId);
+          sayIn(place, false);
+        } catch (error) {
+          sayWaits(place, error, false);
+          landing.follow(place);
+          throw error;
+        }
+      }),
+    follow(place) {
+      if (waits.has(place.launchId) || waitingOf(place).length === 0) return;
+      waits.set(place.launchId, place);
+      tries = 0;
+      void loop();
+    },
+    finish: (place) =>
+      serial(`place:${place.dir}`, async () => {
+        waits.delete(place.launchId);
+        try {
+          await landNow(place);
+          if (!sayBeside(place, true)) sayIn(place, true);
+        } catch (error) {
+          const since = Date.parse(waitingOf(place)[0]?.at ?? "") || Date.now();
+          if (Date.now() - since < KEPT_DAYS * 24 * 60 * 60_000) {
+            sayWaits(place, error, true);
+            throw error;
+          }
+          options.log?.(`Inbox launch ${place.launchId}: its work waited ${KEPT_DAYS} days for ${place.here} and is dropped`);
+        }
+        // What our repository keeps for it goes: in ours alone, the person's folder may be gone by now.
         const dir = load(place)?.dir;
         if (!dir || !existsSync(dir)) return;
         const job = async () => {
@@ -1125,7 +1120,182 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
           await git(["--git-dir", dir, "update-ref", "--stdin"], { input: mine.map((ref) => `delete ${ref}\n`).join("") });
         };
         const ours = await folders.get(dir)?.catch(() => null);
-        await (ours ? ours.alone(job) : job());
+        await (ours ? ours.alone(job) : job()).catch((error) => options.log?.(`Inbox launch ${place.launchId}: what was kept for it did not go: ${reason(error)}`));
       }),
+    close() {
+      closed = true;
+    },
+  };
+  return { landing, parts: { load, save, folderOf, hold, take, identity, waitingOf, keepParcel, cameFile, landNow } };
+}
+
+/** The half that needs the agent's machine: the folder there as the one here, and what it did here. */
+export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoatWork {
+  const landing = (options.landing ?? createBoatLanding(options)) as LandingParts;
+  const { load, save, folderOf, hold, take, identity, waitingOf, keepParcel, cameFile, landNow } = landing;
+  const workDir = (place: BoatPlace) => `${dirname(place.there)}/.plannotator-work/${place.launchId}`;
+  const keptDir = (place: BoatPlace, n: number) => `${workDir(place)}/kept-${n}`;
+
+  const wordsOf = (note: WorkState["note"]): string | null => {
+    if (!note) return null;
+    const said: string[] = [];
+    if (note.strange) return `The folder you worked in was not the copy you were given, so none of it went to the person. It is kept in ${note.dir}, and the folder is the person's again. Put back there what should be theirs.`;
+    if (note.files.length) {
+      const names = note.files.map((f) => `\`${f}\``).join(", ");
+      said.push(
+        `While you worked, the person changed the same ${note.files.length === 1 ? "file" : "files"} as you: ${names}. ` +
+          `The folder now has their version, and yours is kept in ${note.dir}. Merge your changes into theirs.`,
+      );
+    }
+    if (note.unlanded) said.push("Your commits could not go on the branch as they were, because it changed meanwhile: what they changed is in the folder, not committed.");
+    return said.join(" ") || null;
+  };
+
+  /** Says once which files stay on the side they are on for their name. */
+  const sayStayed = (place: BoatPlace, told: string[], now: string[], where: "here" | "there"): string[] => {
+    const fresh = now.filter((file) => !told.includes(`${where}:${file}`));
+    if (fresh.length === 0) return told;
+    options.say?.(place, `stayed-${where}-${createHash("sha256").update(fresh.join("\0")).digest("hex").slice(0, 12)}`, stayedWords(fresh, where));
+    return [...told, ...fresh.map((file) => `${where}:${file}`)];
+  };
+
+  /** What a machine that has `known` lacks of `now`: the commits (a shallow tip at first), the files, and who and where from. */
+  async function pack(ours: Folder, now: Side, known: string[]): Promise<Parcel> {
+    const wip = await ours.p(["commit-tree", now.tree, ...(now.head ? ["-p", now.head] : []), "-m", "Uncommitted work"], { env: { ...PLANNOTATOR, GIT_AUTHOR_DATE: "@0 +0000", GIT_COMMITTER_DATE: "@0 +0000" } });
+    let commits: string[] = [];
+    if (now.head) {
+      commits = known.length ? (await ours.p(["rev-list", `--max-count=${WALK + 1}`, now.head, "--not", ...known])).split("\n").filter(isSha) : [now.head];
+      if (commits.length > WALK) commits = [now.head];
+    }
+    // A commit it has stands for its files only when it is a parent: its tree is named too, or what it has goes again.
+    const list = await spawnGit(["--git-dir", ours.dir, "rev-list", "--objects", "--no-walk", ...commits, wip, ...(known.length ? ["--not", ...known, ...known.map((k) => `${k}^{tree}`)] : [])]);
+    const bytes = (await spawnGit(["--git-dir", ours.dir, "pack-objects", "-q", "--stdout"], { input: list.out })).out;
+    return { wip, commits, pack: bytes, who: await identity(ours), remotes: known.length || ours.repo.mode === "plain" ? [] : await remotesOf(ours) };
+  }
+
+  async function sendNow(place: BoatPlace, again = true): Promise<string | null> {
+    // What came is in the folder first, so the folder there can be this one.
+    await landNow(place);
+    const found = load(place);
+    // A new machine in place of the one before has nothing of it: all of it goes, and nothing is taken for the agent's change.
+    const st = found?.machine === place.machine ? found : null;
+    const ours = await folderOf(place, st);
+    const now = await ours.now();
+    if (st && !st.pending && !st.landing) {
+      const inSync = st.here.tree === st.there.tree && st.here.branch === st.there.branch && st.here.head === st.there.head;
+      if (inSync && now.tree === st.here.tree && now.head === st.here.head && now.branch === st.here.branch) return wordsOf(st.note);
+    }
+    const known = st ? [st.there.head, st.there.wip].filter(isSha) : [];
+    const { wip, commits, pack: bytes, who, remotes } = await ours.parcelFor([now.head, now.tree, ...known].join(" "), () => pack(ours, now, known));
+    const machine = options.machine(place.machine);
+    let packed: { inline: Uint8Array } | { path: string } = { inline: bytes };
+    if (bytes.length > INLINE) {
+      const path = `${workDir(place)}/in.pack`;
+      await machine.put(path, bytes);
+      packed = { path };
+    }
+    const pending = st?.pending ?? null;
+    const n = pending?.n ?? 0;
+    const kept = pending && st ? { dir: keptDir(place, n), tree: st.there.tree, paths: [...(await entriesAt(ours, st.there.tree, pending.files)).keys()] } : null;
+    const stayed = sayStayed(place, found?.stayed ?? [], await ours.stayed().catch(() => []), "here");
+    const next: WorkState = {
+      v: 1,
+      mode: ours.repo.mode,
+      format: ours.repo.format,
+      dir: ours.dir,
+      machine: place.machine,
+      mark: wip,
+      here: now,
+      there: { ...now, wip },
+      pending: null,
+      note: pending
+        ? { ...pending, files: [...new Set([...(st?.note?.files ?? []), ...pending.files])].sort(), unlanded: pending.unlanded || !!st?.note?.unlanded, dir: keptDir(place, n) }
+        : (st?.note ?? null),
+      kept: found?.kept ?? 0,
+      landing: null,
+      ...(stayed.length ? { stayed } : {}),
+    };
+    if (st) save(place, { ...st, sending: next });
+    const answer = (
+      await machine.run(sendScript({ w: workDir(place), d: place.there, mode: ours.repo.mode, format: ours.repo.format, expect: st?.there ?? null, target: now, wip, pack: packed, commits, kept, who, remotes }))
+    ).trim().split("\n").pop();
+    if (answer === "changed") {
+      if (!again) throw new Error("The folder on the agent's machine changed while its work was being sent.");
+      await fetchNow(place);
+      return sendNow(place, false);
+    }
+    if (answer !== "sent" && answer !== "already") throw new Error(`The work did not reach the agent's machine (${answer ?? "no answer"}).`);
+    await hold(ours, place, { here: now.head, "here-tree": now.tree, "there-wip": wip });
+    save(place, next);
+    return wordsOf(next.note);
+  }
+
+  async function remotesOf(ours: Folder): Promise<[string, string][]> {
+    const names = (await ours.person(["remote"])).split("\n").filter((name) => /^[A-Za-z0-9][\w./-]*$/.test(name));
+    const all = await Promise.all(names.map(async (name) => [name, remoteThere((await ours.person(["remote", "get-url", name]).catch(() => "")).trim())] as const));
+    return all.flatMap(([name, url]) => (url ? [[name, url] as [string, string]] : []));
+  }
+
+  /**
+   * What the agent did since the last parcel comes to this computer. Resolves once it is here, whole; until then its
+   * machine is the only one that has it.
+   */
+  async function fetchNow(place: BoatPlace): Promise<void> {
+    const found = load(place);
+    // Nothing was ever sent to this machine: nothing there started from the person's folder.
+    if (!found || found.machine !== place.machine) return;
+    const { sending, ...before } = found;
+    let st: WorkState = before;
+    const last = waitingOf(place).at(-1);
+    const machine = options.machine(place.machine);
+    const out = (await machine.run(bringScript({ w: workDir(place), d: place.there, mode: st.mode, format: st.format, expect: last?.M ?? st.there }))).split("\n");
+    const held = Buffer.from(out.find((l) => l.startsWith("held "))?.slice(5) ?? "", "base64").toString("utf8").split("\0").filter((name) => name && !name.endsWith("/"));
+    const stayed = sayStayed(place, st.stayed ?? [], held, "there");
+    if (stayed.length) st = { ...st, stayed };
+    const word = out.map((l) => l.trim()).filter(Boolean).pop();
+    if (word === "none" || word === "sending") return save(place, { ...st, ...(sending ? { sending } : {}) });
+    if (word === "same") return save(place, { ...st, note: null });
+    const field = (k: string) => {
+      const line = out.find((l) => l.startsWith(`${k} `));
+      return line === undefined ? null : line.slice(k.length + 1);
+    };
+    const M = { head: field("head") || null, tree: field("tree") ?? "", wip: field("wip") ?? "", branch: field("branch") || null };
+    if (!isSha(M.tree) || !isSha(M.wip) || (M.head && !isSha(M.head))) throw new BoatScriptError("The agent's machine answered with something that is not its work.");
+    if (M.branch && (await spawnGit(["check-ref-format", `refs/heads/${M.branch}`], { ok: [1] })).code !== 0) M.branch = null;
+    const packLine = field("pack");
+    const pack = packLine !== null ? new Uint8Array(Buffer.from(packLine, "base64")) : await machine.get(field("packfile") ?? "");
+    // Cut short on its way: a fault of the line, so it is asked for again.
+    if (!wholePack(pack, st.format)) throw new Error("The agent's work came only in part.");
+    // The send whose answer was lost did arrive: what came back is told from that one.
+    if (sending && field("sent") === sending.mark) st = { ...sending, ...(st.stayed ? { stayed: st.stayed } : {}) };
+    // All that it names is there: asked of git while our repository can be reached (it reads the person's). A fault here
+    // is in what the machine has, which stays the only copy.
+    const ours = await folderOf(place, st).catch((error) => (error instanceof WorkKept ? null : Promise.reject(error)));
+    if (ours) {
+      // Those before it that came while our repository could not be reached: it builds on them.
+      let known: Side & { wip: string | null } = st.there;
+      for (const came of waitingOf(place)) {
+        await take(ours, readFileSync(cameFile(place, came.n, "pack")), came.M, [known.head, known.wip]);
+        known = came.M;
+      }
+      await take(ours, pack, M, [known.head, known.wip]).catch((error) => Promise.reject(new BoatScriptError(`what it gave is not whole: ${reason(error)}`)));
+    }
+    save(place, st);
+    keepParcel(place, { M, strange: field("sent") !== st.mark }, pack);
+  }
+
+  return {
+    send: (place) =>
+      serial(`place:${place.dir}`, () => sendNow(place)).catch((error) => {
+        if (error instanceof WorkKept) void landing.land(place).catch(() => {});
+        throw error;
+      }),
+    async bring(place) {
+      await serial(`place:${place.dir}`, () => fetchNow(place));
+      // It is here: whether it can go into the folder now is no matter of its machine's.
+      await landing.land(place).catch(() => {});
+    },
+    sent: (place) => load(place)?.machine === place.machine,
+    landing,
   };
 }
