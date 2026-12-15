@@ -1,0 +1,58 @@
+const fs=require('fs'),{chromium}=require('playwright'),assert=require('node:assert/strict')
+;(async()=>{
+const b=await chromium.launch({args:['--no-sandbox']})
+try{
+const page=await b.newPage({viewport:{width:1900,height:1100},colorScheme:'dark'})
+page.setDefaultTimeout(6500)
+const errs=[]
+page.on('pageerror',e=>{errs.push(e.message);console.log(e.message)})
+await page.route('https://**/*',r=>r.abort())
+await page.goto('file:///w/window.html')
+await page.waitForSelector('html[data-ready=yes]')
+const wait=()=>page.waitForTimeout(350)
+await wait()
+const capture=async name=>{
+await page.mouse.move(1500,35);await wait()
+let boxes=await page.evaluate(()=>{
+ const box=el=>{const {x,y,width,height}=el.getBoundingClientRect();return [x,y,width,height]}
+ const feed=document.querySelector('#feed')
+ const cells=[...document.querySelectorAll('[data-w]')].filter(w=>w.getBoundingClientRect().width&&w.getBoundingClientRect().y>=50&&w.getBoundingClientRect().y<1100)
+ const groups=[...new Set(cells.map(w=>w.closest('.title,.update,.words,.ask,.latest,.origin')))]
+ return {words:cells.map(w=>[+w.dataset.w,...box(w),getComputedStyle(w).color,groups.indexOf(w.closest('.title,.update,.words,.ask,.latest,.origin'))]),pics:[...document.querySelectorAll('[data-pic]')].filter(w=>w.offsetWidth).map(w=>[w.dataset.pic,...box(w),!!w.closest('#side')]),clips:groups.map(el=>[...box(el),!!el.closest('#side')]),feed:box(feed),foot:box(document.querySelector('.ib-pfoot')),zoom:box(document.querySelector('#zoom')),scroll:feed.scrollTop}
+})
+console.log(name,boxes.feed,boxes.foot,boxes.zoom,boxes.scroll,boxes.words.length)
+fs.writeFileSync('out/'+name+'.json',JSON.stringify(boxes))
+await page.screenshot({path:'out/'+name+'.png'})
+}
+const y=id=>page.locator('#turn'+id).evaluate(e=>e.getBoundingClientRect().top)
+await capture('Near')
+const scroll=()=>page.locator('#feed').evaluate(e=>e.scrollTop)
+const start=await scroll()
+await page.locator('#zoom').click()
+await capture('Far')
+console.log('rows',await page.locator('.line').count(),'active',await page.locator('.here').getAttribute('data-n'),'unread',await page.locator('.line .dot').count())
+await page.locator('#zoom').click();await wait();assert(Math.abs(await scroll()-start)<2,'reading position changed')
+await page.locator('#turn886 [data-more]').click()
+assert.equal(await page.locator('#turn886 .outcome').count(),3)
+await page.locator('#turn886 .outcome').nth(1).click()
+await capture('Thread')
+await page.locator('.dismiss').click()
+await page.locator('#turn886 [data-more]').click()
+await page.locator('#zoom').click()
+await page.locator('.line[data-n="841"] .outcome').click()
+await capture('Goal')
+await page.locator('#side .jump').click()
+await wait()
+assert(Math.abs(await y(841)-76)<5)
+await page.locator('.dismiss').click()
+await page.locator('#zoom').click()
+await page.locator('.ask[data-go="865"]').click()
+await wait()
+assert(Math.abs(await y(865)-76)<4)
+await page.locator('#zoom').click()
+await page.locator('.line[data-n="849"] .latest').click();await wait()
+assert(Math.abs(await y(879)-76)<4)
+assert.deepEqual(errs,[])
+console.log('Passed roundtrip, thread and goal tabs, three outcomes, answer and source jump')
+}finally{await b.close()}
+})().catch(e=>{console.error(e);process.exit(1)})
