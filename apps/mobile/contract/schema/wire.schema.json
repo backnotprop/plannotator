@@ -6114,6 +6114,10 @@
             }
           ]
         },
+        "passed_on": {
+          "type": "boolean",
+          "const": true
+        },
         "turn_error": {
           "type": "boolean",
           "const": true
@@ -7266,6 +7270,16 @@
             }
           ]
         },
+        "stand_in": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InboxStandIn"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "stakes": {
           "type": "string"
         },
@@ -7378,6 +7392,9 @@
             "target"
           ],
           "additionalProperties": true
+        },
+        "stands_for": {
+          "type": "string"
         },
         "scenarios": {
           "$ref": "#/$defs/InboxQuestionScenarios"
@@ -7494,6 +7511,9 @@
             "target"
           ],
           "additionalProperties": true
+        },
+        "stands_for": {
+          "type": "string"
         }
       },
       "required": [
@@ -9263,6 +9283,100 @@
       "required": [
         "emoji",
         "skill"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxStandIn": {
+      "type": "object",
+      "properties": {
+        "question": {
+          "type": "string"
+        },
+        "thread_id": {
+          "type": "string"
+        },
+        "machine": {
+          "type": "string"
+        },
+        "passed": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "revision": {
+                  "type": "integer"
+                },
+                "at": {
+                  "type": "string"
+                },
+                "reply": {
+                  "type": "string"
+                },
+                "held": {
+                  "type": "string"
+                },
+                "skip": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "seen": {
+                  "type": "boolean",
+                  "const": true
+                }
+              },
+              "required": [
+                "revision",
+                "at"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "settled": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "answered",
+                    "closed",
+                    "replaced"
+                  ],
+                  "x-open": true
+                },
+                "by": {
+                  "type": "string",
+                  "enum": [
+                    "coordinator",
+                    "person"
+                  ],
+                  "x-open": true
+                },
+                "at": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "state",
+                "at"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "question",
+        "thread_id"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
