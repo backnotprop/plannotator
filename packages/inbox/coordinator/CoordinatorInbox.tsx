@@ -5,7 +5,6 @@ import { useListModel } from '../data/queries/list';
 import { gridRows } from '../grid/gridInput';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
-import { AgentPlaceName, PlacedHostMark } from '../agents/AgentPlace';
 import { Icon } from '../icons';
 import { titleOf } from '../components/rowParts';
 import { writeRoute } from '../app/writeRoute';
@@ -42,14 +41,11 @@ function Entry({ coordinator, onOpen }: { coordinator: InboxCoordinator; onOpen:
       {(open || waiting > 0) && <div className="ib-co-inbox-rows">
         {groups.map(({ group, lines: workers }) => (group === 'needs_you' || open) && (
           <WorkerGroup key={group} group={group} lines={workers} compact>
-            {workers.map(({ row, entry, place, id, machine, thread }) => (
+            {workers.map(({ row, entry, place, id }) => (
               <li key={id}>
                 <button type="button" className="ib-co-child" data-co-child={id} onClick={() => onOpen(row)}>
                   <CoordinatorMark mark={place.mark} seed={id} />
                   <strong dir="auto">{titleOf(row)}</strong>
-                  <AgentPlaceName agent={thread.agent} machine={machine} />
-                  {/* These rows draw no agent icon: only one with a badge to carry. */}
-                  <PlacedHostMark agent={thread.agent} machine={machine} badgeOnly />
                   <span dir="auto">{place.why ?? entry.status_line?.text}</span>
                 </button>
               </li>

@@ -113,8 +113,6 @@ test.skipIf(!hasDom)("a linked computer's coordinator folds its workers archived
   // The archived one sits in Done, folded as a local archived worker's is.
   await act(async () => entry.querySelector<HTMLButtonElement>('[data-co-group-of="done"] .ib-co-fold')!.click());
   expect([...entry.querySelectorAll<HTMLElement>('[data-co-child]')].map((b) => b.dataset.coChild).sort()).toEqual(['msg_archived', 'msg_snoozed', 'msg_worker']);
-  // Each says whose computer it runs on, as the Threads panel does.
-  expect([...entry.querySelectorAll('[data-co-child]')].map((b) => b.querySelector('[data-agent-place]')?.textContent)).toEqual(['on Studio', 'on Studio', 'on Studio']);
   // Opening either goes to Studio: its row keeps that computer.
   for (const id of ['msg_archived', 'msg_snoozed']) await act(async () => entry.querySelector<HTMLButtonElement>(`[data-co-child="${id}"]`)!.click());
   expect(opened.map((r) => [r.thread_id, r.machine])).toEqual([['msg_archived', STUDIO], ['msg_snoozed', STUDIO]]);

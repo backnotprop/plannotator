@@ -560,9 +560,6 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-co-child { font-size: var(--ib-fs-13-5, 13.5px); width: 100%; min-height: 34px; }
 .ib-co-child strong { max-width: 60%; flex-shrink: 0; }
 .ib-co-child > span:last-child { font-weight: 400; color: var(--muted-foreground); }
-/* The place sits at the row's end, after the status. */
-.ib-co-child > :is(.ib-co-machine, .ib-mkplace) { order: 1; }
-.ib-co-child > .ib-co-machine, .ib-co-child > strong + .ib-mkplace { margin-left: auto; }
 @media (max-width: 767px), (pointer: coarse) {
   .ib-co-inbox { padding-inline: 10px; }
   .ib-co-inbox-head button:first-child { width: 36px; }
@@ -570,9 +567,6 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
   .ib-co-side .ib-co-fold { min-height: 44px; padding-block: 12px 4px; }
   [data-co-group-of="needs_you"] .ib-co-child { flex-wrap: wrap; row-gap: 2px; padding-block: 4px; }
   [data-co-group-of="needs_you"] .ib-co-child strong { max-width: calc(100% - 26px); }
-  /* The place stays on the title's line; the question wraps under both. */
-  [data-co-group-of="needs_you"] .ib-co-child > :is(.ib-co-machine, .ib-mkplace) { order: 0; }
-  [data-co-group-of="needs_you"] .ib-co-child:has(> :is(.ib-co-machine, .ib-mkplace)) strong { flex: 1 1 0; }
   [data-co-group-of="needs_you"] .ib-co-child > span:last-child { flex-basis: 100%; white-space: normal; overflow-wrap: anywhere; padding-inline-start: 24px; }
 }
 

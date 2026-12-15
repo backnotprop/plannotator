@@ -2,7 +2,7 @@
  * Where each of a coordinator's threads runs (docs/agent-guides/inbox-coordinator.md, "Where it runs"), in a real browser
  * against two compiled Inboxes on loopback, linked both ways through the real CLI pairing. The person, 2026-12-14: "are
  * they working locally, on another machine, in the cloud, or in Conductor?" The coordinator and its threads live on
- * Laptop. In the Threads panel and in the coordinator's rows in the Inbox list:
+ * Laptop. In its Threads panel:
  *
  *  - Laptop's own window says nothing of a thread that runs there; Studio's names Laptop's computer, quietly;
  *  - an agent moved to boat has boat's badge on its icon and no computer's name, in both windows;
@@ -170,12 +170,12 @@ async function shot(page: Page, name: string, of?: string): Promise<void> {
 }
 
 type Place = { words: string | null; badge: string | null };
-/** Every worker's place as its row draws it, in the Threads panel (`row`) or the Inbox list (`child`). */
-const places = (page: Page, kind: 'row' | 'child') =>
-  page.evaluate(([attr, names]) => Object.fromEntries(Object.entries(names).map(([key, id]) => {
-    const el = document.querySelector(`[data-co-${attr}="${id}"]`);
+/** Every worker's place as its row draws it. */
+const places = (page: Page) =>
+  page.evaluate((names) => Object.fromEntries(Object.entries(names).map(([key, id]) => {
+    const el = document.querySelector(`[data-co-row="${id}"]`);
     return [key, el && { words: el.querySelector('[data-agent-place]')?.textContent ?? null, badge: el.querySelector('.ib-place [role="img"]')?.getAttribute('aria-label') ?? null }];
-  })), [kind, ids] as const) as Promise<Record<string, Place | null>>;
+  })), ids) as Promise<Record<string, Place | null>>;
 
 const expected = (where: 'Laptop' | 'Studio'): Record<string, Place> => {
   const on = { words: where === 'Studio' ? `on ${LAPTOP_NAME}` : null, badge: null };
@@ -183,36 +183,22 @@ const expected = (where: 'Laptop' | 'Studio'): Record<string, Place> => {
 };
 
 /** Nothing on a row runs over another part of it, or out of it. */
-async function rowsFit(page: Page, kind: 'row' | 'child'): Promise<void> {
-  const bad = await page.evaluate((attr) => [...document.querySelectorAll<HTMLElement>(`[data-co-${attr}]`)].flatMap((row) => {
-    const line = row.querySelector('.ib-co-l1') ?? row;
+async function rowsFit(page: Page): Promise<void> {
+  const bad = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-co-row]')].flatMap((row) => {
+    const line = row.querySelector('.ib-co-l1')!;
     const edge = row.getBoundingClientRect().right + 0.5;
     const boxes = [...line.children].map((c) => c.getBoundingClientRect()).filter((b) => b.width > 0);
     return boxes.flatMap((a, i) => [
       ...(a.right > edge ? [`${row.textContent}: past the edge`] : []),
       ...boxes.slice(i + 1).filter((b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1).map(() => `${row.textContent}: overlaps`),
     ]);
-  }), kind);
+  }));
   expect(bad).toEqual([]);
 }
 
 const row = (page: Page, thread: string) => page.locator(`[data-co-row="${thread}"]`);
-const entry = '.ib-co-inbox';
 
 async function check(page: Page, where: 'Laptop' | 'Studio', tag: string, phone: boolean): Promise<void> {
-  // The coordinator's rows in the Inbox list.
-  await page.goto((where === 'Laptop' ? laptop : studio).url);
-  await page.locator(`${entry} .ib-co-inbox-head [aria-expanded]`).first().click({ timeout: 30_000 });
-  await page.locator(`${entry} [data-co-group-of="done"] .ib-co-fold`).click();
-  await expect(page.locator(`[data-co-child="${ids.done}"]`)).toBeVisible({ timeout: 30_000 });
-  if (!before) {
-    await expect.poll(() => places(page, 'child'), { timeout: 15_000 }).toEqual(expected(where));
-    await rowsFit(page, 'child');
-  }
-  await shot(page, `${tag}-inbox-list`, phone ? undefined : entry);
-
-  // The Threads panel.
-  await page.goto('about:blank');
   await page.goto(`${(where === 'Laptop' ? laptop : studio).url}#thread=${chat}`);
   await expect(page.locator(`section.ib-pane[data-thread-id="${chat}"]`).first()).toBeVisible({ timeout: 30_000 });
   if (phone) await page.locator('[data-co-phone-toggle]').first().click();
@@ -220,8 +206,8 @@ async function check(page: Page, where: 'Laptop' | 'Studio', tag: string, phone:
   await page.locator('.ib-co-side [data-co-group-of="done"] .ib-co-fold').click();
   await expect(row(page, ids.done)).toBeVisible();
   if (!before) {
-    await expect.poll(() => places(page, 'row'), { timeout: 15_000 }).toEqual(expected(where));
-    await rowsFit(page, 'row');
+    await expect.poll(() => places(page), { timeout: 15_000 }).toEqual(expected(where));
+    await rowsFit(page);
     await expect(row(page, ids.here)).toHaveAttribute('title', where === 'Studio' ? /harbor · Maya's Mac mini/ : /^(?!.*Mac mini)/);
     await expect(row(page, ids.boat)).toHaveAttribute('title', /On boat/);
   }

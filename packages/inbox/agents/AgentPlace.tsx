@@ -1,5 +1,5 @@
 /**
- * Where a row's agent runs when that is not this computer (the coordinator's lists): the person's boat or Conductor
+ * Where a row's agent runs when that is not this computer (a coordinator's Threads panel): the person's boat or Conductor
  * account by its badge on the agent's icon (ui's PlaceBadge, as the sidebar's Agents list draws it), else in quiet
  * words: "Cloud" for a cloud agent, or the linked computer's name. One place, never two: an agent in the cloud does
  * not run on the computer whose thread it is.
@@ -42,11 +42,11 @@ export function AgentPlaceName(at: AgentPlaceIn) {
   );
 }
 
-/** The agent's icon, with its service's badge on the corner. `badgeOnly`: nothing without a badge. */
-export function PlacedHostMark({ badgeOnly, ...at }: AgentPlaceIn & { badgeOnly?: boolean }) {
+/** The agent's icon, with its service's badge on the corner. */
+export function PlacedHostMark(at: AgentPlaceIn) {
   const service = serviceOf(at);
   const host = at.agent?.host ?? null;
-  if (!service) return host && !badgeOnly ? <HostMark host={host} /> : null;
+  if (!service) return host ? <HostMark host={host} /> : null;
   const { label, Mark } = SERVICE[service];
   return (
     <span className="ib-mkplace" data-agent-cloud={service}>
