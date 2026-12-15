@@ -86,7 +86,14 @@ export async function fakeBoat(options: { answer?: (command: string) => string; 
     const mkdir = /^mkdir -p '([^']+)'$/.exec(stdin.trim());
     if (command === "bash -s" && mkdir) return mkdirSync(mkdir[1]!, { recursive: true }), { exitCode: 0, stdout: "" };
     const words = shellWords(command);
-    if (words[0] !== "bash" || words[1] !== "-c" || words[3] !== "_") return null;
+    if (words[0] !== "bash" || words[1] !== "-c") return null;
+    // Clearing the machine (`endBoatProcesses`): everything of the Inbox's there ends.
+    if (words[2]?.includes('rm -rf "$HOME/.plannotator/proc"')) {
+      for (const p of m.procs.values()) if (!p.exit) p.kill();
+      m.named?.clear();
+      return { exitCode: 0, stdout: "" };
+    }
+    if (words[3] !== "_") return null;
     const [script = "", args] = [words[2], words.slice(4)];
     const procOf = (name: string | undefined) => m.procs.get(m.named?.get(name ?? "") ?? -1);
     if (script.includes('ln "t.$$"')) {
@@ -96,11 +103,6 @@ export async function fakeBoat(options: { answer?: (command: string) => string; 
       const taken = (m.taken ??= new Set());
       for (const o of old) taken.add(o);
       if (!taken.has(write!)) (taken.add(write!), p.input(stdin));
-      return { exitCode: 0, stdout: "" };
-    }
-    if (script.includes('rm -rf "$HOME/.plannotator/proc"')) {
-      for (const p of m.procs.values()) if (!p.exit) p.kill();
-      m.named?.clear();
       return { exitCode: 0, stdout: "" };
     }
     if (script.includes('mkdir "$1" 2>/dev/null && exit 0')) return procOf(args[0])?.kill(), { exitCode: 0, stdout: "" };
