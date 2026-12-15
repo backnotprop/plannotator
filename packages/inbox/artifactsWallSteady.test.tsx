@@ -141,3 +141,14 @@ test.skipIf(!hasDom)('Show more holds both its words in one place: pressed, it s
   expect(reads.queries.at(-1)).toMatchObject({ cursor: '2' });
   expect(words()).toEqual(['Show more (hidden)', 'Loading…']);
 });
+
+test.skipIf(!hasDom)('Back from beyond the first 200 artifacts follows the cursor until the opened file is available', async () => {
+  const { keepWallPlace } = await import('./app/wallReturn');
+  keepWallPlace({ key: 'guide:msg_220', top: 7000, shown: 240, type: null, archived: false });
+  const reads = heldReads();
+  mount(reads.read);
+  await reads.answer({ artifacts: Array.from({ length: 200 }, (_, i) => row(i)), next_cursor: 'follow-this', total: 240 });
+  expect(reads.queries.at(-1)).toMatchObject({ cursor: 'follow-this' });
+  await reads.answer({ artifacts: Array.from({ length: 40 }, (_, i) => row(i + 200)), next_cursor: null, total: 240 });
+  expect(reads.pending()).toBe(0);
+});
