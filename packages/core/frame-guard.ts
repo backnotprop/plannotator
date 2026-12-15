@@ -12,8 +12,8 @@
  *
  * Actions (`actions` true: only when the host asked for them for this load):
  * - A person's press is a trusted click or key press (not auto-repeat), or a trusted change of a `<select>`, while the
- *   frame has the person's own focus: a real pointer press in it, or focus that came in by their Tab (the host says
- *   so on the port). Focus the page took with its own focus() never counts. A press lasts for the task it was
+ *   frame has the person's own focus: a real pointer press in it, or focus that came in with their Tab in the host
+ *   (the host says when they pressed it, on the port). Focus the page took with its own focus() never counts. A press lasts for the task it was
  *   dispatched in and carries ONE send: a label's forwarded click, or Enter's click, shares it.
  * - A send leaves only while a trusted click, key press, submit or change is being dispatched (its eventPhase is not
  *   0) and the press is unspent. So a timer, `element.click()`, `dispatchEvent`, `requestSubmit()` from a timer and a
@@ -37,7 +37,7 @@ export const ARTIFACT_ACTION_MESSAGE = "plannotator-bridge-action";
  */
 export const ARTIFACT_ACK_MESSAGE = "plannotator-bridge-action-ack";
 
-/** Host to guard: focus just came into the frame by the person's own Tab (or Shift+Tab), so their keys are theirs. */
+/** Host to guard: the person just pressed Tab (or Shift+Tab) in the host, so focus it brings into the frame is theirs. */
 export const ARTIFACT_FOCUS_MESSAGE = "plannotator-bridge-focus";
 
 /** The frame's one offer per load: `{ type, key }`, with the port the guard keeps the other end of. */
@@ -174,21 +174,31 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions) {
     var objectOf = Object.create;
     var KINDS = objectOf(null);
     KINDS.click = 'click'; KINDS.keydown = 'key'; KINDS.submit = 'submit'; KINDS.change = 'change';
-    // The person's own focus in this frame: a real pointer press in it, or the host saying focus came in by their
-    // Tab. Never the page's own focus(): a key the person meant for the host is never theirs here. It ends when the
+    // The person's own focus in this frame: a real pointer press in it, or focus that came in with their Tab in the
+    // host (the host says when they pressed it; focus arriving within TAB_MS of that, either order, is theirs). Never
+    // the page's own focus() otherwise: a key the person meant for the host is never theirs here. It ends when the
     // frame's window loses focus.
     var mine = false;
+    var clock = Date.now;
+    var TAB_MS = 300;
+    var tabAt = -1e9;
+    var focusAt = -1e9;
     var pointed = function(e) { if (e.isTrusted) mine = true; };
     listen(window, 'pointerdown', pointed, true);
     listen(window, 'mousedown', pointed, true);
     listen(window, 'blur', function(e) { if (e.isTrusted && targetOf(e) === window) mine = false; }, true);
+    listen(window, 'focus', function(e) {
+      if (!e.isTrusted || targetOf(e) !== window) return;
+      focusAt = clock();
+      if (focusAt - tabAt <= TAB_MS) mine = true;
+    }, true);
     var sent = objectOf(null);
     port.onmessage = function(m) {
       var d;
       // The captured getter; a host whose event is not the window's own kind (a test's) is read plainly.
       try { d = dataOf(m); } catch (ex) { d = m.data; }
       if (!d || typeof d !== 'object') return;
-      if (d.type === FOCUS) { if (hasFocus(doc)) mine = true; return; }
+      if (d.type === FOCUS) { tabAt = clock(); if (hasFocus(doc) && tabAt - focusAt <= TAB_MS) mine = true; return; }
       if (d.type !== ACK || typeof d.id !== 'string' || !(d.id in sent)) return;
       var detail = objectOf(null);
       detail.id = d.id; detail.action = sent[d.id]; detail.ok = d.ok === true;

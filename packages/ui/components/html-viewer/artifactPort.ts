@@ -3,8 +3,8 @@
  * for both frame hosts (HtmlEmbedBlock's embed frame and HtmlViewer). The guard's own proof (a trusted press in the
  * frame, while it has the person's focus) is the rule; the host adds two things:
  * - it answers every action on the port, whether it landed (`plannotator-ack` in the page);
- * - it tells the guard when focus came into the frame by the person's own Tab, so a keyboard-only person acts there
- *   with no extra step (the guard cannot tell that from the page's own focus()).
+ * - it tells the guard when the person pressed Tab in the host, so focus their Tab brings in is theirs and a
+ *   keyboard-only person acts there with no extra step (the guard cannot tell that from the page's own focus()).
  */
 import { ARTIFACT_ACK_MESSAGE, ARTIFACT_FOCUS_MESSAGE, type ArtifactAction, type ArtifactActionResult } from '@plannotator/core/artifact-action';
 
@@ -26,46 +26,39 @@ export function answerArtifactAction(port: MessagePort, id: string, result: Prom
   );
 }
 
-// A Tab the person pressed in the host: focus it moves into a frame arrives a moment after its keydown (in Chromium,
-// in a later task), so it counts for TAB_MS, and only until the person presses or clicks anything else.
-const TAB_MS = 300;
-let tabAt = -Infinity;
+// Every action frame's port: each hears of the person's Tab in the host at its keydown, before focus moves, so the
+// guard of the frame the Tab moves into knows that focus is theirs before their next key arrives (a message sent once
+// focus has moved can come after it).
+const tabPorts = new Set<MessagePort>();
 let tabWatched = false;
 function watchTab(): void {
   if (tabWatched) return;
   tabWatched = true;
-  const note = (event: KeyboardEvent | PointerEvent) => {
-    if (!event.isTrusted) return;
-    if (event.type === 'keydown' && (event as KeyboardEvent).key === 'Shift') return;
-    tabAt = event.type === 'keydown' && (event as KeyboardEvent).key === 'Tab' ? performance.now() : -Infinity;
-  };
-  document.addEventListener('keydown', note, true);
-  document.addEventListener('pointerdown', note, true);
+  document.addEventListener(
+    'keydown',
+    (event) => {
+      if (!event.isTrusted || event.key !== 'Tab') return;
+      for (const port of tabPorts) {
+        try {
+          port.postMessage({ type: ARTIFACT_FOCUS_MESSAGE });
+        } catch {
+          // Closed with its frame.
+        }
+      }
+    },
+    true,
+  );
 }
-const tabbing = () => performance.now() - tabAt <= TAB_MS;
 
 /**
- * Tells the frame's guard, on its port, each time the person's Tab (or Shift+Tab) moves focus into the frame. Chromium
- * fires no focus event on the frame element then, only the host window's blur, so both are watched.
+ * Tells the frame's guard, on its port, each time the person presses Tab (or Shift+Tab) in the host: focus that comes
+ * into its frame right after is theirs (frame-guard.ts). Chromium fires no focus event on the frame element then, so
+ * the guard, not the host, sees where focus went.
  */
-export function watchFocusIn(frame: HTMLIFrameElement, port: MessagePort): () => void {
+export function watchFocusIn(_frame: HTMLIFrameElement, port: MessagePort): () => void {
   watchTab();
-  const onIn = () => {
-    if (!tabbing()) return;
-    // Where focus went is settled once the Tab's task is done.
-    setTimeout(() => {
-      if (document.activeElement !== frame) return;
-      try {
-        port.postMessage({ type: ARTIFACT_FOCUS_MESSAGE });
-      } catch {
-        // Closed with its frame.
-      }
-    }, 0);
-  };
-  frame.addEventListener('focus', onIn);
-  window.addEventListener('blur', onIn);
+  tabPorts.add(port);
   return () => {
-    frame.removeEventListener('focus', onIn);
-    window.removeEventListener('blur', onIn);
+    tabPorts.delete(port);
   };
 }

@@ -1,8 +1,8 @@
 /**
- * The host telling a page's guard that the person's own Tab brought focus in (artifactPort.ts `watchFocusIn`). What
- * regresses: a keyboard-only person who tabs into an agent's page in Chromium cannot act there, because Chromium fires
- * no focus event on the frame element, only the host window's blur, a task after the Tab; or a blur that is not the
- * person's Tab tells the guard so.
+ * The host telling a page's guard that the person pressed Tab in the host (artifactPort.ts `watchFocusIn`). What
+ * regresses: a keyboard-only person who tabs into an agent's page and presses Enter at once cannot act there, because
+ * the host's word reaches the guard only after their Enter (it must go at the Tab's keydown, before focus moves); or
+ * a key that is not the person's Tab tells the guard so.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -25,33 +25,32 @@ describe.if(hasDom)('watchFocusIn', () => {
     const channel = new MessageChannel();
     const got: unknown[] = [];
     channel.port2.onmessage = (event) => got.push(event.data);
-    undo.push(watchFocusIn(frame, channel.port1), () => channel.port1.close(), () => channel.port2.close());
-    // Where focus is after the Tab: the frame element, as the browser reports it.
-    const focusOnFrame = () => Object.defineProperty(document, 'activeElement', { value: frame, configurable: true });
-    undo.push(() => delete (document as unknown as Record<string, unknown>).activeElement);
-    return { got, focusOnFrame };
+    const stop = watchFocusIn(frame, channel.port1);
+    undo.push(stop, () => channel.port1.close(), () => channel.port2.close());
+    return { got, stop };
   }
-  const trusted = <T extends Event>(event: T) => (Object.defineProperty(event, 'isTrusted', { value: true }), event);
+  const key = (init: KeyboardEventInit, trusted = true) => {
+    const event = new KeyboardEvent('keydown', { bubbles: true, ...init });
+    if (trusted) Object.defineProperty(event, 'isTrusted', { value: true });
+    document.dispatchEvent(event);
+  };
   const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
-  const tab = () => document.dispatchEvent(trusted(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true })));
-
-  test("Tab into the frame, seen only as the host window's blur a task later (Chromium), tells the guard", async () => {
-    const { got, focusOnFrame } = setup();
-    tab();
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    focusOnFrame();
-    window.dispatchEvent(trusted(new Event('blur')));
+  test("the person's Tab in the host tells every action frame's guard, at its keydown", async () => {
+    const a = setup();
+    const b = setup();
+    key({ key: 'Tab', shiftKey: true });
     await settle();
-    expect(got).toEqual([{ type: ARTIFACT_FOCUS_MESSAGE }]);
+    expect(a.got).toEqual([{ type: ARTIFACT_FOCUS_MESSAGE }]);
+    expect(b.got).toEqual([{ type: ARTIFACT_FOCUS_MESSAGE }]);
   });
 
-  test('a blur after the person clicked instead says nothing', async () => {
-    const { got, focusOnFrame } = setup();
-    tab();
-    document.dispatchEvent(trusted(new PointerEvent('pointerdown', { bubbles: true })));
-    focusOnFrame();
-    window.dispatchEvent(trusted(new Event('blur')));
+  test("another key, a script's Tab, or a frame that is gone says nothing", async () => {
+    const { got, stop } = setup();
+    key({ key: 'Enter' });
+    key({ key: 'Tab' }, false);
+    stop();
+    key({ key: 'Tab' });
     await settle();
     expect(got).toEqual([]);
   });
