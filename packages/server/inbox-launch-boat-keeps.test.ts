@@ -229,6 +229,19 @@ test("a file that holds secrets by its name stays on its side, and the thread na
   expect(t.said[1]).toContain("`.envrc.local`");
 }, 30_000);
 
+test("a secret that is staged but was never committed stays too; a committed one goes, as GitHub has it", async () => {
+  const t = await world();
+  sh(t.here, "echo committed > .npmrc && git add -f .npmrc && git commit -qm rc && echo made-up > .env && mkdir sub && echo made-up > sub/.envrc && git add -f .env sub/.envrc && echo more >> a.txt");
+  const staged = sh(t.here, "git status --short");
+  await t.launchBoat.open(t.launch);
+  expect([".env", "sub/.envrc", ".npmrc"].map((f) => existsSync(join(t.there(), f)))).toEqual([false, false, true]);
+  expect(t.said[0]).toContain("`.env`");
+  expect(t.said[0]).toContain("`sub/.envrc`");
+  await turn(t, "printf 'new\\n' > new.txt");
+  // Here they stay as they were, staged.
+  expect(sh(t.here, "git status --short | grep -v new.txt")).toBe(staged);
+}, 30_000);
+
 test("a start that failed lets its machine sleep", async () => {
   const t = await world();
   const seat = await t.launchBoat.open(t.launch);
