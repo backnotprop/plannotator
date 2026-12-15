@@ -10,6 +10,24 @@ import { selectionToolbarShowing, STRANGERS_MARKUP } from '../selectionToolbar';
 import { shortcutPrefs } from './prefs';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
+// Send hides the reply box while the person may still be typing. Count every
+// printable key, even one with no binding, until the first pause in typing.
+let resumeTimer: number | undefined;
+
+function keepSingleKeysPaused(event?: KeyboardEvent) {
+  if (event && (hasCommandModifier(event) || (event.key.length !== 1 && !isComposingKey(event)))) return;
+  window.clearTimeout(resumeTimer);
+  resumeTimer = window.setTimeout(() => {
+    window.removeEventListener('keydown', keepSingleKeysPaused, true);
+    resumeTimer = undefined;
+  }, 600);
+}
+
+export function pauseSingleKeysAfterSend() {
+  window.addEventListener('keydown', keepSingleKeysPaused, true);
+  keepSingleKeysPaused();
+}
+
 /**
  * Whether single keys (letters, J / K and Shift+J / Shift+K, `[` `]`, `/`, G) act at all: Single-key shortcuts on,
  * and not a real touch phone (`isTouchPhone`: the phone layout with a coarse pointer and no hover). A desktop window
@@ -17,7 +35,7 @@ import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
  * works on a touch phone too, for a hardware keyboard (design §5.4; `bareKeyAllowed`'s `onTouchPhone`).
  */
 export function singleKeysLive(prefs: { singleKeys: boolean } = shortcutPrefs(), { onTouchPhone = false } = {}): boolean {
-  return prefs.singleKeys && (onTouchPhone || !isTouchPhone());
+  return resumeTimer === undefined && prefs.singleKeys && (onTouchPhone || !isTouchPhone());
 }
 
 /**
