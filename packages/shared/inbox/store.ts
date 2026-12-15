@@ -3470,7 +3470,7 @@ export class InboxStore {
   /**
    * Decision mode's projection (approval "inbox-decision-mode", brief §10):
    * every question and action item that waits on the person (core's
-   * `inboxQuestionWaitsOnPerson`) in a live agent message, across threads, in
+   * `inboxQuestionWaitsOnPerson`) plus staged marks awaiting Send, across threads, in
    * queue order. What a waiting Re-ask note lists is left out, since the
    * agent is about to ask it again (per note, so a thread where one session
    * was asked to re-ask still shows another session's questions); a thread
@@ -3491,7 +3491,9 @@ export class InboxStore {
         for (const question of this.questionsOf(message.id)) {
           // A listed question the person picked since still waits for their Send (as the list's rule 2a reads it).
           const reask = question.state === "open" && reasked.has(`${message.id}/${question.key}`);
-          if (inboxQuestionWaitsOnPerson(question) && !reask) waiting.push({ message, question });
+          // A staged Done or Can't do it still needs Send. A mark in the automatic Undo window does not.
+          const staged = !question.orphaned && question.state === "picked" && inboxActionInDraft(question);
+          if (!reask && (inboxQuestionWaitsOnPerson(question) || staged)) waiting.push({ message, question });
         }
       }
       if (waiting.length === 0) continue;
