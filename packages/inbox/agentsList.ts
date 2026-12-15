@@ -12,6 +12,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { inboxAgentNamesChecked, readInboxAgentFaces, type InboxAgent, type InboxAgentsGroup, type InboxListRow } from '@plannotator/core/inbox-types';
+import { inboxAgentsTogether } from '@plannotator/core/inbox-list-delta';
 import { agentListFilter, type AgentListFilter } from './agents/model';
 import { givenName, useAgentNames, type AgentNames } from './agents/agentNames';
 import type { MachinesModel } from './machines';
@@ -67,6 +68,9 @@ export function setInboxAgents(next: unknown): void {
   }
   for (const listener of reads) listener();
 }
+
+/** A list read's agents, with the ones it keeps apart (`agents_more`, `boats`) put back in their groups. */
+export const setInboxAgentsRead = (read: Parameters<typeof inboxAgentsTogether>[0]): void => setInboxAgents(inboxAgentsTogether(read));
 
 const reads = new Set<() => void>();
 /** Hear every list read, one that changes nothing included (agents/agentStatus.ts: a landed press yields to the list). */
