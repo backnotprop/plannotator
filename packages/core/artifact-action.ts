@@ -10,17 +10,9 @@
  * What an accepted action does is the host's: the envelope says what the person pressed, never what it means.
  */
 
-/** What the guard sends on its port for one gesture. Additive to bridge protocol 2 (no version bump). */
-export const ARTIFACT_ACTION_MESSAGE = "plannotator-bridge-action";
-
-/**
- * Host to guard, on the same port, for each action: `{ type, id, ok, reason? }` (whether it landed). The guard hands
- * it to the page as a `plannotator-ack` event on its window (`detail` `{ id, action, ok, reason }`).
- */
-export const ARTIFACT_ACK_MESSAGE = "plannotator-bridge-action-ack";
-
-/** Host to guard: focus just came into the frame by the person's own Tab (or Shift+Tab), so their keys are theirs. */
-export const ARTIFACT_FOCUS_MESSAGE = "plannotator-bridge-focus";
+// The guard's wire names live with the guard (frame-guard.ts), which imports nothing: the Inbox's build config loads
+// it through ui's bridge script under plain Node.
+export { ARTIFACT_ACK_MESSAGE, ARTIFACT_ACTION_MESSAGE, ARTIFACT_FOCUS_MESSAGE } from "./frame-guard";
 
 /** What a host answers for an action: it landed (`queued`: it waits for the machine that owns it), or why not. */
 export type ArtifactActionResult = { ok: true; reason?: "queued" } | { ok: false; reason: string };

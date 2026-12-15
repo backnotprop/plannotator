@@ -27,7 +27,18 @@
  *
  * A dependency-free string, like BRIDGE_SCRIPT and the sandbox shim: no backslashes, backticks or closing script tag.
  */
-import { ARTIFACT_ACK_MESSAGE, ARTIFACT_ACTION_MESSAGE, ARTIFACT_FOCUS_MESSAGE } from "./artifact-action";
+
+/** What the guard sends on its port for one gesture. Additive to bridge protocol 2 (no version bump). */
+export const ARTIFACT_ACTION_MESSAGE = "plannotator-bridge-action";
+
+/**
+ * Host to guard, on the same port, for each action: `{ type, id, ok, reason? }` (whether it landed). The guard hands
+ * it to the page as a `plannotator-ack` event on its window (`detail` `{ id, action, ok, reason }`).
+ */
+export const ARTIFACT_ACK_MESSAGE = "plannotator-bridge-action-ack";
+
+/** Host to guard: focus just came into the frame by the person's own Tab (or Shift+Tab), so their keys are theirs. */
+export const ARTIFACT_FOCUS_MESSAGE = "plannotator-bridge-focus";
 
 /** The frame's one offer per load: `{ type, key }`, with the port the guard keeps the other end of. */
 export const LINK_OFFER_MESSAGE = "plannotator-bridge-link-offer";

@@ -5,6 +5,8 @@
  * different action.
  */
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { artifactActionsAgentText, artifactActionsShownBody, artifactActionsShownLines, readArtifactAction, sameArtifactAction } from "./artifact-action";
 
 const ID = `act_${"a1".repeat(16)}`;
@@ -58,4 +60,10 @@ test("no page-made string starts a line of its own in the agent's words", () => 
 test("the person's row is one line per action, with no bidi or zero-width marks of the page's", () => {
   const lines = artifactActionsShownLines([readArtifactAction({ ...base, label: "Ship‮​\nnow", value: "beta" })!]);
   expect(lines).toEqual(["Ship now · beta"]);
+});
+
+test("the frame guard imports nothing: the Inbox's build config loads it under plain Node, through ui's bridge script", () => {
+  // apps/inbox/vite.config.ts imports bridge-script.ts, which reaches @plannotator/core/frame-guard as a package: Node
+  // loads it as it is, and an extensionless relative import there stops the Inbox build.
+  expect(readFileSync(join(import.meta.dir, "frame-guard.ts"), "utf8")).not.toMatch(/^\s*(import|export)\s[^;]*\sfrom\s/m);
 });
