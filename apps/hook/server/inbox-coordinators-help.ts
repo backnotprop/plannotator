@@ -8,10 +8,10 @@
 export const INBOX_COORDINATORS_HELP_SECTION = [
   "## Coordinators",
   "",
-  "The person can have coordinators: agents that each look after several threads of work for them. `plannotator inbox coordinators` lists them, on linked computers too, with what is stuck, waiting or done under each. Read one's threads and goals by its name, or start, answer or change something under it when the person asks you to: `plannotator inbox coordinators --help`.",
+  "The person can have coordinators: agents that each look after several threads of work for them. `plannotator inbox coordinators` lists them, on linked computers too, with what is stuck, waiting or done under each. Read one's threads and goals by its name, or start, answer or change something under it when the person asks you to. You can also make, rename, set up, switch or end one for them: `plannotator inbox coordinators --help`.",
 ] as const;
 
-export const INBOX_COORDINATORS_HELP = `# Coordinators: reading them and acting on them from outside
+export const INBOX_COORDINATORS_HELP = `# Coordinators: reading, acting on and managing them from outside
 
 A coordinator is an agent the person chats with that looks after several threads of work. Each thread has its own agent. The coordinator keeps a list of goals: what the person asked for, each open, in-progress or complete. Any agent or script on this computer can read every coordinator, the ones on the person's linked computers too. Reading changes nothing and the coordinator does not notice it. An agent can also act on one, when the person asks for it.
 
@@ -59,6 +59,29 @@ plannotator inbox coordinator --of "<name>" pass-up <message>[/<key>] --why "<se
 \`\`\`
 
 \`answer\` and \`plan start\` speak for the person. Use them only when the person decided it: they told you, they answered the same thing before, or a rule of theirs says so. Name that in \`--why\`. You cannot answer a question you asked yourself. \`status\`, \`summary\`, \`point\`, \`open\`, \`pass\` and \`wait\` stay the coordinator's own. What each command does and its other flags: \`plannotator inbox coordinator --help\`.
+
+## Making and managing one
+
+These are the person's own choices about a coordinator. Run one only when they asked you for it.
+
+\`\`\`text
+plannotator inbox coordinator make --name "<name>" --agent <agent> (--project <name> | --folder <path>) --body "<what the person wants it to look after>" [--model <m>] [--effort <e>] [--computer <name>]
+plannotator inbox coordinator make --thread <thread> [--name "<name>"]
+plannotator inbox coordinator --of "<name>" set [--name "<new name>"] [--looks-after <project>]... [--starts-with <agent>] [--instructions "<text>"] [--workers <agent>]... [--cloud boat|conductor|none|all]... [--cloud-rule "<text>"] [--tot <face>]
+plannotator inbox coordinator --of "<name>" switch (--agent <agent> [--model <m>] [--effort <e>] | --to <session> | --cancel)
+plannotator inbox coordinator --of "<name>" clear "<summary line>"...
+plannotator inbox coordinator --of "<name>" wake
+plannotator inbox coordinator --of "<name>" end
+\`\`\`
+
+- \`make\`: a new coordinator with its own new agent, or, with \`--thread\`, the chat of a thread that has an agent. It looks after every project until \`set\` says otherwise. Your \`--body\` shows as from you.
+- \`set\`: changes only what you name, and tells its agent. \`--looks-after\` and \`--workers\` replace the whole list: give the flag once for each, as \`"<project>"\` or \`"<project> on <computer>"\`, or \`all\`. \`--starts-with any\` leaves the choice of agent to it. \`--instructions\` replaces the person's instructions (\`instructions\` prints them; \`-\` reads the text from stdin, \`""\` clears them). \`--tot auto\` gives it the automatic face.
+- \`switch\`: gives the coordinator, with its threads and goals, to another agent: a new one, or one already running.
+- \`clear\`: takes lines out of the summary the person sees, each exactly as \`coordinators "<name>"\` prints it.
+- \`wake\`: starts the coordinator's own agent again when it is not running. \`restart <thread>\` is for a thread's agent.
+- \`end\`: the person stops having this coordinator. It cannot be undone. The threads stay, each with its agent.
+
+A coordinator does not change its own setup, nor does an agent of one of its threads.
 
 Exit 0 done, 1 refused (\`<code>: <message>\` on stderr), 2 bad usage.
 `;
