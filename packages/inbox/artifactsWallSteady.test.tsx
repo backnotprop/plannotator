@@ -11,6 +11,7 @@
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
+import { expectFocusOn } from '../../tests/helpers/focus';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxArtifactRow, InboxArtifactsPage } from '@plannotator/core/inbox-artifact-pins';
 
@@ -146,9 +147,26 @@ test.skipIf(!hasDom)('Back from beyond the first 200 artifacts follows the curso
   const { keepWallPlace } = await import('./app/wallReturn');
   keepWallPlace({ key: 'guide:msg_220', top: 7000, shown: 240, type: null, archived: false });
   const reads = heldReads();
-  mount(reads.read);
-  await reads.answer({ artifacts: Array.from({ length: 200 }, (_, i) => row(i)), next_cursor: 'follow-this', total: 240 });
-  expect(reads.queries.at(-1)).toMatchObject({ cursor: 'follow-this' });
-  await reads.answer({ artifacts: Array.from({ length: 40 }, (_, i) => row(i + 200)), next_cursor: null, total: 240 });
-  expect(reads.pending()).toBe(0);
+  const el = mount(reads.read);
+  const wall = el.querySelector<HTMLElement>('[data-artifacts-wall]')!;
+  Object.defineProperty(wall, 'clientHeight', { value: 500 });
+  const style = document.createElement('style');
+  style.textContent = '.ib-wall-grid { grid-template-columns: 180px 180px 180px 180px 180px; row-gap: 10px }';
+  wall.appendChild(style);
+  const rect = Element.prototype.getBoundingClientRect;
+  try {
+    Element.prototype.getBoundingClientRect = function () {
+      if (this.matches('li[aria-hidden]')) return new DOMRect(0, 0, 180, 150);
+      if (this.matches('.ib-wall-grid')) return new DOMRect(0, -wall.scrollTop, 940, 0);
+      return rect.call(this);
+    };
+    await reads.answer({ artifacts: Array.from({ length: 200 }, (_, i) => row(i)), next_cursor: 'follow-this', total: 240 });
+    expect(reads.queries.at(-1)).toMatchObject({ cursor: 'follow-this' });
+    await reads.answer({ artifacts: Array.from({ length: 40 }, (_, i) => row(i + 200)), next_cursor: null, total: 240 });
+    expectFocusOn(wall.querySelector('[data-wall-artifact="guide:msg_220"] .ib-wall-tile'), 'the opened guide on the second page');
+    expect(wall.scrollTop).toBe(7000);
+    expect(wall.querySelectorAll('[data-wall-artifact]').length).toBeLessThan(40);
+  } finally {
+    Element.prototype.getBoundingClientRect = rect;
+  }
 });
