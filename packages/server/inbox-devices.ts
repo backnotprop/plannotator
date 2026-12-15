@@ -1528,8 +1528,8 @@ export function createInboxDevices(context: InboxDevicesContext) {
       if (seen.method !== req.method || seen.path !== doorPath) {
         return finish(refuse(409, "idempotency_key_reused", "This idempotency_key was already used on another route.", { field: "idempotency_key" }));
       }
-      // Only its status kept: the window route answers it again as a replay, doing nothing again.
-      if (logs === "status") {
+      // Only its status kept: the window route answers it again as a replay, doing nothing again. A refusal is kept whole.
+      if (logs === "status" && seen.status < 400) {
         const again = (await apply(true)).response;
         const headers = new Headers(again.headers);
         headers.set("Idempotent-Replayed", "true");
@@ -1551,8 +1551,9 @@ export function createInboxDevices(context: InboxDevicesContext) {
         } catch {
           parsed = result.answer ?? null;
         }
-        if (logs === "status") parsed = {};
-        else if (logs === "rev") {
+        if (logs === "status" && seen.status < 400) {
+          if (result.status < 400) parsed = {};
+        } else if (logs === "rev") {
           const full = (parsed && typeof parsed === "object" ? parsed : {}) as { rev?: unknown; already?: unknown; kept_count?: unknown };
           parsed = {
             ...(Number.isInteger(full.rev) ? { rev: full.rev } : {}),

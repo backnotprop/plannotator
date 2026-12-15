@@ -12,7 +12,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_DEVICE_COMMANDS_FILE } from "@plannotator/shared/inbox/devices";
-import { inboxDir } from "@plannotator/shared/inbox/schema";
+import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { createInboxDevices } from "./inbox-devices";
 import { MACHINE_WINDOW_HEADER } from "./inbox-outbox";
 import type { InboxSuperThreads } from "./inbox-super";
@@ -50,6 +50,7 @@ function superThreads(made: Json[]) {
     },
     withCreateKey: (key: string) => made.find((row) => row.key === key) ?? null,
     setOn: (id: string, on: boolean) => {
+      if (on) throw new InboxError("folder_missing", "harbor isn't there.", { field: "folder" });
       fern = { ...fern, enabled: on };
       made.push({ turned: id, on });
       return fern;
@@ -80,6 +81,9 @@ async function door() {
         farWindow: () => true,
         fromDeviceDoor: true,
         replayed: from?.replay === true,
+      }).catch((error: unknown) => {
+        if (error instanceof InboxError) return Response.json({ error: error.code, message: error.message }, { status: 422 });
+        throw error;
       })) ?? Response.json({ error: "none" }, { status: 404 }),
   } as Parameters<typeof createInboxDevices>[0]);
   const pairUrl = new URL("http://127.0.0.1/api/inbox/device/pair");
@@ -126,6 +130,14 @@ describe("super threads through the door", () => {
     const triedAgain = await d.ask("POST", "super/try", { triggers: [{ kind: "github" }], idempotency_key: "try-1" });
     expect([triedAgain.replayed, JSON.stringify(triedAgain.body).includes("Charlie Dunn")]).toEqual(["true", true]);
     expect(d.made.map((row) => row.turned ?? row.name)).toEqual(["harbor PRs", FERN]);
+  });
+
+  test("a refused write sent again is refused again, with its words: never answered as taken", async () => {
+    const d = await door();
+    const refused = await d.ask("POST", `super/${FERN}/on`, { idempotency_key: "on-1" });
+    expect([refused.status, refused.body.message]).toEqual([422, "harbor isn't there."]);
+    const again = await d.ask("POST", `super/${FERN}/on`, { idempotency_key: "on-1" });
+    expect([again.status, again.replayed, again.body]).toEqual([422, "true", refused.body]);
   });
 
   test("Try it's dry run goes through the door; the made-up event (test without dry_run) does not", async () => {
