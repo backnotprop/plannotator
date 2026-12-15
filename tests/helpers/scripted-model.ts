@@ -22,9 +22,12 @@ export interface ScriptedRequest {
   toolJson: Record<string, string>;
 }
 
+type ScriptedToolCall = { name: string; arguments: Record<string, unknown> };
+
 export type ScriptedTurn =
   | { text: string; hold?: Promise<void> }
-  | { toolCall: { name: string; arguments: Record<string, unknown> }; hold?: Promise<void> };
+  | { toolCall: ScriptedToolCall; hold?: Promise<void> }
+  | { toolCalls: ScriptedToolCall[]; hold?: Promise<void> };
 
 export interface ScriptedModel {
   baseUrl: string;
@@ -78,7 +81,8 @@ export function startScriptedModel(script: (request: ScriptedRequest) => Scripte
       };
       requests.push(request);
       const turn = script(request);
-      const id = `chatcmpl-${++calls}`;
+      const call = ++calls;
+      const id = `chatcmpl-${call}`;
       const encoder = new TextEncoder();
       const stream = new ReadableStream({
         async start(controller) {
@@ -92,7 +96,11 @@ export function startScriptedModel(script: (request: ScriptedRequest) => Scripte
             send({ content: turn.text }, null);
             send({}, "stop");
           } else {
-            send({ tool_calls: [{ index: 0, id: `call_${calls}`, type: "function", function: { name: turn.toolCall.name, arguments: JSON.stringify(turn.toolCall.arguments) } }] }, null);
+            const toolCalls = "toolCalls" in turn ? turn.toolCalls : [turn.toolCall];
+            send({ tool_calls: toolCalls.map((tool, index) => ({
+              index, id: index === 0 ? `call_${call}` : `call_${call}_${index}`, type: "function",
+              function: { name: tool.name, arguments: JSON.stringify(tool.arguments) },
+            })) }, null);
             send({}, "tool_calls");
           }
           controller.enqueue(

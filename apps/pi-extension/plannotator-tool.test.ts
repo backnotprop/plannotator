@@ -339,6 +339,14 @@ describe("waiting for code review in the tool", () => {
 		]);
 	});
 
+	test("a mandatory review cannot open from a direct invocation without a host batch", async () => {
+		process.env.PLANNOTATOR_REVIEW_WAIT = "1";
+		const harness = createHarness();
+		await expect(harness.call({ action: "review", gate: true })).rejects.toThrow("could not verify admission");
+		expect(harness.launches).toEqual([]);
+		expect(harness.reviewWaitEntries()).toEqual([]);
+	});
+
 	test("an already-cancelled call never starts a review", async () => {
 		process.env.PLANNOTATOR_REVIEW_WAIT = "1";
 		const harness = createHarness({ deps: {

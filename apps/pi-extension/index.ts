@@ -23,6 +23,7 @@ import { Type } from "@earendil-works/pi-ai";
 import type {
 	ExtensionAPI,
 	ExtensionContext,
+	MessageEndEvent,
 } from "@earendil-works/pi-coding-agent";
 import { BUNDLED_DIAGRAM_SKILL_PATH, bundledSkillPaths } from "./bundled-skill.ts";
 import { buildPromptVariables, formatTodoList, loadPlannotatorConfig, renderTemplate, resolveExecutionMode, resolvePhaseProfile } from "./config.ts";
@@ -465,6 +466,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 	let activeReviewWait: { controller: AbortController; userSpoke: boolean } | undefined;
 	let reviewHold: { reviewId: string; notified: boolean } | undefined;
 	let pendingReviewRestore: { userSpoke: boolean } | undefined;
+	let mandatoryReviewBatch: { owner: string; reviewId?: string; admitted: boolean } | undefined;
 
 	function recordReviewWait(reviewId: string, state: ReviewWaitState): void {
 		pi.appendEntry(REVIEW_WAIT_ENTRY, { reviewId, state });
@@ -474,6 +476,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 		activeReviewWait?.controller.abort();
 		activeReviewWait = undefined;
 		reviewHold = undefined;
+		mandatoryReviewBatch = undefined;
 		pendingReviewRestore = undefined;
 	}
 
@@ -506,6 +509,33 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 	}
 
 	if (reviewWaitEnabled) {
+		const observeReviewBatch = ({ message }: Pick<MessageEndEvent, "message">, ctx: ExtensionContext) => {
+			if (message.role !== "assistant") return;
+			const owner = ownerOf(ctx);
+			const host = ctx as ExtensionContext & { agent?: { kind: string } };
+			if (!owner || (piHost === "oh-my-pi" && host.agent?.kind !== "main")) return;
+			mandatoryReviewBatch = undefined;
+			// Cursor can execute tools while streaming, before OMP exposes the final batch.
+			if (piHost === "oh-my-pi" && String(message.provider) === "cursor") return;
+			const calls = message.content.filter(block => block.type === "toolCall");
+			const reviews = calls.filter(call => call.name === PLANNOTATOR_TOOL_NAME && call.arguments.action === "review" && call.arguments.gate === true);
+			if (!reviews.length) return;
+			const id = reviews[0]?.id;
+			const reviewId = reviews.length === 1 && id && calls.filter(call => call.id === id).length === 1 ? id : undefined;
+			mandatoryReviewBatch = { owner, reviewId, admitted: false };
+		};
+		// OMP preflights before message_end; Pi delivers message_end before any tool call.
+		if (piHost === "oh-my-pi") {
+			(pi as ExtensionAPI & { on(event: "assistant_message", handler: typeof observeReviewBatch): void }).on("assistant_message", observeReviewBatch);
+		} else {
+			pi.on("message_end", observeReviewBatch);
+		}
+		pi.on("turn_end", (_event, ctx) => {
+			const host = ctx as ExtensionContext & { agent?: { kind: string } };
+			if (mandatoryReviewBatch?.owner === ownerOf(ctx) && (piHost !== "oh-my-pi" || host.agent?.kind === "main")) {
+				mandatoryReviewBatch = undefined;
+			}
+		});
 		pi.on("input", (event) => {
 			if (event.source !== "interactive" && event.source !== "rpc") return;
 			if (activeReviewWait) activeReviewWait.userSpoke = true;
@@ -1920,7 +1950,20 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 		const gate = call.gate === true;
 		let launched: LaunchResult;
 		if (call.action === "review") {
-			if (reviewWaitEnabled) return runWaitingCodeReview(ctx, plannotatorToolArgs(call), signal, onReviewWaiting);
+			if (reviewWaitEnabled) {
+				if (gate) {
+					const batch = mandatoryReviewBatch;
+					if (!batch?.admitted || batch.owner !== owner || batch.reviewId !== toolCallId) {
+						throw new Error("Plannotator could not verify admission for this mandatory review. Retry with one direct review call.");
+					}
+					batch.admitted = false;
+					const host = ctx as ExtensionContext & { getAsyncJobSnapshot?: () => { running: readonly unknown[] } | null };
+					if (host.getAsyncJobSnapshot?.()?.running.length) {
+						throw new Error("Plannotator cannot open a mandatory review while this session has running background work. Finish it and retry.");
+					}
+				}
+				return runWaitingCodeReview(ctx, plannotatorToolArgs(call), signal, onReviewWaiting, gate);
+			}
 			launched = await launchCodeReview(ctx, plannotatorToolArgs(call));
 		} else if (call.action === "last") {
 			launched = await launchLastMessage(ctx, false, { skipToolCallId: toolCallId });
@@ -1974,6 +2017,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 		args: string[],
 		signal: AbortSignal | undefined,
 		onWaiting: (url: string) => void,
+		mandatory: boolean,
 	): Promise<{ text: string; details: Record<string, unknown>; terminate?: boolean }> {
 		if (activeReviewWait) throw new Error("Plannotator is already waiting for a code review in this session.");
 		const pending = { controller: new AbortController(), userSpoke: false };
@@ -2033,6 +2077,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 		if (ownsWait) {
 			if (text && !cancelled.aborted) {
 				recordReviewWait(reviewId, decision?.approved ? "approved" : "changes-requested");
+				if (mandatory && !decision?.approved) text += "\n\nAddress the requested changes, then open a renewed mandatory review. This is not approval.";
 				return { text, details };
 			}
 			recordReviewWait(reviewId, "unapproved");
@@ -2502,6 +2547,24 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 
 	// Gate writes during planning — only markdown files inside cwd.
 	pi.on("tool_call", async (event, ctx) => {
+		const batch = mandatoryReviewBatch;
+		if (batch && batch.owner === ownerOf(ctx)) {
+			const nested = "parentToolCallId" in event && event.parentToolCallId !== undefined;
+			if (!nested && event.toolCallId === batch.reviewId && event.toolName === PLANNOTATOR_TOOL_NAME) {
+				const parsed = parsePlannotatorToolInput(event.input);
+				batch.admitted = parsed.ok && parsed.input.action === "review" && parsed.input.gate === true;
+				if (!batch.admitted) return { block: true, reason: "Plannotator: mandatory review arguments changed before dispatch; retry the review." };
+			} else {
+				// Neither host exposes a trustworthy write set for arbitrary tools.
+				// Preserve native file reads; do not treat extension/MCP hints as isolation.
+				const builtin = pi.getAllTools?.().some(tool => tool.name === event.toolName && tool.sourceInfo?.source === "builtin");
+				const path = "path" in event.input ? event.input.path : undefined;
+				const localRead = event.toolName === "read" && typeof path === "string" && !/[:?]/.test(path) && !/^www\./i.test(path);
+				if (!builtin || !(localRead || event.toolName === "grep" || event.toolName === "glob" || event.toolName === "find")) {
+					return { block: true, reason: "Plannotator: cannot establish this call is safe alongside a mandatory review. Retry it separately after the decision." };
+				}
+			}
+		}
 		if (phase !== "planning") return;
 		if (event.toolName !== "write" && event.toolName !== "edit") return;
 

@@ -405,6 +405,10 @@ The tool is off by default on Pi, because Pi sends its full definition (about 80
 
 With `{ "reviewWait": true }` in `~/.plannotator/config.json` (or `PLANNOTATOR_REVIEW_WAIT=1`), `plannotator` with action `review` waits for Approve or Request changes and returns that decision in the same turn. Reloading or closing a browser tab does not cancel the wait: reopen the URL to return to the review. Esc or explicitly closing the review ends the wait without approval. Automatic continuation is held until you send a message; a message you already submitted during the wait also releases it. The environment variable overrides the setting in either direction (`0` disables it); slash commands and other tool actions are unchanged.
 
+With waiting enabled, `review` with `gate: true` also requires a direct tool call in Pi or Oh My Pi. Native reads can accompany the review. Calls the host cannot establish are safe alongside it, such as an arbitrary shell command, do not run in that batch; retry them separately after the decision. If the session has known running background work, finish it before starting the review. Request changes asks for corrections and a renewed review, not continuation as if approved. This does not lock the working tree or stop writes from other sessions or processes. Without `gate: true`, waiting alone does not restrict siblings.
+
+Oh My Pi cannot admit a mandatory review with the Cursor provider, which can run tools before the final batch is available.
+
 The extension also ships the `plannotator` knowledge skill (a CLI reference) for installs without the CLI installer's copy. It is user-invoked only: load it with `/skill:plannotator`; it is not listed in the model's system prompt.
 
 ### The `plannotator_inbox` tool
