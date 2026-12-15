@@ -114,6 +114,17 @@ export function createLaunchBoat(options: {
     return place;
   };
   const working = new Set<string>();
+  /** A dropped connection is no reason for the person's folder to wait for the next turn. */
+  const bring = async (place: BoatPlace): Promise<void> => {
+    for (const ms of [1_000, 5_000, 0]) {
+      try {
+        return await work?.bring(place);
+      } catch (error) {
+        if (!ms) throw error;
+        await (calls.wait ?? Bun.sleep)(ms);
+      }
+    }
+  };
   /** The work that is on its way back, by launch: nothing goes over before it is here. */
   const bringing = new Map<string, Promise<void>>();
   return {
@@ -138,7 +149,7 @@ export function createLaunchBoat(options: {
       if (!place) return;
       if (works) return void (working.add(launchId), bringing.delete(launchId), fleet.working(place.machine));
       if (!working.delete(launchId)) return fleet.idle(place.machine);
-      const back: Promise<void> = Promise.resolve(work?.bring(place))
+      const back: Promise<void> = bring(place)
         .catch((error) => options.log?.(`Inbox launch ${launchId}: its work did not come back: ${error instanceof Error ? error.message : String(error)}`))
         .then(() => {
           // Another turn may run by now: that one says when it is over.
@@ -151,8 +162,10 @@ export function createLaunchBoat(options: {
     machineOf: (launchId) => placeOf(launchId)?.machine ?? null,
     async remove(launchId) {
       const place = placeOf(launchId);
-      places.delete(launchId);
       tools?.ended(launchId);
+      // What it did stays, as with an agent here: its machine goes only after. A machine that cannot answer holds nothing up.
+      if (place && existsSync(place.here)) await Promise.race([(bringing.get(launchId) ?? Promise.resolve()).then(() => work?.bring(place)).catch(() => {}), Bun.sleep(15_000)]);
+      places.delete(launchId);
       if (place) await fleet.remove(place.machine);
     },
   };
