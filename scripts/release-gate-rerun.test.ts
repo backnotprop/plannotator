@@ -7,7 +7,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { EXPECTED_SKIPS, HEAVY_GATE, PICK_JOB, RUN_PAGES, gateReads, gateRun, gateVerdict, type Job, type Run } from './ci-heavy';
+import { EXPECTED_SKIPS, HEAVY_GATE, OLD_BLAME_JOB, PICK_JOB, RUN_PAGES, gateReads, gateRun, gateVerdict, type Job, type Run } from './ci-heavy';
 import { RANGE_COMMITS, importer, isTestOnlyPath, pickSuites, rerunVerdict, runtimeTestImports, suitesOf, type Reads, type Referrer } from './release-gate-rerun';
 
 const REPO = 'acme/plannotator';
@@ -149,6 +149,15 @@ describe('the release gate: a test-only fix re-runs the failed lane\'s suite', (
     expect(verdict(base({ jobs: { ...base().jobs, 20: fullJobs({ [UNIT4]: 'timed_out' }) } })).ok, 'a timed-out job on X is a failed job').toBe(true);
     const secondFix = base({ main: [run(25, F), run(20, X), run(10, W, { conclusion: 'success' })], chain: [W, X, F, T], jobs: { ...base().jobs, 25: partialJobs(['test'], { [UNIT4]: 'failure' }) } });
     expect(verdict(secondFix).ok, 'a first fix whose partial run failed in the lane again: a second fix works').toBe(true);
+  });
+
+  test('the e2e blame moved out of the heavy run: a red base from before (its blame job ran there) still qualifies, and runs since need no blame job', () => {
+    const withoutBlame = (jobs: Job[]) => jobs.filter((j) => j.name !== OLD_BLAME_JOB);
+    const oldBase = fullJobs({ [SHARD3]: 'failure' }).map((j) => (j.name === OLD_BLAME_JOB ? job(j.name, 'success') : j));
+    const rerun = withoutBlame(partialJobs(['inbox-e2e']));
+    expect(verdict(base({ jobs: { ...base().jobs, 20: oldBase, 30: rerun } }))).toMatchObject({ ok: true, lane: SHARD3 });
+    expect(verdict(base({ jobs: { ...base().jobs, 20: withoutBlame(fullJobs({ [SHARD3]: 'failure' })), 30: rerun } }))).toMatchObject({ ok: true, lane: SHARD3 });
+    expect(refused(base({ jobs: { ...base().jobs, 20: oldBase.map((j) => (j.name === OLD_BLAME_JOB ? job(j.name, 'failure') : j)), 30: rerun } })), 'an old blame job that failed is still a second failed job').toContain('more than one lane');
   });
 
   test('refuses when anything since the red run is not a test file', () => {
