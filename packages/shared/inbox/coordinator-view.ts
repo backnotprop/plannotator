@@ -20,6 +20,8 @@ import type { GridThreadIn } from "./grid";
 /** A held thread's state as the commands name it (`list --state`). No `shipped`: it needs a release fact, and none is kept yet. */
 export const COORDINATOR_STATES = ["needs_person", "stuck", "working", "in_review", "merged"] as const;
 export type CoordinatorStateName = (typeof COORDINATOR_STATES)[number] | "done" | "unknown";
+/** What `list --state` takes: a state, the threads marked done, or those the coordinator put in Quiet. */
+export const COORDINATOR_LIST_STATES = [...COORDINATOR_STATES, "done", "quiet"] as const;
 
 const STATE_OF: Record<CoordinatorGroup, CoordinatorStateName> = { needs_you: "needs_person", stuck: "stuck", working: "working", in_review: "in_review", merged: "merged", done: "done" };
 
@@ -154,31 +156,9 @@ function lastActivity(t: CoordinatorThreadIn): { at: string; by: "agent" | "pers
   if (!last) return null;
   // The coordinator's answer or plan reply is stored as the person's, but they did not write it.
   const by = isInboxCoordinatorReply(last) ? "coordinator" : last.author.kind === "person" ? "person" : "agent";
-  return { at: last.created_at, by, words: firstLine(last.body ?? "") };
-}
-
-/** One line per thread (`list`). */
-export function listLineOf(t: CoordinatorThreadIn, now: number) {
-  const open = questionsOf(t).find(waiting) ?? null;
-  const pr = activePulls(t)[0];
-  const steps = t.row?.steps_progress;
-  const activity = lastActivity(t);
-  return {
-    id: t.entry.thread_id,
-    name: threadName(t),
-    state: stateOf(t, now),
-    ...(t.entry.quiet_at ? { quiet: true } : {}),
-    how: t.entry.how,
-    agent: t.agent?.host ?? t.owner?.host ?? null,
-    project: t.row?.project.name ?? t.thread?.project.name ?? null,
-    steps: steps && steps.total > 0 ? `${Math.min(steps.done, steps.total)}/${steps.total}` : null,
-    pr: pr ? prWords(pr) : null,
-    question: open?.prompt ?? null,
-    question_age: open ? since(messageOf(t, open.message_id)?.created_at, now) : null,
-    line: t.entry.status_line?.text ?? null,
-    line_age: since(t.entry.status_line?.at, now),
-    last_activity: activity ? `${since(activity.at, now)} ago` : null,
-  };
+  // A message that opens with a question card: the question, not the card's fence.
+  const line = firstLine(last.body ?? "");
+  return { at: last.created_at, by, words: line.startsWith(":::") && last.questions?.[0] ? firstLine(last.questions[0].prompt) : line };
 }
 
 const messageOf = (t: CoordinatorThreadIn, id: string) => t.thread?.messages.find((m) => m.id === id) ?? null;
@@ -210,29 +190,46 @@ export interface CoordinatorAgentPlace {
 }
 const placeWords = (place?: CoordinatorAgentPlace) => ({ runs_in: place?.runs_in ? inboxRunsInWords(place.runs_in) : null, machine: place?.machine ?? null });
 
-/** One thread's whole state (`show`). */
-export function showOf(t: CoordinatorThreadIn, now: number, place?: CoordinatorAgentPlace) {
+/**
+ * One held thread, the same shape in every answer that has one (`list`, `show`, `coordinators --state`). `show` adds to
+ * it and never renames: each step, what the agent runs in, the other agents there.
+ */
+export function threadOf(t: CoordinatorThreadIn, now: number) {
   const { doing, blocked_on } = doingOf(t);
   const list = t.steps?.steps ?? [];
+  // The checklist itself, else the row's counts (a thread read only from its row).
+  const counted = t.row?.steps_progress;
   return {
     id: t.entry.thread_id,
     name: threadName(t),
     state: stateOf(t, now),
     ...(t.entry.quiet_at ? { quiet: true } : {}),
     how: t.entry.how,
-    agent: { host: t.agent?.host ?? t.owner?.host ?? null, session: t.agent ? (t.agent.live ? "live" : "ended") : null, ...placeWords(place), doing, blocked_on, last_seen: t.agent?.last_seen_at ?? null },
-    runs: { project: t.row?.project.name ?? t.thread?.project.name ?? null },
-    steps: list.length ? { done: list.filter((s) => s.status === "done").length, total: list.length, doing: list.find((s) => s.status === "doing")?.step ?? null, list: list.map((s) => ({ text: s.step, state: s.status })) } : null,
+    project: t.row?.project.name ?? t.thread?.project.name ?? null,
+    agent: { host: t.agent?.host ?? t.owner?.host ?? null, session: t.agent ? (t.agent.live ? "live" : "ended") : null, doing, blocked_on, last_seen: t.agent?.last_seen_at ?? null },
+    steps: list.length
+      ? { done: list.filter((s) => s.status === "done").length, total: list.length, doing: list.find((s) => s.status === "doing")?.step ?? null }
+      : counted && counted.total > 0
+        ? { done: Math.min(counted.done, counted.total), total: counted.total, doing: null }
+        : null,
     prs: activePulls(t).map((p) => ({ ref: p.label, state: p.state, checks: p.checks, checks_at: p.checks_at ?? null, review: p.review, merged_at: mergedAt(p), release: null })),
     questions: questionsOf(t)
       .filter(waiting)
       .map((q) => {
         const asked = messageOf(t, q.message_id)?.created_at ?? null;
-        return { id: questionId(q), prompt: q.prompt, state: q.state, asked, age: since(asked, now), since_asked: sinceAsked(t, asked ? Date.parse(asked) : now) };
+        return { id: questionId(q), prompt: q.prompt, state: q.state, asked, age: since(asked, now), choices: (q.choices ?? []).map((choice) => choice.label), recommended: q.recommendation ?? null, since_asked: sinceAsked(t, asked ? Date.parse(asked) : now) };
       }),
     last_activity: lastActivity(t),
     line: t.entry.status_line ? { text: t.entry.status_line.text, set: t.entry.status_line.at } : null,
   };
+}
+export type CoordinatorThreadOut = ReturnType<typeof threadOf>;
+
+/** One thread's whole state (`show`). */
+export function showOf(t: CoordinatorThreadIn, now: number, place?: CoordinatorAgentPlace) {
+  const base = threadOf(t, now);
+  const list = (t.steps?.steps ?? []).map((s) => ({ text: s.step, state: s.status }));
+  return { ...base, agent: { ...base.agent, ...placeWords(place) }, steps: base.steps && { ...base.steps, list } };
 }
 
 /** Which agent runs it, what it runs in and what its session is doing (`agent`). */

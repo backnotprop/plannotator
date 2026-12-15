@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import type { InboxAgent, InboxListRow, InboxThread } from "@plannotator/core/inbox-types";
 import type { InboxCoordinatorThread } from "./coordinator-types";
-import { chatPersonOf, listLineOf, personOf, showOf, type CoordinatorChatIn, type CoordinatorThreadIn } from "./coordinator-view";
+import { chatPersonOf, personOf, showOf, threadOf as threadOut, type CoordinatorChatIn, type CoordinatorThreadIn } from "./coordinator-view";
 
 const NOW = Date.parse("2026-12-03T12:00:00Z");
 const H = 3_600_000;
@@ -62,7 +62,7 @@ const merged = (hoursAgo: number) => ({ count: 1, headline: { key: "github.com/a
 describe("merged, never shipped: no release fact is kept", () => {
   test("a merged PR reads merged in list and show, its release null", () => {
     const t = held([message("msg_led", 1, AGENT, "Working on it.", 30)], {}, { pulls: merged(3) });
-    expect(listLineOf(t, NOW).state).toBe("merged");
+    expect(threadOut(t, NOW).state).toBe("merged");
     const shown = showOf(t, NOW);
     expect(shown.state).toBe("merged");
     expect(shown.prs).toEqual([{ ref: "#212", state: "merged", checks: "passing", checks_at: null, review: null, merged_at: at(3), release: null }]);

@@ -14,6 +14,8 @@
  * - `op: "run"`: one command (`start`, `tell`, `stop`, `restart`, `close`, `answer`, `plan`), run by that Inbox's own
  *   coordinator code (`createCoordinatorRun`, `createCoordinatorAnswer`) on its own threads: its trust, its sign-ins, its
  *   launch switch, its words. `pass-up` and `take-back` write only the coordinator's record, so they stay with it.
+ * - `op: "command"`: someone there reads a coordinator that lives here (`--of`, inbox-coordinator-named.ts), answered by
+ *   this Inbox's own commands' route. Reading only; it needs no pass and reaches any of this computer's coordinators.
  * - `op: "read"`: what the coordinator's commands and its watch read of the threads it started there, and of those it
  *   follows (`follow`): read only, as the person's own window on that computer reads them.
  *
@@ -115,6 +117,8 @@ export interface LinkedDoorDeps {
   answer: (store: InboxCoordinatorStore, host: string | null) => (ask: CoordinatorAnswerAsk, c: InboxCoordinator) => Promise<{ text: string; json: Record<string, unknown> }>;
   threadOfMessage: (messageId: string) => string | null;
   readings: (threadIds: readonly string[]) => Map<string, LinkedThreadReading>;
+  /** A coordinator of this computer read for someone on that one (inbox-coordinator-agent.ts `fromLinked`). */
+  command: (ask: unknown) => Promise<Record<string, unknown>>;
 }
 
 /** Why nothing is started, or started again by words, while the person has the switch off there. */
@@ -202,6 +206,7 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
   async function answer(machine: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (body.op === "projects") return { projects: deps.projects().map(({ id, name, root }) => ({ id, name, folder: root })), agents: deps.agents(), home: deps.home(), ...(body.workers === true ? deps.workers() : {}) };
     if (body.op === "computers") return { computers: await deps.computers() };
+    if (body.op === "command") return deps.command(body.ask);
     const raw = body.coordinator && typeof body.coordinator === "object" ? (body.coordinator as Record<string, unknown>) : {};
     if (typeof raw.id !== "string" || !COORDINATOR_ID.test(raw.id)) throw bad("coordinator", "a coordinator's id.");
     const who: LinkedCoordinator = { id: raw.id, name: textOr(raw.name), host: textOr(raw.host) };
@@ -235,7 +240,7 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
       const gone = Object.keys(known).slice(0, READ_MAX).filter((id) => THREAD_ID.test(id) && !deps.root(id));
       return { threads, as_of: asOf, ...(gone.length ? { gone } : {}), ...(more ? { more } : {}), ...(body.started === true ? { started: deps.startedBy(machine, who.id) } : {}) };
     }
-    if (body.op !== "run") throw bad("op", "projects, computers, pass, cancel, run or read.");
+    if (body.op !== "run") throw bad("op", "projects, computers, command, pass, cancel, run or read.");
     if (!(LINKED_VERBS as readonly unknown[]).includes(body.verb)) throw bad("verb", `one of ${LINKED_VERBS.join(", ")}.`);
     // A restart, and words for a stopped agent: the commands refuse those themselves, as on this computer (`mayWake`).
     if (body.verb === "start" && !deps.launchOn()) throw launchOff();
