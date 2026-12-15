@@ -129,8 +129,14 @@ test('Add account: named, signed in with the code from the sign-in page, and its
   // Main is never offered for removal; the added row is.
   await expect(page.locator('[data-ov-row="claude-code:self:1"] .ib-ov-rm')).toHaveCount(0);
   await added.hover();
-  await expect(added.getByRole('button', { name: 'Remove side project' })).toBeVisible();
-  await shot(page, '3-added');
+  await expect(added.getByRole('button', { name: 'Remove side project' })).toHaveCSS('opacity', '1');
+  // Remove's column never pushes the row's message to a second line.
+  const middle = async (part: string) => {
+    const box = (await added.locator(part).boundingBox())!;
+    return box.y + box.height / 2;
+  };
+  expect(Math.abs((await middle('.ib-ov-who')) - (await middle('[data-ov-problem]')))).toBeLessThan(2);
+  await page.screenshot({ path: join(proofDir, '3-added.png') });
 });
 
 test('the same account again adds nothing and names its row', async ({ page }) => {
