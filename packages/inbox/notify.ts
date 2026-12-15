@@ -333,10 +333,10 @@ async function showThroughWorker(title: string, options: InboxNotificationOption
 }
 
 /** The worker's word that a notice was tapped: the thread it names, or null for the list. Null for any other message. */
-function tappedNotice(data: unknown): { thread: string | null } | null {
+function tappedNotice(data: unknown): { thread: string | null; queue: boolean } | null {
   if (!data || typeof data !== 'object' || (data as { type?: unknown }).type !== 'open-thread') return null;
   const thread = (data as { thread?: unknown }).thread;
-  return { thread: typeof thread === 'string' && thread ? thread : null };
+  return { thread: typeof thread === 'string' && thread ? thread : null, queue: (data as { queue?: unknown }).queue === true };
 }
 
 function currentPermission(): NotificationPermission | 'unsupported' {
@@ -552,14 +552,21 @@ export function useInboxNotifications(options: {
     const show = (alert: boolean) => {
       const current = queue.current;
       if (!current?.count || !canRaise()) return;
+      const title = `${formatCount(current.count)} waiting on you`;
+      const options: InboxNotificationOptions = {
+        tag: DECISION_NOTIFICATION_TAG,
+        body: 'Open the decision queue in Plannotator Inbox.',
+        silent: !alert || !!rang,
+        renotify: alert,
+        // Through the worker, a tap opens the queue (the worker's message, below); the same tag replaces it there too.
+        data: { thread: null, queue: true },
+      };
+      if (installedUnderWorker()) {
+        void showThroughWorker(title, options);
+        return;
+      }
       try {
-        const options: InboxNotificationOptions = {
-          tag: DECISION_NOTIFICATION_TAG,
-          body: 'Open the decision queue in Plannotator Inbox.',
-          silent: !alert || !!rang,
-          renotify: alert,
-        };
-        const notice = new Notification(`${formatCount(current.count)} waiting on you`, options);
+        const notice = new Notification(title, options);
         queueNotice.current = notice;
         notice.onclose = () => {
           if (queueNotice.current === notice) queueNotice.current = null;
@@ -572,7 +579,8 @@ export function useInboxNotifications(options: {
           signalNotificationClick();
         };
       } catch {
-        // A browser that requires a service worker.
+        // A browser that only notifies through a service worker (Chrome on Android): through it.
+        void showThroughWorker(title, options);
       }
     };
     // Only the tab holding a live banner can update it. Never resurrect a dismissed
@@ -815,6 +823,13 @@ export function useInboxNotifications(options: {
       const notice = tappedNotice(event.data);
       if (!notice) return;
       const { thread } = notice;
+      if (notice.queue) {
+        // The decision queue's notice: as a click on it.
+        gestured();
+        (queue.current?.open ?? openRef.current.list)();
+        signalNotificationClick();
+        return;
+      }
       followed(thread ? () => void (openInOwnTab(thread) || openRef.current.thread(thread)) : () => openRef.current.list());
     };
     container.addEventListener('message', tapped);

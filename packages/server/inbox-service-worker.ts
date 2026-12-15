@@ -6,7 +6,8 @@
  * (packages/inbox/notify.ts). A tapped notice carries `data.thread` (the thread it is about; null for a burst's, the
  * list): the worker brings an open Inbox window forward and tells it `{ type: "open-thread", thread }`, or, with no
  * window open, opens the app at `/#thread=<id>` (`/` for the list). A notice without `data.thread` (the test notice)
- * only brings the window forward.
+ * only brings the window forward. The decision queue's notice adds `data.queue`, passed on as `queue: true`, and the
+ * window opens its queue.
  *
  * No caching and no `fetch` handler: every request goes to the network as without a worker. A new worker takes over
  * at once (`skipWaiting`, `clients.claim`), and the script is answered `no-cache`, so a release's worker is the one
@@ -33,7 +34,11 @@ self.addEventListener("notificationclick", function (event) {
       var client = windows[0];
       // focus() can refuse (no tap behind it): the window is still told, so the thread opens when it is shown.
       return Promise.resolve(client.focus ? client.focus() : null).catch(function () { return null; }).then(function (focused) {
-        if (names) (focused || client).postMessage({ type: "open-thread", thread: thread });
+        if (!names) return;
+        var message = { type: "open-thread", thread: thread };
+        // The decision queue's notice names no thread: the window opens its queue.
+        if (data.queue === true) message.queue = true;
+        (focused || client).postMessage(message);
       });
     })
   );

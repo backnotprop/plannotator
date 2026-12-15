@@ -824,6 +824,23 @@ describe.if(hasDom)('useInboxNotifications', () => {
       expect(shown[0]!.options.data).toBeUndefined();
     });
 
+    test("the decision queue's notice goes through the worker too, and its tap opens the queue", async () => {
+      await remount({ installed: false, throws: true });
+      away();
+      let opened = 0;
+      await updateQueue([decision('m1/q1', 'old')], () => { opened++; });
+      await updateQueue([decision('m2/q1', 'worker'), decision('m1/q1', 'old')], () => { opened++; });
+      await settle();
+      expect(shown).toHaveLength(1);
+      expect(shown[0]!.title).toMatch(/^2 /);
+      expect(shown[0]!.options.tag).toBe(DECISION_NOTIFICATION_TAG);
+      expect(shown[0]!.options.data).toEqual({ thread: null, queue: true });
+      act(() => {
+        worker.dispatchEvent(new MessageEvent('message', { data: { type: 'open-thread', thread: null, queue: true } }));
+      });
+      expect(opened).toBe(1);
+    });
+
     test("the worker's word that a notice was tapped opens its thread, or the list for a burst's", async () => {
       await remount({ installed: true, throws: false });
       const opened: string[] = [];

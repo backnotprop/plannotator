@@ -79,6 +79,12 @@ describe("the Inbox service worker", () => {
     expect(log).toEqual(["focus", { type: "open-thread", thread: null }]);
   });
 
+  test("a tapped decision queue notice tells the window to open its queue", async () => {
+    const { win, log } = runningWindow();
+    await worker([win]).tap({ thread: null, queue: true });
+    expect(log).toEqual(["focus", { type: "open-thread", thread: null, queue: true }]);
+  });
+
   test("a tapped test notice (no thread named) only brings the window forward", async () => {
     const { win, log } = runningWindow();
     await worker([win]).tap(undefined);
