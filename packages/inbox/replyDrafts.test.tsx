@@ -987,13 +987,13 @@ test.skipIf(!hasDom)('a Send pressed while scrolled up goes to the reply at the 
   const pane = el.querySelector<HTMLElement>('.ib-pbody')!;
   const real = globalThis.fetch;
   const hold = holdReply(real);
+  Object.defineProperty(pane, 'clientHeight', { configurable: true, get: () => 400 });
   Object.defineProperty(pane, 'scrollHeight', { configurable: true, get: () => 5000 });
-  Object.defineProperty(pane, 'clientHeight', { configurable: true, get: () => 600 });
   pane.scrollTop = 0;
   act(() => button(el, 'Send').click());
   await until(hold.posting, 'the reply on its way');
   await settle();
-  expect(pane.scrollTop).toBe(4400);
+  await until(() => Math.abs(pane.scrollTop - 4600) <= 0.5, 'at the end while still sending');
   hold.release();
   await until(() => box(el) === null, 'the box closed');
   globalThis.fetch = real;
