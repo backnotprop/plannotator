@@ -64,7 +64,7 @@ function setup(start: { on?: boolean; chat?: InboxThread; cloud?: () => Promise<
     threadOfMessage: (id) => Object.values(THREADS).find((t) => t.messages.some((m) => m.id === id))?.thread_id ?? null,
     list: () => ({ rows: [row("msg_led", { questions: { open: 1, picked: 0, stopped: false, holds_up: [], prompt: "Round half up or half even?", actions: 0 }, section: "waiting" }), row("msg_fern"), row("msg_done")], agents: [{ id: "agt_w", session: "ses_worker", host: "codex", state: "idle", live: true, waiting: 1, started_at: at(10), last_seen_at: at(1), project: null } as unknown as InboxAgent] }),
     steps: () => null,
-    ...(start.cloud ? { cloud: start.cloud, computerLoad: async () => ({ memory_free_percent: 40, memory_pressure: null, processor: null }) } : {}),
+    ...(start.cloud ? { cloud: start.cloud, cloudWaitMs: 50, computerLoad: async () => ({ memory_free_percent: 40, memory_pressure: null, swap_used_gb: null, processor: null }) } : {}),
     projects: () => [{ id: "prj_h", name: "harbor" }, { id: "prj_l", name: "ledger" }],
     stopped: (id) => state.stopped.has(id),
     fileHere: async (path) => {
@@ -173,11 +173,14 @@ describe("see", () => {
     expect((await call({ verb: "agent", thread: "msg_other", any: true }))?.json.code).toBe("thread_not_managed");
   });
 
-  test("usage: the cloud accounts' lines come after this computer's; a read of them that fails says so and keeps the rest", async () => {
+  test("usage: the cloud accounts' lines come after this computer's; a read of them that fails or never ends says so and keeps the rest", async () => {
+    const computer = "This computer · memory 40% free · processor load not read · 1 agent open: 0 working";
     const line = "boat (dana-reyes): 3 of 100 machines running, 103 starts left today.";
     const lines = async (cloud?: () => Promise<string[]>) => ((await setup({ cloud }).call({ verb: "usage" }))?.json.text as string).split("\n");
-    expect(await lines(async () => [line])).toEqual(["This computer · memory 40% free · 1 agent open, 0 working", line, "Plan usage not read: Claude Code, Codex, OpenCode."]);
-    expect((await lines(async () => Promise.reject(new Error("down")))).slice(0, 2)).toEqual(["This computer · memory 40% free · 1 agent open, 0 working", "Cloud accounts: could not be read."]);
+    expect(await lines(async () => [line])).toEqual([computer, line, "Plan usage not read: Claude Code, Codex, OpenCode."]);
+    for (const broken of [async () => Promise.reject(new Error("down")), () => new Promise<string[]>(() => {})]) {
+      expect((await lines(broken)).slice(0, 2)).toEqual([computer, "Cloud accounts: could not be read."]);
+    }
     expect(await lines()).toEqual(["Plan usage not read: Claude Code, Codex, OpenCode."]);
   });
 

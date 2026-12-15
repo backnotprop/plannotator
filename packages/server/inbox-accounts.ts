@@ -328,7 +328,7 @@ export function createInboxAccounts({ environment, timeoutMs = INBOX_ACCOUNTS_TI
     installed: (): boolean => environment.which("cswap") !== null,
     /** The kept answer and when it came; starts nothing. */
     last: (): { at: number; read: InboxAccountsRead } | null => {
-      const kept = environment.which("cswap") ? (lastList ?? last) : null;
+      const kept = environment.which("cswap") ? (last?.answer.state === "failed" ? (lastList ?? last) : last) : null;
       return kept && { at: kept.at, read: kept.answer };
     },
     read({ fresh = false }: { fresh?: boolean } = {}): Promise<InboxAccountsRead> {

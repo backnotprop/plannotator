@@ -35,7 +35,7 @@ import { coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordin
 import { COORDINATOR_RUN_VERBS, isCoordinatorRunVerb, type CoordinatorRunAsk } from "./inbox-coordinator-run";
 import { COORDINATOR_REMIND_VERBS, isCoordinatorRemindVerb, type CoordinatorRemindAsk } from "./inbox-coordinator-remind";
 import { COORDINATOR_ANSWER_VERBS, isCoordinatorAnswerVerb, type CoordinatorAnswerAsk } from "./inbox-coordinator-answer";
-import { coordinatorUsage, coordinatorUsageText, type ComputerLoad, type CoordinatorUsageReads } from "@plannotator/shared/inbox/coordinator-usage";
+import { computerAgents, coordinatorUsage, coordinatorUsageText, type ComputerLoad, type CoordinatorUsageReads } from "@plannotator/shared/inbox/coordinator-usage";
 import { passedUpLine, passedUpNow, type PassedUpNow } from "@plannotator/shared/inbox/coordinator-pass-up";
 
 export const INBOX_COORDINATOR_AGENT_ROUTE = "/api/inbox/coordinator";
@@ -43,6 +43,8 @@ export const INBOX_COORDINATOR_AGENT_ROUTE = "/api/inbox/coordinator";
 export const COORDINATOR_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", "usage", ...COORDINATOR_RUN_VERBS, ...COORDINATOR_REMIND_VERBS, ...COORDINATOR_ANSWER_VERBS] as const;
 export type CoordinatorVerb = (typeof COORDINATOR_VERBS)[number];
 
+/** How long `usage` waits for the cloud accounts' lines. */
+const COORDINATOR_CLOUD_WAIT_MS = 5_000;
 
 export interface CoordinatorAgentDeps {
   /** The experimental switch, read on every request. */
@@ -88,6 +90,8 @@ export interface CoordinatorAgentDeps {
   computerLoad?: () => Promise<ComputerLoad>;
   /** `usage`: one line per linked cloud account, what room it has. Absent: no line. */
   cloud?: () => Promise<string[]>;
+  /** Tests: how long `usage` waits for those lines (`COORDINATOR_CLOUD_WAIT_MS`). */
+  cloudWaitMs?: number;
   /** A live coordinator's session ran a command now, one that only reads too (the watch's `acted`). */
   acted?: (coordinatorId: string) => void;
   now?: () => number;
@@ -413,14 +417,23 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     return { text: `Pointed the person at ${ask.thread}.`, json: { thread: ask.thread, pointed: true, at: pointed?.pointed?.at ?? null } };
   };
 
+  /** Another computer's service answers this: a slow or failed read never holds or loses the rest. */
+  const cloudLines = (): Promise<string[]> | string[] => {
+    if (!deps.cloud) return [];
+    const notRead = ["Cloud accounts: could not be read."];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<string[]>((done) => {
+      timer = setTimeout(() => done(notRead), deps.cloudWaitMs ?? COORDINATOR_CLOUD_WAIT_MS);
+    });
+    return Promise.race([deps.cloud().catch(() => notRead), late]).finally(() => clearTimeout(timer));
+  };
+
   const usageNow = async () => {
     const [load, cloud] = await Promise.all([
       deps.computerLoad?.().catch(() => null) ?? null,
-      deps.cloud?.().catch(() => ["Cloud accounts: could not be read."]) ?? [],
+      cloudLines(),
     ]);
-    // A cloud agent's session runs elsewhere.
-    const here = load ? deps.list().agents.filter((a) => a.live && a.state !== "ended" && !a.session.startsWith("cloud.")) : [];
-    const computer = load && { ...load, agents: { open: here.length, working: here.filter((a) => a.state === "working").length } };
+    const computer = load && { ...load, agents: computerAgents(deps.list().agents) };
     const t = now();
     const usage = coordinatorUsage(deps.usage?.() ?? { claude: null, codex: null, opencode: null }, computer, cloud, t);
     return { text: coordinatorUsageText(usage, t), json: usage };

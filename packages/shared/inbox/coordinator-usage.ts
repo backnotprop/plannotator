@@ -3,7 +3,7 @@
  * account's plan usage as the Inbox last read it for the Accounts page. Pure: it is given the readers' kept answers and starts no read. An
  * account's address is never passed on, only its name here.
  */
-import type { InboxAccount, InboxAccountsRead, InboxCodexAccount, InboxOpenCodeUsage } from "@plannotator/core/inbox-types";
+import type { InboxAccount, InboxAccountsRead, InboxAgent, InboxCodexAccount, InboxOpenCodeUsage } from "@plannotator/core/inbox-types";
 import { ageWords } from "./coordinator-view";
 
 /** A reading older than this is marked old, as the Accounts page says how old one is (accountsOverview.ts). */
@@ -54,13 +54,41 @@ export interface ComputerLoad {
   memory_free_percent: number | null;
   /** The system's own word for it, where it has one (a Mac). */
   memory_pressure: "normal" | "high" | "critical" | null;
+  /** Memory moved out to disk. A Mac low on memory swaps until it reads as free again, so this is said beside it. */
+  swap_used_gb: number | null;
   /** The last minute's load, against the cores there are. */
   processor: { load: number; cores: number } | null;
 }
 
+/** The agents running on this computer, as this Inbox knows them. */
+export interface ComputerAgents {
+  open: number;
+  /** A turn runs. */
+  working: number;
+  /** A thread of theirs waits on the person; whether a turn runs too is not known. */
+  waiting: number;
+  /** Their app says nothing about turns (Codex, T3 Code, …): they may be busy. */
+  not_known: number;
+}
+
+/** Counts the agents whose process runs here: not an ended one, a launch that stopped or failed, or one in the cloud. */
+export function computerAgents(agents: readonly InboxAgent[]): ComputerAgents {
+  const out: ComputerAgents = { open: 0, working: 0, waiting: 0, not_known: 0 };
+  for (const a of agents) {
+    const run = a.launch?.run;
+    const gone = run === "stopped" || run === "missing" || run === "clone_failed" || run === "clone_cancelled" || (run === "failed" && !a.launch?.turn_error);
+    if (!a.live || a.state === "ended" || gone || a.moved || a.session.startsWith("cloud.")) continue;
+    out.open++;
+    if (a.state === "working" || run === "working" || run === "starting") out.working++;
+    else if (a.turns_unknown) out.not_known++;
+    else if (a.state === "waiting") out.waiting++;
+  }
+  return out;
+}
+
 export interface CoordinatorUsage {
-  /** Null: not read. `agents`: open in this Inbox on this computer, and those with a turn running. */
-  computer: (ComputerLoad & { agents: { open: number; working: number } }) | null;
+  /** Null: not read. */
+  computer: (ComputerLoad & { agents: ComputerAgents }) | null;
   /** One line per linked cloud account, in its own words: what room it has. Empty: none is linked. */
   cloud: string[];
   accounts: CoordinatorUsageAccount[];
@@ -81,6 +109,9 @@ function limit(pct: number, resetsAt: string | null, now: number): CoordinatorUs
 
 /** A personal Claude organization is named after its address ("a@b.c's Organization"): such a name is not shown. */
 const accountName = (a: InboxAccount) => [a.alias, a.organizationName].find((name) => name && !name.includes("@")) ?? `Account ${a.number}`;
+
+/** Two accounts of one name are told apart by their number. */
+const toldApart = (accounts: readonly InboxAccount[], a: InboxAccount) => (accounts.filter((b) => accountName(b) === accountName(a)).length > 1 ? `${accountName(a)} #${a.number}` : accountName(a));
 
 /** Why a Claude account has no figures to trust, or null when it has: an expired login's kept figures are not room. */
 function noClaudeFigures(a: InboxAccount): string | null {
@@ -114,7 +145,7 @@ export function coordinatorUsage(reads: CoordinatorUsageReads, computer: Coordin
   else {
     for (const a of claude.read.accounts) {
       const at = a.usageAgeSeconds === null ? (a.usage ? claude.at : null) : claude.at - a.usageAgeSeconds * 1000;
-      const row = { ...base("claude-code", accountName(a), at), plan: a.plan ?? null, in_use: a.active, no_figures: noClaudeFigures(a) };
+      const row = { ...base("claude-code", toldApart(claude.read.accounts, a), at), plan: a.plan ?? null, in_use: a.active, no_figures: noClaudeFigures(a) };
       if (a.usage && row.no_figures === null) {
         row.five_hour = a.usage.fiveHour && limit(a.usage.fiveHour.pct, a.usage.fiveHour.resetsAt, now);
         row.week = a.usage.sevenDay && limit(a.usage.sevenDay.pct, a.usage.sevenDay.resetsAt, now);
@@ -167,9 +198,11 @@ export function coordinatorUsage(reads: CoordinatorUsageReads, computer: Coordin
   return { computer, cloud, accounts, not_read };
 }
 
-function computerText({ memory_free_percent: free, memory_pressure: pressure, processor, agents }: NonNullable<CoordinatorUsage["computer"]>): string {
+function computerText({ memory_free_percent: free, memory_pressure: pressure, swap_used_gb: swap, processor, agents }: NonNullable<CoordinatorUsage["computer"]>): string {
   const memory = free === null && pressure === null ? "memory not read" : [free !== null && `memory ${free}% free`, pressure && `${free === null ? "memory " : ""}pressure ${pressure}`].filter(Boolean).join(", ");
-  return ["This computer", memory, processor && `processor load ${processor.load} on ${processor.cores} cores`, `${agents.open} agent${agents.open === 1 ? "" : "s"} open, ${agents.working} working`].filter(Boolean).join(" · ");
+  const doing = [`${agents.working} working`, agents.waiting > 0 && `${agents.waiting} waiting on the person`, agents.not_known > 0 && `${agents.not_known} may be working (their app does not say)`].filter(Boolean).join(", ");
+  const open = `${agents.open} agent${agents.open === 1 ? "" : "s"} open${agents.open > 0 ? `: ${doing}` : ""}`;
+  return ["This computer", memory, swap !== null && swap > 0 && `swap ${swap} GB used`, processor ? `processor load ${processor.load} on ${processor.cores} cores` : "processor load not read", open].filter(Boolean).join(" · ");
 }
 
 /** The lines the command prints: this computer, the cloud accounts, one per plan account, then the kinds not read. */

@@ -19,10 +19,23 @@ export function macMemoryOf(stdout: string): Pick<ComputerLoad, "memory_free_per
   };
 }
 
+const gigabytes = (megabytes: number) => Math.round((megabytes / 1024) * 10) / 10;
+const kb = (meminfo: string, name: string) => Number(new RegExp(`^${name}:\\s+(\\d+) kB`, "m").exec(meminfo)?.[1] ?? Number.NaN);
+
 export function linuxMemoryFreeOf(meminfo: string): number | null {
-  const kb = (name: string) => Number(new RegExp(`^${name}:\\s+(\\d+) kB`, "m").exec(meminfo)?.[1] ?? Number.NaN);
-  const percent = Math.round((kb("MemAvailable") / kb("MemTotal")) * 100);
+  const percent = Math.round((kb(meminfo, "MemAvailable") / kb(meminfo, "MemTotal")) * 100);
   return Number.isFinite(percent) ? percent : null;
+}
+
+/** `vm.swapusage`'s used megabytes, as gigabytes: "total = 20480.00M  used = 19709.44M  free = …". */
+export function macSwapOf(line: string | undefined): number | null {
+  const used = /used = ([\d.]+)M/.exec(line ?? "")?.[1];
+  return used === undefined ? null : gigabytes(Number(used));
+}
+
+export function linuxSwapOf(meminfo: string): number | null {
+  const used = (kb(meminfo, "SwapTotal") - kb(meminfo, "SwapFree")) / 1024;
+  return Number.isFinite(used) ? gigabytes(used) : null;
 }
 
 export async function readComputerLoad(): Promise<ComputerLoad> {
@@ -31,10 +44,13 @@ export async function readComputerLoad(): Promise<ComputerLoad> {
   const processor = process.platform === "win32" || cores === 0 ? null : { load: Math.round(loadavg()[0]! * 10) / 10, cores };
   if (process.platform === "darwin") {
     const stdout = await new Promise<string>((resolve) =>
-      execFile("/usr/sbin/sysctl", ["-n", "kern.memorystatus_level", "kern.memorystatus_vm_pressure_level"], { timeout: SYSCTL_MS, windowsHide: true }, (error, out) => resolve(error ? "" : String(out))),
+      execFile("/usr/sbin/sysctl", ["-n", "kern.memorystatus_level", "kern.memorystatus_vm_pressure_level", "vm.swapusage"], { timeout: SYSCTL_MS, windowsHide: true }, (error, out) => resolve(error ? "" : String(out))),
     );
-    return { ...macMemoryOf(stdout), processor };
+    return { ...macMemoryOf(stdout), swap_used_gb: macSwapOf(stdout.split("\n")[2]), processor };
   }
-  if (process.platform === "linux") return { memory_free_percent: linuxMemoryFreeOf(await readFile("/proc/meminfo", "utf8").catch(() => "")), memory_pressure: null, processor };
-  return { memory_free_percent: Math.round((freemem() / totalmem()) * 100), memory_pressure: null, processor };
+  if (process.platform === "linux") {
+    const meminfo = await readFile("/proc/meminfo", "utf8").catch(() => "");
+    return { memory_free_percent: linuxMemoryFreeOf(meminfo), memory_pressure: null, swap_used_gb: linuxSwapOf(meminfo), processor };
+  }
+  return { memory_free_percent: Math.round((freemem() / totalmem()) * 100), memory_pressure: null, swap_used_gb: null, processor };
 }

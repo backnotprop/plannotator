@@ -4,8 +4,8 @@
  * runs on not told from the others; an address passed on.
  */
 import { describe, expect, test } from "bun:test";
-import type { InboxAccount } from "@plannotator/core/inbox-types";
-import { coordinatorUsage, coordinatorUsageText, type CoordinatorUsageReads } from "./coordinator-usage";
+import type { InboxAccount, InboxAgent } from "@plannotator/core/inbox-types";
+import { computerAgents, coordinatorUsage, coordinatorUsageText, type CoordinatorUsageReads } from "./coordinator-usage";
 
 const NOW = Date.parse("2026-12-14T12:00:00Z");
 const MIN = 60_000;
@@ -51,8 +51,32 @@ describe("coordinator usage", () => {
 
   test("this computer first; what could not be read is said, never 0", () => {
     const line = (computer: Parameters<typeof coordinatorUsage>[1]) => coordinatorUsageText(coordinatorUsage(none, computer, [], NOW), NOW).split("\n")[0];
-    expect(line({ memory_free_percent: 8, memory_pressure: "critical", processor: { load: 31.2, cores: 18 }, agents: { open: 16, working: 9 } })).toBe("This computer · memory 8% free, pressure critical · processor load 31.2 on 18 cores · 16 agents open, 9 working");
-    expect(line({ memory_free_percent: null, memory_pressure: null, processor: null, agents: { open: 1, working: 1 } })).toBe("This computer · memory not read · 1 agent open, 1 working");
+    expect(line({ memory_free_percent: 8, memory_pressure: "critical", swap_used_gb: 19.2, processor: { load: 31.2, cores: 18 }, agents: { open: 16, working: 9, waiting: 2, not_known: 3 } })).toBe("This computer · memory 8% free, pressure critical · swap 19.2 GB used · processor load 31.2 on 18 cores · 16 agents open: 9 working, 2 waiting on the person, 3 may be working (their app does not say)");
+    expect(line({ memory_free_percent: null, memory_pressure: null, swap_used_gb: null, processor: null, agents: { open: 1, working: 1, waiting: 0, not_known: 0 } })).toBe("This computer · memory not read · processor load not read · 1 agent open: 1 working");
+  });
+
+  test("agents here: a stopped launch and a cloud agent are not open; one whose app says nothing of its turns may be working", () => {
+    const agent = (over: object) => ({ session: "ses_a", state: "idle", live: true, waiting: 0, ...over }) as unknown as InboxAgent;
+    const launch = (run: string | null, more: object = {}) => ({ id: "lch_1", thread_id: "msg_1", run, ...more });
+    expect(
+      computerAgents([
+        agent({ state: "working" }),
+        agent({ state: "waiting" }),
+        agent({ state: "waiting", launch: launch("working") }),
+        agent({ turns_unknown: true }),
+        agent({}),
+        agent({ launch: launch("failed", { turn_error: true }) }),
+        agent({ launch: launch("stopped") }),
+        agent({ launch: launch("failed") }),
+        agent({ session: "cloud.3f9a1c2b7d4e", state: "working" }),
+        agent({ state: "ended", live: false }),
+      ]),
+    ).toEqual({ open: 6, working: 2, waiting: 1, not_known: 1 });
+  });
+
+  test("two accounts of one name are told apart", () => {
+    const rows = read(claude(account({ alias: null, organizationName: "Acme" }), account({ number: 2, alias: null, organizationName: "Acme" }))).accounts;
+    expect(rows.map((a) => a.account)).toEqual(["Acme #1", "Acme #2"]);
   });
 
   test("an expired login's kept figures are not shown as room; a login that can't be read is not 'not read yet'", () => {
