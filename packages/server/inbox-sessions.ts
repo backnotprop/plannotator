@@ -230,6 +230,8 @@ interface SeenSession {
   tookId?: string;
   /** When it took that item: this entry outlives a restart of the session's process, whose turns came later. */
   tookAt?: number;
+  /** Claude's current or just-ended turn began with this delivery. Cleared on a turn begun elsewhere. */
+  turnItem?: string;
   /** The last time it was seen idle (busy false); null when never. Decides whether an automatic mark went into a turn. */
   idleAt?: number | null;
   /**
@@ -622,7 +624,10 @@ export function createInboxLiveSessions(options: {
     const said = finiteMs(body.idle_since);
     if (body.busy) {
       entry.busySaid = said === null ? undefined : { idleSince: said, at };
-      if (entry.busy !== true) entry.busySince = at;
+      if (entry.busy !== true) {
+        entry.busySince = at;
+        entry.turnItem = entry.tookAt !== undefined && entry.tookAt >= (entry.lastIdleSince ?? 0) ? entry.tookId : undefined;
+      }
       setDeliveryFlags(entry, true, entry.sendNow);
       entry.idleSince = null;
     } else {
@@ -846,6 +851,7 @@ export function createInboxLiveSessions(options: {
     const entry = sessions.get(session);
     if (!entry) return;
     entry.taken = (entry.taken ?? 0) + 1;
+    if (entry.busy !== true) entry.turnItem = id;
     entry.tookId = id;
     entry.tookAt = now();
   };
@@ -1616,10 +1622,10 @@ export function createInboxLiveSessions(options: {
   };
 
   /** A live session's turn state (a launched thread's run line); null when it is not live. */
-  const runStateOf = (session: string): { busy: boolean | null; busySince: number | null; polls: number; idleSince: number | null; taken: number; tookId: string | null; tookAt: number | null } | null => {
+  const runStateOf = (session: string): { busy: boolean | null; busySince: number | null; polls: number; idleSince: number | null; taken: number; tookId: string | null; tookAt: number | null; turnItem?: string } | null => {
     const entry = sessions.get(session);
     return entry && isLive(entry)
-      ? { busy: busyOf(entry), busySince: entry.busy === true ? (entry.busySince ?? null) : null, polls: entry.polls ?? 0, idleSince: entry.busy === false ? entry.idleSince : null, taken: entry.taken ?? 0, tookId: entry.tookId ?? null, tookAt: entry.tookAt ?? null }
+      ? { busy: busyOf(entry), busySince: entry.busy === true ? (entry.busySince ?? null) : null, polls: entry.polls ?? 0, idleSince: entry.busy === false ? entry.idleSince : null, taken: entry.taken ?? 0, tookId: entry.tookId ?? null, tookAt: entry.tookAt ?? null, ...(entry.turnItem ? { turnItem: entry.turnItem } : {}) }
       : null;
   };
 
