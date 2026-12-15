@@ -237,14 +237,15 @@ describe("Composio HTTPS client safety, pagination, caps, and shape validation",
     expect(COMPOSIO_DEFAULT_POLL_SECONDS).toBe(600);
     expect(COMPOSIO_MIN_POLL_SECONDS).toBe(60);
 
-    // Catalog: filters out 0-trigger apps, sorts polished first, marks connected, drops javascript: logos.
+    // Catalog: keeps apps with no triggers (a watch checks them on a schedule), connected first, drops javascript: logos.
     const toolkitsRes = await client.listToolkits();
     expect(toolkitsRes.ok).toBe(true);
-    expect(toolkitsRes.data?.map((t) => t.slug)).toEqual(["slack", "stripe"]);
+    expect(toolkitsRes.data?.map((t) => t.slug)).toEqual(["slack", "no_triggers_app", "stripe"]);
     expect(toolkitsRes.data?.[0]?.polished).toBe(true);
     expect(toolkitsRes.data?.[0]?.connected).toBe(true);
     expect(toolkitsRes.data?.[0]?.logo).toBeUndefined();
-    expect(toolkitsRes.data?.[1]?.logo).toBe("https://cdn.composio.dev/stripe.png");
+    expect(toolkitsRes.data?.[1]?.triggers_count).toBe(0);
+    expect(toolkitsRes.data?.[2]?.logo).toBe("https://cdn.composio.dev/stripe.png");
     expect(calls.every((c) => c.redirect === "manual" && c.key === "ak_test_composio_key")).toBe(true);
 
     // Connect Link auto-creates managed auth config when none exists.

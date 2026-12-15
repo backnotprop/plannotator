@@ -25,6 +25,8 @@ test.skipIf(!hasDom)('only the cards remain: the open ones in thread order, the 
   expect(view(el)!.textContent).not.toContain(PROSE);
   expect(view(el)!.textContent).not.toContain('keep going with the formula');
   expect(viewKeys(el)).toEqual([KEYS1[0], KEY3]);
+  // No chevron before its words.
+  expect(view(el)!.querySelector('[data-qo-done-fold] button > span')!.firstChild!.nodeType).toBe(Node.TEXT_NODE);
   await press(view(el)!.querySelector('[data-qo-done-fold] button'));
   expect(viewKeys(el)).toEqual([KEYS1[0], KEY3, KEYS1[1]]);
   // The thread's header and foot stay.

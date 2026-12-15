@@ -147,6 +147,47 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-wire-models.ts"
     },
+    "ArtifactActionGesture": {
+      "type": "string",
+      "enum": [
+        "change",
+        "click",
+        "key",
+        "submit"
+      ],
+      "x-open": true,
+      "x-source": "packages/core/artifact-action.ts"
+    },
+    "ArtifactJson": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArtifactJson"
+          }
+        },
+        {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {
+            "$ref": "#/$defs/ArtifactJson"
+          }
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "x-source": "packages/core/artifact-action.ts"
+    },
     "DoorAckAnswer": {
       "type": "object",
       "properties": {
@@ -620,6 +661,10 @@
           "const": true
         },
         "confirm_full": {
+          "type": "boolean",
+          "const": true
+        },
+        "skip_now": {
           "type": "boolean",
           "const": true
         },
@@ -2073,8 +2118,36 @@
         "context": {
           "type": "number"
         },
+        "runs_on": {
+          "$ref": "#/$defs/InboxRunsOn"
+        },
         "place": {
           "$ref": "#/$defs/InboxAgentPlace"
+        },
+        "runs_in": {
+          "$ref": "#/$defs/InboxRunsIn"
+        },
+        "boat": {
+          "type": "object",
+          "properties": {
+            "machine": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "machine"
+          ],
+          "additionalProperties": true
+        },
+        "moved": {
+          "$ref": "#/$defs/InboxAgentMoved"
         },
         "rex_status": {
           "type": "object",
@@ -2197,6 +2270,147 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxAgentMove": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "session": {
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "to": {
+          "type": "string",
+          "enum": [
+            "back",
+            "boat"
+          ],
+          "x-open": true
+        },
+        "computer": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "after": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "uncommitted": {
+          "type": "number"
+        },
+        "commits": {
+          "type": "number"
+        },
+        "aside": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "host",
+        "session",
+        "to",
+        "at",
+        "after",
+        "branch",
+        "uncommitted"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-cloud-accounts.ts"
+    },
+    "InboxAgentMoved": {
+      "type": "object",
+      "properties": {
+        "to": {
+          "type": "string",
+          "const": "boat"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "back",
+            "failed",
+            "moving",
+            "there"
+          ],
+          "x-open": true
+        },
+        "thread_id": {
+          "type": "string"
+        },
+        "home": {
+          "type": "string"
+        },
+        "branch": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "uncommitted": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "to",
+        "state",
+        "thread_id",
+        "home",
+        "branch",
+        "uncommitted",
+        "error"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-cloud-accounts.ts"
+    },
     "InboxAgentPlace": {
       "type": "object",
       "properties": {
@@ -2254,6 +2468,40 @@
         "status_marks": {
           "type": "boolean",
           "const": true
+        },
+        "boat": {
+          "type": "boolean",
+          "const": true
+        },
+        "past_cap": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InboxAgent"
+          }
+        },
+        "boats": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "places": {
+          "type": "object",
+          "properties": {
+            "conductor-app": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "conductor": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": true
         }
       },
       "required": [
@@ -2743,6 +2991,22 @@
             },
             "machine_name": {
               "type": "string"
+            },
+            "subagent": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "additionalProperties": true
             }
           },
           "required": [
@@ -2770,6 +3034,7 @@
           "enum": [
             "chatgpt-dot",
             "claude-routine",
+            "devin",
             "grok-bot",
             "hermes",
             "muse",
@@ -2894,6 +3159,10 @@
     "InboxComposeSession": {
       "type": "object",
       "properties": {
+        "coordinator_started": {
+          "type": "boolean",
+          "const": true
+        },
         "session": {
           "type": "string"
         },
@@ -3024,6 +3293,9 @@
         },
         "into_turn": {
           "type": "boolean"
+        },
+        "together": {
+          "type": "number"
         }
       },
       "required": [
@@ -3801,6 +4073,29 @@
             }
           ]
         },
+        "as": {
+          "type": "object",
+          "properties": {
+            "host": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "session": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "host",
+            "session"
+          ],
+          "additionalProperties": true
+        },
         "label": {
           "anyOf": [
             {
@@ -4025,6 +4320,7 @@
         "antigravity",
         "claude-code",
         "codex",
+        "conductor",
         "mistral-vibe",
         "muse",
         "oh-my-pi",
@@ -4206,6 +4502,12 @@
         "folder": {
           "type": "string"
         },
+        "also_folders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "scratch": {
           "type": "boolean"
         },
@@ -4282,6 +4584,10 @@
         },
         "t3": {
           "$ref": "#/$defs/InboxLaunchT3"
+        },
+        "boat": {
+          "type": "boolean",
+          "const": true
         },
         "orca": {
           "$ref": "#/$defs/InboxLaunchOrca"
@@ -4371,6 +4677,7 @@
         "archived",
         "done",
         "holding",
+        "landed",
         "new",
         "priority",
         "quiet",
@@ -4709,6 +5016,9 @@
             }
           ]
         },
+        "waiting_on": {
+          "$ref": "#/$defs/InboxWaitingOn"
+        },
         "scheduled_running": {
           "type": "boolean",
           "const": true
@@ -4916,6 +5226,10 @@
         },
         "event_count": {
           "type": "integer"
+        },
+        "landed": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [
@@ -5119,6 +5433,19 @@
             }
           ]
         },
+        "moves": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/InboxAgentMove"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "idempotency_key": {
           "anyOf": [
             {
@@ -5228,9 +5555,12 @@
             "kind": {
               "type": "string",
               "enum": [
+                "answer",
                 "assistant",
+                "plan",
                 "send",
                 "start",
+                "switch",
                 "tell",
                 "watch"
               ],
@@ -5244,6 +5574,10 @@
             "kind"
           ],
           "additionalProperties": true
+        },
+        "coordinator_guest": {
+          "type": "boolean",
+          "const": true
         },
         "routed_by": {
           "type": "object",
@@ -5481,6 +5815,10 @@
           ]
         },
         "turn_error": {
+          "type": "boolean",
+          "const": true
+        },
+        "machine_note": {
           "type": "boolean",
           "const": true
         },
@@ -5980,6 +6318,86 @@
         },
         "skill_reaction": {
           "$ref": "#/$defs/InboxSkillReaction"
+        },
+        "page_actions": {
+          "type": "object",
+          "properties": {
+            "actions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "v": {
+                    "type": "number",
+                    "const": 1
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "action": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "$ref": "#/$defs/ArtifactJson"
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "properties": {},
+                        "additionalProperties": {
+                          "$ref": "#/$defs/ArtifactJson"
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "gesture": {
+                    "$ref": "#/$defs/ArtifactActionGesture"
+                  },
+                  "at": {
+                    "type": "string"
+                  },
+                  "block": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "v",
+                  "id",
+                  "action",
+                  "label",
+                  "gesture",
+                  "at"
+                ],
+                "additionalProperties": true
+              }
+            },
+            "settled_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "actions"
+          ],
+          "additionalProperties": true
         },
         "nudge": {
           "$ref": "#/$defs/InboxGridNudge"
@@ -7764,6 +8182,23 @@
             }
           ]
         },
+        "last_output_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "silent": {
+          "type": "boolean",
+          "const": true
+        },
+        "silent_since": {
+          "type": "string"
+        },
         "made_folder": {
           "type": "string"
         },
@@ -8037,6 +8472,54 @@
         "working"
       ],
       "x-open": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxRunsIn": {
+      "type": "object",
+      "properties": {
+        "in": {
+          "type": "string",
+          "enum": [
+            "background",
+            "cloud",
+            "conductor",
+            "herdr",
+            "orca",
+            "rex",
+            "t3",
+            "terminal"
+          ],
+          "x-open": true
+        },
+        "app": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "in"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxRunsOn": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "signed_in": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "provider",
+        "name",
+        "signed_in"
+      ],
+      "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
     "InboxScheduledChange": {
@@ -8411,6 +8894,9 @@
     "InboxSuperReaderBy": {
       "type": "object",
       "properties": {
+        "session": {
+          "type": "string"
+        },
         "agent": {
           "type": "string"
         },
@@ -9300,6 +9786,27 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxWaitingOn": {
+      "type": "object",
+      "properties": {
+        "what": {
+          "type": "string"
+        },
+        "since": {
+          "type": "string"
+        },
+        "more": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "what",
+        "since",
+        "more"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
     "LinkThroughPairView": {
       "type": "object",
       "properties": {
@@ -9568,6 +10075,12 @@
             "$ref": "#/$defs/InboxListRow"
           }
         },
+        "coordinator_rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InboxListRow"
+          }
+        },
         "pins": {
           "type": "array",
           "items": {
@@ -9596,6 +10109,37 @@
           "items": {
             "$ref": "#/$defs/InboxAgentsGroup"
           }
+        },
+        "agents_more": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {
+            "$ref": "#/$defs/InboxAgent"
+          }
+        },
+        "boats": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "places": {
+          "type": "object",
+          "properties": {
+            "conductor-app": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "conductor": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": true
         },
         "tags": {
           "type": "array",
@@ -10196,6 +10740,12 @@
         },
         "sourceLine": {
           "type": "number"
+        },
+        "images": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QuestionAnswerFile"
+          }
         }
       },
       "required": [
@@ -10204,6 +10754,30 @@
         "kind",
         "prompt",
         "selected"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/question-block.ts"
+    },
+    "QuestionAnswerFile": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "file"
+          ],
+          "x-open": true
+        }
+      },
+      "required": [
+        "path",
+        "name"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/question-block.ts"

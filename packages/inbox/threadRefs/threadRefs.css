@@ -21,10 +21,9 @@
 .pn-inbox .ib-body a.ib-tref .ib-tref-st[data-k="new"]::after { content: "\2022"; font-size: 15px; }
 .pn-inbox .ib-body a.ib-tref .ib-tref-st :is(svg, .ib-tref-ring) { display: inline-block; margin-right: 3px; vertical-align: -1.5px; }
 .pn-inbox .ib-body a.ib-tref .ib-tref-st .ib-tref-ring { width: 8px; height: 8px; }
-/* Archived, looked up, not found: the same chip in grey, as the composer greys an archived mention. */
-.pn-inbox .ib-body a.ib-tref:is([data-tref-state="archived"], [data-tref-state="missing"], [data-tref-state="looking"]) { color: var(--muted-foreground); background: color-mix(in oklch, var(--foreground) 7%, transparent); }
-.pn-inbox .ib-body a.ib-tref:is([data-tref-state="archived"], [data-tref-state="missing"], [data-tref-state="looking"]):hover { background: color-mix(in oklch, var(--foreground) 11%, transparent); }
-.pn-inbox .ib-body a.ib-tref[data-tref-state="missing"] { text-decoration-line: line-through; text-decoration-color: color-mix(in oklch, currentColor 55%, transparent); }
+/* Archived or outside the list: the same chip in grey, as the composer greys an archived mention. */
+.pn-inbox .ib-body a.ib-tref:is([data-tref-state="archived"], [data-tref-state="unlisted"], [data-tref-state="looking"]) { color: var(--muted-foreground); background: color-mix(in oklch, var(--foreground) 7%, transparent); }
+.pn-inbox .ib-body a.ib-tref:is([data-tref-state="archived"], [data-tref-state="unlisted"], [data-tref-state="looking"]):hover { background: color-mix(in oklch, var(--foreground) 11%, transparent); }
 
 /* The state marks, shared by chip and card. */
 .pn-inbox .ib-tref-ring { flex: none; display: inline-block; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid color-mix(in oklch, currentColor 30%, transparent); border-top-color: currentColor; animation: ib-tref-turn 1.4s linear infinite; }
@@ -51,8 +50,8 @@
 .ib-tref-cstate[data-k="working"] { color: var(--primary); }
 .ib-tref-cl2 { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ib-fs-12, 12px); line-height: 1.35; color: var(--muted-foreground); }
 .ib-tref-cgo { flex: none; display: inline-flex; color: color-mix(in oklch, var(--muted-foreground) 70%, transparent); }
-/* Archived, looked up, not found: the card steps back. */
-.pn-inbox a.ib-tref-card:is([data-tref-state="archived"], [data-tref-state="missing"], [data-tref-state="looking"]) .ib-tref-cmark { color: var(--muted-foreground); background: color-mix(in oklch, var(--foreground) 7%, transparent); }
-.pn-inbox a.ib-tref-card:is([data-tref-state="archived"], [data-tref-state="missing"]) .ib-tref-cname { color: var(--muted-foreground); }
+/* Archived or outside the list: the card steps back. */
+.pn-inbox a.ib-tref-card:is([data-tref-state="archived"], [data-tref-state="unlisted"], [data-tref-state="looking"]) .ib-tref-cmark { color: var(--muted-foreground); background: color-mix(in oklch, var(--foreground) 7%, transparent); }
+.pn-inbox a.ib-tref-card:is([data-tref-state="archived"], [data-tref-state="unlisted"]) .ib-tref-cname { color: var(--muted-foreground); }
 /* At every width the state shares the name's line (the name gives way, with an ellipsis), so a card is the same two
    lines tall whether its state has arrived or not, and never moves the words under it. */

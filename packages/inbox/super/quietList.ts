@@ -16,10 +16,15 @@ export function curatedShown(supers: readonly string[] | undefined, records: rea
   return record?.reach === 'needs_me' ? record : null;
 }
 
-/** Its threads as one band, "Brought to you", in the order the groups drew them; the Snoozed band stays as it is. */
+/**
+ * Its threads in the order the groups drew them: "Brought to you" (the agent or the person brought them), then
+ * "Landed as they are" (they came while no agent could read them); the Snoozed band stays.
+ */
 export function broughtSections(sections: readonly InboxListSection[]): InboxListSection[] {
   const threads = sections.filter((s) => s.id !== 'snoozed').flatMap((s) => s.threads);
-  return [{ id: 'new', label: W.broughtBand, threads }, ...sections.filter((s) => s.id === 'snoozed')];
+  const brought: InboxListSection = { id: 'new', label: W.broughtBand, threads: threads.filter((t) => !t.super?.landed) };
+  const landed: InboxListSection = { id: 'landed', label: W.landedBand, threads: threads.filter((t) => t.super?.landed) };
+  return [...(landed.threads.length > 0 ? [brought, landed].filter((s) => s.threads.length > 0) : [brought]), ...sections.filter((s) => s.id === 'snoozed')];
 }
 
 /** The quiet entry open in the pane (not a thread: no route), with the super thread it is in and its agent's name. */

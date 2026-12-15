@@ -146,7 +146,7 @@ describe(':has() invalidation', () => {
   test("none of the Inbox's other sheets has one (they load with it, in the same page)", () => {
     // The plan card's sheet lives in ui but loads in the Inbox.
     const files = [...[...new Bun.Glob('**/*.css').scanSync(import.meta.dir)].filter((f) => !f.includes('node_modules') && f !== 'inbox.css'), join('..', 'ui', 'components', 'plan-card', 'planCard.css')];
-    expect(files).toContain(join('plans', 'planHeader.css'));
+    expect(files).toContain(join('prs', 'prs.css'));
     const found = files.flatMap((f) => subtreeHasSelectors(readFileSync(join(import.meta.dir, f), 'utf8')).map((s) => `${f}: ${s}`));
     expect(found).toEqual([]);
   });

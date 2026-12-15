@@ -53,7 +53,7 @@ import { isLongPaste } from './pastedText';
 import { useComposeSessions, type ComposeSessionsLoader } from './useComposeSessions';
 import { useMachineLaunches } from './useMachineLaunches';
 import { heldStartOf, useHeldReads, useHeldStarts } from './heldStart';
-import { EndedNote, EndedTo, HeldStartNote, NoAgentNote } from './ComposeNotes';
+import { EndedNote, EndedTo, HeldStartNote, NoAgentNote, StartNotes } from './ComposeNotes';
 import { linkedToMachines } from './linkedToMachines';
 import { useLinkedTarget } from './useLinkedTarget';
 import type { ComposeHeld, ComposeJoined, ComposeSent } from './composeResults';
@@ -70,7 +70,7 @@ import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import { INBOX_MESSAGE_SKILL_AUDIENCE, INBOX_REPLY_SKILL_AUDIENCE, inboxSkillsBlock, withSkillsBlock } from '../skills';
 import { THREAD_NAME_TAKEN, threadNameHolder, type ThreadNameHolder } from './threadNameHolder';
 import { BoardChip } from './BoardChip';
-import { NEW_COORDINATOR, useCoordinatorCompose } from '../coordinator/coordinatorCompose';
+import { NEW_COORDINATOR, useCoordinatorCompose } from '../coordinator/coordinatorCompose'; import { folderOfTick } from '../coordinator/coordinatorTicks';
 import { ThreadPill } from './ThreadPill';
 import { useSwarmPicks } from '../swarm/useSwarmPicks';
 import { useSwarmSwitch } from '../swarm/swarmOn';
@@ -357,7 +357,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     const machine = startPick?.machine ?? targetOn;
     await Promise.all([loadHere(), machine ? there.readOne(machine) : null]);
   };
-  const voice = useVoiceSession();
+  const voice = useVoiceSession(true, undefined, undefined, 'compose');
   const onlyProjects = pulls?.projects ?? (linkOnly && linkOnly.projects.length > 0 ? linkOnly.projects : null);
   // A link's PR in no project: nowhere is wrong, and a new scratch folder is the default where launching can.
   const linkScratch = !!linkOnly && linkOnly.projects.length === 0;
@@ -463,6 +463,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const startUnplugged = start && !start.project.exists ? unpluggedDrive(start.project.root, blockOf(start.machine ?? null)?.drives) : null;
   const startAsleep = !!startMachine && startMachine.state === 'offline';
   const [folderMenu, setFolderMenu] = useState(!!request.clone);
+  const coMenu = start && launch ? co.menu(start, launch.projects, (p) => setStartPick({ agent: start.agent, projectId: p.id, machine: null, ...(folderOfTick(p) ? { folder: { path: p.root, name: p.name } } : {}) })) : null;
   const startAgent = start ? blockOf(start.machine)?.agents.find((a) => a.agent === start.agent) : undefined;
   const launchChoice = useLaunchChoice(start ? `${start.machine ?? ''}:${start.agent}` : null, startAgent?.choices, phone, { defaultFor: trustPick?.projectId ?? null, say });
   // Where the new session starts, beside Send (approval "new-message-starts-in"): that computer's setting, or this message's pick.
@@ -857,7 +858,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
                 // The press is the consent, to what it was offered: the server refuses a folder that changed since.
                 ...(trust ? { trust: { folder: trust.folder, facts: trustFacts } } : {}),
                 ...launchChoice.send,
-                ...startsIn.send,
+                ...startsIn.send, ...co.launch,
               },
             }
           : { host: target!.host, session: target!.session },
@@ -892,7 +893,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
           }
         : { session: target!.session, host: target!.host, projectName: targetMachineName ? `${target!.project.name} · ${targetMachineName}` : target!.project.name };
       if (box) forgetUnsentReview();
-      const sent: ComposeSent = { threadId: result.thread_id, session: sentTo.session, host: sentTo.host, ...(!start && target?.runtime ? { runtime: target.runtime } : {}), projectName: machine ? sentTo.projectName : (result.project?.name ?? sentTo.projectName), draftId: draft?.id ?? null, cardId: card?.id ?? null, pullKeys: pulls?.keys ?? null, pullAsk: boxPull ? reviewBoxPullAsk(box?.ask, body).kind : pulls ? pullLaunchAsk(body, pulls.ask_line) : null, ...(start ? { launched: true } : {}), ...(machine ? { machine } : {}), ...(co.on ? { coordinator: true as const } : {}) };
+      const sent: ComposeSent = { threadId: result.thread_id, session: sentTo.session, host: sentTo.host, ...(!start && target?.runtime ? { runtime: target.runtime } : {}), projectName: machine ? sentTo.projectName : (result.project?.name ?? sentTo.projectName), draftId: draft?.id ?? null, cardId: card?.id ?? null, pullKeys: pulls?.keys ?? null, pullAsk: boxPull ? reviewBoxPullAsk(box?.ask, body).kind : pulls ? pullLaunchAsk(body, pulls.ask_line) : null, ...(start ? { launched: true } : {}), ...(machine ? { machine } : {}), ...co.sent };
       for (const tell of [props.onSent, request.onSent, co.onSent, reviewWork.comments?.onSent]) tell?.(sent); // The review page's comments, only when they went (their own work).
     } catch (cause) {
       if (cause instanceof InboxHeldError && (start?.machine || targetOn) && props.onHeld) {
@@ -1176,7 +1177,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
         data-compose-folder-machine={start.machine ?? undefined}
         data-compose-folder-new={start.create ? '' : undefined}
         data-compose-folder-clone={start.clone ? start.clone.slug : undefined}
-        aria-label={`Start in: ${start.project.name}, ${start.create ? `a new folder at ${start.folder}, made when you send` : start.clone ? `${start.folder}, cloned from ${start.clone.host}/${start.clone.slug} when you send` : tildePath(start.project.root, startHome)}${startMachineName ? `, on ${startMachineName}${startAsleep ? ', asleep' : ''}` : ''}${start.project.exists ? '' : ', not there any more'}. Change`}
+        aria-label={`Start in: ${co.label(start.project)}, ${start.create ? `a new folder at ${start.folder}, made when you send` : start.clone ? `${start.folder}, cloned from ${start.clone.host}/${start.clone.slug} when you send` : tildePath(start.project.root, startHome)}${startMachineName ? `, on ${startMachineName}${startAsleep ? ', asleep' : ''}` : ''}${start.project.exists ? '' : ', not there any more'}. Change`}
         onClick={() => {
           setPicker(false);
           setFolderMenu((open) => !open);
@@ -1186,7 +1187,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
         {start.create && <Icon name="folderPlus" size={15} />}
         {/* C13: a clone carries the git mark until the Send clones it. */}
         {start.clone && <Icon name="gitBranch" size={15} />}
-        {start.project.exists ? <bdi>{start.project.name}</bdi> : <s>{start.project.name}</s>}
+        {start.project.exists ? <bdi>{co.label(start.project)}</bdi> : <s>{start.project.name}</s>}
         {/* Another machine's project names its machine, as the list's rows do ("billing-svc · Mac mini"). */}
         {startMachineName && (
           <span className="ib-cp-on" data-compose-machine={start.machine ?? undefined}>
@@ -1354,7 +1355,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const swarmOn = useSwarmSwitch();
   const swarm = useSwarmPicks({
     nameOf,
-    on: swarmOn && !transport && !box,
+    on: swarmOn && !transport && !box, held: co.on, // Coordinator ticked: no Swarm here; its picks come back unticked.
     first: target ? { session: target.session, machineKey: targetOn ?? HERE, target, machineName: targetMachineName } : null,
     starting: start ? { machineKey: start.machine ?? HERE, name: start.name, host: start.agent } : null,
     machines: toMachines,
@@ -1472,14 +1473,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
           onPutBack={(key) => files.putBack(key, textRef.current)}
         />
       </div>
-      {start && startAsleep && startMachineName && (
-        <p className="ib-cp-asleep" data-compose-note="asleep">
-          <Icon name="moon" size={15} />
-          <span>
-            {startMachineName} is asleep (since {whenTime(startMachine!.since)}). Your message waits here, and {start.name} starts on {startMachineName} when it's back. You can cancel it until then.
-          </span>
-        </p>
-      )}
+      {start && <StartNotes start={start} asleep={startAsleep && startMachineName ? { name: startMachineName, since: startMachine!.since } : null} />}
       {error && (
         // Kept, unseen, while the details say it: the button under a press that closes them must not move.
         <div className="ib-cp-error" role={errorInDetails ? undefined : 'alert'} data-compose-error={errorInDetails ? undefined : ''} data-in-details={errorInDetails ? '' : undefined}>
@@ -1537,14 +1531,6 @@ export function ComposeDialog(props: ComposeDialogProps) {
         {phone && noSkills && (
           <span className="ib-cp-hint" data-compose-hint="">
             No skills are installed
-          </span>
-        )}
-        {/* On a desktop the To line already says "Draft · saved". A phone's row drops the time, then the word; the check stays. */}
-        {draft && !dirty && phone && (
-          <span className="ib-cp-savedline" role="img" aria-label={`Saved as a draft ${whenTime(draft.updated_at)}`} data-compose-saved="">
-            <Icon name="check" size={14} />
-            <span>Saved</span>
-            <span>{whenTime(draft.updated_at)}</span>
           </span>
         )}
         {/* A phone deletes a draft from its row on the Drafts page. */}
@@ -1660,11 +1646,17 @@ export function ComposeDialog(props: ComposeDialogProps) {
             </button>
             <h2 id={titleId}>{title}</h2>
             {/* Only when nothing can be sent; a saved draft that has not changed has nothing to save, unless dictated words are on their way. */}
-            {saveOffered && (!draft || dirty || voice.busy) && (
+            {saveOffered && (!draft || dirty || voice.busy) ? (
               <button type="button" className="ib-cp-barb ib-strong" onClick={() => void keepDraft()} disabled={busy !== null || voice.busy} data-compose-save="">
                 Save draft
               </button>
-            )}
+            ) : draft && !dirty ? (
+              <span className="ib-cp-savedline" role="img" aria-label={`Saved as a draft ${whenTime(draft.updated_at)}`} data-compose-saved="">
+                <Icon name="check" size={14} />
+                <span>Saved</span>
+                <span>{whenTime(draft.updated_at)}</span>
+              </span>
+            ) : null}
           </div>
           {reviewRows}
           {toRowOf()}
@@ -1721,6 +1713,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
                   // A folder that is one of that machine's projects already is that project (its trust facts and all).
                   const machineHome = machine ? (there.reads.get(machine)?.home ?? null) : home;
                   const known = create ? undefined : blockOf(machine)?.projects.find((p) => p.exists && tildePath(p.root, machineHome) === folder);
+                  if (coMenu && !create) return coMenu.add(folder, name, known); else coMenu?.beside();
                   setStartPick(known ? { agent: start.agent, projectId: known.id, machine } : { agent: start.agent, projectId: `folder:${folder}`, machine, folder: { path: folder, name, ...(create ? { create: true } : {}) } });
                   setFolderMenu(false);
                   setError(null);
@@ -1733,7 +1726,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
               ? undefined
               : (pick) => {
                   const clone: ComposeClone = { url: pick.url, host: pick.repo.host, slug: pick.repo.slug, ...(pick.repo.branch ? { branch: pick.repo.branch } : {}) };
-                  setStartPick({ agent: start.agent, projectId: `folder:${pick.folder}`, machine: pick.machine, folder: { path: pick.folder, name: pick.name, clone } });
+                  coMenu?.beside(); setStartPick({ agent: start.agent, projectId: `folder:${pick.folder}`, machine: pick.machine, folder: { path: pick.folder, name: pick.name, clone } });
                   setFolderMenu(false);
                   setError(null);
                   const on = pick.machine ? (machineGroups.groups.find((g) => g.machine === pick.machine)?.name ?? null) : null;
@@ -1745,16 +1738,14 @@ export function ComposeDialog(props: ComposeDialogProps) {
           cloneInto={model?.launch?.clone?.into ? tildePath(model.launch.clone.into, home) : null}
           initialQuery={start.clone?.url ?? ''}
           clonePicked={start.clone && start.folder ? { folder: start.folder, machine: start.machine } : null}
-          folderPicked={start.folder ? { folder: start.folder, machine: start.machine } : null}
-          kept={keptPaths.current}
+          folderPicked={start.folder ? { folder: start.folder, machine: start.machine } : null} kept={keptPaths.current}
           onScratch={(machine) => {
-            setStartPick({ agent: start.agent, projectId: SCRATCH_PICK, machine });
+            if (coMenu?.scratch()) return; setStartPick({ agent: start.agent, projectId: SCRATCH_PICK, machine });
             setFolderMenu(false);
             setError(null);
             textRef.current?.focus();
           }}
-          home={home}
-          phone={phone}
+          home={home} phone={phone} {...(coMenu ? { ticks: coMenu.ticks, groups: null, projects: coMenu.projects } : {})}
           onPick={(project, machine) => {
             setStartPick({ agent: start.agent, projectId: project.id, machine });
             setFolderMenu(false);

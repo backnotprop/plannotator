@@ -153,13 +153,10 @@ for (const shape of ['wide', 'narrow', 'phone'] as const) {
     expect(badge(el, CAN.thread_id)!.hasAttribute('data-stuck')).toBe(false);
     expect(badge(el, STUCK.thread_id)!.textContent).toBe(wide ? 'Undelivered 12 min' : 'Undelivered 12m');
     expect(badge(el, STUCK.thread_id)!.hasAttribute('data-stuck')).toBe(true);
-    // In the count's cell: the row's name reads the full words (hidden text beside a short form).
+    // The visible badge keeps its wording. The clock names the queue and the badge contributes its age.
     const cell = badge(el, CAN.thread_id)!.closest('.ib-c')!;
-    if (wide) expect(cell.querySelector('.ib-sr')).toBeNull();
-    else {
-      expect(badge(el, CAN.thread_id)!.closest('[aria-hidden="true"]')).not.toBeNull();
-      expect(cell.querySelector('.ib-sr')!.textContent).toBe('Undelivered 3 min');
-    }
+    expect(badge(el, CAN.thread_id)!.closest('[aria-hidden="true"]')).not.toBeNull();
+    expect(cell.querySelector('.ib-sr')!.textContent).toBe('Waiting 3 minutes');
     // An older Inbox sends no wait: no badge.
     expect(badge(el, QUEUED_OLD.thread_id)).toBeNull();
   });

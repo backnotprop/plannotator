@@ -56,7 +56,7 @@ export function composeRequestOf(prefill: ComposerPrefill, lastAgent: string | n
     ? told
     : (sent: ComposeSent | { held: ComposeHeld }) => {
         told?.(sent);
-        if (!('held' in sent) && sent.coordinator) void makeSentCoordinator(sent.threadId, toast);
+        if (!('held' in sent) && sent.coordinator) void makeSentCoordinator(sent.threadId, toast, sent.coordinatorScope, sent.coordinatorLinked);
       };
   return {
     body: prefill.body,

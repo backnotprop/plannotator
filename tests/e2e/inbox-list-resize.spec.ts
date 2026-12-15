@@ -29,10 +29,10 @@ const SIDEBAR = 232;
 const LIST_MIN = 380;
 const PANE_MIN = 480;
 const WIDE_ROWS = 900;
-// The panes float on the ground (inbox.css --ib-gutter): 4px at .ib-main's top, bottom and left, none at the window's
-// right edge (the last pane runs to it), and --ib-pane-gap, 6px, between the list and the thread.
+// The panes run the window's full height (inbox.css --ib-gutter): 4px only at .ib-main's left, beside the sidebar, none at
+// the window's right edge (the last pane runs to it), and --ib-pane-gap is 0: the list and the thread sit flush.
 const GUTTER = 4;
-const GAP = 6;
+const GAP = 0;
 /** The list column's left edge: past the sidebar and one gutter. */
 const LIST_X = SIDEBAR + GUTTER;
 /** What the list and the thread pane share in a window this wide. */
@@ -269,7 +269,7 @@ test('a narrower window draws it clamped, keeping the thread pane its 480px', as
 
 test('a window that leaves no room to widen into keeps the edge beside a thread only to hide the list', async () => {
   const { page } = world;
-  // 232 + 380 + 480, the 4px gutter and the 6px gap = 1102: at 1080 there is nothing to drag, but a click still hides the list.
+  // 232 + 380 + 480 and the 4px gutter = 1096: at 1080 there is nothing to drag, but a click still hides the list.
   await page.setViewportSize({ width: 1080, height: 900 });
   await expect(edge(page)).toHaveAttribute('aria-valuemax', String(LIST_MIN));
   await expect(edge(page)).toHaveAttribute('aria-valuenow', String(LIST_MIN));

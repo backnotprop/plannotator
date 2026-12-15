@@ -389,6 +389,9 @@ test.skipIf(!hasDom)('the toast Undo moves a Mark read back; on a thread marked 
   expect(await readItems(el)).toEqual(['Mark unread']);
   await chooseRead(el, '[data-thread-unread-item]');
   await until(() => last() === `/api/inbox/threads/${ids.stopped}/mark-unread`, 'Mark unread');
+  // Mark unread closes the open thread once its write is back. Wait for it: left for later, that close empties the
+  // next test's address, and its thread never opens.
+  await until(() => el.querySelector('section.ib-pane') === null, 'the thread closed');
   // The Mark read no longer stands: its questions reopen and the thread is back on top.
   await until(async () => (await serverSection(ids.stopped)) === 'stopped', 'back in Stopped');
   expect((await questionStates(ids.stopped)).map((q) => q.state)).toEqual(['open', 'open']);

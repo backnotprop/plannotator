@@ -1619,6 +1619,22 @@ html.pn-theme-switching *::after {
   background-color: color-mix(in oklab, var(--destructive) 20%, var(--muted));
 }
 
+/* Neither tint nor strike shows on an image: ring it in the side's colour. */
+.plan-diff-word-added img {
+  outline: 2px solid color-mix(in oklab, var(--success) 70%, transparent);
+  outline-offset: 2px;
+}
+.plan-diff-word-removed img {
+  outline: 2px solid color-mix(in oklab, var(--destructive) 60%, transparent);
+  outline-offset: 2px;
+}
+/* The image is a block, so the mark around it would draw as a sliver above and below it. */
+.plan-diff-word-image {
+  padding: 0;
+  background: none;
+  text-decoration: none;
+}
+
 /* Annotation highlights */
 .annotation-highlight {
   border-radius: 2px;

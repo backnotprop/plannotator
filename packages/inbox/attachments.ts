@@ -208,6 +208,7 @@ export function attachmentLabel(attachment: Pick<InboxAttachmentState, 'path' | 
 
 /** Where an attachment's bytes are served: an image for `<img src>`, and any kind as a download. By id only. */
 export function attachmentImageUrl(attachment: Pick<InboxAttachmentState, 'id'>, version: 'current' | 'sent' = 'current'): string {
+  if (attachment.id.startsWith('upl_')) return inboxUrl(`/uploads/${encodeURIComponent(attachment.id)}/image`, undefined, machineOf(attachment.id));
   return inboxUrl(`/attachments/${encodeURIComponent(attachment.id)}/image${version === 'sent' ? '?version=sent' : ''}`, undefined, machineOf(attachment.id));
 }
 
@@ -226,7 +227,7 @@ export function attachmentPageUrl(attachment: Pick<InboxAttachmentState, 'id'>, 
   return inboxUrl(`/attachments/${encodeURIComponent(attachment.id)}/page${version === 'sent' ? '?version=sent' : ''}`, undefined, machineOf(attachment.id));
 }
 
-/** Wider than this width-to-height ratio, an image is a panorama: the gallery crops it from the left, the viewer scrolls it sideways. */
+/** Wider than this width-to-height ratio, an image is a panorama: a message shows it whole at its full width, the viewer scrolls it sideways. */
 export const WIDE_IMAGE_RATIO = 4;
 
 /**

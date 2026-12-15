@@ -12,7 +12,7 @@
  */
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { InlineMarkdown, RefUserLinksContext } from '@plannotator/ui/components/InlineMarkdown';
-import type { InboxAttachment, InboxDecision, InboxInlineImage, InboxMessageWire, InboxProjectRepo } from '@plannotator/core/inbox-types';
+import type { InboxAttachment, InboxDecision, InboxInlineImage, InboxMessageWire, InboxProjectRepo, InboxQuestion } from '@plannotator/core/inbox-types';
 import { readInboxQuestionKind } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { agentName, formatCount, shortTime } from '../format';
@@ -27,6 +27,7 @@ import type { FileRef } from '../fileRefs';
 import { answerWords } from './model';
 import { cardFilesLine, decisionCardFiles } from './cardFiles';
 import { DontAskCards } from '../components/DontAsk';
+import { QuestionPictures } from '../commentPictures';
 import { DecisionLookPane, useDecisionLook, useLookStacked } from './DecisionLook';
 
 /**
@@ -110,6 +111,8 @@ export interface DecisionCardProps {
   sent?: boolean;
   /** Its group's reply is on its way: drawn read only until it lands (a pick would race the Send). */
   sending?: boolean;
+  /** In the Inbox queue the action stays visible until the person presses Send. */
+  staged?: InboxQuestion['action_result'];
 }
 
 export function DecisionCard(props: DecisionCardProps) {
@@ -210,7 +213,7 @@ export function DecisionCard(props: DecisionCardProps) {
       <div className="ib-dm-main">
         {/* Who and where. */}
         <div className="ib-dm-who">
-          <HostMark host={author.kind === 'agent' ? author.host : null} />
+          <HostMark host={author.kind === 'agent' ? author.host : null} agent={author.kind === 'agent' ? author.session : null} />
           <b>{name}</b>
           <span>· {decision.thread.project.name}</span>
           {decision.thread.subject && (
@@ -227,6 +230,7 @@ export function DecisionCard(props: DecisionCardProps) {
             {props.body ? (
               <div className="ib-dm-qcard" data-decision-question="">
                 <DontAskCards message={props.body.message} on>
+                <QuestionPictures thread={decision.thread.id}>
                 <MessageBody
                   message={props.body.message}
                   onlyQuestion={q.key}
@@ -247,6 +251,7 @@ export function DecisionCard(props: DecisionCardProps) {
                   onTryPrototype={author.kind === 'agent' ? props.onTryPrototype : undefined}
                   looksHost={looksHost}
                 />
+                </QuestionPictures>
                 </DontAskCards>
               </div>
             ) : props.readFailed ? (
@@ -332,6 +337,12 @@ export function DecisionCard(props: DecisionCardProps) {
                     Copy
                   </button>
                 </div>
+              )}
+              {props.staged && (
+                <p className="ib-dm-sentline" role="status">
+                  <b>Draft</b> {props.staged.outcome === 'cant' ? "Can't do it" : props.staged.outcome === 'skip' ? 'Skipped' : 'Done'}
+                  {props.staged.note && <span>{props.staged.note}</span>}
+                </p>
               )}
               <div className="ib-dm-actbtns">
                 <button type="button" className="ib-btn ib-pri" data-decision-done="" onClick={() => props.onAction({ outcome: 'done' })}>

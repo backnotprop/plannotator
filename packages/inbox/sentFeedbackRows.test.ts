@@ -2,6 +2,7 @@
  * The quiet list's rows come from the stored records, never the body's text, and fall back whole when the records
  * are not all there (thread/sentFeedbackRows.ts).
  */
+import { previewOf } from './coordinator/PersonMessage';
 import { describe, expect, test } from 'bun:test';
 import type { InboxAnnotationRecord, InboxMessageWire } from '@plannotator/core/inbox-types';
 import { actionGroup, answerGroups, commentGroups, sentCommentRecords, sentFeedbackGroups, sentRowFileVersion } from './thread/sentFeedbackRows';
@@ -277,5 +278,24 @@ describe('the own words stored at send are drawn only when nothing in the body i
     expect(SKILLS_BLOCK).toContain('Read the plan back to me line by line.');
     expect(ownWordsShown(withBlock, WORDS, null)).toBe(WORDS);
     expect(ownWordsShown(reply('msg_r', 0), WORDS, null)).toBeNull();
+  });
+});
+
+describe('coordinator previews', () => {
+  test('a feedback-only Send leads with the comments, counts a picture inside one and keeps both at delivery', () => {
+    const notes = Array.from({ length: 6 }, (_, i) => onText('c' + i, 'the tide table', 'Fix berth ' + (i + 1), i === 2 ? { images: [{ path: 'dock.png' }] } : {}));
+    const comments = commentGroups(notes, [A], FILES);
+    const pending = previewOf({ message: reply('send-1', undefined, { body: '' }), comments });
+    expect(pending.words).toStartWith('Fix berth 1');
+    expect(pending.summary).toBe('6 comments, 1 picture');
+    const actual = reply('msg_r', 6, { own_words: '', body: '# Feedback on your messages\n\n### Quote from an agent' });
+    expect(previewOf({ message: actual, comments }).words).not.toContain('Quote from an agent');
+    expect(previewOf({ message: actual, comments }).summary).toBe('6 comments, 1 picture');
+  });
+
+  test('a batch of picks and files keeps the person’s words ahead of the generated answer block', () => {
+    const message = reply('msg_r', 0, { body: 'Answered 2 questions.\n\nShip Friday.\n\n## Answers to your questions\n\n### Q1. When?', attachments: FILES.slice(2) as InboxMessageWire['attachments'] });
+    const answers = [{ answers: [{ answer: 'Friday' }, { answer: 'Noon' }] }] as SentAnswerGroup[];
+    expect(previewOf({ message, answers })).toMatchObject({ words: 'Ship Friday.', summary: '2 answers, 1 file' });
   });
 });

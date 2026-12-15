@@ -112,6 +112,7 @@ export function createInboxCompose(options: {
   onDraftsChange?: () => void;
   /** Background runs' sessions (the Inbox assistant's own): never a To to pick. */
   background?: () => ReadonlySet<string>;
+  coordinatorWorkers?: () => ReadonlySet<string>;
   /** Linked machines' threads holding unsent work (mark `reply-drafts`; inbox-machine-drafts.ts), listed with this Inbox's own. */
   farReplies?: () => Promise<InboxReplyDraftRow[]>;
   /** Where live sessions live, as this computer's Rex last confirmed (inbox-rex.ts): one line each. Absent: none. */
@@ -147,7 +148,7 @@ export function createInboxCompose(options: {
     }));
   };
 
-  const sessionsModel = (): InboxComposeProject[] => {
+  const sessionsModel = (workers?: ReadonlySet<string>): InboxComposeProject[] => {
     const lastThreads = store.lastThreadsBySession();
     const groups = new Map<string, { project: InboxComposeProject["project"]; sessions: (InboxComposeSession & { activity: number })[] }>();
     const background = options.background?.();
@@ -167,6 +168,7 @@ export function createInboxCompose(options: {
       }
       const last = lastThreads.get(entry.session);
       group.sessions.push({
+        ...(workers?.has(entry.session) ? { coordinator_started: true as const } : {}),
         session: entry.session,
         host: entry.host,
         started_at: iso(entry.startedAt),
@@ -407,7 +409,7 @@ export function createInboxCompose(options: {
         serverSession,
         ...(options.machine ? { machine: options.machine() } : {}),
         home: homedir(),
-        projects: withPlaces(sessionsModel(), here),
+        projects: withPlaces(sessionsModel(options.coordinatorWorkers?.()), here),
         ...(session ? { session: { session, live: live.askerLive(session) } } : {}),
         // Launch (only while `inboxLaunch.enabled`, on unless false; read live): the agents To offers to start and the folder menu's projects.
         ...(options.launch ? { launch: withOwnStarts(await options.launch.composeBlock(owner && !isCrossSiteRequest(req) ? { pick: trustPick(url) } : null)) } : {}),
@@ -519,7 +521,7 @@ export function createInboxCompose(options: {
    * A coordinator's `start` (inbox-coordinator-run.ts): New message's own Send with a new session in To, from this
    * computer, marked as the coordinator's. Answers what the Send answers.
    */
-  const startForCoordinator = async (body: Record<string, unknown>, note: NonNullable<InboxMessage["coordinator_note"]>) => (await startThread(body, null, undefined, null, note)).json() as Promise<{ thread_id: string; project?: { name: string }; replayed: boolean; launch?: { state: string } }>;
+  const startForCoordinator = async (body: Record<string, unknown>, note: NonNullable<InboxMessage["coordinator_note"]>, from: InboxLaunchFrom | null = null) => (await startThread(body, from, undefined, null, note)).json() as Promise<{ thread_id: string; project?: { name: string }; replayed: boolean; launch?: { state: string } }>;
 
   /**
    * The Inbox assistant's placing (inbox-assistant-router.ts): New message's own Send from this computer, the person's

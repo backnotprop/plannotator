@@ -1,0 +1,170 @@
+import { describe, expect, test } from 'bun:test';
+import type { InboxAccount, InboxAgent } from '@plannotator/core/inbox-types';
+import { overviewGroups, overviewNearLimit, piRuns, runningAgents, STALE_AFTER_MS, type OverviewInput, type OverviewMeter } from './accountsOverview';
+
+const NOW = Date.parse('2026-12-14T17:00:00Z');
+const inHours = (h: number) => new Date(NOW + h * 3_600_000).toISOString();
+
+function claude(over: Partial<InboxAccount> = {}): InboxAccount {
+  return {
+    number: 1,
+    alias: 'work',
+    email: null,
+    organizationName: null,
+    isOrganization: false,
+    active: true,
+    usageStatus: null,
+    usageError: null,
+    usageRetryAt: null,
+    usage: { fiveHour: { pct: 42, resetsAt: inHours(2), countdown: null, clock: null }, sevenDay: { pct: 91, resetsAt: inHours(48), countdown: null, clock: null }, scoped: [] },
+    usageAgeSeconds: 60,
+    ...over,
+  };
+}
+
+const input = (over: Partial<OverviewInput> = {}): OverviewInput => ({ claude: null, machines: [], machinesAt: NOW, codex: null, opencode: null, now: NOW, ...over });
+const meterOf = (cell: unknown) => cell as OverviewMeter;
+
+describe('the Accounts overview', () => {
+  test('a limit whose reset has passed since the reading shows no old figure', () => {
+    const account = claude({ usage: { fiveHour: { pct: 97, resetsAt: inHours(-0.5), countdown: null, clock: null }, sevenDay: null, scoped: [] } });
+    const [group] = overviewGroups(input({ claude: { read: { state: 'accounts', accounts: [account] }, at: NOW } }));
+    const five = meterOf(group!.rows[0]!.cells[0]);
+    expect(five.expired).toBe(true);
+    // An expired 97% never counts as near the limit in the sidebar.
+    expect(overviewNearLimit([group!])).toBeNull();
+    expect(group!.rows[0]!.cells[1]).toEqual({ none: 'Not reported' });
+  });
+
+  test('a reading older than the stale age says so; its age counts from when it was read, not answered', () => {
+    const fresh = claude({ number: 1, usageAgeSeconds: 60 });
+    const old = claude({ number: 2, alias: 'home', usageAgeSeconds: STALE_AFTER_MS / 1000 + 60 });
+    const [group] = overviewGroups(input({ claude: { read: { state: 'accounts', accounts: [fresh, old] }, at: NOW } }));
+    expect(group!.rows.map((row) => row.stale)).toEqual([false, true]);
+    expect(group!.rows[1]!.readAt).toBe(NOW - (STALE_AFTER_MS + 60_000));
+  });
+
+  test("Antigravity: a row per group of models, here and on a linked machine; a count has no bar, and a plan with no limits says so", () => {
+    const limit = (window: '5h' | 'week' | 'other', used_percent: number | null, over: object = {}) => ({ window, name: null, used_percent, left: null, resets_at: inHours(2), ...over });
+    const groups = overviewGroups(
+      input({
+        antigravity: { at: NOW, read: { state: 'read', groups: [{ name: 'Gemini models', limits: [limit('5h', 20), limit('week', 92)] }, { name: 'Claude and GPT models', limits: [limit('week', null, { left: 12 }), limit('other', 50, { name: 'Credits' })] }] } },
+        linked: [
+          { id: 'm1', name: 'Mini', antigravity: { at: NOW, read: { state: 'read', groups: [] } }, opencode: null },
+          { id: 'm2', name: 'Studio', antigravity: { at: NOW, read: { state: 'old' } }, opencode: null },
+          { id: 'm3', name: 'Away', antigravity: null, opencode: null },
+        ],
+      }),
+    );
+    const [group] = groups;
+    expect(group!.name).toBe('Antigravity');
+    expect(group!.rows.map((row) => [row.name, row.note, row.problem?.text ?? null])).toEqual([
+      ['Gemini models', null, null],
+      ['Claude and GPT models', null, null],
+      ['Main', 'on Mini', 'This plan doesn’t report limits.'],
+      ['Main', 'on Studio', 'Update Antigravity to see its limits.'],
+    ]);
+    expect(group!.rows[0]!.cells.map((cell) => meterOf(cell).pct)).toEqual([20, 92]);
+    expect(group!.rows[1]!.cells).toEqual([{ none: 'Not reported' }, { none: '12 left' }]);
+    expect(group!.rows[1]!.extra).toBe('Credits 50% used');
+    expect(overviewNearLimit(groups)).toEqual({ tool: 'antigravity', pct: 92 });
+    for (const state of ['signed_out', 'missing'] as const) expect(overviewGroups(input({ antigravity: { at: NOW, read: { state } } }))).toEqual([]);
+  });
+
+  test("OpenCode: a row per monthly budget under Go's windows, in the month's column; with neither, no limit is said, never 0%; a linked machine shows its own", () => {
+    const budget = { shared: true, covers: null, per_model: false, limit: 50, spent: 32, resets_at: inHours(200) };
+    const signedIn = (go: boolean, budgets: object[]) => ({ at: NOW, read: { state: 'signed_in' as const, go, limits: [], budgets: budgets as (typeof budget)[], read_at: new Date(NOW).toISOString() } });
+    const rowsOf = (over: Partial<OverviewInput>) => overviewGroups(input({ running: new Map([['self', { opencode: 2 }]]), ...over }))[0]!.rows;
+    const rows = rowsOf({
+      opencode: signedIn(true, [budget, { ...budget, shared: false, covers: 'Anthropic', per_model: true, spent: 50.5 }]),
+      linked: [{ id: 'm1', name: 'Mini', antigravity: null, opencode: signedIn(false, []) }, { id: 'm2', name: 'Studio', antigravity: null, opencode: signedIn(false, [budget]) }],
+    });
+    expect(rows.map((row) => [row.name, row.plan, row.note, row.extra, row.agents, row.problem?.text ?? null])).toEqual([
+      ['Main', 'Go', null, null, 2, null],
+      ['Workspace budget', null, null, '$32 of $50', 0, null],
+      ['Your budget for Anthropic, each model', null, null, '$50.50 of $50 on the most used model', 0, null],
+      ['Main', null, 'on Mini', null, 0, 'Pay as you go, no limit set.'],
+      ['Workspace budget', null, 'on Studio', '$32 of $50', 0, null],
+    ]);
+    expect(rows[1]!.cells).toEqual([null, null, { pct: 64, resetsAt: budget.resets_at, high: false, expired: false }]);
+    expect(rows[2]!.cells[2]).toMatchObject({ pct: 100, high: true });
+    // With no Go row, the agents count on the first budget.
+    expect(rowsOf({ opencode: signedIn(false, [budget]) })[0]!.agents).toBe(2);
+    expect(overviewNearLimit(overviewGroups(input({ opencode: signedIn(false, [{ ...budget, spent: 48 }]) })))).toEqual({ tool: 'opencode', pct: 96 });
+  });
+
+  test("Pi: whose limit its sessions use up, with no figure, so a plan shown above is not counted twice; a linked machine's too", () => {
+    const pi = (provider: string, name: string, signed_in: boolean, over: object = {}) => ({ host: 'pi', state: 'idle', runs_on: { provider, name, signed_in }, ...over });
+    const agents = [
+      { machine: 'ibx_self', agents: [pi('openai-codex', 'ChatGPT Codex', true), pi('openai-codex', 'ChatGPT Codex', true), pi('anthropic', 'Anthropic', false), pi('opencode-go', 'OpenCode Go', false, { state: 'ended' }), { host: 'pi', state: 'idle' }] },
+      { machine: 'm1', agents: [pi('anthropic', 'Anthropic', true)] },
+      { machine: 'm2', agents: [{ host: 'codex', state: 'idle' }] },
+    ] as never;
+    const groups = overviewGroups(input({ machines: [{ id: 'm1', name: 'Mini', read: null }], pi: piRuns(agents, 'ibx_self') }));
+    // Once computers are linked, this one's group carries its own id.
+    expect(runningAgents([{ machine: 'ibx_self', agents: [{ host: 'codex', state: 'idle' }] }] as never, 'ibx_self').get('self')).toEqual({ codex: 1 });
+    expect(groups[0]!.rows.map((row) => [row.name, row.note, row.agents, row.problem?.text, row.cells])).toEqual([
+      ['Codex', null, 2, 'Counts toward your Codex limits.', []],
+      ['Anthropic API key', null, 1, 'Billed per use.', []],
+      ['Claude login', 'on Mini', 1, 'Billed as extra usage, not from your plan’s limits.', []],
+    ]);
+    expect(overviewNearLimit(groups)).toBeNull();
+  });
+
+  test('two Codex windows, Claude on a linked machine and OpenCode Go side by side, in that tool order', () => {
+    const groups = overviewGroups(
+      input({
+        claude: { read: { state: 'accounts', accounts: [claude()] }, at: NOW },
+        machines: [{ id: 'm1', name: 'Mac mini', read: { state: 'accounts', accounts: [claude({ alias: 'studio' })] } }],
+        codex: { read: { state: 'signed_in', kind: 'chatgpt', plan: 'ChatGPT Plus', limits: [{ window_mins: 300, used_percent: 12, resets_at: inHours(1) }, { window_mins: 10080, used_percent: 30, resets_at: inHours(90) }] }, at: NOW },
+        opencode: { read: { state: 'signed_in', go: true, limits: [{ window: '5h', used_percent: 5, limited: false, resets_at: inHours(3) }, { window: 'month', used_percent: 60, limited: true, resets_at: inHours(200) }], budgets: [], read_at: new Date(NOW).toISOString() }, at: NOW },
+      }),
+    );
+    expect(groups.map((g) => g.tool)).toEqual(['claude-code', 'codex', 'opencode']);
+    expect(groups[0]!.rows.map((r) => r.note)).toEqual([null, 'on Mac mini']);
+    expect(groups[1]!.rows[0]!.plan).toBe('Plus');
+    expect(groups[1]!.rows[0]!.cells.map((c) => meterOf(c).pct)).toEqual([12, 30]);
+    const oc = groups[2]!.rows[0]!;
+    expect(oc.cells[1]).toEqual({ none: 'Not reported' });
+    // Refused now: amber, whatever its figure.
+    expect(meterOf(oc.cells[2]).high).toBe(true);
+    expect(overviewNearLimit(groups)).toEqual({ tool: 'claude-code', pct: 91 });
+  });
+
+  test('running agents count on the account in use on their own machine, and an ended one never counts', () => {
+    const agent = (host: string, state: InboxAgent['state'] = 'working') => ({ host, state }) as InboxAgent;
+    const running = runningAgents([
+      { agents: [agent('claude-code'), agent('claude-code', 'idle'), agent('claude-code', 'ended'), agent('codex'), agent('pi')], total: 5, ended_today: 1 },
+      { machine: 'm1', agents: [agent('claude-code')], total: 1, ended_today: 0 },
+    ]);
+    const groups = overviewGroups(
+      input({
+        claude: { read: { state: 'accounts', accounts: [claude(), claude({ number: 2, alias: 'side', active: false })] }, at: NOW },
+        machines: [{ id: 'm1', name: 'Mac mini', read: { state: 'accounts', accounts: [claude({ alias: 'studio' })] } }],
+        codex: { read: { state: 'signed_in', kind: 'chatgpt', plan: 'ChatGPT Plus', limits: [] }, at: NOW },
+        running,
+      }),
+    );
+    expect(groups[0]!.rows.map((r) => [r.name, r.agents])).toEqual([['work', 2], ['side', 0], ['studio', 1]]);
+    expect(groups[1]!.rows[0]!.agents).toBe(1);
+  });
+
+  test('signed out or unreadable rows say what is wrong; a missing tool shows no group', () => {
+    const groups = overviewGroups(
+      input({
+        claude: { read: { state: 'accounts', accounts: [claude({ usageStatus: 'relogin_required', usage: null })] }, at: NOW },
+        codex: { read: { state: 'signed_out' }, at: NOW },
+        opencode: { read: { state: 'missing' }, at: NOW },
+      }),
+    );
+    expect(groups.map((g) => g.tool)).toEqual(['claude-code', 'codex']);
+    expect(groups[0]!.rows[0]!.problem).toEqual({ text: 'Login expired', command: 'claude /login' });
+    expect(groups[1]!.rows[0]!.problem).toEqual({ text: 'Not signed in', command: 'codex login' });
+  });
+
+  test('with no Claude Code found, its usage is not read, and never asks for an install', () => {
+    const [group] = overviewGroups(input({ claude: { read: { state: 'not_installed' }, at: NOW } }));
+    expect(group!.rows).toEqual([]);
+    expect(group!.line).not.toMatch(/claude-swap|install/i);
+  });
+});

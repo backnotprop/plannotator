@@ -4,8 +4,8 @@
  * tests/helpers/inbox-dom-server.ts in its `decisions` mode, which writes no config.json, so the default holds, and
  * seeds Claude Code asking two questions, one Stopped, and Codex asking one in the same thread).
  *
- * What is proved: on by default, and no global way in (no sidebar row, no list-header button); the one way in,
- * "Decide these N" in a thread's open-questions list, only from two decisions; the Capabilities switch off hides it
+ * What is proved: the Inbox queue on by default and the thread entry,
+ * "Decide these N" in a thread's open-questions list ("Decide this one" with one); the Capabilities switch off hides it
  * and the route. Each card is the thread's own question card, and its answer is the thread's draft ("Draft"). Nothing
  * sends without the person's press (the old 5 s Hold is gone): Send sends only what is answered, one reply per agent
  * session, and leaves the rest open. Closing asks nothing and keeps every answer as a draft, words typed just before
@@ -276,7 +276,7 @@ async function openQuestionsOf(el: HTMLElement, threadId: string): Promise<HTMLE
   return document.querySelector<HTMLElement>('[data-open-questions-list]')!;
 }
 
-/** Decision mode's one way in (thread only): the thread's open-questions list, then "Decide these N". */
+/** Decision mode from a thread: the thread's open-questions list, then "Decide these N". */
 async function openDecide(el: HTMLElement, threadId = world.decide.a) {
   const list = await openQuestionsOf(el, threadId);
   await until(() => list.querySelector('[data-thread-decide]') !== null, 'Decide these N');
@@ -323,16 +323,38 @@ const askText = () => agentSends({ project: world.project, session: world.decide
 
 // ─────────────────────────────── The way in ───────────────────────────────
 
-test.skipIf(!hasDom)('on by default with no global way in; the Capabilities switch off hides "Decide these N" and the route, and on brings them back', async () => {
+test.skipIf(!hasDom)('the list and sidebar counts open the same decisions by default; the Capabilities switch off hides "Decide these N" and the route, and on brings them back', async () => {
   // This Inbox has no config.json: what shows is the default.
   expect((await loopback('/api/inbox/decisions')).status).toBe(200);
   const el = await renderApp();
   await until(() => el.querySelector('[data-inbox-nav]') !== null, 'the sidebar');
   expect((await api<InboxDecisionsModel>('/api/inbox/decisions')).decisions).toHaveLength(3);
   await settle();
-  expect(el.querySelector('[data-decide-nav]')).toBeNull();
-  expect(el.querySelector('[data-decide-head]')).toBeNull();
-  expect([...el.querySelectorAll('button')].some((b) => /^Decide\b/.test(b.textContent?.trim() ?? ''))).toBe(false);
+  for (const selector of ['[data-decide-nav]', '[data-decide-head]']) {
+    if (selector === '[data-decide-head]') {
+      expect(el.querySelector(selector)).toBeNull();
+      act(() => el.querySelector<HTMLButtonElement>('[data-section-id="stopped"] .ib-band')!.click());
+    }
+    await until(() => el.querySelector(selector)?.textContent?.includes('3') === true, 'three decisions');
+    act(() => el.querySelector<HTMLButtonElement>(selector)!.click());
+    await until(() => prompt() !== null, 'the first card in the Inbox');
+    expect(dialog()!.querySelector('[data-decision-head]')!.textContent).toContain('1 of 3');
+    if (selector === '[data-decide-head]') {
+      const before = prompt();
+      await until(() => options().length > 0, 'an answer to pick');
+      choose(optionText(options()[0]!));
+      await until(() => !sendButton().disabled, 'Send ready');
+      expect(prompt()).toBe(before);
+      expect(replies()).toHaveLength(0);
+      act(() => sendButton().click());
+      await until(() => prompt() !== null && prompt() !== before, 'the next decision');
+      expect(dialog()!.querySelector('[data-decision-head]')!.textContent).toContain('2 of 3');
+      expect(replies()).toHaveLength(1);
+      await until(() => el.querySelector('[data-decide-nav]')?.textContent === '2', 'one fewer to send');
+    }
+    closeDialog();
+    await until(() => !dialog(), 'the dialog to close');
+  }
   unmountApp();
   // Settings › Capabilities: the switch reads on; a press turns it off.
   const settings = await renderApp('#settings/capabilities');
@@ -348,7 +370,8 @@ test.skipIf(!hasDom)('on by default with no global way in; the Capabilities swit
     const off = await renderApp(`#thread=${world.decide.a}`);
     const list = await openQuestionsOf(off, world.decide.a);
     await settle();
-    expect(list.querySelectorAll('[data-open-question]')).toHaveLength(3);
+    expect(off.querySelector('[data-decide-nav], [data-decide-head]')).toBeNull();
+    expect(list.querySelectorAll('[data-open-question]')).toHaveLength(2);
     expect(list.querySelector('[data-thread-decide]')).toBeNull();
     expect(document.querySelector('[data-decision-mode]')).toBeNull();
     unmountApp();
@@ -363,7 +386,7 @@ test.skipIf(!hasDom)('on by default with no global way in; the Capabilities swit
   }
 }, 40_000);
 
-test.skipIf(!hasDom)('the thread\'s way in: "Decide these N" at the top of its open-questions list from two decisions, none at one', async () => {
+test.skipIf(!hasDom)('the thread\'s way in: "Decide these N" at the top of its open-questions list, and "Decide this one" with one decision', async () => {
   const single = await otherThread(`ses_one_${world.decide.sessionB}`, ['Bump the lockfile now?']);
   try {
     const el = await renderApp(`#thread=${world.decide.a}`);
@@ -375,13 +398,16 @@ test.skipIf(!hasDom)('the thread\'s way in: "Decide these N" at the top of its o
     expect(entry.getAttribute('aria-haspopup')).toBe('dialog');
     // The list's first row, before the questions.
     expect(list.querySelector('[data-thread-decide], [data-open-question]')).toBe(entry);
-    // A thread with one decision: answered on its card, no Decide row.
+    // A thread with one decision offers it too, and its dialog holds that one.
     unmountApp();
     const other = await renderApp(`#thread=${single}`);
     const one = await openQuestionsOf(other, single);
-    await until(() => one.querySelectorAll('[data-open-question]').length === 1, "the one-question thread's list");
-    await settle();
-    expect(one.querySelector('[data-thread-decide]')).toBeNull();
+    await until(() => one.querySelector('[data-thread-decide]') !== null, 'Decide this one');
+    expect(one.querySelector('[data-thread-decide]')!.textContent?.trim()).toBe('Decide this one');
+    await openDecide(other, single);
+    expect(dialog()!.querySelector('[data-decision-head]')!.textContent).toContain('1 of 1');
+    closeDialog();
+    await until(() => dialog() === null, 'the dialog to close');
   } finally {
     await apiPost(`/api/inbox/messages/${single}/resolve`, { resolved: true });
   }

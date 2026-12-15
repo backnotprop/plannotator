@@ -1,36 +1,49 @@
 /**
  * The `coordinator` experimental switch's routes (docs/agent-guides/inbox-coordinator.md), Bun only (the Inbox). The
- * person's window on this computer only: while the switch is off, and to a device door's request (a phone, a linked
- * computer), every one answers the plain 404 a route that does not exist answers.
+ * person's window: while the switch is off, and to a phone, every one answers the plain 404 a route that does not
+ * exist answers. A linked computer's window reaches them through its door (mark `coordinators`, `machineDoor`): the
+ * live list, and its presses on one (not a make).
  *
  * - `GET /api/inbox/coordinators`: every coordinator, ended ones too (`InboxCoordinatorsWire`); `name` is the person's,
- *   else the chat's thread name. The window's own read (`Sec-Fetch-Site: same-origin`).
+ *   else the chat's thread name. The window's own read (`Sec-Fetch-Site: same-origin`); `?machines=1` adds each linked
+ *   computer's live ones, each with `machine` (inbox-coordinators-far.ts). Through a machine's door: the live ones.
+ * - `GET /api/inbox/coordinators/:id/asks?keys=<key>,…` (1 to 50): those asks' details (`InboxCoordinatorAskDetailsWire`), which
+ *   the list only marks (`details_at`). Guarded as the list is; a linked computer's are read there by this Inbox.
  * - `POST /api/inbox/coordinators` `{ thread_id, name?, serverSession }`: make one. The thread must be on this computer,
  *   started by the person with an agent the Inbox launched; one coordinator per thread (packages/shared/inbox/coordinator.ts).
  *   Once made, `onMade` tells the chat's agent (inbox-coordinator-made.ts).
  * - `POST /api/inbox/coordinators/:id/end` `{ serverSession }`: end it; the threads it held are let go.
  * - `POST /api/inbox/coordinators/:id/instructions` `{ instructions: text | null }`: the person's own instructions.
- * - `POST /api/inbox/coordinators/:id/settings` `{ settings: { starts_with?, max_open?, looks_after? } }`.
- * - `POST /api/inbox/coordinators/:id/flags` `{ thread_id, question_id, decision: "dismissed" | "kept" }`.
+ * - `POST /api/inbox/coordinators/:id/settings` `{ settings: { starts_with?, looks_after? } }` (an earlier window's `max_open` is ignored).
+ * - `POST /api/inbox/coordinators/:id/tot` `{ tot: <crew key> | null }`: the Tot its face shows (coordinator-tot.ts); null: the automatic one.
  * - `POST /api/inbox/coordinators/:id/clear` `{ lines: string[] }`: summary lines the person cleared (1 to 8; "Clear"
  *   sends every line it shows). Kept, so the same words written again stay cleared (coordinator-cleared.ts).
  * - `POST /api/inbox/coordinators/:id/restart` `{}`: the person's Restart of its own session when it is not running
  *   (coordinator-wake.ts): Try again for a start that never ran, else the watch's note, which starts it again.
  *   `409 not_restarted` when it could not.
+ * - `POST /api/inbox/coordinators/:id/switch` `{ session }`, `{ launch: { agent, model?, effort?, primary_agent? } }` or
+ *   `{ cancel: true }`, with `idempotency_key?`: its chat goes to another agent (inbox-coordinator-switch.ts), one already
+ *   running or a new one; the list's `switching` says one is under way.
  * The coordinator's own writes are its commands' route (inbox-coordinator-agent.ts). Each answers `{ ok, coordinator }`. Writes to an ended coordinator are refused `409 coordinator_ended`.
  *
- * A write is the window's press (`isWindowRequest`): an agent's call is refused `403 window_only`.
+ * A write is the window's press (`isWindowRequest`, or through the door a machine's write with its window's mark): an
+ * agent's call is refused `403 window_only`.
  */
-import type { InboxCoordinator, InboxCoordinatorsWire } from "@plannotator/shared/inbox/coordinator-types";
+import type { CoordinatorComputersWire, InboxCoordinator, InboxCoordinatorAskDetails, InboxCoordinatorAskDetailsWire, InboxCoordinatorsWire, InboxCoordinatorSwitching } from "@plannotator/shared/inbox/coordinator-types";
 import type { CoordinatorNotRunning } from "@plannotator/shared/inbox/coordinator-wake";
 import { chatRefusal, isLiveEntry, makeRefusal, type CoordinatorChatRoot } from "@plannotator/shared/inbox/coordinator";
-import { COORDINATOR_CAPS, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
+import { COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, coordinatorLinked, coordinatorOpens, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
+import { ASK_DETAILS_READ_CHARS, ASK_DETAILS_READ_KEYS, askDetailsKeysOf } from "@plannotator/shared/inbox/coordinator-asks";
 import { clearedText } from "@plannotator/shared/inbox/coordinator-cleared";
+import { isCoordinatorTot } from "@plannotator/shared/inbox/coordinator-tot";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isWindowRequest } from "./inbox-cross-site";
-import type { InboxCoordinatorStore } from "./inbox-coordinators";
+import { coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
+import { mergeCoordinators } from "./inbox-coordinators-far";
 
 export const INBOX_COORDINATORS_ROUTE = "/api/inbox/coordinators";
+/** `GET …?machine=<id>`: the computers and projects "Looks after" lists; `machine`, for a coordinator that lives there. */
+export const INBOX_COORDINATORS_PROJECTS_ROUTE = "/api/inbox/coordinators/projects";
 
 const NAME_MAX = 80;
 
@@ -39,27 +52,57 @@ export interface InboxCoordinatorRoutesOptions {
   on: () => boolean;
   coordinators: InboxCoordinatorStore;
   /** This computer's message by the thread's id (its root), or null. */
-  root: (threadId: string) => (CoordinatorChatRoot & { thread_name?: string | null }) | null;
+  root: (threadId: string) => (CoordinatorChatRoot & { thread_name?: string | null; project_id?: string }) | null;
   /** The session that owns a thread now (`store.threadOwner`): a chat's agent, launched by the Inbox or not. Absent: none. */
   owner?: (threadId: string) => { host: string | null; session: string } | null;
+  /** Every session known to have been its chat's agent, the one now first (`chat_sessions`). Absent: none said. */
+  sessions?: (threadId: string) => string[];
   /** Whether `starts_with` names an agent the Inbox knows (its hosts). */
   knownAgent: (host: string) => boolean;
   /** Whether a `looks_after` project id is one of this Inbox's projects. */
   projectExists: (id: string) => boolean;
+  /** Whether this id is a computer linked to this one now. */
+  isLinked?: (machine: string) => boolean;
+  /** The computers "Looks after" lists, for a coordinator here, or for one on that linked computer. Absent: no such read. */
+  computers?: (machine: string | null) => Promise<CoordinatorComputersWire["computers"]>;
   /** Whether a thread's agent is stopped now (the launch engine's run line). Absent: none read as stopped. */
   stopped?: (threadId: string) => boolean;
+  /** Whether a thread's agent failed now (the same run line). Absent: none read as failed. */
+  failed?: (threadId: string) => boolean;
   /** The watch's word that a coordinator's own session is not running while urgent news waits (coordinator-wake.ts). Absent: never. */
   notRunning?: (id: string) => CoordinatorNotRunning | null;
   /** The person's Restart of a coordinator's own session; throws an `InboxError` when it could not. Absent: refused. */
   restart?: (coordinator: InboxCoordinator) => Promise<void>;
+  /** Where each item it brought before the person stands now (inbox-coordinator-brought.ts). Absent: as stored. */
+  brought?: (coordinator: InboxCoordinator) => InboxCoordinator;
   /** Whether the request came through a device door (a phone, a linked computer). */
   fromDeviceDoor: (req: Request) => boolean;
+  /** A linked computer's request through the door: `window`, its press in a window there. Null: a phone's. Absent: none. */
+  machineDoor?: (req: Request) => { window: boolean } | null;
+  /** Each linked computer's live coordinators, for the window's `machines=1` read (inbox-coordinators-far.ts). */
+  far?: () => Promise<InboxCoordinator[][]>;
+  /** A linked computer's coordinator's asks' details, read there. Absent: none. */
+  farAskDetails?: (id: string, keys: readonly string[]) => Promise<Record<string, InboxCoordinatorAskDetails>>;
+  /** Whether this computer holds a thread: a far coordinator whose chat is one is passed over. */
+  holds?: (threadId: string) => boolean;
+  /** Whether that computer's coordinator started this thread here (inbox-coordinator-linked.ts): then it holds it. */
+  startedHere?: (threadId: string, machine: string, coordinator: string) => boolean;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   /** The Inbox's JSON answer (its headers: no-store, nosniff). */
   json: (body: unknown, status?: number) => Response;
   serverSession: string;
+  /** Giving the chat to another agent (inbox-coordinator-switch.ts): the person's press, and the switch still under way. */
+  switching?: { press: (id: string, body: Record<string, unknown>) => Promise<void>; of: (coordinator: InboxCoordinator) => InboxCoordinatorSwitching | null };
   /** After a make that succeeded (the switch on, the window's press), once per coordinator: the Inbox tells the chat's agent (inbox-coordinator-made.ts). */
   onMade?: (coordinator: InboxCoordinator) => void;
+  /** After a Save that changed the instructions' text: the Inbox tells the chat's agent. */
+  onInstructions?: (coordinator: InboxCoordinator) => void;
+  /** After a Save that changed its projects (`before`: the ones open until then; null: only a folder was added): the Inbox opens their folders to the chat's agent and tells it. */
+  onProjects?: (coordinator: InboxCoordinator, change: { before: readonly string[] | null; folder: string | null }) => Promise<void>;
+  /** New coordinator's ticked projects, as its Send started the chat: the one it sits in, then the others. Absent: none. */
+  ticked?: (threadId: string) => Promise<string[]>;
+  /** "Add a folder…" on the setup page: that folder's project, made when it is new; throws an `InboxError` in the person's words. */
+  projectOfFolder?: (folder: string, create: boolean) => Promise<{ id: string; folder: string }>;
 }
 
 const STATUS: Record<string, number> = {
@@ -70,20 +113,22 @@ const STATUS: Record<string, number> = {
   already_coordinator: 409,
   thread_held: 409,
   coordinator_ended: 409,
-  flag_not_found: 404,
   not_restarted: 409,
+  already_its_agent: 409,
+  agent_at_work: 409,
+  session_not_live: 409,
+  launch_off: 409,
+  machine_offline: 503,
 };
 
-const ACTIONS = ["end", "instructions", "settings", "flags", "clear", "restart"] as const;
+const ACTIONS = ["end", "instructions", "settings", "tot", "clear", "restart", "switch"] as const;
 // Written out (not built from ACTIONS), so the route table and the phone's contract read each route from it.
-const ONE_RE = /^\/api\/inbox\/coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/(end|instructions|settings|flags|clear|restart)$/;
-// A question's id is `<message id>/<key>`, as the coordinator's `flag` names it.
-const KEY_RE = /^[A-Za-z0-9_-]{1,80}(\/[A-Za-z0-9_-]{1,80})?$/;
+const ONE_RE = /^\/api\/inbox\/coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/(end|instructions|settings|tot|clear|restart|switch)$/;
+const ASKS_RE = /^\/api\/inbox\/coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/asks$/;
 
-function keyOf(value: unknown, field: string): string {
-  if (typeof value !== "string" || !KEY_RE.test(value)) throw new InboxError("validation_error", `${field}: an id.`, { field });
-  return value;
-}
+/** As much of each ask's details as a window draws. */
+const drawn = (details: Record<string, InboxCoordinatorAskDetails>) =>
+  Object.fromEntries(Object.entries(details).map(([key, d]) => [key, d.text.length > ASK_DETAILS_READ_CHARS ? { ...d, text: `${d.text.slice(0, ASK_DETAILS_READ_CHARS).trimEnd()}…` } : d]));
 
 function threadIdOf(value: unknown): string {
   if (typeof value !== "string" || !/^[A-Za-z0-9_]{1,80}$/.test(value)) throw new InboxError("validation_error", "thread_id: a thread on this computer.", { field: "thread_id" });
@@ -106,33 +151,84 @@ function nameOf(value: unknown): string | null {
   return value.trim() || null;
 }
 
+/** What a coordinator is told of its projects: a Save that leaves it the same tells nothing. */
+const scopeKey = (c: InboxCoordinator): string => {
+  const settings = coordinatorSettings(c);
+  return JSON.stringify([settings.looks_after, coordinatorOpens(settings), coordinatorLinked(settings).map((one) => [one.machine, one.project])]);
+};
+
 export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOptions) {
   const { json } = options;
+  const isLinked = (machine: string) => options.isLinked?.(machine) === true;
   // The same answer, body and headers, as a route the Inbox does not have.
   const notFound = () => json({ error: "Not found", code: "not_found" }, 404);
   const windowOnly = () => json({ error: "This is the Inbox window's.", code: "window_only" }, 403);
   const view = (c: InboxCoordinator): InboxCoordinator => ({ ...c, name: c.name ?? options.root(c.thread_id)?.thread_name ?? null });
-  /** The list's answer: a live coordinator's held threads whose agent is stopped now, too. */
+  /** The list's answer: a live coordinator's held threads whose agent is stopped, or failed, now, too. */
   const listed = (c: InboxCoordinator): InboxCoordinator => {
-    const stopped = c.ended_at || !options.stopped ? [] : c.managed.filter(isLiveEntry).map((m) => m.thread_id).filter((id) => options.stopped!(id));
+    const held = c.ended_at ? [] : c.managed.filter(isLiveEntry).map((m) => m.thread_id);
+    const stopped = held.filter((id) => options.stopped?.(id) === true);
+    const failed = held.filter((id) => options.failed?.(id) === true);
     const notRunning = c.ended_at ? null : (options.notRunning?.(c.id) ?? null);
     // Its chat's agent now (the thread's owner), so the window draws its face whether the Inbox launched it or not.
     const agent = c.ended_at ? null : (options.owner?.(c.thread_id) ?? null);
-    return { ...view(c), ...(stopped.length > 0 ? { stopped_threads: stopped } : {}), ...(notRunning ? { not_running: notRunning } : {}), ...(agent ? { chat_agent: { session: agent.session, host: agent.host } } : {}) };
+    const earlier = c.ended_at ? [] : (options.sessions?.(c.thread_id) ?? []);
+    const switching = c.ended_at ? null : (options.switching?.of(c) ?? null);
+    const seen = options.brought?.(view(c)) ?? view(c);
+    // Projects deleted since are no longer ticked: the window has no row for one.
+    const settings = seen.settings ? { settings: { ...seen.settings, ...(Array.isArray(seen.settings.looks_after) ? { looks_after: seen.settings.looks_after.filter(options.projectExists) } : {}), ...(seen.settings.opens ? { opens: seen.settings.opens.filter(options.projectExists) } : {}), ...(seen.settings.linked ? { linked: seen.settings.linked.filter((one) => isLinked(one.machine)) } : {}) } } : {};
+    return { ...seen, ...settings, ...(stopped.length > 0 ? { stopped_threads: stopped } : {}), ...(failed.length > 0 ? { failed_threads: failed } : {}), ...(notRunning ? { not_running: notRunning } : {}), ...(agent ? { chat_agent: { session: agent.session, host: agent.host } } : {}), ...(earlier.length > 0 ? { chat_sessions: earlier } : {}), ...(options.root(c.thread_id)?.project_id ? { sits_in: options.root(c.thread_id)!.project_id! } : {}), ...(switching ? { switching } : {}) };
+  };
+
+  const turns = new Map<string, Promise<void>>();
+  const turnOf = async (id: string): Promise<() => void> => {
+    const before = turns.get(id);
+    let end = () => {};
+    const mine = new Promise<void>((resolve) => (end = resolve));
+    turns.set(id, mine);
+    await before;
+    return () => {
+      if (turns.get(id) === mine) turns.delete(id);
+      end();
+    };
   };
 
   const answer = async (req: Request, path: string): Promise<Response | null> => {
-    const one = ONE_RE.exec(path);
-    if (path !== INBOX_COORDINATORS_ROUTE && !one) return null;
-    if (!options.on() || options.fromDeviceDoor(req)) return notFound();
-    if (path === INBOX_COORDINATORS_ROUTE && req.method === "GET") {
+    if (path === INBOX_COORDINATORS_PROJECTS_ROUTE) {
+      // This window's read only: a linked computer's comes through its Inbox (`op: "computers"`).
+      if (!options.on() || !options.computers || options.fromDeviceDoor(req)) return notFound();
+      if (req.method !== "GET") return json({ error: "Use GET." }, 405);
       if (req.headers.get("sec-fetch-site") !== "same-origin") return windowOnly();
-      const wire: InboxCoordinatorsWire = { serverSession: options.serverSession, coordinators: options.coordinators.list().map(listed) };
+      return json({ computers: await options.computers(new URL(req.url).searchParams.get("machine")) } satisfies CoordinatorComputersWire);
+    }
+    const one = ONE_RE.exec(path);
+    const asks = ASKS_RE.exec(path);
+    if (path !== INBOX_COORDINATORS_ROUTE && !one && !asks) return null;
+    if (!options.on()) return notFound();
+    const machine = options.fromDeviceDoor(req) ? (options.machineDoor?.(req) ?? null) : undefined;
+    if (machine === null || (machine && !one && req.method !== "GET")) return notFound();
+    if (path === INBOX_COORDINATORS_ROUTE && req.method === "GET") {
+      if (machine) return json({ serverSession: options.serverSession, coordinators: options.coordinators.list().filter((c) => !c.ended_at).map(listed) } satisfies InboxCoordinatorsWire);
+      if (req.headers.get("sec-fetch-site") !== "same-origin") return windowOnly();
+      const own = options.coordinators.list().map(listed);
+      const far = options.far && new URL(req.url).searchParams.get("machines") === "1" ? await options.far() : [];
+      const wire: InboxCoordinatorsWire = { serverSession: options.serverSession, coordinators: mergeCoordinators(own, far, options.holds ?? (() => false), options.startedHere) };
       return json(wire);
+    }
+    if (asks) {
+      if (req.method !== "GET") return machine ? notFound() : json({ error: "Use GET." }, 405);
+      if (!machine && req.headers.get("sec-fetch-site") !== "same-origin") return windowOnly();
+      const keys = askDetailsKeysOf(new URL(req.url).searchParams.get("keys"));
+      if (!keys) throw new InboxError("validation_error", `keys: 1 to ${ASK_DETAILS_READ_KEYS} asks' keys.`, { field: "keys" });
+      const id = asks[1]!;
+      const own = options.coordinators.get(id);
+      if (!own && machine) throw new InboxError("coordinator_not_found", "No such coordinator.");
+      const details = own ? drawn(options.coordinators.askDetails(id, keys)) : ((await options.farAskDetails?.(id, keys)) ?? {});
+      return json({ serverSession: options.serverSession, details } satisfies InboxCoordinatorAskDetailsWire);
     }
     if (req.method !== "POST") return json({ error: one ? "Use POST." : "Use GET or POST." }, 405);
     const body = await options.readBody(req);
-    if (!isWindowRequest(req, body, options.serverSession)) return windowOnly();
+    if (machine ? !machine.window : !isWindowRequest(req, body, options.serverSession)) return windowOnly();
     if (one) {
       const [, id, action] = one as unknown as [string, string, (typeof ACTIONS)[number]];
       // Every answer is the list's own read of it, so what the window shows (a stopped thread, `not_running`) holds across a press.
@@ -145,33 +241,90 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
       if (action === "instructions") {
         const text = body.instructions;
         if (text !== null && typeof text !== "string") throw new InboxError("validation_error", "instructions: text, or null to clear them.", { field: "instructions" });
-        return done(options.coordinators.setInstructions(id, text));
+        const before = options.coordinators.get(id)?.instructions?.text ?? null;
+        const saved = options.coordinators.setInstructions(id, text);
+        if ((saved.instructions?.text ?? null) !== before) {
+          // Saved whatever becomes of the note: the person's next words carry them too.
+          try {
+            options.onInstructions?.(saved);
+          } catch (error) {
+            process.stderr.write(`[coordinator] the instructions note for ${id} could not be written: ${error instanceof Error ? error.message : String(error)}\n`);
+          }
+        }
+        return done(saved);
       }
       if (action === "settings") {
-        const patch = settingsPatchOf(body.settings);
-        if (isFieldRefusal(patch)) throw new InboxError("validation_error", patch.message, { field: patch.field });
-        if (patch.starts_with && !options.knownAgent(patch.starts_with)) throw new InboxError("validation_error", "starts_with: an agent's id, or null.", { field: "starts_with" });
-        if (Array.isArray(patch.looks_after) && !patch.looks_after.every(options.projectExists)) throw new InboxError("validation_error", "looks_after: this Inbox's project ids, or \"all\".", { field: "looks_after" });
-        return done(options.coordinators.setSettings(id, patch));
+        // One Save of a coordinator at a time: a Save waits on git, and the next must build on what it saved.
+        const release = await turnOf(id);
+        try {
+          const patch = settingsPatchOf(body.settings);
+          if (isFieldRefusal(patch)) throw new InboxError("validation_error", patch.message, { field: patch.field });
+          if (patch.starts_with && !options.knownAgent(patch.starts_with)) throw new InboxError("validation_error", "starts_with: an agent's id, or null.", { field: "starts_with" });
+          const was = options.coordinators.get(id);
+          // A project deleted since it was ticked goes with the next Save: it has no row to untick, and must not refuse every press.
+          const ticked = was ? [...coordinatorOpens(coordinatorSettings(was))] : [];
+          const there = (ids: string[]) => ids.filter((one) => options.projectExists(one) || !ticked.includes(one));
+          if (Array.isArray(patch.looks_after)) patch.looks_after = there(patch.looks_after);
+          if (patch.opens) patch.opens = there(patch.opens);
+          // A computer unlinked since goes the same way.
+          if (patch.linked) patch.linked = patch.linked.filter((one) => isLinked(one.machine));
+          if (Array.isArray(patch.looks_after) && patch.looks_after.length === 0) throw new InboxError("validation_error", "looks_after: none of those projects is in this Inbox any more.", { field: "looks_after" });
+          if (Array.isArray(patch.looks_after) && !patch.looks_after.every(options.projectExists)) throw new InboxError("validation_error", "looks_after: this Inbox's project ids, or \"all\".", { field: "looks_after" });
+          if (patch.opens && !patch.opens.every(options.projectExists)) throw new InboxError("validation_error", "opens: this Inbox's project ids.", { field: "opens" });
+          let folder: string | null = null;
+          // Added to what is ticked now, so two windows adding at once keep both.
+          if (body.add_folder !== undefined) {
+            if (typeof body.add_folder !== "string" || !options.projectOfFolder) throw new InboxError("validation_error", "add_folder: a folder's path.", { field: "add_folder" });
+            const { id: added, folder: picked } = await options.projectOfFolder(body.add_folder, body.create === true);
+            folder = picked;
+            const now = options.coordinators.get(id);
+            const { looks_after, opens } = { ...COORDINATOR_DEFAULT_SETTINGS, ...(now ? coordinatorSettings(now) : {}), ...patch };
+            const ids = [...new Set([...(looks_after === "all" ? opens : looks_after).filter(options.projectExists), added])];
+            if (ids.length > COORDINATOR_CAPS.looks_after) throw new InboxError("validation_error", `A coordinator looks after up to ${COORDINATOR_CAPS.looks_after} projects.`, { field: "add_folder" });
+            if (looks_after === "all") patch.opens = ids;
+            else patch.looks_after = ids;
+          }
+          const saved = options.coordinators.setSettings(id, patch);
+          const scope = !!was && scopeKey(was) !== scopeKey(saved);
+          if (scope || folder) {
+            try {
+              await options.onProjects?.(saved, { before: scope ? ticked : null, folder });
+            } catch (error) {
+              process.stderr.write(`[coordinator] the projects of ${id} were saved, not told: ${error instanceof Error ? error.message : String(error)}\n`);
+            }
+          }
+          return done(options.coordinators.get(id) ?? saved);
+        } finally {
+          release();
+        }
+      }
+      if (action === "switch") {
+        if (!options.switching) throw new InboxError("validation_error", "This Inbox cannot switch a coordinator's agent.");
+        await options.switching.press(id, body);
+        return done(options.coordinators.get(id)!);
+      }
+      if (action === "tot") {
+        if (body.tot !== null && !isCoordinatorTot(body.tot)) throw new InboxError("validation_error", "tot: one of the crew's names, or null for the automatic one.", { field: "tot" });
+        return done(options.coordinators.setTot(id, body.tot));
       }
       if (action === "clear") return done(options.coordinators.clearLines(id, clearLinesOf(body.lines)));
-      if (action === "restart") {
-        const c = options.coordinators.get(id);
-        if (!c) throw new InboxError("coordinator_not_found", "No such coordinator.");
-        if (c.ended_at) throw new InboxError("coordinator_ended", "That coordinator has ended.");
-        if (!options.restart) throw new InboxError("not_restarted", "It could not be started again.");
-        await options.restart(c);
-        // Its state now (starting: nothing to warn of), so the window's warning goes with the answer.
-        return done(options.coordinators.get(id) ?? c);
-      }
-      const decision = body.decision;
-      if (decision !== "dismissed" && decision !== "kept") throw new InboxError("validation_error", 'decision: "dismissed" or "kept".', { field: "decision" });
-      const flag = options.coordinators.decideFlag(id, threadIdOf(body.thread_id), keyOf(body.question_id, "question_id"), decision);
-      if (!flag) throw new InboxError("flag_not_found", "No such flagged question.");
-      return done(options.coordinators.get(id)!);
+      // restart
+      const c = options.coordinators.get(id);
+      if (!c) throw new InboxError("coordinator_not_found", "No such coordinator.");
+      if (c.ended_at) throw new InboxError("coordinator_ended", "That coordinator has ended.");
+      if (!options.restart) throw new InboxError("not_restarted", "It could not be started again.");
+      await options.restart(c);
+      // Its state now (starting: nothing to warn of), so the window's warning goes with the answer.
+      return done(options.coordinators.get(id) ?? c);
     }
     const threadId = threadIdOf(body.thread_id);
     const name = nameOf(body.name);
+    // New coordinator's picker: the projects ticked there only, or every project with the ticked ones' files open.
+    const scope = body.looks_after;
+    if (scope !== undefined && scope !== "all" && scope !== "ticked") throw new InboxError("validation_error", 'looks_after: "all" or "ticked".', { field: "looks_after" });
+    const linkedPatch = body.linked === undefined ? {} : settingsPatchOf({ linked: body.linked });
+    if (isFieldRefusal(linkedPatch)) throw new InboxError("validation_error", linkedPatch.message, { field: linkedPatch.field });
+    const linked = linkedPatch.linked?.filter((one) => isLinked(one.machine));
     // An agent in it: its owner, or the agent the Inbox is starting there (New coordinator's Send: no session yet).
     const root = options.root(threadId);
     const refusal = chatRefusal(root, !!root?.launch || !!options.owner?.(threadId));
@@ -183,7 +336,9 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
       const { code, message, ...details } = twice;
       throw new InboxError(code, message, details);
     }
-    const made = options.coordinators.make({ thread_id: threadId, name });
+    const ticked = scope ? ((await options.ticked?.(threadId)) ?? []).slice(0, COORDINATOR_CAPS.looks_after) : [];
+    let made = options.coordinators.make({ thread_id: threadId, name });
+    if (ticked.length > 0) made = options.coordinators.setSettings(made.id, { ...(scope === "ticked" ? { looks_after: ticked } : { opens: ticked }), ...(linked?.length ? { linked } : {}) });
     // The record is saved: a note that cannot be written must not turn the make into a failure the window would retry.
     try {
       options.onMade?.(made);

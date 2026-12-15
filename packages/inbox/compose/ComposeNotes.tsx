@@ -39,6 +39,27 @@ export function HeldStartNote({ held, name }: { held: InboxLaunchHeld; name: str
   );
 }
 
+/** Under the words, what a start does that the person should know before they send: where Conductor works, and a computer that is asleep. */
+export function StartNotes({ start, asleep }: { start: { agent: string; name: string }; asleep: { name: string; since: string } | null }) {
+  return (
+    <>
+      {start.agent === 'conductor' && (
+        <p className="ib-cp-asleep" data-compose-note="conductor">
+          <span>Conductor works on GitHub's copy of this project. Your changes here go with your message; what it makes comes back on GitHub, as a branch or PR.</span>
+        </p>
+      )}
+      {asleep && (
+        <p className="ib-cp-asleep" data-compose-note="asleep">
+          <Icon name="moon" size={15} />
+          <span>
+            {asleep.name} is asleep (since {whenTime(asleep.since)}). Your message waits here, and {start.name} starts on {asleep.name} when it's back. You can cancel it until then.
+          </span>
+        </p>
+      )}
+    </>
+  );
+}
+
 /** To's words for the session a draft or message was for, ended: its agent struck, "· ended". */
 export function EndedTo({ ended }: { ended: InboxDraftTo }) {
   return (

@@ -44,6 +44,7 @@ import { INBOX_UNREACHABLE } from '../toastError';
 import { RefMarkIcon } from '../board/RefMark';
 import { CountBadge, countBadgeText } from '../components/CountBadge';
 import { isPhone } from '../phone';
+import { formatCount } from '../format';
 import { HostMark, Icon } from '../icons';
 import { labelOfKey, pullExtras, pullHeadline, pullsHead, pullsMarkWords, pullStateWord, pullsSummaryOf, threadPullsBus, threadPullsOf, type PullReviewLink } from './model';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
@@ -57,12 +58,13 @@ const GAP = 6;
 
 const coarse = () => typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
 
-/** The state icon with the count of PRs over its top-right corner (several PRs only): the shared CountBadge. */
-export function PullsMarkIcon({ summary, size }: { summary: InboxThreadPullsSummary; size: number }) {
+/** The state icon with the count of PRs over its top-right corner (several PRs only): the shared CountBadge. `badge: false`, the icon alone (the thread bar's count is a number after it). */
+export function PullsMarkIcon({ summary, size, badge = true }: { summary: InboxThreadPullsSummary; size: number; badge?: boolean }) {
+  const counted = badge && summary.count > 1;
   return (
-    <span className="ib-prc ib-cnt-host" data-pr-count={summary.count > 1 ? countBadgeText(summary.count) : undefined} data-state={summary.headline.state}>
+    <span className={counted ? 'ib-prc ib-cnt-host' : 'ib-prc'} data-pr-count={counted ? countBadgeText(summary.count) : undefined} data-state={summary.headline.state}>
       <RefMarkIcon kind="pr" state={summary.headline.state} size={size} />
-      {summary.count > 1 && <CountBadge count={summary.count} />}
+      {counted && <CountBadge count={summary.count} />}
     </span>
   );
 }
@@ -827,7 +829,8 @@ function RowPullsMarkShown({ threadId, summary }: { threadId: string; summary: I
  * menu asked to add a PR, so the button shows with none and its card opens on the Add field. `review` (Code review
  * on): each open PR's "Open review thread"; following one closes the card.
  */
-export function ThreadPullsButton({ threadId, summary, adding = false, onAddingDone, onPost, postOnAdd = false, review }: { threadId: string; summary: InboxThreadPullsSummary | undefined; adding?: boolean; onAddingDone?: () => void; onPost?: (ref: string) => void; postOnAdd?: boolean; review?: ThreadPullReview }) {
+/** On a computer the count is a number after the icon, as the bar's other buttons have theirs; a phone keeps it over the icon (its bar is fitted by width, headFit.ts). */
+export function ThreadPullsButton({ threadId, summary, adding = false, onAddingDone, onPost, postOnAdd = false, review, phone = false }: { threadId: string; summary: InboxThreadPullsSummary | undefined; adding?: boolean; onAddingDone?: () => void; onPost?: (ref: string) => void; postOnAdd?: boolean; review?: ThreadPullReview; phone?: boolean }) {
   const { open, setOpen, hover, cardHover, close } = usePopover();
   const button = useRef<HTMLButtonElement>(null);
   // The thread is open: its PRs are read now (states older than 30 s again), and on every change.
@@ -859,7 +862,7 @@ export function ThreadPullsButton({ threadId, summary, adding = false, onAddingD
       <button
         ref={button}
         type="button"
-        className="ib-iconbtn ib-prbtn"
+        className={phone ? 'ib-iconbtn ib-prbtn' : 'ib-iconbtn ib-artbtn ib-prbtn'}
         aria-label={words}
         aria-haspopup="dialog"
         aria-expanded={!!open}
@@ -872,7 +875,12 @@ export function ThreadPullsButton({ threadId, summary, adding = false, onAddingD
           setOpen((now) => (now?.pinned ? null : { anchor, sheet: isPhone(), pinned: true }));
         }}
       >
-        {shown ? <PullsMarkIcon summary={shown} size={17} /> : <RefMarkIcon kind="pr" state="unknown" size={17} />}
+        {shown ? <PullsMarkIcon summary={shown} size={17} badge={phone} /> : <RefMarkIcon kind="pr" state="unknown" size={17} />}
+        {!phone && shown && shown.count > 1 && (
+          <span className="ib-artbtn-n" aria-hidden="true">
+            {formatCount(shown.count)}
+          </span>
+        )}
       </button>
       {open && (
         <PullsPopover anchor={open.anchor} sheet={open.sheet} label={words} onClose={closeAll} cardHover={cardHover}>

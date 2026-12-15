@@ -12,6 +12,23 @@ import type { InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { parseCoordinatorCommand, runInboxCoordinatorCommand } from "./inbox-coordinator-command";
 
 describe("parse", () => {
+  test("an ask takes a stable key, a source on creation and the three request states", () => {
+    const args = ["ask", "mac", "--name", "Clean install", "--from", "msg_one", "--state", "in-progress", "--json"];
+    expect(parseCoordinatorCommand(args)).toMatchObject({ ok: true, json: true, call: { verb: "ask", key: "mac", from: "msg_one", name: "Clean install", state: "in-progress" } });
+    expect(parseCoordinatorCommand(["ask", "mac", "--state", "complete"])).toMatchObject({ ok: true, call: { key: "mac", state: "complete" } });
+    expect(parseCoordinatorCommand(["asks"])).toMatchObject({ ok: true, call: { verb: "asks" } });
+    expect(parseCoordinatorCommand(["ask", "mac", "--thread", "msg_a", "--thread", "msg_b"])).toEqual({ ok: true, session: null, json: false, stdin: false, call: { verb: "ask", key: "mac", threads: ["msg_a", "msg_b"] } });
+    expect(parseCoordinatorCommand(["ask", "mac", "--no-thread"])).toMatchObject({ ok: true, call: { verb: "ask", key: "mac", threads: [] } });
+    expect(parseCoordinatorCommand(["ask", "mac", "--no-thread", "--thread", "msg_a"])).toMatchObject({ ok: false });
+    expect(parseCoordinatorCommand(["ask", "mac", "--remove"])).toEqual({ ok: true, session: null, json: false, stdin: false, call: { verb: "ask", key: "mac", remove: true } });
+    for (const extra of [["--state", "complete"], ["--name", "x"], ["--from", "msg_a"], ["--thread", "msg_a"], ["--no-thread"], ["other"]]) expect(parseCoordinatorCommand(["ask", "mac", "--remove", ...extra])).toMatchObject({ ok: false });
+    expect(parseCoordinatorCommand(["ask", "two words", "--remove"])).toMatchObject({ ok: false });
+    expect(parseCoordinatorCommand(["asks", "--remove"])).toMatchObject({ ok: false });
+    for (const argv of [["ask", "mac"], ["ask", "a b", "--state", "open"], ["ask", "mac", "--state", "working"], ["asks", "--from", "msg_one"], ["list", "--state", "complete"]]) {
+      expect(parseCoordinatorCommand(argv).ok).toBe(false);
+    }
+  });
+
   test("each verb's words and flags", () => {
     const call = (argv: string[]) => {
       const parsed = parseCoordinatorCommand(argv);
@@ -25,26 +42,61 @@ describe("parse", () => {
     expect(call(["summary", "-"])).toEqual({ verb: "summary", stdin: true });
     expect(call(["summary", "Stuck: Ledger", "Merged: links"])).toEqual({ verb: "summary", text: "Stuck: Ledger\nMerged: links" });
     expect(call(["summary", "--clear"])).toEqual({ verb: "summary", clear: true });
-    expect(call(["flag", "msg_01Q2/q-9a1c", "--why", "The run moved."])).toEqual({ verb: "flag", question: "msg_01Q2/q-9a1c", why: "The run moved." });
-    expect(call(["unflag", "msg_01Q2/q-9a1c"])).toEqual({ verb: "unflag", question: "msg_01Q2/q-9a1c" });
+    expect(call(["quiet", "msg_01LEDGER"])).toEqual({ verb: "quiet", thread: "msg_01LEDGER" });
+    expect(call(["unquiet", "msg_01LEDGER"])).toEqual({ verb: "unquiet", thread: "msg_01LEDGER" });
     expect(call(["point", "msg_01LEDGER"])).toEqual({ verb: "point", thread: "msg_01LEDGER" });
     expect(call(["start", "--agent", "codex", "--project", "ledger", "--name", "Ledger rounding bug", "--body", "Fix it."])).toEqual({ verb: "start", agent: "codex", project: "ledger", name: "Ledger rounding bug", body: "Fix it." });
     expect(call(["start", "--folder", "~/harbor", "--name", "Dry run", "--body", "-"])).toEqual({ verb: "start", folder: "~/harbor", name: "Dry run", stdin: true });
+    expect(call(["start", "--agent", "codex", "--model", "gpt-6.2-astra", "--effort", "high", "--project", "ledger", "--name", "n", "--body", "b"])).toEqual({ verb: "start", agent: "codex", model: "gpt-6.2-astra", effort: "high", project: "ledger", name: "n", body: "b" });
+    // `--in boat`: on the person's boat account; anything else there is refused, never started somewhere else.
+    expect(call(["start", "--agent", "codex", "--project", "ledger", "--in", "boat", "--name", "n", "--body", "b"])).toEqual({ verb: "start", agent: "codex", project: "ledger", in: "boat", name: "n", body: "b" });
     expect(call(["tell", "msg_01QUILL", "PR", "#212", "merged."])).toEqual({ verb: "tell", thread: "msg_01QUILL", text: "PR #212 merged." });
     expect(call(["tell", "msg_01QUILL", "-"])).toEqual({ verb: "tell", thread: "msg_01QUILL", stdin: true });
+    // Another agent there, by a name with a space; the flag in either place, and never read as words.
+    for (const argv of [["tell", "msg_01QUILL", "--to", "Claude Code 2", "Look again."], ["tell", "--to", "Claude Code 2", "msg_01QUILL", "Look again."]]) expect(call(argv)).toEqual({ verb: "tell", thread: "msg_01QUILL", to: "Claude Code 2", text: "Look again." });
+    expect(parseCoordinatorCommand(["tell", "msg_01QUILL", "--to", " ", "Look again."]).ok).toBe(false);
     for (const verb of ["adopt", "release", "done", "stop"]) expect(call([verb, "msg_01HARBOR"])).toEqual({ verb, thread: "msg_01HARBOR" });
     expect(call(["restart", "msg_01LEDGER"])).toEqual({ verb: "restart", thread: "msg_01LEDGER" });
     expect(call(["restart", "msg_01LEDGER", "Fix", "only", "totals.ts."])).toEqual({ verb: "restart", thread: "msg_01LEDGER", text: "Fix only totals.ts." });
     expect(call(["restart", "msg_01LEDGER", "-"])).toEqual({ verb: "restart", thread: "msg_01LEDGER", stdin: true });
     expect(call(["agents", "--json"])).toEqual({ verb: "agents", json: true });
+    expect(call(["usage", "--json"])).toEqual({ verb: "usage", json: true });
+    expect(call(["usage", "codex"])).toBe("coordinator usage takes no words.");
     expect(call(["send", "cloud.3f9a1c2b7d4e", "--name", "Weekly changelog", "--body", "Draft it."])).toEqual({ verb: "send", to: "cloud.3f9a1c2b7d4e", name: "Weekly changelog", body: "Draft it." });
     expect(call(["send", "ses_ledger", "--name", "Weekly changelog", "--body", "-"])).toEqual({ verb: "send", to: "ses_ledger", name: "Weekly changelog", stdin: true });
     expect(call(["pass", "start"])).toEqual({ verb: "pass", pass: "start" });
     expect(call(["pass", "done", "--json"])).toEqual({ verb: "pass", pass: "done", json: true });
   });
 
+  test("open: an id goes as it is; a path is made absolute against the command's folder", () => {
+    expect(parseCoordinatorCommand(["open", "msg_01LEDGER"], "/work/site")).toMatchObject({ ok: true, call: { verb: "open", thread: "msg_01LEDGER" } });
+    expect(parseCoordinatorCommand(["open", "design/landing.png", "--json"], "/work/site")).toMatchObject({ ok: true, json: true, call: { verb: "open", path: "/work/site/design/landing.png" } });
+    expect(parseCoordinatorCommand(["open", "../shots/a.png"], "/work/site")).toMatchObject({ ok: true, call: { path: "/work/shots/a.png" } });
+    expect(parseCoordinatorCommand(["open", "/tmp/x.html"], "/work/site")).toMatchObject({ ok: true, call: { path: "/tmp/x.html" } });
+    for (const argv of [["open"], ["open", "a.png", "b.png"], ["open", "a.png", "--any"]]) expect(parseCoordinatorCommand(argv).ok).toBe(false);
+  });
+
+  test("a worker's questions and plans: pass-up, take-back, answer with one --pick per choice, plan start or send-back", () => {
+    const call = (argv: string[]) => {
+      const parsed = parseCoordinatorCommand(argv);
+      return parsed.ok ? { ...parsed.call, ...(parsed.stdin ? { stdin: parsed.stdin } : {}) } : parsed.error;
+    };
+    expect(call(["pass-up", "msg_01Q2/q-9a1c", "--why", "It deletes backups."])).toEqual({ verb: "pass-up", item: "msg_01Q2/q-9a1c", why: "It deletes backups." });
+    expect(call(["pass-up", "msg_01PLAN"])).toEqual({ verb: "pass-up", item: "msg_01PLAN" });
+    expect(call(["take-back", "msg_01PLAN"])).toEqual({ verb: "take-back", item: "msg_01PLAN" });
+    expect(call(["answer", "msg_01Q2/q-9a1c", "--pick", "macOS", "--pick", "Linux", "--why", "Both ship."])).toEqual({ verb: "answer", question: "msg_01Q2/q-9a1c", pick: ["macOS", "Linux"], why: "Both ship." });
+    expect(call(["answer", "msg_01Q2/q-9a1c", "--words", "Harbor 2"])).toEqual({ verb: "answer", question: "msg_01Q2/q-9a1c", words: "Harbor 2" });
+    expect(call(["answer", "msg_01Q2/q-9a1c", "--words", "-"])).toEqual({ verb: "answer", question: "msg_01Q2/q-9a1c", stdin: "words" });
+    expect(call(["plan", "msg_01PLAN", "start"])).toEqual({ verb: "plan", message: "msg_01PLAN", outcome: "start" });
+    expect(call(["plan", "msg_01PLAN", "send-back", "--comments", "Keep 03:00."])).toEqual({ verb: "plan", message: "msg_01PLAN", outcome: "send_back", comments: "Keep 03:00." });
+    expect(call(["plan", "msg_01PLAN", "send-back", "--comments", "-"])).toEqual({ verb: "plan", message: "msg_01PLAN", outcome: "send_back", stdin: "comments" });
+    for (const argv of [["pass-up"], ["pass-up", "a", "b"], ["take-back"], ["take-back", "msg_1", "--why", "x"], ["answer", "msg_1/q"], ["answer", "msg_1", "--pick", "A"], ["answer", "msg_1/q", "--pick", "A", "--words", "w"], ["answer", "msg_1/q", "--pick", " "], ["plan", "msg_1"], ["plan", "msg_1", "approve"], ["plan", "msg_1", "send-back"], ["plan", "msg_1", "start", "--comments", "x"], ["plan", "msg_1", "start", "x"]]) {
+      expect(parseCoordinatorCommand(argv).ok).toBe(false);
+    }
+  });
+
   test("bad usage is refused with words", () => {
-    for (const argv of [["start", "--agent", "codex"], ["start", "--project", "ledger", "--folder", "~/x", "--name", "n", "--body", "b"], ["start", "--project", "ledger", "--name", "n"], ["start", "--project", "ledger", "--name", "n", "--body", "b", "stray"], ["tell", "msg_1"], ["adopt"], ["done", "a", "b"], ["release", "msg_1", "--why", "x"], ["stop"], ["stop", "a", "b"], ["restart"], ["pass"], ["pass", "begin"], ["pass", "start", "x"], ["wait"], ["list", "msg_1"], ["show"], ["status", "msg_1"], ["summary"], ["summary", "--clear", "x"], ["flag", "msg_1/q"], ["flag", "msg_1/q", "--why"], ["show", "msg_1", "--state", "x"], ["list", "--bogus"], ["point", "a", "b"], ["list", "--state", "shipped"], ["agents", "x"], ["send", "--name", "n", "--body", "b"], ["send", "ses_1", "--name", "n"], ["send", "ses_1", "ses_2", "--name", "n", "--body", "b"], ["send", "ses_1", "--agent", "codex", "--name", "n", "--body", "b"]]) {
+    for (const argv of [["start", "--agent", "codex"], ["start", "--project", "ledger", "--folder", "~/x", "--name", "n", "--body", "b"], ["start", "--project", "ledger", "--name", "n"], ["start", "--project", "ledger", "--name", "n", "--body", "b", "stray"], ["tell", "msg_1"], ["adopt"], ["done", "a", "b"], ["release", "msg_1", "--why", "x"], ["stop"], ["stop", "a", "b"], ["restart"], ["pass"], ["pass", "begin"], ["pass", "start", "x"], ["wait"], ["list", "msg_1"], ["show"], ["status", "msg_1"], ["summary"], ["summary", "--clear", "x"], ["flag", "msg_1/q"], ["flag", "msg_1/q", "--why"], ["show", "msg_1", "--state", "x"], ["list", "--bogus"], ["point", "a", "b"], ["quiet"], ["unquiet", "a", "b"], ["list", "--state", "shipped"], ["agents", "x"], ["send", "--name", "n", "--body", "b"], ["send", "ses_1", "--name", "n"], ["send", "ses_1", "ses_2", "--name", "n", "--body", "b"], ["send", "ses_1", "--agent", "codex", "--name", "n", "--body", "b"], ["send", "ses_1", "--model", "m", "--name", "n", "--body", "b"], ["start", "--effort", "", "--project", "ledger", "--name", "n", "--body", "b"], ["start", "--in", "rex", "--project", "ledger", "--name", "n", "--body", "b"], ["start", "--in", "--project", "ledger", "--name", "n", "--body", "b"]]) {
       expect(parseCoordinatorCommand(argv).ok).toBe(false);
     }
   });
@@ -73,6 +125,61 @@ describe("run", () => {
     };
     return { deps, sent, out, err };
   }
+
+  test("ask --details: text, stdin or empty to clear; a pipe that brought nothing changes nothing; asks takes one key", async () => {
+    expect(parseCoordinatorCommand(["ask", "mac", "--details", "Wants: a clean Mac."])).toMatchObject({ ok: true, stdin: false, call: { verb: "ask", key: "mac", details: "Wants: a clean Mac." } });
+    expect(parseCoordinatorCommand(["ask", "mac", "--details", ""])).toMatchObject({ ok: true, call: { key: "mac", details: "" } });
+    expect(parseCoordinatorCommand(["ask", "mac", "--remove", "--details", "x"]).ok).toBe(false);
+    expect(parseCoordinatorCommand(["asks", "mac"])).toMatchObject({ ok: true, call: { verb: "asks", key: "mac" } });
+    for (const argv of [["asks", "mac", "two"], ["asks", "two words"], ["asks", "--details", "x"], ["list", "--details", "x"]]) expect(parseCoordinatorCommand(argv).ok).toBe(false);
+    const piped = harness();
+    const argv = ["ask", "mac", "--state", "complete", "--details", "-", "--session", "claude-code:ses_coord"];
+    expect(await runInboxCoordinatorCommand(argv, { ...piped.deps, readStdin: async () => "Wants: a clean Mac.\n\nLeft: the dialog.\n" })).toBe(0);
+    expect(piped.sent[0]!.body).toMatchObject({ verb: "ask", key: "mac", state: "complete", details: "Wants: a clean Mac.\n\nLeft: the dialog." });
+    const empty = harness();
+    expect(await runInboxCoordinatorCommand(argv, { ...empty.deps, readStdin: async () => "\n" })).toBe(2);
+    expect(empty.sent).toEqual([]);
+  });
+
+  test("several threads in one command: one request each, the same thread once, a line each as it is done; a refusal does not stop the rest", async () => {
+    const ids = (argv: string[]) => {
+      const parsed = parseCoordinatorCommand(argv);
+      return parsed.ok ? (parsed.each ?? [parsed.call]).map((c) => [c.thread ?? c.question ?? c.item, c.text ?? c.words ?? c.pick?.join() ?? c.why]) : parsed.error;
+    };
+    expect(ids(["tell", "msg_a", "i12", "msg_c", "PR", "#212", "merged."])).toEqual(["msg_a", "i12", "msg_c"].map((id) => [id, "PR #212 merged."]));
+    // Words that start with a thread's id are words; ids with no words tell nobody anything.
+    expect(ids(["tell", "msg_a", "msg_b is merged."])).toEqual([["msg_a", "msg_b is merged."]]);
+    for (const argv of [["tell", "msg_a", "msg_b"], ["tell", "msg_a", "msg_b", "--to", "Codex", "Hi."], ["close", "msg_a", "all of them"], ["stop", "msg_a", "msg_b"], ["answer", "i1", "yes", "--pick", "Yes"]]) expect(parseCoordinatorCommand(argv).ok).toBe(false);
+    expect(ids(["answer", "i1", "msg_q/q-1", "--pick", "Yes"])).toEqual([["i1", "Yes"], ["msg_q/q-1", "Yes"]]);
+    expect(ids(["pass-up", "msg_p", "i3", "--why", "Theirs."])).toEqual([["msg_p", "Theirs."], ["i3", "Theirs."]]);
+
+    const world = (answer: (body: Record<string, unknown>) => Response) => {
+      const h = harness();
+      return { ...h, deps: { ...h.deps, fetchRoute: async (path: string, init?: { body?: string }) => {
+        const body = JSON.parse(init?.body ?? "{}") as Record<string, unknown>;
+        h.sent.push({ path, body });
+        return body.op === "threads" ? Response.json({ text: "", json: { threads: { i1: "msg_a", i2: "msg_b", i3: "msg_a" } } }) : answer(body);
+      } } };
+    };
+    const session = ["--session", "claude-code:ses_coord"];
+    const some = world((body) => (body.thread === "msg_b" ? Response.json({ code: "agent_working", error: "Its agent works." }, { status: 409 }) : Response.json({ text: "Closed.", json: {} })));
+    expect(await runInboxCoordinatorCommand(["close", "i1", "i2", "i3", "msg_c", ...session], some.deps)).toBe(1);
+    expect(some.sent.slice(1).map((s) => s.body.thread)).toEqual(["msg_a", "msg_b", "msg_c"]);
+    expect(some.out).toEqual(["msg_a: Closed.\n", "msg_b: NOT DONE. agent_working: Its agent works.\n", "msg_c: Closed.\n", "2 of 3 done. Not done: msg_b.\n"]);
+    const all = world(() => Response.json({ text: "Told.", json: {} }));
+    expect(await runInboxCoordinatorCommand(["tell", "msg_a", "msg_c", "-", ...session], all.deps)).toBe(0);
+    expect(all.sent.map((s) => s.body.text)).toEqual(["Stuck: Ledger\nMerged: links", "Stuck: Ledger\nMerged: links"]);
+
+    // No answer: that one may have arrived, so nothing after it is sent and it says which were never tried.
+    const gone = world((body) => {
+      if (body.thread === "msg_b") throw new Error("timed out");
+      return Response.json({ text: "Told.", json: {} });
+    });
+    expect(await runInboxCoordinatorCommand(["tell", "msg_a", "msg_b", "msg_c", "Go on.", ...session], gone.deps)).toBe(1);
+    expect(gone.sent).toHaveLength(2);
+    expect(gone.out.at(-1)).toBe("1 of 3 done. Not done: msg_b. Stopped there. Not tried: msg_c\n");
+    expect(gone.out[1]).toContain("may have gone through");
+  });
 
   test("remind, forget and wait: each way to be woken parses; wait exits 3 once the chat is no longer a coordinator", async () => {
     expect(parseCoordinatorCommand(["remind", "--thread", "msg_1", "--on", "pr_merged", "--note", "tell Charlie"])).toMatchObject({ ok: true, call: { verb: "remind", thread: "msg_1", on: "pr_merged", note: "tell Charlie" } });
@@ -139,6 +246,9 @@ describe("run", () => {
     const on = harness();
     expect(await runInboxCoordinatorCommand(["--help"], on.deps)).toBe(0);
     expect(on.out.join("")).toContain("plannotator inbox coordinator point <thread>");
+    // The agent learns where the person's instructions and settings reach it, and that it follows them.
+    expect(on.out.join("")).toMatch(/`person \[<thread>\]`[^\n]*with no thread, also the instructions and settings/);
+    expect(on.out.join("")).toContain("Follow their instructions.");
     const off = harness(undefined, false);
     expect(await runInboxCoordinatorCommand(["--help"], off.deps)).toBe(1);
     expect(await runInboxCoordinatorCommand(["bogus"], off.deps)).toBe(1);

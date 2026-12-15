@@ -3,10 +3,11 @@
  * it, and its pictures. Drawn inside parts/MessageView.tsx, which draws it again only when what it draws from changed.
  * Its pieces are hooks beside it, called in the order its effects always ran.
  */
-import { useCallback, useMemo, useRef, type MouseEvent as ReactMouseEvent } from 'react';
+import { useContext, useCallback, useMemo, useRef, type MouseEvent as ReactMouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Viewer } from '@plannotator/ui/components/Viewer';
 import { useRefHoverCards } from '@plannotator/ui/components/RefHoverCard';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { useInitiativePeek } from '../../components/InitiativePeek';
 import type { Block } from '@plannotator/ui/types';
 import { ImageLightbox } from '@plannotator/ui/components/ImageLightbox';
@@ -21,12 +22,13 @@ import { InlineReuseLayer } from '../../reuse';
 import { SkillsLine } from '../../components/SkillsLine';
 import { noteSkillOpener } from '../../skillOpener';
 import { SkillChips } from './SkillChips';
-import { AsSentLink, SentFeedbackRows, SentRawText } from '../SentFeedback/SentFeedback';
+import { ReceiptDetails, AsSentLink, SentFeedbackRows, SentRawText } from '../SentFeedback/SentFeedback';
 import { useSentRows } from './useSentRows';
 import { PullDetailsLine } from '../../pulls/PullDetailsLine';
 import { HostMark } from '../../icons';
 import type { MessageBodyProps } from './types';
 import { noop } from '../../thread/helpers';
+import { isPendingReply } from '../../thread/pendingReply';
 import { sentPartViewer } from './sentPartViewer';
 import { useBodyText } from './useBodyText';
 import { useBodyImages } from './useBodyImages';
@@ -46,6 +48,8 @@ import { threadRefLinkMatch } from '../../threadRefs/text';
 import { isPlanBlock } from '../../plan/PlanCard';
 import { QuestionLooksHost, useLooksHost } from './looksHost';
 import { RevealedTextContext } from './revealedText';
+import { routeOf } from '../../app/route';
+import { writeRoute } from '../../app/writeRoute';
 
 /** One message's text, with its question cards (exported for its DOM test). */
 export function MessageBody({
@@ -65,6 +69,7 @@ export function MessageBody({
   answers,
   onPick,
   footerFor,
+  onReopenSkip,
   renderReplacedCard,
   renderReplacesLine,
   renderActions,
@@ -110,25 +115,26 @@ export function MessageBody({
       event.preventDefault();
       event.stopPropagation();
       if (tapOpens(link)) return;
-      window.location.hash = link.getAttribute('href')!;
+      writeRoute(routeOf(link.getAttribute('href')!));
     },
     [tapOpens],
   );
   // Hover cards for issue, PR and MR links in the body (ui RefHoverCard).
   const refCard = useRefHoverCards(bodyRef);
   const { refsOn, openFileRefRef } = useFileRefs({ message, projectRoot, onOpenFileRef, onOpenAttachment });
-  const { imageBaseDir, htmlEmbeds, resolveImage, fallback, setFallback, onImageClick, onZoomChoice, pictureSizeOf, refOf } = useBodyImages({ message, imageBase, bodyRef, onOpenInlineImage, inlineRefOf, onImage, onOpenOptionSet, onOpenUncapturedImage, openFileRefRef });
+  const { imageBaseDir, htmlEmbeds, resolveImage, fallback, setFallback, onImageClick, onZoomChoice, pictureSizeOf, refOf } = useBodyImages({ message, blocks, imageBase, bodyRef, onOpenInlineImage, inlineRefOf, onImage, onOpenOptionSet, onOpenUncapturedImage, openFileRefRef });
   // A code span's hover reads on the message's own machine, under its Code review switch (one set with this
   // computer's, `capability-set`; off there, it answers nothing): none for a machine too old to serve it.
   useLinkedReadsRev();
   const codeHovers = openInFiles && readsServedFor(message.id);
-  const { tagLabels, tagHosts, tagLayerRef, tagMarks, resolveLocalLink } = useBodyLinks({ message, bodyRef, skills, replyFiles, replyFileList, projectRoot, threadAttachments, openInFiles, onOpenAttachment, setFallback, refsOn, openFileRefRef });
-  const { renderFooter, acceptBehavior, questionCard, belowPrompt, directiveBlock, afterChoices, answerLocked, statusLabel } = useQuestionCards({ message, projectRoot, readOnly, movedThread, footerFor, answers, renderReplacedCard, renderReplacesLine, renderActions, renderRunBlock, renderPlan, onTryPrototype, blocks, noteAtLine, notesRef, refRepo });
+  const { tagLabels, tagAgents, tagLayerRef, tagMarks, resolveLocalLink } = useBodyLinks({ message, bodyRef, skills, replyFiles, replyFileList, projectRoot, threadAttachments, openInFiles, onOpenAttachment, setFallback, refsOn, openFileRefRef });
+  const { renderFooter, acceptBehavior, notePick, questionCard, belowPrompt, directiveBlock, afterChoices, answerLocked, statusLabel } = useQuestionCards({ message, projectRoot, readOnly, movedThread, footerFor, onReopenSkip, answers, renderReplacedCard, renderReplacesLine, renderActions, renderRunBlock, renderPlan, onTryPrototype, blocks, noteAtLine, notesRef, refRepo });
   const pictures = useCommentPictures();
-  const { viewerRef, commentList, selectedBadge, selectBadge, commentsRef, addComment, restoreReport, sideButton, side, answerQuestion, embedAnnotate, repaintRevealed } = useBodyComments({ comments, message, blocks, onPick, pictures });
+  const { viewerRef, commentList, selectedBadge, selectBadge, commentsRef, addComment, restoreReport, sideButton, side, answerQuestion, embedAnnotate, repaintRevealed } = useBodyComments({ comments, message, blocks, onPick: (key, answer) => { notePick(key, answer); onPick(key, answer); }, pictures });
   // The message's live html blocks take comments on their elements where its text takes them (the pen under a block).
   const annotatableEmbeds = useMemo(() => (embedAnnotate ? { ...htmlEmbeds, annotate: embedAnnotate } : htmlEmbeds), [htmlEmbeds, embedAnnotate]);
   // The person's own reply: what it carried as the quiet list (parts/SentFeedback), null to draw it as before.
+  const receipt = useContext(ReceiptDetails);
   const { sent, raw, toggleRaw, openRow } = useSentRows({ ownReply, replyParts, actionsSent, feedbackShown, sentAnswers, sentActions, sentComments, onOpenSentRow, onJumpQuestion });
 
   /** The sent reply's parts after the words (the rest, the feedback): read-only text (sentPartViewer.tsx). */
@@ -170,7 +176,7 @@ export function MessageBody({
     <LocalLinkMatchContext.Provider value={refMatch}>
     <OpenInCodeSpans scope={{ thread: message.thread_id, message: message.id }} on={codeHovers}>
     <FileRefCodeSpans on={refsOn} hover={codeHovers} scope={{ thread: message.thread_id, message: message.id }} openRef={openFileRefRef}>
-    <div className="ib-body" data-message-id={message.id} data-text-comments={comments ? '' : undefined} data-sent-reply={replyParts ? '' : undefined} ref={bodyRef} onMouseUpCapture={comments?.onOpen ? readPress : undefined} onClickCapture={openHashtag} onClick={comments?.onOpen ? openHighlight : undefined}>
+    <div className="ib-body" data-message-id={isPendingReply(message) ? undefined : message.id} data-text-comments={comments ? '' : undefined} data-sent-reply={replyParts ? '' : undefined} ref={bodyRef} onMouseUpCapture={comments?.onOpen ? readPress : undefined} onClickCapture={openHashtag} onClick={comments?.onOpen ? openHighlight : undefined}>
       {refCard}
       {tagPeek.node}
       {/* "What <agent> got": the stored text in place of everything drawn; the link below stays the same button. */}
@@ -231,6 +237,7 @@ export function MessageBody({
         questionDecisionLines={false}
         // The Inbox draws the contract lines (Stakes, Shows, Why, Can't be undone), approval "inbox-decision-mode".
         questionContractLines
+        questionLayout="ledger"
         // Option lines (`Pros:`, `Cons:`, `Prototype:`) are read, not shown in the meaning line: the card draws the
         // Trade-offs table and the Try prototype tab (approval "inbox-question-tradeoffs").
         questionOptionLines
@@ -258,14 +265,20 @@ export function MessageBody({
       {sent && <SentFeedbackRows groups={sent.groups} onOpen={openRow} />}
       {!sent?.commentsAsRows && feedbackShown && <div data-reply-feedback="">{readOnlyViewer(feedbackBlocks, feedbackShown)}</div>}
       </>}
-      {sent && <AsSentLink agent={sent.agent} raw={raw} onToggle={toggleRaw} />}
+      {receipt !== null && (receipt || sent) ? (
+        <details className="ib-co-receipt" onToggle={(e) => { if (raw && !e.currentTarget.open) toggleRaw(); }}>
+          <summary data-fold-row="">Message details<FoldChev /></summary>
+          {receipt && <span>{receipt}</span>}
+          {sent && <AsSentLink agent={sent.agent} raw={raw} onToggle={toggleRaw} />}
+        </details>
+      ) : sent && <AsSentLink agent={sent.agent} raw={raw} onToggle={toggleRaw} />}
       {!raw && pullDetails && <PullDetailsLine details={pullDetails} />}
       {!raw && skills && <SkillsLine split={skills} onOpen={openSkill} />}
       {!raw && tagLabels && (
         <div className="ib-tg-marks" ref={tagLayerRef} aria-hidden="true" data-tag-marks="">
           {tagMarks.map((mark, index) => (
             <span key={index} className="ib-tg-mark" style={{ left: mark.left, top: mark.top, width: mark.size, height: mark.size }}>
-              <HostMark host={tagHosts.get(mark.label) ?? null} />
+              <HostMark host={tagAgents.get(mark.label)?.host} agent={tagAgents.get(mark.label)?.session} />
             </span>
           ))}
         </div>
