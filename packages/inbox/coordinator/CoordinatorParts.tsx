@@ -34,6 +34,7 @@ import { formerAgents } from '../thread/switchNotes';
 import { COORDINATOR_NOT_RUNNING_NAV } from './notRunningWords';
 import { Tip } from '../components/Tip';
 import { CoordinatorNavMore } from './CoordinatorNavMore';
+import { TotPicker } from './TotPicker';
 import type { CoordinatorToast } from './PresenceLines';
 import { closeCoordinatorPage, useCoordinatorPageOpen } from './coordinatorPageOpen';
 import { RecapContext } from './CoordinatorScreen';
@@ -139,6 +140,7 @@ export function CoordinatorNotice({ coordinator, thread, phone, open, onSpeakers
       <CoordinatorNotRunning coordinator={coordinator} />
       <CoordinatorSwitching coordinator={coordinator} host={chatAgentHost(coordinator, thread.messages[0])} />
       <CoordinatorPresence coordinator={coordinator} thread={thread} lines={lines} onOpen={open} phone={phone} onToast={onToast} />
+      <TotPicker coordinator={coordinator} onToast={onToast} />
       <CoordinatorUnder coordinator={coordinator} lines={lines} messageIds={messageIds} onOpen={open} />
     </>
   );

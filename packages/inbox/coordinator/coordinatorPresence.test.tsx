@@ -106,6 +106,28 @@ test.skipIf(!hasDom)("one Totman per chat in the header and sidebar until a face
   expect(face.querySelector('[data-agent-face]')?.getAttribute('data-agent-face')).toBe('glass-teal');
 });
 
+test.skipIf(!hasDom)("the Tot the person picked for a coordinator is the one its header, sidebar row and working foot wear; none picked, its chat's own", async () => {
+  const { CoordinatorFace } = await import('./CoordinatorPresence');
+  const { TOTMEN, totmanIdForChat } = await import('./totman');
+  const c = coordinator('A3', 'Release week');
+  setInboxAgents([{ agents: [chatAgent(c.thread_id, 'a3')], total: 1, ended_today: 0 }]);
+  act(() => store.setCoordinatorsForTest(true, [c]));
+  const host = await render(
+    <>
+      <CoordinatorFace chat={c.thread_id} host="claude-code" name="Release week" size={30} />
+      <CoordinatorFace chat={c.thread_id} host={null} name="Release week" size={20} />
+      <CoordinatorFace chat={c.thread_id} host={null} name="Release week" size={20} moving />
+    </>,
+  );
+  const shown = () => [...host.querySelectorAll('.ib-co-totman')].map((img) => img.getAttribute('src'));
+  await until(host, '.am-plain > .ib-co-totman');
+  const own = TOTMEN[totmanIdForChat(c.thread_id)].src;
+  expect(shown()).toEqual([own, own, own]);
+  const picked = totmanIdForChat(c.thread_id) === 'detective' ? 'artist' : 'detective';
+  act(() => store.setCoordinatorsForTest(true, [{ ...c, totman: picked }]));
+  expect(shown()).toEqual([TOTMEN[picked].src, TOTMEN[picked].src, TOTMEN[picked].src]);
+});
+
 test.skipIf(!hasDom)("an agent the Inbox did not launch (a session already running): its face is that session's, found by the record's chat_agent", async () => {
   const { CoordinatorFace } = await import('./CoordinatorPresence');
   const c = coordinator('A9', 'Harbor desk', { chat_agent: { session: 'ses_run_old', host: 'codex' } });

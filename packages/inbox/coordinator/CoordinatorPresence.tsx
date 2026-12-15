@@ -17,6 +17,7 @@ import { Icon } from '../icons';
 import { shortTime } from '../format';
 import { useAgentFace } from '../agents/agentFaces';
 import { totmanForChat } from './totman';
+import { coordinatorName, coordinatorOfChat, useCoordinators } from './coordinatorStore';
 import { AgentMark } from '../agents/AgentMark';
 import { mountAgentMark, unmountAgentMark } from '../agents/motion';
 import { RexMark, useRexMarkOf } from '../agents/rexMark';
@@ -30,20 +31,24 @@ type Open = (thread: string) => void;
 
 export { useChatAgent };
 
-/**
- * Its name, wherever it shows (the presence, the header, the sidebar entry, its page): the person's, else the chat's
- * thread name, else its subject; blank ones skipped. `chat`: the chat's thread or its list row (none: '' until read).
- */
-export const coordinatorName = (coordinator: InboxCoordinator, chat: { thread_name?: string | null; subject?: string | null } | null | undefined): string =>
-  coordinator.name?.trim() || chat?.thread_name?.trim() || chat?.subject?.trim() || '';
+export { coordinatorName };
 
 /**
  * The face at 48 (alive, its picker on it), 30 or 20 px (still). `host`: the chat's agent's host until the agents are
  * read. `checking`: the working arc turns round it. `status`: its agent's status mark on its corner, the one its
  * messages' marks carry elsewhere (agents/rexMark.tsx; statusOnTop.ts).
  */
-/** The chat's Totman in the agent marks' moving layer (motion.ts): it moves as a whole, like a host's plain mark. */
-function MovingTotman({ chat }: { chat: string }) {
+/** The Tot the coordinator of this chat wears: the person's pick (its "…" menu's Change Tot…), else its chat's own. */
+export function useTotmanOf(chat: string): string {
+  return totmanForChat(chat, coordinatorOfChat(useCoordinators(), chat)?.totman);
+}
+
+/**
+ * A Tot in the agent marks' moving layer (motion.ts): it moves as a whole, like a host's plain mark. `chat`: whose Tot,
+ * and what its moves are picked by; `src`: another Tot (the picker draws each one).
+ */
+export function MovingTotman({ chat, src }: { chat: string; src?: string }) {
+  const own = useTotmanOf(chat);
   const ref = useRef<HTMLSpanElement>(null);
   const [plain, setPlain] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
@@ -58,7 +63,7 @@ function MovingTotman({ chat }: { chat: string }) {
   return (
     <>
       <span ref={ref} className="am" aria-hidden="true" data-co-moving="" />
-      {plain && createPortal(<img className="ib-co-totman" alt="" draggable={false} src={totmanForChat(chat)} />, plain)}
+      {plain && createPortal(<img className="ib-co-totman" alt="" draggable={false} src={src ?? own} />, plain)}
     </>
   );
 }
@@ -68,6 +73,7 @@ export function CoordinatorFace({ chat, host, name, size, checking = false, movi
   const agent = useChatAgent(chat);
   const picked = useAgentFace(agent?.id);
   const mark = useRexMarkOf(status && agent ? agent.id : null);
+  const totman = useTotmanOf(chat);
   if (moving) {
     return (
       <span className="ib-co-face" data-size={size} data-co-face={agent?.id ?? ''} data-moving="">
@@ -78,7 +84,7 @@ export function CoordinatorFace({ chat, host, name, size, checking = false, movi
   return (
     <span className="ib-co-face" data-size={size} data-co-face={agent?.id ?? ''} data-checking={checking ? '' : undefined}>
       {size !== 48 && picked === 'agent' ? (
-        <img className="ib-co-totman" alt="" draggable={false} src={totmanForChat(chat)} />
+        <img className="ib-co-totman" alt="" draggable={false} src={totman} />
       ) : size === 48 && agent ? (
         <AgentMark id={agent.id} host={agent.host} name={name} agent={agent} size={44} />
       ) : (

@@ -90,6 +90,7 @@ import { NewMessageButton, NewMessageComposer, NewMessagePopover, hostName, useL
 import { deliveryLine, handedItem, restartNote, uncertainItem, waitInputs, type DeliveryLine } from '../deliveryLine';
 import { ReplyDelivery } from '../parts/ReplyDelivery';
 import { CoordinatorInput } from '../parts/CoordinatorInput';
+import { useCoordinatorChatName } from '../coordinator/coordinatorStore';
 import { DeliveryLineText } from './DeliveryLineText';
 import { T3WaitLine } from './T3WaitLine';
 import { TakeBackButton, UndeliveredText } from './Undelivered';
@@ -1129,6 +1130,9 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
   const replyName = handingTo ? handingTo.label : handedOff ? handoffName(handedOff) : null;
   /** Whom the box's words go to: the hand-off's agent, else the session of the message they answer (wordsMessage). */
   const replyTo = replyName ?? recipientName(wordsMessage(thread));
+  // A coordinator's chat: the box says "Message <its name>" (the name its header shows), unless the words go elsewhere.
+  const coordinatorTitle = useCoordinatorChatName(coordinatorChat ? thread : null);
+  const boxName = coordinatorTitle && !replyName ? coordinatorTitle : replyTo;
   // The agent that wrote last after the archive (the archived came-back note): named as a reply to it would be.
   const cameBackName = cameBack ? recipientName(thread.messages.filter((m) => m.author.kind === 'agent' && afterArchive(m)).at(-1)) : asker;
   // The same agents in a file comment's composer (markdown, text and HTML files): a tag there sends the
@@ -5197,14 +5201,14 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
         ) : box.open ? (
           // The open box (components/reply/ReplyBox.tsx): drawn from what the thread holds; what it does comes back here.
           <ReplyBox {...replyComposer.box.props} sendWord={planThread.sendWord}
-            placeholder={coordinatorChat ? `Message ${replyTo}` : replyComposer.box.props.placeholder} />
+            placeholder={coordinatorChat ? `Message ${boxName}` : replyComposer.box.props.placeholder} />
         ) : route.open && asking ? (
           routeChoice
         ) : coordinatorChat ? (
           <>
             {lineError && errorLine}
             {endedActions}
-            <CoordinatorInput replyTo={replyTo} keptWords={keptWords} files={draftPastes} draftWords={draftCount > 0 ? draftWords : ''} replyKeys={replyKeys}
+            <CoordinatorInput replyTo={boxName} keptWords={keptWords} files={draftPastes} draftWords={draftCount > 0 ? draftWords : ''} replyKeys={replyKeys}
               sendRef={sendRef} openBox={openBox} send={() => void pressSend()} onFiles={(files) => attachFromComposer(files, true)}
               disabled={sending || voice.others.busy || (!waiting && !draftKept)} />
           </>

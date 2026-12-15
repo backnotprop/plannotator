@@ -167,6 +167,10 @@ describe("a linked computer's window (mark `coordinators`)", () => {
     expect(read?.json.coordinators.map((c: InboxCoordinator) => [c.id, c.name])).toEqual([[live.id, "Release week"]]);
     expect((await call(at(live.id, "instructions"), { ...window, body: { instructions: "Propose first.", idempotency_key: "k1" } }))?.json.coordinator.instructions.text).toBe("Propose first.");
     expect(coordinators.get(live.id)?.instructions?.text).toBe("Propose first.");
+    // Its Tot, picked on the linked computer's window, is kept here, where the coordinator lives.
+    expect((await call(at(live.id, "totman"), { ...window, body: { totman: "night-owl" } }))?.json.coordinator.totman).toBe("night-owl");
+    expect((await call(at(live.id, "totman"), { ...bare, body: { totman: "artist" } }))?.json.code).toBe("window_only");
+    expect(coordinators.get(live.id)?.totman).toBe("night-owl");
     expect((await call(at(live.id, "instructions"), { ...bare, body: { instructions: "Mine" } }))?.json.code).toBe("window_only");
     expect((await call("/api/inbox/coordinators", { ...window, body: { thread_id: "msg_chat2" } }))?.status).toBe(404);
     // A phone: the plain 404, its read too.
@@ -392,6 +396,20 @@ describe("the person's parts", () => {
     expect((await call(at(id, "instructions"), { body: { instructions: 5 } }))?.status).toBe(422);
     expect(coordinators.get(id)?.instructions?.text).toBe("Propose first.\n At most two.\n\nBilling: tell me.");
     expect((await call(at(id, "instructions"), { body: { instructions: null } }))?.json.coordinator.instructions).toBeUndefined();
+  });
+
+  test("totman: the person's Tot is kept across a new store, refused when it is not one of the crew, and null gives back its chat's own", async () => {
+    const { call, coordinators, dir } = setup();
+    const id = made(coordinators);
+    expect((await call(at(id, "totman"), { body: { totman: "detective" } }))?.json.coordinator.totman).toBe("detective");
+    expect(createInboxCoordinators(dir).get(id)?.totman).toBe("detective");
+    expect((await call(at(id, "totman"), { body: { totman: "pirate" } }))).toMatchObject({ status: 422, json: { field: "totman" } });
+    expect((await call(at(id, "totman"), { body: {} }))?.status).toBe(422);
+    expect(coordinators.get(id)?.totman).toBe("detective");
+    expect((await call(at(id, "totman"), { body: { totman: null } }))?.json.coordinator.totman).toBeUndefined();
+    expect(createInboxCoordinators(dir).get(id)?.totman).toBeUndefined();
+    coordinators.end(id);
+    expect((await call(at(id, "totman"), { body: { totman: "artist" } }))).toMatchObject({ status: 409, json: { code: "coordinator_ended" } });
   });
 
   test("instructions: the agent is told when the words changed, never for the same words or a refused Save; a note that fails leaves them saved", async () => {

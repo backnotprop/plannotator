@@ -158,6 +158,7 @@ const OWN_FAKES = new Set([
   "inbox-launch-pi.spec.ts",
   "inbox-rolling-lines.spec.ts",
   "inbox-coordinator-feed.spec.ts",
+  "inbox-coordinator-tot-name.spec.ts",
   "inbox-remote-launch-picker.spec.ts",
 ]);
 

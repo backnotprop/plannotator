@@ -156,7 +156,7 @@ test.skipIf(!hasDom)('the chat\'s "…": Stop coordinator only on a live coordin
   given(true, [coordinator(1)]);
   mount(<Pane thread={chat()} />);
   let menu = await openChatMenu();
-  expect(coordinatorItems(menu)).toEqual(['page', 'switch', 'stop']);
+  expect(coordinatorItems(menu)).toEqual(['page', 'tot', 'switch', 'stop']);
   const stop = menu.querySelector<HTMLElement>('[data-coordinator-item="stop"]')!;
   expect(stop.getAttribute('role')).toBe('menuitem');
   expect(stop.textContent).toBe('Stop coordinator');

@@ -13,6 +13,7 @@
  * - `POST /api/inbox/coordinators/:id/end` `{ serverSession }`: end it; the threads it held are let go.
  * - `POST /api/inbox/coordinators/:id/instructions` `{ instructions: text | null }`: the person's own instructions.
  * - `POST /api/inbox/coordinators/:id/settings` `{ settings: { starts_with?, looks_after? } }` (an earlier window's `max_open` is ignored).
+ * - `POST /api/inbox/coordinators/:id/totman` `{ totman: id | null }`: the Tot it wears (`COORDINATOR_TOTMEN`); null: its chat's own again.
  * - `POST /api/inbox/coordinators/:id/clear` `{ lines: string[] }`: summary lines the person cleared (1 to 8; "Clear"
  *   sends every line it shows). Kept, so the same words written again stay cleared (coordinator-cleared.ts).
  * - `POST /api/inbox/coordinators/:id/restart` `{}`: the person's Restart of its own session when it is not running
@@ -27,6 +28,7 @@
  * agent's call is refused `403 window_only`.
  */
 import type { InboxCoordinator, InboxCoordinatorsWire, InboxCoordinatorSwitching } from "@plannotator/shared/inbox/coordinator-types";
+import { isCoordinatorTotman } from "@plannotator/shared/inbox/coordinator-types";
 import type { CoordinatorNotRunning } from "@plannotator/shared/inbox/coordinator-wake";
 import { chatRefusal, isLiveEntry, makeRefusal, type CoordinatorChatRoot } from "@plannotator/shared/inbox/coordinator";
 import { COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, coordinatorOpens, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
@@ -101,9 +103,9 @@ const STATUS: Record<string, number> = {
   launch_off: 409,
 };
 
-const ACTIONS = ["end", "instructions", "settings", "clear", "restart", "switch"] as const;
+const ACTIONS = ["end", "instructions", "settings", "totman", "clear", "restart", "switch"] as const;
 // Written out (not built from ACTIONS), so the route table and the phone's contract read each route from it.
-const ONE_RE = /^\/api\/inbox\/coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/(end|instructions|settings|clear|restart|switch)$/;
+const ONE_RE = /^\/api\/inbox\/coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/(end|instructions|settings|totman|clear|restart|switch)$/;
 function threadIdOf(value: unknown): string {
   if (typeof value !== "string" || !/^[A-Za-z0-9_]{1,80}$/.test(value)) throw new InboxError("validation_error", "thread_id: a thread on this computer.", { field: "thread_id" });
   return value;
@@ -205,6 +207,11 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
           }
         }
         return done(saved);
+      }
+      if (action === "totman") {
+        const totman = body.totman;
+        if (totman !== null && !isCoordinatorTotman(totman)) throw new InboxError("validation_error", "totman: one of the coordinator Tots, or null.", { field: "totman" });
+        return done(options.coordinators.setTotman(id, totman));
       }
       if (action === "settings") {
         // One Save of a coordinator at a time: a Save waits on git, and the next must build on what it saved.

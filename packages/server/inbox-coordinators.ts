@@ -15,7 +15,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSy
 import { join } from "node:path";
 import { inboxLaunchedSession } from "@plannotator/core/inbox-run-line";
 import { ulid } from "@plannotator/core/inbox-types";
-import { COORDINATOR_EVENTS } from "@plannotator/shared/inbox/coordinator-types";
+import { COORDINATOR_EVENTS, isCoordinatorTotman, type CoordinatorTotman } from "@plannotator/shared/inbox/coordinator-types";
 import type {
   CoordinatorEvent,
   CoordinatorWakeStreak,
@@ -62,6 +62,8 @@ export interface InboxCoordinatorStore {
   setInstructions(id: string, text: string | null, now?: Date): InboxCoordinator;
   /** Changes the named settings (checked by the caller: `settingsPatchOf`); answers them whole. */
   setSettings(id: string, patch: Partial<InboxCoordinatorSettings>): InboxCoordinator;
+  /** The Tot the person picked; null: the one its chat id picks again. */
+  setTotman(id: string, totman: CoordinatorTotman | null): InboxCoordinator;
   /** Summary lines the person cleared (each cleaned; one already cleared is cleared again, now). Bounded as coordinator-cleared.ts says. */
   clearLines(id: string, lines: readonly string[], now?: Date): InboxCoordinator;
 
@@ -258,7 +260,7 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
   const c = value as Partial<InboxCoordinator> | null;
   if (!c || typeof c !== "object" || !isText(c.id) || !isText(c.thread_id) || !isText(c.created_at) || !Array.isArray(c.managed)) return null;
   if (!isOptionalText(c.name) || !isOptionalText(c.ended_at)) return null;
-  const { ended_at, asks: rawAsks, summary: rawSummary, cleared: rawCleared, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, opened: rawOpened, pass: rawPass, reminders: rawReminders, watched: rawWatched, folders: rawFolders, ...rest } = c;
+  const { ended_at, totman: rawTotman, asks: rawAsks, summary: rawSummary, cleared: rawCleared, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, opened: rawOpened, pass: rawPass, reminders: rawReminders, watched: rawWatched, folders: rawFolders, ...rest } = c;
   const woke = rawWatched && typeof rawWatched === "object" ? wokeOf(rawWatched.woke) : null;
   const streak = rawWatched && typeof rawWatched === "object" ? streakOf(rawWatched.streak) : null;
   const watched = rawWatched && typeof rawWatched === "object" ? { ...(isText(rawWatched.wake_at) ? { wake_at: rawWatched.wake_at } : {}), ...(isText(rawWatched.digest_at) ? { digest_at: rawWatched.digest_at } : {}), ...(isText(rawWatched.reports_from) ? { reports_from: rawWatched.reports_from } : {}), ...(woke ? { woke } : {}), ...(streak ? { streak } : {}) } : {};
@@ -282,6 +284,7 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
     managed: managed.filter((m, i) => !m.done_at || latest.get(m.thread_id) === i),
     created_at: c.created_at,
     ...(ended_at ? { ended_at } : {}),
+    ...(isCoordinatorTotman(rawTotman) ? { totman: rawTotman } : {}),
     ...(asks.length ? { asks } : {}),
     ...(summary ? { summary } : {}),
     ...(cleared.length ? { cleared } : {}),
@@ -439,6 +442,13 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       }
       if (clean) c.instructions = { text: clean, at: now.toISOString() };
       else delete c.instructions;
+      save();
+      return copy(c);
+    },
+    setTotman(id, totman) {
+      const c = live(id);
+      if (totman) c.totman = totman;
+      else delete c.totman;
       save();
       return copy(c);
     },

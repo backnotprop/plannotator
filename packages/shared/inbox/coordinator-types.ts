@@ -124,6 +124,14 @@ export interface InboxCoordinatorOpened {
   at: string;
 }
 
+/**
+ * The Tots a coordinator can wear (packages/inbox/assets/totman/<id>.svg), in the picker's order. The person picks one
+ * from its chat's "…" menu; none picked: the one its chat id hashes to (packages/inbox/coordinator/totman.ts).
+ */
+export const COORDINATOR_TOTMEN = ["classic-totman", "release-captain", "mail-carrier", "pr-reviewer", "security-guard", "librarian", "build-engineer", "detective", "artist", "night-owl", "rocket-pilot", "photographer"] as const;
+export type CoordinatorTotman = (typeof COORDINATOR_TOTMEN)[number];
+export const isCoordinatorTotman = (value: unknown): value is CoordinatorTotman => typeof value === "string" && (COORDINATOR_TOTMEN as readonly string[]).includes(value);
+
 export interface InboxCoordinator {
   /** `coo_<ulid>`. */
   id: string;
@@ -131,6 +139,8 @@ export interface InboxCoordinator {
   thread_id: string;
   /** The person's name for it; null reads as the chat's thread name. */
   name: string | null;
+  /** The Tot the person picked for it. Absent: the one its chat id picks. */
+  totman?: CoordinatorTotman;
   managed: InboxCoordinatorThread[];
   /** Independent of worker lifetimes, in the order the coordinator logged them. */
   asks?: InboxCoordinatorAsk[];

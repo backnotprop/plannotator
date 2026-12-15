@@ -8,7 +8,7 @@
  */
 import { useSyncExternalStore } from 'react';
 import type { InboxAgent, InboxListSection } from '@plannotator/core/inbox-types';
-import type { InboxCoordinator, InboxCoordinatorSettings, InboxCoordinatorsWire } from '../../shared/inbox/coordinator-types';
+import type { CoordinatorTotman, InboxCoordinator, InboxCoordinatorSettings, InboxCoordinatorsWire } from '../../shared/inbox/coordinator-types';
 import { get, post } from '../api';
 import { InboxApiError } from '../apiError';
 import { inboxUrl, onLinkedMachines } from '../inboxUrl';
@@ -142,6 +142,23 @@ export const coordinatorOfChat = (list: CoordinatorsState, threadId: string | nu
   (threadId && list.live.find((c) => c.thread_id === threadId)) || null;
 
 /** Subscribe the window to a change of layout only, never to every status update. */
+/**
+ * The name of the coordinator whose chat this thread is (the person's, else the chat's thread name, as its header says
+ * it), or null when it is no coordinator's chat. The reply box says "Message <name>" with it.
+ */
+export function useCoordinatorChatName(thread: { thread_id: string; thread_name?: string | null; subject?: string | null } | null | undefined): string | null {
+  const coordinator = coordinatorOfChat(useCoordinators(), thread?.thread_id);
+  return coordinator ? coordinatorName(coordinator, thread) || null : null;
+}
+
+/**
+ * Its name, wherever it shows (the presence, the header, the sidebar entry, its page, the reply box): the person's,
+ * else the chat's thread name, else its subject; blank ones skipped. `chat`: the chat's thread or its list row (none: ''
+ * until read).
+ */
+export const coordinatorName = (coordinator: InboxCoordinator, chat: { thread_name?: string | null; subject?: string | null } | null | undefined): string =>
+  coordinator.name?.trim() || chat?.thread_name?.trim() || chat?.subject?.trim() || '';
+
 export function useIsCoordinatorChat(threadId?: string | null): boolean {
   return useSyncExternalStore(subscribe, () => !!coordinatorOfChat(state, threadId), () => false);
 }
@@ -164,6 +181,7 @@ export const coordinatorWrites = {
   make: (threadId: string, scope?: 'all' | 'ticked') => write('/coordinators', { thread_id: threadId, ...(scope ? { looks_after: scope } : {}) }),
   end: (id: string) => write(`/coordinators/${id}/end`, {}),
   instructions: (id: string, text: string | null) => write(`/coordinators/${id}/instructions`, { instructions: text }),
+  totman: (id: string, totman: CoordinatorTotman | null) => write(`/coordinators/${id}/totman`, { totman }),
   settings: (id: string, patch: Partial<InboxCoordinatorSettings>) => write(`/coordinators/${id}/settings`, { settings: patch }),
   addFolder: (id: string, folder: string, create: boolean) => write(`/coordinators/${id}/settings`, { settings: {}, add_folder: folder, ...(create ? { create: true } : {}) }),
   clear: (id: string, lines: readonly string[], rules: ClearRules) => clearLines(id, lines, rules),

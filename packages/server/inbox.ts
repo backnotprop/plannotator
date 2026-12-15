@@ -6799,7 +6799,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const notRunning = coordinators.list().flatMap((c) => (c.ended_at ? [] : [`${c.id}=${JSON.stringify(coordinatorWatch?.notRunning(c.id) ?? null)}`]));
       // And the agent a coordinator is being given to, while it starts (inbox-coordinator-switch.ts `switching`).
       const switching = coordinators.list().flatMap((c) => (c.ended_at ? [] : [JSON.stringify(coordinatorSwitch?.switching(c) ?? null)]));
-      const key = `${held.filter((id) => agentStopped(launch.threadRun(id))).sort().join(",")}|${held.filter((id) => agentFailed(launch.threadRun(id))).sort().join(",")}|${notRunning.join(",")}|${switching.join(",")}`;
+      // And its chat's name, which the record's answer names it by: a Rename… of the chat shows at once.
+      const names = coordinators.list().flatMap((c) => (c.ended_at ? [] : [JSON.stringify(store.message(c.thread_id)?.thread_name ?? null)]));
+      const key = `${held.filter((id) => agentStopped(launch.threadRun(id))).sort().join(",")}|${held.filter((id) => agentFailed(launch.threadRun(id))).sort().join(",")}|${notRunning.join(",")}|${switching.join(",")}|${names.join(",")}`;
       if (key === heldStoppedKey) return;
       heldStoppedKey = key;
       for (const listener of heldStoppedListeners) listener();
@@ -7086,7 +7088,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   // Stop coordinator while a new agent starts: that start is cancelled (inbox-coordinator-switch.ts `settle`).
   const unsubscribeCoordinatorSwitch = coordinators.subscribe(() => coordinatorSwitch?.changed());
-  const unsubscribeCoordinatorWatch = store.subscribe(() => {
+  const unsubscribeCoordinatorWatch = store.subscribe((line) => {
+    // A coordinator chat's root written again (its Rename…, the person's or its agent's): the record's answer names it anew.
+    if (line.kind === "message" && line.record.id === line.record.thread_id && inCoordinatorChat(line.record.id)) heldStoppedSoon();
     coordinatorWatch?.changed();
     coordinatorMadeNotes?.changed();
     coordinatorSwitch?.changed();

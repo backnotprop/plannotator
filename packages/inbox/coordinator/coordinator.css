@@ -668,3 +668,20 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 @media (prefers-reduced-motion: reduce) {
   .pn-inbox [data-co-chat] .ib-message > .ib-fline, .pn-inbox [data-co-chat] .ib-message > .ib-fline > .ib-fl-tm > *, .pn-inbox [data-co-chat] .ib-co-head > .ib-co-face { transition: none; }
 }
+
+/* Its Tot picker (TotPicker.tsx): the crew in a grid, each Tot moving as it does in the sidebar, the one it wears
+   ringed. Four across, three on a phone's narrow width; each choice a 44 px touch at least. */
+.pn-inbox .ib-co-totpick { width: min(440px, calc(100vw - 32px)); }
+.ib-co-totpick-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+@media (max-width: 420px) { .ib-co-totpick-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.pn-inbox .ib-co-totpick-one {
+  display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; min-height: 44px; padding: 10px 4px 8px;
+  border: 1px solid transparent; border-radius: 10px; background: none; color: var(--muted-foreground); font: inherit;
+  font-size: 12px; line-height: 1.25; cursor: pointer;
+}
+.pn-inbox .ib-co-totpick-one:hover:not(:disabled) { background: var(--muted); color: var(--foreground); }
+.pn-inbox .ib-co-totpick-one:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.pn-inbox .ib-co-totpick-one[aria-checked="true"] { border-color: var(--primary); background: color-mix(in oklch, var(--primary) 10%, transparent); color: var(--foreground); }
+.pn-inbox .ib-co-totpick-one:disabled { cursor: default; }
+.pn-inbox .ib-co-totpick-one[aria-busy="true"] { opacity: 0.6; }
+.ib-co-totpick-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
