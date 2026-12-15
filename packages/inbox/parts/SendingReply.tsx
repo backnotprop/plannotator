@@ -41,8 +41,10 @@ export function FailedReply({ failure }: { failure: NonNullable<SendDrawn['faile
   return (
     <div className="ib-delivered" data-send-failed="" role="alert">
       <span>{failure.line}</span>
-      <button type="button" className="ib-sendnow" onClick={failure.retry}>Try again</button>
-      <button type="button" className="ib-mut" onClick={failure.dismiss}>Dismiss</button>
+      <span className="ib-dl-acts">
+        <button type="button" className="ib-sendnow" onClick={failure.retry}>Try again</button>
+        <button type="button" className="ib-mut" onClick={failure.dismiss}>Dismiss</button>
+      </span>
     </div>
   );
 }
