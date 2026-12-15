@@ -836,3 +836,25 @@ test.skipIf(!hasDom)('if storage is full, a second Send leaves the new words in 
   expect(replyPosts.map(p => p.words)).toEqual([WORDS]);
   expect(state(el).words).toBe('Still waiting here.');
 });
+
+test.skipIf(!hasDom)('pressing Send keeps the caret in the open chat, even when a pick had focus', async () => {
+  const release = holdReplies();
+  const el = await mount(false, true);
+  const field = el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')!;
+  const send = el.querySelector<HTMLButtonElement>('[data-reply-send]')!;
+  try {
+    field.focus();
+    const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    send.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
+    send.focus();
+    await pressSend(el);
+    expectFocusOn(field);
+    type(el, 'Next words');
+  } finally {
+    release();
+  }
+  await until(() => !sendingNow(el), LIMIT * 6);
+  expectFocusOn(field);
+  expect(state(el).words).toBe('Next words');
+});

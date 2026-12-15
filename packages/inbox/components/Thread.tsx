@@ -4696,7 +4696,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
     <section
       ref={sectionRef}
       onFocusCapture={onPaneFocus}
-      onPointerDownCapture={onPaneFocus}
+      onPointerDownCapture={onPaneFocus} {...boxAway.caretEvents}
       data-co-chat={coordinatorChat ? '' : undefined} inert={coordinatorChat && parked || undefined}
       className={`ib-pane${(fileOpen && !coordinatorChat) || swarmUi.beside ? ' ib-withfile' : ''}`}
       data-full={threadAlone && !fileOpen && !swarmUi.beside ? '' : undefined}

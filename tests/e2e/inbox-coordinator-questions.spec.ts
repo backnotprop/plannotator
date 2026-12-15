@@ -259,7 +259,12 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
 
     const send = pane(page, r.chat).locator('.ib-pfoot').getByRole('button', { name: 'Send 3 answers', exact: true });
     await expect(send).toBeEnabled({ timeout: 10_000 });
-    await send.click();
+    if (from === 'phone') await send.tap();
+    else await send.click();
+    const field = pane(page, r.chat).locator('.ib-pfoot .ib-rbox textarea').first();
+    await page.keyboard.type('One more thing.');
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue('One more thing.');
     await expect.poll(async () => (await questionOf(r.own)).state, { timeout: 15_000 }).toBe('sent');
     await page.waitForTimeout(1500);
     await shot(page, `2-${from}-after-send`);

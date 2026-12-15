@@ -169,6 +169,7 @@ for (const phone of [true, false]) {
       await shot('2-reply-box');
       const send = box.getByRole('button', { name: /^Send/ }).first();
       await page.route(/\/messages\/[^/]+\/reply$/, route => route.fulfill({ status: 409, json: { error: 'Retry this reply.' } }), { times: 1 });
+      await field.evaluate(el => el.addEventListener('blur', () => el.setAttribute('data-blurred', '')));
       await press(send);
       await expect(foot.getByText('Retry this reply.', { exact: false }).first()).toBeVisible();
       await expect(field).toHaveValue('Ship it after the docs land.');
@@ -185,6 +186,10 @@ for (const phone of [true, false]) {
       await expect(field).toHaveValue('');
       await expect.poll(async () => (await box.boundingBox())?.height).toBe(rest);
       await shot('3-sent');
+      await expect(field).toBeFocused();
+      await expect(field).not.toHaveAttribute('data-blurred', '');
+      await page.keyboard.type('Next message');
+      await expect(field).toHaveValue('Next message');
     } finally {
       await context.close();
     }

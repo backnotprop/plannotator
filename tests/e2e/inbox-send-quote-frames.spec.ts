@@ -432,3 +432,46 @@ for (const scenario of ['phone', 'phone-linked', 'phone-reverse'] as const) {
     }
   });
 }
+
+for (const device of ['desktop', 'phone', 'linked', 'reverse']) {
+  test(`keep typing after Send and Take back without tapping the chat again (${device})`, async ({ browser }) => {
+    const from = device === 'reverse' ? laptop : studio;
+    const owner = device === 'linked' ? laptop : studio;
+    const { id } = await seed(owner, 'phone', 'caret-' + device + '-');
+    const phone = device !== 'desktop';
+    const page = await browser.newPage({
+      viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+      isMobile: phone, hasTouch: phone,
+    });
+    const press = (button: Locator) => phone ? button.tap() : button.click();
+    const pane = page.locator(`section.ib-pane[data-co-chat][data-thread-id="${id}"]`).first();
+    const field = pane.locator('.ib-pfoot .ib-rbox textarea').first();
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await page.route(/\/messages\/[^/]+\/reply$/, async route => { await held; await route.continue(); });
+    try {
+      await page.goto(from.url + '#thread=' + id);
+      await field.fill('First reply.');
+      // Refocusing after a blur would still lower the phone keyboard.
+      await field.evaluate(el => el.addEventListener('blur', () => el.setAttribute('data-blurred', '')));
+      await press(pane.locator('.ib-pfoot [data-reply-send]').first());
+      await page.keyboard.type('More words');
+      await expect(field).toHaveValue('More words');
+      release();
+      await expect(pane.locator('article[data-sending]')).toHaveCount(0);
+      const bubble = pane.locator('article[data-author="person"]').filter({ hasText: 'First reply.' });
+      await page.route(/\/take-back$/, async route => {
+        await new Promise(resolve => setTimeout(resolve, 250));
+        await route.continue();
+      });
+      await press(bubble.locator('[data-take-back]'));
+      await page.keyboard.type(' here');
+      await expect(field).toHaveValue('First reply.\n\nMore words here');
+      await expect(field).toBeFocused();
+      await expect(field).not.toHaveAttribute('data-blurred', '');
+    } finally {
+      release();
+      await page.close();
+    }
+  });
+}
