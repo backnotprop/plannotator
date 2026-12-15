@@ -7464,6 +7464,9 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 
 .ib-art { padding: 2px 0 28px; }
 .ib-art-load { margin: 24px 0; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
+/* Each section reserves its full height. The window keeps its own row anchor across a reflow. */
+.ib-artbody, .ib-wall { overflow-anchor: none; }
+.ib-art-grid, .ib-wall-grid { position: relative; }
 .ib-art-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(208px, 1fr)); gap: 14px; }
 .ib-pane.ib-withfile .ib-art-grid { grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 12px; }
 .ib-art-cell { min-width: 0; }
