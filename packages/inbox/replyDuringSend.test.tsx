@@ -807,4 +807,32 @@ test.skipIf(!hasDom)('a reopened window recovers a refused queued reply with its
   expect(requests[2]!.uploads).toEqual(['upl_recover']);
   expect(requests[2]!.questions).toHaveLength(1);
   expect(keptReplies(THREAD)).toHaveLength(0);
+  act(() => inbox.root!.render(pane(true, true)));
+});
+
+test.skipIf(!hasDom)('if storage is full, a second Send leaves the new words in the editor', async () => {
+  const release = holdReplies();
+  const el = await mount(false, true);
+  const storage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')!;
+  try {
+    await pressSend(el);
+    type(el, 'Still waiting here.');
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true, value: new Proxy(localStorage, {
+        get(target, key) {
+          if (key === 'setItem') return () => { throw new DOMException('Full', 'QuotaExceededError'); };
+          return Reflect.get(target, key);
+        },
+      }),
+    });
+    await pressSend(el);
+    expect(state(el).words).toBe('Still waiting here.');
+    expect(el.querySelectorAll('article[data-sending]').length).toBe(1);
+  } finally {
+    Object.defineProperty(globalThis, 'localStorage', storage);
+    release();
+  }
+  await until(() => !sendingNow(el), LIMIT * 6);
+  expect(replyPosts.map(p => p.words)).toEqual([WORDS]);
+  expect(state(el).words).toBe('Still waiting here.');
 });
