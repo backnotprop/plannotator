@@ -52,6 +52,7 @@ export * from "./inbox-qwen";
 export * from "./inbox-muse";
 export * from "./inbox-vibe";
 export * from "./inbox-t3";
+export * from "./inbox-conductor";
 export * from "./inbox-antigravity";
 // The Board's cards (approval "inbox-board"), the same way.
 export * from "./inbox-cards";
@@ -568,6 +569,7 @@ export const INBOX_HOST_NAMES: Readonly<Record<string, string>> = {
   openclaw: "OpenClaw",
   hermes: "Hermes Agent",
   orca: "Orca",
+  conductor: "Conductor",
   cloud: "Cloud agent",
   "cloud-claude": "Claude Code routine",
   "cloud-grok": "Grok Bot",
@@ -1573,7 +1575,8 @@ export type InboxLaunchAgent =
   | "opencode"
   | "mistral-vibe"
   | "antigravity"
-  | "muse";
+  | "muse"
+  | "conductor";
 
 /** One Codex usage limit (`account/rateLimits/read`): how much of it is used, its length, and when it resets. */
 export interface InboxCodexLimit {

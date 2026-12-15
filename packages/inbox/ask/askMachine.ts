@@ -9,7 +9,7 @@ import { useSyncExternalStore } from 'react';
 import { INBOX_SIDE_CHAT_MARK } from '@plannotator/core/inbox-types';
 import type { AITransport } from '@plannotator/ui/hooks/useAIChat';
 import { inboxApi, type InboxAskChat } from '../api';
-import { hasMachineMark, isKnownLocal, linkedMachinesRev, linkedMachinesWith, machineOf, onLinkedMachines } from '../inboxUrl';
+import { hasMachineMark, inboxUrl, isKnownLocal, linkedMachinesRev, linkedMachinesWith, machineOf, onLinkedMachines } from '../inboxUrl';
 
 /** The thread whose side chat this window shows: this Inbox's own, or a linked computer's that takes the mark. */
 export function askThreadOf(id: string | null): string | null {
@@ -29,7 +29,7 @@ export function useAskThread(id: string | null): string | null {
 export function askTransport(machine: string | null): AITransport | null {
   if (!machine) return null;
   const to = (op: string, body: unknown, signal?: AbortSignal) =>
-    fetch(`/api/inbox/m/${machine}/ask/ai/${op}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), ...(signal ? { signal } : {}) });
+    fetch(inboxUrl(`/ask/ai/${op}`, undefined, machine), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), ...(signal ? { signal } : {}) });
   return {
     session: (body, signal) => to('session', body, signal),
     query: (body, signal) => to('query', body, signal),
