@@ -1026,6 +1026,8 @@ export class InboxStore {
    * in log order: the launch sweep reads these, never every message.
    */
   private readonly launchedRootIds = new Set<string>();
+  /** Moves with every change to a launched message (`launchesVersion`). */
+  private launchesSeq = 0;
   /** The notes that gave a coordinator's chat to another agent (`coordinator_note` `switch`), in thread order, by thread. */
   private readonly switchNotes = new Map<string, string[]>();
   /** Whether an agent's message in this thread is another agent's in a coordinator's chat (`InboxMessage.coordinator_guest`); set by the server. */
@@ -1446,6 +1448,7 @@ export class InboxStore {
 
   /** A message's latest record in memory; `first`: its first line, at `firstSeq` (its place in the thread and the log). */
   private placeMessage(record: InboxMessage, firstSeq: number, first: boolean): void {
+    if (record.launch !== undefined || record.scheduled_run || this.launchedRootIds.has(record.id)) this.launchesSeq++;
     this.messages.set(record.id, record);
     if (record.tidy?.wake && !record.delivery) this.tidyWakes.add(record.id);
     else if (!first) this.tidyWakes.delete(record.id);
@@ -8544,6 +8547,7 @@ export class InboxStore {
     this.projectGroups = null;
     this.messages.clear();
     this.launchedRootIds.clear();
+    this.launchesSeq++;
     this.switchNotes.clear();
     this.scheduledRunByThread.clear();
     this.scheduledLinesOf.clear();
@@ -9884,6 +9888,11 @@ export class InboxStore {
     const next: InboxMessage = { ...message, launch };
     this.appendMessage(next, this.stamp());
     return next;
+  }
+
+  /** Changes whenever `launchedRoots` or `scheduledRunLaunches` would read differently: a reader may keep what it read until then. */
+  launchesVersion(): number {
+    return this.launchesSeq;
   }
 
   /** The launched messages, in log order (any project, archived included): threads' roots, and replies that started a new session. */

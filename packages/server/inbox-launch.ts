@@ -817,7 +817,13 @@ export function createInboxLaunch(options: {
     return Object.hasOwn(hosts, launch.agent) ? hosts[launch.agent]! : null;
   };
   /** Every launch: each launched root and reply that started a new session, and each scheduled run's divider (one launch per run, many in that one thread). */
-  const roots = () => [...store.launchedRoots(), ...store.scheduledRunLaunches()];
+  // Read again only once a launched message changed: a delivery, a list read and a sweep each ask, per agent.
+  let rootsRead: { at: number; all: readonly InboxMessage[] } | null = null;
+  const roots = (): readonly InboxMessage[] => {
+    const at = store.launchesVersion();
+    if (rootsRead?.at !== at) rootsRead = { at, all: [...store.launchedRoots(), ...store.scheduledRunLaunches()] };
+    return rootsRead.all;
+  };
   /** A thread's launched messages, oldest first: its root, when New message launched it, then each reply sent to a new session. */
   const launchesOf = (threadId: string): InboxMessage[] => store.launchedRoots().filter((m) => m.thread_id === threadId);
   /**
