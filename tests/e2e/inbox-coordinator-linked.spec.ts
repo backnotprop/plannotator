@@ -974,10 +974,16 @@ for (const phone of [false, true]) {
       }
       await expect(goal.locator('.ib-goal-release')).toContainText('v1.2.0', { timeout: 30_000 });
       const followup = 'The date is too close to the title.';
-      await goal.getByRole('textbox', { name: 'Reply about this goal' }).fill(followup);
-      await goal.getByRole('button', { name: 'Reply and reopen' }).click();
+      const field = goal.getByRole('textbox', { name: 'Reply about this goal' });
+      await field.fill(followup);
+      const reopen = goal.getByRole('button', { name: 'Reply and reopen' });
+      if (phone) await reopen.tap();
+      else await reopen.click();
+      await view.keyboard.type('Also check the links.');
       await expect(goal.locator('.ib-goal-state')).toHaveText('Open', { timeout: 30_000 });
       await expect(goal.locator('.ib-goal-turn').filter({ hasText: followup })).toHaveCount(1);
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue('Also check the links.');
       const sent = (await messages()).filter(m => m.body.includes(followup));
       expect(sent).toHaveLength(1);
       expect(sent[0]).toMatchObject({ goal_key: 'date', quote: { of: from } });
