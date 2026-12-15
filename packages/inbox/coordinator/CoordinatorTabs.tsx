@@ -18,7 +18,7 @@ import { paneGutters } from '../stack';
 import { COORDINATOR_SPLIT } from './coordinatorRoom';
 import { CoordinatorDockEdge } from './CoordinatorDockEdge';
 import { CoordinatorPick } from './CoordinatorPick';
-import { dockTabs, tabCapacity } from './dockTabs';
+import { dockTabs, tabCapacity, type TabCapacity } from './dockTabs';
 import { WorkerHeader } from './workerHeader';
 import { agentAppWords, agentPlaceWords, PlacedHostMark } from '../agents/AgentPlace';
 
@@ -55,7 +55,7 @@ interface DockProps extends TabsProps {
 export function CoordinatorTabs({ coordinator, lines, host, target, show, compact, visible, obscured, phone,
   onCompact, onBack, onJumpToAsk, workerFocus, onWorkerFocus, openOutside, chatFile, wide = false, onWide }: DockProps) {
   const dock = useRef<HTMLDivElement>(null);
-  const [capacity, setCapacity] = useState(1);
+  const [capacity, setCapacity] = useState<TabCapacity>(1);
   const [tight, setTight] = useState(phone);
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   const [tabs, setTabs] = useState<string[]>([]);

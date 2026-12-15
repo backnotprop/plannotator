@@ -178,6 +178,11 @@ for (const phone of [false, true]) {
         await page.evaluate(() => document.fonts.ready);
         await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
         const box = (await dock.boundingBox())!;
+        if (name === 'picker' && !phone) {
+          const left = (await page.locator('[role=menu]').first().boundingBox())!.x - 10;
+          box.width += box.x - left;
+          box.x = left;
+        }
         await page.screenshot({ path: join(shots, platform + '-' + name + '.png'), clip: { ...box, height: Math.min(height,box.height) } });
       };
       await expect(dock.locator('[data-co-row]').first()).toBeVisible({timeout:30_000});
@@ -203,6 +208,8 @@ for (const phone of [false, true]) {
         await expect(tools.locator('[data-thread-more]')).toBeVisible();
         await expect(tools.locator('[data-pr-button="open"]')).toBeVisible();
         await expect.soft(selected).toBeFocused({timeout: 1500});
+        // Leave keyboard focus after checking it so the hover title clears before the pictures.
+        await worker.locator('.ib-pbody').click({position:{x:30,y:20}});
         for (const width of phone ? [320,360] : [800,420,360]) {
           if (phone) await page.setViewportSize({width, height:800});
           else await dock.evaluate((el,w) => el.style.setProperty('--co-dock-user-w',w + 'px'),width);
@@ -211,6 +218,8 @@ for (const phone of [false, true]) {
             await capture([n,width,colorScheme].join('-'));
             expect.soft(Math.round((await dock.boundingBox())!.width)).toBe(width);
             await checkStrip(dock,phone);
+            const ending = selected.locator('.pn-space-tab-name > span:last-child');
+            expect.soft(await ending.evaluate(el => el.scrollWidth - el.clientWidth), subject + ' at ' + width).toBeLessThanOrEqual(1);
           }
         }
         await page.emulateMedia({colorScheme:'light'});

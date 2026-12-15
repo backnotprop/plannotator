@@ -12,17 +12,23 @@ function tabName(label: string, className: string, hidden: boolean) {
 }
 
 // Keep the result stable through a drag until the number of visible tabs changes.
-export function tabCapacity(width: number, phone: boolean) {
+export type TabCapacity = number | 'pair';
+export function tabCapacity(width: number, phone: boolean): TabCapacity {
   if (width < (phone ? 224 : 190)) return 0;
-  return Math.floor((width - 82) / (phone ? 140 : 100));
+  // After a file closes, a short companion file can still fit next to its worker.
+  if (!phone && width >= 214 && width < 282) return 'pair';
+  if (!phone && width >= 282) return Math.max(2, Math.floor((width - 82) / 160));
+  return 1;
 }
 
 /** Keep every tab in SpaceTabs' keyboard order, even when only the selection fits. */
-export function dockTabs(strip: SpaceTab[], active: string, capacity: number): SpaceTab[] {
+export function dockTabs(strip: SpaceTab[], active: string, capacity: TabCapacity): SpaceTab[] {
   if (strip.length === 1) return strip;
   const at = strip.findIndex(t => t.key === active);
-  const list = at <= 0 || strip.length === 2 || capacity > 0;
-  const count = Math.max(at > 0 || strip.length === 2 ? 1 : 0, capacity);
+  const pair = capacity === 'pair' && at > 0 && strip.length === 3 && strip.some(t => t.mono && t.label.length <= 12);
+  const list = at <= 0 || strip.length === 2 || (capacity !== 0 && !pair);
+  const slots = capacity === 'pair' ? (pair ? 2 : 1) : capacity;
+  const count = Math.max(at > 0 || strip.length === 2 ? 1 : 0, slots);
   const start = Math.max(1, Math.min(strip.length - count, at - Math.floor((count - 1) / 2)));
   return strip.map((tab, i) => {
     if (!i) return list ? tab : { ...tab, name: () => <span hidden>{tab.label}</span> };

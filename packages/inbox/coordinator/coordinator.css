@@ -397,7 +397,7 @@
 .ib-co-tabs .pn-space-tab[data-icon]:not([data-mono]) .pn-space-tab-open { gap: 8px; }
 .ib-co-tabs .pn-space-tab-name:has(> span + span) { display: flex; }
 .ib-co-tabs .pn-space-tab-name > span:first-child:not(:last-child) { overflow: hidden; text-overflow: ellipsis; }
-.ib-co-tabs .pn-space-tab-name > span + span { flex: none; max-width: 72%; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.ib-co-tabs .pn-space-tab-name > span + span { flex: none; max-width: 100%; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 .pn-inbox .ib-co-tabs .ib-co-pick { flex: none; justify-content: center; gap: 2px; margin: 0; height: 30px; font-variant-numeric: tabular-nums; }
 .ib-pm[data-summary] { max-height: min(65dvh, var(--available-height, 65dvh)); overflow-y: auto; overscroll-behavior: contain; }
 .ib-pm-pos:not([data-phone]) .ib-pm[data-summary] { width: min(360px, 100vw - 32px); }
@@ -440,6 +440,7 @@
   .ib-co-tabs .pn-space-tab[data-icon] { padding: 0; }
   .ib-co-tabs .pn-space-tab[data-icon] .pn-space-tab-open { padding-inline: 4px; }
   .pn-inbox .ib-co-tabs > .ib-co-btn { padding-inline: 6px; }
+  .ib-co-tabs { padding-inline: 4px; gap: 2px; }
   .ib-co-tabs .pn-space-tab-open { min-width: 44px; }
   .ib-co-tabs .pn-space-tab-close { width: 44px; height: 44px; margin-left: 0; }
   .ib-co-tabs .pn-space-tab-close:focus-visible { outline-offset: -2px; }
