@@ -76,6 +76,16 @@ describe("coordinator usage", () => {
     expect(console([{ shared: false, covers: "Anthropic", per_model: false, limit: 20, spent: 20, resets_at: inMinutes(60) }])).toBe("OpenCode · Main · Your budget for Anthropic 100% used ($20 of $20), at its limit now, resets in 1 h (2026-12-14T13:00Z) · read 1 min ago");
   });
 
+  test("Pi says whose limit its sessions use up, never a figure; with none running it stays among the kinds with no figures", () => {
+    const usage = coordinatorUsage(none, null, [], NOW, [{ provider: "openai-codex", name: "ChatGPT Codex", signed_in: true }, { provider: "groq", name: "Groq", signed_in: false }]);
+    expect(coordinatorUsageText(usage, NOW).split("\n")).toEqual([
+      "Pi · Codex · counts toward your Codex limits",
+      "Pi · Groq API key · billed per use",
+      "Plan usage not read: Claude Code, Codex, OpenCode, Antigravity.",
+      "No plan figures for Oh My Pi, Mistral Vibe: the Inbox can't read them.",
+    ]);
+  });
+
   test("this computer first; what could not be read is said, never 0", () => {
     const line = (computer: Parameters<typeof coordinatorUsage>[1]) => coordinatorUsageText(coordinatorUsage(none, computer, [], NOW), NOW).split("\n")[0];
     expect(line({ memory_free_percent: 8, memory_pressure: "critical", swap_used_gb: 19.2, processor: { load: 31.2, cores: 18 }, agents: { open: 16, working: 9, waiting: 2, not_known: 3 } })).toBe("This computer · memory 8% free, pressure critical · swap 19.2 GB used · processor load 31.2 on 18 cores · 16 agents open: 9 working, 2 waiting on the person, 3 may be working (their app does not say)");

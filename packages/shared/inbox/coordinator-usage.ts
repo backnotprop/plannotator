@@ -3,8 +3,9 @@
  * account's plan usage as the Inbox last read it for the Accounts page. Pure: it is given the readers' kept answers and starts no read. An
  * account's address is never passed on, only its name here.
  */
-import type { InboxAccount, InboxAccountsRead, InboxAgent, InboxAntigravityUsage, InboxCodexAccount, InboxOpenCodeUsage } from "@plannotator/core/inbox-types";
+import type { InboxAccount, InboxAccountsRead, InboxAgent, InboxAntigravityUsage, InboxCodexAccount, InboxOpenCodeUsage, InboxRunsOn } from "@plannotator/core/inbox-types";
 import { openCodeBudgetName, openCodeBudgetPercent, openCodeBudgetSpend } from "@plannotator/core/inbox-opencode-budget";
+import { piPlansOf } from "@plannotator/core/inbox-pi-plan";
 import { ageWords } from "./coordinator-view";
 
 /**
@@ -26,7 +27,7 @@ export interface CoordinatorUsageReads {
   antigravity: KeptUsage<InboxAntigravityUsage> | null;
 }
 
-export type CoordinatorUsageAgent = "claude-code" | "codex" | "opencode" | "antigravity";
+export type CoordinatorUsageAgent = "claude-code" | "codex" | "opencode" | "antigravity" | "pi";
 
 export interface CoordinatorUsageLimit {
   /** Null: the limit has reset since the reading, so its figure is no longer true. */
@@ -119,7 +120,7 @@ export interface CoordinatorUsage {
 /** Said, so a kind missing from the lines is not taken for one with room. */
 const NO_READER = ["Pi", "Oh My Pi", "Mistral Vibe"];
 
-const NAMES: Record<CoordinatorUsageAgent, string> = { "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", antigravity: "Antigravity" };
+const NAMES: Record<CoordinatorUsageAgent, string> = { "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", antigravity: "Antigravity", pi: "Pi" };
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
@@ -145,7 +146,7 @@ function noClaudeFigures(a: InboxAccount): string | null {
   return a.usageStatus === null && a.usageError === null ? "not read yet" : "could not be read";
 }
 
-export function coordinatorUsage(reads: CoordinatorUsageReads, computer: CoordinatorUsage["computer"], cloud: string[], now: number): CoordinatorUsage {
+export function coordinatorUsage(reads: CoordinatorUsageReads, computer: CoordinatorUsage["computer"], cloud: string[], now: number, piRuns: readonly InboxRunsOn[] = []): CoordinatorUsage {
   const accounts: CoordinatorUsageAccount[] = [];
   const not_read: CoordinatorUsageAgent[] = [];
   const base = (agent: CoordinatorUsageAgent, account: string, at: number | null) => ({
@@ -241,7 +242,10 @@ export function coordinatorUsage(reads: CoordinatorUsageReads, computer: Coordin
       accounts.push(row);
     }
   }
-  return { computer, cloud, accounts, not_read, no_reader: [...NO_READER] };
+  // Pi has no plan of its own: whose limit its sessions here use up, with no figure, so nothing is counted twice.
+  const pi = piPlansOf(piRuns);
+  for (const plan of pi) accounts.push({ ...base("pi", plan.name, null), no_figures: plan.text.charAt(0).toLowerCase() + plan.text.slice(1) });
+  return { computer, cloud, accounts, not_read, no_reader: NO_READER.filter((name) => name !== NAMES.pi || pi.length === 0) };
 }
 
 function computerText({ memory_free_percent: free, memory_pressure: pressure, swap_used_gb: swap, processor, agents }: NonNullable<CoordinatorUsage["computer"]>): string {

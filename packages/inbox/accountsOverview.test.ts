@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { InboxAccount, InboxAgent } from '@plannotator/core/inbox-types';
-import { overviewGroups, overviewNearLimit, runningAgents, STALE_AFTER_MS, type OverviewInput, type OverviewMeter } from './accountsOverview';
+import { overviewGroups, overviewNearLimit, piRuns, runningAgents, STALE_AFTER_MS, type OverviewInput, type OverviewMeter } from './accountsOverview';
 
 const NOW = Date.parse('2026-12-14T17:00:00Z');
 const inHours = (h: number) => new Date(NOW + h * 3_600_000).toISOString();
@@ -91,6 +91,24 @@ describe('the Accounts overview', () => {
     // With no Go row, the agents count on the first budget.
     expect(rowsOf({ opencode: signedIn(false, [budget]) })[0]!.agents).toBe(2);
     expect(overviewNearLimit(overviewGroups(input({ opencode: signedIn(false, [{ ...budget, spent: 48 }]) })))).toEqual({ tool: 'opencode', pct: 96 });
+  });
+
+  test("Pi: whose limit its sessions use up, with no figure, so a plan shown above is not counted twice; a linked machine's too", () => {
+    const pi = (provider: string, name: string, signed_in: boolean, over: object = {}) => ({ host: 'pi', state: 'idle', runs_on: { provider, name, signed_in }, ...over });
+    const agents = [
+      { machine: 'ibx_self', agents: [pi('openai-codex', 'ChatGPT Codex', true), pi('openai-codex', 'ChatGPT Codex', true), pi('anthropic', 'Anthropic', false), pi('opencode-go', 'OpenCode Go', false, { state: 'ended' }), { host: 'pi', state: 'idle' }] },
+      { machine: 'm1', agents: [pi('anthropic', 'Anthropic', true)] },
+      { machine: 'm2', agents: [{ host: 'codex', state: 'idle' }] },
+    ] as never;
+    const groups = overviewGroups(input({ machines: [{ id: 'm1', name: 'Mini', read: null }], pi: piRuns(agents, 'ibx_self') }));
+    // Once computers are linked, this one's group carries its own id.
+    expect(runningAgents([{ machine: 'ibx_self', agents: [{ host: 'codex', state: 'idle' }] }] as never, 'ibx_self').get('self')).toEqual({ codex: 1 });
+    expect(groups[0]!.rows.map((row) => [row.name, row.note, row.agents, row.problem?.text, row.cells])).toEqual([
+      ['Codex', null, 2, 'Counts toward your Codex limits.', []],
+      ['Anthropic API key', null, 1, 'Billed per use.', []],
+      ['Claude login', 'on Mini', 1, 'Billed as extra usage, not from your plan’s limits.', []],
+    ]);
+    expect(overviewNearLimit(groups)).toBeNull();
   });
 
   test('two Codex windows, Claude on a linked machine and OpenCode Go side by side, in that tool order', () => {
