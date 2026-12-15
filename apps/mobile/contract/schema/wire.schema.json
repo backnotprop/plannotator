@@ -2950,6 +2950,22 @@
             },
             "machine_name": {
               "type": "string"
+            },
+            "subagent": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "additionalProperties": true
             }
           },
           "required": [
@@ -5758,6 +5774,10 @@
           ]
         },
         "turn_error": {
+          "type": "boolean",
+          "const": true
+        },
+        "machine_note": {
           "type": "boolean",
           "const": true
         },
