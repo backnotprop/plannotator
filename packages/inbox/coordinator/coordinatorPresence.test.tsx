@@ -106,15 +106,15 @@ test.skipIf(!hasDom)("one Totman per chat in the header and sidebar until a face
   expect(face.querySelector('[data-agent-face]')?.getAttribute('data-agent-face')).toBe('glass-teal');
 });
 
-test.skipIf(!hasDom)('a linked coordinator keeps one place on its Tot, recap and picked face when the agent moves', async () => {
+test.skipIf(!hasDom)('a linked coordinator keeps one place on its Tot, at work and at rest, and on a picked face when the agent moves', async () => {
   const { CoordinatorFace } = await import('./CoordinatorPresence');
   const chat = 'msg_chat';
   const agent = { ...chatAgent(chat, 'a1'), runs_in: { in: 'conductor' } };
   setInboxAgents([{ machine: 'other', agents: [agent] }]);
   const host = await render(<>
     <CoordinatorFace chat={chat} host="claude-code" name="Release" size={30} />
-    <CoordinatorFace chat={chat} host="claude-code" name="Release" size={48} />
-    <CoordinatorFace chat={chat} host="claude-code" name="Release" size={20} moving />
+    <CoordinatorFace chat={chat} host="claude-code" name="Release" size={30} turn="working" />
+    <CoordinatorFace chat={chat} host="claude-code" name="Release" size={20} />
   </>);
   const badges = () => [...host.querySelectorAll('.ib-co-face')].map((face) => [...face.querySelectorAll('.ib-place-mark')].map((mark) => mark.getAttribute('aria-label')));
   expect(badges()).toEqual([['In Conductor'], ['In Conductor'], ['In Conductor']]);
@@ -173,14 +173,14 @@ test.skipIf(!hasDom)('the presence: greeting from its counts, the arc only while
   const resting = coordinator('A2', 'Release week', { pass: { started_at: iso(10 * MIN), threads: 4, ended_at: iso(4 * MIN) }, summary: { text: 'msg_a waits on you.', at: iso(60 * MIN) } });
   const host = await render(<CoordinatorPresence coordinator={resting} thread={chatThread(resting)} lines={lines} onOpen={() => {}} />);
   expect(host.querySelector('[data-co-greeting] b')?.textContent).toBe('2 things need you, and 1 is stuck.');
-  expect(host.querySelector('.ib-co-pres-name')?.textContent).toBe('Release week');
+  expect(host.querySelector('[data-co-presence]')?.getAttribute('aria-label')).toBe('Release week');
   expect(host.querySelector('[data-co-state]')?.getAttribute('data-co-state')).toBe('checked');
   expect(host.querySelector('.ib-co-arc')).toBeNull();
 
   const checking = { ...resting, pass: { started_at: iso(MIN), threads: 4, ended_at: null } };
   await act(async () => root!.render(<CoordinatorPresence coordinator={checking} thread={chatThread(checking)} lines={lines} onOpen={() => {}} />));
   expect(host.querySelector('[data-co-state]')?.getAttribute('data-co-state')).toBe('checking');
-  expect(host.querySelectorAll('.ib-co-face[data-checking] .ib-co-arc')).toHaveLength(1);
+  expect(host.querySelector('[data-co-state] .ib-co-ring')).not.toBeNull();
   // A pass that began long ago and never ended is not running: no arc, no state.
   const died = { ...resting, pass: { started_at: iso(60 * MIN), threads: 4, ended_at: null } };
   await act(async () => root!.render(<CoordinatorPresence coordinator={died} thread={chatThread(died)} lines={lines} onOpen={() => {}} />));
@@ -329,7 +329,7 @@ test.skipIf(!hasDom)("its name is one in the sidebar and in its presence: the ch
   );
   await until(host, '[data-coordinator-nav]');
   expect(host.querySelector('[data-coordinator-nav] .ib-co-navname')?.textContent).toBe('Keep harbor moving');
-  expect(host.querySelector('.ib-co-pres-name')?.textContent).toBe('Keep harbor moving');
+  expect(host.querySelector('[data-co-presence]')?.getAttribute('aria-label')).toBe('Keep harbor moving');
 });
 
 test.skipIf(!hasDom)("the compact identity appears before scrolling and leaves the title accessible and editable", async () => {
@@ -361,7 +361,7 @@ test.skipIf(!hasDom)("the compact identity appears before scrolling and leaves t
     // No state, and nothing after the name (no rule, no gap) in the block or in the header.
     expect(host.querySelector('[data-co-state]')).toBeNull();
     expect([...head.children].map((e) => e.className)).toEqual(['ib-co-face', 'ib-co-head-name']);
-    expect([...host.querySelector('.ib-co-pres-l1')!.children].map((e) => e.className)).toEqual(['ib-co-pres-name']);
+    expect(host.querySelector('[data-co-presence] .ib-co-face, .ib-co-pres-name')).toBeNull();
     // The title is hidden to the eye only: still the pane's h2, focusable, read by a screen reader.
     const title = host.querySelector<HTMLElement>('h2.ib-phsubj')!;
     expect(getComputedStyle(title).display).not.toBe('none');
@@ -452,9 +452,11 @@ test.skipIf(!hasDom)("the coordinator's status is announced once in the header w
     setInboxAgents([{ agents: [{ ...chatAgent(c.thread_id, 'f1'), state: 'working', rex_mark: mark } as InboxAgent, otherAgent], total: 2, ended_today: 0 }]);
     store.setCoordinatorsForTest(true, [c]);
     const host = await render(withCoordinator({ thread: chat, phone: false, open: () => {} }, <Pane thread={chat} />));
-    await until(host, '[data-co-head] .ib-rxm');
+    // Working is the ring round the whole face; every other state is the mark on its corner.
+    const status = state === 'working' ? '[data-co-working]' : '.ib-rxm';
+    await until(host, `[data-co-head] ${status}`);
     expect(host.querySelector('[data-co-presence]')).toBeNull();
-    expect(host.querySelector('[data-co-head] .ib-co-face .ib-rxm')?.getAttribute('data-rx-state')).toBe(state);
+    expect([...host.querySelectorAll('[data-co-head] .ib-co-face :is(.ib-rxm, [data-co-working])')].map((el) => el.getAttribute('data-rx-state') ?? 'working')).toEqual([state]);
     // Not on its messages' marks, of either session, from the first draw the face carries it; another agent's keeps its own.
     expect([...host.querySelectorAll('article')].map((a) => [a.getAttribute('data-m'), a.querySelector('.ib-rxm')?.getAttribute('data-rx-state') ?? null])).toEqual([
       ['now', null],
@@ -462,7 +464,7 @@ test.skipIf(!hasDom)("the coordinator's status is announced once in the header w
       ['other', state],
     ]);
     // Said once on the header's face.
-    const heard = [...host.querySelectorAll('.ib-co-face .ib-rxm[role="img"]')].filter((el) => !unsaid(el));
+    const heard = [...host.querySelectorAll('.ib-co-face :is(.ib-rxm, .ib-co-arc)[role="img"]')].filter((el) => !unsaid(el));
     expect(heard.map((el) => [el.closest('[data-co-head]') !== null, el.getAttribute('aria-label')])).toEqual([[true, words]]);
     act(() => root?.unmount());
     root = null;

@@ -185,7 +185,11 @@ export function reconcileRead(held: HeldThread | undefined, fresh: ThreadModel):
   let messages = read.thread.messages.flatMap((m) => {
     const mine = heldById.get(m.id);
     if (!mine) return keep.has(m.id) ? [] : [m];
-    let out = keep.has(m.id) ? { ...mine, questions: m.questions, actions: m.actions } : m;
+    // Keep the stream's newer words but take the read's questions. Adding
+    // absent keys as undefined would defeat the cache's structural sharing
+    // and redraw the very same message when this late read arrives.
+    let out = keep.has(m.id) ? mine : m;
+    if (out.questions !== m.questions || out.actions !== m.actions) out = { ...out, questions: m.questions, actions: m.actions };
     for (const q of [...(mine.questions ?? []), ...(mine.actions ?? [])]) if (keep.has(`${m.id}/${q.key}`)) out = withQuestion(out, q);
     return [out];
   });

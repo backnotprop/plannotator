@@ -16,6 +16,7 @@ import {
   type InboxMessage,
 } from "@plannotator/core/inbox-types";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
+import { sayInGhost, setGhostReach } from "@plannotator/shared/inbox/ghost-thread";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createAgentEnvironmentFor, type AgentEnvironment } from "./inbox-agents";
 import { createInboxAntigravityWake, unwrapWindowsAgentApiShim, type InboxAntigravityWake } from "./inbox-antigravity-wake";
@@ -189,6 +190,36 @@ describe("a send whose outcome is not known", () => {
     expect(w.fake.sends()).toHaveLength(1);
     expect(again.uncertain(CONVERSATION, reply.id)).toBe(true);
     expect(w.store.message(reply.id)!.delivery).toBeFalsy();
+  });
+});
+
+describe("a swarm (ghost thread) message", () => {
+  test("kept claimed, it is not sent twice when the other agent stops polling and comes back", async () => {
+    const w = world();
+    w.fake.server("localhost:57930", { up: true, token: APP_TOKEN, product: "app", conversations: [CONVERSATION], hang: "before" });
+    w.fake.hub("app", 57930, APP_TOKEN);
+    const wake = w.start({ sendTimeoutMs: 1500 });
+    const peer = { kind: "agent" as const, host: "pi", session: "ses_peer", name: "Pi" };
+    w.store.sendMessage({ project_id: w.asked.project_id, author: peer, body: "I took the changelog.", reply_to: w.asked.id });
+    let peerThere = true;
+    setGhostReach(w.store, (session) => session !== peer.session || peerThere);
+    const said = sayInGhost(w.store, w.asked.thread_id, { session: peer.session }, "Check the diff.").message;
+    await wake.sweep();
+    expect(wake.uncertain(CONVERSATION, said.id)).toBe(true);
+    const claim = join(w.store.dir, "antigravity-wake", `${said.id}.${CONVERSATION}`);
+    // The other agent is away past the restart grace: the message is hidden for a moment.
+    peerThere = false;
+    await wake.sweep();
+    expect(existsSync(claim)).toBe(true);
+    peerThere = true;
+    w.fake.server("localhost:57930", { up: true, token: APP_TOKEN, product: "app", conversations: [CONVERSATION] });
+    await wake.sweep();
+    expect(w.fake.sends()).toHaveLength(1);
+    expect(existsSync(claim)).toBe(true);
+    // The agent reads it later: the claim goes.
+    w.store.recordDelivery(said.id, { host: "antigravity", session: CONVERSATION });
+    await wake.sweep();
+    expect(existsSync(claim)).toBe(false);
   });
 });
 

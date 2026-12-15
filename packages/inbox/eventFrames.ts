@@ -54,7 +54,7 @@ export interface InboxEventHandlers {
   onArtifactPins?: () => void;
   onTags?: () => void;
   onCards?: () => void;
-  /** A thread's steps changed, on this Inbox or a linked machine: only that thread's checklist reads them again. */
+  /** A thread's steps changed, on this Inbox or a linked machine: only its checklist and coordinator row read again. */
   onSteps?: (threadId: string) => void;
   /** Show a thread, or (`page`, with no thread) a capability's page: `plannotator inbox --review` shows Reviews. */
   onShow?: (threadId: string, windowId: string, page?: 'reviews') => void;
@@ -291,7 +291,7 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
         const data = JSON.parse(frame.data) as Partial<MachineRecordFrame>;
         if (typeof data.machine === 'string' && typeof data.seq === 'number') {
           const machineKind = (data.record as { kind?: unknown } | undefined)?.kind;
-          // Another machine's steps line names one of its threads: that thread's checklist reads again, as for this
+          // Another machine's steps line names one of its threads: its checklist and coordinator row read again, as for this
           // Inbox's own (never the list, a thread or a notification).
           if (machineKind === 'steps') {
             const threadId = (data.record as { thread_id?: unknown }).thread_id;

@@ -68,7 +68,7 @@ function loopback(path: string, method = 'GET', body?: string | Buffer, headers:
   });
 }
 
-const TESTS = 14;
+const TESTS = 15;
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000020000000308060000009d74c6e10000000d49444154789c636060000000040001f61738550000000049454e44ae426082', 'hex');
 const image = (name: string) => new File([PNG], name, { type: 'image/png' });
@@ -444,6 +444,40 @@ test.skipIf(!hasDom)('Send from the card refuses as the thread’s Send does: no
   expect(await draftOnServer()).toBe('Ship it on Friday.');
   expect(host!.querySelector('[data-attachment-pane][data-full-view]')).not.toBeNull();
   expect(replyField()!.readOnly).toBe(false);
+});
+
+test.skipIf(!hasDom)('a second Send soon after the first: the card says "Sent to" again only once the second went', async () => {
+  await renderFull('shot.png');
+  await click(radio('reply'));
+  const sendWords = async (words: string) => {
+    type(replyField()!, words);
+    await until(async () => (await draftOnServer()) === words, 'the draft saved');
+    await click(card()!.querySelector<HTMLButtonElement>('[data-fcomp-send]')!);
+  };
+  const said = () => card()!.querySelector('[data-fcomp-sent]') !== null;
+  await sendWords('This one reads best.');
+  await until(said, 'the first Sent line');
+  const real = globalThis.fetch;
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  let out = false;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/reply') && init?.method === 'POST') {
+      out = true;
+      await held;
+    }
+    return real(input, init);
+  }) as typeof fetch;
+  try {
+    await sendWords('Or this one.');
+    await until(() => out, 'the second Send out');
+    expect([replyField()!.value, said()]).toEqual(['', false]);
+    release();
+    await until(said, 'the second Sent line');
+  } finally {
+    release();
+    globalThis.fetch = real;
+  }
 });
 
 test.skipIf(!hasDom)('a Send from the card goes: the words leave the card and the draft, full screen stays and the card says it went', async () => {

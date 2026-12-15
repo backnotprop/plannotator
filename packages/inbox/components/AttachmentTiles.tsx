@@ -4,6 +4,7 @@ import { ShortcutHint, useShortcutAria } from '../shortcuts/hint';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import { inboxAttachmentKindLabel, inboxVideoMeta, isInboxAnnotatableKind, isInboxTimedKind, readInboxAttachmentKind, type InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { imageFitsWithin, inboxViewKind, readableVersion, WIDE_IMAGE_RATIO } from '../attachments';
+import { useCodeFilesWarm } from '../fileStage';
 import { useInboxFileSource } from '../fileSource';
 import { drawnImageUrl, GALLERY_IMAGE_WIDTH, TILE_IMAGE_WIDTH } from '../images';
 import { formatBytes, plural, shortTime, whenTime } from '../format';
@@ -280,6 +281,7 @@ export function AttachmentTiles({
 }) {
   const newestKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'openNewest' });
   const source = useInboxFileSource();
+  useCodeFilesWarm(attachments);
   if (attachments.length === 0) return null;
   const header = placement === 'header';
   const images = header ? [] : attachments.filter((a) => readInboxAttachmentKind(a.kind) === 'image');

@@ -58,14 +58,19 @@ export const SCRIPT = `#!/bin/sh
 home="\${1:-$HOME}/.plannotator"; ans="$home/mcp"
 mkdir -p "$ans" || exit 1
 find "$ans" -type f ! -name '*.b64' -mmin +60 -delete 2>/dev/null
-chan=""; a=$$
-while [ -z "$chan" ] && [ -n "$a" ] && [ "$a" -gt 1 ]; do
-  for f in "$home"/proc/*/pid; do
-    [ -f "$f" ] || continue
-    read -r p run < "$f" || continue
-    [ "$run" = "$a" ] && [ -p "\${f%/pid}/chan" ] && { chan="\${f%/pid}/chan"; break; }
+chan=""; t=0
+# Started in the same moment as its agent, it may be here before the agent's pid file is.
+while [ -z "$chan" ] && [ $t -lt 50 ]; do
+  a=$$
+  while [ -z "$chan" ] && [ -n "$a" ] && [ "$a" -gt 1 ]; do
+    for f in "$home"/proc/*/pid; do
+      [ -f "$f" ] || continue
+      read -r p run < "$f" || continue
+      [ "$run" = "$a" ] && [ -p "\${f%/pid}/chan" ] && { chan="\${f%/pid}/chan"; break; }
+    done
+    if [ -r "/proc/$a/status" ]; then a=$(sed -n 's/^PPid:[[:space:]]*//p' "/proc/$a/status"); else a=$(ps -o ppid= -p "$a" | tr -d ' '); fi
   done
-  if [ -r "/proc/$a/status" ]; then a=$(sed -n 's/^PPid:[[:space:]]*//p' "/proc/$a/status"); else a=$(ps -o ppid= -p "$a" | tr -d ' '); fi
+  [ -n "$chan" ] || { sleep 0.1; t=$((t+1)); }
 done
 [ -n "$chan" ] || { echo "plannotator: no Inbox channel for this process" >&2; exit 1; }
 send() {

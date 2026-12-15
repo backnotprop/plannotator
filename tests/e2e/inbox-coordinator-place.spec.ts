@@ -416,6 +416,8 @@ for (const mode of ['single', 'two', 'local', 'linked', 'phone', 'eight'] as con
       await expect(row(page, ids.asks)).toBeVisible();
       await expect(trigger).not.toHaveAttribute('data-on');
     } finally {
+      // A list read still in the route above would fail as its context goes.
+      await context.unrouteAll({ behavior: 'ignoreErrors' });
       await context.close();
     }
   });

@@ -9,7 +9,7 @@
  *    kept up, woken or asked for what is here already; the person is not told where it is;
  *  - a file that holds secrets by its name goes over, or stays without a word.
  */
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, test, setDefaultTimeout } from "bun:test";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,6 +21,9 @@ import type { BoatCalls } from "./inbox-boat-process";
 import { boatStreams } from "./inbox-boat-streams";
 import { createLaunchBoat } from "./inbox-launch-boat";
 import { createBoatLanding, createLaunchBoatWork, launchBoatWork } from "./inbox-launch-boat-work";
+
+// Real git and real processes, many of them, on a busy runner.
+setDefaultTimeout(30_000);
 
 const cleanup: (() => void | Promise<void>)[] = [];
 const saved = { global: process.env.GIT_CONFIG_GLOBAL, nosystem: process.env.GIT_CONFIG_NOSYSTEM };
@@ -557,6 +560,20 @@ test("a deleted agent's machine that can't give the work is asked once more, awa
   expect(t.boat.calls.slice(from).filter((c) => c.method === "PATCH" || c.path.endsWith("/resume"))).toEqual([]);
   expect(t.boat.machines.has(machine)).toBe(true);
   expect(t.said.at(-1)).toContain("asleep");
+}, 30_000);
+
+test("a download boat refuses for good is no fault of the line: its machine is not kept up for it", async () => {
+  const t = await world();
+  const machine = await owing(t, "head -c 600000 /dev/urandom > big.bin");
+  const whole = t.calls.fetch;
+  let asked = 0;
+  t.calls.fetch = async (url, init) => (init.method === "GET" && url.includes("out.pack") ? (asked++, new Response(null, { status: 413 })) : whole(url, init));
+  t.launchBoat.turn("lnc_r", false);
+  await until("it is said", () => t.said.some((words) => words.includes("stays on its machine")));
+  const tries = asked;
+  await Bun.sleep(300);
+  expect(asked).toBe(tries);
+  expect(t.boat.machines.get(machine)!.ttlSeconds).toBe(600);
 }, 30_000);
 
 test("the folder is no repository any more: the machine is not kept for it, nor woken again, and a living agent works on and is told", async () => {

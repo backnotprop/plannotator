@@ -79,6 +79,8 @@ export interface FakeCodexLaunch {
   /** The text of every turn the app-servers took, steered ones included. */
   turnTexts(): string[];
   alive(pid: number): boolean;
+  /** Every Codex it started that still runs is killed (a test's end). */
+  endAll(): void;
 }
 
 const SCRIPT = String.raw`
@@ -301,6 +303,15 @@ export function installFakeCodexLaunch(root: string, state: FakeCodexLaunchState
     rpc,
     starts: () => calls().filter((call): call is Extract<FakeCodexLaunchCall, { event: "start" }> => call.event === "start"),
     turnTexts: () => [...rpc("turn/start"), ...rpc("turn/steer")].map((call) => (call.params.input ?? []).map((i: { text?: string }) => i.text ?? "").join("")),
+    endAll() {
+      for (const { pid } of this.starts()) {
+        try {
+          process.kill(pid, "SIGKILL"); // inbox-guard: own child (the fake codex)
+        } catch {
+          // Ended already.
+        }
+      }
+    },
     alive: (pid) => {
       try {
         process.kill(pid, 0);

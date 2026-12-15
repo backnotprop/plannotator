@@ -208,7 +208,7 @@ export function createLaunchBoat(options: {
    */
   const round = (place: BoatPlace, wakes: boolean, rests = wakes): Promise<void> => {
     const id = place.launchId;
-    const run = (wakes ? wake(place).then(() => bring(place)) : bring(place)).then(
+    const run = (wakes ? wake(place).then(() => (stuck(id) && lastAsked.add(id), bring(place))) : bring(place)).then(
       () => void here(id),
       (error) => {
         if (!(error instanceof BoatGone) && !ofTheLine(error) && owes(id)) writeFileSync(owedFile(id), String(failed(id) + 1));
@@ -383,7 +383,6 @@ export function createLaunchBoat(options: {
         if (!owes(launchId) && (work?.landing?.doubtful(place) || (await isUp(place)))) writeFileSync(owedFile(launchId), "");
         if (owes(launchId)) {
           const wakes = !stuck(launchId) || !lastAsked.has(launchId);
-          if (stuck(launchId)) lastAsked.add(launchId);
           const back = (bringing.get(launchId) ?? Promise.resolve()).then(() => (owes(launchId) ? round(place, wakes) : undefined));
           const tooLong = Bun.sleep(15_000).then(() => Promise.reject(new Error("what its agent did is not here yet")));
           tooLong.catch(() => {});

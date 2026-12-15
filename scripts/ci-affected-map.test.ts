@@ -41,7 +41,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import {
   CORE_GUARDS, GATES, GATE_JOB, HEAVY_FAIL_SAFE, JOB_MAP, KNOWN_TOP, PASSED_MAIN_RUNS, RUN_ALL, SITE_GUARDS, SMOKE_ROOTS, buildGraph, builtPathRefs, ciChanges, decideGates, gatePaths,
   HEAVY_ONLY_GATES, LIGHT_DIRECT_LANES, LIGHT_MAX_LANES, LIGHT_OWN_LANES, UNIT_FILES_PER_LANE, DOM_FILES_PER_LANE, DIRECT_OWN, browserNote, knownKind, lastPassedSha, lightFixed, lightPlan, lightRun, lightSmoke, listsCheckout, ownTests, scannerTests, plan, preloadClosure, pushChanges, pushLight, repoRoot, semgrepPlan, testFiles, websiteOnly,
-  type Change, type Graph, type Node, type PathRead, type RepoApi,
+  WINDOW_FILES_PER_LANE, windowTests, type Change, type Graph, type Node, type PathRead, type RepoApi,
 } from './ci-affected';
 import { DOM_SHARDS, HEAVY_LANES, domList, laneNames, laneRuns } from './ci-test-lane';
 
@@ -982,6 +982,38 @@ describe('the real graph', () => {
       const planned = plan(g, { changes, docsOnly: false });
       expect(lightPlan(planned, fixed, ownTests(g, changes, tests, planned.tests)).unit.files, f).toContain(guard);
     }
+  });
+
+  // #5117 (Skip), #5242 (the first read's address): their PR checks passed and the window tests broke on main.
+  describe('a change to the Inbox window runs the window tests on its PR', () => {
+    const tests = testFiles(g);
+    const fixed = lightFixed(lightSmoke(), scannerTests(g, tests));
+    const light = (changes: Change[], docsOnly = false) => {
+      const planned = plan(g, { changes, docsOnly });
+      return lightPlan(planned, fixed, ownTests(g, changes, tests, planned.tests), windowTests(g, changes, tests));
+    };
+    const missed = ['packages/inbox/skipNote.test.tsx', 'packages/inbox/wordsOnlyTwoAsks.test.tsx', 'packages/inbox/endedSession.test.tsx', 'packages/inbox/replyFootPhone.test.tsx'];
+    for (const f of ['packages/inbox/components/Thread.tsx', 'packages/inbox/api.ts', 'packages/server/inbox.ts', 'packages/ui/components/blocks/QuestionBlock.tsx']) {
+      test(f, () => {
+        const window = windowTests(g, [ch(f)], tests)!;
+        expect(window.tests).toEqual(expect.arrayContaining(missed));
+        const p = light([ch(f)]);
+        expect(p.dom.files).toEqual(expect.arrayContaining(window.tests));
+        expect(p.dom.shards).toBeLessThanOrEqual(LIGHT_DIRECT_LANES);
+        if (p.dom.shards < LIGHT_DIRECT_LANES) expect(Math.ceil(p.dom.files.length / p.dom.shards), 'files per lane').toBeLessThanOrEqual(WINDOW_FILES_PER_LANE);
+        for (const lane of p.dom.lanes) expect(laneRuns(lane, { files: p.dom.files, shards: p.dom.shards }).length, lane).toBeGreaterThan(0);
+      });
+    }
+    test('a docs-only change, a test-only change or the review app alone runs none of them', () => {
+      const window = windowTests(g, [ch('packages/inbox/App.tsx')], tests)!.tests;
+      const cases: [Change[], boolean][] = [[[ch('docs/agent-guides/inbox-window.md')], true], [[ch('packages/inbox/skipNote.test.tsx')], false], [[ch('apps/review/index.tsx')], false]];
+      for (const [changes, docs] of cases) {
+        expect(windowTests(g, changes, tests), changes[0]!.path).toBeNull();
+        const p = light(changes, docs);
+        // The changed test itself and the tree-scanning ones (fixed) run anyway.
+        expect(window.filter((t) => p.dom.files.includes(t) && !fixed.includes(t) && !changes.some((c) => c.path === t)), changes[0]!.path).toEqual([]);
+      }
+    });
   });
 
   test.skipIf(!generated)("a change to vendored source reaches Pi's tests through the generated copy", () => {
