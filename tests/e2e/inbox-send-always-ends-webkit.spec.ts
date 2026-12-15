@@ -96,8 +96,8 @@ test('the reply never reaches the Inbox: Send ends with the failure line, the wo
     expect(await personReplies(thread)).toEqual([]);
     await page.unroute(REPLY);
     await send(page).tap();
-    await expect(pane(page).locator('textarea')).toHaveCount(0, { timeout: 15_000 });
-    expect(await personReplies(thread)).toEqual([WORDS]);
+    await expect.poll(() => personReplies(thread), { timeout: 15_000 }).toEqual([WORDS]);
+    await expect(pane(page).locator('textarea')).toHaveCount(0);
   } finally {
     await context.close();
   }
@@ -116,7 +116,8 @@ test('the reply reaches the Inbox and only its answer is lost: Send ends, the re
     });
     await send(page).tap();
     await expect(send(page)).toHaveCount(0); // the box is away until the Send ends
-    await expect(pane(page).locator('textarea')).toHaveCount(0, { timeout: SEND_ENDS_MS });
+    await expect(pane(page).locator('.ib-pfoot[data-sending-reply]')).toHaveCount(0, { timeout: SEND_ENDS_MS });
+    await expect(pane(page).locator('textarea')).toHaveCount(0);
     await expect(failure(page)).toHaveCount(0);
     expect(landed).toBe(1);
     expect(await personReplies(thread)).toEqual([WORDS]);

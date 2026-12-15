@@ -3,7 +3,7 @@
  * real HTTP/2 server. A machine is a folder that is its home; its commands really run there with bash, or in `answer`
  * when a test needs a thousand. Made-up key, made-up machines.
  */
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http2 from "node:http2";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,6 +26,8 @@ export interface FakeMachine {
   labels: Record<string, string>;
   procs: Map<number, Proc>;
 }
+
+const FILE_URL = "https://files.boat.invalid";
 
 export async function fakeBoat(options: { answer?: (command: string) => string; startsAMinute?: number; clock?: () => number; path?: string; /** What a command waits before it begins, after boat said it started. */ beginsAfterS?: number } = {}) {
   const root = mkdtempSync(join(tmpdir(), "fake-boat-"));
@@ -127,6 +129,7 @@ export async function fakeBoat(options: { answer?: (command: string) => string; 
       return Response.json({ ok: true }, { status: 202 });
     }
     if (m.state !== "ready") return refuse(409, "not_running");
+    if (rest === "/files/upload-url" || rest === "/files/download-url") return Response.json({ url: `${FILE_URL}${body.path}` });
     if (rest === "/commands" && body.detached) return Response.json({ success: true, processId: spawn(m, body.command, body.env) });
     if (rest === "/commands") {
       const run = Bun.spawn(["bash", "-c", body.command], { cwd: m.home, env: env(m, body.env), stdin: new Blob([body.stdin ?? ""]), stdout: "pipe", stderr: "pipe" });
@@ -140,6 +143,12 @@ export async function fakeBoat(options: { answer?: (command: string) => string; 
   };
 
   const fetch: BoatFetch = async (url, init) => {
+    // A signed URL of a machine's file: no key on it.
+    if (url.startsWith(FILE_URL)) {
+      const path = url.slice(FILE_URL.length);
+      if (init.method === "PUT") return writeFileSync(path, init.body as Uint8Array), new Response(null);
+      return new Response(readFileSync(path));
+    }
     const path = url.replace("https://boat.dev/api/v1", "");
     const headers = init.headers as Record<string, string>;
     if (headers.Authorization !== `Bearer ${FAKE_BOAT_KEY}`) return refuse(401, "unauthorized");

@@ -55,6 +55,8 @@ export function createCloudAccounts(options: {
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
   now?: () => Date;
+  /** A key was linked: what waited for one can go on. */
+  onLinked?: (provider: InboxCloudProvider) => void;
 }): CloudAccounts {
   const { json, vault } = options;
   const on = () => options.on?.() !== false;
@@ -169,6 +171,8 @@ export function createCloudAccounts(options: {
   };
 
   const NOT_ON = "the Inbox can't start new agents there yet";
+  /** boat runs agents the Inbox starts (`coordinator start --in boat`). */
+  const BOAT_ON = "start agents there with coordinator start --in boat";
   const room = async (): Promise<string[]> =>
     Promise.all(
       linked().linked.map(async ({ provider, account }) => {
@@ -187,7 +191,7 @@ export function createCloudAccounts(options: {
             typeof left === "number" ? `${left} starts left today` : null,
             limits.canStart === false ? "it can start no machine now" : null,
           ].filter(Boolean);
-          return `${name}: ${parts.length ? parts.join(", ") : "linked"}; ${NOT_ON}.`;
+          return `${name}: ${parts.length ? parts.join(", ") : "linked"}; ${BOAT_ON}.`;
         } catch (error) {
           return `${name}: ${error instanceof CloudRefused ? error.message : "could not be reached"}`;
         }
@@ -215,7 +219,10 @@ export function createCloudAccounts(options: {
       const body = await options.readBody(req);
       if (checkServerSession(body, options.serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
       if (body.key === null) await unlink(provider);
-      else await link(provider, body.key);
+      else {
+        await link(provider, body.key);
+        options.onLinked?.(provider);
+      }
       return json(await view());
     },
   };
