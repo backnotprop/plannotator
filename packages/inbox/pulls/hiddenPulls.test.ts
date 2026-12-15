@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { inboxPullStacks, inboxReviewRows, type InboxListRow, type InboxPull, type InboxPullsAnswer, type InboxReviewsAnswer } from '@plannotator/core/inbox-types';
-import { forgetHiddenChanges, hiddenInProject, hidLead, hideRepo, repoChangeKey, HIDDEN_GIVE_UP_MS, HIDDEN_SETTLE_MS, hiddenChangesNow, hiddenLabel, hiddenRepo, hiddenWith, hideKeysWords, hidePulls, hidToast, onHiddenWritten, showPulls, pullsShown, reviewsShown, settleHidden, shownToast, type HiddenChanges } from './hiddenPulls';
+import { forgetHiddenChanges, hiddenInProject, hidLead, hideRepo, repoChangeKey, HIDDEN_GIVE_UP_MS, HIDDEN_SETTLE_MS, hiddenChangesNow, hiddenLabel, hiddenRepo, hiddenWith, hideKeysWords, hidePulls, hidToast, onHiddenWritten, showPulls, pullsShown, reviewsShown, settleHidden, shownToast, stillOpenOn, type HiddenChanges } from './hiddenPulls';
 import { rowMenuActions } from '../rowMenu';
 import { reviewsOnYou } from './reviewsModel';
 import { sheetModel } from '../prs/sheetModel';
@@ -125,6 +125,11 @@ describe('the Inbox list\'s Hide', () => {
     expect(hideKeysWords(['github.com/o/r#1', 'github.com/o/r#2', 'github.com/o/r#3'])).toContain('3');
     expect(hideKeysWords(['gitlab.com/g/p#4:pull'])).toContain('merge request');
     expect(hideKeysWords(['github.com/o/r#1'])).not.toContain('merge request');
+    // A Bitbucket key ends `:pull` too: it is a pull request on Bitbucket, never a GitLab merge request.
+    expect(hideKeysWords(['bitbucket.org/acme/harbor#12:pull'])).toBe('Hide pull request');
+    expect(stillOpenOn(['bitbucket.org/acme/harbor#12:pull'])).toBe('Bitbucket');
+    expect(hiddenLabel({ key: 'bitbucket.org/acme/harbor#12:pull' })).toBe('#12');
+    expect([stillOpenOn(['github.com/o/r#1']), stillOpenOn(['gitlab.com/g/p#4:pull']), stillOpenOn(['gitlab.com/g/p#4:pull', 'github.com/o/r#1'])]).toEqual(['GitHub', 'GitLab', 'GitHub and GitLab']);
   });
 });
 

@@ -140,7 +140,7 @@ import { forgetLateCopy, forgetUnlessLate, gaveUp, landedRecord, lateKeysOf, rep
 import { outboxLine } from '../machines';
 import { noteOpenIn, pendingReply, previewPicks, replyTiles } from '../thread/pendingReply';
 import { useSendsDrawn } from '../data/actions/sendDraw';
-import { SendStatus, SendStrip } from '../thread/SendStrip';
+import { SendStatus, SendStrip } from '../thread/SendStrip'; import { ShipItFoot } from '../thread/ShipItFoot'; import { ShipItPill } from '../thread/ShipItPill';
 import { pickComposerMode } from '../fullScreenComposer';
 import { ReuseContext, sourceOf, type ReuseApi } from '../reuse';
 import { attachedAnnouncement, pastedSignature, useFileDrop } from '../compose/ComposeFiles';
@@ -4470,7 +4470,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
           onSkill={(reaction, from) => reactApi.react(ackTarget!, reaction, from)}
           openRequest={trayRequest}
         />
-      )}
+      )}{phone && !coordinatorChat && <ShipItPill thread={thread} offer={!waiting && !draftKept && !openQShown && !showAskerNote} />}
       {openQShown && (
         <OpenQuestionsButton
           questions={openQ.questions} actions={openActions} decide={decide}
@@ -5066,7 +5066,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
                     <GuideCard guide={message.guide} onOpen={() => onOpenGuide(message.id)} />
                   ))}
                 {isAgent && message.ack && (
-                  <AckPill ack={message.ack} agent={name} wakes={message.wakes === true} connection={message.id === ackWaiting?.id ? ackConnection : undefined} messageId={message.id} />
+                  <AckPill ack={message.ack} agent={name} wakes={message.wakes === true} connection={message.id === ackWaiting?.id ? ackConnection : undefined} messageId={message.id} shipIt={root.ship_it} />
                 )}
                 {message === lastAgent && liveMessage(lastAgent) && waitingHoldsUp.length > 0 && (
                   <div className="ib-waitfoot">
@@ -5236,7 +5236,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
           />
         )}
         {resolved ? (
-          <ArchivedFoot movedTo={root.moved_to} asker={asker} onUnarchive={() => void resolve(false)} />
+          <ArchivedFoot movedTo={root.moved_to} shipIt={root.ship_it} asker={asker} onUnarchive={() => void resolve(false)} end={<ShipItFoot thread={thread} />} />
         ) : guard && staleQuestions.length > 0 ? (
           <StaleGuard
             ref={guardRef}
@@ -5301,7 +5301,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
                 />
               </div>
             )}
-            <ScheduledFoot messages={thread.messages} machine={machine} />
+            <ScheduledFoot messages={thread.messages} machine={machine} />{!phone && <ShipItFoot thread={thread} offer={!waiting && !draftKept && !openQShown && !showAskerNote} />}
             <FootDescriptions draftId={draftNoteId} skipId={skipNoteId} draft={(waiting || draftKept) && phone ? draftWords : null} open={waiting ? unanswered.length : 0} skipped={skipIds.size} keepOpen={keepOpen} />
             {/* A phone has no room to float the pill over the messages (it sat on a sender's row): it sits in this
                 row's empty middle, laid over it, so the foot and the thread's view keep their size and Reply stays put.
