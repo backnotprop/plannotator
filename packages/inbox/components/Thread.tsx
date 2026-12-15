@@ -47,7 +47,8 @@ import { PrototypeWindow, openingOption, type PrototypeOption } from './Prototyp
 import { prototypeNames, questionPrototypePages } from '../prototypes';
 import { artifactKey, artifactOfFile, latestDiagramFor, newestViewableFile, openArtifactKey, threadArtifacts, threadLinkAttachments } from '../artifacts';
 import { ArtifactsView, HtmlArtifactOpen } from './ArtifactsView';
-import { ArtifactsBar, ThreadLinksView, ThreadViewSwitch } from './ThreadLinksView';
+import { useArtifactSize } from './ArtifactSize';
+import { ArtifactsBar, ThreadArtifactBody, ThreadArtifactControls } from './ThreadLinksView';
 import { threadLinks } from '../threadLinks';
 import { useDefaultRefHost } from '../defaultRefHost';
 import { fileViewFor, openingView, parseFileView, readFileViewChoice, writeFileViewChoice, type FileView } from '../fileView';
@@ -4398,8 +4399,9 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
 
   // The view's header: in the phone's bar, in a row below the bar elsewhere. Nothing until the thread's files
   // are known: before that "Links" would stand alone and then turn into the toggle.
+  const artifactSize = useArtifactSize();
   const viewSwitch = files !== null && (
-    <ThreadViewSwitch links={linkList.count} artifacts={artifactList.length} linksOn={linksOn} onLinks={(on) => onLinks?.(on)} />
+    <ThreadArtifactControls sizes={artifactSize} links={linkList.count} artifacts={artifactList.length} linksOn={linksOn} onLinks={(on) => onLinks?.(on)} />
   );
 
   // The copy menus (CopyMenus.tsx): the header's ⋯ and each open message's.
@@ -5144,13 +5146,8 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
       {/* An html block opened big from the Artifacts grid or wall (HtmlArtifactOpen.tsx), with the message's own comments. */}
       <HtmlArtifactOpen threadId={thread.thread_id} messages={thread.messages} commentsOf={(m) => ((m.author.kind === 'agent' || !isInboxNote(m)) && liveMessage(m) ? (messageComments.get(m.id) ?? NO_ANNOTATIONS) : null)} acts={acts} />
       {artifactsOn && !phone && <ArtifactsBar onBack={() => onArtifacts?.(false)}>{viewSwitch}</ArtifactsBar>}
-      {linksOn && (
-        <div className="ib-pbody ib-artbody">
-          <ThreadLinksView ref={linksHeadingRef} links={linkList} />
-        </div>
-      )}
       {artifactsOn && (
-        <div className="ib-pbody ib-artbody" hidden={linksOn}>
+        <ThreadArtifactBody links={linksOn ? linkList : null} heading={linksHeadingRef} size={artifactSize.size}>
           <ArtifactsView
             ref={artifactsHeadingRef}
             focusTile={focusArtifact}
@@ -5168,7 +5165,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
             openIn={openIn}
             phone={phone}
           />
-        </div>
+        </ThreadArtifactBody>
       )}
       <div className="ib-pfoot" data-sending-reply={sending ? '' : undefined} ref={footRef} hidden={artifactsOn} data-under={textUnder ? '' : undefined}>
         {footNote}

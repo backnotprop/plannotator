@@ -3,8 +3,8 @@
  * Pin): every thread's artifacts on one page, newest first, by day, a dense
  * picture wall with the name on hover. The sidebar's Artifacts row opens it on
  * All (`#artifacts`); Pinned (`#artifacts=pinned`) shows the pinned ones.
- * Type chips (Images, Pages, Documents, Other files), two sizes (Smaller,
- * Larger), and the filter menu's "Show archived" (archived threads are out by
+ * Type chips (Images, Pages, Documents, Other files), two sizes (Standard,
+ * Large), and the filter menu's "Show archived" (archived threads are out by
  * default). One server read per page (`GET /api/inbox/artifacts`); more load as
  * the person nears the end. A tile opens what its card in the thread opens.
  */
@@ -23,6 +23,7 @@ import { dayWords, formatCount, plural } from '../format';
 import { Icon } from '../icons';
 import { SidebarTrigger } from '../shell/sidebar';
 import { ArtifactPinButton } from './ArtifactPinButton';
+import { ArtifactSizes, ArtifactSizeContext, useArtifactSize } from './ArtifactSize';
 import { ArtifactGrid } from './ArtifactGrid';
 import { usePdfPages, WallFace } from './WallFace';
 import { wallTypeLabel } from '../wallFaceText';
@@ -35,16 +36,6 @@ const TYPES: { id: InboxArtifactType; name: string }[] = [
   { id: 'documents', name: 'Documents' },
   { id: 'other', name: 'Other files' },
 ];
-
-const SIZE_KEY = 'plannotator-inbox-artifacts-wall-size';
-type WallSize = 'small' | 'large';
-function readSize(): WallSize {
-  try {
-    return localStorage.getItem(SIZE_KEY) === 'large' ? 'large' : 'small';
-  } catch {
-    return 'small';
-  }
-}
 
 /**
  * Where a tile opens: its file, or its guided review, in its thread (a linked machine's thread opens there). An html
@@ -168,7 +159,7 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
   const back = useRef(wallPlace());
   const [type, setType] = useState<InboxArtifactType | null>(back.current?.type ?? null);
   const [archived, setArchived] = useState(back.current?.archived ?? false);
-  const [size, setSize] = useState<WallSize>(readSize);
+  const { size, pick } = useArtifactSize(true);
   const [page, setPage] = useState<{ rows: InboxArtifactRow[]; next: string | null } | null>(null);
   // The Show buttons' counts outlive a read (a filter, a pin, back from a tile): the last ones stay until the next come.
   const [counts, setCounts] = useState<InboxArtifactsPage['counts'] | null>(back.current?.counts ?? null);
@@ -265,15 +256,6 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
     return () => observer.disconnect();
   }, [page, loadMore]);
 
-  const pickSize = (next: WallSize) => {
-    setSize(next);
-    try {
-      localStorage.setItem(SIZE_KEY, next);
-    } catch {
-      // Private mode: the size holds for this page.
-    }
-  };
-
   const days: { day: string; rows: InboxArtifactRow[] }[] = [];
   for (const row of page?.rows ?? []) {
     const day = dayOf(row.at);
@@ -287,6 +269,7 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
       <div className="ib-dh ib-wall-h">
         <SidebarTrigger />
         <h1 tabIndex={-1}>Artifacts</h1>
+        {phone && <ArtifactSizes size={size} pick={pick} />}
       </div>
       <div className="ib-wall-bar" role="toolbar" aria-label="Filter artifacts">
         <div className="ib-seg" role="group" aria-label="Show">
@@ -307,24 +290,7 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
           ))}
         </div>
         <div className="ib-wall-end">
-          {!phone && (
-            <div className="ib-wall-size" role="group" aria-label="Size">
-              <Tip content="Smaller">
-                <button type="button" className="ib-wall-sizeb" aria-label="Smaller" aria-pressed={size === 'small'} data-on={size === 'small' ? '' : undefined} onClick={() => pickSize('small')}>
-                  <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                    {[1, 6, 11].flatMap((x) => [1, 6, 11].map((y) => <rect key={`${x}-${y}`} x={x} y={y} width="4" height="4" rx="1" />))}
-                  </svg>
-                </button>
-              </Tip>
-              <Tip content="Larger">
-                <button type="button" className="ib-wall-sizeb" aria-label="Larger" aria-pressed={size === 'large'} data-on={size === 'large' ? '' : undefined} onClick={() => pickSize('large')}>
-                  <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                    {[1, 9].flatMap((x) => [1, 9].map((y) => <rect key={`${x}-${y}`} x={x} y={y} width="6" height="6" rx="1.5" />))}
-                  </svg>
-                </button>
-              </Tip>
-            </div>
-          )}
+          {!phone && <ArtifactSizes size={size} pick={pick} />}
           <WallFilterMenu archived={archived} onArchived={setArchived} phone={phone} />
         </div>
       </div>
@@ -350,13 +316,12 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
           <span>{pinned ? 'Pin a file in a thread’s Artifacts, or in the viewer, and it shows here.' : 'Files, images and guided reviews from your threads show here.'}</span>
         </div>
       ) : (
-        <>
+        <ArtifactSizeContext.Provider value={size}>
           {days.map((d) => (
             <section key={d.day} className="ib-wall-day" aria-label={d.day}>
               <h2 className="ib-wall-day-h">{d.day}</h2>
               <ArtifactGrid
                 kind="wall"
-                size={size}
                 label={plural(d.rows.length, 'artifact')}
                 items={d.rows}
                 keyOf={row => row.key}
@@ -374,7 +339,7 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
               </button>
             )}
           </div>
-        </>
+        </ArtifactSizeContext.Provider>
       )}
     </section>
   );

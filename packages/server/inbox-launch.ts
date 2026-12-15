@@ -3684,7 +3684,7 @@ ${result.text}`);
     },
 
     /** Runs `agent`'s own usage read (its host's `usageRun`); null for no such host, one not offered, or one with no usage read. */
-    usageRunFor(agent: string, hardLimitMs: number): Promise<AgentRunResult | null> | null {
+    usageRunFor(agent: string, hardLimitMs: number): Promise<AgentRunResult | "old" | null> | null {
       return offeredHost(agent)?.usageRun?.(hardLimitMs) ?? null;
     },
 
