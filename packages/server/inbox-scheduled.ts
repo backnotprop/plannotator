@@ -43,7 +43,7 @@ import type { InboxLaunch, InboxLaunchTarget } from "./inbox-launch";
 import { inboxScheduledBackToPerson, inboxScheduledCloudName, inboxScheduledContentSha, inboxScheduledFilesRead } from "./inbox-scheduled-approval";
 
 export const INBOX_SCHEDULED_OFF_TEXT =
-  "routines_off: Routines are off on this computer, so nothing was written. The person turns them on in the Inbox: Super threads, +, Prompt on a schedule.";
+  "routines_off: Routines are off on this computer, so nothing was written. The person turns them on in the Inbox: press + beside Super threads, then Prompt on a schedule.";
 
 /** Who asked: the person in the window, or an agent session (and the thread it asked from). */
 /** `cloud`: a paired cloud agent (inbox-no-local-reads.ts): any change it makes hands the switch back, and it runs only one that is on. */
