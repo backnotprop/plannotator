@@ -1,8 +1,8 @@
 /**
- * Where a row's agent runs when that is not this computer (a coordinator's Threads panel): the person's boat or Conductor
- * account by its badge on the agent's icon (ui's PlaceBadge, as the sidebar's Agents list draws it), else in quiet
- * words: "Cloud" for a cloud agent, or the linked computer's name. A launch on boat keeps its thread's computer name. The Conductor app runs on a computer, so its badge leaves the computer's name. The app it runs in (Claude Code, Oh My Pi) and what keeps it (Rex, Herdr) are in
- * the tooltip and the row's screen reader name, never drawn as words.
+ * Where a row's agent runs when that is not this computer (a coordinator's Threads panel): boat or Conductor by its
+ * badge on the agent's icon (ui's PlaceBadge, as the sidebar's Agents list draws it). Nothing is drawn as words: a
+ * linked computer's name, "Cloud", the app the agent runs in (Claude Code, Oh My Pi) and what keeps it (Rex, Herdr) are
+ * in the tooltip and the row's screen reader name. A launch on boat keeps its thread's computer name there.
  */
 import { AgentPlaceBadge, placeLabel, placeOf } from './placeMark';
 import type { GridAgentCloud } from '../../shared/inbox/grid';
@@ -36,16 +36,10 @@ export function agentPlaceWords(at: AgentPlaceIn): string | null {
   return service && !at.agent?.boatLaunch ? placeLabel(service) : nameOf(at);
 }
 
-/** The place's quiet words; nothing for this computer, or where the badge says it. */
+/** The place for a screen reader alone: a row draws no word for it (the person, 2026-12-14: icons, nothing else). */
 export function AgentPlaceName(at: AgentPlaceIn) {
   const name = nameOf(at);
-  if (!name) return null;
-  return (
-    <span className="ib-co-machine" data-agent-place="" dir="auto">
-      <span className="ib-sr">{at.agent?.cloud === 'cloud' ? 'in the ' : 'on '}</span>
-      {name}
-    </span>
-  );
+  return name ? <span className="ib-sr" data-agent-place="" dir="auto">{at.agent?.cloud === 'cloud' ? 'in the ' : 'on '}{name}</span> : null;
 }
 
 /** The agent's icon, with its badge on the corner, and for a screen reader its app and what it runs in. */
