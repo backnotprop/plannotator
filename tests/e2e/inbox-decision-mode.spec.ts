@@ -432,6 +432,7 @@ test('a named thread shows a large picture above the first choices and opens fro
     body: ['The preview is ready.', '', ':::question', 'Which export should ship?', '',
       'Check the column names in this preview.', '', '![Preview](shots/preview.png)', '', '- [ ] CSV', '- [ ] Parquet', '- [ ] JSON', ':::'].join('\n'),
   });
+  await page.setViewportSize({ width: 1900, height: 1100 });
   await openDecide(page, asked.thread_id);
   const dialog = dialogOf(page);
   await goToCard(page, 'Include headers?');
@@ -443,16 +444,20 @@ test('a named thread shows a large picture above the first choices and opens fro
   const last = option(page, 'JSON');
   await expect(promptOf(page)).toBeInViewport({ ratio: 1 });
   await expect(picture).toBeInViewport({ ratio: 1 });
-  await expect(option(page, 'Parquet')).toBeInViewport({ ratio: 1 });
+  await expect(first).toBeInViewport({ ratio: 1 });
   const preview = (await picture.boundingBox())!;
-  expect(preview.width).toBeGreaterThan(800);
-  // The text question already had room for this picture. Only the card insets
-  // separate the picture from the centered window's edges.
+  expect(opening.width).toBeGreaterThan(1500);
+  expect(preview.width).toBeGreaterThan(1100);
   expect(await dialog.boundingBox()).toEqual(opening);
   expect(opening.x + opening.width / 2).toBeCloseTo(page.viewportSize()!.width / 2, 0);
-  expect(opening.width - preview.width).toBeLessThan(80);
+  expect(preview.x + preview.width / 2).toBeCloseTo(opening.x + opening.width / 2, 0);
   expect((await first.boundingBox())!.y).toBeGreaterThanOrEqual(preview.y + preview.height);
 
+  await page.setViewportSize({ width: 1440, height: 900 });
+  expect((await dialog.boundingBox())!.width).toBeGreaterThan(1240);
+  const smaller = (await picture.boundingBox())!;
+  expect(smaller.width).toBeGreaterThan(950);
+  expect(smaller.width).toBeLessThan(preview.width);
   await page.setViewportSize({ width: 1024, height: 660 });
   await last.scrollIntoViewIfNeeded();
   await expect(last).toBeInViewport({ ratio: 1 });

@@ -19,7 +19,7 @@
  * No new keyboard shortcuts: Tab, Enter, Space, the arrows inside a choice group, and Escape, which walks out one
  * layer at a time (a field, the overview, then the dialog).
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ImageLightbox } from '@plannotator/ui/components/ImageLightbox';
 import type { InboxDecision, InboxInlineImage, InboxListRow, InboxMessageWire, InboxQuestion } from '@plannotator/core/inbox-types';
@@ -39,7 +39,7 @@ import { outboxLine, outboxReadAskedAt } from '../machines';
 import { prefersReducedMotion } from '../settle';
 import { registerReloadFlush } from '../stalePage';
 import { Tip } from '../components/Tip';
-import { inboxMessageImageUrl, isLongMessageImage } from '../images';
+import { inboxMessageImageUrl } from '../images';
 import { choiceName } from '../optionSets';
 import { plainLabel } from '../folding';
 import type { FileRef } from '../fileRefs';
@@ -188,30 +188,8 @@ function settlesAtOnce(decision: InboxDecision, before: QuestionAnswer | null, a
   return before?.selected[0] !== answer.selected[0] || !!before?.skipped;
 }
 
-/** Size the whole sitting from the recorded dimensions, before any picture loads.
- * Keep the height cap in CSS so resizing the window still refits the pictures. */
-function sittingPictureWidth(decisions: readonly InboxDecision[]): string {
-  const widths = new Set<string>();
-  for (const { question, pictures } of decisions) {
-    // A viewer beside the card or a row of picture choices uses the full dialog.
-    if (question.shows || question.choices.some(choice => choice.image)) return '100vw';
-    for (const { width, height } of pictures.inline) {
-      if (!width || !height) return '100vw';
-      widths.add(isLongMessageImage({ width, height })
-        ? `${width}px`
-        : `min(${width}px, var(--ib-dm-cap) * ${width} / ${height})`);
-    }
-  }
-  return widths.size ? `max(${[...widths].join(', ')})` : '0px';
-}
-
 export function DecisionMode(props: DecisionModeProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  // Later reads can add or retire questions. Keep the edges still until this sitting closes.
-  const [pictureWidth, setPictureWidth] = useState<string>();
-  useLayoutEffect(() => {
-    if (!pictureWidth && props.decisions?.length) setPictureWidth(sittingPictureWidth(props.decisions));
-  }, [pictureWidth, props.decisions]);
   const [queue, setQueue] = useState<QueueState>(() => ({ ...emptyQueue(), globalQueue: props.globalQueue }));
   const current = queue.current ? (queue.cache.get(queue.current) ?? null) : null;
   const sendKey = (decision: InboxDecision) => queue.globalQueue ? decision.id : groupKeyOf(decision);
@@ -1077,7 +1055,6 @@ export function DecisionMode(props: DecisionModeProps) {
     <dialog
       ref={dialogRef}
       className="ib-dm"
-      style={{ '--ib-dm-picture': pictureWidth } as CSSProperties}
       data-decision-mode=""
       data-decision-queue={queue.globalQueue ? '' : undefined}
       data-phone={props.phone ? '' : undefined}

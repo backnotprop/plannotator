@@ -7705,12 +7705,8 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
    One decision at a time in a large native <dialog>, the next peeking behind it, a strip of one chip
    per agent session. Every colour comes from the theme tokens; under reduced motion nothing moves. */
 dialog.ib-dm { position: fixed; inset: var(--pn-window-controls-height, 0px) 0 0; margin: auto; height: calc(100vh - 16px - var(--pn-window-controls-height, 0px)); max-width: none; max-height: none; padding: 0; border: 0; border-radius: var(--ib-lr-xl, 12px); background: var(--ib-ground, var(--background)); color: var(--foreground); box-shadow: var(--ib-float-shadow); display: none; flex-direction: column; overflow: hidden; }
-/* The desktop card has 8px of surround, 6px of inset and up to 20px of
-   question padding and border on each side. Text alone gets a reading width. */
-dialog.ib-dm {
-  --ib-dm-cap: max(480px, 66dvh);
-  width: min(100vw - 48px, clamp(820px, var(--ib-dm-picture, 0px) + 68px, 1240px));
-}
+/* Keep the same frame for the whole sitting, at least as wide as the old 1240px dialog. */
+dialog.ib-dm { width: min(1600px, max(94vw, min(1240px, 100vw - 16px))); }
 dialog.ib-dm[open] { display: flex; }
 dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-dm-head { display: flex; align-items: center; gap: 12px; padding: 4px 16px; flex: none; }
@@ -7758,7 +7754,7 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-dm-sentline b { color: var(--foreground); font-weight: 650; }
 /* Center a question that fits. Long questions still scroll from the top. */
 .ib-dm-main { flex: 1 1 auto; min-width: 0; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; justify-content: safe center; gap: 6px; }
-.ib-dm-main > * { flex: none; }
+.ib-dm-main > * { flex: none; width: 100%; max-width: 920px; align-self: center; }
 .pn-inbox .ib-dm-hero { position: relative; flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; border-radius: var(--ib-lr-md, 9px); overflow: hidden; cursor: zoom-in; }
 .ib-dm-hero img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
 .ib-dm-zoom { position: absolute; right: 10px; bottom: 10px; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 8px; background: var(--card); box-shadow: var(--ib-float-shadow); font-size: var(--ib-fs-13, 13px); font-weight: 600; }
@@ -7862,8 +7858,24 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-dm-more .ib-dm-lnk { color: var(--muted-foreground); }
 .ib-dm-nav { position: relative; z-index: 2; display: flex; align-items: center; gap: 10px; padding: 4px 16px; flex: none; }
 .pn-inbox .ib-dm-qcard fieldset.question-block { margin-block: 0; padding-top: 10px; }
-/* Leave room for the first choices below the picture. Picture choices keep their own grid. */
-.ib-dm-qcard .ib-body img[data-ib-fit]:not([data-question-picture]) { --ib-cap: var(--ib-dm-cap); }
+/* Center the reading column. Only a picture or a row of picture choices needs the card's full width. */
+.ib-dm-main > .ib-dm-qcard:has(img[data-image-src], [data-question-tile]) { max-width: none; }
+@media (min-width: 920px) {
+  .ib-dm-qcard [data-question-heading],
+  .ib-dm-qcard .question-block:has([data-question-part="context"] img) > :is(div, p, textarea):not(:has(img)),
+  .ib-dm-qcard [data-question-part="context"] > :not(:has(img)) { max-width: 880px; margin-inline: auto; }
+  .pn-inbox .ib-dm-qcard .question-block [data-question-tiles][data-question-tiles-count="2"] { --ib-qpic-max: max(440px, 50dvh); }
+}
+.ib-dm-qcard .ib-body img[data-ib-fit]:not([data-question-picture]) {
+  display: block;
+  margin-inline: auto;
+  --ib-cap: max(690px, 100dvh - 260px);
+}
+/* Leave the first choice in view on a tall screen. On short screens scroll for choices.
+   Limit enlargement so a small embedded image doesn't become a page of its own. */
+.ib-dm-qcard .ib-body img[data-ib-fit=""]:not([data-question-picture]) {
+  width: min(100%, var(--ib-nw) * 1.15px, var(--ib-cap) * var(--ib-nw) / var(--ib-nh));
+}
 .ib-dm-navsp { flex: 1 1 auto; }
 .ib-dm-send { flex: none; gap: 6px; }
 .ib-dm-banner { position: absolute; left: 50%; top: 14px; z-index: 3; translate: -50% 0; display: flex; align-items: center; gap: 8px; max-width: min(640px, calc(100% - 40px)); padding: 10px 14px; border-radius: var(--ib-lr-md, 9px); background: color-mix(in oklab, var(--warning, oklch(0.8 0.15 80)) 22%, var(--card)); font-size: var(--ib-fs-14, 14px); box-shadow: var(--ib-float-shadow); }
