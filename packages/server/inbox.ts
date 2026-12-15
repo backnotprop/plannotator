@@ -7726,6 +7726,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }),
     agents: () => (launch.enabled() ? coordinatorStartAgents((kind) => launch.offers(kind)) : []),
     workers: coordinatorWorkers,
+    command: (ask) => coordinatorAgentRoute.fromLinked(ask),
     run: (held, host, from) =>
       createCoordinatorRun({
         ...coordinatorRunDeps,
@@ -7779,6 +7780,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       void linkedThreads.refresh(coordinatorId);
     },
     acted: (id) => coordinatorWatch?.acted(id),
+    far: {
+      list: async () => {
+        const read = await machines.farCoordinators.read(true);
+        return read.flatMap((coordinators) => {
+          const id = coordinators[0]?.machine;
+          return id ? [{ machine: { id, name: machines.nameOf(id) ?? "a linked computer" }, coordinators }] : [];
+        });
+      },
+      ask: (machine, body) => machines.askCoordinatorLinked(machine, body),
+    },
     on: coordinatorOn,
     coordinators,
     ...withLinked(commandReads),
