@@ -13,7 +13,7 @@ import type { InboxScheduledThread } from '@plannotator/core/inbox-scheduled-typ
 import type { InboxSuperApp, InboxSuperComposioTrigger, InboxSuperCountEntry, InboxSuperGitHubStatus, InboxSuperGrouping, InboxSuperQuietPage, InboxSuperWatchTrigger } from '@plannotator/core/inbox-types';
 import type { SuperDryRunResult, SuperPollResult } from './superTypes';
 import { get, InboxHeldError, post, type InboxEvent, type MachineView, type OutboxView } from '../api';
-import { inboxUrl, rememberMachine } from '../inboxUrl';
+import { inboxUrl, linkedMachinesWith, rememberMachine } from '../inboxUrl';
 import { superDialogMachine } from './dialogState';
 import { superHereUrl, superIdUrl, type SuperComputer } from './superWhere';
 import { superOnNow, useSuperOn } from './superOn';
@@ -84,13 +84,25 @@ export function readSuperThreads(): Promise<void> {
     return reading;
   }
   reading = (async () => {
+    // This computer's own rows show at once: the merged read waits up to 2.5 s on a slow linked computer.
+    let merged = false;
+    if (linkedMachinesWith('super').length > 0)
+      void get<ListWire>(inboxUrl('/super'))
+        .then((wire) => {
+          if (merged) return;
+          const far = (snap.records ?? []).filter((record) => record.machine);
+          emit({ records: [...(wire.super ?? []), ...far], github: wire.sources?.github ?? null, counts: { ...snap.counts, ...(wire.counts ?? {}) }, error: null, curate: curateSupportedOf(wire) });
+        })
+        .catch(() => {});
     try {
       const wire = await get<ListWire>(inboxUrl('/super', 'machines=1'));
+      merged = true;
       const records = wire.super ?? [];
       // A linked computer's super thread is read and changed there (superWhere.ts `superIdUrl`).
       for (const record of records) if (record.machine) rememberMachine([record.id], record.machine);
       emit({ records, github: wire.sources?.github ?? null, counts: { ...snap.counts, ...(wire.counts ?? {}) }, error: null, curate: curateSupportedOf(wire), computers: Array.isArray(wire.computers) ? wire.computers : [] });
     } catch (error) {
+      merged = true;
       emit({ error: error instanceof Error ? error.message : String(error) });
     } finally {
       reading = null;
@@ -145,7 +157,7 @@ export function superCountsFrame(data: string): void {
   // connection was ever read (a window that never showed it asks nothing).
   const turned = changed.some(([id, entry]) => (entry.last_error_code ?? null) !== (snap.counts[id]?.last_error_code ?? null));
   emit({ counts: { ...snap.counts, ...Object.fromEntries(changed) } });
-  if (turned && snap.github !== null) void readGitHubStatus();
+  if (turned && snap.github !== null) void readGitHubStatus(null);
 }
 
 /**
@@ -179,11 +191,21 @@ export function useSuperCounts(id: string | null, read = false): InboxSuperCount
  * turn, a delete: the outbox's) did not fail: the merged read lays it on that computer's rows until it lands, so the
  * stand-in (the record as it stands) answers in its place.
  */
+let heldSay: ((cause: InboxHeldError) => void) | null = null;
+const said = new Set<string>();
+/** The window's waiting toast for a write held for a computer that is away, once per held write (Routines' `onRoutineHeld`). */
+export function onSuperHeld(say: ((cause: InboxHeldError) => void) | null): void {
+  heldSay = say;
+}
 const write = async <T>(url: string, body: Record<string, unknown>, held?: () => T): Promise<T> => {
   try {
     return await post<T>(url, body);
   } catch (cause) {
     if (!(cause instanceof InboxHeldError) || !held) throw cause;
+    if (!said.has(cause.outbox.key)) {
+      said.add(cause.outbox.key);
+      heldSay?.(cause);
+    }
     return held();
   } finally {
     void readSuperThreads();
@@ -210,11 +232,11 @@ export const pollSuperThread = (id: string) => write<SuperPollResult>(superIdUrl
  * store's `github` takes it. Always asked fresh (`?fresh=1`): the server otherwise answers from what it held for up
  * to half a minute, so a sign-in just finished would still read as signed out.
  */
-export async function readGitHubStatus(): Promise<void> {
-  // The open dialog's computer: a linked one's connection is kept with that computer.
-  const machine = superDialogMachine();
+export async function readGitHubStatus(machine: string | null = superDialogMachine()): Promise<void> {
+  // `machine`: whose connection, the asking dialog's by default (a `super-counts` frame asks for this computer's); a
+  // linked one's is kept with that computer.
   try {
-    const github = await get<InboxSuperGitHubStatus>(superHereUrl('/sources/github/status', 'fresh=1'));
+    const github = await get<InboxSuperGitHubStatus>(inboxUrl('/super/sources/github/status', 'fresh=1', machine));
     emit(machine ? { computers: snap.computers.map((c) => (c.id === machine ? { ...c, github } : c)) } : { github });
   } catch (error) {
     emit({ error: error instanceof Error ? error.message : String(error) });

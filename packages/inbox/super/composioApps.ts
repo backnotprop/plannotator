@@ -36,7 +36,8 @@ export const readComposioTriggers = async (slug: string): Promise<InboxComposioT
   return Array.isArray(answer.triggers) ? answer.triggers : [];
 };
 
-export const composioLogoUrl = (slug: string): string => inboxUrl(`/super/sources/composio/toolkits/${enc(slug)}/logo`);
+/** From the computer the open dialog is about: another computer's apps are its own (none known here: the letter tile). */
+export const composioLogoUrl = (slug: string): string => superHereUrl(`/sources/composio/toolkits/${enc(slug)}/logo`);
 
 /** Composio's hosted sign-in for the app, opened in a new tab. */
 export const connectComposioApp = (slug: string) => post<{ url: string }>(superHereUrl(`/sources/composio/connect/${enc(slug)}`), {});

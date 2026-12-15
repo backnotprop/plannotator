@@ -17,7 +17,8 @@ import { usePhone } from '../phone';
 import { relativeTime, relativeWords } from '../relativeTime';
 import { useSuperOn } from './superOn';
 import { closeSuperDialog, useSuperDialogAsk } from './dialogState';
-import { deleteSuperThread, readSuperEvents, restoreSuperThread, saveSuperThread, turnSuperThread, useSuperRecord, useSuperSources, type SuperGitHub, type SuperRecord } from './superStore';
+import { errorToast } from '../toastError';
+import { deleteSuperThread, onSuperHeld, readSuperEvents, restoreSuperThread, saveSuperThread, turnSuperThread, useSuperRecord, useSuperSources, type SuperGitHub, type SuperRecord } from './superStore';
 import { superErrorWords } from './superInput';
 import { SuperGitHubLine } from './SuperGitHubLine';
 import { NewSuperThread } from './NewSuperThread';
@@ -37,6 +38,11 @@ type Toast = (toast: Omit<InboxToastModel, 'id'> | null) => void;
 export function SuperDialogHost({ onToast }: { onToast?: Toast }) {
   const on = useSuperOn();
   const ask = useSuperDialogAsk();
+  // A change held for an away computer says it waits, as a routine's does.
+  useEffect(() => {
+    onSuperHeld(onToast ? (cause) => onToast(errorToast(cause, '')) : null);
+    return () => onSuperHeld(null);
+  }, [onToast]);
   if (!on || !ask) return null;
   // Another computer picked for a new one starts it over: its sources are that computer's.
   return ask.kind === 'new' ? <NewSuperThread key={`new-${ask.machine ?? ''}`} /> : <SuperDialog key={ask.id} id={ask.id} name={ask.name} onToast={onToast} />;
