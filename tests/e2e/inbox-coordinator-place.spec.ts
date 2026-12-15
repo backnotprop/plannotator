@@ -4,7 +4,7 @@
  * they working locally, on another machine, in the cloud, or in Conductor?" The coordinator and its threads live on
  * Laptop. In the Threads panel and in the coordinator's rows in the Inbox list:
  *
- *  - Laptop's own window says nothing of a thread that runs there; Studio's names Laptop, quietly;
+ *  - Laptop's own window says nothing of a thread that runs there; Studio's names Laptop's computer, quietly;
  *  - an agent moved to boat has boat's badge on its icon and no computer's name, in both windows;
  *  - a cloud agent reads "Cloud", never the computer it is paired to.
  *
@@ -29,6 +29,8 @@ const shots = resolve(process.env.PLANNOTATOR_PLACE_SHOTS ?? join(repo, '.local/
 const before = process.env.PLACE_BEFORE === '1';
 const CLOSED = 'http://127.0.0.1:9';
 const CHAT_SESSION = 'ses-laptop-desk';
+/** Laptop's name as the windows show it: as long as real ones are. */
+const LAPTOP_NAME = "Maya's Mac mini";
 
 interface Machine { name: string; root: string; dataDir: string; env: Record<string, string>; id: string; url: string }
 let studio: Machine;
@@ -51,7 +53,7 @@ function machine(name: string): Machine {
     name, root, dataDir, id: '', url: '',
     env: {
       PATH: `${bin}:/usr/bin:/bin`, HOME: root, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_TEST_SANDBOX: root, PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER,
-      PLANNOTATOR_EXPERIMENTAL: 'coordinator', PLANNOTATOR_MACHINE_NAME: name, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_INBOX_PHONES: '0',
+      PLANNOTATOR_EXPERIMENTAL: 'coordinator', PLANNOTATOR_MACHINE_NAME: name === 'Laptop' ? LAPTOP_NAME : name, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_INBOX_PHONES: '0',
       PLANNOTATOR_INBOX_NOTES: '0', PLANNOTATOR_UPDATE_CHECK: '0', NO_ANON_PING: '1', PLANNOTATOR_RELAY_URL: CLOSED,
       PLANNOTATOR_UPDATE_API_URL: `${CLOSED}/releases/latest`, PLANNOTATOR_INSTALL_SCRIPT_URL: `${CLOSED}/install.sh`,
       PLANNOTATOR_RELEASE_DOWNLOAD_URL: `${CLOSED}/download`, PLANNOTATOR_FEEDBACK_URL: `${CLOSED}/feedback`,
@@ -160,7 +162,8 @@ async function shot(page: Page, name: string, of?: string): Promise<void> {
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
     await page.waitForTimeout(250);
     await settled(page);
-    const clip = of ? await page.locator(of).first().boundingBox() : null;
+    const box = of ? await page.locator(of).first().boundingBox() : { x: 0, y: 0, ...page.viewportSize()! };
+    const clip = box && { ...box, height: Math.min(box.height, 440) };
     await page.screenshot({ path: join(shots, `${before ? 'before' : 'after'}-${name}-${scheme}.png`), ...(clip ? { clip } : {}) });
   }
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
@@ -175,7 +178,7 @@ const places = (page: Page, kind: 'row' | 'child') =>
   })), [kind, ids] as const) as Promise<Record<string, Place | null>>;
 
 const expected = (where: 'Laptop' | 'Studio'): Record<string, Place> => {
-  const on = { words: where === 'Studio' ? 'on Laptop' : null, badge: null };
+  const on = { words: where === 'Studio' ? `on ${LAPTOP_NAME}` : null, badge: null };
   return { asks: on, here: on, done: on, boat: { words: null, badge: 'On boat' }, cloud: { words: 'in the Cloud', badge: null } };
 };
 
@@ -219,7 +222,7 @@ async function check(page: Page, where: 'Laptop' | 'Studio', tag: string, phone:
   if (!before) {
     await expect.poll(() => places(page, 'row'), { timeout: 15_000 }).toEqual(expected(where));
     await rowsFit(page, 'row');
-    await expect(row(page, ids.here)).toHaveAttribute('title', where === 'Studio' ? /harbor · Laptop/ : /^(?!.*Laptop)/);
+    await expect(row(page, ids.here)).toHaveAttribute('title', where === 'Studio' ? /harbor · Maya's Mac mini/ : /^(?!.*Mac mini)/);
     await expect(row(page, ids.boat)).toHaveAttribute('title', /On boat/);
   }
   await shot(page, `${tag}-panel`, phone ? undefined : '.ib-co-dock');
