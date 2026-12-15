@@ -1,7 +1,8 @@
 /**
  * The host telling a page's guard that the person's own Tab brought focus in (artifactPort.ts `watchFocusIn`). What
  * regresses: a keyboard-only person who tabs into an agent's page in Chromium cannot act there, because Chromium fires
- * no focus event on the frame element, only the host window's blur; or a blur that is not a Tab tells the guard so.
+ * no focus event on the frame element, only the host window's blur, a task after the Tab; or a blur that is not the
+ * person's Tab tells the guard so.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -33,17 +34,22 @@ describe.if(hasDom)('watchFocusIn', () => {
   const trusted = <T extends Event>(event: T) => (Object.defineProperty(event, 'isTrusted', { value: true }), event);
   const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
-  test("Tab into the frame, seen only as the host window's blur (Chromium), tells the guard", async () => {
+  const tab = () => document.dispatchEvent(trusted(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true })));
+
+  test("Tab into the frame, seen only as the host window's blur a task later (Chromium), tells the guard", async () => {
     const { got, focusOnFrame } = setup();
-    document.dispatchEvent(trusted(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true })));
+    tab();
+    await new Promise((resolve) => setTimeout(resolve, 5));
     focusOnFrame();
     window.dispatchEvent(trusted(new Event('blur')));
     await settle();
     expect(got).toEqual([{ type: ARTIFACT_FOCUS_MESSAGE }]);
   });
 
-  test('a blur with no Tab says nothing', async () => {
+  test('a blur after the person clicked instead says nothing', async () => {
     const { got, focusOnFrame } = setup();
+    tab();
+    document.dispatchEvent(trusted(new PointerEvent('pointerdown', { bubbles: true })));
     focusOnFrame();
     window.dispatchEvent(trusted(new Event('blur')));
     await settle();

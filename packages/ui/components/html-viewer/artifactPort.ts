@@ -26,24 +26,23 @@ export function answerArtifactAction(port: MessagePort, id: string, result: Prom
   );
 }
 
-// A Tab the person pressed in the host, for the rest of its task: the focus it moves comes after its keydown.
-let tabbing = false;
+// A Tab the person pressed in the host: focus it moves into a frame arrives a moment after its keydown (in Chromium,
+// in a later task), so it counts for TAB_MS, and only until the person presses or clicks anything else.
+const TAB_MS = 300;
+let tabAt = -Infinity;
 let tabWatched = false;
 function watchTab(): void {
   if (tabWatched) return;
   tabWatched = true;
-  document.addEventListener(
-    'keydown',
-    (event) => {
-      if (!event.isTrusted || event.key !== 'Tab') return;
-      tabbing = true;
-      setTimeout(() => {
-        tabbing = false;
-      }, 0);
-    },
-    true,
-  );
+  const note = (event: KeyboardEvent | PointerEvent) => {
+    if (!event.isTrusted) return;
+    if (event.type === 'keydown' && (event as KeyboardEvent).key === 'Shift') return;
+    tabAt = event.type === 'keydown' && (event as KeyboardEvent).key === 'Tab' ? performance.now() : -Infinity;
+  };
+  document.addEventListener('keydown', note, true);
+  document.addEventListener('pointerdown', note, true);
 }
+const tabbing = () => performance.now() - tabAt <= TAB_MS;
 
 /**
  * Tells the frame's guard, on its port, each time the person's Tab (or Shift+Tab) moves focus into the frame. Chromium
@@ -52,7 +51,7 @@ function watchTab(): void {
 export function watchFocusIn(frame: HTMLIFrameElement, port: MessagePort): () => void {
   watchTab();
   const onIn = () => {
-    if (!tabbing) return;
+    if (!tabbing()) return;
     // Where focus went is settled once the Tab's task is done.
     setTimeout(() => {
       if (document.activeElement !== frame) return;
