@@ -5,11 +5,11 @@
  * thing shown as its own; a draft beside the real thing; something the person sent back that never comes back to them.
  */
 import { expect, test } from "bun:test";
-import { inboxLooksOf, readInboxLook, type InboxLookMessage, type InboxLookWord } from "./inbox-looks";
+import { inboxLookSide, inboxLooksOf, readInboxLook, type InboxLookMessage, type InboxLookWord } from "./inbox-looks";
 
 let tick = 0;
-const view = (label: string) => ({ attachment_id: `att_${label}`, sent_sha256: label, kind: "image" as const, label, side: null, width: null, height: null });
-const base = () => ({ at: new Date(1_800_000_000_000 + ++tick * 1000).toISOString(), views: [], mark: null, looked: null, acked: false, answers: null, words: null });
+const view = (label: string) => ({ attachment_id: `att_${label}`, sent_sha256: label, kind: "image" as const, label, side: inboxLookSide(label, ""), width: null, height: null });
+const base = () => ({ at: new Date(1_800_000_000_000 + ++tick * 1000).toISOString(), views: [], mark: null, looked: null, acked: null, answers: null, words: null });
 const shows = (id: string, labels: string[], word?: InboxLookWord, name: string | null = null): InboxLookMessage => ({ ...base(), id, by: "agent", views: labels.map(view), mark: word ? { word, name } : null });
 const says = (id: string, answers: string, words: string): InboxLookMessage => ({ ...base(), id, by: "person", answers, words });
 const read = (messages: InboxLookMessage[], merged = false) =>
@@ -23,7 +23,11 @@ test("what they sent back waits for them once it is there again, with their word
   // Said elsewhere (to a coordinator): the agent's word is enough.
   expect(read([shows("a", ["list"], "redone")])[0]!.state).toBe("waiting");
   // Their thumb on a later version ends it.
-  expect(read([...first, { ...shows("b", ["list"], "redone"), acked: true }])[0]!.state).toBe("good");
+  expect(read([...first, { ...shows("b", ["list"], "redone"), acked: base().at }])[0]!.state).toBe("good");
+  // Words after Looks good take it back; a mark on the picture with no words is an answer too.
+  const good = { ...shows("c", ["list"], "new"), looked: { at: base().at } };
+  expect(read([good])[0]!.state).toBe("good");
+  expect(read([good, says("r2", "c", "")])[0]!.state).toBe("sent_back");
 });
 
 test("two named things in one thread are two items, and a name is the same in any case", () => {
@@ -31,6 +35,17 @@ test("two named things in one thread are two items, and a name is the same in an
     { id: "c", state: "finished", earlier: [["a", null]], back: null },
     { id: "b", state: "picked", earlier: [], back: null },
   ]);
+});
+
+test("a redo under another name is the next version of what they sent back, never a second item", () => {
+  expect(read([shows("a", ["x"], "new", "The list"), shows("b", ["x"], "new", "The menu"), says("r", "a", "Too dense."), shows("c", ["x"], "redone", "B, roomier")])).toEqual([
+    { id: "c", state: "waiting", earlier: [["a", "Too dense."]], back: "Too dense." },
+    { id: "b", state: "finished", earlier: [], back: null },
+  ]);
+});
+
+test("a picture's side comes from what it is called, else from its file's name", () => {
+  expect([inboxLookSide("The list today", "1.png"), inboxLookSide("The orange bag", "after.png"), inboxLookSide("Before and after", "after.png"), inboxLookSide("The bag", "bag.png")]).toEqual(["before", "after", null, null]);
 });
 
 test("a forgotten word loses no picture: before and after, or the last one of merged work", () => {

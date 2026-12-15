@@ -4,9 +4,9 @@ What agents made, as items the person looks at one by one, so a picture does not
 
 **An item** is one thing in one thread, with its versions. It is read from the messages (`packages/shared/inbox/looks.ts`), kept per thread until the thread changes; nothing is written to make one.
 
-- A marked message (`InboxMessage.look`, a word and a name) starts an item, or is the next version of the item with that name.
+- A marked message (`InboxMessage.look`, a word and a name) starts an item, or is the next version of the item with that name; `redone` under a new name is the next version of what they last sent back.
 - A message nobody marked counts when it shows a picture from before and one from after, by their alt text or file names. In a thread whose pull requests are all merged, the last message with pictures counts too. A marked message takes the place of unmarked ones before it.
-- Pictures that are a question's choices never count, and neither does a coordinator's own chat: it repeats its agents' pictures.
+- A question's pictures (its choices, its Before and After) never count, and neither does a coordinator's own chat: it repeats its agents' pictures.
 - The person's words on an item are, in order: what they said about the version before, the thread's first message when they wrote it, their message behind the coordinator's goal. A coordinator's briefing is never shown as theirs.
 
 **Its state**
@@ -19,7 +19,7 @@ What agents made, as items the person looks at one by one, so a picture does not
 | `sent_back` | They replied to the newest version. |
 | `good` | Looks good, or 👍 on the message. |
 
-**What they do.** Words are an ordinary reply to the item's message, so they reach the agent who made it. Looks good is a mark on that message (`InboxMessage.looked`, store `markLook`). With an open pull request on the thread, the agent gets one reply to merge it after the Undo window (`settleLooks`); otherwise nothing is sent and nobody is woken. "All look good" never includes one that would merge.
+**What they do.** Words are an ordinary reply to the item's message, so they reach the agent who made it. Looks good is a mark on that message (`InboxMessage.looked`, store `markLook`). With a pull request on the thread that is not merged or closed, the agent gets one reply to merge it after the Undo window (`settleLooks`), one per thread however many of its looks are good; a newer version or the person's own words inside the window call it off. Otherwise nothing is sent and nobody is woken. Words after Looks good send the item back. "All look good" never includes one that would merge.
 
 **Linked computers** (mark `looks`): the item and its mark live with the thread, on the computer that has it. `GET /api/inbox/looks?machines=1` joins every computer's items, and takes a goal from whichever one the coordinator is on. Looks good goes through the forward to the thread's computer and is kept while that one is away. An older computer is not asked.
 

@@ -9166,7 +9166,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const [far, others] = await Promise.all([linked ? readFarLooks(machines.decidedPeers()) : { parts: [], away: [] }, linked && of ? machines.farCoordinators.read() : []]);
         const holder = of ? [...mine, ...others.flat()].find((c) => c.id === of) : null;
         if (of && !holder) throw new InboxError("coordinator_not_found", `No coordinator ${of}.`);
-        const only = holder ? new Set(holder.managed.map((m) => m.thread_id)) : null;
+        const only = holder ? new Set(holder.managed.flatMap((m) => (m.released_at ? [] : [m.thread_id]))) : null;
         return json({ serverSession, cursor: store.cursor(), items: joinLooks([own, ...far.parts], only, url.searchParams.get("good") === "1"), away: far.away });
       }
       if (path === "/api/inbox/projects" && req.method === "GET") return json({ serverSession, cursor: store.cursor(), projects: projectFolders() });
@@ -12226,7 +12226,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     for (const threadId of store.setAsideDue(0)) scheduleSetAside(threadId);
     // An ack a stop interrupted inside its Undo window.
     settleAcks();
-    if (store.acksPending() > 0) scheduleAckSettle();
+    if (store.acksPending() > 0 || store.looksPending()) scheduleAckSettle();
     // An action item's Done a stop interrupted inside its Undo window.
     settleActions();
     if (store.actionsPending() > 0) scheduleActionSettle();

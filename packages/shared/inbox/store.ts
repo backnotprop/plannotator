@@ -12,7 +12,7 @@
  */
 
 import { INBOX_LOOK_SHIP_WORDS, type InboxLooked, type InboxLookMark } from "@plannotator/core/inbox-looks";
-import { lookShipKey, lookShips, threadLooks } from "./looks";
+import { isLookShipNote, lookShipKey, lookShips, threadLooks } from "./looks";
 import type { InboxAgentMove } from "@plannotator/core/inbox-cloud-accounts";
 import { appendFileSync, chmodSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -4410,7 +4410,7 @@ export class InboxStore {
     const look = threadLooks(this, message.thread_id).find((l) => l.newest.id === messageId || l.earlier.some((e) => e.message.id === messageId));
     if (!look) throw new InboxError("validation_error", "This message shows nothing to review.");
     if (look.newest.id !== messageId) throw new InboxError("look_replaced", "A newer version took its place.", { message_id: look.newest.id });
-    const now = message.looked ?? null;
+    const now = look.state === "good" ? (message.looked ?? null) : null;
     if (good === !!now) return now;
     if (now?.note_id) throw new InboxError("look_sent", "Its agent was told already.");
     const at = this.stamp();
@@ -4419,9 +4419,27 @@ export class InboxStore {
     return looked;
   }
 
-  /** Tells the agent of each unmerged look the person said is good, once its Undo window (`afterMs`) passed: the person's reply, once. */
+  /** Looks good still inside its Undo window, or a stop interrupted it there. */
+  looksPending(): boolean {
+    for (const { looked } of this.messages.values()) if (looked?.ship && !looked.note_id) return true;
+    return false;
+  }
+
+  /** The person's replies in a thread that carried comments on its files. */
+  repliesWithComments(threadId: string): Set<string> {
+    const out = new Set<string>();
+    for (const r of this.annotations.values()) if (r.thread_id === threadId && r.removed_at === null && r.sent_reply_id !== null) out.add(r.sent_reply_id);
+    return out;
+  }
+
+  /**
+   * Tells the agent of each unmerged look the person said is good, once its Undo window (`afterMs`) passed: the
+   * person's reply, one per thread however many of its looks are good. Said no more when a newer version came inside
+   * the window (they never saw it), or when they wrote in the thread after it (their words are what counts).
+   */
   settleLooks(afterMs: number): void {
     const now = this.now().getTime();
+    const told = new Map<string, string>();
     for (const message of [...this.messages.values()]) {
       const looked = message.looked;
       if (!looked?.ship || looked.note_id || Date.parse(looked.at) + afterMs > now) continue;
@@ -4431,8 +4449,15 @@ export class InboxStore {
         this.appendMessage({ ...message, looked: { at: looked.at } }, at);
         continue;
       }
-      const { reply } = this.sendReply(message.id, { words: INBOX_LOOK_SHIP_WORDS, questions: [], idempotency_key: lookShipKey(message.id) });
-      this.appendMessage({ ...this.messages.get(message.id)!, looked: { ...looked, note_id: reply.id } }, this.stamp());
+      const replaced = threadLooks(this, message.thread_id).every((l) => l.newest.id !== message.id);
+      const wrote = this.threadMessages(message.thread_id).some((m) => isInboxPersonSend(m) && !m.coordinator_note && !m.taken_back_at && m.created_at > looked.at && !isLookShipNote(m));
+      if (replaced || wrote) {
+        this.appendMessage({ ...message, looked: null }, this.stamp());
+        continue;
+      }
+      const note = told.get(message.thread_id) ?? this.sendReply(message.id, { words: INBOX_LOOK_SHIP_WORDS, questions: [], idempotency_key: lookShipKey(message.id, looked.at) }).reply.id;
+      told.set(message.thread_id, note);
+      this.appendMessage({ ...this.messages.get(message.id)!, looked: { ...looked, note_id: note } }, this.stamp());
     }
   }
 
@@ -5111,6 +5136,11 @@ export class InboxStore {
         // A Grid nudge reads as its words to an agent: the mark is the window's.
         if (message.nudge) {
           const { nudge: _nudge, ...rest } = out;
+          out = rest as InboxMessageWire;
+        }
+        // Looks good reaches an agent as the person's reply once its Undo is over; the mark is the window's.
+        if (message.looked !== undefined) {
+          const { looked: _looked, ...rest } = out;
           out = rest as InboxMessageWire;
         }
         if (message.ack !== undefined) {
@@ -10307,7 +10337,7 @@ export class InboxStore {
    * a comments-only reply's row line). Inside `buildRows`, from one index of every sent comment built on first need
    * (`rowCommentWords`), so a list of comments-only rows reads the records once, not once per row.
    */
-  private sentCommentWords(threadId: string, replyId: string): string[] {
+  sentCommentWords(threadId: string, replyId: string): string[] {
     if (this.rowCommentWords !== undefined) {
       this.rowCommentWords ??= this.sentCommentWordsByReply();
       return this.rowCommentWords.get(replyId) ?? [];
