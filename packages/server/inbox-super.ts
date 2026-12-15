@@ -16,6 +16,8 @@
  * - Quiet/surfaced/`today` count updates coalesce to at most once every 10s on `event: super-counts`.
  */
 import { createHash } from "node:crypto";
+import { statSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import type { InboxScheduledFolder, InboxScheduledThread } from "@plannotator/core/inbox-scheduled-types";
 import {
@@ -1023,7 +1025,11 @@ export function createInboxSuperThreads(deps: {
       return { project_id: v.project_id };
     }
     if (typeof v === "object" && typeof v.path === "string" && v.path.trim()) {
-      const project = await deps.resolveProject(v.path.trim());
+      // A folder on the computer that runs it, as a routine's: one that is not there never becomes a project.
+      const typed = v.path.trim();
+      const at = typed === "~" || typed.startsWith("~/") ? join(homedir(), typed.slice(1)) : typed;
+      if (!statSync(at, { throwIfNoEntry: false })?.isDirectory()) throw new InboxError("folder_missing", `${typed} isn't there.`, { field: "folder" });
+      const project = await deps.resolveProject(typed);
       return { project_id: project.id };
     }
     throw new InboxError("validation_error", "folder: { project_id }, { path } or { scratch: true }.", { field: "folder" });
