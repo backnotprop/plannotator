@@ -167,12 +167,6 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
     .poll(async () => (await read<{ machines: { id: string; marks?: string[] }[] }>(studio, '/api/inbox/machines')).machines.find((m) => m.id === laptop.id)?.marks?.includes('coordinators') ?? false, { timeout: 30_000 })
     .toBe(true);
   folder = scratchProject(join(laptop.root, 'src'), 'harbor');
-  chat = await say(CHAT_SESSION, 'Release week', 'Two threads are moving: the changelog and the signing fix. Alice Moreno reviews the changelog.');
-  workers = [
-    await say('ses-laptop-changelog', 'Harbor changelog', 'The changelog for 4.2 is drafted; three entries wait on Bob Tully.'),
-    await say('ses-laptop-signing', 'Signing fix', 'The signing fix is on a branch; the notarization step still fails on the CI runner.'),
-  ];
-  other = await say('ses-laptop-docs', 'Docs search', 'The docs search index is half the size now.');
   context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
   page = await context.newPage();
   page.on('pageerror', (error) => errors.push(error.message));
@@ -187,7 +181,21 @@ test.afterAll(async () => {
 });
 
 test("1. Before: Laptop's chat and its workers are ordinary rows in Studio's list", async () => {
+  // A genuinely empty list takes its first linked row without a reload or a press of Show.
   await page.goto(studio.url);
+  await expect(page.locator('[data-inbox-empty]:not([aria-busy])')).toBeVisible();
+  chat = await say(CHAT_SESSION, 'Release week', 'Two threads are moving: the changelog and the signing fix. Alice Moreno reviews the changelog.');
+  await expect(row(chat)).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('[data-inbox-notice]')).toHaveCount(0);
+
+  workers = [
+    await say('ses-laptop-changelog', 'Harbor changelog', 'The changelog for 4.2 is drafted; three entries wait on Bob Tully.'),
+    await say('ses-laptop-signing', 'Signing fix', 'The signing fix is on a branch; the notarization step still fails on the CI runner.'),
+  ];
+  other = await say('ses-laptop-docs', 'Docs search', 'The docs search index is half the size now.');
+  const notice = page.locator('[data-inbox-notice]');
+  await expect(notice).toContainText(/^3 new threads/, { timeout: 30_000 });
+  await notice.click();
   for (const thread of [chat, ...workers, other]) await expect(row(thread)).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('[data-co-inbox]')).toHaveCount(0);
   await shot('01-before-laptop-rows-in-studio');
@@ -216,18 +224,20 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   await expect(page.locator('.ib-lbody')).not.toContainText(/\d threads|needs? you/);
 
   // The person read both; then the coordinator writes: its row goes to the top, unread.
-  // Read, both fold into Quiet, the coordinator's as the other.
+  // Return in the same window. Reloading here races the reply against the first linked list read,
+  // which adopts everything. A settled list holds new agent activity behind Show.
   for (const [thread, left] of [[chat, [other]], [other, []]] as const) {
     await row(thread).click();
     await expect(page.locator(`section.ib-pane[data-thread-id="${thread}"]`).first()).toBeVisible();
-    await expect(async () => {
-      await page.goto('about:blank');
-      await page.goto(studio.url);
-      await expect(page.locator('.ib-lbody [data-section-id="quiet"] .ib-band')).toBeVisible();
-      expect(await drawn(page)).toEqual([...left]);
-    }).toPass({ timeout: 30_000 });
+    await page.goBack();
+    await expect(page.locator('.ib-lbody [data-section-id="quiet"] .ib-band')).toBeVisible();
+    await expect.poll(() => drawn(page), { timeout: 30_000 }).toEqual([...left]);
   }
   await say(CHAT_SESSION, '', 'The signing fix passed. Alice Moreno still has the changelog.', chat);
+  const notice = page.locator('[data-inbox-notice]');
+  await expect(notice).toContainText('Release week', { timeout: 20_000 });
+  expect(await drawn(page)).toEqual([]);
+  await notice.click();
   await expect.poll(() => drawn(page), { timeout: 20_000 }).toEqual([chat]);
   await expect(row(chat)).toHaveClass(/\bib-u\b/);
   await page.locator('.ib-lbody [data-section-id="quiet"] .ib-band').click();
@@ -265,7 +275,7 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   await expect(list.locator(`[data-co-row="${workers[1]}"]`)).toHaveCSS('opacity', '0.45');
   await linked.screenshot({ path: join(shots, '02b-laptop-asks-linked-in-studio.png') });
   // Its details, written by Laptop's coordinator through the real CLI: Studio's list says only that it has them, and on
-  // hover its window reads them from Laptop. Beside the row, and long ones scroll under the pointer.
+  // hover its window reads them from Laptop. Above or below the row, and long ones scroll under the pointer.
   const details = ['Wants: "finish the changelog first", before the announcement.', 'Decided: one line per merged pull request, no internal names.', ...Array.from({ length: 60 }, (_, i) => `Left ${i + 1}: check the entry for pull request ${i + 101}.`)].join('\n');
   const noted = cli(laptop, 'coordinator', 'ask', 'changelog', '--details', details, '--session', CHAT_SESSION);
   expect(noted.status, noted.err).toBe(0);
@@ -282,7 +292,10 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   await settled(linked);
   await linked.screenshot({ path: join(shots, '02f-ask-details-in-studio.png') });
   const [tipBox, rowBox] = [(await tip.boundingBox())!, (await row1.boundingBox())!];
-  expect(tipBox.x + tipBox.width).toBeLessThanOrEqual(rowBox.x);
+  // Over or under the row as any tooltip, never on it nor past the window's edge.
+  expect(tipBox.y + tipBox.height <= rowBox.y || tipBox.y >= rowBox.y + rowBox.height).toBe(true);
+  expect(tipBox.y).toBeGreaterThanOrEqual(0);
+  expect(tipBox.y + tipBox.height).toBeLessThanOrEqual(linked.viewportSize()!.height);
   expect(tipBox.height).toBeLessThanOrEqual(541);
   await linked.mouse.move(tipBox.x + tipBox.width / 2, tipBox.y + 40, { steps: 12 });
   await linked.mouse.wheel(0, 4000);
