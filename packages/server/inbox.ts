@@ -2645,6 +2645,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       else if (agent.host === INBOX_CODEX_HOST) codex.add(agent.session);
     }
     return (row) => {
+      // `waiting` or `went_on`, stored for the thread: said before what is only near.
+      if (row.plan_limit) return row;
       const session = inboxRowArchived(row) ? null : store.threadOwner(row.thread_id)?.session;
       const near = session && !away.has(session) ? planLimits.near(session, codex.has(session) ? "codex" : undefined) : null;
       return near ? { ...row, plan_limit: near } : row;
