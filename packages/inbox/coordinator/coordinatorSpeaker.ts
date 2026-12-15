@@ -26,3 +26,9 @@ export function coordinatorChatSpeaker(message: InboxMessageWire, speakers: Spea
   const machine = message.author.kind === 'agent' ? message.author.machine_name : null;
   return machine ? { ...speaker, name: `${speaker.name} · ${machine}` } : speaker;
 }
+
+/** A divider doesn't change speakers. The first visible answer after a fold does need its name. */
+export function coordinatorReplyPosition(message: InboxMessageWire, previous: InboxMessageWire | undefined, hidden: ReadonlySet<string>, speakers: Speakers, former: ReadonlySet<string>) {
+  if (!speaksForCoordinator(message, speakers, former)) return undefined;
+  return previous && !hidden.has(previous.id) && speaksForCoordinator(previous, speakers, former) ? 'continuation' : 'first';
+}
