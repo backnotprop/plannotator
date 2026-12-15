@@ -221,12 +221,13 @@ async function watchEnd(pane: Locator): Promise<() => Promise<Frame[]>> {
     pane.page().evaluate(() => {
       const seen = (window as unknown as { __end: { on: boolean; frames: Frame[] } }).__end;
       seen.on = false;
-      return seen.frames;
+      // Two frames' measurements can be handed over in either order: they are read in the order they were drawn.
+      return seen.frames.sort((a, b) => a.at - b.at);
     });
 }
 
 /** The frames short of the end, as words for a failure. */
-const short = (frames: Frame[]) => frames.filter((f) => f.gap > NEAR).map((f) => `${f.at} ms: ${f.gap} px short`).slice(0, 12);
+const short = (frames: Frame[]) => frames.filter((f) => f.gap > NEAR).map((f) => `${f.at} ms: ${f.gap} px short (first frame looked at: ${frames[0]!.at} ms)`).slice(0, 12);
 
 /** Reply opened, `words` in the box; the press itself is `press`, so a watch can start before it. */
 async function write(pane: Locator, words: string, phone: boolean): Promise<{ press: () => Promise<void> }> {
@@ -444,7 +445,8 @@ for (const { what, of, at } of CASES) {
           n += 1;
           const rows = [...section.querySelectorAll('article[data-author="person"]')].filter(a => a.textContent?.includes(words));
           const row = rows[0];
-          const field = section.querySelector<HTMLTextAreaElement>('.ib-rbox textarea');
+          // The box as it is seen: hidden while its Send is out.
+          const field = section.querySelector<HTMLTextAreaElement>('.ib-rbox:not([hidden]) textarea');
           if (row || first || field?.value === '') {
             const bubble = row?.querySelector('.ib-body');
             if (row && !first) {
@@ -484,7 +486,7 @@ for (const { what, of, at } of CASES) {
       }, words);
       await send.press();
       await expect(pane.locator('article[data-sending]')).toBeVisible();
-      await expect(pane.locator('.ib-rsend-w')).toBeVisible();
+      await expect(pane.locator('.ib-pfoot[data-sending-reply] [data-reply-button]')).toBeVisible();
       await expect(pane.locator('.ib-pbody .ib-run[data-run="working"]').last()).toBeVisible({ timeout: 30_000 });
       // A working line can be there before this Send: the reply itself has to land before the last frames are watched.
       await expect(pane.locator('article[data-sending]')).toHaveCount(0, { timeout: 30_000 });
@@ -500,7 +502,7 @@ for (const { what, of, at } of CASES) {
       const moves: string[] = [];
       let was = '';
       for (const frame of changes) {
-        expect(frame).toMatchObject({ count: 1, same: true, clear: true, opacity: '1', width, height, background });
+        expect(frame).toMatchObject({ count: 1, same: true, clear: true, open: false, opacity: '1', width, height, background });
         // "Undelivered …" with its buttons is news the reply brings: it makes its own room over the end while it shows.
         if (frame.receipt) continue;
         if (settled === undefined) {
@@ -508,15 +510,13 @@ for (const { what, of, at } of CASES) {
           prior = frame.y;
           if (frame.gap <= 1 && frame.pending) settled = frame.y;
         } else if (Math.abs(frame.y - settled) > 1) {
-          // Once it is there, only the box closing moves it, and once: the agent starting does not. The box closes when the
-          // reply is accepted, a moment before the thread with that reply is drawn, so it can still be marked as sending.
+          // Once it is there, nothing moves it: the box closed at the press, and the answer and the agent's start take no room.
           moves.push(`${settled} to ${frame.y}, box ${frame.open ? 'open' : 'closed'}, ${frame.pending ? 'sending' : 'sent'} (${was} then ${frame.parts})`);
-          expect(frame.open, `it moved with the box still open: ${moves.join('; ')}`).toBe(false);
           settled = frame.y;
         }
         was = frame.parts;
       }
-      expect(moves.length, `moves after it reached its place: ${moves.join('; ')}`).toBeLessThanOrEqual(1);
+      expect(moves, 'moves after it reached its place').toEqual([]);
       expect(settled).toBeDefined();
     } finally {
       m.fake.configure({ hold: false });
@@ -548,7 +548,8 @@ test('a refused attachment returns to the field, then a retry and consecutive se
     await send.press();
     const pending = pane.locator('article[data-sending]');
     await expect(pending).toContainText('agenda.md');
-    await expect(field).toHaveValue('');
+    await expect(field).toBeHidden();
+    await expect(field).toBeVisible();
     await expect(field).toHaveValue(words);
     await expect(pending).toHaveCount(0);
     await expect(pane.locator('[data-compose-file="done"]')).toBeVisible();

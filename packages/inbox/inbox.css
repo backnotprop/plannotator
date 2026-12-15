@@ -5564,6 +5564,7 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
 }
 /* Files dragged over the reply box: a dashed outline and "Drop to attach" over the box. */
 .ib-rbox { position: relative; }
+.pn-inbox .ib-pfoot > :is(.ib-rbox, .ib-draft-above)[hidden] { display: none; }
 .pn-inbox .ib-rbox[data-drop-over] { border-style: dashed; border-color: var(--primary); box-shadow: 0 0 0 4px color-mix(in oklch, var(--primary) 22%, transparent); }
 .ib-rdrop { position: absolute; inset: 0; z-index: 5; border-radius: 7px; display: flex; align-items: center; justify-content: center; gap: 8px; background: color-mix(in srgb, color-mix(in srgb, var(--card) 88%, var(--primary)) 88%, transparent); color: var(--primary); font-weight: 600; font-size: var(--ib-fs-13-5, 13.5px); pointer-events: none; }
 /* Files dragged anywhere over the thread: the whole pane is the target ("Drop to attach to your reply"). */
