@@ -629,6 +629,8 @@ for (const chat of [true, false]) {
       expect(requests).toHaveLength(0);
       const rows = [...el.querySelectorAll('article[data-sending] .ib-body')].map(row => row.textContent);
       expect(rows.slice(-5)).toEqual([WORDS, ...lines]);
+      expect(el.querySelectorAll('article[data-sending] .ib-send-status')).toHaveLength(1);
+      expect(el.querySelector('article[data-sending]:last-of-type .ib-send-status')?.textContent).toContain('Sending');
       type(el, 'Unsent sixth');
     } finally {
       release();
