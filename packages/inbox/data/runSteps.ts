@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react';
-import { INBOX_RUN_STEPS_KEPT, readInboxRunSteps, type InboxRunSteps } from '@plannotator/core/inbox-run-steps';
+import { INBOX_RUN_STEPS_KEPT, readInboxRunSteps, type InboxRunStep, type InboxRunSteps } from '@plannotator/core/inbox-run-steps';
 import { INBOX_RUN_STEPS_MARK } from '@plannotator/core/inbox-types';
 import { apiGet } from '../api';
 import { hasMachineMark, inboxUrl, linkedMachinesRev, onLinkedMachines, selfMachineId } from '../inboxUrl';
@@ -15,8 +15,9 @@ import { thisWindowId, windowStamp } from '../thisWindow';
  */
 
 const turns = new Map<string, InboxRunSteps>();
-/** Keys read once (a stream that came back reads them again). */
-const read = new Set<string>();
+/** Each key's newest read, numbered (a stream that came back reads again): only its answer counts, and none once the key is dropped. */
+const read = new Map<string, number>();
+let reads = 0;
 /**
  * The launches with a line on screen: how many lines, how many of them ask for a linked machine's frames, and the reply
  * the newest finished line is under. A launch's entry outlives its last line by a moment, so one line taking another's
@@ -42,24 +43,21 @@ const keyOf = (launchId: string, machine: string | null): string => (machine ? `
 /** The machine a line names, or null when it is this Inbox (no machine, or this Inbox's own id). */
 const farMachine = (machine: string | null | undefined): string | null => (machine && machine !== selfMachineId() ? machine : null);
 
+/** A step held here, and when its Inbox had heard what is held of it (`heard_at` of the answer or frame that said it). */
+type HeldStep = InboxRunStep & { heard?: number };
+
+/** What two answers or frames say together: of each step, and of the turn, what was heard last, whichever arrived last. */
 export function mergeRunSteps(held: InboxRunSteps | undefined, next: InboxRunSteps): InboxRunSteps {
   if (!held || next.turn_at > held.turn_at) return next;
   if (next.turn_at < held.turn_at) return held;
-  const byN = new Map(held.steps.map((step) => [step.n, step]));
-  // An answer older than a frame already taken must not reopen a step or clear its failure.
-  for (const step of next.steps) {
-    const was = byN.get(step.n);
-    byN.set(step.n, was ? { ...was, ...step, end: step.end ?? was.end, failed: step.failed || was.failed || undefined } : step);
-  }
+  const byN = new Map<number, HeldStep>();
+  for (const said of [held, next])
+    for (const step of said.steps as HeldStep[]) {
+      const heard = step.heard ?? said.heard_at;
+      if (heard >= (byN.get(step.n)?.heard ?? 0)) byN.set(step.n, { ...step, heard });
+    }
   const steps = [...byN.values()].sort((a, b) => a.n - b.n).slice(-INBOX_RUN_STEPS_KEPT);
-  const ended = next.ended_at ?? held.ended_at;
-  return {
-    ...next,
-    count: Math.max(held.count, next.count),
-    heard_at: Math.max(held.heard_at, next.heard_at),
-    steps,
-    ...(ended !== undefined ? { ended_at: ended } : {}),
-  };
+  return { ...(next.heard_at >= held.heard_at ? next : held), steps };
 }
 
 export const runSteps = {
@@ -117,22 +115,21 @@ export function takeRunStepsFrame(data: string, arrived = Date.now()): void {
 
 function readSteps(launchId: string, machine: string | null): void {
   const key = keyOf(launchId, machine);
-  const line = shown.get(key);
-  read.add(key);
+  const mine = ++reads;
+  read.set(key, mine);
   // A linked machine's through the forward; one that is away or older answers with a refusal, and nothing shows.
   void apiGet<{ steps: InboxRunSteps | null }>(inboxUrl(`/launch/${encodeURIComponent(launchId)}/steps`, undefined, machine))
     .then((answer) => {
-      // The thread closed meanwhile: what it asked for may be an older turn by the time a line shows again.
-      if (machine && shown.get(key) !== line) return;
+      if (read.get(key) !== mine) return;
       const steps = readInboxRunSteps(answer.steps);
       if (steps) runSteps.take(steps, machine);
     })
     .catch(() => {
-      if (shown.get(key) === line) read.delete(key);
+      if (read.get(key) === mine) read.delete(key);
     });
 }
 
-/** What is held of a launch is an older turn's, or no longer kept up to date: the line reads it again. */
+/** What is held of a launch, or on its way, is an older turn's or no longer kept up to date: the line reads it again. */
 function drop(key: string): void {
   read.delete(key);
   if (turns.delete(key)) tell();
@@ -141,8 +138,8 @@ function drop(key: string): void {
 // ── Which linked machines' launches this tab shows, told to this Inbox (it tells each machine the union). ──
 
 let watchTimer: ReturnType<typeof setTimeout> | null = null;
-/** The set this Inbox last took from this tab ('' for none). */
-let told = '';
+/** The set this tab last told this Inbox ('' for none); null when it may not have taken it. */
+let told: string | null = '';
 
 function watchNow(force = false): void {
   const watch = [...shown.values()].flatMap(({ machine, launch, watching }) => (machine && watching > 0 ? [{ machine, launch_id: launch }] : []));
@@ -157,10 +154,10 @@ function watchNow(force = false): void {
   })
     .then((answer) => {
       // An older Inbox here (404) watches nothing: the lines show the first read alone, as nothing more can come.
-      if (!answer.ok && told === key) told = '';
+      if (!answer.ok && told === key) told = null;
     })
     .catch(() => {
-      if (told === key) told = '';
+      if (told === key) told = null;
     });
 }
 
@@ -173,14 +170,14 @@ function watchSoon(): void {
   }, 0);
 }
 
-/** A line shows this launch. `watching`: it wants a linked machine's frames; `working`: its turn is under way; `reply`: the reply it is under. */
-function show(launchId: string, machine: string | null, line: { watching: boolean; working: boolean; reply: string | null }): () => void {
+/** A line shows this launch. `watching`: it wants a linked machine's frames; `reply`: the reply it is under, null while its turn is under way. */
+function show(launchId: string, machine: string | null, line: { watching: boolean; reply: string | null }): () => void {
   const key = keyOf(launchId, machine);
   const held = shown.get(key) ?? { machine, launch: launchId, lines: 0, watching: 0, reply: null };
   shown.set(key, held);
   held.lines += 1;
   // A linked launch's finished turn never stands for the next one: not while the next is under way, nor under a newer reply.
-  if (machine && (line.working ? turns.get(key)?.ended_at !== undefined : held.reply !== null && held.reply !== line.reply)) drop(key);
+  if (machine && held.reply !== null && held.reply !== line.reply) drop(key);
   held.reply = line.reply;
   if (line.watching) {
     held.watching += 1;
@@ -206,13 +203,13 @@ function show(launchId: string, machine: string | null, line: { watching: boolea
  * any other launch's are dropped, and read when its line next shows. This Inbox may have restarted: it hears the watch again.
  */
 export function runStepsReconnected(): void {
-  for (const key of [...turns.keys(), ...read]) {
+  for (const key of [...turns.keys(), ...read.keys()]) {
     if (shown.has(key)) continue;
     turns.delete(key);
     read.delete(key);
   }
   for (const { launch, machine } of shown.values()) readSteps(launch, machine);
-  if ([...shown.values()].some(({ watching }) => watching > 0)) watchNow(true);
+  if (told !== '') watchNow(true);
 }
 
 /**
@@ -243,7 +240,7 @@ export function useRunSteps(launchId: string | null, machine: string | null, liv
   const endMissed = far !== null && !live && value !== null && value.ended_at === undefined;
   useEffect(() => {
     if (!launchId || !served) return;
-    const leave = show(launchId, far, { watching: far !== null && (live || endMissed), working: live, reply });
+    const leave = show(launchId, far, { watching: far !== null && (live || endMissed), reply });
     if (endMissed || !read.has(keyOf(launchId, far))) readSteps(launchId, far);
     return leave;
   }, [launchId, far, served, live, reply, endMissed, back, linkedRev]);

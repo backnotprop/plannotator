@@ -89,7 +89,7 @@ describe("a linked machine's rolling lines, two real Inboxes linked both ways (m
   const sandboxWas = process.env.PLANNOTATOR_TEST_SANDBOX;
   let studio: Machine;
   let laptop: Machine;
-  const boot = (m: Pick<Machine, "data">) => startInboxServer({ dataDir: m.data, binaryPath: null, phones: false, tailscale });
+  const boot = (m: Pick<Machine, "data">) => startInboxServer({ dataDir: m.data, binaryPath: null, phones: false, windowGraceMs: 200, tailscale });
   const both = () =>
     [
       [studio, laptop],
@@ -248,6 +248,35 @@ describe("a linked machine's rolling lines, two real Inboxes linked both ways (m
     }
   }, 60_000);
 
+  test("one stream to a machine takes another's place (the canvas or Grid switched): a step from between them arrives", async () => {
+    for (const [here, there] of both()) {
+      const shown = launchId();
+      const window = `win${here.name}0004`;
+      const steps = there.server.runSteps;
+      steps.turnStart(shown);
+      const seen = windowStream(here, window);
+      const first = doorStream(here, there);
+      let second: ReturnType<typeof doorStream> | null = null;
+      try {
+        expect((await watch(here, window, [{ machine: there.id, launch_id: shown }])).status).toBe(200);
+        await waitFor("the first stream sends the launch", async () => first.frames.some((f) => f.launch_id === shown));
+        first.stop();
+        steps.begin(shown, { key: "k1", label: "Between the streams" });
+        steps.finish(shown, "k1");
+        await sleep(600);
+        // Nothing is told again: the machine knows what is watched as the new stream opens.
+        second = doorStream(here, there);
+        await waitFor("the step from between", async () => labelsOf(second!.frames, shown).includes("Between the streams"));
+      } finally {
+        first.stop();
+        second?.stop();
+        seen.stop();
+        await watch(here, window, []);
+        steps.forget(shown);
+      }
+    }
+  }, 60_000);
+
   test("away and back: the snapshot answers at once while it is away, and once back it is told again and its lines come", async () => {
     for (const [here, there] of both()) {
       const shown = launchId();
@@ -280,4 +309,73 @@ describe("a linked machine's rolling lines, two real Inboxes linked both ways (m
       }
     }
   }, 240_000);
+
+  test("a delayed gone cannot clear a resumed window's newer watch when it is the only window", async () => {
+    const received: string[] = [];
+    for (const [here, there] of both()) {
+      const shown = launchId();
+      const window = `win${here.name}Resumed`;
+      const seen = windowStream(here, window);
+      const steps = there.server.runSteps;
+      try {
+        steps.turnStart(shown);
+        steps.begin(shown, { label: "Before" });
+        const old = ++stamp;
+        expect((await watch(here, window, [{ machine: there.id, launch_id: shown }])).status).toBe(200);
+        await waitFor("resumed and watching", async () => labelsOf(seen.frames, shown, there.id).includes("Before"));
+        const gone = await fetch(`${at(here)}/api/inbox/window`, {
+          method: "POST", headers: { "Content-Type": "application/json", Origin: at(here) },
+          body: JSON.stringify({ window, gone: true, at: old }),
+        });
+        expect(gone.status).toBe(200);
+        steps.begin(shown, { label: "After" });
+        steps.turnEnd(shown);
+        await sleep(700);
+        if (labelsOf(seen.frames, shown, there.id).includes("After")) received.push(here.name);
+      } finally {
+        seen.stop();
+        await watch(here, window, []);
+        steps.forget(shown);
+      }
+    }
+    expect(received).toEqual(["Studio", "Laptop"]);
+  }, 30_000);
+
+  test("losing one window without a beacon retires only its watch after the window grace", async () => {
+    const leaked: string[] = [];
+    for (const [here, there] of both()) {
+      const [a, b] = [launchId(), launchId()];
+      const first = windowStream(here, "firstWindow");
+      const second = windowStream(here, "secondWindow");
+      const steps = there.server.runSteps;
+      try {
+        for (const launch of [a, b]) {
+          steps.turnStart(launch);
+          steps.begin(launch, { label: "Before" });
+        }
+        await watch(here, "firstWindow", [{ machine: there.id, launch_id: a }]);
+        await watch(here, "secondWindow", [{ machine: there.id, launch_id: b }]);
+        await waitFor("both streams receiving both launches", async () => [first, second].every(s =>
+          [a, b].every(id => labelsOf(s.frames, id, there.id).includes("Before"))));
+        first.stop();
+        await waitFor("only the second window and peer stream remain", async () =>
+          (await getJson(here, "/api/inbox/health")).event_streams === 2);
+        await sleep(500);
+        for (const launch of [a, b]) {
+          steps.begin(launch, { label: "After" });
+          steps.turnEnd(launch);
+        }
+        await waitFor("still watching the second", async () => labelsOf(second.frames, b, there.id).includes("After"));
+        if (labelsOf(second.frames, a, there.id).includes("After")) leaked.push(here.name);
+      } finally {
+        first.stop();
+        second.stop();
+        await watch(here, "firstWindow", []);
+        await watch(here, "secondWindow", []);
+        steps.forget(a);
+        steps.forget(b);
+      }
+    }
+    expect(leaked).toEqual([]);
+  }, 30_000);
 });

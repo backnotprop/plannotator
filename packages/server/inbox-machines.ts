@@ -181,6 +181,8 @@ export interface InboxMachinesContext {
   capabilitySetSaid?: (value: CapabilitySet) => void;
   /** Grid is on here (experimental): only then are linked machines asked for Grid's fields and looks. */
   gridOn?: () => boolean;
+  /** The windows open here (inbox-windows.ts). */
+  windows?: { isOpen(windowId: string): boolean; said(windowId: string, at: number): void };
   /** The canvas is on here (Settings → Capabilities): only then do a linked machine's canvas frames reach the windows. */
   canvasOn?: () => boolean;
   /** The experimental switch `coordinator` is on here: only then are linked machines' coordinators read again unasked. */
@@ -705,10 +707,11 @@ export function createInboxMachines(context: InboxMachinesContext) {
       const peer = peers.get(machine);
       return peer?.state === "online" && peer.list?.marks.includes(INBOX_RUN_STEPS_MARK) === true;
     },
-    tell: async (machine, launches) => {
+    open: (windowId) => context.windows?.isOpen(windowId) ?? true,
+    tell: async (machine, launches, at) => {
       const peer = peers.get(machine);
       if (!peer) return false;
-      const answer = await peer.request("launch/steps-watch", `?launches=${launches.join(",")}`, { method: "GET", headers: {}, signal: AbortSignal.timeout(RUN_STEPS_TELL_MS) });
+      const answer = await peer.request("launch/steps-watch", `?launches=${launches.join(",")}&at=${at}`, { method: "GET", headers: {}, signal: AbortSignal.timeout(RUN_STEPS_TELL_MS) });
       void answer.body?.cancel().catch(() => {});
       return answer.ok;
     },
@@ -843,7 +846,6 @@ export function createInboxMachines(context: InboxMachinesContext) {
         coordinatorsReady = ready;
         const stepsReady = peer.state === "online" && peer.list?.marks.includes(INBOX_RUN_STEPS_MARK) === true;
         if (stepsReady && !runStepsReady) runStepWatch.online(link.id);
-        else if (!stepsReady && runStepsReady) runStepWatch.away(link.id);
         runStepsReady = stepsReady;
         machinesChanged();
       },
@@ -1679,6 +1681,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
         const { machine, launch_id } = (item ?? {}) as { machine?: unknown; launch_id?: unknown };
         return typeof machine === "string" && peers.has(machine) && stepWatchLaunches([launch_id]).length === 1 ? [{ machine, launch_id: launch_id as string }] : [];
       });
+      context.windows?.said(windowId, at);
       runStepWatch.window(windowId, watch, at);
       return json({ ok: true });
     }
@@ -1957,10 +1960,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
     /** Every linked machine's id (a Ship tells each of them, inbox-ship-watch.ts `onStart`). */
     linkedIds: (): string[] => links.list().map((link) => link.id),
     machinesView,
-    /** A window closed (its `gone`): the linked machines' launches it showed go (inbox-machine-run-steps.ts). */
-    windowGone: (windowId: string, at?: number) => runStepWatch.leave(windowId, at),
-    /** No window is open here any more: no linked machine's launch is watched. */
-    noWindows: () => runStepWatch.clear(),
+    /** Another set of windows is open: the launches they show are told (inbox-machine-run-steps.ts). */
+    windowsChanged: () => runStepWatch.windowsChanged(),
     /** The canvas was turned on or off here: every link asks its machine again, with or without its canvas frames. */
     canvasChanged: () => {
       for (const peer of peers.values()) peer.canvasChanged();

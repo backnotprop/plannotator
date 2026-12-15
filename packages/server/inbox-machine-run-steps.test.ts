@@ -1,12 +1,10 @@
 /**
  * Which linked machines' launches this Inbox's windows show, and what each machine is told (inbox-machine-run-steps.ts).
- * The two-Inbox proof is inbox-run-steps-linked.test.ts; this holds the bookkeeping it cannot reach cheaply.
+ * The two-Inbox proof is inbox-run-steps-linked.test.ts; this holds the orderings it cannot reach cheaply.
  *
- * What regresses: one tab closing stops the lines in another tab showing the same launch; a machine told nothing when
- * the last window closed (it would keep sending); a machine that came back with no window showing its launches not
- * told so (it may hold a set from this Inbox's earlier run); a failed tell never made again; a machine asked while it
- * cannot be (offline, or older); a tell from before a drop standing for the new line; a tab's late report undoing a
- * newer one or its closing; a removed device's set kept.
+ * What regresses: one tab closing stops the lines in another tab showing the same launch, or a closed tab's launch goes
+ * on being watched; an older report, tell or close that arrives late undoing a newer one; a machine that came back, or
+ * did not answer, not told again; a machine asked while it cannot be (offline, or older); a removed device's set kept.
  */
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -14,194 +12,132 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInboxDevices } from "./inbox-devices";
 import { createMachineRunSteps, createStepWatches, stepWatchLaunches, STEP_WATCH_MAX } from "./inbox-machine-run-steps";
+import { createInboxWindows } from "./inbox-windows";
 
 const A = "lch_01JRSTEPS0001ABCDEFGHJKMNP";
 const B = "lch_01JRSTEPS0002ABCDEFGHJKMNP";
 const MINI = "ibx_mini";
+const ONE = "tab-one-0001";
+const TWO = "tab-two-0002";
 const flush = () => new Promise((done) => setTimeout(done, 0));
-
-function world() {
-  const told: { machine: string; launches: string[] }[] = [];
-  const ready = new Set<string>([MINI]);
-  let refuse = false;
-  const steps = createMachineRunSteps({
-    ready: (machine) => ready.has(machine),
-    tell: async (machine, launches) => {
-      told.push({ machine, launches: [...launches] });
-      return !refuse;
-    },
-  });
-  return { steps, told, ready, refuse: (on: boolean) => (refuse = on) };
-}
-
-/** A window's stamp: each thing it says is later than its last. */
+/** Each thing a window says is later than its last. */
 let stamp = 0;
 const next = () => ++stamp;
+const of = (...launches: string[]) => launches.map((launch_id) => ({ machine: MINI, launch_id }));
+
+/** Two open windows and one linked machine, which keeps what it is told as the owning Inbox does. */
+function world() {
+  const told: { launches: string[]; at: number; answer: (ok: boolean) => void }[] = [];
+  const closers = new Map<string, () => void>();
+  const windows = createInboxWindows({ graceMs: 20 });
+  let ready = true;
+  const steps = createMachineRunSteps({
+    ready: () => ready,
+    open: (id) => windows.isOpen(id),
+    tell: (_, launches, at) => new Promise((answer) => void told.push({ launches: [...launches], at, answer })),
+  });
+  windows.subscribe(() => steps.windowsChanged());
+  const open = (id: string) => closers.set(id, windows.connect(id, { permission: "granted", origin: null, via: "local" }));
+  open(ONE);
+  open(TWO);
+  const show = (id: string, launches: string[], at = next()) => {
+    windows.said(id, at);
+    steps.window(id, of(...launches), at);
+  };
+  return { steps, windows, told, sets: () => told.map((t) => t.launches), show, open, lose: (id: string) => closers.get(id)!(), line: (on: boolean) => ((ready = on), on && steps.online(MINI)) };
+}
 
 describe("a linked machine's launches the windows show", () => {
-  test("the union of every window: one tab closing leaves the launch another tab shows; the last one going tells none", async () => {
-    const { steps, told } = world();
-    steps.window("tab-one-0001", [{ machine: MINI, launch_id: A }], next());
-    await flush();
-    steps.window("tab-two-0002", [
-      { machine: MINI, launch_id: A },
-      { machine: MINI, launch_id: B },
-    ], next());
-    await flush();
-    steps.leave("tab-two-0002");
-    await flush();
-    expect(told.map((t) => t.launches)).toEqual([[A], [A, B], [A]]);
-    expect([steps.watching(MINI, A), steps.watching(MINI, B)]).toEqual([true, false]);
-    steps.clear();
-    await flush();
-    expect(told.at(-1)!.launches).toEqual([]);
-    expect(steps.watching(MINI, A)).toBe(false);
+  test("the union of the open windows: a tab that closes, or whose browser went, takes only its own", async () => {
+    const w = world();
+    w.show(ONE, [A]);
+    w.show(TWO, [A, B]);
+    w.windows.leave(TWO, next());
+    expect(w.sets()).toEqual([[A], [A, B], [A]]);
+    expect([w.steps.watching(MINI, A), w.steps.watching(MINI, B)]).toEqual([true, false]);
+    // A third tab opens, and the first one's stream is lost with no word.
+    w.open("tab-three-003");
+    w.show("tab-three-003", [B]);
+    w.lose(ONE);
+    await Bun.sleep(60);
+    expect(w.sets().at(-1)).toEqual([B]);
+    w.windows.stop();
   });
 
-  test("a machine that cannot be told is asked nothing; once it is online with the mark it is told, none included", async () => {
-    const { steps, told, ready } = world();
-    ready.delete(MINI);
-    steps.window("tab-one-0001", [{ machine: MINI, launch_id: A }], next());
-    await flush();
-    expect(told).toEqual([]);
-    ready.add(MINI);
-    steps.online(MINI);
-    await flush();
-    expect(told).toEqual([{ machine: MINI, launches: [A] }]);
-    // Back again with no window showing anything: told so, since it may still hold an earlier set.
-    steps.window("tab-one-0001", [], next());
-    await flush();
-    steps.away(MINI);
-    steps.online(MINI);
-    await flush();
-    expect(told.map((t) => t.launches)).toEqual([[A], [], []]);
+  test("told nothing while it is away; once back with the mark, the whole set, none included", () => {
+    const w = world();
+    w.line(false);
+    w.show(ONE, [A]);
+    expect(w.sets()).toEqual([]);
+    w.line(true);
+    w.show(ONE, []);
+    w.line(false);
+    w.line(true);
+    expect(w.sets()).toEqual([[A], [], []]);
+    w.windows.stop();
   });
 
-  test("a tell that failed is made again when the line comes back", async () => {
-    const { steps, told, refuse } = world();
-    refuse(true);
-    steps.window("tab-one-0001", [{ machine: MINI, launch_id: A }], next());
+  test("a tell not answered is made again with the next change or the next line, never in a loop", async () => {
+    const w = world();
+    w.show(ONE, [A]);
+    w.told[0]!.answer(false);
     await flush();
-    refuse(false);
-    steps.online(MINI);
+    expect(w.sets()).toEqual([[A]]);
+    w.line(true);
+    w.told[1]!.answer(true);
     await flush();
-    expect(told.map((t) => t.launches)).toEqual([[A], [A]]);
-    // Taken: the same set is not told again.
-    steps.window("tab-one-0001", [{ machine: MINI, launch_id: A }], next());
-    await flush();
-    expect(told).toHaveLength(2);
+    w.show(TWO, [A]);
+    expect(w.sets()).toEqual([[A], [A]]);
+    w.windows.stop();
   });
 
-  test("the owning machine keeps each linked machine's set apart, and takes only launch ids, at most the cap", () => {
+  test("the line drops with a tell on its way: the new line is told at once, and each tell is later than the last", async () => {
+    const w = world();
+    w.show(ONE, [A]);
+    w.line(false);
+    w.show(TWO, [B]);
+    w.line(true);
+    expect(w.sets()).toEqual([[A], [A, B]]);
+    expect(w.told[1]!.at).toBeGreaterThan(w.told[0]!.at);
+    // The old one fails only now: the set the new line took stands.
+    w.told[1]!.answer(true);
+    w.told[0]!.answer(false);
+    await flush();
+    w.show(TWO, [B]);
+    expect(w.told).toHaveLength(2);
+    w.windows.stop();
+  });
+
+  test("a tab's reports out of order: the newest stays; a close from before it spoke again closes nothing, one after it lets nothing back", () => {
+    const w = world();
+    const [first, second, gone] = [next(), next(), next()];
+    w.show(ONE, [A], second);
+    w.show(ONE, [B], first);
+    expect(w.sets()).toEqual([[A]]);
+    w.windows.leave(ONE, first);
+    expect(w.steps.watching(MINI, A)).toBe(true);
+    const late = gone;
+    w.windows.leave(ONE, next());
+    w.show(ONE, [B], late);
+    expect(w.sets()).toEqual([[A], []]);
+    w.windows.stop();
+  });
+
+  test("the owning machine keeps each linked machine's newest set, only launch ids, at most the cap, and says it to a stream that opens later", () => {
     const watches = createStepWatches();
-    watches.set("dev_mini", stepWatchLaunches(`${A},not-a-launch,${A}`));
+    watches.set("dev_mini", stepWatchLaunches(`${A},not-a-launch,${A}`), 2);
+    watches.set("dev_mini", [B], 1);
     expect([watches.wants("dev_mini", A), watches.wants("dev_mini", B), watches.wants("dev_other", A)]).toEqual([true, false, false]);
-    watches.set("dev_mini", []);
-    expect(watches.wants("dev_mini", A)).toBe(false);
+    const heard: (readonly string[])[] = [];
+    const stop = watches.onSet("dev_mini", (launches) => heard.push(launches));
+    watches.set("dev_mini", [], 3);
+    watches.set("dev_mini", [A], 2);
+    stop();
+    watches.set("dev_mini", [B], 4);
+    expect(heard).toEqual([[A], []]);
     const many = Array.from({ length: STEP_WATCH_MAX + 5 }, (_, i) => `lch_01JRSTEPS${String(i).padStart(4, "0")}ABCDEFGHJKMNP`);
     expect(stepWatchLaunches(many.join(","))).toHaveLength(STEP_WATCH_MAX);
   });
-});
-
-test("reconnect while an old watch is pending still sends the current windows to the new connection", async () => {
-  let finish!: (ok: boolean) => void;
-  const pending = new Promise<boolean>((resolve) => { finish = resolve; });
-  const sent: string[][] = [];
-  let online = true;
-  const steps = createMachineRunSteps({
-    ready: () => online,
-    tell: async (_, launches) => {
-      sent.push([...launches]);
-      return sent.length === 1 ? pending : true;
-    },
-  });
-  steps.window("tab-one-0001", [{ machine: MINI, launch_id: A }], next());
-  online = false;
-  steps.away(MINI);
-  steps.window("tab-two-0002", [{ machine: MINI, launch_id: B }], next());
-  online = true;
-  steps.online(MINI);
-  finish(false);
-  await flush();
-  expect(sent).toEqual([[A], [A, B]]);
-});
-
-/** Tells that answer only when the test says so, on a line it can drop. */
-function slowWorld() {
-  const sent: { launches: string[]; answer: (ok: boolean) => void }[] = [];
-  let online = true;
-  const steps = createMachineRunSteps({
-    ready: () => online,
-    tell: (_, launches) => new Promise<boolean>((answer) => void sent.push({ launches: [...launches], answer })),
-  });
-  return { steps, sent, line: (on: boolean) => ((online = on), on ? steps.online(MINI) : steps.away(MINI)) };
-}
-
-test("an answer from the line before the drop does not count on the new one: the same set is told again, an empty one too", async () => {
-  const { steps, sent, line } = slowWorld();
-  steps.window("tab-one-0001", [{ machine: MINI, launch_id: A }], next());
-  line(false);
-  line(true);
-  // It times out, as a tell on a dropped line does, after the new line is up.
-  sent[0]!.answer(false);
-  await flush();
-  expect(sent.map((s) => s.launches)).toEqual([[A], [A]]);
-  // The window closes while that one is on its way, and the line drops again: the new line hears that none is shown.
-  steps.leave("tab-one-0001", next());
-  line(false);
-  line(true);
-  sent[1]!.answer(true);
-  await flush();
-  expect(sent.map((s) => s.launches)).toEqual([[A], [A], []]);
-});
-
-test("a tell that fails with the line up still tells what changed meanwhile, and a set that did not change is not told in a loop", async () => {
-  const { steps, sent } = slowWorld();
-  steps.window("tab-one-0001", [{ machine: MINI, launch_id: A }], next());
-  steps.window("tab-two-0002", [{ machine: MINI, launch_id: B }], next());
-  sent[0]!.answer(false);
-  await flush();
-  expect(sent.map((s) => s.launches)).toEqual([[A], [A, B]]);
-  sent[1]!.answer(false);
-  await flush();
-  expect(sent).toHaveLength(2);
-});
-
-test("a machine unlinked while a tell is on its way is told nothing more; linked again, it is told what the windows show then", async () => {
-  const { steps, sent, line } = slowWorld();
-  steps.window("tab-one-0001", [{ machine: MINI, launch_id: A }], next());
-  line(false);
-  steps.forget(MINI);
-  sent[0]!.answer(true);
-  await flush();
-  expect(sent).toHaveLength(1);
-  line(true);
-  steps.window("tab-one-0001", [{ machine: MINI, launch_id: B }], next());
-  for (let i = 1; i < 4; i++) {
-    sent[i]?.answer(true);
-    await flush();
-  }
-  expect(sent.at(-1)!.launches).toEqual([B]);
-});
-
-test("a tab's reports that arrive out of order: the newest stays; one that arrives after the tab closed brings nothing back", async () => {
-  const { steps, told } = world();
-  const [first, second, gone, late] = [next(), next(), next(), next()];
-  steps.window("tab-two-0002", [{ machine: MINI, launch_id: B }], first);
-  steps.window("tab-one-0001", [{ machine: MINI, launch_id: B }], second);
-  steps.window("tab-one-0001", [{ machine: MINI, launch_id: A }], first);
-  await flush();
-  expect(steps.watching(MINI, A)).toBe(false);
-  // Closed with a report still on its way; the other tab stays open, so nothing else would ever clear it.
-  steps.leave("tab-one-0001", late);
-  steps.window("tab-one-0001", [{ machine: MINI, launch_id: A }], gone);
-  await flush();
-  expect(told.at(-1)!.launches).toEqual([B]);
-  // The same tab back from the browser's history says it again, and a `gone` from before that no longer ends it.
-  steps.window("tab-one-0001", [{ machine: MINI, launch_id: A }], next());
-  steps.leave("tab-one-0001", late);
-  await flush();
-  expect(told.at(-1)!.launches).toEqual([A, B]);
 });
 
 test("a machine unlinked, or linked anew, while its windows show a launch: what it watched goes with its device", async () => {
@@ -216,7 +152,7 @@ test("a machine unlinked, or linked anew, while its windows show a launch: what 
       registry: () => registry,
       readBody: async (req) => (await req.json()) as Record<string, unknown>,
       dispatch: async (req, from) => {
-        watches.set(from.device_id, stepWatchLaunches(new URL(req.url).searchParams.get("launches")));
+        watches.set(from.device_id, stepWatchLaunches(new URL(req.url).searchParams.get("launches")), 1);
         return Response.json({ ok: true });
       },
       removed: (id) => watches.forget(id),

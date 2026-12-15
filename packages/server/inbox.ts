@@ -1635,10 +1635,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const tailscaleListeners = new Set<() => void>();
   // The Inbox windows open now and whether any can show a notification (inbox-windows.ts).
   const windows = createInboxWindows({ graceMs: options.windowGraceMs });
-  // No window open any more (the last tab closed, or the browser went): no linked machine's launch is watched for them.
-  windows.subscribe(() => {
-    if (windows.reach(false).windows === 0) machines?.noWindows();
-  });
+  // A linked machine's launch is watched for as long as the window showing it is open.
+  windows.subscribe(() => machines?.windowsChanged());
   /** Event streams open now (health's `event_streams`): Inbox tabs of one origin share one. */
   let openEventStreams = 0;
   const binaryPath = options.binaryPath !== undefined ? options.binaryPath : version !== "dev" ? process.execPath : null;
@@ -5226,7 +5224,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // as it named them (`launch/steps-watch`); none until it does. Never a phone's.
         const stepsDevice = url.searchParams.get("run-steps") === "1" && fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM ? fromDeviceDoor.get(req)!.device_id : null;
         const sendSteps = (frame: object) => send(`event: run-steps\ndata: ${JSON.stringify(frame)}\n\n`);
-        // As it names them, each one's whole steps so far (`whole`): none is lost between the window's read and this.
+        // Each named launch's whole steps (`whole`), as it names them and as this stream takes another's place.
         const stopStepSets = stepsDevice
           ? stepWatches.onSet(stepsDevice, (launches) => {
               for (const launch of launches) {
@@ -9000,10 +8998,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
         const windowId = parseWindowId(body.window);
         if (!windowId) throw new InboxError("validation_error", "window: 8 to 64 letters, digits, - or _.", { field: "window" });
+        // `at` (additive): when the tab said it, so a `gone` that arrives after something newer is known as old.
+        const at = typeof body.at === "number" && Number.isFinite(body.at) ? body.at : undefined;
         // The tab closed (its pagehide beacon, or the tab that holds the shared stream saw it go): it stops counting.
         if (body.gone === true) {
-          windows.leave(windowId);
-          machines?.windowGone(windowId, typeof body.at === "number" && Number.isFinite(body.at) ? body.at : undefined);
+          windows.leave(windowId, at);
           return json({ notify_reach: windows.reach(notificationsState().enabled) });
         }
         const permission = parseWindowPermission(body.permission);
@@ -9015,7 +9014,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         }
         // `used` (additive): the window got focus, so `plannotator inbox --open <thread>` moves this one.
         // `thread_tab` (additive): the thread this tab shows alone ("Open in its own tab"); `--open` never moves it to another.
-        windows.report(windowId, { permission, origin: parseWindowOrigin(body.origin), via, servedBy, used: body.used === true, threadTab: parseThreadTab(body.thread_tab) });
+        windows.report(windowId, { permission, origin: parseWindowOrigin(body.origin), via, servedBy, used: body.used === true, threadTab: parseThreadTab(body.thread_tab), at });
         return json({ notify_reach: windows.reach(notificationsState().enabled) });
       }
       if (path === "/api/inbox/restart") {
@@ -9773,7 +9772,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const caller = fromDeviceDoor.get(req);
         if (caller?.platform !== MACHINE_PLATFORM) return json({ error: "Not found.", code: "not_found" }, 404);
         const launches = stepWatchLaunches(url.searchParams.get("launches") ?? "");
-        stepWatches.set(caller.device_id, launches);
+        const at = Number(url.searchParams.get("at"));
+        if (!(at > 0)) return json({ error: "at: when that Inbox said it, in ms.", code: "validation_error", field: "at" }, 422);
+        stepWatches.set(caller.device_id, launches, at);
         return json({ ok: true, launches });
       }
       const launched = await launch.route(req, path, via, door);
@@ -11086,6 +11087,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       ownVersions: () => ({ current: version, latest: updates.knownLatest() }),
       gridOn,
       canvasOn: () => canvasCap.on(),
+      windows,
       coordinatorOn: () => coordinatorOn(),
       // As a compose draft saved here: the windows read their Drafts again.
       onDraftsKept: () => {

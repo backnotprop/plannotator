@@ -22,7 +22,7 @@
  * "Not now" and "on" must not depend on the origin.
  */
 
-import { setThisWindowId } from './thisWindow';
+import { setThisWindowId, windowStamp } from './thisWindow';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { InboxAuthor, InboxListRow, InboxMessage, InboxNotifyReach, InboxSectionId } from '@plannotator/core/inbox-types';
 import { inboxQuestionWaitsForList } from '@plannotator/core/inbox-questions';
@@ -486,7 +486,7 @@ export function useInboxNotifications(options: {
     void inboxApi
       // A tab listening to another tab's stream names it, so the server counts this tab under it (sharedEvents.ts).
       // `thread_tab`: the thread this tab shows alone (threadTab.ts), so `--open` never moves it to another thread.
-      .reportWindow({ window: windowId.current, permission: permissionRef.current, origin: window.location.origin, served_by: inboxEventsServedBy(), used: document.hasFocus(), thread_tab: threadTabNow() })
+      .reportWindow({ window: windowId.current, permission: permissionRef.current, origin: window.location.origin, served_by: inboxEventsServedBy(), used: document.hasFocus(), thread_tab: threadTabNow(), at: windowStamp() })
       .then((answer) => setReach(answer.notify_reach))
       .catch(() => {});
   }, []);

@@ -333,8 +333,8 @@ test.skipIf(!hasDom)('frames merge: a burst adds up, a late frame of an older tu
   expect(merged.steps[1]!.end).toBe(T0 + 2500);
   expect(mergeRunSteps(merged, { ...a, turn_at: T0 - 1 })).toBe(merged);
   // An answer older than a frame already taken does not reopen a step or clear its failure.
-  const ended = mergeRunSteps(merged, turn([step(2, 'B', { end: T0 + 2500, failed: true })]));
-  expect(mergeRunSteps(ended, turn([step(2, 'B')])).steps[1]).toMatchObject({ end: T0 + 2500, failed: true });
+  const ended = mergeRunSteps(merged, turn([step(2, 'B', { end: T0 + 2500, failed: true })], { heard_at: T0 + 5000 }));
+  expect(mergeRunSteps(ended, turn([step(2, 'B')], { heard_at: T0 + 4000 })).steps[1]).toMatchObject({ end: T0 + 2500, failed: true });
   const next = turn([step(1, 'D')], { turn_at: T0 + 60_000 });
   expect(mergeRunSteps(merged, next).steps.map((s) => s.label)).toEqual(['D']);
 });
@@ -450,4 +450,58 @@ test.skipIf(!hasDom)('this computer’s own launch after the window’s stream d
   expect(asked.map((a) => a.url)).toEqual([`/api/inbox/launch/${LAUNCH}/steps`]);
   // What was held may miss steps: nothing of it is drawn until the Inbox answers.
   expect(el.querySelector('[data-run-steps]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('a delayed linked snapshot for the previous reply cannot fill the new reply after its read fails', async () => {
+  linkMachines();
+  const after = (reply: string) => <RunLineAfter key={reply} reply={reply} launchId={LAUNCH} agent="claude-code" machine={MINI} />;
+  const pending = Promise.withResolvers<Response>();
+  globalThis.fetch = (() => pending.promise) as unknown as typeof fetch;
+  const el = render(after('msg_1'));
+  let reads = 0;
+  globalThis.fetch = (async () => {
+    reads++;
+    return new Response('{}', { status: 503 });
+  }) as unknown as typeof fetch;
+  act(() => root!.render(after('msg_2')));
+  await settle();
+  expect(reads).toBe(1);
+  pending.resolve(Response.json({ steps: turn([step(1, 'First turn')], { ended_at: T0 + 2000 }) }));
+  await settle();
+  expect(el.querySelector('[data-run-steps-done]')?.textContent ?? '').toBe('');
+});
+
+test.skipIf(!hasDom)('a slower first read does not replace newer detail in a linked watch snapshot', async () => {
+  linkMachines();
+  const pending = Promise.withResolvers<Response>();
+  globalThis.fetch = ((url: RequestInfo | URL) =>
+    String(url).endsWith('/steps') ? pending.promise : Promise.resolve(Response.json({ ok: true }))) as unknown as typeof fetch;
+  const el = render(<RunLine run={run} machine={MINI} canOpen={false} onChanged={() => {}} />);
+  await settle();
+  frame({ ...turn([step(1, 'Thinking', { detail: 'New sentence.' })], { heard_at: T0 + 3000 }), machine: MINI, whole: true } as InboxRunSteps);
+  expect(rows(el)).toContain('2 New sentence.');
+  pending.resolve(Response.json({ steps: turn([step(1, 'Thinking', { detail: 'Old sentence.' })]) }));
+  await settle();
+  expect(rows(el)).toContain('2 New sentence.');
+});
+
+test.skipIf(!hasDom)('the thread closed while the Inbox could not be told: the empty set is said again once the window’s stream is back', async () => {
+  const { runStepsReconnected } = await import('./data/runSteps');
+  linkMachines();
+  recordRequests(null);
+  render(<RunLine run={run} canOpen={false} machine={MINI} onChanged={() => {}} />);
+  await settle();
+  globalThis.fetch = (async () => {
+    throw new TypeError('Failed to fetch');
+  }) as unknown as typeof fetch;
+  act(() => root!.render(null));
+  await settle();
+  const asked = recordRequests(null);
+  act(() => runStepsReconnected());
+  await settle();
+  expect(watches(asked)).toEqual([[]]);
+  // Taken now: the next time the stream comes back there is nothing to say.
+  act(() => runStepsReconnected());
+  await settle();
+  expect(watches(asked)).toEqual([[]]);
 });
