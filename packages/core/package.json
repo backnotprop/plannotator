@@ -129,6 +129,7 @@
     "./inbox-skills-compose": "./inbox-skills-compose.ts",
     "./skill-references-render": "./skill-references-render.ts",
     "./inbox-pull-handoff": "./inbox-pull-handoff.ts",
+    "./inbox-ship-it": "./inbox-ship-it.ts",
     "./inbox-plan-block": "./inbox-plan-block.ts",
     "./inbox-plan-decisions": "./inbox-plan-decisions.ts",
     "./picture-it-skill": "./picture-it-skill.ts",
