@@ -32,7 +32,7 @@ test('every form an agent writes a thread link in becomes a chip in a sentence',
   }
   // The sentence's own marks stay outside the link.
   expect(markThreadRefs(forms[0]!, ORIGIN)).toEndWith('&threadref=chip), so read it first.');
-  // The agent's words are kept, to show while the thread is looked up or when it is not found.
+  // The agent’s label survives even if the list name changes.
   expect(refs(forms[2]!)[0]?.said).toBe('the berth plan');
 });
 

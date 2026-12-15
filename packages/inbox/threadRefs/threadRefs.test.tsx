@@ -75,7 +75,7 @@ function listOf(rows: InboxListRow[]): ListModel {
 const waitingRow = (name: string) => row(WAITING, { thread_name: name, section: 'waiting', questions: { open: 1, picked: 0, stopped: false, holds_up: [], prompt: 'Which window?' }, waiting_on_person: true });
 const doneRow = row(DONE, { thread_name: 'Fern nightly checks', project: { id: 'prj_01K7QQQQQQQQQQQQQQQQQQQQQQ', name: 'fern-api' }, latest_preview: 'All 212 routes answered.\nSecond line.' });
 
-/** `answers: false`: a read of a thread never answers (the thread stays looked up). */
+/** Record any reads the message starts, even for threads missing from the list. */
 async function render(body: string, client: QueryClient) {
   happy().setURL('http://localhost:4000/');
   globalThis.fetch = ((input: RequestInfo | URL) => {
@@ -121,6 +121,41 @@ test.skipIf(!hasDom)('a label survives a rename, while an id picks up the new na
 
   await act(async () => putList(client, listOf([waitingRow('Rate limiter, phase 2'), doneRow])));
   expect([...body.querySelectorAll('.ib-tref-n')].map((el) => el.textContent)).toEqual(['the plan', 'Rate limiter, phase 2']);
+});
+
+test.skipIf(!hasDom)('clicking a label or a bare URL in an ordinary message opens that thread with a way back', async () => {
+  const { useInboxLinkClicks } = await import('../app/useInboxLinkClicks');
+  const { inboxLinkHash } = await import('../links');
+  const { routeOf } = await import('../app/route');
+  const { writeRoute } = await import('../app/writeRoute');
+  function Navigation() {
+    useInboxLinkClicks((href) => {
+      const hash = inboxLinkHash(href, { origin: location.origin, addresses: [] });
+      return hash ? () => writeRoute(routeOf(hash)) : null;
+    });
+    return null;
+  }
+  const client = createInboxQueryClient();
+  putList(client, listOf([doneRow]));
+  const url = `${origin()}/#thread=${DONE}`;
+  const body = await render(`[the results](${url})\n\nAlso ${url} here.`, client);
+  const previous = window.history.state;
+  const listener = createRoot(document.createElement('div'));
+  try {
+    await act(async () => listener.render(<Navigation />));
+    const labels = body.querySelectorAll<HTMLElement>('a .ib-tref-n');
+    expect([...labels].map((label) => label.textContent)).toEqual(['the results', 'Fern nightly checks']);
+    window.history.replaceState(null, '', `#thread=${MSG}`);
+    for (const label of labels) {
+      await act(async () => label.click());
+      expect(location.hash).toBe(`#thread=${DONE}`);
+      await act(async () => window.history.back());
+      expect(location.hash).toBe(`#thread=${MSG}`);
+    }
+  } finally {
+    await act(async () => listener.unmount());
+    window.history.replaceState(previous, '', origin());
+  }
 });
 
 test.skipIf(!hasDom)('a thread link alone on its line is a card: name, project, state and the latest message’s first line', async () => {

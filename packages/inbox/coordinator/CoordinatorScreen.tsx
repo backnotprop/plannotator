@@ -274,15 +274,15 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
         {/* The file lives in the dock but keeps its owning thread’s keys, even when the chat is covered. */}
         <PaneScopeContext.Provider value={workerFocus || (covered && !fileNow && !refNow) ? { ...scope, active: false } : scope}>
           <WorkerLinks.Provider value={openWorker}>
-          {cloneElement(pane, {
-            notice, headLine, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}|coordinator|${narrow}`, speakerNames: speakers, tagSeam,
-            // A tab only needs 360px for a file. The ordinary thread split reserves 480px.
-            coordinatorChat: true, fileHost, fileStacked: narrow && pane.props.fileStacked, onPaneFocus: () => { setWorkerFocus(false); setShowSide(false); },
-            questionsExtra,
-            landing: landingAsk ? { messageId: landingAsk, questionKey: null, terms: [] } : pane.props.landing,
-            onLanded: landingAsk ? () => setAskMessage(null) : pane.props.onLanded,
-            covered: covered || pane.props.covered, parked: covered || pane.props.parked,
-          })}
+            {cloneElement(pane, {
+              notice, headLine, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}|coordinator|${narrow}`, speakerNames: speakers, tagSeam,
+              // A tab only needs 360px for a file. The ordinary thread split reserves 480px.
+              coordinatorChat: true, fileHost, fileStacked: narrow && pane.props.fileStacked, onPaneFocus: () => { setWorkerFocus(false); setShowSide(false); },
+              questionsExtra,
+              landing: landingAsk ? { messageId: landingAsk, questionKey: null, terms: [] } : pane.props.landing,
+              onLanded: landingAsk ? () => setAskMessage(null) : pane.props.onLanded,
+              covered: covered || pane.props.covered, parked: covered || pane.props.parked,
+            })}
           </WorkerLinks.Provider>
         </PaneScopeContext.Provider>
       </CoordinatorRecap>

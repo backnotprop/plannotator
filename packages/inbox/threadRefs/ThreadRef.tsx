@@ -1,9 +1,9 @@
 /**
  * A link to a thread in an agent's message, drawn as the thread it names (marked by threadRefs/text.ts): a chip in a
- * sentence, a card when the link stands on a line of its own.
+ * sentence, a card for an address alone on its line.
  *
  * - Chip, in the words: the person's own mention chip (threadRefs.css paints it exactly as inbox.css paints a sent
- *   mention: the thread mark and the tint), holding the thread's name as the list shows it now, then its state
+ *   mention: the thread mark and the tint), holding the label or current list name, then its state
  *   (threadRefs/state.ts) as a small mark with a few words. Its tooltip (ui's `Tip`) gives the state in full, the
  *   project and the computer.
  * - Card, for a link alone on its line: one compact row with the thread mark, the name and the state, then the project
@@ -169,7 +169,7 @@ export function ThreadRefCard({ target }: { target: ThreadRefTarget }) {
             </span>
           )}
         </span>
-        {/* Always there (a blank line while the thread is looked up), so the card keeps its height when it arrives. */}
+        {/* Reserve the preview line even before the list arrives so the card keeps its height. */}
         <span className="ib-tref-cl2">{where || preview ? second : ' '}</span>
       </span>
       <span className="ib-tref-cgo" aria-hidden="true">

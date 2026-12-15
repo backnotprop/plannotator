@@ -319,7 +319,7 @@ const subject = (page: Page) => page.locator('section.ib-pane h2.ib-subject');
 const linksMessage = (page: Page) => page.locator(`[data-message-id="${world.links}"]`);
 const inMessage = (name: string) => (page: Page) => linksMessage(page).getByRole('link', { name, exact: true });
 // Explicit links use their own words. The two unlabeled URLs take the list name and live state.
-const threadLink = (name: string, at = 0) => (page: Page) => linksMessage(page).getByRole('link', { name: new RegExp(`^${name}\\b`) }).nth(at);
+const threadLink = (name: string, at = 0) => (page: Page) => linksMessage(page).getByRole('link', { name: new RegExp(`^${name}(?:\\s*,|$)`) }).nth(at);
 const toT2 = {
   markdown: threadLink('link to T2'), bare: threadLink('second-thread'), autolink: threadLink('second-thread', 1),
   msg: threadLink('link to T2 message'), loopback: threadLink('127 spelling'), hash: threadLink('hash only'),
@@ -362,7 +362,11 @@ for (const view of ['desktop', 'phone'] as const) {
         await scene(browser, view, async (s) => {
           const { page, press } = s;
           await openFirstThread(page);
-          await press(kind.link(page));
+          // The message spans several screens. Wait for the link itself after the initial thread scroll.
+          const link = kind.link(page);
+          await link.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+          await expect(link).toBeInViewport();
+          await press(link);
           await expect(page).toHaveURL(kind.to(), { timeout: 5_000 });
           await expect(subject(page)).toHaveAccessibleName(kind.shows);
           await noTabOpened(s);
