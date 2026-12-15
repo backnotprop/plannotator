@@ -259,6 +259,23 @@ describe.if(hasDom)('useInboxNotifications', () => {
     });
   }
 
+  test('a linked approval notice shows the summary of the card it opens', async () => {
+    away();
+    await updateQueue([]);
+    await updateQueue([{ ...decision('m4/q1', 'checkout', 'Laptop'), command_preview: 'Pushes changes · Publish the build' }]);
+    expect(raised[0]!.body).toContain('Publish the build');
+    expect(raised[0]!.body).toMatch(/push/i);
+  });
+
+  test('outside the queue a permission notice reads the request, without raw code or a stale subject', async () => {
+    away();
+    const body = ['```', 'echo inside-the-script', 'git push origin main', '```', '', 'Purpose: Publish the build', '', ':::question', 'Codex wants to run a command', '', '- [ ] Allow once', '- [ ] Deny', ':::'].join('\n');
+    await batch([message('m1', 'old', { body, author: { ...claude, session: 'perm:ses_a' } }), question('m1', 'q1')], list([{ id: 'old', section: 'waiting' }]));
+    expect(raised[0]!.body).toContain('Publish the build');
+    expect(raised[0]!.body).toMatch(/push/i);
+    expect(raised[0]!.body).not.toContain('inside-the-script');
+  });
+
   test('only passed-up worker questions alert, alongside linked decisions, from one updating queue', async () => {
     away();
     const existing = decision('m1/q1', 'old');
