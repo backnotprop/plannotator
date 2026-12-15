@@ -164,9 +164,11 @@ function Command({ read, expanded }: { read: InboxPermissionBody; expanded: bool
     <>
       {!expanded && (
         <button type="button" className="pc-command" data-perm-command="" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <span className="pc-command-text">
+            <span className="pc-title" dir="auto">{summary}</span>
+            {effects.length > 0 && <span className="pc-effects" data-perm-unsandboxed={read.unsandboxed || undefined}>{effects.join(' · ')}</span>}
+          </span>
           <Icon name={open ? 'chevD' : 'chevR'} size={15} />
-          <span className="pc-title" dir="auto">{summary}</span>
-          {effects.length > 0 && <span className="pc-effects" data-perm-unsandboxed={read.unsandboxed || undefined}>{effects.join(' · ')}</span>}
         </button>
       )}
       {open && (

@@ -114,10 +114,11 @@
   cursor: pointer;
   border-radius: 5px;
 }
-.pn-inbox .pc-command { flex-wrap: wrap; width: 100%; text-align: left; padding: 4px 0; }
+.pn-inbox .pc-command { width: 100%; text-align: left; padding: 4px 0; }
+.pc-command-text { display: flex; flex: 1; min-width: 0; flex-wrap: wrap; align-items: center; gap: 6px; }
 .pc-command .pc-title { flex: 1 1 220px; margin: 0; overflow-wrap: anywhere; }
-.pc-command svg { color: var(--muted-foreground); }
-.pc-effects { margin-left: 21px; font-size: var(--ib-fs-13, 13px); font-weight: 500; color: var(--destructive); }
+.pc-command svg { flex: none; color: var(--muted-foreground); }
+.pc-effects { font-size: var(--ib-fs-13, 13px); font-weight: 500; color: var(--destructive); }
 .pc-command + .pc-script { margin-top: 10px; }
 .pc-script .pc-file-head { align-items: center; }
 .pc-script .pc-path { flex: 1 1 160px; white-space: pre-wrap; }
