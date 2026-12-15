@@ -411,6 +411,10 @@ test("a Codex that speaks the newer protocol, where each message names its versi
   // What Codex 0.177 asks first: an error here and it goes on without the server.
   expect((await ask(900, "server/discover", {})).error).toBeUndefined();
   expect((await ask(901, "tools/list", {})).result.tools.map((tool: { name: string }) => tool.name)).toContain("send_message");
+  // Claude Code holds its first message for an answer to this one, which only a connection that stays open could give:
+  // none is offered, and one who asks anyway is answered at once.
+  expect((await t.answer(900)).result.capabilities.tools.listChanged).toBe(false);
+  expect(await ask(903, "subscriptions/listen", { notifications: { toolsListChanged: true } })).toBeDefined();
   expect((await ask(902, "tools/call", { name: "send_message", arguments: { body: "Hello from there.", reply_to: t.first.id } })).result.isError).toBeFalsy();
   expect(t.store.threadMessageIds(t.first.id).map((id) => t.store.message(id)!.body)).toContain("Hello from there.");
 }, 20_000);
