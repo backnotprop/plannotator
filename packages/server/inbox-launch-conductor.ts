@@ -502,7 +502,7 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
   // ── A start, and what a start leaves ──
   const remoteOf = async (folder: string): Promise<string | null> => {
     try {
-      const proc = Bun.spawn(["git", "-C", folder, "remote", "get-url", "origin"], { stdout: "pipe", stderr: "ignore", env: { PATH: process.env.PATH ?? "/usr/bin:/bin" } });
+      const proc = Bun.spawn(["git", "-C", folder, "remote", "get-url", "origin"], { stdout: "pipe", stderr: "ignore", windowsHide: true, env: { PATH: process.env.PATH ?? "/usr/bin:/bin" } });
       const out = (await new Response(proc.stdout).text()).trim();
       return (await proc.exited) === 0 && out ? out : null;
     } catch {
