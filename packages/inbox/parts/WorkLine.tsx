@@ -74,15 +74,21 @@ function RollingAction({ phrase, actor, shared, shown }: { phrase: string; actor
   );
 }
 
-function History({ turn, now, actor, thread, machine }: {
+function History({ turn, now, actor: newest, thread, machine }: {
   turn: InboxRunSteps | null; now: number; actor?: Activity; thread?: string; machine: string | null;
 }) {
   const id = useId();
+  // Keep the same worker under a reader, even when a different worker takes the line.
+  const [reading, setReading] = useState<{ actor?: Activity } | null>(null);
+  const actor = reading ? reading.actor : newest;
   // Only request a worker's full steps while the popover is open.
   const subs = useThreadSubagents(actor && thread ? thread : null, machine, { rows: true, open: actor?.key ?? null, every: false });
   const steps = actor ? subs?.open?.launch_id === actor.key ? subs.open : null : turn;
   return (
-    <div className="ib-work-history">
+    <div className="ib-work-history" onScrollCapture={event => {
+      if (event.target instanceof HTMLElement && event.target.scrollTop > 1) setReading(held => held ?? { actor });
+      else setReading(null);
+    }}>
       {actor && <strong dir="auto">{actor.name}</strong>}
       {steps ? <StepList key={steps.launch_id} steps={steps} now={now} id={id} /> : actor?.words}
     </div>
