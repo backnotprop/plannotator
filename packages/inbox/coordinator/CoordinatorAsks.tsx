@@ -3,6 +3,7 @@ import { TooltipProvider, TOOLTIP_SKIP_DELAY_MS } from '@plannotator/ui/componen
 import { StepIcon } from '@plannotator/ui/components/space/icons';
 import type { InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
 import { gridStretch } from '../../shared/inbox/grid';
+import { plural } from '../format';
 import { relativeTime, relativeWords, useRelativeClock } from '../relativeTime';
 import { placeOf } from '../agents/places';
 import { HostMark, Icon } from '../icons';
@@ -134,6 +135,7 @@ export function CoordinatorAsks({ jumpToAsks, coordinator, asks, threads, links,
         </button>
         {(onlyStuck || stuck.length > 0) && (
           <button type="button" className="ib-co-btn ib-co-quiet" aria-pressed={onlyStuck} data-co-stuck-asks=""
+            aria-label={`All workers stuck, ${plural(stuck.length, 'goal')}`}
             onClick={() => { setOnlyStuck(!onlyStuck); setOpen(true); }}>
             All workers stuck <span className="ib-co-n">{stuck.length}</span>
           </button>
