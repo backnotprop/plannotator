@@ -1,4 +1,4 @@
-import type { CoordinatorLinkedProject } from '../../shared/inbox/coordinator-types';
+import type { CoordinatorLinkedProject, InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import type { InboxAgentRuntime, InboxDraft } from '@plannotator/core/inbox-types';
 
 export interface ComposeSent {
@@ -16,6 +16,7 @@ export interface ComposeSent {
   pullAsk?: 'guide' | 'custom' | 'picture_it' | null;
   /** Sent as New coordinator with its chip pressed (coordinator/coordinatorCompose.tsx): the thread is to be made one. */
   coordinator?: true;
+  madeCoordinator?: InboxCoordinator | string;
   /** With it: what its folder menu's ticks ask of the make (coordinatorCompose.tsx); absent when nothing was ticked. */
   coordinatorScope?: 'all' | 'ticked';
   /** The projects ticked on linked computers. */

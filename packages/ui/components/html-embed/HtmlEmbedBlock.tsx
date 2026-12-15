@@ -49,7 +49,7 @@ import { useTheme } from '../ThemeProvider';
 import { acquireEmbedLoad, claimEmbedLive, onEmbedLiveFreed, releaseEmbedLive, useNearViewport } from './loadGate';
 import { readArtifactAction, type ArtifactAction, type ArtifactActionResult } from '@plannotator/core/artifact-action';
 import { LINK_OFFER_MESSAGE, newLinkKey, withLinkKey } from '../html-viewer/linkGuard';
-import { answerArtifactAction, watchFocusIn, type ArtifactActionHandler } from '../html-viewer/artifactPort';
+import { answerArtifactAction, servePageFiles, watchFocusIn, type ArtifactActionHandler, type PageFiles } from '../html-viewer/artifactPort';
 import { sourceLineAttrs } from '../../utils/sourceLineAttrs';
 
 /** A host that can serve embed documents (the Inbox: POST /api/inbox/embeds). */
@@ -73,6 +73,8 @@ export interface HtmlEmbedHost {
    * answers goes back to the page (nothing: it landed). Absent: the block as before.
    */
   onArtifactAction?(action: ArtifactAction, frame: HTMLIFrameElement, block: Block): Promise<ArtifactActionResult> | ArtifactActionResult | void;
+  /** With `onArtifactAction`: the pictures of the block's message, which its page draws by name (artifactPort.ts). */
+  pageFiles?: PageFiles;
 }
 
 /** What a host that takes comments on a block's elements gives the block (`HtmlEmbedHost.annotate`). */
@@ -182,7 +184,7 @@ export function useEmbedMessages(
     onEscape: (frame: HTMLIFrameElement | null) => void;
     onReady?: () => void;
     /** The key of the load the host started, and where its actions go: the guard's one offer with it is taken. */
-    actions?: { key: string; onAction: ArtifactActionHandler };
+    actions?: { key: string; onAction: ArtifactActionHandler; files?: PageFiles };
   },
 ): void {
   const frameOfRef = useRef(frameOf);
@@ -227,7 +229,7 @@ export function useEmbedMessages(
 function attachActionPort(
   event: MessageEvent,
   frame: HTMLIFrameElement,
-  handlersRef: { current: { actions?: { key: string; onAction: ArtifactActionHandler } } },
+  handlersRef: { current: { actions?: { key: string; onAction: ArtifactActionHandler; files?: PageFiles } } },
   taken: { current: { key: string; close: () => void } | null },
 ): void {
   const port = event.ports?.[0];
@@ -246,7 +248,10 @@ function attachActionPort(
       port.close();
     },
   };
+  // The message's pictures, which the page draws by name (empty without them, so the guard lets its own go).
+  const onFile = servePageFiles(port, actions.files);
   port.onmessage = (message: MessageEvent) => {
+    if (onFile(message.data)) return;
     const action = readArtifactAction(message.data);
     const onAction = handlersRef.current.actions?.onAction;
     if (action && onAction) answerArtifactAction(port, action.id, onAction(action, frame));
@@ -265,6 +270,7 @@ function EmbedFrame({
   onLoaded,
   onReady,
   onAction,
+  files,
 }: {
   url: string;
   theme: EmbedTheme;
@@ -276,6 +282,7 @@ function EmbedFrame({
   onLoaded?: () => void;
   onReady?: () => void;
   onAction?: ArtifactActionHandler;
+  files?: PageFiles;
 }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const loaded = useRef(false);
@@ -286,7 +293,7 @@ function EmbedFrame({
   const [src] = useState(() => (key ? withLinkKey(url, key, window.location.href) : url) + embedFragment(theme, mode));
   const handlers = useRef({ onLoaded });
   handlers.current = { onLoaded };
-  useEmbedMessages(() => ref.current, { onHeight, onEscape, onReady, actions: key && onAction ? { key, onAction } : undefined });
+  useEmbedMessages(() => ref.current, { onHeight, onEscape, onReady, actions: key && onAction ? { key, onAction, files } : undefined });
 
   useEffect(() => {
     if (loaded.current) ref.current?.contentWindow?.postMessage(embedThemeMessage(theme), '*');
@@ -601,6 +608,7 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
                   onUnanchored={setMissing}
                   allowImages={annotate.allowImages !== false}
                   onArtifactAction={onAction}
+                  pageFiles={onAction ? host.pageFiles : undefined}
                 />
               </Suspense>
             ) : live ? (
@@ -616,6 +624,7 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
                 onLoaded={loaded}
                 onReady={ready}
                 onAction={onAction}
+                files={host.pageFiles}
               />
             ) : (
               <div aria-hidden="true" style={{ height: height ?? EMBED_FIRST_HEIGHT }} />
@@ -723,7 +732,7 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
         >
           <div className="flex h-9 shrink-0 items-center border-b border-border pl-4 pr-12 text-xs font-medium text-foreground">{title}</div>
           <div className="min-h-0 flex-1">
-            <EmbedFrame key={actsKey} url={url} theme={theme} mode="full" title={title} onEscape={() => setFull(false)} onAction={onAction} />
+            <EmbedFrame key={actsKey} url={url} theme={theme} mode="full" title={title} onEscape={() => setFull(false)} onAction={onAction} files={host.pageFiles} />
           </div>
         </PopoutDialog>
       )}

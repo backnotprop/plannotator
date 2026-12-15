@@ -203,11 +203,15 @@ async function write(path: string, body: Record<string, unknown>): Promise<Inbox
   const before = reads;
   const answer = await post<{ coordinator: InboxCoordinator }>(inboxUrl(path, undefined, machine), body);
   const coordinator = machine ? { ...answer.coordinator, machine } : answer.coordinator;
-  const next = all.some((c) => c.id === coordinator.id) ? all.map((c) => (c.id === coordinator.id ? coordinator : c)) : [...all, coordinator];
-  publish(true, next);
+  created(coordinator);
   // Another device's change may have been read before this answer came: ask its owner again what it keeps now.
   if (reads !== before && switchOn) void readCoordinators();
   return coordinator;
+}
+
+function created(coordinator: InboxCoordinator) {
+  const next = all.some((c) => c.id === coordinator.id) ? all.map((c) => (c.id === coordinator.id ? coordinator : c)) : [...all, coordinator];
+  publish(true, next);
 }
 
 /** Who a coordinator goes to: an agent running now, or a new one; `cancel`: the start under way. */
@@ -215,6 +219,16 @@ export type CoordinatorSwitchTo = { session: string } | { launch: { agent: strin
 
 /** The person's writes. Each throws the route's `InboxApiError` on a refusal. */
 export const coordinatorWrites = {
+  created,
+  welcome: (id: string, before: import('./welcomeValue').WelcomeValue, next: import('./welcomeValue').WelcomeValue, finish: boolean) =>
+    write(`/coordinators/${id}/settings`, {
+      settings: {
+        ...(next.workers !== before.workers ? { workers: next.workers ?? null } : {}),
+        ...(next.cloud !== before.cloud ? { cloud: next.cloud ?? null } : {}),
+      },
+      ...(next.instructions !== before.instructions ? { instructions: next.instructions || null } : {}),
+      ...(finish ? { welcome: 'done' } : {}),
+    }),
   make: (threadId: string, scope?: 'all' | 'ticked', linked?: readonly CoordinatorLinkedProject[]) => write('/coordinators', { thread_id: threadId, ...(scope ? { looks_after: scope } : {}), ...(linked?.length ? { linked } : {}) }),
   end: (id: string) => write(`/coordinators/${id}/end`, {}),
   instructions: (id: string, text: string | null) => write(`/coordinators/${id}/instructions`, { instructions: text }),
