@@ -30,7 +30,7 @@ import { Icon } from '../icons';
 import { ArtifactDiagramFace } from './ArtifactDiagramFace';
 import { useGridSize } from './ArtifactSize';
 import { artifactImageUrl } from '../images';
-import { ArtifactVideo, GuideFace, PageFrame, previewOf, typeMark, typedIcon } from './ArtifactsView';
+import { ArtifactPoster, ArtifactVideo, GuideFace, PageFrame, previewOf, typeMark, typedIcon } from './ArtifactsView';
 import type { GuideArtifact } from '../artifacts';
 
 /** Text previews are read up to this size; a larger file keeps its card. */
@@ -212,8 +212,8 @@ export function WallFace({ row, guide, pages }: { row: InboxArtifactRow; guide: 
     return (
       <span className="ib-wf-fit" data-face={kind}>
         {kind === 'image' ? (
-          <img src={artifactImageUrl(source.imageUrl(attachment, version), attachment.width, size)} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} />
-        ) : (
+          <img src={artifactImageUrl(source.imageUrl(attachment, version), attachment.width, size, attachment.id)} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} />
+        ) : size === 'mini' ? <ArtifactPoster attachment={attachment} /> : (
           <ArtifactVideo src={source.videoUrl(attachment, version)} onError={() => setFailed(true)} />
         )}
         {kind === 'video' && (

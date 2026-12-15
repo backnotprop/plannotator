@@ -462,11 +462,13 @@ test('a long grid keeps the last card reachable by key, link and Back without mo
   const body = page.locator('.ib-artbody');
   await body.evaluate(el => { el.scrollTop = el.scrollHeight * 0.45; });
   const middle = body.locator('[aria-posinset]');
-  const visible = await middle.evaluateAll(cards => {
+  const inView = () => middle.evaluateAll(cards => {
     const top = document.querySelector('.ib-artbody')!.getBoundingClientRect().top;
     return cards.find(card => card.getBoundingClientRect().top >= top)?.closest('li')?.getAttribute('aria-posinset');
   });
-  expect(visible).toBeTruthy();
+  // Scroll updates are asynchronous. Wait for the new window before choosing its anchor.
+  await expect.poll(inView).toBeTruthy();
+  const visible = await inView();
   const anchor = body.locator(`[aria-posinset="${visible}"]`);
   await size('large').click();
   await expect(anchor).toBeInViewport();

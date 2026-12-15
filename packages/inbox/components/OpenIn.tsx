@@ -1,5 +1,5 @@
 import { inboxUrl } from '../inboxUrl';
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type HTMLAttributes, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode, type Ref } from 'react';
+import { createContext, useContext, Fragment, useCallback, useEffect, useMemo, useRef, useState, type HTMLAttributes, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode, type Ref } from 'react';
 import { readInboxAttachmentKind, type InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { ContextMenu } from '@base-ui/react/context-menu';
 import { AppIcon } from '@plannotator/ui/components/icons/AppIcon';
@@ -822,6 +822,59 @@ const TILE_CONTEXT_POPUP =
 const TILE_CONTROL = '[data-attachment-id], [data-artifact-tile], [data-gallery-image]';
 const NO_SLOT = { order: [], fallback: () => null };
 
+type GridMenu = { target: string | null; popup: ReturnType<typeof useContextMenuTrigger>['popup'] };
+const GridMenuContext = createContext<GridMenu | null>(null);
+
+/** One right-click target for the grid. Keep the last target through closing for final focus. */
+export function ArtifactMenus({ children }: { children: ReactElement }) {
+  const root = useRef<HTMLDivElement>(null);
+  const [target, setTarget] = useState<string | null>(null);
+  const button = (id: string) => root.current?.querySelector<HTMLElement>(`[data-grid-file="${CSS.escape(id)}"] [data-artifact-tile]`) ?? null;
+  const context = useContextMenuTrigger({
+    itemOf: node => node instanceof Element && root.current?.contains(node) ? node.closest<HTMLElement>('[data-grid-file]') : null,
+    idOf: node => node.dataset.gridFile!,
+    buttonFor: button,
+    has: id => !!button(id),
+    slotOf: () => NO_SLOT,
+    stateOf: () => '',
+    disabled: false,
+    onTarget: id => { if (id) setTarget(id); },
+  });
+  // The grid uses its existing keys. Only the platform's contextmenu opens this menu.
+  const { onKeyDown: _key, ...trigger } = context.trigger;
+  return (
+    <GridMenuContext.Provider value={{ target, popup: context.popup }}>
+      <ContextMenu.Root {...context.root}>
+        <ContextMenu.Trigger ref={root} render={children} {...trigger} />
+      </ContextMenu.Root>
+    </GridMenuContext.Provider>
+  );
+}
+
+/** A card keeps its native controls until the first press. The menu is a sibling of
+ * the preview, so activating it never replaces the picture, video or focused tile. */
+export function ArtifactMenu(props: Omit<Parameters<typeof TileMenu>[0], 'render' | 'grid' | 'fileTile'>) {
+  const grid = useContext(GridMenuContext);
+  const [used, setUsed] = useState(false);
+  const active = grid?.target === props.attachment.id;
+  if (!used && !active) {
+    if (props.surface !== 'apps') return null;
+    return (
+      <button type="button" className="ib-att-more" aria-label={`More: ${props.attachment.name}`}
+        aria-haspopup="menu" aria-expanded={false} tabIndex={0} data-open-in-more={props.attachment.id}
+        onClick={() => setUsed(true)}
+        onKeyDown={event => {
+          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+          event.preventDefault();
+          setUsed(true);
+        }}>
+        <Icon name="dots" size={16} />
+      </button>
+    );
+  }
+  return <TileMenu {...props} grid={{ open: used, popup: active ? grid!.popup : null }} render={(more, status) => <>{more}{status}</>} />;
+}
+
 /**
  * A file's menu on a tile and on an Artifacts card (the owner, 2026-11-08: "a
  * simpler, faster way to download attachments ... the context menu should
@@ -854,7 +907,7 @@ export function TileMenu({
   attachment,
   surface,
   fileTile = false,
-  deferMenu = false,
+  grid,
   onOpenAs,
   pin: pinOf,
   render,
@@ -863,8 +916,7 @@ export function TileMenu({
   surface?: OpenInSurface;
   /** A message's file tile (AttachmentTiles): the ⋯ on every surface, Add to your reply and Download first. */
   fileTile?: boolean;
-  /** A grid may display dozens of these at once. Keep the plain trigger until first use. */
-  deferMenu?: boolean;
+  grid?: { open: boolean; popup: GridMenu['popup'] | null };
   onOpenAs?: (view: 'full' | 'side') => void;
   /** The file's pin (its thread and artifact key); absent (the tour): none. */
   pin?: { threadId: string; key: string };
@@ -880,8 +932,7 @@ export function TileMenu({
   // Over the tailnet or on a phone the tile's menu has a new tab and Copy path (a ⋯ only on a message's file tile).
   const { menu, status, launch, copyPath, flash } = useOpenIn(attachment, version, apps || (surface === 'tab' && source.writes), surface === 'tab');
   const arm = useMessageArm();
-  const [open, setOpen] = useState(false);
-  const [used, setUsed] = useState(false);
+  const [open, setOpen] = useState(grid?.open ?? false);
   // A source that writes nothing (the tour): no Download, as the viewer's.
   const download = source.writes ? source.downloadUrl(attachment, version) : null;
   // Nothing leaves the window in the tour: no Copy image either.
@@ -938,13 +989,7 @@ export function TileMenu({
         // Explicit, as the armed trigger's: Safari's Tab skips a button without one (by default).
         tabIndex={0}
         data-open-in-more={attachment.id}
-        onKeyDown={deferMenu ? event => {
-          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-          event.preventDefault();
-          event.currentTarget.click();
-        } : undefined}
         onClick={() => {
-          setUsed(true);
           openMenu(true);
           arm.arm();
         }}
@@ -952,7 +997,7 @@ export function TileMenu({
         <Icon name="dots" size={16} />
       </button>
     ) : null;
-  const more = !arm.armed || (deferMenu && !used)
+  const more = !arm.armed
     ? plain
     : dots && !empty ? (
       <DropdownMenu open={open} onOpenChange={openMenu}>
@@ -966,16 +1011,20 @@ export function TileMenu({
         </DropdownMenuContent>
       </DropdownMenu>
     ) : null;
+  const popup = (
+    <ContextMenu.Portal>
+      <ContextMenu.Positioner className="isolate z-50 outline-none">
+        <ContextMenu.Popup className={TILE_CONTEXT_POPUP} aria-label={attachment.name} data-open-in-menu={attachment.id} data-tile-context="" {...(grid?.popup ?? context.popup)}>
+          {items}
+        </ContextMenu.Popup>
+      </ContextMenu.Positioner>
+    </ContextMenu.Portal>
+  );
+  if (grid) return <>{render(more, <Status status={status} />)}{grid.popup && popup}</>;
   return (
     <ContextMenu.Root {...context.root}>
       <ContextMenu.Trigger ref={trigger} render={render(more, <Status status={status} />)} {...triggerProps} />
-      <ContextMenu.Portal>
-        <ContextMenu.Positioner className="isolate z-50 outline-none">
-          <ContextMenu.Popup className={TILE_CONTEXT_POPUP} aria-label={attachment.name} data-open-in-menu={attachment.id} data-tile-context="" {...context.popup}>
-            {items}
-          </ContextMenu.Popup>
-        </ContextMenu.Positioner>
-      </ContextMenu.Portal>
+      {popup}
     </ContextMenu.Root>
   );
 }

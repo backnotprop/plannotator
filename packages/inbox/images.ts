@@ -19,7 +19,7 @@
 import { isInboxCloudAuthor } from '@plannotator/core/inbox-cloud';
 import { inboxInlineMediaKind } from '@plannotator/core/inbox-inline-media';
 import { isInboxAssistantRelay, type InboxMessage } from '@plannotator/core/inbox-types';
-import { inboxUrl, machineOf } from './inboxUrl';
+import { inboxUrl, linkedMachineFacts, machineOf, selfMachineId } from './inboxUrl';
 import { commentPictureUrl } from './commentPictureFiles';
 import type { ImageSrcResolver } from '@plannotator/ui/configure';
 import type { ImageResolution } from '@plannotator/ui/components/ImageResolverContext';
@@ -160,11 +160,18 @@ export const GALLERY_IMAGE_WIDTH = 800;
 export const WIDE_GALLERY_IMAGE_WIDTH = 1600;
 export const TILE_IMAGE_WIDTH = 128;
 
+/** Older hosts ignore unknown widths, which would return the entire image. */
+export function servesArtifactPreviews(id: string): boolean {
+  const machine = machineOf(id);
+  return !machine || machine === selfMachineId() || !!linkedMachineFacts(machine)?.marks.includes('artifact-previews');
+}
+
 /** Match the CSS card size and screen density without requesting the original screenshot. */
-export function artifactImageUrl(url: string, width: number | undefined, size: 'mini' | 'standard' | 'large'): string {
+export function artifactImageUrl(url: string, width: number | undefined, size: 'mini' | 'standard' | 'large', id: string): string {
   const dense = typeof window !== 'undefined' && window.devicePixelRatio > 1;
   const pixels = size === 'mini' ? (dense ? 320 : 128) : size === 'standard' ? (dense ? 800 : 320) : (dense ? 1600 : 800);
-  return drawnImageUrl(url, width, pixels);
+  const limit = pixels === 320 && !servesArtifactPreviews(id) ? (size === 'mini' ? 128 : 800) : pixels;
+  return drawnImageUrl(url, width, limit);
 }
 
 /**

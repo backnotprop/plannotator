@@ -36,7 +36,7 @@ import { openHtmlArtifact } from '../htmlArtifactOpen';
 // What an html block's tile opens, drawn by its thread (Thread.tsx reads it from here).
 export { HtmlArtifactOpen } from './HtmlArtifactOpen';
 import { readableVersion } from '../attachments';
-import { artifactImageUrl } from '../images';
+import { artifactImageUrl, servesArtifactPreviews } from '../images';
 import { TooltipArmed } from '@plannotator/ui/components/Tooltip';
 import { useGridSize } from './ArtifactSize';
 import { ArtifactGrid, type ArtifactGridHandle } from './ArtifactGrid';
@@ -47,7 +47,7 @@ import { ArtifactDiagramFace } from './ArtifactDiagramFace';
 import { opensInWindow, sizeLine } from './AttachmentTiles';
 import { FileName } from './FileName';
 import { ReuseButton } from '../reuse';
-import { TileMenu, type OpenInSurface } from './OpenIn';
+import { ArtifactMenus, ArtifactMenu, type OpenInSurface } from './OpenIn';
 import { Tip } from './Tip';
 import { gridStep, isGridKey, type GridKey } from '../gridMove';
 import { inboxArtifactsShortcuts } from '../shortcuts/grid.shortcuts';
@@ -116,6 +116,22 @@ export function artifactLabel(artifact: Artifact, comments: number): string {
     .join(', ');
 }
 
+/** Mini never mounts a video. The image route can only return a still, even
+ * if the linked host has not upgraded. The play mark and length stay visible. */
+export function ArtifactPoster({ attachment }: { attachment: InboxAttachmentState }) {
+  const source = useInboxFileSource();
+  const [failed, setFailed] = useState(false);
+  if (failed) return null;
+  const image = source.imageUrl(attachment, readableVersion(attachment));
+  const url = source.posterUrl?.(attachment) ?? (servesArtifactPreviews(attachment.id) && /\/attachments\/[^/]+\/image(?:\?|$)/.test(image)
+    ? image + (image.includes('?') ? '&' : '?') + 'poster=1&w=128' : null);
+  return url ? <img src={url} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} /> : null;
+}
+
+// Even a metadata request can fetch a whole movie. Two automatic first frames
+// per scroller match the old three-column view. Other films preview on intent.
+const automaticFrames = new WeakMap<Element, Set<HTMLVideoElement>>();
+
 /** Cards are windowed. Video metadata can still cost the whole file: only attach
  * a source once the preview is visible and the person has stopped scrolling. */
 export function ArtifactVideo({ src, onError }: { src: string; onError: () => void }) {
@@ -123,32 +139,43 @@ export function ArtifactVideo({ src, onError }: { src: string; onError: () => vo
   const [load, setLoad] = useState(false);
   useEffect(() => {
     const el = ref.current;
-    if (!el || load) return;
-    if (typeof IntersectionObserver === 'undefined') {
-      setLoad(true);
-      return;
-    }
+    if (!el) return;
+    const tile = el.closest<HTMLElement>('.ib-art-tile, .ib-wall-tile');
+    const view = el.closest('.ib-artbody, .ib-wall') ?? document.documentElement;
+    const slots = automaticFrames.get(view) ?? new Set<HTMLVideoElement>();
+    automaticFrames.set(view, slots);
     let timer: ReturnType<typeof setTimeout>;
-    const view = el.closest('.ib-artbody, .ib-wall');
+    let visible = false;
     const wait = () => {
       clearTimeout(timer);
-      timer = setTimeout(() => setLoad(true), 160);
+      if (!visible) return;
+      timer = setTimeout(() => {
+        const intent = tile?.matches(':hover, :focus');
+        if (!intent && slots.size >= 2) return;
+        if (!intent) slots.add(el);
+        setLoad(true);
+      }, 160);
     };
-    const observer = new IntersectionObserver(([entry]) => {
-      clearTimeout(timer);
-      view?.removeEventListener('scroll', wait);
-      if (entry?.isIntersecting) {
-        view?.addEventListener('scroll', wait, { passive: true });
-        wait();
-      }
+    const observer = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(([entry]) => {
+      visible = !!entry?.isIntersecting;
+      view.removeEventListener('scroll', wait);
+      if (visible) view.addEventListener('scroll', wait, { passive: true });
+      else slots.delete(el);
+      wait();
     });
-    observer.observe(el);
+    if (observer) observer.observe(el);
+    else setLoad(true);
+    tile?.addEventListener('pointerenter', wait);
+    tile?.addEventListener('focus', wait);
     return () => {
-      observer.disconnect();
+      slots.delete(el);
+      observer?.disconnect();
       clearTimeout(timer);
-      view?.removeEventListener('scroll', wait);
+      view.removeEventListener('scroll', wait);
+      tile?.removeEventListener('pointerenter', wait);
+      tile?.removeEventListener('focus', wait);
     };
-  }, [load]);
+  }, []);
   return <video ref={ref} src={load ? src + '#t=0.001' : undefined} preload="metadata" muted playsInline tabIndex={-1} aria-hidden="true" onError={onError} />;
 }
 
@@ -268,14 +295,14 @@ function FileFace({ artifact }: { artifact: FileArtifact }) {
   if (kind === 'image') {
     return (
       <span className="ib-art-prev ib-art-f-img" data-face="image">
-        {!failed ? <img src={artifactImageUrl(source.imageUrl(attachment, version), attachment.width, size)} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} /> : typed}
+        {!failed ? <img src={artifactImageUrl(source.imageUrl(attachment, version), attachment.width, size, attachment.id)} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} /> : typed}
       </span>
     );
   }
   if (kind === 'video') {
     return (
       <span className="ib-art-prev ib-art-f-img" data-face="video">
-        {!failed ? (
+        {size === 'mini' ? <ArtifactPoster attachment={attachment} /> : !failed ? (
           <ArtifactVideo src={source.videoUrl(attachment, version)} onError={() => setFailed(true)} />
         ) : (
           typed
@@ -418,7 +445,7 @@ const Tile = memo(function Tile({
           </span>
         )}
       </span>
-      <span className="ib-art-cap" onPointerEnter={() => setShowTips(true)}>
+      <span className="ib-art-cap" onPointerEnter={artifact.type === 'file' ? undefined : () => setShowTips(true)}>
         <TooltipArmed.Provider value={showTips}>
           {artifact.type === 'file' ? (
             <FileName name={name} className="ib-art-nm" />
@@ -501,22 +528,20 @@ const Tile = memo(function Tile({
     );
   }
   return (
-    <TileMenu
-      deferMenu
-      attachment={artifact.attachment}
-      surface={openIn}
-      onOpenAs={onOpenAs && !downloads ? (view) => onOpenAs(artifact, view) : undefined}
-      pin={threadId ? { threadId, key } : undefined}
-      render={(more, status) => (
-        <div className={`ib-art-w${more ? ' ib-art-w-more' : ''}`}>
-          {tile}
-          {threadId && <ArtifactPinButton threadId={threadId} artifactKey={key} name={name} surface="card" />}
-          <ReuseButton file={artifact.attachment} surface="card" />
-          {more}
-          {status}
-        </div>
-      )}
-    />
+    <div className={`ib-art-w${openIn === 'apps' ? ' ib-art-w-more' : ''}`} data-grid-file={artifact.attachment.id}
+      onPointerMove={() => setShowTips(true)}>
+      {tile}
+      <TooltipArmed.Provider value={showTips}>
+        {threadId && <ArtifactPinButton threadId={threadId} artifactKey={key} name={name} surface="card" />}
+        <ReuseButton file={artifact.attachment} surface="card" />
+      </TooltipArmed.Provider>
+      <ArtifactMenu
+        attachment={artifact.attachment}
+        surface={openIn}
+        onOpenAs={onOpenAs && !downloads ? (view) => onOpenAs(artifact, view) : undefined}
+        pin={threadId ? { threadId, key } : undefined}
+      />
+    </div>
   );
 });
 
@@ -636,6 +661,7 @@ export const ArtifactsView = forwardRef<HTMLHeadingElement, ArtifactsViewProps>(
       label={plural(items.length, pins ? 'pinned artifact' : 'artifact')} current={openId === null ? -1 : items.findIndex(isCurrent)} />
   );
   return (
+    <ArtifactMenus>
     <section ref={section} className="ib-art" aria-labelledby="ib-art-h" data-artifacts-view="">
       {/* For a screen reader and for focus: the view's switch is what the eye reads. */}
       <h2 id="ib-art-h" ref={headingRef} className="ib-sr" tabIndex={-1}>
@@ -676,5 +702,6 @@ export const ArtifactsView = forwardRef<HTMLHeadingElement, ArtifactsViewProps>(
         </>
       )}
     </section>
+    </ArtifactMenus>
   );
 });
