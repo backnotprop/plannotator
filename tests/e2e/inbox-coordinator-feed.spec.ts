@@ -214,8 +214,8 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   const pane = chatPane;
   // Its agent is listed once, under Coordinators, not again under Agents.
   await expect(page.locator('[data-agents-section]').getByText('Release desk')).toHaveCount(0);
-  // Its own open question counts on its sidebar row, as a thread's does in the list.
-  await expect(page.locator('[data-coordinator-nav] .ib-co-navn')).toBeVisible();
+  // Its sidebar entry carries no count no other thread has (the owner, 2026-12-14).
+  await expect(page.locator('[data-coordinator-nav] .ib-n')).toHaveCount(0);
   // The header offers nothing to fold.
   await expect(pane.locator('[data-expand-all]')).toHaveCount(0);
   const shape = await feedShape(pane);
