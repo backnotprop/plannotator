@@ -10199,6 +10199,12 @@ export class InboxStore {
     return out;
   }
 
+  /** The thread `session` last wrote in, or null: one look-up, for what asks often (inbox-subagents.ts). */
+  lastThreadOf(session: string): string | null {
+    const message = this.messages.get(this.latestAgentIds.get(session) ?? "");
+    return message?.author.kind === "agent" && message.author.session === session ? message.thread_id : null;
+  }
+
   /** The thread each agent session last wrote in (any project): compose's "Last: <subject>". */
   lastThreadsBySession(): Map<string, { id: string; subject: string | null; at: string; project_id: string }> {
     const out = new Map<string, { id: string; subject: string | null; at: string; project_id: string }>();

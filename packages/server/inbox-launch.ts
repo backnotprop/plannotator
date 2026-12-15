@@ -112,6 +112,7 @@ import { claudeWithBoat, createClaudeBoatLaunchHost } from "./inbox-launch-claud
 import { createPiLaunchHost } from "./inbox-launch-pi";
 import { createOhMyPiLaunchHost } from "./inbox-launch-omp";
 import { BoatNotLinked, type LaunchBoat } from "./inbox-launch-boat";
+import { createConductorLaunchHost, type ConductorHostOptions } from "./inbox-launch-conductor";
 import { createCodexLaunchHost } from "./inbox-launch-codex";
 import { createOpenCodeLaunchHost } from "./inbox-launch-opencode";
 import { createVibeLaunchHost } from "./inbox-launch-vibe";
@@ -418,6 +419,8 @@ export function createInboxLaunch(options: {
    * start that takes longer, never one that failed.
    */
   boatSeating?: (launchId: string) => number | "seating" | null;
+  /** Agents in Conductor's cloud, with the person's linked Conductor account (inbox-launch-conductor.ts). Absent: none. */
+  conductor?: ConductorHostOptions;
   /** More agents beside Claude Code, made with the engine's context (a test's fake host). Each is held by its own `agent`. */
   hosts?: (context: LaunchHostContext) => LaunchHost[];
   /**
@@ -768,6 +771,7 @@ export function createInboxLaunch(options: {
     createVibeLaunchHost(context),
     createAntigravityLaunchHost({ ...context, ...(options.sessionTitle ? { sessionTitle: options.sessionTitle } : {}) }),
     createMuseLaunchHost(context),
+    ...(options.conductor ? [createConductorLaunchHost(context, options.conductor)] : []),
   ];
   /**
    * Start in T3 Code (Settings → Agents' "Start new agents in" T3 Code): it runs a launch that asked for T3 Code, as a
@@ -1716,9 +1720,9 @@ export function createInboxLaunch(options: {
       // Rex not here, or it said no: it started in the background, and the line says why.
       const rex = !wantsRex ? undefined : away === "refused" ? { refused: true as const } : away ? { unavailable: true as const, ...(away === "server" || away === "shared" ? { why: away } : {}) } : viaRex?.ok && viaRex.line ? rexRecord(viaRex.line, viaRex.pane) : undefined;
       // Deleted while it started: the session it made goes too (one in Rex is Rex's: left), and the thread stays as the person left it.
-      // On boat also when its whole thread went: no one could reach its machine any more.
+      // In the cloud also when its whole thread went: no one could reach its machine or workspace any more.
       const left = store.message(root.id);
-      if (left?.launch?.deleted_at || (launch.boat && !left)) {
+      if (left?.launch?.deleted_at || ((launch.boat || used.threadsGone) && !left)) {
         if (result.ok && viaRex === null) {
           const stop = await used.stop(result.ref);
           // A resumed session is the person's own (`adopted_session`): only the Inbox's process for it stops.
@@ -3680,7 +3684,7 @@ ${result.text}`);
     },
 
     /** Runs `agent`'s own usage read (its host's `usageRun`); null for no such host, one not offered, or one with no usage read. */
-    usageRunFor(agent: string, hardLimitMs: number): Promise<AgentRunResult | null> | null {
+    usageRunFor(agent: string, hardLimitMs: number): Promise<AgentRunResult | "old" | null> | null {
       return offeredHost(agent)?.usageRun?.(hardLimitMs) ?? null;
     },
 
@@ -3709,11 +3713,13 @@ ${result.text}`);
      * back and it goes.
      */
     async threadsGone(): Promise<void> {
-      if (!context.boat) return;
       const root = join(store.dir, "launch");
+      const standing = () => new Set(store.launchedRoots().flatMap(({ launch }) => (launch!.deleted_at ? [] : [launch!.id])));
+      for (const host of ownHosts) for (const id of (await host.threadsGone?.(standing())) ?? []) rmSync(launchDir(id), { recursive: true, force: true });
+      if (!context.boat) return;
       const ids = existsSync(root) ? readdirSync(root).filter((id) => existsSync(join(launchDir(id), "boat.json"))) : [];
       if (ids.length === 0) return;
-      const kept = new Set(store.launchedRoots().flatMap(({ launch }) => (launch!.deleted_at ? [] : [launch!.id])));
+      const kept = standing();
       for (const id of ids) if (kept.has(id)) context.boat.catchUp(id);
       await Promise.all(ids.filter((id) => !kept.has(id)).map((id) => removeLaunchDir(id)));
       if (!goneAgain) goneTries = 0;

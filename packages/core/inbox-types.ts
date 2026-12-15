@@ -53,6 +53,7 @@ export * from "./inbox-qwen";
 export * from "./inbox-muse";
 export * from "./inbox-vibe";
 export * from "./inbox-t3";
+export * from "./inbox-conductor";
 export * from "./inbox-antigravity";
 // The Board's cards (approval "inbox-board"), the same way.
 export * from "./inbox-cards";
@@ -342,6 +343,11 @@ export type InboxAuthor =
        */
       machine?: string;
       machine_name?: string;
+      /**
+       * The subagent of that session that wrote it (experimental switch `subagents`, inbox-subagents.md): `session` stays
+       * the one that owns the thread and gets the reply.
+       */
+      subagent?: { id: string; name: string };
     };
 
 /**
@@ -564,6 +570,7 @@ export const INBOX_HOST_NAMES: Readonly<Record<string, string>> = {
   openclaw: "OpenClaw",
   hermes: "Hermes Agent",
   orca: "Orca",
+  conductor: "Conductor",
   cloud: "Cloud agent",
   "cloud-claude": "Claude Code routine",
   "cloud-grok": "Grok Bot",
@@ -1577,7 +1584,8 @@ export type InboxLaunchAgent =
   | "opencode"
   | "mistral-vibe"
   | "antigravity"
-  | "muse";
+  | "muse"
+  | "conductor";
 
 /** One Codex usage limit (`account/rateLimits/read`): how much of it is used, its length, and when it resets. */
 export interface InboxCodexLimit {
@@ -1599,6 +1607,19 @@ export type InboxCodexAccount =
   | { state: "missing" }
   | { state: "unknown" };
 
+/** A monthly spend limit, in dollars, that an OpenCode Console workspace sets (Zen's models are paid as used). Words: `inbox-opencode-budget.ts`. */
+export interface InboxOpenCodeBudget {
+  /** Everyone in the workspace spends against it; else it is this person's own. */
+  shared: boolean;
+  /** What it counts, when not everything: vendors or models by name, or a price. */
+  covers: string | null;
+  /** It limits each model by itself: `spent` is the most on one. */
+  per_model: boolean;
+  limit: number;
+  spent: number;
+  resets_at: string | null;
+}
+
 /** One window of OpenCode Go's allowance: `5h` (Go's rolling window), `week` or `month`. */
 export interface InboxOpenCodeLimit {
   window: "5h" | "week" | "month";
@@ -1615,10 +1636,46 @@ export interface InboxOpenCodeLimit {
  * OpenCode 2 found, or not readable now. `read_at` is when OpenCode answered. Never a workspace id, name or key.
  */
 export type InboxOpenCodeUsage =
-  | { state: "signed_in"; go: boolean; limits: InboxOpenCodeLimit[]; read_at: string }
+  | { state: "signed_in"; go: boolean; limits: InboxOpenCodeLimit[]; budgets: InboxOpenCodeBudget[]; read_at: string }
   | { state: "signed_out" }
   | { state: "missing" }
   | { state: "unknown" };
+
+/** What a Pi session's model runs on: Pi's provider id, its name, and whether Pi is signed in to it (else a key). Words: `inbox-pi-plan.ts`. */
+export interface InboxRunsOn {
+  provider: string;
+  name: string;
+  signed_in: boolean;
+}
+
+/** `GET /api/inbox/accounts/<machine>/opencode`: a linked machine's, or why there is none (as `InboxMachineAccountsRead`). */
+export type InboxMachineOpenCodeUsage = InboxOpenCodeUsage | { state: "offline" } | { state: "needs_update" } | { state: "unreachable" };
+
+/** One limit of an Antigravity model group: a percentage used, or, where Antigravity counts instead, how many are `left`. */
+export interface InboxAntigravityLimit {
+  window: "5h" | "week" | "other";
+  /** Antigravity's own name for it. */
+  name: string | null;
+  used_percent: number | null;
+  left: number | null;
+  /** ISO time, or null: none reported, or its window has not started. */
+  resets_at: string | null;
+}
+
+/** The models that share limits, by Antigravity's own name ("Gemini models", "Claude and GPT models"). */
+export interface InboxAntigravityGroup {
+  name: string;
+  limits: InboxAntigravityLimit[];
+}
+
+/**
+ * Antigravity's plan usage (`GET /api/inbox/accounts/antigravity`), from its own `agy usage`. `read` with no groups: the
+ * plan reports no limits. `old`: an `agy` from before that command. `signed_out`: no Google sign-in (an API key too).
+ */
+export type InboxAntigravityUsage = { state: "read"; groups: InboxAntigravityGroup[] } | { state: "signed_out" } | { state: "old" } | { state: "missing" } | { state: "unknown" };
+
+/** `GET /api/inbox/accounts/<machine>/antigravity`: a linked machine's, or why there is none (as `InboxMachineAccountsRead`). */
+export type InboxMachineAntigravityUsage = InboxAntigravityUsage | { state: "offline" } | { state: "needs_update" } | { state: "unreachable" };
 
 /** Why a launch did not start (`InboxLaunchRecord.error`): `untrusted` folder, the CLI `missing`, or anything else. */
 export interface InboxLaunchError {
@@ -4501,7 +4558,7 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * and Ask AI's session routes under `ask/ai/`), and its stream says `ask` when one changes (server inbox-machine-ask.ts).
  * A window offers Side on a linked machine's thread only with it.
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";
@@ -4737,6 +4794,8 @@ export interface InboxAgent {
   model?: string;
   effort?: string;
   context?: number;
+  /** Pi: what its model runs on, as its latest poll said (live only). Absent: not said. Additive. */
+  runs_on?: InboxRunsOn;
   /** Where it lives (`InboxAgentPlace`): a Rex pane Rex confirmed for this read. Absent when none. Additive. */
   place?: InboxAgentPlace;
   /** What it runs in now (`InboxRunsIn`). Conductor in every list for its badge, other places on linked and coordinator reads. Absent: not known, or not running. Additive. */

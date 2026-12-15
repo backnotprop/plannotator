@@ -757,7 +757,16 @@ test('a linked file fits the same resizable tab in both directions', async ({ br
     const name = `Preview from ${owner.name}`;
     const project = scratchProject(join(owner.root, 'src'), 'preview');
     writeFileSync(join(project, 'summary.md'), `# Draft from ${owner.name}\n\nCheck the title.`);
-    const { thread_id } = await say('preview', { project_path: project, subject: 'Preview', body: 'Read the draft.', attachments: ['summary.md'] }, owner);
+    const { thread_id, message_id } = await say('preview', { project_path: project, subject: 'Preview', body: 'Read the draft.', attachments: ['summary.md'] }, owner);
+    const { attachments } = await read<{ attachments: { id: string }[] }>(owner, `/api/inbox/threads/${thread_id}/attachments`);
+    const post = async (path: string, body: object) => {
+      const response = await fetch(`${base(owner)}/api/inbox/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      expect(response.status, path).toBe(200);
+    };
+    for (const id of ['sent', 'draft']) {
+      await post('annotations', { attachment_id: attachments[0]!.id, version: 'current', annotation: { id, type: 'COMMENT', text: id, originalText: 'Check the title.', blockId: '', startOffset: 0, endOffset: 0, createdA: Date.now() } });
+      if (id === 'sent') await post(`messages/${message_id}/reply`, { idempotency_key: 'preview-reply', words: 'Notes.', feedback: 'Notes.', annotation_ids: [id] });
+    }
     const made = await fetch(`${base(owner)}/api/inbox/coordinators`, {
       method: 'POST', headers: { Origin: base(owner), 'Content-Type': 'application/json' },
       body: JSON.stringify({ serverSession: (await read<{ serverSession: string }>(owner, '/api/inbox/health')).serverSession, thread_id, name }),
@@ -773,7 +782,11 @@ test('a linked file fits the same resizable tab in both directions', async ({ br
       await expect(viewer).toContainText(`Draft from ${owner.name}`);
       expect((await dock(page).boundingBox())!.width).toBe(360);
       await expect(viewer.locator('.ib-apanel')).toBeHidden();
-      await viewer.locator('[data-annotations-sheet]').click();
+      const comments = viewer.locator('[data-annotations-sheet]');
+      await expect(comments).toBeInViewport();
+      await expect(comments).toHaveText('1· 1');
+      await expect(comments).toHaveAccessibleName('Comments, 1, 1 earlier');
+      await comments.click();
       await expect(viewer.locator('.ib-apanel')).toBeVisible();
       await viewer.getByRole('button', { name: 'Close the comments' }).click();
       await viewer.getByRole('button', { name: /^More:/ }).click();

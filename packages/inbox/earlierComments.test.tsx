@@ -169,7 +169,7 @@ describe('the comments button', () => {
     expect(button().getAttribute('aria-label')).toBe('Comments, 0');
   });
 
-  test.skipIf(!hasDom)('phone: a muted "3" with no current comments, otherwise today\'s number alone', async () => {
+  test.skipIf(!hasDom)('phone: a muted "3" with no current comments, otherwise the combined count with a spoken breakdown', async () => {
     const three = [EARLIER, { ...EARLIER, id: 'b' }, { ...EARLIER, id: 'c' }];
     await render(<Pane phone earlier={three} />);
     expect(reads()).toBe('3');
@@ -178,7 +178,8 @@ describe('the comments button', () => {
     host?.remove();
 
     await render(<Pane phone records={[draft('d1'), draft('d2')]} earlier={three} />);
-    expect(reads()).toBe('2');
+    expect(reads()).toBe('5');
+    expect(button().getAttribute('aria-label')).toBe('Comments, 2, 3 earlier');
     expect(muted(button())).toEqual([]);
   });
 });

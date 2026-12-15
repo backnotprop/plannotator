@@ -295,6 +295,8 @@ test('the panel floats over the page: the page keeps its width and the toolbar s
   const page = await open(context, world.two, 'pricing.html');
   const frameBefore = (await pane(page).locator('iframe').first().boundingBox())!;
   const barBefore = (await box(page, '[data-full-view-bar]'))!;
+  await expect(count(page)).toHaveText('2· 3');
+  await expect(count(page)).toHaveAccessibleName('Comments, 2, 3 earlier');
   await shot(page, 'html-1440-closed', ['light', 'dark']);
 
   await count(page).click();
