@@ -415,3 +415,34 @@ test.skipIf(!hasDom)('Mini reuses cells, defers new pictures until settling and 
     Element.prototype.getBoundingClientRect = rect;
   }
 });
+
+test.skipIf(!hasDom)('Mini keeps a linked video still and its menu on the owning Inbox, with no video player even on an older peer', async () => {
+  const { ArtifactsView } = await import('./components/ArtifactsView');
+  const { ArtifactSizeContext } = await import('./components/ArtifactSize');
+  const film = file('att_01K7GGGGGGGGGGGGGGGGGGGGGG', 'tour.webm', 'video', { duration_ms: 42000 });
+  rememberMachine([film.id], OTHER);
+  const grid = () => (
+    <ArtifactSizeContext.Provider value="mini">
+      <ArtifactsView
+        artifacts={[{ type: 'file', attachment: film, messageId: film.message_id, at: film.sent_at, sender: 'Studio', sentAt: '10:42 AM', fromPerson: false, host: 'claude-code', inline: false, alsoIds: [] }]}
+        openId={null} openIn="apps" annotationCounts={new Map()} onOpen={() => {}} onOpenGuide={() => {}}
+      />
+    </ArtifactSizeContext.Provider>
+  );
+  setSelfMachine(SELF, macBook([], 'online'));
+  await render(grid());
+  const tile = host!.querySelector<HTMLButtonElement>('[data-artifact-tile]')!;
+  expect(tile.dataset.badge).toContain('0:42');
+  expect(host!.querySelector('video, img[src], [data-open-in-more]')).toBeNull();
+  setSelfMachine(SELF, macBook(['artifact-previews'], 'online'));
+  await act(async () => root!.render(grid()));
+  const src = tile.querySelector('img')?.getAttribute('src');
+  expect(src).toContain(`/m/${OTHER}/attachments/${film.id}/image?`);
+  expect(src).toContain('poster=1&w=128');
+  expect(host!.querySelector('video')).toBeNull();
+  await act(async () => { tile.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })); });
+  const download = () => document.querySelector<HTMLAnchorElement>(`[data-open-in-menu="${film.id}"] [data-tile-download]`);
+  await until(() => !!download(), 'the right-click menu of an untouched Mini card');
+  expect(download()?.getAttribute('href')).toContain(`/m/${OTHER}/attachments/${film.id}/download`);
+  expect(host!.querySelector('[data-artifact-tile]') === tile).toBe(true);
+});
