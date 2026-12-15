@@ -84,6 +84,9 @@ export async function coldCoordinator(page: Page, chat: string, message: string)
   await expect(wall).toBeVisible();
   await page.reload();
   await expect(wall).toBeVisible();
+  // These two holds are the last actions on this page. Leave interception
+  // enabled until the context closes. Removing the last route while its
+  // handler resumes can make Chromium continue the request twice.
   const path = `**/threads/${chat}`;
   let release = () => {};
   const reading = new Promise<void>((resolve) => { release = resolve; });
@@ -104,7 +107,6 @@ export async function coldCoordinator(page: Page, chat: string, message: string)
     await expect(page.locator('[data-co-opening], [data-thread-wait]')).toHaveCount(0);
   } finally {
     release();
-    await page.unroute(path);
   }
   await page.goBack();
   await expect(page.locator('[data-co-chat]')).toBeVisible();
@@ -125,7 +127,6 @@ export async function coldCoordinator(page: Page, chat: string, message: string)
     await expect(article).toBeFocused({ timeout: 30_000 });
   } finally {
     release();
-    await page.unroute(index);
   }
   await expect(page.locator('[data-co-chat] .ib-co-head')).toBeVisible();
   await expect(article).toBeFocused();

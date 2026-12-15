@@ -5213,7 +5213,12 @@ export interface InboxPromptsSettings {
   rules?: {
     shared: string | null;
     runtimes: Record<InboxPromptHost, string | null>;
-    room: { shared: number; runtimes: Record<InboxPromptHost, number> };
+    /**
+     * The rules an agent saved through `add_rule` (or in answer to the person's "Don't ask again"), one per rule
+     * still in the lists, oldest first; a rule the person typed has none. Synced with the rules across linked
+     * machines. Absent from an older Inbox.
+     */
+    saved_by?: InboxRuleSavedBy[];
     /**
      * The agents found here that do not get their rules (Settings says "Not sent to …"), under the box
      * they come from (`slot`): `none`, no note in its instructions (for Claude Code, Pi and OpenCode:
@@ -5227,12 +5232,10 @@ export interface InboxPromptsSettings {
     /**
      * Agents that reach the Inbox over MCP (T3 Code, Codex, any MCP client): they get the shared
      * ("All agents") rules and reminder in the MCP server's instructions, sized to what each kind of
-     * client keeps (`InboxMcpTier`). `room`: the count the editor shows, current Claude Code's (the
-     * tightest current client); `rooms`: the most characters the shared rules may hold per tier;
-     * `dropped` / `reminder_dropped`: the tiers the shared rules / the shared reminder are set and left
+     * client keeps (`InboxMcpTier`). `reminder_dropped`: the tiers the shared reminder is set and left
      * out for, tightest first. Absent from an older Inbox.
      */
-    mcp?: { room: number; rooms: Record<InboxMcpTier, number>; dropped: InboxMcpTier[]; reminder_dropped: InboxMcpTier[] };
+    mcp?: { reminder_dropped: InboxMcpTier[] };
   };
   /**
    * How agents write to you (config.json `inboxWritingStyle`): `text` the text in effect ('' off), `own` whether the
@@ -5240,6 +5243,14 @@ export interface InboxPromptsSettings {
    * an older Inbox.
    */
   writing_style?: { text: string; own: boolean; default: string; max: number };
+}
+
+/** Who saved a rule: the rule's text as the lists hold it, the saving session, its agent host, and when (ISO). */
+export interface InboxRuleSavedBy {
+  text: string;
+  session: string;
+  host: string | null;
+  at: string;
 }
 
 export interface InboxRulesUnsent {

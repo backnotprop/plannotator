@@ -567,11 +567,14 @@ test("the coordinator's header: its counts on a desktop, and one row of 44 px ic
       await page.screenshot({ path: join(shots, `${before ? 'before' : 'after'}-coordinator-header-${name}-${scheme}.png`), clip });
     }
   };
+  // The reply-box agent's open question counts once the coordinator brings it up: eleven in all, and one thread that needs the person.
+  const asked = (await questionsOf(busy)).find((q) => q.prompt === 'Should Send keep the reply box open?')!;
+  await coordinatorSays({ verb: 'pass-up', item: asked.id, why: 'It changes how every reply ends.' });
   const desk = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 3, colorScheme: 'light', reducedMotion: 'reduce' });
   try {
     const page = await openChat(desk, laptop);
     const questions = page.locator(`section.ib-pane[data-thread-id="${chat}"] [data-questions-only-switch]`).first();
-    await expect(questions.locator('.ib-artbtn-n')).toHaveText('10', { timeout: 30_000 });
+    await expect(questions.locator('.ib-artbtn-n')).toHaveText('11', { timeout: 30_000 });
     await page.mouse.move(1, 1);
     await picture(page, 'desktop-rest', true);
     await questions.click();
@@ -608,7 +611,7 @@ test("the coordinator's header: its counts on a desktop, and one row of 44 px ic
         });
         expect(drawn.over, `${width}`).toBeLessThanOrEqual(0);
         expect(drawn.name, `${width}: the name has room`).toBeGreaterThanOrEqual(50);
-        for (const want of [/^Back to/, /^Recap$/, /^Threads, 1 needs you$/, /^Only questions, 10 open$/]) expect(drawn.buttons.some((b) => want.test(b.label)), `${width}: ${want}`).toBe(true);
+        for (const want of [/^Back to/, /^Recap$/, /^Threads, 1 needs you$/, /^Only questions, 11 open$/]) expect(drawn.buttons.some((b) => want.test(b.label)), `${width}: ${want}`).toBe(true);
         for (const [i, b] of drawn.buttons.entries()) {
           expect({ label: b.label, w: b.w, h: b.h, top: b.top, words: b.words, inside: b.inside }).toEqual({ label: expect.stringMatching(/\S/), w: 44, h: 44, top: drawn.buttons[0]!.top, words: '', inside: true });
           expect(b.right).toBeLessThanOrEqual(drawn.right + 0.5);

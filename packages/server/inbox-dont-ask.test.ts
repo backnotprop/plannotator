@@ -16,7 +16,6 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { INBOX_ADD_RULE_ALREADY, INBOX_ADD_RULE_NO_SESSION, INBOX_ADD_RULE_NO_SUCH_RULE, INBOX_ADD_RULE_REFUSED } from "@plannotator/shared/inbox/dont-ask";
 import { createInboxDontAsk } from "./inbox-dont-ask";
 import { saveInboxPromptsChange } from "./inbox-prompts";
-import { inboxRulesModel } from "./inbox-rules";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -31,11 +30,14 @@ function memoryConfig(start: { shared?: string; pi?: string } = {}) {
   const config: { prompts: { inbox: { rules?: string; runtimes: Record<string, { rules?: string }> } } } = { prompts: { inbox: { runtimes: {} } } };
   if (start.shared) config.prompts.inbox.rules = start.shared;
   if (start.pi) config.prompts.inbox.runtimes.pi = { rules: start.pi };
-  const saveRules = (change: InboxPromptsChange) => {
+  /** Who each save named as its saver (none: the person's). */
+  const savers: ({ session: string; host: string | null } | null)[] = [];
+  const saveRules = (change: InboxPromptsChange, saver?: { session: string; host: string | null }) => {
+    savers.push(saver ?? null);
     if (change.inbox && "rules" in change.inbox) config.prompts.inbox.rules = change.inbox.rules ?? undefined;
     for (const [host, own] of Object.entries(change.inbox?.runtimes ?? {})) config.prompts.inbox.runtimes[host] = { rules: own?.rules ?? undefined };
   };
-  return { config, loadConfig: () => config as unknown as PlannotatorConfig, saveRules };
+  return { config, loadConfig: () => config as unknown as PlannotatorConfig, saveRules, savers };
 }
 
 function world(options: { host?: string; rules?: { shared?: string; pi?: string } } = {}) {
@@ -161,9 +163,24 @@ describe("add_rule", () => {
     expect(w.sharedRules()).toBeUndefined();
   });
 
+  test("an agent's save names its session and agent host as the saver, a replace too; the person's own rule and Undo name none", async () => {
+    const w = world({ host: "codex" });
+    w.pick();
+    await w.tick();
+    const reply = w.send();
+    await w.dontAsk.addByAgent({ rule: RULE, reply_to: reply.id, agent_session: "ses-charlie", agent_host: "codex" });
+    await w.dontAsk.addByAgent({ rule: "Ship on Fridays.", agent_session: "ses-ada", agent_host: "codex" });
+    await w.dontAsk.addByAgent({ rule: "Ship on Mondays.", replaces: "Ship on Fridays.", agent_session: "ses-bob", agent_host: "claude-code" });
+    await w.dontAsk.press(w.asked.id, w.q().key, { undo: true });
+    expect(w.memory.savers).toEqual([{ session: "ses-charlie", host: "codex" }, { session: "ses-ada", host: "codex" }, { session: "ses-bob", host: "claude-code" }, null]);
+    const own = world();
+    own.pick();
+    await own.dontAsk.press(own.asked.id, own.q().key, { rule: RULE });
+    expect(own.memory.savers).toEqual([null]);
+  });
+
   test("no limit refuses a rule: past the rules' room and longer than any line, it is saved, replaced and removed", async () => {
-    const room = inboxRulesModel({} as PlannotatorConfig, WAKES).room.shared;
-    const full = "x".repeat(room + 10);
+    const full = "x".repeat(20_000);
     const w = world({ rules: { shared: full } });
     w.pick();
     await w.tick();
