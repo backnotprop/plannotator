@@ -293,6 +293,11 @@ describe("GET /api/inbox/accounts", () => {
     expect(first.text).toStartWith("This computer · memory ");
     expect(first.text).toContain("Claude Code · Main (max) · 5 hours 90% used");
     expect(await runs()).toBe(1);
+    expect(first.text).not.toContain("linked");
+    writeFileSync(join(dataDir, "inbox", "cloud-accounts.json"), JSON.stringify({ boat: { last4: "1234", store: "file", account: null } }));
+    const linked = (await usage()).text;
+    expect(linked).toContain("\nboat: linked;");
+    expect(linked).not.toContain("Conductor");
     writeFileSync(join(bin, "answer"), signedIn(95, 21));
     await fetch(`${base}/api/inbox/accounts?fresh=1`);
     expect(await runs()).toBe(2);
