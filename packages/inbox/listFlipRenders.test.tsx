@@ -97,7 +97,7 @@ afterEach(() => {
 });
 
 describe.if(hasDom)('the list beside an opened thread', () => {
-  function setup() {
+  async function setup(initial: string | null = null) {
     stored.clear();
     setStorageBackend({ getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => void stored.set(key, value), removeItem: (key) => void stored.delete(key) });
     host = document.createElement('div');
@@ -116,37 +116,53 @@ describe.if(hasDom)('the list beside an opened thread', () => {
           </main>
         </SidebarProvider>,
       );
-    React.act(() => draw(null));
+    React.act(() => draw(initial));
     await listFilled(host);
-    expect(host.querySelectorAll('.ib-lbody .ib-row[data-thread-id]').length).toBe(N);
-    expect(host.querySelectorAll('.ib-lbody .ib-nrow[data-thread-id]').length).toBe(0);
+    expect(host.querySelectorAll('.ib-lbody .ib-row[data-thread-id]').length).toBe(initial ? 0 : N);
+    expect(host.querySelectorAll('.ib-lbody .ib-nrow[data-thread-id]').length).toBe(initial ? N : 0);
 
     // A redraw with nothing changed draws no row: the memo holds, so the count below is the flip's alone.
     counting = true;
-    React.act(() => draw(null));
+    React.act(() => draw(initial));
     expect(drawn).toEqual([]);
 
     return { draw, commits: () => commits };
   }
 
-  test('without browser skipping the fallback redraws each row once plus selection', () => {
-    const { draw, commits } = setup();
+  test('without browser skipping the fallback redraws each row once plus selection', async () => {
+    const { draw, commits } = await setup();
     const before = commits();
     const opened = SECTIONS[0]!.threads[200]!.thread_id;
     React.act(() => draw(opened));
-    counting = false;
     expect(host!.querySelectorAll('.ib-lbody .ib-nrow[data-thread-id]').length).toBe(N);
     expect(host!.querySelectorAll('.ib-lbody .ib-row[data-thread-id]').length).toBe(0);
-    // Selection, column measurement, then the fallback for unmeasurable rows.
-    expect(commits() - before).toBeLessThanOrEqual(3);
+    // Selection, then one layout switch with no follow-up row commit.
+    expect(commits() - before).toBeLessThanOrEqual(2);
     expect(new Set(drawn).size).toBe(N);
     expect(drawn.filter((id) => id !== opened).length).toBe(N - 1);
     expect(drawn.filter((id) => id === opened).length).toBe(2);
     expect(drawn.length).toBe(N + 1);
+    drawn = [];
+    const returning = commits();
+    React.act(() => draw(null));
+    expect(commits() - returning).toBeLessThanOrEqual(2);
+    expect(host!.querySelectorAll('.ib-lbody .ib-row[data-thread-id]').length).toBe(N);
+    expect(drawn.filter((id) => id !== opened).length).toBe(N - 1);
   });
 
-  test('opening and Back skip distant layouts, keep live text and cancel obsolete swaps', () => {
-    const { draw } = setup();
+  test('Back from a direct link changes every visible row with the width measurement', async () => {
+    const { draw, commits } = await setup(SECTIONS[0]!.threads[0]!.thread_id);
+    const buttons = [...host!.querySelectorAll<HTMLButtonElement>('.ib-nrow')];
+    for (const button of buttons) button.checkVisibility = () => true;
+    const before = commits();
+    React.act(() => draw(null));
+    expect(commits() - before).toBeLessThanOrEqual(2);
+    expect(buttons.every((button) => button.isConnected && button.classList.contains('ib-row'))).toBe(true);
+    expect(new Set(drawn).size).toBe(N);
+  });
+
+  test('opening and Back skip distant layouts, keep live text and cancel obsolete swaps', async () => {
+    const { draw } = await setup();
     const buttons = [...host!.querySelectorAll<HTMLButtonElement>('.ib-row')];
     const open = buttons[0]!, next = buttons[1]!, far = buttons[190]!, last = buttons[N - 1]!;
     // The first two rows are in view. The browser lays out another on a jump.

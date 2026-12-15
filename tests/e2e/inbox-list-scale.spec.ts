@@ -381,6 +381,36 @@ test('a jump far down the list beside a thread gets the new layout and keeps key
   await expect.poll(shapesInView).toMatchObject({ narrow: 0 });
 });
 
+test('Back after a direct link and a long scroll leaves the rows usable when the browser skips none', async () => {
+  // A fresh tab starts with every row narrow. Exercise the fallback even
+  // in Chromium, which normally skips most of this list.
+  const tab = await context.newPage();
+  try {
+    await tab.addInitScript(() => {
+      const check = Element.prototype.checkVisibility;
+      Element.prototype.checkVisibility = function (options) {
+        if (options?.contentVisibilityAuto && this.matches('.ib-lbody button[data-thread-id]')) return true;
+        return check.call(this, options);
+      };
+    });
+    await tab.goto(world.url + '#thread=' + world.order[1]);
+    await expect(tab.locator('section.ib-pane[data-thread-id]')).toHaveAttribute('data-thread-id', world.order[1]!);
+    const buttons = tab.locator('.ib-lbody button[data-thread-id]');
+    await expect(tab.locator('.ib-lbody .ib-nrow')).toHaveCount(ROWS);
+    const far = buttons.nth(1400);
+    await far.evaluate((button) => button.scrollIntoView({ block: 'center' }));
+    await expect(far).toBeInViewport();
+    await tab.keyboard.press('Escape');
+    await expect(tab.locator('section.ib-pane[data-thread-id]')).toHaveCount(0);
+    await expect(tab.locator('.ib-lbody .ib-row[data-thread-id]')).toHaveCount(ROWS);
+    await expect(buttons).toHaveCount(ROWS);
+    await far.click();
+    await expect(tab.locator('section.ib-pane[data-thread-id]')).toHaveAttribute('data-thread-id', world.order[1400]!);
+  } finally {
+    await tab.close();
+  }
+});
+
 test('timing baseline at 4x CPU slowdown: opening a row to the thread drawn, Escape to the list drawn (recorded, never judged)', async () => {
   const cdp = await context.newCDPSession(page);
   const recorded = () => page.evaluate(() => (window as unknown as { __scale: Recorded }).__scale);
