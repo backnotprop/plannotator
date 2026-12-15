@@ -7,7 +7,6 @@ import { titleOf } from '../components/rowParts';
 import { Arrows12, ArrowsContract12, Pierre } from '@plannotator/ui/components/space/pierre';
 import { SpaceFileIcon, SpaceTabs, spaceTabPanelProps, type SpaceTab } from '@plannotator/ui/components/space';
 import { CoordinatorList } from './CoordinatorList';
-import { coordinatorFaceOf } from './CoordinatorPeek';
 import { CoordinatorWorker, WorkerHistory } from './CoordinatorWorker';
 import { heldEntries, type CoordinatorLines } from './useCoordinatorLines';
 import type { ChatFileTabs, WorkerTarget } from './CoordinatorScreen';
@@ -45,7 +44,7 @@ interface DockProps extends TabsProps {
 
 /** The list stays mounted under worker tabs, including its open disclosure and scroll position.
  * The width that matters is what's left beside the sidebar, even when the dock itself is hidden. */
-export function CoordinatorTabs({ coordinator, thread, lines, host, target, show, compact, visible, obscured, phone,
+export function CoordinatorTabs({ coordinator, lines, host, target, show, compact, visible, obscured, phone,
   onCompact, onBack, onJumpToAsk, workerFocus, onWorkerFocus, openOutside, chatFile, wide = false, onWide }: DockProps) {
   const dock = useRef<HTMLDivElement>(null);
   const nav = useRef<HTMLElement>(null);
@@ -180,7 +179,7 @@ export function CoordinatorTabs({ coordinator, thread, lines, host, target, show
           ) : undefined} />
       </nav>
       <div className="ib-co-panel" hidden={!!id || chatOpen} {...spaceTabPanelProps(prefix, THREADS)}>
-        <CoordinatorList coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk} face={coordinatorFaceOf(thread)} onOpen={(key) => show({ id: key })}
+        <CoordinatorList coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk} onOpen={(key) => show({ id: key })}
           history={(line) => <WorkerHistory line={line} open={show} decide={host?.decideQuestion} visible={viewing && !id} />} />
       </div>
       {tabs.map((key) => {
