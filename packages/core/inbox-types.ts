@@ -4697,6 +4697,11 @@ export interface InboxAgent {
   place?: InboxAgentPlace;
   /** What it runs in now (`InboxRunsIn`): in a linked machine's list read, and this computer's window's while the `coordinator` switch is on. Absent: not known, or not running. Additive. */
   runs_in?: InboxRunsIn;
+  /**
+   * It runs on a machine of the person's boat account (`InboxLaunchRecord.boat`): boat's badge on its icon, and that
+   * machine's own place in the machine graph. `machine`: boat's id for it; null while it is being made. Additive.
+   */
+  boat?: { machine: string | null };
   /** Moved to the person's boat account, or on its way there or back (`InboxAgentMoved`). Absent: here. Additive. */
   moved?: InboxAgentMoved;
   /**
@@ -4936,6 +4941,8 @@ export {
   INBOX_OWN_START_TIMEOUT_MS,
   type InboxOwnRunLink,
 } from "./inbox-own-start";
+/** The agents that can run on a boat machine (server inbox-launch-boat.ts). */
+export const INBOX_BOAT_AGENTS: readonly InboxLaunchAgent[] = ["claude-code", "codex"];
 /** The places besides the background, in the order New message lists them: a new runtime is one more entry here. */
 export const INBOX_START_IN_PLACES: readonly InboxStartInPlace[] = ["orca", "rex", "t3"];
 /** `own:<name>`: an entry of config.json's `inboxStarts` (inbox-own-start.ts), never Settings → Agents' setting. */

@@ -3378,6 +3378,38 @@
       "relay": true
     },
     {
+      "name": "POST agent-close",
+      "method": "POST",
+      "path": "agent-close",
+      "params": [],
+      "call": "postAgentClose",
+      "window": null,
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "GET agent-look",
+      "method": "GET",
+      "path": "agent-look",
+      "params": [],
+      "call": "getAgentLook",
+      "window": null,
+      "grant": "machine",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST swarm",
       "method": "POST",
       "path": "swarm",

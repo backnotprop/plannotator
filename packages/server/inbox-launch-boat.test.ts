@@ -15,7 +15,7 @@ import { boatFleet } from "./inbox-boat-fleet";
 import { boatStreams } from "./inbox-boat-streams";
 import { createInboxCodexWake } from "./inbox-codex-wake";
 import { createInboxLaunch } from "./inbox-launch";
-import { createLaunchBoat } from "./inbox-launch-boat";
+import { createLaunchBoat, type LaunchBoatTools, type LaunchBoatWork } from "./inbox-launch-boat";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -32,7 +32,7 @@ async function until<T>(what: string, check: () => T | null | undefined | false 
 
 const CONFIG = '[mcp_servers.plannotator-inbox]\ncommand = "plannotator"\nargs = ["inbox", "mcp"]\n';
 
-async function setup(onBoat: boolean) {
+async function setup(onBoat: boolean, parts: { work?: LaunchBoatWork; tools?: LaunchBoatTools } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "launch-boat-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const [home, dataDir, folder] = ["home", "data", "project"].map((name) => join(root, name)) as [string, string, string];
@@ -67,7 +67,7 @@ async function setup(onBoat: boolean) {
     onChange: () => {},
     log: () => {},
     selfCommand: ["plannotator"],
-    boat: (launchDir) => createLaunchBoat({ calls: { key: FAKE_BOAT_KEY, fetch: boat.fetch, streams, wait }, fleet, launchDir, home: (id) => boat.machines.get(id)!.home }),
+    boat: (launchDir) => createLaunchBoat({ calls: { key: FAKE_BOAT_KEY, fetch: boat.fetch, streams, wait }, fleet, launchDir, ...parts, home: (id) => boat.machines.get(id)!.home }),
   });
   cleanup.push(() => launch.stop());
   const wake = createInboxCodexWake({
@@ -186,4 +186,30 @@ test("deleting the agent deletes its machine", async () => {
   expect(res!.status).toBe(200);
   await until("the machine is gone", () => t.boat.machines.size === 0);
   expect(existsSync(join(t.dataDir, "inbox", "launch", id))).toBe(false);
+}, 20_000);
+
+test("what each part plugs in: the code goes over before every turn and comes back after it, and the agent has its Inbox tools", async () => {
+  const did: string[] = [];
+  let note: string | null = null;
+  const work: LaunchBoatWork = {
+    send: async (place) => (did.push(`send ${place.here === t.folder}`), note),
+    bring: async () => void did.push("bring"),
+  };
+  const inbox = { command: "plannotator", args: ["inbox", "mcp"], env: { PLANNOTATOR_PAIRING: "pass" } };
+  const tools: LaunchBoatTools = { ready: async () => (did.push("tools"), inbox), ended: () => void did.push("ended") };
+  const t = await setup(true, { work, tools });
+  await t.said("Please APPROVE this.");
+  expect(did).toEqual(["send true", "tools", "send true"]);
+  expect(t.fake.rpc("thread/start")[0]!.params.config["mcp_servers.plannotator-inbox"]).toEqual(inbox);
+  const card = await until("the card", () => (t.look(), t.store.threadMessageIds(t.first.id).find((id) => t.store.questionsOf(id).length > 0)));
+  const q = t.store.questionsOf(card)[0]!;
+  const saved = t.store.savePicks(card, [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: "single", prompt: q.prompt, selected: [INBOX_PERMISSION_ALLOW_ONCE] } }], { unsentOnly: true, confirmFull: false });
+  t.store.sendReply(card, { idempotency_key: "approve", questions: [{ key: q.key, revision: saved[0]!.revision }] });
+  await t.idle();
+  await until("brought back", () => did.at(-1) === "bring");
+  note = "The person changed a.ts too.";
+  did.length = 0;
+  await t.reply("Go on.");
+  expect(did[0]).toBe("send true");
+  expect(t.fake.turnTexts().at(-1)).toStartWith("The person changed a.ts too.\n\n");
 }, 20_000);

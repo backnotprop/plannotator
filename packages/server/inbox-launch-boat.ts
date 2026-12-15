@@ -1,6 +1,6 @@
 /**
  * Launched agents whose process runs on a boat machine (the bar, the owner 2026-12-15: an ordinary thread, the boat
- * icon the only difference). The launch host starts its agent through `spawn` and gets a child like any other, so its
+ * icon the only difference). The launch host opens a seat there and starts its agent in it, a child like any other, so
  * turns, steps, approvals, notes and Stop are the same code as for an agent here. One machine per launch, kept in the
  * launch's own folder and deleted with it.
  *
@@ -13,6 +13,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import type { InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { writeAgentFileAtomic } from "./agent-files";
 import type { BoatFleet } from "./inbox-boat-fleet";
 import { boatMachine } from "./inbox-boat-machine";
@@ -21,40 +22,138 @@ import type { LaunchChild } from "./inbox-launch-host";
 
 const HOME = "/home/user";
 
+/** One launch's machine and its folder on both sides. `dir` is the launch's own folder here, for what a part keeps. */
+export interface BoatPlace {
+  launchId: string;
+  machine: string;
+  /** The launch's folder here, and the one that stands for it there. */
+  here: string;
+  there: string;
+  dir: string;
+}
+
+/** The code, both ways (part C). Absent: the agent starts in an empty folder and nothing comes back. */
+export interface LaunchBoatWork {
+  /**
+   * Makes `there` as `here` is now, before the agent starts and before each turn; cheap when nothing changed. What it
+   * answers is put before the turn's words: what the agent must know of it (the person changed a file it changed too).
+   */
+  send(place: BoatPlace): Promise<string | null>;
+  /** After a turn: what the agent changed, committed or not, comes into `here`. Nothing of the person's is overwritten. */
+  bring(place: BoatPlace): Promise<void>;
+}
+
+/** An MCP server as an agent's config names it. */
+export interface BoatInbox {
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+}
+
+/** The agent's own Inbox tools there (part B). Absent: it has none. */
+export interface LaunchBoatTools {
+  /** Plannotator on the machine, whose calls reach this Inbox as this launch's own agent. */
+  ready(place: BoatPlace, launch: BoatLaunch): Promise<BoatInbox>;
+  /** The launch is deleted: its way in ends. */
+  ended(launchId: string): void;
+}
+
+export type BoatLaunch = Pick<InboxLaunchRecord, "id" | "agent" | "folder">;
+
+/** A launch's machine, up and with everything on it, ready for its agent to start. */
+export interface BoatSeat {
+  /** The Inbox's MCP server for the agent's config; null: none. */
+  inbox: BoatInbox | null;
+  /** The agent's process, in the launch's folder there, used as a local child. One at a time. */
+  spawn(argv: readonly string[], env?: Record<string, string>): Promise<LaunchChild>;
+}
+
 export interface LaunchBoat {
-  /** Runs `argv` for a launch on its machine (made, or woken), in the folder that stands for the launch's own there. */
-  spawn(launch: { id: string; folder: string }, argv: readonly string[], env?: Record<string, string>): Promise<LaunchChild>;
-  /** Whether the launch's agent works now: its machine stays up for that long, and may sleep after. */
+  /** Makes or wakes the launch's machine and puts the code and the tools there; no earlier agent runs on it after. */
+  open(launch: BoatLaunch): Promise<BoatSeat>;
+  /** Before each turn goes in (not only the first): what to put before its words, or null. */
+  beforeTurn(launch: BoatLaunch): Promise<string | null>;
+  /** Whether the launch's agent works now: its machine stays up for that long; after, its work comes back and it may sleep. */
   turn(launchId: string, working: boolean): void;
+  /** Its machine, for the window (`InboxAgent.boat`); null while it has none yet. */
+  machineOf(launchId: string): string | null;
   remove(launchId: string): Promise<void>;
 }
 
-export function createLaunchBoat(options: { calls: BoatCalls; fleet: BoatFleet; launchDir: (id: string) => string; home?: (machine: string) => string }): LaunchBoat {
-  const { calls, fleet } = options;
+export function createLaunchBoat(options: {
+  calls: BoatCalls;
+  fleet: BoatFleet;
+  launchDir: (id: string) => string;
+  work?: LaunchBoatWork;
+  tools?: LaunchBoatTools;
+  log?: (line: string) => void;
+  /** A machine's home folder (tests: the fake's). */
+  home?: (machine: string) => string;
+}): LaunchBoat {
+  const { calls, fleet, work, tools } = options;
   const fileOf = (id: string) => join(options.launchDir(id), "boat.json");
-  const machineOf = (id: string): string | null => {
-    try {
-      return existsSync(fileOf(id)) ? (JSON.parse(readFileSync(fileOf(id), "utf8")) as { machine: string }).machine : null;
-    } catch {
-      return null;
+  /** Kept in memory once read: the window's list asks for every agent's on each read. */
+  const places = new Map<string, BoatPlace | null>();
+  const placeOf = (id: string): BoatPlace | null => {
+    let place = places.get(id);
+    if (place === undefined) {
+      try {
+        place = existsSync(fileOf(id)) ? (JSON.parse(readFileSync(fileOf(id), "utf8")) as BoatPlace) : null;
+      } catch {
+        place = null;
+      }
+      places.set(id, place);
     }
+    return place;
   };
+  const keep = (launch: BoatLaunch, machine: string): BoatPlace => {
+    const there = `${options.home?.(machine) ?? HOME}/${basename(launch.folder).replace(/[^A-Za-z0-9._-]/g, "-") || "work"}`;
+    const place = { launchId: launch.id, machine, here: launch.folder, there, dir: options.launchDir(launch.id) };
+    writeAgentFileAtomic(fileOf(launch.id), JSON.stringify(place), 0o600);
+    places.set(launch.id, place);
+    return place;
+  };
+  const working = new Set<string>();
+  /** The work that is on its way back, by launch: nothing goes over before it is here. */
+  const bringing = new Map<string, Promise<void>>();
   return {
-    async spawn(launch, argv, env) {
-      const machine = await fleet.up(machineOf(launch.id), basename(launch.folder), (made) => writeAgentFileAtomic(fileOf(launch.id), JSON.stringify({ machine: made }), 0o600));
-      const folder = `${options.home?.(machine) ?? HOME}/${basename(launch.folder).replace(/[^A-Za-z0-9._-]/g, "-") || "work"}`;
+    async open(launch) {
+      await bringing.get(launch.id);
+      const machine = await fleet.up(placeOf(launch.id)?.machine ?? null, basename(launch.folder), (made) => void keep(launch, made));
+      const place = placeOf(launch.id)!;
       // An agent this Inbox lost hold of (it was killed) may still run there: one at a time writes the conversation.
       await endBoatProcesses(calls, machine);
-      await boatMachine(machine, calls.key, calls.fetch).run(`mkdir -p '${folder}'`);
-      return boatChild(calls, machine, { argv, cwd: folder, env }, { here: launch.folder, there: folder });
+      await boatMachine(machine, calls.key, calls.fetch).run(`mkdir -p '${place.there}'`);
+      await work?.send(place);
+      const inbox = tools ? await tools.ready(place, launch) : null;
+      return { inbox, spawn: (argv, env) => boatChild(calls, machine, { argv, cwd: place.there, env }, place) };
     },
-    turn(launchId, working) {
-      const machine = machineOf(launchId);
-      if (machine) fleet[working ? "working" : "idle"](machine);
+    async beforeTurn(launch) {
+      await bringing.get(launch.id);
+      const place = placeOf(launch.id);
+      return (place && (await work?.send(place))) || null;
     },
+    turn(launchId, works) {
+      const place = placeOf(launchId);
+      if (!place) return;
+      if (works) return void (working.add(launchId), bringing.delete(launchId), fleet.working(place.machine));
+      if (!working.delete(launchId)) return fleet.idle(place.machine);
+      const back: Promise<void> = Promise.resolve(work?.bring(place))
+        .catch((error) => options.log?.(`Inbox launch ${launchId}: its work did not come back: ${error instanceof Error ? error.message : String(error)}`))
+        .then(() => {
+          // Another turn may run by now: that one says when it is over.
+          if (bringing.get(launchId) !== back) return;
+          bringing.delete(launchId);
+          fleet.idle(place.machine);
+        });
+      bringing.set(launchId, back);
+    },
+    machineOf: (launchId) => placeOf(launchId)?.machine ?? null,
     async remove(launchId) {
-      const machine = machineOf(launchId);
-      if (machine) await fleet.remove(machine);
+      const place = placeOf(launchId);
+      places.delete(launchId);
+      tools?.ended(launchId);
+      if (place) await fleet.remove(place.machine);
     },
   };
 }

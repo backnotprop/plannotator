@@ -44,6 +44,7 @@ import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
 import { codexFullParams, codexFullRefusedNote, codexInboxToolElicitation, codexInboxToolsConfig, CODEX_ELICITATION_ACCEPT } from "./inbox-launch-codex-full";
 import { createCodexPermissions, CODEX_APPROVALS } from "./inbox-launch-codex-permission";
 import { createInboxCodexAccount } from "./inbox-codex-account";
+import type { BoatSeat } from "./inbox-launch-boat";
 import { launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
 import { LAUNCH_TURN_ERROR_MAX, launchNoteText, launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchAvailability, type LaunchChild, type LaunchHostDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError, type LaunchTurnText } from "./inbox-launch-host";
 
@@ -763,9 +764,9 @@ export function createCodexLaunchHost(
    * The thread's settings: the folder, its trust in memory (so `config.toml` stays as it is), and this Inbox's data dir
    * for the MCP entry; with `own` (unless Codex refused it), its Inbox tools need no approval (inbox-launch-codex-full.ts).
    */
-  const threadConfig = (launch: InboxLaunchRecord, own = true): Rpc | null => {
+  const threadConfig = (launch: InboxLaunchRecord, seat: BoatSeat | null, own = true): Rpc | null => {
     // A machine of its own: nothing of this computer's config or folders is there to read.
-    if (launch.boat) return { projects: { [launch.folder]: { trust_level: "trusted" } }, ...(own ? codexInboxToolsConfig() : {}), ...codexThreadChoice(launch).config };
+    if (launch.boat) return { projects: { [launch.folder]: { trust_level: "trusted" } }, ...(seat?.inbox ? { [`mcp_servers.${INBOX_MCP_SERVER_NAME}`]: seat.inbox } : {}), ...(own && seat?.inbox ? codexInboxToolsConfig() : {}), ...codexThreadChoice(launch).config };
     const text = configText();
     const real = realPathOr(launch.folder);
     const data = dataDirArg();
@@ -793,10 +794,12 @@ export function createCodexLaunchHost(
     if (cancelled()) return { ok: false, cancelled: true, missing: false, text: "", output: "" };
     const argv = [path, "app-server"];
     let proc: LaunchChild;
+    let seat: BoatSeat | null = null;
     try {
       if (launch.boat) {
         if (!ctx.boat) throw new Error("boat is not linked. Link it in Settings → Cloud agents, then try again.");
-        proc = await ctx.boat.spawn(launch, argv);
+        seat = await ctx.boat.open(launch);
+        proc = await seat.spawn(argv);
       } else proc = Bun.spawn(argv, { cwd: launch.folder, env, stdin: "pipe", stdout: "pipe", stderr: "pipe", windowsHide: true }) as LaunchChild;
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
@@ -882,7 +885,7 @@ export function createCodexLaunchHost(
       // not know its key, and full permissions alone still start full), then full permissions, then both. They never
       // cost a start; the launch counts as refused full permissions only when full permissions alone were refused.
       const chosen = (adds: CodexAdditions) => {
-        const config = threadConfig(launch, adds.tools);
+        const config = threadConfig(launch, seat, adds.tools);
         return { ...(model ? { model } : {}), ...(adds.full ? codexFullParams(launch) : {}), ...(config ? { config } : {}) };
       };
       const open = (adds: CodexAdditions) =>
@@ -1161,7 +1164,9 @@ export function createCodexLaunchHost(
       if (signal.aborted) return { failed: "stopped" };
       const turn = typeof given === "string" ? { text: given, item: itemId } : given();
       if (!turn) return "hold";
-      const { text, item } = turn;
+      const { item } = turn;
+      const note = launch.boat && ctx.boat ? await ctx.boat.beforeTurn(launch) : null;
+      const text = note ? `${note}\n\n${turn.text}` : turn.text;
       const input = [{ type: "text", text, text_elements: [] }];
       // The turn's item, for its failure's Try again (a steered one: the turn's latest).
       // A turn whose `turn/completed` was read first (the same stdout chunk) is over: nothing is kept for it, and the
