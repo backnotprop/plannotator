@@ -187,3 +187,18 @@ test('a thread opened near the bottom, then Back: the list is where it was, its 
   await row.focus();
   await expect(row).toBeFocused();
 });
+
+test('Back from Settings and Usage restores the last screen of a long list', async () => {
+  const before = await body().evaluate((el) => el.scrollTop);
+  expect(before).toBeGreaterThan(0);
+  for (const [hash, selector] of [['settings', '[data-settings-list]'], ['accounts', '[data-ov-refresh]']] as const) {
+    await page.evaluate((hash) => { location.hash = hash; }, hash);
+    await expect(page.locator(selector)).toBeVisible();
+    await expect(body()).toBeHidden();
+    await page.goBack();
+    await expect(body()).toBeVisible();
+    await expect(quietRows().last()).toHaveAttribute('data-thread-id', world.order[QUIET - 1]!);
+    await expect(quietRows().last()).toBeInViewport();
+    expect(Math.abs((await body().evaluate((el) => el.scrollTop)) - before)).toBeLessThanOrEqual(2);
+  }
+});
