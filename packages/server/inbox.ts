@@ -486,6 +486,7 @@ import { createCoordinatorSwitch, type CoordinatorSwitch } from "./inbox-coordin
 import { coordinatorThreadReader, createCoordinatorAgentRoute } from "./inbox-coordinator-agent";
 import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
 import { coordinatorNoteName, createCoordinatorRun } from "./inbox-coordinator-run";
+import { createInboxThreadAgents } from "./inbox-thread-agent";
 import { agentFailed, agentStopped } from "./inbox-coordinator-stop";
 import { coordinatorThreadFinished, type CoordinatorThreadWork } from "./inbox-coordinator-close";
 import { createInboxAgentClose, type AgentOwes, type InboxAgentCloseDeps } from "./inbox-agent-close";
@@ -7050,6 +7051,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const names = (ids: readonly string[]) => ids.flatMap((id) => store.project(id)?.name ?? []);
     return coordinatorSetupLines({ projects: looks === "all" ? null : names(looks), opens: names(coordinatorSettings(c).opens), given: coordinatorGiven(c.thread_id), instructions: c.instructions?.text });
   };
+  // Whose agent a thread is, for its coordinator: never whoever wrote last there.
+  const threadAgents = createInboxThreadAgents({
+    store,
+    appWriter: (messageId) => launch.appWriter(messageId),
+    continues: (session) => live.continuesOf(session),
+    there: (threadId, session) => thereInThread(live, launch, threadId).askerLive(session),
+    selfId: () => machines.selfId,
+  });
   // What a coordinator's commands and the Inbox's watch read of the threads it holds.
   const coordinatorReads = {
     threadOwner: (threadId: string) => store.threadOwner(threadId),
@@ -7079,9 +7088,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       orcaChat: (session) => orcaWake.chatOf(session),
       cloud: (session) => cloudAgents.agent(session) !== null || cloudMoves.movedOf(session)?.state === "there",
     });
+  // For its commands: the thread's own agent. The watch keeps the last writer, so a reviewer's report in a busy author's
+  // thread is told when the reviewer rests, not when the author does.
+  const commandReads = { ...coordinatorReads, threadAgent: threadAgents.now };
   /** A thread as its coordinator's `close` weighs it, from one read of the list. */
   const threadWork = (entry: InboxCoordinatorThread, list: ReturnType<typeof coordinatorReads.list>): CoordinatorThreadWork => {
-    const one = coordinatorThreadReader(coordinatorReads, list, [entry.thread_id])(entry);
+    const one = coordinatorThreadReader(commandReads, list, [entry.thread_id])(entry);
     const steps = one.row?.steps_progress;
     return { state: stateOf(one, Date.now()), stepsLeft: steps ? Math.max(0, steps.total - steps.done) : 0, asks: questionsOf(one).some(waiting) };
   };
@@ -7098,8 +7110,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     for (const c of coordinators.list()) if (!c.ended_at) for (const m of c.managed) if (!m.released_at && (!m.done_at || !held.has(m.thread_id))) held.set(m.thread_id, m);
     let work: AgentOwes | null = null;
     for (const row of list.rows) {
-      const owner = inboxRowArchived(row) ? null : store.threadOwner(row.thread_id);
-      if (!owner || !sessions.includes(owner.session)) continue;
+      // Its own thread where another wrote last is still its work, and so is one where it has the last word.
+      if (inboxRowArchived(row) || ![store.threadOwner(row.thread_id), threadAgents.now(row.thread_id)].some((agent) => agent && sessions.includes(agent.session))) continue;
       const at = { id: row.thread_id, name: row.thread_name ?? row.subject ?? row.thread_id };
       if (inboxSectionWaitsOnPerson(row.section) || store.openQuestionsOf(row.thread_id).length > 0) return { ...at, waits: true };
       if (work || finished.includes(row.thread_id)) continue;
@@ -7168,7 +7180,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     acted: (id) => coordinatorWatch?.acted(id),
     on: coordinatorOn,
     coordinators,
-    ...coordinatorReads,
+    ...commandReads,
+    agentNames: threadAgents,
     place: async (threadId, owner) => {
       const far = farAgentOf(threadId, owner.session);
       if (!far) return { runs_in: runsInNow()(owner.session, owner.host), machine: null };
@@ -7203,6 +7216,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       thread: (threadId) => store.windowThread(threadId),
       threadOfMessage: (messageId) => store.message(messageId)?.thread_id ?? null,
       threadOwner: (threadId) => store.threadOwner(threadId),
+      agents: threadAgents,
       reply: (messageId, input) => store.sendReply(messageId, input),
       runs: (threadId) => launch.threadRuns(threadId),
       delivery: (threadId) => store.listRow(threadId)?.delivery ?? null,
@@ -7213,6 +7227,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       coordinators,
       root: (threadId) => store.message(threadId),
       threadOwner: (threadId) => store.threadOwner(threadId),
+      agents: threadAgents,
+      handedOn: (threadId) => (store.threadHolder(threadId)?.message_id ?? threadId) !== threadId,
       projects: () => store.listProjects(),
       projectRootOf: async (folder) => (await projectRoots.resolve(folder)).root,
       trusts: (agent, folder) => launch.trustsFolder(agent, folder),
@@ -7228,7 +7244,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       newestChatMessage: (chatId, session) => (store.windowThread(chatId)?.messages ?? []).filter((m) => m.author.kind === "agent" && m.author.session === session).at(-1)?.id ?? null,
       chatLaunch: (chatId) => launch.launchOfThread(chatId),
       // stop, restart (inbox-coordinator-stop.ts): the run line's own Stop and Try again.
-      launches: { run: (threadId) => launch.threadRun(threadId), root: (threadId) => launch.rootRun(threadId), stop: (threadId) => launch.stopThread(threadId), retry: (threadId) => launch.retryThread(threadId) },
+      launches: { run: (threadId, session) => launch.threadRun(threadId, session), root: (threadId) => launch.rootRun(threadId), stop: (threadId) => launch.stopThread(threadId), retry: (threadId) => launch.retryThread(threadId) },
       runsIn: () => runsInNow(),
       // close (inbox-coordinator-close.ts): a finished thread's agent ends where it runs, here or on a linked computer.
       closing: {

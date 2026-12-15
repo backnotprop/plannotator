@@ -20,6 +20,7 @@ import * as modContract from "../../apps/hook/hooks/mod/inbox-contract";
 import { codexWakeText } from "./inbox-codex-wake";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { createCoordinatorAgentRoute, INBOX_COORDINATOR_AGENT_ROUTE } from "./inbox-coordinator-agent";
+import { oneAgentEach } from "../../tests/helpers/thread-agents";
 import { createCoordinatorRun, COORDINATOR_RUN_LIMITS } from "./inbox-coordinator-run";
 import { createInboxCoordinators } from "./inbox-coordinators";
 
@@ -65,6 +66,8 @@ function setup(opts: { on?: boolean; untrusted?: boolean; trusts?: (agent: strin
     coordinators,
     root: (id) => roots[id] ?? null,
     threadOwner: (id) => owners[id] ?? null,
+    agents: oneAgentEach((id) => owners[id] ?? null),
+    handedOn: () => false,
     projects: () => [{ id: "prj_l", name: "ledger", root: "/work/ledger" }, { id: "prj_h", name: "harbor", root: "/work/harbor" }],
     trusts: opts.trusts ?? (() => !opts.untrusted),
     ...(opts.offered ? { offered: opts.offered } : {}),
@@ -499,7 +502,7 @@ describe("tell", () => {
     expect(w.told[0]).toEqual({ thread: "msg_new1", input: { body: "Stop retrying.", to: { host: "codex", session: "ses_new1" }, coordinator_note: { coordinator: w.me().id, name: "Release week", host: "claude-code", kind: "tell" } } });
     // Once one per thread a minute (429 rate_limited): the second, in the same instant, is told too.
     const again = await w.call({ verb: "tell", thread: "msg_new1", text: "And another." });
-    expect(again.json.json).toEqual({ thread: "msg_new1", delivered: "queued", message: expect.any(String) });
+    expect(again.json.json).toEqual({ thread: "msg_new1", to: { name: "codex", session: "ses_new1" }, delivered: "queued", message: expect.any(String) });
     expect(w.told[1]).toMatchObject({ thread: "msg_new1", input: { body: "And another." } });
     expect(w.me().activity?.filter((a) => a.kind === "told" && a.thread_id === "msg_new1")).toHaveLength(2);
     expect((await w.call({ verb: "tell", thread: "msg_new1", text: "x".repeat(9000) })).status).toBe(200);

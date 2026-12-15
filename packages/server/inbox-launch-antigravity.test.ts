@@ -33,6 +33,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { registerInboxScheduledTool } from "./inbox-mcp-scheduled";
 import { dropStartedAntigravityMeta, fillInboxToolArguments, inboxAntigravityStarted, inboxHostSessionFromEnv } from "../../apps/hook/server/inbox-mcp-shim";
 import { createInboxScheduled } from "./inbox-scheduled";
+import { oneAgentEach } from "../../tests/helpers/thread-agents";
 import { createCoordinatorRun } from "./inbox-coordinator-run";
 import { createInboxCoordinators } from "./inbox-coordinators";
 
@@ -211,6 +212,8 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
         coordinators,
         root: (id) => t.store.message(id),
         threadOwner: () => null,
+        agents: oneAgentEach(() => null),
+        handedOn: () => false,
         projects: () => [{ id: t.project.id, name: "harbor", root: t.folder }],
         trusts: (agent, folder) => t.launch.trustsFolder(agent, folder),
         offered: (agent) => t.launch.offers(agent),
