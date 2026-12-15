@@ -67,6 +67,9 @@ function agentOf(thread: InboxThread, owner: { host: string | null; session: str
   return { session: owner?.session ?? (wrote?.author.kind === "agent" ? wrote.author.session ?? undefined : undefined), host: (author as { host?: string | null }).host ?? owner?.host ?? null, name: inboxAgentName(author) };
 }
 
+/** The linked windows' far-read threads kept for `recheck`: the most recent ones. */
+const FAR_READ_KEPT = 256;
+
 export function createInboxAsk(options: {
   store: InboxStore;
   serverSession: string;
@@ -107,6 +110,21 @@ export function createInboxAsk(options: {
   /** Who a question goes to: an archived thread takes none. The icons keep the same rule. */
   const ownerOf = (thread: InboxThread) => (isOpen(thread) ? store.threadOwner(thread.thread_id) : null);
 
+  /** Whether the thread's owner can take a question now, and why not (Side's dimmed words). */
+  const askability = (thread: InboxThread) => {
+    const owner = ownerOf(thread);
+    const canAsk = !!owner && live.canAnswer(owner.session, owner.host);
+    // A connected session that can't take one (a mod whose polls don't say `ask`, a linked computer's) is not "not connected".
+    const reason: InboxAskReason | null = !owner || canAsk ? null : !live.hostAnswers(owner.host) || options.connected?.(owner.session) ? "agent_cannot_answer" : options.ended?.(owner.session) ? "session_ended" : "not_connected";
+    return { owner, canAsk, reason, key: `${canAsk}|${reason ?? ""}|${owner?.session ?? ""}` };
+  };
+  /**
+   * The threads a linked computer's window read the chat of (mark `side-chat`), with what it was told of their
+   * askability. That window reads a far chat only on its `ask` event, never on this Inbox's every-second deliveries, so
+   * a change here (the owner's agent connecting, leaving, ending) is told as the thread's `ask` (`recheck`).
+   */
+  const farRead = new Map<string, string>();
+
   /** A file is read again only when it changed: every list would otherwise read them all, on the server's one thread. */
   const summaries = new Map<string, { mtimeMs: number; size: number; summary: InboxAskSummary }>();
   const chats = () => {
@@ -144,7 +162,12 @@ export function createInboxAsk(options: {
     if (!action && req.method === "GET") {
       const thread = store.thread(threadId);
       if (!thread) return json({ error: `No thread ${threadId}.`, code: "thread_not_found" }, 404);
-      const owner = ownerOf(thread);
+      const { owner, canAsk, reason, key } = askability(thread);
+      if (options.linkedWindow?.(req)) {
+        farRead.delete(threadId);
+        farRead.set(threadId, key);
+        for (const old of farRead.keys()) if (farRead.size > FAR_READ_KEPT) farRead.delete(old);
+      }
       // Not a refusal: the window needs its icon and a word to the person, or the question that sets the file aside can't be asked.
       let conversation: ReturnType<typeof readInboxAsk> = null;
       let damaged = false;
@@ -154,10 +177,6 @@ export function createInboxAsk(options: {
         if (!(error instanceof InboxError) || error.code !== "ask_damaged") throw error;
         damaged = true;
       }
-      const canAsk = !!owner && live.canAnswer(owner.session, owner.host);
-      // Why an open thread's owner can't take a question now: the selection bar's Side says so, disabled.
-      // A connected session that can't take one (a mod whose polls don't say `ask`, a linked computer's) is not "not connected".
-      const reason: InboxAskReason | null = !owner || canAsk ? null : !live.hostAnswers(owner.host) || options.connected?.(owner.session) ? "agent_cannot_answer" : options.ended?.(owner.session) ? "session_ended" : "not_connected";
       // Whether the owner's kind of agent can answer Ask at all (Side's Debug: offered only where one could help).
       const askPossible = INBOX_ASK_HOSTS.includes((owner ?? store.threadOwner(threadId))?.host ?? "");
       return json({
@@ -290,6 +309,20 @@ export function createInboxAsk(options: {
     aiRoute,
     /** On every poll answer, and what ends a held poll. */
     waits: (session: string) => live.waits(session),
+    /** The live sessions moved: each thread a linked computer's window reads whose askability changed says `ask`. */
+    recheck(): void {
+      for (const [threadId, said] of farRead) {
+        const thread = store.thread(threadId);
+        if (!thread) {
+          farRead.delete(threadId);
+          continue;
+        }
+        const { key } = askability(thread);
+        if (key === said) continue;
+        farRead.set(threadId, key);
+        options.onChange(threadId);
+      }
+    },
     onWaits: live.onWaits,
     hostRoute: live.hostRoute,
     stop() {

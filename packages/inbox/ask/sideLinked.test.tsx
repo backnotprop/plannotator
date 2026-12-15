@@ -22,6 +22,7 @@ const { ThreadPane } = (hasDom ? await import('../components/Thread') : {}) as t
 const { useAskThread, useInboxAsk } = (hasDom ? await import('./useInboxAsk') : {}) as typeof import('./useInboxAsk');
 const { SideButtonContext } = (hasDom ? await import('./sideButton') : {}) as typeof import('./sideButton');
 const { emitAskChange } = (hasDom ? await import('./askEvents') : {}) as typeof import('./askEvents');
+const { sideOffWords } = (hasDom ? await import('./sideButton') : {}) as typeof import('./sideButton');
 const { NO_SIDE_HERE } = (hasDom ? await import('./sideCommand') : {}) as typeof import('./sideCommand');
 const { rememberMachine, resetMachineRoutes, setSelfMachine } = (hasDom ? await import('../inboxUrl') : {}) as typeof import('../inboxUrl');
 const { resetSkillCatalogCache, setSkillCatalogTransport, resetSkillCatalogTransport } = (hasDom ? await import('@plannotator/ui/utils/skillCatalog') : {}) as typeof import('@plannotator/ui/utils/skillCatalog');
@@ -73,8 +74,12 @@ function placeOnLaptop(marks: string[], known = true) {
 }
 
 /** Studio's Inbox and its forward to Laptop: `away` answers Laptop's reads and writes as the forward does while it sleeps. */
+/** Laptop's agent for the thread: connected (asked there), or gone (Side dims with Laptop's reason). */
+let farAgent: 'connected' | 'gone' = 'connected';
+
 function serve(away = false) {
   requests = [];
+  farAgent = 'connected';
   const turns: Record<string, unknown>[] = [];
   resetSkillCatalogCache();
   setSkillCatalogTransport(async () => []);
@@ -86,7 +91,8 @@ function serve(away = false) {
     if (url.startsWith(FAR_ASK) && away) return Response.json({ error: 'Laptop cannot be reached now.', code: 'machine_offline' }, { status: 503 });
     if (method === 'GET' && url === FAR_ASK) {
       const conversation = turns.length ? { v: 1, thread_id: ROOT, seen_at: null, turns } : null;
-      return Response.json({ subject: THREAD.subject, project: PROJECT.name, conversation, running: null, can_ask: true, ask_possible: true, agent: { host: 'claude-code', name: 'Claude Code', session: 'ses_laptop' } });
+      const can = farAgent === 'connected';
+      return Response.json({ subject: THREAD.subject, project: PROJECT.name, conversation, running: null, can_ask: can, ...(can ? {} : { ask_reason: 'not_connected' }), ask_possible: true, agent: { host: 'claude-code', name: 'Claude Code', session: 'ses_laptop' } });
     }
     if (method === 'POST' && url === FAR_ASK) {
       const turn = { id: body.turn_id, at: '2026-12-15T09:05:00.000Z', session: 'ses_laptop', host: 'claude-code', question: body.question };
@@ -107,6 +113,7 @@ function ThreadWithAsk() {
       <div className="pn-inbox">
         <ThreadPane thread={THREAD} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} phone={false} onSide={ask.side} onSideWords={ask.sideWords} />
         {ask.layer}
+        <span data-side-off={ask.sideButton.off ?? ''} data-side-can={ask.side ? 'yes' : 'no'} />
       </div>
     </SideButtonContext.Provider>
   );
@@ -217,4 +224,28 @@ test.skipIf(!hasDom)("Laptop's chat is read on its own change, not on each of th
   // Laptop says its chat changed (its `ask` event, passed on here): read once more.
   await act(async () => emitAskChange(ROOT));
   await until(() => reads() === before + 1, 'the chat read again on its change');
+});
+
+test.skipIf(!hasDom)("Laptop's agent leaving dims Side with its reason, and coming back lets it ask, with no reopen and no read between", async () => {
+  placeOnLaptop(['side-chat']);
+  serve();
+  await show();
+  const side = () => document.querySelector<HTMLElement>('[data-side-off]')!;
+  const reads = () => requests.filter((r) => r.method === 'GET' && r.url === FAR_ASK).length;
+  await until(() => reads() > 0 && side().dataset.sideOff === '', 'Side on');
+  // The agent on Laptop leaves: Laptop's Inbox says the thread's `ask` changed (its askability), and Side dims.
+  farAgent = 'gone';
+  await act(async () => emitAskChange(ROOT));
+  await until(() => side().dataset.sideOff === sideOffWords('not_connected', 'claude-code'), 'Side dimmed with the reason');
+  // Nothing about that thread changes: this Inbox's deliveries frames read nothing.
+  const still = reads();
+  for (let i = 0; i < 3; i++) await act(async () => emitAskChange(null));
+  await settle();
+  expect(reads()).toBe(still);
+  // It comes back.
+  farAgent = 'connected';
+  await act(async () => emitAskChange(ROOT));
+  await until(() => side().dataset.sideOff === '', 'Side on again');
+  expect(side().dataset.sideCan).toBe('yes');
+  expect(reads()).toBe(still + 1);
 });

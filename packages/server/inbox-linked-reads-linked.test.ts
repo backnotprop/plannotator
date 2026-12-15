@@ -20,7 +20,8 @@
  *    window not told of a change there; a bare call or a phone getting the chat; Stop not stopping it there; a machine
  *    that is away not answering at once, or a question to it saved anyway; the door answering a machine's call that
  *    is not its window's, or anyone at all with the window's header; a retried question asked twice; the link
- *    dropping mid-answer leaving the window waiting, or losing the answer saved there.
+ *    dropping mid-answer leaving the window waiting, or losing the answer saved there; the agent there leaving and
+ *    the window here not told.
  *
  * Starts Inboxes: CI runs it.
  */
@@ -603,6 +604,15 @@ describe("a linked computer's reads of the other's threads, two real Inboxes lin
         await stopping.finished;
         const stopped = ((await (await windowGet(there, `/api/inbox/threads/${thread}/ask`)).json()) as Json).conversation.turns as Json[];
         expect(stopped.find((t) => t.id === second)?.stopped).toBe(true);
+
+        // The agent there leaves: that Inbox tells this window the thread's chat changed (no read on a timer here), and
+        // the read says why it can't be asked now.
+        const told = frames.seen.length;
+        agent.stop();
+        await waitFor(`${there.name}'s agent leaving told to ${here.name}'s window`, () => frames.seen.slice(told).some((f) => f.thread_id === thread && f.machine === there.id), 60_000);
+        const left = (await (await windowGet(here, `${far}/threads/${thread}/ask`)).json()) as Json;
+        expect(left.can_ask).toBe(false);
+        expect(["not_connected", "session_ended"]).toContain(left.ask_reason);
       } finally {
         agent.stop();
         frames.stop();
