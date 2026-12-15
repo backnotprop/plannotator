@@ -17,6 +17,7 @@ import type { SystemModel } from '@plannotator/system';
 import type { InboxArtifactPin, InboxArtifactsPage, InboxArtifactType } from '@plannotator/core/inbox-artifact-pins';
 import type { CloudflareAccessSettings, TailscaleSettings } from './data/reach';
 import { isActionRecord, questionsOnly, splitThreadActions } from './actions';
+import { earlyLoad, listPath, readResponse } from './earlyList';
 import { createListReader, LIST_READ_MS, listGridAsked, type ListReadAnswer } from './listRead';
 import { attachmentUrl, messageUrl, projectUrl, threadReadUrl, threadUrl, inboxUrl, isContested, localRoute, machineOf, rememberArtifactMachines, rememberDecisionMachines, rememberLocal, rememberMachine, rememberSearchMachines, selfMachineId, setSelfMachine } from './inboxUrl';
 import { farRead, readsServedFor } from './linkedReads';
@@ -133,7 +134,7 @@ export type InboxRevealClaimId = InboxRevealOfferId | 'agent_note' | 'launch_tip
  * This page load's id, sent with every read and write (`X-Plannotator-Load`): the Inbox keeps it with a one-time
  * dialog's stamp, as a record (packages/shared/inbox/reveals.ts; the page-load rule it once served ended 2026-11-09).
  */
-const pageLoad = newUuid();
+const pageLoad = earlyLoad ?? newUuid();
 
 /** The last reply this page sent, and its length in words: voice's moment is a long reply just sent. */
 let lastReply: { at: number; words: number } | null = null;
@@ -709,7 +710,7 @@ export async function get<T>(path: string, signal?: AbortSignal, arriving?: (res
   refuseContested(path);
   const machine = forwardedTo(path);
   resumeDebugLog();
-  const response = await fetch(path, { headers: { Accept: 'application/json', 'X-Plannotator-Load': pageLoad }, cache: 'no-store', signal });
+  const response = await readResponse(path, pageLoad, signal);
   learnDebugLog(response);
   if (machine && (await localInstead(response))) return get<T>(localRoute(path), signal, arriving);
   const answer = await readJson<T>(arriving ? await arriving(response) : response);
@@ -1124,9 +1125,9 @@ export function saveRecentSearch(input: { q: string } | { clear: true }): Promis
   return post<{ recent_searches: string[] }>(inboxUrl('/search/recent'), input);
 }
 
-/** The window's list reads (listRead.ts): `since` names the list it holds; empty asks for the whole list; `same=1` lets a delta leave out fields unchanged since that list; `apart=1` takes the agents past the first 40 apart; a held one fails after LIST_READ_MS. */
+// List response shape and timeouts are shared with the first read (earlyList.ts, listRead.ts).
 const listReader = createListReader<ListModel>((since) =>
-  getWithin<ListReadAnswer<ListModel>>(inboxUrl(`/threads?archived=exclude&snoozed=exclude&machines=1${listGridAsked() ? '&grid=1' : ''}&same=1&apart=1&since=${encodeURIComponent(since)}`), LIST_READ_MS),
+  getWithin<ListReadAnswer<ListModel>>(listPath(since, listGridAsked()), LIST_READ_MS),
 );
 
 /** Tests only: the next list read is a whole one. */

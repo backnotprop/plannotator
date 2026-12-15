@@ -44,6 +44,7 @@
  */
 
 import { runEvents } from './data/runEvents';
+import { EARLY_FRAMES_MAX, EVENTS_CHANNEL, takeEarlyEvents, type ChannelLike } from './earlyList';
 import { inboxUrl } from './inboxUrl';
 import { windowStamp } from './thisWindow';
 import { STREAM_STALE_MS, watchLiveStream, type LiveStreamTimers, type LiveStreamWatch } from './liveStream';
@@ -52,11 +53,11 @@ import type { InboxEventFrame, InboxEventHandlers, InboxEventWindow } from './ap
 /** The Web Lock the leader holds while it holds the stream. */
 export const EVENTS_LOCK = 'plannotator-inbox-events';
 /** The channel the leader passes frames on. */
-export const EVENTS_CHANNEL = 'plannotator-inbox-events';
+export { EVENTS_CHANNEL };
 /** Each tab's own lock, held for its life; its release tells the leader the tab is gone. */
 export const WINDOW_LOCK_PREFIX = 'plannotator-inbox-window:';
 /** Frames a tab keeps from the channel before it subscribes (its first list read): beyond this it reads the list again anyway. */
-export const EARLY_FRAMES_MAX = 5000;
+export { EARLY_FRAMES_MAX };
 
 /** What travels on the channel. `v` lets a later shape be ignored by an older tab. */
 export type SharedEventsMessage =
@@ -95,12 +96,6 @@ export const FOLLOWER_STALE_JITTER_MS = 5_000;
 
 interface LockManagerLike {
   request(name: string, options: { signal?: AbortSignal; steal?: boolean }, callback: () => Promise<unknown> | unknown): Promise<unknown>;
-}
-
-interface ChannelLike {
-  postMessage(message: unknown): void;
-  close(): void;
-  onmessage: ((event: { data: unknown }) => void) | null;
 }
 
 /** What the module needs from the page; tests pass fakes. */
@@ -161,8 +156,9 @@ let active: { servedBy: () => string | null } | null = null;
  */
 export function prepareInboxEvents(channel: (name: string) => ChannelLike = defaultChannel): void {
   if (early || !sharedInboxEventsSupported()) return;
-  const frames: unknown[] = [];
-  const opened = channel(EVENTS_CHANNEL);
+  const prepared = channel === defaultChannel ? takeEarlyEvents() : undefined;
+  const frames: unknown[] = prepared?.frames ?? [];
+  const opened = prepared?.channel ?? channel(EVENTS_CHANNEL);
   opened.onmessage = (event) => {
     // A heartbeat carries nothing to keep (and would take a record's place under the cap).
     const data = event.data as { type?: unknown; frame?: { name?: unknown } } | null;
