@@ -5,6 +5,7 @@ import { INBOX_REX_SERVER_AWAY, INBOX_REX_SHARED, INBOX_RUN_REX_NOT_CONNECTED, I
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { InboxApiError, inboxApi } from '../api';
 import { whenTime } from '../format';
+import { ThreadLimitReset } from './LimitReset';
 import { Icon } from '../icons';
 import { hostLabel } from '../compose/model';
 import { REX_WAITING_WORDS } from '../agents/model';
@@ -94,7 +95,8 @@ function AgentRunLine({
   const [error, setError] = useState<string | null>(null);
   const held = useHeldWrite(setError); // Stop, Retry or Trust held for the thread's linked computer: a status until it confirms
   // While one is on its way the buttons stay busy: a second press would send it again.
-  const locked = busy !== null || held.waiting;
+  const [resetting, setResetting] = useState(false);
+  const locked = busy !== null || held.waiting || resetting;
   /** Try again on an agent in Rex that may still run: why nothing started, as a plain note (it is not an error). */
   const [note, setNote] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -526,7 +528,11 @@ function AgentRunLine({
           )}
         </span>
       </span>
-      {actions && <span className="ib-run-acts">{actions}</span>}
+      {run.turn_error && run.usage_limit === 'codex' ? (
+        <ThreadLimitReset machine={machine} computer={machineName} tryAgain={run.no_retry ? null : () => act('retry')} beside={actions} locked={locked} onUsing={setResetting} />
+      ) : (
+        actions && <span className="ib-run-acts">{actions}</span>
+      )}
       {held.view(error, (text) => (
         <p className="ib-error" role="alert" data-run-error="">
           {text}

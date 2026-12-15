@@ -93,6 +93,19 @@ describe('the Accounts overview', () => {
     expect(overviewNearLimit(overviewGroups(input({ opencode: signedIn(false, [{ ...budget, spent: 48 }]) })))).toEqual({ tool: 'opencode', pct: 96 });
   });
 
+  test("a linked machine's Codex has a row of its own, which offers that machine's resets; signed out there, it has none", () => {
+    const codex = (used_percent: number) => ({ read: { state: 'signed_in' as const, kind: 'chatgpt' as const, plan: 'ChatGPT Plus', limits: [{ window_mins: 300, used_percent, resets_at: inHours(1) }], resets: { available: 2, use_by: null } }, at: NOW });
+    const linked = [
+      { id: 'm1', name: 'Mini', codex: codex(96), antigravity: null, opencode: null },
+      { id: 'm2', name: 'Loft', codex: { read: { state: 'signed_out' as const }, at: NOW }, antigravity: null, opencode: null },
+    ];
+    const [group] = overviewGroups(input({ codex: codex(12), linked }));
+    expect(group!.rows.map((row) => [row.key, row.note, row.cells[0] && 'pct' in row.cells[0] && row.cells[0].pct, row.codex?.machine?.id ?? null])).toEqual([
+      ['codex:self:main', null, 12, null],
+      ['codex:m1:main', 'on Mini', 96, 'm1'],
+    ]);
+  });
+
   test("Pi: whose limit its sessions use up, with no figure, so a plan shown above is not counted twice; a linked machine's too", () => {
     const pi = (provider: string, name: string, signed_in: boolean, over: object = {}) => ({ host: 'pi', state: 'idle', runs_on: { provider, name, signed_in }, ...over });
     const agents = [
