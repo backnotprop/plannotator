@@ -15,7 +15,7 @@ import type { InboxRun } from '@plannotator/core/inbox-types';
 
 const hasDom = typeof document !== 'undefined';
 const { RunLine, RunLineAfter } = (hasDom ? await import('./components/RunLine') : {}) as typeof import('./components/RunLine');
-const { runSteps, mergeRunSteps, takeRunStepsFrame } = (hasDom ? await import('./data/runSteps') : {}) as typeof import('./data/runSteps');
+const { runSteps, mergeRunSteps, runStepsMachineBack, takeRunStepsFrame } = (hasDom ? await import('./data/runSteps') : {}) as typeof import('./data/runSteps');
 const { setSelfMachine } = (hasDom ? await import('./inboxUrl') : {}) as typeof import('./inboxUrl');
 
 const T0 = Date.parse('2026-12-14T10:00:00Z');
@@ -265,6 +265,41 @@ test.skipIf(!hasDom)('the turn over on a linked computer: under the reply, read 
   await settle();
   expect(el.querySelector('[data-run-steps-done] button')!.textContent).toBe('Claude Code worked for 24 min · 2 steps');
   expect(asked.map((a) => a.url)).toEqual([`/api/inbox/m/${MINI}/launch/${LAUNCH}/steps`]);
+});
+
+test.skipIf(!hasDom)('a linked computer away and back mid-turn: the steps it took meanwhile, never sent here, are read when it returns', async () => {
+  linkMachines();
+  recordRequests(turn([step(1, 'Read a.ts')]));
+  const el = render(<RunLine run={run} canOpen={false} machine={MINI} onChanged={() => {}} />);
+  await settle();
+  expect(rows(el)).toEqual(['1 Read a.ts']);
+  const asked = recordRequests(turn([step(1, 'Read a.ts', { end: T0 + 2000 }), step(2, 'Edited a.ts', { end: T0 + 3000 }), step(3, 'Ran bun test')]));
+  act(() => runStepsMachineBack(OLD));
+  await settle();
+  expect(asked).toEqual([]);
+  act(() => runStepsMachineBack(MINI));
+  await settle();
+  expect(rows(el)).toEqual(['-1 Read a.ts', '0 Edited a.ts', '1 Ran bun test']);
+  expect(asked.map((a) => a.url)).toEqual([`/api/inbox/m/${MINI}/launch/${LAUNCH}/steps`]);
+});
+
+test.skipIf(!hasDom)('the end of a linked computer’s turn never reached this window: the line under the reply reads it there, and hears it if it is still to come', async () => {
+  linkMachines();
+  recordRequests(turn([step(1, 'Read a.ts')]));
+  const el = render(<RunLine run={run} canOpen={false} machine={MINI} onChanged={() => {}} />);
+  await settle();
+  // The thread says the agent rests before its turn's end is here: that computer still has the turn open when asked.
+  const asked = recordRequests(turn([step(1, 'Read a.ts')]));
+  act(() => root!.render(<RunLineAfter launchId={LAUNCH} agent="claude-code" machine={MINI} />));
+  await settle();
+  expect(asked.filter((a) => a.url.endsWith(`/launch/${LAUNCH}/steps`))).toHaveLength(1);
+  expect(el.querySelector('[data-run-steps-done]')).toBeNull();
+  // The window never said it stopped showing the launch, so the turn's end still comes as a frame; only then does it stop.
+  expect(watches(asked)).toEqual([]);
+  frame({ ...turn([step(1, 'Read a.ts', { end: T0 + 60_000 })], { ended_at: T0 + 60_000 }), machine: MINI } as InboxRunSteps);
+  await settle();
+  expect(el.querySelector('[data-run-steps-done] button')!.textContent).toBe('Claude Code worked for 1 min · 1 step');
+  expect(watches(asked)).toEqual([[]]);
 });
 
 test.skipIf(!hasDom)('an older linked computer, or one not listed yet: nothing is asked of it, the line shows without steps, and nothing says why', async () => {

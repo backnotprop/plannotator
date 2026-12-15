@@ -40,9 +40,6 @@ export function createStepWatches() {
     wants(deviceId: string, launchId: string): boolean {
       return byDevice.get(deviceId)?.has(launchId) === true;
     },
-    forget(deviceId: string): void {
-      byDevice.delete(deviceId);
-    },
   };
 }
 export type StepWatches = ReturnType<typeof createStepWatches>;

@@ -17,6 +17,8 @@ const turns = new Map<string, InboxRunSteps>();
 const read = new Set<string>();
 /** The linked machines' launches this tab shows now, each with how many lines show it. */
 const watched = new Map<string, { machine: string; launch: string; lines: number }>();
+/** How often each linked machine came back online: a line on screen reads its steps again then. */
+const backs = new Map<string, number>();
 const listeners = new Set<() => void>();
 const tell = () => {
   for (const listener of listeners) listener();
@@ -67,6 +69,7 @@ export const runSteps = {
     turns.clear();
     read.clear();
     watched.clear();
+    backs.clear();
     ahead.clear();
     if (watchTimer) clearTimeout(watchTimer);
     watchTimer = null;
@@ -168,9 +171,20 @@ export function runStepsReconnected(): void {
 }
 
 /**
+ * A linked machine came back: what its agents did meanwhile was never sent here. Each of its launches on screen is read
+ * again now, any other when its line next shows.
+ */
+export function runStepsMachineBack(machine: string): void {
+  for (const key of [...read]) if (key.startsWith(`${machine}/`)) read.delete(key);
+  backs.set(machine, (backs.get(machine) ?? 0) + 1);
+  tell();
+}
+
+/**
  * A launch's steps for a line in the open thread. `machine`: the linked machine whose launch it is (null: this
  * Inbox's). `live`: the line shows a turn under way, so a linked machine's frames are asked for while it shows (a
- * turn that is over only needs the first read). A linked machine without the mark (older, or not listed yet) is
+ * turn that is over only needs the first read, unless its end was missed: then it is read again, and asked for until it
+ * ends). A linked machine without the mark (older, or not listed yet) is
  * asked nothing, and the line shows no steps.
  */
 export function useRunSteps(launchId: string | null, machine: string | null, live = true): InboxRunSteps | null {
@@ -179,10 +193,13 @@ export function useRunSteps(launchId: string | null, machine: string | null, liv
   const linkedRev = useSyncExternalStore(onLinkedMachines, linkedMachinesRev, () => 0);
   const served = !far || hasMachineMark(far, INBOX_RUN_STEPS_MARK);
   const value = useSyncExternalStore(runSteps.subscribe, () => (launchId && served ? runSteps.get(launchId, far) : null), () => null);
+  const back = useSyncExternalStore(runSteps.subscribe, () => (far ? (backs.get(far) ?? 0) : 0), () => 0);
+  /** The thread says the turn is over, and the steps held here never heard its end. */
+  const endMissed = far !== null && !live && value !== null && value.ended_at === undefined;
   useEffect(() => {
     if (!launchId || !served) return;
-    if (!read.has(keyOf(launchId, far))) readSteps(launchId, far);
-    if (far && live) return watch(launchId, far);
-  }, [launchId, far, served, live, linkedRev]);
+    if (endMissed || !read.has(keyOf(launchId, far))) readSteps(launchId, far);
+    if (far && (live || endMissed)) return watch(launchId, far);
+  }, [launchId, far, served, live, endMissed, back, linkedRev]);
   return value;
 }

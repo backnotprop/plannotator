@@ -10,6 +10,7 @@
  *    would key it as this Inbox's own launch);
  *  - a launch no window shows sent over the link anyway (its door must not send it at all), or sent after the window
  *    stopped showing it or closed;
+ *  - the set replaced by anyone but this Inbox (an agent here, a page's GET), which stops the person's live steps;
  *  - a machine that was away and came back not told again which launches the windows show, so its lines stop.
  *
  * Starts Inboxes: CI runs it.
@@ -162,6 +163,14 @@ describe("a linked machine's rolling lines, two real Inboxes linked both ways (m
         await sleep(400);
         expect(labelsOf(link.frames, other)).toEqual([]);
         expect(labelsOf(seen.frames, other)).toEqual([]);
+
+        // The set is this Inbox's to say: an agent here, or a page's plain GET, cannot replace it through the forward.
+        const cleared = await fetch(`${at(here)}/api/inbox/m/${there.id}/launch/steps-watch?launches=`);
+        expect(cleared.status).toBe(404);
+        steps.begin(shown, { label: "Still sent here" });
+        await waitFor("a step after the refused write", async () => labelsOf(seen.frames, shown, there.id).includes("Still sent here"));
+        // Nor is it a route of the machine's own window: only a linked machine's token reaches it, on its door.
+        expect((await windowGet(there, `/api/inbox/launch/steps-watch?launches=${other}`)).status).toBe(404);
 
         // After the turn: its end reaches the window, and the snapshot keeps it.
         steps.turnEnd(shown);

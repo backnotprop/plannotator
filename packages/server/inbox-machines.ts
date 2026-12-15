@@ -1212,6 +1212,9 @@ export function createInboxMachines(context: InboxMachinesContext) {
     // A linked computer's coordinators are read only by this Inbox itself (inbox-coordinators-far.ts), for the window's
     // own read: through the forward an agent here would get what this Inbox's own route refuses it. Presses still go.
     if (req.method !== "POST" && safeDecode(segments[0]!) === "coordinators") return json({ error: "Not a forwarded route.", code: "not_found" }, 404);
+    // Which launches its stream sends here is this Inbox's to say (`runStepWatch`, from every window's report): through
+    // the forward an agent here, or a page's plain GET, would replace that set and stop the person's live steps.
+    if (safeDecode(route) === "launch/steps-watch") return json({ error: "Not a forwarded route.", code: "not_found" }, 404);
     // This machine's own thread, message, file or project never goes to a peer, whatever the window learned: a
     // linked machine that lists or names one of this Inbox's ids cannot take its reads or writes.
     const ownId = HELD_KINDS.has(segments[0]!) && segments[1] ? safeDecode(segments[1]) : null;
