@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
+import { codexResetReading } from "./inbox-limit-waits";
 import { claudeLimitClock } from "./inbox-limit-clock";
 import { createInboxLaunch } from "./inbox-launch";
 import { CLAUDE_FOLDER_REAL_KEEP_MS, CLAUDE_TRANSCRIPT_TAIL_BYTES, claudeCallOpenOf, claudeFolderReals, claudeTranscriptOutput, claudeTranscriptPath, claudeTranscriptTurnError, claudeTurnErrorOf } from "./inbox-launch-claude";
@@ -941,6 +942,32 @@ describe("a plan wait across sleep, resets and long turns", () => {
     t.w.clock.now += 2_000;
     t.sweep();
     expect(t.pending()).toBe(1);
+  });
+
+  for (const outcome of ["reset", "already_used"] as const) test(outcome + ": a confirmed press releases a refused retry when the usage read fails", async () => {
+    const t = await start("codex");
+    t.refuse("initial");
+    t.w.clock.now += 2000;
+    t.read(0, null);
+    t.w.store.recordDelivery(t.root.id, { host: "codex", session: t.session });
+    t.sweep();
+    t.w.clock.now += 3000;
+    t.refuse("retry");
+    t.read(100, new Date(t.w.clock.now + 3600000).toISOString());
+    t.w.clock.now += 2000;
+    const receipt = (outcome: "reset" | "already_used" | "not_sure") => {
+      t.w.launch().observeLimits("codex", codexResetReading({ outcome, account: null }, t.w.clock.now));
+      t.sweep();
+    };
+    receipt("not_sure");
+    expect(t.pending()).toBe(0);
+    receipt(outcome);
+    expect(t.w.store.pendingReplies(t.session).map(m => m.id)).toEqual([t.root.id]);
+    t.w.store.recordDelivery(t.root.id, { host: "codex", session: t.session });
+    t.sweep();
+    receipt(outcome);
+    expect(t.pending()).toBe(0);
+    expect(t.w.store.message(t.root.id)?.launch?.limit_resumed?.by).toBe("reset");
   });
 
   test("a long job that worked for hours each time, across three limits", async () => {
