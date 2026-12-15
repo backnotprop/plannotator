@@ -130,6 +130,8 @@ async function sendReview(m: Machine, patch: string): Promise<{ message: string;
 async function askAgent(m: Machine, session: string) {
   const stop = new AbortController();
   const asks: { askId: string; text: string }[] = [];
+  /** Busy while a question it took has no end yet, as a real session says while it answers. */
+  const open = new Set<string>();
   const post = (path: string, body: unknown) =>
     fetch(`${at(m)}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${m.server.token}` }, body: JSON.stringify(body), signal: stop.signal });
   const base = inboxAskBridgeBase(session);
@@ -140,12 +142,13 @@ async function askAgent(m: Machine, session: string) {
     client = true;
     try {
       while (!stop.signal.aborted) {
-        const response = await post(`${base}${SESSION_BRIDGE_POLL_PATH}`, { status: "ready", modes: { turn: true, transient: false }, waitMs: 300 });
+        const response = await post(`${base}${SESSION_BRIDGE_POLL_PATH}`, { status: open.size ? "busy" : "ready", modes: { turn: true, transient: false }, waitMs: 300 });
         if (response.status !== 200) return;
         const body = (await response.json()) as { commands: { type: string; askId: string; text: string }[]; closing?: true };
         for (const command of body.commands) {
           if (command.type !== "ask" || asks.some((a) => a.askId === command.askId)) continue;
           asks.push(command);
+          open.add(command.askId);
           await post(`${base}${SESSION_BRIDGE_EVENT_PATH}`, { type: "started", askId: command.askId });
         }
         if (body.closing) return;
@@ -175,6 +178,7 @@ async function askAgent(m: Machine, session: string) {
       for (const text of words) said.push(`${(await post(`${base}${SESSION_BRIDGE_EVENT_PATH}`, { type: "delta", askId, text })).status}`);
       const done = await post(`${base}${SESSION_BRIDGE_EVENT_PATH}`, { type: "done", askId, answer: words.join("") });
       said.push(`${done.status} ${await done.text()}`);
+      open.delete(askId);
       return said;
     },
     stop: () => stop.abort(),
