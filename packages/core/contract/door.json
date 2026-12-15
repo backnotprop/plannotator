@@ -3473,6 +3473,22 @@
       "relay": true
     },
     {
+      "name": "GET accounts-opencode",
+      "method": "GET",
+      "path": "accounts-opencode",
+      "params": [],
+      "call": "getAccountsOpencode",
+      "window": null,
+      "grant": "machine",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "GET agent-read",
       "method": "GET",
       "path": "agent-read",

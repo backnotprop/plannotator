@@ -27,7 +27,7 @@
 
 import type { AgentOwes, InboxAgentClosed } from "./inbox-agent-close";
 import { inboxPeerAgentsGroup } from "./inbox-agents-list";
-import { INBOX_LINKED_MARKS, INBOX_RUN_STEPS_MARK, inboxRunsInChecked, inboxPullUrlOfKey, inboxRowArchived, isInboxId, type InboxAgent, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxReplyDraftRow, type InboxMachineAccountsRead, type InboxMachineAntigravityUsage, type InboxSentFrom, type InboxTagColours } from "@plannotator/core/inbox-types";
+import { INBOX_LINKED_MARKS, INBOX_RUN_STEPS_MARK, inboxRunsInChecked, inboxPullUrlOfKey, inboxRowArchived, isInboxId, type InboxAgent, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxReplyDraftRow, type InboxMachineAccountsRead, type InboxMachineAntigravityUsage, type InboxMachineOpenCodeUsage, type InboxSentFrom, type InboxTagColours } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { inboxSnoozeRefusal, inboxSnoozeRunning } from "@plannotator/core/inbox-snooze";
@@ -38,6 +38,8 @@ import { isForwardedHtmlAssetPath } from "@plannotator/shared/inbox/tailnet";
 import { decodePathSegment } from "@plannotator/shared/path-segment";
 import { INBOX_MACHINE_PULL_WINDOW_ONLY_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, isWindowRequest } from "./inbox-cross-site";
 import { parsePeerAntigravityUsage } from "./inbox-antigravity-usage";
+import { parsePeerOpenCodeUsage } from "./inbox-opencode-usage";
+import type { PlanUsageTool } from "./inbox-usage-reader";
 import { INBOX_ACCOUNTS_HARD_LIMIT_MS, INBOX_MACHINE_ACCOUNTS_MAX_BYTES, INBOX_MACHINE_ACCOUNTS_WAIT_MS, parsePeerAccounts } from "./inbox-accounts";
 import { buildLinkOffer, InboxLinks, parseLinkOffer, type InboxLinkRecord } from "./inbox-links";
 import { createMachinePulls } from "./inbox-machine-pulls";
@@ -1700,10 +1702,11 @@ export function createInboxMachines(context: InboxMachinesContext) {
     }
   };
 
-  /** A linked machine's Antigravity plan usage (inbox-antigravity-usage.ts there), asked as `accountsOf` asks for its Claude accounts. */
-  const antigravityUsageOf = async (machine: string, signal: AbortSignal): Promise<InboxMachineAntigravityUsage> => {
-    const answer = await askAccounts(machine, ["accounts-antigravity", "", { method: "GET", headers: {} }], { waitMs: context.timings?.accountsMs ?? INBOX_MACHINE_ACCOUNTS_WAIT_MS, maxBytes: 64 * 1024, signal });
-    return "body" in answer ? parsePeerAntigravityUsage(answer.body.usage) : answer;
+  /** A linked machine's Antigravity or OpenCode plan usage (inbox-antigravity-usage.ts, inbox-opencode-usage.ts there), asked as `accountsOf` asks for its Claude accounts. */
+  const planUsageOf = async (machine: string, tool: PlanUsageTool, signal: AbortSignal): Promise<InboxMachineAntigravityUsage | InboxMachineOpenCodeUsage> => {
+    const answer = await askAccounts(machine, [`accounts-${tool}`, "", { method: "GET", headers: {} }], { waitMs: context.timings?.accountsMs ?? INBOX_MACHINE_ACCOUNTS_WAIT_MS, maxBytes: 64 * 1024, signal });
+    if (!("body" in answer)) return answer;
+    return tool === "opencode" ? parsePeerOpenCodeUsage(answer.body.usage) : parsePeerAntigravityUsage(answer.body.usage);
   };
 
   /**
@@ -2198,7 +2201,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     control,
     accountsOf,
     claudeAccountOf,
-    antigravityUsageOf,
+    planUsageOf,
     closeAgent,
     lookAtAgent,
     rowsOf,

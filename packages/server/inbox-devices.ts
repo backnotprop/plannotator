@@ -49,6 +49,7 @@ import { INBOX_CAPABILITY_SWITCH_KEYS, isInboxRecipientSessionId } from "@planno
 import { CAPABILITY_NOTE_FIELD } from "./inbox-capability-note";
 import { computerName } from "./computer-name";
 import { accountName } from "./inbox-claude-accounts";
+import type { PlanUsageTool } from "./inbox-usage-reader";
 import { encodeInboxResponse } from "./inbox-encoding";
 import { randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
@@ -552,8 +553,9 @@ const DOOR_OWN_ROUTES = [
   { method: "POST", route: "pair", grant: "phone" },
   { method: "POST", route: "revoke", grant: "phone" },
   { method: "GET", route: "accounts", grant: "machine" },
-  // This Inbox's Antigravity plan usage (inbox-antigravity-usage.ts), for a linked computer's Usage page.
+  // This Inbox's Antigravity and OpenCode plan usage (inbox-antigravity-usage.ts, inbox-opencode-usage.ts), for a linked computer's Usage page.
   { method: "GET", route: "accounts-antigravity", grant: "machine", needs: "machines" },
+  { method: "GET", route: "accounts-opencode", grant: "machine", needs: "machines" },
   // A linked machine's agent reads this Inbox's threads and fetches the files they list (inbox-far-read.ts, mark `agent-read`).
   { method: "GET", route: "agent-read", grant: "machine", needs: "machines" },
   { method: "GET", route: "agent-file", grant: "machine", needs: "machines" },
@@ -879,8 +881,8 @@ export interface InboxDevicesContext {
     code: (id: string, code: string) => boolean;
     remove: (id: string) => Promise<unknown>;
   };
-  /** This Inbox's own Antigravity plan usage (inbox-antigravity-usage.ts), for a linked computer's window. */
-  antigravityUsage?: () => Promise<unknown>;
+  /** This Inbox's own plan usage by agent, for a linked computer's window. */
+  planUsage?: Record<PlanUsageTool, () => Promise<unknown>>;
   /** Tests: the door's look-again clock (`INBOX_DOOR_REPUBLISH`). Default: unref'd timers. */
   doorTimers?: InboxDoorTimers;
   /** The door was published again by itself (Tailscale came back, or its mapping was lost): the windows hear it. */
@@ -1580,7 +1582,8 @@ export function createInboxDevices(context: InboxDevicesContext) {
   const machineOwn: Record<MachineOwnName, (req: Request, url: URL, device: InboxDevice, here: boolean) => Promise<Response>> = {
     // Only this Inbox's own read, so it never passes on a third machine's. Of the query, only Refresh's `fresh`.
     "GET accounts": (req, url, device) => toWindow(req, device, "/api/inbox/accounts", url.searchParams.get("fresh") === "1" ? "?fresh=1" : "", null, req.signal),
-    "GET accounts-antigravity": async (_req, _url, device) => (context.antigravityUsage ? json({ usage: await context.antigravityUsage() }) : routeNotFound(device)),
+    "GET accounts-antigravity": async (_req, _url, device) => (context.planUsage ? json({ usage: await context.planUsage.antigravity() }) : routeNotFound(device)),
+    "GET accounts-opencode": async (_req, _url, device) => (context.planUsage ? json({ usage: await context.planUsage.opencode() }) : routeNotFound(device)),
     // read_thread's read of one of this Inbox's threads, and a file it lists: reads only, as a guest's.
     "GET agent-read": async (_req, url, device) => context.agentRead?.read(url, device) ?? routeNotFound(device),
     "GET agent-file": async (_req, url, device) => (context.agentRead ? await context.agentRead.file(url) : routeNotFound(device)),

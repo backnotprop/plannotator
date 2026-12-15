@@ -1,10 +1,10 @@
 /**
- * Antigravity's limits on the Usage page in a real browser: two compiled Inboxes linked on loopback, Studio and Mini,
- * each in a scratch HOME with a fake `agy` of its own (tests/helpers/fake-agy-usage.ts) and made-up figures. The real
- * `agy` never runs. The accounts switch stays off, as every install starts: this read does not need it.
+ * Antigravity's limits, and OpenCode's with its budgets, on the Usage page in a real browser: two compiled Inboxes linked
+ * on loopback, Studio and Mini, each in a scratch HOME with a fake `agy` and `opencode2` of its own
+ * (tests/helpers/fake-agy-usage.ts, fake-opencode-usage.ts) and made-up figures. The real ones never run. The accounts switch stays off, as every install starts: this read does not need it.
  *
  * What only the full stack shows: a row per group of models beside the other machine's, the sidebar's figure, a plan with
- * no limits, and that nothing but `agy`'s version and `agy usage` was asked. PNGs land in .local/proof/inbox-antigravity-usage/.
+ * no limits, and that nothing but `agy`'s version and `agy usage` was asked. PNGs land in .local/proof/inbox-plan-usage/.
  */
 
 import { expect, test, type Page } from './inbox-test';
@@ -12,13 +12,14 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { agyUsage, fakeAgyCalls, writeFakeAgy } from '../helpers/fake-agy-usage';
+import { openCodeBudget, writeFakeOpenCode } from '../helpers/fake-opencode-usage';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
-const proofDir = join(resolve(process.env.PLANNOTATOR_E2E_PROOF_DIR ?? join(repo, '.local/proof')), 'inbox-antigravity-usage');
+const proofDir = join(resolve(process.env.PLANNOTATOR_E2E_PROOF_DIR ?? join(repo, '.local/proof')), 'inbox-plan-usage');
 const CLOSED = 'http://127.0.0.1:9';
 
 const limit = (window: '5h' | 'weekly', used: number) => ({ name: window === '5h' ? 'Five Hour Limit Remaining' : 'Weekly Limit Remaining', window, remaining_fraction: 1 - used / 100, reset_time: '2099-11-05T12:00:00Z' });
@@ -39,13 +40,14 @@ function cli(m: Machine, ...args: string[]) {
   return run.stdout.trim();
 }
 
-function machine(name: string, stdout: string): Machine {
-  const root = inboxScratch(`plannotator-inbox-antigravity-usage-${name.toLowerCase()}-`);
+function machine(name: string, stdout: string, opencode?: Parameters<typeof writeFakeOpenCode>[1]): Machine {
+  const root = inboxScratch(`plannotator-inbox-plan-usage-${name.toLowerCase()}-`);
   const dataDir = join(root, 'data');
   mkdirSync(join(root, 'no-claude'), { recursive: true });
   mkdirSync(dataDir, { recursive: true });
   markTourDecided(dataDir);
-  const bin = writeFakeAgy(join(root, 'agy-bin'), { stdout });
+  const bin = writeFakeAgy(join(root, 'agents-bin'), { stdout });
+  if (opencode) writeFakeOpenCode(bin, opencode);
   const m: Machine = {
     root,
     dataDir,
@@ -84,8 +86,8 @@ test.beforeAll(() => {
   studio = machine('Studio', agyUsage([
     { name: 'Gemini models', buckets: [limit('weekly', 34), limit('5h', 12)] },
     { name: 'Claude and GPT models', buckets: [limit('weekly', 93), { name: 'Five Hour Limit Remaining', window: '5h', remaining_amount: '12' }] },
-  ]));
-  mini = machine('Mini', agyUsage([{ name: 'Gemini models', buckets: [] }]));
+  ]), { go: [8, 30, 41], budgets: [openCodeBudget(), openCodeBudget({ shared: false, coverage: 'models', vendors: ['Anthropic'], per: 'model', spent: 12.5 })] });
+  mini = machine('Mini', agyUsage([{ name: 'Gemini models', buckets: [] }]), {});
   cli(studio, 'link', cli(mini, 'link', '--offer'), '--address', base(mini), '--back', base(studio));
 });
 
@@ -125,6 +127,27 @@ test('each group of models has its own limits, a linked machine shows its own, a
   await shot(page, 'phone');
   expect(errors).toEqual([]);
   for (const m of [studio, mini]) expect([...new Set(fakeAgyCalls(m.bin))].sort()).toEqual(['--version', 'usage --json']);
+});
+
+test('OpenCode: a row per budget under Go, in dollars; the linked machine with neither says no limit is set', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${studio.url}#accounts`);
+  const opencode = (key: string) => page.locator(`[data-ov-row="opencode:${key}"]`);
+  await expect(opencode('self:main')).toContainText('41%', { timeout: 20_000 });
+  await expect(opencode('self:budget:1')).toContainText('Workspace budget');
+  await expect(opencode('self:budget:1')).toContainText('$32 of $50');
+  await expect(opencode('self:budget:1')).toContainText('64%');
+  await expect(opencode('self:budget:2')).toContainText('Your budget for Anthropic, each model');
+  // A budget is monthly: its one bar is under Month, with Go's.
+  const left = async (key: string) => (await opencode(key).locator('.ib-ov-tr').last().boundingBox())!.x;
+  expect(Math.abs((await left('self:budget:1')) - (await left('self:main')))).toBeLessThan(2);
+  await expect(page.locator('[data-ov-tool="opencode"] [data-ov-row]', { hasText: 'on Mini' })).toContainText('Pay as you go, no limit set.', { timeout: 20_000 });
+  await expect(page.locator('[data-accounts-page]')).not.toContainText('ade-up');
+  await shot(page, 'opencode');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await opencode('self:budget:2').scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await shot(page, 'opencode-phone');
 });
 
 test('an Antigravity too old to say asks for an update, and is asked nothing more', async ({ page }) => {

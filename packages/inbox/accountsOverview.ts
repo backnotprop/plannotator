@@ -1,6 +1,7 @@
 // Figures are used, not left (approval "accounts-page", 2026-11-01). A limit whose reset has passed shows no figure.
 import type { InboxAccount, InboxAgentsGroup, InboxAntigravityLimit, InboxAntigravityUsage, InboxCodexAccount, InboxOpenCodeUsage, InboxUsageWindow } from '@plannotator/core/inbox-types';
 import { clockTime, monthDay, weekdayName } from '@plannotator/core/inbox-format';
+import { openCodeBudgetName, openCodeBudgetPercent, openCodeBudgetSpend } from '@plannotator/core/inbox-opencode-budget';
 import type { AccountsView, MachineAccounts } from './useAccounts';
 import { rowName } from './components/Accounts';
 
@@ -16,7 +17,8 @@ export interface OverviewMeter {
   expired: boolean;
 }
 
-export type OverviewCell = OverviewMeter | { none: string };
+/** Null: a limit of another length, with nothing to say here (an OpenCode budget is monthly). */
+export type OverviewCell = OverviewMeter | { none: string } | null;
 
 export interface OverviewRow {
   key: string;
@@ -158,6 +160,7 @@ export interface LinkedUsage {
   id: string;
   name: string;
   antigravity: Timed<InboxAntigravityUsage> | null;
+  opencode: Timed<InboxOpenCodeUsage> | null;
 }
 
 const ANTIGRAVITY_COLUMNS = ['5 hours', 'Week'];
@@ -192,25 +195,36 @@ function antigravityGroup({ antigravity, linked, now }: OverviewInput): Overview
 
 const OPENCODE_COLUMNS = ['5 hours', 'Week', 'Month'];
 
-function openCodeGroup(opencode: Timed<InboxOpenCodeUsage> | null, now: number, running: RunningAgents): OverviewGroup | null {
-  if (!opencode) return null;
-  const { read } = opencode;
+/** Go's three windows on one row, then a row per monthly budget its workspace sets: OpenCode reports no balance. */
+function openCodeRows({ read, at }: Timed<InboxOpenCodeUsage>, now: number, machine: LinkedUsage | null, running: RunningAgents): OverviewRow[] {
   // Signed out of OpenCode Console: OpenCode may use other providers, with no account to show.
-  if (read.state === 'missing' || read.state === 'signed_out') return null;
-  const base = { key: 'opencode:self:main', name: 'Main', note: null, extra: null, agents: running.get('self')?.opencode ?? 0 };
-  let row: OverviewRow;
-  if (read.state === 'unknown') row = { ...base, plan: null, cells: [], problem: { text: 'Couldn’t read usage just now' }, readAt: null, stale: false };
-  else {
-    const readAt = Date.parse(read.read_at);
-    const cell = (window: '5h' | 'week' | 'month'): OverviewCell => {
-      const limit = read.limits.find((l) => l.window === window);
-      return limit ? meter(limit.used_percent, limit.resets_at, now, limit.limited) : { none: 'Not reported' };
-    };
-    row = read.go
-      ? { ...base, plan: 'Go', cells: [cell('5h'), cell('week'), cell('month')], problem: null, readAt, stale: stale(readAt, now) }
-      : { ...base, plan: null, note: 'OpenCode Console, no Go plan', cells: [], problem: null, readAt, stale: stale(readAt, now) };
-  }
-  return { tool: 'opencode', name: 'OpenCode', columns: OPENCODE_COLUMNS, rows: [row], line: null };
+  if (read.state === 'missing' || read.state === 'signed_out') return [];
+  const on = machine?.id ?? 'self';
+  // A linked machine's clock is its own: its reading is as old as its answer here.
+  const readAt = read.state === 'signed_in' ? (machine ? at : Date.parse(read.read_at)) : null;
+  const base = { name: 'Main', plan: null, note: machine ? `on ${machine.name}` : null, cells: [], extra: null, problem: null, readAt, stale: stale(readAt, now), agents: 0 };
+  const agents = running.get(on)?.opencode ?? 0;
+  const main = { ...base, key: `opencode:${on}:main`, agents };
+  if (read.state === 'unknown') return [{ ...main, problem: { text: 'Couldn’t read usage just now' } }];
+  const budgets = read.budgets.map((budget, index): OverviewRow => ({
+    ...base,
+    key: `opencode:${on}:budget:${index + 1}`,
+    name: openCodeBudgetName(budget),
+    cells: [null, null, meter(openCodeBudgetPercent(budget), budget.resets_at, now, budget.spent >= budget.limit)],
+    extra: openCodeBudgetSpend(budget),
+    agents: read.go || index > 0 ? 0 : agents,
+  }));
+  if (!read.go) return budgets.length > 0 ? budgets : [{ ...main, problem: { text: 'Pay as you go, no limit set.' } }];
+  const cell = (window: '5h' | 'week' | 'month'): OverviewCell => {
+    const limit = read.limits.find((l) => l.window === window);
+    return limit ? meter(limit.used_percent, limit.resets_at, now, limit.limited) : { none: 'Not reported' };
+  };
+  return [{ ...main, plan: 'Go', cells: [cell('5h'), cell('week'), cell('month')] }, ...budgets];
+}
+
+function openCodeGroup({ opencode, linked, now }: OverviewInput, running: RunningAgents): OverviewGroup | null {
+  const rows = [...(opencode ? openCodeRows(opencode, now, null, running) : []), ...(linked ?? []).flatMap((machine) => (machine.opencode ? openCodeRows(machine.opencode, now, machine, running) : []))];
+  return rows.length > 0 ? { tool: 'opencode', name: 'OpenCode', columns: OPENCODE_COLUMNS, rows, line: null } : null;
 }
 
 export interface OverviewInput {
@@ -227,7 +241,7 @@ export interface OverviewInput {
 
 export function overviewGroups(input: OverviewInput): OverviewGroup[] {
   const running = input.running ?? new Map();
-  return [claudeGroup(input.claude, input.machines, input.machinesAt, input.now, running), codexGroup(input.codex, input.now, running), antigravityGroup(input), openCodeGroup(input.opencode, input.now, running)].filter((group): group is OverviewGroup => group !== null);
+  return [claudeGroup(input.claude, input.machines, input.machinesAt, input.now, running), codexGroup(input.codex, input.now, running), antigravityGroup(input), openCodeGroup(input, running)].filter((group): group is OverviewGroup => group !== null);
 }
 
 // An old reading, or a limit reset since, is no warning.
@@ -237,7 +251,7 @@ export function overviewNearLimit(groups: OverviewGroup[]): { tool: OverviewTool
     for (const row of group.rows) {
       if (row.stale) continue;
       for (const cell of row.cells) {
-        if ('none' in cell || cell.expired || !cell.high) continue;
+        if (!cell || 'none' in cell || cell.expired || !cell.high) continue;
         if (!top || cell.pct > top.pct) top = { tool: group.tool, pct: cell.pct };
       }
     }

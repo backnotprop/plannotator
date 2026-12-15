@@ -3,6 +3,9 @@
  * at a time, and an answer, a failure's too, serves for `ttlMs`. A caller waits `waitMs`; the run goes on, since the
  * program may be renewing its login, and its answer serves the next ask. Nothing polls here, and nothing goes on disk.
  */
+/** The agents a linked computer is asked about by their own door route (`accounts-<tool>`). */
+export type PlanUsageTool = "antigravity" | "opencode";
+
 export interface KeptUsageReader<T> {
   read(): Promise<T>;
   /** The last answer that did not fail, else the kept one, and when it came; starts nothing. */

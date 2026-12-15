@@ -304,6 +304,7 @@ import { DECISION_POST_DESTINATIONS, decisionPostDestinationOf } from "@plannota
 import { accountsTestOptions } from "./inbox-accounts";
 import { createClaudeUsage } from "./inbox-claude-usage";
 import { createInboxAntigravityUsage } from "./inbox-antigravity-usage";
+import type { PlanUsageTool } from "./inbox-usage-reader";
 import { accountName, createClaudeAccounts } from "./inbox-claude-accounts";
 import { INBOX_ACTIVITY_MAX_DAYS, type InboxLaunchRecord, type InboxNoteAutoAdd, type InboxPullRiskAnswer } from "@plannotator/core/inbox-types";
 import { createInboxOpenInRoute, inboxDataDirs, inboxViewRefusal, systemOpenInLauncher, type InboxLinkPulls, type InboxOpenInLauncher } from "./inbox-open-in";
@@ -9945,14 +9946,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         }
         return json({ error: "Use GET or DELETE." }, 405);
       }
-      // Antigravity's plan usage, this computer's or a linked machine's: the same guard, and no forward either.
-      const antigravity = /^\/api\/inbox\/accounts(?:\/(ibx_[0-9A-HJKMNP-TV-Z]{26}))?\/antigravity$/.exec(path);
-      if (antigravity) {
+      // Antigravity's and OpenCode's plan usage, this computer's or a linked machine's: the same guard, and no forward either.
+      const planUsage = /^\/api\/inbox\/accounts(?:\/(ibx_[0-9A-HJKMNP-TV-Z]{26}))?\/(antigravity|opencode)$/.exec(path);
+      if (planUsage) {
         if (req.method !== "GET") return json({ error: "Use GET." }, 405);
         if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
           return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
         }
-        return json({ usage: antigravity[1] ? await machines.antigravityUsageOf(antigravity[1], req.signal) : await antigravityUsage.read() });
+        const [, machine, tool] = planUsage;
+        if (machine) return json({ usage: await machines.planUsageOf(machine, tool as PlanUsageTool, req.signal) });
+        return json({ usage: await (tool === "opencode" ? openCodeUsage : antigravityUsage).read() });
       }
       const machineAccounts = /^\/api\/inbox\/accounts\/(ibx_[0-9A-HJKMNP-TV-Z]{26})$/.exec(path);
       if (path === "/api/inbox/accounts" || machineAccounts) {
@@ -11401,7 +11404,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Add and Remove from a linked computer's window: this Inbox's own accounts, while its switch is on.
       accountsOn: () => accountsOn(),
       claudeAccounts,
-      antigravityUsage: () => antigravityUsage.read(),
+      planUsage: { antigravity: () => antigravityUsage.read(), opencode: () => openCodeUsage.read() },
       port: () => port,
       registry: () => registry,
       readBody,
