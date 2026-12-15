@@ -158,16 +158,18 @@ export const MESSAGE_IMAGE_WIDTH = 1600;
 export const GALLERY_IMAGE_WIDTH = 800;
 export const TILE_IMAGE_WIDTH = 128;
 
-/** The gallery's narrower copies (`&small=`, inbox-image-scale.ts), drawn where one still covers the frame's pixels. */
+/** The gallery's narrower copies (`&small=`, inbox-image-scale.ts), drawn where one is still as sharp as the 800 there. */
 const SMALL_GALLERY_WIDTHS = [480, 640] as const;
 /** A gallery frame is at most this many CSS pixels high, so a picture in it is at most its shape times this wide. */
 export const GALLERY_FRAME_PX = 230;
 /** A picture taller than this shape is cut to it in the gallery. */
 export const GALLERY_TALL_RATIO = 0.62;
+/** How much wider than its drawn pixels a narrower copy must be: one only just wide enough (1.1 to 1.2 times) drew text visibly softer than the 800. */
+const COPY_MARGIN = 1.45;
 
 /** The copy a gallery frame draws a picture of shape `ratio` from, on a screen with `scale` device pixels to a CSS pixel. */
 export function galleryCopyWidth(ratio: number, scale: number): number {
-  const needed = Math.max(ratio, GALLERY_TALL_RATIO) * GALLERY_FRAME_PX * Math.max(1, scale);
+  const needed = Math.max(ratio, GALLERY_TALL_RATIO) * GALLERY_FRAME_PX * Math.max(1, scale) * COPY_MARGIN;
   return SMALL_GALLERY_WIDTHS.find((copy) => copy >= needed) ?? GALLERY_IMAGE_WIDTH;
 }
 

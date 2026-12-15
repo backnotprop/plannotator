@@ -78,8 +78,8 @@ test.skipIf(!hasDom)('an image shows inline in the message and as a tile with it
   const inline = host!.querySelector<HTMLButtonElement>(`[data-gallery-image="${shot.id}"]`)!;
   expect(inline).not.toBeNull();
   // (happy-dom fails every image load, so the frame's src is read off the frame.)
-  // A frame is a few hundred pixels wide: the 1280-wide picture loads as a copy 480 wide (800 from an Inbox that knows no narrower one).
-  expect(inline.querySelector('.ib-gal-frame')!.getAttribute('data-src')).toBe(`${route}?w=800&small=480`);
+  // A frame is a few hundred pixels wide: the 1280-wide picture loads as a copy 640 wide (800 from an Inbox that knows no narrower one).
+  expect(inline.querySelector('.ib-gal-frame')!.getAttribute('data-src')).toBe(`${route}?w=800&small=640`);
   expect(inline.getAttribute('aria-label')).toBe('View checkout.png, PNG image, 2 comments');
   expect(inline.textContent).toContain('1280 × 800');
   const tile = host!.querySelector<HTMLButtonElement>(`button[data-attachment-id="${shot.id}"]`)!;
@@ -101,7 +101,7 @@ test.skipIf(!hasDom)('the gallery and the tile icons load a big picture as a sma
   const gallery = (a: InboxAttachmentState) => host!.querySelector(`[data-gallery-image="${a.id}"] .ib-gal-frame`)!.getAttribute('data-src');
   const icon = (a: InboxAttachmentState) => host!.querySelector(`button[data-attachment-id="${a.id}"] .ib-thumb img`)!;
   const route = (a: InboxAttachmentState) => `/api/inbox/attachments/${a.id}/image`;
-  expect(gallery(big)).toBe(`${route(big)}?w=800&small=480`);
+  expect(gallery(big)).toBe(`${route(big)}?w=800&small=640`);
   expect(icon(big).getAttribute('src')).toBe(`${route(big)}?w=128`);
   expect(gallery(small)).toBe(route(small));
   expect(icon(small).getAttribute('src')).toBe(`${route(small)}?w=128`);
@@ -283,9 +283,9 @@ test.skipIf(!hasDom)('a tiny image draws at its own size in its thumbnail, and a
   expect(frame(shot).classList.contains('ib-wide')).toBe(false);
 });
 
-// A frame 230 CSS pixels high: the copy covers every device pixel of it, on a sharper screen and zoomed in too, and a
+// A frame 230 CSS pixels high: the copy is well over the device pixels of it, on a sharper screen and zoomed in too, and a
 // picture on screen never goes back to a narrower one.
-test.skipIf(!hasDom)('a gallery picture is drawn from the narrowest copy that covers its frame on this screen', async () => {
+test.skipIf(!hasDom)('a gallery picture is drawn from the narrowest copy that stays sharp in its frame on this screen', async () => {
   const pictures = {
     photo: file('att_01K7KKKKKKKKKKKKKKKKKKKKKK', 'photo.jpg', 'image', { media_type: 'image/jpeg', width: 3200, height: 2400 }),
     screen: file('att_01K7MMMMMMMMMMMMMMMMMMMMMM', 'screen.png', 'image', { media_type: 'image/png', width: 2880, height: 1800 }),
@@ -304,17 +304,14 @@ test.skipIf(!hasDom)('a gallery picture is drawn from the narrowest copy that co
   try {
     screenOf(1);
     await render(<AttachmentTiles attachments={Object.values(pictures)} annotationCounts={new Map()} onOpen={() => {}} />);
-    expect(copies()).toEqual({ photo: 480, screen: 480, phone: 480, pano: 800 });
-    await act(async () => {
-      screenOf(2);
-      window.dispatchEvent(new Event('resize'));
-    });
-    expect(copies()).toEqual({ photo: 640, screen: 800, phone: 480, pano: 800 });
-    await act(async () => {
-      screenOf(1);
-      window.dispatchEvent(new Event('resize'));
-    });
-    expect(copies()).toEqual({ photo: 640, screen: 800, phone: 480, pano: 800 });
+    expect(copies()).toEqual({ photo: 480, screen: 640, phone: 480, pano: 800 });
+    for (const [screen, phone] of [[2, 480], [3, 640], [1, 640]] as const) {
+      await act(async () => {
+        screenOf(screen);
+        window.dispatchEvent(new Event('resize'));
+      });
+      expect(copies()).toEqual({ photo: 800, screen: 800, phone, pano: 800 });
+    }
   } finally {
     if (saved) Object.defineProperty(window, 'devicePixelRatio', saved);
     else delete (window as { devicePixelRatio?: number }).devicePixelRatio;

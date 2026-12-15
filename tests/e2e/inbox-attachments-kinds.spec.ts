@@ -283,8 +283,8 @@ test('the thread shows the images inline and as tiles with thumbnails; the PDF a
   );
   const byName = (name: string) => frames.find((frame) => frame.id === world.ids[name])!;
   for (const name of ['retry-policy-desktop.png', 'Screen Shot 2026-10-10 at 4.12.png']) {
-    expect(byName(name).src).toBe(`/api/inbox/attachments/${world.ids[name]}/image?w=800`);
-    expect(byName(name).naturalWidth).toBe(800);
+    expect(byName(name).src).toBe(`/api/inbox/attachments/${world.ids[name]}/image?w=800&small=640`);
+    expect(byName(name).naturalWidth).toBe(640);
   }
   expect(byName('retry-policy-phone.png').src).toBe(`/api/inbox/attachments/${world.ids['retry-policy-phone.png']}/image`);
   expect(byName('retry-policy-phone.png').naturalWidth).toBe(390);
