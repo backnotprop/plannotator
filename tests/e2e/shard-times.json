@@ -95,6 +95,7 @@
   "inbox-coordinator-rename.spec.ts": 30,
   "inbox-send-lands-at-end.spec.ts": 60,
   "inbox-coordinator-threads-panel.spec.ts": 30,
+  "inbox-coordinator-visible-rows.spec.ts": 90,
   "inbox-copy-file.spec.ts": 28,
   "inbox-copy-highlight.spec.ts": 4,
   "inbox-copy-message.spec.ts": 10,

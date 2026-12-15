@@ -264,6 +264,33 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   await expect(list.locator(`[data-co-row="${workers[0]}"]`)).toHaveAttribute('data-co-linked', '');
   await expect(list.locator(`[data-co-row="${workers[1]}"]`)).toHaveCSS('opacity', '0.45');
   await linked.screenshot({ path: join(shots, '02b-laptop-asks-linked-in-studio.png') });
+  // Its details, written by Laptop's coordinator through the real CLI: Studio's list says only that it has them, and on
+  // hover its window reads them from Laptop. Beside the row, and long ones scroll under the pointer.
+  const details = ['Wants: "finish the changelog first", before the announcement.', 'Decided: one line per merged pull request, no internal names.', ...Array.from({ length: 60 }, (_, i) => `Left ${i + 1}: check the entry for pull request ${i + 101}.`)].join('\n');
+  const noted = cli(laptop, 'coordinator', 'ask', 'changelog', '--details', details, '--session', CHAT_SESSION);
+  expect(noted.status, noted.err).toBe(0);
+  expect(cli(laptop, 'coordinator', 'asks', 'changelog', '--session', CHAT_SESSION).out).toContain('Left 60: check the entry for pull request 160.');
+  const merged = async () => (await fetch(`${base(studio)}/api/inbox/coordinators?machines=1`, { headers: { 'Sec-Fetch-Site': 'same-origin' } })).text();
+  await expect.poll(merged, { timeout: 20_000 }).toContain('details_at');
+  expect(await merged()).not.toContain('internal names');
+  const row1 = list.locator('[data-co-ask="changelog"]');
+  await expect(row1).toHaveAccessibleDescription(/^Wants: "finish the changelog first".*Left 60: check the entry for pull request 160\.$/s, { timeout: 20_000 });
+  await linked.mouse.move(1, 1);
+  await row1.hover();
+  const tip = linked.locator('[data-co-asktip]');
+  await expect(tip).toContainText('Decided: one line per merged pull request');
+  await settled(linked);
+  await linked.screenshot({ path: join(shots, '02f-ask-details-in-studio.png') });
+  const [tipBox, rowBox] = [(await tip.boundingBox())!, (await row1.boundingBox())!];
+  expect(tipBox.x + tipBox.width).toBeLessThanOrEqual(rowBox.x);
+  expect(tipBox.height).toBeLessThanOrEqual(541);
+  await linked.mouse.move(tipBox.x + tipBox.width / 2, tipBox.y + 40, { steps: 12 });
+  await linked.mouse.wheel(0, 4000);
+  await expect(tip.getByText('Left 60:')).toBeVisible();
+  await expect.poll(() => tip.evaluate((el) => el.scrollTop)).toBeGreaterThan(100);
+  await linked.screenshot({ path: join(shots, '02g-ask-details-scrolled.png') });
+  await linked.mouse.move(1, 1);
+  await expect(tip).toHaveCount(0);
   // A question that got logged as an ask comes off the list with `ask --remove`, run by Laptop's coordinator through the
   // real CLI: Studio's window and Laptop's own drop that row by themselves (no reload); the real work stays.
   await pressOn(`/api/inbox/messages/${chat}/reply`, { idempotency_key: 'linked-question', words: 'How many agents run on Laptop right now?' });
