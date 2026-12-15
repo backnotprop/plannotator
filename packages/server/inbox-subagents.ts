@@ -119,11 +119,12 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
       changed = true;
     }
     // Gone from Claude Code's list without a word of its end: done when its turn ended here, else paused. Never "done"
-    // by guess: a session that came back after a restart lists none of the ones it was cut off from.
+    // by guess: a session that came back after a restart lists none of the ones it was cut off from. One that waited
+    // (for its own subagent) ended a turn to wait, so that end says nothing.
     for (const one of held.values()) {
-      if (listed.has(one.id) || !inboxSubagentUnfinished(one.state)) continue;
+      if (listed.has(one.id) || one.state === "paused" || !inboxSubagentUnfinished(one.state)) continue;
       const turn = steps.read(keyOf(session, one.id));
-      const state = turn?.ended_at !== undefined ? "done" : "paused";
+      const state = one.state !== "waiting" && turn?.ended_at !== undefined ? "done" : "paused";
       if (state === one.state) continue;
       one.state = state;
       if (state === "done") one.ended_at = turn!.ended_at;
