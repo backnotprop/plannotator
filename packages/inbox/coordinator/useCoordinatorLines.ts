@@ -20,7 +20,7 @@ export interface CoordinatorLine {
   row: InboxListRow;
   thread: GridThreadIn;
   place: CoordinatorPlace;
-  /** The computer's name when another computer's thread. */
+  /** The computer its agent runs on, by name, when not this one (`agentComputer`). */
   machine: string | null;
 }
 
@@ -61,6 +61,18 @@ type LinesFrom = Omit<Parameters<typeof gridThreads>[0], 'rows' | 'seenOf' | 'ou
   coordinator_rows?: readonly InboxListRow[];
 };
 
+/**
+ * The other computer a row's agent runs on, by name; null for this one. The agent's own, when it works from another
+ * computer in a thread held here (or there): its messages say which. Else the thread's.
+ */
+function agentComputer(row: InboxListRow, machines: LinesFrom['machines']): string | null {
+  const author = row.addressee ? null : row.author.kind === 'agent' ? row.author : null;
+  const own = row.addressee?.machine ?? author?.machine;
+  if (own) return own === machines.self ? null : (machines.names.get(own) ?? author?.machine_name ?? null);
+  const machine = rowMachine(row, machines);
+  return machine ? (machines.names.get(machine) ?? null) : null;
+}
+
 /** The lines as the list, the agents and the clock have them now. */
 export function coordinatorLinesOf(coordinator: InboxCoordinator, from: LinesFrom, now: number): CoordinatorLine[] {
   const rows = gridRows(from.sections);
@@ -81,7 +93,6 @@ export function coordinatorLinesOf(coordinator: InboxCoordinator, from: LinesFro
     const thread = threads.get(entry.thread_id);
     const row = rowOf.get(entry.thread_id);
     if (!thread || !row) continue;
-    const machine = rowMachine(row, from.machines);
     const place = coordinatorPlaceOf(thread, now, {
       done: !!entry.done_at,
       current: row.run === 'starting' || (!!thread.agent && current.get(thread.agent.key)?.id === thread.id),
@@ -110,7 +121,7 @@ export function coordinatorLinesOf(coordinator: InboxCoordinator, from: LinesFro
         if (Number.isFinite(done)) place.at = row.resolved_at || place.group === 'merged' ? Math.max(place.at, done) : done;
       }
     }
-    lines.push({ id: entry.thread_id, entry, row, thread, place, machine: machine ? (from.machines.names.get(machine) ?? null) : null });
+    lines.push({ id: entry.thread_id, entry, row, thread, place, machine: agentComputer(row, from.machines) });
   }
   return lines;
 }

@@ -7,7 +7,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { EXPECTED_SKIPS, GREEN_LOOKBACK, HEAVY_GATE, RANGE_LIMIT, failedSuites, findLastGreen, firstFailedJob, gateRun, gateVerdict, lastGreenHeavy, pagedJobs, rangeLines, resultOf, suiteOrder, unexpectedSkips, type Git, type Job, type Run } from './ci-heavy';
+import { EXPECTED_SKIPS, GREEN_LOOKBACK, HEAVY_GATE, PARTIAL_TITLE, PICK_JOB, RANGE_LIMIT, failedSuites, findLastGreen, firstFailedJob, gateRun, gateVerdict, lastGreenHeavy, pagedJobs, rangeLines, resultOf, suiteOrder, unexpectedSkips, type Git, type Job, type Run } from './ci-heavy';
 
 const repoRoot = resolve(import.meta.dir, '..');
 const SHA = 'a'.repeat(40);
@@ -32,6 +32,8 @@ describe('the release gate', () => {
       ['a light push run', run(5, { event: 'push' })],
       ['another workflow', run(5, { path: '.github/workflows/test.yml' })],
     ] as const) expect(gateRun([r], SHA, jobsOf, TAG), why).toBeNull();
+    const partial = (): Job[] => [{ name: PICK_JOB, status: 'completed', conclusion: 'success' }, { name: HEAVY_GATE, status: 'completed', conclusion: 'success' }];
+    expect(gateRun([run(5, { event: 'workflow_dispatch' })], SHA, partial, TAG), 'a partial run, even one whose check kept the full name').toBeNull();
   });
 
   test('a heavy run dispatched on the release tag itself counts, so a tag whose commit main has left can still pass', () => {
@@ -140,8 +142,12 @@ describe('the jobs a heavy run must not skip', () => {
     const jobsOf = (file: string) => (Bun.YAML.parse(readFileSync(join(repoRoot, '.github/workflows', file), 'utf8')) as { jobs: Record<string, { name?: string }> }).jobs;
     const heavy = jobsOf('heavy.yml');
     expect(EXPECTED_SKIPS).toContain(heavy.head!.name!);
+    expect(EXPECTED_SKIPS).toContain(heavy.pick!.name!);
+    expect(PICK_JOB).toBe(heavy.pick!.name!);
+    const runName = (Bun.YAML.parse(readFileSync(join(repoRoot, '.github/workflows/heavy.yml'), 'utf8')) as { 'run-name': string })['run-name'];
+    expect(runName, 'a partial run is known by its title before its pick job ends').toContain(`format('${PARTIAL_TITLE}{0})', inputs.lanes)`);
     expect(EXPECTED_SKIPS).toContain(`${heavy['inbox-e2e']!.name} / ${jobsOf('inbox-e2e.yml').blame!.name}`);
-    expect(EXPECTED_SKIPS).toHaveLength(2);
+    expect(EXPECTED_SKIPS).toHaveLength(3);
   });
 
   test('a jobs list over 100 is read to its last page', () => {
@@ -150,9 +156,10 @@ describe('the jobs a heavy run must not skip', () => {
     const got = pagedJobs((n) => (pages.push(n), { jobs: all.slice((n - 1) * 100, n * 100), total_count: all.length }));
     expect(got).toHaveLength(230);
     expect(pages).toEqual([1, 2, 3]);
-    const exact: number[] = [];
-    expect(pagedJobs((n) => (exact.push(n), { jobs: all.slice((n - 1) * 100, n * 100).slice(0, 100), total_count: 100 }))).toHaveLength(100);
-    expect(exact, 'a full page that is the last one stops by the count').toEqual([1]);
+    const low: number[] = [];
+    expect(pagedJobs((n) => (low.push(n), { jobs: all.slice((n - 1) * 100, n * 100), total_count: 100 })), 'a count that is too low hides no job').toHaveLength(230);
+    expect(low, 'only a short page ends the list').toEqual([1, 2, 3]);
+    expect(() => pagedJobs(() => ({ jobs: all.slice(0, 100) })), 'more pages than it reads throws rather than hide a job').toThrow('too many to read');
   });
 });
 
@@ -163,7 +170,7 @@ describe('heavy.yml', () => {
   test('its check needs every suite it calls, and never runs in a cancelled run', () => {
     const suites = Object.entries(wf.jobs).filter(([, j]) => j.uses).map(([id]) => id);
     expect(suites.length).toBeGreaterThanOrEqual(9);
-    expect([...(wf.jobs['heavy-ci']!.needs ?? [])].filter((id) => id !== 'head').sort()).toEqual(suites.sort());
+    expect([...(wf.jobs['heavy-ci']!.needs ?? [])].filter((id) => id !== 'head' && id !== 'pick').sort()).toEqual(suites.sort());
     expect(wf.jobs['heavy-ci']!.if).not.toContain('always()');
     expect(wf.jobs['heavy-ci']!.if).toContain('!cancelled()');
   });

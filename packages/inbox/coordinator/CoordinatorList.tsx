@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { InboxCoordinator, InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
-import { HostMark, Icon } from '../icons';
+import { agentAppWords, AgentPlaceName, agentPlaceWords, PlacedHostMark } from '../agents/AgentPlace';
+import { Icon } from '../icons';
 import { shortTime } from '../format';
 import { rowTimeIso } from '../rowDelivery';
 import { titleOf } from '../components/rowParts';
@@ -16,9 +17,9 @@ import { useRelativeClock } from '../relativeTime';
 const NO_ASKS: readonly InboxCoordinatorAsk[] = [];
 const NO_NAMES: readonly string[] = [];
 
-/** The tooltip: project, computer, PR and time, the line's quiet facts. */
+/** The tooltip: project, the agent's app and what it runs in, its place, PR and time, the line's quiet facts. */
 export function lineTip(line: CoordinatorLine): string {
-  return [line.row.snoozed && 'Snoozed in Inbox', line.row.project?.name, line.machine, line.place.pr, shortTime(rowTimeIso(line.row))].filter(Boolean).join(' · ');
+  return [line.row.snoozed && 'Snoozed in Inbox', line.row.project?.name, agentAppWords(line.thread.agent), agentPlaceWords({ agent: line.thread.agent, machine: line.machine }), line.place.pr, shortTime(rowTimeIso(line.row))].filter(Boolean).join(' · ');
 }
 
 interface PeekProps {
@@ -32,7 +33,7 @@ interface PeekProps {
  * "Waiting on <what> · 8 min" while the thread's agent is at rest but background work it started still runs. On the
  * window's one shared clock (no timer per row), and only while it waits.
  */
-export function useWaitingLine(row: CoordinatorLine['row']): string | null {
+function useWaitingLine(row: CoordinatorLine['row']): string | null {
   const now = useRelativeClock(!!row.waiting_on);
   return row.waiting_on ? inboxWaitingWords(row.waiting_on, now).long : null;
 }
@@ -93,8 +94,9 @@ function Row({ line, onOpen, history, peekOpen, onPeek, asks, links }: { line: C
             <span className="ib-co-askn" title={`Asks: ${asks.join(', ')}`} aria-hidden="true">{asks.length}</span>
             <span className="ib-sr">{`, Asks: ${asks.join(', ')}`}</span>
           </>}
+          <AgentPlaceName agent={agent} machine={line.machine} />
           {/* Two fixed columns at the row's end, so every agent mark and every count sits on one edge. */}
-          <span className="ib-co-agent">{agent?.host && <HostMark host={agent.host} />}</span>
+          <span className="ib-co-agent"><PlacedHostMark agent={agent} machine={line.machine} /></span>
           <span className="ib-co-steps">{count}</span>
         </span>
         {!peekOpen && reason && (
@@ -148,10 +150,9 @@ export function usePointed(coordinator: InboxCoordinator | null, root: React.Ref
 type PanelGroup = CoordinatorLines['groups'][number];
 
 /** Keep long histories out of the DOM while folded. A fresh point opens just the group it is in. */
-export function WorkerGroup({ group, lines, children, point, compact }: PanelGroup & {
+export function WorkerGroup({ group, lines, children, point }: PanelGroup & {
   children: React.ReactNode;
   point?: InboxCoordinator['pointed'];
-  compact?: boolean;
 }) {
   const folds = group === 'done' || group === 'quiet';
   const [expanded, setExpanded] = useState(false);
@@ -168,11 +169,10 @@ export function WorkerGroup({ group, lines, children, point, compact }: PanelGro
         <h3 className="ib-co-gh"><button type="button" className="ib-co-fold" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
           {/* In the Threads panel the heading reads as the others (the person, 2026-12-14): no chevron before it, a
               small one after the count while pointed at or focused (coordinator.css `.ib-co-fold-ic`). */}
-          {compact && <Icon name={expanded ? 'chevD' : 'chevR'} size={13} />}
           {title}
-          {!compact && <span className="ib-co-fold-ic" aria-hidden="true"><Icon name={expanded ? 'chevD' : 'chevR'} size={12} /></span>}
+          <span className="ib-co-fold-ic" aria-hidden="true"><Icon name={expanded ? 'chevD' : 'chevR'} size={12} /></span>
         </button></h3>
-      ) : !compact && <h3 className="ib-co-gh">{title}</h3>}
+      ) : <h3 className="ib-co-gh">{title}</h3>}
       {(!folds || expanded) && <ul>{children}</ul>}
     </section>
   );

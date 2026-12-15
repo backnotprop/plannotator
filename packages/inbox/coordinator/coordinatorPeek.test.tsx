@@ -416,3 +416,45 @@ test.skipIf(!hasDom)('Done reads as Working and In review: no chevron before it,
   await act(async () => fold.click());
   expect(rowButton(done.id)).toBeNull();
 });
+
+// Where a worker runs (the person, 2026-12-14): nothing for this computer, a linked computer's name, boat's badge on the
+// agent's icon. What this catches: a row that says nothing of a linked computer, or marks this computer's own.
+test.skipIf(!hasDom)('each row says where its agent runs: nothing here, a linked computer by name, boat by its badge alone, a cloud agent as Cloud', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const mini: CoordinatorLine = { ...LEDGER, machine: "Romulus's Mac mini" };
+  const boat: CoordinatorLine = { ...QUIET, thread: { ...QUIET.thread, agent: { ...QUIET.thread.agent!, cloud: 'boat' } }, machine: "Romulus's Mac mini" };
+  const routine: CoordinatorLine = { ...BARE, thread: { ...BARE.thread, agent: { ...BARE.thread.agent!, cloud: 'cloud' } }, machine: "Romulus's Mac mini" };
+  await render(<CoordinatorList coordinator={coordinator()} lines={linesOf([PAGE, mini, boat, routine])} onOpen={() => {}} />);
+  const places = [...host!.querySelectorAll<HTMLElement>('[data-co-row]')].map((r) => [
+    r.dataset.coRow, r.querySelector('[data-agent-place]')?.textContent ?? null, r.querySelector('.ib-place [role="img"]')?.getAttribute('aria-label') ?? null,
+  ]);
+  expect(places).toEqual([['msg_page', null, null], ['msg_ledger', "on Romulus's Mac mini", null], ['msg_quiet', null, 'On boat'], ['msg_bare', 'in the Cloud', null]]);
+});
+
+// The app and what it runs in are never drawn as words (the person's picture of the row): the tooltip and the row's name have them.
+test.skipIf(!hasDom)("a row's tooltip and its screen reader name say the app and what it runs in; Oh My Pi draws its own icon", async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const rex: CoordinatorLine = { ...LEDGER, machine: "Romulus's Mac mini", thread: { ...LEDGER.thread, agent: { ...LEDGER.thread.agent!, host: 'claude-code', runsIn: 'Rex · Release / checks' } } };
+  const omp: CoordinatorLine = { ...QUIET, thread: { ...QUIET.thread, agent: { ...QUIET.thread.agent!, host: 'pi', app: 'oh-my-pi', runsIn: 'Herdr' } } };
+  await render(<CoordinatorList coordinator={coordinator()} lines={linesOf([rex, omp])} onOpen={() => {}} />);
+  const agent = (id: string) => rowButton(id)!.querySelector('.ib-co-agent')!;
+  expect(agent(rex.id).querySelector('.ib-sr')!.textContent).toBe('Claude Code in Rex, Release, checks');
+  expect(rowButton(rex.id)!.title).toContain("Claude Code in Rex · Release / checks · Romulus's Mac mini");
+  expect(agent(omp.id).querySelector('.ib-sr')!.textContent).toBe('Oh My Pi in Herdr');
+  expect(rowButton(omp.id)!.title).toContain('Oh My Pi');
+  expect(agent(omp.id).querySelector('[data-mark="oh-my-pi"]')).not.toBeNull();
+});
+
+// The Conductor app runs on a computer: its badge never hides which one, and a screen reader hears Conductor once.
+test.skipIf(!hasDom)("an agent in Conductor has Conductor's badge on its icon, and a linked computer keeps its name", async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const agent = { host: 'claude-code', runsIn: 'Conductor', inConductor: true as const };
+  const here: CoordinatorLine = { ...LEDGER, machine: null, thread: { ...LEDGER.thread, agent: { ...LEDGER.thread.agent!, ...agent } } };
+  const far: CoordinatorLine = { ...QUIET, machine: "Romulus's Mac mini", thread: { ...QUIET.thread, agent: { ...QUIET.thread.agent!, ...agent } } };
+  await render(<CoordinatorList coordinator={coordinator()} lines={linesOf([here, far])} onOpen={() => {}} />);
+  const said = [here, far].map(({ id }) => [
+    rowButton(id)!.querySelector('[data-agent-place]')?.textContent ?? null, rowButton(id)!.querySelector('.ib-place [role="img"]')?.getAttribute('aria-label') ?? null, rowButton(id)!.querySelector('.ib-co-agent .ib-sr')!.textContent,
+  ]);
+  expect(said).toEqual([[null, 'In Conductor', 'Claude Code'], ["on Romulus's Mac mini", 'In Conductor', 'Claude Code']]);
+  expect(rowButton(far.id)!.title).toContain("Claude Code in Conductor · Romulus's Mac mini");
+});

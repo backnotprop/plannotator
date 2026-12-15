@@ -22,6 +22,7 @@ import { LIST_LOOK_DEFAULT, LIST_LOOK_KEYS, isDefaultListLook, listLookClasses, 
 import { RowsAsk } from './RowsAsk';
 import { ROWS_MAIN_CONTROLS, ROWS_MORE_CONTROLS, ROWS_PRESETS, lookWithChoice, rowsChangeWords, rowsChangedControls, rowsPreset, type RowsControl, type RowsControlId } from '../rowsControls';
 import { ListRow, previewOf } from './InboxList';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { HostMark, Icon } from '../icons';
 
 export { ROWS_PRESETS, rowsPreset, type RowsPreset } from '../rowsControls';
@@ -491,9 +492,9 @@ export function RowsSection({ phone, onAppearance, rows, projectNames, awayMachi
           <div className="ib-card" role="group" aria-labelledby="ib-rows-choices">
             {ROWS_MAIN_CONTROLS.map(controlRow)}
           </div>
-          <button type="button" className="ib-rws-fold" aria-expanded={more} aria-controls="ib-rows-more" data-rows-more="" onClick={() => setMore((open) => !open)}>
-            <Icon name="chevR" size={14} />
+          <button type="button" className="ib-rws-fold" aria-expanded={more} aria-controls="ib-rows-more" data-rows-more="" onClick={() => setMore((open) => !open)} data-fold-row="">
             More choices <span className="ib-rws-fold-n">· {ROWS_MORE_CONTROLS.length}</span>
+            <FoldChev open={more} />
           </button>
           <div id="ib-rows-more" hidden={!more}>
             <div className="ib-card" role="group" aria-label="More choices">

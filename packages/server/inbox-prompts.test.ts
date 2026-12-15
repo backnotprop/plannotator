@@ -282,14 +282,28 @@ describe("Settings → Prompts", () => {
     expect(onDisk().prompts.inbox).toEqual({ reminder: "Shared line.", runtimes: { pi: { reminder: "Pi line." } } });
   });
 
-  test("rules that would not fit with the reminder they follow are refused with 422 and nothing is written", async () => {
+  test("no length refuses rules: past the room they follow, and past the reminder's own cap, they are saved", async () => {
     const { server, onDisk } = await world({ displayName: "Ann" });
     const room = (await read(server)).rules!.room.shared;
     const over = await post(server, { serverSession: server.serverSession, prompts: { inbox: { rules: "r".repeat(room + 1) } } });
-    expect(over.status).toBe(422);
-    expect(onDisk()).toEqual({ displayName: "Ann" });
-    const fits = await post(server, { serverSession: server.serverSession, prompts: { inbox: { rules: "r".repeat(room) } } });
-    expect(fits.status).toBe(200);
+    expect(over.status).toBe(200);
+    const long = await post(server, { serverSession: server.serverSession, prompts: { inbox: { runtimes: { pi: { rules: "p".repeat(20_000) } } } } });
+    expect(long.status).toBe(200);
+    expect(onDisk().prompts.inbox).toEqual({ rules: "r".repeat(room + 1), runtimes: { pi: { rules: "p".repeat(20_000) } } });
+  });
+
+  test("remove_rule takes one rule out of every list that holds it, as the lists are when it lands", async () => {
+    const { server, onDisk } = await world({ prompts: { inbox: { rules: "Be brief.\nMerge when green.", runtimes: { pi: { rules: "Pi only.\nMerge when green." } } } } });
+    // An agent's rule saved after the window last read the lists.
+    await post(server, { serverSession: server.serverSession, prompts: { inbox: { rules: "Be brief.\nMerge when green.\nShip on Fridays." } } });
+    const removed = await post(server, { serverSession: server.serverSession, prompts: { inbox: { remove_rule: "Merge when green." } } });
+    expect(removed.status).toBe(200);
+    expect(onDisk().prompts.inbox).toEqual({ rules: "Be brief.\nShip on Fridays.", runtimes: { pi: { rules: "Pi only." } } });
+    // Removed already (another window, a linked machine): 200, the lists as they are, no error for the window to show.
+    const again = await post(server, { serverSession: server.serverSession, prompts: { inbox: { remove_rule: "Merge when green." } } });
+    expect(again.status).toBe(200);
+    expect(((await again.json()) as { prompts: InboxPromptsSettings }).prompts.rules).toMatchObject({ shared: "Be brief.\nShip on Fridays.", runtimes: { pi: "Pi only." } });
+    expect(onDisk().prompts.inbox).toEqual({ rules: "Be brief.\nShip on Fridays.", runtimes: { pi: { rules: "Pi only." } } });
   });
 
   test("saving rules rewrites the note Plannotator wrote in each agent's instructions; Back to default puts today's block back", async () => {

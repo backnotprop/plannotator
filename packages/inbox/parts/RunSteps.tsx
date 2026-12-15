@@ -44,37 +44,57 @@ function StepList({ steps, now, id }: { steps: InboxRunSteps; now: number; id: s
   );
 }
 
+function StepsPopup({ anchorHidden, setOpen, children }: { anchorHidden: boolean; setOpen: (open: boolean) => void; children: ReactNode }) {
+  // Base UI marks the anchor hidden once it is fully clipped by the message pane.
+  // Returning focus then would pull the reader back to the line they scrolled past.
+  useLayoutEffect(() => {
+    if (anchorHidden) setOpen(false);
+  }, [anchorHidden, setOpen]);
+  return (
+    <Popover.Popup className="ib-rsl-pop" aria-label="Steps" data-run-steps-pop="" finalFocus={!anchorHidden}>
+      {children}
+    </Popover.Popup>
+  );
+}
+
 /**
  * Every step held, in a popover attached to the line that opened it (the owner, 2026-12-14: "Clicking it should
  * open it, and clicking it again should close it"). Drawn above the line where there is room, so nothing is added
  * below the messages and nothing needs scrolling to reach. The same line closes it, as do Escape and a click
  * outside (Base UI's Popover; focus goes back to the line). No keyboard shortcut.
  */
-function StepsPopover({ trigger, list }: { trigger: (ref: React.RefObject<HTMLButtonElement | null>) => ReactNode; list: (id: string) => ReactNode }) {
+function StepsPopover({ trigger, list }: {
+  trigger: (ref: React.RefObject<HTMLButtonElement | null>, open: boolean) => ReactNode;
+  list: (id: string) => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
   const listId = useId();
   const ref = useRef<HTMLButtonElement>(null);
   // Drawn inside the window's root, so its styles and theme reach it.
   const [portal, setPortal] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => setPortal(ref.current?.closest<HTMLElement>('.pn-inbox') ?? null), []);
   return (
-    <>
-      {trigger(ref)}
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      {trigger(ref, open)}
       <Popover.Portal container={portal ?? undefined}>
-        <Popover.Positioner className="ib-rsl-pos" side="top" align="start" sideOffset={6} collisionPadding={12}>
-          <Popover.Popup className="ib-rsl-pop" aria-label="Steps" data-run-steps-pop="">
-            {list(listId)}
-          </Popover.Popup>
-        </Popover.Positioner>
+        <Popover.Positioner
+          className="ib-rsl-pos" side="top" align="start" sideOffset={6} collisionPadding={12}
+          render={(props, { anchorHidden }) => (
+            <div {...props}>
+              <StepsPopup anchorHidden={anchorHidden} setOpen={setOpen}>{list(listId)}</StepsPopup>
+            </div>
+          )}
+        />
       </Popover.Portal>
-    </>
+    </Popover.Root>
   );
 }
 
-export function RunStepsReel({ steps }: { steps: InboxRunSteps }) {
-  const [open, setOpen] = useState(false);
+/** `machine`: the linked machine that keeps these steps (its clock times them); null for this Inbox's own. */
+export function RunStepsReel({ steps, machine = null }: { steps: InboxRunSteps; machine?: string | null }) {
   // The clock only redraws once a second; the time itself is read now, so a frame that lands between ticks is current.
   useSecondClock(steps.ended_at === undefined);
-  const now = inboxNow();
+  const now = inboxNow(machine);
   const current: InboxRunStep | undefined = steps.steps[steps.steps.length - 1];
   const detail = current?.detail;
   if (!current) return null;
@@ -85,50 +105,45 @@ export function RunStepsReel({ steps }: { steps: InboxRunSteps }) {
   const lines = Math.min(3, shown.length + below);
   return (
     <div className="ib-rsl" data-run-steps="">
-      <Popover.Root open={open} onOpenChange={setOpen}>
-        <StepsPopover
-          trigger={(ref) => (
-            <Popover.Trigger ref={ref} className="ib-rsl-reel" data-lines={lines} aria-label={`${current.label}. ${open ? 'Hide' : 'Show'} every step`} data-run-steps-reel="">
-              {shown.map((step, i) => {
-                const place = i - (shown.length - 1) + 1; // the newest is 1, the one before 0, then -1, -2
-                const up = shown.length - 1 - i + below; // rows above the bottom one
-                const running = step === current && step.end === undefined;
-                return (
-                  <span key={step.n} className="ib-rsl-row" data-s={place} data-y={Math.min(up, 3)} data-failed={step.failed ? '' : undefined}>
-                    <span className="ib-rsl-label">{step.label}</span>
-                    {up < 3 && <i>{stepTime((running ? now : (step.end ?? now)) - step.at)}</i>}
-                  </span>
-                );
-              })}
-              {detail && (
-                <span key={`d${current.n}`} className="ib-rsl-row ib-rsl-dt" data-s={2} data-y={0}>
-                  <span className="ib-rsl-label">{detail}</span>
+      <StepsPopover
+        trigger={(ref, open) => (
+          <Popover.Trigger ref={ref} className="ib-rsl-reel" data-lines={lines} aria-label={`${current.label}. ${open ? 'Hide' : 'Show'} every step`} data-run-steps-reel="">
+            {shown.map((step, i) => {
+              const place = i - (shown.length - 1) + 1; // the newest is 1, the one before 0, then -1, -2
+              const up = shown.length - 1 - i + below; // rows above the bottom one
+              const running = step === current && step.end === undefined;
+              return (
+                <span key={step.n} className="ib-rsl-row" data-s={place} data-y={Math.min(up, 3)} data-failed={step.failed ? '' : undefined}>
+                  <span className="ib-rsl-label">{step.label}</span>
+                  {up < 3 && <i>{stepTime((running ? now : (step.end ?? now)) - step.at)}</i>}
                 </span>
-              )}
-            </Popover.Trigger>
-          )}
-          list={(id) => <StepList steps={steps} now={now} id={id} />}
-        />
-      </Popover.Root>
+              );
+            })}
+            {detail && (
+              <span key={`d${current.n}`} className="ib-rsl-row ib-rsl-dt" data-s={2} data-y={0}>
+                <span className="ib-rsl-label">{detail}</span>
+              </span>
+            )}
+          </Popover.Trigger>
+        )}
+        list={(id) => <StepList steps={steps} now={now} id={id} />}
+      />
     </div>
   );
 }
 
 export function RunStepsDone({ steps, name }: { steps: InboxRunSteps; name: string }) {
-  const [open, setOpen] = useState(false);
   if (steps.ended_at === undefined || steps.count === 0) return null;
   return (
     <div className="ib-rsl ib-rsl-done" data-run-steps-done="">
-      <Popover.Root open={open} onOpenChange={setOpen}>
-        <StepsPopover
-          trigger={(ref) => (
-            <Popover.Trigger ref={ref} className="ib-rsl-sum">
-              {name} worked for {stepTime(steps.ended_at! - steps.turn_at)} · {stepCount(steps.count)}
-            </Popover.Trigger>
-          )}
-          list={(id) => <StepList steps={steps} now={steps.ended_at!} id={id} />}
-        />
-      </Popover.Root>
+      <StepsPopover
+        trigger={(ref) => (
+          <Popover.Trigger ref={ref} className="ib-rsl-sum">
+            {name} worked for {stepTime(steps.ended_at! - steps.turn_at)} · {stepCount(steps.count)}
+          </Popover.Trigger>
+        )}
+        list={(id) => <StepList steps={steps} now={steps.ended_at!} id={id} />}
+      />
     </div>
   );
 }

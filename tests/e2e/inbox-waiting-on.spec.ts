@@ -2,8 +2,8 @@
  * "Waiting on …" (docs/agent-guides/inbox-launch.md, "Waiting on background work"), in a real browser against two
  * compiled Inboxes on loopback, linked both ways through the real CLI pairing. On Studio a Codex thread (the fake
  * `codex app-server`) runs a command in a background terminal that outlives its turn; a coordinator on Studio adopted
- * that thread. With the turn over and the command still running, the thread's row, the coordinator's Threads panel and
- * its folded rows say what the agent waits on and for how long, on Studio and on Laptop alike; the command exits and the
+ * that thread. With the turn over and the command still running, the thread's row and the coordinator's Threads panel
+ * say what the agent waits on and for how long, on Studio and on Laptop alike; the command exits and the
  * line goes from both windows by itself. A Codex thread of Laptop's own says the same on Studio. A Claude Code thread (the fake `claude`) is a plain row of the list: its turn's
  * background work comes through the Stop hook its own settings file names, run here as Claude Code runs it.
  *
@@ -51,7 +51,6 @@ let worker = '';
 let plain = '';
 /** Laptop's own Codex thread, seen on Studio: the other way round. */
 let far = '';
-let coordinator = '';
 
 function machine(name: string): Machine & { claude: FakeClaude } {
   const root = inboxScratch(`plannotator-waiting-on-${name.toLowerCase()}-`);
@@ -164,7 +163,6 @@ function claudeStops(background_tasks: object[]): void {
   expect([ran.status, ran.stdout, ran.stderr]).toEqual([0, '', '']);
 }
 const panelRow = (page: Page) => page.locator(`[data-coordinator-list] [data-co-row="${worker}"]`);
-const folded = (page: Page) => page.locator(`[data-co-inbox="${coordinator}"] [data-co-child="${worker}"]`);
 
 test.describe.configure({ mode: 'serial' });
 
@@ -192,7 +190,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   chat = await say(CHAT_SESSION, 'Release week', 'The e2e run for 4.2 is going; I will tell you here when it is green.');
   await expect.poll(async () => (await rowOf(chat))?.project?.id ?? null, { timeout: 15_000 }).not.toBeNull();
   const project = (await rowOf(chat))!.project.id as string;
-  coordinator = (await press('/api/inbox/coordinators', { thread_id: chat, name: 'Release week' })).coordinator.id;
+  await press('/api/inbox/coordinators', { thread_id: chat, name: 'Release week' });
   // The Codex thread: its turn starts the e2e run in a background terminal and ends while the run goes on.
   worker = (await press('/api/inbox/messages', { to: { launch: { agent: 'codex', project_id: project } }, body: 'Run the e2e suite. BACKGROUND', idempotency_key: 'waiting-on-start', thread_name: 'Harbor e2e run' })).thread_id;
   writeFileSync(join(studio.root, '.claude.json'), JSON.stringify({ projects: { [folder]: { hasTrustDialogAccepted: true } } }));
@@ -215,7 +213,7 @@ test.afterAll(async () => {
   }
 });
 
-test("its turn over with the e2e run still going: the row, the coordinator's Threads panel and its folded row say what it waits on, on Studio and on the linked Laptop", async () => {
+test("its turn over with the e2e run still going: the rows and the coordinator's Threads panel say what it waits on, on Studio and on the linked Laptop", async () => {
   test.setTimeout(120_000);
   // The turn ended (Codex's turn/completed) while the background command has not (no item/completed yet).
   await expect.poll(async () => codex.rpc('turn/start').length, { timeout: 30_000 }).toBeGreaterThan(0);
@@ -224,42 +222,39 @@ test("its turn over with the e2e run still going: the row, the coordinator's Thr
   await expect.poll(async () => { const row = await rowOf(far, laptop); return !!row && !row.run && laptopCodex.rpc('turn/start').length > 0; }, { timeout: 30_000 }).toBe(true);
   // A build without the hook has none to run: its pictures are still taken, and the checks below fail.
   if ((claude.starts()[0]!.settings as { hooks?: { Stop?: unknown } }).hooks?.Stop) claudeStops([{ id: 'b1', type: 'shell', status: 'running', description: 'Build the download page', command: 'bun run build' }]);
-  const studioPage = await context.newPage();
-  studioPage.on('pageerror', (error) => errors.push(error.message));
-  const laptopPage = await context.newPage();
-  laptopPage.on('pageerror', (error) => errors.push(error.message));
-
-  // Studio's window: the coordinator's chat with its Threads panel.
-  await studioPage.goto(`${studio.url}#thread=${chat}`);
-  await expect(panelRow(studioPage)).toBeVisible({ timeout: 30_000 });
-  await studioPage.waitForTimeout(1500);
-  await shot(studioPage, '01-studio-threads-panel');
-  // Studio's list: the coordinator's entry, opened, with the thread folded under it.
-  await studioPage.goto(studio.url);
-  await studioPage.locator(`[data-co-inbox="${coordinator}"] .ib-co-inbox-head [aria-expanded]`).click({ timeout: 30_000 });
-  await expect(folded(studioPage)).toBeVisible({ timeout: 20_000 });
-  await shot(studioPage, '02-studio-list-folded');
-  // Laptop's window: Studio's coordinator and its thread, as a linked machine shows them.
-  await laptopPage.goto(laptop.url);
-  await laptopPage.locator(`[data-co-inbox="${coordinator}"] .ib-co-inbox-head [aria-expanded]`).click({ timeout: 30_000 });
-  await expect(folded(laptopPage)).toBeVisible({ timeout: 20_000 });
-  await shot(laptopPage, '03-laptop-list-folded');
+  const open = async (url: string) => {
+    const page = await context.newPage();
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.goto(url);
+    return page;
+  };
+  // The coordinator's chat with its Threads panel, on its own machine and on the linked one.
+  const studioPanel = await open(`${studio.url}#thread=${chat}`);
+  const laptopPanel = await open(`${laptop.url}#thread=${chat}`);
+  for (const [page, name] of [[studioPanel, '01-studio-threads-panel'], [laptopPanel, '02-laptop-threads-panel']] as const) {
+    await expect(panelRow(page)).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(1500);
+    await shot(page, name);
+  }
+  // Each machine's list: the Claude Code thread on Studio and the Codex thread on Laptop, rows in both.
+  const studioPage = await open(studio.url);
+  const laptopPage = await open(laptop.url);
+  for (const [page, name] of [[studioPage, '03-studio-list'], [laptopPage, '04-laptop-list']] as const) {
+    await expect(listRow(page)).toBeVisible({ timeout: 30_000 });
+    await expect(listRow(page, far)).toBeVisible({ timeout: 30_000 });
+    await shot(page, name);
+  }
   // A phone: the list, the Claude Code thread a plain row in it.
   const phone = await context.browser()!.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   const phonePage = await phone.newPage();
   await phonePage.goto(studio.url);
   await expect(listRow(phonePage)).toBeVisible({ timeout: 30_000 });
-  await shot(phonePage, '04-phone-list');
+  await shot(phonePage, '05-phone-list');
 
   // The checks: Studio's read, both windows' words.
   expect((await rowOf(worker))?.waiting_on).toMatchObject({ what: 'bun run test:e2e --shard 2', more: 0 });
   await expect.poll(async () => (await rowOf(worker, laptop))?.waiting_on?.what ?? null, { timeout: 20_000 }).toBe('bun run test:e2e --shard 2');
-  await studioPage.goto(`${studio.url}#thread=${chat}`);
-  await expect(panelRow(studioPage).locator('[data-co-waiting]')).toHaveText(WAITING, { timeout: 20_000 });
-  await studioPage.goto(studio.url);
-  await studioPage.locator(`[data-co-inbox="${coordinator}"] .ib-co-inbox-head [aria-expanded]`).click();
-  await expect(folded(studioPage).locator('[data-co-waiting]')).toHaveText(WAITING, { timeout: 20_000 });
-  await expect(folded(laptopPage).locator('[data-co-waiting]')).toHaveText(WAITING, { timeout: 20_000 });
+  for (const page of [studioPanel, laptopPanel]) await expect(panelRow(page).locator('[data-co-waiting]')).toHaveText(WAITING, { timeout: 20_000 });
 
   // The Claude Code thread's plain row, on both machines and the phone.
   for (const page of [studioPage, laptopPage, phonePage]) await expect(listRow(page)).toContainText('Waiting', { timeout: 20_000 });
@@ -279,11 +274,10 @@ test("its turn over with the e2e run still going: the row, the coordinator's Thr
 
   // The run exits: the line goes from both windows with no reload.
   codex.set({ turnMs: 800, backgroundDone: true });
-  await expect(folded(studioPage).locator('[data-co-waiting]')).toHaveCount(0, { timeout: 20_000 });
-  await expect(folded(laptopPage).locator('[data-co-waiting]')).toHaveCount(0, { timeout: 20_000 });
+  for (const page of [studioPanel, laptopPanel]) await expect(panelRow(page).locator('[data-co-waiting]')).toHaveCount(0, { timeout: 20_000 });
   expect((await rowOf(worker))?.waiting_on).toBeUndefined();
   await expect.poll(async () => (await rowOf(worker, laptop))?.waiting_on ?? null, { timeout: 20_000 }).toBeNull();
-  await shot(laptopPage, '05-laptop-run-done');
+  await shot(laptopPanel, '06-laptop-run-done');
   await phone.close();
   expect(errors).toEqual([]);
 });
