@@ -366,7 +366,11 @@ test.skipIf(!hasDom)('main Inbox keeps a pending question clickable while the co
   await act(async () => host!.querySelector<HTMLButtonElement>('.ib-co-inbox-head [aria-expanded]')!.click());
   expect(host!.querySelector('[data-co-child="msg_active"]')).not.toBeNull();
   expect(child()).toBeNull();
-  await act(async () => host!.querySelector<HTMLButtonElement>('[data-co-group-of="quiet"] button')!.click());
+  // Its folded group has no chevron before its name either: the shared one follows the count.
+  const quiet = host!.querySelector<HTMLButtonElement>('[data-co-group-of="quiet"] button')!;
+  expect(quiet.firstElementChild?.classList.contains('ib-co-n')).toBe(true);
+  expect(quiet.lastElementChild?.classList.contains('ib-fold-chev')).toBe(true);
+  await act(async () => quiet.click());
   expect(child()).not.toBeNull();
 });
 

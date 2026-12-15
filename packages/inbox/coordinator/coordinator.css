@@ -530,7 +530,7 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-co-waiting { margin-left: auto; color: var(--primary); }
 .ib-co-inbox-rows { margin-left: 15px; border-left: 1px solid var(--ib-hair); padding-left: 13px; }
 .ib-co-inbox-rows .ib-co-group { margin: 0; border: 0; padding: 0; }
-.ib-co-inbox-rows .ib-co-fold { color: var(--muted-foreground); min-height: 34px; }
+.ib-co-inbox-rows .ib-co-fold { color: var(--muted-foreground); min-height: 34px; padding-inline: 6px; }
 .ib-co-child { font-size: var(--ib-fs-13-5, 13.5px); width: 100%; min-height: 34px; }
 .ib-co-child strong { max-width: 60%; flex-shrink: 0; }
 .ib-co-child > span:last-child { font-weight: 400; color: var(--muted-foreground); }
