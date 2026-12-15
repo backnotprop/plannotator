@@ -29,6 +29,7 @@ import { chatAgentHost } from './CoordinatorStillFace';
 import { CoordinatorPage } from './CoordinatorPage';
 import { CoordinatorNotRunning } from './CoordinatorNotRunning';
 import { CoordinatorSwitching } from './CoordinatorAgent';
+import { formerAgents } from '../thread/switchNotes';
 import { COORDINATOR_NOT_RUNNING_NAV } from './notRunningWords';
 import { Tip } from '../components/Tip';
 import { CoordinatorNavMore } from './CoordinatorNavMore';
@@ -117,13 +118,14 @@ function CoordinatorPresence(props: React.ComponentProps<typeof RecapBody>) {
 }
 
 /**
- * The sessions that speak as the coordinator: its agent's, the one its record names (`chat_agent`, so its messages keep
- * its name while that agent is not running) and those it continues. The agents that ran it before a switch keep their own name.
+ * The sessions whose messages carry the coordinator's name: its agent's, the one its record names (`chat_agent`, so they
+ * keep it while that agent is not running), those it continues, and the agents that ran it before a switch (these keep
+ * their own head: coordinatorSpeaker.ts).
  */
 function useSpeakers(coordinator: InboxCoordinator, thread: InboxThread, onSpeakers: CoordinatorPartProps['onSpeakers'], onStatusOnTop: CoordinatorPartProps['onStatusOnTop']) {
   const agent = useChatAgent(coordinator.thread_id);
   const name = coordinatorName(coordinator, thread);
-  const sessions = [...new Set([coordinator.chat_agent?.session, agent?.session, ...(agent?.continues ?? [])].filter(Boolean))].join('\n');
+  const sessions = [...new Set([coordinator.chat_agent?.session, agent?.session, ...(agent?.continues ?? []), ...formerAgents(thread.messages)].filter(Boolean))].join('\n');
   useLayoutEffect(() => {
     onSpeakers?.(name && sessions ? new Map(sessions.split('\n').map((s) => [s, name])) : null);
   }, [name, sessions, onSpeakers]);

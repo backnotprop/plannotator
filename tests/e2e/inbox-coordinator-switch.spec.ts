@@ -212,12 +212,12 @@ test('a new agent: picked from the chat\'s "…" with its model, Pi stays in cha
   await expect(page.locator('[data-co-switching]')).toHaveCount(0);
   const answer = pane().locator('article[data-message-article]').filter({ hasText: 'I have taken over.' });
   await expect(answer).toBeVisible({ timeout: 20_000 });
-  // A switch keeps the previous speaker identifiable. Only the new owner speaks under the header.
+  // Both agents' messages carry the coordinator's name. Only the new one speaks with no head: the one before keeps its head, which says it was Pi.
   await expect(answer).toHaveAccessibleName(/Release week/);
   await expect(answer.locator('.ib-fl-nm')).toHaveCount(0);
   const original = pane().locator('article').filter({ hasText: 'Three threads are moving' }).first();
-  await expect(original.locator('.ib-fl-nm')).toBeVisible();
-  await expect(original).toHaveAccessibleName(/Pi/);
+  await expect(original.locator('.ib-fl-nm')).toHaveText(/^Release week/);
+  await expect(original).toHaveAccessibleName(/Release week.*Pi/);
   await shot('05-switched-chat');
   await openSwitch();
   await expect(setup().locator('[data-co-agent]')).toHaveAttribute('data-co-agent', 'claude-code');
