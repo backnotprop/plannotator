@@ -217,6 +217,12 @@ function viewOf(item: PassedUpItem, thread: InboxThread | null, failed: boolean)
   const message = thread.messages.find((m) => m.id === (parts ? parts.message : item.id));
   const q = parts ? (message?.questions ?? []).find((x) => x.key === parts.key) ?? null : null;
   if (now.state === 'gone' || !message || (item.kind === 'question' && !q)) return { kind: 'gone' };
+  // The coordinator's confirmation can beat the worker read. A Send keeps the pick's revision.
+  // Fold immediately, showing the old pick only if it is the one that went.
+  if (now.state === 'waiting' && q && item.now?.state === 'answered' && item.now.revision !== undefined && item.now.revision >= q.revision) {
+    const same = q.state === 'picked' && q.revision === item.now.revision;
+    return { kind: 'folded', message, answer: same ? questionAnswer(q) : 'Answered', at: null, skipped: null };
+  }
   if (now.state === 'waiting') return { kind: 'waiting', thread, message, q };
   if (q) return { kind: 'folded', message, answer: questionAnswer(q), at: questionAt(q, thread), skipped: q.state === 'sent' && q.answer?.skipped && !q.sent_reply_id && !q.stopped ? q : null };
   const plan = inboxPlanStates(thread.messages, isInboxNote).get(item.id);
