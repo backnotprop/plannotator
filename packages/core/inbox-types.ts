@@ -982,6 +982,8 @@ export interface InboxMessage {
    * the Inbox itself, never by an agent's call. Absent otherwise. Additive.
    */
   turn_error?: true;
+  /** On a launch note: work its agent did on a cloud machine is lost, stuck or not whole, so its coordinator hears of it. Additive. */
+  machine_note?: true;
   /**
    * One of the Inbox's own notes from a launched session in its thread (`writeLaunchNote`: a failed turn, a dialog
    * answered Cancel, a session file gone), written only by the Inbox itself. The sound never rings for one, except a

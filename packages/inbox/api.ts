@@ -97,7 +97,6 @@ import type {
   InboxMachineAccountsRead,
   InboxAgentsModel,
   InboxCodexAccount,
-  InboxLimitReset,
   InboxAnnotationRecord,
   InboxCardColumn,
   InboxCardHistoryEntry,
@@ -1599,8 +1598,6 @@ export const inboxApi = {
   /** `ahead`: the composer picked "Start Claude Code": read the login shell now (switch never set), so the Send need not wait. */
   /** Settings → Agents' Codex account line: read from Codex on this computer (the plan and its limits), never polled. */
   codexAccount: () => get<{ account: InboxCodexAccount }>(inboxUrl('/codex/account')),
-  /** The person's press on a banked Codex reset, here or on a linked computer. `seen`: how many the window showed. */
-  useCodexReset: (seen: number, machine: string | null) => post<InboxLimitReset>(inboxUrl(`/accounts${machine ? `/${encodeURIComponent(machine)}` : ''}/codex-reset`), { seen }),
   launchSettingsRead: (ahead = false) => get<{ launch: InboxLaunchSettings }>(inboxUrl(ahead ? '/launch/settings?ahead=1' : '/launch/settings')),
   launchSettings: (fullPermissions: boolean) => post<{ launch: InboxLaunchSettings }>(inboxUrl('/launch/settings'), { full_permissions: fullPermissions }),
   /** Settings → Agents' "Start agents from New message": writes config.json `inboxLaunch.enabled`; New message follows at once. */

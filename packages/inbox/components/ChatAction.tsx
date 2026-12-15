@@ -5,25 +5,25 @@ import { RunStopSlot, useActionPress } from './RunStop';
 
 type Action = 'stop' | 'finish' | 'send' | 'empty';
 
-/** The closed row and editor use the same target. Only Send is ever
- * registered as the thread's keyboard shortcut target. */
-export function ChatAction({ action, slot, sendRef, sendAria, describedBy, sending, disabled, onSend, onFinish, sendWord, answers }: {
+/** Only Send is registered as the thread's keyboard shortcut target. */
+export function ChatAction({ action, slot, sendRef, sendAria, sending, disabled, onSend, onFinish, sendWord, answers, hasWords }: {
   action: Action;
   slot: (node: HTMLElement | null) => void;
   sendRef: RefObject<HTMLButtonElement | null>;
   sendAria?: string;
-  describedBy?: string;
   sending: boolean;
   disabled: boolean;
   onSend: () => void;
   onFinish: () => void;
   sendWord?: string;
   answers: number;
+  hasWords: boolean;
 }) {
   const finish = action === 'finish';
   // The Send on a passed-up card answers just that card. The footer delivers the whole draft.
-  const bulk = action === 'send' && !sendWord && answers > 1;
-  const label = finish ? 'Stop dictating' : action === 'stop' ? 'Stop' : sendWord ?? (bulk ? `Send ${plural(answers, 'answer')}` : 'Send');
+  const bulk = action === 'send' && !sendWord && answers > 0;
+  const answerLabel = hasWords ? `Send with ${plural(answers, 'answer')}` : answers === 1 ? 'Send answer' : `Send ${plural(answers, 'answer')}`;
+  const label = finish ? 'Stop dictating' : action === 'stop' ? 'Stop' : sendWord ?? (bulk ? answerLabel : 'Send');
   const press = useActionPress(finish ? onFinish : onSend);
   return (
     <span className="ib-chat-action" data-chat-action={action} data-bulk-answers={bulk || undefined}>
@@ -35,7 +35,6 @@ export function ChatAction({ action, slot, sendRef, sendAria, describedBy, sendi
           className="ib-chat-main"
           ref={finish ? undefined : sendRef}
           aria-label={label}
-          aria-describedby={finish ? undefined : describedBy}
           aria-keyshortcuts={finish ? undefined : sendAria}
           data-reply-send={finish ? undefined : ''}
           data-finish-recording={finish ? '' : undefined}

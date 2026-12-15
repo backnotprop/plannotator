@@ -8,6 +8,7 @@
  * thread, which turns the pill into "Back" while nothing after the link is news.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { openPersonMessage } from '../coordinator/PersonMessage';
 import { capturePlace, placeTop, type ThreadPlace } from '../threadPlace';
 import { reducedMotion, type PillWatch } from './helpers';
 import type { BackWay } from '../parts/NewPill';
@@ -56,7 +57,8 @@ const articleIn = (body: HTMLElement, id: string | null) => (id ? body.querySele
 function savedTop(body: HTMLElement, saved: SavedPlace): number {
   const { el, selector } = saved.place;
   const live = (el !== body && el.isConnected && body.contains(el)) || (selector !== null && body.querySelector(selector) !== null);
-  const article = live ? null : articleIn(body, saved.messageId);
+  // Opening the saved preview hides its summary. Return to the top of that message instead.
+  const article = live && !el.matches('.ib-co-person[open] > summary') ? null : articleIn(body, saved.messageId);
   const top = article
     ? body.scrollTop + article.getBoundingClientRect().top - body.getBoundingClientRect().top - Math.max(0, saved.articleOffset)
     : placeTop(body, saved.place);
@@ -168,6 +170,7 @@ export function useReturnPlace(threadId: string, bodyRef: RefObject<HTMLElement 
         const place = hereRef.current;
         forget();
         if (!body || !place) return;
+        openPersonMessage(articleIn(body, place.messageId));
         body.scrollBy?.({ top: savedTop(body, place) - body.scrollTop, behavior: reducedMotion() ? 'auto' : 'smooth' });
         const source = place.place.el;
         if (place.quoteTail && source.matches('[data-sent-quote]') && body.contains(source)) source.focus({ preventScroll: true });

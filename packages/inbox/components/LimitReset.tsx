@@ -5,7 +5,7 @@ import { useState, type ReactNode } from 'react';
 import type { InboxCodexAccount, InboxLimitReset } from '@plannotator/core/inbox-types';
 import { inboxResetWorthIt } from '@plannotator/core/inbox-types';
 import { monthDay } from '@plannotator/core/inbox-format';
-import { inboxApi } from '../api';
+import { pressCodexReset } from '../data/limitResets';
 import { setCodexAccount, useUsageReads } from '../usageReads';
 import { useOverviewIfAny } from '../useOverview';
 import { claudeAccountToUse } from '../accountsOverview';
@@ -50,7 +50,7 @@ export function LimitReset({ account, machine, computer, thread = null }: { acco
     setBusy(true);
     thread?.onUsing(true);
     setSaid(null);
-    const answer = await inboxApi.useCodexReset(resets.available, machine).catch((): InboxLimitReset => ({ outcome: 'not_sure', account: null }));
+    const answer = await pressCodexReset(resets.available, machine).catch((): InboxLimitReset => ({ outcome: 'not_sure', account: null }));
     if (answer.account) setCodexAccount(machine, answer.account);
     setSaid(answer);
     if (answer.outcome === 'reset' || answer.outcome === 'already_used') await thread?.tryAgain?.();
