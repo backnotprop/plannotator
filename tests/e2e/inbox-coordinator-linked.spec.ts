@@ -333,10 +333,11 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   await linked.close();
 });
 
+// The field mounts at navigation, so provide voice status before entering the chat.
+const readyVoice = (on: Page) => on.route('**/voice/status*', (route) => route.fulfill({ json: { state: 'ready', plan: null } }));
+
 /** Use the other computer's coordinator from the window, then check what the owner received. */
 async function sendFromLinkedChat(pane: Locator, owner: Machine, threadId: string, words: string, phone: boolean) {
-  // A signed-out warning would expand the box before we could measure a one-line reply.
-  await pane.page().route('**/voice/status*', (route) => route.fulfill({ json: { state: 'ready', plan: null } }));
   const press = (button: Locator) => (phone ? button.tap() : button.click());
   const box = pane.locator('.ib-rbox');
   const field = box.getByRole('textbox');
@@ -347,7 +348,10 @@ async function sendFromLinkedChat(pane: Locator, owner: Machine, threadId: strin
   await expect(field).toBeFocused();
   await expect(mic).toBeVisible();
   // The short message stays on the same row as Add and the mic, even when Send becomes primary.
-  await settled(pane.page());
+  // The phone's hidden sidebar can keep paused Tot animations. Only the field needs to be still.
+  await expect.poll(() => box.evaluate(el => el.getAnimations({ subtree: true }).some(
+    a => a.playState === 'running' && a.effect?.getTiming().iterations !== Infinity,
+  ))).toBe(false);
   const empty = (await box.boundingBox())!;
   const before = (await mic.boundingBox())!;
   await field.fill('Y');
@@ -378,6 +382,7 @@ async function sendFromLinkedChat(pane: Locator, owner: Machine, threadId: strin
 }
 
 test("3. From Studio's window, Laptop's chat sends from the right, and its Tot is picked on Laptop's record", async () => {
+  await readyVoice(page);
   await page.locator(`[data-coordinator-nav="${coordinator}"]`).click();
   const chatPane = page.locator(`section.ib-pane[data-thread-id="${chat}"]:not(.ib-co-page)`);
   await expect(chatPane.locator('[data-co-head]')).toBeVisible({ timeout: 20_000 });
@@ -456,6 +461,7 @@ test('5. On a phone the remote author stays accessible while Tot changes and rep
   const phone = await browser.newPage({ viewport: { width: 360, height: 844 }, isMobile: true, hasTouch: true });
   try {
     await page.goto(studio.url);
+    await readyVoice(phone);
     await phone.goto(`${laptop.url}#thread=${thread}`);
     const pane = phone.locator(`[data-co-chat][data-thread-id="${thread}"]`);
     await expect(pane.locator('[data-co-head]')).toHaveText('Docs desk');

@@ -167,7 +167,13 @@ for (const phone of [true, false]) {
       await box.locator('[data-reply-attach]').setInputFiles(NOTES);
       await expect(box.locator('[data-compose-file="done"]')).toHaveCount(1);
       await shot('2-reply-box');
-      await press(box.getByRole('button', { name: /^Send/ }).first());
+      const send = box.getByRole('button', { name: /^Send/ }).first();
+      await page.route(/\/messages\/[^/]+\/reply$/, route => route.fulfill({ status: 409, json: { error: 'Retry this reply.' } }), { times: 1 });
+      await press(send);
+      await expect(foot.getByText('Retry this reply.', { exact: false }).first()).toBeVisible();
+      await expect(field).toHaveValue('Ship it after the docs land.');
+      await expect(box.locator('[data-compose-file="done"]')).toHaveCount(1);
+      await press(send);
 
       // Sent as a thread's reply: the words, the picks and the file, from the person; the same field is empty again.
       await expect.poll(async () => (await lastMessage(page, chat)).author, { timeout: 15_000 }).toBe('person');
@@ -341,6 +347,8 @@ for (const phone of [true, false]) {
       await toEnd(p);
       expect((await clearance(p)).over).toBeLessThanOrEqual(0);
       const field = p.locator('.ib-rbox').getByRole('textbox');
+      await expect(field).not.toBeFocused();
+      await press(field);
       await expect(field).toBeFocused();
       const held = async () => {
         await expect.poll(async () => (await clearance(p)).left, { timeout: 5_000 }).toBeLessThanOrEqual(1);
@@ -508,6 +516,45 @@ test('clearing the coordinator field removes the saved draft and native undo bri
     await page.keyboard.press('Escape');
     await expect(add).toBeFocused();
     await expect(field).toHaveValue('Check the notes');
+  } finally {
+    await context.close();
+  }
+});
+
+test('a coordinator draft survives Escape and reload, and Reply quotes the latest message in the same field', async ({ browser }) => {
+  const context = await contextOf(browser, false);
+  const page = await context.newPage();
+  try {
+    const session = 'ses-chat-focus';
+    const { chat } = await openCoordinator(page, session, 'The release notes are ready.');
+    const p = pane(page, chat);
+    const field = p.locator('.ib-rbox textarea');
+    const hand = p.locator('.ib-rbox [data-ack]');
+    await expect(field).toBeVisible();
+    await expect(field).not.toBeFocused();
+    await expect(hand).toHaveAccessibleName('Looks good');
+    await field.click();
+    const draft = 'Check the dates before publishing.';
+    await field.fill(draft);
+    await expect(hand).toHaveCount(0);
+    await field.press('Escape');
+    await expect(field).not.toBeFocused();
+    await expect(field).toHaveValue(draft);
+    await page.keyboard.press('r');
+    await expect(field).toBeFocused();
+    await field.press('Escape');
+    await say(session, chat, 'The examples are ready too.');
+    await expect(p.getByText('The examples are ready too.').first()).toBeVisible();
+    await expect(field).not.toBeFocused();
+    await page.reload();
+    await expect(field).toHaveValue(draft);
+    await expect(field).not.toBeFocused();
+    const latest = p.locator('article[data-author="agent"]').last();
+    await latest.hover();
+    await latest.locator('[data-message-reply]').click();
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue(draft);
+    await expect(p.locator('[data-reply-quote]')).toContainText('The examples are ready too.');
   } finally {
     await context.close();
   }

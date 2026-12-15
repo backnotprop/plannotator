@@ -262,6 +262,7 @@ import { ReviewContextLine } from '../thread/ReviewContextLine';
 import { inboxThreadMentions, replyWordsWithMentions } from '../threadMentions';
 import { labelledAuthorName } from '../parts/AuthorName';
 import { MessageBody } from '../parts/MessageBody/MessageBody';
+import { useNextChatDraft } from '../coordinator/useNextChatDraft';
 import { useCoordinatorReplyNames } from '../coordinator/coordinatorReplyNames';
 
 export { AckPill, MessageBody, routeSendAnnotations, sendTargetsOf, type SendTarget };
@@ -2798,6 +2799,8 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
     replyDraft.save(text, files);
   };
 
+  const nextChat = useNextChatDraft(coordinatorChat ? thread.thread_id : null, sending,
+    replyDraft.loadedFor === thread.thread_id, hasWords || !!quote || !!replyFiles.files.length || waiting || (restoredFor.current !== thread.thread_id && !!replyDraft.draft), changeReply);
   const onLateVoice = useLateVoice({ thread, threadRef, boxRef, textRef, boxOpen: box.open, sending, changeReply });
 
   /** The reply box opens behind full screen, without taking focus (full screen's composer writes into it). */
@@ -2942,7 +2945,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
     sentByChord.current = false;
     // A plan card's Start / Send back, this Send's own (plan/usePlanThread.ts); a new press asks again where an ended session's reply goes (its list open: a second Send).
     const planMark = planThread.markOf(options, () => void (rcptAsked.current = false));
-    if (sending || voice.busy || voice.others.busyNow() || checkingEnded.current || (!planMark && sideCommand.wants(boxWords()) && (await sideCommand.take(boxWords())))) return;
+    if (nextChat.showingNext || sending || voice.busy || voice.others.busyNow() || checkingEnded.current || (!planMark && sideCommand.wants(boxWords()) && (await sideCommand.take(boxWords())))) return;
     if (sendingAnywhere.current) {
       setError('Your reply in another thread is still sending. Send again in a moment.');
       return;
@@ -3314,9 +3317,9 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
       }
       done = true;
       if (!held) drawing.went();
-      // Focus goes to the reply once it is in the thread (not to Reply: the box-close effect leaves it be).
+      // A chat leaves focus where the person put it, including in the next draft.
       // From full screen's composer it stays in the card, which says the reply went.
-      focusSent.current = !options.stayFull;
+      focusSent.current = !coordinatorChat && !options.stayFull;
       if (!held && options.stayFull) {
         setComposerSentAt(Date.now());
         announce(`Sent to ${replyToNames}.`);
@@ -3898,7 +3901,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
     const article = bodyRef.current?.querySelector(`[data-message-article="${CSS.escape(message.id)}"] .ib-msg`) ?? null;
     const words = given ?? (pressed?.id === message.id ? pressed.words : null) ?? selectedWordsIn(article);
     const { quote: arrowQuote, aim: session } = arrowReply(thread.messages, message, words, !!quoteRef.current);
-    // In a chat, the person's own intervening messages also put the agent's bubble in the past.
+    // Explicit Reply in a chat always quotes its message, including the latest one.
     if (coordinatorChat && !words) setQuote({ of: message.id });
     else if (arrowQuote !== undefined) setQuote(arrowQuote);
     if (words) window.getSelection()?.removeAllRanges();
@@ -3938,7 +3941,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   };
   // The box's row (approval "inbox-reply-box", T6; ReplyRow.tsx). What goes with the reply: chips on a computer that
   // has room for them, else the one summary line (always on a phone, on its own line over the row).
-  const replySkip = { count: keepOpen ? unanswered.length : skipIds.size, keepOpen, onToggle: toggleKeepOpen };
+  const replySkip = { count: coordinatorChat && openQShown ? 0 : keepOpen ? unanswered.length : skipIds.size, keepOpen, onToggle: toggleKeepOpen };
   const replySummaryShown = replySkip.count > 0 || dropped.length > 0 || (takesAnnotations && records.length > 0) || (commentsList !== null && !commentsList.card);
   const [replyFold, setReplyFold] = useState(false);
   const replyFitKey = [draftAnswers.length, unanswered.length, skipIds.size, dropped.length, records.length, takesAnnotations, rcptChosen.map((r) => r.session).join(',')].join('|');
@@ -4460,7 +4463,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
     messages: thread.messages,
   };
   // A file takes the action slot even during upload. Send waits for it.
-  const chatReady = waiting || draftKept || sendCarries || (boxAway.shown && replyFiles.files.length > 0) || skipping || !!planThread.sendWord;
+  const chatReady = waiting || sendCarries || replyFiles.files.length > 0 || skipping || !!planThread.sendWord;
   const chatStop = footWork && !!launchMenu?.stop && !chatReady && !voice.busy && !sending && !passedSending;
   const chatAction = coordinatorChat && (
     <ChatAction
@@ -4470,52 +4473,36 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
       sendAria={sendAria}
       sendWord={planThread.sendWord}
       sending={sending}
-      disabled={voice.busy || voice.others.busy || passedSending}
+      disabled={nextChat.showingNext || voice.busy || voice.others.busy || passedSending}
       onSend={() => void pressSend()}
       onFinish={voice.session.stop}
     />
   );
+  // The same controls beside the field in chats and beside Reply in ordinary threads.
   const footTools = (
     <>
-      {ackOffered && !boxAway.away && !waiting && !planWaiting && !draftKept && (
+      {ackOffered && !boxAway.away && !waiting && !planWaiting && !draftKept && (!coordinatorChat || (!chatReady && !quote && !voice.busy && !sending)) && (
         <ReactionTray
-          messageId={ackTarget!.id}
-          agent={authors.nameOf(ackTarget!)}
-          on={ackOn}
-          current={ackTarget!.ack?.reaction ?? null}
-          phone={phone}
+          messageId={ackTarget!.id} agent={authors.nameOf(ackTarget!)} phone={phone}
+          on={ackOn} current={ackTarget!.ack?.reaction ?? null}
           onAck={(next, reaction, was) => onAck!(ackTarget!.id, next, authors.nameOf(ackTarget!), reaction, was)}
           onSkill={(reaction, from) => reactApi.react(ackTarget!, reaction, from)}
           openRequest={trayRequest}
         />
       )}
-      {/* What is open comes right after Reply and the reaction, each group set apart by space: the open questions, then
-          Plan; then an ended session's two, then the checklist's line. This is the tab order too. */}
-      {/* The thread's open questions (approval "inbox-thread-open-questions"): a list that takes the person to each
-          card, with Re-ask at its foot (owner, 2026-10-23: the open questions again, in one message per session). */}
       {openQShown && (
         <OpenQuestionsButton
-          questions={openQ.questions}
-          actions={openActions}
-          reask={
-            reaskShown
-              ? { label: reaskItemLabel(reaskOpen), tooltip: reaskTooltip(reaskList), busy: reasking, onReask: () => void sendReask() }
-              : null
-          }
-          decide={decide}
-          onPane={sidePane.into('waiting')}
-          triggerRef={reaskRef}
-          phone={phone}
-          measure={measureOpenQuestions}
+          questions={openQ.questions} actions={openActions} decide={decide}
+          reask={reaskShown ? { label: reaskItemLabel(reaskOpen), tooltip: reaskTooltip(reaskList), busy: reasking, onReask: () => void sendReask() } : null}
+          onPane={sidePane.into('waiting')} triggerRef={reaskRef} phone={phone} measure={measureOpenQuestions}
           onPick={(q) => jumpTo({ kind: 'question', messageId: q.messageId, key: q.key })}
           onPickAction={(a) => jumpTo({ kind: 'action', messageId: a.messageId, key: a.key })}
           onSetSkipped={setSkippedFromList}
           rowForm={coordinatorChat ? (phone ? 'count' : 'short') : rowFit && footStatusShown ? footRowOpenQuestionsForm(rowFit.level, rowFit.max) : (phoneFit?.form ?? null)}
-          openRequest={openItemsRequest}
-          keyShortcuts={openItemsKeys}
+          openRequest={openItemsRequest} keyShortcuts={openItemsKeys}
           keyHint={!coordinatorChat && <ShortcutHint scope={inboxThreadShortcuts} action="openItems" className="ib-kbd ib-btn-kbd" />}
           // The foot's skip chip, moved into the list (approval "reply-bar-pairs"; "inbox-explicit-skip").
-          skip={waiting && unanswered.length > 0 ? { count: keepOpen ? unanswered.length : skipIds.size, keepOpen, onToggle: toggleKeepOpen } : null}
+          skip={(waiting || (coordinatorChat && hasWords)) && unanswered.length > 0 ? { count: keepOpen ? unanswered.length : skipIds.size, keepOpen, onToggle: toggleKeepOpen } : null}
         />
       )}
       {/* A plan waiting for Start (plan/PlanWaiting.tsx), then the agents' steps (approval "inbox-thread-steps", A1): beside the open questions, by their list's rules. */}
@@ -4529,6 +4516,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   const replyBoxView = (): ReplyComposerWiringView => ({
     open: box.open,
     sending,
+    nextText: nextChat.field,
     sendingWords: wordsAway === thread.thread_id || sendOutEarlier,
     slots: {
       phone, offerShown, onRestoreDraft: restoreDraft, takeBack: takeBack.state, onJump: jumpTo, draftStamp, draftAboveRef,
@@ -4547,10 +4535,10 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
               onDiscard: discardMine,
             },
       changedNotice: staleQuestions.length > 0 && <ChangedNotice questions={staleQuestions} thread={thread} onJump={jumpTo} />,
-      quote: sending ? null : quote, quotedMessage, onRemoveQuote: removeQuote, scrollRef: replyScrollRef, replyToNames, placeholder: coordinatorChat ? `Message ${coordinatorReply ?? heading}` : 'Write a reply. Type / for a skill',
-      askerNoteId: showAskerNote ? noteId : null, tags: composerTags, onShowFiles: showReplyFiles, onCanvas: onOpenCanvas, draftAnswers: sending ? [] : draftAnswers, draftActions, replySkip, dropped: dropped.length,
+      quote: sending || nextChat.field ? null : quote, quotedMessage, onRemoveQuote: removeQuote, scrollRef: replyScrollRef, replyToNames, placeholder: coordinatorChat ? `Message ${coordinatorReply ?? heading}` : 'Write a reply. Type / for a skill',
+      askerNoteId: showAskerNote ? noteId : null, tags: composerTags, onShowFiles: showReplyFiles, onCanvas: onOpenCanvas, draftAnswers: sending || nextChat.field ? [] : draftAnswers, draftActions: nextChat.field ? [] : draftActions, replySkip, dropped: dropped.length,
       comments: takesAnnotations ? { props: commentsListProps, list: commentsList, onList: setCommentsList } : null,
-      replySummaryShown, chips: replyChips, fold: replyFold, onFold: setReplyFold, fitKey: replyFitKey, routeChoiceOpen: !!routeChoiceOpen, routeChoice, sendAria,
+      replySummaryShown: !nextChat.field && replySummaryShown, chips: replyChips, fold: replyFold, onFold: setReplyFold, fitKey: replyFitKey, routeChoiceOpen: !!routeChoiceOpen, routeChoice, sendAria,
     },
     recipients: rcptBox,
     voice: { handle: voice, parts: replyVoiceParts },
@@ -5252,7 +5240,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
             {!coordinatorChat && <RunStopSlot slot={setStopSlot} />}
           </div>
         )}
-        {/* Keep the editor mounted while its Send is out so a refusal restores the draft. */}
+        {nextChat.choice}
         {listHome && box.open && (
           <ReplyBox
             {...replyComposer.box.props}

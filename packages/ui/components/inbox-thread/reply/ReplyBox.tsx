@@ -68,7 +68,7 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
   tags,
   onChange,
   onFieldKeyDown,
-  files: attached,
+  files,
   onRemoveFile,
   onPutBackFile,
   onAttachFiles,
@@ -105,7 +105,6 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
   // A file still uploading holds the Send back, whatever the host's own Send does.
   const pressSend = () => (files.some((file) => file.state === 'uploading') ? onSendWhileUploading() : onSend());
   const chat = variant?.kind === 'chat';
-  const files = chat && sendingWords ? [] : attached;
   const close = (
     <Tip content={w.closeTip}>
       <button type="button" className="ib-rclose" aria-label={w.closeLabel} data-reply-close="" onClick={() => onClose()}>

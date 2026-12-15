@@ -278,7 +278,7 @@ test.skipIf(!hasDom)('a linked coordinator swaps Stop and Send without carrying 
   };
   expect(button().getAttribute('aria-label')).toBe('Stop');
   expect(host!.querySelector('[data-work-strip] [data-run-stop]')).toBeNull();
-  await act(async () => host!.querySelector<HTMLButtonElement>('[data-reply-button]')!.click());
+  await act(async () => host!.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')!.focus());
   await settle();
   const field = host!.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')!;
   const change = (value: string) => act(() => {
@@ -315,7 +315,7 @@ test.skipIf(!hasDom)('a coordinator session the Inbox cannot stop has a disabled
     expect(send.disabled).toBe(true);
   };
   empty();
-  await act(async () => host!.querySelector<HTMLButtonElement>('[data-reply-button]')!.click());
+  await act(async () => host!.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')!.focus());
   await settle();
   empty();
 });

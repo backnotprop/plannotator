@@ -1459,3 +1459,42 @@ test.skipIf(!hasDom)('Reply pressed as the Send ends (the message has landed, th
   await settle(3);
   expect([boxShown(el), el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')?.readOnly]).toEqual([true, false]);
 });
+
+for (const refused of [false, true]) {
+  test.skipIf(!hasDom)(`a coordinator keeps words typed during a Send that ${refused ? 'is refused' : 'goes through'}`, async () => {
+    const release = holdReplies();
+    if (refused) replyMode = 'refuse-4xx';
+    const el = await mount(false, true);
+    const field = el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')!;
+    expect(state(el).words).toBe(WORDS);
+    expect(document.activeElement === field).toBe(false);
+    try {
+      await pressSend(el);
+      await settle(2);
+      expect([sendingNow(el), boxShown(el), field.readOnly, field.value]).toEqual([true, true, false, '']);
+      field.focus();
+      type(el, 'And check the dates.');
+      expect(field.value).toBe('And check the dates.');
+    } finally {
+      release();
+    }
+    await until(() => !sendingNow(el), LIMIT * 6);
+    await settle(3);
+    expect(state(el).words).toBe('And check the dates.');
+    expect(document.activeElement === field).toBe(true);
+    if (refused) {
+      expect(state(el).sendable).toBe(false);
+      const switchDraft = () => act(() => el.querySelector<HTMLButtonElement>('[data-chat-drafts] button')!.click());
+      switchDraft();
+      expect(state(el).words).toBe(WORDS);
+      switchDraft();
+      expect(state(el).words).toBe('And check the dates.');
+      switchDraft();
+      replyMode = 'ok';
+      await pressSend(el);
+      await until(() => !sendingNow(el), LIMIT * 6);
+    }
+    await until(() => draftNow === 'And check the dates.', LIMIT * 8);
+    expect(draftNow).toBe('And check the dates.');
+  });
+}
