@@ -129,12 +129,14 @@ function QuestionCard({ message, q, thread, line, onSent }: { message: InboxMess
   const answer = here.answerOf(id, q);
   const [sendState, setSendState] = useState<'idle' | 'sending' | 'failed'>('idle');
   const sending = sendState === 'sending' || here.sending;
+  const away = here.sentAway(id);
+  const waits = here.lineOf(id);
   const answers = useMemo(() => new Map(answer ? [[q.key, answer]] : []), [answer, q.key]);
   const send = async () => {
-    if (!answer || sending) return;
+    if (!answer || sending || away) return;
     onSent();
     setSendState('sending');
-    const left = await here.send(q).catch(() => 1);
+    const left = await here.send(q).then((sent) => sent.left, () => 1);
     setSendState(left > 0 ? 'failed' : 'idle');
   };
   const agent = agentName(message.author);
@@ -145,7 +147,7 @@ function QuestionCard({ message, q, thread, line, onSent }: { message: InboxMess
         onlyQuestion={q.key}
         projectRoot={thread.project.root}
         repo={thread.project.repo ?? null}
-        readOnly={sending}
+        readOnly={sending || away}
         answers={answers}
         onPick={(key, next) => {
           if (key !== q.key) return;
@@ -157,11 +159,11 @@ function QuestionCard({ message, q, thread, line, onSent }: { message: InboxMess
         onOpenAttachment={() => {}}
       />
       <div className="ib-co-pu-foot">
-        <button type="button" className="ib-btn ib-pri" disabled={!answer || sending} onClick={() => void send()} data-co-passed-up-send="">
+        <button type="button" className="ib-btn ib-pri" disabled={!answer || sending || away} onClick={() => void send()} data-co-passed-up-send="">
           Send
         </button>
         <span className="ib-co-pu-to" dir="auto">
-          {sendState === 'failed' ? 'Couldn’t send. Try again.' : `Goes to ${agent}${line ? ` in ${titleOf(line.row)}` : ''}`}
+          {waits ?? (sendState === 'failed' ? 'Couldn’t send. Try again.' : `Goes to ${agent}${line ? ` in ${titleOf(line.row)}` : ''}`)}
         </span>
       </div>
     </div>

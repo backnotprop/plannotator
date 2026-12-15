@@ -2943,8 +2943,9 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
       setError(null);
       sendingAnywhere.current = true;
       let left: number;
+      let held: number;
       try {
-        left = await questionsExtra.send();
+        ({ left, held } = await questionsExtra.send());
       } finally {
         sendingAnywhere.current = false;
       }
@@ -2958,7 +2959,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
         await latestSend.current({ ...options, passedSent: true });
       } else if (!line) {
         if (box.open && !options.stayFull) setBox({ open: false, text: '' });
-        announce(`Sent ${plural(passedPicks.length, 'answer')}.`);
+        if (held === 0) announce(`Sent ${plural(passedPicks.length, 'answer')}.`);
       }
       if (line) setError(line);
       return;
