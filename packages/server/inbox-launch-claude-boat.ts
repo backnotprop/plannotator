@@ -451,7 +451,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       if (!left) continue;
       const { since, ...was } = left.state as Left;
       const p: ClaudeProcess = {
-        ...was, launchId: launch.id, session: launch.session_ref, child: left.child, exited: false, exitCode: null, ending: null, asleep: false, turn: { since }, idle: Promise.resolve(), wentIdle: () => {}, has: () => {},
+        ...was, items: was.items ?? [], launchId: launch.id, session: launch.session_ref, child: left.child, exited: false, exitCode: null, ending: null, asleep: false, turn: { since }, idle: Promise.resolve(), wentIdle: () => {}, has: () => {},
         polls: 0, outputAt: null, openTools: new Map(), pending: new Map(), failed: null, turnError: null, idleSince: null, interrupting: false, lines: 0, takenUp: true, stderr: "", ended: null as never,
       };
       p.idle = new Promise((resolve) => (p.wentIdle = resolve));

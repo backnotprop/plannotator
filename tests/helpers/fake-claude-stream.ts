@@ -371,7 +371,7 @@ export async function claudeWorld(options: ClaudeWorldOptions) {
   launch = makeLaunch();
   cleanup(() => launch.stop());
   /** The Inbox stops as quitting does; `start` is the next one on the same folder. */
-  const stopInbox = () => (wake.stop(), launch.stop(), { start: () => void ((launch = makeLaunch()), (wake = makeWake())) });
+  const stopInbox = () => (wake.stop(), launch.stop(), { start: () => void ((launch = makeLaunch()), (wake = makeWake()), void launch.threadsGone()) });
   // The wake that hands a launched Claude Code on boat its items as turns (inbox.ts makes the same one).
   const makeWake = () => createInboxVibeWake({
     store,
