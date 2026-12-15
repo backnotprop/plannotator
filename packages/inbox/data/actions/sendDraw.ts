@@ -19,6 +19,8 @@ export interface SendDrawn {
   writtenId?: string;
   /** The Send is over: it went, and only the read that brings it is awaited. */
   went?: boolean;
+  /** Whether it went (or is held for its computer), once that is known. */
+  ended: Promise<boolean>;
 }
 
 const NONE: SendDrawn[] = [];
@@ -62,23 +64,24 @@ export function useSendsDrawn(threadId: string, messages: readonly InboxMessageW
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `put` and `read` only name the client and the key
   }, [client, key, drawn, pending, outbox]);
 
-  function drawSend(draw: SendDrawn) {
+  function drawSend(reply: Omit<SendDrawn, 'ended'>) {
+    let end: (went: boolean) => void = () => {};
+    const draw: SendDrawn = { ...reply, ended: new Promise<boolean>(done => (end = done)) };
     const update = (change: (all: SendDrawn[]) => SendDrawn[]) => {
       if (read() !== NONE || change(NONE).length) put(change(read()));
     };
     if (draw.words || draw.answers.length || draw.message.attachments?.length) update(all => [...all, draw]);
     return {
-      held: (held: OutboxView) => update(all => all.map(d => d.message.id === draw.message.id ? { ...d, held } : d)),
+      held: (held: OutboxView) => { end(true); update(all => all.map(d => d.message.id === draw.message.id ? { ...d, held } : d)); },
+      went: () => { end(true); update(all => all.map(d => d.message.id === draw.message.id ? { ...d, went: true } : d)); },
       written: (id: string) => update(all => all.map(d => d.message.id === draw.message.id ? { ...d, writtenId: id } : d)),
-      // It went and the thread was read again. The reply takes the bubble's place when it is drawn (`pending`), which
+      // After `went`, the thread read again. The reply takes the bubble's place when it is drawn (`pending`), which
       // can be some frames after the read answered: dropping it on a frame count left frames with no message. Only a
-      // read that failed, or came without the reply, reaches this timer.
+      // read that failed, or came without the reply, reaches this timer. A held reply stays: it waits for its computer.
       read: () => {
-        if (!read().some(d => d.message.id === draw.message.id)) return;
-        update(all => all.map(d => d.message.id === draw.message.id ? { ...d, went: true } : d));
-        setTimeout(() => update(all => all.filter(d => d.message.id !== draw.message.id)), READ_MS);
+        if (read().some(d => d.message.id === draw.message.id)) setTimeout(() => update(all => all.filter(d => d.message.id !== draw.message.id || !!d.held)), READ_MS);
       },
-      stopped: () => update(all => all.filter(d => d.message.id !== draw.message.id)),
+      stopped: () => { end(false); update(all => all.filter(d => d.message.id !== draw.message.id)); },
       // A retry can carry the earlier request's key.
       carries: (id: string) => {
         if (id === draw.key) return;

@@ -6,6 +6,7 @@ import { postDecisions, threadHasQuestionCards } from '../decisionExport';
 import { ThreadPullsButton } from '../threadPulls/ThreadPulls';
 import { machineOf } from '../inboxUrl';
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { capturePlace, holdPlace, landingBlock, landingTop, latestInViewTop, openerOf, opensFile, parsePlaceLayout, placeInView, placeLayoutKey, placeSelector, placeShown, restorePlace, type ThreadPlace } from '../threadPlace';
 import { AnnotationType, type Annotation } from '@plannotator/ui/types';
 import type { InboxNoteBlock } from '@plannotator/core/inbox-context-notes';
@@ -2903,10 +2904,23 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
     // A plan card's Start / Send back, this Send's own (plan/usePlanThread.ts); a new press asks again where an ended session's reply goes (its list open: a second Send).
     const planMark = planThread.markOf(options, () => void (rcptAsked.current = false));
     if (sending || voice.busy || voice.others.busyNow() || checkingEnded.current || (!planMark && sideCommand.wants(boxWords()) && (await sideCommand.take(boxWords())))) return;
-    // This thread left and opened again while its Send is out: the box may hold the same words (its draft).
-    if (sendsDrawn.some((d) => !d.held && !d.listed && !d.went)) {
-      setError('Your reply is still sending. Send again in a moment.');
-      return;
+    // This thread left and opened again while its Send is out: this press waits for that one. The box may hold the same
+    // words (their draft): once they went, there is nothing more to send. Other words, or a first one that failed, go now.
+    const out = sendsDrawn.find((d) => !d.held && !d.listed && !d.went);
+    if (out) {
+      const same = boxWords().trim() === out.words.trim();
+      setSendingThread(thread.thread_id);
+      if (same && box.open) setWordsAway(thread.thread_id);
+      const went = await out.ended;
+      const here = threadRef.current.thread_id === thread.thread_id && !!sectionRef.current?.isConnected;
+      flushSync(() => {
+        setSendingThread(null);
+        setWordsAway(null);
+        if (here && went && same) finishSent((out.message.attachments ?? []).map((a) => a.id), true);
+      });
+      if (!here || (went && same)) return;
+      sentByChord.current = byChord;
+      return latestSend.current(options);
     }
     if (sendingAnywhere.current) {
       setError('Your reply in another thread is still sending. Send again in a moment.');
@@ -3097,6 +3111,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
         if (landed === 'yes') {
           // It went. Anything added since stays, named, for an ordinary Send.
           drawing.carries(earlier.key);
+          drawing.went();
           finishLanded(earlier);
           await onChanged();
           drawing.read();
@@ -3271,6 +3286,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
         went += 1;
       }
       done = true;
+      if (!held) drawing.went();
       // Focus goes to the reply once it is in the thread (not to Reply: the box-close effect leaves it be).
       // From full screen's composer it stays in the card, which says the reply went.
       focusSent.current = !options.stayFull;
@@ -3294,7 +3310,6 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
       if (!options.stayFull && here()) setFull(false);
       // The answer brought the thread with the reply in it: drawn now, no read of the thread after it.
       if (!(sentRead && onSentRead && (await onSentRead(sentRead)))) await onChanged();
-      if (!held) drawing.read();
       await swarmAdd.sent(sendMode); // the add line's Make this a swarm: the thread becomes one now that the agents are in
       await reloadFiles();
       requestAnimationFrame(() => {
@@ -3337,7 +3352,8 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
       if (here()) setErrorDetails(failed.details ? { for: failed.line, text: failed.details } : null);
     } finally {
       const checks = claimed && !done && wordsKey !== null && !(failure instanceof InboxApiError && failure.status >= 400 && failure.status < 500);
-      if (!done && !checks) drawing.stopped();
+      if (done) drawing.read();
+      else if (!checks) drawing.stopped();
       if (claimed && !done) {
         let wentAnyway: 'yes' | 'unknown' | 'no' | 'gone' = 'no';
         if (checks) {
@@ -3345,6 +3361,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
           if (wentAnyway !== 'yes') drawing.stopped();
         }
         if (wentAnyway === 'yes') {
+          drawing.went();
           finishSent(sentUploads, sendClears, sendThread);
           fail(null);
           announce('Your reply went.');

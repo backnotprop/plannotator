@@ -8,7 +8,7 @@ import { newUuid } from '../uuid';
 
 /** The same reply body, answer groups and tiles as a read, without changing the thread used for routing or drafts. */
 export function pendingReply(thread: InboxThread, words: string, picks: ReadonlyMap<string, QuestionAnswer | null>,
-  uploads: readonly InboxUpload[], nameOf: (m: InboxMessageWire) => string, quote: InboxMessageWire['quote'], noteOpen: (at: string) => boolean = () => false): SendDrawn {
+  uploads: readonly InboxUpload[], nameOf: (m: InboxMessageWire) => string, quote: InboxMessageWire['quote'], noteOpen: (at: string) => boolean = () => false): Omit<SendDrawn, 'ended'> {
   const key = newUuid();
   const id = 'send-' + key;
   const message: InboxMessageWire = {
@@ -54,7 +54,7 @@ const hasWords = (answer: QuestionAnswer | null | undefined) => !!(answer?.other
  * in (`SendDrawn.writing`) keeps its fields until the reply lands: what they type or dictate right after the press,
  * its first save still running or not, is saved as before.
  */
-export function previewPicks(message: InboxMessageWire, sends: readonly SendDrawn[]): InboxMessageWire {
+export function previewPicks(message: InboxMessageWire, sends: readonly Pick<SendDrawn, 'message' | 'answers' | 'writing'>[]): InboxMessageWire {
   if (!message.questions?.length || !sends.length) return message;
   const groups = sends.flatMap(send => send.answers.filter(group => group.messageId === message.id)
     .map(group => ({ group, id: send.message.id, writing: send.writing })));

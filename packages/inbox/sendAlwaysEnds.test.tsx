@@ -1108,19 +1108,43 @@ test.skipIf(!hasDom)("the Draft line's Discard is disabled while a Send is out, 
   expect(discardable(el)).toBe(true);
 });
 
-test.skipIf(!hasDom)('leaving the thread while its Send is out and pressing Send again on return posts nothing more; once it went, one reply is stored', async () => {
+/** A Send on its way, the thread left and opened again, and Send pressed there: `edit` changes the words first. */
+async function pressedAgainOnReturn(edit?: string): Promise<{ el: HTMLElement; release: () => void }> {
   const release = holdReplies();
-  let el = await open();
-  await pressSend(el);
+  await pressSend(await open());
   await settle(2);
   leave();
-  el = await open();
+  const el = await open();
+  if (edit) type(el, edit);
+  await settle(2);
   await pressSend(el);
   await settle(2);
-  expect(state(el).line).toBe('Your reply is still sending. Send again in a moment.');
+  // The press waits for the first Send: dim, nothing said, nothing posted.
+  expect([busy(el), state(el).line, replyPosts.length]).toEqual([true, null, 0]);
+  return { el, release };
+}
+
+test.skipIf(!hasDom)('Send pressed again after leaving and coming back, the first one still out: once that one went there is nothing more to send, one reply', async () => {
+  const { el, release } = await pressedAgainOnReturn();
   release();
-  await until(() => stored.size > 0, LIMIT * 6);
+  await until(() => stored.size === 1 && !busy(el), LIMIT * 6);
   await settle(4);
-  expect(replyPosts.length).toBe(1);
-  expect(stored.size).toBe(1);
+  expect([replyPosts.length, stored.size, state(el).line]).toEqual([1, 1, null]);
+  expect(state(el).words ?? '').toBe('');
+});
+
+test.skipIf(!hasDom)('Send pressed again after leaving and coming back, and the first one is refused: the waiting press sends the words', async () => {
+  replyModes = ['refuse-4xx'];
+  const { el, release } = await pressedAgainOnReturn();
+  release();
+  await until(() => stored.size === 1 && !busy(el), LIMIT * 6);
+  expect(replyPosts.length).toBe(2);
+  expect([...stored.values()].length).toBe(1);
+});
+
+test.skipIf(!hasDom)('words changed after coming back go as their own reply, after the first one', async () => {
+  const { el, release } = await pressedAgainOnReturn('Also ap-south.');
+  release();
+  await until(() => stored.size === 2 && !busy(el), LIMIT * 6);
+  expect(replyPosts.length).toBe(2);
 });
