@@ -96,6 +96,7 @@
     "./inbox-search": "./inbox-search.ts",
     "./inbox-folding": "./inbox-folding.ts",
     "./inbox-last-sent": "./inbox-last-sent.ts",
+    "./inbox-looks": "./inbox-looks.ts",
     "./inbox-reply-quote": "./inbox-reply-quote.ts",
     "./inbox-diagram-part-quote": "./inbox-diagram-part-quote.ts",
     "./inbox-thread-mention": "./inbox-thread-mention.ts",
