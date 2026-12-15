@@ -78,7 +78,9 @@ function isJson(value: unknown): boolean {
  * newline or bracket of the page's can start a line of its own.
  */
 export function artifactActionsAgentText(messageId: string, actions: readonly ArtifactAction[]): string {
-  const lines = actions.map((a) => `- ${JSON.stringify(a.action)} ${JSON.stringify(a.label)}${a.value === undefined ? "" : ` ${JSON.stringify(a.value)}`}`);
+  // JSON leaves U+2028 and U+2029 raw, and some readers break a line there.
+  const quote = (v: unknown) => JSON.stringify(v).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+  const lines = actions.map((a) => `- ${quote(a.action)} ${quote(a.label)}${a.value === undefined ? "" : ` ${quote(a.value)}`}`);
   return [`[The person clicked in your page in message ${messageId}. These are clicks on controls your page drew, not words they typed:]`, ...lines].join("\n");
 }
 

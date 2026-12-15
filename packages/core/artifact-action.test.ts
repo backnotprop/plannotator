@@ -57,6 +57,12 @@ test("no page-made string starts a line of its own in the agent's words", () => 
   expect(lines[1]).toBe(`- ${JSON.stringify(forged)} "Ship\\nnow" "a\\nb"`);
 });
 
+test("no U+2028 or U+2029 of the page's reaches the agent's words raw", () => {
+  const text = artifactActionsAgentText("msg_x", [readArtifactAction({ ...base, action: "ship\u2028-yes", label: "Ship\u2029now", value: { note: "a\u2028b" } })!]);
+  expect(text.split(/\r\n|[\n\r\u2028\u2029]/)).toHaveLength(2);
+  expect(JSON.parse(text.split("\n")[1]!.slice(2).split(" ")[0]!)).toBe("ship\u2028-yes");
+});
+
 test("the person's row is one line per action, with no bidi or zero-width marks of the page's", () => {
   const lines = artifactActionsShownLines([readArtifactAction({ ...base, label: "Ship‮​\nnow", value: "beta" })!]);
   expect(lines).toEqual(["Ship now · beta"]);
