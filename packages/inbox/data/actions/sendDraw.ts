@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { forgetReply } from '../../thread/keptReplies';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { OutboxView } from '@plannotator/core/inbox-wire-models';
 import type { SentGroup } from '../../thread/sentFeedbackRows';
@@ -67,10 +68,13 @@ export function useSendsDrawn(threadId: string, messages: readonly InboxMessageW
   };
   useLayoutEffect(() => {
     if (read() !== drawn) return;
+    for (const d of drawn) {
+      if (d.queued && !pending.includes(d)) forgetReply(threadId, d.key);
+    }
     const seen = (d: SendDrawn) => !d.listed && outbox.some(entry => entry.key === d.key);
     if (pending.length !== drawn.length || pending.some(seen)) put(pending.map(d => seen(d) ? { ...d, listed: true } : d));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `put` and `read` only name the client and the key
-  }, [client, key, drawn, pending, outbox]);
+  }, [client, key, drawn, pending, outbox, threadId]);
 
   // Gone from the held writes with no read that brings it: delivered, and the thread's read is close behind; or refused,
   // and dismissed in another window while this thread was closed. It is not left looking sent.
@@ -113,5 +117,5 @@ export function useSendsDrawn(threadId: string, messages: readonly InboxMessageW
       },
     };
   }
-  return { drawSend, pending, rowKey };
+  return { drawSend, pending, rowKey, hasSend: (id: string) => read().some(d => d.key === id) };
 }

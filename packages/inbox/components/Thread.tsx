@@ -142,7 +142,7 @@ import { forgetLateCopy, forgetUnlessLate, gaveUp, landedRecord, lateKeysOf, rep
 import { outboxLine } from '../machines';
 import { noteOpenIn, pendingReply, previewPicks, replyTiles } from '../thread/pendingReply';
 import { beginReply, carriedBy, replyFeed } from '../thread/replyQueue';
-import { nextEditor } from '../thread/sendNextReply';
+import { useNextEditor } from '../thread/sendNextReply';
 import { useSendsDrawn } from '../data/actions/sendDraw';
 import { FailedReply } from '../parts/SendingReply';
 import { SendStatus, SendStrip } from '../thread/SendStrip';
@@ -399,7 +399,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
   /** A pick's save and a Send's replies (data/actions): their answers go into the held thread. */
   const pickSave = usePickSave();
   const sendReply = useSendReply();
-  const { drawSend, pending: sendsDrawn, rowKey } = useSendsDrawn(thread.thread_id, thread.messages, outbox);
+  const { drawSend, pending: sendsDrawn, rowKey, hasSend } = useSendsDrawn(thread.thread_id, thread.messages, outbox);
   const [pickQueue] = useState(() =>
     createPickQueue(
       (ids) => {
@@ -4434,12 +4434,12 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
     messages: thread.messages,
   };
   const nextRecipient = pillActive && rcptPicked?.[0] && !isStartRow(rcptPicked[0]) ? rcptPicked[0] : null;
-  const next = nextEditor({
+  const next = useNextEditor({
     draft: nextChat, sending, thread, files: replyFiles, carried: carriedBy(sendsDrawn), answers: draftAnswers,
     pending, saves: pickQueue, nameOf: authors.nameOf, toEnd, linked: !!machine, skillFilter,
     tags: [...taggedIds, ...(rcptPicked?.slice(1) ?? [])], tagOptions: tagSeam ? null : tagOpts, mode: sendMode,
     recipient: nextRecipient ? { session: nextRecipient, host: rcptAgents.find(r => r.session === nextRecipient)?.host ?? undefined } : undefined,
-    draw: drawSend, post: sendReply.mutateAsync, onSentRead, onChanged,
+    draw: drawSend, post: sendReply.mutateAsync, onSentRead, onChanged, hasSend, outbox, setError,
     blocked: voice.busy || voice.others.busy || passedSending || passedPicks.length > 0 || questionUploading(thread.thread_id),
   });
   // A file takes the action slot even during upload. Send waits for it.

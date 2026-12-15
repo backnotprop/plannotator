@@ -8,6 +8,8 @@
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
+import { resetLoneInboxQueryClientForTests } from './data/client';
+import { keptReplies } from './thread/keptReplies';
 import { setWriteIdleForTests } from './apiWrite';
 import { createRoot } from 'react-dom/client';
 import { expectFocusOn } from '../../tests/helpers/focus';
@@ -764,4 +766,45 @@ test.skipIf(!hasDom)('Send at the same spot after reopening with a quote is a fr
   } finally {
     performance.now = clock;
   }
+});
+
+test.skipIf(!hasDom)('a reopened window recovers a refused queued reply with its quote, file and answer', async () => {
+  const requests: { idempotency_key: string; quote?: { of: string }; uploads?: string[]; questions: unknown[] }[] = [];
+  const inner = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST' && String(input).endsWith('/reply')) requests.push(JSON.parse(String(init.body)));
+    return inner(input, init);
+  }) as typeof fetch;
+  const release = holdReplies();
+  inbox.replyModes = ['ok', 'refuse-4xx', 'ok'];
+  const el = await mount(false, true);
+  await pressSend(el);
+  await settle(2);
+  act(() => inbox.root!.render(pane(true, true)));
+  act(() => el.querySelector<HTMLButtonElement>(`[data-message-reply="${THREAD}"]`)!.click());
+  const file = attachFile(el, 'upl_recover');
+  try {
+    await settle(2);
+    type(el, 'A reply to recover.');
+    await pressSend(el);
+    expect(keptReplies(THREAD).map(d => d.preview.words)).toEqual(['A reply to recover.']);
+  } finally {
+    file.restore();
+    release();
+  }
+  await until(() => !!el.querySelector('[data-send-failed]'), LIMIT * 6);
+  leave();
+  resetLoneInboxQueryClientForTests();
+  const back = await mount(true, true);
+  const row = back.querySelector('[data-send-failed]')!.closest('article')!;
+  expect(row.textContent).toContain('A reply to recover.');
+  expect(row.textContent).toContain('late.txt');
+  expect(requests).toHaveLength(2);
+  act(() => row.querySelector<HTMLButtonElement>('[data-send-failed] button')!.click());
+  await until(() => stored.size === 2, LIMIT * 6);
+  expect(requests[2]).toEqual(requests[1]!);
+  expect(requests[2]!.quote?.of).toBe(THREAD);
+  expect(requests[2]!.uploads).toEqual(['upl_recover']);
+  expect(requests[2]!.questions).toHaveLength(1);
+  expect(keptReplies(THREAD)).toHaveLength(0);
 });

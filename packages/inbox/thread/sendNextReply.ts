@@ -1,3 +1,5 @@
+import { useLayoutEffect } from 'react';
+import { forgetReply, keepReply, keptReplies, pressOrder, type KeptReply } from './keptReplies';
 import type { InboxMessageWire, InboxReplyQuote, InboxThread, InboxUpload } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { InboxApiError, type TagMode, type ThreadModel } from '../api';
@@ -46,7 +48,6 @@ export function sendNextReply(next: NextReply) {
   const shown = withPicks(next.thread, next.pending, picks);
   const quote = words ? quoteToSend(next.quote, shown.messages) : undefined;
   const preview = pendingReply(shown, words, next.pending, uploads, next.nameOf, quote, undefined, recipient);
-  const drawing = next.draw({ ...preview, queued: true, leaving: true });
   const aimed = recipient && latestBy(shown, recipient.session);
   const target = aimed ?? wordsMessage(shown);
   const carries = !!words || uploads.length > 0;
@@ -61,7 +62,14 @@ export function sendNextReply(next: NextReply) {
   const requests = parts.map(({ message, questions }, index) => {
     const last = index === parts.length - 1;
     const input: ReplyInput = {
-      idempotency_key: last ? preview.key : newUuid(), questions,
+      idempotency_key: last ? preview.key : newUuid(),
+      // The card may still be waiting for its save when the window closes.
+      // Carry that answer in the request at the revision the person saw.
+      questions: questions.map(q => {
+        const id = (q.message_id ?? message.id) + '/' + q.key;
+        const answer = next.pending.get(id);
+        return answer ? { ...q, answer } : q;
+      }),
       words: last ? expanded : '',
       ...(last && quote ? { quote } : {}),
       ...(last && uploads.length ? { uploads: uploads.map(f => f.upload_id) } : {}),
@@ -69,34 +77,69 @@ export function sendNextReply(next: NextReply) {
       ...(last && carries && to ? { to } : {}),
       ...(last && !next.linked ? { with_thread: true } : {}),
     };
-    return { messageId: message.id, input, shown };
+    return { messageId: message.id, input };
   });
 
+  const saved: KeptReply = {
+    at: pressOrder(), preview: { key: preview.key, message: preview.message, words, answers: preview.answers },
+    writing: [...preview.writing], requests,
+    picks: shown.messages.flatMap(m => (m.questions ?? []).map(q => [m.id + '/' + q.key, q.answer ?? null] as [string, QuestionAnswer | null])),
+  };
+  if (!keepReply(saved)) return false;
+  deliver(next, saved, shown, false);
+  return true;
+}
+
+type Delivery = Pick<NextReply, 'draw' | 'post' | 'onChanged' | 'onSentRead' | 'saves' | 'skillFilter'>;
+
+function deliver(next: Delivery, saved: KeptReply, shown: InboxThread, recovered: boolean) {
+  const { preview, requests, picks } = saved;
+  const { words, key } = preview;
+  const forget = () => forgetReply(shown.thread_id, key);
+  const dismiss = () => { forget(); drawing.stopped(); };
+  const retry = () => submit(true);
+  const drawing = next.draw({
+    ...preview, queued: true, leaving: true, writing: new Set(saved.writing),
+    failed: recovered ? { line: saved.prepared ? 'Delivery not confirmed.' : 'Not sent.', retry, dismiss } : undefined,
+  });
   let active = false;
-  let sent = 0;
-  let prepared = false;
-  function submit(retry = false) {
+  let sent = saved.sent ?? 0;
+  function submit(again = false) {
     if (active) return;
     active = true;
-    if (retry) drawing.failure();
+    if (again) drawing.failure();
     void queueReply(shown.thread_id, async () => {
       let release: (() => void) | null = null;
       try {
-        if (picks.size) {
+        // A reload can interrupt the response after the server has already written the reply.
+        // Even a stale read is safe: the retry uses the exact same idempotency keys.
+        if (again && await replyLanded(shown.thread_id, key) === 'yes') {
+          forget();
+          drawing.went();
+          void next.onChanged().then(drawing.read, drawing.read);
+          return;
+        }
+        if (picks.length) {
           release = await next.saves.forSend();
           if (!release) throw new Error('An answer could not be saved.');
         }
         const last = requests.at(-1)!;
-        if (!prepared) {
+        if (!saved.prepared) {
           const skills = await inboxSkillsBlock([words], INBOX_REPLY_SKILL_AUDIENCE, undefined, next.skillFilter, shown.thread_id);
           if (skills) last.input.feedback = withSkillsBlock('', skills);
-          prepared = true;
+          saved.prepared = true;
+          keepReply(saved);
         }
         while (sent < requests.length) {
           const request = requests[sent]!;
-          const result = await next.post(request);
+          const result = await next.post({ ...request, shown });
           sent++;
-          if (request !== last) continue;
+          if (request !== last) {
+            saved.sent = sent;
+            keepReply(saved);
+            continue;
+          }
+          forget();
           uploadsWent(request.input.uploads ?? []);
           if (result.held) return drawing.held(result.held);
           const written = result.reply as InboxMessageWire | null;
@@ -109,24 +152,25 @@ export function sendNextReply(next: NextReply) {
         // A failed refresh or a lost answer after a successful write isn't a refusal.
         const refused = cause instanceof InboxApiError && cause.status >= 400 && cause.status < 500;
         if (sent === requests.length || (!refused && await replyLanded(shown.thread_id, preview.key) === 'yes')) {
-          uploadsWent(uploads.map(f => f.upload_id));
+          forget();
+          uploadsWent(requests.at(-1)?.input.uploads ?? []);
           drawing.went();
           void next.onChanged().then(drawing.read, drawing.read);
           return;
         }
         active = false;
-        drawing.failure({ line: sendFailure(cause).line, retry: () => submit(true), dismiss: drawing.stopped });
+        drawing.failure({ line: sendFailure(cause).line, retry, dismiss });
       } finally {
         release?.();
       }
     });
   }
-  submit();
+  if (!recovered) submit();
 }
 
 /** At most one consumption per render, including a second click before React
  * commits. Read the live text because key presses needn't rerender the pane. */
-export function nextEditor(host: Omit<NextReply, 'words' | 'uploads' | 'quote' | 'picks'> & {
+export function useNextEditor(host: Omit<NextReply, 'words' | 'uploads' | 'quote' | 'picks'> & {
   draft: ReturnType<typeof import('../coordinator/useNextChatDraft').useNextChatDraft>;
   files: import('@plannotator/ui/components/inbox-thread/reply').ReplyFilesHook;
   carried: ReturnType<typeof import('./replyQueue').carriedBy>;
@@ -134,8 +178,26 @@ export function nextEditor(host: Omit<NextReply, 'words' | 'uploads' | 'quote' |
   toEnd: () => void;
   sending: boolean;
   blocked: boolean;
+  setError: (line: string) => void;
+  hasSend: (key: string) => boolean;
+  outbox: readonly { key: string }[];
 }) {
-  const { files, carried, draft } = host;
+  const { files, carried, draft, thread } = host;
+  useLayoutEffect(() => {
+    for (const saved of keptReplies(thread.thread_id)) {
+      const { key } = saved.preview;
+      if (host.hasSend(key)) continue;
+      if (thread.messages.some(m => m.author.kind === 'person' && m.idempotency_key === key) ||
+          host.outbox.some(entry => entry.key === key)) {
+        forgetReply(thread.thread_id, key);
+        continue;
+      }
+      const picks = new Map(saved.picks);
+      deliver(host, saved, withPicks(thread, picks, new Set(picks.keys())), true);
+    }
+    // Read once per visit. The live thread read replaces recovered rows by request key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [thread.thread_id]);
   if (!draft.field) return { keys: undefined, picks: new Set<string>(), send: undefined };
   const tiles = files.files.filter(f => !f.upload || !carried.files.has(f.upload.upload_id));
   const keys = new Set(tiles.map(f => f.key));
@@ -147,7 +209,11 @@ export function nextEditor(host: Omit<NextReply, 'words' | 'uploads' | 'quote' |
     const words = draft.field!.get().trim();
     if (used || (!words && !uploads.length && !picks.size)) return;
     used = true;
-    sendNextReply({ ...host, words, quote: draft.quote, uploads, picks });
+    if (!sendNextReply({ ...host, words, quote: draft.quote, uploads, picks })) {
+      used = false;
+      host.setError('Could not save the next reply. Your draft is still here.');
+      return;
+    }
     files.forget(new Set(tiles.filter(f => f.upload).map(f => f.key)));
     draft.clear();
     host.toEnd();

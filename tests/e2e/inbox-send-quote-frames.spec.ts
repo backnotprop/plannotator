@@ -360,3 +360,75 @@ for (const scenario of ['phone', 'phone-linked', 'phone-reverse'] as const) {
     }
   });
 }
+
+for (const scenario of ['phone', 'phone-linked', 'phone-reverse'] as const) {
+  test(`reload during the second of five replies keeps every word and key (${scenario === 'phone' ? 'desktop' : scenario})`, async ({ browser }) => {
+    const from = scenario === 'phone-reverse' ? laptop : studio;
+    const owner = scenario === 'phone-linked' ? laptop : studio;
+    const { id } = await seed(owner, scenario, 'reload-');
+    const phone = scenario !== 'phone';
+    const page = await browser.newPage({
+      viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+      isMobile: phone, hasTouch: phone,
+    });
+    const lines = ['One blue heading.', 'Two new icons.', 'Three cards.', 'Four links.', 'Five rows.'];
+    const writes: { words: string; idempotency_key: string }[] = [];
+    let first!: () => void, second!: () => void;
+    const one = new Promise<void>(resolve => { first = resolve; });
+    const two = new Promise<void>(resolve => { second = resolve; });
+    // In one direction the second reply reached the owner but the acknowledgement was lost.
+    const landed = scenario === 'phone-reverse';
+    await page.route(/\/api\/inbox\/.*\/reply$/, async route => {
+      if (route.request().method() !== 'POST') return route.continue();
+      writes.push(route.request().postDataJSON());
+      if (writes.length === 1) await one;
+      else if (writes.length === 2) {
+        if (landed) await route.fetch();
+        await two;
+        return route.abort().catch(() => {});
+      }
+      await route.continue();
+    });
+    const pane = page.locator(`section.ib-pane[data-co-chat][data-thread-id="${id}"]`).first();
+    const field = pane.locator('.ib-rbox textarea').first();
+    const send = pane.locator('[data-reply-send]').first();
+    const saved = async () => {
+      const { thread } = await owner.read<{ thread: { messages: { body: string }[] } }>(`/api/inbox/threads/${id}`);
+      return thread.messages.map(m => m.body).filter(body => lines.includes(body));
+    };
+    try {
+      await page.goto(from.url + '#thread=' + id);
+      for (const line of lines) {
+        await field.fill(line);
+        if (phone) await send.tap();
+        else await send.click();
+        await expect(field).toHaveValue('');
+      }
+      first();
+      await expect.poll(() => writes.length).toBe(2);
+      const received = landed ? 2 : 1;
+      await expect.poll(saved).toEqual(lines.slice(0, received));
+      await page.reload();
+      second();
+      await expect(field).toBeVisible();
+      await expect(pane.locator('[data-send-failed]')).toHaveCount(5 - received);
+      for (const line of lines) {
+        const row = pane.locator('article[data-author="person"]').filter({ hasText: line });
+        await expect(row).toHaveCount(1);
+        if (lines.indexOf(line) < received) continue;
+        await row.getByRole('button', { name: 'Try again' }).click();
+        await expect.poll(saved, { timeout: 30_000 }).toEqual(lines.slice(0, lines.indexOf(line) + 1));
+      }
+      if (!landed) expect(writes[2]!.idempotency_key).toBe(writes[1]!.idempotency_key);
+      expect(new Set(writes.map(w => w.idempotency_key)).size).toBe(5);
+      await page.reload();
+      await expect(field).toBeVisible();
+      await expect(pane.locator('[data-send-failed], article[data-sending]')).toHaveCount(0);
+      expect(await saved()).toEqual(lines);
+    } finally {
+      first();
+      second();
+      await page.close();
+    }
+  });
+}
