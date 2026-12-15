@@ -7383,6 +7383,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
     run: (threadId) => linkedThreads.get(threadId)?.run ?? launch.threadRun(threadId)?.run ?? null,
     // The coordinator's own stop is kept on the root launch's record (the launch it started): never news to it.
+    heardAt: (threadId, at) => linkedThreads.heardAt(threadId, at),
     ownStop: (threadId) => linkedThreads.get(threadId)?.own_stop ?? !!store.message(threadId)?.launch?.stopped_by_coordinator_at,
     takenOver: (threadId) => linkedThreads.get(threadId)?.taken_over ?? launch.rootRun(threadId)?.taken_over === true,
     owner: (threadId) => linkedThreads.get(threadId)?.owner ?? store.threadOwner(threadId),

@@ -21,6 +21,7 @@ import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
 import { isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { isCoordinatorPersonWords } from "@plannotator/shared/inbox/coordinator-asks";
 import { COORDINATOR_WAKE_CAP } from "@plannotator/shared/inbox/coordinator-wake";
+import { createLinkedReadings } from "./inbox-coordinator-linked";
 import { createInboxCoordinators } from "./inbox-coordinators";
 import { COORDINATOR_CHECK_GAP_MS, COORDINATOR_RECONNECT_MS, COORDINATOR_SELF_GAP_MS, COORDINATOR_WATCH_GAP_MS, COORDINATOR_WATCH_MS, coordinatorSinceWords, createCoordinatorWatch } from "./inbox-coordinator-watch";
 import { createCoordinatorRemind } from "./inbox-coordinator-remind";
@@ -69,6 +70,8 @@ function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"
   const reads = { chat: 0, personWords: 0, messages: 0, messageAt: 0 };
   const chatWire = () =>
     state.chat.map((m, i) => ({ id: m.id, thread_id: "msg_chat", seq: i + 1, author: m.by === "person" ? { kind: "person" } : { kind: "agent", session: "ses_coord" }, body: m.body ?? "…", created_at: iso(m.at ?? T0), ...(m.ack ? { ack_of: "msg_x" } : {}), ...(m.note ? { launch_note: true } : {}), ...(m.answeredBy ? { questions: [{ message_id: m.id, key: "q1", sent_reply_id: m.answeredBy }] } : {}), ...(m.watch ? { coordinator_note: { coordinator: "coo_x", name: "Desk", host: "claude-code", kind: "watch" } } : {}) })) as unknown as InboxThread["messages"];
+  /** A linked computer's threads: when this one heard of something (inbox-coordinator-linked.ts). */
+  const heard: { at?: (id: string, at: number) => number | null } = {};
   /** The times a digest's "since" named. */
   const clocked: number[] = [];
   const timers: { fn: () => void; ms: number; live: boolean }[] = [];
@@ -126,6 +129,7 @@ function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"
       threads: (c) => c.managed.filter(isLiveEntry).map(threadIn),
       run: runOf,
       ownStop: (id) => state.shapes.get(id)?.run?.byCoordinator === true,
+      heardAt: (id, at) => heard.at?.(id, at) ?? null,
       takenOver: (id) => state.shapes.get(id)?.takenOver === true,
       owner: (id) => (id === "msg_chat" ? { host: "claude-code", session: "ses_coord" } : null),
       chatLive: () => state.chatLive,
@@ -172,7 +176,7 @@ function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"
       },
       clearTimer: (handle) => void ((handle as { live: boolean }).live = false),
     });
-  return { dir, state, notes, logs, reads, clocked, timers, coordinators, make };
+  return { dir, state, notes, logs, reads, clocked, timers, coordinators, make, heard };
 }
 
 /** The promise's value if it has settled, else "pending" (never waits on real time). */
@@ -563,6 +567,37 @@ describe("reminders and wait", () => {
     w.watch.check();
     expect(await ending).toEqual({ ended: true });
     expect(existsSync(w.dir)).toBe(true);
+  });
+
+  test("a question on a linked computer, read here after the wait last looked, is returned once; one it had read before is not", async () => {
+    const w = setup([]);
+    const there = "ibx_01JZSTVD10000000000000000S";
+    w.coordinators.add(w.id, { thread_id: "msg_far", how: "started", from_message_id: null, machine: there }, new Date(T0 - H));
+    const known = w.state.now - 5 * MIN;
+    const threads: Record<string, unknown> = { msg_far: { hash: "1", reading: {} } };
+    let asOf = w.state.now;
+    const readings = createLinkedReadings({ coordinators: w.coordinators, on: () => true, ask: async () => ({ threads, as_of: asOf }), rowsOf: () => [], changed: () => {}, now: () => w.state.now });
+    w.heard.at = readings.heardAt;
+    await readings.refresh(w.id);
+    w.state.shapes.set("msg_far", { agent: "idle", questions: [{ id: "msg_known", prompt: "Old?", at: known }] });
+    const only = { thread: "msg_far", on: ["asked" as const] };
+    const waiting = w.watch.wait(w.id, only, 30 * MIN);
+    // Asked there now; this computer looks before it hears, then hears.
+    const asked = w.state.now + 1000;
+    later(w, 3000);
+    w.watch.check();
+    expect(await settled(waiting)).toBe("pending");
+    shape(w, "msg_far", { questions: [{ id: "msg_known", prompt: "Old?", at: known }, { id: "msg_new", prompt: "Q?", at: asked }] });
+    threads.msg_far = { hash: "2", reading: {} };
+    later(w, 1000);
+    asOf = w.state.now;
+    await readings.refresh(w.id);
+    w.watch.check();
+    expect(await waiting).toMatchObject({ event: "asked", thread: "msg_far", more: 0 });
+    const next = w.watch.wait(w.id, only, 30 * MIN);
+    later(w, 2 * MIN);
+    w.watch.check();
+    expect(await settled(next)).toBe("pending");
   });
 
   const any = { thread: null, on: null };

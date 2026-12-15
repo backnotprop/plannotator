@@ -1642,7 +1642,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     const peer = peers.get(machine);
     const older = () => new InboxError("machine_needs_update", `Plannotator on ${name} is too old for this. Nothing was done there; tell the person to update it.`);
     const away = (sent: boolean) =>
-      new InboxError("machine_offline", sent ? `${name} did not answer, so it is not known whether this was done there. Look at your list before you try again.` : `${name} cannot be reached now. Nothing was done there: try again once it is back, or use another computer.`);
+      new InboxError("machine_offline", sent ? `${name} did not answer, so it is not known whether this was done there. ${body.verb === "start" ? "An agent may be running there that is not on your list: tell the person before you start it again." : "Look at the thread before you try again."}` : `${name} cannot be reached now. Nothing was done there: try again once it is back, or use another computer.`);
     if (peer?.state === "needs_update") throw older();
     if (!peer || peer.state !== "online") {
       peer?.poke();

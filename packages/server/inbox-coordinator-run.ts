@@ -372,7 +372,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
           const head = agents.length ? `On ${m.name} (start there with --computer ${ghostQuoted(m.name)}; it takes ${agents.join(", ")}):` : `On ${m.name} (starting agents is off there):`;
           return { lines: [head, ...there.map((p) => `${p.name} · ${p.id} · ${p.folder}`)], computer: { name: m.name, id: m.id, agents, projects: there } };
         } catch (error) {
-          const why = error instanceof InboxError ? error.message : `${m.name} did not answer.`;
+          const why = error instanceof InboxError && error.code === "machine_needs_update" ? error.message : `${m.name} is away now, so its projects are not listed.`;
           return { lines: [why], computer: { name: m.name, id: m.id, error: why } };
         }
       }),

@@ -116,6 +116,8 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
       const known = body.threads && typeof body.threads === "object" && !Array.isArray(body.threads) ? (body.threads as Record<string, unknown>) : {};
       const ids = Object.keys(known).slice(0, READ_MAX).filter(mine);
       const threads: Record<string, unknown> = {};
+      // Before they are read: anything dated later there is in a later reading.
+      const asOf = Date.now();
       let size = 0;
       let more = false;
       for (const [id, whole] of deps.readings(ids)) {
@@ -134,7 +136,7 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
         size += text.length;
         threads[id] = { hash, reading };
       }
-      return { threads, ...(more ? { more } : {}) };
+      return { threads, as_of: asOf, ...(more ? { more } : {}) };
     }
     if (body.op !== "run") throw bad("op", "projects, run or read.");
     if (!(LINKED_VERBS as readonly unknown[]).includes(body.verb)) throw bad("verb", `one of ${LINKED_VERBS.join(", ")}.`);
@@ -169,12 +171,17 @@ export interface LinkedReadingsDeps {
   now?: () => number;
 }
 
+/** How many of a thread's readings are remembered by when they came (`heardAt`). */
+const HEARD_MAX = 100;
+
 /** With no row of it moved, a thread is read again after this long (a run line alone moves no row). */
 export const LINKED_REREAD_MS = 30_000;
 
 export function createLinkedReadings(deps: LinkedReadingsDeps) {
   const now = deps.now ?? Date.now;
   const kept = new Map<string, { hash: string; reading: LinkedThreadReading }>();
+  /** Each thread's readings that brought something: that computer's time as it answered, and this one's as it came. */
+  const heard = new Map<string, { asOf: number; at: number }[]>();
   const asked = new Map<string, { at: number; rows: string }>();
   const inFlight = new Map<string, Promise<void>>();
 
@@ -200,6 +207,8 @@ export function createLinkedReadings(deps: LinkedReadingsDeps) {
             const said = Object.hasOwn(threads, id) ? threads[id] : undefined;
             if (!said || typeof said.hash !== "string" || !said.reading) continue;
             kept.set(id, { hash: said.hash, reading: said.reading });
+            const asOf = typeof answer.as_of === "number" ? answer.as_of : now();
+            heard.set(id, [...(heard.get(id) ?? []), { asOf, at: now() }].slice(-HEARD_MAX));
             moved = true;
           }
           if (moved) deps.changed();
@@ -220,6 +229,17 @@ export function createLinkedReadings(deps: LinkedReadingsDeps) {
     readings: () => [...kept.values()].map((one) => one.reading),
     /** The thread a message is in, when it is one of these. */
     threadOfMessage: (messageId: string): string | null => [...kept].find(([, one]) => one.reading.thread?.messages.some((m) => m.id === messageId))?.[0] ?? null,
+    /**
+     * When this computer heard of something dated `at` on that one: an event comes seconds late, or hours after it was
+     * away, and its clock may differ, so a `wait` here would pass it by its own date. What the first reading already
+     * held keeps its date. Null: not a thread read here.
+     */
+    heardAt: (threadId: string, at: number): number | null => {
+      const list = heard.get(threadId);
+      if (!list) return null;
+      if (at <= list[0]!.asOf) return at;
+      return (list.find((one) => one.asOf >= at) ?? list.at(-1)!).at;
+    },
     /** Read them all now (a command), each computer at most as long as `ask` waits. A read already out may predate what it asks about. */
     refresh: async (coordinatorId: string): Promise<void> => {
       await Promise.all(
@@ -236,7 +256,11 @@ export function createLinkedReadings(deps: LinkedReadingsDeps) {
       if (!deps.on()) return;
       const all = held();
       const live = new Set(all.flatMap((one) => one.threads));
-      for (const id of kept.keys()) if (!live.has(id)) kept.delete(id);
+      for (const id of kept.keys()) {
+        if (live.has(id)) continue;
+        kept.delete(id);
+        heard.delete(id);
+      }
       await Promise.all(
         all.map((one) => {
           const rows = JSON.stringify((deps.rowsOf(one.machine) ?? []).filter((row) => one.threads.includes(row.thread_id)));
