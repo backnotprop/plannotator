@@ -76,6 +76,12 @@ describe("coordinator usage", () => {
     expect(console([{ shared: false, covers: "Anthropic", per_model: false, limit: 20, spent: 20, resets_at: inMinutes(60) }])).toBe("OpenCode · Main · Your budget for Anthropic 100% used ($20 of $20), at its limit now, resets in 1 h (2026-12-14T13:00Z) · read 1 min ago");
   });
 
+  test("Codex's banked resets are said, with who uses one; none banked says nothing", () => {
+    const said = (resets?: { available: number; use_by: string | null }) => coordinatorUsageText(coordinatorUsage({ ...none, codex: { at: NOW, read: { state: "signed_in", kind: "chatgpt", plan: null, limits: [{ used_percent: 97, window_mins: 300, resets_at: null }], ...(resets ? { resets } : {}) } } }, null, [], NOW), NOW);
+    expect(said({ available: 2, use_by: "2027-01-04T10:00:00.000Z" })).toContain("2 limit resets banked, first expires 2027-01-04 (only the person can use one");
+    expect(said()).not.toContain("banked");
+  });
+
   test("Pi says whose limit its sessions use up, never a figure; with none running it stays among the kinds with no figures", () => {
     const usage = coordinatorUsage(none, null, [], NOW, [{ provider: "openai-codex", name: "ChatGPT Codex", signed_in: true }, { provider: "groq", name: "Groq", signed_in: false }]);
     expect(coordinatorUsageText(usage, NOW).split("\n")).toEqual([

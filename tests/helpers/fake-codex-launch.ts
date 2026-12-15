@@ -1,7 +1,7 @@
 /**
  * A fake `codex` for launch (packages/server/inbox-launch-codex.ts): a scratch `bin/codex` that answers
  * `--version`, `login status` and `queue`, and speaks the subset of `codex app-server` JSON-RPC over stdio a launch
- * uses: `initialize`, `account/read`, `account/rateLimits/read`, `thread/start`, `thread/resume`, `thread/name/set`,
+ * uses: `initialize`, `account/read`, `account/rateLimits/read`, `account/rateLimitResetCredit/consume` (never a real one), `thread/start`, `thread/resume`, `thread/name/set`,
  * `turn/start` (a turn started during another one waits for it, or is refused with `refuseSecondTurn`), `turn/steer`,
  * `turn/interrupt`, with `turn/started` and `turn/completed` notifications. A turn whose text holds `APPROVE` asks a
  * command approval first and waits for the answer; one holding `ELICIT:<server>` asks `mcpServer/elicitation/request`
@@ -33,6 +33,17 @@ export interface FakeCodexLaunchState {
   rateLimits?: Record<string, unknown> | "fail";
   /** How long that answer takes (ms). */
   rateLimitsMs?: number;
+  /** Banked limit resets, by when each expires (epoch seconds; null: never); none when not given. A used one is gone, and the limits read 0 after it. */
+  resets?: (number | null)[];
+  /**
+   * What `account/rateLimitResetCredit/consume` does: uses one (the default; the same key again is `alreadyRedeemed`),
+   * uses one and never answers ("lost"), fails before it uses one ("fail"), answers this outcome, or is not known ("old").
+   */
+  consume?: "lost" | "fail" | "old" | "nothingToReset" | "noCredit";
+  /** How long that answer takes (ms). */
+  consumeMs?: number;
+  /** With `failTurn`: the turn fails on the plan's usage limit. */
+  usageLimit?: boolean;
   /** How long a turn runs (ms). */
   turnMs?: number;
   /** Every turn fails with this error message. */
@@ -89,6 +100,8 @@ const path = require("path");
 const dir = __dirname;
 const log = (line) => fs.appendFileSync(path.join(dir, "calls.jsonl"), JSON.stringify({ pid: process.pid, ...line }) + "\n");
 const state = () => JSON.parse(fs.readFileSync(path.join(dir, "state.json"), "utf8"));
+/** The resets used, by key. */
+const used = () => { try { return JSON.parse(fs.readFileSync(path.join(dir, "used.json"), "utf8")); } catch { return []; } };
 const all = process.argv.slice(2);
 // "-c key=value" overrides come first (Ask AI and voice turn the Inbox MCP off that way): the subcommand follows.
 const args = all.filter((arg, i) => arg !== "-c" && all[i - 1] !== "-c");
@@ -197,8 +210,9 @@ function finish(turn, status) {
   clearTimeout(turn.timer);
   active = null;
   const failTurn = state().failTurn;
-  if (status === "failed") send({ method: "error", params: { threadId: thread, turnId: turn.id, willRetry: false, error: { message: failTurn } } });
-  send({ method: "turn/completed", params: { threadId: thread, turn: { id: turn.id, status, error: status === "failed" ? { message: failTurn } : null } } });
+  const failure = { message: failTurn, ...(state().usageLimit ? { codexErrorInfo: "usageLimitExceeded" } : {}) };
+  if (status === "failed") send({ method: "error", params: { threadId: thread, turnId: turn.id, willRetry: false, error: failure } });
+  send({ method: "turn/completed", params: { threadId: thread, turn: { id: turn.id, status, error: status === "failed" ? failure : null } } });
   const next = waiting.shift();
   if (next) runTurn(next);
 }
@@ -239,8 +253,20 @@ function handle(msg) {
     }
     case "account/rateLimits/read": {
       if (now.rateLimits === "fail" || (now.login || "chatgpt") !== "chatgpt") return fail("chatgpt authentication required to read rate limits");
-      const limits = ({ rateLimits: now.rateLimits || { limitId: "codex", primary: { usedPercent: 21, windowDurationMins: 300, resetsAt: 1900000000 }, secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: 1900500000 }, planType: now.plan || "plus" }, rateLimitsByLimitId: null });
+      const spent = used();
+      const credits = (now.resets || []).map((expiresAt, i) => ({ id: "credit-" + (i + 1), resetType: "codexRateLimits", status: "available", grantedAt: 1, expiresAt, title: "kept out", description: null })).filter((credit) => !spent.some((use) => use.credit === credit.id));
+      const limits = ({ rateLimitResetCredits: now.resets ? { availableCount: credits.length, credits } : null, rateLimits: spent.length > 0 ? { limitId: "codex", primary: { usedPercent: 0, windowDurationMins: 300, resetsAt: 1900000000 }, secondary: { usedPercent: 0, windowDurationMins: 10080, resetsAt: 1900500000 }, planType: now.plan || "plus" } : now.rateLimits || { limitId: "codex", primary: { usedPercent: 21, windowDurationMins: 300, resetsAt: 1900000000 }, secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: 1900500000 }, planType: now.plan || "plus" }, rateLimitsByLimitId: null });
       return now.rateLimitsMs ? setTimeout(() => reply(limits), now.rateLimitsMs) : reply(limits);
+    }
+    case "account/rateLimitResetCredit/consume": {
+      if (now.consume === "old") return fail("Invalid request: unknown variant account/rateLimitResetCredit/consume, expected one of initialize");
+      if (now.consume === "fail") return fail("backend unavailable", -32603);
+      if (now.consume === "nothingToReset" || now.consume === "noCredit") return reply({ outcome: now.consume });
+      const before = used();
+      if (before.some((use) => use.key === p.idempotencyKey)) return reply({ outcome: "alreadyRedeemed" });
+      fs.writeFileSync(path.join(dir, "used.json"), JSON.stringify([...before, { key: p.idempotencyKey, credit: p.creditId }]));
+      if (now.consume === "lost") return fail("stream disconnected before completion", -32603);
+      return setTimeout(() => reply({ outcome: "reset" }), now.consumeMs || 0);
     }
     case "thread/start": if (now.refuseNever && p.approvalPolicy === "never") return fail("approval policy never is not allowed here");
       config = p.config || {}; thread = uuid7(); reply({ thread: { id: thread, cwd: p.cwd } }); return send({ method: "thread/started", params: { thread: { id: thread } } });

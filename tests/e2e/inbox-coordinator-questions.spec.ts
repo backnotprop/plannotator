@@ -22,6 +22,7 @@ import { devices, expect, test, type Browser, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { finger, png } from './phone-touch';
 import { scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, rememberInboxOf, removeInboxScratch, stopScratchInbox } from './inbox-scratch';
 import { installFakeClaude, type FakeClaude } from '../helpers/fake-claude';
@@ -233,6 +234,12 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
     const others = pages.filter((p) => p !== page);
     await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([3, 3, 3]);
 
+    // Passing up and then folding a question keeps both edges on the chat column.
+    const checkWidth = async (p: Page, selector: string) => {
+      const gap = await card(p, a).locator(selector).evaluate(el => el.closest('[data-co-passed-up]')!.clientWidth - el.getBoundingClientRect().width);
+      expect(Math.abs(gap), selector).toBeLessThanOrEqual(1);
+    };
+    for (const p of pages) await checkWidth(p, '.question-block');
     await choice(page, a, 'Yes, ship it').click();
     await choice(page, b, 'No, next week').click();
     await page.locator(`article[data-message-article="${r.own.message}"] label[data-question-option]`, { hasText: 'Thursday' }).first().click();
@@ -248,7 +255,7 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
     await expect.soft(picked(page, b, 'No, next week')).toBeChecked();
     for (const other of others) await expect.soft(picked(other, a, 'Yes, ship it')).toBeChecked();
 
-    const send = pane(page, r.chat).locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).first();
+    const send = pane(page, r.chat).locator('.ib-pfoot').getByRole('button', { name: 'Send 3 answers', exact: true });
     await expect(send).toBeEnabled({ timeout: 10_000 });
     await send.click();
     await expect.poll(async () => (await questionOf(r.own)).state, { timeout: 15_000 }).toBe('sent');
@@ -264,6 +271,7 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
     expect(replies[0]!.body).toContain('Yes, ship it');
     await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([0, 0, 0]);
     for (const p of pages) await expect(card(p, a)).toHaveAttribute('data-co-passed-up-state', 'folded', { timeout: 15_000 });
+    for (const p of pages) await checkWidth(p, '[data-co-passed-up-fold]');
     await shot(w.far, `2-${from}-cleared-on-studio`);
     // The coordinator's own list says the same.
     expect(await r.verb({ verb: 'person', thread: a.thread })).toContain('answered');
@@ -271,6 +279,34 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
     await w.close();
   });
 }
+
+test('a card sends just its answer, and the footer names what goes with the message on every device', async () => {
+  const r = await round(['The catalog', 'The digest']);
+  const [a, b] = r.asked as [Asked, Asked];
+  const w = await fresh();
+  try {
+    await Promise.all([open(w.here, laptop, r.chat), open(w.phone, laptop, r.chat), open(w.far, studio, r.chat)]);
+    const foot = pane(w.far, r.chat).locator('.ib-pfoot');
+    const send = foot.locator('[data-reply-send]');
+    await choice(w.far, a, 'Yes, ship it').click();
+    await expect(send).toHaveText('Send answer');
+    await foot.getByRole('textbox', { name: /^(Reply|Message)/ }).fill('Please publish the release notes.');
+    await expect(send).toHaveText('Send with 1 answer');
+    await choice(w.far, b, 'No, next week').click();
+    await expect(send).toHaveText('Send with 2 answers');
+    await card(w.far, a).locator('[data-co-passed-up-send]').click();
+    await expect(send).toHaveText('Send with 1 answer');
+    await expect(card(w.far, b).locator('[data-co-passed-up-send]')).toBeEnabled();
+    await send.click();
+    for (const page of [w.far, w.here, w.phone]) {
+      for (const q of [a, b]) await expect(card(page, q)).toHaveAttribute('data-co-passed-up-state', 'folded');
+      await expect(pane(page, r.chat).locator('[data-co-passed-up-send]')).toHaveCount(0);
+    }
+    await expect(pane(w.here, r.chat).locator('.ib-message[data-author="person"]').getByText('Please publish the release notes.', { exact: true })).toBeVisible();
+  } finally {
+    await w.close();
+  }
+});
 
 test("3. answered in the agent's own thread, or by the coordinator: the card and every count clear everywhere", async () => {
   const r = await round(['The changelog', 'The signing fix']);
@@ -382,7 +418,7 @@ test('6. Laptop asleep: a Send and a pick made on Studio wait and say so, land w
   await expect.poll(async () => [(await questionOf(a)).state, (await questionOf(b)).state], { timeout: 45_000 }).toEqual(['sent', 'picked']);
   await expect(card(w.far, a)).toHaveAttribute('data-co-passed-up-state', 'folded', { timeout: 20_000 });
   await expect.poll(() => count(w.far, r.chat), { timeout: 20_000 }).toBe(1);
-  const send = pane(w.far, r.chat).locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).first();
+  const send = pane(w.far, r.chat).locator('.ib-pfoot').getByRole('button', { name: 'Send answer', exact: true });
   await expect(send).toBeEnabled({ timeout: 10_000 });
   await send.click();
   await expect.poll(async () => (await questionOf(b)).state, { timeout: 15_000 }).toBe('sent');
@@ -396,4 +432,55 @@ test('6. Laptop asleep: a Send and a pick made on Studio wait and say so, land w
   await shot(w.far, '6-laptop-back');
   expect(errors).toEqual([]);
   await w.close();
+});
+
+test('picture tabs keep the question or message together across keys, buttons and phone swipes', async () => {
+  const r = await round([]);
+  for (const [i, name] of ['one', 'pair', 'first', 'second'].entries()) {
+    writeFileSync(join(folder, name + '.png'), png(520, 360, [45 + i * 50, 110, 170]));
+  }
+  const pictures = await say(r.session, null, '![Draft](first.png)\n\n![Final](second.png)', r.chat);
+  const body = question('How should we show the next item?', 'A · One by one — ![One](one.png)', 'B · Together — ![Both](pair.png)');
+  const ask = await say(r.session, null, body, r.chat);
+  const w = await fresh();
+  try {
+    await Promise.all([open(w.here, laptop, r.chat), open(w.phone, laptop, r.chat), open(w.far, studio, r.chat)]);
+    const zoom = (page: Page) => page.locator(`article[data-message-article="${ask.message_id}"] [data-question-zoom]`).first();
+    const label = w.far.locator('[data-step-label]');
+    await zoom(w.far).click();
+    await expect(label).toHaveAccessibleName(/1 of 2, A · One by one/);
+    await w.far.keyboard.press('ArrowRight');
+    await expect(label).toContainText('B · Together');
+    await w.far.keyboard.press('ArrowLeft');
+    await expect(label).toContainText('A · One by one');
+    await w.far.getByRole('button', { name: 'Next option: B · Together' }).click();
+    await w.far.getByRole('button', { name: 'Pick B', exact: true }).click();
+    await expect(w.here.locator(`article[data-message-article="${ask.message_id}"] input[data-question-control]`).nth(1)).toBeChecked();
+    await w.far.keyboard.press('ArrowLeft');
+    await expect(label).toContainText('A · One by one');
+    await w.far.locator(`article[data-message-article="${pictures.message_id}"] img`).first().click();
+    await expect(label).toHaveAccessibleName(/1 of 2, first.png/);
+    await w.far.keyboard.press('ArrowRight');
+    await expect(label).toHaveAccessibleName(/2 of 2, second.png/);
+    await expect(w.far.locator('[data-step-next]')).toHaveAttribute('aria-disabled', 'true');
+
+    await zoom(w.phone).tap();
+    const caption = w.phone.locator('[data-option-caption]');
+    await expect(caption).toHaveAttribute('data-option-caption', 'A');
+    const area = (await w.phone.locator('[data-attachment-pane] .ib-docarea').boundingBox())!;
+    const touch = await finger(w.phone, 'chromium');
+    await touch.down(area.x + area.width * 0.75, area.y + area.height * 0.4, -area.width * 0.5, 0);
+    await touch.up();
+    await expect(caption).toHaveAttribute('data-option-caption', 'B');
+
+    const worker = await say('ses-picture-worker', 'Picture options', body);
+    await r.verb({ verb: 'adopt', thread: worker.thread_id });
+    await r.verb({ verb: 'pass-up', item: `${worker.message_id}/${worker.questions![0]!.key}` });
+    await w.here.locator('[data-co-passed-up] [data-question-zoom]').first().click();
+    await expect(w.here.locator('[data-step-label]')).toContainText('A · One by one');
+    await w.here.keyboard.press('ArrowRight');
+    await expect(w.here.locator('[data-step-label]')).toContainText('B · Together');
+  } finally {
+    await w.close();
+  }
 });

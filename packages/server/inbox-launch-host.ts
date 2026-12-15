@@ -131,6 +131,8 @@ export interface LaunchTurnError {
    * agents: their own words, author and key): the engine writes no second one, and only the run line follows it.
    */
   noted?: boolean;
+  /** The turn stopped on a usage limit of the plan this computer's agent is signed in to (`InboxRun.usage_limit`). */
+  limit?: boolean;
   /**
    * The Inbox item the host handed the agent for this turn (its id), so Try again sends that one again; null when it
    * handed none Try again may send (a turn the Inbox began with its own words, a refusal or a limit that would only
@@ -296,6 +298,8 @@ export interface LaunchHostContext {
   displayFolder: (path: string) => string;
   /** The mod's bridge poll (createInboxLaunch's `live`), for a host whose sessions connect through the mod. */
   bridge: { runStateOf(session: string): LaunchLive | null };
+  /** Whether a turn runs in a T3 Code thread, as T3's own state says (inbox-t3-turns.ts); null when it does not say. */
+  t3BusyOf?: (thread: string) => boolean | null;
   steps?: RunStepFeeds;
   /** Where a launch with `boat` runs its process. Absent: no launch has it. */
   boat?: LaunchBoat;
@@ -498,7 +502,7 @@ export interface LaunchHost {
   /** Every session it knows, read once (the engine caches it 10 s, and only while a line could change); null when it could not be read. */
   sessions(): Promise<LaunchSessions | null>;
   /** The session connected to the Inbox now; null when not. `polls` must rise whenever it shows new life (Stop waits for a higher count). */
-  live(session: string): LaunchLive | null;
+  live(session: string, launch?: InboxLaunchRecord): LaunchLive | null;
   /** For a host whose `live` can't tell `lastOutputAt`: when the launch's session last wrote anything (ms), and whether a call is open; null: can't tell (nothing found to read). */
   output?(launch: InboxLaunchRecord, session: string): { at: number; callOpen: boolean } | null;
   /**

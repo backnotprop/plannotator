@@ -55,6 +55,8 @@ export interface CoordinatorUsageAccount {
   other: (CoordinatorUsageLimit & { name: string })[];
   read_at: string | null;
   old: boolean;
+  /** Limit resets banked for the person, and when the first expires. Only the person uses one, in the Inbox window. */
+  resets?: { available: number; use_by: string | null };
   /** Why there are no figures; null when there are. */
   no_figures: string | null;
 }
@@ -149,7 +151,7 @@ function noClaudeFigures(a: InboxAccount): string | null {
 export function coordinatorUsage(reads: CoordinatorUsageReads, computer: CoordinatorUsage["computer"], cloud: string[], now: number, piRuns: readonly InboxRunsOn[] = []): CoordinatorUsage {
   const accounts: CoordinatorUsageAccount[] = [];
   const not_read: CoordinatorUsageAgent[] = [];
-  const base = (agent: CoordinatorUsageAgent, account: string, at: number | null) => ({
+  const base = (agent: CoordinatorUsageAgent, account: string, at: number | null): CoordinatorUsageAccount => ({
     agent,
     account,
     plan: null as string | null,
@@ -187,6 +189,7 @@ export function coordinatorUsage(reads: CoordinatorUsageReads, computer: Coordin
     else if (codex.read.kind === "api_key") row.no_figures = "API key, no plan limits";
     else {
       row.plan = codex.read.plan;
+      if (codex.read.resets) row.resets = codex.read.resets;
       // A window with no length: the first is the 5-hour one, the second the week's, as the page reads them.
       (codex.read.limits ?? []).forEach((l, i) => {
         const mins = l.window_mins ?? (i === 0 ? 300 : 10_080);
@@ -268,7 +271,8 @@ export function coordinatorUsageText(usage: CoordinatorUsage, now: number): stri
     const head = `${NAMES[a.agent]} · ${a.account}${a.plan ? ` (${a.plan})` : ""}${several && a.in_use ? " [new agents use this one]" : ""}`;
     const figures = a.no_figures ? [a.no_figures] : [...(a.five_hour || a.week || a.other.length === 0 ? [words("5 hours", a.five_hour), words("week", a.week)] : []), ...a.other.map((l) => words(l.name, l))];
     const read = a.read_at ? `read ${ageWords(now - Date.parse(a.read_at))} ago${a.old ? " (old: it may have changed)" : ""}` : null;
-    return [head, ...figures, read].filter(Boolean).join(" · ");
+    const banked = a.resets ? `${a.resets.available} limit ${a.resets.available === 1 ? "reset" : "resets"} banked${a.resets.use_by ? `, first expires ${a.resets.use_by.slice(0, 10)}` : ""} (only the person can use one, on the Usage page or in the stopped thread)` : null;
+    return [head, ...figures, banked, read].filter(Boolean).join(" · ");
   });
   lines.unshift(...(usage.computer ? [computerText(usage.computer)] : []), ...usage.cloud);
   if (usage.not_read.length > 0) lines.push(`Plan usage not read: ${usage.not_read.map((agent) => NAMES[agent]).join(", ")}.`);

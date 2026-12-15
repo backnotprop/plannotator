@@ -1648,6 +1648,7 @@
               "type": "string",
               "enum": [
                 "replied",
+                "shipping",
                 "wrote_again"
               ],
               "x-open": true
@@ -3615,6 +3616,10 @@
           "type": "boolean",
           "const": true
         },
+        "ship_it": {
+          "type": "boolean",
+          "const": true
+        },
         "coordinator": {
           "type": "boolean",
           "const": true
@@ -4682,6 +4687,7 @@
         "priority",
         "quiet",
         "sent",
+        "shipping",
         "snoozed",
         "stopped",
         "tagged",
@@ -4734,6 +4740,16 @@
         },
         "section": {
           "$ref": "#/$defs/InboxSectionId"
+        },
+        "ship_it": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InboxShipIt"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "session_ended": {
           "type": "boolean"
@@ -5521,6 +5537,7 @@
             "kind": {
               "type": "string",
               "enum": [
+                "remind",
                 "stop",
                 "watch"
               ],
@@ -5532,6 +5549,16 @@
             "kind"
           ],
           "additionalProperties": true
+        },
+        "ship_it": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InboxShipIt"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "coordinator_note": {
           "type": "object",
@@ -5944,6 +5971,9 @@
         },
         "quote": {
           "$ref": "#/$defs/InboxReplyQuote"
+        },
+        "goal_key": {
+          "type": "string"
         },
         "to": {
           "anyOf": [
@@ -8134,6 +8164,14 @@
           "type": "boolean",
           "const": true
         },
+        "usage_limit": {
+          "type": "string",
+          "enum": [
+            "claude-code",
+            "codex"
+          ],
+          "x-open": true
+        },
         "no_retry": {
           "type": "boolean",
           "const": true
@@ -8727,6 +8765,100 @@
         "owner",
         "wakes",
         "delivered_at"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxShipIt": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "agent": {
+          "type": "object",
+          "properties": {
+            "host": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "session": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "host",
+            "session"
+          ],
+          "additionalProperties": true
+        },
+        "instruction_id": {
+          "type": "string"
+        },
+        "stuck": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "text"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shipped": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "text"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "at",
+        "agent",
+        "instruction_id"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"

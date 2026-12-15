@@ -20,6 +20,7 @@ import { INBOX_HOST_NAMES, INBOX_UPLOAD_MAX_BYTES } from "@plannotator/core/inbo
 import { planAgentBodyPictures } from "@plannotator/shared/inbox/agent-pictures";
 import { inboxBlobPath } from "@plannotator/shared/inbox/attachments";
 import { INBOX_MAX_REQUEST_BYTES } from "@plannotator/shared/inbox/connection";
+import { inboxMcpEnvelopeHeaders } from "@plannotator/shared/inbox/mcp-envelope";
 import { inboxMessageImageRefsInOrder, pathCandidates } from "@plannotator/shared/inbox/message-images";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { INBOX_SPACE_TOOLS } from "@plannotator/shared/inbox/spaces/tools";
@@ -407,7 +408,7 @@ done`;
     const res = await handler.fetch(
       new Request("http://127.0.0.1/mcp", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+        headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", ...inboxMcpEnvelopeHeaders(rpc) },
         body: JSON.stringify(rpc),
       }),
     );

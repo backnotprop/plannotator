@@ -794,7 +794,13 @@ export interface InboxMessage {
    * On Ship's note to the shipping agent (inbox-ship.ts): what the watch saw change on the pull request, or the stop
    * line. Stored as the person's message, addressed to that session, so it wakes it like any reply.
    */
-  ship_note?: { ship: string; kind: "watch" | "stop" };
+  ship_note?: { ship: string; kind: "watch" | "stop" | "remind" };
+  /**
+   * On a root: Ship it (core inbox-ship-it.ts). The person pressed Ship it in the thread, or started it with New
+   * message's Ship it: the agent ships it, reminded until it says it shipped. Null once the person turned it off.
+   * Absent otherwise.
+   */
+  ship_it?: InboxShipIt | null;
   /**
    * Written by a coordinator (experimental switch `coordinator`, this computer only), not by the person: the first
    * message of a thread it started (`start`, with a new agent), the first message of a new thread to an agent already
@@ -1055,6 +1061,8 @@ export interface InboxMessage {
    * on every other message and on older records.
    */
   quote?: InboxReplyQuote;
+  /** The coordinator goal this reply reopens. A single quoted message can start several goals. */
+  goal_key?: string;
   /**
    * On a person's New message (plan step 8): the live agent session it is
    * addressed to. Such a message answers nothing (`reply_to` null) and is
@@ -1512,10 +1520,12 @@ export interface InboxAck {
   /**
    * Set when the Undo window ended but the 👍 could no longer go: the person
    * wrote back after the message (`replied`) or the agent wrote again
-   * (`wrote_again`) inside the window. No note is written and no agent sees
-   * it; the window says it was not sent. Absent on every other ack.
+   * (`wrote_again`) inside the window, or it is a Ship it reaction on a
+   * thread that ships (`shipping`: the instruction went instead). No note is
+   * written and no agent sees it; the window says it was not sent. Absent on
+   * every other ack.
    */
-  not_sent?: "replied" | "wrote_again" | null;
+  not_sent?: "replied" | "wrote_again" | "shipping" | null;
   /** When an agent read it (read_thread, or the wake delivered its note). Null until then. */
   seen_at?: string | null;
   /**
@@ -1561,6 +1571,19 @@ export interface InboxAnsweredInReplyRequest {
 }
 
 /** The agent session a person's New message is addressed to (`InboxMessage.to`). */
+/**
+ * Ship it on a thread (core inbox-ship-it.ts): when the person pressed it, who ships it (the session the instruction
+ * went to: a new session's placeholder until it starts) and the message that carried it; `stuck` while the agent says
+ * it needs the person; `shipped` once it said it shipped (the thread is archived then, and this stays as its trace).
+ */
+export interface InboxShipIt {
+  at: string;
+  agent: { host: string | null; session: string | null };
+  instruction_id: string;
+  stuck?: { at: string; text: string } | null;
+  shipped?: { at: string; text: string } | null;
+}
+
 export interface InboxAddressee {
   /** The connection's host, e.g. `claude-code`. */
   host: string;
@@ -1604,10 +1627,47 @@ export interface InboxCodexLimit {
  * signed out, no `codex` found, or not readable now. Never an email or an id.
  */
 export type InboxCodexAccount =
-  | { state: "signed_in"; kind: "chatgpt" | "api_key" | "other"; plan: string | null; limits: InboxCodexLimit[] | null }
+  | { state: "signed_in"; kind: "chatgpt" | "api_key" | "other"; plan: string | null; limits: InboxCodexLimit[] | null; resets?: InboxLimitResets }
   | { state: "signed_out" }
   | { state: "missing" }
   | { state: "unknown" };
+
+/** Limit resets the plan has banked for the person (Codex's `rateLimitResetCredits`). Absent: none reported. */
+export interface InboxLimitResets {
+  available: number;
+  /** When the first of them expires (ISO); null when none does, or Codex does not say. */
+  use_by: string | null;
+}
+
+/** Under this much used on every limit, a reset would be wasted: the button is off, and the Inbox refuses it too. */
+export const INBOX_RESET_MIN_USED_PCT = 10;
+
+/** Whether a reset would give anything back now: some limit, read and not reset since, has room to win. */
+export const inboxResetWorthIt = (limits: readonly InboxCodexLimit[] | null, now: number): boolean =>
+  (limits ?? []).some((limit) => limit.used_percent >= INBOX_RESET_MIN_USED_PCT && !(limit.resets_at !== null && Date.parse(limit.resets_at) <= now));
+
+/**
+ * What came of the person's press on a reset (`POST /api/inbox/accounts[/<machine>]/codex-reset`). Only `reset` and
+ * `already_used` (an earlier press whose answer was lost) mean one was used. `changed`: what the window showed was no longer
+ * true, so nothing was asked. `not_sure`: Codex did not answer; the next press asks for the same one again. `old`:
+ * that Codex can't. A linked machine adds its read's words.
+ */
+export type InboxLimitResetOutcome = "reset" | "already_used" | "nothing_to_reset" | "none_left" | "changed" | "not_sure" | "old" | "failed" | "offline" | "needs_update" | "unreachable";
+export interface InboxLimitReset {
+  outcome: InboxLimitResetOutcome;
+  /** The account as read after it; null when it could not be read again. */
+  account: InboxCodexAccount | null;
+}
+
+/** One Codex account on a machine: Main, number 1. */
+export interface InboxCodexAccountRow {
+  number: number;
+  name: string;
+  account: InboxCodexAccount;
+}
+
+/** `GET /api/inbox/accounts/<machine>/codex`: a linked machine's Codex accounts, or why there are none (as `InboxMachineAccountsRead`). */
+export type InboxMachineCodexAccountsRead = { state: "accounts"; accounts: InboxCodexAccountRow[] } | { state: "offline" } | { state: "needs_update" } | { state: "unreachable" };
 
 /** A monthly spend limit, in dollars, that an OpenCode Console workspace sets (Zen's models are paid as used). Words: `inbox-opencode-budget.ts`. */
 export interface InboxOpenCodeBudget {
@@ -1947,6 +2007,8 @@ export interface InboxRun {
   untrusted: boolean;
   /** `failed` because the session's last turn ended in an error (its note is in the thread): Try again sends the message again. */
   turn_error?: true;
+  /** With `turn_error`: the turn stopped on a usage limit of this agent's plan, on the thread's machine, so a banked reset helps. Additive. */
+  usage_limit?: "codex" | "claude-code";
   /** `failed` with nothing the Inbox can start again (an agent T3 Code runs, that never reached the Inbox): no Try again. */
   no_retry?: true;
   /** `stopped` in the background: a reply waits, as the Inbox just started and its old process may still run. Rex's is `rex.held`. Additive. */
@@ -2633,6 +2695,12 @@ export interface InboxListRow extends InboxThreadSummary {
   latest_preview?: string | null;
   section: InboxSectionId;
   /**
+   * Ship it (core inbox-ship-it.ts): the root's record, on the window's and the phone's rows only. While it ships the
+   * row sits in Quiet (an agent stopped or held on the person stays where it is); stuck, in Waiting on you. Absent
+   * otherwise, and from an older Inbox.
+   */
+  ship_it?: InboxShipIt | null;
+  /**
    * The session this thread would reach has ended, as the thread's own note and the delivery line know it (only a
    * host that can tell: a waking connection, not heard from past the grace). Never in Quiet. Absent otherwise.
    */
@@ -2939,7 +3007,7 @@ export const INBOX_ROW_WAIT_ENTRY_MAX = 120;
  * them: the window draws them from the row. The window's Archived group under them all (approval
  * "inbox-archived-group") reads its own rows, never the list's. `landed`: a curated super thread's "Landed as they are".
  */
-export type InboxListGroupId = InboxSectionId | "snoozed" | "done" | "priority" | "archived" | "landed";
+export type InboxListGroupId = InboxSectionId | "snoozed" | "shipping" | "done" | "priority" | "archived" | "landed";
 
 /**
  * A list of groups that names every section: one that misses a section (a new id) is a type error naming it, so no
@@ -4621,6 +4689,8 @@ export interface InboxDraft {
   pulls?: { keys: string[]; projects: string[]; ask_line: string };
   /** Compose's Board chip was on (approval "inbox-compose-board-chip"): the Send asks the agent to track the work on the Board. */
   board_request?: true;
+  /** New message's Ship it chip was on (compose/ShipItChip.tsx): the Send starts the thread shipping. */
+  ship_it?: true;
   /**
    * New coordinator's Coordinator chip was pressed (experimental switch `coordinator`): reopened while the switch is on,
    * it is New coordinator again; off, a plain draft that keeps the field. A reader that does not know it passes it by.

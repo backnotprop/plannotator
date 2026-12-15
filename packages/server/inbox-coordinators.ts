@@ -623,10 +623,12 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
         if (current.message_id !== ask.message_id) throw new InboxError("validation_error", "This key already points to another message. Use a different key.");
         const threads = ask.threads ?? current.threads ?? [];
         const told = details !== undefined && keepDetails(id, ask.key, askDetailsText(details), now);
-        if (current.name === ask.name && current.state === ask.state && threads.join() === (current.threads ?? []).join()) {
+        const changed = ask.result && (ask.result.text !== current.result?.text || ask.result.media.join() !== current.result.media.join());
+        if (!changed && current.name === ask.name && current.state === ask.state && threads.join() === (current.threads ?? []).join()) {
           if (told) tell();
           return askOf(id, current);
         }
+        if (ask.result) current.result = ask.result;
         current.name = ask.name;
         current.state = ask.state;
         if (threads.length) current.threads = [...threads];
@@ -869,4 +871,14 @@ export function coordinatorPanel(coordinators: Pick<InboxCoordinatorStore, "agen
       apart: (agent: InboxAgent, listed: ReadonlySet<string>) => chat(agent) || workerOnly(agent, self, index, listed),
     };
   };
+}
+
+/** Resolve on the owning machine immediately before the Send, including a linked window's queued reply. */
+export function coordinatorGoalReply(store: Pick<InboxCoordinatorStore, "list">, thread: string | undefined, key: unknown, words: unknown) {
+  const chat = store.list().find(c => !c.ended_at && c.thread_id === thread);
+  const ask = chat?.asks?.find(a => a.key === key);
+  if (!chat || !ask || typeof words !== "string" || !words.trim()) {
+    throw new InboxError("validation_error", "Choose a goal in this chat and write a reply.");
+  }
+  return { id: chat.id, ask };
 }
