@@ -83,6 +83,8 @@
   "inbox-coordinator-projects.spec.ts": 12,
   "inbox-coordinator-switch.spec.ts": 16,
   "inbox-coordinator-linked.spec.ts": 15,
+  "inbox-coordinator-asks-linked.spec.ts": 5,
+  "inbox-coordinator-threads-panel.spec.ts": 30,
   "inbox-copy-file.spec.ts": 28,
   "inbox-copy-highlight.spec.ts": 4,
   "inbox-copy-message.spec.ts": 10,

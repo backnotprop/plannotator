@@ -434,6 +434,9 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST far-wake": "set",
   "POST agent-reply": "append",
   "POST far-delivered": "set",
+  // A coordinator's `close` for an agent there (inbox-machines.ts `closeAgent`): now or not at all, never held, so a late
+  // one can never end an agent that has new work since.
+  "POST agent-close": "now",
   // Swarm (inbox-swarm-route.ts): a linked computer's agent's swarm command, never forwarded (the forward's kind). That
   // computer holds its own `say` while this one is away, written here once under its key (inbox-swarm-far.ts).
   "POST swarm": "now",

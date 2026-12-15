@@ -882,7 +882,7 @@ export class InboxWake {
       {
         waitMs,
         ...(typeof projectPath === "string" && projectPath ? { project_path: projectPath } : {}),
-        // Where the host lives (a Rex pane's ids): a hint the Inbox checks against Rex before it shows anything.
+        // Where the host lives: a hint the Inbox checks against Rex or Herdr before it shows a pane or closes one.
         ...(place ? { [INBOX_PLACE_POLL_FIELD]: place } : {}),
         // The host's title for the session (additive): the To picker's name for it; empty clears it.
         ...(this.target.label ? { label: this.lastLabel } : {}),

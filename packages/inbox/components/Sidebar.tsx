@@ -11,6 +11,7 @@ import { ConnectAgentPill } from '../parts/ConnectAgentPill';
 import { formatCount } from '../format';
 import { CoordinatorNav } from '../coordinator/CoordinatorNav';
 import { coordinatorOfChat, useCoordinators } from '../coordinator/coordinatorStore';
+import { useSidebarItemLabel } from '../coordinator/foldersLabel';
 import { Icon, type IconName } from '../icons';
 import { pinEnds, pinnedState } from '../pins';
 import { useStarPop } from '../starPop';
@@ -351,6 +352,7 @@ export function Sidebar(props: SidebarProps) {
   // A coordinator's chat open: its own entry is the current one, as another destination would be.
   const coordinators = useCoordinators();
   const coordinatorChatOpen = coordinatorOfChat(coordinators, props.openThreadId) !== null;
+  const foldersLabel = useSidebarItemLabel()('projects');
   const coordinatorsClosed = sections.closed('coordinators');
   const coordinatorsLabelId = useId();
   const coordinatorsBodyId = useId();
@@ -873,19 +875,19 @@ export function Sidebar(props: SidebarProps) {
             section="projects"
             id={projectsLabelId}
             controls={projectsBodyId}
-            label="Projects"
+            label={foldersLabel}
             icon={projectsClosed ? 'folder' : 'folderOpen'}
             open={!projectsClosed}
             count={0}
             total={phone && shown.length > 0 ? shown.length : undefined}
             onToggle={() => fold('projects')}
           />
-          {!projectsClosed && shown.length > 1 && <ProjectSortToggle sort={projectSort} announce={props.announce} />}
+          {!projectsClosed && shown.length > 1 && <ProjectSortToggle sort={projectSort} section={foldersLabel} announce={props.announce} />}
         </div>
         <div className="ib-projs" id={projectsBodyId} role="group" aria-labelledby={projectsLabelId} data-closed={projectsClosed ? '' : undefined} data-recent={projectSort === 'recent' ? '' : undefined}>
           {/* Closed: only the project the list shows, if any; never the empty notes. */}
           {firstRun ? (
-            !projectsClosed && <div className="ib-side-empty">Projects appear here when an agent writes from one.</div>
+            !projectsClosed && <div className="ib-side-empty">{foldersLabel} appear here when an agent writes from one.</div>
           ) : shown.length === 0 ? (
             !projectsClosed && (
               <div className="ib-side-empty" data-projects-hidden="">
@@ -991,7 +993,7 @@ export function Sidebar(props: SidebarProps) {
                 section="coordinators"
                 id={coordinatorsLabelId}
                 controls={coordinatorsBodyId}
-                label="Coordinators"
+                label="Projects"
                 open={!coordinatorsClosed}
                 count={0}
                 onToggle={() => fold('coordinators')}
@@ -1085,8 +1087,8 @@ function SectionHeader(props: {
 }
 
 /** The order of Projects (projectSort.ts), in the sections' one sort toggle. */
-function ProjectSortToggle({ sort, announce }: { sort: ProjectSort; announce?: (text: string) => void }) {
-  const control = projectSortControl(sort);
+function ProjectSortToggle({ sort, section, announce }: { sort: ProjectSort; section: string; announce?: (text: string) => void }) {
+  const control = projectSortControl(sort, section);
   return <SectionSortToggle control={control} onPress={() => setProjectSort(control.next)} announce={announce} data={{ 'data-projects-sort': sort }} />;
 }
 

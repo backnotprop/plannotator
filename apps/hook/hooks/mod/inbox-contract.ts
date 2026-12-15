@@ -2090,17 +2090,20 @@ export const INBOX_CONTINUES_POLL_FIELD = 'continues'
 export const INBOX_HANDED_OVER_POLL_FIELD = 'handed_over'
 
 /**
- * The poll field by which a connection says where its session lives: the ids
- * of the terminal pane it runs in, read from the environment the session
- * started with (`inboxPlaceFromEnv`). Set by the host, never by the model.
- * One kind today, Rex (superlogical.com/rex): `{ kind: 'rex', session, block }`.
- * A hint only: the Inbox checks it against Rex on its own computer before it
- * shows anything, and shows nothing when Rex does not confirm it. Ids only,
- * never a name. An older Inbox ignores it; an older connection never sends it.
+ * The poll field by which a connection says where its session lives, read from
+ * the environment the session started with (`inboxPlaceFromEnv`). Set by the
+ * host, never by the model. Four kinds: a Rex pane (superlogical.com/rex)
+ * `{ kind: 'rex', block, session? }`, a Herdr pane (herdr.dev)
+ * `{ kind: 'herdr', pane, socket? }`, Conductor `{ kind: 'conductor' }`, and
+ * any other terminal by its app's name `{ kind: 'terminal', app }`.
+ * A hint only: the Inbox checks a Rex or Herdr pane against that app on its own
+ * computer before it shows its place line or closes anything. Ids only, never
+ * a name the person gave. An older Inbox knows only Rex and ignores the rest;
+ * an older connection sends only Rex, or nothing.
  */
 export const INBOX_PLACE_POLL_FIELD = 'place'
 
-/** Where a session lives (INBOX_PLACE_POLL_FIELD): a Rex pane, by its server's ids. */
+/** A Rex pane a session lives in (INBOX_PLACE_POLL_FIELD), by its server's ids. */
 export interface InboxPlace {
   kind: 'rex'
   /** `session:<uuid>`, Rex's REX_SESSION. */
@@ -2109,36 +2112,78 @@ export interface InboxPlace {
   block: string
 }
 
+/**
+ * A Rex pane as its program knows it. Rex 0.1.0-preview.23 gives a pane its
+ * block id only (no REX_SESSION): the Inbox asks Rex which session holds it.
+ */
+export interface InboxRexPane {
+  kind: 'rex'
+  block: string
+  session?: string
+}
+
+/** A Herdr pane: its id on the Herdr server that listens at `socket` (absent: Herdr's own default). */
+export interface InboxHerdrPlace {
+  kind: 'herdr'
+  /** Herdr's HERDR_PANE_ID (`w1:p1`). */
+  pane: string
+  /** Herdr's HERDR_SOCKET_PATH. */
+  socket?: string
+}
+
+/** Where a session lives, as its connection says (INBOX_PLACE_POLL_FIELD). */
+export type InboxSessionPlace = InboxRexPane | InboxHerdrPlace | { kind: 'conductor' } | { kind: 'terminal'; app: string }
+
 const REX_ID_UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
 const REX_SESSION_ID = new RegExp(`^session:${REX_ID_UUID}$`)
 const REX_BLOCK_ID = new RegExp(`^block:${REX_ID_UUID}$`)
+const HERDR_PANE = /^[A-Za-z0-9][A-Za-z0-9:_.-]{0,79}$/
+const HERDR_SOCKET = /^\/[^\u0000-\u001f\u007f]{1,1000}$/
+const TERMINAL_APP = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/
 
-/** A place as a poll carried it: exactly the two Rex ids, else null. */
-export function parseInboxPlace(value: unknown): InboxPlace | null {
+/** A place as a poll carried it, by its kind's own fields and nothing else; else null. */
+export function parseInboxPlace(value: unknown): InboxSessionPlace | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const place = value as Record<string, unknown>
-  if (place.kind !== 'rex' || typeof place.session !== 'string' || typeof place.block !== 'string') return null
-  if (!REX_SESSION_ID.test(place.session) || !REX_BLOCK_ID.test(place.block)) return null
-  return { kind: 'rex', session: place.session, block: place.block }
+  if (place.kind === 'herdr') {
+    if (typeof place.pane !== 'string' || !HERDR_PANE.test(place.pane)) return null
+    return { kind: 'herdr', pane: place.pane, ...(typeof place.socket === 'string' && HERDR_SOCKET.test(place.socket) ? { socket: place.socket } : {}) }
+  }
+  if (place.kind === 'conductor') return { kind: 'conductor' }
+  if (place.kind === 'terminal') return typeof place.app === 'string' && TERMINAL_APP.test(place.app) ? { kind: 'terminal', app: place.app } : null
+  if (place.kind !== 'rex' || typeof place.block !== 'string' || !REX_BLOCK_ID.test(place.block)) return null
+  if (place.session === undefined) return { kind: 'rex', block: place.block }
+  return typeof place.session === 'string' && REX_SESSION_ID.test(place.session) ? { kind: 'rex', session: place.session, block: place.block } : null
 }
 
 /**
- * Where the session lives, from the environment it started with: a Rex pane
- * when Rex's terminal runs it directly (TERM_PROGRAM is `rex`; a tmux or
- * another terminal inside Rex sets its own, and then nothing is said), with
- * REX_SESSION and REX_BLOCK. REX_SERVER is never read. Null otherwise, and
- * always under test (NODE_ENV `test`, or PLANNOTATOR_TEST_SANDBOX): a test
- * run from a Rex pane never sends the person's pane.
+ * Where the session lives, from the environment it started with. A Herdr pane
+ * (HERDR_ENV is 1) comes first: Herdr may itself run in a Rex pane, and its
+ * panes then carry that pane's ids. A Rex pane when Rex's terminal runs it
+ * directly (TERM_PROGRAM is `rex`; REX_SERVER is never read). A tmux inside
+ * either sets its own TERM_PROGRAM, and then it is that terminal, never their
+ * pane: closing the pane would not end what runs in tmux. Then Conductor, and
+ * any other terminal by the name it gives itself. Null when nothing says, and
+ * always under test (NODE_ENV `test`, or PLANNOTATOR_TEST_SANDBOX): a test run
+ * from a pane never sends the person's pane.
  */
 export function inboxPlaceFromEnv(env: {
   TERM_PROGRAM?: string | undefined
   REX_SESSION?: string | undefined
   REX_BLOCK?: string | undefined
+  HERDR_ENV?: string | undefined
+  HERDR_PANE_ID?: string | undefined
+  HERDR_SOCKET_PATH?: string | undefined
+  CONDUCTOR_WORKSPACE_ID?: string | undefined
   NODE_ENV?: string | undefined
   PLANNOTATOR_TEST_SANDBOX?: string | undefined
-}): InboxPlace | null {
-  if (env.TERM_PROGRAM !== 'rex' || env.NODE_ENV === 'test' || env.PLANNOTATOR_TEST_SANDBOX) return null
-  return parseInboxPlace({ kind: 'rex', session: env.REX_SESSION, block: env.REX_BLOCK })
+}): InboxSessionPlace | null {
+  if (env.NODE_ENV === 'test' || env.PLANNOTATOR_TEST_SANDBOX) return null
+  const app = env.TERM_PROGRAM
+  if (app !== 'tmux' && env.HERDR_ENV === '1' && env.HERDR_PANE_ID) return parseInboxPlace({ kind: 'herdr', pane: env.HERDR_PANE_ID, socket: env.HERDR_SOCKET_PATH })
+  if (app === 'rex') return parseInboxPlace({ kind: 'rex', session: env.REX_SESSION, block: env.REX_BLOCK })
+  if (env.CONDUCTOR_WORKSPACE_ID) return { kind: 'conductor' }
+  return parseInboxPlace({ kind: 'terminal', app })
 }
 
 /**

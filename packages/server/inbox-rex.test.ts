@@ -14,8 +14,8 @@ import { startFakeRex, type FakeRex } from "../../tests/helpers/fake-rex";
 import { createInboxRex, inboxAppBundleOf, inboxRexLine, inboxRexSocketOk, inboxRexSocketPath, inboxRexStatusOf, INBOX_REX_FRESH_MS, INBOX_REX_MARK_STALE_MS, INBOX_REX_SLOW_BACKOFF_MS, type InboxRex } from "./inbox-rex";
 import type { InboxPlace } from "@plannotator/shared/inbox/connection";
 
-/** Every method the Inbox may call: view (ids and labels), status records (`block.method` `program_status` only), a new session or tab with its command, focus, Stop's close of a pane. */
-const ALLOWED = new Set(["target.resolve", "client.list", "client.perform", "session.attach", "session.attach_all", "session.create", "session.new_window", "session.focus_block", "block.method", "block.close"]);
+/** Every method the Inbox may call: view (ids and labels), a session's tabs and focus, a pane's status records and process ids (`block.method` `program_status`, `process`), a new session or tab with its command, focus, Stop's close of a pane. */
+const ALLOWED = new Set(["target.resolve", "client.list", "client.perform", "session.attach", "session.attach_all", "session.create", "session.new_window", "session.focus_block", "session.view", "block.method", "block.close"]);
 
 const fakes: FakeRex[] = [];
 const rexes: InboxRex[] = [];
@@ -23,7 +23,7 @@ afterEach(async () => {
   for (const rex of rexes.splice(0)) rex.close();
   for (const fake of fakes.splice(0)) {
     expect(fake.methods().filter((m) => !ALLOWED.has(m))).toEqual([]);
-    expect(fake.calls.filter((c) => c.method === "block.method" && c.payload.method !== "program_status")).toEqual([]);
+    expect(fake.calls.filter((c) => c.method === "block.method" && c.payload.method !== "program_status" && c.payload.method !== "process")).toEqual([]);
     await fake.stop();
   }
 });
@@ -37,6 +37,11 @@ function setup(options: Parameters<typeof startFakeRex>[0] = {}, rexOptions: Par
 }
 
 const placeOf = (ids: { session: string; block: string }): InboxPlace => ({ kind: "rex", session: ids.session, block: ids.block });
+
+const until = async (check: () => boolean) => {
+  for (let i = 0; i < 200 && !check(); i++) await Bun.sleep(5);
+  expect(check()).toBe(true);
+};
 
 /** The list's answer once the background read it started has come back. */
 async function placesRead(rex: InboxRex, hints: ReadonlyMap<string, InboxPlace>) {
@@ -370,6 +375,45 @@ describe("Stop and a closed tab", () => {
     const none = createInboxRex({ socketPath: null });
     rexes.push(none);
     expect(await none.paneGone(placeOf(ids))).toBeNull();
+  });
+});
+
+describe("a pane named by its block alone, and a pane before its agent is closed", () => {
+  test("Rex 0.1 gives a pane its block id only: the session holding it is asked of Rex once for all, and kept", async () => {
+    let clock = 1_000_000;
+    const { fake, rex } = setup({}, { now: () => clock });
+    const [a, b] = [fake.addSession("plannotator", "one"), fake.addSession("ledger", "two")];
+    const gone = "block:01a1eb88-f030-7eb1-9448-bf75ec96f726";
+    // Not known yet: the list never waits.
+    expect([a.block, b.block, gone].map(rex.heldBy)).toEqual([null, null, null]);
+    await until(() => rex.heldBy(a.block) !== null);
+    expect([a.block, b.block, gone].map(rex.heldBy)).toEqual([a.session, b.session, null]);
+    expect(fake.methods().filter((m) => m === "target.resolve")).toHaveLength(1);
+    // A pane moved to another session is found there once the answer is old.
+    fake.sessions[1]!.windows.push(...fake.sessions[0]!.windows.splice(0));
+    clock += 60_000;
+    rex.heldBy(a.block);
+    await until(() => rex.heldBy(a.block) === b.session);
+  });
+
+  test("in front only when it is its session's focused pane and an app here shows that session; its processes and status", async () => {
+    const { fake, rex } = setup();
+    const [a, b] = [fake.addSession("plannotator", "one"), fake.addSession("ledger", "two")];
+    const second = { window_id: "window:2", label: "second", blocks: ["block:01a1eb88-f030-7eb1-9448-bf75ec96f726"] };
+    fake.sessions[0]!.windows.push(second);
+    fake.setProcess(a.block, { root: 100, front: 101 });
+    fake.setStatus(a.block, [{ state: "blocked", app: "claude-code" }]);
+    fake.setAppSessions([a.session]);
+    expect(await rex.paneNow(a.block)).toEqual({ session: a.session, inFront: true, status: "blocked", pids: [100, 101], root: 100 });
+    // Another session than the app shows, and another tab than the active one: not in front.
+    expect(await rex.paneNow(b.block)).toMatchObject({ inFront: false });
+    expect(await rex.paneNow(second.blocks[0]!)).toMatchObject({ inFront: false });
+    // An older server names no sessions: any app counts. No app: nobody looks.
+    fake.setAppSessions(null);
+    expect(await rex.paneNow(b.block)).toMatchObject({ inFront: true });
+    fake.setApp(false);
+    expect(await rex.paneNow(a.block)).toMatchObject({ inFront: false });
+    expect(await rex.paneNow("block:01a1eb88-f030-7eb1-9448-bf75ec96f727")).toBe("gone");
   });
 });
 
