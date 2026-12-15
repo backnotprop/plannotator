@@ -477,7 +477,8 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
         configurable: false
       });
     } catch (ex) {}
-    if (files === true) {
+    var filesList = files;
+    if (files === true || isArray(files)) {
       // The files of the page's own message, by name: an <img src="harbor-001.png"> (a name, not an address) waits
       // for the host's list of them; one there is drawn from the bytes the host hands over (a blob: address) once it
       // is near the screen, in a box of the file's own size until then; any other is let go as the page wrote it, so
@@ -496,6 +497,9 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       var weakSet = callOf(WeakMap.prototype.set);
       var decode = decodeURIComponent;
       var ceil = Math.ceil;
+      var lastIndexOf = callOf(String.prototype.lastIndexOf);
+      var completeOf = getterOf(HTMLImageElement.prototype, 'complete');
+      var currentSrcOf = getterOf(HTMLImageElement.prototype, 'currentSrc');
       var PENDING = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
       var recs = new WeakMap();
       var known = null;
@@ -507,7 +511,13 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
         src = trim(src);
         while (slice(src, 0, 2) === './') src = slice(src, 2);
         var first = charAt(src, 0);
-        if (src === '' || first === '/' || first === '#' || first === '?') return null;
+        if (src === '' || first === '#' || first === '?') return null;
+        // A path on the page's own server (an attached page's pictures come rewritten to its asset route): its name.
+        if (first === '/') {
+          if (charAt(src, 1) === '/') return null;
+          src = slice(src, lastIndexOf(src, '/') + 1);
+          if (src === '') return null;
+        }
         var colon = indexOf(src, ':');
         var end = src.length;
         var marks = ['/', '?', '#'];
@@ -561,7 +571,8 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
         if (r && (r.ours !== null ? raw === r.ours : r.done && raw === r.raw)) return;
         if (r) { r.done = true; if (r.url) { dropUrl(r.url); r.url = null; } }
         var name = nameOf(raw);
-        if (name === null) return;
+        // Once the host's names are known, any other picture is left as the page wrote it.
+        if (name === null || (known !== null && !known[name])) return;
         r = objectOf(null);
         r.img = img; r.raw = raw; r.name = name; r.ours = null; r.url = null; r.asked = false; r.real = false; r.done = false;
         weakSet(recs, img, r);
@@ -592,26 +603,35 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
         var r = t && nodeTypeOf(t) === 1 ? weakGet(recs, t) : null;
         if (!r || r.done) return;
         if (!r.real) { stopNow(e); return; }
-        // In: its blob is let go (the picture keeps what it drew).
+        // In: its blob is let go (the picture keeps what it drew). Only once the picture holds it: a stand-in's late
+        // event can come after the blob's address was set (WebKit).
         var url = r.url;
-        r.url = null;
-        if (url) later(function() { dropUrl(url); }, 0);
+        if (!url) return;
+        later(function() {
+          if (r.url !== url || !completeOf(r.img) || currentSrcOf(r.img) !== url) return;
+          r.url = null;
+          dropUrl(url);
+        }, 0);
       };
       listen(window, 'load', quiet, true);
       listen(window, 'error', quiet, true);
+      var learn = function(list) {
+        known = objectOf(null);
+        for (var i = 0; i < list.length; i++) {
+          var f = list[i];
+          if (!f || typeof f.name !== 'string') continue;
+          var size = objectOf(null);
+          size.w = typeof f.width === 'number' ? ceil(f.width) : 0;
+          size.h = typeof f.height === 'number' ? ceil(f.height) : 0;
+          known[f.name] = size;
+        }
+      };
+      // A host that built the document named its files in it (before any picture is parsed); a served one says later.
+      if (isArray(filesList)) learn(filesList);
       takeFiles = function(d) {
         if (d.type === FILES) {
           if (known !== null) return true;
-          known = objectOf(null);
-          var list = isArray(d.files) ? d.files : [];
-          for (var i = 0; i < list.length; i++) {
-            var f = list[i];
-            if (!f || typeof f.name !== 'string') continue;
-            var size = objectOf(null);
-            size.w = typeof f.width === 'number' ? ceil(f.width) : 0;
-            size.h = typeof f.height === 'number' ? ceil(f.height) : 0;
-            known[f.name] = size;
-          }
+          learn(isArray(d.files) ? d.files : []);
           var all = docQueryAll(doc, 'img');
           for (var k = 0; k < all.length; k++) { var r = weakGet(recs, all[k]); if (r && !r.done) place(r); }
           return true;
@@ -640,9 +660,18 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
 })`;
 
 /** The guard's inline `<script>` for one load (inline path: first in the document). `actions`: the page may send actions. */
-export function linkGuardScriptTag(key: string, options: { actions?: boolean; files?: boolean } = {}): string {
+export function linkGuardScriptTag(key: string, options: { actions?: boolean; files?: boolean | readonly PageFileName[] } = {}): string {
   if (!LINK_KEY_RE.test(key)) throw new Error("link guard: the key must be 32 hex characters");
-  return `<script>${LINK_GUARD_FUNCTION}('${key}'${options.actions ? (options.files ? ", true, true" : ", true") : ""});</script>`;
+  // The host's files named in the document (no `<` of a name can end the script).
+  const files = options.files === true ? ", true" : Array.isArray(options.files) ? `, ${JSON.stringify(options.files.map(({ name, width, height }) => ({ name, width, height }))).replace(/</g, "\\u003c")}` : "";
+  return `<script>${LINK_GUARD_FUNCTION}('${key}'${options.actions ? `, true${files}` : ""});</script>`;
+}
+
+/** A file of the page's message as the guard knows it: its name, and its size in pixels when known. */
+export interface PageFileName {
+  name: string;
+  width?: number;
+  height?: number;
 }
 
 /** The guard for a served document whose key rides its address (`__pnk`), with actions and the message's files on. */

@@ -993,6 +993,8 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
     // A host that takes the page's actions: the guard sends them on the same port (absent: as before).
     const actionsOn = onArtifactAction !== undefined;
     const filesOn = actionsOn && pageFiles !== undefined;
+    // The names go in the document, so the guard knows them before the page's first picture is parsed.
+    const fileNames = filesOn ? JSON.stringify(pageFiles.list) : "";
     const onArtifactActionRef = useRef(onArtifactAction);
     onArtifactActionRef.current = onArtifactAction;
     const takeArtifactAction = useCallback((action: ArtifactAction): Promise<ArtifactActionResult> | ArtifactActionResult | void => {
@@ -1021,12 +1023,12 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       // Inline path: history and storage are safe before the page's own head
       // scripts run, and the link guard runs before every script (the shim
       // too). The URL path gets both from the bridge asset.
-      const framed = bridgeUrl ? page : injectLinkGuard(injectSandboxShim(page), linkKey, { actions: actionsOn, files: filesOn });
+      const framed = bridgeUrl ? page : injectLinkGuard(injectSandboxShim(page), linkKey, { actions: actionsOn, files: fileNames ? (JSON.parse(fileNames) as PageFiles["list"]) : false });
       // The opt-in policy already covers the server marker's connection restrictions.
       const html = resourcePolicy ? applySelfContainedPolicy(framed)
         : hasNoNetworkMarker(rawHtml) ? injectNoNetworkCsp(framed) : framed;
       return { html, linkKey };
-    }, [liveMode, rawHtml, hostTheme, diffActive, bridgeUrl, inlineMode, resourcePolicy, actionsOn, filesOn]);
+    }, [liveMode, rawHtml, hostTheme, diffActive, bridgeUrl, inlineMode, resourcePolicy, actionsOn, fileNames]);
     const srcdoc = framedDocument?.html;
 
     useLayoutEffect(() => {

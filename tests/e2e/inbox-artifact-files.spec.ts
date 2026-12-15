@@ -231,7 +231,10 @@ test('100 attached pictures draw by name as they come near, never another messag
       await full.evaluate((step) => window.scrollTo(0, (document.documentElement.scrollHeight * step) / 40), y);
       await page.waitForTimeout(80);
     }
-    await expect.poll(async () => (await drawn(full)).blob, { timeout: 60_000 }).toBe(COUNT);
+    await expect.poll(async () => (await drawn(full)).blob, { timeout: 60_000 }).toBe(COUNT).catch(async (error) => {
+      console.log('MISSING', JSON.stringify(await full.locator('.grid img').evaluateAll((imgs) => imgs.filter((i) => !((i as HTMLImageElement).complete && (i as HTMLImageElement).naturalWidth > 0 && (i as HTMLImageElement).src.startsWith('blob:'))).map((i) => [i.getAttribute('alt'), i.getAttribute('src')!.slice(0, 30), (i as HTMLImageElement).complete, i.getBoundingClientRect().top]))));
+      throw error;
+    });
     const allSeen = Date.now() - opened;
     const fullBox = await full.locator('.grid img').last().evaluate((img) => [img.getBoundingClientRect().height, img.naturalWidth]);
     // Drawn from a scaled copy (tiles a few hundred pixels wide never need the 1600-wide original).
@@ -282,11 +285,9 @@ test('an attached HTML page in the file pane draws its message’s pictures and 
     await page.goto(`${started.stdout.trim()}#thread=${sent.thread_id}&file=${html.id}`);
     const frame = page.frameLocator('[data-attachment-pane] iframe').first();
     await expect(frame.locator('#count')).toHaveText('0 picked');
-    await page.waitForTimeout(3000);
-    console.log('PANE', JSON.stringify(await frame.locator('body').evaluate(() => ({ api: typeof (window as unknown as { plannotator?: unknown }).plannotator, guard: typeof (window as unknown as { __plannotatorLinkGuard?: unknown }).__plannotatorLinkGuard, srcs: [...document.querySelectorAll('img')].map((i) => i.getAttribute('src')!.slice(0, 40)), head: document.head.innerHTML.slice(0, 300) }))));
     await expect.poll(() => frame.locator('.grid img').evaluateAll((imgs) => imgs.filter((i) => (i as HTMLImageElement).src.startsWith('blob:') && (i as HTMLImageElement).naturalWidth > 0).length), { timeout: 30_000 }).toBe(names.length);
-    await frame.getByLabel('Pick 2').click();
-    await frame.getByLabel('Pick 5').click();
+    await frame.getByLabel('Pick 2', { exact: true }).click();
+    await frame.getByLabel('Pick 5', { exact: true }).click();
     await frame.getByRole('button', { name: 'Send picks' }).click();
     await expect.poll(async () => (await agentPicks(agent, sent.thread_id as string)).picked, { timeout: 15_000 }).toEqual([names[1], names[4]]);
     await agent.close().catch(() => {});
@@ -325,7 +326,7 @@ test('the example, for the owner: picks made, the row sent, the row opened, at 1
         await page.goto(`${world.url}#thread=${world.thread}`);
         const frame = await galleryFrame(page, world.gallery);
         await expect.poll(async () => (await drawn(frame)).blob, { timeout: 30_000 }).toBeGreaterThan(3);
-        for (const n of [2, 5, 6]) await frame.getByLabel(`Pick ${n}`).click();
+        for (const n of [2, 5, 6]) await frame.getByLabel(`Pick ${n}`, { exact: true }).click();
         await page.locator(`[data-message-id="${world.gallery}"]`).scrollIntoViewIfNeeded();
         await page.waitForTimeout(800);
         await shot(page, `${width}-${scheme}-1-picks`);
@@ -411,7 +412,7 @@ async function crossMachine(browser: Browser, owner: Machine, viewer: Machine): 
     const frame = await galleryFrame(page, sent.message_id as string);
     await expect.poll(async () => (await drawn(frame)).blob, { timeout: 30_000 }).toBe(names.length);
     await expect(frame.locator('#out')).toHaveText(/ghost/);
-    await frame.getByLabel('Pick 3').click();
+    await frame.getByLabel('Pick 3', { exact: true }).click();
     await frame.getByRole('button', { name: 'Send picks' }).click();
     await expect.poll(async () => (await agentPicks(agent, sent.thread_id as string)).picked, { timeout: 20_000 }).toEqual([names[2]]);
   } finally {

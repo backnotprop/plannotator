@@ -63,7 +63,7 @@ describe.if(hasDom)('the frame guard with files on', () => {
   const asks = () => sent.filter((m) => m.type === 'plannotator-bridge-file');
 
   test('a listed picture is asked for and drawn from the bytes handed over; anything else is the page’s own again', async () => {
-    document.body.innerHTML = '<img id="a" src="harbor-001.png"><img id="b" src="./other-001.png"><img id="c" src="https://example.com/x.png"><img id="d" src="harbor-001.png?v=2">';
+    document.body.innerHTML = '<img id="a" src="harbor-001.png"><img id="b" src="./other-001.png"><img id="c" src="https://example.com/x.png"><img id="d" src="harbor-001.png?v=2"><img id="e" src="/api/html-assets/0abc/harbor-001.png">';
     await settle();
     const a = document.getElementById('a') as HTMLImageElement;
     const b = document.getElementById('b') as HTMLImageElement;
@@ -77,8 +77,9 @@ describe.if(hasDom)('the frame guard with files on', () => {
 
     port!.postMessage({ type: 'plannotator-bridge-files', files: [{ name: 'harbor-001.png', width: 1600, height: 1200 }] });
     await settle();
-    // Only the listed name is asked for (twice: both images name it); the other is the page's own address again.
-    expect(asks().map((m) => m.name)).toEqual(['harbor-001.png', 'harbor-001.png']);
+    // Only the listed name is asked for (by every image naming it, an attached page's asset-route path too); the
+    // other is the page's own address again.
+    expect(asks().map((m) => m.name)).toEqual(['harbor-001.png', 'harbor-001.png', 'harbor-001.png']);
     expect(b.getAttribute('src')).toBe('./other-001.png');
     b.dispatchEvent(new Event('error'));
     expect(heard).toContain('error:./other-001.png');
@@ -89,6 +90,12 @@ describe.if(hasDom)('the frame guard with files on', () => {
     expect(a.getAttribute('src')).toStartWith('blob:');
     // The file did not load: the address the page wrote, which breaks as it would.
     expect(document.getElementById('d')!.getAttribute('src')).toBe('harbor-001.png?v=2');
+    // A picture the page adds later under a name it was not given is never touched.
+    const late = document.createElement('img');
+    late.setAttribute('src', 'harbor-002.png');
+    document.body.append(late);
+    await settle();
+    expect(late.getAttribute('src')).toBe('harbor-002.png');
   });
 
   test("a key pressed as the person's Tab brought focus in counts even when the page kept the frame busy past the Tab window", async () => {
