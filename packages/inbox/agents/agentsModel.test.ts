@@ -17,6 +17,7 @@ import { agentFacts, agentListFilter, agentRowName, agentsGroups, agentThread, f
 import { holdAgentOrder } from './heldOrder';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { coordinatorListIds } from '../coordinator/coordinatorStore';
+import { liveAgents, olderAgentMachines } from '../data/olderLinkedAgents';
 import { sidebarAgents, workerSessions } from './sidebarAgents';
 
 const SELF = 'ibx_01K0000000000000000000000S';
@@ -324,4 +325,24 @@ test('a thousand workers leave only the shared agent without rescanning threads 
   expect(shown![0]!.agents.map((a) => a.id)).toEqual(['worker-0']);
   // Bound the work, independent of clock speed. A scan per agent reads ~1,000,000 ids.
   expect(reads).toBeLessThan(5 * rows.length);
+});
+
+test('an older linked list filled with workers recovers ordinary live sessions once, on the right machine only', () => {
+  const live = [{ thread_id: 'chat', machine: MAC, managed: Array.from({ length: 41 }, (_, i) => ({ thread_id: `t${i}` })) }] as InboxCoordinator[];
+  const rows = live[0]!.managed.map(({ thread_id }, i) => row(thread_id, `w${i}`, { machine: MAC }));
+  const index = workerSessions(rows, coordinatorListIds(live), SELF);
+  const workers = rows.map((_, i) => agent(`w${i}`, { state: 'waiting', waiting: 1 }));
+  const old = { ...group(workers.slice(0, 40), MAC), past_cap: [workers[40]!], total: 42 };
+  const visible = sidebarAgents([old], live, index, SELF);
+  expect(olderAgentMachines([old], visible, SELF)).toEqual([MAC]);
+  expect(olderAgentMachines([old], visible, MAC)).toEqual([]);
+  expect(olderAgentMachines([{ ...old, total: 41 }], visible, SELF)).toEqual([]);
+  const sessions = liveAgents([{ project: { id: 'project', name: 'Personal', root: '/folder' }, sessions: ['w0', 'w40', 'mine'].map((session) => ({
+    session, host: 'pi', busy: true, started_at: '2026-11-09T09:00:00Z', last_seen_at: '2026-11-09T09:10:00Z', last_thread: null, idle_since: null,
+  })) }]);
+  const shown = sidebarAgents([old], live, index, SELF, new Map([[MAC, sessions]]))!;
+  expect(shown[0]!.agents.map((a) => [a.session, a.state])).toEqual([['mine', 'working']]);
+  const launch = agent('launch-id', { session: 'w40', launch: { id: 'launch-id', thread_id: 't40' } });
+  const filter = agentListFilter('launch-id', [{ ...old, past_cap: [launch] }], machinesModel([view(SELF, 'Studio'), view(MAC, 'MacBook')]), rows);
+  expect(filter).toMatchObject({ machine: MAC, sessions: ['w40'], launches: ['t40'] });
 });

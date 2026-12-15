@@ -166,10 +166,12 @@ const measure = (pane: Locator, words: string) =>
     const mine = [...body.querySelectorAll<HTMLElement>('article[data-author="person"]')].filter((a) => a.textContent?.includes(words)).at(-1);
     const box = mine?.querySelector('.ib-body')?.getBoundingClientRect();
     const run = [...section.querySelectorAll('.ib-pbody .ib-run')].at(-1)?.getBoundingClientRect();
+    // A coordinator's chat says it works in its header (the ring round the face); its line is not drawn with nothing to say.
+    const ring = section.querySelector('[data-co-head] [data-co-working]')?.getBoundingClientRect();
     return {
       gap: Math.round(body.scrollHeight - body.scrollTop - body.clientHeight),
       sentInView: !!box && box.height > 0 && box.top >= view.top - 1 && box.bottom <= over + 1,
-      workingInView: !!run && run.height > 0 && run.top >= view.top - 1 && run.bottom <= over + 1,
+      workingInView: run && run.height > 0 ? run.top >= view.top - 1 && run.bottom <= over + 1 : !!ring && ring.height > 0,
     };
   }, words);
 
@@ -237,7 +239,10 @@ async function write(pane: Locator, words: string, phone: boolean): Promise<{ pr
 /** The person scrolls up: their wheel on a computer; on a phone the view moves as a drag moves it. */
 async function scrollUp(page: Page, pane: Locator, by: number, phone: boolean): Promise<void> {
   if (phone) {
-    await pane.locator('.ib-pbody').evaluate((body, by) => body.scrollBy({ top: -by, behavior: 'instant' }), by);
+    await pane.locator('.ib-pbody').evaluate((body, by) => {
+      body.dispatchEvent(new Event('touchmove', { bubbles: true }));
+      body.scrollBy({ top: -by, behavior: 'instant' });
+    }, by);
   } else {
     await pane.locator('.ib-pbody').hover({ position: { x: 200, y: 200 } });
     await page.mouse.wheel(0, -by);
@@ -284,7 +289,7 @@ for (const phone of [false, true]) {
         const from = await body.evaluate((b) => Math.round(b.scrollTop));
         const sent = await watchEnd(pane);
         await sending.press();
-        await expect(pane.locator('.ib-pbody .ib-run[data-run="working"]').last()).toBeVisible({ timeout: 30_000 });
+        await expect(pane.locator(at === 'chat' ? '[data-co-head] [data-co-working]' : '.ib-pbody .ib-run[data-run="working"]').last()).toBeVisible({ timeout: 30_000 });
         await page.waitForTimeout(1200);
         const landed = await measure(pane, first);
         expect(landed, 'at the end, the message and the working line in view').toEqual({ gap: expect.any(Number), sentInView: true, workingInView: true });
@@ -346,9 +351,7 @@ for (const phone of [false, true]) {
 }
 
 for (const phone of [false, true]) {
-  // Known, and fixed by #5174, which turns this back on: the answered card gets shorter as the Send lands, and the text
-  // being read moves with it (38 px in Chromium on a desktop, 71 to 105 px in WebKit).
-  test.fixme(`${phone ? 'phone' : 'desktop'}: a Send of picks alone goes to the end at the press, and its late landing moves nobody who scrolled up since`, async ({ browser }) => {
+  test(`${phone ? 'phone' : 'desktop'}: a Send of picks alone goes to the end at the press, and its late landing moves nobody who scrolled up since`, async ({ browser }) => {
     const { thread, fake } = studio;
     const { defaultBrowserType: _b, ...iphone } = devices['iPhone 15'];
     const context = await browser.newContext(phone ? iphone : { viewport: { width: 1280, height: 800 } });
@@ -377,8 +380,11 @@ for (const phone of [false, true]) {
       if (phone) await sendPicks.tap();
       else await sendPicks.click();
       await expect.poll(() => asked).toBe(true);
-      await page.waitForTimeout(400);
-      expect((await measure(pane, pick)).gap, 'px from the end from the press on').toBeLessThanOrEqual(NEAR);
+      // A loaded phone can defer its first animation frame. Keep the POST held until the scroll finishes.
+      await expect.poll(async () => (await measure(pane, pick)).gap, { message: 'at the end while still sending' }).toBeLessThanOrEqual(NEAR);
+      const preview = pane.locator('article[data-sending]').filter({ hasText: pick });
+      await expect(preview).toBeVisible();
+      const original = await preview.elementHandle();
       await scrollUp(page, pane, 200, phone);
       // The line being read, not the scroll offset: the answered card above gets shorter, and the browser or the window
       // then changes the offset to keep this line where it is.
@@ -390,6 +396,7 @@ for (const phone of [false, true]) {
       await expect.poll(async () => (await messages(studio, thread)).at(-1)!.author.kind).toBe('person');
       await expect(pane.locator('article[data-author="person"]').filter({ hasText: pick }).last()).toBeAttached();
       await page.waitForTimeout(1500);
+      expect(await original.evaluate(row => row.isConnected && !row.hasAttribute('data-sending'))).toBe(true);
       expect(Math.abs((await lineAt()) - reading), 'px the line being read moved as the Send landed').toBeLessThanOrEqual(1);
     } finally {
       release();
@@ -401,4 +408,171 @@ for (const phone of [false, true]) {
 
 test('no page error in any case', () => {
   expect(errors).toEqual([]);
+});
+
+for (const { what, of, at } of CASES) {
+  test(`slow Send keeps one message in place in ${what}`, async ({ browser, browserName }) => {
+    const m = of();
+    const thread = m[at];
+    const phone = m === laptop;
+    const { defaultBrowserType: _, ...iphone } = devices['iPhone 15'];
+    const size = phone ? iphone.viewport : { width: 1280, height: 800 };
+    const context = await browser.newContext({
+      ...(phone ? iphone : { viewport: size }),
+      colorScheme: phone ? 'dark' : 'light',
+      ...(shots ? { recordVideo: { dir: join(shots, 'raw'), size } } : {}),
+    });
+    const page = await context.newPage();
+    const pane = page.locator(`section.ib-pane[data-thread-id="${thread}"]:not(.ib-co-page)`);
+    const words = 'Please check the release notes.';
+    try {
+      m.fake.configure({ hold: true });
+      await page.goto(`${studio.url}#thread=${thread}`);
+      const send = await write(pane, words, phone);
+      await page.route(/\/messages\/[^/]+\/reply$/, async route => {
+        await page.waitForTimeout(900);
+        await route.continue();
+      });
+      await page.waitForTimeout(600);
+      const watch = await pane.evaluateHandle((section, words) => {
+        const changes: { n: number; count: number; same: boolean; clear: boolean; open: boolean; receipt: boolean; y: number; width: number; height: number; background: string; opacity: string; gap: number; pending: boolean; parts: string }[] = [];
+        let firstBody: Element | null = null;
+        let first: Element | undefined;
+        let frame = 0;
+        let n = 0;
+        function sample() {
+          n += 1;
+          const rows = [...section.querySelectorAll('article[data-author="person"]')].filter(a => a.textContent?.includes(words));
+          const row = rows[0];
+          const field = section.querySelector<HTMLTextAreaElement>('.ib-rbox textarea');
+          if (row || first || field?.value === '') {
+            const bubble = row?.querySelector('.ib-body');
+            if (row && !first) {
+              first = row;
+              firstBody = bubble ?? null;
+            }
+            const body = section.querySelector<HTMLElement>('.ib-pbody')!;
+            const foot = section.querySelector<HTMLElement>('.ib-pfoot')!;
+            const last = body.lastElementChild!;
+            const room = () => parseFloat(getComputedStyle(body).paddingBottom) || 0;
+            const before = room();
+            const state = {
+              n, count: rows.length, same: row === first && bubble === firstBody, clear: !field || field.value === '', open: !!field, receipt: !!row?.querySelector('.ib-undl'),
+              background: bubble ? getComputedStyle(bubble).backgroundColor : '', opacity: row ? getComputedStyle(row).opacity : '',
+              pending: !!row?.hasAttribute('data-sending'),
+            };
+            if (!row || !bubble) changes.push({ ...state, y: 0, width: 0, height: 0, gap: 0, parts: '' });
+            else {
+              // Where they are as this frame is drawn, as in `watchEnd`: read here, they can still be put right before the paint.
+              const drawn = new IntersectionObserver((entries) => {
+                drawn.disconnect();
+                const box = (of: Element) => entries.find((e) => e.target === of)?.boundingClientRect;
+                const [at, view, end, whole, under] = [box(bubble), box(body), box(last), box(row), box(foot)];
+                if (!at || !view || !end || !bubble.isConnected || !last.isConnected) return;
+                const past = end.bottom - view.bottom;
+                const gap = [past + before, past + room()].sort((a, b) => Math.abs(a) - Math.abs(b))[0]!;
+                changes.push({ ...state, y: at.y, width: at.width, height: at.height, gap, parts: `view ${view.height}, foot ${under?.height}, message ${whole?.height}` });
+              });
+              for (const el of new Set([bubble, body, last, row, foot])) drawn.observe(el);
+            }
+          }
+          frame = requestAnimationFrame(sample);
+        }
+        sample();
+        // Two frames' measurements can be handed over in either order: they are read in the order they were drawn.
+        return () => { cancelAnimationFrame(frame); return changes.sort((a, b) => a.n - b.n); };
+      }, words);
+      await send.press();
+      await expect(pane.locator('article[data-sending]')).toBeVisible();
+      await expect(pane.locator('.ib-rsend-w')).toBeVisible();
+      await expect(pane.locator('.ib-pbody .ib-run[data-run="working"]').last()).toBeVisible({ timeout: 30_000 });
+      // A working line can be there before this Send: the reply itself has to land before the last frames are watched.
+      await expect(pane.locator('article[data-sending]')).toHaveCount(0, { timeout: 30_000 });
+      await page.waitForTimeout(900);
+      const changes = await watch.evaluate(stop => stop());
+      expect(changes[0]?.pending).toBe(true);
+      expect(changes.at(-1)?.pending).toBe(false);
+      const { width, height, background } = changes[0]!;
+      expect(height).toBeGreaterThan(0);
+      if (at === 'chat') expect(background).not.toBe('rgba(0, 0, 0, 0)');
+      let settled: number | undefined;
+      let prior = Infinity;
+      const moves: string[] = [];
+      let was = '';
+      for (const frame of changes) {
+        expect(frame).toMatchObject({ count: 1, same: true, clear: true, opacity: '1', width, height, background });
+        // "Undelivered …" with its buttons is news the reply brings: it makes its own room over the end while it shows.
+        if (frame.receipt) continue;
+        if (settled === undefined) {
+          expect(frame.y).toBeLessThanOrEqual(prior + 1);
+          prior = frame.y;
+          if (frame.gap <= 1 && frame.pending) settled = frame.y;
+        } else if (Math.abs(frame.y - settled) > 1) {
+          // Once it is there, only the box closing moves it, and once: the agent starting does not. The box closes when the
+          // reply is accepted, a moment before the thread with that reply is drawn, so it can still be marked as sending.
+          moves.push(`${settled} to ${frame.y}, box ${frame.open ? 'open' : 'closed'}, ${frame.pending ? 'sending' : 'sent'} (${was} then ${frame.parts})`);
+          expect(frame.open, `it moved with the box still open: ${moves.join('; ')}`).toBe(false);
+          settled = frame.y;
+        }
+        was = frame.parts;
+      }
+      expect(moves.length, `moves after it reached its place: ${moves.join('; ')}`).toBeLessThanOrEqual(1);
+      expect(settled).toBeDefined();
+    } finally {
+      m.fake.configure({ hold: false });
+      await context.close();
+      if (shots) renameSync(await page.video()!.path(), join(shots, `${browserName}-${at}-${m.name}.webm`));
+    }
+  });
+}
+
+test('a refused attachment returns to the field, then a retry and consecutive sends each land once', async ({ browser }) => {
+  const thread = studio.chat;
+  const context = await browser.newContext({ reducedMotion: 'reduce', colorScheme: 'dark' });
+  const page = await context.newPage();
+  const pane = page.locator(`section.ib-pane[data-thread-id="${thread}"]:not(.ib-co-page)`);
+  const field = pane.locator('.ib-rbox textarea');
+  const words = 'See the attached notes.';
+  try {
+    studio.fake.configure({ hold: true });
+    await page.goto(`${studio.url}#thread=${thread}`);
+    const send = await write(pane, words, false);
+    await pane.locator('[data-reply-attach]').setInputFiles({ name: 'agenda.md', mimeType: 'text/markdown', buffer: Buffer.from('Ship Friday') });
+    await expect(pane.locator('[data-compose-file="done"]')).toHaveCount(1);
+    let refuse = true;
+    await page.route(/\/messages\/[^/]+\/reply$/, async route => {
+      await page.waitForTimeout(600);
+      if (refuse) await route.fulfill({ status: 409, json: { error: 'Please retry this reply.' } });
+      else await route.continue();
+    });
+    await send.press();
+    const pending = pane.locator('article[data-sending]');
+    await expect(pending).toContainText('agenda.md');
+    await expect(field).toHaveValue('');
+    await expect(field).toHaveValue(words);
+    await expect(pending).toHaveCount(0);
+    await expect(pane.locator('[data-compose-file="done"]')).toBeVisible();
+    refuse = false;
+    await send.press();
+    await expect(pending).toContainText('agenda.md');
+    const size = async (of: Locator) => of.locator('.ib-body').evaluate((b) => [b.getBoundingClientRect().width, b.getBoundingClientRect().height]);
+    const before = await size(pending);
+    const sent = pane.locator('article[data-author="person"]').filter({ hasText: words });
+    await expect(pending).toHaveCount(0);
+    await expect(sent).toContainText('agenda.md');
+    await expect(pane.locator('.ib-run[data-run="working"]')).toBeVisible();
+    expect(await size(sent)).toEqual(before);
+    for (const text of ['Check the date.', 'Check the date.', 'Then send a summary.']) {
+      await expect(pending).toHaveCount(0);
+      await write(pane, text, false);
+      await field.press('Control+Enter');
+      await expect(pending.filter({ hasText: text })).toBeVisible();
+      await expect(field).toHaveCount(0);
+    }
+    await expect(pending).toHaveCount(0);
+    await expect(pane.locator('article[data-author="person"]').filter({ hasText: 'Check the date.' })).toHaveCount(2);
+  } finally {
+    studio.fake.configure({ hold: false });
+    await context.close();
+  }
 });

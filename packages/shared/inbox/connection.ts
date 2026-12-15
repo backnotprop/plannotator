@@ -28,7 +28,7 @@
  * language) because the Claude Code mod can import only its own folder: it
  * keeps a byte-for-byte copy in `apps/hook/hooks/mod/inbox-contract.ts`, and
  * `inbox-contract.test.ts` there fails when the two differ (edit here, then
- * paste). The server imports the path constants from here.
+ * run `bun scripts/regen.ts`). The server imports the path constants from here.
  */
 
 /** The folder name of one session's claim on one delivery (`inbox/claims/`): a moved reply is a new delivery for the next session. */
@@ -50,7 +50,7 @@ export function inboxStopNoticeReply(id: string): string | null {
   return id.length > '-stop'.length && id.endsWith('-stop') ? id.slice(0, -'-stop'.length) : null;
 }
 
-// --- CONTRACT (copied byte for byte into apps/hook/hooks/mod/inbox-contract.ts; edit packages/shared/inbox/connection.ts, then paste) ---
+// --- CONTRACT (copied byte for byte into apps/hook/hooks/mod/inbox-contract.ts; edit packages/shared/inbox/connection.ts, then run bun scripts/regen.ts) ---
 
 /** The agent tool every connection registers. */
 export const INBOX_TOOL_NAME = 'plannotator_inbox'

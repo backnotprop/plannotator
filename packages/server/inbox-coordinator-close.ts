@@ -4,7 +4,7 @@
  * guards. Bun only (the Inbox).
  *
  * The thread must be one it looks after and finished: marked `done`, or its PRs merged with every step done. Then the
- * agent that owns it now ends and what it ran in closes (inbox-agent-close.ts, whose refusals these are too), on the
+ * agent it belongs to (never another that wrote there last, inbox-thread-agent.ts) ends and what it ran in closes (inbox-agent-close.ts, whose refusals these are too), on the
  * computer that runs it: this one, or the linked one the thread was handed to, which makes the same checks itself.
  * An older Plannotator there has no such route (`machine_needs_update`).
  *
@@ -25,7 +25,10 @@ export interface CoordinatorThreadWork {
 
 export interface CoordinatorCloseDeps {
   coordinators: () => InboxCoordinator[];
+  /** Whose session runs a coordinator's chat (`store.threadOwner`). */
   threadOwner: (threadId: string) => { host: string | null; session: string } | null;
+  /** The agent a thread belongs to, whoever wrote last in it (inbox-thread-agent.ts). */
+  threadAgent: (threadId: string) => { host: string | null; session: string } | null;
   /** Its state as `show` says it (one read of the list for the call). */
   work: (entry: InboxCoordinatorThread) => CoordinatorThreadWork;
   /** The person has an unsent reply in the thread. */
@@ -53,7 +56,7 @@ export function createCoordinatorClose(deps: CoordinatorCloseDeps) {
     const holder = coordinatorHolding(deps.coordinators(), threadId);
     if (holder && holder.id !== c.id) throw new InboxError("thread_held", `Another coordinator looks after ${threadId} now. Nothing was closed.`);
     if (!coordinatorThreadFinished(entry, deps.work(entry))) throw new InboxError("not_finished", `${threadId} is not finished. Mark it done first, when its work is: plannotator inbox coordinator done ${threadId}.`);
-    const owner = deps.threadOwner(threadId);
+    const owner = deps.threadAgent(threadId);
     if (!owner) throw new InboxError("session_not_live", `${threadId} has no agent.`);
     if (deps.coordinators().some((o) => isLiveCoordinator(o) && deps.threadOwner(o.thread_id)?.session === owner.session)) {
       throw new InboxError("own_session", `The agent of ${threadId} is a coordinator's own session. Nothing was closed.`);

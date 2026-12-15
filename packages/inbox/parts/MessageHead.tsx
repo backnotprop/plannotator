@@ -16,6 +16,7 @@ import type { MessageActsRef } from './messageActs';
 
 export type MessageHeadData = {
   message: InboxMessageWire;
+  coordinatorReply?: boolean;
   phone: boolean;
   one: boolean;
   isNew: boolean;
@@ -95,59 +96,63 @@ export function drawMessageHead(d: MessageHeadData) {
       live={d.live}
       head={(more) => (
         <div className="ib-fline ib-is-open" data-open-head="" data-revealed={revealed ? '' : undefined}>
-          {!one && (
-            <button type="button" className="ib-fl-hit" data-fold-head="" aria-expanded={true} aria-label={`${d.nameSaid}, ${time}${isNew ? ', new' : ''}. Fold this message`} onClick={toggle} />
+          {!d.coordinatorReply && (
+            <>
+              {!one && (
+                <button type="button" className="ib-fl-hit" data-fold-head="" aria-expanded={true} aria-label={`${d.nameSaid}, ${time}${isNew ? ', new' : ''}. Fold this message`} onClick={toggle} />
+              )}
+              {/* Only its icon's hover target takes the pointer here (inbox.css): a press on it folds, as the row's does. */}
+              <span className="ib-a11y-skip" onClick={one ? undefined : toggle}>
+                <HeadMark message={message} />
+              </span>
+              <Tip content={authorLabel || named ? d.nameTip : one ? name : null} cut={!authorLabel && !named}>
+                {d.nameMenu ? (
+                  authorMenuName({ menu: d.nameMenu, name, named: !!named, quiet: authorLabel, said: d.nameSaid, phone: d.phone, acts })
+                ) : authorLabel ? (
+                  labelledAuthorName({ agent: name, label: authorLabel, open: true, hidden: hide, onFold: one ? undefined : toggle })
+                ) : (
+                  <span className="ib-fl-nm ib-who" aria-hidden={hide} data-session-name={named ? '' : undefined} onClick={named && !one ? toggle : undefined}>
+                    <bdi>{name}</bdi>
+                    {named && !hide && <span className="ib-sr">, {kind}</span>}
+                  </span>
+                )}
+              </Tip>
+              <span className="ib-fl-meta">
+                <span className="ib-fl-in" aria-hidden={hide}>
+                  in <bdi>{d.folder}</bdi>{' '}
+                </span>
+                <span className="ib-fl-to" aria-hidden={hide}>
+                  <span className="ib-to-sep">·</span>{' '}
+                  <span className="ib-to">
+                    to {d.toLabel}
+                    {d.ended && <SessionEndedMark />}
+                    {d.tagNames !== null && (
+                      <span data-tagged-names="">
+                        {' · tagged '}
+                        {d.tagNames}
+                      </span>
+                    )}
+                    {!isAgent && message.nudge && (
+                      // Nudge pressed on Grid's stale line (approval "inbox-agent-grid", round 4), or on the list's picks.
+                      <span className="ib-m-nudge" data-grid-nudge-mark="">
+                        <span className="ib-to-sep">·</span> {message.nudge.from === 'list' ? 'Nudge' : 'Nudge from Grid'}
+                      </span>
+                    )}
+                    {!isAgent && message.board_request === true && (
+                      <span className="ib-m-board" data-board-request="">
+                        <span className="ib-to-sep">·</span>
+                        <Icon name="board" />
+                        <span aria-hidden="true">Board</span>
+                        <span className="ib-sr">Board tracking asked</span>
+                      </span>
+                    )}
+                  </span>
+                </span>
+                {count && <span className="ib-fl-files">{count}</span>}
+              </span>
+              <span className="ib-fl-chips" />
+            </>
           )}
-          {/* Only its icon's hover target takes the pointer here (inbox.css): a press on it folds, as the row's does. */}
-          <span className="ib-a11y-skip" onClick={one ? undefined : toggle}>
-            <HeadMark message={message} />
-          </span>
-          <Tip content={authorLabel || named ? d.nameTip : one ? name : null} cut={!authorLabel && !named}>
-            {d.nameMenu ? (
-              authorMenuName({ menu: d.nameMenu, name, named: !!named, quiet: authorLabel, said: d.nameSaid, phone: d.phone, acts })
-            ) : authorLabel ? (
-              labelledAuthorName({ agent: name, label: authorLabel, open: true, hidden: hide, onFold: one ? undefined : toggle })
-            ) : (
-              <span className="ib-fl-nm ib-who" aria-hidden={hide} data-session-name={named ? '' : undefined} onClick={named && !one ? toggle : undefined}>
-                <bdi>{name}</bdi>
-                {named && !hide && <span className="ib-sr">, {kind}</span>}
-              </span>
-            )}
-          </Tip>
-          <span className="ib-fl-meta">
-            <span className="ib-fl-in" aria-hidden={hide}>
-              in <bdi>{d.folder}</bdi>{' '}
-            </span>
-            <span className="ib-fl-to" aria-hidden={hide}>
-              <span className="ib-to-sep">·</span>{' '}
-              <span className="ib-to">
-                to {d.toLabel}
-                {d.ended && <SessionEndedMark />}
-                {d.tagNames !== null && (
-                  <span data-tagged-names="">
-                    {' · tagged '}
-                    {d.tagNames}
-                  </span>
-                )}
-                {!isAgent && message.nudge && (
-                  // Nudge pressed on Grid's stale line (approval "inbox-agent-grid", round 4), or on the list's picks.
-                  <span className="ib-m-nudge" data-grid-nudge-mark="">
-                    <span className="ib-to-sep">·</span> {message.nudge.from === 'list' ? 'Nudge' : 'Nudge from Grid'}
-                  </span>
-                )}
-                {!isAgent && message.board_request === true && (
-                  <span className="ib-m-board" data-board-request="">
-                    <span className="ib-to-sep">·</span>
-                    <Icon name="board" />
-                    <span aria-hidden="true">Board</span>
-                    <span className="ib-sr">Board tracking asked</span>
-                  </span>
-                )}
-              </span>
-            </span>
-            {count && <span className="ib-fl-files">{count}</span>}
-          </span>
-          <span className="ib-fl-chips" />
           <span className="ib-fl-tm">
             {isNew && <span className="ib-newtag">New</span>}
             <Tip content={d.fullWhen}>

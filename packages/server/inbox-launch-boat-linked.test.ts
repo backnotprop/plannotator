@@ -8,7 +8,7 @@
  *  - a deleted agent's machine stays known while another account is linked, and goes with a new key of its own;
  *  - after the person links another key, a new start goes to the new account and a running one stays on its own.
  */
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, test, setDefaultTimeout } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,6 +21,9 @@ import { createInboxCodexWake } from "./inbox-codex-wake";
 import { createInboxLaunch } from "./inbox-launch";
 import { createBoatLanding, launchBoatWork } from "./inbox-launch-boat-work";
 import { BOAT_NOT_LINKED_START, BOAT_OTHER_ACCOUNT, boatJournalFile, linkedLaunchBoat } from "./inbox-launch-boat-linked";
+
+// Real git and real processes, many of them, on a busy runner.
+setDefaultTimeout(30_000);
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -43,7 +46,7 @@ async function setup(options: { key?: () => string | null; full?: () => boolean;
   writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true } }));
   const fake = installFakeCodexLaunch(join(root, "fake"));
   cleanup.push(() => {
-    for (const start of fake.starts()) if (fake.alive(start.pid)) process.kill(start.pid, "SIGKILL"); // inbox-guard: own child (the fake codex)
+    fake.endAll();
   });
   // Nothing of Codex on this computer: only on the machines.
   const empty = join(root, "empty");

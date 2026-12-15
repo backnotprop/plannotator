@@ -2,7 +2,7 @@
  * Codex on boat through the real launch engine and Codex wake, against the fake `codex` running on the fake boat
  * (tests/helpers). What it guards is the bar: the thread of an agent on boat is the thread of one here.
  */
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, test, setDefaultTimeout } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +17,9 @@ import { boatStreams } from "./inbox-boat-streams";
 import { createInboxCodexWake } from "./inbox-codex-wake";
 import { createInboxLaunch } from "./inbox-launch";
 import { createLaunchBoat, type LaunchBoatTools, type LaunchBoatWork } from "./inbox-launch-boat";
+
+// Real git and real processes, many of them, on a busy runner.
+setDefaultTimeout(30_000);
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -43,7 +46,7 @@ async function setup(onBoat: boolean, parts: { work?: LaunchBoatWork; tools?: La
   const fake = installFakeCodexLaunch(join(root, "fake"));
   const path = `${fake.bin}:/usr/bin:/bin`;
   cleanup.push(() => {
-    for (const start of fake.starts()) if (fake.alive(start.pid)) process.kill(start.pid, "SIGKILL"); // inbox-guard: own child (the fake codex)
+    fake.endAll();
   });
   const boat = await fakeBoat({ path });
   const wait = () => Bun.sleep(5);

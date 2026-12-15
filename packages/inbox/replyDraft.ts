@@ -248,7 +248,7 @@ function replyDraftUnsaved(): boolean {
  * on their way are left to end (their counts are theirs); this page's localStorage is the test's to keep or clear.
  */
 function resetReplyDraftPageForTests(): void {
-  for (const kept of [conflictWords, offers, offerWords, offerFrom, failedWords, failedOver, carried, discards, heldVoice, remoteWords, sendsOut, baseKnown, keepingMine, onTheirWay, keptHere]) kept.clear();
+  for (const kept of [conflictWords, offers, offerWords, offerFrom, failedWords, failedOver, carried, discards, heldVoice, remoteWords, sendsOut, baseKnown, keepingMine, onTheirWay, keptHere, uploadsGone]) kept.clear();
   tooLongThreads.clear();
   refusedThreads.clear();
   lookedForKept.clear();
@@ -273,6 +273,9 @@ function landInReplyDraft(threadId: string, upload: Promise<InboxUpload | null>,
   return (async () => {
     const done = await upload.catch(() => null);
     if (!done) return;
+    // A Send on its way clears the draft it carries, this file with it: joined after it, unless it went with the Send.
+    for (let sends = sendsOut.get(threadId); sends?.size; sends = sendsOut.get(threadId)) await Promise.all(sends);
+    if (uploadsGone.has(done.upload_id)) return;
     for (let attempt = 0; attempt < 4; attempt += 1) {
       if (discardsOf(threadId) !== discarded) return;
       const latest = await store.read(threadId).catch(() => undefined);
@@ -304,7 +307,11 @@ function landInReplyDraft(threadId: string, upload: Promise<InboxUpload | null>,
 /** Per thread: the Sends on their way. A draft read meanwhile may hold words the Send is carrying. */
 const sendsOut = new Map<string, Set<Promise<void>>>();
 
-/** A Send of this thread starts: words landing in its draft wait for it. Returns what ends the wait. */
+/** The uploads that went with a Send of this page: never put in a draft again (each file attached gets its own id). */
+const uploadsGone = new Set<string>();
+const uploadsWent = (ids: readonly string[]) => ids.forEach((id) => uploadsGone.add(id));
+
+/** A Send of this thread starts: words and files landing in its draft wait for it. Returns what ends the wait. */
 function replySendStarts(threadId: string): () => void {
   const sends = sendsOut.get(threadId) ?? new Set<Promise<void>>();
   sendsOut.set(threadId, sends);
@@ -1473,14 +1480,14 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
   return { ...state, restoreOffer, save, flush, discard, sent, waiting, unsavedNow, claim, release, reload, keepMine, takeTheirs, expectOwnClear, boxTook, heldOf, withMyChanges, settle, aim, quote };
 }
 
-return { useReplyDraft, replyDraftSaveEndedAt, takeHeldVoiceWords, replyDraftUnsaved, resetReplyDraftPageForTests, landInReplyDraft, replySendStarts, replyDraftDiscarded, landWordsInReplyDraft, onReplyDraftUnsavedChange };
+return { useReplyDraft, replyDraftSaveEndedAt, takeHeldVoiceWords, replyDraftUnsaved, resetReplyDraftPageForTests, landInReplyDraft, uploadsWent, uploadsGone: uploadsGone as ReadonlySet<string>, replySendStarts, replyDraftDiscarded, landWordsInReplyDraft, onReplyDraftUnsavedChange };
 }
 
 export type ReplyDraftPage = ReturnType<typeof createReplyDraftPage>;
 
 /** The Inbox's page: every thread pane and floater of the window, and its restart guard (unsent.ts). */
 export const inboxReplyDraftPage: ReplyDraftPage = createReplyDraftPage();
-export const { useReplyDraft, replyDraftSaveEndedAt, takeHeldVoiceWords, replyDraftUnsaved, resetReplyDraftPageForTests, landInReplyDraft, replySendStarts, replyDraftDiscarded, landWordsInReplyDraft, onReplyDraftUnsavedChange } = inboxReplyDraftPage;
+export const { useReplyDraft, replyDraftSaveEndedAt, takeHeldVoiceWords, replyDraftUnsaved, resetReplyDraftPageForTests, landInReplyDraft, uploadsWent, uploadsGone, replySendStarts, replyDraftDiscarded, landWordsInReplyDraft, onReplyDraftUnsavedChange } = inboxReplyDraftPage;
 
 /** The thread's draft in the store (null: none), or undefined when it could not be read. */
 async function readStoredDraft(store: ReplyDraftStore, threadId: string): Promise<InboxReplyDraft | null | undefined> {

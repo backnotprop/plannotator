@@ -96,6 +96,88 @@ const peek = (id: string) => document.querySelector(`[data-co-peek="${id}"]`);
 const li = (id: string) => document.querySelector(`[data-co-row="${id}"]`)!.closest('li')!;
 const settle = () => act(async () => new Promise<void>((r) => setTimeout(r, 0)));
 
+test.skipIf(!hasDom)('local and linked step events update only the named worker, including an open peek at the same count', async () => {
+  const { CoordinatorTabs } = await import('./CoordinatorTabs');
+  const { createStepsBus } = await import('../steps/useThreadSteps');
+  const { dispatchInboxFrame } = await import('../eventFrames');
+  const { rememberMachine, resetMachineRoutes, setSelfMachine } = await import('../inboxUrl');
+  const here = 'ibx_01K0000000000000000000000S';
+  const there = 'ibx_01K0000000000000000000000N';
+  const stepsBus = createStepsBus();
+  const host = { stepsBus } as import('../thread/slotHost').ThreadSlotHost;
+  const c = coordinator();
+  const reads: string[] = [];
+  let next = 'Check pagination';
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    reads.push(String(input));
+    if (!String(input).endsWith('/steps')) return Response.json({ cursor: 1, thread: { thread_id: PAGE.id, messages: [] } });
+    return Response.json({ on: true, steps: [{ ...STEPS[0], steps: [
+      { step: 'Layout', status: 'done' }, { step: next, status: 'doing' }, { step: 'Removed', status: 'dropped' },
+    ] }] });
+  }) as typeof fetch;
+  try {
+    setSelfMachine(here, [{ id: here, self: true, name: 'Studio' }, { id: there, name: 'Laptop', marks: ['linked-reads'], state: 'online' }]);
+    rememberMachine([LEDGER.id], there);
+    await render(<CoordinatorTabs coordinator={c} thread={{ thread_id: c.thread_id, messages: [] } as unknown as import('@plannotator/core/inbox-types').InboxThread}
+      host={host} phone={false} compact={false} visible lines={linesOf(LINES)} target={null} show={() => {}}
+      onBack={() => {}} onCompact={() => {}} onWorkerFocus={() => {}} workerFocus={false} openOutside={() => {}} />);
+    await act(async () => {
+      stepsBus.emit('presence');
+      stepsBus.emit('msg_elsewhere');
+      stepsBus.emit(PAGE.id);
+    });
+    await settle();
+    expect(rowButton(PAGE.id)!.textContent).toContain('1/2');
+    expect(rowButton(LEDGER.id)!.textContent).toContain('4/5');
+    expect(reads).toEqual(['/api/inbox/threads/msg_page/steps']);
+    const record = { seq: 7, kind: 'steps', id: 'stp_1', thread_id: LEDGER.id };
+    await act(async () => dispatchInboxFrame({ name: 'machine', id: null, data: JSON.stringify({ machine: there, seq: 7, live: true, record }) },
+      { onRecord: () => {}, onStatus: () => {}, onSteps: stepsBus.emit }));
+    await settle();
+    expect(rowButton(LEDGER.id)!.textContent).toContain('1/2');
+    expect(reads.slice(1)).toEqual([`/api/inbox/m/${there}/threads/msg_ledger/steps`]);
+    await act(async () => rowButton(PAGE.id)!.click());
+    await settle();
+    expect(peek(PAGE.id)!.textContent).toContain(next);
+    next = 'Verify the build';
+    reads.length = 0;
+    await act(async () => stepsBus.emit(PAGE.id));
+    await settle();
+    expect(peek(PAGE.id)!.textContent).toContain(next);
+    expect(reads).toEqual(['/api/inbox/threads/msg_page/steps']);
+  } finally {
+    resetMachineRoutes();
+  }
+});
+
+test.skipIf(!hasDom)('a hidden panel catches up once and a late reply cannot resurrect a cleared checklist', async () => {
+  const { CoordinatorTabs } = await import('./CoordinatorTabs');
+  const { createStepsBus } = await import('../steps/useThreadSteps');
+  const stepsBus = createStepsBus();
+  const host = { stepsBus } as import('../thread/slotHost').ThreadSlotHost;
+  const c = coordinator();
+  const dock = (visible: boolean) => <CoordinatorTabs coordinator={c} thread={{ thread_id: c.thread_id, messages: [] } as unknown as import('@plannotator/core/inbox-types').InboxThread}
+    host={host} phone compact visible={visible} lines={linesOf(LINES)} target={null} show={() => {}}
+    onBack={() => {}} onCompact={() => {}} onWorkerFocus={() => {}} workerFocus={false} openOutside={() => {}} />;
+  const replies: ((answer: Response) => void)[] = [];
+  globalThis.fetch = Object.assign(() => new Promise<Response>((resolve) => replies.push(resolve)), { preconnect: realFetch.preconnect });
+  await render(dock(false));
+  await act(async () => {
+    stepsBus.emit('*');
+    stepsBus.emit(PAGE.id);
+    stepsBus.emit(PAGE.id);
+  });
+  expect(replies).toHaveLength(0);
+  await rerender(dock(true));
+  expect(replies).toHaveLength(1);
+  await act(async () => stepsBus.emit(PAGE.id));
+  expect(replies).toHaveLength(2);
+  await act(async () => replies[1]!(Response.json({ on: true, steps: [] })));
+  await act(async () => replies[0]!(Response.json({ on: true, steps: STEPS })));
+  await settle();
+  expect(rowButton(PAGE.id)!.querySelector('.ib-co-steps')!.textContent).toBe('');
+});
+
 test.skipIf(!hasDom)('one row opens at a time and Escape inside restores focus to that row', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   watch();

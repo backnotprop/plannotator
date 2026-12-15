@@ -15,7 +15,9 @@ import type { InboxCoordinator, InboxCoordinatorThread } from '../../shared/inbo
 import { panelGroups } from './useCoordinatorLines';
 import { coordinatorPlaceOf } from '../../shared/inbox/coordinator-groups';
 import type { GridThreadIn } from '../../shared/inbox/grid';
+import { ASK_DETAILS_READ_KEYS } from '../../shared/inbox/coordinator-asks';
 import { expectFocusOn } from '../../../tests/helpers/focus';
+import { hover, openTooltips, settle, tooltipOf, unhover } from '../testing/tooltip';
 import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
 
 const hasDom = typeof document !== 'undefined';
@@ -108,7 +110,6 @@ test.skipIf(!hasDom)('Asks follows worker groups and keeps completed links and s
   // Each reads as a worker row (the person, 2026-12-14): its name on one line, the full name on hover, and no state word
   // on screen (the icon says it; a screen reader still hears it).
   expect(rows().map((r) => r.querySelector('.ib-co-askrow-name')!.textContent)).toEqual(['Verify', 'Test', 'Hold']);
-  expect(rows().map((r) => r.title)).toEqual(['Verify', 'Test', 'Hold']);
   expect(rows().map((r) => [...r.children].filter((c) => !c.classList.contains('ib-sr')).map((c) => c.textContent).join(''))).toEqual(['Verify', 'Test', 'Hold']);
   expect(rows().map((r) => r.querySelector('.ib-sr')!.textContent)).toEqual([', Complete', ', In progress', ', Open']);
   expect(panel.querySelector('.ib-co-ask-status, [data-co-ask] .ib-ic')).toBeNull();
@@ -147,7 +148,8 @@ test.skipIf(!hasDom)('asks and threads link both ways: a worker counts the asks 
   expect(['msg_one', 'msg_two', 'msg_idle'].map((id) => row(id).querySelector('.ib-co-askn')?.textContent ?? null)).toEqual(['2', '1', null]);
   // A screen reader hears which asks are on a worker, not only how many.
   expect(['msg_one', 'msg_two'].map((id) => row(id).querySelector('.ib-co-askn + .ib-sr')!.textContent)).toEqual([', Asks: Reply box on the phone, Add account works', ', Asks: Add account works']);
-  expect(ask('both').title).toBe('Add account works · Reply box, Threads panel');
+  expect(await tooltipOf(ask('both'))).toBe('Add account works · Reply box, Threads panel');
+  unhover(ask('both'));
   expect(ask('icon').querySelector('.ib-co-agent .ib-mk, .ib-co-agent svg')).toBeNull();
   // A worker under focus (the pointer does the same) lights its asks; the others step back.
   await act(async () => row('msg_one').focus());
@@ -165,6 +167,103 @@ test.skipIf(!hasDom)('asks and threads link both ways: a worker counts the asks 
   await act(async () => ask('flaky').focus());
   expect([lit(), side.hasAttribute('data-co-ask-links')]).toEqual([[], false]);
   await act(async () => ask('flaky').blur());
+});
+
+test.skipIf(!hasDom)("an ask's details show on hover and to a screen reader: read once, again when they change, and a read that failed again at the next look", async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const reads: string[] = [];
+  let details: Record<string, { text: string; at: string }> | null = null;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    reads.push(String(input));
+    return details ? Response.json({ serverSession: 's', details }) : Response.json({ error: 'That computer cannot be reached now.', code: 'machine_offline' }, { status: 503 });
+  }) as typeof fetch;
+  const ID = 'coo_01KBZ0000000000000000000DT';
+  const show = (at?: string) => <CoordinatorList coordinator={coordinator({ id: ID, managed: [], asks: [
+    { key: 'mac', name: 'Clean Mac install', state: 'open', message_id: 'msg_01KC00000000000000000000A2', ...(at ? { details_at: at } : {}) },
+    // None, or an older linked computer that does not say: its name alone, and nothing is asked.
+    { key: 'old', name: 'Older ask', state: 'open', message_id: 'msg_01KC00000000000000000000A1' },
+  ] })} lines={linesOf([])} onOpen={() => {}} onJumpToAsk={() => {}} />;
+  const ask = (key: string) => document.querySelector<HTMLButtonElement>(`[data-co-ask="${key}"]`)!;
+  const heard = (key: string) => document.getElementById(ask(key).getAttribute('aria-describedby') ?? '-')?.textContent ?? null;
+  await render(show(iso(5 * MIN)));
+  expect(await tooltipOf(ask('old'))).toBe('Older ask');
+  unhover(ask('old'));
+  await settle(200);
+  expect(reads).toEqual([]);
+
+  expect(await tooltipOf(ask('mac'))).toBe('Clean Mac install');
+  expect(heard('mac')).toBeNull();
+  unhover(ask('mac'));
+  await settle(200);
+  details = { mac: { text: 'Wants: a clean Mac.\nLeft: the dialog.', at: iso(5 * MIN) } };
+  hover(ask('mac'));
+  await settle();
+  expect(openTooltips()).toEqual(['Clean Mac installWants: a clean Mac.\nLeft: the dialog.']);
+  expect(heard('mac')).toBe('Wants: a clean Mac.\nLeft: the dialog.');
+  expect(reads).toEqual(Array(2).fill(`/api/inbox/coordinators/${ID}/asks?keys=mac`));
+  // The row itself says only what it said: no words of the details, no mark.
+  expect(ask('mac').textContent).toBe('Clean Mac install, Open');
+
+  unhover(ask('mac'));
+  await act(async () => ask('mac').focus());
+  expect(reads).toHaveLength(2);
+  details = { mac: { text: 'Left: nothing.', at: iso(MIN) } };
+  await rerender(show(iso(MIN)));
+  await act(async () => ask('old').focus());
+  await act(async () => ask('mac').focus());
+  await settle(50);
+  expect([reads.length, heard('mac')]).toEqual([3, 'Left: nothing.']);
+  // Cleared: none, at once.
+  await rerender(show());
+  expect(heard('mac')).toBeNull();
+});
+
+test.skipIf(!hasDom)("asks' details are read ahead for the rows near view, together, and a text that changed while its read was out is read again", async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const realObserver = globalThis.IntersectionObserver;
+  const observers: { root: Element | Document | null; near: (rows: Element[]) => void; rows: Set<Element> }[] = [];
+  globalThis.IntersectionObserver = class {
+    rows = new Set<Element>();
+    constructor(callback: (entries: { target: Element; isIntersecting: boolean }[]) => void, options?: IntersectionObserverInit) {
+      observers.push({ root: options?.root ?? null, rows: this.rows, near: (rows) => callback(rows.map((target) => ({ target, isIntersecting: true }))) });
+    }
+    observe(el: Element) { this.rows.add(el); }
+    unobserve(el: Element) { this.rows.delete(el); }
+    disconnect() { this.rows.clear(); }
+  } as unknown as typeof IntersectionObserver;
+  try {
+    const reads: { keys: string[]; answer: (at: string) => void }[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const keys = new URL(String(input), 'http://x').searchParams.get('keys')!.split(',');
+      return new Promise<Response>((done) => reads.push({ keys, answer: (at) => done(Response.json({ serverSession: 's', details: Object.fromEntries(keys.map((key) => [key, { text: `${key} at ${at}`, at }])) })) }));
+    }) as typeof fetch;
+    const asks = Array.from({ length: 60 }, (_, i) => ({ key: `a${i}`, name: `Ask ${i}`, state: 'open' as const, message_id: 'msg_01KC00000000000000000000A2', ...(i < 55 ? { details_at: 'T1' } : {}) }));
+    const show = (list = asks) => <CoordinatorList coordinator={coordinator({ id: 'coo_01KBZ0000000000000000000NR', managed: [], asks: list })} lines={linesOf([])} onOpen={() => {}} onJumpToAsk={() => {}} />;
+    await render(show());
+    const ask = (key: string) => document.querySelector<HTMLButtonElement>(`[data-co-ask="${key}"]`)!;
+    const heard = (key: string) => document.getElementById(ask(key).getAttribute('aria-describedby') ?? '-')?.textContent ?? null;
+    // One observer, on the panel that scrolls, and only the asks that have details.
+    expect(observers.map((o) => [o.root === document.querySelector('.ib-co-scroll'), o.rows.size])).toEqual([[true, 55]]);
+    expect(reads).toEqual([]);
+    await act(async () => observers[0]!.near([...observers[0]!.rows]));
+    await settle(20);
+    expect(reads.map((r) => r.keys.length)).toEqual([50, 5]);
+    expect(Math.max(...reads.map((r) => r.keys.length))).toBeLessThanOrEqual(ASK_DETAILS_READ_KEYS);
+    // a0 changes while its read is out: the older answer never stands for the newer text.
+    await rerender(show(asks.map((a) => (a.key === 'a0' ? { ...a, details_at: 'T2' } : a))));
+    await act(async () => observers[0]!.near([ask('a0')]));
+    await settle(20);
+    expect(reads[2]!.keys).toEqual(['a0']);
+    await act(async () => { reads[2]!.answer('T2'); reads[0]!.answer('T1'); reads[1]!.answer('T1'); });
+    await settle(20);
+    expect([heard('a0'), heard('a1'), heard('a54'), heard('a55')]).toEqual(['a0 at T2', 'a1 at T1', 'a54 at T1', null]);
+    // Read once: near view again asks for nothing.
+    await act(async () => observers[0]!.near([ask('a0'), ask('a1')]));
+    await settle(20);
+    expect(reads).toHaveLength(3);
+  } finally {
+    globalThis.IntersectionObserver = realObserver;
+  }
 });
 
 test.skipIf(!hasDom)('the list: groups in order with counts; a quiet second line only for needs you and stuck; project and time in the tooltip', async () => {

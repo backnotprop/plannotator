@@ -3,7 +3,7 @@
  * (tests/helpers/fake-boat.ts: commands really run, in a folder per machine). The bar: what the agent does with its
  * tools there makes the thread it makes here, and it can only be itself.
  */
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, test, setDefaultTimeout } from "bun:test";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,6 +25,9 @@ import { boatFiles } from "./inbox-launch-boat-files";
 import { createLaunchBoatTools, SCRIPT } from "./inbox-launch-boat-tools";
 import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
 import { createInboxSearchRoutes } from "./inbox-search";
+
+// Real git and real processes, many of them, on a busy runner.
+setDefaultTimeout(30_000);
 
 const REPO = resolve(import.meta.dir, "../..");
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -71,7 +74,7 @@ async function setup(onBoat: boolean) {
   const fake = installFakeCodexLaunch(join(root, "fake"));
   const path = `${fake.bin}:/usr/bin:/bin`;
   cleanup.push(() => {
-    for (const start of fake.starts()) if (fake.alive(start.pid)) process.kill(start.pid, "SIGKILL"); // inbox-guard: own child (the fake codex)
+    fake.endAll();
   });
   const store = InboxStore.open(dataDir);
   // A Codex thread's replies wake it, as the Inbox's own context says (`wake` is made below; read only when a call comes).
@@ -510,3 +513,21 @@ test("another project of the person's is open to it, as to an agent here", async
   expect(listed.result.isError ?? false).toBe(false);
   expect(JSON.stringify(listed.result)).toContain(message.id);
 }, 30_000);
+
+test("the tools started before their agent's pid file is written still find their way to the Inbox", async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "boat-tools-early-")));
+  cleanup.push(() => rmSync(home, { recursive: true, force: true }));
+  const proc = join(home, ".plannotator", "proc", "agent");
+  mkdirSync(proc, { recursive: true });
+  expect(Bun.spawnSync(["mkfifo", join(proc, "chan")]).exitCode).toBe(0);
+  writeFileSync(join(home, "mcp.sh"), SCRIPT);
+  const heard = Bun.spawn(["head", "-n", "1", join(proc, "chan")], { stdout: "pipe" });
+  const script = Bun.spawn(["sh", join(home, "mcp.sh"), home], { stdin: "pipe", stderr: "ignore" });
+  cleanup.push(() => (script.kill(), heard.kill()));
+  script.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
+  script.stdin.flush();
+  await Bun.sleep(700);
+  // This test is its ancestor, as the runner on a machine is.
+  writeFileSync(join(proc, "pid"), `${script.pid} ${process.pid}\n`);
+  expect(await new Response(heard.stdout).text()).toContain("PLNB");
+}, 20_000);

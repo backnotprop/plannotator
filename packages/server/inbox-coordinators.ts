@@ -1,7 +1,8 @@
 /**
  * The `coordinator` experimental switch's record (docs/agent-guides/inbox-coordinator.md), this computer only:
  *
- *   inbox/coordinators.json   { v: 1, coordinators: InboxCoordinator[] }
+ *   inbox/coordinators.json             { v: 1, coordinators: InboxCoordinator[] }
+ *   inbox/coordinator-ask-details.json  { v: 1, details: { <coordinator id>: { <ask key>: { text, at } } } }
  *
  * Not a store record kind: nothing of it streams to a linked computer. Read once, lazily; nothing is written until a
  * coordinator is made, so a switch that stays off leaves no file. Written whole to a temp file, then renamed, 0600. A
@@ -10,11 +11,14 @@
  * a refusal throws an `InboxError` with the rule's code. Every text is cleaned and capped as
  * packages/shared/inbox/coordinator-fields.ts says, on write and again on read; fields this build does not know are
  * kept as they are on every write.
+ *
+ * The asks' details are a file of their own: they may be long, the record is copied on every read and written on every
+ * look of the watch, and neither should carry them. An ask says only when its details last changed (`details_at`).
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { inboxLaunchedSession } from "@plannotator/core/inbox-run-line";
-import { ulid } from "@plannotator/core/inbox-types";
+import { ulid, type InboxAgent, type InboxListRow } from "@plannotator/core/inbox-types";
 import { COORDINATOR_EVENTS } from "@plannotator/shared/inbox/coordinator-types";
 import type {
   CoordinatorEvent,
@@ -22,6 +26,7 @@ import type {
   CoordinatorWoke,
   InboxCoordinator,
   InboxCoordinatorAsk,
+  InboxCoordinatorAskDetails,
   InboxCoordinatorActivity,
   InboxCoordinatorOpened,
   InboxCoordinatorOpenedWhat,
@@ -32,18 +37,26 @@ import type {
 } from "@plannotator/shared/inbox/coordinator-types";
 import { addRefusal, isLiveEntry, makeRefusal, type CoordinatorRefusal } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, COORDINATOR_ACTIVITY_KINDS, COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, passOf, settingsOf } from "@plannotator/shared/inbox/coordinator-fields";
-import { coordinatorAsksOf } from "@plannotator/shared/inbox/coordinator-asks";
+import { askDetailsText, coordinatorAsksOf } from "@plannotator/shared/inbox/coordinator-asks";
 import { isCoordinatorTot, type CoordinatorTot } from "@plannotator/shared/inbox/coordinator-tot";
 import { boundedCleared, clearedOf, clearedStillIn, withCleared } from "@plannotator/shared/inbox/coordinator-cleared";
+import { workerOnly, workerSessions } from "@plannotator/shared/inbox/coordinator-agent-scope";
 import { coordinatorToldStarted } from "@plannotator/shared/inbox/coordinator-watch";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 
 export const INBOX_COORDINATORS_FILE = "coordinators.json";
+export const INBOX_ASK_DETAILS_FILE = "coordinator-ask-details.json";
 
 export interface InboxCoordinatorStore {
   /** Every coordinator, ended ones too, oldest first. */
   list(): InboxCoordinator[];
+  /** A switch checks the chats after every record. It needs none of their worker history. */
+  switchChats(): (Pick<InboxCoordinator, "id" | "thread_id" | "created_at" | "ended_at"> & { switchedId?: string })[];
+  /** Chat and unreleased worker ids, including done threads shown in history. */
+  agentThreads(): ReadonlySet<string>;
+  /** The same threads apart: the live chats, the chats whose first launch is still their agent, and the threads held. */
+  panelThreads(): { chats: ReadonlySet<string>; launches: ReadonlySet<string>; held: ReadonlySet<string> };
   workerSessions(store: Pick<InboxStore, "message" | "threadOwner">): ReadonlySet<string>;
   get(id: string): InboxCoordinator | null;
   /** A new coordinator for chat `thread_id`. Refused: `already_coordinator`, `thread_held`. */
@@ -76,8 +89,10 @@ export interface InboxCoordinatorStore {
   /** A held thread's status line; null clears it. Null answer: it does not hold the thread (live or done). Cut at its cap. */
   setQuiet(id: string, threadId: string, quiet: boolean, now?: Date): InboxCoordinatorThread | null;
   setStatusLine(id: string, threadId: string, text: string | null, now?: Date): InboxCoordinatorThread | null;
-  /** Record a request or update its state and short name, preserving its position and source. */
-  setAsk(id: string, ask: InboxCoordinatorAsk): InboxCoordinatorAsk;
+  /** Record a request or update its state and short name, preserving its position and source. `details`: replaces them; null or blank clears them; absent, they stay. */
+  setAsk(id: string, ask: InboxCoordinatorAsk, details?: string | null, now?: Date): InboxCoordinatorAsk;
+  /** The details of these asks, whole, by key; one with none is left out. */
+  askDetails(id: string, keys: readonly string[]): Record<string, InboxCoordinatorAskDetails>;
   /** `ask <key> --remove`: takes the ask off its list; the one removed, or null when it has no ask by that key. */
   removeAsk(id: string, key: string): InboxCoordinatorAsk | null;
   /** The summary; null clears it. Cut at its caps. */
@@ -313,41 +328,100 @@ const refused = (refusal: CoordinatorRefusal): never => {
   throw new InboxError(code, message, details);
 };
 
+/** Each coordinator's asks' details by key, from the file; what is not one is passed over. */
+function detailsOf(value: unknown): Map<string, Map<string, InboxCoordinatorAskDetails>> {
+  const out = new Map<string, Map<string, InboxCoordinatorAskDetails>>();
+  for (const [id, asks] of Object.entries(value as Record<string, unknown>)) {
+    if (!asks || typeof asks !== "object") continue;
+    const kept = new Map<string, InboxCoordinatorAskDetails>();
+    for (const [key, entry] of Object.entries(asks)) {
+      const details = stampedOf(entry, askDetailsText);
+      if (details) kept.set(key, details);
+    }
+    if (kept.size) out.set(id, kept);
+  }
+  return out;
+}
+
 export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore {
   const dir = inboxDir(dataDir);
   const file = join(dir, INBOX_COORDINATORS_FILE);
+  const detailsFile = join(dir, INBOX_ASK_DETAILS_FILE);
   let held: InboxCoordinator[] | null = null;
+  let heldDetails: ReturnType<typeof detailsOf> | null = null;
   const listeners = new Set<() => void>();
 
-  const load = (): InboxCoordinator[] => {
-    if (held) return held;
-    held = [];
-    if (!existsSync(file)) return held;
+  /** What `path` holds as `of` reads it; `none` when there is no file, or one that cannot be read (moved aside). */
+  const readFile = <T>(path: string, of: (parsed: { v?: unknown; coordinators?: unknown; details?: unknown }) => T, none: T): T => {
+    if (!existsSync(path)) return none;
     try {
-      const parsed = JSON.parse(readFileSync(file, "utf8")) as { v?: unknown; coordinators?: unknown };
-      if (parsed?.v !== 1 || !Array.isArray(parsed.coordinators)) throw new Error("not a coordinators file");
-      held = parsed.coordinators.map(coordinatorOf).filter((c): c is InboxCoordinator => c !== null);
+      const parsed = JSON.parse(readFileSync(path, "utf8"));
+      if (parsed?.v !== 1) throw new Error("not this build's file");
+      return of(parsed);
     } catch {
       try {
-        renameSync(file, `${file}.unreadable-${Date.now()}`);
+        renameSync(path, `${path}.unreadable-${Date.now()}`);
       } catch {
         // Left where it is; the next write replaces it only by a rename of a whole file.
       }
-      held = [];
+      return none;
     }
-    return held;
   };
-
-  const save = () => {
+  const writeFile = (path: string, value: unknown) => {
     try {
       mkdirSync(dir, { recursive: true });
-      const temp = `${file}.${process.pid}.${ulid()}.tmp`;
-      writeFileSync(temp, `${JSON.stringify({ v: 1, coordinators: load() })}\n`, { mode: 0o600 });
+      const temp = `${path}.${process.pid}.${ulid()}.tmp`;
+      writeFileSync(temp, `${JSON.stringify(value)}\n`, { mode: 0o600 });
       chmodSync(temp, 0o600);
-      renameSync(temp, file);
+      renameSync(temp, path);
     } catch {
       // A read-only folder: the change stays in memory.
     }
+  };
+
+  const load = (): InboxCoordinator[] =>
+    (held ??= readFile(
+      file,
+      (parsed) => {
+        if (!Array.isArray(parsed.coordinators)) throw new Error("not a coordinators file");
+        return parsed.coordinators.map(coordinatorOf).filter((c): c is InboxCoordinator => c !== null);
+      },
+      [],
+    ));
+  const loadDetails = () =>
+    (heldDetails ??= readFile(
+      detailsFile,
+      (parsed) => {
+        if (!parsed.details || typeof parsed.details !== "object") throw new Error("not a details file");
+        return detailsOf(parsed.details);
+      },
+      new Map(),
+    ));
+
+  /** Keeps `text` as the ask's details (null: none); whether that changed anything. Told to no one: the caller does. */
+  const keepDetails = (id: string, key: string, text: string | null, now: Date): boolean => {
+    const all = loadDetails();
+    const was = all.get(id)?.get(key);
+    if ((was?.text ?? null) === text) return false;
+    const mine = all.get(id) ?? new Map<string, InboxCoordinatorAskDetails>();
+    // A window keeps the text it read by this time: a change always moves it, a clock set back included.
+    if (text) mine.set(key, { text, at: new Date(Math.max(now.getTime(), was ? Date.parse(was.at) + 1 || 0 : 0)).toISOString() });
+    else mine.delete(key);
+    if (mine.size) all.set(id, mine);
+    else all.delete(id);
+    writeFile(detailsFile, { v: 1, details: Object.fromEntries([...all].map(([c, asks]) => [c, Object.fromEntries(asks)])) });
+    return true;
+  };
+
+  let agentThreads: Set<string> | undefined;
+  let panelThreads: ReturnType<InboxCoordinatorStore["panelThreads"]> | undefined;
+  const save = () => {
+    agentThreads = undefined;
+    panelThreads = undefined;
+    writeFile(file, { v: 1, coordinators: load() });
+    tell();
+  };
+  const tell = () => {
     for (const listener of listeners) {
       try {
         listener();
@@ -357,7 +431,15 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
     }
   };
 
-  const copy = (c: InboxCoordinator): InboxCoordinator => structuredClone(c);
+  /** An ask as every read gives it: whether it has details, never their text. */
+  const askOf = (id: string, ask: InboxCoordinatorAsk): InboxCoordinatorAsk => {
+    const at = loadDetails().get(id)?.get(ask.key)?.at;
+    return { ...ask, ...(ask.threads ? { threads: [...ask.threads] } : {}), ...(at ? { details_at: at } : {}) };
+  };
+  const copy = (c: InboxCoordinator): InboxCoordinator => {
+    const { asks, ...rest } = c;
+    return { ...structuredClone(rest), ...(asks ? { asks: asks.map((ask) => askOf(c.id, ask)) } : {}) };
+  };
   const find = (id: string) => load().find((c) => c.id === id) ?? null;
   /** Coordinator `id`, not ended: else the rule's refusal. */
   const live = (id: string): InboxCoordinator => {
@@ -392,6 +474,19 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
 
   return {
     list: () => load().map(copy),
+    switchChats: () => load().map(({ id, thread_id, created_at, ended_at, switched }) => ({ id, thread_id, created_at, ended_at, switchedId: switched?.message_id })),
+    agentThreads() {
+      return agentThreads ??= new Set(load().flatMap(c => c.ended_at ? [] : [c.thread_id, ...c.managed.filter(m => !m.released_at).map(m => m.thread_id)]));
+    },
+    panelThreads() {
+      if (panelThreads) return panelThreads;
+      const live = load().filter((c) => !c.ended_at);
+      return (panelThreads = {
+        chats: new Set(live.map((c) => c.thread_id)),
+        launches: new Set(live.filter((c) => !c.switched).map((c) => c.thread_id)),
+        held: new Set(live.flatMap((c) => c.managed.filter((m) => !m.released_at).map((m) => m.thread_id))),
+      });
+    },
     workerSessions(store) {
       const workers = new Set<string>();
       const chats = load();
@@ -514,26 +609,36 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       save();
       return structuredClone(entry);
     },
-    setAsk(id, ask) {
+    setAsk(id, { details_at: _read, ...ask }, details, now = new Date()) {
       const c = live(id);
       const asks = c.asks ??= [];
       const current = asks.find((item) => item.key === ask.key);
       if (current) {
         if (current.message_id !== ask.message_id) throw new InboxError("validation_error", "This key already points to another message. Use a different key.");
         const threads = ask.threads ?? current.threads ?? [];
-        if (current.name === ask.name && current.state === ask.state && threads.join() === (current.threads ?? []).join()) return { ...current };
+        const told = details !== undefined && keepDetails(id, ask.key, askDetailsText(details), now);
+        if (current.name === ask.name && current.state === ask.state && threads.join() === (current.threads ?? []).join()) {
+          if (told) tell();
+          return askOf(id, current);
+        }
         current.name = ask.name;
         current.state = ask.state;
         if (threads.length) current.threads = [...threads];
         else delete current.threads;
         save();
-        return { ...current };
+        return askOf(id, current);
       }
       const { threads, ...rest } = ask;
       const added = { ...rest, ...(threads?.length ? { threads: [...threads] } : {}) };
       asks.push(added);
+      // None given: what an ask once removed under this key left behind is not this one's.
+      keepDetails(id, ask.key, askDetailsText(details), now);
       save();
-      return { ...added };
+      return askOf(id, added);
+    },
+    askDetails(id, keys) {
+      const mine = loadDetails().get(id);
+      return Object.fromEntries(keys.flatMap((key) => (mine?.has(key) ? [[key, { ...mine.get(key)! }]] : [])));
     },
     removeAsk(id, key) {
       const c = live(id);
@@ -541,6 +646,7 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       if (at < 0) return null;
       const [removed] = c.asks!.splice(at, 1);
       if (!c.asks!.length) delete c.asks;
+      keepDetails(id, key, null, new Date());
       save();
       return { ...removed! };
     },
@@ -700,5 +806,61 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       save();
       return gone;
     },
+  };
+}
+
+/** A list read needs the current owners, even after a handoff or a store reload.
+ * Ownership without a live-session predicate depends only on the thread's messages. */
+export function coordinatorOwners(coordinators: Pick<InboxCoordinatorStore, "agentThreads">, store: Pick<InboxStore, "threadVersion" | "threadOwner">) {
+  const owners = new Map<string, { version: string; session?: string }>();
+  let previous: ReadonlySet<string> | undefined;
+  return () => {
+    const threads = coordinators.agentThreads();
+    if (threads !== previous) {
+      for (const id of owners.keys()) if (!threads.has(id)) owners.delete(id);
+      previous = threads;
+    }
+    const sessions = new Set<string>();
+    for (const id of threads) {
+      const version = store.threadVersion(id);
+      let held = owners.get(id);
+      if (held?.version !== version) {
+        held = { version, session: store.threadOwner(id)?.session };
+        owners.set(id, held);
+      }
+      if (held.session) sessions.add(held.session);
+    }
+    return { sessions, threads, sessionOf: (id: string) => owners.get(id)?.session };
+  };
+}
+
+/** The incoming launch is still a separate agent until it accepts the handover.
+ * Starting or cancelling it changes the chat log without changing the coordinator record. */
+export function pendingCoordinatorLaunch(store: Pick<InboxStore, "coordinatorSwitchWaiting">, threadId: string) {
+  const note = store.coordinatorSwitchWaiting(threadId);
+  return note?.launch && !note.launch.deleted_at ? { note, launch: note.launch } : null;
+}
+
+/**
+ * Which agents a coordinator's panel draws, apart from the sidebar's budget. Two decisions: `keep` (the panel draws it)
+ * stands on who owns the chats and the held threads, which is kept between reads; `apart` (it takes no sidebar slot)
+ * also on every other thread the agent has, so it is worked out from this read's rows. Owning an ordinary thread still
+ * wins for a worker. Undefined: no coordinator is live.
+ */
+export function coordinatorPanel(coordinators: Pick<InboxCoordinatorStore, "agentThreads" | "panelThreads">, store: Pick<InboxStore, "threadVersion" | "threadOwner" | "coordinatorSwitchWaiting">) {
+  const heldOwners = coordinatorOwners(coordinators, store);
+  return (rows: readonly InboxListRow[], self: string | null) => {
+    const { chats, launches, held } = coordinators.panelThreads();
+    if (!chats.size) return;
+    const { sessions, threads, sessionOf } = heldOwners();
+    const owners = new Set([...chats].flatMap((id) => sessionOf(id) ?? []));
+    const index = workerSessions(rows, held, self);
+    const chat = (agent: InboxAgent) =>
+      owners.has(agent.session) || agent.continues?.some((s) => owners.has(s)) === true ||
+      (!!agent.launch && launches.has(agent.launch.thread_id) && !pendingCoordinatorLaunch(store, agent.launch.thread_id));
+    return {
+      keep: (agent: InboxAgent) => sessions.has(agent.session) || agent.continues?.some((s) => sessions.has(s)) === true || (!!agent.launch && threads.has(agent.launch.thread_id)),
+      apart: (agent: InboxAgent, listed: ReadonlySet<string>) => chat(agent) || workerOnly(agent, self, index, listed),
+    };
   };
 }

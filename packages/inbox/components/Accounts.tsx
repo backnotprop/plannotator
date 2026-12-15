@@ -691,26 +691,36 @@ export function AccountsSection({ machine, claude }: { claude: boolean; /** This
     ...(claude && view?.state !== 'off' ? [{ key: SELF, name: machine ?? THIS_MACHINE, read: view }] : []),
     ...linked.filter(({ read: answer }) => (claude ? answer?.state !== 'off' : answer?.state === 'accounts')).map(({ id, name, read: answer }) => ({ key: id, name, read: answer })),
   ];
+  // Up while this computer's first read is out, so a list that lands under it moves nothing.
+  const listed = machines.some(({ key, read: answer }) => (answer === null ? key === SELF : answer.state === 'accounts' && answer.accounts.length > 0));
   return (
-    <div className="ib-accts" data-settings-accounts={view?.state ?? 'reading'}>
-      {machines.map((each, index) => (
-        <section className="ib-acct-m" key={each.key} aria-labelledby={`ib-acct-m-${index}`} data-accounts-machine={each.name} data-machine-key={each.key}>
-          <h2 className="ib-acct-mh" id={`ib-acct-m-${index}`}>
-            <Icon name="system" size={15} />
-            {each.name}
-          </h2>
-          <ToolList
-            tool={CLAUDE_CODE}
-            machine={each}
-            machines={machines}
-            self={each.key === SELF ? { reading, refreshFailed } : null}
-            phone={phone}
-            confirming={confirming}
-            onConfirm={setConfirming}
-          />
-        </section>
-      ))}
-    </div>
+    <>
+      {listed && (
+        <p className="ib-accts-usage" data-settings-usage-link="">
+          Each account’s usage is on the <a href="#accounts">Usage page</a>
+          {claude ? ', where you can also add accounts' : ''}.
+        </p>
+      )}
+      <div className="ib-accts" data-settings-accounts={view?.state ?? 'reading'}>
+        {machines.map((each, index) => (
+          <section className="ib-acct-m" key={each.key} aria-labelledby={`ib-acct-m-${index}`} data-accounts-machine={each.name} data-machine-key={each.key}>
+            <h2 className="ib-acct-mh" id={`ib-acct-m-${index}`}>
+              <Icon name="system" size={15} />
+              {each.name}
+            </h2>
+            <ToolList
+              tool={CLAUDE_CODE}
+              machine={each}
+              machines={machines}
+              self={each.key === SELF ? { reading, refreshFailed } : null}
+              phone={phone}
+              confirming={confirming}
+              onConfirm={setConfirming}
+            />
+          </section>
+        ))}
+      </div>
+    </>
   );
 }
 

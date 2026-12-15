@@ -21,7 +21,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { InboxLaunchRecord, InboxMessageWire, InboxRun } from "@plannotator/core/inbox-types";
+import { INBOX_AGENTS_LISTED_MAX, type InboxAgentsGroup, type InboxLaunchRecord, type InboxMessageWire, type InboxRun } from "@plannotator/core/inbox-types";
 import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, inboxWakeText } from "@plannotator/shared/inbox/connection";
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
@@ -241,6 +241,25 @@ describe("to an agent already running", () => {
 
 describe("to a new agent", () => {
   const start = { launch: { agent: FAKE } };
+
+  test("above the sidebar cap a starting replacement stays listed until it takes the coordinator chat", async () => {
+    const w = await world();
+    const { chat } = await withLaunchedCoordinator(w);
+    for (let i = 0; i < INBOX_AGENTS_LISTED_MAX; i++) await w.poll(`ses-personal-${i}`);
+    const pending = (await w.switchTo(start)).coordinator!.switching!;
+    await until(() => w.store.message(pending.message_id)!.launch!.session_ref === "f2", "f2 to start");
+    const sidebar = async () => {
+      const res = await fetch(`http://127.0.0.1:${w.port()}/api/inbox/threads?machines=1`);
+      const { agents } = (await res.json()) as { agents: InboxAgentsGroup[] };
+      return agents[0]!.agents.map((a) => a.id);
+    };
+    expect((await w.record()).switching?.message_id).toBe(pending.message_id);
+    expect(w.store.threadOwner(chat)?.session).toBe("session-f1");
+    expect(await sidebar()).toContain(pending.launch_id);
+    await connect(w, pending.message_id, "f2");
+    expect(w.store.threadOwner(chat)?.session).toBe("session-f2");
+    expect(await sidebar()).not.toContain(pending.launch_id);
+  });
 
   test("it takes the chat as it takes the note, not before; the run line and Restart then follow it, and nothing starts the former agent again", async () => {
     const w = await world();
