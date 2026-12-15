@@ -14,6 +14,7 @@ import { QueryClient } from '@tanstack/react-query';
 import type { InboxRunStep, InboxRunSteps } from '@plannotator/core/inbox-run-steps';
 import type { InboxRun } from '@plannotator/core/inbox-types';
 import type { MachineView } from './api';
+import { expectFocusNotOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { RunLine, RunLineAfter } = (hasDom ? await import('./components/RunLine') : {}) as typeof import('./components/RunLine');
@@ -164,7 +165,7 @@ test.skipIf(!hasDom)('when the reel scrolls out of view the list closes without 
   await scrollTo(-30);
   expect(reel.getAttribute('aria-expanded')).toBe('false');
   expect(pop()).toBeNull();
-  expect(document.activeElement).not.toBe(reel);
+  expectFocusNotOn(reel);
   await press(reel);
   expect(pop()).not.toBeNull();
 });
