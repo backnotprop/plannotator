@@ -405,7 +405,7 @@ test('the journey: To rows, the To sentence, the folder menu; Send writes the th
   await expect(p.locator('[data-run="starting"]')).toBeVisible();
 
   // 06: the session takes the turn. The first minute counts seconds beside the action.
-  await expect(p.locator('[data-work-strip] .ib-work-meta')).toHaveText(/^\d+ s(?: · .+)?$/, { timeout: 20_000 });
+  await expect(p.locator('[data-work-strip] .ib-work-meta')).toHaveText(/^\d+ s$/, { timeout: 20_000 });
   await expect(p.locator('[data-work-strip] [data-run-stop]')).toBeVisible();
   await expect(page.locator(`[data-thread-id="${threadId}"] [data-count-words="Working"]`)).toBeVisible();
   await shot(page, '06-working');

@@ -320,7 +320,8 @@ test('agents write three threads in two projects; the rows land in the six secti
   // The thread's name is the row's title (approval "list-rows-mail-icons").
   await expect(namedRow.locator('.ib-title')).toHaveText('refund-webhooks');
   await expect(page.locator('.ib-band')).toHaveText([/^Stopped on you\s*1$/, /^Holding up work\s*1$/, /^Waiting on you\s*1$/]);
-  await expect(side(page).getByRole('button', { name: /^Inbox/ })).toContainText('3');
+  // The sidebar counts decisions. The stopped thread has two, the other threads one each.
+  await expect(side(page).getByRole('button', { name: 'Open 4 decisions', exact: true })).toHaveText('4');
   await expect(side(page).getByRole('button', { name: /^billing-svc(?: \d+)?$/ })).toContainText('2');
   await expect(side(page).getByRole('button', { name: /^docs-site(?: \d+)?$/ })).toContainText('1');
   await shot('1.1-list');

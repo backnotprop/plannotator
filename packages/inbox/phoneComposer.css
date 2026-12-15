@@ -172,10 +172,7 @@
   /* No flat strip and no hairline under the thread: the foot keeps the pane's ground (the card colour, which is
      also the page canvas iOS paints under the visual viewport: inbox.css) with no line or shadow of its own, and the
      box floats on it, 8 px from the edges and from the keyboard (or the home bar). */
-  /* A coordinator's closed row keeps the same inset so the right-hand action stays put. */
-  .pn-inbox .ib-pane[data-co-chat] > .ib-pfoot:has(> .ib-footrow),
   .pn-inbox .ib-pane .ib-pfoot:has(.ib-rbox:not([hidden])) { padding: 0 8px calc(8px + env(safe-area-inset-bottom, 0px)); border-top-color: transparent; box-shadow: none; }
-  :root[data-ib-keyboard] .pn-inbox .ib-pane[data-co-chat] > .ib-pfoot:has(> .ib-footrow),
   :root[data-ib-keyboard] .pn-inbox .ib-pane .ib-pfoot:has(.ib-rbox:not([hidden])) { padding-bottom: 8px; }
   :root .pn-inbox .ib-pane .ib-pfoot .ib-rbox { margin: 0; border-radius: 28px; }
   :root[data-ib-keyboard-pin] .pn-inbox .ib-pane .ib-pfoot .ib-rbox > .ib-rrow { border-radius: 0 0 27px 27px; }
