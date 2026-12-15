@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { RegionBoundary } from '@plannotator/ui/components/RegionBoundary';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
@@ -7,12 +7,12 @@ import { titleOf } from '../components/rowParts';
 import { Arrows12, ArrowsContract12, Pierre } from '@plannotator/ui/components/space/pierre';
 import { SpaceFileIcon, SpaceTabs, spaceTabPanelProps, type SpaceTab } from '@plannotator/ui/components/space';
 import { CoordinatorList } from './CoordinatorList';
-import { coordinatorFaceOf } from './CoordinatorPeek';
 import { CoordinatorWorker, WorkerHistory } from './CoordinatorWorker';
 import { heldEntries, type CoordinatorLines } from './useCoordinatorLines';
 import type { ChatFileTabs, WorkerTarget } from './CoordinatorScreen';
 import { fileKindOf, type CoordinatorFileTab } from './coordinatorFiles';
 import { COORDINATOR_SPLIT } from './coordinatorRoom';
+import { CoordinatorDockEdge } from './CoordinatorDockEdge';
 
 const THREADS = 'threads';
 const FILE = 'file:';
@@ -44,7 +44,7 @@ interface DockProps extends TabsProps {
 
 /** The list stays mounted under worker tabs, including its open disclosure and scroll position.
  * The width that matters is what's left beside the sidebar, even when the dock itself is hidden. */
-export function CoordinatorTabs({ coordinator, thread, lines, host, target, show, compact, visible, obscured, phone,
+export function CoordinatorTabs({ coordinator, lines, host, target, show, compact, visible, obscured, phone,
   onCompact, onBack, onJumpToAsk, workerFocus, onWorkerFocus, openOutside, chatFile, wide = false, onWide }: DockProps) {
   const dock = useRef<HTMLDivElement>(null);
   const nav = useRef<HTMLElement>(null);
@@ -57,6 +57,9 @@ export function CoordinatorTabs({ coordinator, thread, lines, host, target, show
     setWorkerFiles(new Map(workerFiles).set(target.id, { file: target.file, name: target.fileName ?? 'File' }));
   }
   const viewing = visible && !obscured;
+  const dockId = `ib-co-dock-${useId()}`;
+  // Beside the chat only: full width (narrow, a phone, full screen) has nothing to resize, and an open file takes its own wider room.
+  const beside = !compact && !wide && !chatOpen && !fileOf;
   useLayoutEffect(() => {
     const parent = dock.current?.parentElement;
     if (!parent || typeof ResizeObserver === 'undefined') return;
@@ -162,8 +165,9 @@ export function CoordinatorTabs({ coordinator, thread, lines, host, target, show
   };
 
   return (
-    <div ref={dock} className="ib-co-dock" hidden={!visible} data-worker-active={viewing && (compact || workerFocus || chatOpen) || undefined} data-compact={compact || undefined}
+    <div ref={dock} id={dockId} className="ib-co-dock" hidden={!visible} data-worker-active={viewing && (compact || workerFocus || chatOpen) || undefined} data-compact={compact || undefined}
       data-co-file={chatOpen ? 'chat' : fileOf ? 'worker' : undefined} data-co-wide={wide || undefined}>
+      {beside && <CoordinatorDockEdge controls={dockId} />}
       <nav ref={nav} className="ib-co-tabs" aria-label="Coordinator threads">
         {(compact || wide) && <button type="button" className="ib-co-btn" onClick={compact ? onBack : () => {
           onWide?.();
@@ -177,7 +181,7 @@ export function CoordinatorTabs({ coordinator, thread, lines, host, target, show
           ) : undefined} />
       </nav>
       <div className="ib-co-panel" hidden={!!id || chatOpen} {...spaceTabPanelProps(prefix, THREADS)}>
-        <CoordinatorList coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk} face={coordinatorFaceOf(thread)} onOpen={(key) => show({ id: key })}
+        <CoordinatorList coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk} onOpen={(key) => show({ id: key })}
           history={(line) => <WorkerHistory line={line} open={show} decide={host?.decideQuestion} visible={viewing && !id} />} />
       </div>
       {tabs.map((key) => {

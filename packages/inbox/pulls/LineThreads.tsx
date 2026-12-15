@@ -12,6 +12,7 @@
  */
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { InboxPull, InboxPullDetailComment, InboxPullThread } from '@plannotator/core/inbox-types';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import { relativeTime, relativeWords } from '../relativeTime';
@@ -131,8 +132,8 @@ const WHERE_WORDS: Record<PlacedThread['where'], string | null> = {
   elsewhere: 'On a line this diff does not show',
 };
 
-/** A folded thread's one line: who started it, their first words, how many, and why it is folded. */
-function FoldedWords({ thread, layer }: { thread: InboxPullThread; layer: InboxPull }) {
+/** A folded thread's one line: who started it, their first words, how many, and why it is folded. `chev`: after the count. */
+function FoldedWords({ thread, layer, chev }: { thread: InboxPullThread; layer: InboxPull; chev?: ReactNode }) {
   const forge = layer.platform === 'gitlab' ? 'GitLab' : 'GitHub';
   const first = thread.comments[0]!;
   const count = thread.comments.length;
@@ -145,6 +146,7 @@ function FoldedWords({ thread, layer }: { thread: InboxPullThread; layer: InboxP
       {first.bot && <span className="ib-lt-quiet">bot</span>}
       <span className="ib-lt-line">{first.hidden !== undefined ? `Hidden on ${forge}` : firstLine(first.body)}</span>
       {count > 1 && <span className="ib-lt-quiet ib-lt-n" aria-label={`${count} comments`}>{count}</span>}
+      {chev}
       {whyWord && <span className="ib-lt-quiet" data-pull-thread-why="">{whyWord}</span>}
     </>
   );
@@ -190,26 +192,30 @@ export function LineThread({ placed, layer, memory, headSha }: { placed: PlacedT
   const common = { 'data-pull-thread': thread.id, 'data-pull-thread-where': where, 'data-voice': why === 'bot' ? 'bot' : 'person' };
   if (!open) {
     return (
-      <button type="button" className="ib-lt ib-lt-fold" aria-expanded={false} onClick={() => setOpen(true)} data-pull-thread-folded={why ?? ''} {...common}>
-        <FoldedWords thread={thread} layer={layer} />
-        <Icon name="chevR" size={13} />
+      <button type="button" className="ib-lt ib-lt-fold" aria-expanded={false} onClick={() => setOpen(true)} data-fold-row="" data-pull-thread-folded={why ?? ''} {...common}>
+        <FoldedWords thread={thread} layer={layer} chev={<FoldChev open={false} />} />
       </button>
     );
   }
+  const about = (
+    <>
+      {whereWords ? <span>{whereWords}</span> : thread.outdated ? <span>Outdated</span> : null}
+      {span && <span>{span}</span>}
+    </>
+  );
   return (
     <div className="ib-lt" data-open="" {...common}>
-      {(why || whereWords || span || thread.outdated) && (
-        <div className="ib-lt-top">
-          {why && (
-            <button type="button" className="ib-lt-refold" aria-expanded onClick={() => setOpen(false)} data-pull-thread-refold="">
-              <Icon name="chevD" size={13} />
-              {whyWord}
-            </button>
-          )}
-          {whereWords ? <span>{whereWords}</span> : thread.outdated ? <span>Outdated</span> : null}
-          {span && <span>{span}</span>}
-        </div>
-      )}
+      {why ? (
+        <button type="button" className="ib-lt-top" aria-expanded onClick={() => setOpen(false)} data-fold-row="" data-pull-thread-refold="">
+          <span className="ib-lt-refold">
+            {whyWord}
+            <FoldChev open />
+          </span>
+          {about}
+        </button>
+      ) : whereWords || span || thread.outdated ? (
+        <div className="ib-lt-top">{about}</div>
+      ) : null}
       <ThreadComments thread={thread} layer={layer} memory={memory} headSha={headSha} />
     </div>
   );
@@ -243,20 +249,19 @@ export function FileThread({ thread, layer, memory, headSha, open, phone = false
   );
   if (!open) {
     return (
-      <button type="button" className={`ib-lt ib-lt-fold ib-ft${phone ? ' ib-ft-phone' : ''}`} aria-expanded={false} onClick={() => setOpen(true)} data-pull-thread-folded={why ?? ''} {...common}>
-        <Icon name="chevR" size={13} />
+      <button type="button" className={`ib-lt ib-lt-fold ib-ft${phone ? ' ib-ft-phone' : ''}`} aria-expanded={false} onClick={() => setOpen(true)} data-fold-row="" data-pull-thread-folded={why ?? ''} {...common}>
         {on}
-        <FoldedWords thread={thread} layer={layer} />
+        <FoldedWords thread={thread} layer={layer} chev={<FoldChev open={false} />} />
         <When at={thread.comments[0]!.at} />
       </button>
     );
   }
   return (
     <div className="ib-lt ib-ft" data-open="" {...common}>
-      <button type="button" className="ib-ft-top" aria-expanded onClick={() => setOpen(false)} data-pull-thread-refold="">
-        <Icon name="chevD" size={13} />
+      <button type="button" className="ib-ft-top" aria-expanded onClick={() => setOpen(false)} data-fold-row="" data-pull-thread-refold="">
         {on}
         <span className="ib-ft-n">{count === 1 ? '1 comment' : `${count} comments`}</span>
+        <FoldChev open />
         {why && <span className="ib-lt-quiet" data-pull-thread-why="">{why === 'resolved' ? 'Resolved' : 'Bots only'}</span>}
       </button>
       <div className="ib-ft-body">

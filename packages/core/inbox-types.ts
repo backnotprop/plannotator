@@ -371,6 +371,21 @@ export function isInboxCoordinatorPick(picker: { id?: unknown } | null | undefin
   return typeof picker?.id === "string" && picker.id.startsWith("coo_");
 }
 
+type CoordinatorNoteMessage = { coordinator_note?: { kind: string } | null; handoff?: { undone_at?: string | null } | null };
+
+/** A switch of a coordinator's agent that moved nothing (yet): the new agent still starting, or the switch cancelled. */
+export function isInboxUnsettledSwitch(message: CoordinatorNoteMessage): boolean {
+  return message.coordinator_note?.kind === "switch" && (!message.handoff || !!message.handoff.undone_at);
+}
+
+/**
+ * A note in a coordinator's chat that no window draws: the one that wakes it (`watch`), or a switch that moved nothing.
+ * The thread pane leaves it out, and the list reads past it: it never moves the row, nor ends a Mark read.
+ */
+export function isInboxUndrawnNote(message: CoordinatorNoteMessage): boolean {
+  return message.coordinator_note?.kind === "watch" || isInboxUnsettledSwitch(message);
+}
+
 /** The hosts whose names the Inbox knows, keyed by `author.host`. */
 /**
  * One of the Inbox's own notes to the asking agent: Mark read's set-aside
@@ -1697,6 +1712,8 @@ export interface InboxLaunchRecord {
    * token or start), so it started in the background as usual.
    */
   t3?: InboxLaunchT3;
+  /** Its process runs on a machine of the person's boat account (server inbox-launch-boat.ts); all else is as here. */
+  boat?: true;
   /**
    * Settings → Agents' "Start new agents in" said Orca when it was made (fixed at Send): the agent runs as a chat of
    * Orca (orca.dev) instead of in the background, and Orca owns it. Empty from Send on: it is an Orca start until it
@@ -1833,6 +1850,16 @@ export function inboxRunInRex(run: Pick<InboxRun, "rex"> | null | undefined): bo
 }
 
 /** What a launched thread's run line shows (the thread route's `run`). */
+/** A background job a launched agent at rest still waits on (`InboxListRow.waiting_on`). */
+export interface InboxWaitingOn {
+  /** The job's own description, or its command when it has none (one line, cut at INBOX_WAITING_WHAT_MAX). */
+  what: string;
+  /** When the Inbox first heard of the job (ISO). */
+  since: string;
+  /** How many other jobs it waits on besides this one. */
+  more: number;
+}
+
 export interface InboxRun {
   state: InboxRunState;
   launch_id: string;
@@ -2740,6 +2767,13 @@ export interface InboxListRow extends InboxThreadSummary {
    * older Inbox.
    */
   run?: "starting" | "working" | "cloning" | null;
+  /**
+   * On a launched thread whose agent is at rest but still waits on background work it started (a background shell,
+   * a Monitor, a background agent): the oldest such job, as the agent itself names it, and how many more. Only from
+   * the agent's own record (inbox-waiting-jobs.ts), never guessed; gone the moment the job ends or a turn starts.
+   * Absent otherwise, for an agent that can't tell (Pi), and from an older Inbox.
+   */
+  waiting_on?: InboxWaitingOn;
   /**
    * A routine's run is going in this thread (inbox-launch.ts `decorate`): the row is in New at least while it goes
    * (shared/inbox/list.ts `inboxSectionWhileRoutineRuns`), and a window brings it into its held list at once
@@ -3716,7 +3750,7 @@ export interface InboxAgentRow {
   wakes?: boolean;
 }
 
-/** One usage limit of a Claude account, as `cswap list --json` reports it. A window it does not report is null, never 0. */
+/** One usage limit of a Claude account. A window it does not report is null, never 0. */
 export interface InboxUsageWindow {
   pct: number;
   resetsAt: string | null;
@@ -3735,7 +3769,7 @@ export interface InboxAccountUsage {
   scoped: InboxScopedUsageWindow[];
 }
 
-/** One Claude account on this computer. Field names are `cswap`'s; nothing else of its row reaches the window. */
+/** One Claude account (inbox-claude-usage.ts; an older linked machine's claude-swap rows have the same names). Nothing else reaches the window. */
 export interface InboxAccount {
   number: number;
   alias: string | null;
@@ -3749,20 +3783,21 @@ export interface InboxAccount {
   usageRetryAt: string | null;
   /** Null: no reading. */
   usage: InboxAccountUsage | null;
-  /** How old `cswap` says the reading is. It serves the last good one when a fetch fails. */
+  /** How old the reading is: the age of the kept answer it came from. */
   usageAgeSeconds: number | null;
-  /** The plan Claude Code reports (`max`, `pro`, …), from the folder-per-account read; absent from `cswap`'s. */
+  /** The plan Claude Code reports (`max`, `pro`, …); absent from an older machine's claude-swap rows. */
   plan?: string | null;
   /** An account added here (folder-per-account read): its folder's id, which Remove takes. Absent on Main. */
   id?: string;
 }
 
-/** Why a read of the accounts failed: a fixed code, never `cswap`'s own words. */
+/** Why a read of the accounts failed: a fixed code, never a tool's own words (an older linked machine's claude-swap read). */
 export type InboxAccountsFailure = "timed_out" | "run_failed" | "bad_output" | "unknown_schema";
 
 /** `GET /api/inbox/accounts` (Settings → Accounts). */
 export type InboxAccountsRead =
-  | { state: "not_installed" }
+  /** `tool: "claude"`: Claude Code is not on that machine's PATH. An older Plannotator's answer has no `tool` (its claude-swap was missing). */
+  | { state: "not_installed"; tool?: "claude" }
   | { state: "failed"; reason: InboxAccountsFailure }
   | { state: "accounts"; accounts: InboxAccount[] };
 
@@ -3784,8 +3819,9 @@ export type InboxMachineAccountsRead = InboxAccountsRead | { state: "offline" } 
 export const INBOX_ACCOUNT_SWITCHING: boolean = false;
 
 /**
- * `POST /api/inbox/accounts/switch`: the account a person picked, as the window
- * showed it. `number` is `cswap`'s on this machine; the address, organization
+ * The window's switch (off, `INBOX_ACCOUNT_SWITCHING`): the account a person
+ * picked, as the window showed it. Its server route went with claude-swap; what
+ * follows is how that route matched. `number` is `cswap`'s on this machine; the address, organization
  * and alias are only matched against a new read before the switch, so a list
  * that changed since (`cswap swap`, `cswap remove`) switches nothing. An API
  * key has no address: its alias is what tells it from another.
@@ -4440,13 +4476,23 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * (`coordinators/:id/<action>`), and its stream says `coordinators` when they change (server inbox-coordinators-far.ts).
  * `cloud-move`: its door takes Move to boat, Cancel and Bring back on its agents (`cloud-moves/:session/<action>`, server
  * inbox-cloud-move.ts).
+ * `run-steps`: its door answers a launched agent's steps in its turn (`launch/:id/steps`) and takes which of its launches
+ * a linked machine's windows show (`launch/steps-watch`); its stream then sends `run-steps` frames for those launches
+ * alone (server inbox-machine-run-steps.ts). A window shows a linked machine's rolling lines only with it.
+ * `rules`: the person's rules for agents are one list with it (its list's `rules`; server inbox-rules-shared.ts), and
+ * its door takes "Don't ask again" on its threads' cards (`messages/:id/questions/:key/dont-ask`). A machine without it
+ * shows none on its threads.
  * `cloud-linked`: its door says which of boat and Conductor are linked there (`cloud-accounts/linked`, server
  * inbox-cloud-accounts.ts), for its coordinator's page.
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "cloud-linked"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";
+/** The mark of an Inbox that keeps the person's rules as one list and takes "Don't ask again" from a linked window (`rules` above). */
+export const INBOX_RULES_MARK: InboxLinkedMark = "rules";
+/** The mark of an Inbox whose door serves a linked machine's window its launched agents' steps (`run-steps` above). */
+export const INBOX_RUN_STEPS_MARK: InboxLinkedMark = "run-steps";
 /** Whether a linked machine's list marks say it takes `mark` (none known: it does not). */
 export const inboxMarksHave = (marks: readonly string[] | null | undefined, mark: InboxLinkedMark): boolean => marks?.includes(mark) === true;
 
@@ -4579,6 +4625,34 @@ export function inboxAgentPlaceChecked(value: unknown, options: { show: boolean 
   return line ? { kind: "rex", line, ...(options.show && place.show === true ? { show: true as const } : {}) } : undefined;
 }
 
+/**
+ * What an agent's session runs in (packages/server/inbox-runs-in.ts): a terminal app or host that keeps it, the
+ * Inbox's own background, or the cloud. `app`: a plain terminal's own name (`TERM_PROGRAM`). Read by a coordinator's
+ * commands, sent to a linked machine's Inbox, and to this computer's window while the `coordinator` switch is on: its
+ * Threads panel says it in a row's tooltip and screen reader name.
+ */
+export interface InboxRunsIn {
+  in: "rex" | "herdr" | "t3" | "orca" | "conductor" | "terminal" | "background" | "cloud";
+  app?: string;
+}
+
+const RUNS_IN_WORDS: Record<InboxRunsIn["in"], string> = { rex: "Rex", herdr: "Herdr", t3: "T3 Code", orca: "Orca", conductor: "Conductor", terminal: "a terminal", background: "the background", cloud: "the cloud" };
+/** Terminals by the name they give themselves, when it is not how people write it. */
+const TERMINAL_NAMES: Record<string, string> = { Apple_Terminal: "Terminal", "iTerm.app": "iTerm", ghostty: "Ghostty", vscode: "VS Code", WarpTerminal: "Warp" };
+
+/** "Rex", "a terminal (Ghostty)": after "runs in". */
+export function inboxRunsInWords(runs: InboxRunsIn): string {
+  const app = runs.in === "terminal" && runs.app ? (Object.hasOwn(TERMINAL_NAMES, runs.app) ? TERMINAL_NAMES[runs.app]! : runs.app) : null;
+  return app ? `${RUNS_IN_WORDS.terminal} (${app})` : RUNS_IN_WORDS[runs.in];
+}
+
+/** What another machine's Inbox said an agent runs in: one this Inbox knows, with a plain app name; else undefined. */
+export function inboxRunsInChecked(value: unknown): InboxRunsIn | undefined {
+  const runs = value && typeof value === "object" ? (value as Record<string, unknown>) : null;
+  if (!runs || typeof runs.in !== "string" || !Object.hasOwn(RUNS_IN_WORDS, runs.in)) return undefined;
+  return { in: runs.in as InboxRunsIn["in"], ...(typeof runs.app === "string" && /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/.test(runs.app) ? { app: runs.app } : {}) };
+}
+
 /** Live sessions grouped by the project they work in; `id` null for a folder the Inbox has not seen yet. */
 export interface InboxComposeProject {
   project: { id: string | null; name: string; root: string };
@@ -4647,6 +4721,13 @@ export interface InboxAgent {
   context?: number;
   /** Where it lives (`InboxAgentPlace`): a Rex pane Rex confirmed for this read. Absent when none. Additive. */
   place?: InboxAgentPlace;
+  /** What it runs in now (`InboxRunsIn`): in a linked machine's list read, and this computer's window's while the `coordinator` switch is on. Absent: not known, or not running. Additive. */
+  runs_in?: InboxRunsIn;
+  /**
+   * It runs on a machine of the person's boat account (`InboxLaunchRecord.boat`): boat's badge on its icon, and that
+   * machine's own place in the machine graph. `machine`: boat's id for it; null while it is being made. Additive.
+   */
+  boat?: { machine: string | null };
   /** Moved to the person's boat account, or on its way there or back (`InboxAgentMoved`). Absent: here. Additive. */
   moved?: InboxAgentMoved;
   /**
@@ -4775,12 +4856,13 @@ export interface InboxAgentsGroup {
    */
   status_marks?: true;
   /**
-   * The agents past the cap that a coordinator works with: its chat's and its threads'. Only in the list this
-   * Inbox's own windows read while the `coordinator` switch is on (never a phone's or a linked computer's), for what
-   * draws a coordinator (agentsList.ts `withPastCap`); never among the sidebar's 40. Absent when none. Additive.
-   */
   /** This machine offers Move to boat: its boat account is linked (and `INBOX_CLOUD_MOVE_OFFERED`). Additive. */
   boat?: true;
+  /**
+   * The agents past the cap that a coordinator works with: its chat's and its threads'. Only while the `coordinator`
+   * switch is on, in the list this Inbox's own windows and a linked computer read (never a phone's), for what draws a
+   * coordinator (agentsList.ts `withPastCap`); never among the sidebar's 40. Absent when none. Additive.
+   */
   past_cap?: InboxAgent[];
 }
 
@@ -4886,6 +4968,8 @@ export {
   INBOX_OWN_START_TIMEOUT_MS,
   type InboxOwnRunLink,
 } from "./inbox-own-start";
+/** The agents that can run on a boat machine (server inbox-launch-boat.ts). */
+export const INBOX_BOAT_AGENTS: readonly InboxLaunchAgent[] = ["claude-code", "codex"];
 /** The places besides the background, in the order New message lists them: a new runtime is one more entry here. */
 export const INBOX_START_IN_PLACES: readonly InboxStartInPlace[] = ["orca", "rex", "t3"];
 /** `own:<name>`: an entry of config.json's `inboxStarts` (inbox-own-start.ts), never Settings → Agents' setting. */
@@ -5091,7 +5175,6 @@ export interface InboxPromptsSettings {
     shared: string | null;
     runtimes: Record<InboxPromptHost, string | null>;
     room: { shared: number; runtimes: Record<InboxPromptHost, number> };
-    dropped: InboxPromptHost[];
     /**
      * The agents found here that do not get their rules (Settings says "Not sent to …"), under the box
      * they come from (`slot`): `none`, no note in its instructions (for Claude Code, Pi and OpenCode:
@@ -5136,6 +5219,8 @@ export interface InboxPromptsChange {
     reminder?: string | null;
     rules?: string | null;
     runtimes?: Partial<Record<InboxPromptHost, { reminder?: string | null; rules?: string | null }>>;
+    /** One rule (Settings' remove), taken out of every slot that holds it, as the slots are when the change lands. */
+    remove_rule?: string;
   };
   guide?: string | null;
   /** How agents write to you: a string sets it ('' or blank: off), null goes back to the default. */

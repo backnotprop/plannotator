@@ -25,6 +25,7 @@ import { PaneMenuItem } from '../threadPane/PaneMenuItem';
 import { QuestionsOnlyMenuItem } from '../thread/QuestionsOnlyMenuItem';
 import { TickRailMenuItem } from '../parts/TickRailMenu';
 import { CoordinatorMenuItem } from '../coordinator/CoordinatorMenuItem';
+import { useIsCoordinatorChat } from '../coordinator/coordinatorStore';
 import { askNewThreadFromMessage, NEW_THREAD_FROM_MESSAGE_LABEL, newThreadFromMessageOffered, newThreadFromMessageSending } from '../thread/newThreadFromMessage';
 import { useThreadShipMenu } from '../pulls/ThreadShip';
 import type { MessageReactApi } from '../thread/messageReact';
@@ -520,6 +521,8 @@ export function ThreadMore(
   };
   // A refused save's toast and the read after a save are this pane's, whichever menu asked (the row's too).
   useThreadRenameHost(thread.thread_id, { onToast: props.onToast, onSaved: () => void props.onChanged?.() });
+  // A coordinator's chat: its name is the coordinator's (its header, the sidebar, the reply box).
+  const renameLabel = useIsCoordinatorChat(thread.thread_id) ? 'Rename coordinator…' : 'Rename thread…';
   return (
     <Menu.Root
       modal={false}
@@ -643,9 +646,9 @@ export function ThreadMore(
                 {lead}
                 {leads && <Menu.Separator className="ib-pm-sep" />}
                 {canRenameThread(thread.thread_id) && (
-                  <Menu.Item className="ib-pmi" label="Rename thread…" onClick={rename} data-thread-rename-item="">
+                  <Menu.Item className="ib-pmi" label={renameLabel} onClick={rename} data-thread-rename-item="">
                     <Icon name="pen" size={15} />
-                    Rename thread…
+                    {renameLabel}
                   </Menu.Item>
                 )}
                 <Menu.Item className="ib-pmi" label="Copy thread" onClick={() => copies.thread()} data-copy-item="thread">

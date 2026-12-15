@@ -14,11 +14,11 @@
  * The Inbox opts into Ledger. Flat labels share a column even on phones and a rule leads into the choices.
  * Other hosts keep the raised badges and captions described above.
  */
+import { FoldChev } from '../inbox-thread/FoldChev';
 import React, { useId, useState } from 'react';
 import type { ParsedQuestion, QuestionDetails } from '@plannotator/core/question-block';
 import { QuestionIcon, type QuestionIconName } from './questionIcons';
 import { plainReason } from './QuestionLooks';
-import { Icon } from '../inbox-thread/icons';
 
 type Inline = (text: string) => React.ReactNode;
 export type QuestionBadgeTone = 'neutral' | 'primary' | 'warning';
@@ -115,7 +115,7 @@ export function QuestionRidesOn({
   return (
     <div
       className={flat
-        ? 'mt-3 grid grid-cols-[minmax(83px,max-content)_minmax(0,1fr)] gap-x-2.5 gap-y-1.5 @max-[30rem]/qcard:grid-cols-[minmax(77px,max-content)_minmax(0,1fr)] @max-[30rem]/qcard:gap-x-2 @max-[19rem]/qcard:grid-cols-[minmax(0,1fr)]'
+        ? 'mt-2 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2 gap-y-1.5 @max-[19rem]/qcard:grid-cols-[minmax(0,1fr)]'
         : 'mt-2.5 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2.5 gap-y-1.5 @max-[30rem]/qcard:grid-cols-[minmax(0,1fr)] @max-[30rem]/qcard:gap-y-2.5'}
       data-question-group="rides-on"
     >
@@ -170,7 +170,7 @@ export const QuestionBasedOn = ({ children, caption = true }: { children: React.
 );
 
 /**
- * `Details:` as one line (list icon, the agent's summary, a chevron at the far right) that opens its body in place.
+ * `Details:` as one line (list icon, the agent's summary, the Inbox's fold chevron after it) that opens its body in place.
  * Closed at first. The button is named "Details: <summary>" and says whether it is open.
  */
 export function QuestionDetailsFold({ details, renderBody }: { details: QuestionDetails; renderBody: (markdown: string) => React.ReactNode }) {
@@ -185,17 +185,18 @@ export function QuestionDetailsFold({ details, renderBody }: { details: Question
         onClick={() => setOpen((was) => !was)}
         className="-mx-1.5 flex w-[calc(100%+0.75rem)] cursor-pointer items-start gap-2 rounded-md border-0 bg-transparent px-1.5 py-1 text-left text-[13px] leading-5 text-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring pointer-coarse:min-h-11"
         data-question-details-toggle=""
+        data-fold-row=""
       >
         <span className="inline-flex h-5 w-3 shrink-0 items-center text-muted-foreground" aria-hidden="true">
           <QuestionIcon name="ListUnordered" size={12} />
         </span>
         {/* The agent's summary sets the direction; the spoken "Details:" has a `dir` of its own, which keeps it out. */}
-        <span className="min-w-0 flex-1" dir="auto">
+        <span className="min-w-0" dir="auto">
           <span className="sr-only" dir="auto">Details: </span>
           {plainReason(details.summary)}
         </span>
-        <span className="inline-flex h-5 shrink-0 items-center text-muted-foreground" aria-hidden="true">
-          <Icon name="chevR" size={12} className={open ? 'rotate-90' : undefined} />
+        <span className="-ml-2 inline-flex h-5 shrink-0 items-center">
+          <FoldChev open={open} />
         </span>
       </button>
       {/* Open, it ends with the space the card leaves under its other groups (none while closed: it is hidden). */}

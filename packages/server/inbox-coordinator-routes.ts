@@ -13,6 +13,7 @@
  * - `POST /api/inbox/coordinators/:id/end` `{ serverSession }`: end it; the threads it held are let go.
  * - `POST /api/inbox/coordinators/:id/instructions` `{ instructions: text | null }`: the person's own instructions.
  * - `POST /api/inbox/coordinators/:id/settings` `{ settings: { starts_with?, looks_after? } }` (an earlier window's `max_open` is ignored).
+ * - `POST /api/inbox/coordinators/:id/tot` `{ tot: <crew key> | null }`: the Tot its face shows (coordinator-tot.ts); null: the automatic one.
  * - `POST /api/inbox/coordinators/:id/clear` `{ lines: string[] }`: summary lines the person cleared (1 to 8; "Clear"
  *   sends every line it shows). Kept, so the same words written again stay cleared (coordinator-cleared.ts).
  * - `POST /api/inbox/coordinators/:id/restart` `{}`: the person's Restart of its own session when it is not running
@@ -31,6 +32,7 @@ import type { CoordinatorNotRunning } from "@plannotator/shared/inbox/coordinato
 import { chatRefusal, isLiveEntry, makeRefusal, type CoordinatorChatRoot } from "@plannotator/shared/inbox/coordinator";
 import { COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, coordinatorOpens, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
 import { clearedText } from "@plannotator/shared/inbox/coordinator-cleared";
+import { isCoordinatorTot } from "@plannotator/shared/inbox/coordinator-tot";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isWindowRequest } from "./inbox-cross-site";
 import { coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
@@ -101,9 +103,9 @@ const STATUS: Record<string, number> = {
   launch_off: 409,
 };
 
-const ACTIONS = ["end", "instructions", "settings", "clear", "restart", "switch"] as const;
+const ACTIONS = ["end", "instructions", "settings", "tot", "clear", "restart", "switch"] as const;
 // Written out (not built from ACTIONS), so the route table and the phone's contract read each route from it.
-const ONE_RE = /^\/api\/inbox\/coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/(end|instructions|settings|clear|restart|switch)$/;
+const ONE_RE = /^\/api\/inbox\/coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/(end|instructions|settings|tot|clear|restart|switch)$/;
 function threadIdOf(value: unknown): string {
   if (typeof value !== "string" || !/^[A-Za-z0-9_]{1,80}$/.test(value)) throw new InboxError("validation_error", "thread_id: a thread on this computer.", { field: "thread_id" });
   return value;
@@ -253,6 +255,10 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
         if (!options.switching) throw new InboxError("validation_error", "This Inbox cannot switch a coordinator's agent.");
         await options.switching.press(id, body);
         return done(options.coordinators.get(id)!);
+      }
+      if (action === "tot") {
+        if (body.tot !== null && !isCoordinatorTot(body.tot)) throw new InboxError("validation_error", "tot: one of the crew's names, or null for the automatic one.", { field: "tot" });
+        return done(options.coordinators.setTot(id, body.tot));
       }
       if (action === "clear") return done(options.coordinators.clearLines(id, clearLinesOf(body.lines)));
       // restart

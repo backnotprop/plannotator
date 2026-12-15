@@ -8,7 +8,7 @@
  * - `CoordinatorPresence`: the recap's greeting, pass state and clearable summary.
  * - `CoordinatorTitle`: the identity that stays in the pane header while reading the chat.
  */
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
@@ -16,7 +16,13 @@ import { coordinatorPassState } from '../../shared/inbox/coordinator-fields';
 import { Icon } from '../icons';
 import { shortTime } from '../format';
 import { useAgentFace } from '../agents/agentFaces';
-import { totmanForChat } from './totman';
+import { TOT_ART } from './totman';
+import { automaticTot, pickedTot, type CoordinatorTot } from '../../shared/inbox/coordinator-tot';
+import { coordinatorName, coordinatorOfChat, useCoordinators } from './coordinatorStore';
+import { closeTotPickerOn, dropTotPicker, openTotPicker, useTotPicker, type TotPlace } from './totPick';
+import { useHoldPress } from '../holdPress';
+import { TotPicker } from './TotPicker';
+import { usePhone } from '../phone';
 import { AgentMark } from '../agents/AgentMark';
 import { mountAgentMark, unmountAgentMark } from '../agents/motion';
 import { RexMark, useRexMarkOf } from '../agents/rexMark';
@@ -30,55 +36,64 @@ type Open = (thread: string) => void;
 
 export { useChatAgent };
 
-/**
- * Its name, wherever it shows (the presence, the header, the sidebar entry, its page): the person's, else the chat's
- * thread name, else its subject; blank ones skipped. `chat`: the chat's thread or its list row (none: '' until read).
- */
-export const coordinatorName = (coordinator: InboxCoordinator, chat: { thread_name?: string | null; subject?: string | null } | null | undefined): string =>
-  coordinator.name?.trim() || chat?.thread_name?.trim() || chat?.subject?.trim() || '';
+export { coordinatorName };
 
 /**
  * The face at 48 (alive, its picker on it), 30 or 20 px (still). `host`: the chat's agent's host until the agents are
  * read. `checking`: the working arc turns round it. `status`: its agent's status mark on its corner, the one its
  * messages' marks carry elsewhere (agents/rexMark.tsx; statusOnTop.ts).
  */
-/** The chat's Totman in the agent marks' moving layer (motion.ts): it moves as a whole, like a host's plain mark. */
-function MovingTotman({ chat }: { chat: string }) {
+/** A Tot in the agent marks' moving layer (motion.ts): it moves as a whole, like a host's plain mark; still under reduced motion. */
+export function MovingTot({ tot, seed, size = 24 }: { tot: CoordinatorTot; seed: string; size?: number }) {
   const ref = useRef<HTMLSpanElement>(null);
   const [plain, setPlain] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    setPlain(mountAgentMark(el, { rig: null, face: 'agent', size: 24, seed: chat }));
+    setPlain(mountAgentMark(el, { rig: null, face: 'agent', size, seed }));
     return () => {
       setPlain(null);
       unmountAgentMark(el);
     };
-  }, [chat]);
+  }, [seed, size]);
   return (
     <>
       <span ref={ref} className="am" aria-hidden="true" data-co-moving="" />
-      {plain && createPortal(<img className="ib-co-totman" alt="" draggable={false} src={totmanForChat(chat)} />, plain)}
+      {plain && createPortal(<img className="ib-co-totman" alt="" draggable={false} src={TOT_ART[tot]} />, plain)}
     </>
   );
 }
 
-/** `moving`: the face itself moves (the chat's foot while it works), so no arc goes round it. */
-export function CoordinatorFace({ chat, host, name, size, checking = false, moving = false, status }: { chat: string; host: string | null; name: string; size: 48 | 30 | 20; checking?: boolean; moving?: boolean; status?: boolean }) {
+/**
+ * `moving`: the face itself moves (the chat's foot while it works), so no arc goes round it. `place`: this face is where
+ * the Tot picker opens for its coordinator (the sidebar entry's or the header's; totPick.ts).
+ */
+export function CoordinatorFace({ chat, host, name, size, checking = false, moving = false, status, place }: { chat: string; host: string | null; name: string; size: 48 | 30 | 20; checking?: boolean; moving?: boolean; status?: boolean; place?: TotPlace }) {
   const agent = useChatAgent(chat);
   const picked = useAgentFace(agent?.id);
   const mark = useRexMarkOf(status && agent ? agent.id : null);
+  const coordinator = coordinatorOfChat(useCoordinators(), chat);
+  const face = useRef<HTMLSpanElement>(null);
+  const picking = useTotPicker(chat, place);
+  useEffect(() => (picking ? () => dropTotPicker(picking) : undefined), [picking]);
+  const touch = usePhone() || (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches);
+  // The person's pick of the crew is theirs for this coordinator: it shows over a face picked for its agent.
+  const own = pickedTot(coordinator);
+  const tot = own ?? automaticTot(chat);
+  const showTot = !!own || picked === 'agent';
+  const picker = picking && coordinator && face.current ? <TotPicker coordinator={coordinator} name={name} anchor={face.current} shown={showTot ? tot : null} touch={touch} finger={picking.finger} /> : null;
   if (moving) {
     return (
-      <span className="ib-co-face" data-size={size} data-co-face={agent?.id ?? ''} data-moving="">
-        {picked === 'agent' || !agent ? <MovingTotman chat={chat} /> : <AgentMark id={agent.id} host={agent.host} name={name} agent={agent} />}
+      <span ref={face} className="ib-co-face" data-size={size} data-co-face={agent?.id ?? ''} data-co-tot={tot} data-moving="">
+        {showTot || !agent ? <MovingTot tot={tot} seed={chat} /> : <AgentMark id={agent.id} host={agent.host} name={name} agent={agent} />}
+        {picker}
       </span>
     );
   }
   return (
-    <span className="ib-co-face" data-size={size} data-co-face={agent?.id ?? ''} data-checking={checking ? '' : undefined}>
-      {size !== 48 && picked === 'agent' ? (
-        <img className="ib-co-totman" alt="" draggable={false} src={totmanForChat(chat)} />
+    <span ref={face} className="ib-co-face" data-size={size} data-co-face={agent?.id ?? ''} data-co-tot={showTot ? tot : undefined} data-checking={checking ? '' : undefined}>
+      {(size !== 48 || own) && showTot ? (
+        <img className="ib-co-totman" alt="" draggable={false} src={TOT_ART[tot]} />
       ) : size === 48 && agent ? (
         <AgentMark id={agent.id} host={agent.host} name={name} agent={agent} size={44} />
       ) : (
@@ -90,6 +105,7 @@ export function CoordinatorFace({ chat, host, name, size, checking = false, movi
         </svg>
       )}
       {mark && agent && <RexMark mark={mark} seed={agent.id} size={30} />}
+      {picker}
     </span>
   );
 }
@@ -154,19 +170,23 @@ export function CoordinatorPresence({ coordinator, thread, lines, onOpen, phone 
   );
 }
 
-export function CoordinatorTitle({ coordinator, thread, onRecap }: { coordinator: InboxCoordinator; thread: InboxThread; onRecap?: () => void }) {
+export function CoordinatorTitle({ coordinator, thread }: { coordinator: InboxCoordinator; thread: InboxThread }) {
   const now = useMinuteClock();
   const name = coordinatorName(coordinator, thread);
-  const identity = (
-    <>
-      <CoordinatorFace chat={coordinator.thread_id} host={chatAgentHost(coordinator, thread.messages[0])} name={name} size={30} checking={checkingNow(coordinator, now)} status />
+  const chat = coordinator.thread_id;
+  // A finger held on it opens the Tot picker on its face (the agents' face picker's long press).
+  const hold = useHoldPress(true, () => openTotPicker(chat, 'head', document.querySelector<HTMLElement>(`section.ib-pane[data-thread-id="${CSS.escape(chat)}"] [data-thread-more]`), true));
+  // The click that ends the hold does nothing; a later tap on the header closes the open picker. The picker's own
+  // clicks come through here too (React's portal): only one on the header itself counts.
+  const press = (e: MouseEvent<HTMLElement>) => {
+    if (!e.currentTarget.contains(e.target as Node)) return;
+    if (hold.swallowClick() || closeTotPickerOn(chat)) e.stopPropagation();
+  };
+  // Its least room on a phone (headFit.ts): the face and about eight letters, so a 360 px bar keeps every button.
+  return (
+    <div className="ib-co-head" data-co-head="" data-fit-subject="100" data-tot-hold="" {...hold.props} onClickCapture={press}>
+      <CoordinatorFace chat={chat} host={chatAgentHost(coordinator, thread.messages[0])} name={name} size={30} checking={checkingNow(coordinator, now)} status place="head" />
       <span className="ib-co-head-name" dir="auto">{name}</span>
-    </>
+    </div>
   );
-  if (onRecap) return (
-    <button type="button" className="ib-co-head" data-co-head="" data-fit-subject="128" aria-label={`Recap for ${name}`} aria-haspopup="dialog" onClick={onRecap}>
-      {identity}<Icon name="chevD" size={12} />
-    </button>
-  );
-  return <div className="ib-co-head" data-co-head="" data-fit-subject="">{identity}</div>;
 }

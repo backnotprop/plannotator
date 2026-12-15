@@ -278,6 +278,8 @@ test.skipIf(!hasDom)('rows are disclosures, one open at a time; the first open i
   const b = rowOf(el, 1);
   expect(toggleOf(a).getAttribute('aria-expanded')).toBe('true');
   expect(toggleOf(b).getAttribute('aria-expanded')).toBe('false');
+  // The fold chevron follows the task's words, before any chip.
+  expect(a.querySelector('.ib-fold-chev[data-open]')!.previousElementSibling!.matches('[data-action-task]')).toBe(true);
   expect(toggleOf(b).getAttribute('aria-controls')).toBe(panelOf(b).id);
   expect(panelOf(a).hidden).toBe(false);
   expect(panelOf(b).hidden).toBe(true);

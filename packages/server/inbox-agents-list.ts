@@ -46,7 +46,7 @@
 import type { InboxAgentMoved } from "@plannotator/core/inbox-cloud-accounts";
 import { basename } from "node:path";
 import type { InboxFirstSeen } from "./inbox-first-seen";
-import { INBOX_AGENT_FACES_KEPT, INBOX_AGENTS_LISTED_MAX, inboxAgentNamesChecked, readInboxAgentFaces, type InboxAgent, type InboxLaunchInner, type InboxAgentsGroup, type InboxRunState } from "@plannotator/core/inbox-types";
+import { INBOX_AGENT_FACES_KEPT, INBOX_AGENTS_LISTED_MAX, inboxAgentNamesChecked, inboxRunsInChecked, readInboxAgentFaces, type InboxAgent, type InboxLaunchInner, type InboxAgentsGroup, type InboxRunState } from "@plannotator/core/inbox-types";
 import { contextPercentOf, effortLevelOf, modelIdOf, type InboxAgentSession } from "./inbox-sessions";
 import { withAgentStatusMark } from "./inbox-agent-mark";
 
@@ -326,10 +326,12 @@ function movedChecked(agent: InboxAgent): InboxAgent {
 }
 
 function sessionFactsChecked(agent: InboxAgent): InboxAgent {
-  const { model, effort, context, ...rest } = agent;
+  const { model, effort, context, runs_in, ...rest } = agent;
+  const runs = inboxRunsInChecked(runs_in);
   const checked = { model: modelIdOf(model), effort: effortLevelOf(effort), context: contextPercentOf(context) };
   return {
     ...rest,
+    ...(runs ? { runs_in: runs } : {}),
     ...(checked.model === null ? {} : { model: checked.model }),
     ...(checked.effort === null ? {} : { effort: checked.effort }),
     ...(checked.context === null ? {} : { context: checked.context }),
@@ -347,7 +349,11 @@ export function inboxPeerAgentsGroup(value: unknown, machine: string, cap = INBO
   // Where it lives in that machine's Rex, its pane's status and mark, as that machine's Inbox read them (checked as
   // sent). Show in Rex as that machine offers it to a linked machine's reader: only while a Rex app is attached to its
   // Rex from another computer, never for its own screen's app (an older Inbox there offers none).
-  const agents = raw.agents!.filter((agent): agent is InboxAgent => !!agent && typeof agent === "object" && typeof agent.id === "string" && typeof agent.session === "string" && STATES.has(agent.state)).slice(0, cap).map((agent) => movedChecked(sessionFactsChecked(inboxAgentNamesChecked(agent, { show: true }))));
+  const checked = (list: readonly InboxAgent[], most?: number) =>
+    list.filter((agent): agent is InboxAgent => !!agent && typeof agent === "object" && typeof agent.id === "string" && typeof agent.session === "string" && STATES.has(agent.state)).slice(0, most).map((agent) => movedChecked(sessionFactsChecked(inboxAgentNamesChecked(agent, { show: true }))));
+  const agents = checked(raw.agents!, cap);
+  // Its coordinators' agents past that machine's cap: as many as it holds, apart from the listed ones.
+  const pastCap = Array.isArray(raw.past_cap) ? checked(raw.past_cap) : [];
   const count = (n: unknown, floor: number) => (typeof n === "number" && Number.isSafeInteger(n) && n >= floor ? n : floor);
   // Its agents' faces and given names live there (inbox-linked-marks): passed through as that machine sent them.
   const faces = raw.faces !== undefined ? { faces: Object.fromEntries(Object.entries(readInboxAgentFaces(raw.faces)).slice(-INBOX_AGENT_FACES_KEPT)), faces_rev: count(raw.faces_rev, 0) } : {};
@@ -355,5 +361,5 @@ export function inboxPeerAgentsGroup(value: unknown, machine: string, cap = INBO
   const tiles = raw.faces !== undefined && raw.face_tiles === true ? { face_tiles: true as const } : {};
   // Its boat account, linked there: its agents move from there (mark `cloud-move`).
   const boat = raw.boat === true ? { boat: true as const } : {};
-  return { machine, agents, total: count(raw.total, agents.length), ended_today: count(raw.ended_today, 0), ...faces, ...tiles, ...boat };
+  return { machine, agents, total: count(raw.total, agents.length), ended_today: count(raw.ended_today, 0), ...faces, ...tiles, ...boat, ...(pastCap.length > 0 ? { past_cap: pastCap } : {}) };
 }

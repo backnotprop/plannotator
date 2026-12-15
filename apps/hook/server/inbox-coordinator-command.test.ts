@@ -17,6 +17,13 @@ describe("parse", () => {
     expect(parseCoordinatorCommand(args)).toMatchObject({ ok: true, json: true, call: { verb: "ask", key: "mac", from: "msg_one", name: "Clean install", state: "in-progress" } });
     expect(parseCoordinatorCommand(["ask", "mac", "--state", "complete"])).toMatchObject({ ok: true, call: { key: "mac", state: "complete" } });
     expect(parseCoordinatorCommand(["asks"])).toMatchObject({ ok: true, call: { verb: "asks" } });
+    expect(parseCoordinatorCommand(["ask", "mac", "--thread", "msg_a", "--thread", "msg_b"])).toEqual({ ok: true, session: null, json: false, stdin: false, call: { verb: "ask", key: "mac", threads: ["msg_a", "msg_b"] } });
+    expect(parseCoordinatorCommand(["ask", "mac", "--no-thread"])).toMatchObject({ ok: true, call: { verb: "ask", key: "mac", threads: [] } });
+    expect(parseCoordinatorCommand(["ask", "mac", "--no-thread", "--thread", "msg_a"])).toMatchObject({ ok: false });
+    expect(parseCoordinatorCommand(["ask", "mac", "--remove"])).toEqual({ ok: true, session: null, json: false, stdin: false, call: { verb: "ask", key: "mac", remove: true } });
+    for (const extra of [["--state", "complete"], ["--name", "x"], ["--from", "msg_a"], ["--thread", "msg_a"], ["--no-thread"], ["other"]]) expect(parseCoordinatorCommand(["ask", "mac", "--remove", ...extra])).toMatchObject({ ok: false });
+    expect(parseCoordinatorCommand(["ask", "two words", "--remove"])).toMatchObject({ ok: false });
+    expect(parseCoordinatorCommand(["asks", "--remove"])).toMatchObject({ ok: false });
     for (const argv of [["ask", "mac"], ["ask", "a b", "--state", "open"], ["ask", "mac", "--state", "working"], ["asks", "--from", "msg_one"], ["list", "--state", "complete"]]) {
       expect(parseCoordinatorCommand(argv).ok).toBe(false);
     }
@@ -48,6 +55,8 @@ describe("parse", () => {
     expect(call(["restart", "msg_01LEDGER", "Fix", "only", "totals.ts."])).toEqual({ verb: "restart", thread: "msg_01LEDGER", text: "Fix only totals.ts." });
     expect(call(["restart", "msg_01LEDGER", "-"])).toEqual({ verb: "restart", thread: "msg_01LEDGER", stdin: true });
     expect(call(["agents", "--json"])).toEqual({ verb: "agents", json: true });
+    expect(call(["usage", "--json"])).toEqual({ verb: "usage", json: true });
+    expect(call(["usage", "codex"])).toBe("coordinator usage takes no words.");
     expect(call(["send", "cloud.3f9a1c2b7d4e", "--name", "Weekly changelog", "--body", "Draft it."])).toEqual({ verb: "send", to: "cloud.3f9a1c2b7d4e", name: "Weekly changelog", body: "Draft it." });
     expect(call(["send", "ses_ledger", "--name", "Weekly changelog", "--body", "-"])).toEqual({ verb: "send", to: "ses_ledger", name: "Weekly changelog", stdin: true });
     expect(call(["pass", "start"])).toEqual({ verb: "pass", pass: "start" });

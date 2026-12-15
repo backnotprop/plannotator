@@ -10,6 +10,8 @@ import type { InboxAgent, InboxMessage } from '@plannotator/core/inbox-types';
 import { FaceOfMark } from '../icons';
 import { useShownAgentFace } from '../agents/projectFace';
 import { inboxAgentsFlat, useInboxAgents } from '../agentsList';
+import { pickedTot } from '../../shared/inbox/coordinator-tot';
+import { CoordinatorBoundary, TotMarkPart } from './coordinatorLazy';
 import { useCoordinators } from './coordinatorStore';
 
 /**
@@ -18,7 +20,7 @@ import { useCoordinators } from './coordinatorStore';
  */
 export function useChatAgent(chat: string): InboxAgent | null {
   const groups = useInboxAgents(true);
-  const coordinator = useCoordinators().live.find((c) => c.thread_id === chat);
+  const coordinator = useCoordinators().byChat.get(chat);
   const owner = coordinator?.chat_agent?.session ?? null;
   // The chat's launches are also those of a former agent and of one still starting: never its agent by that alone.
   const launched = !coordinator?.switched && !coordinator?.switching;
@@ -40,10 +42,18 @@ export function StillFace({ agent, host, big }: { agent: InboxAgent | null; host
 }
 
 /**
- * A coordinator's message's mark: its face, found from the record by the coordinator the message names. Its record not
+ * A coordinator's message's mark: its face, found from the record by the coordinator the message names: the Tot the
+ * person picked for it, else its agent's. Its record not
  * read (the switch off, or the coordinator ended): its agent's mark from the stored host, never the person's.
  */
 export function CoordinatorNoteMark({ note }: { note: NonNullable<InboxMessage['coordinator_note']> }) {
-  const chat = useCoordinators().live.find((c) => c.id === note.coordinator)?.thread_id ?? '';
-  return <StillFace agent={useChatAgent(chat)} host={note.host} big />;
+  const coordinator = useCoordinators().byId.get(note.coordinator);
+  const face = <StillFace agent={useChatAgent(coordinator?.thread_id ?? '')} host={note.host} big />;
+  const tot = pickedTot(coordinator);
+  if (!tot) return face;
+  return (
+    <CoordinatorBoundary retry={TotMarkPart.retry} instead={face}>
+      <TotMarkPart.Part tot={tot} big />
+    </CoordinatorBoundary>
+  );
 }

@@ -160,7 +160,7 @@ export function createCloudAccounts(options: {
     return { linked: INBOX_CLOUD_PROVIDERS.flatMap((provider) => (meta[provider] ? [{ provider, account: meta[provider]!.account }] : [])) };
   };
 
-  const NOT_ON = "cloud starts are not on yet";
+  const NOT_ON = "the Inbox can't start new agents there yet";
   const room = async (): Promise<string[]> =>
     Promise.all(
       linked().linked.map(async ({ provider, account }) => {

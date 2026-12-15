@@ -39,7 +39,7 @@ const row = (id: string, extra: Partial<InboxListRow> = {}) =>
   ({ thread_id: id, project: { id: "prj_l", name: "ledger" }, thread_name: (THREADS[id] as { thread_name: string }).thread_name, subject: null, created_at: at(10), last_at: at(1), last_agent_at: at(1), section: "quiet", waiting_since: null, questions: { open: 0, picked: 0, stopped: false, holds_up: [], prompt: null, actions: 0 }, sent: null, unseen: 2, ...extra }) as unknown as InboxListRow;
 
 /** `file`: changes the coordinator as the file holds it, read again by a store started after (an earlier build's file). */
-function setup(start: { on?: boolean; chat?: InboxThread; file?: (raw: Record<string, unknown>) => void } = {}) {
+function setup(start: { on?: boolean; chat?: InboxThread; cloud?: () => Promise<string[]>; file?: (raw: Record<string, unknown>) => void } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-agent-"));
   roots.push(dir);
   const state = { on: start.on ?? true, now: T0, owner: "ses_coord", stopped: new Set<string>() };
@@ -64,6 +64,7 @@ function setup(start: { on?: boolean; chat?: InboxThread; file?: (raw: Record<st
     threadOfMessage: (id) => Object.values(THREADS).find((t) => t.messages.some((m) => m.id === id))?.thread_id ?? null,
     list: () => ({ rows: [row("msg_led", { questions: { open: 1, picked: 0, stopped: false, holds_up: [], prompt: "Round half up or half even?", actions: 0 }, section: "waiting" }), row("msg_fern"), row("msg_done")], agents: [{ id: "agt_w", session: "ses_worker", host: "codex", state: "idle", live: true, waiting: 1, started_at: at(10), last_seen_at: at(1), project: null } as unknown as InboxAgent] }),
     steps: () => null,
+    ...(start.cloud ? { cloud: start.cloud, cloudWaitMs: 50, computerLoad: async () => ({ memory_free_percent: 40, memory_pressure: null, swap_used_gb: null, processor: null }) } : {}),
     projects: () => [{ id: "prj_h", name: "harbor" }, { id: "prj_l", name: "ledger" }],
     stopped: (id) => state.stopped.has(id),
     fileHere: async (path) => {
@@ -170,6 +171,17 @@ describe("see", () => {
     expect((await call({ verb: "show", thread: "msg_other", any: true }))?.json.json).toMatchObject({ id: "msg_other", yours: false });
     expect((await call({ verb: "show", thread: "msg_far", any: true }))?.json.code).toBe("thread_not_found");
     expect((await call({ verb: "agent", thread: "msg_other", any: true }))?.json.code).toBe("thread_not_managed");
+  });
+
+  test("usage: the cloud accounts' lines come after this computer's; a read of them that fails or never ends says so and keeps the rest", async () => {
+    const computer = "This computer · memory 40% free · processor load not read · 1 agent open: 0 working";
+    const line = "boat (dana-reyes): 3 of 100 machines running, 103 starts left today.";
+    const lines = async (cloud?: () => Promise<string[]>) => ((await setup({ cloud }).call({ verb: "usage" }))?.json.text as string).split("\n");
+    expect(await lines(async () => [line])).toEqual([computer, line, "Plan usage not read: Claude Code, Codex, OpenCode."]);
+    for (const broken of [async () => Promise.reject(new Error("down")), () => new Promise<string[]>(() => {})]) {
+      expect((await lines(broken)).slice(0, 2)).toEqual([computer, "Cloud accounts: could not be read."]);
+    }
+    expect(await lines()).toEqual(["Plan usage not read: Claude Code, Codex, OpenCode."]);
   });
 
   test("person: the summary lines the person cleared, and when, newest first, so it does not write them back", async () => {
@@ -368,6 +380,57 @@ describe("coordinator asks", () => {
     ]);
     expect(createInboxCoordinators(dir).get(id)!.asks).toEqual(read);
     expect(updates).toBe(4);
+    unsubscribe();
+  });
+
+  test("a released worker cannot replace an ask's current worker", async () => {
+    const { call, coordinators, id, dir } = setup();
+    expect((await call({ ...create, threads: ["msg_led"] }))!.status).toBe(200);
+    expect(coordinators.release(id, "msg_fern")).not.toBeNull();
+    const response = await call({ verb: "ask", key: "mac", threads: ["msg_fern"] });
+    const saved = createInboxCoordinators(dir).get(id)!.asks![0]!;
+    expect([response?.status, response?.json.code, saved.threads]).toEqual([409, "thread_not_managed", ["msg_led"]]);
+  });
+
+  test("a request names the held threads working on it: replaced on each write, kept across a restart, only threads it holds", async () => {
+    const { call, coordinators, dir, id } = setup();
+    expect((await call({ ...create, threads: ["msg_led"] }))!.status).toBe(200);
+    // Linking alone keeps the state; the list given replaces the last.
+    expect((await call({ verb: "ask", key: "mac", threads: ["msg_fern", "msg_led", "msg_fern"] }))!.json.json).toMatchObject({ state: "open", threads: ["msg_fern", "msg_led"] });
+    expect((await call({ verb: "ask", key: "mac", state: "complete" }))!.json.json).toMatchObject({ state: "complete", threads: ["msg_fern", "msg_led"] });
+    expect(await call({ verb: "ask", key: "mac", threads: ["msg_other"] })).toMatchObject({ status: 409, json: { code: "thread_not_managed" } });
+    for (const threads of ["msg_led", ["two words"], [""]]) expect((await call({ verb: "ask", key: "mac", threads }))!.status).toBe(422);
+    expect((await call({ verb: "asks" }))!.json.text).toBe("mac  complete  msg_chat  Test on a Mac  msg_fern msg_led");
+    expect(createInboxCoordinators(dir).get(id)!.asks).toEqual([{ key: "mac", name: "Test on a Mac", message_id: "msg_chat", state: "complete", threads: ["msg_fern", "msg_led"] }]);
+    expect(coordinators.get(id)!.asks![0]!.threads).toEqual(["msg_fern", "msg_led"]);
+    // None clears them, and only them: the state and the source stay.
+    expect((await call({ verb: "ask", key: "mac", threads: [] }))!.status).toBe(200);
+    expect(createInboxCoordinators(dir).get(id)!.asks).toEqual([{ key: "mac", name: "Test on a Mac", message_id: "msg_chat", state: "complete" }]);
+  });
+
+  test("ask --remove takes an entry that was never work off the list, tells the window at once, and keeps the others", async () => {
+    const { call, coordinators, dir, id, state } = setup();
+    await call(create);
+    await call({ ...create, key: "count", name: "How many run right now" });
+    let updates = 0;
+    const unsubscribe = coordinators.subscribe(() => updates++);
+    const removed = await call({ verb: "ask", key: "count", remove: true });
+    expect([removed?.status, removed?.json.json, removed?.json.text]).toEqual([200, { removed: { key: "count", name: "How many run right now", message_id: "msg_chat", state: "open" } }, "Removed count: How many run right now"]);
+    // One save: the stream that carries asks to this window and to linked computers' windows fires once.
+    expect(updates).toBe(1);
+    expect(createInboxCoordinators(dir).get(id)!.asks).toEqual([{ key: "mac", name: "Test on a Mac", message_id: "msg_chat", state: "open" }]);
+    // Gone is gone: a second remove names the key; nothing else changed.
+    expect(await call({ verb: "ask", key: "count", remove: true })).toMatchObject({ status: 404, json: { code: "ask_not_found" } });
+    expect(updates).toBe(1);
+    // The key alone: no other ask field beside it, and no other verb takes it.
+    for (const extra of [{ state: "complete" }, { name: "x" }, { from: "msg_chat" }, { threads: [] }]) expect((await call({ verb: "ask", key: "mac", remove: true, ...extra }))!.status).toBe(422);
+    expect((await call({ verb: "asks", remove: true }))!.status).toBe(422);
+    expect((await call({ verb: "ask", key: "mac", remove: "yes" }))!.status).toBe(422);
+    // Only the chat's own agent: another session is refused and the ask stays.
+    state.owner = "ses_new";
+    expect((await call({ verb: "ask", key: "mac", remove: true }))!.status).toBe(403);
+    expect((await call({ verb: "ask", key: "mac", remove: true }, { session: "ses_new" }))!.status).toBe(200);
+    expect(createInboxCoordinators(dir).get(id)!.asks ?? []).toEqual([]);
     unsubscribe();
   });
 

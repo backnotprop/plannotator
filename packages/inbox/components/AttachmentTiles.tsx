@@ -1,3 +1,4 @@
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { useState } from 'react';
 import { ShortcutHint, useShortcutAria } from '../shortcuts/hint';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
@@ -474,6 +475,7 @@ export function AttachmentsCount({
       <button
         type="button"
         className="ib-hcount"
+        data-fold-row=""
         data-header-files={messageId}
         aria-expanded={open}
         aria-controls={controls}
@@ -491,7 +493,7 @@ export function AttachmentsCount({
             <span className="ib-hflag">{changed} changed</span>
           </>
         )}
-        <Icon name="chevD" size={12} className="ib-hchev" />
+        <FoldChev open={open} />
       </button>
     </>
   );

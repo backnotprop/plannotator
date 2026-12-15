@@ -5,7 +5,7 @@
  *
  * - `CoordinatorNotice`: restart notices, passed-up items and related workers attached to chat messages.
  * - `CoordinatorPassedUp`: the passed-up items in the chat's "Only the questions".
- * - `CoordinatorHead`: persistent identity, Recap and the narrow layout's Threads button.
+ * - `CoordinatorHead`: persistent identity, Recap and the narrow layout's Threads button, both icons there.
  * - `CoordinatorSide`: worker tabs and the list, or the coordinator setup page.
  * - `CoordinatorNavEntries`: the sidebar's entries, one per coordinator chat.
  */
@@ -34,11 +34,13 @@ import { formerAgents } from '../thread/switchNotes';
 import { COORDINATOR_NOT_RUNNING_NAV } from './notRunningWords';
 import { Tip } from '../components/Tip';
 import { CoordinatorNavMore } from './CoordinatorNavMore';
+import { useHoldPress } from '../holdPress';
+import { closeTotPickerOn, openTotPicker } from './totPick';
 import type { CoordinatorToast } from './PresenceLines';
 import { closeCoordinatorPage, useCoordinatorPageOpen } from './coordinatorPageOpen';
 import { RecapContext } from './CoordinatorScreen';
 import { useCoordinatorLines } from './useCoordinatorLines';
-export { CoordinatorInbox } from './CoordinatorInbox';
+export { TotMark } from './TotMark';
 import css from './coordinator.css?inline';
 
 if (typeof document !== 'undefined' && !document.getElementById('ib-co-styles')) {
@@ -82,16 +84,26 @@ export function CoordinatorHead({ coordinator, thread, phone, sidebar, compact, 
   return (
     <>
       {sidebar && <SidebarTrigger className="ib-co-navtoggle" />}
-      <CoordinatorTitle coordinator={coordinator} thread={thread} onRecap={phone ? () => recap?.setOpen(true) : undefined} />
-      {!phone && (
+      <CoordinatorTitle coordinator={coordinator} thread={thread} />
+      {/* A phone or a narrow window: one row of icon buttons, the size of the bar's others (the person, 2026-12-14). */}
+      {phone || compact ? (
+        <Tip content="Recap">
+          <button type="button" className="ib-iconbtn ib-co-recap" aria-label="Recap" aria-haspopup="dialog" onClick={() => recap?.setOpen(true)}>
+            <Icon name="clock" size={17} />
+          </button>
+        </Tip>
+      ) : (
         <button type="button" className="ib-co-btn ib-co-recap" aria-label="Recap" aria-haspopup="dialog" title="Recap" onClick={() => recap?.setOpen(true)}>
           <Icon name="clock" size={15} /><span>Recap</span>
         </button>
       )}
       {compact && (
-        <button type="button" className="ib-co-btn ib-co-show" onClick={showList} data-co-phone-toggle="">
-          Threads{pending > 0 && <span className="ib-co-needed">{pending}<span className="ib-sr"> need you</span></span>}
-        </button>
+        <Tip content="Threads">
+          <button type="button" className="ib-iconbtn ib-artbtn ib-co-show" aria-label={pending > 0 ? `Threads, ${pending} need${pending === 1 ? 's' : ''} you` : 'Threads'} onClick={showList} data-co-phone-toggle="">
+            <Icon name="contents" size={17} />
+            {pending > 0 && <span className="ib-artbtn-n ib-co-needed" aria-hidden="true">{pending}</span>}
+          </button>
+        </Tip>
       )}
     </>
   );
@@ -177,6 +189,8 @@ export function CoordinatorSide({ coordinator, thread, phone, open, ...tabs }: C
 
 function NavEntry({ coordinator, current, wrap }: { coordinator: InboxCoordinator; current: string | null; wrap: (fn: () => void) => () => void }) {
   const [menu, setMenu] = useState(false);
+  // A finger held on the entry opens the Tot picker on its face (the agents' face picker's long press); focus comes back to its "…".
+  const hold = useHoldPress(true, () => openTotPicker(coordinator.thread_id, 'nav', document.querySelector<HTMLElement>(`[data-coordinator-more="${CSS.escape(coordinator.id)}"]`), true));
   const lines = useCoordinatorLines(coordinator);
   const list = useListModel(useQueryClient());
   const sections = list?.sections ?? null;
@@ -189,8 +203,13 @@ function NavEntry({ coordinator, current, wrap }: { coordinator: InboxCoordinato
   const on = current === coordinator.thread_id;
   const go = () => writeRoute({ page: 'inbox', project: null, thread: coordinator.thread_id });
   const entry = (
-    <button type="button" className={`ib-nav ib-co-nav${on ? ' ib-on' : ''}`} aria-current={on ? 'page' : undefined} onClick={wrap(go)} data-coordinator-nav={coordinator.id}>
-      <CoordinatorFace chat={coordinator.thread_id} host={null} name={label} size={20} />
+    <button type="button" className={`ib-nav ib-co-nav${on ? ' ib-on' : ''}`} aria-current={on ? 'page' : undefined} data-coordinator-nav={coordinator.id} data-tot-hold="" {...hold.props}
+      onClick={(e) => {
+        // The click that ends a hold is the hold's: the picker stays open and the chat does not open under it.
+        if (hold.swallowClick() || closeTotPickerOn(coordinator.thread_id)) e.preventDefault();
+        else wrap(go)();
+      }}>
+      <CoordinatorFace chat={coordinator.thread_id} host={null} name={label} size={20} place="nav" />
       <span className="ib-co-navname" dir="auto">
         {label}
       </span>
