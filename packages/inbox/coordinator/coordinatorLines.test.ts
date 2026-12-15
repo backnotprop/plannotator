@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test';
 import type { InboxAgentsGroup, InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { machinesModel } from '../machines';
+import { machinePlaces } from './machinePlaces';
 import { coordinatorLinesOf, panelGroups } from './useCoordinatorLines';
 
 const NOW = Date.parse('2026-12-14T10:30:00.000Z');
@@ -110,4 +111,54 @@ test("an agent that works here from another computer is read from that computer'
   const machines = machinesModel([{ id: 'ibx_studio', name: 'Studio', self: true }, { id: 'ibx_laptop', name: 'Laptop', self: false, state: 'online' }] as never);
   const line = coordinatorLinesOf(coordinator, { sections: [{ id: 'quiet', threads: [thread] }] as unknown as InboxListSection[], groups, machines, labels: {} }, NOW)[0]!;
   expect([line.machine, line.thread.agentState, line.thread.agent?.runsIn]).toEqual(['Laptop', 'working', 'Herdr']);
+});
+
+test('running places count distinct agents across threads, with one boat for a thousand workers', () => {
+  const machines = machinesModel([{ id: 'studio', name: 'Studio', self: true }, { id: 'mini', name: 'Mac mini', self: false, state: 'online' }] as never);
+  const sessions = ['local', 'linked', 'ended', 'finished', 'gone', 'unknown', 'offline', ...Array.from({ length: 1000 }, (_, i) => 'boat-' + i)];
+  const agents = sessions.filter((id) => id !== 'unknown').map((id) => ({
+    id, session: id, host: 'codex', live: id !== 'offline',
+    state: id === 'ended' ? 'ended' : id === 'local' || id === 'offline' ? 'waiting' : id === 'linked' || id === 'finished' ? 'idle' : 'working',
+    ...(id.startsWith('boat-') ? { moved: { to: 'boat', state: 'there' } } : {}),
+  }));
+  const rows = [...sessions, 'second'].map((id) => row(id, {
+    machine: id === 'linked' ? 'mini' : 'studio',
+    addressee: { host: 'codex', session: id === 'second' ? 'local' : id },
+    answered_not_sent: id === 'local' || id === 'second',
+    session_ended: id === 'gone',
+  }));
+  const managed = rows.map(({ thread_id }) => ({ ...coordinator.managed[0]!, thread_id, done_at: thread_id === 'finished' ? at(6) : undefined }));
+  const lines = coordinatorLinesOf({ managed, says_now: undefined }, {
+    sections: [{ id: 'quiet', threads: rows }] as InboxListSection[], machines, labels: {},
+    groups: [{ machine: 'studio', agents: agents.filter((a) => a.id !== 'linked') }, { machine: 'mini', agents: agents.filter((a) => a.id === 'linked') }] as unknown as InboxAgentsGroup[],
+  }, NOW);
+  expect(machinePlaces(lines.filter((l) => l.id.startsWith('boat-')))).toHaveLength(1);
+  const places = machinePlaces(lines);
+  expect(places.map((p) => [p.name, p.agents.size, p.needs.size])).toEqual([
+    ['This computer', 1, 1], ['Mac mini', 1, 0], ['boat', 1000, 0],
+  ]);
+  expect([...places[0]!.threads]).toEqual(['local', 'second']);
+});
+
+test('a linked computer can go offline without taking its cloud workers offline', () => {
+  const machines = machinesModel([{ id: 'studio', self: true }, { id: 'mini', name: 'Mac mini', state: 'offline' }] as never);
+  const agents = ['desk', 'cloud'].map((session) => ({
+    id: session, session, host: 'codex', live: true, state: 'working',
+    ...(session === 'cloud' ? { moved: { to: 'boat', state: 'there' } } : {}),
+  }));
+  const threads = agents.map(({ session }) => row(session, { machine: 'mini', addressee: { host: 'codex', session } }));
+  const managed = threads.map(({ thread_id }) => ({ ...coordinator.managed[0]!, thread_id }));
+  const lines = coordinatorLinesOf({ managed, says_now: undefined }, {
+    sections: [{ id: 'quiet', threads }] as InboxListSection[], machines, labels: {},
+    groups: [{ machine: 'mini', agents }] as unknown as InboxAgentsGroup[],
+  }, NOW);
+  expect(machinePlaces(lines).map((p) => [p.name, p.offline])).toEqual([['Mac mini', true], ['boat', false]]);
+});
+
+test('an agent on a computer whose name is not known counts under Another computer, never this one', () => {
+  const machines = machinesModel([{ id: 'studio', name: 'Studio', self: true }, { id: 'mini', name: 'Mac mini', self: false, state: 'online' }] as never);
+  const agent = { id: 'ses_1', session: 'ses_1', host: 'codex', project: null, state: 'working', waiting: 0, live: true, started_at: null, last_seen_at: null };
+  const away = row('msg_a', { author: { kind: 'agent', host: 'codex', session: 'ses_1', name: 'Codex', machine: 'gone' }, addressee: null, machine: 'studio' });
+  const lines = coordinatorLinesOf(coordinator, { sections: [{ id: 'quiet', threads: [away] }] as unknown as InboxListSection[], groups: [{ machine: 'studio', agents: [agent] }] as unknown as InboxAgentsGroup[], machines, labels: {} }, NOW);
+  expect(machinePlaces(lines).map((p) => p.name)).toEqual(['Another computer']);
 });

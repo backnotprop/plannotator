@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { RegionBoundary } from '@plannotator/ui/components/RegionBoundary';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
@@ -7,6 +7,8 @@ import { titleOf } from '../components/rowParts';
 import { Arrows12, ArrowsContract12, Pierre } from '@plannotator/ui/components/space/pierre';
 import { SpaceFileIcon, SpaceTabs, spaceTabPanelProps, type SpaceTab } from '@plannotator/ui/components/space';
 import { PanelSteps, usePanelSteps } from './coordinatorStepChanges';
+import { MachineGraph } from './MachineGraph';
+import { machinePlaces } from './machinePlaces';
 import { CoordinatorList } from './CoordinatorList';
 import { CoordinatorWorker, WorkerHistory } from './CoordinatorWorker';
 import { heldEntries, type CoordinatorLines } from './useCoordinatorLines';
@@ -141,10 +143,22 @@ export function CoordinatorTabs({ coordinator, lines, host, target, show, compac
   const chatTab = chatFile?.tab ?? null;
 
   const panelSteps = usePanelSteps(lines.byId, viewing && !id && !chatOpen, host?.stepsBus.subscribe);
+  const places = useMemo(() => machinePlaces(lines.lines), [lines.lines]);
+  const [filter, setFilter] = useState<string | null>(null);
+  const selectedPlace = places.length > 1 ? places.find((p) => p.key === filter) : undefined;
+  if (filter && !selectedPlace) setFilter(null);
+  // The coordinator points at a thread the choice hides: all threads again, so its row is there to scroll to.
+  const pointed = coordinator.pointed;
+  const [pointSeen, setPointSeen] = useState(pointed?.at ?? null);
+  if (pointed && pointed.at !== pointSeen) {
+    setPointSeen(pointed.at);
+    if (selectedPlace && !selectedPlace.threads.has(pointed.thread_id)) setFilter(null);
+  }
+
   const prefix = `co-${coordinator.id}`;
   const fileTab = (key: string, file: { name: string }): SpaceTab => ({ key, label: file.name, mono: true, closable: true, icon: <SpaceFileIcon path={file.name} kind={fileKindOf(file.name)} size={12} /> });
   const strip: SpaceTab[] = [
-    { key: THREADS, label: 'Threads', name: (className) => <span className={className}>Threads <span className="ib-co-n">{lines.lines.length}</span></span> },
+    { key: THREADS, label: 'Threads', name: (className) => <span className={className}>Threads <span className="ib-co-n">{selectedPlace?.threads.size ?? lines.lines.length}</span></span> },
     ...tabs.flatMap((key) => {
       const line = lines.byId.get(key);
       const file = workerFiles.get(key);
@@ -180,15 +194,18 @@ export function CoordinatorTabs({ coordinator, lines, host, target, show, compac
           requestAnimationFrame(() => dock.current?.querySelector<HTMLButtonElement>('[data-co-wide-toggle]')?.focus());
         }}>‹ Chat</button>}
         <SpaceTabs tabs={strip} active={active} idPrefix={prefix} onOpen={openTab} onClose={closeTab}
-          trailing={!compact && onWide ? (
-            <button type="button" className="ib-co-wide" aria-label={wide ? 'Exit full screen' : 'Full screen'} aria-pressed={wide} title={wide ? 'Exit full screen' : 'Full screen'} onClick={onWide} data-co-wide-toggle="">
-              <Pierre icon={wide ? ArrowsContract12 : Arrows12} />
-            </button>
-          ) : undefined} />
+          trailing={<>
+            {active === THREADS && viewing && places.length > 1 && <MachineGraph places={places} chosen={selectedPlace} phone={phone} onPick={(key) => setFilter(key === filter ? null : key)} />}
+            {!compact && onWide && (
+              <button type="button" className="ib-co-wide" aria-label={wide ? 'Exit full screen' : 'Full screen'} aria-pressed={wide} title={wide ? 'Exit full screen' : 'Full screen'} onClick={onWide} data-co-wide-toggle="">
+                <Pierre icon={wide ? ArrowsContract12 : Arrows12} />
+              </button>
+            )}
+          </>} />
       </nav>
       <div className="ib-co-panel" hidden={!!id || chatOpen} {...spaceTabPanelProps(prefix, THREADS)}>
         <PanelSteps.Provider value={panelSteps}>
-          <CoordinatorList coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk} onOpen={(key) => show({ id: key })}
+          <CoordinatorList selectedPlace={selectedPlace} coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk} onOpen={(key) => show({ id: key })}
             history={(line) => <WorkerHistory line={line} open={show} decide={host?.decideQuestion} visible={viewing && !id} />} />
         </PanelSteps.Provider>
       </div>
