@@ -18,6 +18,7 @@ import type { InboxReplyInput } from "@plannotator/shared/inbox/store";
 import type { InboxCoordinatorStore } from "./inbox-coordinators";
 import { coordinatorNoteName } from "./inbox-coordinator-run";
 import { personStoppedRefusal } from "./inbox-coordinator-stop";
+import type { InboxThreadAgents, ThreadAgent } from "./inbox-thread-agent";
 
 export const COORDINATOR_ANSWER_VERBS = ["pass-up", "take-back", "answer", "plan"] as const;
 export type CoordinatorAnswerVerb = (typeof COORDINATOR_ANSWER_VERBS)[number];
@@ -69,6 +70,8 @@ export interface CoordinatorAnswerDeps {
   thread: (threadId: string) => InboxThread | null;
   threadOfMessage: (messageId: string) => string | null;
   threadOwner: (threadId: string) => { host: string | null; session: string } | null;
+  /** Where an answer to `message` goes when its writer's thread was given to another agent since, and an agent's name there. */
+  agents?: Pick<InboxThreadAgents, "since" | "nameOf" | "machineOf">;
   /** Absent: `answer` and `plan` are refused. */
   reply?: (messageId: string, input: InboxReplyInput) => { reply: InboxMessage; replayed: boolean };
   /** Every launch in the thread: a reply starts each of them again, not only the newest. */
@@ -177,8 +180,17 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     }
   };
 
-  const deliveryOf = (threadId: string, asked: InboxMessage) => {
-    const name = asked.author.kind === "agent" ? inboxAgentName(asked.author) : "its agent";
+  /** The agent the thread was given to since, when its agent then is the one that asked: the answer is for it now. */
+  const givenTo = (threadId: string, asked: InboxMessage): { agent: ThreadAgent; to: { host: string; session: string; machine?: string } } | null => {
+    const agent = deps.agents?.since(asked) ?? null;
+    if (!agent?.host) return null;
+    const machine = deps.agents!.machineOf(threadId, agent.session);
+    return { agent, to: { host: agent.host, session: agent.session, ...(machine ? { machine } : {}) } };
+  };
+
+  const deliveryOf = (threadId: string, asked: InboxMessage, agent: ThreadAgent | null) => {
+    const writer = agent ?? (asked.author.kind === "agent" && asked.author.session ? { host: asked.author.host ?? null, session: asked.author.session } : null);
+    const name = writer && deps.agents ? deps.agents.nameOf(threadId, writer) : asked.author.kind === "agent" ? inboxAgentName(asked.author) : "its agent";
     const now = deps.delivery?.(threadId) ?? null;
     const reason = now?.reason ?? "reads";
     const text = deliveryText(reason, { name, at: null, time: (iso) => iso, undeliveredHost: name, endedName: name, now: deps.now() });
@@ -211,7 +223,9 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     if (!deps.reply) throw new InboxError("validation_error", "verb: answer is not taken by this Inbox.", { field: "verb" });
     const value: QuestionAnswer = { v: 1, key: q.key, kind: q.kind as QuestionAnswer["kind"], prompt: capQuestionPrompt(q.prompt), ...chosen };
     const t = deps.now();
+    const given = givenTo(entry.thread_id, message);
     const sent = deps.reply(q.message_id, {
+      ...(given ? { to: given.to } : {}),
       idempotency_key: `coordinator-${c.id}-answer-${id}-r${q.revision}`,
       words: "",
       questions: [{ key: q.key, revision: q.revision, answer: value }],
@@ -221,7 +235,7 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     const said = [...chosen.selected, chosen.other, chosen.text].filter((x): x is string => !!x).join(", ");
     const why = ask.why === undefined ? null : cleanLine(ask.why, COORDINATOR_CAPS.why);
     deps.coordinators.log(c.id, { kind: "answered", thread_id: entry.thread_id, text: `Answered ${id}: ${why ?? said}` }, new Date(t));
-    const went = deliveryOf(entry.thread_id, message);
+    const went = deliveryOf(entry.thread_id, message, given?.agent ?? null);
     return { text: W.answered(id, cleanLine(said, 200) ?? said, went.text), json: { thread: entry.thread_id, question: id, answer: { selected: chosen.selected, other: chosen.other ?? null, text: chosen.text ?? null }, reply: sent.reply.id, delivered: went.state, delivery: went.reason } };
   };
 
@@ -239,7 +253,10 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     stoppedByPerson(entry.thread_id);
     if (!deps.reply) throw new InboxError("validation_error", "verb: plan is not taken by this Inbox.", { field: "verb" });
     const t = deps.now();
+    const planned = thread.messages.find((m) => m.id === messageId)!;
+    const given = givenTo(entry.thread_id, planned);
     const sent = deps.reply(messageId, {
+      ...(given ? { to: given.to } : {}),
       idempotency_key: `coordinator-${c.id}-plan-${messageId}`,
       words: comments ?? "",
       questions: [],
@@ -250,7 +267,7 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     const steps = result?.checklist ? (parseInboxPlanBlock(thread.messages.find((m) => m.id === messageId)!.body)?.steps.length ?? null) : null;
     const startedIt = ask.outcome === "start";
     deps.coordinators.log(c.id, { kind: "planned", thread_id: entry.thread_id, text: startedIt ? `Started the plan in ${messageId}` : `Sent back the plan in ${messageId}: ${comments}` }, new Date(t));
-    const went = deliveryOf(entry.thread_id, thread.messages.find((m) => m.id === messageId)!);
+    const went = deliveryOf(entry.thread_id, planned, given?.agent ?? null);
     return {
       text: startedIt ? W.started(messageId, steps, went.text) : W.sentBack(messageId, went.text),
       json: { thread: entry.thread_id, plan: messageId, outcome: ask.outcome, version: result?.version ?? state.version, checklist: result?.checklist === true, reply: sent.reply.id, delivered: went.state, delivery: went.reason },

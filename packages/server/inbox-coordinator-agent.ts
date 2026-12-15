@@ -33,6 +33,8 @@ import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
 import { COORDINATOR_RUN_VERBS, isCoordinatorRunVerb, type CoordinatorRunAsk } from "./inbox-coordinator-run";
+import { ghostQuoted } from "@plannotator/shared/inbox/ghost-thread";
+import type { InboxThreadAgents } from "./inbox-thread-agent";
 import { COORDINATOR_REMIND_VERBS, isCoordinatorRemindVerb, type CoordinatorRemindAsk } from "./inbox-coordinator-remind";
 import { COORDINATOR_ANSWER_VERBS, isCoordinatorAnswerVerb, type CoordinatorAnswerAsk } from "./inbox-coordinator-answer";
 import { cloudAgentsLine, computerAgents, coordinatorUsage, coordinatorUsageText, type ComputerLoad, type CoordinatorUsageReads } from "@plannotator/shared/inbox/coordinator-usage";
@@ -52,6 +54,10 @@ export interface CoordinatorAgentDeps {
   coordinators: InboxCoordinatorStore;
   /** The session that owns a thread now (`store.threadOwner`). */
   threadOwner: (threadId: string) => { host: string | null; session: string } | null;
+  /** The agent a held thread belongs to, whoever wrote last in it (inbox-thread-agent.ts). Absent: its owner. */
+  threadAgent?: (threadId: string) => { host: string | null; session: string } | null;
+  /** The names a thread shows its agents under: its own, and the others `tell --to` takes. Absent: not said. */
+  agentNames?: Pick<InboxThreadAgents, "nameOf" | "others">;
   /** A thread on this computer with its messages' seq (`store.windowThread`), or null. */
   thread: (threadId: string) => InboxThread | null;
   /** The sessions that ran a chat before its agent now, after a switch (`store.coordinatorFormerAgents`). Absent: none. */
@@ -127,6 +133,8 @@ const STATUS: Record<string, number> = {
   folder_missing: 404,
   folder_unavailable: 409,
   not_looked_after: 409,
+  agent_not_in_thread: 404,
+  no_agent: 409,
   pass_not_running: 409,
   not_finished: 409,
   agent_working: 409,
@@ -264,7 +272,8 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   if (ask.verb === "answer" && ask.question !== undefined && !QUESTION_RE.test(ask.question)) throw bad("question", "a question's id, <message id>/<key> (show lists them).");
   // `send`: a session's shape (a T3 Code thread's included, at most its 4096 characters), never echoed back when it is not.
   if (ask.to !== undefined) ask.to = ask.to.trim();
-  if (ask.to !== undefined && !isInboxSessionId(ask.to) && !isT3ThreadId(ask.to)) throw bad("to", "a running agent's session (plannotator inbox coordinator agents).");
+  if (ask.verb === "tell" && ask.to !== undefined && (!ask.to || ask.to.length > 200)) throw bad("to", "an agent's name in the thread (plannotator inbox coordinator show lists them).");
+  if (ask.verb !== "tell" && ask.to !== undefined && !isInboxSessionId(ask.to) && !isT3ThreadId(ask.to)) throw bad("to", "a running agent's session (plannotator inbox coordinator agents).");
   if (ask.verb === "ask") {
     if (!isAskKey(ask.key)) throw bad("key", ASK_KEY_ERROR);
     if (ask.state !== undefined && !isAskState(ask.state)) throw bad("state", ASK_USAGE);
@@ -295,7 +304,7 @@ function coordinatorOfSession(deps: CoordinatorAgentDeps, session: string): Inbo
  * inbox-coordinator-watch.ts). `list`: one read for every thread of the call; `managed`: the threads it holds live.
  */
 export function coordinatorThreadReader(
-  deps: Pick<CoordinatorAgentDeps, "threadOwner" | "thread" | "steps" | "stopped" | "failed">,
+  deps: Pick<CoordinatorAgentDeps, "threadOwner" | "threadAgent" | "thread" | "steps" | "stopped" | "failed">,
   list: ReturnType<CoordinatorAgentDeps["list"]>,
   managed: readonly string[],
 ) {
@@ -308,17 +317,18 @@ export function coordinatorThreadReader(
     for (const id of [agent.session, ...(agent.continues ?? [])]) if (!agents.has(id)) agents.set(id, agent);
   }
   const at = (id: string) => Date.parse(rows.get(id)?.last_agent_at ?? "") || 0;
+  const agentOfThread = deps.threadAgent ?? deps.threadOwner;
   const owners = new Map<string, ReturnType<typeof deps.threadOwner>>();
   const latest = new Map<string, number>();
   for (const id of managed) {
-    const owner = deps.threadOwner(id);
+    const owner = agentOfThread(id);
     owners.set(id, owner);
     if (owner) latest.set(owner.session, Math.max(at(id), latest.get(owner.session) ?? -Infinity));
   }
   return (entry: InboxCoordinatorThread): CoordinatorThreadIn => {
     const id = entry.thread_id;
     // show --any may name a thread outside the managed set.
-    const owner = owners.has(id) ? owners.get(id)! : deps.threadOwner(id);
+    const owner = owners.has(id) ? owners.get(id)! : agentOfThread(id);
     const agent = owner ? agents.get(owner.session) ?? null : null;
     const agentHere = !!owner && at(id) >= (latest.get(owner.session) ?? -Infinity);
     return { entry, thread: deps.thread(id), row: rows.get(id) ?? null, owner, agent, agentHere, steps: deps.steps(id), stopped: deps.stopped?.(id) === true, failed: deps.failed?.(id) === true };
@@ -452,15 +462,19 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       const you = deps.threadOwner(c.thread_id);
       const youIn = (you && (await deps.place?.(c.thread_id, you))?.runs_in) || null;
       const you_run_in = youIn ? inboxRunsInWords(youIn) : null;
+      const name = held.owner && deps.agentNames ? deps.agentNames.nameOf(entry.thread_id, held.owner) : null;
+      // The others in the thread, which only `tell --to` reaches.
+      const others = (deps.agentNames?.others(entry.thread_id, ask.session) ?? []).filter((one) => one.session !== held.owner?.session).map((one) => one.name);
       if (ask.verb === "agent") {
-        const json = { ...agentOf(one, place), you_run_in };
-        return { text: `${json.thread} · ${json.host ?? "agent not known"} · ${runsWords(json)} · session ${json.session ?? "not known"} · ${json.doing ?? "not known"}${json.blocked_on ? ` on ${json.blocked_on}` : ""}`, json };
+        const json = { ...agentOf(one, place), name, others, you_run_in };
+        return { text: `${json.thread} · ${name ? `${name} · ` : ""}${json.host ?? "agent not known"} · ${runsWords(json)} · session ${json.session ?? "not known"} · ${json.doing ?? "not known"}${json.blocked_on ? ` on ${json.blocked_on}` : ""}`, json };
       }
       if (ask.verb === "person") {
         const json = { ...personOf(one, chat, t), passed_up: passedUpOf(one) };
         return { text: personText(json), json };
       }
-      const json = { ...showOf(one, t, place), you_run_in, passed_up: passedUpOf(one), ...(liveEntry(c, entry.thread_id) ? {} : { yours: false }) };
+      const shown = showOf(one, t, place);
+      const json = { ...shown, agent: { name, ...shown.agent }, others, you_run_in, passed_up: passedUpOf(one), ...(liveEntry(c, entry.thread_id) ? {} : { yours: false }) };
       return { text: showText(json), json };
     }
     if (ask.verb === "status") {
@@ -630,10 +644,11 @@ function personText(p: ReturnType<typeof personOf> & { passed_up: readonly Passe
 /** "in Rex", "in Herdr on Mac mini", or that it is not known. */
 const runsWords = (a: { runs_in: string | null; machine: string | null }) => `${a.runs_in ? `in ${a.runs_in}` : "where it runs not known"}${a.machine ? ` on ${a.machine}` : ""}`;
 
-function showText(s: ReturnType<typeof showOf> & { passed_up: readonly PassedUpNow[] }): string {
+function showText(s: ReturnType<typeof showOf> & { agent: { name: string | null }; others: readonly string[]; passed_up: readonly PassedUpNow[] }): string {
   return [
     `${s.id} · ${s.name} · ${s.state}${s.quiet ? " [quiet]" : ""} · ${s.how}`,
-    `agent: ${s.agent.host ?? "not known"}, ${runsWords(s.agent)}, session ${s.agent.session ?? "not known"}, ${s.agent.doing ?? "not known"}${s.agent.blocked_on ? ` on ${s.agent.blocked_on}` : ""}`,
+    `agent: ${s.agent.name ? `${ghostQuoted(s.agent.name)}, ` : ""}${s.agent.host ?? "not known"}, ${runsWords(s.agent)}, session ${s.agent.session ?? "not known"}, ${s.agent.doing ?? "not known"}${s.agent.blocked_on ? ` on ${s.agent.blocked_on}` : ""}`,
+    s.others.length ? `also in it: ${s.others.map(ghostQuoted).join(", ")} (tell --to)` : null,
     s.runs.project ? `project: ${s.runs.project}` : null,
     s.steps ? `steps ${s.steps.done}/${s.steps.total}: ${s.steps.list.map((x) => `[${x.state}] ${x.text}`).join("; ")}` : "steps: none",
     ...s.prs.map((p) => `pr ${p.ref} ${p.state}${p.checks ? `, checks ${p.checks}` : ""}${p.review ? `, review ${p.review}` : ""}${p.merged_at ? `, merged ${p.merged_at}` : ""}, release: none known`),

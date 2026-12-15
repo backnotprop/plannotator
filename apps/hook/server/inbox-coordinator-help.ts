@@ -108,6 +108,9 @@ Move each ask along: in-progress when its work starts, complete when it is done.
 - \`send <session>\`: a new thread to an agent that is already running (its session from \`agents\`). Give a short name and what you want done with what done means. Its first message is shown as from you, never as the person's.
   \`plannotator inbox coordinator send cloud.3f9a1c2b7d4e --name "Weekly changelog" --body "Draft the changelog for this week's merged PRs. Done means the draft in this thread."\`
 - \`tell <thread> <text>\`: your words into a thread, shown as from the coordinator. A new fact, a changed goal, or to ask where it stands. Never an answer to what its agent asked the person: use \`answer\`.
+  It goes to the thread's own agent: the one it was started for, or that the person gave it to, even when another agent (a reviewer, you) wrote there last. The answer names who got it.
+  For another agent in that thread: \`--to "<name>"\`, a name \`show\` lists under "also in it".
+  \`plannotator inbox coordinator tell msg_01QUILL --to "Claude Code 2" "Is your second finding real?"\`
   \`plannotator inbox coordinator tell msg_01QUILL "PR #212 merged. Close your last step."\`
 - \`adopt <thread>\`: look after a thread that already exists, only when the person asks. To take over a thread, find its id with \`plannotator inbox call search\`.
   \`plannotator inbox coordinator adopt msg_01HARBOR\`
@@ -261,7 +264,7 @@ plannotator inbox coordinator instructions
 plannotator inbox coordinator start [--agent <${COORDINATOR_START_AGENTS.join("|")}>] [--model <model>] [--effort <effort>] (--project <name> | --folder <path>) --name <name> --body <text | ->
 plannotator inbox coordinator agents
 plannotator inbox coordinator send <session> --name <name> --body <text | ->
-plannotator inbox coordinator tell <thread> <text | ->
+plannotator inbox coordinator tell <thread> [--to "<name>"] <text | ->
 plannotator inbox coordinator adopt | release | done <thread>
 plannotator inbox coordinator quiet | unquiet <thread>
 plannotator inbox coordinator close <thread>
