@@ -554,7 +554,7 @@ function CapabilitiesSection({
                     {/* Locked while PLANNOTATOR_EXPERIMENTAL (`-decision-mode`) decides, as Grid's row is: words and switch alike. */}
                     {decisionMode.env != null
                       ? 'PLANNOTATOR_EXPERIMENTAL turns it off.'
-                      : "Answer a thread's questions one at a time in a focused window, from its open questions. Answers wait as drafts until you press Send."}
+                      : "Answer one question at a time from the Inbox count or a thread’s open questions. Answers wait as drafts until you press Send."}
                   </span>
                 </span>
                 <span className="ib-ctl">

@@ -21,10 +21,10 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { InboxAuthor, InboxListRow, InboxMessage, InboxQuestion, InboxSectionId } from '@plannotator/core/inbox-types';
+import type { InboxAuthor, InboxDecision, InboxListRow, InboxMessage, InboxQuestion, InboxSectionId } from '@plannotator/core/inbox-types';
 import type { InboxEvent, ListModel } from './api';
 import type { InboxNotifications } from './notify';
-import { FROZEN_NOTICE_MS, NOTICE_CLAIMS_KEY, TEST_NOTIFICATION_TAG } from './notify';
+import { DECISION_NOTIFICATION_TAG, FROZEN_NOTICE_MS, NOTICE_CLAIMS_KEY, TEST_NOTIFICATION_TAG } from './notify';
 import { decideRing, QUIET_GATE, type RingGate } from './soundRing';
 
 const hasDom = typeof document !== 'undefined';
@@ -39,7 +39,7 @@ interface Raised {
 
 let raised: Raised[] = [];
 /** The notices raised, as the browser would hold them: a test clicks one with `onclick`. */
-let notices: { onclick: (() => void) | null }[] = [];
+let notices: { onclick: (() => void) | null; closed: boolean }[] = [];
 let front = { visible: true, focused: true };
 const saved: { notification?: unknown; hasFocus?: () => boolean; visibility?: PropertyDescriptor } = {};
 
@@ -54,7 +54,8 @@ function installStubs() {
       raised.push({ title, body: options.body ?? '', tag: options.tag ?? '', silent: options.silent === true });
       notices.push(this);
     }
-    close() {}
+    closed = false;
+    close() { this.closed = true; }
   }
   saved.notification = (window as unknown as { Notification?: unknown }).Notification;
   (window as unknown as { Notification: unknown }).Notification = RecordingNotification;
@@ -244,6 +245,77 @@ describe.if(hasDom)('useInboxNotifications', () => {
     host = null;
     restoreStubs();
     window.localStorage.clear();
+  });
+
+  const decision = (id: string, thread: string, machine?: string) =>
+    ({ id, thread: { id: thread }, machine } as InboxDecision);
+  async function updateQueue(items: InboxDecision[], open = () => {}) {
+    await act(async () => {
+      for (const tab of tabs) tab.queueChanged({ count: items.length, items, open });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+
+  test('only passed-up worker questions alert, alongside linked decisions, from one updating queue', async () => {
+    away();
+    const existing = decision('m1/q1', 'old');
+    const worker = decision('m2/q1', 'worker');
+    const far = decision('m3/q1', 'payments', 'Studio');
+    await updateQueue([existing]);
+    await batch([message('m2', 'worker'), question('m2', 'q1')], list([{ id: 'worker', section: 'waiting' }]));
+    expect(raised).toHaveLength(0);
+    expect(heard).toEqual([]);
+    // Later passed up, with no new question record.
+    await updateQueue([worker, existing]);
+    expect(raised).toHaveLength(1);
+    expect(raised[0]!.title).toMatch(/^2 /);
+    expect(raised[0]!.silent).toBe(false);
+    // A far decision arrives, one answered elsewhere leaves. A reorder changes no count.
+    await updateQueue([far, worker, existing]);
+    await updateQueue([worker, far, existing]);
+    let opened = 0;
+    await updateQueue([far, existing], () => { opened++; });
+    expect(raised.map(n => n.tag)).toEqual(Array(3).fill(DECISION_NOTIFICATION_TAG));
+    expect(raised.slice(1).every(n => n.silent)).toBe(true);
+    expect(raised[1]!.title).toMatch(/^3 /);
+    expect(raised[2]!.title).toMatch(/^2 /);
+    act(() => notices.at(-1)!.onclick!());
+    expect(opened).toBe(1);
+    expect(notices.at(-1)!.closed).toBe(true);
+    await updateQueue([existing]);
+    expect(raised).toHaveLength(3);
+  });
+
+  test('two tabs, thirty questions on one thread, one alert, closed when answered', async () => {
+    act(() => root?.unmount());
+    host?.remove();
+    tabs.length = 0;
+    mountTabs(2);
+    away();
+    bell = true;
+    await updateQueue([]);
+    await updateQueue(Array.from({ length: 30 }, (_, i) => decision('m3/q' + i, 'checkout', 'Laptop')));
+    expect(raised).toHaveLength(1);
+    expect(raised[0]!.title).toMatch(/^30 /);
+    expect(raised[0]!.silent).toBe(true);
+    expect(bellRings).toBe(1);
+    await updateQueue([]);
+    expect(notices[0]!.closed).toBe(true);
+  });
+
+  test('an open thread and notifications turned off suppress queue alerts, a same-count replacement still alerts', async () => {
+    await updateQueue([]);
+    onScreen = 'old';
+    await updateQueue([decision('m1/q', 'old')]);
+    expect(raised).toHaveLength(0);
+    await updateQueue([decision('m2/q', 'elsewhere')]);
+    expect(raised).toHaveLength(1);
+    enabled = false;
+    act(() => root!.render(<Probe index={0} />));
+    expect(notices[0]!.closed).toBe(true);
+    await updateQueue([decision('m3/q', 'worker')]);
+    expect(raised).toHaveLength(1);
+    expect(window.localStorage.getItem(NOTICE_CLAIMS_KEY)).not.toContain('m3/q');
   });
 
   test('a new thread that asks nothing notifies with the tab in front, and the sound hears it as news that asks nothing', async () => {
