@@ -16,25 +16,32 @@ const READ_AGAIN_MS = 10_000;
 
 /** Read while `active`, and again every few seconds: a computer that wakes shows its projects. `machine`: the coordinator's, when it is linked. */
 export function useCoordinatorComputers(active: boolean, machine: string | null = null): Computers {
-  const [computers, setComputers] = useState<Computers>([]);
+  const [readFor, setReadFor] = useState<{ machine: string | null; computers: Computers } | null>(null);
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
-    const read = () => {
-      if (document.visibilityState === 'hidden') return;
-      get<CoordinatorComputersWire>(inboxUrl('/coordinators/projects', machine ? `machine=${encodeURIComponent(machine)}` : undefined), controller.signal).then(
-        (wire) => !controller.signal.aborted && Array.isArray(wire?.computers) && setComputers(wire.computers),
-        () => {},
-      );
+    const url = inboxUrl('/coordinators/projects', machine ? `machine=${encodeURIComponent(machine)}` : undefined);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const read = async () => {
+      let delay = READ_AGAIN_MS;
+      if (document.visibilityState !== 'hidden') {
+        const wire = await get<CoordinatorComputersWire>(url, controller.signal).catch(() => null);
+        if (controller.signal.aborted) return;
+        if (Array.isArray(wire?.computers)) {
+          setReadFor({ machine, computers: wire.computers });
+          // A computer with a cold launch check returns projects straight away. Pick up its first answer promptly.
+          if (wire.computers.some((one) => one.workersPending)) delay = 600;
+        }
+      }
+      timer = setTimeout(read, delay);
     };
-    read();
-    const timer = setInterval(read, READ_AGAIN_MS);
+    void read();
     return () => {
       controller.abort();
-      clearInterval(timer);
+      clearTimeout(timer);
     };
   }, [active, machine]);
-  return computers;
+  return readFor?.machine === machine ? readFor.computers : [];
 }
 
 /**

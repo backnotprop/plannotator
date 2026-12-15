@@ -4696,6 +4696,13 @@ export interface InboxDraft {
    * it is New coordinator again; off, a plain draft that keeps the field. A reader that does not know it passes it by.
    */
   coordinator?: true;
+  /** A coordinator has no thread until its first goal. Keep an unfinished welcome with that goal. */
+  coordinator_welcome?: {
+    folded?: true;
+    workers?: { machine: string; agent: string }[];
+    cloud?: { providers: ("boat" | "conductor")[]; rule: string };
+    instructions?: string;
+  };
   /**
    * Where a new session would start, when the person picked a folder that is no project yet (approval
    * "launch-create-clone", D8/D9): the agent, the machine (null: this computer), the folder as `~/…`, its name, and

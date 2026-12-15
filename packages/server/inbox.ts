@@ -498,6 +498,7 @@ import { coordinatorPanel, coordinatorSettings, createInboxCoordinators, coordin
 import { coordinatorLinked, coordinatorOpens, linkedProjectName } from "@plannotator/shared/inbox/coordinator-fields";
 import { createCoordinatorItems } from "./inbox-coordinator-items";
 import { coordinatorFolders } from "./inbox-coordinator-folders";
+import { isInboxPersonSend } from "@plannotator/core/inbox-last-sent";
 import { coordinatorSetupLines } from "@plannotator/shared/inbox/coordinator-setup-words";
 import type { CoordinatorComputersWire, InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { questionsOf, stateOf, waiting } from "@plannotator/shared/inbox/coordinator-view";
@@ -5906,7 +5907,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         };
         const timer = setTimeout(finish, waitMs);
         const unsubscribe = store.subscribe((line) => {
-          if (line.kind === "message" && (line.record.author.kind === "person" || store.isGhostSay(line.record)) && live.pendingOf(session, { tags }).length > 0) finish();
+          if (line.kind === "message" && (line.record.author.kind === "person" || store.isGhostSay(line.record)) && live.pendingOf(session, { tags }).length > 0) {
+            // A New coordinator's root and setup are saved together in this turn. Read the recap after both.
+            if (line.record.id === line.record.thread_id) queueMicrotask(finish);
+            else finish();
+          }
         });
         const stopAskWaits = ask.onWaits((waiting) => {
           if (waiting === session) finish();
@@ -7238,12 +7243,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Its agent still starting (New coordinator's Send): the same note once it is live, unless the recap told it first.
     onMade: (c) => coordinatorMadeNotes!.made(c),
     onInstructions: (c) => coordinatorMadeNotes!.instructionsChanged(c),
+    onSetup: (c) => coordinatorMadeNotes!.setupChanged(c),
     // Its ticked projects' folders go on the chat's launch, which every start and restart reads; then it is told.
-    onProjects: async (c, { before, folder }) => {
+    onProjects: async (c, { before, folder, setup }) => {
       const folders = await settleCoordinatorFolders(c.id, before, folder);
       const now = coordinators.get(c.id);
       if (!folders || !now) return;
-      if (launch.setAlsoFolders(c.thread_id, folders) || before) coordinatorMadeNotes!.projectsChanged(now);
+      if ((launch.setAlsoFolders(c.thread_id, folders) || before) && !setup) coordinatorMadeNotes!.projectsChanged(now);
     },
     projectOfFolder: async (folder, create) => {
       const real = await launch.folderToOpen(folder, create);
@@ -7269,10 +7275,21 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   // What its setup page says, under the recap and the made note (coordinator-setup-words.ts).
   const coordinatorSetup = (c: InboxCoordinator): string => {
-    const looks = coordinatorSettings(c).looks_after;
+    const { looks_after: looks, opens, workers, cloud } = coordinatorSettings(c);
     const names = (ids: readonly string[]) => ids.flatMap((id) => store.project(id)?.name ?? []);
     const linked = coordinatorLinked(coordinatorSettings(c)).filter((one) => machines.nameOf(one.machine) !== null).map(linkedProjectName);
-    return coordinatorSetupLines({ linked, projects: looks === "all" ? null : names(looks), opens: names(coordinatorSettings(c).opens), given: coordinatorGiven(c.thread_id), instructions: c.instructions?.text });
+    const computers = workers ? machines.machinesView() : [];
+    const selected = workers?.flatMap(({ machine, agent }) => {
+      const computer = computers.find((m) => m.id === machine)?.name;
+      return computer ? [{ agent: inboxHostName(agent), computer }] : [];
+    });
+    const providers = cloudAgentsOn() && (cloud || c.welcome) ? cloudAccounts.linked().linked.map((one) => one.provider) : [];
+    return coordinatorSetupLines({
+      linked, projects: looks === "all" ? null : names(looks), opens: names(opens), given: coordinatorGiven(c.thread_id),
+      workers: selected ?? (c.welcome ? "all" : undefined),
+      cloud: providers.length ? { providers: providers.filter((one) => !cloud || cloud.providers.includes(one)), rule: cloud?.rule ?? "" } : undefined,
+      instructions: c.instructions?.text,
+    });
   };
   // Whose agent a thread is, for its coordinator: never whoever wrote last there.
   const threadAgents = createInboxThreadAgents({
@@ -7295,9 +7312,21 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     stopped: (threadId: string) => agentStopped(launch.threadRun(threadId)),
     failed: (threadId: string) => agentFailed(launch.threadRun(threadId)),
   };
+  // Count this computer's own connections too, including agents the Inbox can reach but cannot start.
+  const coordinatorWorkers = () => {
+    const records = readInboxAgents(dataDir).agents;
+    const hosts = new Set<string>(live.allLive().filter((entry) => !entry.unlisted).map((entry) => entry.host));
+    for (const agent of live.mcpAgents()) if (agent.host && store.sessionMachine(agent.session) === null) hosts.add(agent.host);
+    const connected = new Map<string, string>();
+    for (const id of INBOX_AGENT_IDS) {
+      const record = records[id];
+      if (hosts.has(id) || (record && (record.state === "added" || record.state === "found") && !record.removed_outside_at)) connected.set(id, INBOX_AGENT_LABELS[id]);
+    }
+    return launch.coordinatorWorkers(connected);
+  };
   /** What "Looks after" lists on this Inbox's coordinators. */
   const linkedComputers = createLinkedComputers({
-    self: () => ({ machine: machines.selfId, name: machines.machinesView().find((m) => m.id === machines.selfId)?.name ?? "This computer", home: homedir(), projects: store.listProjects().map(({ id, name, root }) => ({ id, name, root })) }),
+    self: () => ({ ...coordinatorWorkers(), machine: machines.selfId, name: machines.machinesView().find((m) => m.id === machines.selfId)?.name ?? "This computer", home: homedir(), projects: store.listProjects().map(({ id, name, root }) => ({ id, name, root })) }),
     machines: () => machines.machinesView().filter((m) => m.id !== machines.selfId).map((m) => ({ id: m.id, name: m.name })),
     ask: (machine, body) => machines.askCoordinatorLinked(machine, body),
   });
@@ -7467,6 +7496,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     projectRootOf: async (folder) => (await projectRoots.resolve(folder)).root,
     trusts: (agent, folder) => launch.trustsFolder(agent, folder),
     offered: (agent) => launch.offers(agent),
+    selfId: () => machines.selfId,
+    localStartIn: (agent) => launch.localStartIn(agent),
     startsIn: (place, agent) => launch.startsIn(place, agent),
     boatLinked: () => launch.boatLinked(),
     home: homedir(),
@@ -7523,6 +7554,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         return root?.launch && startedByLinked(root, machine, coordinator) && !coordinatorHolding(coordinators.list(), root.id) ? [{ thread: root.id, name: root.thread_name ?? root.subject ?? root.id, agent: root.launch.agent }] : [];
       }),
     agents: () => (launch.enabled() ? coordinatorStartAgents((kind) => launch.offers(kind)) : []),
+    workers: coordinatorWorkers,
     run: (held, host, from) =>
       createCoordinatorRun({
         ...coordinatorRunDeps,
@@ -7563,6 +7595,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const followedMachine = (threadId: string) => coordinators.list().flatMap((c) => (c.ended_at ? [] : coordinatorItems.prefs(c.id).followed)).find((f) => f.thread === threadId)?.machine;
   // `plannotator inbox coordinator <verb>` (inbox-coordinator-agent.ts): the coordinator chat's agent; this computer's own.
   const coordinatorAgentRoute = createCoordinatorAgentRoute({
+    selfId: () => machines.selfId,
     items: coordinatorItems,
     where: (threadId) => {
       if (store.message(threadId)?.thread_id === threadId) return { machine: null, name: null };
@@ -7775,6 +7808,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const unsubscribeCoordinatorSwitch = coordinators.subscribe(() => coordinatorSwitch?.changed());
   const coordinatorChatNames = new Map<string, string | null>();
   const unsubscribeCoordinatorWatch = store.subscribe((line) => {
+    // Fold a promotion when the goal lands, even if the agent is asleep. A watch note is not a goal.
+    if (line.kind === "message" && line.record.id !== line.record.thread_id && isInboxPersonSend(line.record) && coordinatorOn()) {
+      const chat = coordinators.chat(line.record.thread_id);
+      const coordinator = chat && coordinators.get(chat.id);
+      if (coordinator?.welcome === "pending" && line.record.created_at >= coordinator.created_at)
+        coordinators.setSettings(coordinator.id, {}, { welcome: "done" });
+    }
     // A coordinator with no name of its own goes by its chat's thread name: the windows read it again when that moved.
     if (line.kind === "message" && line.record.id === line.record.thread_id && coordinatorOn() && coordinators.chat(line.record.id)?.name === null) {
       const name = line.record.thread_name ?? null;
@@ -7917,6 +7957,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   let assistantUploads: () => string[] = () => [];
   const compose = createInboxCompose({
     coordinatorWorkers: () => coordinators.workerSessions(store),
+    coordinator: {
+      on: coordinatorOn,
+      make: coordinatorRoutes.make,
+      byChat: (id) => coordinators.list().find((c) => !c.ended_at && c.thread_id === id),
+    },
     // So do an agent's files held with its answer for a linked computer (inbox-outbox-files.ts), read from the outbox's
     // own files, so the first sweep at start, before the linked machines are made, keeps them too.
     // And a message waiting on the Inbox assistant keeps its files until it is written somewhere (the draft it came from is gone).

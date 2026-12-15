@@ -55,6 +55,8 @@ import {
   removeInboxUploads,
   sweepInboxUploads,
 } from "@plannotator/shared/inbox/uploads";
+import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
+import { coordinatorWelcomeOf, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
 import type { InboxLaunch } from "./inbox-launch";
 import type { InboxOwnStarts } from "./inbox-own-start";
 import { INBOX_CLOUD_HOST } from "@plannotator/core/inbox-cloud";
@@ -114,6 +116,11 @@ export function createInboxCompose(options: {
   /** Background runs' sessions (the Inbox assistant's own): never a To to pick. */
   background?: () => ReadonlySet<string>;
   coordinatorWorkers?: () => ReadonlySet<string>;
+  coordinator?: {
+    on: () => boolean;
+    make: (body: Record<string, unknown>, projects: readonly string[]) => InboxCoordinator;
+    byChat: (thread: string) => InboxCoordinator | undefined;
+  };
   /** Linked machines' threads holding unsent work (mark `reply-drafts`; inbox-machine-drafts.ts), listed with this Inbox's own. */
   farReplies?: () => Promise<InboxReplyDraftRow[]>;
   /** Where live sessions live, as this computer's Rex last confirmed (inbox-rex.ts): one line each. Absent: none. */
@@ -202,12 +209,24 @@ export function createInboxCompose(options: {
   const startThread = async (body: Record<string, unknown>, from: InboxLaunchFrom | null = null, sent?: (message: InboxMessage) => void, sentFrom: InboxSentFrom | null = null, coordinatorNote: InboxMessage["coordinator_note"] | null = null, routedBy: InboxMessage["routed_by"] | null = null): Promise<Response> => {
     const key = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
     if (!key) throw new InboxError("validation_error", "idempotency_key: required on a Send.", { field: "idempotency_key" });
+    // Only the window route passes a sent callback. An internal or agent start never promotes a thread.
+    const setup = sent && body.coordinator !== undefined ? body.coordinator as Record<string, unknown> : undefined;
+    const coordinator = setup !== undefined ? options.coordinator : undefined;
+    if (setup !== undefined) {
+      if (!coordinator?.on()) throw new InboxError("validation_error", "Coordinator is off.");
+      const welcome = coordinatorWelcomeOf(setup?.welcome);
+      if (isFieldRefusal(welcome)) throw new InboxError("validation_error", welcome.message, { field: welcome.field });
+      if (setup.looks_after !== undefined && setup.looks_after !== "all" && setup.looks_after !== "ticked")
+        throw new InboxError("validation_error", "Choose all projects or the ticked projects.", { field: "looks_after" });
+      const linked = settingsPatchOf(setup.linked === undefined ? {} : { linked: setup.linked });
+      if (isFieldRefusal(linked)) throw new InboxError("validation_error", linked.message, { field: linked.field });
+    }
     // A replayed Send answers the thread it wrote, whatever the session's state now.
     const replay = store.personThreadByKey(key);
     if (replay) {
       // A replayed launch answers its thread and never starts a second agent.
       const result = store.startPersonThread({ project_id: replay.project_id, body: body.body, to: replay.to ?? null, idempotency_key: key, thread_name: body.thread_name, thread_name_auto: body.thread_name_auto });
-      return json({ thread_id: result.message.thread_id, message: result.message, replayed: true, ...launchAnswer(result.message) });
+      return json({ thread_id: result.message.thread_id, message: result.message, replayed: true, coordinator: coordinator?.byChat(result.message.thread_id), ...launchAnswer(result.message) });
     }
     const uploads = body.uploads === undefined || body.uploads === null ? [] : body.uploads;
     if (!Array.isArray(uploads)) throw new InboxError("validation_error", "uploads: a list of upload ids.", { field: "uploads" });
@@ -260,9 +279,15 @@ export function createInboxCompose(options: {
     let attachments: Awaited<ReturnType<typeof inboxUploadAttachments>> = [];
     let result: ReturnType<InboxStore["startPersonThread"]>;
     // Every check passed: the pairing is made now, and the catch below removes it if the thread is not written.
+    const projects = [project.id];
     const ownPaired = own ? await options.ownStarts!.prepare(own) : null;
     const to = { host: target.host, session: ownPaired?.agent.session ?? target.session };
     try {
+      if (setup?.looks_after) {
+        for (const folder of prepared?.launch.also_folders ?? []) {
+          projects.push((store.projectByRoot(folder) ?? await options.resolveProject(folder)).id);
+        }
+      }
       attachments = uploads.length > 0 ? await inboxUploadAttachments(store.dir, uploads, at) : [];
       // The same Send while this one copied is a replay, below; another Send of these files already has them.
       if (uploads.length > 0 && !store.personThreadByKey(key)) assertInboxUploadsPending(store.dir, uploads, attachments);
@@ -313,13 +338,25 @@ export function createInboxCompose(options: {
     }
     // Another Send with this key landed while this one waited on the project:
     // its message stands, and the files (and a scratch folder) made for this one are not used.
+    let made: InboxCoordinator | undefined;
+    let coordinatorError: string | undefined;
     if (result.replayed) {
+      made = coordinator?.byChat(result.message.thread_id);
       removeInboxAttachmentFiles(store.dir, attachments);
       if (prepared) options.launch!.abandon(prepared.launch, prepared.project);
       if (ownPaired) options.ownStarts!.abandon(ownPaired.agent.session);
     }
     // The thread is written: only now does the agent start (in the background; the answer comes at once).
     else {
+      // No await between the root write and setup. If a session became another coordinator meanwhile,
+      // the goal is already sent. Open the ordinary thread and explain the refusal without sending twice.
+      if (coordinator && setup) {
+        try {
+          made = coordinator.make({ thread_id: result.message.thread_id, looks_after: setup.looks_after, linked: setup.linked, welcome: setup.welcome }, [...new Set(projects)]);
+        } catch (error) {
+          coordinatorError = error instanceof Error ? error.message : "Could not make this chat a coordinator.";
+        }
+      }
       sent?.(result.message);
       if (shipIt) options.shipIt!.started(result.message);
       if (body.review) options.onReviewStart?.(result.message.thread_id, body.review, { host: target.host, project_id: project.id, at });
@@ -344,6 +381,8 @@ export function createInboxCompose(options: {
       message: result.message,
       project: { id: project.id, name: project.name, root: project.root },
       replayed: result.replayed,
+      coordinator: made,
+      coordinator_error: coordinatorError,
       ...launchAnswer(result.message),
     });
   };
@@ -427,6 +466,7 @@ export function createInboxCompose(options: {
       const body = await options.readBody(req);
       // Another machine starts an agent here only for what the person pressed in a window there: never an agent's call.
       if (door?.machine && !door.window && body.to && typeof body.to === "object" && "launch" in body.to) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
+      if (body.coordinator !== undefined && (door || !isWindowRequest(req, body, serverSession))) return json(INBOX_WINDOW_ONLY_BODY, 403);
       return staleTab(body) ?? trustRefused(req, body, owner, door) ?? (await startThread(body, door?.machine ? door.from : null, (message) => options.onSent?.(req, body, message), sentFrom(body)));
     }
     const toMatch = /^\/api\/inbox\/messages\/([A-Za-z0-9_]+)\/to$/.exec(path);

@@ -14166,3 +14166,18 @@ html[data-desktop] .ib-brand .ib-brand-desk {
 .ib-pane:not([data-co-chat]):not(:has(> .ib-pfoot > [data-work-strip])) [data-send-tail] .ib-msg:not(:has(> :is(.ib-send-status, .ib-run, .ib-delivered, .ib-undl)))::after { content: ''; display: block; height: var(--ib-work-room, 36px); }
 /* While the feed follows its end, the browser must not anchor to an earlier paragraph. */
 .ib-pbody[data-follow-end] { overflow-anchor: none; }
+
+/* New coordinator shares New message's To and Send. Only the welcome scrolls when space is tight. */
+.pn-inbox dialog.ib-cp[data-co-welcome="open"]:not([data-phone]) {
+  top: max(12px, 4dvh);
+  max-height: calc(100dvh - max(24px, 8dvh));
+}
+.ib-cp-welcome { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px 20px; border-bottom: 1px solid var(--ib-line); }
+.pn-inbox dialog.ib-cp[data-co-welcome="open"] .ib-cp-body { flex: none; max-height: 22dvh; }
+.pn-inbox dialog.ib-cp[data-co-welcome="open"] .ib-cp-field :is(.ib-rtext,.ib-rmirror) { min-height: 1.6em; max-height: 16dvh; }
+.pn-inbox dialog.ib-cp[data-phone][data-co-welcome="open"] .ib-cp-pcard { flex: none; }
+dialog.ib-cp[data-phone] .ib-cp-welcome { flex: 1 1 auto; padding: 10px 18px 14px; border: 0; }
+.ib-co-fold { display: block; flex: none; padding: 10px 16px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); text-align: left; min-height: 44px; }
+.ib-co-fold:hover { color: var(--foreground); }
+.pn-inbox .ib-co-pagemain > .ib-wc ~ * { display: none; }
+.ib-co-pagemain > [data-welcome-open] { align-self: flex-start; }
