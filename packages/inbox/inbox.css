@@ -2258,7 +2258,6 @@ button.ib-acct-r:focus-visible .ib-acct-sw { opacity: 0.72; }
 .ib-acct-fail > svg { flex: none; color: var(--destructive); }
 .ib-acct-fail > span { flex: 1; min-width: 0; }
 .ib-acct-fail[data-note] { color: var(--muted-foreground); }
-.ib-acct-nw { white-space: nowrap; }
 .ib-acct-miss { display: grid; gap: 8px; margin: 4px 0 4px 28px; font-size: var(--ib-fs-13, 13px); }
 .ib-acct-miss b { font-weight: 600; }
 .ib-acct-miss small { color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); }

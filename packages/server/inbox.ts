@@ -299,10 +299,10 @@ import { createInboxImageCapture, inboxMessageImageRoute, type InboxImageCapture
 import { INBOX_DECISION_EXPORT_ROUTE, inboxAgentReads, inboxDecisionExportRoute } from "./inbox-decision-export";
 import { INBOX_DECISION_POST_ROUTE, postThreadDecisions } from "./inbox-decision-post";
 import { DECISION_POST_DESTINATIONS, decisionPostDestinationOf } from "@plannotator/shared/inbox/decision-post";
-import { accountsTestOptions, createInboxAccountsFor, switchTarget } from "./inbox-accounts";
+import { accountsTestOptions } from "./inbox-accounts";
 import { createClaudeUsage } from "./inbox-claude-usage";
 import { accountName, createClaudeAccounts } from "./inbox-claude-accounts";
-import { INBOX_ACCOUNT_SWITCHING, INBOX_ACTIVITY_MAX_DAYS, type InboxLaunchRecord, type InboxNoteAutoAdd, type InboxPullRiskAnswer } from "@plannotator/core/inbox-types";
+import { INBOX_ACTIVITY_MAX_DAYS, type InboxLaunchRecord, type InboxNoteAutoAdd, type InboxPullRiskAnswer } from "@plannotator/core/inbox-types";
 import { createInboxOpenInRoute, inboxDataDirs, inboxViewRefusal, systemOpenInLauncher, type InboxLinkPulls, type InboxOpenInLauncher } from "./inbox-open-in";
 import type { InboxSendLinkPulls } from "./inbox-links-not-found";
 import { checkInboxReadableFile, recordInboxAttachments, sweepStaleInboxSendTemps } from "@plannotator/shared/inbox/attachments";
@@ -932,7 +932,7 @@ export interface InboxServerOptions {
   codexWake?: { extraClis?: readonly string[]; now?: () => number; queueTimeoutMs?: number };
   /** Tests: voice dictation's endpoints, and where to look for a Codex CLI besides PATH (packages/server/inbox-voice.ts). */
   voice?: { chatgptUrl?: string; openaiUrl?: string; extraClis?: readonly string[] };
-  /** Tests: where a read of `cswap list --json` looks, how long it waits, when a stuck run is killed, and how long an answer serves (packages/server/inbox-accounts.ts). */
+  /** Tests: the `claude` the Accounts read and Add run, how long a read waits, when a stuck run is killed, and how long an answer serves (inbox-claude-usage.ts). */
   accounts?: { environment?: AgentEnvironment; timeoutMs?: number; hardLimitMs?: number; cacheMs?: number };
   /** The Qwen Code wake's clock and time limits (inbox-qwen-wake.ts): tests shorten them. */
   qwenWake?: { now?: () => number; sendTimeoutMs?: number; receiptTimeoutMs?: number; comebackMs?: number; socketParent?: string };
@@ -5034,8 +5034,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     phones: phonesOn,
     /** Ask AI, on in every Inbox: always true, kept for older windows that read it. */
     ask_ai: true,
-    /** Whether `cswap` is on this computer, so the sidebar's Usage row is there before the first read. Looks on PATH, runs nothing. */
-    cswap: accounts.installed(),
   });
 
   /** Save the knob for the hosts named, keeping the others as they are. `validateOnly`: check the input and write nothing. */
@@ -7748,13 +7746,18 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
   voiceIntroOpen = () => voice.introOpen();
 
-  /** Settings → Accounts (inbox-accounts.ts): this computer's Claude accounts, read through `cswap`. */
-  const accounts = createInboxAccountsFor(agentEnvironment, options.accounts);
-  /** With `experimental.accounts`: one folder per account, each read by Claude Code itself (inbox-claude-usage.ts). */
-  const claudeUsage = createClaudeUsage({ environment: agentEnvironment, dataDir, cacheMs: accountsTestOptions(process.env).cacheMs, ...options.accounts });
+  /**
+   * The Accounts page: this computer's Claude accounts, Main and one folder per added account, each read by Claude
+   * Code itself (inbox-claude-usage.ts). A spec in a sandbox may name a fake `claude`'s folder (`accountsTestOptions`).
+   */
+  const forSpec = accountsTestOptions(process.env);
+  const accountsEnvironment =
+    options.accounts?.environment ??
+    (forSpec.claudeDir ? createAgentEnvironmentFor({ platform: process.platform, homeDir: agentEnvironment.homeDir, env: { HOME: agentEnvironment.homeDir, PATH: forSpec.claudeDir } }) : agentEnvironment);
+  const claudeUsage = createClaudeUsage({ dataDir, cacheMs: forSpec.cacheMs, ...options.accounts, environment: accountsEnvironment });
+  /** Add and Remove (inbox-claude-accounts.ts): only while `experimental.accounts` is on. */
   const accountsOn = () => resolveExperimental(loadConfig(), "accounts");
-  /** Add and Remove for those folders (inbox-claude-accounts.ts). */
-  const claudeAccounts = createClaudeAccounts({ environment: options.accounts?.environment ?? agentEnvironment, dataDir });
+  const claudeAccounts = createClaudeAccounts({ environment: accountsEnvironment, dataDir });
 
   /** "Open in" for attachments: launches an app on this computer, so local only (never the tailnet, never the device door). */
   const openInLauncher = options.openInLauncher ?? systemOpenInLauncher();
@@ -9746,23 +9749,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
         }
         const fresh = url.searchParams.get("fresh") === "1";
-        return json(machineAccounts ? await machines.accountsOf(machineAccounts[1]!, fresh, req.signal) : accountsOn() ? await claudeUsage.read({ fresh }) : await accounts.read({ fresh }));
-      }
-      // Switch this computer's Claude account (step 3): it writes the login Claude Code uses, so the same two
-      // checks as the read, on the server and not only in the window. No door route and no forward reaches it:
-      // a linked machine's switch is a later step. The answer has no address: a door would keep it on disk.
-      // Not there at all while INBOX_ACCOUNT_SWITCHING is off: the path falls through to the 404 below.
-      if (INBOX_ACCOUNT_SWITCHING && path === "/api/inbox/accounts/switch") {
-        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
-        if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
-          return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
-        }
-        const body = await readBody(req);
-        // A page from an earlier Inbox on this address: what it showed may name other logins.
-        if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-        const target = switchTarget(body);
-        if (!target) throw new InboxError("validation_error", "number: cswap's account number; email and organizationName: as the list read them, or null.", { field: "number" });
-        return json(await accounts.switchTo(target));
+        return json(machineAccounts ? await machines.accountsOf(machineAccounts[1]!, fresh, req.signal) : await claudeUsage.read({ fresh }));
       }
 
       // The one-time sound dialog: the page asks to show it, and only the first ask ever gets `show: true`.

@@ -3748,7 +3748,7 @@ export interface InboxAgentRow {
   wakes?: boolean;
 }
 
-/** One usage limit of a Claude account, as `cswap list --json` reports it. A window it does not report is null, never 0. */
+/** One usage limit of a Claude account. A window it does not report is null, never 0. */
 export interface InboxUsageWindow {
   pct: number;
   resetsAt: string | null;
@@ -3767,7 +3767,7 @@ export interface InboxAccountUsage {
   scoped: InboxScopedUsageWindow[];
 }
 
-/** One Claude account on this computer. Field names are `cswap`'s; nothing else of its row reaches the window. */
+/** One Claude account (inbox-claude-usage.ts; an older linked machine's claude-swap rows have the same names). Nothing else reaches the window. */
 export interface InboxAccount {
   number: number;
   alias: string | null;
@@ -3781,20 +3781,21 @@ export interface InboxAccount {
   usageRetryAt: string | null;
   /** Null: no reading. */
   usage: InboxAccountUsage | null;
-  /** How old `cswap` says the reading is. It serves the last good one when a fetch fails. */
+  /** How old the reading is: the age of the kept answer it came from. */
   usageAgeSeconds: number | null;
-  /** The plan Claude Code reports (`max`, `pro`, …), from the folder-per-account read; absent from `cswap`'s. */
+  /** The plan Claude Code reports (`max`, `pro`, …); absent from an older machine's claude-swap rows. */
   plan?: string | null;
   /** An account added here (folder-per-account read): its folder's id, which Remove takes. Absent on Main. */
   id?: string;
 }
 
-/** Why a read of the accounts failed: a fixed code, never `cswap`'s own words. */
+/** Why a read of the accounts failed: a fixed code, never a tool's own words (an older linked machine's claude-swap read). */
 export type InboxAccountsFailure = "timed_out" | "run_failed" | "bad_output" | "unknown_schema";
 
 /** `GET /api/inbox/accounts` (Settings → Accounts). */
 export type InboxAccountsRead =
-  | { state: "not_installed" }
+  /** `tool: "claude"`: Claude Code is not on that machine's PATH. An older Plannotator's answer has no `tool` (its claude-swap was missing). */
+  | { state: "not_installed"; tool?: "claude" }
   | { state: "failed"; reason: InboxAccountsFailure }
   | { state: "accounts"; accounts: InboxAccount[] };
 
@@ -3816,8 +3817,9 @@ export type InboxMachineAccountsRead = InboxAccountsRead | { state: "offline" } 
 export const INBOX_ACCOUNT_SWITCHING: boolean = false;
 
 /**
- * `POST /api/inbox/accounts/switch`: the account a person picked, as the window
- * showed it. `number` is `cswap`'s on this machine; the address, organization
+ * The window's switch (off, `INBOX_ACCOUNT_SWITCHING`): the account a person
+ * picked, as the window showed it. Its server route went with claude-swap; what
+ * follows is how that route matched. `number` is `cswap`'s on this machine; the address, organization
  * and alias are only matched against a new read before the switch, so a list
  * that changed since (`cswap swap`, `cswap remove`) switches nothing. An API
  * key has no address: its alias is what tells it from another.
