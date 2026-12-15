@@ -831,6 +831,16 @@ export const INBOX_APPROVAL_FIELD_DESCRIPTION =
   "Only when the person asked to approve a file before you go on: name that one file of `attachments` here. They get Approve and Send Feedback on it, and their verdict comes back as a reply. Never add it on your own. To ask again after a change, send the new version the same way."
 
 /**
+ * send_message's `look` and `look_name` (Review, docs/agent-guides/inbox-review.md): what the person sees of finished
+ * work, kept in one place with its earlier versions. A forgotten word loses no picture (core inbox-looks.ts).
+ */
+export const INBOX_LOOK_DESCRIPTION =
+  "Only on a message whose pictures show the finished thing the person gets, never a draft or choices to pick from. `picked`: they chose this look before you built it. `different`: it came out another way than they chose. `redone`: they did not like the last one, and this is it again. `new`: anything else. Put the before and the after in the body, with the words before and after in their alt text; when there was nothing before, just the result.";
+
+export const INBOX_LOOK_NAME_DESCRIPTION =
+  "With `look`, only when this thread shows the person more than one thing: what this one is (\"The phone list\"), not which version. A new version of it takes the same name.";
+
+/**
  * Bro mode's line (approval "bro-mode", 2026-11-05; the owner's own words, and only the owner changes them), now the
  * default writing style (packages/shared/inbox/writing-style.ts): on for everyone until the person changes or clears
  * it. An older module or plugin finds it by this exact sentence, so rewording it makes theirs drop it.
