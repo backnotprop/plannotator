@@ -35,6 +35,8 @@ export interface OverviewRow {
   agents: number;
   /** An account added in its own folder (experimental.accounts): what Remove takes, here or on a linked machine. */
   removable?: { id: string; machine: string | null } | null;
+  /** A Claude account at or near a limit: where a reset of its is used (components/LimitReset.tsx). */
+  claudeReset?: boolean;
   /** Codex's own account, whose banked resets the row offers (components/LimitReset.tsx), here or on a linked machine. */
   codex?: { account: InboxCodexAccount; machine: { id: string; name: string } | null };
 }
@@ -116,7 +118,20 @@ function claudeRow(accounts: InboxAccount[], account: InboxAccount, answeredAt: 
   if (!usage) return { ...base, readAt: null, stale: false, cells: [], problem: { text: 'No reading yet' } };
   const cell = (window: InboxUsageWindow | null): OverviewCell => (window ? meter(window.pct, window.resetsAt, now) : { none: 'Not reported' });
   const extra = usage.scoped.map((window) => `${window.name} ${Math.round(window.pct)}% used`).join(' · ') || null;
-  return { ...base, cells: [cell(usage.fiveHour), cell(usage.sevenDay)], extra, problem: null };
+  const near = [usage.fiveHour, usage.sevenDay, ...usage.scoped].some((window) => window !== null && window.pct >= OVERVIEW_HIGH_PCT && !isPast(window.resetsAt, now));
+  return { ...base, cells: [cell(usage.fiveHour), cell(usage.sevenDay)], extra, problem: null, ...(near ? { claudeReset: true } : {}) };
+}
+
+/**
+ * Which Claude account an agent on `machine` (null: this computer) uses up, said only when the person could take another:
+ * several are listed, or a linked computer's, which may be signed in to another one. An agent runs on its computer's
+ * Main, never on an account added here.
+ */
+export function claudeAccountToUse(groups: readonly OverviewGroup[], machine: string | null, computer: string | null): string | null {
+  const rows = groups.find(({ tool }) => tool === 'claude-code')?.rows ?? [];
+  const main = rows.find((row) => !row.removable && row.key.startsWith(`claude-code:${machine ?? 'self'}:`));
+  if (main) return rows.length > 1 ? `${main.name} on ${computer ?? 'this computer'}` : null;
+  return computer ? `the account Claude Code uses on ${computer}` : null;
 }
 
 const CLAUDE_FAILED = 'Claude Code’s usage could not be read just now.';

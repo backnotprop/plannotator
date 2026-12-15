@@ -847,6 +847,22 @@ test('a turn that ends in an API error: one note with Claude Code\'s own words, 
   }
 });
 
+test("a turn that stopped on the plan's usage limit: where a reset is used, above Try again", async () => {
+  const { page, fake } = world;
+  fake.configure({ startDelayMs: 0, hold: false, workMs: 300, apiError: { error: 'rate_limit', text: "You've hit your session limit · resets 7:27pm" } });
+  try {
+    await page.goto(world.url);
+    await openThread(page, await launchFrom(page, 'Write the changelog for the sync worker.'));
+    const line = pane(page).locator('[data-run="failed"]');
+    await expect(line.locator('[data-claude-reset]')).toContainText('If you have a limit reset, use it on claude.ai.', { timeout: 30_000 });
+    await expect(line.locator('[data-claude-reset] a')).toHaveAttribute('href', 'https://claude.ai/settings/usage');
+    await expect(line.locator('[data-run-retry]')).toBeVisible();
+    await shot(page, '17-claude-limit');
+  } finally {
+    fake.configure({ apiError: null, workMs: 800 });
+  }
+});
+
 test('phone: the To picker, the To sentence, the working line, the permission prompt; Delete, and no Open in Terminal', async ({ browser }) => {
   const { fake } = world;
   const phone = await browser.newContext({ viewport: PHONE, deviceScaleFactor: 3, isMobile: true, hasTouch: true, colorScheme: 'light' });

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { InboxAccount, InboxAgent } from '@plannotator/core/inbox-types';
-import { overviewGroups, overviewNearLimit, piRuns, runningAgents, STALE_AFTER_MS, type OverviewInput, type OverviewMeter } from './accountsOverview';
+import { claudeAccountToUse, overviewGroups, overviewNearLimit, piRuns, runningAgents, STALE_AFTER_MS, type OverviewInput, type OverviewMeter } from './accountsOverview';
 
 const NOW = Date.parse('2026-12-14T17:00:00Z');
 const inHours = (h: number) => new Date(NOW + h * 3_600_000).toISOString();
@@ -91,6 +91,17 @@ describe('the Accounts overview', () => {
     // With no Go row, the agents count on the first budget.
     expect(rowsOf({ opencode: signedIn(false, [budget]) })[0]!.agents).toBe(2);
     expect(overviewNearLimit(overviewGroups(input({ opencode: signedIn(false, [{ ...budget, spent: 48 }]) })))).toEqual({ tool: 'opencode', pct: 96 });
+  });
+
+  test('the Claude account to sign in to for a reset: named when several are listed or the agent is on a linked computer, never an added one', () => {
+    const row = (key: string, over: object = {}) => ({ key, name: 'Main', removable: null, ...over });
+    const added = row('claude-code:self:2', { name: 'Work', removable: { id: 'work', machine: null } });
+    const of = (rows: object[], machine: string | null, computer: string | null) => claudeAccountToUse([{ tool: 'claude-code', rows }] as never, machine, computer);
+    expect(of([row('claude-code:self:1')], null, null)).toBeNull();
+    expect(of([added, row('claude-code:self:1')], null, null)).toBe('Main on this computer');
+    expect(of([row('claude-code:self:1'), row('claude-code:m1:1')], 'm1', 'Mini')).toBe('Main on Mini');
+    expect(of([], null, null)).toBeNull();
+    expect(of([], 'm1', 'Mini')).toBe('the account Claude Code uses on Mini');
   });
 
   test("a linked machine's Codex has a row of its own, which offers that machine's resets; signed out there, it has none", () => {

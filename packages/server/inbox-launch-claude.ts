@@ -318,6 +318,12 @@ export function claudeTranscriptPath(configDir: string, folder: string, session:
 }
 
 /**
+ * Claude Code's own words for a limit of the person's plan (code.claude.com/docs/en/errors.md). Its `rate_limit` alone
+ * does not say so: a server slowdown has it too, and a spend limit or fast mode's has no reset to use.
+ */
+const CLAUDE_PLAN_LIMIT = /^You['’]ve (?:hit|reached) your (?:(?:session|weekly|usage|opus|sonnet|haiku|fable)[\w .]* )?limit\b/i;
+
+/**
  * How the last turn in a transcript's end ended: the error Claude Code wrote down for it, or null (it ended well,
  * a new prompt came after, or the end holds no turn). Claude Code (2.1.322) writes a turn the API refused as an
  * assistant entry with `isApiErrorMessage: true`, its words in the text, and `error` one of authentication_failed,
@@ -357,7 +363,7 @@ export function claudeTurnErrorOf(tail: string): LaunchTurnError | null {
         ? content
         : "";
     const at = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN;
-    return { key, text, at: Number.isFinite(at) ? at : Date.now() };
+    return { key, text, at: Number.isFinite(at) ? at : Date.now(), ...(CLAUDE_PLAN_LIMIT.test(text) ? { limit: true } : {}) };
   }
   return null;
 }
