@@ -1139,3 +1139,49 @@ test.skipIf(!hasDom)('back in the thread while its Send is out, and it is refuse
   await until(() => stored.size === 1, LIMIT * 6);
   expect(replyPosts.length).toBe(2);
 });
+
+test.skipIf(!hasDom)('back in the thread while a Send whose answer was lost is being looked up: no "may not have gone" once it is found, then or on the next visit', async () => {
+  replyMode = 'land-then-hang';
+  await pressSend(await open());
+  await settle(2);
+  leave();
+  let letLookUpAnswer = () => {};
+  threadGate = new Promise<void>((done) => (letLookUpAnswer = done));
+  const reads = threadReads;
+  await until(() => threadReads > reads, LIMIT * 6);
+  // The reply is in the thread and its draft is gone: the box is closed.
+  const el = await mount();
+  expect(state(el).line).toBe(null);
+  letLookUpAnswer();
+  threadGate = null;
+  await settle(10);
+  expect([state(el).line, state(el).words ?? '', stored.size]).toEqual([null, '', 1]);
+  leave();
+  expect(state(await mount()).line).toBe(null);
+});
+
+test.skipIf(!hasDom)('back in the thread, the Send goes and its draft cannot be read then: the words that went are not offered again', async () => {
+  const { el, release } = await backDuringSend();
+  const inner = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes('/draft') && init?.method !== 'POST') throw new TypeError('Load failed');
+    return inner(input, init);
+  }) as typeof fetch;
+  release();
+  await until(() => stored.size === 1 && !busy(el), LIMIT * 6);
+  await settle(4);
+  expect(state(el).words ?? '').toBe('');
+  expect([...el.querySelectorAll('.ib-pfoot button')].some((b) => b.textContent?.trim() === 'Draft')).toBe(false);
+});
+
+test.skipIf(!hasDom)('back in the thread while its Send is out, and the phone writes on in the same draft: its words are still there once the Send went', async () => {
+  const { el, release } = await backDuringSend();
+  const onPhone = `${WORDS} And ap-south.`;
+  draftNow = onPhone;
+  release();
+  await until(() => stored.size === 1 && !busy(el), LIMIT * 6);
+  await settle(4);
+  expect(draftNow).toBe(onPhone);
+  // A phone's foot offers it by this name.
+  expect([...el.querySelectorAll('.ib-pfoot button')].some((b) => b.textContent?.trim() === 'Draft')).toBe(true);
+});

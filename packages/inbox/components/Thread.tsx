@@ -2203,12 +2203,12 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
   const hasFilesRef = useRef(false);
   hasFilesRef.current = replyFiles.files.length > 0;
   /** Read the reply draft again: another window (or this one) saved or discarded it (`event: drafts`). */
-  const draftMoved = (said?: string) => {
+  const draftMoved = () => {
     // The box's words as the answer comes (a restore or typing may change them meanwhile): edits there win, and the
     // next save is refused if the draft moved. Words held for another computer, put to the person now, go in the box.
     return reloadDraft(() => (boxRef.current.open ? { text: boxRef.current.text, files: replyFiles.draftFiles(boxRef.current.text) } : null)).then((answer) => {
-      if (answer?.offered !== undefined && boxRef.current.open) return void (setBox({ open: true, text: answer.offered }), takeDraftFiles(draftFilesWithMine(answer.draft?.files ?? []), answer.offered)), answer;
-      if (!answer?.replaceBox) return answer;
+      if (answer?.offered !== undefined && boxRef.current.open) return void (setBox({ open: true, text: answer.offered }), takeDraftFiles(draftFilesWithMine(answer.draft?.files ?? []), answer.offered));
+      if (!answer?.replaceBox) return;
       if (answer.draft) {
         setBox({ open: true, text: answer.draft.body });
         takeDraftFiles(answer.draft.files ?? [], answer.draft.body);
@@ -2219,9 +2219,8 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
         const others = replyFiles.current().length > 0;
         setBox({ open: others, text: '' });
         if (!others) setTaggedIds([]);
-        announce(said ?? 'This reply was sent or discarded in another window.');
+        announce('This reply was sent or discarded in another window.');
       }
-      return answer;
     });
   };
   const draftMovedNow = useRef(draftMoved);
@@ -2233,6 +2232,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
   }, [draftChanged, reloadDraft]);
   // The earlier Send ends (`earlierSend`). It went: the draft is read again, which empties the box, or keeps what another
   // device added to it meanwhile. It did not: the words are back, and the line says why.
+  const finishSentNow = useRef<(uploads: readonly string[], words: boolean) => void>(() => {});
   useLayoutEffect(() => {
     if (!earlierSend) return;
     const id = thread.thread_id;
@@ -2241,12 +2241,14 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
       const here = () => threadRef.current.thread_id === id && !!sectionRef.current;
       if (!here()) return setEarlierOut((now) => (now === id ? null : now));
       if (went) {
-        const answer = await draftMovedNow.current('Your reply went.').catch(() => undefined);
-        // Not read, or nothing of it is left there: the words in the box are the ones that went.
-        if (here() && !answer?.draft && boxRef.current.open && boxRef.current.text.trim() === earlierSend.words.trim()) {
-          replyDraft.expectOwnClear(earlierSend.words);
-          setBox({ open: false, text: '' });
-        }
+        const words = earlierSend.words.trim();
+        const uploads = (earlierSend.message.attachments ?? []).map((a) => a.id);
+        const kept = boxRef.current.open ? boxRef.current.text : (replyDraft.draft?.body ?? '');
+        // What went leaves the box and this window's copy of the draft, as in a box that stayed open (a file added since
+        // stays). Words changed from another device meanwhile are not what went: they stay.
+        if ((words !== '' || uploads.length > 0) && kept.trim() === words) finishSentNow.current(uploads, true);
+        announce('Your reply went.');
+        await draftMovedNow.current().catch(() => undefined);
       } else if (sendErrors.has(id)) {
         setError(sendErrors.get(id)!);
         sendErrors.delete(id);
@@ -2922,6 +2924,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
     rcptAim.forget();
     rcptAsked.current = false;
   };
+  finishSentNow.current = finishSent;
 
   /**
    * `stayFull`: the Send is full screen's composer's. It stays in full screen and the card says it went. What
@@ -3037,9 +3040,12 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
     sendStarts.current += 1;
     const sendThread = thread.thread_id;
     const here = () => threadRef.current.thread_id === sendThread;
+    /** The line for the thread's next visit, kept back until the Send has ended: a look-up may still find the reply. */
+    let lineAway: string | null = null;
     const fail = (line: string | null) => {
-      if (here() && sectionRef.current) setError(line);
-      else if (line) sendErrors.set(sendThread, line);
+      const shown = here() && !!sectionRef.current;
+      lineAway = shown ? null : line;
+      if (shown) setError(line);
     };
     const left = () => !here() && (fail('Not sent: you left the thread before it went. Your words are kept in its draft.'), true);
     sendingAnywhere.current = true;
@@ -3397,6 +3403,8 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
           if (text.trim() !== '' || files.length > 0) replyDraft.save(text, files);
         }
       }
+      if (lineAway && here() && sectionRef.current) setError(lineAway);
+      else if (lineAway) sendErrors.set(sendThread, lineAway);
       commentWrites.stop();
       releasePicks?.();
       sendingAnywhere.current = false;
