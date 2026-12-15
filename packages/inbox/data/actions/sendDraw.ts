@@ -8,6 +8,10 @@ import { inboxKeys } from '../keys';
 
 export interface SendDrawn {
   key: string;
+  /** A later press owns its own contents, never the first reply's server draft. */
+  queued?: boolean;
+  failed?: { line: string; retry: () => void; dismiss: () => void };
+  before?: string;
   words: string;
   message: InboxMessageWire;
   answers: SentAnswerGroup[];
@@ -89,7 +93,11 @@ export function useSendsDrawn(threadId: string, messages: readonly InboxMessageW
     return {
       held: (held: OutboxView) => { end(true); update(all => all.map(d => d.message.id === draw.message.id ? { ...d, held } : d)); },
       went: () => { end(true); update(all => all.map(d => d.message.id === draw.message.id ? { ...d, went: true } : d)); },
-      written: (id: string) => update(all => all.map(d => d.message.id === draw.message.id ? { ...d, writtenId: id } : d)),
+      written: (id: string) => update(all => {
+        const at = all.findIndex(d => d.message.id === draw.message.id);
+        return all.map((d, i) => i === at ? { ...d, writtenId: id } : d.failed && !d.before && (at < 0 || i < at) ? { ...d, before: id } : d);
+      }),
+      failure: (failed?: SendDrawn['failed']) => update(all => all.map(d => d.message.id === draw.message.id ? { ...d, failed } : d)),
       // After `went`, the thread read again. The reply takes the bubble's place when it is drawn (`pending`), which
       // can be some frames after the read answered: dropping it on a frame count left frames with no message. Only a
       // read that failed, or came without the reply, reaches this timer. A held reply stays: it waits for its computer.

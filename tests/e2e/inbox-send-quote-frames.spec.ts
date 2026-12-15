@@ -83,9 +83,10 @@ test.afterAll(async () => {
 const cases = ['phone', 'phone-linked', 'phone-reverse', 'ordinary-quote', 'ordinary-refuse', 'recipient'] as const;
 type Scenario = typeof cases[number];
 
-async function seed(owner: Machine, scenario: Scenario) {
-  const project = scratchProject(join(owner.root, 'src'), scenario);
-  const session = 'ses-' + scenario;
+async function seed(owner: Machine, scenario: Scenario, prefix = '') {
+  const name = prefix + scenario;
+  const project = scratchProject(join(owner.root, 'src'), name);
+  const session = 'ses-' + name;
   const first = { agent_session: session, agent_host: 'claude-code' };
   const second = { agent_session: 'ses-footer', agent_host: 'codex' };
   const multi = scenario === 'recipient';
@@ -118,8 +119,8 @@ async function seed(owner: Machine, scenario: Scenario) {
   });
   // The last bubble in each run has its own visible Reply button on a phone.
   if (scenario.startsWith('phone')) {
-    await owner.post('/api/inbox/coordinators', { thread_id: id, name: 'Release desk ' + scenario });
-    await owner.post(`/api/inbox/messages/${target}/reply`, { words: 'Check the footer too.', idempotency_key: 'check-' + scenario });
+    await owner.post('/api/inbox/coordinators', { thread_id: id, name: 'Release desk ' + name });
+    await owner.post(`/api/inbox/messages/${target}/reply`, { words: 'Check the footer too.', idempotency_key: 'check-' + name });
   }
   if (multi) {
     await expect.poll(async () => {
@@ -282,6 +283,80 @@ for (const scenario of cases) {
       expect(phases.filter((phase, i) => phase !== phases[i - 1])).toEqual(refused ? ['draft', 'sent', 'draft'] : ['draft', 'sent']);
     } finally {
       await context.close();
+    }
+  });
+}
+
+for (const scenario of ['phone', 'phone-linked', 'phone-reverse'] as const) {
+  test(`five queued replies stay in order while the first POST is held (${scenario === 'phone' ? 'desktop' : scenario})`, async ({ browser }) => {
+    const from = scenario === 'phone-reverse' ? laptop : studio;
+    const owner = scenario === 'phone-linked' ? laptop : studio;
+    const { id } = await seed(owner, scenario, 'five-');
+    const phone = scenario !== 'phone';
+    const page = await browser.newPage({
+      viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+      isMobile: phone, hasTouch: phone,
+    });
+    const lines = ['One blue heading.', 'Two new icons.', 'Three cards.', 'Four links.', 'Five rows.'];
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let requests = 0;
+    await page.route(/\/api\/inbox\/.*\/reply$/, async route => {
+      if (route.request().method() === 'POST' && ++requests === 1) await gate;
+      await route.continue();
+    });
+    const pane = page.locator(`section.ib-pane[data-co-chat][data-thread-id="${id}"]`).first();
+    const field = pane.locator('.ib-rbox textarea').first();
+    const send = pane.locator('[data-reply-send]').first();
+    try {
+      await page.goto(from.url + '#thread=' + id);
+      await expect(field).toBeVisible();
+      const film = await pane.evaluateHandle((el, lines) => {
+        const messages = () => [...el.querySelectorAll('article[data-author="person"]')]
+          .filter(m => m.getClientRects().length)
+          .map(m => lines.findIndex(line => m.textContent?.includes(line))).filter(i => i >= 0);
+        const samples: { rows: number[]; draft: string }[] = [];
+        let raf: number;
+        const read = () => {
+          samples.push({ rows: messages(), draft: el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')?.value ?? '' });
+          raf = requestAnimationFrame(read);
+        };
+        read();
+        return () => { cancelAnimationFrame(raf); return samples; };
+      }, lines);
+      for (const [index, line] of lines.entries()) {
+        await field.fill(line);
+        await expect(send).toBeEnabled({ timeout: 4000 });
+        if (phone) await send.tap();
+        else await send.click();
+        await expect(field).toHaveValue('');
+        await expect(pane.locator('article[data-author="person"]').filter({ hasText: line })).toHaveCount(1);
+        if (!index) await expect.poll(() => requests).toBe(1);
+        await ticks(page, 3);
+      }
+      expect(requests).toBe(1);
+      release();
+      await expect.poll(async () => {
+        const { thread } = await owner.read<{ thread: { messages: { body: string }[] } }>(`/api/inbox/threads/${id}`);
+        return thread.messages.map(m => m.body).filter(body => lines.includes(body));
+      }, { timeout: 30_000 }).toEqual(lines);
+      await expect(pane.locator('article[data-sending]')).toHaveCount(0);
+      await ticks(page, 12);
+      const frames = await film.evaluate(stop => stop());
+      let seen = 0;
+      for (const [index, { rows, draft }] of frames.entries()) {
+        const current = lines.indexOf(draft);
+        expect(rows, `frame ${index}`).toEqual(lines.slice(0, rows.length).map((_, i) => i));
+        if (current >= 0) expect(current, `frame ${index}`).toBe(rows.length);
+        const shown = rows.length + Number(current >= 0);
+        expect(shown, `frame ${index}`).toBeGreaterThanOrEqual(seen);
+        seen = shown;
+      }
+      expect(frames.at(-1)?.rows).toEqual([0, 1, 2, 3, 4]);
+      expect(requests).toBe(5);
+    } finally {
+      release();
+      await page.close();
     }
   });
 }
