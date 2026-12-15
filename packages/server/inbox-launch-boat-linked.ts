@@ -16,7 +16,7 @@ import type { BoatCalls } from "./inbox-boat-process";
 import { boatStreams } from "./inbox-boat-streams";
 import type { BoatFiles } from "./inbox-launch-boat-files";
 import type { BoatLanding } from "./inbox-launch-boat-work";
-import { BOAT_HOME, BOAT_OWED, boatKeyMark, BoatNotLinked, type BoatSay, createLaunchBoat, lateChild, leftIn, type BoatPlace, type LaunchBoat, type LaunchBoatTools, type LaunchBoatWork } from "./inbox-launch-boat";
+import { BOAT_HOME, BOAT_OWED, BOAT_STOPPED, boatKeyMark, BoatNotLinked, type BoatSay, createLaunchBoat, lateChild, leftIn, type BoatPlace, type LaunchBoat, type LaunchBoatTools, type LaunchBoatWork } from "./inbox-launch-boat";
 
 /** What a launch on boat says when this computer has no boat account linked now. */
 export const BOAT_NOT_LINKED_START = "boat isn't linked on this computer. Link your boat account in Settings → Cloud agents, then try again.";
@@ -181,7 +181,7 @@ export function linkedLaunchBoat(options: {
       const place = kept(launchId) as BoatPlace | null;
       if (place) options.landing?.follow(place);
       // Its turn is being taken up: that brings its work. (One that can't be, with no account, is asked for once there is.)
-      if (attaching.has(launchId) || !existsSync(join(launchDir!(launchId), BOAT_OWED))) return;
+      if (attaching.has(launchId) || ![BOAT_OWED, BOAT_STOPPED].some((file) => existsSync(join(launchDir!(launchId), file)))) return;
       // Not linked, or another account: asked again when one is linked.
       void onAccount(launchId).then((one) => one && (of.set(launchId, one), one.boat.catchUp(launchId)), () => {});
     },
