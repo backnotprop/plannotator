@@ -266,7 +266,7 @@ export function createInboxAccounts({ environment, timeoutMs = INBOX_ACCOUNTS_TI
   let startedAt = Number.NEGATIVE_INFINITY;
   let last: { at: number; answer: InboxAccountsRead } | null = null;
   /** The newest answer with accounts: the page keeps it over a later failed run, and so does `last()`. */
-  let lastList: typeof last = null;
+  let lastList: { at: number; answer: InboxAccountsRead } | null = null;
   /** The switch going now, until its `cswap` has really exited. It never rejects. */
   let switching: Promise<InboxAccountSwitch> | null = null;
   /** Moves on at each switch's end: a run that began before it never becomes the kept answer. */

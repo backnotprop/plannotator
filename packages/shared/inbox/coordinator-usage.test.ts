@@ -14,7 +14,7 @@ const win = (pct: number, resets: number) => ({ pct, resetsAt: inMinutes(resets)
 const account = (over: Partial<InboxAccount>): InboxAccount => ({ number: 1, alias: "Main", email: null, organizationName: null, isOrganization: false, active: true, usageStatus: "ok", usageError: null, usageRetryAt: null, usage: null, usageAgeSeconds: 240, ...over });
 const none: CoordinatorUsageReads = { claude: null, codex: null, opencode: null };
 const claude = (...accounts: InboxAccount[]): CoordinatorUsageReads => ({ ...none, claude: { at: NOW, read: { state: "accounts", accounts } } });
-const read = (reads: CoordinatorUsageReads) => coordinatorUsage(reads, null, NOW);
+const read = (reads: CoordinatorUsageReads) => coordinatorUsage(reads, null, [], NOW);
 const text = (reads: CoordinatorUsageReads) => coordinatorUsageText(read(reads), NOW);
 
 describe("coordinator usage", () => {
@@ -40,7 +40,7 @@ describe("coordinator usage", () => {
   });
 
   test("not read is said, never a figure", () => {
-    expect(read(none)).toEqual({ computer: null, accounts: [], not_read: ["claude-code", "codex", "opencode"] });
+    expect(read(none)).toEqual({ computer: null, cloud: [], accounts: [], not_read: ["claude-code", "codex", "opencode"] });
     expect(text(none)).toBe("Plan usage not read: Claude Code, Codex, OpenCode.");
     // The reader's own tool missing: nothing is known of Claude Code.
     expect(read({ ...none, claude: { at: NOW, read: { state: "not_installed" } } }).not_read).toContain("claude-code");
@@ -50,7 +50,7 @@ describe("coordinator usage", () => {
   });
 
   test("this computer first; what could not be read is said, never 0", () => {
-    const line = (computer: Parameters<typeof coordinatorUsage>[1]) => coordinatorUsageText(coordinatorUsage(none, computer, NOW), NOW).split("\n")[0];
+    const line = (computer: Parameters<typeof coordinatorUsage>[1]) => coordinatorUsageText(coordinatorUsage(none, computer, [], NOW), NOW).split("\n")[0];
     expect(line({ memory_free_percent: 8, memory_pressure: "critical", processor: { load: 31.2, cores: 18 }, agents: { open: 16, working: 9 } })).toBe("This computer · memory 8% free, pressure critical · processor load 31.2 on 18 cores · 16 agents open, 9 working");
     expect(line({ memory_free_percent: null, memory_pressure: null, processor: null, agents: { open: 1, working: 1 } })).toBe("This computer · memory not read · 1 agent open, 1 working");
   });

@@ -86,6 +86,8 @@ export interface CoordinatorAgentDeps {
   usage?: () => CoordinatorUsageReads;
   /** This computer's load now (inbox-computer-load.ts). Absent: not read. */
   computerLoad?: () => Promise<ComputerLoad>;
+  /** `usage`: one line per linked cloud account, what room it has. Absent: no line. */
+  cloud?: () => Promise<string[]>;
   /** A live coordinator's session ran a command now, one that only reads too (the watch's `acted`). */
   acted?: (coordinatorId: string) => void;
   now?: () => number;
@@ -412,12 +414,15 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
   };
 
   const usageNow = async () => {
-    const load = (await deps.computerLoad?.().catch(() => null)) ?? null;
+    const [load, cloud] = await Promise.all([
+      deps.computerLoad?.().catch(() => null) ?? null,
+      deps.cloud?.().catch(() => ["Cloud accounts: could not be read."]) ?? [],
+    ]);
     // A cloud agent's session runs elsewhere.
     const here = load ? deps.list().agents.filter((a) => a.live && a.state !== "ended" && !a.session.startsWith("cloud.")) : [];
     const computer = load && { ...load, agents: { open: here.length, working: here.filter((a) => a.state === "working").length } };
     const t = now();
-    const usage = coordinatorUsage(deps.usage?.() ?? { claude: null, codex: null, opencode: null }, computer, t);
+    const usage = coordinatorUsage(deps.usage?.() ?? { claude: null, codex: null, opencode: null }, computer, cloud, t);
     return { text: coordinatorUsageText(usage, t), json: usage };
   };
 

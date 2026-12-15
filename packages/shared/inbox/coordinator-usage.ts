@@ -61,6 +61,8 @@ export interface ComputerLoad {
 export interface CoordinatorUsage {
   /** Null: not read. `agents`: open in this Inbox on this computer, and those with a turn running. */
   computer: (ComputerLoad & { agents: { open: number; working: number } }) | null;
+  /** One line per linked cloud account, in its own words: what room it has. Empty: none is linked. */
+  cloud: string[];
   accounts: CoordinatorUsageAccount[];
   /** Agent kinds with no reading at all. */
   not_read: CoordinatorUsageAgent[];
@@ -89,7 +91,7 @@ function noClaudeFigures(a: InboxAccount): string | null {
   return a.usageStatus === null && a.usageError === null ? "not read yet" : "could not be read";
 }
 
-export function coordinatorUsage(reads: CoordinatorUsageReads, computer: CoordinatorUsage["computer"], now: number): CoordinatorUsage {
+export function coordinatorUsage(reads: CoordinatorUsageReads, computer: CoordinatorUsage["computer"], cloud: string[], now: number): CoordinatorUsage {
   const accounts: CoordinatorUsageAccount[] = [];
   const not_read: CoordinatorUsageAgent[] = [];
   const base = (agent: CoordinatorUsageAgent, account: string, at: number | null) => ({
@@ -162,7 +164,7 @@ export function coordinatorUsage(reads: CoordinatorUsageReads, computer: Coordin
     }
     accounts.push(row);
   }
-  return { computer, accounts, not_read };
+  return { computer, cloud, accounts, not_read };
 }
 
 function computerText({ memory_free_percent: free, memory_pressure: pressure, processor, agents }: NonNullable<CoordinatorUsage["computer"]>): string {
@@ -170,7 +172,7 @@ function computerText({ memory_free_percent: free, memory_pressure: pressure, pr
   return ["This computer", memory, processor && `processor load ${processor.load} on ${processor.cores} cores`, `${agents.open} agent${agents.open === 1 ? "" : "s"} open, ${agents.working} working`].filter(Boolean).join(" · ");
 }
 
-/** The lines the command prints: this computer, one per account, then the kinds not read. */
+/** The lines the command prints: this computer, the cloud accounts, one per plan account, then the kinds not read. */
 export function coordinatorUsageText(usage: CoordinatorUsage, now: number): string {
   const words = (name: string, l: CoordinatorUsageLimit | null) => {
     if (!l) return `${name} not reported`;
@@ -184,7 +186,7 @@ export function coordinatorUsageText(usage: CoordinatorUsage, now: number): stri
     const read = a.read_at ? `read ${ageWords(now - Date.parse(a.read_at))} ago${a.old ? " (old: it may have changed)" : ""}` : null;
     return [head, ...figures, read].filter(Boolean).join(" · ");
   });
-  if (usage.computer) lines.unshift(computerText(usage.computer));
+  lines.unshift(...(usage.computer ? [computerText(usage.computer)] : []), ...usage.cloud);
   if (usage.not_read.length > 0) lines.push(`Plan usage not read: ${usage.not_read.map((agent) => NAMES[agent]).join(", ")}.`);
   return lines.join("\n") || "No usage to show.";
 }

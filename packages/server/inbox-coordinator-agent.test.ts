@@ -39,7 +39,7 @@ const row = (id: string, extra: Partial<InboxListRow> = {}) =>
   ({ thread_id: id, project: { id: "prj_l", name: "ledger" }, thread_name: (THREADS[id] as { thread_name: string }).thread_name, subject: null, created_at: at(10), last_at: at(1), last_agent_at: at(1), section: "quiet", waiting_since: null, questions: { open: 0, picked: 0, stopped: false, holds_up: [], prompt: null, actions: 0 }, sent: null, unseen: 2, ...extra }) as unknown as InboxListRow;
 
 /** `file`: changes the coordinator as the file holds it, read again by a store started after (an earlier build's file). */
-function setup(start: { on?: boolean; chat?: InboxThread; file?: (raw: Record<string, unknown>) => void } = {}) {
+function setup(start: { on?: boolean; chat?: InboxThread; cloud?: () => Promise<string[]>; file?: (raw: Record<string, unknown>) => void } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-agent-"));
   roots.push(dir);
   const state = { on: start.on ?? true, now: T0, owner: "ses_coord", stopped: new Set<string>() };
@@ -64,6 +64,7 @@ function setup(start: { on?: boolean; chat?: InboxThread; file?: (raw: Record<st
     threadOfMessage: (id) => Object.values(THREADS).find((t) => t.messages.some((m) => m.id === id))?.thread_id ?? null,
     list: () => ({ rows: [row("msg_led", { questions: { open: 1, picked: 0, stopped: false, holds_up: [], prompt: "Round half up or half even?", actions: 0 }, section: "waiting" }), row("msg_fern"), row("msg_done")], agents: [{ id: "agt_w", session: "ses_worker", host: "codex", state: "idle", live: true, waiting: 1, started_at: at(10), last_seen_at: at(1), project: null } as unknown as InboxAgent] }),
     steps: () => null,
+    ...(start.cloud ? { cloud: start.cloud, computerLoad: async () => ({ memory_free_percent: 40, memory_pressure: null, processor: null }) } : {}),
     projects: () => [{ id: "prj_h", name: "harbor" }, { id: "prj_l", name: "ledger" }],
     stopped: (id) => state.stopped.has(id),
     fileHere: async (path) => {
@@ -170,6 +171,14 @@ describe("see", () => {
     expect((await call({ verb: "show", thread: "msg_other", any: true }))?.json.json).toMatchObject({ id: "msg_other", yours: false });
     expect((await call({ verb: "show", thread: "msg_far", any: true }))?.json.code).toBe("thread_not_found");
     expect((await call({ verb: "agent", thread: "msg_other", any: true }))?.json.code).toBe("thread_not_managed");
+  });
+
+  test("usage: the cloud accounts' lines come after this computer's; a read of them that fails says so and keeps the rest", async () => {
+    const line = "boat (dana-reyes): 3 of 100 machines running, 103 starts left today.";
+    const lines = async (cloud?: () => Promise<string[]>) => ((await setup({ cloud }).call({ verb: "usage" }))?.json.text as string).split("\n");
+    expect(await lines(async () => [line])).toEqual(["This computer · memory 40% free · 1 agent open, 0 working", line, "Plan usage not read: Claude Code, Codex, OpenCode."]);
+    expect((await lines(async () => Promise.reject(new Error("down")))).slice(0, 2)).toEqual(["This computer · memory 40% free · 1 agent open, 0 working", "Cloud accounts: could not be read."]);
+    expect(await lines()).toEqual(["Plan usage not read: Claude Code, Codex, OpenCode."]);
   });
 
   test("person: the summary lines the person cleared, and when, newest first, so it does not write them back", async () => {
