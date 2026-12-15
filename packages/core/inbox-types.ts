@@ -564,6 +564,7 @@ export const INBOX_HOST_NAMES: Readonly<Record<string, string>> = {
   openclaw: "OpenClaw",
   hermes: "Hermes Agent",
   orca: "Orca",
+  conductor: "Conductor",
   cloud: "Cloud agent",
   "cloud-claude": "Claude Code routine",
   "cloud-grok": "Grok Bot",

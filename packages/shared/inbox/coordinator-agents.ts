@@ -11,7 +11,8 @@ export const COORDINATOR_START_AGENTS = ["claude-code", "codex", "opencode", "pi
 /**
  * Launch kinds a coordinator starts only while New message offers them (their host's `offered()`: Antigravity, on
  * unless its off switch PLANNOTATOR_ANTIGRAVITY_LAUNCH=0 is set; Muse Code has none, so always), never a routine
- * (inbox-scheduled.ts), and not named in `coordinator --help`. Muse Code is not verified on a real install yet.
+ * (inbox-scheduled.ts), and not named in `coordinator --help`. Muse Code is not verified on a real install yet. Conductor
+ * is offered while a Conductor account is linked on that computer (inbox-launch-conductor.ts).
  */
 export const COORDINATOR_WHEN_OFFERED = ["antigravity", "muse", "conductor"] as const satisfies readonly InboxLaunchAgent[];
 const everyLaunchKind: [Exclude<InboxLaunchAgent, (typeof COORDINATOR_START_AGENTS)[number] | (typeof COORDINATOR_WHEN_OFFERED)[number]>] extends [never] ? true : never = true;
