@@ -40,7 +40,7 @@ export interface ClaudeAccountFolder {
   name: string;
 }
 
-const FOLDER_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+export const FOLDER_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const NAME_MAX = 80;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -70,7 +70,7 @@ export function readClaudeAccountFolders(dataDir: string): ClaudeAccountFolder[]
 /** Set in the environment, these outrank a folder's own login, so an added account would read Main's. */
 export const LOGIN_VARIABLES = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"] as const;
 
-function withoutLoginVariables(env: Readonly<Record<string, string | undefined>>): Record<string, string | undefined> {
+export function withoutLoginVariables(env: Readonly<Record<string, string | undefined>>): Record<string, string | undefined> {
   const out = { ...env };
   for (const name of LOGIN_VARIABLES) delete out[name];
   return out;
@@ -209,6 +209,7 @@ export function createClaudeUsage({ environment, dataDir, timeoutMs = INBOX_ACCO
           return {
             number: index + 1,
             alias: row.name,
+            ...(row.configDir ? { id: row.key } : {}),
             email: null,
             organizationName: null,
             isOrganization: false,

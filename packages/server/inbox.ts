@@ -298,6 +298,7 @@ import { INBOX_DECISION_POST_ROUTE, postThreadDecisions } from "./inbox-decision
 import { DECISION_POST_DESTINATIONS, decisionPostDestinationOf } from "@plannotator/shared/inbox/decision-post";
 import { accountsTestOptions, createInboxAccountsFor, switchTarget } from "./inbox-accounts";
 import { createClaudeUsage } from "./inbox-claude-usage";
+import { accountName, createClaudeAccounts } from "./inbox-claude-accounts";
 import { INBOX_ACCOUNT_SWITCHING, INBOX_ACTIVITY_MAX_DAYS, type InboxLaunchRecord, type InboxNoteAutoAdd, type InboxPullRiskAnswer } from "@plannotator/core/inbox-types";
 import { createInboxOpenInRoute, inboxDataDirs, inboxViewRefusal, systemOpenInLauncher, type InboxLinkPulls, type InboxOpenInLauncher } from "./inbox-open-in";
 import type { InboxSendLinkPulls } from "./inbox-links-not-found";
@@ -7504,6 +7505,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** With `experimental.accounts`: one folder per account, each read by Claude Code itself (inbox-claude-usage.ts). */
   const claudeUsage = createClaudeUsage({ environment: agentEnvironment, dataDir, cacheMs: accountsTestOptions(process.env).cacheMs, ...options.accounts });
   const accountsOn = () => resolveExperimental(loadConfig(), "accounts");
+  /** Add and Remove for those folders (inbox-claude-accounts.ts). */
+  const claudeAccounts = createClaudeAccounts({ environment: options.accounts?.environment ?? agentEnvironment, dataDir });
 
   /** "Open in" for attachments: launches an app on this computer, so local only (never the tailnet, never the device door). */
   const openInLauncher = options.openInLauncher ?? systemOpenInLauncher();
@@ -9434,6 +9437,42 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Settings → Accounts: the owner's logins and usage, and a read that goes to the Keychain and to Anthropic,
       // so another site gets no answer and no way to start one. One check for this
       // computer's read and a linked machine's, which is not forwarded any other way. On the door for a machine only.
+      // Add and Remove (experimental.accounts): Claude Code's own sign-in and sign-out, in a folder of this Inbox's.
+      // Not there at all while the switch is off. The same two checks as the read, and the server session on writes.
+      const claudeAccount = /^\/api\/inbox\/accounts(?:\/(ibx_[0-9A-HJKMNP-TV-Z]{26}))?\/claude(?:\/([a-z0-9][a-z0-9-]{0,39})(\/code)?)?$/.exec(path);
+      if (claudeAccount && accountsOn()) {
+        if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
+          return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
+        }
+        // A linked machine's row: the same step on that machine, through its door (inbox-machines.ts `claudeAccountOf`).
+        const [, machine, id, code] = claudeAccount;
+        const write = async () => {
+          const body = await readBody(req);
+          return checkServerSession(body, serverSession) === "mismatch" ? null : body;
+        };
+        const stale = () => json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+        if (!id) {
+          if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+          const body = await write();
+          if (!body) return stale();
+          const name = accountName(body.name);
+          if (!name) throw new InboxError("validation_error", "name: the account's name, one line, at most 80 characters.", { field: "name" });
+          return json(machine ? await machines.claudeAccountOf(machine, { op: "add", name }) : await claudeAccounts.add(name, { here: thisComputersWindow(req, via) }));
+        }
+        if (code) {
+          if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+          const body = await write();
+          if (!body) return stale();
+          const given = typeof body.code === "string" ? body.code : "";
+          return json(machine ? await machines.claudeAccountOf(machine, { op: "code", id, code: given }) : { ok: claudeAccounts.code(id, given) });
+        }
+        if (req.method === "GET") return json(machine ? await machines.claudeAccountOf(machine, { op: "status", id }) : (claudeAccounts.status(id) ?? { state: "not_found" }));
+        if (req.method === "DELETE") {
+          if (!(await write())) return stale();
+          return json(machine ? await machines.claudeAccountOf(machine, { op: "remove", id }) : await claudeAccounts.remove(id));
+        }
+        return json({ error: "Use GET or DELETE." }, 405);
+      }
       const machineAccounts = /^\/api\/inbox\/accounts\/(ibx_[0-9A-HJKMNP-TV-Z]{26})$/.exec(path);
       if (path === "/api/inbox/accounts" || machineAccounts) {
         if (req.method !== "GET") return json({ error: "Use GET." }, 405);
@@ -10854,6 +10893,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const devices = createInboxDevices({
       dataDir,
       serverSession,
+      // Add and Remove from a linked computer's window: this Inbox's own accounts, while its switch is on.
+      accountsOn: () => accountsOn(),
+      claudeAccounts,
       port: () => port,
       registry: () => registry,
       readBody,

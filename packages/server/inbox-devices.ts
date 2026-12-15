@@ -48,6 +48,7 @@
 import { INBOX_CAPABILITY_SWITCH_KEYS } from "@plannotator/core/inbox-types";
 import { CAPABILITY_NOTE_FIELD } from "./inbox-capability-note";
 import { computerName } from "./computer-name";
+import { accountName } from "./inbox-claude-accounts";
 import { encodeInboxResponse } from "./inbox-encoding";
 import { randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
@@ -157,6 +158,9 @@ const JSON_HEADERS = {
   "Cache-Control": "no-store",
   "X-Content-Type-Options": "nosniff",
 };
+
+/** An added account's folder id (inbox-claude-usage.ts `FOLDER_ID`). */
+const ACCOUNT_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
 function json(body: unknown, status = 200, extra: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), { status, headers: { ...JSON_HEADERS, ...extra } });
@@ -543,6 +547,11 @@ const DOOR_OWN_ROUTES = [
   { method: "POST", route: "link-through-ask", grant: "machine", needs: "machines" },
   { method: "POST", route: "link-through-offer", grant: "machine", needs: "machines" },
   { method: "POST", route: "link-through-introduce", grant: "machine", needs: "machines" },
+  // Add and Remove on a linked computer's Accounts row (inbox-claude-accounts.ts): only while `experimental.accounts` is on here.
+  { method: "GET", route: "accounts-claude", grant: "machine", needs: "accounts" },
+  { method: "POST", route: "accounts-claude-add", grant: "machine", needs: "accounts" },
+  { method: "POST", route: "accounts-claude-code", grant: "machine", needs: "accounts" },
+  { method: "POST", route: "accounts-claude-remove", grant: "machine", needs: "accounts" },
   { method: "GET", route: "update", grant: "machine", needs: "machine_update" },
   { method: "POST", route: "update", grant: "machine", needs: "machine_update" },
 ] as const satisfies readonly { method: "GET" | "POST"; route: string; grant: "phone" | "machine"; needs?: DoorOwnNeeds }[];
@@ -551,7 +560,7 @@ const DOOR_OWN_ROUTES = [
  * What a route needs from this Inbox to be answered: linked machines, Update from another machine, or a switch that is
  * on here (`spaces`). Not met: the route is not there (unknown-route 404, not in `health.door.routes`).
  */
-type DoorOwnNeeds = "machines" | "machine_update" | "spaces";
+type DoorOwnNeeds = "machines" | "machine_update" | "spaces" | "accounts";
 type DoorOwnRoute = (typeof DOOR_OWN_ROUTES)[number];
 /** A linked machine's own routes by name (`POST link-back`). */
 type OwnName<R> = R extends { method: infer M extends string; route: infer P extends string } ? `${M} ${P}` : never;
@@ -823,6 +832,15 @@ export interface InboxDevicesContext {
   machineUpdate?: { read: () => unknown; start: () => Promise<{ outcome: string }> };
   /** Whether the experimental switch `spaces` is on here: off, its door routes are not there. */
   spacesOn?: () => boolean;
+  /** Whether `experimental.accounts` is on here: off, Add and Remove's door routes are not there. */
+  accountsOn?: () => boolean;
+  /** Add and Remove of this Inbox's own Claude accounts (inbox-claude-accounts.ts), for a linked computer's window. */
+  claudeAccounts?: {
+    add: (name: string) => Promise<unknown>;
+    status: (id: string) => unknown;
+    code: (id: string, code: string) => boolean;
+    remove: (id: string) => Promise<unknown>;
+  };
   /** Tests: the door's look-again clock (`INBOX_DOOR_REPUBLISH`). Default: unref'd timers. */
   doorTimers?: InboxDoorTimers;
   /** The door was published again by itself (Tailscale came back, or its mapping was lost): the windows hear it. */
@@ -1489,7 +1507,13 @@ export function createInboxDevices(context: InboxDevicesContext) {
 
   /** Whether this Inbox answers a route that needs something: linked machines, Update from another machine, spaces on. */
   const hasOwn = (needs: DoorOwnNeeds): boolean =>
-    needs === "machines" ? (context.machines?.() ?? null) !== null : needs === "spaces" ? context.spacesOn?.() === true : context.machineUpdate !== undefined;
+    needs === "machines"
+      ? (context.machines?.() ?? null) !== null
+      : needs === "spaces"
+        ? context.spacesOn?.() === true
+        : needs === "accounts"
+          ? context.claudeAccounts !== undefined && context.accountsOn?.() === true
+          : context.machineUpdate !== undefined;
 
   /** A far tag's write from a linked machine (inbox-far-tags.ts): the machine its token belongs to, and its answer or refusal. */
   const farTagWrite = async (device: InboxDevice, body: () => Promise<Record<string, unknown>>, run: (machine: string, body: Record<string, unknown>) => unknown): Promise<Response> => {
@@ -1523,6 +1547,24 @@ export function createInboxDevices(context: InboxDevicesContext) {
     "GET agent-threads": async (_req, url, device) => (context.agentFind ? await context.agentFind.threads(url) : routeNotFound(device)),
     // Tag an agent on another computer (inbox-far-tags.ts): who the machine asking is comes from its token only.
     "GET taggable-agents": async (_req, _url, device) => (context.farTags ? context.farTags.agents() : routeNotFound(device)),
+    // Add and Remove (inbox-claude-accounts.ts): this Inbox's own accounts only, each input checked as the window's route checks it.
+    "GET accounts-claude": async (_req, url) => {
+      const id = url.searchParams.get("id") ?? "";
+      return ACCOUNT_ID.test(id) ? json(context.claudeAccounts!.status(id) ?? { state: "not_found" }) : json({ error: "id: an account's id.", code: "validation_error" }, 422);
+    },
+    "POST accounts-claude-add": async (req) => {
+      const name = accountName((await context.readBody(req)).name);
+      return name ? json(await context.claudeAccounts!.add(name)) : json({ error: "name: the account's name, one line, at most 80 characters.", code: "validation_error" }, 422);
+    },
+    "POST accounts-claude-code": async (req) => {
+      const body = await context.readBody(req);
+      const id = typeof body.id === "string" && ACCOUNT_ID.test(body.id) ? body.id : null;
+      return json({ ok: !!id && typeof body.code === "string" && context.claudeAccounts!.code(id, body.code) });
+    },
+    "POST accounts-claude-remove": async (req) => {
+      const body = await context.readBody(req);
+      return typeof body.id === "string" && ACCOUNT_ID.test(body.id) ? json(await context.claudeAccounts!.remove(body.id)) : json({ error: "id: an account's id.", code: "validation_error" }, 422);
+    },
     "POST far-wake": async (req, _url, device) => (context.farTags ? await farTagWrite(device, () => context.readBody(req), context.farTags.wake) : routeNotFound(device)),
     "POST agent-reply": async (req, _url, device) => (context.farTags ? await farTagWrite(device, () => context.readBody(req), context.farTags.reply) : routeNotFound(device)),
     "POST far-delivered": async (req, _url, device) => (context.farTags ? await farTagWrite(device, () => context.readBody(req), context.farTags.delivered) : routeNotFound(device)),

@@ -478,6 +478,11 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST link-through-ask": "set",
   "POST link-through-offer": "now",
   "POST link-through-introduce": "now",
+  // Add and Remove on a linked computer's Accounts row (inbox-claude-accounts.ts), sent by the Inbox itself, never
+  // through the forward: a sign-in is live, and a sign-out held to run days later would surprise the person.
+  "POST accounts-claude-add": "now",
+  "POST accounts-claude-code": "now",
+  "POST accounts-claude-remove": "now",
   // On this table so rule 8 knows it. The forward refuses it before this is read: an Update is never held to run days later.
   "POST update": "set",
 };
