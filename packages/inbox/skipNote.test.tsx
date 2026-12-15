@@ -3,8 +3,11 @@
  * I skip a message but add a note, that note needs to go to the reply"). The
  * person writes the note and presses Send right away, before the window's
  * copy of the thread has caught up with the saved picks: the reply must still
- * carry the note under "Answers to your questions". Cases: Skip plus a note;
- * a note alone with the default (Keep open, approval "inbox-explicit-skip");
+ * carry the note under "Answers to your questions". Skip on a card closes it
+ * at once (a Stopped question goes as a reply of its own; another is told with
+ * the next Send), so the note is written before Skip and goes with it; the
+ * closed card takes no more words. Cases: a note plus Skip, on a Stopped card
+ * and on another; a note alone with the default (Keep open, approval "inbox-explicit-skip");
  * a note alone with Skip them. The window
  * over a REAL Inbox (tests/helpers/inbox-dom-server.ts).
  *
@@ -54,7 +57,7 @@ type ThreadModel = {
 };
 const readThread = async (id: string) => JSON.parse((await loopback(`/api/inbox/threads/${id}`)).text) as ThreadModel;
 
-const TESTS = 5;
+const TESTS = 6;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -221,19 +224,49 @@ async function sentReply() {
 let current: HTMLElement | null = null;
 const el = () => current!;
 
-test.skipIf(!hasDom)('Skip and a note on a card, Send pressed while the note is still saving: the reply carries the skip and the note', async () => {
+/** A card its Skip closed takes no more words: no Add note, and the note it carried is read-only. */
+async function closedWithNote(card: () => HTMLElement, words: string) {
+  await until(() => ![...card().querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Add note'), 'the card closed');
+  const text = card().querySelector('textarea:not([data-question-other])') as HTMLTextAreaElement;
+  expect(text.value).toBe(words);
+  expect(text.disabled).toBe(true);
+}
+
+test.skipIf(!hasDom)('a note, then Skip on a Stopped card while the note is still saving: one reply carries the skip and the note', async () => {
   current = await openStopped();
-  act(() => button(cards(el())[0]!, 'Skip').click());
-  // The skip saved: the foot offers Send.
-  await until(() => [...el().querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Send'), 'the foot Send');
   note(cards(el())[0]!, 'Ask me after the design review');
-  act(() => sendButton(el()).click());
+  // Skip on a card closes it at once; a Stopped question goes as a reply of its own, so its agent is not left waiting.
+  act(() => button(cards(el())[0]!, 'Skip').click());
   const body = await sentReply();
   expect(body).toContain('### Q1. Which layout should the invoice list use? (line 4)\nSkipped\nNote: Ask me after the design review');
   const qs = (await readThread(world.stopped)).thread.messages[0]!.questions!;
   // The card's own Skip is the person's; the other question stays open (a Send never skips on its own).
   expect(qs.map((q) => q.state)).toEqual(['sent', 'open']);
   expect(qs[0]!.answer).toMatchObject({ skipped: true, note: 'Ask me after the design review' });
+  await closedWithNote(() => cards(el())[0]!, 'Ask me after the design review');
+}, 20_000);
+
+test.skipIf(!hasDom)('a note, then Skip on a card: no one is woken, and the next Send to that session carries the skip and the note', async () => {
+  current = await renderApp(`#thread=${world.waiting}`);
+  await until(() => cards(el()).length === 1, 'the question');
+  note(cards(el())[0]!, 'Ask me next week');
+  act(() => button(cards(el())[0]!, 'Skip').click());
+  await until(async () => (await readThread(world.waiting)).thread.messages[0]!.questions![0]!.state === 'sent', 'the skip saved');
+  await closedWithNote(() => cards(el())[0]!, 'Ask me next week');
+  const mine = async () => (await readThread(world.waiting)).thread.messages.filter((m) => m.author.kind === 'person');
+  expect(await mine()).toHaveLength(0);
+  act(() => button(el(), 'Reply').click());
+  await settle();
+  const box = [...el().querySelectorAll('textarea')].find((t) => !t.closest('fieldset[data-question-key]')) as HTMLTextAreaElement;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, 'Back on Monday.');
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  act(() => sendButton(el()).click());
+  await until(async () => (await mine()).length === 1, 'the reply');
+  const body = (await mine())[0]!.body;
+  expect(body).toContain('Back on Monday.');
+  expect(body).toContain('Skipped\nNote: Ask me next week');
 }, 20_000);
 
 test.skipIf(!hasDom)('a note alone in the reply box flow, the default (Keep open): the note goes with the Send, the other question stays open', async () => {
@@ -271,17 +304,17 @@ test.skipIf(!hasDom)('a note alone, then Skip them: the note goes, the other que
   expect(qs[1]!.answer).toMatchObject({ skipped: true, by_reply: true });
 }, 20_000);
 
-test.skipIf(!hasDom)('a pick, then Skip and a note, Send at once: the skip and the note go, not the dropped pick', async () => {
+test.skipIf(!hasDom)('a pick, then a note and Skip at once: the skip and the note go, not the dropped pick', async () => {
   current = await openStopped();
   act(() => (cards(el())[0]!.querySelector('[data-question-option] input') as HTMLInputElement).click());
   await until(async () => (await readThread(world.stopped)).thread.messages[0]!.questions![0]!.state === 'picked', 'the pick saved');
   await settle();
-  act(() => button(cards(el())[0]!, 'Skip').click());
   note(cards(el())[0]!, 'Not this sprint');
-  act(() => sendButton(el()).click());
+  act(() => button(cards(el())[0]!, 'Skip').click());
   const body = await sentReply();
   expect(body).toContain('Skipped\nNote: Not this sprint');
   expect(body).not.toContain('Cards');
+  expect((await readThread(world.stopped)).thread.messages[0]!.questions![0]!.answer).toMatchObject({ skipped: true, selected: [], note: 'Not this sprint' });
 }, 20_000);
 
 test.skipIf(!hasDom)('Re-ask pressed while a pick and a note are still saving: the picks go as a reply with the note, no error', async () => {
