@@ -29,11 +29,15 @@ test.skipIf(!dom)('one control groups actions only under a unique active goal fr
     expect(host.textContent).toContain('Working');
     act(() => runSteps.take({ launch_id:run.launch_id, turn_at:now, heard_at:now, count:1, steps:[{label:'Ran bun test', n:1, at:now}] }));
     expect(host.querySelector('.ib-work-current')?.textContent).toBe('Running the tests');
+    expect(host.textContent).not.toMatch(/\d+ actions?\b/);
+    expect(host.querySelector('button')?.getAttribute('aria-description')).not.toContain('1 action');
     render(['todo','todo']);
     expect(host.textContent).toContain('Next');
     render(['done','doing']);
     expect(host.querySelectorAll('button')).toHaveLength(1);
     expect(host.querySelector('.ib-work-title')?.textContent).toBe(longGoal);
+    expect(host.textContent).not.toMatch(/\d+ actions?\b/);
+    expect(host.querySelector('.ib-work-meta')?.textContent).toMatch(/^\d+ s$/);
     const button = host.querySelector('button')!;
     button.getBoundingClientRect = () => new DOMRect(50, 50, 120, 24);
     await act(async () => { button.click(); });
@@ -76,7 +80,7 @@ test.skipIf(!dom)('a burst holds the readable phrase, then skips straight to the
     publish('Edited Tip.tsx', 3);
     publish('Ran bun run build', 4);
     expect(phrase()).toBe('Reading inbox.css');
-    expect(host.querySelector('.ib-work-meta')?.textContent).toContain('4 actions');
+    expect(host.querySelector('.ib-work-meta')?.textContent).toMatch(/^\d+ (s|min)$/);
     expect(host.querySelector('[aria-live]')).toBeNull();
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 1210)); });
     expect(phrase()).toBe('Building the project');
