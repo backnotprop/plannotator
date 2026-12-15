@@ -26,6 +26,7 @@ import { pieGeometry } from '@plannotator/ui/components/inbox-thread/StepsMarks'
 import { stepMeta, stepsAsOf, stepsButtonList, stepsButtonMark, stepsButtonSig, stepsCount, stepsListLabels, stepsListWaits, stepsName, stepsWaitTarget, threadBoardCard } from './steps/model';
 import { createStepsBus } from './steps/useThreadSteps';
 import { stepsEdgeLine } from './steps/edgeLine';
+import { drawOpenQuestionsForm, drawStepsFit, markFootClose } from './footFit';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
@@ -483,6 +484,70 @@ test.skipIf(!hasDom)("the shimmer band's half-width follows the name's length, 2
   expect(spread(list('working'))).toBe('');
 });
 
+test.skipIf(!hasDom)('the groups close up by the width and the words alone: the same row is marked the same whether it grew or shrank to it, and keeps the fit it had', () => {
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  host.innerHTML = '<div data-foot-row=""><div data-foot-buttons=""><button data-open-questions="" data-oq-n="6"><span data-oq-words=""></span></button><span class="ib-st-edge"><button><span class="ib-st-name">Retry worker on pg-boss</span></button></span></div></div>';
+  const row = host.querySelector<HTMLElement>('[data-foot-row]')!;
+  const buttons = host.querySelector<HTMLElement>('[data-foot-buttons]')!;
+  const oq = host.querySelector<HTMLElement>('[data-open-questions]')!;
+  const name = host.querySelector<HTMLElement>('.ib-st-name')!;
+  // The name needs 150 px; each fit the row draws (the row's steps step, the step line narrowed, the count) gives it room.
+  name.getBoundingClientRect = () => ({ width: 100 }) as DOMRect;
+  Object.defineProperty(name, 'scrollWidth', { get: () => 150 });
+  Object.defineProperty(name, 'clientWidth', { get: () => 100 + (row.hasAttribute('data-fit') ? 20 : 0) + (buttons.hasAttribute('data-steps-fit') ? 30 : 0) + (oq.getAttribute('data-label-form') === 'count' ? 40 : 0) });
+  const drawn = () => [row.getAttribute('data-fit'), buttons.hasAttribute('data-steps-fit'), oq.getAttribute('data-label-form'), oq.hasAttribute('data-fit-tight'), oq.textContent];
+  const marked = () => (markFootClose(buttons), buttons.hasAttribute('data-foot-close'));
+  // Grown from narrow: drawn at the tightest fit.
+  row.setAttribute('data-fit', 'keys edit steps');
+  drawStepsFit(buttons, true);
+  drawOpenQuestionsForm(oq, { form: 'count', tight: true });
+  expect(marked()).toBe(true);
+  expect(drawn()).toEqual(['keys edit steps', true, 'count', true, '6']);
+  // Shrunk from wide: the same.
+  row.removeAttribute('data-fit');
+  drawStepsFit(buttons, false);
+  drawOpenQuestionsForm(oq, { form: 'full', tight: false });
+  expect(marked()).toBe(true);
+  expect(drawn()).toEqual([null, false, 'full', false, '6 open questions']);
+});
+
+test.skipIf(!hasDom)('the checklist gone, the marks its fit left on the row go with it', () => {
+  host = document.createElement('div');
+  host.className = 'pn-inbox';
+  document.body.appendChild(host);
+  act(() => void (root = createRoot(host!)));
+  const draw = (shown: boolean) => act(() => root!.render(<div data-foot-buttons="">{shown && <StepsButton lists={[list('working')]} phone={false} onWaiting={() => null} />}</div>));
+  draw(true);
+  const buttons = host.querySelector<HTMLElement>('[data-foot-buttons]')!;
+  buttons.setAttribute('data-foot-close', '');
+  buttons.setAttribute('data-steps-fit', '');
+  draw(false);
+  expect([buttons.hasAttribute('data-foot-close'), buttons.hasAttribute('data-steps-fit')]).toEqual([false, false]);
+});
+
+test.skipIf(!hasDom)('with the draft note the whole row fits itself, and the groups close mark is made fresh there: one left by a narrower width goes', async () => {
+  // A pick waits (the draft note shows) and Codex's question is open: the row's fit draws the open questions' form.
+  const picked: InboxThread = { ...THREAD, messages: THREAD.messages.map((m) => (m.id === M3 ? { ...m, questions: m.questions!.map((q) => ({ ...q, state: 'picked' as const, answer: { v: 1 as const, key: q.key, kind: 'single' as const, prompt: q.prompt, selected: ['Yes'] }, revision: 1 })) } : m)) };
+  let width = 900;
+  const saved = HTMLElement.prototype.getBoundingClientRect;
+  HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+    return this.closest('[data-foot-row]') ? ({ left: 0, right: width, top: 0, bottom: 20, width, height: 20, x: 0, y: 0 } as DOMRect) : saved.call(this);
+  };
+  try {
+    const { bus } = await render({ thread: picked });
+    await until(() => !!button() && !!document.querySelector('[data-foot-status]') && !!document.querySelector('[data-open-questions]'), 'the step line, the open questions and the draft note');
+    const buttons = document.querySelector<HTMLElement>('[data-foot-buttons]')!;
+    buttons.setAttribute('data-foot-close', '');
+    width = 1000;
+    answer = async () => Response.json({ serverSession: 's', on: true, steps: [withStatuses(['done', 'done', 'doing'])] });
+    act(() => bus.emit(M1));
+    await until(() => !buttons.hasAttribute('data-foot-close'), 'the close mark made fresh');
+  } finally {
+    HTMLElement.prototype.getBoundingClientRect = saved;
+  }
+});
+
 test.skipIf(!hasDom)('the time on the step follows the clock once a minute with no new read; never while the tab is hidden; none without a time; gone on unmount', () => {
   const T0 = new Date(2026, 10, 3, 15, 0).getTime();
   const fresh = withStatuses(['done', 'doing', 'todo']);
@@ -632,6 +697,8 @@ test.skipIf(!hasDom)('an ended list beside a live one starts folded, its head op
   expect(steps('ses_b')).toBe(0);
   expect(fold().getAttribute('aria-expanded')).toBe('false');
   expect(fold().querySelector('[data-steps-as-of]')).not.toBeNull();
+  // Its chevron right after the words, before the space that fills the line.
+  expect(fold().querySelector('.ib-fold-chev')!.previousElementSibling!.matches('[data-steps-as-of]')).toBe(true);
 
   await act(async () => fold().click());
   expect(fold().getAttribute('aria-expanded')).toBe('true');

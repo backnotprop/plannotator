@@ -15,7 +15,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import { Popover } from '@base-ui/react/popover';
 import type { InboxMessageWire, InboxStepsWire } from '@plannotator/core/inbox-types';
 import { agentName } from '../format';
-import { drawStepsFit, fitFootRow, laidOutChildren } from '../footFit';
+import { drawStepsFit, fitFootRow, laidOutChildren, markFootClose } from '../footFit';
 import { pollWhileShown } from '../data/shownPoll';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
@@ -75,6 +75,7 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
     const key = `${buttons.getBoundingClientRect().width}|${laidOutChildren(buttons).map((el) => el.textContent ?? '').join('|')}`;
     if (key === fittedFor.current) return;
     fittedFor.current = key;
+    markFootClose(buttons);
     drawStepsFit(buttons, fitFootRow(buttons, [false, true], (narrow) => drawStepsFit(buttons, narrow)) ?? false);
   };
   useLayoutEffect(() => fitRef.current());
@@ -86,6 +87,11 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
     return () => observer.disconnect();
   }, [lists.length > 0]);
   const first = stepsButtonList(lists, answeredSince);
+  // The line gone (with the checklist, or no list to show): nothing else clears the marks its fit left on the row.
+  useLayoutEffect(() => {
+    const buttons = trigger.current?.closest<HTMLElement>('[data-foot-buttons]');
+    return () => ['data-foot-close', 'data-steps-fit'].forEach((mark) => buttons?.removeAttribute(mark));
+  }, [!!first]);
   // Read at each render; the minute tick below draws it again while its words follow the clock.
   const line = first ? stepsEdgeLine(first, { answeredSince, lastHeard: lastHeardOf(messages, first.agent.session) }) : null;
   const ticks = !!line?.ticks;

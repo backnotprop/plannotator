@@ -76,7 +76,7 @@ export function CardMeta({ card, mark, now, priority = true }: { card: InboxCard
       <BoardProjectMark projectId={card.project_id} />
       <Tip content={owner === 'You' ? 'Your card' : owner}>
         <span className="ib-bc-who" data-host={card.agent?.kind === 'agent' ? card.agent.host : 'you'}>
-          {card.agent ? <AuthorMark author={card.agent} /> : <span className="ib-lane-dot ib-bc-yourdot" data-col="backlog" aria-hidden="true" />}
+          {card.agent ? <AuthorMark author={card.agent} tip={false} /> : <span className="ib-lane-dot ib-bc-yourdot" data-col="backlog" aria-hidden="true" />}
         </span>
       </Tip>
       <Tip content={`Last heard ${fullTime(card.heard_at)}`}>

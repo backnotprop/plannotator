@@ -20,7 +20,7 @@ test("a coordinator starts the kinds it always did, and Antigravity and Muse Cod
 });
 
 test("`coordinator start --help` names the fixed kinds and neither offered-only kind", () => {
-  expect(INBOX_COORDINATOR_HELP).toContain("start --agent <claude-code|codex|opencode|pi|oh-my-pi|mistral-vibe> ");
+  expect(INBOX_COORDINATOR_HELP).toContain("start [--agent <claude-code|codex|opencode|pi|oh-my-pi|mistral-vibe>] ");
   expect(INBOX_COORDINATOR_HELP).not.toContain("antigravity");
   expect(INBOX_COORDINATOR_HELP).not.toMatch(/\bmuse\b/i);
 });

@@ -1,23 +1,28 @@
-/** Worker titles open tabs. A separate disclosure shows questions, outstanding steps and recent activity in place. */
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { InboxCoordinator, InboxCoordinatorActivity, InboxCoordinatorCleared } from '../../shared/inbox/coordinator-types';
-import { HostMark, Icon } from '../icons';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import type { InboxCoordinator, InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
+import { agentAppWords, AgentPlaceName, agentPlaceWords, PlacedHostMark } from '../agents/AgentPlace';
+import type { MachinePlace } from './machinePlaces';
+import { Icon } from '../icons';
 import { shortTime } from '../format';
 import { rowTimeIso } from '../rowDelivery';
 import { titleOf } from '../components/rowParts';
+import { useAskLinks, useLinkRow, type AskLinks } from './askLinks';
 import { CoordinatorAsks } from './CoordinatorAsks';
 import { CoordinatorMark, GROUP_WORDS } from './CoordinatorMark';
 import { coordinatorFocus, linkHandlers, POINT_FRESH_MS, POINT_SHOWN_MS, useCoordinatorMarks } from './coordinatorFocus';
+import { useRowSteps } from './coordinatorStepChanges';
 import { heldEntries, type CoordinatorLine, type CoordinatorLines } from './useCoordinatorLines';
-import { CoordinatorPeek, type CoordinatorFace } from './CoordinatorPeek';
-import { peekEvents, peekWorthOpening } from './coordinatorPeekModel';
+import { CoordinatorPeek, OpenThread } from './CoordinatorPeek';
+import { VisibleRows, type RowPlace } from './VisibleRows';
+import { inboxWaitingWords } from '@plannotator/core/inbox-waiting';
+import { useRelativeClock } from '../relativeTime';
 
-const NO_ACTIVITY: readonly InboxCoordinatorActivity[] = [];
-const NO_CLEARED: readonly InboxCoordinatorCleared[] = [];
+const NO_ASKS: readonly InboxCoordinatorAsk[] = [];
+const NO_NAMES: readonly string[] = [];
 
-/** The tooltip: project, computer, PR and time, the line's quiet facts. */
+/** The tooltip: project, the agent's app and what it runs in, its place, PR and time, the line's quiet facts. */
 export function lineTip(line: CoordinatorLine): string {
-  return [line.row.project?.name, line.machine, line.place.pr, shortTime(rowTimeIso(line.row))].filter(Boolean).join(' · ');
+  return [line.row.snoozed && 'Snoozed in Inbox', line.row.project?.name, agentAppWords(line.thread.agent), agentPlaceWords({ agent: line.thread.agent, machine: line.machine }), line.place.pr, shortTime(rowTimeIso(line.row))].filter(Boolean).join(' · ');
 }
 
 interface PeekProps {
@@ -25,47 +30,71 @@ interface PeekProps {
   peekOpen: boolean;
   history?: (line: CoordinatorLine) => React.ReactNode;
   onPeek: (thread: string | null) => void;
-  activity: readonly InboxCoordinatorActivity[];
-  /** The summary lines the person cleared: an activity line with the same words is not shown again. */
-  cleared: readonly InboxCoordinatorCleared[];
-  face: CoordinatorFace | null;
 }
 
-function Row({ line, onOpen, history, peekOpen, onPeek, activity, cleared, face }: { line: CoordinatorLine; onOpen: (thread: string) => void } & PeekProps) {
+/** Its second line: why it waits or is stuck, when its status line does not say it. */
+function reasonOf(line: CoordinatorLine): string | null {
+  const why = line.place.group === 'needs_you' || line.place.group === 'stuck' ? line.place.why : null;
+  return why !== (line.entry.status_line?.text ?? null) ? why : null;
+}
+
+const idOf = (line: CoordinatorLine) => line.id;
+
+/**
+ * "Waiting on <what> · 8 min" while the thread's agent is at rest but background work it started still runs. On the
+ * window's one shared clock (no timer per row), and only while it waits.
+ */
+function useWaitingLine(row: CoordinatorLine['row']): string | null {
+  const now = useRelativeClock(!!row.waiting_on);
+  return row.waiting_on ? inboxWaitingWords(row.waiting_on, now).long : null;
+}
+
+const Row = memo(function Row({ line, onOpen, history, peekOpen, onPeek, asks, links, place }: { line: CoordinatorLine; onOpen: (thread: string) => void; asks: readonly string[]; links: AskLinks; place: RowPlace } & PeekProps) {
   const marks = useCoordinatorMarks(line.id);
   const status = line.entry.status_line?.text ?? null;
-  // A status explicitly framed as a suggestion stays informational. Only the question model drives Needs you.
-  const suggestion = history && status?.match(/^Proposed next step:\s+(.+)$/i)?.[1];
-  const second = line.place.group === 'needs_you' || line.place.group === 'stuck' ? line.place.why : null;
+  const reason = reasonOf(line);
   const agent = line.thread.agent;
   const count = line.place.steps ? `${line.place.steps.done}/${line.place.steps.total}` : '';
-  const events = useMemo(() => peekEvents(line.thread, line.entry, activity, [status, second], cleared), [line.thread, line.entry, activity, status, second, cleared]);
-  // Something to show: a step still to do (the count says so before any read), or something that happened besides its start.
-  const peekable = !!history || peekWorthOpening(!!line.place.steps && line.place.steps.done < line.place.steps.total, events);
+  const progress = useRowSteps(line.id, count, peekOpen);
   const peekId = `ib-co-peek-${useId()}`;
-  const toggle = useRef<HTMLButtonElement>(null);
   const main = useRef<HTMLButtonElement>(null);
-  // The count going away while it has focus (the row lost its steps and events): focus goes to the row, not the page.
-  // Read while rendering, before the button leaves the page.
-  const lostFocus = !peekable && !!toggle.current && typeof document !== 'undefined' && document.activeElement === toggle.current;
-  useLayoutEffect(() => {
-    if (lostFocus) main.current?.focus();
-  }, [lostFocus]);
-  const closeEmpty = useCallback(() => onPeek(null), [onPeek]);
+  const link = useLinkRow(links, 'thread', line.id, main);
   const title = titleOf(line.row);
+  // A long list takes the row away once it is far out of view; the pointer is not over it then.
+  useEffect(() => () => coordinatorFocus.leave(line.id), [line.id]);
+  // Its agent is at rest but still waits on background work it started: said quietly under the title.
+  const waiting = useWaitingLine(line.row);
   return (
     <li
+      ref={place.ref}
+      aria-posinset={place.at}
+      aria-setsize={place.of}
       className="ib-co-li"
+      data-co-link={link}
       data-co-open={peekOpen ? '' : undefined}
       onKeyDown={(e) => {
         if (e.key !== 'Escape' || !peekOpen) return;
         e.stopPropagation();
         onPeek(null);
-        toggle.current?.focus();
+        main.current?.focus();
       }}
       {...linkHandlers(line.id)}
     >
-      <button ref={main} type="button" className="ib-co-row" data-co-row={line.id} data-co-group={line.place.group} title={lineTip(line)} onClick={() => onOpen(line.id)} {...marks}>
+      <button
+        ref={main}
+        type="button"
+        className="ib-co-row"
+        data-co-row={line.id}
+        data-co-group={line.place.group}
+        title={lineTip(line)}
+        aria-expanded={peekOpen}
+        aria-controls={peekOpen ? peekId : undefined}
+        onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          onPeek(peekOpen ? null : line.id);
+        }}
+        {...marks}
+      >
         <span className="ib-co-l1">
           <CoordinatorMark mark={line.place.mark} seed={line.id} />
           <span className="ib-co-name" dir="auto">
@@ -76,38 +105,41 @@ function Row({ line, onOpen, history, peekOpen, onPeek, activity, cleared, face 
               {status}
             </span>
           )}
+          {line.row.snoozed && <span className="ib-co-snoozed" aria-label="Snoozed in Inbox"><Icon name="clock" size={13} /></span>}
+          {asks.length > 0 && <>
+            <span className="ib-co-askn" title={`Asks: ${asks.join(', ')}`} aria-hidden="true">{asks.length}</span>
+            <span className="ib-sr">{`, Asks: ${asks.join(', ')}`}</span>
+          </>}
+          <AgentPlaceName agent={agent} machine={line.machine} />
           {/* Two fixed columns at the row's end, so every agent mark and every count sits on one edge. */}
-          <span className="ib-co-agent">{agent?.host && <HostMark host={agent.host} />}</span>
-          {/* With a peek, the count is drawn by its own button over this column; the row keeps it for a screen reader. */}
-          <span className="ib-co-steps">{peekable && !history ? count && <span className="ib-sr">{count}</span> : count}</span>
+          <span className="ib-co-agent"><PlacedHostMark agent={agent} machine={line.machine} /></span>
+          <span className="ib-co-steps">{progress.count}</span>
         </span>
-        {second && second !== status && (
+        {!peekOpen && reason && (
           <span className="ib-co-l2" dir="auto">
-            {second}
+            {reason}
+          </span>
+        )}
+        {!peekOpen && !reason && waiting && (
+          <span className="ib-co-l2" data-co-waiting="" dir="auto">
+            {waiting}
           </span>
         )}
       </button>
-      {peekable && (
-        <button
-          ref={toggle}
-          type="button"
-          className="ib-co-count"
-          aria-label={history ? `Details for ${title}` : `Show steps and recent activity for ${title}`}
-          aria-expanded={peekOpen}
-          aria-controls={peekOpen ? peekId : undefined}
-          data-co-count={line.id}
-          onClick={() => onPeek(peekOpen ? null : line.id)}
+      {peekOpen && (
+        <CoordinatorPeek
+          id={peekId}
+          threadId={line.id}
+          progress={progress}
         >
-          {!history && count ? <span aria-hidden="true">{count}</span> : <Icon name={peekOpen ? 'chevU' : 'chevD'} size={12} />}
-        </button>
+          {!history && <OpenThread onOpen={() => onOpen(line.id)} />}
+          {reason && <div className="ib-co-reason" dir="auto">{reason}</div>}
+          {history?.(line)}
+        </CoordinatorPeek>
       )}
-      {peekOpen && peekable && <CoordinatorPeek id={peekId} threadId={line.id} count={count} events={events} face={face} onEmpty={closeEmpty}>{history && <>
-        {suggestion && <div className="ib-co-suggestion" dir="auto"><strong>Proposed next step</strong> {suggestion}</div>}
-        {history(line)}
-      </>}</CoordinatorPeek>}
     </li>
   );
-}
+});
 
 /** A fresh point (set in the last ten seconds, and not shown yet): its row scrolls into view and fills briefly. */
 export function usePointed(coordinator: InboxCoordinator | null, root: React.RefObject<HTMLElement | null>) {
@@ -121,50 +153,104 @@ export function usePointed(coordinator: InboxCoordinator | null, root: React.Ref
     if (!Number.isFinite(when) || Math.abs(Date.now() - when) > POINT_FRESH_MS) return;
     const row = root.current?.querySelector<HTMLElement>(`[data-co-row="${CSS.escape(thread)}"]`);
     const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-    row?.scrollIntoView?.({ block: 'nearest', behavior: still ? 'auto' : 'smooth' });
+    const show = () => row?.scrollIntoView?.({ block: 'nearest', behavior: still ? 'auto' : 'smooth' });
+    // In a long list (VisibleRows.tsx) the row is drawn wherever the view is; a frame later the blanks before it are measured.
+    const frame = row?.closest('[aria-setsize]') ? requestAnimationFrame(show) : null;
+    if (frame === null) show();
     coordinatorFocus.point(thread);
     const timer = setTimeout(() => coordinatorFocus.unpoint(thread), POINT_SHOWN_MS);
     return () => {
+      if (frame !== null) cancelAnimationFrame(frame);
       clearTimeout(timer);
       coordinatorFocus.unpoint(thread);
     };
   }, [at, thread, root]);
 }
 
-export function CoordinatorList({ coordinator, lines, onOpen, onJumpToAsk, history, face = null }: { coordinator: InboxCoordinator; lines: CoordinatorLines; onOpen: (thread: string) => void; onJumpToAsk?: (message: string) => void; history?: PeekProps['history']; face?: CoordinatorFace | null }) {
+type PanelGroup = CoordinatorLines['groups'][number];
+
+/** Keep long histories out of the DOM while folded. A fresh point opens just the group it is in. */
+export function WorkerGroup({ group, lines, children, point }: PanelGroup & {
+  children: React.ReactNode;
+  point?: InboxCoordinator['pointed'];
+}) {
+  const folds = group === 'done' || group === 'quiet';
+  const [expanded, setExpanded] = useState(false);
+  const [seen, setSeen] = useState<string | null>(null);
+  if (folds && point && point.at !== seen && lines.some((l) => l.id === point.thread_id)) {
+    setSeen(point.at);
+    if (Math.abs(Date.now() - Date.parse(point.at)) <= POINT_FRESH_MS) setExpanded(true);
+  }
+  const label = GROUP_WORDS[group];
+  const title = <>{label} <span className="ib-co-n">{lines.length}</span></>;
+  return (
+    <section className="ib-co-group" aria-label={label} data-co-group-of={group} data-co-fold={folds || undefined}>
+      {folds ? (
+        <h3 className="ib-co-gh"><button type="button" className="ib-co-fold" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {/* In the Threads panel the heading reads as the others (the person, 2026-12-14): no chevron before it, a
+              small one after the count while pointed at or focused (coordinator.css `.ib-co-fold-ic`). */}
+          {title}
+          <span className="ib-co-fold-ic" aria-hidden="true"><Icon name={expanded ? 'chevD' : 'chevR'} size={12} /></span>
+        </button></h3>
+      ) : <h3 className="ib-co-gh">{title}</h3>}
+      {(!folds || expanded) && <ul>{children}</ul>}
+    </section>
+  );
+}
+
+interface ListProps {
+  coordinator: InboxCoordinator;
+  lines: CoordinatorLines;
+  selectedPlace?: MachinePlace;
+  onOpen: (thread: string) => void;
+  onJumpToAsk?: (message: string) => void;
+  history?: PeekProps['history'];
+}
+
+export function CoordinatorList({ selectedPlace, coordinator, lines, onOpen, onJumpToAsk, history }: ListProps) {
   const root = useRef<HTMLElement>(null);
   usePointed(coordinator, root);
   // One peek open at a time: opening another closes the first.
   const [peek, setPeek] = useState<string | null>(null);
-  const activity = coordinator.activity ?? NO_ACTIVITY;
-  const cleared = coordinator.cleared ?? NO_CLEARED;
+  // Rows of a kind are equally high: one line, two, and the open one its own.
+  const kindOf = useCallback((line: CoordinatorLine) => (line.id === peek ? 'open' : reasonOf(line) || line.row.waiting_on ? 'two' : 'one'), [peek]);
+  const groups = useMemo(() => selectedPlace ? lines.groups.flatMap(({ group, lines }) => {
+    const matches = lines.filter((line) => selectedPlace.threads.has(line.id));
+    return matches.length ? [{ group, lines: matches }] : [];
+  }) : lines.groups, [lines.groups, selectedPlace]);
+  const asks = coordinator.asks ?? NO_ASKS;
+  const asksOn = useMemo(() => {
+    const names = new Map<string, string[]>();
+    for (const ask of asks) for (const thread of ask.threads ?? []) {
+      const on = names.get(thread);
+      if (on) on.push(ask.name);
+      else names.set(thread, [ask.name]);
+    }
+    return names;
+  }, [asks]);
+  const links = useAskLinks(root, asks);
   return (
-    <aside ref={root} className="ib-co-side" aria-label="Threads" data-coordinator-list="">
+    <aside ref={root} className="ib-co-side" aria-label="Threads" data-coordinator-list="" {...links.handlers}>
       <div className="ib-co-sidehead">
         <h2>Threads</h2>
         <span className="ib-co-n">{lines.lines.length}</span>
       </div>
-      <div className="ib-co-scroll">
+      <div className="ib-co-scroll"><div className="ib-co-rows">
         {/* Holding none: one quiet line, as a Board lane with no cards says so (`ib-lane-empty`). */}
         {heldEntries(coordinator).length === 0 && (
           <p className="ib-co-empty" data-co-empty="">
             Threads this coordinator starts or takes on show here.
           </p>
         )}
-        {lines.groups.map(({ group, lines: inGroup }) => (
-          <section key={group} className="ib-co-group" aria-label={GROUP_WORDS[group]} data-co-group-of={group}>
-            <h3 className="ib-co-gh">
-              {GROUP_WORDS[group]} <span className="ib-co-n">{inGroup.length}</span>
-            </h3>
-            <ul>
-              {inGroup.map((line) => (
-                <Row key={line.id} line={line} history={history} onOpen={onOpen} peekOpen={peek === line.id} onPeek={setPeek} activity={activity} cleared={cleared} face={face} />
-              ))}
-            </ul>
-          </section>
+        {groups.map(({ group, lines: inGroup }) => (
+          <WorkerGroup key={group} group={group} lines={inGroup} point={coordinator.pointed}>
+            <VisibleRows items={inGroup} idOf={idOf} kindOf={kindOf} keep={[peek, coordinator.pointed?.thread_id]} listed={links.threadsListed}>
+              {(line, place) => <Row line={line} history={history} onOpen={onOpen} peekOpen={peek === line.id} onPeek={setPeek} asks={asksOn.get(line.id) ?? NO_NAMES} links={links} place={place} />}
+            </VisibleRows>
+          </WorkerGroup>
         ))}
-        {onJumpToAsk && !!coordinator.asks?.length && <CoordinatorAsks asks={coordinator.asks} onJump={onJumpToAsk} />}
-      </div>
+        {!selectedPlace && onJumpToAsk && asks.length > 0 && <CoordinatorAsks coordinator={coordinator.id} asks={asks} threads={lines.byId} links={links} onJump={onJumpToAsk} />}
+      </div></div>
     </aside>
   );
 }

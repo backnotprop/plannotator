@@ -45,6 +45,8 @@ export interface FakeAgyLaunchState {
   noAcp?: boolean;
   /** An agy older than `acp --dangerously-skip-permissions`: given it, a usage error on stderr and exit 2. */
   noSkipFlag?: boolean;
+  /** It takes `additionalDirectories` (agy 1.5.30 says so in `initialize`). */
+  takesFolders?: boolean;
   /** A prompt during a turn is refused (an agy that can't take one), ends the process, or is never answered. */
   secondPrompt?: "refuse" | "exit" | "ignore";
   /** How long a turn runs (ms). */
@@ -242,7 +244,8 @@ function handle(msg) {
       if (now.hangInitialize) return;
       const info = { name: "Antigravity ACP Server" };
       if (now.version !== null) info.version = now.version || "1.6.0";
-      const caps = now.closeHangs ? { loadSession: true, sessionCapabilities: { close: {} } } : { loadSession: true };
+      const more = { ...(now.closeHangs ? { close: {} } : {}), ...(now.takesFolders ? { additionalDirectories: {} } : {}) };
+      const caps = Object.keys(more).length > 0 ? { loadSession: true, sessionCapabilities: more } : { loadSession: true };
       return reply({ protocolVersion: 1, agentCapabilities: caps, authMethods: [], agentInfo: info });
     }
     case "session/close":

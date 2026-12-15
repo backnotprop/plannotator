@@ -308,6 +308,7 @@ export function NewCardDialog({
         {picker && mode === 'send' && (
           <div className="ib-ncd-pick">
             <ToPicker
+              includeWorkers
               groups={groups}
               selected={chosen}
               home={home}

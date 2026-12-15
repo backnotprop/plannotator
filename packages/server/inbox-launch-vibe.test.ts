@@ -7,9 +7,10 @@
  * goes in (never a second prompt at once, never lost to a Stop); Stop cancels the turn and ends the process, and the
  * next reply loads the session again with the same identity; the model pick rides the process env, never a config write; no API key is a clear line; a failed turn
  * is a note; an approval is the permission card, but the Inbox's own tool, and every approval of a launch with full
- * permissions, is allowed once with no card. No Inbox server is started.
+ * permissions, is allowed once with no card; a turn is silent only with nothing written and no tool call open for 10
+ * min. No Inbox server is started.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -195,6 +196,33 @@ describe("Mistral Vibe through the launch engine, against the fake vibe-acp", ()
     expect(onSecond.findIndex((text) => text.includes("Also check the tests."))).toBe(0);
     await until("the kept reply marked delivered", () => t.store.message(one.id)!.delivery);
     expect(t.rpc("session/new")).toHaveLength(1);
+  }, 30_000);
+
+  test("silent: a turn that wrote nothing for 12 min is, from its start; output again ends it and the signature with it", async () => {
+    const t = setup();
+    const root = await t.send("A QUIET SPEAKLATER SLOW job.");
+    const since = await until("working", async () => ((await t.launch.runOf(root.id))?.state === "working" ? (await t.launch.runOf(root.id))!.since : null));
+    const before = t.launch.signature();
+    cleanup.push(() => setSystemTime());
+    setSystemTime(new Date(Date.now() + 12 * 60_000));
+    expect(await t.launch.runOf(root.id)).toMatchObject({ state: "working", since, last_output_at: null, silent: true, silent_since: since });
+    expect(t.launch.signature()).not.toBe(before);
+    t.fake.set({ speak: true });
+    const said = await until("its output", async () => (await t.launch.runOf(root.id))?.last_output_at);
+    expect(Date.parse(said)).toBe(Date.now());
+    expect((await t.launch.runOf(root.id))?.silent).toBeUndefined();
+    expect(t.launch.signature()).toBe(before);
+  }, 30_000);
+
+  test("not silent while a tool call is open: a Plannotator review waiting on the person for 12 min", async () => {
+    const t = setup();
+    const root = await t.send("A QUIET OPENCALL SLOW job.");
+    await until("its open call", async () => (await t.launch.runOf(root.id))?.last_output_at);
+    cleanup.push(() => setSystemTime());
+    setSystemTime(new Date(Date.now() + 12 * 60_000));
+    const run = await t.launch.runOf(root.id);
+    expect(run?.state).toBe("working");
+    expect(run?.silent).toBeUndefined();
   }, 30_000);
 
   test("model: Vibe's own list, no effort column; a pick goes on the process env at start and again on load", async () => {

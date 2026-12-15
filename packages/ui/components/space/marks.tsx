@@ -1,18 +1,34 @@
 import type { CSSProperties } from "react";
-import { Pierre, type PierreName } from "./pierre";
+import { Pierre, type PierreIcon } from "./pierre";
+import {
+  BookOpen12,
+  BookOpen16,
+  CommentCheck12,
+  CommentCheck16,
+  FileRichText12,
+  FileRichText16,
+  ListCheck12,
+  ListCheck16,
+  MagnifyingGlassCode12,
+  MagnifyingGlassCode16,
+  SquirclePencil12,
+  SquirclePencil16,
+} from "./pierreKinds";
 
 export type SpaceKind = "plan" | "investigation" | "research" | "design" | "draft" | "review";
 
 export type SpaceFileKind = "markdown" | "html" | "image" | "video" | "pdf" | "code" | "other";
 
+export type Sized = Readonly<Record<12 | 16, PierreIcon>>;
+
 const kindIcons = {
-  plan: "ListCheck",
-  investigation: "MagnifyingGlassCode",
-  research: "BookOpen",
-  design: "SquirclePencil",
-  draft: "FileRichText",
-  review: "CommentCheck",
-} as const satisfies Record<SpaceKind, string>;
+  plan: { 12: ListCheck12, 16: ListCheck16 },
+  investigation: { 12: MagnifyingGlassCode12, 16: MagnifyingGlassCode16 },
+  research: { 12: BookOpen12, 16: BookOpen16 },
+  design: { 12: SquirclePencil12, 16: SquirclePencil16 },
+  draft: { 12: FileRichText12, 16: FileRichText16 },
+  review: { 12: CommentCheck12, 16: CommentCheck16 },
+} satisfies Record<SpaceKind, Sized>;
 
 export type KindTone = "icon" | "risk" | "accent" | "done";
 
@@ -48,38 +64,6 @@ export const KindIcon = ({
   size?: 12 | 16 | undefined;
 }) => (
   <span className="pn-space-mark" data-tone={tone} style={color === undefined ? undefined : ({ color } as CSSProperties)}>
-    <Pierre name={`${kindIcons[kind]}${String(size)}` as PierreName} />
-  </span>
-);
-
-/** "plan" or "plans" as a word in the file name: passkeys-plan.md, not explanation.md. */
-const isPlanDoc = (path: string) => /(^|[^a-z0-9])plans?([^a-z0-9]|$)/iu.test(path.split("/").at(-1) ?? path);
-
-const fileIcon = (path: string, kind: SpaceFileKind) =>
-  kind === "markdown" && isPlanDoc(path)
-    ? "Book"
-    : kind === "image"
-      ? "FileImage"
-      : kind === "html" || kind === "code"
-        ? "FileCode"
-        : kind === "markdown"
-          ? "FileText"
-          : "File";
-
-export const SpaceFileIcon = ({ path, kind, size }: { path: string; kind: SpaceFileKind; size: 12 | 16 }) => (
-  <span className="pn-space-mark" data-tone="icon">
-    <Pierre name={`${fileIcon(path, kind)}${String(size)}` as PierreName} />
-  </span>
-);
-
-export const SpaceThreadIcon = () => (
-  <span className="pn-space-mark" data-tone="icon">
-    <Pierre name="Comment12" />
-  </span>
-);
-
-export const SpacePlanIcon = () => (
-  <span className="pn-space-mark" data-tone="icon">
-    <Pierre name="Book12" />
+    <Pierre icon={kindIcons[kind][size]} />
   </span>
 );

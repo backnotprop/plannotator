@@ -62,7 +62,7 @@ export const INBOX_SIDEBAR_ITEMS = [
   { id: 'tags', label: 'Tags', place: 'middle', hideable: true },
   { id: 'projects', label: 'Projects', place: 'middle', hideable: true },
   { id: 'copy-prompt', label: 'Connect agent', place: 'stack', stack: 'bottom', hideable: true },
-  { id: 'usage', label: 'Usage', place: 'stack', stack: 'bottom', hideable: true },
+  { id: 'usage', label: 'Accounts', place: 'stack', stack: 'bottom', hideable: true },
   { id: 'settings', label: 'Settings', place: 'stack', stack: 'bottom', hideable: false },
   // The "?" menu (the owner's pick, 2026-11-30, option A): What's new, Keyboard shortcuts, the tour, Docs, Feedback and
   // Common questions in one menu where the keyboard button was. It took the place of two items, Feedback (a row of

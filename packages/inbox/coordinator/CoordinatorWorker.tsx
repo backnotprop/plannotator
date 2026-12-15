@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { inboxQuestionWaitsOnPerson } from '@plannotator/core/inbox-questions';
 import type { InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
+import { CircleCheck16, Pierre } from '@plannotator/ui/components/space/pierre';
 import { createLookPoster } from '../data/actions/seen';
 import { SEEN_RETRIES, SEEN_RETRY_MS } from '../app/constants';
 import { inboxApi } from '../api';
@@ -11,9 +13,11 @@ import { putThread, readThread, useHeldThread } from '../data/queries/thread';
 import { threadStepsRead } from '../linkedReads';
 import { threadOutbox } from '../machines';
 import type { ThreadSlotHost } from '../thread/slotHost';
+import { OpenThread } from './CoordinatorPeek';
 import { StatusOnTop } from './statusOnTop';
 import type { WorkerTarget } from './CoordinatorScreen';
 import type { CoordinatorLine } from './useCoordinatorLines';
+import { fileNameIn, type CoordinatorFile } from './coordinatorFiles';
 
 /** Both views observe the Inbox's copy. Reading history alone never marks a worker seen. */
 function useWorker(line: CoordinatorLine, visible: boolean) {
@@ -41,40 +45,66 @@ function useWorker(line: CoordinatorLine, visible: boolean) {
       if (!controller.signal.aborted) setFailed(true);
     });
     return () => controller.abort();
-  }, [id, client, visible, attempt, line.row.last_at, line.row.questions?.open, line.place.group]);
+  }, [id, client, visible, attempt, line.row.last_at, line.row.questions?.open, line.row.questions?.picked, line.place.group]);
   const notice = failed ? (
     <div className="ib-co-retry" role="status">Couldn’t load thread. <button type="button" className="ib-co-link" onClick={retry}>Retry</button></div>
   ) : !held ? <div className="ib-co-retry" role="status">Loading…</div> : null;
   return { client, held, notice, retry };
 }
 
-const pending = (q: InboxQuestion) => q.state === 'open' || q.state === 'picked';
+const pending = inboxQuestionWaitsOnPerson;
+/** An open question's line under its prompt: a saved pick not sent yet reads Draft. */
 function answerOf(q: InboxQuestion) {
-  if (q.state === 'closed') return 'Closed';
-  if (q.state === 'superseded') return 'Replaced';
-  if (q.state === 'answered_in_reply') return q.answered_in_reply?.quote ? `Answered · ${q.answered_in_reply.quote}` : 'Answered in reply';
+  if (q.state !== 'picked') return 'Needs you';
   const a = q.answer;
-  if (q.state === 'open') return 'Needs you';
-  const label = q.state === 'picked' ? 'Draft' : 'Answered';
   const text = a?.skipped ? 'Skipped' : [...(a?.selected ?? []), a?.other, a?.text, a?.note].filter(Boolean).join(' · ');
-  return text ? `${label} · ${text}` : label;
+  return text ? `Draft · ${text}` : 'Draft';
 }
 
-export function WorkerHistory({ line, open, visible }: { line: CoordinatorLine; visible: boolean; open: (target: WorkerTarget) => void }) {
+export function WorkerHistory({ line, open, visible, decide }: { line: CoordinatorLine; visible: boolean; open: (target: WorkerTarget) => void; decide?: ThreadSlotHost['decideQuestion'] }) {
   const { held, notice } = useWorker(line, visible);
-  const questions = held?.thread.messages.flatMap((m) => m.questions ?? []).filter((q) => q.kind !== 'action') ?? [];
-  questions.sort((a, b) => Number(pending(b)) - Number(pending(a)));
+  const watch = visible && line.place.group === 'needs_you' ? decide?.watch : undefined;
+  useEffect(() => watch?.(line.id), [watch, line.id]);
+  // Only what still waits on the person (the person's pick, 2026-12-14): no answered, replaced or closed questions.
+  const questions = held?.thread.messages.flatMap((m) => m.questions ?? []).filter((q) => q.kind !== 'action' && pending(q)) ?? [];
+  const cards = questions.map((q) => {
+    const id = q.message_id + '/' + q.key;
+    const canDecide = watch && decide?.available(line.id, id) && decide.open;
+    return { id, q, canDecide };
+  });
+  const first = cards.find((card) => card.canDecide) ?? cards[0];
+  const thread = <OpenThread key="open" onOpen={() => open({ id: line.id })} />;
+  // The two reads land separately. Keep each prompt and the one thread action keyed across both.
+  const history: ReactNode[] = [];
+  if (!first) history.push(<div key="thread" className="ib-co-actions">{thread}</div>);
+  for (const card of cards) {
+    const { id, q, canDecide } = card;
+    const paired = card === first;
+    const showAction = canDecide || (paired && watch);
+    history.push(
+      <button key={id} type="button" className="ib-co-question" data-repeats-reason={q.prompt === line.place.why || undefined}
+        onClick={() => open({ id: line.id, messageId: q.message_id, questionKey: q.key })}>
+        <span dir="auto">{q.prompt}</span>
+        {(!showAction || q.state === 'picked') && <span data-pending="" dir="auto">{answerOf(q)}</span>}
+      </button>
+    );
+    if (!paired && !canDecide) continue;
+    history.push(
+      <div key={paired ? 'thread' : 'actions-' + id} className="ib-co-actions">
+        {showAction && (
+          <button key={id} type="button" className="ib-co-decide" disabled={!canDecide} data-co-decide={canDecide ? id : undefined}
+            onClick={(event) => canDecide && canDecide(line.id, id, event.currentTarget)}>
+            <Pierre icon={CircleCheck16} />Open Decision mode
+          </button>
+        )}
+        {paired && thread}
+      </div>
+    );
+  }
   return (
     <>
       {notice}
-      {!notice && !questions.length && <div className="ib-co-retry ib-co-empty-history">No questions yet</div>}
-      {questions.map((q) => (
-        <button type="button" className="ib-co-question" data-repeats-reason={q.prompt === line.place.why || undefined} key={q.message_id + ':' + q.key}
-          onClick={() => open({ id: line.id, messageId: q.message_id, questionKey: q.key })}>
-          <span dir="auto">{q.prompt}</span>
-          <span data-pending={pending(q) || undefined} dir="auto">{answerOf(q)}</span>
-        </button>
-      ))}
+      {history}
     </>
   );
 }
@@ -118,10 +148,12 @@ interface WorkerProps {
   visible: boolean;
   onFocus: () => void;
   close: () => void;
+  file: CoordinatorFile | null;
+  openFile: (file: CoordinatorFile | null, name?: string) => void;
 }
 
-/** A worker owns its draft, attachments, answers and keys. File and guide routes still belong to the full Inbox. */
-export function CoordinatorWorker({ host, line, phone, target, active, visible, onFocus, close }: WorkerProps) {
+/** A worker owns its draft, attachments, answers and keys. Named files and guides open in the full Inbox. */
+export function CoordinatorWorker({ host, line, phone, target, active, visible, onFocus, close, file, openFile }: WorkerProps) {
   const { client, held, retry, notice } = useWorker(line, visible);
   const [landed, setLanded] = useState<WorkerTarget | null>(null);
   const landing = useMemo(() => target?.messageId && target !== landed
@@ -162,7 +194,7 @@ export function CoordinatorWorker({ host, line, phone, target, active, visible, 
           outbox={threadOutbox(host.outbox, thread)} outboxAll={host.outbox} onDismissOutbox={host.dismissOutbox}
           draftSignal={host.draftSignals.of(id)} filesSignal={host.filesSignals.of(id)}
           landing={landing} onLanded={() => setLanded(target)}
-          file={null} onOpenFile={(file) => { if (file) host.go({ ...route, file }); }}
+          file={file} onOpenFile={(next) => openFile(next, next ? fileNameIn(thread, next.id) : undefined)}
           onOpenNamedFile={(ref) => { if (ref) host.go({ ...route, ref }); }}
           onOpenGuide={(guide, guideAt) => host.go({ ...route, guide, guideAt })}
           remote={host.settings ? host.settings.via === 'tailnet' : null}

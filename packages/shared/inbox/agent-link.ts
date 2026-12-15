@@ -38,10 +38,14 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSyn
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import {
+  INBOX_ASK_POLL_FIELD,
+  inboxAskBridgeBase,
+  parseInboxAskWaits,
   INBOX_BRIDGE_EVENT_PATH,
   INBOX_BRIDGE_POLL_PATH,
   INBOX_CONTINUES_POLL_FIELD,
   INBOX_PLACE_POLL_FIELD,
+  INBOX_RULES_CHANGED_POLL_FIELD,
   INBOX_SEND_NOW_POLL_FIELD,
   INBOX_STEER_POLLS_POLL_FIELD,
   inboxClaimName,
@@ -354,6 +358,12 @@ export class InboxAgentConnection {
     return { missing: true, exitCode: null, output: "" };
   }
 
+  /** Where this session's Ask AI client talks to the running Inbox (`inboxAskBridgeBase`), with its token; null with no Inbox. */
+  askBridge(session: string): { baseUrl: string; token: string } | null {
+    const registry = readRegistry(this.dataDir);
+    return registry ? { baseUrl: `http://127.0.0.1:${registry.port}${inboxAskBridgeBase(session)}`, token: registry.token } : null;
+  }
+
   /** One bridge request for `session` (bearer token from the registry, re-read every time); null when the Inbox did not answer. */
   async bridge(path: string, session: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<{ status: number; text: string } | null> {
     const registry = readRegistry(this.dataDir);
@@ -540,6 +550,16 @@ export interface InboxWakeTarget {
    * poll repeats it. Null once the prompt is answered or the turn ends. Optional: a host without it never says so.
    */
   blocked?(): InboxBlockedKind | null;
+  /**
+   * Ask AI on a thread this session owns ("Live answers come from the running session" in inbox-messages.md): run
+   * the question client against the Inbox's ask bridge for this session (`baseUrl`, with the Inbox's `token`) and
+   * resolve when it stops. Called when a poll answer says a question waits (`ask_waits`) and no client of this wake
+   * runs. `signal` aborts when the wake is disposed, or when another process takes the session over (it polls now,
+   * and the next question goes to its client): a client still answering may finish that answer first, then lets go
+   * (status `gone`), as the Claude Code mod's does. Optional: a host without it never says `ask`
+   * (INBOX_ASK_POLL_FIELD), so the Inbox never routes a question to it.
+   */
+  ask?(bridge: { baseUrl: string; token: string; signal: AbortSignal }): Promise<void>;
 }
 
 /** A poll's `plugin` as Pi, Oh My Pi and OpenCode 2 send it. */
@@ -577,6 +597,10 @@ export class InboxWake {
   private backoffMs = 0;
   private idleTicks = 0;
   private readonly abort = new AbortController();
+  /** An Ask AI client of this wake runs (`startAsk`). */
+  private asking = false;
+  /** Aborted when this process stops holding the session while its Ask AI client runs. */
+  private askRelease: AbortController | null = null;
   /** Handed out by the Inbox and not yet settled here, in arrival order. */
   private readonly pending = new Map<string, InboxReplyCommand>();
   /** Send now could not go into the running turn: these wait for idle, as before. */
@@ -668,6 +692,8 @@ export class InboxWake {
     const foreign = !!lease?.owner && lease.owner !== this.instanceId && Math.abs(now - lease.at) < INBOX_LEASE_STALE_MS;
     if (foreign && lease && lease.touchedAt >= this.touchedAt) {
       this.leader = false;
+      // Another process polls for the session now: the next question goes to its client.
+      this.askRelease?.abort();
       return false;
     }
     writeLease(this.leaseFile, { owner: this.instanceId, at: now, touchedAt: this.touchedAt });
@@ -787,6 +813,33 @@ export class InboxWake {
   }
 
   /**
+   * A question from Ask AI waits on this session: the host's client runs on the Inbox's ask bridge, one at a time.
+   * Only the lease holder polls, so only it gets here. Once the client stops, the next `ask_waits` starts another.
+   */
+  private startAsk(): void {
+    const ask = this.target.ask;
+    if (!ask || this.asking || this.disposed) return;
+    const bridge = this.connection.askBridge(this.sessionId);
+    if (!bridge) return;
+    this.asking = true;
+    const release = new AbortController();
+    this.askRelease = release;
+    let run: Promise<void>;
+    try {
+      run = ask.call(this.target, { ...bridge, signal: AbortSignal.any([this.abort.signal, release.signal]) });
+    } catch (error) {
+      run = Promise.reject(error);
+    }
+    void run
+      // Nothing to tell the person here: the thread shows the question unanswered, and the next `ask_waits` starts again.
+      .catch(() => undefined)
+      .finally(() => {
+        this.asking = false;
+        if (this.askRelease === release) this.askRelease = null;
+      });
+  }
+
+  /**
    * The replies and messages waiting for this session (waitMs 0: now). The
    * poll says where the session works and whether a turn runs
    * (`project_path`, `started_at`, `busy`, `idle_since`), as the Claude Code
@@ -829,7 +882,7 @@ export class InboxWake {
       {
         waitMs,
         ...(typeof projectPath === "string" && projectPath ? { project_path: projectPath } : {}),
-        // Where the host lives (a Rex pane's ids): a hint the Inbox checks against Rex before it shows anything.
+        // Where the host lives: a hint the Inbox checks against Rex or Herdr before it shows a pane or closes one.
         ...(place ? { [INBOX_PLACE_POLL_FIELD]: place } : {}),
         // The host's title for the session (additive): the To picker's name for it; empty clears it.
         ...(this.target.label ? { label: this.lastLabel } : {}),
@@ -841,15 +894,21 @@ export class InboxWake {
         // A prompt up in its terminal (blocked.ts): said again on every poll while it lasts.
         ...inboxBlockedField(this.blocked, this.blockedAt),
         [INBOX_STEER_POLLS_POLL_FIELD]: true,
+        // Its wakes' words carry the "rules changed" paragraph (inboxWakeText).
+        [INBOX_RULES_CHANGED_POLL_FIELD]: true,
         // Tags (approval "inbox-tag-agents"): this connection words a reply it was tagged in truthfully.
         [INBOX_TAGS_POLL_FIELD]: true,
         [INBOX_OFF_POLL_FIELD]: this.off,
         // What this process loaded (additive): the Inbox says when the session runs an older one.
         ...(plugin?.version ? { plugin } : {}),
+        // Ask AI: a question for this session can run here, and `ask_waits` will be read.
+        ...(this.target.ask ? { [INBOX_ASK_POLL_FIELD]: true } : {}),
       },
       signal,
     );
-    return response && response.status === 200 ? parseInboxBridgeCommands(response.text) : null;
+    if (!response || response.status !== 200) return null;
+    if (this.target.ask && parseInboxAskWaits(response.text)) this.startAsk();
+    return parseInboxBridgeCommands(response.text);
   }
 
   private async poll(): Promise<void> {

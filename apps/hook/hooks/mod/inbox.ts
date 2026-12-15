@@ -75,6 +75,9 @@ import {
   INBOX_CONTEXT_POLL_FIELD,
   INBOX_FIRST_STARTED_POLL_FIELD,
   INBOX_BRIDGE_EVENT_PATH,
+  INBOX_BRIDGE_STEPS_EVENT,
+  parseInboxStepsWanted,
+  type InboxBridgeStep,
   INBOX_BRIDGE_POLL_PATH,
   inboxAskBridgeBase,
   inboxReminderFor,
@@ -86,6 +89,7 @@ import {
   inboxWritingStyleOfConfigText,
   INBOX_HELD_POLL_FIELD,
   INBOX_UNDELIVERABLE_POLL_FIELD,
+  INBOX_RULES_CHANGED_POLL_FIELD,
   INBOX_OFF_POLL_FIELD,
   INBOX_OFF_TOOL_TEXT,
   inboxOffRefuses,
@@ -111,7 +115,7 @@ import {
   parseInboxReloadOffer,
   parseInboxRegistry,
   parseInboxToolList,
-  type InboxPlace,
+  type InboxSessionPlace,
   type InboxRegistryView,
   type InboxReloadOffer,
   type InboxReplyCommand,
@@ -1569,11 +1573,11 @@ export interface InboxLinkOptions {
    */
   handedOver?: () => readonly string[]
   /**
-   * Where the session lives (`inboxPlaceFromEnv`: a Rex pane's ids), read for every poll and sent as
+   * Where the session lives (`inboxPlaceFromEnv`: a Rex or Herdr pane's ids, Conductor, or a terminal's name), read for every poll and sent as
    * INBOX_PLACE_POLL_FIELD when there is one. Set by the host, never by the model. Absent, null or a rejection:
    * nothing sent.
    */
-  place?: () => Promise<InboxPlace | null>
+  place?: () => Promise<InboxSessionPlace | null>
   /**
    * The Orca chat this session is (`inboxOrcaChatFromEnv`), read for every poll and sent as
    * INBOX_ORCA_CHAT_POLL_FIELD when there is one: the Inbox wakes that chat through Orca while the session sleeps.
@@ -1723,6 +1727,9 @@ export class InboxLink {
   private folder: Promise<string | null> | null = null
   /** The Ask AI client, from a poll saying a question waits until it stops (`startAskClient`). */
   private askClient: BridgeHandle | null = null
+  private stepsWanted = false
+  private stepQueue: InboxBridgeStep[] = []
+  private stepSending = false
   /** Times the tick fired, and the count and time the self-heal last saw (`ensureTicking`). */
   private fires = 0
   private firesSeen = 0
@@ -2051,6 +2058,7 @@ export class InboxLink {
   }
 
   private async tick(): Promise<void> {
+    void this.sendSteps()
     if (this.disposed || !(await this.ownsSession())) return
     // Silent until an Inbox exists (the first plannotator_inbox call starts one): no HTTP, no files.
     if (this.disposed || !(await this.host.exists(this.registryPath)) || !(await this.ensureDir())) return
@@ -2310,6 +2318,40 @@ export class InboxLink {
     return true
   }
 
+  get wantsSteps(): boolean {
+    return this.stepsWanted && this.leader && !this.disposed
+  }
+
+  // Words gather into one step and go at the tick; anything else goes at once.
+  step(event: InboxBridgeStep): void {
+    if (!this.wantsSteps) {
+      this.stepQueue = []
+      return
+    }
+    const last = this.stepQueue[this.stepQueue.length - 1]
+    if (event.kind === 'words' && last?.kind === 'words' && last.as === event.as) last.text += event.text
+    else this.stepQueue.push(event.kind === 'words' ? { ...event } : event)
+    if (event.kind !== 'words') void this.sendSteps()
+  }
+
+  private async sendSteps(): Promise<void> {
+    if (!this.wantsSteps) this.stepQueue = []
+    if (this.stepSending || this.stepQueue.length === 0) return
+    this.stepSending = true
+    const events = this.stepQueue
+    this.stepQueue = []
+    let taken = false
+    try {
+      const sent = await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: INBOX_BRIDGE_STEPS_EVENT, events })
+      taken = !!sent && sent.status === 200
+    } finally {
+      this.stepSending = false
+      // Kept in order for the next tick: a restarting Inbox must not lose a turn's end.
+      if (!taken) this.stepQueue = [...events, ...this.stepQueue]
+    }
+    if (taken && this.stepQueue.some((event) => event.kind !== 'words')) void this.sendSteps()
+  }
+
   private async bridge(path: string, body: Record<string, unknown>): Promise<HttpResult | null> {
     const registry = await this.registry()
     if (!registry) return null
@@ -2375,10 +2417,12 @@ export class InboxLink {
       ...(continues.length > 0 ? { [INBOX_CONTINUES_POLL_FIELD]: [...continues] } : {}),
       // Of those, the ones Claude Code handed over to it: the Inbox hands it their items even while the old id polls.
       ...(handedOver.length > 0 ? { [INBOX_HANDED_OVER_POLL_FIELD]: handedOver } : {}),
-      // Where it lives (a Rex pane's ids): a hint the Inbox checks against Rex before it shows anything.
+      // Where it lives: a hint the Inbox checks against Rex or Herdr before it shows a pane or closes one.
       ...(place ? { [INBOX_PLACE_POLL_FIELD]: place } : {}),
       // The Orca chat it is: the Inbox wakes that chat through Orca while this session sleeps.
       ...(orcaChat ? { [INBOX_ORCA_CHAT_POLL_FIELD]: orcaChat } : {}),
+      // Its wakes' words carry the "rules changed" paragraph (inboxWakeText).
+      [INBOX_RULES_CHANGED_POLL_FIELD]: true,
       ...(project ? { project_path: project } : {}),
       // The session's title (additive): the To picker's name for it; empty clears it.
       ...(label === null ? {} : { label }),
@@ -2411,6 +2455,7 @@ export class InboxLink {
       // Auto reload: this connection reloads Plannotator itself when the answer says a reload loads a newer one.
       ...(this.options.reload ? { [INBOX_AUTO_RELOAD_POLL_FIELD]: true } : {}),
     })
+    this.stepsWanted = !!response && response.status === 200 && parseInboxStepsWanted(response.text)
     if (!response || response.status !== 200) return null
     if (parseInboxAskWaits(response.text)) void this.startAskClient()
     if (this.options.reload) {

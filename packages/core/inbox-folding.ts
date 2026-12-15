@@ -6,7 +6,7 @@
  * (components/Thread.tsx) draws what these decide.
  */
 
-import { isInboxActionReport, isInboxAssistantRelay, isInboxNote, isInboxRunDivider, type InboxAnnotationRecord, type InboxMessageWire, type InboxQuestion, type InboxThread } from './inbox-types';
+import { isInboxActionReport, isInboxAssistantRelay, isInboxCoordinatorReply, isInboxNote, isInboxRunDivider, type InboxAnnotationRecord, type InboxMessageWire, type InboxQuestion, type InboxThread } from './inbox-types';
 import { QUESTION_ANSWERS_HEADING, type QuestionAnswer } from './question-block';
 import { INBOX_STILL_OPEN_LINE, inboxQuestionWaitsForList, sliceText } from './inbox-questions';
 import { withoutInboxSkillsBlock } from './skill-reference-block';
@@ -54,10 +54,11 @@ export function isPersonReply(message: InboxMessageWire): boolean {
  * The person's own message that counts as a look: a reply or a New message,
  * never the Inbox's notes nor an action item's report (the Inbox writes it seconds
  * after the click, so agent news that landed meanwhile stays new), nor a routine's
- * run divider (written on the routine's clock: an earlier run's unread result stays new).
+ * run divider (written on the routine's clock: an earlier run's unread result stays new), nor the person's
+ * coordinator's answer or plan reply (`isInboxCoordinatorReply`: the person did not see what it answered).
  */
 export function isPersonLook(message: InboxMessageWire): boolean {
-  return isPersonReply(message) && !isInboxActionReport(message) && !isInboxRunDivider(message);
+  return isPersonReply(message) && !isInboxActionReport(message) && !isInboxRunDivider(message) && !isInboxCoordinatorReply(message);
 }
 
 /** The agent messages after the boundary: new since the person's last look. */
@@ -357,9 +358,14 @@ export function sentCommentWords(records: readonly InboxAnnotationRecord[], repl
   return carried.flatMap((record) => (typeof record.annotation.text === 'string' && record.annotation.text.trim() ? [record.annotation.text] : []));
 }
 
+/** Answers on one line, "; " between them: a full stop that ends one gives way to it ("…first; Send 429"). */
+export function joinAnswers(answers: readonly string[]): string {
+  return answers.map((answer, i) => (i < answers.length - 1 ? answer.replace(/(?<![.。])[.。]$/, '') : answer)).join('; ');
+}
+
 /** The snippet as one line of text, whole: a line's title and its screen-reader label. */
 export function snippetText(snippet: FoldSnippet): string {
-  return snippet.kind === 'words' ? snippet.text : snippet.parts.map((p) => `${p.full}: ${p.answer}`).join('; ');
+  return snippet.kind === 'words' ? snippet.text : joinAnswers(snippet.parts.map((p) => `${p.full}: ${p.answer}`));
 }
 
 /**

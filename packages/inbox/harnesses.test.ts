@@ -90,6 +90,16 @@ describe('connect snippets', () => {
     ]);
   });
 
+  test("the Grok Build panel adds the server with grok mcp add, and its config.toml entry parses back to the exact command", () => {
+    const binary = 'C:\\Users\\Ada "N" Novak\\plannotator.exe';
+    const panel = harnessPanel('grok', ctx(binary));
+    expect(panel.artefacts[0]).toEqual({ kind: 'code', text: `grok mcp add plannotator-inbox -- ${shellLine([binary, 'inbox', 'mcp'])}` });
+    const body = panel.another?.body;
+    expect(body).toMatchObject({ kind: 'code', label: '~/.grok/config.toml' });
+    const parsed = Bun.TOML.parse(body && body.kind === 'code' ? body.text : '') as { mcp_servers: Record<string, unknown> };
+    expect(parsed.mcp_servers['plannotator-inbox']).toEqual({ command: binary, args: ['inbox', 'mcp'] });
+  });
+
   test('every harness has a panel, and every JSON snippet parses', () => {
     for (const harness of HARNESSES) {
       const panel = harnessPanel(harness.id, ctx('/opt/plannotator'));

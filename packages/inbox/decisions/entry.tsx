@@ -2,8 +2,8 @@
  * Decision mode's way in and its pill (approval "inbox-decision-mode"; on unless Settings → Capabilities turns it off).
  * Thread only (owner, 2026-10-27: "I thought decides were gonna be integrated
  * to the thread, not a whole global thing"): the one way in is "Decide these N"
- * in a thread's open-questions list, shown only while two or more of that
- * thread's decisions wait; one decision is answered on its card as before.
+ * in a thread's open-questions list, shown while any of that thread's decisions
+ * wait (owner, 2026-12-14: "even if it was just one question").
  * No global entry: no sidebar row, no list-header button, and a Stopped
  * notification opens its thread.
  */
@@ -13,19 +13,19 @@ import { Tip } from '../components/Tip';
 import { markDecisionPill } from '../pageMarks';
 import { pollWhileShown } from '../data/shownPoll';
 
-/** The way in shows from two decisions (in the thread) up. */
-export const DECIDE_ENTRY_MIN = 2;
-
+/** The way in shows from one decision (in the thread) up. */
 export function decideEntryShown(count: number): boolean {
-  return count >= DECIDE_ENTRY_MIN;
+  return count >= 1;
 }
 
 /**
  * The thread's way in: "Decide these 5" when the queue holds exactly the
  * questions the list shows; "Decide 5 one at a time" when it holds more (the
  * thread's open action items ride the queue too, and the list leaves them out).
+ * One decision, a question or a lone action item: "Decide this one".
  */
 export function decideThreadLabel(count: number, listed: number): string {
+  if (count === 1 && listed <= 1) return 'Decide this one';
   return count === listed ? `Decide these ${formatCount(count)}` : `Decide ${formatCount(count)} one at a time`;
 }
 

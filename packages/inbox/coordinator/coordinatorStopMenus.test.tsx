@@ -152,16 +152,16 @@ test.skipIf(!hasDom)('the chat\'s "…": Stop coordinator only on a live coordin
   mount(<Pane thread={chat()} />);
   expect(coordinatorItems(await openChatMenu())).toEqual([]);
   unmount();
-  // On: the page's item, Switch agent…, then Stop coordinator, as menu items by their words.
+  // On: the page's item, Switch agent…, Change Tot, then Stop coordinator, as menu items by their words.
   given(true, [coordinator(1)]);
   mount(<Pane thread={chat()} />);
   let menu = await openChatMenu();
-  expect(coordinatorItems(menu)).toEqual(['page', 'switch', 'stop']);
+  expect(coordinatorItems(menu)).toEqual(['page', 'switch', 'tot', 'stop']);
   const stop = menu.querySelector<HTMLElement>('[data-coordinator-item="stop"]')!;
   expect(stop.getAttribute('role')).toBe('menuitem');
   expect(stop.textContent).toBe('Stop coordinator');
   const items = [...menu.querySelectorAll('[role="menuitem"]')];
-  expect(items.indexOf(stop)).toBe(items.indexOf(menu.querySelector('[data-coordinator-item="switch"]')!) + 1);
+  expect(items.indexOf(stop)).toBe(items.indexOf(menu.querySelector('[data-coordinator-item="tot"]')!) + 1);
   unmount();
   // Another thread (not its chat), and the chat of a coordinator that has ended: no Stop.
   given(true, [coordinator(1, 'msg_elsewhere')]);
@@ -286,15 +286,15 @@ test.skipIf(!hasDom)('one coordinator: its entry\'s "…" under the "+", named f
   // The row reads as a project row with its menu open.
   expect(entry.parentElement!.hasAttribute('data-menu')).toBe(true);
   const items = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-  expect(items.map((i) => i.textContent)).toEqual(['Stop coordinator']);
-  await enter(items[0]!);
+  expect(items.map((i) => i.textContent)).toEqual(['Change Tot', 'Stop coordinator']);
+  await enter(items[1]!);
   await until(() => posts.length > 0, 'the end route');
   await wait(30);
   expect(posts).toEqual([`/api/inbox/coordinators/${c.id}/end`]);
   expect(readRoute().thread).toBe('msg_other');
   expect(side.querySelector('[data-coordinator-nav]')).toBeNull();
   const fresh = side.querySelector<HTMLElement>('button.ib-nav[data-coordinator-new]');
-  expect(fresh?.textContent).toBe('New coordinator');
+  expect(fresh?.textContent).toBe('New project');
   expectFocusOn(fresh, 'New coordinator, in the stopped entry\'s place');
 });
 
@@ -412,7 +412,7 @@ test.skipIf(!hasDom)('a refused or failed end (a 409, a request that never reach
     await enter(more(c)!);
     await until(() => !!document.querySelector(`[data-coordinator-menu="${c.id}"]`), 'its menu again');
     const items = [...document.querySelectorAll<HTMLElement>(`[data-coordinator-menu="${c.id}"] [role="menuitem"]`)];
-    expect(items.map((i) => i.textContent)).toEqual(['Stop coordinator']);
+    expect(items.map((i) => i.textContent)).toEqual(['Change Tot', 'Stop coordinator']);
     unmount();
     document.body.innerHTML = '';
   }

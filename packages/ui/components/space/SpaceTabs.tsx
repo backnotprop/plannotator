@@ -1,5 +1,6 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
 import { HostTitle } from "../HostTitle";
+import { SpaceLiveIcon, SpaceLiveName } from "./live";
 import { type SpaceLabelsInput, spaceLabels } from "./labels";
 
 export interface SpaceTab {
@@ -12,8 +13,10 @@ export interface SpaceTab {
   /** Beside the name, in the accent: "3 new". */
   readonly fresh?: string | undefined;
   readonly closable?: boolean | undefined;
-  /** Draws the name itself (Spaces animates a live one); put `className` on the element holding the text. */
+  /** Draws the name itself; put `className` on the element holding the text. */
   readonly name?: ((className: string) => ReactNode) | undefined;
+  /** Writes seen on this tab's document while an agent works on it (`editSeq`); the icon goes live and the name sweeps on each new one. */
+  readonly pulse?: number | undefined;
 }
 
 const idPart = (key: string) => key.replace(/[^A-Za-z0-9_-]/gu, (c) => `_${c.codePointAt(0)?.toString(16) ?? ""}`);
@@ -207,8 +210,19 @@ export const SpaceTabs = ({
                     if (event.button === 1 && closable(tab)) close(tab.key);
                   }}
                 >
-                  {tab.icon}
-                  {tab.name === undefined ? <span className={name}>{tab.label}</span> : tab.name(name)}
+                  {tab.icon !== undefined && (
+                    <SpaceLiveIcon live={tab.pulse !== undefined} size={12}>
+                      {tab.icon}
+                    </SpaceLiveIcon>
+                  )}
+                  {tab.name === undefined ? (
+                    <SpaceLiveName pulse={tab.pulse} className={name}>
+                      {tab.label}
+                    </SpaceLiveName>
+                  ) : (
+                    tab.name(name)
+                  )}
+                  {tab.pulse !== undefined && <span className="pn-space-sr">, {labels.liveTab}</span>}
                   {tab.fresh !== undefined && <span className="pn-space-tab-fresh">{tab.fresh}</span>}
                 </button>
               </HostTitle>

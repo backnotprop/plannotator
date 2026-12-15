@@ -7,6 +7,7 @@ import { useContext, useCallback, useMemo, useRef, type MouseEvent as ReactMouse
 import { createPortal } from 'react-dom';
 import { Viewer } from '@plannotator/ui/components/Viewer';
 import { useRefHoverCards } from '@plannotator/ui/components/RefHoverCard';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { useInitiativePeek } from '../../components/InitiativePeek';
 import type { Block } from '@plannotator/ui/types';
 import { ImageLightbox } from '@plannotator/ui/components/ImageLightbox';
@@ -46,6 +47,8 @@ import { threadRefLinkMatch } from '../../threadRefs/text';
 import { isPlanBlock } from '../../plan/PlanCard';
 import { QuestionLooksHost, useLooksHost } from './looksHost';
 import { RevealedTextContext } from './revealedText';
+import { routeOf } from '../../app/route';
+import { writeRoute } from '../../app/writeRoute';
 
 /** One message's text, with its question cards (exported for its DOM test). */
 export function MessageBody({
@@ -65,6 +68,7 @@ export function MessageBody({
   answers,
   onPick,
   footerFor,
+  onReopenSkip,
   renderReplacedCard,
   renderReplacesLine,
   renderActions,
@@ -110,7 +114,7 @@ export function MessageBody({
       event.preventDefault();
       event.stopPropagation();
       if (tapOpens(link)) return;
-      window.location.hash = link.getAttribute('href')!;
+      writeRoute(routeOf(link.getAttribute('href')!));
     },
     [tapOpens],
   );
@@ -122,10 +126,10 @@ export function MessageBody({
   // computer's, `capability-set`; off there, it answers nothing): none for a machine too old to serve it.
   useLinkedReadsRev();
   const codeHovers = openInFiles && readsServedFor(message.id);
-  const { tagLabels, tagHosts, tagLayerRef, tagMarks, resolveLocalLink } = useBodyLinks({ message, bodyRef, skills, replyFiles, replyFileList, projectRoot, threadAttachments, openInFiles, onOpenAttachment, setFallback, refsOn, openFileRefRef });
-  const { renderFooter, acceptBehavior, questionCard, belowPrompt, directiveBlock, afterChoices, answerLocked, statusLabel } = useQuestionCards({ message, projectRoot, readOnly, movedThread, footerFor, answers, renderReplacedCard, renderReplacesLine, renderActions, renderRunBlock, renderPlan, onTryPrototype, blocks, noteAtLine, notesRef, refRepo });
+  const { tagLabels, tagAgents, tagLayerRef, tagMarks, resolveLocalLink } = useBodyLinks({ message, bodyRef, skills, replyFiles, replyFileList, projectRoot, threadAttachments, openInFiles, onOpenAttachment, setFallback, refsOn, openFileRefRef });
+  const { renderFooter, acceptBehavior, notePick, questionCard, belowPrompt, directiveBlock, afterChoices, answerLocked, statusLabel } = useQuestionCards({ message, projectRoot, readOnly, movedThread, footerFor, onReopenSkip, answers, renderReplacedCard, renderReplacesLine, renderActions, renderRunBlock, renderPlan, onTryPrototype, blocks, noteAtLine, notesRef, refRepo });
   const pictures = useCommentPictures();
-  const { viewerRef, commentList, selectedBadge, selectBadge, commentsRef, addComment, restoreReport, sideButton, side, answerQuestion, embedAnnotate, repaintRevealed } = useBodyComments({ comments, message, blocks, onPick, pictures });
+  const { viewerRef, commentList, selectedBadge, selectBadge, commentsRef, addComment, restoreReport, sideButton, side, answerQuestion, embedAnnotate, repaintRevealed } = useBodyComments({ comments, message, blocks, onPick: (key, answer) => { notePick(key, answer); onPick(key, answer); }, pictures });
   // The message's live html blocks take comments on their elements where its text takes them (the pen under a block).
   const annotatableEmbeds = useMemo(() => (embedAnnotate ? { ...htmlEmbeds, annotate: embedAnnotate } : htmlEmbeds), [htmlEmbeds, embedAnnotate]);
   // The person's own reply: what it carried as the quiet list (parts/SentFeedback), null to draw it as before.
@@ -262,7 +266,7 @@ export function MessageBody({
       </>}
       {receipt !== null && (receipt || sent) ? (
         <details className="ib-co-receipt" onToggle={(e) => { if (raw && !e.currentTarget.open) toggleRaw(); }}>
-          <summary>Message details</summary>
+          <summary data-fold-row="">Message details<FoldChev /></summary>
           {receipt && <span>{receipt}</span>}
           {sent && <AsSentLink agent={sent.agent} raw={raw} onToggle={toggleRaw} />}
         </details>
@@ -273,7 +277,7 @@ export function MessageBody({
         <div className="ib-tg-marks" ref={tagLayerRef} aria-hidden="true" data-tag-marks="">
           {tagMarks.map((mark, index) => (
             <span key={index} className="ib-tg-mark" style={{ left: mark.left, top: mark.top, width: mark.size, height: mark.size }}>
-              <HostMark host={tagHosts.get(mark.label) ?? null} />
+              <HostMark host={tagAgents.get(mark.label)?.host} agent={tagAgents.get(mark.label)?.session} />
             </span>
           ))}
         </div>

@@ -16,11 +16,12 @@
  *   permission prompt is never the new one's state;
  * - who is refused, and that nothing is written then.
  */
+import { coordinatorStartAgents } from "@plannotator/shared/inbox/coordinator-fields";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { InboxLaunchRecord, InboxMessageWire, InboxRun } from "@plannotator/core/inbox-types";
+import { INBOX_AGENTS_LISTED_MAX, type InboxAgentsGroup, type InboxLaunchRecord, type InboxMessageWire, type InboxRun } from "@plannotator/core/inbox-types";
 import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, inboxWakeText } from "@plannotator/shared/inbox/connection";
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
@@ -147,8 +148,8 @@ async function withRunningCoordinator(w: World) {
 }
 
 /** A coordinator whose chat the Inbox launched, its first agent (`session-f1`) connected and resting. */
-async function withLaunchedCoordinator(w: World) {
-  const sent = await w.window("/api/inbox/messages", { idempotency_key: "chat", body: "Keep the release moving.", to: { launch: { agent: FAKE, project_id: w.project.id } } });
+async function withLaunchedCoordinator(w: World, where: Record<string, unknown> = { project_id: w.project.id }) {
+  const sent = await w.window("/api/inbox/messages", { idempotency_key: "chat", body: "Keep the release moving.", to: { launch: { agent: FAKE, ...where } } });
   expect(sent.status).toBe(200);
   const chat = ((await sent.json()) as { thread_id: string }).thread_id;
   await connect(w, chat, "f1");
@@ -241,6 +242,25 @@ describe("to an agent already running", () => {
 describe("to a new agent", () => {
   const start = { launch: { agent: FAKE } };
 
+  test("above the sidebar cap a starting replacement stays listed until it takes the coordinator chat", async () => {
+    const w = await world();
+    const { chat } = await withLaunchedCoordinator(w);
+    for (let i = 0; i < INBOX_AGENTS_LISTED_MAX; i++) await w.poll(`ses-personal-${i}`);
+    const pending = (await w.switchTo(start)).coordinator!.switching!;
+    await until(() => w.store.message(pending.message_id)!.launch!.session_ref === "f2", "f2 to start");
+    const sidebar = async () => {
+      const res = await fetch(`http://127.0.0.1:${w.port()}/api/inbox/threads?machines=1`);
+      const { agents } = (await res.json()) as { agents: InboxAgentsGroup[] };
+      return agents[0]!.agents.map((a) => a.id);
+    };
+    expect((await w.record()).switching?.message_id).toBe(pending.message_id);
+    expect(w.store.threadOwner(chat)?.session).toBe("session-f1");
+    expect(await sidebar()).toContain(pending.launch_id);
+    await connect(w, pending.message_id, "f2");
+    expect(w.store.threadOwner(chat)?.session).toBe("session-f2");
+    expect(await sidebar()).not.toContain(pending.launch_id);
+  });
+
   test("it takes the chat as it takes the note, not before; the run line and Restart then follow it, and nothing starts the former agent again", async () => {
     const w = await world();
     const { chat } = await withLaunchedCoordinator(w);
@@ -269,6 +289,77 @@ describe("to a new agent", () => {
     expect(w.fake.calls.filter((call) => call === "resume f1")).toEqual([]);
     expect((await w.runOf(chat))?.state).not.toBe("stopped");
   });
+
+  test("it starts with the ticked projects' folders open, a tick while it starts reaches it too, and a running agent picked instead changes no launch", async () => {
+    const w = await world();
+    const repo = (name: string) => {
+      const root = join(w.folder, "..", name);
+      mkdirSync(root);
+      return w.store.ensureProject({ name, root: realpathSync(root) });
+    };
+    const [harbor, website] = [repo("harbor"), repo("website")];
+    const { chat } = await withLaunchedCoordinator(w);
+    const save = async (ids: string[]) => expect((await w.window(`/api/inbox/coordinators/${(await w.record()).id}/settings`, { settings: { looks_after: ids } })).status).toBe(200);
+    const opened = (id: string) => w.store.message(id)!.launch!.also_folders;
+    await save([w.project.id, harbor.id]);
+    expect(opened(chat)).toEqual([harbor.root]);
+
+    const note = (await w.switchTo(start)).coordinator!.switching!.message_id;
+    expect(opened(note)).toEqual([harbor.root]);
+    await save([w.project.id, harbor.id, website.id]);
+    expect(opened(note)).toEqual([harbor.root, website.root]);
+    await connect(w, note, "f2");
+    expect(w.store.threadOwner(chat)?.session).toBe("session-f2");
+    // The chat's agent now is the new one: the next tick is its own, and the former agent's launch is left alone.
+    const former = opened(chat);
+    await save([w.project.id, website.id]);
+    expect(opened(note)).toEqual([website.root]);
+    expect(opened(chat)).toEqual(former!);
+
+    await w.poll(NEW);
+    expect((await w.switchTo({ session: NEW })).code).toBeUndefined();
+    await save([w.project.id, harbor.id]);
+    expect(opened(note)).toEqual([website.root]);
+    // A folder inside a repository added now, with no launch of the chat's agent to keep it: the next agent gets that folder, not the repository.
+    const inside = join(w.folder, "..", "data", "agents-home", "mono", "packages", "api");
+    mkdirSync(inside, { recursive: true });
+    Bun.spawnSync(["git", "init", "-q"], { cwd: join(w.folder, "..", "data", "agents-home", "mono") });
+    const added = await w.window(`/api/inbox/coordinators/${(await w.record()).id}/settings`, { settings: {}, add_folder: realpathSync(inside) });
+    expect([added.status, added.status === 200 ? "" : await added.text()]).toEqual([200, ""]);
+    // Given to a new one again: what is ticked now.
+    const third = (await w.switchTo(start)).coordinator!.switching!.message_id;
+    expect(opened(third)).toEqual([harbor.root, realpathSync(inside)]);
+    await w.switchTo({ cancel: true });
+
+    // Given back to the agent the chat started with: its old launch opens what is ticked now, not what was then.
+    await w.poll("session-f1", FAKE);
+    expect((await w.switchTo({ session: "session-f1" })).code).toBeUndefined();
+    await until(() => opened(chat)?.length === 2, "its folders brought up to date");
+    expect(opened(chat)).toEqual([harbor.root, realpathSync(inside)]);
+  }, 30_000);
+
+  test("one started in a folder inside its repository never gets the whole repository: not when given back, nor when its project is ticked again", async () => {
+    const w = await world();
+    const mono = join(w.folder, "..", "data", "agents-home", "mono");
+    mkdirSync(join(mono, "packages", "api"), { recursive: true });
+    Bun.spawnSync(["git", "init", "-q"], { cwd: mono });
+    const inside = realpathSync(join(mono, "packages", "api"));
+    const { chat } = await withLaunchedCoordinator(w, { folder: inside });
+    const own = w.store.message(chat)!.project_id!;
+    expect(w.store.message(chat)!.launch!.folder).toBe(inside);
+    const save = async (ids: string[]) => expect((await w.window(`/api/inbox/coordinators/${(await w.record()).id}/settings`, { settings: { looks_after: ids } })).status).toBe(200);
+    const opened = () => w.store.message(chat)!.launch!.also_folders ?? [];
+    await save([own]);
+    await w.poll(NEW);
+    expect((await w.switchTo({ session: NEW })).code).toBeUndefined();
+    await w.poll("session-f1", FAKE);
+    expect((await w.switchTo({ session: "session-f1" })).code).toBeUndefined();
+    await save([own, w.project.id]);
+    expect(opened()).toEqual([w.project.root!]);
+    await save([w.project.id]);
+    await save([own, w.project.id]);
+    expect(opened()).toEqual([w.project.root!]);
+  }, 30_000);
 
   test("a start that fails leaves the chat with its agent; Cancel takes the line away, and another pick works", async () => {
     const w = await world();
@@ -629,4 +720,15 @@ test("another agent's words in the chat do not make it the coordinator, and the 
   expect((await w.command(OLD, { verb: "list" })).status).toBe(200);
   expect((await w.command("ses-worker", { verb: "list" })).code).toBe("not_a_coordinator");
   expect((await w.reply(first.id, "Thanks. What next?")).to?.session ?? w.store.threadOwner(chat.id)?.session).toBe(OLD);
+});
+
+test("every agent the page offers for \"Starts new threads with\" is kept, the ones the Inbox cannot wake too", async () => {
+  const w = await world();
+  await withRunningCoordinator(w);
+  const { id } = await w.record();
+  for (const agent of coordinatorStartAgents(() => true)) {
+    expect([agent, (await w.window(`/api/inbox/coordinators/${id}/settings`, { settings: { starts_with: agent } })).status]).toEqual([agent, 200]);
+    expect((await w.record()).settings?.starts_with).toBe(agent);
+  }
+  expect((await w.window(`/api/inbox/coordinators/${id}/settings`, { settings: { starts_with: "nobody" } })).status).toBe(422);
 });

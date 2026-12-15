@@ -45,9 +45,9 @@ import { existsSync } from "node:fs";
 import { inboxLaunchFullPermissions } from "@plannotator/core/inbox-permission";
 import type { InboxLaunchAgent, InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { closeChildInput, writeToChild, type ChildInput } from "./child-input";
-import { acpRememberCall } from "./inbox-launch-acp-call";
+import { acpRememberCall, acpTrackOpen } from "./inbox-launch-acp-call";
 import type { LaunchEnv } from "./inbox-launch-env";
-import { launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchDelivery, type LaunchTurnText, type LaunchHost, type LaunchHostContext, type LaunchHostPermissions, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
+import { launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchHostDelivery, type LaunchTurnText, type LaunchHost, type LaunchHostContext, type LaunchHostPermissions, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
 
 /** How long a new process may take to answer `initialize`, and each start step after it. */
 const READY_MS = 30_000;
@@ -129,10 +129,14 @@ export interface AcpProcess extends AcpTarget {
   refusedSteer?: true;
   /** The last turn's error, refusal or limit (its note is in the thread): null once a turn starts or one ends well. */
   failed?: LaunchTurnError | null;
+  /** When the agent last sent a `session/update` for its session (ms): `LaunchLive.lastOutputAt`. */
+  outputAt?: number;
   /** Callers waiting for the turn to end, in order: each is told whether it holds the next turn. */
   waiting: ((ok: boolean) => void)[];
   waiters: Map<string, { resolve: (result: AcpRpc) => void; reject: (error: Error) => void }>;
   toolCalls: Map<string, AcpToolCall>;
+  /** This turn's tool calls that started and have not completed or failed: `LaunchLive.callOpen`. */
+  openCalls: Set<string>;
   stderr: string;
   ended: Promise<number>;
 }
@@ -325,7 +329,10 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     const turn: NonNullable<AcpProcess["turn"]> = into ?? { since: Date.now(), prompts: new Set(), latest: null };
     const before = turn.latest;
     p.turn = turn;
+    // A new turn starts with no call open; Send now goes into the running turn, whose calls stay open.
+    if (into === null) p.openCalls.clear();
     p.failed = null;
+    if (!into) ctx.steps?.turnStart(p.launchId);
     threads?.onChange();
     // Unique across Inbox runs: a note's idempotency key never meets an earlier run's.
     const turnKey = `${p.ref}-${randomUUID()}`;
@@ -378,6 +385,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
           return;
         }
         permissions?.turnEnded(p.ref);
+        ctx.steps?.turnEnd(p.launchId);
         handOn(p);
         threads?.onChange();
       });
@@ -428,7 +436,11 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       return;
     }
     if (message.method !== "session/update" || params.sessionId !== p.ref) return;
+    p.outputAt = Date.now();
     const update = (params.update ?? {}) as AcpRpc;
+    acpTrackOpen(p.openCalls, update);
+    // Only a turn's own updates: `session/load` replays the session's history as updates, with no turn running.
+    if (p.turn) ctx.steps?.acp(p.launchId, update);
     if (acpRememberCall(p.toolCalls, update, TOOL_CALLS_KEPT)) return;
     spec.onUpdate?.(p, update);
   };
@@ -465,11 +477,12 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       const text = error instanceof Error ? error.message : String(error);
       return { ok: false, cancelled: false, missing: false, text: acpCause(text), output: text };
     }
-    const p: AcpProcess = { launchId: launch.id, session, nonce: randomUUID(), ref: ref ?? "", cwd: launch.folder, proc, exited: false, exitCode: null, ending: null, ready: false, turn: null, waiting: [], waiters: new Map(), toolCalls: new Map(), stderr: "", ended: null as never };
+    const p: AcpProcess = { launchId: launch.id, session, nonce: randomUUID(), ref: ref ?? "", cwd: launch.folder, proc, exited: false, exitCode: null, ending: null, ready: false, turn: null, waiting: [], waiters: new Map(), toolCalls: new Map(), openCalls: new Set(), stderr: "", ended: null as never };
     p.ended = proc.exited.then((code) => {
       p.exited = true;
       p.exitCode = code;
       p.turn = null;
+      ctx.steps?.turnEnd(p.launchId);
       p.ready = false;
       releaseWaiting(p);
       for (const waiter of p.waiters.values()) waiter.reject(new AcpRpcError(`${name} is not running`));
@@ -535,15 +548,18 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       answered = true;
       const unusable = spec.initialized?.(hello) ?? null;
       if (unusable) return await fail(unusable);
+      // A coordinator's other ticked projects, for an agent that says it takes them; sent with every load, as ACP asks (agy 1.5.30 keeps one it had when a later load leaves it out).
+      const takesFolders = !!hello.agentCapabilities?.sessionCapabilities?.additionalDirectories;
+      const also = launch.also_folders && takesFolders ? { additionalDirectories: launch.also_folders } : {};
       let id: string;
       if (ref) {
         // The agent replays the history as updates before it answers: none of it is a turn.
-        await request(p, "session/load", { sessionId: ref, cwd: launch.folder, mcpServers: mcpServers(session) }, readyMs);
+        await request(p, "session/load", { sessionId: ref, cwd: launch.folder, mcpServers: mcpServers(session), ...also }, readyMs);
         // The replayed history's tool calls are over: none of their input may be merged into a new call.
         p.toolCalls.clear();
         id = ref;
       } else {
-        const made = await request(p, "session/new", { cwd: launch.folder, mcpServers: mcpServers(session) }, readyMs);
+        const made = await request(p, "session/new", { cwd: launch.folder, mcpServers: mcpServers(session), ...also }, readyMs);
         if (typeof made.sessionId !== "string" || !made.sessionId) return await fail(`${name} answered session/new without a session`);
         id = made.sessionId;
         p.ref = id;
@@ -641,7 +657,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     live(session: string): LaunchLive | null {
       const p = bySession(session);
       if (!p || !p.ready) return null;
-      return { busy: p.turn !== null, busySince: p.turn?.since ?? null, polls: polls.get(session) ?? 0 };
+      return { busy: p.turn !== null, busySince: p.turn?.since ?? null, polls: polls.get(session) ?? 0, lastOutputAt: p.outputAt ?? null, callOpen: p.openCalls.size > 0 };
     },
 
     /** Whether Send now can put an item into the session's running turn. */
@@ -686,25 +702,29 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
 
     /**
      * The wake's text as a turn: at once, or once the running turn ends (a restart under way is waited for too). A
-     * Stop, Delete, hand-off or exit meanwhile answers `hold`, as the engine does for a stopped session: the item
+     * Stop, Delete or exit meanwhile answers `hold`, as the engine does for a stopped session: the item
      * waits in the Inbox for the session's next start, never recorded as delivered. `how.now` (Send now): into the
      * turn that runs, or `hold` when nothing can go into it now (the hand-off that waits for its end takes the item).
+     * What Open in Terminal kept from going in answers `handoff`, so the engine starts no second agent for it.
      */
-    async deliver(launch: InboxLaunchRecord, text: string | LaunchTurnText, signal: AbortSignal, item?: string, how?: { now?: boolean }): Promise<LaunchDelivery> {
+    async deliver(launch: InboxLaunchRecord, text: string | LaunchTurnText, signal: AbortSignal, item?: string, how?: { now?: boolean }): Promise<LaunchHostDelivery> {
       const ref = launch.session_ref;
       if (!ref) return { failed: "the session has not started" };
       const under = spawning.get(ref);
       if (under) await under.done;
+      if (under?.cancel === "handoff") return "handoff";
       const p = running(ref);
       if (!p?.ready) return { failed: `${name} is not running` };
+      const kept = () => (p.ending === "handoff" ? "handoff" : "hold");
       if (how?.now) {
-        if (signal.aborted || !steerable(p)) return "hold";
+        if (signal.aborted || !steerable(p)) return kept();
         const given = typeof text === "string" ? { text, item: item ?? null } : text();
         if (!given) return "hold";
         const refusal = await prompt(p, given.text, given.item, p.turn, signal);
-        return refusal === null ? "delivered" : { failed: `${name} took no message during its turn: ${refusal}` };
+        if (refusal === null) return "delivered";
+        return p.ending === "handoff" ? "handoff" : { failed: `${name} took no message during its turn: ${refusal}` };
       }
-      return (await nextTurn(p, text, item ?? null, signal)) ? "delivered" : "hold";
+      return (await nextTurn(p, text, item ?? null, signal)) ? "delivered" : kept();
     },
 
     /** The turn is cancelled (while one runs) and the process ends; a restart under way is cancelled and waited for. */

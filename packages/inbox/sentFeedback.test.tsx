@@ -66,6 +66,8 @@ test.skipIf(!hasDom)('a group of seven shows five and "Show 2 more comments"; si
   expect(text(el.querySelector('.ib-sf-count'))).toBe('7 comments');
   const more = el.querySelector<HTMLButtonElement>('[data-sent-more]')!;
   expect(text(more)).toBe('Show 2 more comments');
+  // No chevron before its words.
+  expect(more.firstChild!.nodeType).toBe(Node.TEXT_NODE);
   more.focus();
   await click(more);
   expect(el.querySelectorAll('[data-sent-row]').length).toBe(7);

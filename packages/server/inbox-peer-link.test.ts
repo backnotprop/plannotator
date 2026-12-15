@@ -386,6 +386,14 @@ describe("the list (rule 5)", () => {
     expect(peer.list!.agents!.total).toBe(302);
   });
 
+  test("an older Inbox's list (no `rules`) says no rules, so nothing here is merged with it or taken out; a newer one's carries them and their stamp", () => {
+    const { peer } = link("http://127.0.0.1:9");
+    peer.acceptList({ cursor: 1, sections: [] });
+    expect(peer.list!.rules).toBeNull();
+    peer.acceptList({ cursor: 2, sections: [], rules: { rules: { shared: "Be brief.", runtimes: {} }, stamp: 7 } });
+    expect(peer.list!.rules).toMatchObject({ rules: { shared: "Be brief." }, stamp: 7 });
+  });
+
   test("a list older than the one held is dropped", () => {
     const { peer } = link("http://127.0.0.1:9");
     expect(peer.acceptList({ cursor: 10, sections: [{ threads: [{ thread_id: "new" }] }] })).toBe(true);
@@ -847,6 +855,53 @@ describe("the list (rule 5)", () => {
     peer.acceptList({ cursor: 4, sections: [], agents: [{ agents: [], total: 0, ended_today: 0, faces: { ses_a: { face: "yellow", sessions: ["ses_0"] }, ses_x: { face: "not-a-face" }, "": { face: "yellow" } }, faces_rev: 5 }] });
     expect(peer.list!.agents!.faces).toEqual({ ses_a: { face: "yellow", sessions: ["ses_0"] } });
     expect(peer.list!.agents!.faces_rev).toBe(5);
+  });
+
+  test("a list read that fails while the line is up is tried again by itself, and the windows hear the change once it is in", async () => {
+    let calls = 0;
+    const d = door({
+      cursor: 1,
+      later: ["event: pins\ndata: {}\n\n"],
+      // The hello's read is good; the pin's fails twice; then the pin is there. The cursor never moves.
+      threads: () => {
+        calls += 1;
+        if (calls === 2 || calls === 3) return new Response("no", { status: 503 });
+        return Response.json({ cursor: 1, sections: [], pins: calls > 3 ? [{ thread_id: "msg_a" }] : [] });
+      },
+    });
+    const heard: string[][] = [];
+    const { peer } = link(d.url, { onReread: () => heard.push(peer.list?.pins ?? []) });
+    peer.start();
+    await until("the pin", () => peer.list?.pins[0] === "msg_a");
+    await until("the windows told with the pin", () => heard.at(-1)?.[0] === "msg_a");
+    expect(calls).toBe(4);
+    // Told once more for the read that came good, not again for later reads.
+    const told = heard.length;
+    await peer.refreshList();
+    await Bun.sleep(300);
+    expect(heard.length).toBe(told);
+    expect(calls).toBe(5);
+  });
+
+  test("a list that keeps failing is asked for at a slower and slower pace; unlinked, never again", async () => {
+    let good = true;
+    const d = door({ cursor: 1, threads: () => (good ? Response.json({ cursor: 1, sections: [] }) : new Response("no", { status: 503 })) });
+    const { peer } = link(d.url);
+    peer.start();
+    await until("the first list", () => peer.list !== null);
+    good = false;
+    const before = d.stats.threads;
+    void peer.refreshList();
+    await Bun.sleep(1000);
+    // 50, 100, 200, 200... ms (this link's backoff): a handful in a second, and never none.
+    const tries = d.stats.threads - before;
+    expect(tries).toBeGreaterThan(2);
+    expect(tries).toBeLessThan(9);
+    peer.stop();
+    await Bun.sleep(50);
+    const stopped = d.stats.threads;
+    await Bun.sleep(500);
+    expect(d.stats.threads).toBe(stopped);
   });
 
   test("one fetch in flight at a time: refreshes during it make one more, never several at once (F5)", async () => {

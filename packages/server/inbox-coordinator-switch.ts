@@ -30,12 +30,14 @@ type Owner = { host: string | null; session: string };
 
 export interface CoordinatorSwitchDeps {
   on: () => boolean;
-  coordinators: Pick<InboxCoordinatorStore, "list" | "get" | "setSwitched">;
+  coordinators: Pick<InboxCoordinatorStore, "list" | "switchChats" | "get" | "setSwitched">;
   store: Pick<InboxStore, "message" | "threadOwner" | "switchCoordinatorAgent" | "coordinatorSwitchOf" | "coordinatorSwitchWaiting" | "cancelCoordinatorSwitch" | "tellSwitchedAway" | "recordDelivery" | "coordinatorSwitchOvertaken" | "rebindCoordinatorSwitch" | "writersSince">;
   /** The sessions New message's To offers now, by project: the running agents the person can pick. */
   sessions: () => readonly InboxComposeProject[];
   launch: Pick<InboxLaunch, "enabled" | "target" | "prepare" | "abandon" | "begin" | "runOfMessage" | "stopMessage" | "appWriterOf">;
   resolveProject: (path: string) => Promise<InboxProject>;
+  /** The folders of the coordinator's ticked projects: a new agent starts with them open. */
+  opens?: (c: InboxCoordinator) => Promise<readonly string[]>;
   /** Whether a session runs now: only such a former agent is told. */
   running: (session: string) => boolean;
   /** The sessions a running one's conversation goes on from (a new id for the same agent). */
@@ -130,16 +132,18 @@ export function createCoordinatorSwitch(deps: CoordinatorSwitchDeps) {
       },
     });
     if (!target) throw new InboxError("launch_off", "Starting agents from the Inbox is off. Turn it on in Settings → Agents.");
-    const prepared = await deps.launch.prepare(target, { name: null, body: "", resolveProject: deps.resolveProject });
+    const { launch: made, ...prepared } = await deps.launch.prepare(target, { name: null, body: "", resolveProject: deps.resolveProject });
+    const also = ((await deps.opens?.(c).catch(() => [])) ?? []).filter((folder) => folder !== made.folder);
+    const launch: InboxLaunchRecord = also.length > 0 ? { ...made, also_folders: also } : made;
     let note: InboxMessage;
     try {
       // Ended while it was prepared: nothing starts.
       const now = liveOf(c.id);
       const waiting = waitingOf(now);
       if (waiting) cancelNote(waiting.note);
-      note = store.switchCoordinatorAgent(now.thread_id, { ...noteFor(now, prepared.to, store.threadOwner(now.thread_id), prepared.launch), launch: prepared.launch, ...(key ? { idempotency_key: key } : {}) });
+      note = store.switchCoordinatorAgent(now.thread_id, { ...noteFor(now, prepared.to, store.threadOwner(now.thread_id), launch), launch, ...(key ? { idempotency_key: key } : {}) });
     } catch (error) {
-      deps.launch.abandon(prepared.launch, prepared.project);
+      deps.launch.abandon(launch, prepared.project);
       throw error;
     }
     deps.launch.begin(note);
@@ -189,21 +193,21 @@ export function createCoordinatorSwitch(deps: CoordinatorSwitchDeps) {
     queued = false;
     if (closed) return;
     stopStrays();
-    const all = deps.coordinators.list();
+    const all = deps.coordinators.switchChats();
     for (const c of all) {
       // Nothing is left to take: the person stopped the coordinator, or a reply of theirs gave its chat to another agent.
       const waiting = store.coordinatorSwitchWaiting(c.thread_id);
-      const gone = !isLiveCoordinator(c) && !all.some((other) => other.thread_id === c.thread_id && isLiveCoordinator(other));
+      const gone = !!c.ended_at && !all.some((other) => other.thread_id === c.thread_id && !other.ended_at);
       if (waiting && (gone || store.coordinatorSwitchOvertaken(waiting))) cancelNote(waiting);
     }
     if (!deps.on()) return;
     for (const c of all) {
-      if (!isLiveCoordinator(c)) continue;
+      if (c.ended_at) continue;
       const note = store.coordinatorSwitchOf(c.thread_id);
       if (!note?.handoff) continue;
       follow(note);
       // Settled before, or with an earlier coordinator of this chat.
-      if (c.switched?.message_id === note.id || note.handoff.at < c.created_at) continue;
+      if (c.switchedId === note.id || note.handoff.at < c.created_at) continue;
       const from = note.handoff.from;
       try {
         const was = hostName(from?.host);

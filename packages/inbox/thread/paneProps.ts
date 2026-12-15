@@ -14,6 +14,7 @@ import type { TagOption } from '../tags';
 import type { Signal } from '../signal';
 import type { ThreadPullReview } from '../threadPulls/ThreadPulls';
 import type { OpenFileRef } from '../components/ReferencedFilePane';
+import type { QuestionsExtra } from './questionsOnlyModel';
 
 export interface ThreadPaneProps {
   inReviews?: boolean;
@@ -25,6 +26,8 @@ export interface ThreadPaneProps {
   fullSidebar?: boolean;
   onFull?: (on: boolean) => void;
   notice?: ReactNode;
+  /** Under the bar, above the scrolling body. */
+  headLine?: ReactNode;
   /** At the top of the pane's foot, above the reply box: "Reconnecting…" and its Reload when no list is beside it. */
   footNote?: ReactNode;
   thread: InboxThread;
@@ -90,6 +93,8 @@ export interface ThreadPaneProps {
   onOpenCanvas?: (() => void) | null;
   sketchHeader?: ReactNode;
   coordinatorChat?: boolean;
+  /** More cards for "Only the questions" (thread/questionsOnlyModel.ts `QuestionsExtra`): a coordinator's passed-up items. */
+  questionsExtra?: QuestionsExtra | null;
   coordinatorWorker?: boolean;
   onPaneFocus?: () => void;
   /** What `sketchHeader` draws, as a key: a phone's header gives way again when it changes (a coordinator's face and name swapped in). */

@@ -38,13 +38,13 @@ export function SentBy({ root, project }: { root: InboxMessageWire | undefined; 
  * when a schedule started it), then Full permissions and what was asked at launch. Started in T3 Code: "In T3 Code",
  * with the model T3 runs it on once that is known, in place of what was asked (T3 picks the model there).
  */
-export function StartedBy({ launched, root, project }: { launched: InboxLaunchRecord; root: InboxMessageWire | undefined; project: string }) {
+export function StartedBy({ launched, root, project, coordinatorChat }: { coordinatorChat?: boolean; launched: InboxLaunchRecord; root: InboxMessageWire | undefined; project: string }) {
   const inT3 = inboxLaunchInT3(launched);
   return (
     <div className="ib-tmeta" data-started-by="" data-launched={launched.id}>
       <span>
         {startedWords(root)}
-        {hostName(launched.agent)} in <bdi>{project}</bdi>
+        {coordinatorChat ? 'this chat' : hostName(launched.agent)} in <bdi>{project}</bdi>
         {/* Started from another linked machine's window (remote launch): which one. */}
         {launched.from && launched.from.machine !== selfMachineId() && <> from {launched.from.name}</>}
       </span>

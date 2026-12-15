@@ -11,6 +11,7 @@ import { ConnectAgentPill } from '../parts/ConnectAgentPill';
 import { formatCount } from '../format';
 import { CoordinatorNav } from '../coordinator/CoordinatorNav';
 import { coordinatorOfChat, useCoordinators } from '../coordinator/coordinatorStore';
+import { useSidebarItemLabel } from '../coordinator/foldersLabel';
 import { Icon, type IconName } from '../icons';
 import { pinEnds, pinnedState } from '../pins';
 import { useStarPop } from '../starPop';
@@ -34,22 +35,26 @@ import { PinnedRow, type PinnedAction } from './PinnedRow';
 import { useStarredAbove } from '../starredPills';
 import { useInboxTheme } from '../theme';
 import { TaterMark } from './TaterMark';
+import { IN_DESKTOP } from '../shell/DesktopRail';
 import { ProjectTip } from './ProjectRow';
 import { Tip } from './Tip';
 import { SectionSortToggle } from './SectionSortToggle';
 import { CheckFailingRow, UpdateButton } from './Updates';
 import { HelpMenu, whatsNewRelease, type HelpFeedbackTab } from './HelpMenu';
 import { useWhatsNewSeen } from '../whatsNewSeen';
-import { UsageRow } from './Usage';
+import { AccountsRow } from './AccountsPage';
 import type { UpdateCheckFailing } from '../api';
 import { inboxSearchShortcuts } from '../search/searchShortcut';
 import { ShortcutHint, useShortcutAria, withShortcut } from '../shortcuts/hint';
 import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
 import { ScheduledNav } from '../scheduled/ScheduledNav';
+import { SpacesNav } from '../spaces/SpacesNav';
 import { useStickyHeadings } from './stickyHeadings';
 
 export interface SidebarProps {
-  page: 'inbox' | 'settings' | 'whats-new' | 'drafts' | 'board' | 'reviews' | 'prs' | 'artifacts' | 'scheduled' | 'grid';
+  page: 'inbox' | 'settings' | 'whats-new' | 'drafts' | 'board' | 'reviews' | 'prs' | 'artifacts' | 'scheduled' | 'grid' | 'accounts' | 'spaces';
+  /** Spaces (the hidden switch `spaces`, spaces/SpacesRoute.tsx): the row right under Inbox, as Spaces' sidebar has it. Absent: no row. */
+  onSpaces?: () => void;
   /** Grid (approval "inbox-agent-grid"): the row under Inbox, only while Settings → Capabilities → Deprecated → Grid is on. */
   onGrid?: () => void;
   /**
@@ -224,11 +229,8 @@ export interface SidebarProps {
    * Absent: no "?" on the Settings row (the onboarding tour's sidebar).
    */
   onFeedback?: (tab: HelpFeedbackTab) => void;
-  /** Opens or closes the Usage peek from its row (components/Usage.tsx), which shows only where `cswap` is. Absent: no row. */
-  onUsage?: (row: HTMLElement) => void;
-  usageOpen?: boolean;
-  /** `cswap` is on this computer: the row is there before the first read answers. */
-  usageInstalled?: boolean;
+  /** Opens the Accounts page (#accounts) from its row at the foot, the sidebar item `usage`. Absent: no row. */
+  onAccounts?: () => void;
   /** The foot stays hidden until it knows every row it will hold, so none arrives late and moves the others. */
   footHeld?: boolean;
   /**
@@ -350,6 +352,7 @@ export function Sidebar(props: SidebarProps) {
   // A coordinator's chat open: its own entry is the current one, as another destination would be.
   const coordinators = useCoordinators();
   const coordinatorChatOpen = coordinatorOfChat(coordinators, props.openThreadId) !== null;
+  const foldersLabel = useSidebarItemLabel()('projects');
   const coordinatorsClosed = sections.closed('coordinators');
   const coordinatorsLabelId = useId();
   const coordinatorsBodyId = useId();
@@ -451,8 +454,7 @@ export function Sidebar(props: SidebarProps) {
     grid: Boolean(props.onGrid),
     scheduled: Boolean(props.onScheduled),
     reviews: Boolean(props.onPulls),
-    // The Usage row decides itself whether it shows (components/Usage.tsx); the menu offers it only where `cswap` is.
-    usage: Boolean(props.onUsage),
+    usage: Boolean(props.onAccounts),
     search: Boolean(props.onSearch),
     compose: Boolean(props.onCompose),
     help: Boolean(props.onFeedback),
@@ -627,7 +629,7 @@ export function Sidebar(props: SidebarProps) {
       case 'copy-prompt':
         return <ConnectAgentPill mcpCommand={props.mcpCommand ?? null} />;
       case 'usage':
-        return <UsageRow installed={props.usageInstalled ?? false} open={props.usageOpen ?? false} onOpen={(row) => pick(() => props.onUsage?.(row))()} />;
+        return <AccountsRow on={props.page === 'accounts'} onOpen={pick(() => props.onAccounts?.())} />;
       case 'settings':
         // Controls side by side, never one inside the other: the row opens Settings, "?" opens the Help menu
         // (components/HelpMenu.tsx; it sits where the keyboard button was, so it keeps that button's place and class),
@@ -669,7 +671,7 @@ export function Sidebar(props: SidebarProps) {
   /** A stack's rows, each in a slot that names its item (the right-click menu's aim). */
   const stack = (list: readonly InboxSidebarItem[]) => {
     const drawnList = list.filter(shows);
-    return drawnList.map((item, at) => {
+    const rows = drawnList.map((item, at) => {
       const row = itemRow(item, drawnList, at);
       return row === null ? null : (
         <div key={item} className="ib-side-item" data-sidebar-item={item}>
@@ -677,13 +679,29 @@ export function Sidebar(props: SidebarProps) {
         </div>
       );
     });
+    // Spaces (spaces/SpacesNav.tsx): a row of its own, only the `spaces` switch decides it. It keeps the place right under
+    // Inbox's even while Inbox is not drawn (code review only, Customize), so the order never shifts.
+    if (props.onSpaces && list.includes('inbox')) {
+      rows.splice(list.slice(0, list.indexOf('inbox') + 1).filter(shows).length, 0, (
+        <div key="spaces" className="ib-side-item">
+          <SpacesNav on={props.page === 'spaces'} onClick={pick(props.onSpaces)} />
+        </div>
+      ));
+    }
+    return rows;
   };
   const bottom = layout.bottom.filter(shows);
   const brand = shows('logo') && (
     <div className="ib-brand" data-sidebar-item="logo">
       <TaterMark />
-      <b>Plannotator</b>
-      <span>Inbox</span>
+      {IN_DESKTOP ? (
+        <b className="ib-brand-desk">Plannotator Desktop</b>
+      ) : (
+        <>
+          <b>Plannotator</b>
+          <span>Inbox</span>
+        </>
+      )}
     </div>
   );
   /** Starred's heading in a row of its own, as the other sections' are, so they all stick alike. */
@@ -857,19 +875,19 @@ export function Sidebar(props: SidebarProps) {
             section="projects"
             id={projectsLabelId}
             controls={projectsBodyId}
-            label="Projects"
+            label={foldersLabel}
             icon={projectsClosed ? 'folder' : 'folderOpen'}
             open={!projectsClosed}
             count={0}
             total={phone && shown.length > 0 ? shown.length : undefined}
             onToggle={() => fold('projects')}
           />
-          {!projectsClosed && shown.length > 1 && <ProjectSortToggle sort={projectSort} announce={props.announce} />}
+          {!projectsClosed && shown.length > 1 && <ProjectSortToggle sort={projectSort} section={foldersLabel} announce={props.announce} />}
         </div>
         <div className="ib-projs" id={projectsBodyId} role="group" aria-labelledby={projectsLabelId} data-closed={projectsClosed ? '' : undefined} data-recent={projectSort === 'recent' ? '' : undefined}>
           {/* Closed: only the project the list shows, if any; never the empty notes. */}
           {firstRun ? (
-            !projectsClosed && <div className="ib-side-empty">Projects appear here when an agent writes from one.</div>
+            !projectsClosed && <div className="ib-side-empty">{foldersLabel} appear here when an agent writes from one.</div>
           ) : shown.length === 0 ? (
             !projectsClosed && (
               <div className="ib-side-empty" data-projects-hidden="">
@@ -975,7 +993,7 @@ export function Sidebar(props: SidebarProps) {
                 section="coordinators"
                 id={coordinatorsLabelId}
                 controls={coordinatorsBodyId}
-                label="Coordinators"
+                label="Projects"
                 open={!coordinatorsClosed}
                 count={0}
                 onToggle={() => fold('coordinators')}
@@ -1000,7 +1018,7 @@ export function Sidebar(props: SidebarProps) {
         {restartAgents.total > 0 && props.onRestartSessions && <RestartSessionsRow agents={restartAgents} onOpen={pick(props.onRestartSessions)} />}
         {stack(bottom.slice(noticesAfter))}
       </div>
-      <SidebarMenu menu={menu} layout={layout} drawn={props.usageInstalled ? drawn : new Set([...drawn].filter((item) => item !== 'usage'))} reviewOnly={props.reviewOnly === true} />
+      <SidebarMenu menu={menu} layout={layout} drawn={drawn} reviewOnly={props.reviewOnly === true} />
     </aside>
   );
 }
@@ -1069,8 +1087,8 @@ function SectionHeader(props: {
 }
 
 /** The order of Projects (projectSort.ts), in the sections' one sort toggle. */
-function ProjectSortToggle({ sort, announce }: { sort: ProjectSort; announce?: (text: string) => void }) {
-  const control = projectSortControl(sort);
+function ProjectSortToggle({ sort, section, announce }: { sort: ProjectSort; section: string; announce?: (text: string) => void }) {
+  const control = projectSortControl(sort, section);
   return <SectionSortToggle control={control} onPress={() => setProjectSort(control.next)} announce={announce} data={{ 'data-projects-sort': sort }} />;
 }
 

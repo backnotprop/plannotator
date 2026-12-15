@@ -161,6 +161,16 @@ test("a coordinator's stop is the host's Stop, never read as the person's; its n
   expect(launch.threadRun(thread.id)!.run).toMatchObject({ state: "starting", again: true });
 });
 
+test("closing a finished agent whose host could not stop it says so, and the launch is not marked stopped", async () => {
+  const { store, fake, launch, thread } = await started();
+  fake.faults.stopFails = "no such job";
+  await expect(launch.stopSession("session-f1")).rejects.toMatchObject({ code: "close_failed" });
+  expect(store.message(thread.id)!.launch!.stopped ?? null).toBeNull();
+  expect(launch.threadRun(thread.id)).toEqual({ run: null });
+  delete fake.faults.stopFails;
+  expect(await launch.stopSession("session-f1")).toMatchObject({ state: "stopped", stopped_by_person: false });
+});
+
 test("the person's own Stop still reads as theirs, a coordinator's stop after it too; Try again refuses a launch that did not fail", async () => {
   const { launch, thread, personStop } = await started();
   await personStop();
@@ -172,6 +182,27 @@ test("the person's own Stop still reads as theirs, a coordinator's stop after it
   await expect(launch.retryThread(thread.id)).rejects.toThrow("That launch did not fail.");
   await expect(launch.stopThread("msg_nothing")).rejects.toThrow(/did not start/);
 });
+
+for (const restarted of [false, true]) {
+  test(`two replies wait at the person's Stop and they take back the newer${restarted ? ", after an Inbox restart" : ""}: the older is still held, and nothing starts until they write again`, async () => {
+    const { store, clock, thread, fresh, personStop, fake } = await started();
+    clock.now += 1_000;
+    store.sendReply(thread.id, { words: "Also check refunds.", idempotency_key: "reply-older" });
+    clock.now += 1_000;
+    const newer = store.sendReply(thread.id, { words: "And the totals.", idempotency_key: "reply-newer" }).reply;
+    await personStop();
+    clock.now += 10 * 60_000;
+    const now = restarted ? fresh() : { host: fake };
+    const starts = () => now.host.calls.filter((call) => call.startsWith("resume") || call.startsWith("start ")).length;
+    const before = starts();
+    store.takeBack(newer.id);
+    await Bun.sleep(150);
+    expect(starts()).toBe(before);
+    clock.now += 1_000;
+    store.sendReply(thread.id, { words: "Go on.", idempotency_key: "reply-go" });
+    await until(() => now.host.calls.includes("resume f1"));
+  });
+}
 
 test("the person's Stop outlives an Inbox restart: still theirs, a coordinator still refused, the reply it held still held", async () => {
   const { store, clock, thread, fresh, personStop } = await started();

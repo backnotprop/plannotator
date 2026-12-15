@@ -670,17 +670,26 @@ describe('Q opens the list (shortcuts/thread.shortcuts.ts openItems)', () => {
   test.skipIf(!hasDom)('Q does nothing with single-key shortcuts off, and works again when they come back', async () => {
     const prefs = await import('./shortcuts/prefs');
     await render(thread(sample()));
-    act(() => prefs.setSingleKeys(false));
+    act(() => {
+      prefs.setKeyHints(true);
+      prefs.setSingleKeys(false);
+    });
     try {
       await pressKey('q');
       expect(list()).toBeNull();
       expect(button()!.hasAttribute('aria-keyshortcuts')).toBe(false);
       expect(button()!.querySelector('[data-shortcut-hint]')).toBeNull();
-    } finally {
       act(() => prefs.setSingleKeys(true));
+      expect(button()!.getAttribute('aria-keyshortcuts')).toBe('Q');
+      expect(button()!.querySelector('[data-shortcut-hint="inbox-thread.openItems"]')).not.toBeNull();
+    } finally {
+      act(() => {
+        prefs.setSingleKeys(true);
+        prefs.setKeyHints(false);
+      });
     }
-    expect(button()!.getAttribute('aria-keyshortcuts')).toBe('Q');
-    expect(button()!.querySelector('[data-shortcut-hint="inbox-thread.openItems"]')).not.toBeNull();
+    // Keycaps on buttons are off by default: Q still opens the list.
+    expect(button()!.querySelector('[data-shortcut-hint]')).toBeNull();
     await pressKey('q');
     await until(() => !!list(), 'the list once keys are back');
   });

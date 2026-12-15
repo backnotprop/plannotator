@@ -1325,3 +1325,25 @@ test.skipIf(!hasDom)('past 20 new, a message that arrives while the thread is op
   expect(shown(el).slice(-2)).toEqual(['msg_N29:open', 'msg_N30:open']);
   expect(el.querySelector('[data-middle-fold]')!.textContent).toBe('Show 9 earlier');
 });
+
+test.skipIf(!hasDom)('a folded message speaks the same place as its icon, even when the agent changes places past the list cap', async () => {
+  const { inboxAgentsNow, setInboxAgents } = await import('./agentsList');
+  const previous = inboxAgentsNow();
+  try {
+    const el = await render(seven(), undefined, true);
+    const head = (id: string) => article(el, id)!.querySelector('[data-fold-head]')!;
+    for (const [ids, label] of [
+      [{ places: { 'conductor-app': ['ses_a'] } }, 'In Conductor'],
+      [{ boats: ['ses_a'] }, 'On boat'],
+      [{ places: { conductor: ['ses_a'] } }, 'On Conductor'],
+    ] as const) {
+      act(() => setInboxAgents([{ machine: 'other', agents: [], ...ids }]));
+      expect(head(ROOT).getAttribute('aria-label')?.split(', ')[1]).toBe(label);
+      expect(head(ROOT).querySelectorAll('.ib-place-mark')).toHaveLength(1);
+      expect(head(ROOT).querySelector('.ib-place-mark')?.getAttribute('aria-label')).toBe(label);
+      expect(head('msg_P3').getAttribute('aria-label')).not.toContain(label);
+    }
+  } finally {
+    act(() => setInboxAgents(previous));
+  }
+});

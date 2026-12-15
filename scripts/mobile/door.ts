@@ -41,11 +41,18 @@ const COLLECTIONS: Record<string, { word: string; param: string }> = {
   cards: { word: 'card', param: 'card' },
   combine: { word: 'combine', param: 'combine' },
   actions: { word: 'action', param: 'action' },
+  // A question card of a message (`messages/:id/questions/:id/dont-ask`).
+  questions: { word: 'question', param: 'question' },
   scheduled: { word: 'routine', param: 'routine' },
+  spaces: { word: 'space', param: 'space' },
   // A canvas's pictures' files (`threads/:id/canvas/files/:id`).
   files: { word: 'file', param: 'file' },
   // A drawing job a linked computer's window answers (`canvas/jobs/:id`).
   jobs: { word: 'job', param: 'job' },
+  // A coordinator a linked computer's window presses on (`coordinators/:id/end`).
+  coordinators: { word: 'coordinator', param: 'coordinator' },
+  // An agent a linked computer's window moves to boat and back (`cloud-moves/:id/move`), by its session.
+  'cloud-moves': { word: 'cloudMove', param: 'session' },
 };
 
 /**
@@ -105,7 +112,7 @@ function writeKind(path: string): string | null {
 }
 
 /** A sample a parameter accepts, from the door's own pattern: asks the door which window route a path reaches. */
-const SAMPLES = ['id_SAMPLE', 'crd_SAMPLE', 'cmb_SAMPLE', 'sch_SAMPLE', 'a-0123abcd', 'path/SAMPLE'];
+const SAMPLES = ['id_SAMPLE', 'crd_SAMPLE', 'cmb_SAMPLE', 'sch_SAMPLE', 'coo_01KBZ0000000000000000000AB', 'a-0123abcd', 'path/SAMPLE'];
 
 export function doorEntries(): DoorEntry[] {
   const entries = doorRouteTable().map((row): DoorEntry => {

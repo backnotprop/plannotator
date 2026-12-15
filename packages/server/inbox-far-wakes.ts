@@ -198,6 +198,8 @@ export function createInboxFarWakes(options: { dataDir: string; now?: () => Date
     return { kept: true };
   };
 
+  /** The linked computers' threads of `session`'s own that woke it, as far back as the file keeps them: not ones it was only tagged in. */
+  const threadsOf = (session: string): { machine: string; thread_id: string }[] => [...wakes.values()].filter((w) => w.session === session && !w.withdrawn && !w.command.tagged).map(({ machine, thread_id }) => ({ machine, thread_id }));
   /** What waits for `session`, oldest first. */
   const pendingFor = (session: string): FarWake[] =>
     [...wakes.values()].filter((w) => w.session === session && !w.delivered_at).sort((a, b) => a.received_at.localeCompare(b.received_at));
@@ -240,6 +242,7 @@ export function createInboxFarWakes(options: { dataDir: string; now?: () => Date
   return {
     receive,
     pendingFor,
+    threadsOf,
     delivered,
     placeOf,
     find,

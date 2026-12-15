@@ -127,8 +127,19 @@ async function world(options: { topic?: boolean; now?: () => Date } = {}) {
     await Bun.sleep(150);
     return pushes.length;
   };
-  return { store, devices, project, pushes, nextPush, collapseOf, opened, keys, topicFrame, settled, rowsRead: () => rowsRead };
+  return { client, store, devices, project, pushes, nextPush, collapseOf, opened, keys, topicFrame, settled, rowsRead: () => rowsRead };
 }
+
+test("pushes() says what the phone gets: a question pushes; a plain follow-up and a snoozed thread's question do not", async () => {
+  const w = await world();
+  const asked = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: QUESTION("Retry a 409?") }).message;
+  expect(w.client.pushes(asked.id)).toBe(true);
+  const note = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: "A plain note.", reply_to: asked.id }).message;
+  expect(w.client.pushes(note.id)).toBe(false);
+  w.store.setSnooze(asked.thread_id, new Date(Date.now() + 3_600_000).toISOString());
+  const snoozed = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: QUESTION("And a 429?"), reply_to: asked.id }).message;
+  expect(w.client.pushes(snoozed.id)).toBe(false);
+});
 
 const PERM_AUTHOR = { kind: "agent" as const, host: "claude-code", session: "perm:ses_a", name: null };
 const PERMISSION = [

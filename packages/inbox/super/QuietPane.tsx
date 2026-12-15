@@ -68,8 +68,8 @@ function QuietPaneOf({ open }: { open: NonNullable<QuietOpen> }) {
         </div>
         <ContextMarkdown className="ib-body sp-qbody" markdown={entry.body || entry.title} data-super-quiet-body="" />
         <p className="sp-qwhy" data-super-quiet-why="">
-          <span className="sp-qmk" aria-hidden="true">
-            {host ? <HostMark host={host} /> : null}
+          <span className="sp-qmk">
+            {host ? <HostMark host={host} agent={entry.by?.agent ? entry.by.session : pick?.kind === 'session' ? pick.session : null} /> : null}
           </span>
           <span className="sp-qwhy-t">
             <b>{W.leftQuiet(open.by)}</b>

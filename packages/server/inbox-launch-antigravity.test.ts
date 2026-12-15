@@ -246,6 +246,27 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
     }
   });
 
+  test("a coordinator's other projects go with the session and with every load of it, to an agy that takes them only", async () => {
+    for (const takesFolders of [true, false]) {
+      const t = setup({ state: { takesFolders } });
+      const ledger = join(t.folder, "..", "ledger");
+      mkdirSync(ledger);
+      const also = [{ project_id: t.store.ensureProject({ name: "ledger", root: ledger }).id }];
+      const prepared = await t.launch.prepare(t.launch.target({ launch: { agent: "antigravity", project_id: t.project.id, also } })!, { name: "Desk", body: "First job.", resolveProject: async () => t.project });
+      const root = t.store.startPersonThread({ project_id: t.project.id, body: "First job.", to: prepared.to, idempotency_key: "send-also", thread_name: "Desk", launch: prepared.launch }).message;
+      t.launch.begin(root);
+      await until("the root marked delivered", () => t.store.message(root.id)!.delivery);
+      const sent = takesFolders ? [ledger] : undefined;
+      expect(t.fake.rpc("session/new")[0]!.params.additionalDirectories).toEqual(sent);
+
+      await t.stopRoute(t.store.message(root.id)!.launch!.id);
+      await until("the process ended", () => !t.fake.alive(t.fake.starts()[0]!.pid));
+      t.store.sendReply(root.id, { words: "Please go on.", idempotency_key: "reply-also" });
+      const loaded = await until("it loaded the session", () => t.fake.rpc("session/load")[0]);
+      expect(loaded.params.additionalDirectories).toEqual(sent);
+    }
+  }, 30_000);
+
   test("a session started while offered is still woken, stopped and resumed once switched off, and its line never reads missing", async () => {
     const t = setup();
     const root = await t.send("First job.");

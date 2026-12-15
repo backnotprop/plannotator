@@ -26,6 +26,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as Reac
 import { Menu } from '@base-ui/react/menu';
 import { Popover } from '@base-ui/react/popover';
 import type { InboxReaction } from '@plannotator/core/inbox-types';
+import { isMac } from '@plannotator/ui/utils/platform';
 import { Icon } from '../icons';
 import { Tip } from './Tip';
 import { EmojiPicker, emojiRow } from './EmojiPicker';
@@ -505,7 +506,7 @@ export function ReactionTray({ messageId, agent, on, current, phone, onAck, open
         send(null, e.currentTarget.querySelector('.ib-ack-emoji'));
       }}
     >
-      <span className="ib-ack-emoji" aria-hidden="true">
+      <span className="ib-ack-emoji" aria-hidden="true" data-apple-thumb={isMac && shownEmoji === '👍' ? '' : undefined}>
         {shownEmoji}
       </span>
       {/* Its own box, so the thread foot can show the emoji alone (inbox.css `.ib-ack-l`), the name whole. */}

@@ -104,6 +104,32 @@ export function drawStepsFit(buttons: HTMLElement, narrow: boolean): void {
   buttons.toggleAttribute('data-steps-fit', narrow);
 }
 
+/**
+ * Marks the buttons `data-foot-close` while the step line's name is cut at the groups' full space: the space between
+ * groups then narrows (inbox.css), so the name and the open questions' words are not cut sooner than with hairlines.
+ * Run before the row's fit. Not without layout. Measured with the row at its widest (no fit drawn: the long open
+ * questions form, the step line whole), then the fit drawn before is put back: so the mark follows the width and the
+ * words alone, not the fit the row had last.
+ */
+export function markFootClose(buttons: HTMLElement): void {
+  buttons.removeAttribute('data-foot-close');
+  const name = buttons.querySelector<HTMLElement>(':scope > .ib-st-edge .ib-st-name');
+  if (!name || name.getBoundingClientRect().width <= 0) return;
+  const row = buttons.closest<HTMLElement>('[data-foot-row]');
+  const rowFit = row?.getAttribute('data-fit') ?? null;
+  const stepsFit = buttons.hasAttribute('data-steps-fit');
+  const oq = buttons.querySelector<HTMLElement>(':scope > [data-open-questions]');
+  const oqFit: FootFit | null = oq ? { form: (oq.getAttribute('data-label-form') ?? 'full') as OpenQuestionsLabelForm, tight: oq.hasAttribute('data-fit-tight') } : null;
+  row?.removeAttribute('data-fit');
+  drawStepsFit(buttons, false);
+  if (oq) drawOpenQuestionsForm(oq, { form: 'full', tight: false });
+  const cut = name.scrollWidth > name.clientWidth + 0.5;
+  if (rowFit !== null) row!.setAttribute('data-fit', rowFit);
+  drawStepsFit(buttons, stepsFit);
+  if (oq && oqFit) drawOpenQuestionsForm(oq, oqFit);
+  buttons.toggleAttribute('data-foot-close', cut);
+}
+
 /** All on one line: every box starts within a pixel of the first. */
 export function onOneLine(tops: readonly number[]): boolean {
   return tops.every((top) => Math.abs(top - tops[0]!) <= 1);
@@ -221,7 +247,7 @@ function rowMids(row: Element): number[] {
 
 /**
  * Marks each group after the answers (an ended session's pair, the step line, the draft status) that the row wrapped
- * onto a line of its own with `data-foot-wrapped`: there it drops its gap and hairline (inbox.css). Not without layout.
+ * onto a line of its own with `data-foot-wrapped`: there it starts at the line's start, not a group's space in (inbox.css). Not without layout.
  */
 export function markFootWraps(row: HTMLElement): void {
   if (row.getBoundingClientRect().width <= 0) return;
