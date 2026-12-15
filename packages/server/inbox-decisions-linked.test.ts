@@ -18,7 +18,7 @@
  *
  * What this catches: a linked computer's coordinator missing from the window read, either way, or not named by its
  * computer (its presses would go to the wrong Inbox), or echoed back to the computer it came from; a change there not
- * reaching this window's stream; a press not landing there, landing here, or taken from an agent's bare call; an
+ * reaching this window's stream; a worker's step count missing on the other computer while Grid is off; a press not landing there, landing here, or taken from an agent's bare call; an
  * agent's bare read of the other's coordinators through the forward; the other computer's switch turned off (its own
  * Settings save) still listing its coordinator here, or turned on again not bringing it back. The switch is
  * config.json's, one file for this process, so Studio's is decided by its `coordinator` option and Laptop's by its save.
@@ -225,6 +225,34 @@ describe("decision mode on a linked computer's thread", () => {
     }
   }, 180_000);
 
+  test("Skip on a card of the other computer's thread closes it there with no reply, the other card stays open, and Undo opens it again", async () => {
+    const dataStudio = dataDir("studio-skip");
+    const dataLaptop = dataDir("laptop-skip");
+    const studio = await start(dataStudio);
+    const laptop = await start(dataLaptop);
+    try {
+      const offered = (await (await fetch(`${at(laptop.port)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+      expect((await fetch(`${at(studio.port)}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: at(laptop.port), back: at(studio.port) }) })).status).toBe(201);
+      const laptopId = (JSON.parse(readFileSync(join(dataStudio, "inbox", "machines.json"), "utf8")) as Json).links[0].id as string;
+      await waitFor("Laptop's list on Studio", async () => ((await get(studio.port, "/api/inbox/machines")).machines as Json[]).some((m) => m.id === laptopId && m.marks?.includes("decisions")), 15_000);
+      const onLaptop = await ask(laptop, "ses_laptop");
+      const [q1, q2] = (await get(laptop.port, `/api/inbox/threads/${onLaptop.thread_id}`)).thread.messages.find((m: Json) => m.id === onLaptop.message_id).questions as Json[];
+      const far = `/api/inbox/m/${laptopId}/messages/${onLaptop.message_id}/picks`;
+      const skip = { v: 1, key: q1!.key, kind: "single", prompt: q1!.prompt, selected: [], skipped: true };
+      expect((await press(studio.port, far, { unsent_only: true, skip_now: true, questions: [{ key: q1!.key, revision: 0, answer: skip }] })).status).toBe(200);
+      const there = (key: string) => question(laptop, onLaptop.thread_id, onLaptop.message_id, key);
+      expect([(await there(q1!.key)).state, (await there(q1!.key)).sent_reply_id, (await there(q2!.key)).state]).toEqual(["sent", null, "open"]);
+      expect(laptop.store.threadMessageIds(onLaptop.thread_id).map((id) => laptop.store.message(id)!).filter((m) => m.author.kind === "person")).toEqual([]);
+      expect(laptop.store.pendingReplies("ses_laptop")).toEqual([]);
+      // Undo: no answer, without unsent_only.
+      expect((await press(studio.port, far, { questions: [{ key: q1!.key, revision: 1, answer: null }] })).status).toBe(200);
+      expect((await there(q1!.key)).state).toBe("open");
+    } finally {
+      studio.stop();
+      laptop.stop();
+    }
+  }, 120_000);
+
   test("a held Send whose held pick is refused there is refused with it: the agent never reads an answer made there instead", async () => {
     const dataStudio = dataDir("studio-collide");
     const dataLaptop = dataDir("laptop-collide");
@@ -372,7 +400,10 @@ describe("coordinators on a linked computer", () => {
     const id = ((await made.json()) as Json).coordinator.id as string;
     const agent = (body: Json) => fetch(`${at(server.port)}/api/inbox/coordinator`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ by: { host: "claude-code", session: `launch:${launch}` }, ...body }) });
     expect((await agent({ verb: "adopt", thread: worker.thread_id })).status).toBe(200);
-    return { id, chat: chat.thread_id, worker: worker.thread_id, agent };
+    /** The worker's checklist of three, `done` of them done. */
+    const steps = (done: number) =>
+      server.store.setThreadSteps({ thread_id: worker.thread_id, agent: { kind: "agent", host: "claude-code", session: `ses_worker_${name}`, name: "Claude Code" }, steps: ["Find the rounding", "Fix it", "Test it"].map((step, i) => ({ step, status: i < done ? "done" : "todo" })) });
+    return { id, chat: chat.thread_id, worker: worker.thread_id, agent, steps };
   };
 
   test("each window lists the other's coordinator with its computer, hears its changes, and its presses land there; off there, it is gone", async () => {
@@ -409,6 +440,20 @@ describe("coordinators on a linked computer", () => {
         [onLaptop.id, null, onLaptop.chat, [onLaptop.worker]],
         [onStudio.id, studioId, onStudio.chat, [onStudio.worker]],
       ]);
+
+      // Each worker's step count (the Threads panel's "1/3") reaches the other computer's window too, and follows a change
+      // there, with Grid off on both. (The switch turned on while the other is quiet: inbox-coordinator-steps-redial.test.ts.)
+      const count = async (server: InboxServer, thread: string) => {
+        const list = (await (await fetch(`${at(server.port)}/api/inbox/threads?archived=exclude&snoozed=exclude&machines=1&grid=1`, { headers: own(server.port) })).json()) as Json;
+        const row = (list.sections as Json[]).flatMap((section) => section.threads as Json[]).find((r) => r.thread_id === thread);
+        return row?.steps_progress ? `${row.steps_progress.done}/${row.steps_progress.total}` : null;
+      };
+      onLaptop.steps(1);
+      onStudio.steps(2);
+      await waitFor("Laptop's worker's steps on Studio", async () => (await count(studio, onLaptop.worker)) === "1/3", 15_000);
+      await waitFor("Studio's worker's steps on Laptop", async () => (await count(laptop, onStudio.worker)) === "2/3", 15_000);
+      onLaptop.steps(2);
+      await waitFor("a step done on Laptop, on Studio", async () => (await count(studio, onLaptop.worker)) === "2/3", 15_000);
 
       // A change on Laptop (its coordinator's summary) reaches Studio's window: its stream says so and the read has it.
       const heard = stream.names.filter((name) => name === "coordinators").length;

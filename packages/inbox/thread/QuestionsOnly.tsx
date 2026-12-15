@@ -10,6 +10,7 @@
  * of its own. Every way into the thread goes through it while it is on (`intercept`, `land`, `leave`): a card the view
  * draws is ringed in the view; anything else turns the view off and lands in the thread.
  */
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { useCallback, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import type { InboxMessageWire, InboxQuestion } from '@plannotator/core/inbox-types';
@@ -63,7 +64,7 @@ export function useQuestionsOnly(threadId: string, messages: readonly InboxMessa
     setShownFor(threadId);
     setOnFor(null);
   }
-  const offered = useMemo(() => threadHasQuestions(messages), [messages]) || (!!extra && extra.open + extra.done > 0);
+  const offered = useMemo(() => threadHasQuestions(messages), [messages]) || (!!extra && extra.drawn + extra.done > 0);
   // On as drawn: a landing that turns it off must change what the pane draws, or the thread would wait on it forever.
   const on = onFor === threadId && offered;
   const onRef = useRef(on);
@@ -271,7 +272,7 @@ export function QuestionsOnlyView(props: QuestionsOnlyViewProps) {
   const plan = usePlanWaiting(messages, false); // a plan waiting for Start: its row, and Open lands on the card (plan/PlanWaiting.tsx)
   return (
     <div className="ib-pbody ib-qo" ref={state.viewRef as RefObject<HTMLDivElement>} role="region" aria-label="Only the questions" data-questions-only="">
-      {model.openCount === 0 && !plan && !extra?.open && (
+      {model.openCount === 0 && !plan && !extra?.drawn && (
         <p className="ib-qo-empty" data-qo-empty="">
           <Icon name="checkCircle" size={18} />
           {doneCount === 0 ? 'No questions in this thread.' : 'Nothing waits on you in this thread.'}
@@ -282,10 +283,9 @@ export function QuestionsOnlyView(props: QuestionsOnlyViewProps) {
       ))}{extra?.draw('open')}
       {doneCount > 0 && (
         <div className="ib-mfold ib-qo-fold" data-qo-done-fold="">
-          <button type="button" className="ib-mfold-b" aria-expanded={doneOpen} onClick={() => setDoneOpen(!doneOpen)}>
+          <button type="button" className="ib-mfold-b" data-fold-row="" aria-expanded={doneOpen} onClick={() => setDoneOpen(!doneOpen)}>
             <span>
-              <Icon name={doneOpen ? 'chevU' : 'chevD'} size={14} />
-              {doneOpen ? 'Hide' : 'Show'} {formatCount(doneCount)} answered or closed
+              {doneOpen ? 'Hide' : 'Show'} {formatCount(doneCount)} answered or closed <FoldChev open={doneOpen} />
             </span>
           </button>
         </div>

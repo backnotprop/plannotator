@@ -28,7 +28,6 @@ import { homedir } from "os";
 
 import type { DefaultDiffType, DiffLineBgIntensity, DiffOptions, DisplayOptions, JjDefaultDiffType, ReviewDefaults, ThemeConfig } from '@plannotator/core/config-types';
 import { isFaviconStyle, type FaviconStyle } from './favicon';
-import { isAnnotateAgentTerminalSide, type AnnotateAgentTerminalSide } from './agent-terminal';
 import { parseAgentSwitchConfig, agentSwitchConfigValue, type AgentSwitchConfigValue } from './agent-switch';
 import { isLocalhostSubdomain } from './loopback-host';
 import { INBOX_TOOL_NAME, inboxAgentWords, inboxNoteHoldsRules, inboxReminderCustomText, inboxReminderFor, inboxReminderRulesText } from './inbox/connection';
@@ -232,24 +231,6 @@ export interface PlannotatorConfig {
    * browser's own choice (its cookie) still wins there. packages/ui/utils/permissionMode.ts.
    */
   permissionMode?: PermissionMode;
-  /**
-   * Where the annotate-mode Agent TUI docks: "left" (the historic default),
-   * "right", or "hidden" to keep it out of the layout until the user opens it
-   * for a session. Written by the UI through POST /api/config, because every
-   * annotate session runs on its own random port — a cookie alone would make
-   * the choice per-session rather than per-user.
-   *
-   * Typed from @plannotator/core rather than restating the union, so this
-   * field and `isAgentTerminalSide` cannot disagree with the client-side
-   * placement logic about which sides exist.
-   */
-  agentTerminalSide?: AnnotateAgentTerminalSide;
-  /**
-   * Which agent the annotate-mode Agent TUI preselects (an agent id such as
-   * "claude"). Unset means the first available agent wins. Persisted here for
-   * the same random-port reason as agentTerminalSide.
-   */
-  agentTerminalDefaultAgent?: string;
   /**
    * OpenCode: which agent the session switches to after a plan is approved or
    * review feedback is sent: "disabled", an agent name, or
@@ -508,6 +489,19 @@ export interface PlannotatorConfig {
    */
   inboxReactionsSynced?: boolean;
   /**
+   * The person's rules for agents (`prompts.inbox` rules) as this Inbox and each linked machine last agreed on them,
+   * by link: the base of the three-way merge when their lists meet (server/inbox-rules-shared.ts).
+   */
+  inboxRulesBases?: Record<string, { shared: string | null; runtimes: Record<string, string | null>; stamp?: number; own?: number }>;
+  /** Moves forward with each change of the rules here; a linked machine merges no list older than one it merged. */
+  inboxRulesStamp?: number;
+  /** The rules as they were before the last merge with a linked machine that took any out, so none is lost for good. */
+  inboxRulesPrevious?: { rules: { shared: string | null; runtimes: Record<string, string | null> }; at: string };
+  /** Who saved each rule an agent saved through `add_rule`, by the rule's text; synced with the rules (server/inbox-rules-shared.ts). */
+  inboxRulesSavedBy?: { text: string; session: string; host: string | null; at: string }[];
+  /** A mark for each time a rule was typed or saved, `gone` once taken out, so no linked machine's old copy brings it back (server/inbox-rules-shared.ts). */
+  inboxRulesMarks?: { slot: "shared" | "claude-code" | "pi" | "opencode"; text: string; id: string; gone?: true }[];
+  /**
    * How the Inbox list's rows look: the names of the row options that are on
    * (core `INBOX_ROWS_OPTIONS`), every other one off. Unset: none written yet
    * (a window adopts its browser's old cookies once). Written by the Inbox's ⋮
@@ -580,7 +574,7 @@ export interface PlannotatorConfig {
    * own (docs/agent-guides/inbox-coordinator.md), never shared with a linked one. `threadPane`: the thread's side
    * pane, "Work and decisions" (docs/agent-guides/inbox-window.md), named `thread-pane` in PLANNOTATOR_EXPERIMENTAL.
    */
-  experimental?: { decisionMode?: boolean; grid?: boolean; swarm?: boolean; coordinator?: boolean; threadPane?: boolean; super?: boolean };
+  experimental?: { decisionMode?: boolean; grid?: boolean; swarm?: boolean; coordinator?: boolean; threadPane?: boolean; super?: boolean; cloudAgents?: boolean };
   /**
    * Decision mode (the owner, 2026-11-24: "default on, switch off in capabilities, no longer experimental"): on
    * unless false. On: a thread's open questions offer "Decide", one question at a time in a focused dialog, answers
@@ -2081,8 +2075,6 @@ export function getServerConfig(
   quickLabels?: QuickLabelConfig[] | null;
   firstRunSeen?: FirstRunSeen;
   permissionMode?: PermissionMode;
-  agentTerminalSide?: PlannotatorConfig["agentTerminalSide"];
-  agentTerminalDefaultAgent?: string;
   agentSwitch?: AgentSwitchConfigValue;
   annotateView?: AnnotateView;
   autoUpdate: boolean;
@@ -2126,11 +2118,6 @@ export function getServerConfig(
     ...(cfg.quickLabels !== undefined && { quickLabels: cfg.quickLabels }),
     ...(firstRunSeen && { firstRunSeen }),
     ...(permissionMode && { permissionMode }),
-    ...(isAgentTerminalSide(cfg.agentTerminalSide) && { agentTerminalSide: cfg.agentTerminalSide }),
-    ...(typeof cfg.agentTerminalDefaultAgent === "string" &&
-      cfg.agentTerminalDefaultAgent !== "" && {
-        agentTerminalDefaultAgent: cfg.agentTerminalDefaultAgent,
-      }),
     ...agentSwitchAdvert(cfg.agentSwitch),
     // Only a known view is advertised; a typo leaves the page on today's default.
     ...(annotateView !== undefined && { annotateView }),
@@ -2221,25 +2208,6 @@ function agentToolAdvert(
     agentToolHost: host,
     agentToolEnabled: env ?? value,
   };
-}
-
-/**
- * Guard for the annotate Agent TUI placement. config.json is hand-editable, so
- * a bogus value must simply not be advertised — the client then keeps its own
- * resolved default instead of adopting a side that does not exist.
- *
- * The set of sides has exactly one definition, `AnnotateAgentTerminalSide` in
- * @plannotator/core: `PlannotatorConfig.agentTerminalSide` IS that type and
- * this predicate delegates to that module's guard, so neither the union nor
- * its membership test can drift on one side of the boundary. Direct import
- * rather than a duplicated literal check: the Pi vendor step rewrites the
- * relative specifier to the flat `./agent-terminal.ts` it already vendors
- * from core, so both runtimes end up on the same implementation.
- */
-export function isAgentTerminalSide(
-  value: unknown,
-): value is NonNullable<PlannotatorConfig["agentTerminalSide"]> {
-  return isAnnotateAgentTerminalSide(value);
 }
 
 /**
@@ -3071,6 +3039,9 @@ export const EXPERIMENTAL_FEATURES = {
   spaces: "spaces",
   // One folder per account (docs/agent-guides/inbox-accounts.md): hidden, no Settings row yet; this computer's own.
   accounts: "accounts",
+  // Agents in the cloud on the person's boat and Conductor accounts (docs/agent-guides/inbox-notifications-and-agents.md,
+  // "Start agents in the cloud"): hidden, no Settings row; this computer's own.
+  "cloud-agents": "cloudAgents",
 } as const;
 
 export type ExperimentalFeature = keyof typeof EXPERIMENTAL_FEATURES;

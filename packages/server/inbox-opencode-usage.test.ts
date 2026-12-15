@@ -103,7 +103,21 @@ describe("OpenCode's usage, read from OpenCode", () => {
     await reader.read();
     expect(fake.calls()).toHaveLength(1);
     clock.now += 2_000;
+    // `last` keeps it past that time, and runs nothing.
+    expect(reader.last()).toEqual({ at: 1_000_000, read: expect.objectContaining({ state: "signed_in" }) });
+    expect(fake.calls()).toHaveLength(1);
     await reader.read();
     expect(fake.calls()).toHaveLength(2);
+  });
+
+  test("a failed read later keeps the last good answer in `last`, and counts as a read", async () => {
+    const answers = [JSON.stringify(SIGNED_IN), "not json"];
+    const clock = { now: 1_000_000 };
+    const reader = createInboxOpenCodeUsage({ run: async () => ({ stdout: answers.shift()!, stderr: "", exitCode: 0, timedOut: false }), now: () => clock.now });
+    await reader.read();
+    clock.now += 60_000;
+    expect(await reader.read()).toEqual({ state: "unknown" });
+    expect(reader.last()).toMatchObject({ at: 1_000_000, read: { state: "signed_in" } });
+    expect(reader.readAt()).toBe(1_060_000);
   });
 });

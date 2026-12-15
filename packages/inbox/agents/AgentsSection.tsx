@@ -13,6 +13,7 @@ import { MachineSidebarWord } from '../components/MachineUpdate';
 import { Tip } from '../components/Tip';
 import { AgentMark, type AgentMarkPicks } from './AgentMark';
 import { GOGGLES_FRAME, GOGGLES_LENSES, GOGGLES_MOUTH } from './goggles';
+import { agentPlaceOf } from './places';
 import { agentFacts, agentHostName, agentRowName, agentsGroups, isCloudAgent, type AgentEntry } from './model';
 import { showInRex, useRexShowNote } from '../data/actions/rexShow';
 import { rexMarkWords, shownMarkOf } from './rexMark';
@@ -23,7 +24,8 @@ import { useMachineFolds } from './machineFolds';
 import { MachineFold } from './MachineFold';
 import { postCloudMove, type CloudMoveAction } from '../data/actions/cloudMove';
 import { CloudAccountMark } from '../cloud/accountMarks';
-import { chatAgentIs, useCoordinators } from '../coordinator/coordinatorStore';
+import { useCoordinatorListIds, useCoordinators } from '../coordinator/coordinatorStore';
+import { sidebarAgents, workerSessions } from './sidebarAgents';
 
 /**
  * The sidebar's Agents section (approval "inbox-agents-section", and the owner's rulings of 2026-11-09), in place
@@ -35,7 +37,7 @@ import { chatAgentIs, useCoordinators } from '../coordinator/coordinatorStore';
  * Under it the agents, each a 24 px animated mark (motion.ts) and its name; the mark is a button of its own over the
  * row's (AgentMark.tsx: a click or a rest of the pointer opens its face picker). A machine that has no agent shows nothing.
  * While agents show from more than one machine, each machine's name is a small quiet grey caption above its agents
- * (still the machine's filter, as its Machines row was) and the agents sit a small step in; with one machine there is
+ * (still the machine's filter, as its Machines row was) and the agents line up with Projects when shown. With one machine there is
  * no caption, only the agents, in the server's fixed order (inbox-agents-list.ts). No counts and no state marks, but
  * for an agent started in Rex its pane's status mark on its icon (rexMark.tsx; the owner changed the 2026-11-09
  * ruling for these on 2026-11-17); no lines; roomier gaps between machines. A click on an
@@ -351,11 +353,10 @@ const AgentRow = memo(
               , {agentHostName(entry.agent.host, entry.agent.runtime)}
               {entry.agent.place ? `, in ${entry.agent.place.line.replace(' · ', ', ').replace(' / ', ', ')}` : ''}
               {mark ? `, ${rexMarkWords(mark)}` : ''}
-              {entry.agent.moved?.state === 'there' ? ', on boat' : ''}
             </span>
           </button>
         </Tip>
-        <AgentMark id={entry.agent.id} host={entry.agent.host} name={entry.name} agent={entry.agent} picks={props.picks} statusMarks onBoat={entry.agent.moved?.state === 'there' || entry.agent.moved?.state === 'back'} />
+        <AgentMark id={entry.agent.id} host={entry.agent.host} name={entry.name} agent={entry.agent} picks={props.picks} statusMarks place={agentPlaceOf(entry.agent)} />
         {hasMenu && (
           <Menu.Root
             open={menuOpen}
@@ -484,12 +485,12 @@ function CloudGroupRows({ entries, machines, drawRow }: { entries: readonly Agen
 
 export function AgentsSection(props: AgentsSectionProps) {
   const read = useInboxAgents();
-  // A coordinator's agent has its row under Coordinators.
   const { live } = useCoordinators();
-  const groupsRead = useMemo(
-    () => (read && live.length ? read.map((group) => ({ ...group, agents: group.agents.filter((agent) => !live.some((c) => chatAgentIs(c, agent))) })) : read),
-    [read, live],
-  );
+  const held = useCoordinatorListIds();
+  const self = props.machines.self;
+  // Index threads independently of agent polls and coordinator status changes.
+  const index = useMemo(() => workerSessions(props.rows, held, self), [props.rows, held, self]);
+  const groupsRead = useMemo(() => sidebarAgents(read, live, index, self), [read, live, index, self]);
   const statusOn = useAgentStatusOn();
   // The pointer on the list holds its order (heldOrder.ts): no row moves under a click.
   const { hold, ...holdHandlers } = useAgentOrderHold();
@@ -542,7 +543,7 @@ export function AgentsSection(props: AgentsSectionProps) {
   const movable = (entry: AgentEntry) => {
     if (entry.agent.moved) return entry.agent.moved.state !== 'back';
     const own = groupsRead?.find((g) => (g.machine ?? props.machines.self) === (entry.machine ?? props.machines.self));
-    return own?.boat === true && !!entry.thread && (entry.agent.host === 'claude-code' || entry.agent.host === 'codex') && !isCloudAgent(entry.agent);
+    return own?.boat === true && !entry.agent.boat && !!entry.thread && (entry.agent.host === 'claude-code' || entry.agent.host === 'codex') && !isCloudAgent(entry.agent);
   };
   const onCloudMove = useCallback((entry: AgentEntry, action: CloudMoveAction) => {
     const machine = entry.machine === props.machines.self ? null : entry.machine;

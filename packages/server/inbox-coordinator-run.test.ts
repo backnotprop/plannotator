@@ -94,6 +94,7 @@ function setup(opts: { on?: boolean; untrusted?: boolean; trusts?: (agent: strin
       return { id: `msg_note${told.length}` } as InboxMessage;
     },
     newestChatMessage: () => "msg_said",
+    runsIn: () => (session) => (session === "ses_ledger" ? { in: "rex" } : session === "ses_coord" ? { in: "t3" } : session.startsWith("cloud.") ? { in: "cloud" } : null),
     now: () => state.now,
   });
   const route = createCoordinatorAgentRoute({
@@ -325,12 +326,13 @@ describe("agents and send: a new thread to an agent already running", () => {
     const all = await w.call({ verb: "agents" });
     expect(all.status).toBe(200);
     expect(all.json.json.agents).toEqual([
-      { session: "ses_ledger", name: "Codex", host: "codex", project: "ledger", cloud: false, busy: false },
-      { session: "ses_harbor", name: "Pi", host: "pi", project: "harbor", cloud: false, busy: false },
-      { session: "cloud.3f9a1c2b7d4e", name: "Grok helper", host: "cloud-grok", project: "Grok helper", cloud: true, busy: false },
-      { session: "ses_loose", name: "OpenCode", host: "opencode", project: "scratch", cloud: false, busy: false },
+      { session: "ses_ledger", name: "Codex", host: "codex", project: "ledger", cloud: false, busy: false, runs_in: "Rex" },
+      { session: "ses_harbor", name: "Pi", host: "pi", project: "harbor", cloud: false, busy: false, runs_in: null },
+      { session: "cloud.3f9a1c2b7d4e", name: "Grok helper", host: "cloud-grok", project: "Grok helper", cloud: true, busy: false, runs_in: "the cloud" },
+      { session: "ses_loose", name: "OpenCode", host: "opencode", project: "scratch", cloud: false, busy: false, runs_in: null },
     ]);
-    expect(all.json.text.split("\n")[2]).toBe("cloud.3f9a1c2b7d4e · Grok helper · cloud-grok · Grok helper · cloud");
+    expect(all.json.text.split("\n").slice(0, 2)).toEqual(["You run in T3 Code.", "ses_ledger · Codex · codex · ledger · in Rex"]);
+    expect(all.json.text.split("\n")[3]).toBe("cloud.3f9a1c2b7d4e · Grok helper · cloud-grok · Grok helper · cloud");
     // Looks after ledger only: its agents, and the cloud agent; a folder no project has is outside.
     w.coordinators.setSettings(w.me().id, { looks_after: ["prj_l"] });
     expect(((await w.call({ verb: "agents" })).json.json.agents as { session: string }[]).map((a) => a.session)).toEqual(["ses_ledger", "cloud.3f9a1c2b7d4e"]);
@@ -579,6 +581,42 @@ describe("adopt, release, done", () => {
       expect((await w.call({ verb: "adopt", thread })).json.code).toBe(code);
     }
     expect(w.me().managed.length).toBe(1);
+  });
+
+  test("done publishes one complete revision, durable before listeners run, and a retry is silent", async () => {
+    const w = setup();
+    await w.call({ verb: "adopt", thread: "msg_flaky" });
+    const revisions: unknown[] = [];
+    w.coordinators.subscribe(() => { throw new Error("broken listener"); });
+    w.coordinators.subscribe(() => revisions.push([w.me(), createInboxCoordinators(w.dir).get(w.me().id)]));
+    const done = () => w.call({ verb: "done", thread: "msg_flaky" });
+    expect((await done()).status).toBe(200);
+    const after = w.me();
+    expect(after.managed[0]!.done_at).toBe(new Date(T0).toISOString());
+    expect(after.activity?.at(-1)).toEqual({ kind: "done", text: "Flaky checkout tests", thread_id: "msg_flaky", at: after.managed[0]!.done_at });
+    expect((await done()).json.code).toBe("thread_not_managed");
+    expect(revisions).toEqual([[after, after]]);
+  });
+
+  test("invalid activity leaves the worker live, and a failed disk write still publishes the complete in-memory change", async () => {
+    const w = setup();
+    await w.call({ verb: "adopt", thread: "msg_flaky" });
+    const before = w.me();
+    const seen: unknown[] = [];
+    w.coordinators.subscribe(() => seen.push(w.me()));
+    w.roots.msg_flaky!.thread_name = "   ";
+    expect((await w.call({ verb: "done", thread: "msg_flaky" })).json.code).toBe("validation_error");
+    expect(w.me()).toEqual(before);
+    expect(seen).toEqual([]);
+    w.roots.msg_flaky!.thread_name = null;
+    // A directory in the file's place makes rename fail even when the test runs as root.
+    const file = join(w.dir, "inbox", "coordinators.json");
+    rmSync(file);
+    mkdirSync(file);
+    expect((await w.call({ verb: "done", thread: "msg_flaky" })).status).toBe(200);
+    expect(w.me().activity?.at(-1)).toMatchObject({ kind: "done", text: "msg_flaky" });
+    expect(w.me().managed[0]!.done_at).toBeTruthy();
+    expect(seen).toEqual([w.me()]);
   });
 
   test("release and done only on its own live threads, and leave the thread and its agent alone", async () => {

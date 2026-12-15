@@ -66,6 +66,8 @@ export function createInboxCloudWake(options: {
   retryMs?: number;
   log?: (line: string) => void;
   sessionWakers?: InboxCloudSessionWakers;
+  /** The person's rules after their lead for a cloud session, or "": on every wake, as each run starts fresh (inbox-rules-told.ts). */
+  rules?: (session: string) => string;
 }): InboxCloudWaker {
   const { store, agents } = options;
   const now = options.now ?? Date.now;
@@ -189,12 +191,14 @@ export function createInboxCloudWake(options: {
     const wakeName = starting.starts ? agent.name : (target?.name ?? agent.name);
     for (const item of items) setWake(item, agent.session, { state: "sending", name: wakeName, preset: agent.preset, at: iso(at), ...starting });
     const context = store.wakeContext(items[items.length - 1]!, agent.session);
+    const rules = options.rules?.(agent.session) ?? "";
     const input = {
       ...(starts && target.start_ref ? { started: target.start_ref } : {}),
       name: target?.name ?? agent.name,
       thread: { id: threadId, subject: thread.thread_name || thread.subject || "", url: options.threadUrl(threadId) },
       items: items.map(wakeItem),
       open: { questions: context.open_questions, actions: context.open_actions },
+      ...(rules ? { rules } : {}),
     };
     const waker = target && isCloudSessionChild(target) ? wakers[target.remote.kind] : undefined;
     let viaSession: InboxCloudSessionSend | null = null;

@@ -161,6 +161,16 @@ test("a coordinator's stop is the host's Stop, never read as the person's; its n
   expect(launch.threadRun(thread.id)!.run).toMatchObject({ state: "starting", again: true });
 });
 
+test("closing a finished agent whose host could not stop it says so, and the launch is not marked stopped", async () => {
+  const { store, fake, launch, thread } = await started();
+  fake.faults.stopFails = "no such job";
+  await expect(launch.stopSession("session-f1")).rejects.toMatchObject({ code: "close_failed" });
+  expect(store.message(thread.id)!.launch!.stopped ?? null).toBeNull();
+  expect(launch.threadRun(thread.id)).toEqual({ run: null });
+  delete fake.faults.stopFails;
+  expect(await launch.stopSession("session-f1")).toMatchObject({ state: "stopped", stopped_by_person: false });
+});
+
 test("the person's own Stop still reads as theirs, a coordinator's stop after it too; Try again refuses a launch that did not fail", async () => {
   const { launch, thread, personStop } = await started();
   await personStop();

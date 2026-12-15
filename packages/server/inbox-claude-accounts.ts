@@ -9,8 +9,8 @@
  * phone, a linked machine, Windows, or no such link) the answer is the link Claude Code prints, whose page shows a code
  * the window passes on (`code: true`). Plannotator never sees or stores the login.
  *
- * Once it exits signed in, the folder's account id (`oauthAccount.accountUuid` in its `.claude.json`, compared only
- * here and never passed on) is checked against Main's and every added folder's. The same account again is not added:
+ * Once it exits signed in, the folder's account id (`oauthAccount.accountUuid` in its `.claude.json`, never
+ * passed on) is checked against Main's and every added folder's. The same account again is not added:
  * its new folder is deleted without signing out, so nothing can reach the login it repeats. Otherwise the account is
  * appended to `<data dir>/inbox/accounts.json` and the usage read (inbox-claude-usage.ts) shows it.
  *
@@ -25,7 +25,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { runUntilExit, windowsShimOf, type AgentEnvironment } from "./inbox-agents";
 import { INBOX_ACCOUNTS_HARD_LIMIT_MS } from "./inbox-accounts";
-import { claudeAccountDir, FOLDER_ID, readClaudeAccountFolders, withoutLoginVariables } from "./inbox-claude-usage";
+import { accountIdIn, claudeAccountDir, FOLDER_ID, mainAccountFile, readClaudeAccountFolders, runFolder, withoutLoginVariables } from "./inbox-claude-usage";
 
 /** A sign-in the person left: past this, it is stopped and its folder, which holds no login yet, is deleted. */
 export const CLAUDE_SIGN_IN_LIMIT_MS = 15 * 60_000;
@@ -58,17 +58,6 @@ function newId(name: string): string {
   return `${slug}-${randomBytes(4).toString("hex")}`;
 }
 
-/** The account id a signed-in folder's `.claude.json` names, or null. */
-function accountIdIn(file: string): string | null {
-  try {
-    const parsed = JSON.parse(readFileSync(file, "utf8")) as unknown;
-    const account = isRecord(parsed) && isRecord(parsed.oauthAccount) ? parsed.oauthAccount : null;
-    return account && typeof account.accountUuid === "string" && account.accountUuid ? account.accountUuid : null;
-  } catch {
-    return null;
-  }
-}
-
 /** The sign-in link Claude Code prints. */
 const LINK = /https:\/\/\S+(?=\s)/;
 /** How long a printed link waits for the link that hands back by itself, before it is the answer. */
@@ -86,6 +75,8 @@ export function handsBackHere(link: string): boolean {
 }
 
 export interface ClaudeAccountsOptions {
+  /** Clear leftovers as the Inbox starts (default). Not while `experimental.accounts` is off: each Add clears them too. */
+  sweepAtStart?: boolean;
   environment: AgentEnvironment;
   dataDir: string;
   /** Defaults above; tests give short ones. */
@@ -96,7 +87,7 @@ export interface ClaudeAccountsOptions {
 
 type SignIn = { name: string; state: ClaudeSignIn; child: ChildProcess | null; cancelled: boolean; codeSent: boolean; afterCode: ReturnType<typeof setTimeout> | null };
 
-export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLAUDE_SIGN_IN_LIMIT_MS, linkWaitMs = CLAUDE_SIGN_IN_LINK_WAIT_MS, hardLimitMs = INBOX_ACCOUNTS_HARD_LIMIT_MS }: ClaudeAccountsOptions) {
+export function createClaudeAccounts({ sweepAtStart = true, environment, dataDir, signInLimitMs = CLAUDE_SIGN_IN_LIMIT_MS, linkWaitMs = CLAUDE_SIGN_IN_LINK_WAIT_MS, hardLimitMs = INBOX_ACCOUNTS_HARD_LIMIT_MS }: ClaudeAccountsOptions) {
   const listFile = join(dataDir, "inbox", "accounts.json");
   const signIns = new Map<string, SignIn>();
 
@@ -122,19 +113,13 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
     return true;
   };
 
-  /** Main's `.claude.json`: in its config folder when one is set, else in the home folder (as Claude Code keeps it). */
-  const mainAccountFile = () => {
-    const dir = environment.env.CLAUDE_CONFIG_DIR;
-    return dir ? join(dir, ".claude.json") : join(environment.homeDir, ".claude.json");
-  };
-
   const folderEnv = (dir: string) => ({ ...withoutLoginVariables(environment.env), CLAUDE_CONFIG_DIR: dir });
 
   /** `claude auth logout` in that folder, never killed before the hard limit (it writes the login). */
   const signOut = async (dir: string): Promise<boolean> => {
     const claude = environment.which("claude");
     if (!claude) return false;
-    const run = await runUntilExit([claude, "auth", "logout"], folderEnv(dir), hardLimitMs, { cwd: environment.homeDir, platform: environment.platform, which: environment.which });
+    const run = await runUntilExit([claude, "auth", "logout"], folderEnv(dir), hardLimitMs, { cwd: runFolder(environment), platform: environment.platform, which: environment.which });
     return !run.timedOut && run.exitCode === 0;
   };
 
@@ -168,7 +153,7 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
       }
       // Numbered as the usage read numbers its rows: Main 1, then the list in order.
       const folders = readClaudeAccountFolders(dataDir);
-      const others = [mainAccountFile(), ...folders.map((folder) => join(claudeAccountDir(dataDir, folder.id), ".claude.json"))];
+      const others = [mainAccountFile(environment), ...folders.map((folder) => join(claudeAccountDir(dataDir, folder.id), ".claude.json"))];
       const same = others.findIndex((file) => accountIdIn(file) === signedIn);
       if (same >= 0) {
         // Not signed out: that would ask Anthropic to revoke a login of the same account the person keeps.
@@ -203,7 +188,7 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
         return;
       }
       const listed = new Set(readClaudeAccountFolders(dataDir).map((folder) => folder.id));
-      const known = () => [mainAccountFile(), ...[...listed].map((id) => join(claudeAccountDir(dataDir, id), ".claude.json"))].map(accountIdIn);
+      const known = () => [mainAccountFile(environment), ...[...listed].map((id) => join(claudeAccountDir(dataDir, id), ".claude.json"))].map(accountIdIn);
       const oldest = Date.now() - (signInLimitMs + hardLimitMs + 60_000);
       const real = (path: string | undefined) => {
         try {
@@ -231,7 +216,7 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
     })().finally(() => {
       sweeping = null;
     }));
-  void sweep();
+  if (sweepAtStart) void sweep();
 
   /** A temp folder holding the stand-in for a browser, which keeps the link it is given; null if it can't be made. */
   const makeOpener = (): string | null => {
@@ -280,7 +265,7 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
       const dropOpener = () => opener && rmSync(opener, { recursive: true, force: true });
       let child: ChildProcess;
       try {
-        child = spawnChild(command!, args, { cwd: environment.homeDir, env: env as NodeJS.ProcessEnv, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+        child = spawnChild(command!, args, { cwd: runFolder(environment), env: env as NodeJS.ProcessEnv, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
       } catch {
         dropOpener();
         rmSync(dir, { recursive: true, force: true });

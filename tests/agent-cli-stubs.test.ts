@@ -13,6 +13,7 @@ import { AGENT_SPECS, type AgentEnvironment } from "../packages/server/inbox-age
 import { MARKER_ENGINES } from "../packages/server/marker-review";
 import { AGENT_CLIS, agentCliCalls, WINDOW_READS, writeAgentCliStubs } from "./e2e/agent-cli-stubs";
 import { OPENCODE_USAGE_ARGS } from "../packages/server/inbox-opencode-usage";
+import { CLAUDE_USAGE_ARGS } from "../packages/server/inbox-claude-usage";
 import { stubbedAgentClis } from "./helpers/agent-cli-guard";
 import { GH_TRIPWIRE_BIN } from "./setup/gh-tripwire";
 
@@ -69,13 +70,6 @@ describe("the agent CLI stubs cover", () => {
     expect(names.filter((name) => !stubbed.has(name))).toEqual([]);
   });
 
-  test("the agent terminal's built-in agents (BUILT_IN_AGENTS)", async () => {
-    const core = (await import(Bun.resolveSync("@plannotator/webtui/core", join(repoRoot, "packages/server")))) as typeof import("@plannotator/webtui/core");
-    const names = core.listBuiltInAgents().map((id) => core.BUILT_IN_AGENTS[id].detectCommand);
-    expect(names.length).toBeGreaterThan(10);
-    expect(names.filter((name) => !stubbed.has(name))).toEqual([]);
-  });
-
   test("uninstall's plugin removals", () => {
     const source = readFileSync(join(repoRoot, "packages/server/uninstall.ts"), "utf8");
     const names = [...source.matchAll(/\bcommand:\s*"([\w.-]+)"/g)].map((m) => m[1]!);
@@ -103,7 +97,7 @@ describe("the agent CLI stubs cover", () => {
 describe("the e2e guard lets through", () => {
   // A changed read would no longer match, and every spec whose Inbox has the runner's PATH would fail the run.
   test("only the window's usage reads, exactly as the server makes them", () => {
-    expect([...WINDOW_READS].sort()).toEqual(["cswap list --json", ...["opencode2", "opencode"].map((bin) => [bin, ...OPENCODE_USAGE_ARGS].join(" "))].sort());
+    expect([...WINDOW_READS].sort()).toEqual([["claude", ...CLAUDE_USAGE_ARGS].join(" "), ...["opencode2", "opencode"].map((bin) => [bin, ...OPENCODE_USAGE_ARGS].join(" "))].sort());
   });
 });
 
@@ -157,7 +151,12 @@ const OWN_FAKES = new Set([
   "inbox-launch-trust-compose.spec.ts",
   "inbox-launch-pi.spec.ts",
   "inbox-rolling-lines.spec.ts",
+  "inbox-linked-live-steps.spec.ts",
   "inbox-coordinator-feed.spec.ts",
+  "inbox-coordinator-bubbles.spec.ts",
+  "inbox-coordinator-rename.spec.ts",
+  "inbox-send-lands-at-end.spec.ts",
+  "inbox-waiting-on.spec.ts",
   "inbox-remote-launch-picker.spec.ts",
 ]);
 

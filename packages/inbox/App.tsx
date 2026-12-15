@@ -91,7 +91,7 @@ import { useHeldRead } from './app/useHeldRead';
 import { ListFilterEmpty, RecentViewEmpty, clearedFrom } from './components/ListFilter';
 import { addOwnThreads, drawnSection, foldedBand, listGroups, putReadRowBack, putRowBack, refreshHeldRows, replaceHeldRow, goneRows, hasRows, settleOwn, settlesOnBack, settleThread, showBroughtIn, snoozeChangedRows, shownAfter, waitingCount, type OpenThread, priorityChangedRows } from './held';
 import { deliveriesReadList } from './rowDelivery';
-import { inboxAgentsWatched, setInboxAgents, inboxAgentsNow } from './agentsList';
+import { inboxAgentsWatched, setInboxAgentsRead, inboxAgentsNow } from './agentsList';
 import {
   captureSettle,
   closedFocusRow,
@@ -116,6 +116,7 @@ import { AccountsProvider } from './useAccounts';
 import { OverviewProvider, useOverview } from './useOverview';
 import { InitiativeTagsContext, LiveInitiativesContext, type InitiativeTags } from './hashtags';
 import { SidebarShell } from './shell/sidebar';
+import { ListReturn } from './app/ListReturn';
 import { InboxList } from './components/InboxList';
 import { useTidy } from './components/Tidy';
 import { openPaneUnsaved } from './components/AttachmentPane';
@@ -141,7 +142,8 @@ import { BesideContext, besideOf, splitViewOn } from './panes/beside';
 import { useSidebarHold } from './panes/sidebarHold';
 import { createPanesOnScreen } from './panes/onScreen';
 import { usePaneOpening, usePaneReads, useShownReads } from './panes/usePaneOpens';
-import { useActiveHeld, useRoutePanes } from './panes/useRoutePanes';
+import { useCoordinatorPane } from './panes/coordinatorPane';
+import { useRoutePanes } from './panes/useRoutePanes';
 import { EmptyThreadPanel } from './components/EmptyThreadPanel';
 import { AgentNoteDialog } from './components/AgentNoteDialog';
 import { ConnectLine } from './components/ConnectLine';
@@ -291,7 +293,7 @@ import { useThreadTabFull } from './app/useThreadTabFull';
 import { pageOffersUpdates, pageOffersWhatsNew, sidebarUpdateNotice, updateForPage } from './updateNotice';
 import { actedSince, inputMark, lastInput } from './lastInput';
 import { placeFocusAfterTraverse } from './app/traverseFocus';
-import { askArrivalFocus, listStep } from './threadStep';
+import { askArrivalFocus, listStep, threadStep } from './threadStep';
 import { LIST_STOPS, listKeyTarget } from './listKeys';
 import { emitAskChange } from './ask/askEvents';
 import { useInboxAsk } from './ask/useInboxAsk';
@@ -461,14 +463,11 @@ function Inbox() {
   }, []);
   const [settings, setSettings] = useState<SettingsModel | null>(null);
   /** The thread panes (panes/model.ts): the address names the active pane's thread. A second opens beside (panes/beside.ts). */
-  const windowPanes = useRoutePanes(route.thread ?? null, route.page === 'inbox', splitViewOn(settings), (thread, replace) => writeRoute(paneRoute(routeRef.current, thread), { replace }));
+  const routed = useRoutePanes(route.thread ?? null, route.page === 'inbox', splitViewOn(settings), (thread, replace) => writeRoute(paneRoute(routeRef.current, thread), { replace }));
+  // A known chat owns the full workspace while opening. Only its landed transcript
+  // can be retained on another route, using the same pane id as before discovery.
+  const { windowPanes, openHeld, chatPage } = useCoordinatorPane(routed, route);
   const { panes } = windowPanes;
-  /**
-   * The open thread as the cache holds it (data/queries/thread.ts): its read, with the stream's records applied in
-   * place since. Its own list row (an archived thread has none in the list) and a launched thread's run line (null
-   * while the agent rests) come with it.
-   */
-  const openHeld = useActiveHeld(panes, windowPanes.allowed);
   const thread = openHeld?.thread ?? null;
   const threadRow = openHeld?.row ?? null;
   /**
@@ -780,7 +779,9 @@ function Inbox() {
   }, [inboxLink]);
 
   useEffect(() => {
+    let listRow: string | null = null;
     const onHash = () => {
+      if (routeRef.current.page === 'inbox') listRow = listFocus.current;
       // A Back this window started: its rewrite of the entry it landed on comes first (history.ts settleLanding).
       settleLanding();
       stripClickSignal();
@@ -791,11 +792,10 @@ function Inbox() {
       const oldExperimental = settleOldExperimental();
       setRoute(oldExperimental ? { ...readRoute(), experimental: true } : readRoute());
     };
-    // Back and Forward (finding F1): focus where the page's key would put it (app/traverseFocus.ts).
     const onTraverse = () => {
       const from = routeRef.current;
       onHash();
-      placeFocusAfterTraverse(from);
+      placeFocusAfterTraverse(from, listRow);
     };
     stripClickSignal();
     settleReviewsAlias();
@@ -941,7 +941,7 @@ function Inbox() {
       if (taken === 'older') return held;
       listCursor.current = { session: next.serverSession, cursor: next.cursor };
       // Each machine's agents (agentsList.ts): their own store, so a read that moved only them never draws the list.
-      setInboxAgents(next.agents);
+      setInboxAgentsRead(next);
       // Nothing new (listSame.ts): the list held stays, and nothing is drawn again. A row's own state shows in place
       // as before (an own write's row put back by the read, the open thread's row).
       if (taken === 'same' && held) {
@@ -1078,7 +1078,7 @@ function Inbox() {
     [lookPoster, paneReads],
   );
   const refreshThread = paneReads.refreshThread;
-  const shownReads = useShownReads(paneReads, { latest: () => latestRef.current, filesSignals, split: windowPanes.allowed, open: () => routeRef.current.thread ?? null }, queryClient);
+  const shownReads = useShownReads(paneReads, { latest: () => latestRef.current, filesSignals, split: windowPanes.allowed || !!windowPanes.coordinator, open: () => routeRef.current.thread ?? null }, queryClient);
 
   /** A settings read arrived: the moment the Inbox named for the line, kept on this page's clock (`useLineLatch`). */
   const noteLineAgain = useCallback((reveal: SettingsModel['reveal']) => {
@@ -1556,8 +1556,8 @@ function Inbox() {
             cardsTimer = setTimeout(() => void refreshCards(), 60);
             return;
           }
-          // A thread's steps (approval "inbox-thread-steps"; a linked machine's come by `onSteps`): silent, only the open
-          // thread's checklist reads them again. It lives only in its thread (owner, 2026-11-09): no row or card shows it.
+          // As for linked steps via `onSteps`, only the open checklist and its coordinator row read again.
+          // Keep these events silent. They do not need a list refresh or an unread mark.
           if (event?.kind === 'steps') {
             stepsBus.emit(event.thread_id);
             return;
@@ -3223,8 +3223,8 @@ function Inbox() {
     handle: (event: KeyboardEvent) => {
       const now = routeRef.current;
       const body = listBody(rootRef.current);
-      if (!body) return;
       if (!now.thread) {
+        if (!body) return;
         // Threads only: J K pass over the groups' headers (listKeys.ts), as they step threads with one open.
         const next = listKeyTarget(body, keyTarget(event), dir > 0 ? 'j' : 'k');
         next?.focus({ preventScroll: true });
@@ -3233,12 +3233,12 @@ function Inbox() {
       }
       // The open thread's row may have left the list (E moved it to folded Quiet): step from the slot it had.
       const slot = openSlot.current?.thread === now.thread ? openSlot.current.order : [];
-      const step = listStep(body, now.thread, dir, slot); // By the list's whole order: a phone's draws the row first.
+      const step = body ? listStep(body, now.thread, dir, slot) : threadStep(listOrder.current, now.thread, dir, slot);
       if (!step) return say('This thread is not in the list on screen.');
       if ('end' in step) return say(step.end === 'last' ? 'Last thread' : 'First thread');
       const fromList = !!keyTarget(event)?.closest('.ib-main .ib-lbody');
       // Into another section: its name, as the eye sees the band.
-      const section = (id: string) => rowElement(body, id)?.closest('[role="group"]')?.getAttribute('aria-label') ?? null;
+      const section = (id: string) => (body && rowElement(body, id)?.closest('[role="group"]')?.getAttribute('aria-label')) ?? null;
       const into = section(step.to);
       const from = section(now.thread);
       if (into && from && into !== from) say(into);
@@ -3515,7 +3515,7 @@ function Inbox() {
    */
   const ownProjects = useMemo(() => projects.filter((p) => !p.machine || p.machine === selfMachineId()), [projects]);
   useCombinedHead(route, projects);
-  const { listHeading, recentEmpty, listSortShown, latestSections, mainSections, latestGroups, latestRows, pinsOn, pinRows, pinnedIds, listedOpenRow, openThreadRow, listShown, snoozeOn, projectsReadable, projectCounts, latestProjectActivity, filterProject, filterMachine, windowRows, threadAgentContext, filterAgent, projectNames, sidebarMachineCounts, filterList, listFilterPicks, setListFilter, listFilterScoped, filterShown, listFilterRows, listSections, listFilterEmpty, listHeld, listTitle, notice, filterTag, threadTagsHost, sidebarTags, listColours } = useListShown({
+  const { recentEmpty, listSortShown, latestSections, mainSections, latestGroups, latestRows, pinsOn, pinRows, pinnedIds, listedOpenRow, openThreadRow, listShown, snoozeOn, projectsReadable, projectCounts, latestProjectActivity, filterProject, filterMachine, windowRows, threadAgentContext, filterAgent, projectNames, sidebarMachineCounts, filterList, listFilterPicks, setListFilter, listFilterScoped, filterShown, listFilterRows, listSections, listFilterEmpty, listHeld, listTitle, notice, filterTag, threadTagsHost, sidebarTags, listColours } = useListShown({
     latest, projects, route, thread, threadRow, rowPatches, pinPatches, looking, shown, leaving, machines, hideAway, openedHere, heldOpen, heldRead, listSort, combining: bulk.combines.waiting,
     tags: {
       listTags,
@@ -4533,7 +4533,7 @@ function Inbox() {
     route.page === 'inbox'
       ? fileOpen
         ? 'file'
-        : route.thread && (threadReady || awayWait)
+        : route.thread && (threadReady || chatPage || awayWait)
           ? 'thread'
           : 'list'
       : route.page;
@@ -4668,7 +4668,7 @@ function Inbox() {
       const target = next ? rowElement(body, next) : ([...body.querySelectorAll<HTMLElement>('button.ib-band')].find((el) => el.getClientRects().length > 0) ?? null);
       target?.focus({ preventScroll: true });
     }
-    listOrder.current = body ? [...body.querySelectorAll('[data-thread-id]')].map((el) => el.getAttribute('data-thread-id')!) : [];
+    if (body) listOrder.current = [...body.querySelectorAll('[data-thread-id]')].map((el) => el.getAttribute('data-thread-id')!);
     const open = routeRef.current.thread;
     if (open && order.includes(open) && !listOrder.current.includes(open)) openSlot.current = { thread: open, order };
   }, [shown]);
@@ -4871,6 +4871,8 @@ function Inbox() {
   const prsBack = (from: Route): Route =>
     from.prsFrom === 'reviews' ? { page: 'reviews', project: from.project ?? null, view: from.view, thread: null } : from.prsFrom === 'sheet' ? prsHome(from) : { ...from, layer: null, scope: 'layer', prsFrom: 'stack' };
   let main: ReactNode;
+  const keepList = route.page === 'settings' || route.page === 'accounts';
+  let drawPanes = false, listPage = false;
   if (tourOn && !tourFixture) {
     main = <TourLoading />;
   } else if (tourOn && tourFixture && tourState.step < TOUR_STEPS) {
@@ -5183,7 +5185,7 @@ function Inbox() {
       />
     );
   } else if (route.page === 'accounts') {
-    main = <AccountsPage phone={phone} />;
+    main = <AccountsPage phone={phone} adding={settings?.experimental?.accounts?.on === true} />;
   } else if (route.page === 'drafts') {
     main = (
       <DraftsPage
@@ -5233,17 +5235,16 @@ function Inbox() {
     if (settings === null) firstRunDrawnBare.current = true;
     main = firstRunScreen({ tour: false });
   } else {
+    drawPanes = true;
+    listPage = !fileOpen && !fromCard && !route.reviews && !chatPage;
     main = (
       <>
-        {/* In full screen the list stays drawn, hidden (inbox.css `data-thread-full`): J/K and G I read its order, and
-            its scroll stays where it was. */}
+        {/* Full screen keeps the list for J/K, G I and its scroll position. */}
         {!fileOpen && !fromCard && route.reviews && pullsShown && reviewsList(route.reviews.project, route.reviews.view, route.thread)}
-        {!fileOpen && !fromCard && !route.reviews && (
-        <InboxList
-          columnId="ib-list"
+        {listPage && <InboxList columnId="ib-list"
           scope={route.project}
           // One project's list: its window name, the path beside it.
-          {...listHeading}
+          title={listTitle}
           titleMark={filterTag ? <TagIcon className="ib-ic" /> : undefined}
           titleNote={filterTag && listSections ? tagListSummary(listSections.flatMap((section) => section.threads)) : null}
           path={filterProject ? tildePath(filterProject.root, settings?.home) : null}
@@ -5350,30 +5351,15 @@ function Inbox() {
               </div>
             ) : null
           }
-        />
-        )}
+        />}
         {(panelView || quietOpen) && !route.thread && (quietOpen ? <QuietPane /> : (
           <div className="ib-pane ib-pempty" data-thread-panel-empty="">
             <EmptyThreadPanel onOpen={(thread_id) => openRow({ thread_id })} />
           </div>
         ))}
-        <ThreadPanes windowPanes={windowPanes} held={openHeld} host={{
-            route, routeRef, rowsPending: reviewRowsPending, paneReads, outbox, dismissOutbox,
-            phone, stack, full, fromCard, fileOpen, staleNotice, reconnectLine, notifyAgainIn: notifyAgain ? notifyAgainThread : null, notifications,
-            soundOn: sound.settings.enabled, settings, saveTour, go, leave, close, openCompose, pullReviewOf, reviewView, pullsShown, stepsBus,
-            boardEnabled, cards, backToCard, openThreadRow, rowOf: (id) => latestRows.get(id) ?? null, snoozeBack, refreshThread, refreshList, shown,
-            markRead, markUnread, acknowledge, markAction, archive, pinnedIds, pinsOn, machines, setPin, setPriority, snoozeOn, snooze, unsnooze,
-            setMachineUpdateOpen, threadAgentContext, replyFor, setReplyFor, draftSignals, filesSignals, ask, askReply, setAskReply,
-            patchQuestions, onPickSaves, afterWrite, rowPatches, decideInThread, decideQuestion, searchLanding, decideLanding, landed, canvasReply, setCanvasReply,
-            seenOnSight, trackLook, panesOnScreen, setOpenThreadCovered, listTitle, setThreadFull, leaveFull, showToast,
-            covered: !!route.guide || updateDialog !== null || soundDialog === 'open' || agentNoteOpen || feedbackOpen !== false || compose !== null,
-            fullSidebar: sidebarOpen && !sidebarHeld, inboxLink, holdSidebarIfTight, backFromFile,
-          }}
-        />
       </>
     );
   }
-  // Shift+R: the refresh of the page on screen (keyboard/appKeys.ts `refreshKind` decides which).
   const refreshOpen = route.page === 'inbox' ? (windowPanes.allowed ? paneThread(panes, panes.active) : route.thread) : null;
   refreshRef.current = refreshAction(
     refreshKind({
@@ -5571,8 +5557,22 @@ function Inbox() {
           )
         }
       >
-        <main className="ib-main">
-          {main}
+        <main className="ib-main" data-list-away={keepList ? '' : undefined}>
+          {!listPage && main}
+          {(listPage || keepList) && <ListReturn list={listPage ? main : null} />}
+          {(drawPanes || windowPanes.coordinator) && <ThreadPanes windowPanes={windowPanes} held={openHeld} host={{
+            route, routeRef, chatPage, rowsPending: reviewRowsPending, paneReads, outbox, dismissOutbox,
+            phone, stack, full, fromCard, fileOpen, staleNotice, reconnectLine, notifyAgainIn: notifyAgain ? notifyAgainThread : null, notifications,
+            soundOn: sound.settings.enabled, settings, saveTour, go, leave, close, openCompose, pullReviewOf, reviewView, pullsShown, stepsBus,
+            boardEnabled, cards, backToCard, openThreadRow, rowOf: (id) => latestRows.get(id) ?? null, snoozeBack, refreshThread, refreshList, shown,
+            markRead, markUnread, acknowledge, markAction, archive, pinnedIds, pinsOn, machines, setPin, setPriority, snoozeOn, snooze, unsnooze,
+            setMachineUpdateOpen, threadAgentContext, replyFor, setReplyFor, draftSignals, filesSignals, ask, askReply, setAskReply,
+            patchQuestions, onPickSaves, afterWrite, rowPatches, decideInThread, decideQuestion, searchLanding, decideLanding, landed, canvasReply, setCanvasReply,
+            seenOnSight, trackLook, panesOnScreen, setOpenThreadCovered, listTitle, setThreadFull, leaveFull, showToast,
+            covered: !!route.guide || updateDialog !== null || soundDialog === 'open' || agentNoteOpen || feedbackOpen !== false || compose !== null,
+            fullSidebar: sidebarOpen && !sidebarHeld, inboxLink, holdSidebarIfTight, backFromFile,
+          }}
+        />}
         </main>
       </SidebarShell>
       {mapOpen && (

@@ -6,7 +6,8 @@
  * What regresses if this fails: a card with Goal, Stakes, Holds up, Assumes, several Shows and Details stops drawing
  * the context right under the question and then its groups (what rides on it, the choices, "Based on"); the Details
  * fold stops opening; picking another choice moves Why away from the recommended one; the labels stop sharing one
- * column on desktop or phone; a plain question gains any of the new parts.
+ * column on desktop or phone; a plain question gains any of the new parts. A fold's chevron (FoldChev) shows at rest,
+ * or away from its words, or never for a keyboard on a touch screen.
  *
  * Build the binary first (see inbox.spec.ts), then `bun run test:e2e:inbox`.
  */
@@ -53,6 +54,9 @@ const FULL = [
 ].join('\n');
 
 const PLAIN = [':::question', 'Which port should the dev server use?', '', 'The old one clashes with the proxy.', '', '- [ ] 5173', '- [ ] 8080', '', 'Recommended: 5173', ':::'].join('\n');
+
+/** A short Details label beside Trade-offs, in a wide card. */
+const FOLDS = [':::question', 'Where should a losing edit go?', '', 'Two devices edited the same note.', '', 'Details: Costs', '- `local`: free', '', '- [ ] Nowhere', '    Pros: simple', '    Cons: silent loss', '- [ ] Local only', '    Pros: works offline', '    Cons: other devices never see it', '', 'Recommended: Local only', ':::'].join('\n');
 
 const NEW_PARTS = '[data-question-group], [data-question-group-caption], [data-question-badge], [data-question-row], [data-question-reasoning], [data-question-details-toggle], [data-question-looks]';
 
@@ -233,6 +237,108 @@ test('flat labels beside their text on desktop and phone; no "Based on" without 
     await world.page.setViewportSize({ width: 1440, height: 900 });
   }
   expect(world.errors).toEqual([]);
+});
+
+test('Stakes alone leaves no empty space for a longer label on desktop or phone', async () => {
+  const card = await open('Local setup', PLAIN.replace('use?\n', 'use?\nStakes: every developer’s local setup\n'));
+  const row = card.locator('[data-question-row="stakes"]');
+  try {
+    for (const width of [1440, 414]) {
+      await world.page.setViewportSize({ width, height: 900 });
+      await expect(row).toBeVisible();
+      // Measure the end of the word. The badge itself stretches to fill the label column.
+      const gap = await row.evaluate((el) => {
+        const label = el.querySelector('[data-question-badge]')!.lastElementChild!;
+        const words = el.querySelector('[data-question-part]')!.getClientRects()[0]!;
+        return (words.left - label.getBoundingClientRect().right) / parseFloat(getComputedStyle(label).fontSize);
+      });
+      expect(gap).toBeGreaterThan(0);
+      expect(gap).toBeLessThan(1);
+    }
+  } finally {
+    await world.page.setViewportSize({ width: 1440, height: 900 });
+  }
+});
+
+test("a fold's chevron sits right after its words, and shows only while pointed at or on a keyboard's focus", async () => {
+  const { page } = world;
+  const card = await open('Losing edits', FOLDS);
+  const folds = [card.locator('button[data-question-details-toggle]'), card.locator('button[data-question-tradeoffs-toggle]')];
+  for (const fold of folds) {
+    const chev = fold.locator('.ib-fold-chev');
+    await page.mouse.move(1, 1);
+    await expect(chev).toBeHidden();
+    await fold.hover();
+    await expect(chev).toBeVisible();
+    // Right after the last word, never left of it nor at the card's far edge.
+    const gap = await fold.evaluate((el) => {
+      const words = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let right = 0;
+      while (words.nextNode()) {
+        if (!words.currentNode.textContent?.trim() || words.currentNode.parentElement?.closest('.sr-only')) continue;
+        const range = document.createRange();
+        range.selectNodeContents(words.currentNode);
+        right = range.getBoundingClientRect().right;
+      }
+      return el.querySelector('.ib-fold-chev')!.getBoundingClientRect().left - right;
+    });
+    expect(gap).toBeGreaterThanOrEqual(-1);
+    expect(gap).toBeLessThanOrEqual(10);
+    await page.mouse.move(1, 1);
+    await expect(chev).toBeHidden();
+  }
+  await folds[0]!.focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  await expect(folds[0]!).toBeFocused();
+  await expect(folds[0]!.locator('.ib-fold-chev')).toBeVisible();
+  expect(world.errors).toEqual([]);
+});
+
+test('a touch screen: a closed fold shows no chevron, an open one does, and a keyboard shows it on a closed one', async () => {
+  const context = await world.context.browser()!.newContext({ viewport: { width: 820, height: 1180 }, hasTouch: true, isMobile: true });
+  try {
+    const page = await context.newPage();
+    const sent = await world.claude.send({ project_path: world.project, subject: 'Losing edits, by touch', body: FOLDS }, { wakes: true });
+    await page.goto(`${world.url}#thread=${sent.thread_id as string}`);
+    const fold = page.locator('section.ib-pane button[data-question-tradeoffs-toggle]');
+    const chev = fold.locator('.ib-fold-chev');
+    await expect(fold).toBeVisible();
+    expect(await page.evaluate(() => matchMedia('(hover: none)').matches)).toBe(true);
+    await expect(chev).toBeHidden();
+    await fold.tap();
+    await expect(chev).toBeVisible();
+    await fold.tap();
+    await expect(fold).toHaveAttribute('aria-expanded', 'false');
+
+    // A folded review thread, on a line and on a file, keeps no room for the chevron until a keyboard is on it: its own
+    // styles (pulls/pullThread.css) on its own classes (pulls/LineThreads.tsx), since this Inbox has no pull request.
+    await page.addStyleTag({ path: join(repo, 'packages/inbox/pulls/pullThread.css') });
+    await page.evaluate(() => {
+      const box = document.createElement('div');
+      box.style.cssText = 'position:fixed;top:0;left:0;z-index:9999';
+      for (const kind of ['ib-lt ib-lt-fold', 'ib-lt ib-lt-fold ib-ft']) {
+        const button = document.createElement('button');
+        button.className = kind;
+        button.dataset.foldRow = '';
+        button.dataset.probe = '';
+        button.innerHTML = 'Alice Moreno<span class="ib-fold-chev"><svg class="ib-ic" viewBox="0 0 24 24"></svg></span>';
+        box.append(button);
+      }
+      document.querySelector('.pn-inbox')!.prepend(box);
+    });
+    const threads = page.locator('[data-probe]');
+    for (const i of [0, 1]) await expect(threads.nth(i).locator('.ib-fold-chev')).toBeHidden();
+    await threads.nth(0).focus();
+    await page.keyboard.press('Tab');
+    await expect(threads.nth(1)).toBeFocused();
+    await expect(threads.nth(1).locator('.ib-fold-chev')).toBeVisible();
+    await page.keyboard.press('Shift+Tab');
+    await expect(threads.nth(0).locator('.ib-fold-chev')).toBeVisible();
+    await expect(threads.nth(1).locator('.ib-fold-chev')).toBeHidden();
+  } finally {
+    await context.close();
+  }
 });
 
 test('a plain question draws none of the new parts', async () => {

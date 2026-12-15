@@ -275,6 +275,8 @@ export interface InboxCloudWakeInput {
   open: { questions: number; actions: number };
   /** Set on the first prompt of a session the Inbox starts: the reference its first call sends back. */
   started?: string;
+  /** The person's rules after their lead, on every wake (server inbox-rules-told.ts): before the messages. */
+  rules?: string;
 }
 
 export function inboxCloudWakeText(input: InboxCloudWakeInput): string {
@@ -305,6 +307,8 @@ export function inboxCloudWakeText(input: InboxCloudWakeInput): string {
   ].filter(Boolean);
   lines.push(`Still open in the thread: ${open.length > 0 ? open.join(", ") : "nothing"}.`);
   if (input.started) lines.push(`The Inbox started you for this thread. On your first call only, put --started ${input.started} before the action: plannotator inbox call --started ${input.started} <action> '<json>'`);
+  // The person's rules, on every wake (a cloud run starts fresh): ahead of the messages, so a cut never reaches them.
+  if (input.rules) lines.push("", input.rules);
   lines.push("");
   const whose = coordinator ? "The coordinator's" : relayed ? "The assistant's" : persons ? "Their" : "The";
   lines.push(input.items.length === 1 ? `${whose} message:` : `${whose} ${input.items.length} messages, oldest first:`);

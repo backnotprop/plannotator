@@ -1,7 +1,8 @@
 /**
  * The `coordinator` experimental switch's record (docs/agent-guides/inbox-coordinator.md), this computer only:
  *
- *   inbox/coordinators.json   { v: 1, coordinators: InboxCoordinator[] }
+ *   inbox/coordinators.json             { v: 1, coordinators: InboxCoordinator[] }
+ *   inbox/coordinator-ask-details.json  { v: 1, details: { <coordinator id>: { <ask key>: { text, at } } } }
  *
  * Not a store record kind: nothing of it streams to a linked computer. Read once, lazily; nothing is written until a
  * coordinator is made, so a switch that stays off leaves no file. Written whole to a temp file, then renamed, 0600. A
@@ -10,6 +11,9 @@
  * a refusal throws an `InboxError` with the rule's code. Every text is cleaned and capped as
  * packages/shared/inbox/coordinator-fields.ts says, on write and again on read; fields this build does not know are
  * kept as they are on every write.
+ *
+ * The asks' details are a file of their own: they may be long, the record is copied on every read and written on every
+ * look of the watch, and neither should carry them. An ask says only when its details last changed (`details_at`).
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -22,6 +26,7 @@ import type {
   CoordinatorWoke,
   InboxCoordinator,
   InboxCoordinatorAsk,
+  InboxCoordinatorAskDetails,
   InboxCoordinatorActivity,
   InboxCoordinatorOpened,
   InboxCoordinatorOpenedWhat,
@@ -32,17 +37,21 @@ import type {
 } from "@plannotator/shared/inbox/coordinator-types";
 import { addRefusal, isLiveEntry, makeRefusal, type CoordinatorRefusal } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, COORDINATOR_ACTIVITY_KINDS, COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, passOf, settingsOf } from "@plannotator/shared/inbox/coordinator-fields";
-import { coordinatorAsksOf } from "@plannotator/shared/inbox/coordinator-asks";
+import { askDetailsText, coordinatorAsksOf } from "@plannotator/shared/inbox/coordinator-asks";
+import { isCoordinatorTot, type CoordinatorTot } from "@plannotator/shared/inbox/coordinator-tot";
 import { boundedCleared, clearedOf, clearedStillIn, withCleared } from "@plannotator/shared/inbox/coordinator-cleared";
 import { coordinatorToldStarted } from "@plannotator/shared/inbox/coordinator-watch";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 
 export const INBOX_COORDINATORS_FILE = "coordinators.json";
+export const INBOX_ASK_DETAILS_FILE = "coordinator-ask-details.json";
 
 export interface InboxCoordinatorStore {
   /** Every coordinator, ended ones too, oldest first. */
   list(): InboxCoordinator[];
+  /** A switch checks the chats after every record. It needs none of their worker history. */
+  switchChats(): (Pick<InboxCoordinator, "id" | "thread_id" | "created_at" | "ended_at"> & { switchedId?: string })[];
   workerSessions(store: Pick<InboxStore, "message" | "threadOwner">): ReadonlySet<string>;
   get(id: string): InboxCoordinator | null;
   /** A new coordinator for chat `thread_id`. Refused: `already_coordinator`, `thread_held`. */
@@ -51,7 +60,7 @@ export interface InboxCoordinatorStore {
   add(id: string, input: { thread_id: string; how: InboxCoordinatorThread["how"]; from_message_id: string | null }, now?: Date): InboxCoordinatorThread;
   /** Coordinator `id` lets go of `thread_id`, or marks it done; null when it did not hold it live. */
   release(id: string, threadId: string, now?: Date): InboxCoordinatorThread | null;
-  done(id: string, threadId: string, now?: Date): InboxCoordinatorThread | null;
+  done(id: string, threadId: string, now?: Date, activityText?: string): InboxCoordinatorThread | null;
   /** Ends it, letting go of every thread it still held. Ending an ended one changes nothing. Null: no such coordinator. */
   end(id: string, now?: Date): InboxCoordinator | null;
   /** Called after every change; answers the unsubscribe. */
@@ -60,8 +69,14 @@ export interface InboxCoordinatorStore {
   // The person's parts (the window's routes). Refused for an ended coordinator (`coordinator_ended`).
   /** The person's instructions; null or blank clears them. The text is cleaned; past `COORDINATOR_CAPS.instructions` it is refused (`validation_error`). */
   setInstructions(id: string, text: string | null, now?: Date): InboxCoordinator;
+  /** The person's name for it (Rename coordinator…). Checked by the caller; never an agent's. */
+  setName(id: string, name: string): InboxCoordinator;
+  /** The live coordinator whose chat is this thread: its id and own name. Nothing is copied, so every thread write may ask. */
+  chat(threadId: string): { id: string; name: string | null } | null;
   /** Changes the named settings (checked by the caller: `settingsPatchOf`); answers them whole. */
   setSettings(id: string, patch: Partial<InboxCoordinatorSettings>): InboxCoordinator;
+  /** The Tot the person picked for its face; null goes back to the automatic one. Checked by the caller (`isCoordinatorTot`). */
+  setTot(id: string, tot: CoordinatorTot | null): InboxCoordinator;
   /** Summary lines the person cleared (each cleaned; one already cleared is cleared again, now). Bounded as coordinator-cleared.ts says. */
   clearLines(id: string, lines: readonly string[], now?: Date): InboxCoordinator;
 
@@ -69,8 +84,12 @@ export interface InboxCoordinatorStore {
   /** A held thread's status line; null clears it. Null answer: it does not hold the thread (live or done). Cut at its cap. */
   setQuiet(id: string, threadId: string, quiet: boolean, now?: Date): InboxCoordinatorThread | null;
   setStatusLine(id: string, threadId: string, text: string | null, now?: Date): InboxCoordinatorThread | null;
-  /** Record a request or update its state and short name, preserving its position and source. */
-  setAsk(id: string, ask: InboxCoordinatorAsk): InboxCoordinatorAsk;
+  /** Record a request or update its state and short name, preserving its position and source. `details`: replaces them; null or blank clears them; absent, they stay. */
+  setAsk(id: string, ask: InboxCoordinatorAsk, details?: string | null, now?: Date): InboxCoordinatorAsk;
+  /** The details of these asks, whole, by key; one with none is left out. */
+  askDetails(id: string, keys: readonly string[]): Record<string, InboxCoordinatorAskDetails>;
+  /** `ask <key> --remove`: takes the ask off its list; the one removed, or null when it has no ask by that key. */
+  removeAsk(id: string, key: string): InboxCoordinatorAsk | null;
   /** The summary; null clears it. Cut at its caps. */
   setSummary(id: string, text: string | null, now?: Date): InboxCoordinator;
   /** An item already passed up keeps its first words and time. Null: it does not hold the thread. */
@@ -96,7 +115,7 @@ export interface InboxCoordinatorStore {
   /** When the watch first saw each of these threads' current stop, finish or failure (`told.ended`), its `told` left as it is. Nothing for a thread never told. */
   setEnded(id: string, ended: readonly { thread_id: string; ended: { key: string; at: string } }[]): void;
   /** When the watch woke it (`wake_at`), when its last digest went (`digest_at`), its last wake of an ended session (`woke`, null: none), from when agents' words are reports to tell (`reports_from`). Nothing for an ended coordinator. */
-  setWatched(id: string, watched: { wake_at?: string; digest_at?: string; reports_from?: string; woke?: CoordinatorWoke | null; streak?: CoordinatorWakeStreak | null }): void;
+  setWatched(id: string, watched: { wake_at?: string; digest_at?: string; reports_from?: string; asks_to?: string; woke?: CoordinatorWoke | null; streak?: CoordinatorWakeStreak | null }): void;
   /** Its chat went to another agent (inbox-coordinator-switch.ts): the note that moved it and a line of activity; what was the former agent's (its wakes of an ended session, a pass under way) goes. */
   setSwitched(id: string, switched: { message_id: string; text: string }, now?: Date): void;
   /** The folders its ticked projects open by. Nothing for an ended coordinator. */
@@ -258,10 +277,10 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
   const c = value as Partial<InboxCoordinator> | null;
   if (!c || typeof c !== "object" || !isText(c.id) || !isText(c.thread_id) || !isText(c.created_at) || !Array.isArray(c.managed)) return null;
   if (!isOptionalText(c.name) || !isOptionalText(c.ended_at)) return null;
-  const { ended_at, asks: rawAsks, summary: rawSummary, cleared: rawCleared, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, opened: rawOpened, pass: rawPass, reminders: rawReminders, watched: rawWatched, folders: rawFolders, ...rest } = c;
+  const { ended_at, asks: rawAsks, summary: rawSummary, cleared: rawCleared, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, opened: rawOpened, pass: rawPass, reminders: rawReminders, watched: rawWatched, folders: rawFolders, tot: rawTot, ...rest } = c;
   const woke = rawWatched && typeof rawWatched === "object" ? wokeOf(rawWatched.woke) : null;
   const streak = rawWatched && typeof rawWatched === "object" ? streakOf(rawWatched.streak) : null;
-  const watched = rawWatched && typeof rawWatched === "object" ? { ...(isText(rawWatched.wake_at) ? { wake_at: rawWatched.wake_at } : {}), ...(isText(rawWatched.digest_at) ? { digest_at: rawWatched.digest_at } : {}), ...(isText(rawWatched.reports_from) ? { reports_from: rawWatched.reports_from } : {}), ...(woke ? { woke } : {}), ...(streak ? { streak } : {}) } : {};
+  const watched = rawWatched && typeof rawWatched === "object" ? { ...(isText(rawWatched.wake_at) ? { wake_at: rawWatched.wake_at } : {}), ...(isText(rawWatched.digest_at) ? { digest_at: rawWatched.digest_at } : {}), ...(isText(rawWatched.reports_from) ? { reports_from: rawWatched.reports_from } : {}), ...(isText(rawWatched.asks_to) ? { asks_to: rawWatched.asks_to } : {}), ...(woke ? { woke } : {}), ...(streak ? { streak } : {}) } : {};
   const reminders =Array.isArray(rawReminders) ? rawReminders.map(reminderOf).filter((r): r is InboxCoordinatorReminder => r !== null) : [];
   const pass = passOf(rawPass);
   const asks = coordinatorAsksOf(rawAsks);
@@ -279,6 +298,8 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
     id: c.id,
     thread_id: c.thread_id,
     name: c.name ?? null,
+    // A crew member this build does not know (a newer one's) reads as no pick: the automatic Tot.
+    ...(isCoordinatorTot(rawTot) ? { tot: rawTot } : {}),
     managed: managed.filter((m, i) => !m.done_at || latest.get(m.thread_id) === i),
     created_at: c.created_at,
     ...(ended_at ? { ended_at } : {}),
@@ -302,41 +323,96 @@ const refused = (refusal: CoordinatorRefusal): never => {
   throw new InboxError(code, message, details);
 };
 
+/** Each coordinator's asks' details by key, from the file; what is not one is passed over. */
+function detailsOf(value: unknown): Map<string, Map<string, InboxCoordinatorAskDetails>> {
+  const out = new Map<string, Map<string, InboxCoordinatorAskDetails>>();
+  for (const [id, asks] of Object.entries(value as Record<string, unknown>)) {
+    if (!asks || typeof asks !== "object") continue;
+    const kept = new Map<string, InboxCoordinatorAskDetails>();
+    for (const [key, entry] of Object.entries(asks)) {
+      const details = stampedOf(entry, askDetailsText);
+      if (details) kept.set(key, details);
+    }
+    if (kept.size) out.set(id, kept);
+  }
+  return out;
+}
+
 export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore {
   const dir = inboxDir(dataDir);
   const file = join(dir, INBOX_COORDINATORS_FILE);
+  const detailsFile = join(dir, INBOX_ASK_DETAILS_FILE);
   let held: InboxCoordinator[] | null = null;
+  let heldDetails: ReturnType<typeof detailsOf> | null = null;
   const listeners = new Set<() => void>();
 
-  const load = (): InboxCoordinator[] => {
-    if (held) return held;
-    held = [];
-    if (!existsSync(file)) return held;
+  /** What `path` holds as `of` reads it; `none` when there is no file, or one that cannot be read (moved aside). */
+  const readFile = <T>(path: string, of: (parsed: { v?: unknown; coordinators?: unknown; details?: unknown }) => T, none: T): T => {
+    if (!existsSync(path)) return none;
     try {
-      const parsed = JSON.parse(readFileSync(file, "utf8")) as { v?: unknown; coordinators?: unknown };
-      if (parsed?.v !== 1 || !Array.isArray(parsed.coordinators)) throw new Error("not a coordinators file");
-      held = parsed.coordinators.map(coordinatorOf).filter((c): c is InboxCoordinator => c !== null);
+      const parsed = JSON.parse(readFileSync(path, "utf8"));
+      if (parsed?.v !== 1) throw new Error("not this build's file");
+      return of(parsed);
     } catch {
       try {
-        renameSync(file, `${file}.unreadable-${Date.now()}`);
+        renameSync(path, `${path}.unreadable-${Date.now()}`);
       } catch {
         // Left where it is; the next write replaces it only by a rename of a whole file.
       }
-      held = [];
+      return none;
     }
-    return held;
   };
-
-  const save = () => {
+  const writeFile = (path: string, value: unknown) => {
     try {
       mkdirSync(dir, { recursive: true });
-      const temp = `${file}.${process.pid}.${ulid()}.tmp`;
-      writeFileSync(temp, `${JSON.stringify({ v: 1, coordinators: load() })}\n`, { mode: 0o600 });
+      const temp = `${path}.${process.pid}.${ulid()}.tmp`;
+      writeFileSync(temp, `${JSON.stringify(value)}\n`, { mode: 0o600 });
       chmodSync(temp, 0o600);
-      renameSync(temp, file);
+      renameSync(temp, path);
     } catch {
       // A read-only folder: the change stays in memory.
     }
+  };
+
+  const load = (): InboxCoordinator[] =>
+    (held ??= readFile(
+      file,
+      (parsed) => {
+        if (!Array.isArray(parsed.coordinators)) throw new Error("not a coordinators file");
+        return parsed.coordinators.map(coordinatorOf).filter((c): c is InboxCoordinator => c !== null);
+      },
+      [],
+    ));
+  const loadDetails = () =>
+    (heldDetails ??= readFile(
+      detailsFile,
+      (parsed) => {
+        if (!parsed.details || typeof parsed.details !== "object") throw new Error("not a details file");
+        return detailsOf(parsed.details);
+      },
+      new Map(),
+    ));
+
+  /** Keeps `text` as the ask's details (null: none); whether that changed anything. Told to no one: the caller does. */
+  const keepDetails = (id: string, key: string, text: string | null, now: Date): boolean => {
+    const all = loadDetails();
+    const was = all.get(id)?.get(key);
+    if ((was?.text ?? null) === text) return false;
+    const mine = all.get(id) ?? new Map<string, InboxCoordinatorAskDetails>();
+    // A window keeps the text it read by this time: a change always moves it, a clock set back included.
+    if (text) mine.set(key, { text, at: new Date(Math.max(now.getTime(), was ? Date.parse(was.at) + 1 || 0 : 0)).toISOString() });
+    else mine.delete(key);
+    if (mine.size) all.set(id, mine);
+    else all.delete(id);
+    writeFile(detailsFile, { v: 1, details: Object.fromEntries([...all].map(([c, asks]) => [c, Object.fromEntries(asks)])) });
+    return true;
+  };
+
+  const save = () => {
+    writeFile(file, { v: 1, coordinators: load() });
+    tell();
+  };
+  const tell = () => {
     for (const listener of listeners) {
       try {
         listener();
@@ -346,7 +422,15 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
     }
   };
 
-  const copy = (c: InboxCoordinator): InboxCoordinator => structuredClone(c);
+  /** An ask as every read gives it: whether it has details, never their text. */
+  const askOf = (id: string, ask: InboxCoordinatorAsk): InboxCoordinatorAsk => {
+    const at = loadDetails().get(id)?.get(ask.key)?.at;
+    return { ...ask, ...(ask.threads ? { threads: [...ask.threads] } : {}), ...(at ? { details_at: at } : {}) };
+  };
+  const copy = (c: InboxCoordinator): InboxCoordinator => {
+    const { asks, ...rest } = c;
+    return { ...structuredClone(rest), ...(asks ? { asks: asks.map((ask) => askOf(c.id, ask)) } : {}) };
+  };
   const find = (id: string) => load().find((c) => c.id === id) ?? null;
   /** Coordinator `id`, not ended: else the rule's refusal. */
   const live = (id: string): InboxCoordinator => {
@@ -359,17 +443,29 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
   const heldEntry = (c: InboxCoordinator, threadId: string): InboxCoordinatorThread | null =>
     c.managed.filter((m) => m.thread_id === threadId && !m.released_at).at(-1) ?? null;
 
-  const letGo = (id: string, threadId: string, field: "done_at" | "released_at", now: Date): InboxCoordinatorThread | null => {
-    const coordinator = find(id);
+  const appendActivity = (c: InboxCoordinator, input: Parameters<InboxCoordinatorStore["log"]>[1], at: string) => {
+    const text = cleanLine(input.text, COORDINATOR_CAPS.activity_text);
+    if (!COORDINATOR_ACTIVITY_KINDS.includes(input.kind) || !text) throw new InboxError("validation_error", "activity: a kind and some text.", { field: "activity" });
+    const line: InboxCoordinatorActivity = { kind: input.kind, thread_id: isText(input.thread_id) ? input.thread_id : null, text, at };
+    c.activity = [...(c.activity ?? []), line].slice(-COORDINATOR_CAPS.activity);
+    return line;
+  };
+
+  const letGo = (id: string, threadId: string, field: "done_at" | "released_at", now: Date, activityText?: string): InboxCoordinatorThread | null => {
+    const coordinator = activityText === undefined ? find(id) : live(id);
     const entry = coordinator?.managed.find((m) => m.thread_id === threadId && isLiveEntry(m));
     if (!coordinator || !entry) return null;
-    entry[field] = now.toISOString();
+    const at = now.toISOString();
+    // Validate the command's activity before changing the worker. Listeners see both together.
+    if (activityText !== undefined) appendActivity(coordinator, { kind: "done", thread_id: threadId, text: activityText }, at);
+    entry[field] = at;
     save();
     return { ...entry };
   };
 
   return {
     list: () => load().map(copy),
+    switchChats: () => load().map(({ id, thread_id, created_at, ended_at, switched }) => ({ id, thread_id, created_at, ended_at, switchedId: switched?.message_id })),
     workerSessions(store) {
       const workers = new Set<string>();
       const chats = load();
@@ -416,7 +512,7 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       return { ...entry };
     },
     release: (id, threadId, now = new Date()) => letGo(id, threadId, "released_at", now),
-    done: (id, threadId, now = new Date()) => letGo(id, threadId, "done_at", now),
+    done: (id, threadId, now = new Date(), activityText) => letGo(id, threadId, "done_at", now, activityText),
     end(id, now = new Date()) {
       const coordinator = find(id);
       if (!coordinator) return null;
@@ -430,6 +526,16 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    chat(threadId) {
+      const c = load().find((one) => !one.ended_at && one.thread_id === threadId);
+      return c ? { id: c.id, name: c.name } : null;
+    },
+    setName(id, name) {
+      const c = live(id);
+      c.name = name;
+      save();
+      return copy(c);
     },
     setInstructions(id, text, now = new Date()) {
       const c = live(id);
@@ -445,6 +551,13 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
     setSettings(id, patch) {
       const c = live(id);
       c.settings = { ...coordinatorSettings(c), ...patch };
+      save();
+      return copy(c);
+    },
+    setTot(id, tot) {
+      const c = live(id);
+      if (tot) c.tot = tot;
+      else delete c.tot;
       save();
       return copy(c);
     },
@@ -475,18 +588,46 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       save();
       return structuredClone(entry);
     },
-    setAsk(id, ask) {
+    setAsk(id, { details_at: _read, ...ask }, details, now = new Date()) {
       const c = live(id);
       const asks = c.asks ??= [];
       const current = asks.find((item) => item.key === ask.key);
       if (current) {
         if (current.message_id !== ask.message_id) throw new InboxError("validation_error", "This key already points to another message. Use a different key.");
-        if (current.name === ask.name && current.state === ask.state) return { ...current };
+        const threads = ask.threads ?? current.threads ?? [];
+        const told = details !== undefined && keepDetails(id, ask.key, askDetailsText(details), now);
+        if (current.name === ask.name && current.state === ask.state && threads.join() === (current.threads ?? []).join()) {
+          if (told) tell();
+          return askOf(id, current);
+        }
         current.name = ask.name;
         current.state = ask.state;
-      } else asks.push({ ...ask });
+        if (threads.length) current.threads = [...threads];
+        else delete current.threads;
+        save();
+        return askOf(id, current);
+      }
+      const { threads, ...rest } = ask;
+      const added = { ...rest, ...(threads?.length ? { threads: [...threads] } : {}) };
+      asks.push(added);
+      // None given: what an ask once removed under this key left behind is not this one's.
+      keepDetails(id, ask.key, askDetailsText(details), now);
       save();
-      return { ...ask };
+      return askOf(id, added);
+    },
+    askDetails(id, keys) {
+      const mine = loadDetails().get(id);
+      return Object.fromEntries(keys.flatMap((key) => (mine?.has(key) ? [[key, { ...mine.get(key)! }]] : [])));
+    },
+    removeAsk(id, key) {
+      const c = live(id);
+      const at = c.asks?.findIndex((item) => item.key === key) ?? -1;
+      if (at < 0) return null;
+      const [removed] = c.asks!.splice(at, 1);
+      if (!c.asks!.length) delete c.asks;
+      keepDetails(id, key, null, new Date());
+      save();
+      return { ...removed! };
     },
     setSummary(id, text, now = new Date()) {
       const c = live(id);
@@ -536,10 +677,7 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
     },
     log(id, input, now = new Date()) {
       const c = live(id);
-      const text = cleanLine(input.text, COORDINATOR_CAPS.activity_text);
-      if (!COORDINATOR_ACTIVITY_KINDS.includes(input.kind) || !text) throw new InboxError("validation_error", "activity: a kind and some text.", { field: "activity" });
-      const line: InboxCoordinatorActivity = { kind: input.kind, thread_id: isText(input.thread_id) ? input.thread_id : null, text, at: now.toISOString() };
-      c.activity = [...(c.activity ?? []), line].slice(-COORDINATOR_CAPS.activity);
+      const line = appendActivity(c, input, now.toISOString());
       save();
       return { ...line };
     },

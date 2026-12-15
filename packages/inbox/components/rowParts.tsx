@@ -8,6 +8,7 @@ import { HueDot, LetterMark, ListRowMarks, showsThreads, useGivenRowMarks, useRo
 import { RowHoverActs, type RowPrimary } from './RowHoverActs';
 import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-types';
 import { inboxSnoozeWhen } from '@plannotator/core/inbox-snooze';
+import { inboxWaitingWords } from '@plannotator/core/inbox-waiting';
 import { INBOX_ASSISTANT_WAITING_HOST, inboxHostName, inboxRowBackFromDone } from '@plannotator/core/inbox-types';
 import { fullTime, shortTime, whenTime } from '../format';
 import { rowRecipientName, rowWho } from '../scriptAuthor';
@@ -19,6 +20,7 @@ import { RowSlotNames, useListSessionLabels } from './RowSlot';
 import { labelOf, type SessionLabels } from '../sessionLabels';
 import { ListRexMarksScope } from '../agents/rexMark';
 import { ListAgentFacesScope } from '../agents/listFaces';
+import { ListPlacesScope } from '../agents/placeMark';
 import { ListOhMyPiScope } from '../agents/ohMyPiMark';
 import { AuthorMark, Icon } from '../icons';
 import { canMarkUnread, offersRowMarkRead } from '../markRead';
@@ -121,7 +123,7 @@ export function ListRows({ timeBy, children }: { timeBy?: ((row: InboxListRow) =
             <ListRowMarks>
               <ListRexMarksScope>
                 <ListAgentFacesScope>
-                  <ListOhMyPiScope>{children}</ListOhMyPiScope>
+                  <ListOhMyPiScope><ListPlacesScope>{children}</ListPlacesScope></ListOhMyPiScope>
                 </ListAgentFacesScope>
               </ListRexMarksScope>
             </ListRowMarks>
@@ -273,6 +275,12 @@ export function countWords(row: InboxListRow, now: number, tickAlone = false, la
   if (row.answered_not_sent) return { short: 'Answered', long: 'Answered, not sent', full: 'Answered, not sent' };
   // An agent the person started from New message (launch): one muted word while it starts or works.
   if (row.run) return same(row.run === 'starting' ? 'Starting' : row.run === 'cloning' ? 'Cloning' : 'Working');
+  // At rest, but background work it started still runs (the agent's own record, inbox-waiting-jobs.ts): what, how long.
+  if (row.waiting_on) {
+    const words = inboxWaitingWords(row.waiting_on, now);
+    // A narrow row has no tooltip on a phone: it names the job too, cut, with the time kept.
+    return { short: <span className="ib-waiton"><span>{words.what}</span>{words.time && <span>{words.time}</span>}</span>, long: words.long, full: words.long };
+  }
   if (row.combining) return { short: <span className="ib-combining">Combining…</span>, long: <span className="ib-combining">Combining…</span>, full: 'Combining…' };
   // A message only its tagged agents get (Add an agent): whom it went to, not the thread's first agent. A session with
   // a name of its own (the list's labels, as the row's agent tiles read them) by that name where the thread names its
@@ -299,9 +307,16 @@ type CountWordsProps = { row: InboxListRow; tip?: boolean; wide?: boolean; statu
 export function CountWords(props: CountWordsProps) {
   const archivedGroup = useContext(InArchivedGroup);
   const labels = useListSessionLabels();
-  // Only a reply waiting on a busy agent counts minutes: the other rows (nearly all of the ~2,200 a large Inbox
-  // mounts) keep no clock. `countWords` reads the time for that wait alone.
-  return rowWait(props.row.delivery) !== null ? <TimedCountWords {...props} archivedGroup={archivedGroup} labels={labels} /> : drawCountWords(props, archivedGroup, 0, labels);
+  // Only a reply waiting on a busy agent and an agent waiting on its own background work count minutes: the other rows (nearly all of the ~2,200 a large Inbox
+  // mounts) keep no clock. `countWords` reads the time for those two alone.
+  if (rowWait(props.row.delivery) !== null) return <TimedCountWords {...props} archivedGroup={archivedGroup} labels={labels} />;
+  if (props.row.waiting_on) return <WaitingCountWords {...props} archivedGroup={archivedGroup} labels={labels} />;
+  return drawCountWords(props, archivedGroup, 0, labels);
+}
+
+/** What a resting agent still waits on: on the window's one shared clock, never a timer per row. */
+function WaitingCountWords({ archivedGroup, labels, ...props }: CountWordsProps & { archivedGroup: boolean; labels: SessionLabels | null }) {
+  return drawCountWords(props, archivedGroup, useRelativeClock(true), labels);
 }
 
 function TimedCountWords({ archivedGroup, labels, ...props }: CountWordsProps & { archivedGroup: boolean; labels: SessionLabels | null }) {

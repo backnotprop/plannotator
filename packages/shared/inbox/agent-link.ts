@@ -45,6 +45,7 @@ import {
   INBOX_BRIDGE_POLL_PATH,
   INBOX_CONTINUES_POLL_FIELD,
   INBOX_PLACE_POLL_FIELD,
+  INBOX_RULES_CHANGED_POLL_FIELD,
   INBOX_SEND_NOW_POLL_FIELD,
   INBOX_STEER_POLLS_POLL_FIELD,
   inboxClaimName,
@@ -881,7 +882,7 @@ export class InboxWake {
       {
         waitMs,
         ...(typeof projectPath === "string" && projectPath ? { project_path: projectPath } : {}),
-        // Where the host lives (a Rex pane's ids): a hint the Inbox checks against Rex before it shows anything.
+        // Where the host lives: a hint the Inbox checks against Rex or Herdr before it shows a pane or closes one.
         ...(place ? { [INBOX_PLACE_POLL_FIELD]: place } : {}),
         // The host's title for the session (additive): the To picker's name for it; empty clears it.
         ...(this.target.label ? { label: this.lastLabel } : {}),
@@ -893,6 +894,8 @@ export class InboxWake {
         // A prompt up in its terminal (blocked.ts): said again on every poll while it lasts.
         ...inboxBlockedField(this.blocked, this.blockedAt),
         [INBOX_STEER_POLLS_POLL_FIELD]: true,
+        // Its wakes' words carry the "rules changed" paragraph (inboxWakeText).
+        [INBOX_RULES_CHANGED_POLL_FIELD]: true,
         // Tags (approval "inbox-tag-agents"): this connection words a reply it was tagged in truthfully.
         [INBOX_TAGS_POLL_FIELD]: true,
         [INBOX_OFF_POLL_FIELD]: this.off,

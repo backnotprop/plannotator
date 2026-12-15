@@ -30,6 +30,8 @@ export interface OverviewRow {
   stale: boolean;
   /** Agents not ended on it. Every Claude Code session on a machine shares its one login, so they count on the account in use. */
   agents: number;
+  /** An account added in its own folder (experimental.accounts): what Remove takes, here or on a linked machine. */
+  removable?: { id: string; machine: string | null } | null;
 }
 
 export interface OverviewGroup {
@@ -96,7 +98,9 @@ function claudeRow(accounts: InboxAccount[], account: InboxAccount, answeredAt: 
   const key = `claude-code:${machine?.id ?? 'self'}:${account.number}`;
   const readAt = account.usageAgeSeconds === null ? answeredAt : answeredAt - account.usageAgeSeconds * 1000;
   const agents = account.active ? (running.get(machine?.id ?? 'self')?.['claude-code'] ?? 0) : 0;
-  const base = { key, name, plan: null, note: machine ? `on ${machine.name}` : null, extra: null, readAt, stale: stale(readAt, now), agents };
+  const plan = account.plan ? account.plan.charAt(0).toUpperCase() + account.plan.slice(1) : null;
+  const removable = account.id ? { id: account.id, machine: machine?.id ?? null } : null;
+  const base = { key, name, plan, note: machine ? `on ${machine.name}` : null, extra: null, readAt, stale: stale(readAt, now), agents, removable };
   if (account.usageStatus === 'api_key') return { ...base, note: [base.note, 'API key'].filter(Boolean).join(' · '), cells: [], problem: null };
   if (account.usageStatus === 'relogin_required') return { ...base, cells: [], problem: { text: 'Login expired', command: 'claude /login' } };
   const usage = account.usage;
@@ -113,7 +117,8 @@ function claudeGroup(self: Timed<AccountsView> | null, machines: MachineAccounts
   let line: string | null = null;
   const view = self?.read ?? null;
   if (view?.state === 'accounts') rows.push(...view.accounts.map((account) => claudeRow(view.accounts, account, self!.at, now, null, running)));
-  else if (view?.state === 'not_installed') line = 'Claude Code usage isn’t read yet.';
+  // `off` (experimental.accounts): nothing is read, and nothing is said of it.
+  else if (view?.state === 'not_installed') line = 'Claude Code wasn’t found on this computer.';
   else if (view?.state === 'failed' || view?.state === 'unreachable') line = CLAUDE_FAILED;
   for (const machine of machines) {
     if (machine.read?.state !== 'accounts') continue;

@@ -278,7 +278,7 @@ export function useInboxAsk({ on, codeReview, threadId, phone, openThread, reply
   // The owner can't be asked now, and the Inbox says why: Side stays in the bar, disabled, its tooltip the reason.
   const sideOff = !canAsk && !phone ? sideOffWords(model?.ask_reason, sideHost) : null;
   const debug = useSideDebug({ from: debugFrom, threadId: askFor, host: sideHost, reason: model?.ask_reason, askPossible: model?.ask_possible, words: sideOff, subject: model?.subject ?? null, openThread });
-  const sideButton = useMemo(() => ({ ...sideButtonFor(sideHost), thread: askFor, ...(sideOff ? { off: sideOff, ...(debug.shown ? { offShown: debug.shown } : {}), ...(debug.action ? { offAction: debug.action } : {}) } : {}) }), [sideHost, sideOff, debug, askFor]);
+  const sideButton = useMemo(() => ({ ...sideButtonFor(sideHost, model?.agent?.session), thread: askFor, ...(sideOff ? { off: sideOff, ...(debug.shown ? { offShown: debug.shown } : {}), ...(debug.action ? { offAction: debug.action } : {}) } : {}) }), [sideHost, sideOff, debug, askFor, model?.agent?.session]);
 
   // The minimized chat's circle (the owner, 2026-11-20): this thread has a chat, on a computer (no Ask on phones).
   const flight = useRef<SideFlight | null>(null);
@@ -322,7 +322,7 @@ export function useInboxAsk({ on, codeReview, threadId, phone, openThread, reply
         {region.window}
         {showCircle && (
           <ChatFrameLauncher store={store}>
-            <SideChatCorner host={corner.host} unseen={corner.unseen} answering={corner.answering} onOpen={corner.open} flight={flight} opener={opener} onShown={setDrawn} onClose={() => askFor && closeSideCircle(askFor, chat.newest)} />
+            <SideChatCorner host={corner.host} session={model?.agent?.session} unseen={corner.unseen} answering={corner.answering} onOpen={corner.open} flight={flight} opener={opener} onShown={setDrawn} onClose={() => askFor && closeSideCircle(askFor, chat.newest)} />
           </ChatFrameLauncher>
         )}
       </div>

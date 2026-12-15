@@ -623,6 +623,10 @@
           "type": "boolean",
           "const": true
         },
+        "skip_now": {
+          "type": "boolean",
+          "const": true
+        },
         "idempotency_key": {
           "type": "string"
         }
@@ -2079,6 +2083,28 @@
         "place": {
           "$ref": "#/$defs/InboxAgentPlace"
         },
+        "runs_in": {
+          "$ref": "#/$defs/InboxRunsIn"
+        },
+        "boat": {
+          "type": "object",
+          "properties": {
+            "machine": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "machine"
+          ],
+          "additionalProperties": true
+        },
         "moved": {
           "$ref": "#/$defs/InboxAgentMoved"
         },
@@ -2443,6 +2469,30 @@
           "items": {
             "$ref": "#/$defs/InboxAgent"
           }
+        },
+        "boats": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "places": {
+          "type": "object",
+          "properties": {
+            "conductor-app": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "conductor": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": true
         }
       },
       "required": [
@@ -4521,6 +4571,10 @@
         "t3": {
           "$ref": "#/$defs/InboxLaunchT3"
         },
+        "boat": {
+          "type": "boolean",
+          "const": true
+        },
         "orca": {
           "$ref": "#/$defs/InboxLaunchOrca"
         }
@@ -4947,6 +5001,9 @@
               "type": "null"
             }
           ]
+        },
+        "waiting_on": {
+          "$ref": "#/$defs/InboxWaitingOn"
         },
         "scheduled_running": {
           "type": "boolean",
@@ -8319,6 +8376,33 @@
       "x-open": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxRunsIn": {
+      "type": "object",
+      "properties": {
+        "in": {
+          "type": "string",
+          "enum": [
+            "background",
+            "cloud",
+            "conductor",
+            "herdr",
+            "orca",
+            "rex",
+            "t3",
+            "terminal"
+          ],
+          "x-open": true
+        },
+        "app": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "in"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
     "InboxScheduledChange": {
       "type": "object",
       "properties": {
@@ -8691,6 +8775,9 @@
     "InboxSuperReaderBy": {
       "type": "object",
       "properties": {
+        "session": {
+          "type": "string"
+        },
         "agent": {
           "type": "string"
         },
@@ -9580,6 +9667,27 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxWaitingOn": {
+      "type": "object",
+      "properties": {
+        "what": {
+          "type": "string"
+        },
+        "since": {
+          "type": "string"
+        },
+        "more": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "what",
+        "since",
+        "more"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
     "LinkThroughPairView": {
       "type": "object",
       "properties": {
@@ -9882,6 +9990,37 @@
           "items": {
             "$ref": "#/$defs/InboxAgentsGroup"
           }
+        },
+        "agents_more": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {
+            "$ref": "#/$defs/InboxAgent"
+          }
+        },
+        "boats": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "places": {
+          "type": "object",
+          "properties": {
+            "conductor-app": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "conductor": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": true
         },
         "tags": {
           "type": "array",

@@ -4,7 +4,8 @@
  */
 import { expect, test } from "bun:test";
 import { createRunSteps } from "./inbox-run-steps";
-import { createRunStepFeeds, lastOutputLine, textChangeDetail } from "./inbox-run-steps-feed";
+import { codexCommand, createRunStepFeeds, lastOutputLine, textChangeDetail } from "./inbox-run-steps-feed";
+import { createWaitingJobs } from "./inbox-waiting-jobs";
 
 const L = "lch_feed";
 function setup() {
@@ -131,4 +132,98 @@ test("Claude Code: the plugin's events, a tool named as its request streams and 
   feeds.claude(L, [{ kind: "turn_end" }]);
   expect(steps.read(L)!.ended_at).toBeDefined();
   feeds.claude(L, "not a list");
+});
+
+function jobsSetup() {
+  let t = Date.parse("2026-12-15T10:00:00.000Z");
+  const jobs = createWaitingJobs({ now: () => t });
+  const feeds = createRunStepFeeds(createRunSteps({ frameMs: 0 }), jobs);
+  return { jobs, feeds, later: (ms: number) => (t += ms) };
+}
+
+test("background work, from each agent's own record: Codex's command with a process of its own lasts until its item completes; one without a process is never a job", () => {
+  const { jobs, feeds, later } = jobsSetup();
+  feeds.codex(L, "turn/started", { turn: { id: "t1" } });
+  feeds.codex(L, "item/started", { item: { type: "commandExecution", id: "c1", command: "bun test" } });
+  // As the real Codex says it: inside the shell it starts.
+  feeds.codex(L, "item/started", { item: { type: "commandExecution", id: "bg", command: "/bin/bash -lc 'offload run  --why  tests'", processId: "77" } });
+  feeds.codex(L, "item/completed", { item: { type: "commandExecution", id: "c1", exitCode: 0 } });
+  feeds.codex(L, "turn/completed", { turn: { id: "t1", status: "completed" } });
+  expect(jobs.of(L)).toEqual({ what: "offload run --why tests", since: "2026-12-15T10:00:00.000Z", more: 0 });
+  later(60_000);
+  feeds.codex(L, "item/completed", { item: { type: "commandExecution", id: "bg", exitCode: 0 } });
+  expect(jobs.of(L)).toBeNull();
+  // A process that ends takes its jobs with it.
+  feeds.codex(L, "item/started", { item: { type: "commandExecution", id: "bg2", command: "sleep 600", processId: 78 } });
+  feeds.jobsGone(L);
+  expect(jobs.of(L)).toBeNull();
+});
+
+test("background work: OpenCode's shell of this session from shell.created to shell.exited; another session's shell is not this one's", () => {
+  const { jobs, feeds } = jobsSetup();
+  const info = (id: string, sessionID: string) => ({ id, status: "running", command: "bun run build", cwd: "/w", metadata: { sessionID }, time: { started: Date.parse("2026-12-15T09:58:00.000Z") } });
+  feeds.opencodeShell(L, "ses_a", { type: "shell.created", data: { info: info("sh_other", "ses_b") } });
+  expect(jobs.of(L)).toBeNull();
+  feeds.opencodeShell(L, "ses_a", { type: "shell.created", data: { info: info("sh_1", "ses_a") } });
+  expect(jobs.of(L)).toEqual({ what: "bun run build", since: "2026-12-15T09:58:00.000Z", more: 0 });
+  feeds.opencodeShell(L, "ses_a", { type: "shell.exited", data: { id: "sh_other", status: "exited" } });
+  expect(jobs.of(L)?.what).toBe("bun run build");
+  feeds.opencodeShell(L, "ses_a", { type: "shell.exited", data: { id: "sh_1", exit: 0, status: "exited" } });
+  expect(jobs.of(L)).toBeNull();
+});
+
+test("background work: Claude Code's list at each turn's end replaces the last; a job seen again keeps its first time; the oldest is shown, with how many more", () => {
+  const { jobs, later } = jobsSetup();
+  jobs.replace(L, [{ id: "b1", what: "Run the boat tests" }]);
+  later(5 * 60_000);
+  jobs.replace(L, [{ id: "b2", what: "Watch the deploy" }, { id: "b1", what: "Run the boat tests" }]);
+  expect(jobs.of(L)).toEqual({ what: "Run the boat tests", since: "2026-12-15T10:00:00.000Z", more: 1 });
+  jobs.replace(L, []);
+  expect(jobs.of(L)).toBeNull();
+});
+
+test("background work: a list from before the last one, a newer turn or the process's end is dropped, and a turn that starts hides the list until Claude Code says again", () => {
+  const { jobs, feeds, later } = jobsSetup();
+  const first = Date.parse("2026-12-15T10:00:00.000Z");
+  const build = [{ id: "b1", what: "Build" }];
+  later(10_000);
+  // The second turn's hook posted before the first's: its empty list stands.
+  jobs.replace(L, [], first + 9_000);
+  jobs.replace(L, build, first + 5_000);
+  expect(jobs.of(L)).toBeNull();
+  jobs.replace(L, build, first + 10_000);
+  expect(jobs.of(L)?.what).toBe("Build");
+  later(60_000);
+  feeds.claude(L, [{ kind: "turn_start" }]);
+  expect(jobs.of(L)).toBeNull();
+  later(1_000);
+  jobs.replace(L, build);
+  expect(jobs.of(L)).toEqual({ what: "Build", since: "2026-12-15T10:00:10.000Z", more: 0 });
+  // The process ended; the hook it had started posts after that.
+  later(1_000);
+  jobs.forget(L);
+  jobs.replace(L, build, first + 71_500);
+  expect(jobs.of(L)).toBeNull();
+  // The same before any list was ever said.
+  jobs.forget("lch_new");
+  jobs.replace("lch_new", build, first + 71_500);
+  expect(jobs.of("lch_new")).toBeNull();
+});
+
+test("Codex's command without the shell it runs in, in a step and a job alike; a script quoted any way; anything else untouched", () => {
+  for (const [said, command] of [
+    ["/bin/bash -lc 'sleep 25; echo done'", "sleep 25; echo done"],
+    ["/bin/zsh -lc ls", "ls"],
+    [`bash -c "echo 'a' \\"\\$HOME\\""`, `echo 'a' "$HOME"`],
+    [`/bin/zsh -lc 'echo '"'"'hi'"'"''`, "echo 'hi'"],
+    ["/bin/bash -lc 'ls' extra", "/bin/bash -lc 'ls' extra"],
+    ["/bin/bash -lc 'unclosed", "/bin/bash -lc 'unclosed"],
+    ["bun test", "bun test"],
+    ["./push -c now", "./push -c now"],
+  ]) expect(codexCommand(said)).toBe(command!);
+  const steps = createRunSteps({ frameMs: 0 });
+  const feeds = createRunStepFeeds(steps);
+  feeds.codex(L, "turn/started", { turn: { id: "t1" } });
+  feeds.codex(L, "item/started", { item: { type: "commandExecution", id: "c1", command: "/bin/zsh -lc 'bun test'" } });
+  expect(steps.read(L)!.steps.at(-1)!.label).toBe("Ran bun test");
 });

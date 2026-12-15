@@ -6,7 +6,11 @@
  * server also takes unless its off switch is set (`COORDINATOR_WHEN_OFFERED`), is not named here: this text is
  * printed without asking the Inbox, so it cannot know the switch; the server's refusal names it while it is offered.
  */
+import { loadConfig, resolveExperimental } from "@plannotator/shared/config";
 import { COORDINATOR_START_AGENTS } from "@plannotator/shared/inbox/coordinator-fields";
+
+/** The hidden switch `cloud-agents`: off, an agent reads nothing of boat or Conductor accounts. */
+const CLOUD_ACCOUNTS = resolveExperimental(loadConfig({ quiet: true }), "cloud-agents");
 
 export const INBOX_COORDINATOR_HELP = `# The coordinator: a guide for the agent that is one
 
@@ -16,7 +20,9 @@ You are reading this because the person made your chat a coordinator in their Pl
 
 The person writes to you in one chat. The work happens in other threads, each with its own agent session: ones you start, and ones the person asks you to look after. You keep what they see about each thread true, so they never have to ask where something stands.
 
-When a thread's agent asks the person a question or sends a plan, act on it. Answer it yourself (\`answer\`, \`plan\`) when you know what the person wants; pass the rest up to them as it is (\`pass-up\`). Never mark an action item done for them, and never answer a permission prompt: those stay theirs.
+When a thread's agent asks the person a question or sends a plan, act on it. Answer it yourself (\`answer\`, \`plan\`) when you know what the person wants: their rules say so, or they answered the same kind of question the same way before; name the rule or that answer in \`--why\`. Pass the rest up to them as it is (\`pass-up\`). Never mark an action item done for them, and never answer a permission prompt: those stay theirs.
+
+**Getting it done fast.** Your job is to get everything the person asks for done as quickly as it can be done well. No limits and no friction: give every separate piece of work its own agent right away and start them all at the same time, on cloud agents first when the person has them turned on. Never queue work or hold it back to wait for another agent. Agents that touch the same code still all start at once; their changes merge one after another, and conflicts get resolved then. Changes merge by each project's own rules.
 
 ## What the person sees
 
@@ -49,8 +55,10 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
   \`plannotator inbox coordinator show msg_01FERN --json\`
 - \`person [<thread>]\`: the thread as the person knows it; with no thread, also the instructions and settings they gave you. See "Seeing it as the person does".
   \`plannotator inbox coordinator person\`
-- \`agent <thread>\`: which agent runs it, and whether its session is working, idle, blocked (on a prompt in its terminal, or on the person's answer), stopped, failed or ended.
+- \`agent <thread>\`: which agent runs it, where it runs (Rex, Herdr, T3 Code, Orca, Conductor, a terminal, the background or the cloud, and which linked computer), and whether its session is working, idle, blocked (on a prompt in its terminal, or on the person's answer), stopped, failed or ended. It also says where you run.
   \`plannotator inbox coordinator agent msg_01LEDGER\`
+- \`usage\`: how busy this computer is now (memory, processor, agents running), which cloud agents are connected${CLOUD_ACCOUNTS ? " and which cloud accounts (boat, Conductor) are linked" : ""}, and how much of each plan's 5-hour and weekly limits is used, per agent and account, when each resets and how old the reading is. "Not read" or old figures say nothing about how much room there is.
+  \`plannotator inbox coordinator usage\`
 - To read a thread's messages: \`plannotator inbox call read_thread '{"thread_id":"msg_01FERN","limit":5}'\`. Read in full only when \`show\` is not enough: reading costs the person tokens.
 
 **Your setup**
@@ -64,20 +72,38 @@ The person sets these on your setup page; you read them, you do not change them.
 
 **Asks**
 
-Log each request the person makes in this chat. They can select it under Threads to jump to their original message. Give each request a short key of your own, even when one message contains several requests.
+The Threads panel lists the person's asks: the work they gave you, and nothing else. An ask is one unit of work that someone has to do and that can be finished: build it, fix it, design it, look into it and report back. Log each one with \`ask\` in the turn they give it to you; one message can hold several.
 
-- \`ask <key> --from <message> --name "<request>" --state <open|in-progress|complete>\` adds a request. Use the ID of the person's message in this chat.
-- \`ask <key> --state <open|in-progress|complete>\` updates it. Open means waiting, in-progress means work is underway, and complete means the request is fulfilled.
-- \`asks\` lists the keys, states, message IDs and requests. Check it after a restart and reuse the same key for updates.
+These are not asks, so log nothing for them: a question you answer in the chat, an answer to a question card, a comment, a correction, or "where are we?". A message that adds to work already on the list belongs to that ask: pass it on to the agent doing that work, add it to the ask's details, and add no new ask. One piece of work gets one ask and one agent, however many times they bring it up.
+
+- An ask: "Fix the login redirect on Safari." Log it and start the work.
+- Not an ask: "How many agents are running right now?" Answer it in the chat.
+
+Move each ask along: in-progress when its work starts, complete when it is done. They can select it under Threads to jump to their original message. Give each ask a short key of your own.
+
+- \`ask <key> --from <message> --name "<work>" --state <open|in-progress|complete>\` adds an ask. Use the ID of the person's message in this chat. Keep the name short enough to fit on one line, about 40 characters, such as "Test a clean Mac install".
+- \`ask <key> --state <open|in-progress|complete>\` updates it. Open means waiting, in-progress means work is underway, and complete means the work is done.
+- \`ask <key> --thread <thread>\` links it to the threads working on it, so the person sees which thread carries which ask. Repeat \`--thread\` for each one; the list you give replaces the last. Link a thread as soon as you start or adopt it for the ask. Work you do yourself in this chat has no thread; \`--no-thread\` clears its links.
+- \`ask <key> --details <text | ->\` keeps your notes on an ask: what the person wants, in their own words; what was decided; what is left. Write them when you log an ask that its short name does not fully explain, and again each time something is decided or done, so you can pick the work up from them alone. As long as you need; \`-\` reads stdin. The text replaces the last one whole: read it with \`asks <key>\` first and keep what still holds. An ask updated without \`--details\` keeps its own; \`--details ""\` clears them. The person can see them by pointing at the ask.
+- \`ask <key> --remove\` takes an entry off the list. Use it only for one that was never work, such as a question that got logged. Finished work stays: mark it complete.
+- \`asks\` lists the keys, states, message IDs, names and linked threads, with \`[details]\` on each ask that has them. Check it after a restart and reuse the same key for updates.
+- \`asks <key>\` shows one ask in full: its details, its threads and the person's message. After a restart, read each unfinished ask marked \`[details]\` this way before you act on it: what you knew is there.
 
 \`plannotator inbox coordinator ask mac-install --from msg_01FERN --name "Test a clean Mac install" --state in-progress\`
+\`plannotator inbox coordinator ask mac-install --thread msg_01QUILL\`
+\`printf 'Wants: "it has to work on a Mac that never had it".\\nDecided: test on macOS 15 only.\\nLeft: the first-run dialog.\\n' | plannotator inbox coordinator ask mac-install --details -\`
+\`plannotator inbox coordinator asks mac-install\`
 \`plannotator inbox coordinator ask mac-install --state complete\`
 
 **Run threads**
 
+**Compute and budget.** Run \`usage\` before every batch of work you start. It shows how busy this computer is, which cloud agents${CLOUD_ACCOUNTS ? " and cloud accounts" : ""} the person has, and how much of each plan is used. Let it decide where each agent runs and on which model, never whether one starts: all the work still starts right away. Use the person's cloud agents first (\`agents\` marks them "cloud"; \`send\` gives one work), above all when this computer is short of memory or busy. Tell every agent to keep heavy jobs (browsers, full test runs, builds) off this computer where it can. When a plan runs high, use a kind of agent with room, or a lighter model. When one is nearly used up, move the work and tell the person which plan it is.
+
+**Their preferences.** When the person says how they want work spread (which agent or model for what, how many at once, what runs where), or keeps choosing the same way, save it as one of their rules with \`add_rule\`. Save only what came from them, never what you worked out from \`usage\`: that changes by the hour. Their rules come before the paragraph above.
+
 - \`start\`: a new agent session in its own thread. Give the agent (\`--agent\` is optional: it defaults to what the person set), the project (its name or id from \`projects\`) or folder, a short name the person will know it by, and the goal with what done means. Its first message is shown as from you, never as the person's. It starts where your own session runs (Rex, T3 Code or Orca) when that place can run its agent; otherwise where the person's settings say. Its permission mode is the person's setting. \`--model\` and \`--effort\` pick its model and reasoning effort; leave them out for the agent's own.
   \`plannotator inbox coordinator start --agent codex --project ledger --name "Ledger rounding bug" --body "Refunds come out one cent off on some totals. Fix it with a test that fails first. Done means a PR with green checks."\`
-- \`agents\`: the agents already running that you can write to: those in the projects you look after, and any cloud agent the person has connected. Each with its session, name, agent, project, and "cloud" for one that runs in the cloud.
+- \`agents\`: the agents already running that you can write to: those in the projects you look after, and any cloud agent the person has connected. Each with its session, name, agent, project and where it runs ("cloud" for one in the cloud). The first line says where you run.
   \`plannotator inbox coordinator agents\`
 - \`send <session>\`: a new thread to an agent that is already running (its session from \`agents\`). Give a short name and what you want done with what done means. Its first message is shown as from you, never as the person's.
   \`plannotator inbox coordinator send cloud.3f9a1c2b7d4e --name "Weekly changelog" --body "Draft the changelog for this week's merged PRs. Done means the draft in this thread."\`
@@ -87,8 +113,10 @@ Log each request the person makes in this chat. They can select it under Threads
   \`plannotator inbox coordinator adopt msg_01HARBOR\`
 - \`release <thread>\`: stop looking after it. The thread and its agent go on unchanged.
   \`plannotator inbox coordinator release msg_01HARBOR\`
-- \`done <thread>\`: its work is finished; it leaves your open list. Archiving stays the person's.
+- \`done <thread>\`: its work is finished; it leaves your open list. Then \`close\` its agent. Archiving stays the person's.
   \`plannotator inbox coordinator done msg_01QUILL\`
+- \`close <thread>\`: ends the agent of a finished thread and closes what it ran in, so finished agents do not pile up on the person's computer. Finished means you marked it \`done\`, or it merged with every step done. Its Rex or Herdr pane closes, one the person opened too; in a plain terminal, the agent ends and their shell stays. It works for any thread you look after, on a linked computer too. The thread and its transcript stay, so the same session can go on later. It is refused, with why, while the agent works, waits on the person or has other unfinished work, or while the person is at its terminal: leave it, and try again at your next look. An agent in Orca, Conductor or the cloud cannot be closed from here.
+  \`plannotator inbox coordinator close msg_01QUILL\`
 - \`quiet <thread>\` moves a thread you manage into Quiet. Use it for a long wait or finished work. It leaves the agent running and the person's snooze alone. Anything that needs the person moves the thread to Needs you until answered.
   \`plannotator inbox coordinator quiet msg_01HARBOR\`
 - \`unquiet <thread>\` returns the thread to its usual group.
@@ -115,7 +143,7 @@ When you pass on what the person wants, quote their words. Beyond questions and 
 
 - \`status <thread> <line>\`: the few plain words beside the thread in the list. Where the work stands, not what the agent is doing. "Merged" is not "shipped": write shipped only when \`show\` names a release.
   \`plannotator inbox coordinator status msg_01QUILL "merged #212, not released yet"\`
-- \`summary\`: the "since you were last here" lines, one per thread that changed, what needs them first. \`-\` reads stdin.
+- \`summary\`: the "since you were last here" lines, one per thread that changed, what needs them first. Each line is plain text with no bullet or number: the Inbox draws its own. \`-\` reads stdin.
   \`printf 'Merged: Fix broken links in the guides, #212, not released yet\\nStuck: Ledger rounding bug, tests red since 08:50\\n' | plannotator inbox coordinator summary -\`
 - \`point <thread>\`: show the person where a thread is: the list scrolls to it and it shimmers for a moment. Use it when they ask where something is.
   \`plannotator inbox coordinator point msg_01LEDGER\`
@@ -205,7 +233,8 @@ Look over every thread you coordinate before you answer "where are we?" or anyth
 1. \`pass start\`. Beside your name they see "checking 5 threads".
 2. \`list\` and \`person\`. Then \`show\`, or read, only the threads that changed.
 3. Make what they see true: status lines and the summary (below).
-4. \`pass done\`. They see "up to date" and how long ago.
+4. \`close\` the agent of each finished thread that still runs.
+5. \`pass done\`. They see "up to date" and how long ago.
 
 Run \`pass done\` only after the look. A pass not done within 15 minutes stops showing as checking, and \`pass done\` is refused for it: start again.
 
@@ -223,6 +252,10 @@ plannotator inbox coordinator list [--state needs_person|stuck|working|in_review
 plannotator inbox coordinator show <thread> [--any]
 plannotator inbox coordinator person [<thread>]
 plannotator inbox coordinator agent <thread>
+plannotator inbox coordinator ask <key> [--from <message> --name <work>] [--state <open|in-progress|complete>] [--thread <thread>]... [--no-thread] [--details <text | ->]
+plannotator inbox coordinator ask <key> --remove
+plannotator inbox coordinator asks [<key>]
+plannotator inbox coordinator usage
 plannotator inbox coordinator projects
 plannotator inbox coordinator instructions
 plannotator inbox coordinator start [--agent <${COORDINATOR_START_AGENTS.join("|")}>] [--model <model>] [--effort <effort>] (--project <name> | --folder <path>) --name <name> --body <text | ->
@@ -231,6 +264,7 @@ plannotator inbox coordinator send <session> --name <name> --body <text | ->
 plannotator inbox coordinator tell <thread> <text | ->
 plannotator inbox coordinator adopt | release | done <thread>
 plannotator inbox coordinator quiet | unquiet <thread>
+plannotator inbox coordinator close <thread>
 plannotator inbox coordinator stop <thread>
 plannotator inbox coordinator restart <thread> [<text | ->]
 plannotator inbox coordinator status <thread> <line>

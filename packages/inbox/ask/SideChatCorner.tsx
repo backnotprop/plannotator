@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type MutableRefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { HostMark } from '@plannotator/ui/components/inbox-thread/icons';
+import { HostMark } from '../icons';
+import { placeSuffix, useAgentPlace } from '../agents/placeMark';
 import { Tip } from '../components/Tip';
 import { SideCircleMenu } from '../parts/SideCircleMenu';
 import { SIDE_CORNER, SIDE_CORNER_HIT, SIDE_CORNER_R, isRingShadow, parseBoxShadows, scoopFits, scoopMask, scoopMaskReact, scoopMaskStyle, shadowText, sideCornerHitPath, type ScoopGeometry } from './scoop';
@@ -131,6 +132,7 @@ const FLY_EASE = 'cubic-bezier(0.33, 1, 0.68, 1)'; // ease-out cubic: seven eigh
 
 export interface SideChatCornerProps {
   host: string | null;
+  session?: string;
   unseen: boolean;
   answering: boolean;
   onOpen: () => void;
@@ -163,7 +165,7 @@ export function sideChatName(unseen: boolean, answering: boolean): string {
   return `Side chat${unseen ? ', new answer' : ''}${answering ? ', answering' : ''}`;
 }
 
-export function SideChatCorner({ host, unseen, answering, onOpen, flight, opener, onShown, onClose }: SideChatCornerProps) {
+export function SideChatCorner({ host, session, unseen, answering, onOpen, flight, opener, onShown, onClose }: SideChatCornerProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const dotRef = useRef<HTMLSpanElement | null>(null);
@@ -374,6 +376,7 @@ export function SideChatCorner({ host, unseen, answering, onOpen, flight, opener
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const place = useAgentPlace(session);
   const hit = sideCornerHitPath(cut ? cut.gx : 0, cut ? cut.gy : 0);
   const work = SIDE_CORNER.d + 6;
   const edge = pane && cut?.geo ? <ScoopEdge cut={cut} geo={cut.geo} /> : null;
@@ -387,7 +390,7 @@ export function SideChatCorner({ host, unseen, answering, onOpen, flight, opener
             ref={buttonRef}
             type="button"
             className="ib-sc-btn"
-            aria-label={sideChatName(unseen, answering)}
+            aria-label={sideChatName(unseen, answering) + placeSuffix(place)}
             data-chat-launcher={covered ? undefined : ''}
             data-side-chat-corner=""
             data-unseen={unseen ? '' : undefined}
@@ -401,7 +404,7 @@ export function SideChatCorner({ host, unseen, answering, onOpen, flight, opener
               </svg>
             )}
             <span ref={dotRef} className="ib-sc-dot">
-              <HostMark host={host} />
+              <HostMark host={host} agent={session} />
             </span>
             {unseen && <span className="ib-sc-new" aria-hidden="true" data-side-new="" />}
           </button>

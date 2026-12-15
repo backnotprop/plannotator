@@ -6,7 +6,7 @@
 
 import { useCallback, useMemo } from 'react';
 import { flushSync } from 'react-dom';
-import { useCoordinatorListIds, useCoordinators, withoutCoordinators } from '../coordinator/coordinatorStore';
+import { useCoordinatorListIds, withoutCoordinators } from '../coordinator/coordinatorStore';
 import { useListLook } from '../listLook';
 import type { InboxListRow, InboxListSection, InboxThread } from '@plannotator/core/inbox-types';
 import { patchedRow, withCombining, withPinPatches } from '../rowActions';
@@ -213,12 +213,7 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
           elsewhere: lines?.elsewhere ?? null,
         }
       : null;
-  const { live } = useCoordinators();
-  // Project, agent, tag and filtered views keep their own lists. Only the plain Inbox rolls up workers.
-  const inboxCoordinators = !scoped && !recentView && !sentView && !pickCount(listFilterApplied)
-    ? live.filter((c) => c.managed.some((entry) => !entry.released_at))
-    : [];
-  return { listHeading: { title: listTitle, coordinators: inboxCoordinators }, recentEmpty, listSortShown, latestSections, mainSections, latestGroups, latestRows, pinsOn, pinRows, pinnedIds, listedOpenRow, openThreadRow, listShown, snoozeOn, projectsReadable, projectCounts, latestProjectActivity, filterProject, filterMachine, windowRows, threadAgentContext, filterAgent, projectNames, sidebarMachineCounts, filterList, listFilterPicks, setListFilter, listFilterScoped, filterShown, listFilterRows, listSections, listFilterEmpty, listHeld, listTitle, notice, tagsOfRow, filterTag, threadTagsHost, sidebarTags, listColours };
+  return { recentEmpty, listSortShown, latestSections, mainSections, latestGroups, latestRows, pinsOn, pinRows, pinnedIds, listedOpenRow, openThreadRow, listShown, snoozeOn, projectsReadable, projectCounts, latestProjectActivity, filterProject, filterMachine, windowRows, threadAgentContext, filterAgent, projectNames, sidebarMachineCounts, filterList, listFilterPicks, setListFilter, listFilterScoped, filterShown, listFilterRows, listSections, listFilterEmpty, listHeld, listTitle, notice, tagsOfRow, filterTag, threadTagsHost, sidebarTags, listColours };
 }
 
 /** No row outside the folded Snoozed and Done bands. */

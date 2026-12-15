@@ -387,6 +387,9 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   // press in a window there, or not at all (inbox-run-routes.ts).
   "POST messages/:id/run": "now",
   "POST messages/:id/secret": "now",
+  // "Don't ask again" (mark `rules`): the person's rules change on the thread's machine now, while they look at it, or
+  // not at all; a second copy is refused there (one rule per card).
+  "POST messages/:id/questions/:id/dont-ask": "now",
   "POST threads/:id/delete": "set",
   // A reply draft of the machine's thread (mark `reply-drafts`): draft text, so never in this outbox or the door's log.
   "POST threads/:id/draft": "draft",
@@ -431,6 +434,9 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST far-wake": "set",
   "POST agent-reply": "append",
   "POST far-delivered": "set",
+  // A coordinator's `close` for an agent there (inbox-machines.ts `closeAgent`): now or not at all, never held, so a late
+  // one can never end an agent that has new work since.
+  "POST agent-close": "now",
   // Swarm (inbox-swarm-route.ts): a linked computer's agent's swarm command, never forwarded (the forward's kind). That
   // computer holds its own `say` while this one is away, written here once under its key (inbox-swarm-far.ts).
   "POST swarm": "now",
@@ -467,6 +473,7 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/end": "now",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/instructions": "now",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/settings": "now",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/tot": "now",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/clear": "now",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/restart": "now",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/switch": "now",

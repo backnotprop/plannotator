@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ChatFrame, ChatTranscript, type ChatMessage, type ChatStatus, type ChatTextPart, type ChatWindowStore } from '@plannotator/ui/components/chat';
 import { SessionAskActions, type SessionAskAction } from '@plannotator/ui/components/ai/SessionAskNotice';
-import { HostMark } from '@plannotator/ui/components/inbox-thread/icons';
+import { HostMark } from '../icons';
 import { useAIChat } from '@plannotator/ui/hooks/useAIChat';
 import { SESSION_ASK_ERROR_CODES } from '@plannotator/ui/utils/aiProvider';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
@@ -243,7 +243,7 @@ export function AskChat({ threadId, store, model, picked, phone, focusRequest, s
   };
 
   const name = agent.name || 'The agent';
-  const mark = <HostMark host={agent.host} />;
+  const mark = <HostMark host={agent.host} agent={model?.agent?.session ?? picked?.session} />;
 
   const pendingLine = response?.status === 'waiting' ? `Waiting for ${name} to finish…` : response?.status === 'interrupting' ? `Interrupting ${name}…` : !posting && runningTurn && runningTurn !== liveTurn ? 'Answering…' : 'Connecting…';
   const hasWords = liveText ? liveText.text.length > 0 : false;
@@ -306,7 +306,7 @@ export function AskChat({ threadId, store, model, picked, phone, focusRequest, s
 
   const last = conversation?.turns.at(-1);
   const current: InboxAskChat | null = model
-    ? { thread_id: threadId, subject: model.subject, project: model.project, host: agent.host, at: last?.answered_at ?? last?.at ?? new Date().toISOString(), unread: false, answering: false }
+    ? { thread_id: threadId, subject: model.subject, project: model.project, host: agent.host, session: model.agent?.session, at: last?.answered_at ?? last?.at ?? new Date().toISOString(), unread: false, answering: false }
     : picked;
   if (!current) return null;
 
