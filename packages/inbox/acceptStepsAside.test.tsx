@@ -183,6 +183,9 @@ test.skipIf(!hasDom)('Skip on a card: focus lands on its Undo; Undo opens the qu
 test.skipIf(!hasDom)('Undo shows on a skip no reply carried, never on one a reply already told the agent', async () => {
   await mountSkip({ skippedAtFirst: true });
   expect(undo()?.textContent).toBe('Undo');
+  // The locked card's choices read disabled; its Undo does not (a click reaches it, as a screen reader says).
+  expect(host!.querySelector('[role="radiogroup"]')?.getAttribute('aria-disabled')).toBe('true');
+  expect(undo()!.closest('[aria-disabled="true"]')).toBeNull();
   act(() => root?.unmount());
   host?.remove();
   await mountSkip({ skippedAtFirst: true, toldBy: 'msg_01M7REPLYREPLYREPLYREPLYRE' });
