@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { InboxCoordinator, InboxCoordinatorActivity, InboxCoordinatorCleared } from '../../shared/inbox/coordinator-types';
-import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { HostMark, Icon } from '../icons';
 import { shortTime } from '../format';
 import { rowTimeIso } from '../rowDelivery';
@@ -134,10 +133,9 @@ export function usePointed(coordinator: InboxCoordinator | null, root: React.Ref
 type PanelGroup = CoordinatorLines['groups'][number];
 
 /** Keep long histories out of the DOM while folded. A fresh point opens just the group it is in. */
-export function WorkerGroup({ group, lines, children, point, compact }: PanelGroup & {
+export function WorkerGroup({ group, lines, children, point }: PanelGroup & {
   children: React.ReactNode;
   point?: InboxCoordinator['pointed'];
-  compact?: boolean;
 }) {
   const folds = group === 'done' || group === 'quiet';
   const [expanded, setExpanded] = useState(false);
@@ -151,10 +149,10 @@ export function WorkerGroup({ group, lines, children, point, compact }: PanelGro
   return (
     <section className="ib-co-group" aria-label={label} data-co-group-of={group} data-co-fold={folds || undefined}>
       {folds ? (
-        <h3 className="ib-co-gh"><button type="button" className="ib-co-fold" aria-expanded={expanded} onClick={() => setExpanded(!expanded)} data-fold-row="">
-          {title}<FoldChev open={expanded} />
+        <h3 className="ib-co-gh"><button type="button" className="ib-co-fold" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          <Icon name={expanded ? 'chevD' : 'chevR'} size={13} />{title}
         </button></h3>
-      ) : !compact && <h3 className="ib-co-gh">{title}</h3>}
+      ) : <h3 className="ib-co-gh">{title}</h3>}
       {(!folds || expanded) && <ul>{children}</ul>}
     </section>
   );

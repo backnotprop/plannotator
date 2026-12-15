@@ -63,7 +63,6 @@ import { useListPreview, rowAgent, slotSession, cardOf, SnoozedUntil, RowTime, L
 import { ArchivedGroup } from './ArchivedGroup';
 import type { ArchivedGroupHost } from '../data/actions/archivedGroup';
 import { ListContext } from '../parts/ListContext';
-import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { useShowArchived } from '../showArchived';
 import { revealListRows, usePhoneRowMount } from './phoneRowMount';
 
@@ -117,7 +116,6 @@ export interface InboxListProps {
   stale?: ReactNode;
   /** The one-time notifications line (record 6.1), above everything else. */
   ask?: ReactNode;
-  coordinators?: readonly InboxCoordinator[];
   /** Show. It never scrolls the list. */
   onShowNew: () => void;
   /** The rows Show brought in that are not in view yet (showLight.ts): the pill counts them, and its press is `onGoNew`. */
@@ -695,7 +693,6 @@ export function InboxList(props: InboxListProps) {
   // Typing redraws this list, never the window; the field sits under the header, "No threads match" in the body.
   const { sections, archived, field: titleField, empty: titleEmpty, query: titleQuery } = useTitleFilterList(props.sections, props.archived, props.listFilter !== undefined, props.listFilter?.place ?? '', showArchived ? archivedRows.length : 0);
   const pick = useListPicks({ sections: sections, isOpen: (id) => (asList && !foldedBand(id)) || ((!asAgents || id === 'snoozed') && groups.state(id).open), drawn: asAgents ? agentRows : null, body: bodyRef, bulk: props.bulk, phone: props.phone === true, narrow: props.narrow === true, scope: props.scope ?? null, machines: props.machines, pinned: props.pinned, snoozes: props.onSnooze !== undefined, snoozesOf: props.snoozesOf, sectionOf: (id) => sections.find((section) => section.threads.some((r) => r.thread_id === id))?.id ?? null, archived: archivedRows });
-  const coordinators = !titleQuery && props.coordinators?.length ? props.coordinators : null;
   const mount = usePhoneRowMount({ body: bodyRef, on: props.phone === true, open: props.selectedThreadId, paused: props.covered === true, scope: props.scope ?? null, view: asList ? 'list' : asAgents ? 'agents' : 'groups', filter: titleQuery, picks: props.listFilter?.filter }); // A phone draws rows as they are scrolled to; a computer every row.
   // ↑ ↓ Home End move focus between the rows (listKeys.ts), only while a row or the Quiet band has it.
   const listKey = (move: ListMove) => ({
@@ -1097,13 +1094,13 @@ export function InboxList(props: InboxListProps) {
           {onRowAction && <RowSwipeLayer ref={swipeLayerRef} />}
           {props.stale}
           {props.ask}
-          <ListContext {...props} coordinators={coordinators ?? undefined} />
+          <ListContext {...props} />
           <HoldViewOnBar body={bodyRef} lines={bar.lines}>
             <HeldNoticeLine here={bar.here} elsewhere={bar.elsewhere} onShow={() => showNew()} onShowAll={props.onShowAll} />
           </HoldViewOnBar>
           {/* A folded band alone is an empty list with a band under it: nothing else says the list is clear (Agents draws Done's rows under their agents). */}
           {/* So is a list whose rows are all drawn archived (an archive made here takes its rows away at once). */}
-          {!coordinators && visible.every((section) => (asAgents ? section.id === 'snoozed' : foldedBand(section.id)) || section.threads.every(inboxRowArchived)) && (titleEmpty === undefined ? props.empty : titleEmpty)}
+          {visible.every((section) => (asAgents ? section.id === 'snoozed' : foldedBand(section.id)) || section.threads.every(inboxRowArchived)) && (titleEmpty === undefined ? props.empty : titleEmpty)}
           {/* The rows' tooltips mount on first use (RowTip.tsx): drawing every row's at once is most of a redraw. Recent activity's times (`sort.by`). */}
           <ListRows timeBy={props.sort?.by}>
           {flat && flat.rows.length > 0 && (

@@ -146,7 +146,7 @@
 
 /* Recap dialog. The face in its own column; the name, the greeting and the "since you
    were last here" lines share the text column's left edge. */
-.ib-co-pres { --co-amber: var(--ib-st-amber, var(--warning)); --co-red: color-mix(in oklab, var(--destructive) 82%, var(--foreground)); display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 16px; margin: 4px 0 14px; padding-bottom: 14px; border-bottom: 1px solid var(--ib-sep-s, var(--ib-hair)); font-size: var(--ib-fs-13, 13px); }
+.ib-co-pres { --co-amber: var(--ib-st-amber, var(--warning)); --co-red: color-mix(in oklab, var(--destructive) 82%, var(--foreground)); display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 16px; margin: 4px 0 0; font-size: var(--ib-fs-13, 13px); }
 .ib-co-pres > .ib-co-face { grid-column: 1; grid-row: 1 / span 3; align-self: start; margin-top: 1px; }
 .ib-co-pres > :not(.ib-co-face) { grid-column: 2; }
 .ib-co-pres-l1 { display: flex; align-items: baseline; gap: 10px; min-width: 0; height: 24px; }
@@ -171,7 +171,9 @@
 .ib-phead:has(> .ib-co-head):not(:has(> .ib-phsubj[data-renaming])) > .ib-phsubj { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; visibility: visible; }
 .ib-phead:has(> .ib-phsubj[data-renaming]) > .ib-co-head { display: none; }
 
-.ib-co-since-l { margin: 0 -6px; padding: 2px 6px; display: flex; align-items: center; gap: 8px; border-radius: 6px; line-height: 1.45; }
+/* A line as the Inbox's compact bulleted text (`.ib-chk-why`'s list items): its mark on the text's first line, 2 px between lines. */
+.ib-co-since-l { margin: 0 -6px; padding: 1px 6px; display: flex; align-items: flex-start; gap: 8px; border-radius: 6px; line-height: 1.45; }
+.ib-co-since-l > :is(.ib-co-dot, .ib-co-mark) { height: 1.45em; }
 .ib-co-since-t { flex: 1; min-width: 0; }
 /* The person's ×: always in the line's box at its end (so the text never moves or wraps when it shows), shown while the
    line is pointed at or focused; a touch screen or a phone always shows it, its target 44 px wide by its own line's
@@ -515,31 +517,8 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-pm-pos[data-phone] .ib-co-agm { width: auto; max-width: none; }
 .ib-co-switching .ib-run-spin { margin: 3px 1.5px 0; }
 
-/* The Inbox keeps the coordinator and any questions in view even when the rest of its work is folded. */
-.ib-co-inbox { padding: 5px 6px 9px; border-bottom: 1px solid var(--ib-hair); font-size: var(--ib-fs-14, 14px); }
-.ib-co-inbox-head, .ib-co-inbox-head button, .ib-co-child { display: flex; align-items: center; min-width: 0; }
-.ib-co-inbox-head button, .ib-co-child {
-  gap: 8px; padding: 0 6px; min-height: 38px; font: inherit; color: inherit; background: none;
-  cursor: pointer; text-align: left; border: 0; border-radius: 6px;
-}
-.ib-co-inbox-head button { flex: 1; }
-.ib-co-inbox-head button:hover, .ib-co-child:hover { background: var(--ib-sel); }
-.ib-co-inbox strong, .ib-co-child > span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
-.ib-co-inbox-head strong { font-weight: 575; }
-.ib-co-inbox-head .ib-co-n, .ib-co-waiting { font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
-.ib-co-waiting { margin-left: auto; color: var(--primary); }
-.ib-co-inbox-rows { margin-left: 15px; border-left: 1px solid var(--ib-hair); padding-left: 13px; }
-.ib-co-inbox-rows .ib-co-group { margin: 0; border: 0; padding: 0; }
-.ib-co-inbox-rows .ib-co-fold { color: var(--muted-foreground); min-height: 34px; padding-inline: 6px; }
-.ib-co-child { font-size: var(--ib-fs-13-5, 13.5px); width: 100%; min-height: 34px; }
-.ib-co-child strong { max-width: 60%; flex-shrink: 0; }
-.ib-co-child > span:last-child { font-weight: 400; color: var(--muted-foreground); }
 @media (max-width: 767px), (pointer: coarse) {
-  .ib-co-inbox { padding-inline: 10px; }
-  .ib-co-inbox-head button, .ib-co-child, .ib-co-fold, .ib-co-inbox-rows .ib-co-fold { min-height: 44px; }
-  [data-co-group-of="needs_you"] .ib-co-child { flex-wrap: wrap; row-gap: 2px; padding-block: 4px; }
-  [data-co-group-of="needs_you"] .ib-co-child strong { max-width: calc(100% - 26px); }
-  [data-co-group-of="needs_you"] .ib-co-child > span:last-child { flex-basis: 100%; white-space: normal; overflow-wrap: anywhere; padding-inline-start: 24px; }
+  .ib-co-fold { min-height: 44px; }
 }
 
 @font-face {

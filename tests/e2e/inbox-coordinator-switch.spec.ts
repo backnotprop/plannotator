@@ -278,7 +278,11 @@ test('the coordinator can quiet a worker after a switch and its pending question
     return data.thread.messages.flatMap((m) => m.questions ?? [])[0];
   };
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(`${url}#thread=${chat}`);
+  await page.goto(url);
+  // In the list the coordinator's chat is a thread like any other, under Quiet once read; the worker it holds is not there.
+  await page.locator('.ib-lbody [data-section-id="quiet"] .ib-band').click();
+  await expect(page.locator(`.ib-lbody [data-thread-id="${worker}"]`)).toHaveCount(0);
+  await page.locator(`.ib-lbody [data-thread-id="${chat}"]`).click();
   await page.locator('[data-co-phone-toggle]').click();
   const panel = page.locator('[data-coordinator-list]');
   const row = panel.locator(`[data-co-row="${worker}"]`);

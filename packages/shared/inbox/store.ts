@@ -2660,8 +2660,9 @@ export class InboxStore {
     if (!root || root.thread_id !== threadId || root.taken_back_at) return null;
     // The note carrying a 👍 is not a message of the thread as the person sees it.
     const messages = this.threadMessages(threadId).filter((m) => !isUnlistedNote(m));
-    // A Tidy note never moves the row: its time and author are the message before it.
-    const last = [...messages].reverse().find((m) => !m.tidy) ?? root;
+    // A Tidy note never moves the row: its time and author are the message before it. Nor does the Inbox's note that
+    // wakes a coordinator, which no window draws: its chat moves when someone writes in it, as any thread.
+    const last = [...messages].reverse().find((m) => !m.tidy && m.coordinator_note?.kind !== "watch") ?? root;
     // The Inbox's own notes are not the person's reply: the last word is the last other message's.
     const lastWord = lastNonNote(messages) ?? root;
     const questions = messages.flatMap((m) => this.questionsOf(m.id));
