@@ -1278,6 +1278,11 @@ export interface InboxMessage {
    */
   skill_reaction?: InboxSkillReaction;
   /**
+   * On a person's reply written to one subagent of the session it goes to (experimental switch `subagents`,
+   * inbox-subagents.md): the session's connection hands it to that subagent alone.
+   */
+  for_subagent?: { id: string; name: string };
+  /**
    * "Sent from the page" (experimental `views`, #4904): the person's actions in the page of the agent message this
    * row answers (`reply_to`), in order, each the page's envelope (core artifact-action.ts) with when it came and the
    * html block pressed in (`block`: its place among the message's html blocks, from 1, when the window said). A burst

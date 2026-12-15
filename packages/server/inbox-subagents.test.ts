@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_SUBAGENT_META_KEY, INBOX_SUBAGENTS_WANTED_FIELD, inboxWakeReplyingLine } from "@plannotator/shared/inbox/connection";
+import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_SUBAGENT_META_KEY, INBOX_SUBAGENTS_DO_FIELD, INBOX_SUBAGENTS_WANTED_FIELD, inboxSubagentWakeText, inboxWakeReplyingLine, inboxWakeText, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { startInboxServer } from "./inbox";
 import { createInboxSubagents, INBOX_SUBAGENTS_ENDED_KEPT, type InboxSubagentsOptions } from "./inbox-subagents";
 
@@ -72,6 +72,113 @@ test("each end is told once with its report, again after a resume, and old news 
   subagents.take("s1", { agents: [agent("w")], steps: [{ id: "w", events: [{ kind: "turn_start" }] }] });
   subagents.take("s1", { agents: [agent("w", "failed")] });
   expect(ends.at(-1)).toEqual(["s1.w", "failed", null, 1]);
+});
+
+test("cut off with their session, they are picked up once it is back, a few at a time, each by the one that waits for it", () => {
+  const { w, subagents, states } = world();
+  subagents.polled("s1", true);
+  subagents.take("s1", { agents: [agent("a1"), agent("kid", "working", { parent: "a1" }), ...Array.from({ length: 7 }, (_, n) => agent(`b${n}`)), agent("halted", "stopped")] });
+  expect(subagents.ordersFor("s1")).toEqual([]);
+  w.now += 60 * 60_000;
+  subagents.take("s1", { agents: [] });
+  const first = subagents.ordersFor("s1");
+  expect(first.map((one) => `${one.op} ${one.id}`)).toEqual(["a1", "b0", "b1", "b2", "b3"].map((id) => `resume ${id}`));
+  // The one it had started itself is its own to tell; one that was stopped stays so.
+  expect(first[0]!.text).toContain("(agent kid)");
+  // Said again until it is seen at work; a refused one is not.
+  expect(subagents.ordersFor("s1")).toEqual(first);
+  subagents.take("s1", { agents: [agent("a1")], refused: [first[1]!.n] });
+  expect(subagents.ordersFor("s1").map((one) => one.id)).toEqual(["b1", "b2", "b3", "b4", "b5"]);
+  expect(states()).toContain("b0 paused");
+});
+
+test("nothing is picked up in a session last heard of days ago, nor by a connection that cannot", () => {
+  for (const [can, away] of [[true, 3 * 24 * 60 * 60_000], [false, 1_000]] as const) {
+    const { w, subagents, states } = world();
+    subagents.polled("s1", can);
+    subagents.take("s1", { agents: [agent("a1")] });
+    w.now += away;
+    subagents.take("s1", { agents: [] });
+    subagents.polled("s1", true);
+    expect([subagents.ordersFor("s1"), states()]).toEqual([[], ["a1 paused"]]);
+  }
+});
+
+test("Stop is said to its session until it is seen stopped; one nothing runs is stopped here and not picked up", () => {
+  const { w, subagents, states } = world();
+  const asked: string[] = [];
+  subagents.onOrders((session) => asked.push(session));
+  subagents.take("s1", { agents: [agent("a1"), agent("a2")] });
+  expect(subagents.stop("msg_A", "s1.a1")).toBe(false);
+  subagents.polled("s1", true);
+  expect(subagents.stop("msg_B", "s1.a1")).toBe(false);
+  expect(subagents.stop("msg_A", "s1.a1")).toBe(true);
+  expect(asked).toEqual(["s1"]);
+  expect(subagents.ordersFor("s1")).toMatchObject([{ op: "stop", id: "a1" }]);
+  subagents.take("s1", { agents: [agent("a1", "stopped"), agent("a2")] });
+  expect(subagents.ordersFor("s1")).toEqual([]);
+  w.live = false;
+  expect(subagents.stop("msg_A", "s1.a2")).toBe(true);
+  w.live = true;
+  subagents.take("s1", { agents: [] });
+  expect([subagents.ordersFor("s1"), states()]).toEqual([[], ["a1 stopped", "a2 stopped"]]);
+});
+
+test("Stop takes along all it had started itself, also one heard of after the press; told to go on, it starts its own again", () => {
+  const { w, subagents, states } = world();
+  subagents.polled("s1", true);
+  const tree = (state: string) => [agent("a1", state), agent("kid", state, { parent: "a1" }), agent("grandkid", state, { parent: "kid" })];
+  subagents.take("s1", { agents: [...tree("working"), agent("ended", "done", { parent: "a1" }), agent("other")] });
+  expect(subagents.stop("msg_A", "s1.a1")).toBe(true);
+  expect(subagents.ordersFor("s1").map(({ n: _n, ...one }) => one)).toEqual([{ id: "a1", op: "stop", with: 2 }, { id: "kid", op: "stop", along: true }, { id: "grandkid", op: "stop", along: true }]);
+  subagents.take("s1", { agents: [...tree("stopped"), agent("late", "working", { parent: "kid" }), agent("other")] });
+  expect(subagents.ordersFor("s1")).toMatchObject([{ id: "late", op: "stop", along: true }]);
+  // The person tells it to go on: what it starts now is its work.
+  subagents.take("s1", { agents: [agent("a1"), agent("late", "stopped", { parent: "kid" }), agent("next", "working", { parent: "a1" }), agent("other")] });
+  expect(subagents.ordersFor("s1")).toEqual([]);
+  // Nothing runs them: stopped here, none picked up later.
+  w.live = false;
+  expect(subagents.stop("msg_A", "s1.a1")).toBe(true);
+  w.live = true;
+  subagents.take("s1", { agents: [agent("other")] });
+  expect([subagents.ordersFor("s1"), states().filter((one) => /^(a1|next) /.test(one)).sort()]).toEqual([[], ["a1 stopped", "next stopped"]]);
+});
+
+test("every one cut off gets its turn, though the Inbox or the session is started anew in between", () => {
+  const file = join(mkdtempSync(join(tmpdir(), "inbox-subagents-")), "inbox", "subagents.json");
+  const ids = Array.from({ length: 8 }, (_, n) => `b${n}`);
+  const one = world({ file });
+  one.subagents.polled("s1", true);
+  one.subagents.take("s1", { agents: ids.map((id) => agent(id)) });
+  one.subagents.take("s1", { agents: [] });
+  expect(one.subagents.ordersFor("s1").length).toBe(5);
+  one.subagents.take("s1", { agents: [agent("b0"), agent("b1")] });
+  one.subagents.close();
+  const { w, subagents } = world({ file });
+  subagents.polled("s1", true);
+  subagents.back("s1");
+  const told = () => subagents.ordersFor("s1").map((order) => order.id);
+  expect(told()).toEqual(["b2", "b3", "b4", "b5", "b6"]);
+  // The session dies while they are told, and comes back a while later.
+  w.now += 10 * 60_000;
+  subagents.back("s1");
+  subagents.take("s1", { agents: ["b0", "b1", "b2", "b3", "b4", "b5", "b6"].map((id) => agent(id)) });
+  expect(told()).toEqual(["b7"]);
+});
+
+test("a restart of the Inbox forgets none, and one cut off by it and its session together is still picked up", () => {
+  const file = join(mkdtempSync(join(tmpdir(), "inbox-subagents-")), "inbox", "subagents.json");
+  const one = world({ file });
+  one.subagents.take("s1", { agents: [agent("a1"), agent("a2", "done")] });
+  one.subagents.close();
+  const two = world({ file });
+  expect(two.states()).toEqual(["a1 working", "a2 done"]);
+  two.subagents.polled("s1", true);
+  two.subagents.take("s1", { agents: [] });
+  expect(two.subagents.ordersFor("s1")).toMatchObject([{ op: "resume", id: "a1" }]);
+  two.subagents.close();
+  writeFileSync(file, "{ not json");
+  expect(world({ file }).states()).toEqual([]);
 });
 
 test("one cut off while it waited for its own subagent is paused, though its turn had ended to wait", () => {
@@ -248,6 +355,48 @@ test("an answer to a subagent's question wakes its session with who asked, even 
   const [command] = (await poll()).commands as { context: { replying_to?: unknown } }[];
   expect(command!.context.replying_to).toMatchObject({ id: asked.message_id, subagent: { id: "a1", name: "Job a1" } });
   expect(inboxWakeReplyingLine(command!.context.replying_to, Date.now())).toContain('your subagent "Job a1" (agent a1)');
+});
+
+test("the person writes to one subagent, answers its question, or stops it: each goes to that one, and an unknown one is refused", async () => {
+  const { server, base, id, call, bridge, get } = await inbox(true);
+  const press = async (path: string, body: object) => {
+    const answer = await fetch(`${base}/api/inbox/${path}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: base }, body: JSON.stringify({ serverSession: server.serverSession, ...body }) });
+    return { status: answer.status, ...((await answer.json()) as Record<string, any>) };
+  };
+  const poll = (waitMs = 0) => bridge(INBOX_BRIDGE_POLL_PATH, { waitMs, project_path: "/tmp", started_at: 1, busy: true, [INBOX_SUBAGENTS_DO_FIELD]: true });
+  await poll();
+  expect((await get("subagents")).subagents[0].can).toEqual(["tell", "stop"]);
+  const asked = await call("send_message", { body: ":::question\nWhich name does the release get?\n\n- [ ] Fastnet\n- [ ] Dover\n:::" }, "a2");
+  await call("send_message", { body: "Both are at work.", reply_to: id });
+
+  // Written to one: kept in the thread with whom it is for, and handed over with that name, not as the session's own.
+  expect((await press(`messages/${id}/reply`, { words: "Use the short list.", subagent: "sess-1.a1", idempotency_key: "t1" })).status).toBe(200);
+  expect((await press(`messages/${id}/reply`, { words: "Anyone?", subagent: "sess-1.zz", idempotency_key: "t2" })).code).toBe("subagent_gone");
+  const [told] = (await poll()).commands as InboxReplyCommand[];
+  expect(told!.subagent).toEqual({ id: "a1", name: "Job a1" });
+  expect(inboxSubagentWakeText(told!)).toContain("\n\nUse the short list.\n\n");
+  expect(inboxWakeText(told!)).toContain('[This is for your subagent "Job a1" (agent a1): pass it on');
+  expect(inboxSubagentWakeText(told!)).not.toContain("subagent");
+  await bridge(INBOX_BRIDGE_EVENT_PATH, { type: "delivered", id: told!.id });
+
+  // Its question answered: for it, with nothing said about it.
+  const question = ((await (await fetch(`${base}/api/inbox/threads/${id}`)).json()) as any).thread.messages.find((one: any) => one.id === asked.message_id).questions[0];
+  await press(`messages/${asked.message_id}/reply`, { questions: [{ key: question.key, revision: question.revision, answer: { v: 1, key: question.key, kind: "single", prompt: question.prompt, selected: ["Dover"] } }], idempotency_key: "t3" });
+  const [answer] = (await poll()).commands as InboxReplyCommand[];
+  expect(answer!.subagent).toEqual({ id: "a2", name: "Job a2" });
+  await bridge(INBOX_BRIDGE_EVENT_PATH, { type: "delivered", id: answer!.id });
+  // Words in the thread to nobody in particular: the session's.
+  await press(`messages/${id}/reply`, { words: "How is it going?", idempotency_key: "t4" });
+  const [plain] = (await poll()).commands as InboxReplyCommand[];
+  expect([plain!.body.split("\n")[0], plain!.subagent]).toEqual(["How is it going?", undefined]);
+  await bridge(INBOX_BRIDGE_EVENT_PATH, { type: "delivered", id: plain!.id });
+
+  // Stop reaches a poll that is held.
+  const held = poll(5_000);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect((await press(`threads/${id}/subagents/stop`, { key: "sess-1.a1" })).status).toBe(200);
+  expect((await held)[INBOX_SUBAGENTS_DO_FIELD]).toMatchObject([{ op: "stop", id: "a1" }]);
+  expect((await press(`threads/${id}/subagents/stop`, { key: "sess-1.zz" })).status).toBe(409);
 });
 
 test("a session's first poll is answered at once, so the subagents it starts right away are seen; the next one waits", async () => {
