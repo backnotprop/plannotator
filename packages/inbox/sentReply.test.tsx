@@ -207,6 +207,7 @@ test.skipIf(!hasDom)('an answer with pasted pictures draws like any answer: the 
   expect(rows(body)[0]!.answer).toContain('Pagefind');
   expect(text(body.querySelector('[data-sent-as-sent]'))).toBe('What Claude Code got');
   const article = el.querySelector<HTMLElement>(`[data-message-article="${ids.picturedReply}"]`)!;
+  await until(() => article.querySelector('.ib-attachments') !== null, 'the attachments');
   expect(article.querySelectorAll('.ib-attachments')).toHaveLength(1);
   expect(text(article.querySelector('.ib-attach-h'))).toBe('2 attachments');
   // The agent still gets each picture's path under its answer.
