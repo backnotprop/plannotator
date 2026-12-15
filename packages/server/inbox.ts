@@ -9556,6 +9556,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (!pull && unlisted) return json({ error: "Couldn't check that link. Try again.", code: "pull_unknown" }, 404);
         if (!pull) return json(...pullMissingAnswer(pulls, key));
         if (!inboxPullIsOpen(pull)) return json({ error: "That pull request is no longer open.", code: "pull_closed" }, 409);
+        if (pull.platform === "bitbucket") return json({ error: "Open it on Bitbucket to post a review.", code: "pull_platform" }, 409);
         // Pinned to the commit the person read: the list's head, or the head of the patch they read (the list can be a
         // minute behind the forge). A comment or a change request: on GitHub also an older commit of this PR, as GitHub
         // takes a review there and marks what moved outdated; one no longer on the PR (a force-push) is refused for the
@@ -9587,7 +9588,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // An approval acts on the commit the person saw, checked with the forge now as Merge checks it (never the list's
         // copy): a push since, an older commit still on the PR, or a forge that can't say, and nothing is approved.
         if (action === "approve") {
-          const verdict = await approveHeadNow(options.refRunner ?? refCliRunner, pull, headSha);
+          const verdict = await approveHeadNow(options.refRunner ?? refCliRunner, { ...pull, platform: pull.platform }, headSha);
           if (!verdict.ok) return json({ error: verdict.message, code: verdict.code }, 409);
         }
         try {
@@ -9636,7 +9637,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const pull = pullToAct(pulls, key);
         if (!pull) return json(...pullMissingAnswer(pulls, key));
         if (!inboxPullIsOpen(pull)) return json({ error: "That pull request is no longer open.", code: "pull_closed" }, 409);
-        const result = await mergePull(options.refRunner ?? refCliRunner, pull, seen);
+        if (pull.platform === "bitbucket") return json({ error: "Merge it on Bitbucket.", code: "pull_platform" }, 409);
+        const result = await mergePull(options.refRunner ?? refCliRunner, { ...pull, platform: pull.platform }, seen);
         if (!result.ok) return json({ error: result.message, code: result.code }, result.code === "pull_merge_failed" ? 502 : 409);
         // The next list shows it merged at once, even from the read cache or a forge search that still says open.
         pulls.markMerged(key);
@@ -9675,7 +9677,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           const pull = reopen ? (pulls.find(key) ?? closedHere?.pull) : pullToAct(pulls, key);
           if (!pull) return pullMissingAnswer(pulls, key);
           if (!reopen && !inboxPullIsOpen(pull)) return [{ error: pull.state === "merged" ? "It is already merged." : "It is already closed.", code: pull.state === "merged" ? "pull_merged" : "pull_closed" }, 409];
-          const result = reopen ? await reopenPull(options.refRunner ?? refCliRunner, pull) : await closePull(options.refRunner ?? refCliRunner, pull);
+          if (pull.platform === "bitbucket") return [{ error: "Close it on Bitbucket.", code: "pull_platform" }, 409];
+          const target = { ...pull, platform: pull.platform };
+          const result = reopen ? await reopenPull(options.refRunner ?? refCliRunner, target) : await closePull(options.refRunner ?? refCliRunner, target);
           if (!result.ok) return [{ error: result.message, code: result.code }, result.code === "pull_close_failed" ? 502 : 409];
           if (reopen) {
             closedByInbox.delete(key);
