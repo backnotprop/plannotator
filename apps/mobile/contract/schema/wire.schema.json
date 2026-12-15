@@ -2146,6 +2146,9 @@
           ],
           "additionalProperties": true
         },
+        "cloud": {
+          "$ref": "#/$defs/InboxCloudFacts"
+        },
         "moved": {
           "$ref": "#/$defs/InboxAgentMoved"
         },
@@ -3018,6 +3021,95 @@
           "additionalProperties": true
         }
       ],
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxCloudFacts": {
+      "type": "object",
+      "properties": {
+        "machine": {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "asleep",
+                "awake",
+                "gone",
+                "waking"
+              ],
+              "x-open": true
+            },
+            "since": {
+              "type": "string"
+            },
+            "reckoned": {
+              "type": "boolean",
+              "const": true
+            }
+          },
+          "required": [
+            "state",
+            "since"
+          ],
+          "additionalProperties": true
+        },
+        "conversation": {
+          "type": "object",
+          "properties": {
+            "tokens": {
+              "type": "number"
+            },
+            "window": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "tokens",
+            "window",
+            "at"
+          ],
+          "additionalProperties": true
+        },
+        "work": {
+          "type": "object",
+          "properties": {
+            "commits": {
+              "type": "number"
+            },
+            "last_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "commits",
+            "last_at"
+          ],
+          "additionalProperties": true
+        },
+        "not_here": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "beside",
+              "machine",
+              "waits"
+            ],
+            "x-open": true
+          }
+        }
+      },
+      "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
     "InboxCloudWake": {
