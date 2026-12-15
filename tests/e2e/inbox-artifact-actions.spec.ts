@@ -226,15 +226,13 @@ test("keys count only when the person brought focus in: never after the page's o
   }
 });
 
-test("a Tab that stayed in the Inbox, or went into another page, never makes the page's own focus() the person's", async ({ browser }) => {
-  const world = await startWorld(true, [KEY_PAGE, KEY_PAGE]);
+test("a Tab that stayed in the Inbox never makes the page's own focus() a moment later the person's", async ({ browser }) => {
+  const world = await startWorld(true, KEY_PAGE);
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   try {
     const page = await context.newPage();
     await page.goto(`${world.url}#thread=${world.sent.thread_id}`);
-    const messageId = world.sent.message_id as string;
-    const a = await pageFrame(page, messageId, 0);
-    const b = await pageFrame(page, messageId, 1);
+    const b = await pageFrame(page, world.sent.message_id as string);
     // The person clicked in page B once: a page they have pressed in may take focus by script.
     await b.locator('#out').click();
     await page.keyboard.press('x');
@@ -256,6 +254,26 @@ test("a Tab that stayed in the Inbox, or went into another page, never makes the
     await expect.poll(() => frameHasFocus(page)).toBe(true);
     await page.keyboard.type('xyz');
     await expect(b.locator('#out')).toHaveText('script tried: -YNNNNNN');
+    expect((await agentLines(world)).filter((line) => line.startsWith('- "key"'))).toEqual(['- "key" "" "x"']);
+  } finally {
+    await context.close();
+    await world.close();
+  }
+});
+
+test("a Tab into one page never makes another page's focus() the person's, nor that page's own once they left it", async ({ browser }) => {
+  const world = await startWorld(true, [KEY_PAGE, KEY_PAGE]);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  try {
+    const page = await context.newPage();
+    await page.goto(`${world.url}#thread=${world.sent.thread_id}`);
+    const messageId = world.sent.message_id as string;
+    const a = await pageFrame(page, messageId, 0);
+    const b = await pageFrame(page, messageId, 1);
+    // The person clicked in page B once: a page they have pressed in may take focus by script.
+    await b.locator('#out').click();
+    await page.keyboard.press('x');
+    await expect(b.locator('#out')).toHaveText('script tried: -Y');
 
     // The person tabs into page A (Shift+Tab from its caption) and presses Enter: theirs. Page B takes focus after.
     await page.locator(`[data-message-id="${messageId}"] [data-html-embed-code]`).first().focus();
@@ -264,7 +282,7 @@ test("a Tab that stayed in the Inbox, or went into another page, never makes the
     await page.waitForTimeout(60);
     await pageFocuses(b);
     await page.keyboard.type('qq');
-    await expect(b.locator('#out')).toHaveText('script tried: -YNNNNNNNN');
+    await expect(b.locator('#out')).toHaveText('script tried: -YNN');
     await expect.poll(async () => (await agentLines(world)).join('\n'), { timeout: 15_000 }).toContain('"tabbed" "Tab target"');
     expect(await a.locator('#out').textContent()).toBe('script tried: -');
 
@@ -275,7 +293,7 @@ test("a Tab that stayed in the Inbox, or went into another page, never makes the
     expect(await frameHasFocus(page)).toBe(false);
     await pageFocuses(b);
     await page.keyboard.type('zz');
-    await expect(b.locator('#out')).toHaveText('script tried: -YNNNNNNNNNN');
+    await expect(b.locator('#out')).toHaveText('script tried: -YNNNN');
     expect((await agentLines(world)).filter((line) => line.startsWith('- "key"'))).toEqual(['- "key" "" "x"']);
   } finally {
     await context.close();
