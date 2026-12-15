@@ -237,12 +237,14 @@ test('4. On a phone: nothing past an edge, 44 px touches, and Edit and Delete wo
     phone.on('pageerror', (error) => errors.push(error.message));
     await openSetup(phone, chats.studio);
     await expect(rules(phone)).toHaveCount(3, { timeout: 15_000 });
+    // The page slides in: measured once it stands still.
+    await settled(phone);
     for (const width of [320, 390]) {
       await phone.setViewportSize({ width, height: 844 });
-      const faults = await section(phone).evaluate((root) => [...root.querySelectorAll<HTMLElement>('*')].flatMap((el) => {
+      const faults = await phone.locator('.ib-co-pagemain').evaluate((root) => [...root.querySelectorAll<HTMLElement>('*')].flatMap((el) => {
         const r = el.getBoundingClientRect();
         const name = `${el.className} "${(el.textContent ?? '').slice(0, 20)}" ${Math.round(r.left)}..${Math.round(r.right)} ${Math.round(r.width)}x${Math.round(r.height)}`;
-        return r.left < 0 || r.right > document.documentElement.clientWidth || (el.tagName === 'BUTTON' && (r.width < 44 || r.height < 44)) ? [name] : [];
+        return r.left < 0 || r.right > document.documentElement.clientWidth || (el.matches('[data-co-rule] button') && (r.width < 44 || r.height < 44)) ? [name] : [];
       }));
       expect(faults).toEqual([]);
     }

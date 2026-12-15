@@ -469,6 +469,7 @@
 .ib-co-rulea { flex: none; display: inline-flex; align-items: baseline; gap: 14px; }
 .ib-co-rulea time { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; }
 .ib-co-rule.ib-co-rule-edit { display: block; }
+.ib-co-rule-edit .ib-co-area { min-height: 0; margin: 0; }
 .ib-co-rule-edit .ib-co-editbar { margin: 8px 0 0; }
 .pn-inbox .ib-co-pick:hover, .pn-inbox .ib-co-pick[data-popup-open] { background: var(--muted); }
 .pn-inbox .ib-co-pick:focus-visible { outline: 2px solid var(--ring); outline-offset: 0; }
@@ -501,6 +502,7 @@
   .ib-co-page .ib-co-editbar { margin-block: 12px; }
   .ib-co-set { min-height: 48px; }
   .pn-inbox .ib-co-page .ib-co-pick { height: 44px; }
+  .pn-inbox .ib-co-set > .ib-co-link { min-width: 0; white-space: normal; text-align: right; }
   .ib-co-rule { flex-direction: column; align-items: stretch; gap: 0; padding: 12px 0 0; }
   .ib-co-rule.ib-co-rule-edit { padding-bottom: 12px; }
   .ib-co-rulea { align-items: center; gap: 4px; }
