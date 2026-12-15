@@ -63,6 +63,8 @@ interface Shape {
   /** `byCoordinator`: the launch record keeps the coordinator's own stop (`stopped_by_coordinator_at`). */
   run?: { state: InboxRun["state"]; byPerson?: boolean; byCoordinator?: boolean; since?: number; cause?: string; noRetry?: boolean; turnError?: boolean; /** Its restart failed. */ again?: boolean };
   takenOver?: boolean;
+  /** Its row's `plan_limit`. */
+  limit?: InboxListRow["plan_limit"];
 }
 
 /** The run lines that carry no time (`inboxRunLine`): a stop that is not the person's, a clone that failed, a CLI gone, a restart that failed. */
@@ -125,6 +127,7 @@ function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"
       session_ended: s.agent === "ended",
       unseen: 0,
       ...(s.steps ? { steps_progress: s.steps } : {}),
+      ...(s.limit ? { plan_limit: s.limit } : {}),
       ...(pull ? { pulls: { headline: { key: pull.key, state: pull.state }, items: pulls } } : {}),
     } as unknown as InboxListRow;
     const agent = { id: `agt_${id}`, session: `ses_${id}`, host: "codex", state: s.agent === "ended" ? "ended" : s.agent, live: s.agent !== "ended", waiting: 0, started_at: iso(T0 - 2 * H), last_seen_at: iso(last), project: null } as unknown as InboxAgent;
@@ -2182,6 +2185,30 @@ describe("its own inbox", () => {
     later(w, COORDINATOR_WATCH_GAP_MS);
     w.watch.check();
     expect(w.items.find(w.id)).toHaveLength(200);
+  });
+
+  test("twelve agents stopped on one plan's limit are one line, never twelve failures, and the note goes once", () => {
+    const ids = Array.from({ length: 12 }, (_, i) => `msg_w${i}`);
+    const w = setup(ids);
+    const limit = { plan: "codex", login: null, window: "five_hour", used_percent: 97, back_at: iso(T0 + 3 * H), at: iso(T0 + MIN) } as const;
+    for (const id of ids.slice(0, 9)) shape(w, id, { agent: "idle", run: { state: "failed", cause: "You've hit your usage limit." }, limit: { ...limit, state: "waiting" } });
+    for (const id of ids.slice(9)) shape(w, id, { limit: { ...limit, state: "near", mark: 95 } });
+    later(w, 2 * MIN);
+    w.watch.check();
+    later(w, MIN);
+    w.watch.check();
+    expect(w.notes).toHaveLength(1);
+    expect(w.notes[0]).toContain("9 of your agents stopped and wait for it; 3 still run.");
+    expect(w.notes[0]).toMatch(/^Batch since [^:]+:\d\d: 1 new event\. 1 plan limit\.$/m);
+    expect(kinds(w)).toEqual(["limit:codex: limit"]);
+    later(w, COORDINATOR_WATCH_GAP_MS);
+    w.watch.check();
+    expect(w.notes).toHaveLength(1);
+    // One that fails for a reason of its own is still told.
+    shape(w, "msg_w0", { limit: undefined, run: { state: "failed", since: w.state.now, cause: "It exited." } });
+    later(w, COORDINATOR_WATCH_GAP_MS);
+    w.watch.check();
+    expect(kinds(w)).toContain("msg_w0 failed");
   });
 
   test("two questions asked between two looks are two items; one that stops its agent is blocked; each settles once answered", () => {

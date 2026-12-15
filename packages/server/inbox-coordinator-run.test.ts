@@ -35,6 +35,9 @@ const root = (id: string, extra: Partial<InboxMessage> = {}) => ({ id, thread_id
 // The launch engine's `startsIn`: the real pair rule, with Codex the one kind without a Rex tab command (as its host).
 const startsIn = (place: InboxStartInPlace, agent: string) => startInTakes(place, { agent, rexCommand: agent === "codex" ? undefined : ["run"] });
 
+const SELF = "ibx_01JZSTVD10000000000000000A";
+const LINKED = "ibx_01JZSTVD10000000000000000B";
+
 function setup(opts: { on?: boolean; untrusted?: boolean; trusts?: (agent: string, folder: string) => boolean; offered?: (agent: string) => boolean; projectRootOf?: (folder: string) => Promise<string | null>; fromLinked?: CoordinatorRunDeps["fromLinked"] } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-run-"));
   dirs.push(dir);
@@ -70,6 +73,7 @@ function setup(opts: { on?: boolean; untrusted?: boolean; trusts?: (agent: strin
     handedOn: () => false,
     projects: () => [{ id: "prj_l", name: "ledger", root: "/work/ledger" }, { id: "prj_h", name: "harbor", root: "/work/harbor" }],
     trusts: opts.trusts ?? (() => !opts.untrusted),
+    selfId: () => SELF,
     ...(opts.offered ? { offered: opts.offered } : {}),
     ...(opts.fromLinked ? { fromLinked: opts.fromLinked } : {}),
     ...(opts.projectRootOf ? { projectRootOf: opts.projectRootOf } : {}),
@@ -111,6 +115,7 @@ function setup(opts: { on?: boolean; untrusted?: boolean; trusts?: (agent: strin
     steps: () => null,
     projects: () => [],
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
+    selfId: () => SELF,
     ...(opts.offered ? { offered: opts.offered } : {}),
     run,
     now: () => state.now,
@@ -233,6 +238,31 @@ describe("start", () => {
       expect(started.status).toBe(expected ? 200 : 422);
       expect(w.started.map((s) => (s.body.to as { launch: { agent: string } }).launch.agent)).toEqual(expected ? [expected] : []);
     }
+  });
+
+  test("welcome limits workers by computer and person agrees with the default start", async () => {
+    const w = setup();
+    const workers = [{ machine: LINKED, agent: "codex" }, { machine: SELF, agent: "pi" }];
+    w.coordinators.setSettings(w.me().id, { starts_with: "codex", workers });
+    expect((await w.call({ verb: "person" })).json.json.settings).toMatchObject({ workers, starts_with_now: "pi" });
+    expect((await w.start()).json.code).toBe("agent_unavailable");
+    expect((await w.start({ agent: undefined })).json.json.agent).toBe("pi");
+    w.coordinators.setSettings(w.me().id, { workers: [] });
+    expect((await w.call({ verb: "person" })).json.json.settings.starts_with_now).toBeNull();
+    expect((await w.start({ agent: undefined })).json.code).toBe("agent_unavailable");
+    expect(w.started).toHaveLength(1);
+  });
+
+  test("welcome cloud choices control Conductor independently and prevent explicit and automatic boat starts", async () => {
+    const w = setup({ offered: (agent) => agent === "conductor" });
+    w.coordinators.setSettings(w.me().id, { workers: [], cloud: { providers: ["conductor"], rule: "" } });
+    expect((await w.start({ agent: "conductor" })).status).toBe(200);
+    w.coordinators.setSettings(w.me().id, { workers: [{ machine: SELF, agent: "codex" }], cloud: { providers: [], rule: "" } });
+    expect((await w.start({ agent: "conductor" })).json.code).toBe("agent_unavailable");
+    expect((await w.start({ in: "boat" })).json.code).toBe("agent_unavailable");
+    expect((await w.start()).status).toBe(200);
+    expect(w.started[1]!.body.to).toMatchObject({ launch: { agent: "codex", start_in: "inbox" } });
+    expect(w.started).toHaveLength(2);
   });
 
   test("refused, with nothing started: an agent it cannot start, no or two places, a project not here, a folder its agent does not trust", async () => {

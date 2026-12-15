@@ -153,7 +153,7 @@ test('a linked machine with the switch on shows its own accounts here, and this 
   await withCodex(page);
   await go(page, '#accounts');
   await expect(claudeGroup(page).locator('[data-ov-row]')).toHaveCount(1, { timeout: 20_000 });
-  await expect(claudeGroup(page)).toContainText('on Mini');
+  await expect(claudeGroup(page).locator('.ib-u-id')).toContainText('Mini');
   await shot(page, 'usage-page-linked');
   await go(page, '#settings/accounts');
   await expect(page.locator('[data-accounts-machine]')).toHaveCount(1);
