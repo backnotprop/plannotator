@@ -80,6 +80,7 @@ import { ASSISTANT_RELAY_FENCE_END_ROOM, closeAssistantRelayFence, hasAssistantR
 import { agentHomeAllowed, codexHome, type AgentEnvironment } from "./inbox-agents";
 import type { LaunchDelivery } from "./inbox-launch-host";
 import { createT3Claims, INBOX_T3_READ_BACK_AFTER_MS, type T3Local, type T3Route, tryThroughT3 } from "./inbox-t3-local";
+import { ghostTagUnsettled } from "./inbox-wake-claims";
 
 /** The ChatGPT desktop app's own Codex CLI (macOS), used when no `codex` is on PATH. */
 export const INBOX_CODEX_DESKTOP_CLI = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
@@ -816,26 +817,19 @@ export function createInboxCodexWake(options: {
         work.push({ item, session });
       }
     }
-    /** A ghost message whose tag for `session` still has no delivery may only be hidden transiently (e.g., while a peer restarts). */
-    const ghostTagUnsettled = (itemId: string, session: string): boolean => {
-      const item = store.message(itemId);
-      if (!item || item.taken_back_at || !store.ghostParentOf(item.thread_id)) return false;
-      const tag = item.tags?.find((t) => t.session === session);
-      return !!tag && !tag.delivery;
-    };
     // A claim whose item no longer waits (delivered, read, deleted) is done with; one in flight or transiently hidden is kept.
     for (const key of [...claimed]) {
       if (pendingKeys.has(key) || inFlight.has(key)) continue;
       const dot = key.indexOf(".");
       const itemId = key.slice(0, dot);
       const session = key.slice(dot + 1);
-      if (ghostTagUnsettled(itemId, session)) continue;
+      if (ghostTagUnsettled(store, itemId, session)) continue;
       dropClaim(itemId, session);
     }
     for (const key of [...retryAt.keys()]) if (!pendingKeys.has(key)) retryAt.delete(key);
     for (const key of [...t3Saved]) if (!pendingKeys.has(key)) t3Saved.delete(key);
     for (const key of t3Claims.keys()) {
-      if (pendingKeys.has(key) || ghostTagUnsettled(itemOfKey(key), sessionOfKey(key))) continue;
+      if (pendingKeys.has(key) || ghostTagUnsettled(store, itemOfKey(key), sessionOfKey(key))) continue;
       t3Claims.drop(itemOfKey(key), sessionOfKey(key));
     }
     // A thread T3 Code runs goes into its T3 thread: T3 runs a turn it did not start out of sight.
