@@ -71,7 +71,7 @@ test.skipIf(!hasDom)('a burst shows only the newest action, without its command 
   expect(el.querySelector('[data-run-steps]')).toBeNull();
   frame(turn([step(1, 'Read inbox.css'), step(2, 'Edited inbox.css'), step(3, 'Ran bun test', { detail: '42 passed so far' })]));
   expect(phrase(el)).toBe('Running the tests');
-  expect(meta(el)).toContain('3 actions');
+  expect(meta(el)).toMatch(/^\d+ (s|min)$/);
   expect(el.textContent).not.toContain('bun test');
   expect(el.textContent).not.toContain('42 passed');
 });
@@ -91,7 +91,7 @@ test.skipIf(!hasDom)('a silent turn (the Inbox’s rule, inbox-run-line.ts): the
   const silent = { ...run, silent: true, silent_since: new Date(T0 + 1000).toISOString() } as InboxRun;
   const el = render(<RunLine run={silent} canOpen={false} onChanged={() => {}} />);
   act(() => takeRunStepsFrame(JSON.stringify(turn([step(1, 'Thinking', { detail: 'Hm.' })])), T0 + 1200));
-  expect(meta(el)).toBe('12 min · 1 action');
+  expect(meta(el)).toBe('12 min');
   expect(el.querySelector('[data-run-silent]')?.textContent).toBe('no output for 11 min');
   expect(phrase(el)).toBe('Thinking');
 });
@@ -221,7 +221,7 @@ test.skipIf(!hasDom)('a working agent on a linked computer: read there, its fram
   // A frame of Mac mini's launch moves the line; a frame of this computer's launch with the same id does not.
   frame({ ...turn([step(2, 'Thinking', { end: T0 + 3000 }), step(3, 'Ran bun test', { detail: '42 passed so far' })]), machine: MINI } as InboxRunSteps);
   expect(newest(el)).toContain('Running the tests');
-  expect(meta(el)).toContain('3 actions');
+  expect(meta(el)).toMatch(/^\d+ (s|min)$/);
   frame(turn([step(9, 'A step on this computer')]));
   expect(newest(el)).toContain('Running the tests');
   // The thread closes: the window says it shows none.
@@ -271,7 +271,7 @@ test.skipIf(!hasDom)('a linked computer away and back mid-turn: the steps it too
   heard('online', 'online');
   await settle();
   expect(newest(el)).toContain('Running the tests');
-  expect(meta(el)).toContain('3 actions');
+  expect(meta(el)).toMatch(/^\d+ (s|min)$/);
   expect(asked.map((a) => a.url)).toEqual([`/api/inbox/m/${MINI}/launch/${LAUNCH}/steps`]);
 });
 
