@@ -53,6 +53,8 @@ let grants = true;
 
 beforeEach(() => {
   stored.clear();
+  // A person who picked Smart groups: the dialog never opens on the untouched default (reveal.ts viewChoiceWanted).
+  stored.set(listView.LIST_VIEW_COOKIE, 'grouped');
   setStorageBackend({
     getItem: (key) => stored.get(key) ?? null,
     setItem: (key, value) => void stored.set(key, value),
@@ -306,23 +308,32 @@ describe.skipIf(!hasDom)('the view choice, through the line', () => {
     act(() => dialog()!.querySelector<HTMLButtonElement>('[data-list-view-choice="smart"]')!.click());
     expect(dialog()).toBeNull();
     expect(drawn).toBe('grouped');
-    expect(stored.has(listView.LIST_VIEW_COOKIE)).toBe(false);
+    expect(stored.get(listView.LIST_VIEW_COOKIE)).toBe('grouped');
     await wait(50);
     expect(notNows()).toHaveLength(0);
   });
 
-  test('on Simple list, "Use Smart groups" switches to the groups (the cookie goes)', async () => {
+  test('on Simple list, "Use Smart groups" switches to the groups (remembered)', async () => {
     stored.set(listView.LIST_VIEW_COOKIE, 'list');
     await leave(NEXT);
     await until(() => dialog() !== null);
     act(() => dialog()!.querySelector<HTMLButtonElement>('[data-list-view-choice="smart"]')!.click());
     expect(dialog()).toBeNull();
     expect(drawn).toBe('grouped');
-    expect(stored.has(listView.LIST_VIEW_COOKIE)).toBe(false);
+    expect(stored.get(listView.LIST_VIEW_COOKIE)).toBe('grouped');
   });
 
   test('someone already on Agents is not offered it (viewChoiceWanted): no claim at its moment, no dialog', async () => {
     stored.set(listView.LIST_VIEW_COOKIE, 'agents');
+    await leave(NEXT);
+    await wait(400);
+    expect(claims()).toHaveLength(0);
+    expect(dialog()).toBeNull();
+  });
+
+  test('the untouched default (Simple list, never picked) is not offered it: the default changes with no dialog', async () => {
+    stored.clear();
+    listView.resetListViewForTests();
     await leave(NEXT);
     await wait(400);
     expect(claims()).toHaveLength(0);
@@ -363,7 +374,7 @@ describe.skipIf(!hasDom)('the view choice, through the line', () => {
       host?.remove();
       posts = [];
       stored.clear();
-      if (view === 'list') stored.set(listView.LIST_VIEW_COOKIE, 'list');
+      stored.set(listView.LIST_VIEW_COOKIE, view);
       listView.resetListViewForTests();
       await leave(NEXT);
       await until(() => dialog() !== null);
