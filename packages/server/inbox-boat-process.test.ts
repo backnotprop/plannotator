@@ -128,6 +128,23 @@ describe("a process on boat", () => {
     await until(() => c.h.exit !== null);
     expect(c.h.exit!.lost).toBe(true);
   });
+
+  test("one that is paused for a while has not ended", async () => {
+    const { fleet, calls } = await world();
+    const { h, on } = heard();
+    const p = await startBoatProcess(calls, await fleet.up(null, "agent"), { argv: ["bash", "-c", 'echo $$; while IFS= read -r l; do [ "$l" = bye ] && exit 7; echo "got $l"; done'] }, on);
+    await until(() => h.out !== "");
+    const pid = Number(h.out);
+    process.kill(pid, "SIGSTOP"); // inbox-guard: own child (the agent in small)
+    await Bun.sleep(500);
+    expect(h.exit).toBeNull();
+    process.kill(pid, "SIGCONT"); // inbox-guard: own child (the agent in small)
+    await p.write("one\n");
+    await until(() => h.out.endsWith("got one\n"));
+    await p.write("bye\n");
+    await until(() => h.exit !== null);
+    expect(h.exit).toMatchObject({ code: 7, lost: false });
+  });
 });
 
 describe("the extra channel on its stderr", () => {
