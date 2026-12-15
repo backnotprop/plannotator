@@ -3,6 +3,7 @@ import { RegionBoundary } from '@plannotator/ui/components/RegionBoundary';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import type { ThreadSlotHost } from '../thread/slotHost';
+import { tabDetails } from '../similarNames';
 import { titleOf } from '../components/rowParts';
 import { Arrows12, ArrowsContract12, Pierre } from '@plannotator/ui/components/space/pierre';
 import { SpaceFileIcon, SpaceTabs, spaceTabPanelProps, type SpaceTab } from '@plannotator/ui/components/space';
@@ -165,6 +166,10 @@ export function CoordinatorTabs({ coordinator, lines, host, target, show, compac
     }),
     ...(chatTab ? [fileTab(`${FILE}chat`, chatTab)] : []),
   ];
+  const details = typeof capacity === 'number' && capacity > strip.length - 1 ? undefined : tabDetails(tabs.flatMap((key) => {
+    const line = lines.byId.get(key);
+    return line ? [{ id: key, name: titleOf(line.row), project: line.row.project?.name }] : [];
+  }));
   const active = chatOpen ? `${FILE}chat` : id && fileOf ? `${FILE}${id}` : (id ?? THREADS);
   const openTab = (key: string) => {
     if (key === THREADS) return show(null);
@@ -191,7 +196,7 @@ export function CoordinatorTabs({ coordinator, lines, host, target, show, compac
           onWide?.();
           requestAnimationFrame(() => dock.current?.querySelector<HTMLButtonElement>('[data-co-wide-toggle]')?.focus());
         }}>‹ Chat</button>}
-        <SpaceTabs tabs={dockTabs(strip, active, capacity)} active={active} idPrefix={prefix} onOpen={openTab} onClose={closeTab}
+        <SpaceTabs tabs={dockTabs(strip, active, capacity, details)} active={active} idPrefix={prefix} onOpen={openTab} onClose={closeTab}
           trailing={<>
             {strip.length > 2 && (
               <CoordinatorPick label={`${strip.length - 1} open tabs`} summary={strip.length - 1} value={active}

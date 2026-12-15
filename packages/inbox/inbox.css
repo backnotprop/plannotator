@@ -605,6 +605,12 @@ html[data-pn-inbox] [data-skill-human-only-notice] > p { padding-left: 0; }
 .ib-sidescroll[data-more] { mask-image: linear-gradient(to bottom, #000 calc(100% - 31px), transparent calc(100% - 3px)); }
 .ib-proj { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 9px; border-radius: var(--ib-rl-sm-s, 7px); font-size: var(--ib-fs-13-5, 13.5px); width: 100%; text-align: left; }
 .ib-proj .ib-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Sidebar agents and coordinator threads. Keep the name in reading order, even where its opening shrinks. */
+.ib-similar-name { display: flex; white-space: pre; }
+.ib-similar-name > span { overflow: hidden; text-overflow: ellipsis; }
+.ib-similar-name > [data-name-detail] { flex: none; max-width: 76%; }
+.ib-similar-name > .ib-name-project { flex: none; max-width: 35%; color: var(--muted-foreground); }
+.ib-similar-name > .ib-name-project ~ [data-name-detail] { flex: 0 1 auto; }
 .ib-proj .ib-n { margin-left: auto; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .ib-proj.ib-proj-quiet { color: var(--muted-foreground); }
 /* The project the list shows refreshes it when pressed (click Inbox to refresh): ↻ after its name on hover or keyboard focus, one turn on a click. */
