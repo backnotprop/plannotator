@@ -123,7 +123,8 @@ function CoordinatorPresence(props: React.ComponentProps<typeof RecapBody>) {
 
 /**
  * The coordinator's own messages carry its name: its agent's sessions (the one it runs as now and those before) map to
- * it, and so do those of the agents that ran it before a switch. Those sessions, named or not, are also the ones whose status mark is on its top face (statusOnTop.ts). Set before
+ * it, and so do those of the agents that ran it before a switch. Its record names its agent's session (`chat_agent`),
+ * so they keep the name while that agent is not running, when the agents' list has no row for it. The listed sessions, named or not, are also the ones whose status mark is on its top face (statusOnTop.ts). Set before
  * the first paint, so the mark is never drawn on both.
  */
 function useSpeakers(coordinator: InboxCoordinator, thread: InboxThread, onSpeakers: CoordinatorPartProps['onSpeakers'], onStatusOnTop: CoordinatorPartProps['onStatusOnTop']) {
@@ -131,9 +132,10 @@ function useSpeakers(coordinator: InboxCoordinator, thread: InboxThread, onSpeak
   const name = coordinatorName(coordinator, thread);
   const former = [...formerAgents(thread.messages)];
   const sessions = agent || former.length > 0 ? [...(agent ? [agent.session, ...(agent.continues ?? [])] : []), ...former].join('\n') : '';
+  const speaking = [coordinator.chat_agent?.session, sessions].filter(Boolean).join('\n');
   useLayoutEffect(() => {
-    onSpeakers?.(name && sessions ? new Map(sessions.split('\n').map((s) => [s, name])) : null);
-  }, [name, sessions, onSpeakers]);
+    onSpeakers?.(name && speaking ? new Map(speaking.split('\n').map((s) => [s, name])) : null);
+  }, [name, speaking, onSpeakers]);
   useLayoutEffect(() => {
     onStatusOnTop?.(sessions ? new Set(sessions.split('\n')) : null);
   }, [sessions, onStatusOnTop]);
