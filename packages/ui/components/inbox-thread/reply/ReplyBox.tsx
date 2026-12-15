@@ -226,7 +226,7 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
         {chat ? (
           <ChatRow
             phone={phone}
-            text={replyText}
+            text={sendingWords ? null : replyText}
             action={routeChoiceOpen ? null : variant.action}
             placeholder={placeholder}
             extra={files.length > 0 || draftAnswers.length > 0 || draftActions.length > 0}

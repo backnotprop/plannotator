@@ -39,7 +39,8 @@ function ChatFit({ text }: { text: ReplyText }) {
 
 interface ChatRowProps {
   phone: boolean;
-  text: ReplyText;
+  /** The field hides sent words while delivery is pending. Do not measure them. */
+  text: ReplyText | null;
   action: ReactNode;
   extra: boolean;
   placeholder: string;
@@ -77,7 +78,7 @@ export function ChatRow({ phone, text, action, extra, placeholder, close, editor
         {close}
         {editor}
         {clip}
-        {!extra && <ChatFit text={text} />}
+        {!extra && text && <ChatFit text={text} />}
         {mic}
         {action}
       </div>
