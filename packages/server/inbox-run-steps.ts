@@ -43,7 +43,9 @@ const WORDS_MAX = 4000;
 export function wordsDetail(text: string): string {
   const flat = text.replace(/\s+/g, " ").trim();
   if (!flat) return "";
-  const sentences = flat.match(/[^.!?]+[.!?]+(?=\s|$)/g);
+  // Only a start or a punctuation boundary can begin a new match. Otherwise
+  // an unfinished sentence is scanned again from every character on every delta.
+  const sentences = flat.match(/(?:^|(?<=[.!?]))[^.!?]+[.!?]+(?=\s|$)/g);
   return inboxStepDetail(sentences?.length ? sentences[sentences.length - 1] : flat);
 }
 
