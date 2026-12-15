@@ -52,8 +52,10 @@ const errors: string[] = [];
 function machine(name: string): Machine {
   const root = inboxScratch(`plannotator-send-end-${name.toLowerCase()}-`);
   const [home, bin, dataDir] = [join(root, 'home'), join(root, 'bin'), join(root, 'data')];
-  for (const dir of [home, bin, dataDir]) mkdirSync(dir, { recursive: true });
-  const fake = installFakePi({ bin, state: join(root, 'fake-pi'), home: realpathSync(home), config: { workMs: 300, answer: 'On it.' } });
+  // Under the test sandbox (linking over loopback needs it) an Inbox starts agents from this home and this PATH alone.
+  const agentsHome = join(dataDir, 'agents-home');
+  for (const dir of [home, bin, agentsHome]) mkdirSync(dir, { recursive: true });
+  const fake = installFakePi({ bin, state: join(root, 'fake-pi'), home: agentsHome, config: { workMs: 300, answer: 'On it.' } });
   // Never a real tailscale: one that only fails.
   writeFileSync(join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n');
   chmodSync(join(bin, 'tailscale'), 0o755);
@@ -65,7 +67,7 @@ function machine(name: string): Machine {
   return {
     name, root, dataDir, fake, project, id: '', url: '', base: '', chat: '', thread: '',
     env: {
-      PATH: `${bin}:/usr/bin:/bin`, HOME: realpathSync(home), SHELL: fake.shell, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_TEST_SANDBOX: root,
+      PATH: `${bin}:/usr/bin:/bin`, HOME: realpathSync(home), SHELL: fake.shell, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_TEST_SANDBOX: root, PLANNOTATOR_TEST_LAUNCH_PATH: `${bin}:/usr/bin:/bin`,
       PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_MACHINE_NAME: name, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_INBOX_PHONES: '0',
       PLANNOTATOR_INBOX_NOTES: '0', PLANNOTATOR_UPDATE_CHECK: '0', NO_ANON_PING: '1', PLANNOTATOR_RELAY_URL: CLOSED, PLANNOTATOR_FEEDBACK_URL: `${CLOSED}/feedback`,
     },
@@ -133,6 +135,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   }
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
+  page.setDefaultTimeout(30_000);
   for (const m of [studio, laptop]) {
     m.chat = await startWith(page, m, true);
     m.thread = await startWith(page, m, false);
@@ -234,6 +237,7 @@ for (const phone of [false, true]) {
       const size = { width: 1280, height: 800 };
       const context = await browser.newContext(phone ? iphone : { viewport: size, ...(video ? { recordVideo: { dir: video, size } } : {}) });
       const page = await context.newPage();
+      page.setDefaultTimeout(30_000);
       page.on('pageerror', (error) => errors.push(`${name}: ${error.message}`));
       const pane = page.locator(`section.ib-pane[data-thread-id="${thread}"]:not(.ib-co-page)`);
       const body = pane.locator('.ib-pbody').first();
