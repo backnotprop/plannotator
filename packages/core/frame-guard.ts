@@ -13,7 +13,8 @@
  * Actions (`actions` true: only when the host asked for them for this load):
  * - A person's press is a trusted click or key press (not auto-repeat), or a trusted change of a `<select>`, while the
  *   frame has the person's own focus: a real pointer press in it, or focus that came in with their Tab in the host
- *   (the host says when they pressed it, on the port). Focus the page took with its own focus() never counts. A press lasts for the task it was
+ *   (the host says when they pressed it, on the port; a key pressed as focus comes in waits in the frame for that
+ *   word, at most TAB_MS, and is sent with it or dropped). Focus the page took with its own focus() never counts. A press lasts for the task it was
  *   dispatched in and carries ONE send: a label's forwarded click, or Enter's click, shares it.
  * - A send leaves only while a trusted click, key press, submit or change is being dispatched (its eventPhase is not
  *   0) and the press is unspent. So a timer, `element.click()`, `dispatchEvent`, `requestSubmit()` from a timer and a
@@ -190,27 +191,54 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions) {
     listen(window, 'focus', function(e) {
       if (!e.isTrusted || targetOf(e) !== window) return;
       focusAt = clock();
-      if (focusAt - tabAt <= TAB_MS) mine = true;
+      if (focusAt - tabAt <= TAB_MS) theirs();
     }, true);
     var sent = objectOf(null);
+    // Sends of a key press made just after focus came in, before the host's word of a Tab arrived (it comes from
+    // another process and can come after the key): kept here, sent once that word comes, dropped if it does not.
+    var held = null;
+    var theirs = function() {
+      mine = true;
+      var list = held;
+      held = null;
+      if (!list) return;
+      for (var i = 0; i < list.length; i++) { try { portPost(port, list[i]); } catch (ex) {} }
+    };
+    var hold = function(msg) {
+      if (!held) {
+        var list = [];
+        held = list;
+        later(function() {
+          if (held !== list) return;
+          held = null;
+          for (var i = 0; i < list.length; i++) answer(list[i].id, false, 'no_gesture');
+        }, TAB_MS);
+      }
+      push(held, msg);
+    };
+    var answer = function(id, ok, reason) {
+      if (!(id in sent)) return;
+      var detail = objectOf(null);
+      detail.id = id; detail.action = sent[id]; detail.ok = ok;
+      if (typeof reason === 'string') detail.reason = reason;
+      delete sent[id];
+      try { dispatch(window, new CustomEventRef('plannotator-ack', { detail: detail })); } catch (ex) {}
+    };
     port.onmessage = function(m) {
       var d;
       // The captured getter; a host whose event is not the window's own kind (a test's) is read plainly.
       try { d = dataOf(m); } catch (ex) { d = m.data; }
       if (!d || typeof d !== 'object') return;
-      if (d.type === FOCUS) { tabAt = clock(); if (hasFocus(doc) && tabAt - focusAt <= TAB_MS) mine = true; return; }
-      if (d.type !== ACK || typeof d.id !== 'string' || !(d.id in sent)) return;
-      var detail = objectOf(null);
-      detail.id = d.id; detail.action = sent[d.id]; detail.ok = d.ok === true;
-      if (typeof d.reason === 'string') detail.reason = d.reason;
-      delete sent[d.id];
-      try { dispatch(window, new CustomEventRef('plannotator-ack', { detail: detail })); } catch (ex) {}
+      if (d.type === FOCUS) { tabAt = clock(); if (hasFocus(doc) && tabAt - focusAt <= TAB_MS) theirs(); return; }
+      if (d.type !== ACK || typeof d.id !== 'string') return;
+      answer(d.id, d.ok === true, d.reason);
     };
     var happening = null;
     var press = null;
     var startPress = function() {
       var p = objectOf(null);
       p.spent = false;
+      p.held = false;
       press = p;
       later(function() { if (press === p) press = null; }, 0);
     };
@@ -220,10 +248,14 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions) {
     var watch = function(e) {
       if (!e.isTrusted) return;
       happening = e;
-      if (!mine) return;
       var type = typeOf(e);
-      if (type === 'keydown') { if (!repeatOf(e)) startPress(); return; }
-      if (press) return;
+      if (type === 'keydown') {
+        if (repeatOf(e)) return;
+        if (mine) startPress();
+        else if (clock() - focusAt <= TAB_MS) { startPress(); press.held = true; }
+        return;
+      }
+      if (!mine || press) return;
       if (type === 'click') startPress();
       else if (type === 'change') {
         var t = targetOf(e);
@@ -281,6 +313,7 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions) {
       if (action === '') return false;
       var json;
       if (value !== undefined) { try { json = parse(stringify(value)); } catch (ex) { return false; } }
+      var p = press;
       var e = spend();
       if (!e) return false;
       // No prototype: a setter the page put on Object.prototype never sees or rewrites the envelope.
@@ -289,6 +322,12 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions) {
       msg.label = labelOf(control || controlOf(e));
       msg.gesture = kind || KINDS[typeOf(e)] || 'click';
       if (json !== undefined) msg.value = json;
+      // Held for the host's word of a Tab: it has not left yet (false); its ack says whether it landed.
+      if (p.held && !mine) {
+        sent[msg.id] = action;
+        hold(msg);
+        return false;
+      }
       try { portPost(port, msg); } catch (ex) { return false; }
       sent[msg.id] = action;
       return true;
