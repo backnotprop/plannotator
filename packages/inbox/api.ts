@@ -5,6 +5,8 @@
  * writing into a store it did not read.
  */
 
+import type { CoordinatorLinkedProject, InboxCoordinator } from '../shared/inbox/coordinator-types';
+import type { WelcomeValue } from './coordinator/welcomeValue';
 import type { InboxExperimentalSettings } from './data/experimentalSettings';
 import type { InboxCloudAgentView, InboxCloudPreset, InboxCloudSetup } from '@plannotator/core/inbox-cloud';
 import type { InboxSidebarLayout } from '@plannotator/core/inbox-sidebar';
@@ -1033,9 +1035,9 @@ export interface ComposeTrustPick {
 /** What compose sends: a new thread to one live session. */
 export interface StartThreadInput {
   coordinator?: {
-    welcome: import('./coordinator/welcomeValue').WelcomeValue;
+    welcome: WelcomeValue;
     looks_after?: 'all' | 'ticked';
-    linked?: readonly import('../shared/inbox/coordinator-types').CoordinatorLinkedProject[];
+    linked?: readonly CoordinatorLinkedProject[];
   };
   /** A live session, or (launch on) a new session of `agent` started in the project, a new scratch folder, or a folder under home (`~/…`); `trust`: Trust and start, on this reading. */
   to: { host: string; session: string } | { launch: ({ agent: InboxLaunchAgent; project_id: string } | { agent: InboxLaunchAgent; scratch: true } | { agent: InboxLaunchAgent; folder: string; create?: true; clone?: { url: string; branch?: string } }) & { trust?: InboxLaunchTrust; model?: string; effort?: string; start_in?: InboxStartIn; place?: InboxStartPlace; also?: ({ project_id: string } | { folder: string })[] } };
@@ -1591,7 +1593,7 @@ export const inboxApi = {
     get<{ reach: CloneReach }>(inboxUrl('/launch/clone-check', new URLSearchParams({ url }).toString(), machine), signal),
   /** `machine`: start the agent on that linked machine (remote launch), through the forward; a `202` is `InboxHeldError`. */
   startThread: (input: StartThreadInput, machine?: string | null) =>
-    post<{ coordinator_error?: string; coordinator?: import('../shared/inbox/coordinator-types').InboxCoordinator; thread_id: string; message: InboxMessage; project?: { id: string; name: string; root: string }; replayed: boolean; launch?: { id: string; state: 'starting' | 'failed' } }>(inboxUrl('/messages', undefined, machine), { ...input }, withinFor(input.to)),
+    post<{ coordinator_error?: string; coordinator?: InboxCoordinator; thread_id: string; message: InboxMessage; project?: { id: string; name: string; root: string }; replayed: boolean; launch?: { id: string; state: 'starting' | 'failed' } }>(inboxUrl('/messages', undefined, machine), { ...input }, withinFor(input.to)),
   // Launch (behind `inboxLaunch.enabled`, on unless false): the run line's buttons and Settings → Agents' switches.
   launchStop: (launchId: string, machine?: string | null) => post<{ run: InboxRun | null }>(inboxUrl(`/launch/${encodeURIComponent(launchId)}/stop`, undefined, machine), {}),
   launchOpen: (launchId: string) => post<{ ok: true; command: string }>(inboxUrl(`/launch/${encodeURIComponent(launchId)}/open`), {}),
