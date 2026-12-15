@@ -419,23 +419,41 @@ for (const phone of [false, true]) {
   });
 }
 
-test.skipIf(!hasDom)('the page: where it starts agents shows once boat or Conductor is linked, read from what is linked alone', async () => {
+test.skipIf(!hasDom)('the page: where it starts agents shows once boat or Conductor is linked, with the rules this coordinator saved', async () => {
   const { CoordinatorPage } = await import('./CoordinatorPage');
+  const c = coordinator({ chat_agent: { session: 'ses_chat', host: 'claude-code' } });
+  const saved = {
+    'Keep long test runs off this Mac.': { text: 'Keep long test runs off this Mac.', session: 'ses_before', host: 'claude-code', at: iso(2 * MIN), coordinator: c.id },
+    'Codex reviews can run here.': { text: 'Codex reviews can run here.', session: 'ses_chat', host: 'claude-code', at: iso(MIN) },
+    'Another agent saved this.': { text: 'Another agent saved this.', session: 'ses_other', host: 'codex', at: iso(MIN) },
+    'Taken out since.': { text: 'Taken out since.', session: 'ses_chat', host: 'claude-code', at: iso(MIN) },
+  };
   for (const linked of [[], [{ provider: 'boat', account: 'dana-reyes' }]]) {
     const asked: string[] = [];
+    const posted: unknown[] = [];
     globalThis.fetch = Object.assign(
-      async (input: RequestInfo | URL) => {
-        asked.push(String(input));
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input);
+        asked.push(path);
+        if (init?.method === 'POST') posted.push(JSON.parse(String(init.body)));
+        if (path.startsWith('/api/inbox/settings')) return Response.json({ prompts: { rules: { shared: 'Keep long test runs off this Mac.\nCodex reviews can run here.\nAnother agent saved this.', saved_by: saved } } });
         return Response.json({ linked });
       },
       { preconnect: realFetch.preconnect },
     );
-    await render(<CoordinatorPage coordinator={coordinator()} name="Coordinator" agent="claude-code" lines={linesOf(LINES)} onOpen={() => {}} />);
+    await render(<CoordinatorPage coordinator={c} name="Coordinator" agent="claude-code" lines={linesOf(LINES)} onOpen={() => {}} />);
     await act(async () => new Promise<void>((r) => setTimeout(r, 0)));
-    expect(asked).toEqual(['/api/inbox/cloud-accounts/linked']);
     const section = document.querySelector('[data-co-where]');
-    if (linked.length === 0) expect(section).toBeNull();
-    else expect([...section!.querySelectorAll('[data-co-where-account]')].map((row) => row.textContent)).toEqual(['boatLinked · dana-reyes', 'ConductorLink in Settings → Cloud agents']);
+    if (linked.length === 0) {
+      expect(asked).toEqual(['/api/inbox/cloud-accounts/linked']);
+      expect(section).toBeNull();
+    } else {
+      expect([...section!.querySelectorAll('[data-co-where-account]')].map((row) => row.textContent)).toEqual(['boatLinked · dana-reyes', 'ConductorLink in Settings → Cloud agents']);
+      const rules = () => [...section!.querySelectorAll('[data-co-learned] .ib-co-rulet')].map((r) => r.textContent);
+      expect(rules()).toEqual(['Codex reviews can run here.', 'Keep long test runs off this Mac.']);
+      await act(async () => section!.querySelector<HTMLButtonElement>('[aria-label="Delete the rule: Codex reviews can run here."]')!.click());
+      expect(posted).toEqual([{ prompts: { inbox: { remove_rule: 'Codex reviews can run here.' } } }]);
+    }
     act(() => root?.unmount());
     root = null;
   }
