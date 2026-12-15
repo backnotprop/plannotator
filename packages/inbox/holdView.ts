@@ -11,6 +11,7 @@
  */
 
 import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react';
+import { actedSince, inputMark } from './lastInput';
 
 /** The rows on screen in the list's scroll box: each row's id and its top, from the box's top. */
 export interface ViewHold {
@@ -106,4 +107,39 @@ export function useShowHold(body: RefObject<HTMLElement | null>): () => void {
   return useCallback(() => {
     held.current = body.current ? holdView(body.current) : null;
   }, [body]);
+}
+
+/**
+ * ListReturn's Activity disconnects layout effects while Settings or Usage covers the list.
+ * WebKit can change the heights of skipped rows as the list reappears. Keep one visible
+ * desktop row in place without measuring all the rows. A phone already keeps its own
+ * position as it mounts rows (phoneRowMount).
+ */
+export function useReturnHold(body: RefObject<HTMLElement | null> | null, scope: string | null): void {
+  const held = useRef<{ row: HTMLElement; top: number; scope: string | null } | null>(null);
+  useLayoutEffect(() => {
+    const el = body?.current;
+    const before = held.current;
+    held.current = null;
+    if (!el) return;
+    const mark = inputMark();
+    const frame = before && before.scope === scope ? requestAnimationFrame(() => {
+      if (actedSince(mark) || !el.contains(before.row) || !before.row.getClientRects().length) return;
+      const shift = before.row.getBoundingClientRect().top - el.getBoundingClientRect().top - before.top;
+      if (shift) el.scrollTop += shift;
+    }) : null;
+    return () => {
+      if (frame !== null) cancelAnimationFrame(frame);
+      if (!el.scrollTop) return;
+      const box = el.getBoundingClientRect();
+      for (const fraction of [0.5, 0.25, 0.75]) {
+        const hit = document.elementFromPoint?.(box.left + box.width / 2, box.top + box.height * fraction);
+        const row = hit?.closest<HTMLElement>(ROWS);
+        if (row && el.contains(row)) {
+          held.current = { row, top: row.getBoundingClientRect().top - box.top, scope };
+          break;
+        }
+      }
+    };
+  }, [body, scope]);
 }

@@ -11,7 +11,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import { idsIn, InboxApiError, inboxApi, type MachineView, type OutboxView } from './api';
-import { inboxUrl, isContested, machineOf, rememberMachine, resetMachineRoutes, setSelfMachine } from './inboxUrl';
+import { inboxUrl, isContested, isKnownLocal, machineOf, rememberMachine, resetMachineRoutes, setSelfMachine } from './inboxUrl';
 import { pinEnds, sameMachinePins } from './pins';
 import { filterMachineRows, machineCounts, machineProjectNames, machinesModel, machineTakes, outboxLine, rowSnoozes, threadAwayLine, threadOutbox, machineNotice, snoozeBlockedBy, awayLine } from './machines';
 
@@ -350,6 +350,22 @@ describe("thread ids: a linked machine never takes over this machine's", () => {
     project: { id: owner ? REMOTE_PROJECT : LOCAL_PROJECT, name: 'billing-svc' },
     ...(owner ? { machine: owner } : {}),
     ...extra,
+  });
+
+  test('a fresh tab learns the owner of the thread and its messages from the first read, before any list', async () => {
+    const message = 'msg_01KREMOTE0000000000000002';
+    const asked = await withFetch((url) => {
+      const remote = url.includes(REMOTE);
+      const response = json({ thread: { thread_id: remote ? REMOTE : LOCAL, messages: remote ? [{ id: message, body: 'Ready' }] : [] }, cursor: 1 });
+      if (remote) response.headers.set('X-Plannotator-Thread-Owner', MAC);
+      return response;
+    }, async () => {
+      for (const id of [REMOTE, LOCAL, REMOTE, LOCAL]) await inboxApi.thread(id);
+    });
+    expect(asked).toEqual([`/api/inbox/threads/${REMOTE}?machines=1`, `/api/inbox/threads/${LOCAL}?machines=1`, `/api/inbox/m/${MAC}/threads/${REMOTE}`, `/api/inbox/threads/${LOCAL}`]);
+    expect(machineOf(message)).toBe(MAC);
+    expect(isKnownLocal(REMOTE)).toBe(false);
+    expect(isKnownLocal(LOCAL)).toBe(true);
   });
 
   test('a linked chat and its workers still open there when their agents arrive outside the sidebar group', async () => {
