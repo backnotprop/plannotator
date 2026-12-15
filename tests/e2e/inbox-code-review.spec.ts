@@ -695,13 +695,16 @@ test('the top bar holds what the rail held: chapters, the count, files, Overview
   await pane.locator('[data-review-mode-choice="walkthrough"]').click();
   await expect(jump).toContainText('3 of 3');
 
-  // Keys the review did not have stay that way: nothing here moves the thread or the chapter.
+  // An open review takes code review's file keys (the owner, 2026-11-23): they walk the files, the bar names the
+  // chapter each one is in, and the thread behind stays where it is.
   const before = page.url();
-  const place = await jump.textContent();
   await body.click({ position: { x: 3, y: 3 } });
-  for (const key of ['j', 'k', ']', '[']) await page.keyboard.press(key);
+  for (const [key, chapter] of [['Home', '1 of 3'], ['j', '2 of 3'], ['k', '1 of 3'], [']', '2 of 3'], ['[', '1 of 3']] as const) {
+    await page.keyboard.press(key);
+    await expect(jump).toContainText(chapter);
+    await settled(body);
+  }
   expect(page.url()).toBe(before);
-  expect(await jump.textContent()).toBe(place);
 
   // With the menu closed Escape goes back to the thread, as it always did.
   await page.keyboard.press('Escape');
