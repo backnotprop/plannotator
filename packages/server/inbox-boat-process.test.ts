@@ -389,6 +389,25 @@ describe("the machines", () => {
     await until(() => ttl() === 600);
   });
 
+  test("a time in which boat takes no start at all does not leave the rest to go one by one", async () => {
+    const boat = await fakeBoat();
+    const began = Date.now();
+    let [flying, most] = [0, 0];
+    const f: BoatFetch = async (url, init) => {
+      if (init.method !== "POST" || !url.endsWith("/sandboxes")) return boat.fetch(url, init);
+      if (Date.now() - began < 100) return Response.json({ code: "rate_limited" }, { status: 429, headers: { "Retry-After": "0.12" } });
+      most = Math.max(most, ++flying);
+      await Bun.sleep(20);
+      flying--;
+      return boat.fetch(url, init);
+    };
+    const fleet = boatFleet(FAKE_BOAT_KEY, f, { wait: (ms) => Bun.sleep(Math.min(ms, 120)) });
+    ends.push(boat.stop, fleet.close);
+    await Promise.all(Array.from({ length: 100 }, () => fleet.up(null, "agent")));
+    expect(boat.machines.size).toBe(100);
+    expect(most).toBeGreaterThan(16);
+  });
+
   test("starts past boat's limit wait as long as it asks, and all come up", async () => {
     // Time goes to the next wait that is due, so minutes pass at once.
     let clock = 0;
@@ -436,9 +455,14 @@ test("asleep and idle, its output is not listened to for nothing; what is asked 
   expect(boat.openStreams()).toBe(0);
   expect(boat.calls.length - before).toBeLessThanOrEqual(1);
   expect(h.exit).toBeNull();
+  // Asked while it still sleeps, the stream is not opened on a sleeping machine.
+  const opened = calls.streams.open;
+  const on_: string[] = [];
+  calls.streams.open = (path, to) => (on_.push(boat.machines.get(machine)!.state), opened(path, to));
   await p.write("two\n");
   await until(() => h.out.endsWith("got two\n"));
   expect(h.out).toBe("hello \ngot one\ngot two\n");
+  expect(on_).toEqual(["ready"]);
   await p.write("bye\n");
   await until(() => h.exit !== null);
   expect(h.exit).toMatchObject({ code: 7 });

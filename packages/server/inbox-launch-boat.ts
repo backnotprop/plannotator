@@ -159,6 +159,8 @@ export function createLaunchBoat(options: {
     return place;
   };
   const working = new Set<string>();
+  /** The last process of each launch. */
+  const children = new Map<string, LaunchChild>();
   /**
    * A dropped line, a busy boat, a machine asleep or gone, an account that says no (its key was changed): the same again
    * may well go through, or says so. Whatever else it is (the machine can't give it, this computer can't take it, a fault nobody thought of) fails again.
@@ -229,7 +231,9 @@ export function createLaunchBoat(options: {
    */
   const round = (place: BoatPlace, wakes: boolean, rests = wakes): Promise<void> => {
     const id = place.launchId;
-    const run = (wakes ? wake(place).then(() => (stuck(id) && lastAsked.add(id), bring(place))) : bring(place)).then(
+    // Awake for its work, what its idle agent left running there may say something too: it is heard again.
+    const awake = () => void children.get(id)?.up?.().catch(() => {});
+    const run = (wakes ? wake(place).then(() => (awake(), stuck(id) && lastAsked.add(id), bring(place))) : bring(place)).then(
       () => void here(id),
       (error) => {
         if (!(error instanceof BoatGone) && !ofTheLine(error) && owes(id)) writeFileSync(owedFile(id), String(failed(id) + 1));
@@ -333,6 +337,7 @@ export function createLaunchBoat(options: {
       inbox,
       spawn: async (argv, env) => {
         const child = await boatChild(calls, machine, (on) => startBoatProcess(callsOf(place), machine, { argv, cwd: place.there, env }, on), place, 0, () => working.has(launch.id), options.files);
+        children.set(launch.id, child);
         // One that ended with no turn (a start that failed) keeps its machine up for nothing.
         void child.exited.then(() => !working.has(launch.id) && !bringing.has(launch.id) && fleet.idle(machine));
         return child;
@@ -402,6 +407,7 @@ export function createLaunchBoat(options: {
       // Before its output is heard; a tool call that waits there comes again by itself.
       await tools?.ready(place, launch).catch(() => {});
       const child = await boatChild(calls, place.machine, async (on) => attachBoatProcess(callsOf(place), left!.ref, on), place, left!.ref.stdout, () => working.has(launch.id), options.files);
+      children.set(launch.id, child);
       // This computer may have been off for long enough that boat put it to sleep in the middle of its turn.
       void child.up?.().catch(() => {});
       return child;
@@ -440,6 +446,7 @@ export function createLaunchBoat(options: {
       told.delete(launchId);
       stuckWhy.delete(launchId);
       lastAsked.delete(launchId);
+      children.delete(launchId);
       if (place) await work?.landing?.finish(place);
       places.delete(launchId);
     },

@@ -84,6 +84,8 @@ export function boatFleet(
         while (notBefore > now()) await wait(notBefore - now());
         const done = await start();
         took++;
+        // Each one boat takes makes room for one more: a window it refused whole, or after a few, is no limit for good.
+        room++;
         return done;
       } catch (error) {
         if (error instanceof BoatError && error.status === 429) {
