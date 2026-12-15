@@ -364,6 +364,7 @@ import { createInboxUsage } from "./inbox-usage";
 import { createInboxCodexAccount } from "./inbox-codex-account";
 import { createInboxOpenCodeUsage } from "./inbox-opencode-usage";
 import { readComputerLoad } from "./inbox-computer-load";
+import { createUsageRefresh } from "./inbox-usage-refresh";
 import type { LaunchHost, LaunchHostContext } from "./inbox-launch-host";
 import { createLoginEnv, launchPlainEnv } from "./inbox-launch-env";
 import { createInboxRunSetup } from "./inbox-run-setup";
@@ -7079,7 +7080,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     threadOfMessage: (messageId) => store.message(messageId)?.thread_id ?? null,
     projects: () => store.listProjects(),
     offered: (agent) => launch.offers(agent),
-    // What the Accounts page's readers last heard: `last` never starts a read.
+    // The Accounts page's readers: what they last heard, after a new read of any that is 15 minutes old.
+    refreshUsage: () => refreshUsage(),
     usage: () => ({ claude: accountsOn() ? claudeUsage.last() : accounts.last(), codex: codexAccount.last(), opencode: openCodeUsage.last() }),
     computerLoad: readComputerLoad,
     // `open <path>`: what the window's file view would show.
@@ -7681,6 +7683,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   // OpenCode's usage (Settings → Agents, the Accounts overview): read with the env its model lists are read with.
   const openCodeUsage = createInboxOpenCodeUsage({ run: (hardLimitMs) => launch.usageRunFor("opencode", hardLimitMs) });
+  const refreshUsage = createUsageRefresh(() => ({
+    ...(accountsOn() ? { claude: { readAt: () => claudeUsage.readAt(), read: () => claudeUsage.read() } } : { cswap: { readAt: () => accounts.last()?.at ?? null, read: () => accounts.read() } }),
+    codex: { readAt: () => codexAccount.last()?.at ?? null, read: () => codexAccount.read() },
+    opencode: { readAt: () => openCodeUsage.last()?.at ?? null, read: () => openCodeUsage.read() },
+  }));
   const voice = createInboxVoice({
     dataDir,
     environment: agentEnvironment,

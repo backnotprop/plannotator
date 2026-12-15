@@ -222,6 +222,11 @@ export function createClaudeUsage({ environment, dataDir, timeoutMs = INBOX_ACCO
       });
       return { at: Date.now(), read: { state: "accounts", accounts } };
     },
+    /** When the folder read longest ago was read; null when one has not been. */
+    readAt(): number | null {
+      const ats = [MAIN_KEY, ...readClaudeAccountFolders(dataDir).map((folder) => folder.id)].map((key) => reads.get(key)?.last?.at ?? null);
+      return ats.some((at) => at === null) ? null : Math.min(...(ats as number[]));
+    },
     async read({ fresh = false }: { fresh?: boolean } = {}): Promise<InboxAccountsRead> {
       const claude = environment.which("claude");
       if (!claude) return { state: "not_installed" };

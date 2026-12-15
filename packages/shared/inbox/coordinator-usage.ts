@@ -6,7 +6,10 @@
 import type { InboxAccount, InboxAccountsRead, InboxAgent, InboxCodexAccount, InboxOpenCodeUsage } from "@plannotator/core/inbox-types";
 import { ageWords } from "./coordinator-view";
 
-/** A reading older than this is marked old, as the Accounts page says how old one is (accountsOverview.ts). */
+/**
+ * A reading older than this is marked old, as the Accounts page says how old one is (accountsOverview.ts); `usage`
+ * reads again from this age (packages/server/inbox-usage-refresh.ts).
+ */
 export const COORDINATOR_USAGE_OLD_MS = 15 * 60_000;
 
 /** A reader's kept answer and when it was read (ms); null: nothing was read since the Inbox started. */

@@ -194,12 +194,15 @@ describe("createClaudeUsage", () => {
 describe("GET /api/inbox/accounts", () => {
   const savedDataDir = process.env.PLANNOTATOR_DATA_DIR;
   const savedExperimental = process.env.PLANNOTATOR_EXPERIMENTAL;
+  const savedSandbox = process.env.PLANNOTATOR_TEST_SANDBOX;
   const stops: (() => void)[] = [];
   afterEach(() => {
     for (const stop of stops.splice(0)) stop();
     process.env.PLANNOTATOR_DATA_DIR = savedDataDir;
     if (savedExperimental === undefined) delete process.env.PLANNOTATOR_EXPERIMENTAL;
     else process.env.PLANNOTATOR_EXPERIMENTAL = savedExperimental;
+    if (savedSandbox === undefined) delete process.env.PLANNOTATOR_TEST_SANDBOX;
+    else process.env.PLANNOTATOR_TEST_SANDBOX = savedSandbox;
   });
 
   test("off, it is today's claude-swap read and runs no claude; with experimental.accounts, Claude Code's own", async () => {
@@ -232,7 +235,7 @@ describe("GET /api/inbox/accounts", () => {
     expect(on.accounts?.map((a) => [a.alias, a.usage?.fiveHour?.pct])).toEqual([["Main", 64]]);
   });
 
-  test("a coordinator's `usage` shows what the page's read last heard, and runs nothing itself", async () => {
+  test("a coordinator's `usage` reads once when nothing was read, then shows that and the page's reads without another", async () => {
     const { startInboxServer } = await import("./inbox");
     const root = realpathSync(mkdtempSync(join(tmpdir(), "pn-acct-coordinator-")));
     const [bin, home, dataDir, folder] = ["bin", "home", "data", "ledger"].map((name) => join(root, name)) as [string, string, string, string];
@@ -243,6 +246,8 @@ describe("GET /api/inbox/accounts", () => {
     writeFileSync(join(bin, "answer"), signedIn(90, 20));
     process.env.PLANNOTATOR_DATA_DIR = dataDir;
     process.env.PLANNOTATOR_EXPERIMENTAL = "accounts,coordinator";
+    // Never the Codex in this computer's apps.
+    process.env.PLANNOTATOR_TEST_SANDBOX = "1";
     const server = await startInboxServer({
       dataDir,
       binaryPath: null,
@@ -276,16 +281,16 @@ describe("GET /api/inbox/accounts", () => {
       await Bun.sleep(500);
       return existsSync(join(bin, "runs")) ? readFileSync(join(bin, "runs"), "utf8").length : 0;
     };
-    const before = await usage();
-    expect(before.json).toMatchObject({ accounts: [], not_read: ["claude-code", "codex", "opencode"], computer: { agents: { working: expect.any(Number) } } });
-    expect(before.text).toStartWith("This computer · memory ");
-    expect(await runs()).toBe(0);
+    const first = await usage();
+    expect(first.json).toMatchObject({ accounts: [{ agent: "claude-code", account: "Main", five_hour: { used_percent: 90 } }], computer: { agents: { working: expect.any(Number) } } });
+    expect(first.text).toStartWith("This computer · memory ");
+    expect(first.text).toContain("Claude Code · Main (max) · 5 hours 90% used");
+    expect(await runs()).toBe(1);
+    writeFileSync(join(bin, "answer"), signedIn(95, 21));
     await fetch(`${base}/api/inbox/accounts?fresh=1`);
-    expect(await runs()).toBe(1);
-    const after = await usage();
-    expect(after.json.accounts).toMatchObject([{ agent: "claude-code", account: "Main", five_hour: { used_percent: 90 } }]);
-    expect(after.text).toContain("Claude Code · Main (max) · 5 hours 90% used");
-    expect(await runs()).toBe(1);
+    expect(await runs()).toBe(2);
+    expect((await usage()).json.accounts).toMatchObject([{ five_hour: { used_percent: 95 } }]);
+    expect(await runs()).toBe(2);
     // With `experimental.accounts` off, the read behind it is another: it still answers.
     process.env.PLANNOTATOR_EXPERIMENTAL = "coordinator";
     expect((await usage()).json.not_read).toContain("claude-code");
