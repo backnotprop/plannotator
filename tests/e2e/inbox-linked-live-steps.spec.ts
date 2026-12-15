@@ -54,7 +54,7 @@ const stepsOn = (name: string) => [
   done('t1'),
   tool('t2', 'edit', { path: 'src/BerthMenu.tsx' }),
   done('t2'),
-  tool('t3', 'bash', { command: 'bun test berths' }),
+  tool('t3', 'bash', { command: 'bun test berths', description: 'Running the tests' }),
   { gate: 'more' },
   done('t3', { isError: true }),
   tool('t4', 'grep', { pattern: 'berthTimes' }),
@@ -191,9 +191,11 @@ test('each linked computer’s window shows the other’s agent: its steps as it
     await desk.locator('[data-run-steps-reel]').click();
     const list = desk.locator('[data-run-steps-pop] [data-run-steps-list] li');
     await expect(list).toHaveCount(6);
-    await expect(list.nth(1)).toContainText(`Read ${there.name}Berths.ts`);
-    await expect(list.nth(3)).toContainText('Ran bun test berths');
-    await expect(list.nth(3)).toHaveAttribute('data-failed', '');
+    await expect(list.nth(4)).toContainText(`Read ${there.name}Berths.ts`);
+    await expect(list.nth(2)).toContainText('Running the tests');
+    await expect(list.nth(2)).toHaveAttribute('data-failed', '');
+    await list.nth(2).locator('button.ib-rsl-head').click();
+    await expect(list.nth(2).locator('.ib-rsl-detail')).toHaveText('bun test berths');
     await shoot(desk, `${shots}-1-working`);
     await shoot(phone, `${shots}-1-working-phone`);
     await desk.locator('[data-run-steps-reel]').click();

@@ -58,10 +58,8 @@
 }
 .ib-work-history { color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); padding: 6px 8px; }
 .ib-work-history strong { display: block; font-weight: 550; color: var(--foreground); margin-bottom: 3px; }
-.ib-work-under { list-style: none; margin: 0 8px 4px 17px; border-left: 1px solid var(--border); padding-left: 6px; }
-.ib-work-history .ib-rsl-list { max-height: min(28vh, 170px); padding-right: 5px; }
-.ib-work-history .ib-rsl-list li .ib-rsl-label { white-space: normal; overflow-wrap: anywhere; max-width: calc(100% - 48px); }
-.ib-work-history .ib-rsl-list li:last-child { color: var(--foreground); }
+.ib-stp .ib-work-history .ib-rsl-list { max-height: min(40vh, 340px); }
+.ib-stp:has(.ib-work-history) { width: min(520px, calc(100vw - 32px)); }
 @media (prefers-reduced-motion: no-preference) {
   .ib-work-current[data-change] { animation: ib-work-in 240ms cubic-bezier(.22,.76,.28,1) both; }
   .ib-work-previous { animation: ib-work-out 240ms cubic-bezier(.22,.76,.28,1) both; }

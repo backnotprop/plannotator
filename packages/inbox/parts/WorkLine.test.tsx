@@ -5,7 +5,7 @@ import type { InboxRun, InboxStepsWire, InboxStepStatus } from '@plannotator/cor
 
 const dom = typeof document !== 'undefined';
 
-test.skipIf(!dom)('one control groups actions only under a unique active goal from this session', async () => {
+test.skipIf(!dom)('the current action opens before the checklist with one or several goals', async () => {
   const { WorkLine } = await import('./WorkLine');
   const { runSteps } = await import('../data/runSteps');
   const host = document.createElement('div');
@@ -43,13 +43,11 @@ test.skipIf(!dom)('one control groups actions only under a unique active goal fr
     await act(async () => { button.click(); });
     expect(host.querySelector('[data-step-status=doing] .ib-st-t')?.textContent).toBe(longGoal);
     expect(host.querySelector('.ib-work-current')?.textContent).toBe('Running the tests');
-    expect(host.querySelector('.ib-work-under')?.textContent).toContain('Ran bun test');
+    expect(host.querySelector('.ib-stp-scroll')?.firstElementChild?.textContent).toContain('Ran bun test');
     render(['doing','doing']);
     expect(host.textContent).toContain('2 in progress');
-    expect(host.querySelector('.ib-work-under')).toBeNull();
     expect(host.querySelector('.ib-work-history')?.textContent).toContain('Ran bun test');
     render(['done','doing'], 'another');
-    expect(host.querySelector('.ib-work-under')).toBeNull();
     expect(host.querySelector('.ib-work-history')).not.toBeNull();
   } finally {
     act(() => root.unmount());

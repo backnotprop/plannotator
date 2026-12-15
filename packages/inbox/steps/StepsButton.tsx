@@ -31,7 +31,6 @@ export interface StepsButtonProps {
     content: React.ReactNode;
     description: string;
     history: React.ReactNode;
-    under?: { list: string; index: number };
   };
   /** The lists with steps, newest first (model.ts `shownStepLists`). Empty: no button. */
   lists: readonly InboxStepsWire[];
@@ -218,12 +217,11 @@ export function StepsButton({ work, lists, phone, onWaiting, boardCard = null, a
       <Popover.Portal container={portal ?? undefined}>
         {phone && <Popover.Backdrop className="ib-oq-scrim" data-steps-scrim="" />}
         <Popover.Positioner className="ib-oq-pos ib-st-pos" side="top" align={phone ? 'start' : 'end'} sideOffset={8} collisionPadding={16} data-phone={phone ? '' : undefined}>
-          <Popover.Popup className="ib-stp" aria-label={lists.length > 1 ? 'Checklist' : stepsName(agentName(first.agent), first)} data-steps-panel="" finalFocus={() => (jumped.current ? false : (trigger.current ?? true))}>
+          <Popover.Popup className="ib-stp" aria-label={lists.length > 1 ? 'Checklist' : stepsName(agentName(first.agent), first)} data-steps-panel="" initialFocus={work?.history ? false : undefined} finalFocus={() => (jumped.current ? false : (trigger.current ?? true))}>
             {phone && <div className="ib-st-grab" aria-hidden="true" />}
             <div className="ib-stp-scroll">
-              {work && !work.under && work.history}
+              {work?.history}
               <StepsLists
-                work={work}
                 lists={lists}
                 onWaiting={waitingFor}
                 folds={folds}

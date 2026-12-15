@@ -1,6 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Popover } from '@base-ui/react/popover';
-import type { InboxRunSteps } from '@plannotator/core/inbox-run-steps';
+import { Icon } from '../icons';
+import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
+import { latestRunStep, type InboxRunStep, type InboxRunSteps } from '@plannotator/core/inbox-run-steps';
 
 export function stepTime(ms: number): string {
   const s = Math.max(1, Math.round(ms / 1000));
@@ -32,21 +34,65 @@ export function useSecondClock(on: boolean): void {
   }, [on]);
 }
 
-export function StepList({ steps, now, id }: { steps: InboxRunSteps; now: number; id: string }) {
-  const live = steps.ended_at === undefined;
+function Action({ step, current, now, reading }: { step: InboxRunStep; current: boolean; now: number; reading: boolean }) {
+  const [expanded, setExpanded] = useState(false);
+  const [copied, setCopied] = useState<string>();
+  const open = current || expanded;
+  // When the reader is part way through a long reply, keep it unfolded as it moves into history.
+  useLayoutEffect(() => {
+    if (current && reading) setExpanded(true);
+  }, [current, reading]);
+  const title = step.description || step.label;
+  const body = step.body || step.detail;
+  const time = new Date(step.at).toLocaleTimeString();
+  const duration = stepTime((step.end ?? now) - step.at);
+  const heading = <>
+    <span className="ib-rsl-label" dir="auto">{title}</span>
+    <i title={time}>{current ? `Since ${time}` : duration}</i>
+  </>;
   return (
-    <ol className="ib-rsl-list" id={id} data-run-steps-list="">
+    <li data-failed={step.failed ? '' : undefined} data-current={current ? '' : undefined}>
+      {current || !body ? <div className="ib-rsl-head">{heading}</div> : (
+        <button type="button" className="ib-rsl-head" aria-expanded={open} onClick={() => setExpanded(!expanded)}>
+          <Icon name={open ? 'chevD' : 'chevR'} size={12} />{heading}
+        </button>
+      )}
+      {open && body && <div className="ib-rsl-content" data-command={step.description ? '' : undefined}>
+        <div className="ib-rsl-detail" dir="auto">{body}</div>
+        <button type="button" aria-label={copied === body ? 'Copied' : 'Copy step'}
+          onClick={async () => setCopied(await copyTextToClipboard(body) ? body : undefined)}>
+          <Icon name={copied === body ? 'check' : 'copy'} size={14} />
+        </button>
+      </div>}
+      {open && step.description && step.detail && <div className="ib-rsl-result">{step.detail}</div>}
+    </li>
+  );
+}
+
+export function StepList({ steps, now, id }: { steps: InboxRunSteps; now: number; id: string }) {
+  const latest = latestRunStep(steps.steps);
+  const current = steps.ended_at === undefined && latest?.end === undefined ? latest : null;
+  const rows = steps.steps.slice().reverse().filter(step => step !== current);
+  if (current) rows.unshift(current);
+  const list = useRef<HTMLOListElement>(null);
+  const anchor = useRef<{ row: HTMLElement; top: number } | null>(null);
+  const [reading, setReading] = useState(false);
+  const remember = () => {
+    const el = list.current!;
+    const row = el.scrollTop > 1 && Array.from(el.querySelectorAll('li')).find(child => child.offsetTop + child.clientHeight > el.scrollTop);
+    anchor.current = row ? { row, top: row.offsetTop - el.scrollTop } : null;
+    setReading(!!row);
+  };
+  useLayoutEffect(() => {
+    const el = list.current!;
+    const saved = anchor.current;
+    if (saved && el.contains(saved.row)) el.scrollTop = saved.row.offsetTop - saved.top;
+    else if (!saved) el.scrollTop = 0;
+  }, [steps]);
+  return (
+    <ol ref={list} onScroll={remember} className="ib-rsl-list" id={id} data-run-steps-list="">
+      {rows.map(step => <Action key={step.n} step={step} current={step === current} now={now} reading={reading} />)}
       {steps.count > steps.steps.length && <li className="ib-rsl-more">{stepCount(steps.count - steps.steps.length)} before these</li>}
-      {steps.steps.map((step, i) => {
-        const current = live && i === steps.steps.length - 1 && step.end === undefined;
-        return (
-          <li key={step.n} data-failed={step.failed ? '' : undefined} data-current={current ? '' : undefined}>
-            <span className="ib-rsl-label">{step.label}</span>
-            {step.detail && <span className="ib-rsl-detail">{step.detail}</span>}
-            <i>{current ? 'now' : stepTime((step.end ?? now) - step.at)}</i>
-          </li>
-        );
-      })}
     </ol>
   );
 }
@@ -58,7 +104,7 @@ function StepsPopup({ anchorHidden, setOpen, children }: { anchorHidden: boolean
     if (anchorHidden) setOpen(false);
   }, [anchorHidden, setOpen]);
   return (
-    <Popover.Popup className="ib-rsl-pop" aria-label="Steps" data-run-steps-pop="" finalFocus={!anchorHidden}>
+    <Popover.Popup className="ib-rsl-pop" aria-label="Steps" data-run-steps-pop="" initialFocus={false} finalFocus={!anchorHidden}>
       {children}
     </Popover.Popup>
   );

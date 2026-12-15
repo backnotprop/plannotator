@@ -2,6 +2,9 @@ export interface InboxRunStep {
   n: number;
   label: string;
   detail?: string;
+  /** Short command title, and the original command or streamed reply for the open view. */
+  description?: string;
+  body?: string;
   /** When it began and, once it is over, ended (ms since the epoch). */
   at: number;
   end?: number;
@@ -15,6 +18,10 @@ export interface InboxRunSteps {
   steps: InboxRunStep[];
   heard_at: number;
   ended_at?: number;
+}
+
+export function latestRunStep(steps: InboxRunStep[]) {
+  return steps.findLast(step => step.end === undefined) ?? steps.at(-1);
 }
 
 export const INBOX_RUN_STEPS_KEPT = 40;
