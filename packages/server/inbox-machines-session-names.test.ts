@@ -153,6 +153,9 @@ describe("session names on linked machines, two real Inboxes", () => {
   };
   const units = (m: Machine) => (rulesOn(m) ?? "").split("\n").filter((line) => line !== "");
   const sorted = (m: Machine) => JSON.stringify([...units(m)].sort());
+  /** Who saved each rule, as that machine's config.json holds it (the time left out). */
+  const savedOn = (m: Machine): { text: string; session: string; host: string | null }[] =>
+    existsSync(configOf(m)) ? (((JSON.parse(readFileSync(configOf(m), "utf8")) as Json).inboxRulesSavedBy ?? []) as Json[]).map(({ text, session, host }) => ({ text, session, host })) : [];
   const handEdit = (m: Machine, rules: string) => {
     const config = JSON.parse(readFileSync(configOf(m), "utf8")) as Json;
     config.prompts.inbox.rules = rules;
@@ -181,11 +184,16 @@ describe("session names on linked machines, two real Inboxes", () => {
     start(B);
     const four = JSON.stringify(["Ask before deploys.", "Be brief.", "Merge when green.", "Ship on Fridays."]);
     await waitFor("all four rules on both, in one order", () => sorted(A) === four && rulesOn(A) === rulesOn(B), 90_000);
+    // Who saved the agent's two rules went with them; the rules the person typed have no one.
+    const byB = [{ text: "Merge when green.", session: "ses-b-rules", host: "claude-code" }, { text: "Ship on Fridays.", session: "ses-b-rules", host: "claude-code" }];
+    await waitFor("A knows who saved B's rules", () => JSON.stringify(savedOn(A)) === JSON.stringify(byB), 30_000);
 
-    // A removal in B's Settings spreads to A.
+    // A removal in B's Settings spreads to A, and its record with it.
     const without = units(B).filter((unit) => unit !== "Ship on Fridays.").join("\n");
     expect((await typeRules(B, without)).status).toBe(200);
     await waitFor("A loses the rule taken out on B", () => rulesOn(A) === without, 30_000);
+    expect(savedOn(A)).toEqual(byB.slice(0, 1));
+    expect(savedOn(B)).toEqual(byB.slice(0, 1));
 
     // Both away, config.json edited by hand on each: the same rules in two orders. Back up, both settle on one order.
     await stopInbox(A.w);
@@ -214,9 +222,10 @@ describe("session names on linked machines, two real Inboxes", () => {
     await waitFor("A has B's rule", () => units(A).includes("Rebase nothing."), 60_000);
     expect((await typeRules(A, units(A).filter((unit) => unit !== "Rebase nothing.").join("\n"))).status).toBe(200);
     await waitFor("both without it, one list", () => !units(A).includes("Rebase nothing.") && rulesOn(A) === rulesOn(B) && units(B).includes("Only typed on A."), 60_000);
-    // A few more reads each way bring nothing back.
+    // A few more reads each way bring nothing back, nor who saved it.
     await Bun.sleep(4_000);
     expect(units(A)).not.toContain("Rebase nothing.");
     expect(units(B)).not.toContain("Rebase nothing.");
+    for (const m of [A, B]) expect(savedOn(m).map((saved) => saved.text)).not.toContain("Rebase nothing.");
   }, 180_000);
 });

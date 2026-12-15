@@ -38,7 +38,8 @@ import { closeTotPickerOn, openTotPicker } from './totPick';
 import type { CoordinatorToast } from './PresenceLines';
 import { closeCoordinatorPage, useCoordinatorPageOpen } from './coordinatorPageOpen';
 import { RecapContext } from './CoordinatorScreen';
-import { passedUpWaiting } from './passedUpItems';
+import { usePassedUpCount } from './passedUpAnswers';
+import { passedUpOf } from './passedUpItems';
 import { useCoordinatorLines } from './useCoordinatorLines';
 export { TotMark } from './TotMark';
 import css from './coordinator.css?inline';
@@ -80,7 +81,8 @@ export function CoordinatorRunFace({ coordinator, thread }: { coordinator: Inbox
 export function CoordinatorHead({ coordinator, thread, phone, sidebar, compact, showList }: HeaderProps) {
   const recap = useContext(RecapContext);
   const lines = useCoordinatorLines(coordinator);
-  const pending = coordinator.says_now ? passedUpWaiting(coordinator) : (lines.groups.find((g) => g.group === 'needs_you')?.lines.length ?? 0);
+  const waiting = usePassedUpCount(passedUpOf(coordinator));
+  const pending = coordinator.says_now ? waiting : (lines.groups.find((g) => g.group === 'needs_you')?.lines.length ?? 0);
   return (
     <>
       {sidebar && <SidebarTrigger className="ib-co-navtoggle" />}

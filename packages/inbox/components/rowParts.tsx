@@ -20,6 +20,7 @@ import { RowSlotNames, useListSessionLabels } from './RowSlot';
 import { labelOf, type SessionLabels } from '../sessionLabels';
 import { ListRexMarksScope } from '../agents/rexMark';
 import { ListAgentFacesScope } from '../agents/listFaces';
+import { ListPlacesScope } from '../agents/placeMark';
 import { ListOhMyPiScope } from '../agents/ohMyPiMark';
 import { AuthorMark, Icon } from '../icons';
 import { canMarkUnread, offersRowMarkRead } from '../markRead';
@@ -122,7 +123,7 @@ export function ListRows({ timeBy, children }: { timeBy?: ((row: InboxListRow) =
             <ListRowMarks>
               <ListRexMarksScope>
                 <ListAgentFacesScope>
-                  <ListOhMyPiScope>{children}</ListOhMyPiScope>
+                  <ListOhMyPiScope><ListPlacesScope>{children}</ListPlacesScope></ListOhMyPiScope>
                 </ListAgentFacesScope>
               </ListRexMarksScope>
             </ListRowMarks>

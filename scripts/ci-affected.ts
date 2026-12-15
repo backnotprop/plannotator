@@ -321,6 +321,10 @@ export const GATES: Record<string, Gate[]> = {
     },
     { key: 'install_cmd', title: 'install.cmd (Windows integration)', paths: ['scripts/install.cmd'] },
     { key: 'install_ps1', title: 'install.ps1 (Windows integration)', paths: ['scripts/install.ps1', 'scripts/check-data-dir-windows.ps1'] },
+    {
+      key: 'install_scenarios', title: 'Installer scenarios (Windows)',
+      paths: ['scripts/install.ps1', 'scripts/install.cmd', 'scripts/windows-install-scenarios.ps1', 'apps/skills/**', 'apps/opencode-plugin/commands/**'],
+    },
   ],
 };
 
@@ -351,7 +355,7 @@ export const JOB_MAP: Record<string, Record<string, string>> = {
   'windows.yml': {
     gate: 'always', 'uninstall-windows': 'gate:uninstall', 'qwen-installers-windows': 'gate:qwen', 'diagram-engine-windows': 'gate:diagram_engine',
     'claude-code-mod-windows': 'gate:claude_code_mod', 'pi-extension-ai-runtime-windows': 'gate:pi_runtime',
-    'install-cmd-windows': 'gate:install_cmd', 'install-ps1-windows': 'gate:install_ps1',
+    'install-cmd-windows': 'gate:install_cmd', 'install-ps1-windows': 'gate:install_ps1', 'install-scenarios-windows': 'gate:install_scenarios',
   },
   'release.yml': {
     'release-eligibility': 'tag', 'heavy-gate': 'tag', test: 'paths', build: 'paths', 'smoke-binaries': 'paths', 'pi-extension-ai-runtime-windows': 'paths',

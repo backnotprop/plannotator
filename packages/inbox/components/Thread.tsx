@@ -13,7 +13,7 @@ import { INBOX_PERMISSION_FULL, isInboxPermissionSession } from '@plannotator/co
 import { inboxLaunchedSession } from '@plannotator/core/inbox-run-line';
 import { ThreadTagLine } from './ThreadTagLine';
 import { INBOX_ASSISTANT_WAITING_HOST, INBOX_UPLOAD_MAX_BYTES, inboxActionInDraft, inboxActionPersonMark, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxLaunchStops, inboxPersonAnsweredSince, inboxSessionlessSend, inboxTagsOnly, isInboxAssistantRelay, isInboxNote, isInboxT3WaitReason, type InboxAnnotationRecord, type InboxAttachmentState, type InboxDraftFile, type InboxInlineImage, type InboxMessageWire, type InboxQuestion, type InboxReplyDraft, type InboxThread, type InboxUpload } from '@plannotator/core/inbox-types';
-import { isQuestionAnswerEmpty, type QuestionAnswer } from '@plannotator/core/question-block';
+import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { SentBy, StartedBy } from './StartedBy';
 import { earlierRunsLabel, RunDivider, runFolds, ScheduledFoot } from '../scheduled/thread';
 import { useMessageRefRepos } from '../messageRefRepo';
@@ -104,6 +104,8 @@ import { SavedLine } from '../compose/ResumeSession';
 import { addressedHostName, ownerLineNameOf, restartNameOf } from '../thread/lineNames';
 import { COMPOSE_CLONE_EVENT, type ComposeCloneRequest } from '../compose/model';
 import { labelOf, useSessionLabels } from '../sessionLabels';
+import { useAgentPlaces } from '../agents/placeMark';
+import { placeSaid, pickedIn } from '../thread/foldedLine';
 import { givenName, useAgentNames } from '../agents/agentNames';
 import { unskipAnswer, usePickSave } from '../data/actions/picks';
 import { sameThreadFiles, useThreadAttachments } from '../data/queries/files';
@@ -159,11 +161,11 @@ import { useReplyLaunchBlock } from '../data/replyLaunch';
 import { coverVoice, useThreadVoice } from '../thread/useThreadVoice';
 import { useLateVoice } from '../thread/useLateVoice';
 import type { FullScreenComposerValue } from './FullScreenComposer';
-import { draftAnswerWords, type ActionRow, type DraftAnswer } from './ReplyAnswers';
+import type { ActionRow } from './ReplyAnswers';
 import { actionSavesPending, actionSavesSettled } from '../actionSaves';
 import { failedCommentWrite, watchCommentWrites, withCommentWrites } from '../commentSaves';
 import { createPickQueue, keepSavedQuestions } from '../pickQueue';
-import { fileGroupName } from '../sentReply';
+import { draftAnswersOf, passedUpHere, sendPassedUp } from '../thread/passedUpSend';
 import { TagModeNote, TagNotes, useTagConnections, useTaggable } from './TagPicker';
 import {
   activeHandoff,
@@ -248,7 +250,6 @@ export { AckPill, MessageBody, routeSendAnnotations, sendTargetsOf, type SendTar
 /** What a press of Send is for: full screen's (`stayFull`), the route choice's (`routed`), the replaced pick's guard's. */
 type SendOptions = { despiteReplaced?: boolean; routed?: boolean; stayFull?: boolean; endedChecked?: ReadonlySet<string> };
 
-const NO_PASSED_PICKS: readonly DraftAnswer[] = [];
 
 export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker = false, onPaneFocus, inReviews = false, reviewView = null, onInReviews, notice, headLine = null, footNote = null, thread: threadRead, threadSteps = null, codeReview = false, pullReview, machine = null, onMachineUpdate, onNewMessageWith, outbox = NO_OUTBOX, outboxAll, onDismissOutbox, sent, onQuestions, onSentRead, onPickSaves, onChanged, onTakenBack, draftChanged = 0, filesChanged = 0, draftSignal = null, filesSignal = null, onClose, file, onOpenFile, onOpenGuide, lookSeq, seenThrough = null, onSeen, covered = false, parked = false, onScreenChange, row, drawn = null, onMarkRead, onMarkUnread, onAck, onAction, onArchive, pinned = false, onPin, priority, onSnooze, onUnsnooze, snoozeBlocked, replyRequest, onReplyOpened, onSide, onSideWords, replyWords = null, onReplyWordsTaken, backLabel = 'Inbox', fileBackLabel, cardChip, phone = false, stacked = false, fileStacked = false, namedFile = null, onOpenNamedFile, remote = false, onBackToList, onToast, linkOf, onInboxLink, fullFromSide = false, fullExitFile = null, landing = null, onLanded, artifacts: artifactsRoute = false, onArtifacts, links: linksRoute = false, onLinks, decide = null, threadAlone = false, paired = false, fullSidebar = true, onFull, run: runLine, attachCommand = null, onRunChanged, openedWith = null, snoozeBack = null, agentContext = null, agentFilter = null, onAgentFilter, replyPart = null, onReplyPartTaken, onReplyPartOutcome, onOpenCanvas = null, sketchHeader = null, sketchHeaderKey = '', speakerNames = null, tagSeam = null, onMessageAgent = null, questionsExtra = null }: ThreadPaneProps) {
   /**
@@ -258,6 +259,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
    */
   const savedQuestions = useRef(new Map<string, InboxQuestion>());
   const savesLanded = useRef(0);
+  const places = useAgentPlaces();
   const keptRead = useRef<{ read: InboxThread; saves: number; thread: InboxThread } | null>(null);
   if (keptRead.current?.read !== threadRead || keptRead.current.saves !== savesLanded.current) {
     keptRead.current = { read: threadRead, saves: savesLanded.current, thread: keepSavedQuestions(withoutUndrawnNotes(threadRead), savedQuestions.current) };
@@ -2600,8 +2602,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
   // superseded question is never one of them (its state is "superseded").
   const picked = thread.messages.flatMap((m) => (m.questions ?? []).filter((q) => q.state === 'picked'));
   /** A coordinator's chat: the person's picks on the questions it passed up, each its worker's own (coordinator/passedUpAnswers.ts). */
-  const passedPicks = questionsExtra?.picks ?? NO_PASSED_PICKS;
-  const passedSending = questionsExtra?.sending === true;
+  const { passedPicks, passedSending } = passedUpHere(questionsExtra);
   const picksCount = picked.length + passedPicks.length;
   // Picks the agent's replacement dropped since the person's last reply: the
   // reply box shows them struck, never in "N picks".
@@ -2656,25 +2657,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
   /** The same in words: "your reply, 1 pick, 1 comment". */
   const draftWords = unsentWords({ reply: draftKept, picks: picksCount, comments: records.length, done: draftActions.length - draftCant - draftSkipped, cant: draftCant, skipped: draftSkipped }, false);
 
-  // The answers this reply carries, as the cards show them now: a saved pick, or one being
-  // saved. The box lists them live (ReplyAnswers); they never go into the words, where a
-  // summary written once would go stale as the person picks on and reach the agent twice
-  // (the Send carries every answer under "Answers to your questions").
-  const ownAnswers: DraftAnswer[] = thread.messages.flatMap((m) =>
-    m.author.kind !== 'agent'
-      ? []
-      : (m.questions ?? []).flatMap((q) => {
-          if (q.state !== 'open' && q.state !== 'picked') return [];
-          const id = `${m.id}/${q.key}`;
-          const answer = pending.has(id) ? pending.get(id)! : q.answer;
-          if (!answer || isQuestionAnswerEmpty(answer)) return [];
-          const messageName = `${authors.nameOf(m)}'s message, ${whenTime(m.created_at)}`;
-          // A question inside an attached file (issue #2828): its own group, named by the file.
-          return [{ id, messageId: m.id, key: q.key, number: q.position + 1, prompt: q.prompt, answer: draftAnswerWords(answer), messageName: q.attachment ? fileGroupName(q.attachment.name, messageName) : messageName, ...(q.attachment ? { fileId: q.attachment.id } : {}) }];
-        }),
-  );
-
-  const draftAnswers = passedPicks.length > 0 ? [...ownAnswers, ...passedPicks] : ownAnswers;
+  const draftAnswers = draftAnswersOf(thread.messages, pending, authors.nameOf, passedPicks);
 
   // Context notes (approval "inbox-context-notes"): in a thread with a review, an agent's `:::note` block is a chip
   // that opens the review it is drawn on (the newest at or before its message) at its lines.
@@ -2933,30 +2916,12 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
     // The picks on passed-up questions go first, each to the agent that asked, whatever the chat's own reply then needs
     // (who it goes to, an agent that ended). With nothing else to send, that is the whole Send.
     if (questionsExtra && passedPicks.length > 0 && !planMark && !options.passedSent) {
-      const startedOn = thread.thread_id;
-      setError(null);
-      sendingAnywhere.current = true;
-      let left: number;
-      let held: number;
-      try {
-        ({ left, held } = await questionsExtra.send());
-      } finally {
-        sendingAnywhere.current = false;
-      }
-      const line = left > 0 ? `${plural(left, 'answer')} ${left === 1 ? 'wasn’t' : 'weren’t'} sent. Press Send to try again.` : null;
-      if (threadRef.current.thread_id !== startedOn) {
-        if (line) sendErrors.set(startedOn, line);
-        return;
-      }
-      if (picked.length > 0 || records.length > 0 || draftActions.length > 0 || boxWords() !== '' || replyUploads.length > 0 || draftPastes > 0 || skipping) {
-        sentByChord.current = byChord;
-        await latestSend.current({ ...options, passedSent: true });
-      } else if (!line) {
-        if (box.open && !options.stayFull) setBox({ open: false, text: '' });
-        if (held === 0) announce(`Sent ${plural(passedPicks.length, 'answer')}.`);
-      }
-      if (line) setError(line);
-      return;
+      const more = () => picked.length > 0 || records.length > 0 || draftActions.length > 0 || boxWords() !== '' || replyUploads.length > 0 || draftPastes > 0 || skipping;
+      return sendPassedUp(questionsExtra, {
+        startedOn: thread.thread_id, onScreen: () => threadRef.current.thread_id, busy: sendingAnywhere, setError, announce,
+        more, rest: () => ((sentByChord.current = byChord), latestSend.current({ ...options, passedSent: true })),
+        done: () => void (box.open && !options.stayFull && setBox({ open: false, text: '' })),
+      });
     }
     let gateEnded = askerEnded;
     let gateAsking = asking;
@@ -4859,13 +4824,10 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
             const holdings = holdingsOf(message, {
               delivered: !coordinatorChat && isDelivered(message, root),
               waiting: waitingAlso.includes(message),
-              picked: (q) => {
-                const id = `${message.id}/${q.key}`;
-                return pending.has(id) ? pending.get(id) !== null : q.state === 'picked';
-              },
+              picked: pickedIn(message.id, pending),
             });
             const snippet = foldSnippet(message, thread.messages, keptFirstWords, (replyId) => sentCommentWordsOf(files, replyId));
-            const label = `${nameSaid}, ${time}${isNew ? ', new' : ''}${holdings.length > 0 ? `. ${holdings.map((h) => h.say).join(', ')}` : ''}. ${snippetText(snippet)}`;
+            const label = `${nameSaid}${placeSaid(message, places)}, ${time}${isNew ? ', new' : ''}${holdings.length > 0 ? `. ${holdings.map((h) => h.say).join(', ')}` : ''}. ${snippetText(snippet)}`;
             before.push(
               <article
                 className="ib-message ib-folded"

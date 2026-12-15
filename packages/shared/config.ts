@@ -497,6 +497,8 @@ export interface PlannotatorConfig {
   inboxRulesStamp?: number;
   /** The rules as they were before the last merge with a linked machine that took any out, so none is lost for good. */
   inboxRulesPrevious?: { rules: { shared: string | null; runtimes: Record<string, string | null> }; at: string };
+  /** Who saved each rule an agent saved through `add_rule`, by the rule's text; synced with the rules (server/inbox-rules-shared.ts). */
+  inboxRulesSavedBy?: { text: string; session: string; host: string | null; at: string }[];
   /**
    * How the Inbox list's rows look: the names of the row options that are on
    * (core `INBOX_ROWS_OPTIONS`), every other one off. Unset: none written yet

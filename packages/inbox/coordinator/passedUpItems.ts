@@ -23,9 +23,6 @@ export function passedUpOf(coordinator: InboxCoordinator): PassedUpItem[] {
 /** Whether it still waits for an answer: one picked is in the person's draft, out of the count as the chat's own picked question is. */
 export const unanswered = (item: PassedUpItem): boolean => item.now?.state === 'waiting' && !item.now.picked;
 
-/** How many of them wait on the person: the one number, the header's and the Threads button's alike. */
-export const passedUpWaiting = (coordinator: InboxCoordinator): number => passedUpOf(coordinator).filter(unanswered).length;
-
 export const PASSED_UP_READ_MS = 10_000;
 
 /** Each item with its state; null only from an older linked computer, until its thread is read. */
