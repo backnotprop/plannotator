@@ -115,7 +115,7 @@ test.skipIf(!hasDom)('Asks follows worker groups and keeps completed links and s
   expect(panel.querySelector('.ib-co-ask-status, [data-co-ask] .ib-ic')).toBeNull();
   // Its heading is Working's: a fold button with no chevron before it, open at first, folding on a press.
   const fold = panel.querySelector<HTMLButtonElement>('.ib-co-gh > .ib-co-fold')!;
-  expect(fold.textContent).toBe('Goals 3');
+  expect(fold.textContent).toBe('Goals 1 of 3 done');
   expect(fold.firstChild!.nodeType).toBe(Node.TEXT_NODE);
   expect(fold.getAttribute('aria-expanded')).toBe('true');
   await act(async () => fold.click());

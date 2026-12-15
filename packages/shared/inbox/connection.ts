@@ -2389,6 +2389,23 @@ export function parseInboxAskWaits(text: string): boolean {
 /** On every poll answer to a Claude Code session the Inbox started: send `steps` events. Older peers never meet it. */
 export const INBOX_STEPS_WANTED_FIELD = 'steps_wanted'
 
+/**
+ * On every poll answer to a Claude Code session that is a coordinator's chat: ask before another session's message
+ * (Claude Code's SendMessage) enters it. Absent: the connection asks nothing. Older peers never meet it.
+ */
+export const INBOX_MESSAGES_WANTED_FIELD = 'messages_wanted'
+
+/** The bridge event: `{ type: 'message', text }`, the prompt as Claude Code framed it. Answered `{ kept: true }` once the Inbox has it for good. */
+export const INBOX_BRIDGE_MESSAGE_EVENT = 'message'
+
+export function parseInboxMessagesWanted(text: string): boolean {
+  try {
+    return (JSON.parse(text) as Record<string, unknown>)[INBOX_MESSAGES_WANTED_FIELD] === true
+  } catch {
+    return false
+  }
+}
+
 export const INBOX_BRIDGE_STEPS_EVENT = 'steps'
 
 export type InboxBridgeStep =
