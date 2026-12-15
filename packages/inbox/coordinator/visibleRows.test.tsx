@@ -1,0 +1,165 @@
+/**
+ * The Threads panel's long lists draw the rows in view only (VisibleRows.tsx). What this catches: a list of hundreds
+ * drawing every row again; a short list losing rows, or getting blanks; the scrolled height changing as rows come and
+ * go (a jumping scrollbar); and the rows that must outlive a scroll being taken away: the focused one with its
+ * neighbours (Tab), the open drop-down's, the one the coordinator points at. Also a list that grows past the limit
+ * dropping the focus, and an ask whose thread is not drawn reading as one that has none.
+ *
+ * happy-dom lays nothing out, so a small stand-in stacks the list's children: a blank by its style, a row 32 px.
+ * DOM-gated: runs under DOM_TESTS=1, from tests/dom-test-list.txt.
+ */
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { act, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import type { InboxListRow } from '@plannotator/core/inbox-types';
+import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
+import type { CoordinatorLine } from './useCoordinatorLines';
+import { DRAW_ALL, VisibleRows } from './VisibleRows';
+
+const hasDom = typeof document !== 'undefined';
+const ROW = 32;
+const VIEW = 640;
+
+let root: Root | null = null;
+let host: HTMLElement | null = null;
+const undo: (() => void)[] = [];
+
+const heightOf = (el: Element): number => (el.classList.contains('ib-co-gap') ? parseFloat((el as HTMLElement).style.height) : ROW);
+function fake(proto: object, name: string, value: PropertyDescriptor) {
+  const had = Object.getOwnPropertyDescriptor(proto, name);
+  Object.defineProperty(proto, name, { configurable: true, ...value });
+  undo.push(() => (had ? Object.defineProperty(proto, name, had) : delete (proto as Record<string, unknown>)[name]));
+}
+
+beforeEach(() => {
+  if (!hasDom) return;
+  fake(HTMLElement.prototype, 'clientHeight', { get(this: HTMLElement) { return this.classList.contains('ib-co-scroll') ? VIEW : 0; } });
+  fake(HTMLElement.prototype, 'getBoundingClientRect', {
+    value(this: Element) {
+      let top = 0;
+      let height = VIEW;
+      const list = this.parentElement;
+      if (this.tagName === 'LI' && list) {
+        height = heightOf(this);
+        for (const el of list.children) {
+          if (el === this) break;
+          top += heightOf(el);
+        }
+        top -= this.closest('.ib-co-scroll')?.scrollTop ?? 0;
+      }
+      return { top, height, bottom: top + height, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => '' };
+    },
+  });
+});
+afterEach(() => {
+  if (!hasDom) return;
+  act(() => root?.unmount());
+  host?.remove();
+  root = host = null;
+  for (const back of undo.splice(0).reverse()) back();
+});
+
+async function draw(node: ReactNode) {
+  if (!root) {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+  }
+  await act(async () => root!.render(node));
+}
+const ids = (n: number) => Array.from({ length: n }, (_, i) => `r${i}`);
+const same = (id: string) => id;
+const list = (items: string[], keep: string[] = []) => (
+  <div className="ib-co-scroll"><div className="ib-co-rows"><ul>
+    <VisibleRows items={items} idOf={same} keep={keep}>
+      {(id, place) => <li ref={place.ref} aria-posinset={place.at} aria-setsize={place.of} data-row={id}><button type="button">{id}</button></li>}
+    </VisibleRows>
+  </ul></div></div>
+);
+const drawn = () => [...host!.querySelectorAll<HTMLElement>('[data-row]')].map((r) => r.dataset.row!);
+const row = (id: string) => host!.querySelector<HTMLElement>(`[data-row="${id}"]`);
+const total = () => [...host!.querySelector('ul')!.children].reduce((sum, el) => sum + heightOf(el), 0);
+const scrollTo = (top: number) => act(async () => {
+  const scroller = host!.querySelector('.ib-co-scroll')!;
+  scroller.scrollTop = top;
+  scroller.dispatchEvent(new Event('scroll'));
+});
+
+test.if(hasDom)('a list at the limit draws every row and no blank; one row more draws only those near the view', async () => {
+  await draw(list(ids(DRAW_ALL)));
+  expect(drawn()).toEqual(ids(DRAW_ALL));
+  expect(host!.querySelector('.ib-co-gap, [aria-setsize]')).toBeNull();
+  const focused = row('r3')!.querySelector('button')!;
+  focused.focus();
+  // It grows past the limit: the same elements, and the focus, stay.
+  await draw(list(ids(1000)));
+  expect(row('r3')!.querySelector('button')).toBe(focused);
+  expect(document.activeElement).toBe(focused);
+  expect(drawn().length).toBeLessThan(90);
+  expect(row('r2')!.getAttribute('aria-posinset')).toBe('3');
+  expect(row('r2')!.getAttribute('aria-setsize')).toBe('1000');
+});
+
+test.if(hasDom)('scrolled anywhere, the view is full of rows in order and the list stays as tall as all of them', async () => {
+  await draw(list(ids(1000)));
+  for (const top of [0, 300, 5000, 16_000, 1000 * ROW - VIEW, 9000, 0]) {
+    await scrollTo(top);
+    const first = Math.floor(top / ROW);
+    const inView = ids(1000).slice(first, first + VIEW / ROW);
+    expect(drawn().filter((id) => inView.includes(id))).toEqual(inView);
+    expect(drawn().length).toBeLessThan(90);
+    expect(total()).toBe(1000 * ROW);
+  }
+});
+
+test.if(hasDom)('scrolled far away, the focused row with its neighbours, the kept row and both ends are still there', async () => {
+  await draw(list(ids(1000), ['r700']));
+  await scrollTo(3200);
+  const focused = row('r105')!.querySelector('button')!;
+  await act(async () => focused.focus());
+  await scrollTo(16_000);
+  expect(document.activeElement).toBe(focused);
+  for (const id of ['r0', 'r104', 'r105', 'r106', 'r700', 'r999']) expect(row(id), id).not.toBeNull();
+  expect(row('r110')).toBeNull();
+  expect(total()).toBe(1000 * ROW);
+});
+
+const at = new Date().toISOString();
+function line(i: number): CoordinatorLine {
+  const id = `msg_${i}`;
+  return {
+    id, machine: null, entry: { thread_id: id, how: 'started', from_message_id: null, added_at: at },
+    row: { thread_id: id, thread_name: `Worker ${i}`, subject: `Worker ${i}`, last_at: at, questions: { open: 0 } } as unknown as InboxListRow,
+    thread: { id, agent: null } as unknown as CoordinatorLine['thread'],
+    place: { group: 'working', mark: 'working', why: null, steps: null, pr: null, at: 0 } as unknown as CoordinatorLine['place'],
+  };
+}
+
+test.if(hasDom)('the coordinator points at a thread far down: its row is drawn and scrolled to; an ask on a thread out of view steps the others back', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const lines = Array.from({ length: 400 }, (_, i) => line(i));
+  const coordinator: InboxCoordinator = {
+    id: 'coo_1', thread_id: 'msg_chat', name: 'Desk', created_at: at, managed: lines.map((l) => l.entry), activity: [],
+    asks: [{ key: 'far', message_id: 'msg_1', name: 'Far one', state: 'open', threads: ['msg_200'] }] as unknown as InboxCoordinator['asks'],
+  };
+  const all = { lines, groups: [{ group: 'working' as const, lines }], byId: new Map(lines.map((l) => [l.id, l])) };
+  const went: (string | null)[] = [];
+  fake(Element.prototype, 'scrollIntoView', { value(this: Element) { went.push(this.getAttribute('data-co-row')); } });
+  const panel = (pointed?: InboxCoordinator['pointed']) => <CoordinatorList coordinator={{ ...coordinator, pointed }} lines={all} onOpen={() => {}} onJumpToAsk={() => {}} />;
+  await draw(panel());
+  const worker = (i: number) => host!.querySelector(`[data-co-row="msg_${i}"]`);
+  expect(worker(300)).toBeNull();
+
+  const ask = host!.querySelector<HTMLElement>('[data-co-ask="far"]')!;
+  const side = host!.querySelector('[data-coordinator-list]')!;
+  await act(async () => void ask.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
+  expect(worker(200)).toBeNull();
+  expect(side.hasAttribute('data-co-ask-links')).toBe(true);
+  await scrollTo(200 * ROW);
+  expect(worker(200)!.hasAttribute('data-co-linked')).toBe(true);
+
+  await draw(panel({ thread_id: 'msg_300', at: new Date().toISOString() } as InboxCoordinator['pointed']));
+  await act(async () => void (await new Promise((done) => requestAnimationFrame(done))));
+  expect(worker(300)).not.toBeNull();
+  expect(went).toEqual(['msg_300']);
+});

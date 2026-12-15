@@ -26,7 +26,9 @@
 /* Holding no thread: one quiet line, in the group headings' place (the Board lane's `ib-lane-empty`). */
 .ib-co-empty { margin: 0; padding: 8px 8px 4px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); line-height: 1.45; }
 .ib-co-gh { margin: 0; padding: 8px 8px 4px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; color: var(--muted-foreground); }
-.ib-co-group ul { list-style: none; margin: 0; padding: 0; }
+:is(.ib-co-group, .ib-co-asks) ul { list-style: none; margin: 0; padding: 0; }
+/* The rows a long list leaves out (VisibleRows.tsx): never what the browser holds the scroll to. */
+.ib-co-gap { overflow-anchor: none; }
 
 .ib-co-snoozed { display: inline-flex; color: var(--muted-foreground); flex: none; }
 .ib-co-group[data-co-fold] { border-top: 1px solid var(--ib-hair); padding-top: 3px; }

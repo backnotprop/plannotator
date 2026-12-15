@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { InboxCoordinator, InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
 import { AgentPlaceName, agentPlaceWords, PlacedHostMark } from '../agents/AgentPlace';
 import { Icon } from '../icons';
@@ -11,6 +11,7 @@ import { CoordinatorMark, GROUP_WORDS } from './CoordinatorMark';
 import { coordinatorFocus, linkHandlers, POINT_FRESH_MS, POINT_SHOWN_MS, useCoordinatorMarks } from './coordinatorFocus';
 import { heldEntries, type CoordinatorLine, type CoordinatorLines } from './useCoordinatorLines';
 import { CoordinatorPeek, OpenThread } from './CoordinatorPeek';
+import { VisibleRows, type RowPlace } from './VisibleRows';
 
 const NO_ASKS: readonly InboxCoordinatorAsk[] = [];
 const NO_NAMES: readonly string[] = [];
@@ -27,19 +28,31 @@ interface PeekProps {
   onPeek: (thread: string | null) => void;
 }
 
-function Row({ line, onOpen, history, peekOpen, onPeek, asks, links }: { line: CoordinatorLine; onOpen: (thread: string) => void; asks: readonly string[]; links: AskLinks } & PeekProps) {
+/** Its second line: why it waits or is stuck, when its status line does not say it. */
+function reasonOf(line: CoordinatorLine): string | null {
+  const why = line.place.group === 'needs_you' || line.place.group === 'stuck' ? line.place.why : null;
+  return why !== (line.entry.status_line?.text ?? null) ? why : null;
+}
+
+const idOf = (line: CoordinatorLine) => line.id;
+
+const Row = memo(function Row({ line, onOpen, history, peekOpen, onPeek, asks, links, place }: { line: CoordinatorLine; onOpen: (thread: string) => void; asks: readonly string[]; links: AskLinks; place: RowPlace } & PeekProps) {
   const marks = useCoordinatorMarks(line.id);
   const status = line.entry.status_line?.text ?? null;
-  const second = line.place.group === 'needs_you' || line.place.group === 'stuck' ? line.place.why : null;
-  const reason = second !== status ? second : null;
+  const reason = reasonOf(line);
   const agent = line.thread.agent;
   const count = line.place.steps ? `${line.place.steps.done}/${line.place.steps.total}` : '';
   const peekId = `ib-co-peek-${useId()}`;
   const main = useRef<HTMLButtonElement>(null);
   const link = useLinkRow(links, 'thread', line.id, main);
   const title = titleOf(line.row);
+  // A long list takes the row away once it is far out of view; the pointer is not over it then.
+  useEffect(() => () => coordinatorFocus.leave(line.id), [line.id]);
   return (
     <li
+      ref={place.ref}
+      aria-posinset={place.at}
+      aria-setsize={place.of}
       className="ib-co-li"
       data-co-link={link}
       data-co-open={peekOpen ? '' : undefined}
@@ -105,7 +118,7 @@ function Row({ line, onOpen, history, peekOpen, onPeek, asks, links }: { line: C
       )}
     </li>
   );
-}
+});
 
 /** A fresh point (set in the last ten seconds, and not shown yet): its row scrolls into view and fills briefly. */
 export function usePointed(coordinator: InboxCoordinator | null, root: React.RefObject<HTMLElement | null>) {
@@ -119,10 +132,14 @@ export function usePointed(coordinator: InboxCoordinator | null, root: React.Ref
     if (!Number.isFinite(when) || Math.abs(Date.now() - when) > POINT_FRESH_MS) return;
     const row = root.current?.querySelector<HTMLElement>(`[data-co-row="${CSS.escape(thread)}"]`);
     const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-    row?.scrollIntoView?.({ block: 'nearest', behavior: still ? 'auto' : 'smooth' });
+    const show = () => row?.scrollIntoView?.({ block: 'nearest', behavior: still ? 'auto' : 'smooth' });
+    // In a long list (VisibleRows.tsx) the row is drawn wherever the view is; a frame later the blanks before it are measured.
+    const frame = row?.closest('[aria-setsize]') ? requestAnimationFrame(show) : null;
+    if (frame === null) show();
     coordinatorFocus.point(thread);
     const timer = setTimeout(() => coordinatorFocus.unpoint(thread), POINT_SHOWN_MS);
     return () => {
+      if (frame !== null) cancelAnimationFrame(frame);
       clearTimeout(timer);
       coordinatorFocus.unpoint(thread);
     };
@@ -167,6 +184,8 @@ export function CoordinatorList({ coordinator, lines, onOpen, onJumpToAsk, histo
   usePointed(coordinator, root);
   // One peek open at a time: opening another closes the first.
   const [peek, setPeek] = useState<string | null>(null);
+  // Rows of a kind are equally high: one line, two, and the open one its own.
+  const kindOf = useCallback((line: CoordinatorLine) => (line.id === peek ? 'open' : reasonOf(line) ? 'two' : 'one'), [peek]);
   const asks = coordinator.asks ?? NO_ASKS;
   const asksOn = useMemo(() => {
     const names = new Map<string, string[]>();
@@ -184,7 +203,7 @@ export function CoordinatorList({ coordinator, lines, onOpen, onJumpToAsk, histo
         <h2>Threads</h2>
         <span className="ib-co-n">{lines.lines.length}</span>
       </div>
-      <div className="ib-co-scroll">
+      <div className="ib-co-scroll"><div className="ib-co-rows">
         {/* Holding none: one quiet line, as a Board lane with no cards says so (`ib-lane-empty`). */}
         {heldEntries(coordinator).length === 0 && (
           <p className="ib-co-empty" data-co-empty="">
@@ -193,13 +212,13 @@ export function CoordinatorList({ coordinator, lines, onOpen, onJumpToAsk, histo
         )}
         {lines.groups.map(({ group, lines: inGroup }) => (
           <WorkerGroup key={group} group={group} lines={inGroup} point={coordinator.pointed}>
-            {inGroup.map((line) => (
-              <Row key={line.id} line={line} history={history} onOpen={onOpen} peekOpen={peek === line.id} onPeek={setPeek} asks={asksOn.get(line.id) ?? NO_NAMES} links={links} />
-            ))}
+            <VisibleRows items={inGroup} idOf={idOf} kindOf={kindOf} keep={[peek, coordinator.pointed?.thread_id]} listed={links.threadsListed}>
+              {(line, place) => <Row line={line} history={history} onOpen={onOpen} peekOpen={peek === line.id} onPeek={setPeek} asks={asksOn.get(line.id) ?? NO_NAMES} links={links} place={place} />}
+            </VisibleRows>
           </WorkerGroup>
         ))}
         {onJumpToAsk && asks.length > 0 && <CoordinatorAsks asks={asks} threads={lines.byId} links={links} onJump={onJumpToAsk} />}
-      </div>
+      </div></div>
     </aside>
   );
 }
