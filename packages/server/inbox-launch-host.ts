@@ -158,7 +158,7 @@ export function launchTurnItem(live: LaunchLive | null, since: number): string |
 export function writeLaunchNote(
   context: Pick<LaunchPermissionContext, "store" | "onChange">,
   root: InboxMessage,
-  note: { author: { host: string; session: string; name: string }; body: string; key: string; turnError?: boolean },
+  note: { author: { host: string; session: string; name: string }; body: string; key: string; turnError?: boolean; machine?: boolean },
   log: (line: string) => void,
 ): void {
   try {
@@ -173,6 +173,7 @@ export function writeLaunchNote(
       launch_note: true,
       // A failed turn's note: the window notifies for it (`InboxMessage.turn_error`).
       ...(note.turnError ? { turn_error: true } : {}),
+      ...(note.machine ? { machine_note: true } : {}),
     });
     context.onChange();
   } catch (error) {

@@ -11,7 +11,7 @@
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { COORDINATOR_ITEM_KINDS, COORDINATOR_ITEM_STATES, itemName, itemNumber, type CoordinatorItem, type CoordinatorItemFilter } from "@plannotator/shared/inbox/coordinator-items";
-import { afterItem, COORDINATOR_ITEM_PAGE, inItemOrder, isItemKind, itemCounts, itemFilterFlags, itemLine, rowLine, type ItemWaits } from "@plannotator/shared/inbox/coordinator-item-words";
+import { afterItem, COORDINATOR_ITEM_PAGE, inItemOrder, isItemKind, itemCounts, itemFilterFlags, itemLine, itemWords, rowLine, type ItemWaits } from "@plannotator/shared/inbox/coordinator-item-words";
 import { itemRows, type CoordinatorItemRow } from "@plannotator/shared/inbox/coordinator-item-rows";
 import { heldSnoozes } from "@plannotator/shared/inbox/coordinator-inbox-prefs";
 import { COORDINATOR_INBOX_OPS, inboxChoice, isCoordinatorInboxOp } from "./inbox-coordinator-choices";
@@ -126,9 +126,10 @@ export function createCoordinatorInbox(deps: CoordinatorInboxDeps) {
     // One thread, opened: its events, oldest first.
     if (filter.thread) {
       const events = items.find(c.id, { ...filter, state: filter.state ?? undefined });
+      const named = itemNumber(ask.thread!);
       const rest = cursor ? events.filter((i) => i.n > cursor.n) : events;
       const page = rest.slice(0, COORDINATOR_ITEM_PAGE);
-      return out(events.length ? `${n(events.length)} ${events.length === 1 ? "event" : "events"} in ${quoted(events.at(-1)!.name, 80)}, oldest first.` : "Nothing in your inbox matches.", page.map((item) => itemLine(item, at, { place: place(item.thread), waits: waitsOf(c, item, at) })), rest.length - page.length, page.at(-1), page, {
+      return out(events.length ? `${n(events.length)} ${events.length === 1 ? "event" : "events"} in ${quoted(events.at(-1)!.name, 80)}, oldest first.` : "Nothing in your inbox matches.", page.map((item) => itemLine(item, at, { place: place(item.thread), waits: waitsOf(c, item, at) }) + itemWords(item, item.n === named)), rest.length - page.length, page.at(-1), page, {
         matched: events.length,
         events: page.map((item) => eventJson(c, item, at)),
       });
