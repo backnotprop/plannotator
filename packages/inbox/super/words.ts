@@ -94,9 +94,11 @@ export const SUPER_WORDS = {
   // The same, made on a linked computer ("Runs on studio"): that computer's own name.
   onComputerThere: (computer: string) => computer,
   // A routine (opens the routine editor's new one).
+  // Its own part of the first step, after the ready-made ones: a routine is not an event source.
+  routinesTitle: 'Or a routine',
   routine: 'Prompt on a schedule',
   routineWhat: 'Daily, weekly',
-  routinesNotOn: 'Routines aren’t on: the setting wasn’t saved. You can turn them on in Settings.',
+  routinesNotOn: 'Routines aren’t on: the setting wasn’t saved. Try again.',
   startersTitle: 'Or try a ready-made one',
   close: 'Close',
   // The second step's rows (label, then a value that opens a menu).
@@ -202,6 +204,10 @@ export const SUPER_WORDS = {
   groupLabel: 'Super threads',
   groupNew: (n: number) => `${n} new`,
   groupEmpty: 'Super threads bring what happens in your apps into the Inbox.',
+  // The same where Routines are offered: the group holds them too.
+  groupEmptyRoutines: 'Super threads bring what happens in your apps into the Inbox, and run your prompts on a schedule.',
+  // After the routines in the group: the Routines page, every routine in one table.
+  allRoutines: 'All routines',
   // The ready-made ones: a name, one line, and their recipe (what they listen for · how they group).
   starterReviews: 'Review requests',
   starterReviewsWhat: 'PRs waiting on you',

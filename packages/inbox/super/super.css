@@ -1,4 +1,4 @@
-/* Super threads (Step 1, hidden behind experimental.super): the row's tile and count, the sidebar group, the thread's
+/* Super threads (Settings → Capabilities, on unless turned off): the row's tile and count, the sidebar group, the thread's
    top line, the dialog. Hover feedback is instant (no colour transitions). */
 
 /* The one-colour source logos (GitHub, Sentry: packages/ui/components/icons/SourceMarks.tsx) keep their brand ink in
@@ -30,6 +30,14 @@
 .pn-inbox .ib-side > .ib-side-item .sp-sec .sp-list > .ib-proj { flex-shrink: 0; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .pn-inbox .sp-sec .ib-side-sec { height: 44px; font-size: var(--ib-fs-15-5, 15.5px); }
+}
+/* "All routines" after the routines: a quiet line, as the empty line is (.ib-side-empty). */
+.pn-inbox .sp-sec .sp-all { display: block; width: 100%; padding: 2px 9px; font-size: var(--ib-fs-13, 13px); line-height: 1.5; color: var(--muted-foreground); text-align: left; border-radius: var(--ib-r8-s, 6px); }
+@media (hover: hover) {
+  .pn-inbox .sp-sec .sp-all:hover { color: var(--foreground); }
+}
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .pn-inbox .sp-sec .sp-all { min-height: 44px; font-size: var(--ib-fs-15, 15px); }
 }
 /* The phone's sheet: a nav row there too, not a section heading. */
 .pn-inbox .ib-sb-sheet-in .ib-sidescroll .sp-sec > .ib-secrow { margin-top: 0; }

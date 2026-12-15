@@ -8,7 +8,6 @@
  */
 import { INBOX_SIDEBAR_ITEMS, type InboxSidebarItem } from '@plannotator/core/inbox-sidebar';
 import type { IconName } from './icons';
-import { superOnNow } from './super/superOn';
 
 export const SIDEBAR_ITEM_ICON: Record<Exclude<InboxSidebarItem, 'agents' | 'tags'>, IconName> = {
   logo: 'photo',
@@ -20,6 +19,7 @@ export const SIDEBAR_ITEM_ICON: Record<Exclude<InboxSidebarItem, 'agents' | 'tag
   grid: 'grid',
   board: 'board',
   scheduled: 'scheduled',
+  super: 'superThreads',
   reviews: 'reviews',
   artifacts: 'artifacts',
   drafts: 'doc',
@@ -30,8 +30,8 @@ export const SIDEBAR_ITEM_ICON: Record<Exclude<InboxSidebarItem, 'agents' | 'tag
   theme: 'moon',
 };
 
-/** An item's icon in Customize sidebar: the Routines slot is Super threads' while they are on (Sidebar.tsx; its name: useSidebarItemLabel). */
-export const sidebarItemIcon = (item: Exclude<InboxSidebarItem, 'agents' | 'tags'>): IconName => (item === 'scheduled' && superOnNow() ? 'superThreads' : SIDEBAR_ITEM_ICON[item]);
+/** An item's icon in the sidebar's menu and Customize sidebar. */
+export const sidebarItemIcon = (item: Exclude<InboxSidebarItem, 'agents' | 'tags'>): IconName => SIDEBAR_ITEM_ICON[item];
 
 export interface SidebarFeatures {
   board: boolean;
@@ -39,6 +39,8 @@ export interface SidebarFeatures {
   grid?: boolean;
   /** Routines (Settings → Capabilities): absent in a sidebar drawn without them. */
   scheduled?: boolean;
+  /** Super threads (Settings → Capabilities): their group takes the Routines row's place while on. */
+  super?: boolean;
   reviews: boolean;
   usage: boolean;
   /** Search and New message (absent in a sidebar drawn without them). */
@@ -66,14 +68,14 @@ export interface SidebarFeatures {
  * the Inbox, Artifacts, Agents, Projects, Board and Routines rows, New message and the Connect agent pill, which read Copy prompt then). Starred, Tags
  * and Grid stay as they are.
  */
-export const FULL_INBOX_ITEMS: readonly InboxSidebarItem[] = ['inbox', 'artifacts', 'agents', 'projects', 'board', 'scheduled', 'new-message', 'copy-prompt'];
+export const FULL_INBOX_ITEMS: readonly InboxSidebarItem[] = ['inbox', 'artifacts', 'agents', 'projects', 'board', 'scheduled', 'super', 'new-message', 'copy-prompt'];
 
 /**
  * What the window's Customize panel lists (App.tsx), from the switches the window knows: the capabilities that draw a
  * row (Board, Grid, Routines, Reviews) and Usage. Every row the sidebar draws for them is in the panel too;
  * Routines was once left out, so the panel never offered it.
  */
-export function customizerDrawnItems(on: { board: boolean; grid: boolean; scheduled: boolean; reviews: boolean; usage: boolean; phone: boolean; reviewOnly?: boolean }): ReadonlySet<InboxSidebarItem> {
+export function customizerDrawnItems(on: { board: boolean; grid: boolean; scheduled: boolean; super?: boolean; reviews: boolean; usage: boolean; phone: boolean; reviewOnly?: boolean }): ReadonlySet<InboxSidebarItem> {
   return drawnSidebarItems(on);
 }
 
@@ -82,7 +84,9 @@ export function drawnSidebarItems(features: SidebarFeatures): ReadonlySet<InboxS
   const off = new Set<InboxSidebarItem>();
   if (!features.board) off.add('board');
   if (features.grid !== true) off.add('grid');
-  if (features.scheduled !== true) off.add('scheduled');
+  // Super threads on: their group in Routines' place, the routines in it.
+  if (features.scheduled !== true || features.super === true) off.add('scheduled');
+  if (features.super !== true) off.add('super');
   if (!features.reviews) off.add('reviews');
   if (!features.usage) off.add('usage');
   // A phone's sheet holds neither (approval "inbox-phone-sidebar-sheet"): both are in the list's header there.

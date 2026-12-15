@@ -462,6 +462,7 @@ export function Sidebar(props: SidebarProps) {
     board: Boolean(props.onBoard),
     grid: Boolean(props.onGrid),
     scheduled: Boolean(props.onScheduled),
+    super: superOn,
     reviews: Boolean(props.onPulls),
     usage: Boolean(props.onAccounts),
     search: Boolean(props.onSearch),
@@ -595,9 +596,10 @@ export function Sidebar(props: SidebarProps) {
         </button>
         );
       case 'scheduled':
-        // Super threads on: their group (super/SuperSection.tsx, the routines in it) takes the Routines row's place.
-        if (superOn) return <SuperSection rows={props.agentRows ?? NO_ROWS} pick={pick} phone={phone} toInbox={props.page !== 'inbox' ? props.onInbox : undefined} />;
         return <ScheduledNav on={props.page === 'scheduled'} onClick={pick(() => props.onScheduled?.())} />;
+      case 'super':
+        // Super threads on: their group (super/SuperSection.tsx, the routines in it) in the Routines row's place.
+        return <SuperSection rows={props.agentRows ?? NO_ROWS} pick={pick} phone={phone} toInbox={props.page !== 'inbox' ? props.onInbox : undefined} onRoutines={props.onScheduled ? pick(() => props.onScheduled?.()) : undefined} />;
       case 'reviews':
         return (
         <button

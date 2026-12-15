@@ -1,8 +1,9 @@
 /**
- * Super threads' switch in Settings → Capabilities → Experimental (SuperSwitchRow.tsx), with what the window does
- * around it: the settings the save answers (superOn.ts `useSuperOnFromSettings`), the sidebar group, and the
- * `capabilities` frame every window then hears. What this catches: no switch in Settings; a press that turns another
- * feature; the sidebar group not appearing once on; the save's own frame turning Super threads off again.
+ * Super threads' switch in Settings → Capabilities, in Routines' place (SuperSwitchRow.tsx), with what the window does
+ * around it: the settings the save answers (superOn.ts `useSuperOnFromSettings`), the sidebar group, Routines' own row
+ * (only while Super threads are off), and the `capabilities` frame every window then hears. What this catches: no
+ * switch in Capabilities, or one left in Experimental; a press that turns another feature; Routines' row beside it while
+ * on, or gone while off; the sidebar group not appearing once on; the save's own frame turning Super threads off again.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. No server, no browser.
  */
@@ -52,6 +53,7 @@ const MODEL = {
   phones: false,
   store_dir: '/home/charlie/.plannotator/inbox',
   board: { on: false },
+  scheduled_threads: { on: true },
   experimental: experimental(false),
 };
 
@@ -77,6 +79,7 @@ function Window() {
           setSettings((s) => ({ ...s, experimental: { ...s.experimental, [feature ?? 'grid']: { on: next, env: null } } }));
         }}
         onToggleBoard={noop}
+        onToggleScheduled={noop}
         onToggleTailscale={noop}
         tailscaleBusy={false}
         permission="granted"
@@ -91,22 +94,24 @@ function Window() {
   );
 }
 
-test.skipIf(!hasDom)('Experimental has a Super threads switch, off; turning it on brings the sidebar group, and the frame after keeps it', async () => {
+test.skipIf(!hasDom)('Capabilities has the Super threads switch in Routines’ place; off, Routines’ row follows it; turning it on brings the group, and the frame after keeps it', async () => {
   host = document.createElement('div');
   document.body.appendChild(host);
   await act(async () => {
     root = createRoot(host!);
     root.render(<Window />);
   });
-  const row = host.querySelector<HTMLElement>('[data-settings-experimental] [data-settings-super-switch]');
-  expect(row).not.toBeNull();
-  const sw = row!.querySelector<HTMLButtonElement>('[role="switch"]')!;
+  expect(host.querySelector('[data-settings-experimental] [data-settings-super-switch]')).toBeNull();
+  const rows = () => [...host!.querySelectorAll('[data-settings-capabilities] .ib-prow')].map((r) => (r.hasAttribute('data-settings-super-switch') ? 'super' : r.hasAttribute('data-settings-scheduled') ? 'routines' : 'other'));
+  expect(rows().filter((r) => r !== 'other')).toEqual(['super', 'routines']);
+  const sw = host.querySelector<HTMLButtonElement>('[data-settings-capabilities] [data-settings-super-switch] [role="switch"]')!;
   expect(sw.getAttribute('aria-checked')).toBe('false');
   expect(host.querySelector('[data-sidebar-section="super"]')).toBeNull();
 
   await act(async () => sw.click());
   expect(turns).toEqual([[true, 'super']]);
   expect(sw.getAttribute('aria-checked')).toBe('true');
+  expect(rows().filter((r) => r !== 'other')).toEqual(['super']);
   expect(host.querySelector('[data-sidebar-section="super"]')).not.toBeNull();
 
   // Every window hears the save as a `capabilities` frame carrying all the experimental switches.

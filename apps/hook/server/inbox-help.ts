@@ -255,7 +255,7 @@ export const TOOL_GUIDE: Record<InboxMcpToolName, InboxToolGuide> = {
       "- One you create arrives off, unless the person asked you for it with `/create-routine` in the thread you pass as `thread_id`: then it is on, and the result says so. Off, the person turns it on the first time, in the Inbox; before that, `on` and `run` answer `routine_not_approved` and change nothing. After that you may `update`, turn it `on` or `off`, `run` it and `delete` it. Changing its folder or its agent turns it off again until the person turns it back on.",
       "- Every change posts one line for the person, with a link to the routine and, for an edit, what it was and what it is now: in `thread_id`, the thread you are working in, when you pass it, else in the routine's own thread. Runs never reply in `thread_id`.",
       "- Each run starts the agent the way New message in the Inbox does, in the person's own permission mode. Starting agents from the Inbox must be on (Settings → Agents).",
-      "- Routines are turned on and off in Settings → Capabilities in the Inbox, or with `plannotator inbox capability routines on` when the person asks you to (not on your own initiative). Off, the Inbox lists no `routine`, and a call answers `routines_off` and writes nothing.",
+      "- Routines are turned on in the Inbox (Super threads, +, Prompt on a schedule), or with `plannotator inbox capability routines on` when the person asks you to (not on your own initiative). Off, the Inbox lists no `routine`, and a call answers `routines_off` and writes nothing.",
       "- From a shell: `plannotator routine --help`, then `plannotator routine <command> --help` for each command's options and examples (`plannotator routine create --name … --cron … --prompt …`).",
     ],
   },

@@ -12,8 +12,10 @@ export function ScheduledNav({ on, onClick }: { on: boolean; onClick: () => void
   );
 }
 
-/** Whether the Routines slot (and its Customize entry) draws: the row, or while Super threads are on, their group in its place. */
-export function useRoutinesRow(settings: Pick<SettingsModel, 'scheduled_threads' | 'experimental'> | null, settingsFailed = false): boolean {
-  const offered = useScheduledOn(settings, settingsFailed);
-  return offered || settings?.experimental?.super?.on === true;
+/**
+ * Whether the Routines page is reached from the sidebar: the Routines row while Super threads are off, else the
+ * group's "All routines" (super/SuperSection.tsx). The group itself draws while Super threads are on (sidebarItems.ts).
+ */
+export function useRoutinesRow(settings: Pick<SettingsModel, 'scheduled_threads'> | null, settingsFailed = false): boolean {
+  return useScheduledOn(settings, settingsFailed);
 }

@@ -3070,10 +3070,17 @@ export function parseExperimentalEnv(name: ExperimentalFeature, env: NodeJS.Proc
 }
 
 /**
+ * The switches still kept under `experimental` that are on for everyone who has not turned them off: Super threads
+ * (docs/agent-guides/inbox-super-threads.md) left Experimental for Settings → Capabilities, keeping its saved key, so
+ * a person who turned it off stays off and one who turned it on stays on.
+ */
+const EXPERIMENTAL_ON_BY_DEFAULT: ReadonlySet<ExperimentalFeature> = new Set<ExperimentalFeature>(["super"]);
+
+/**
  * Whether an experimental feature is on.
  *
  * Priority (highest wins):
- *   PLANNOTATOR_EXPERIMENTAL (comma list)  →  config.experimental.<key>  →  default false
+ *   PLANNOTATOR_EXPERIMENTAL (comma list)  →  config.experimental.<key>  →  default (off, Super threads on)
  */
 export function resolveExperimental(
   config: PlannotatorConfig,
@@ -3082,7 +3089,7 @@ export function resolveExperimental(
 ): boolean {
   const fromEnv = parseExperimentalEnv(name, env);
   if (fromEnv !== undefined) return fromEnv;
-  return savedExperimental(config, name) ?? false;
+  return savedExperimental(config, name) ?? EXPERIMENTAL_ON_BY_DEFAULT.has(name);
 }
 
 /** The person's saved choice for an experimental feature (config.json `experimental`), or undefined at its default. */

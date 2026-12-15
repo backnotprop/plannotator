@@ -3,9 +3,10 @@ import type { ExperimentalSwitch } from '../capabilities';
 import { Switch } from '../components/SoundRow';
 
 /**
- * Settings → Capabilities → Experimental → Super threads (docs/agent-guides/inbox-super-threads.md), after Inbox
- * assistant. Off by default; locked while PLANNOTATOR_EXPERIMENTAL decides it, which its words then say. On, the
- * sidebar's Super threads group and every super thread piece draw at once (superOn.ts, from the settings the save answers).
+ * Settings → Capabilities → Super threads (docs/agent-guides/inbox-super-threads.md), in Routines' place (Routines' own
+ * row shows only while this is off). On unless turned off (still saved as `experimental.super`); locked while
+ * PLANNOTATOR_EXPERIMENTAL decides it, which its words then say. On, the sidebar's Super threads group and every super
+ * thread piece draw at once (superOn.ts, from the settings the save answers).
  */
 export function SuperSwitchRow({
   experimental,

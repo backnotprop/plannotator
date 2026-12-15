@@ -1,6 +1,7 @@
 /**
  * Routines inside the Super threads group (view only; the records stay routines). With the switch off nothing moves:
- * the Routines row sits between Inbox and Artifacts and the group draws nothing. On: the group takes that row's place,
+ * the Routines row sits between Inbox and Artifacts and the group draws nothing. On: the group takes that row's place
+ * (its own sidebar item, so a Routines row hidden in Customize leaves it shown), "All routines" opens the Routines page,
  * each routine is listed in it, a press shows only that routine's thread, its right-click Settings opens the routine's own editor, and New super
  * thread's "Prompt on a schedule" opens the routine editor's new one.
  *
@@ -24,6 +25,7 @@ const { SidebarProvider } = (hasDom ? await import('../shell/sidebar') : {}) as 
 const { routineThreadTest } = (hasDom ? await import('../listFilterRoutines') : {}) as typeof import('../listFilterRoutines');
 const { SuperEmpty } = (hasDom ? await import('./SuperEmpty') : {}) as typeof import('./SuperEmpty');
 const { NO_LIST_FILTER, filterListSections, resetListFilterForTests, routineSuperPick, useListFilter, writeListFilter } = (hasDom ? await import('../listFilter') : {}) as typeof import('../listFilter');
+const { adoptSavedSidebar } = (hasDom ? await import('../sidebarLayout') : {}) as typeof import('../sidebarLayout');
 const { setStorageBackend, resetStorageBackend } = (hasDom ? await import('@plannotator/ui/utils/storage') : {}) as typeof import('@plannotator/ui/utils/storage');
 
 const TRIAGE = 'sch_01M9ROUTINEGROUP0000000TR';
@@ -64,6 +66,7 @@ afterEach(() => {
   closeSuperDialog();
   globalThis.fetch = savedFetch;
   adoptSuperOn(false);
+  adoptSavedSidebar(null);
   writeListFilter(NO_LIST_FILTER);
   resetScheduledForTests();
   resetStorageBackend();
@@ -92,10 +95,10 @@ const group = () => (
   </>
 );
 const noop = () => {};
-/** The real sidebar as App draws it while the Routines slot is offered (`useRoutinesRow`: Routines on, or the switch). */
-const sidebar = () => (
+/** The real sidebar as App draws it while Routines are offered (`useRoutinesRow`); `onScheduled` opens their page. */
+const sidebar = (onScheduled: () => void = noop) => (
   <SidebarProvider>
-    <Sidebar page="inbox" projectId={null} inboxCount={0} projects={[]} projectCounts={new Map()} update={null} restarting={false} updated={null} onInbox={noop} onProject={noop} onSettings={noop} onUpdate={noop} onWhatsNew={noop} onScheduled={noop} onArtifacts={noop} agentRows={ROWS} />
+    <Sidebar page="inbox" projectId={null} inboxCount={0} projects={[]} projectCounts={new Map()} update={null} restarting={false} updated={null} onInbox={noop} onProject={noop} onSettings={noop} onUpdate={noop} onWhatsNew={noop} onScheduled={onScheduled} onArtifacts={noop} agentRows={ROWS} />
   </SidebarProvider>
 );
 const navOrder = () => [...document.querySelectorAll('[data-sidebar-item]')].map((el) => el.getAttribute('data-sidebar-item'));
@@ -114,12 +117,46 @@ test.skipIf(!hasDom)('switch on: the group takes the Routines row’s place, bet
   setSuperGroupOpen(true);
   await draw(sidebar());
   const order = navOrder();
-  expect(order.slice(order.indexOf('inbox'), order.indexOf('inbox') + 3)).toEqual(['inbox', 'scheduled', 'artifacts']);
+  expect(order.slice(order.indexOf('inbox'), order.indexOf('inbox') + 3)).toEqual(['inbox', 'super', 'artifacts']);
   expect($('[data-scheduled-nav]')).toBeNull();
   const groups = [...document.querySelectorAll<HTMLElement>('[data-super-section]')];
   expect(groups.length).toBe(1);
-  expect(groups[0].closest('[data-sidebar-item]')?.getAttribute('data-sidebar-item')).toBe('scheduled');
+  expect(groups[0].closest('[data-sidebar-item]')?.getAttribute('data-sidebar-item')).toBe('super');
   expect([...groups[0].querySelectorAll('[data-super-routine]')].map((r) => r.getAttribute('data-super-row'))).toEqual([TRIAGE, DEPS]);
+});
+
+test.skipIf(!hasDom)('a Routines row hidden in Customize leaves the group shown in its place; hiding Super threads hides the group', async () => {
+  adoptSuperOn(true);
+  adoptSavedSidebar({ top: ['inbox', 'scheduled', 'artifacts'], bottom: [], hidden: ['scheduled'] });
+  await draw(sidebar());
+  const order = navOrder();
+  expect(order.slice(order.indexOf('inbox'), order.indexOf('inbox') + 3)).toEqual(['inbox', 'super', 'artifacts']);
+  expect($('[data-super-section]')).not.toBeNull();
+  act(() => adoptSuperOn(false));
+  expect($('[data-super-section]')).toBeNull();
+  expect($('[data-scheduled-nav]')).toBeNull();
+  act(() => adoptSuperOn(true));
+  act(() => adoptSavedSidebar({ top: ['inbox', 'scheduled', 'super', 'artifacts'], bottom: [], hidden: ['super'] }));
+  expect($('[data-super-section]')).toBeNull();
+  expect($('[data-scheduled-nav]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('“All routines” after the routines opens the Routines page; none without routines', async () => {
+  adoptSuperOn(true);
+  setSuperGroupOpen(true);
+  let opened = 0;
+  await draw(sidebar(() => opened++));
+  const rows = [...document.querySelectorAll('[data-super-section] [data-super-row], [data-super-all-routines]')];
+  expect(rows.at(-1)?.hasAttribute('data-super-all-routines')).toBe(true);
+  await act(async () => $<HTMLButtonElement>('[data-super-all-routines]')!.click());
+  expect(opened).toBe(1);
+  act(() => root!.unmount());
+  resetScheduledForTests([], true);
+  root = createRoot(host!);
+  await act(async () => root!.render(sidebar()));
+  await settle();
+  expect($('[data-super-section]')).not.toBeNull();
+  expect($('[data-super-all-routines]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('switch on: a routine’s press shows only that routine’s thread', async () => {
@@ -185,11 +222,15 @@ test.skipIf(!hasDom)('a routine picked alone that is gone: the normal empty stat
   expect($('[data-list-filter-empty]')).not.toBeNull();
 });
 
-test.skipIf(!hasDom)('New super thread’s “Prompt on a schedule” opens the new routine editor; not offered where Routines are not (Windows, no linked computer with them)', async () => {
+test.skipIf(!hasDom)('New super thread’s “Prompt on a schedule” sits apart, after the event choices, and opens the new routine editor; not offered where Routines are not (Windows, no linked computer with them)', async () => {
   adoptSuperOn(true);
   await draw(<SuperDialogHost />);
   act(() => openSuperDialog({ kind: 'new' }));
   await settle();
+  // Its own kind: not among the sources the Event / Agent choice governs, but after the ready-made ones.
+  const card = $('[data-super-source="routine"]')!;
+  expect(card.closest('.sp-srcs')?.querySelector('[data-super-source="github"]')).toBeNull();
+  expect($('[data-super-starter]')!.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   await act(async () => $('[data-super-source="routine"]')!.click());
   await settle();
   expect(location.hash).toBe('#routine=new');

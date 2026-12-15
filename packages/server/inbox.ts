@@ -275,6 +275,7 @@ import type { ComposioFetch } from "./inbox-super-composio";
 import type { SuperCurateLauncher, SuperCurateSessionDeliverResult } from "./inbox-super-curate";
 import type { GitHubFetch, GitHubTokenResolver } from "./inbox-super-github";
 import { superThreadsRoute } from "./inbox-super-routes";
+import { superKeepsLogin } from "./inbox-super-login";
 import { assistantRoute } from "./inbox-assistant-routes";
 import { isWindowPagePath, spacesRoute } from "./inbox-spaces-routes";
 import { SpaceStore } from "@plannotator/shared/inbox/spaces/store";
@@ -4180,7 +4181,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const coordinatorOn = () => options.coordinator ?? resolveExperimental(loadConfig(), "coordinator");
   /** A linked computer's streams that asked `coordinators=1`: told when the switch turns, either way, so it reads again (its 404 then is none). */
   const coordinatorSwitchListeners = new Set<() => void>();
-  /** `super` (`PLANNOTATOR_EXPERIMENTAL=super`), off by default, local-only while Step 1 proves storage and pacing. */
+  /** `super` (Settings → Capabilities → Super threads), on unless the person turned it off; this computer's own. */
   const superThreadsOn = () => resolveExperimental(loadConfig(), "super");
   /** `assistant` (docs/agent-guides/inbox-assistant.md), off by default: the Inbox assistant. */
   const assistantOn = () => resolveExperimental(loadConfig(), "assistant");
@@ -4973,8 +4974,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     thread_pane: { on: threadPaneOn(), env: parseExperimentalEnv("thread-pane") ?? null },
     // Coordinator (inbox-coordinator.md): its Settings row, and every coordinator piece of the window. This computer's own.
     coordinator: { on: coordinatorOn(), env: parseExperimentalEnv("coordinator") ?? null },
-    // Super Threads (Step 1: hidden behind experimental.super / PLANNOTATOR_EXPERIMENTAL=super).
-    // `login`: as Routines' row says it (the start-at-login item, kept while either is on).
+    // Super threads (Settings → Capabilities, on unless turned off; saved as experimental.super, PLANNOTATOR_EXPERIMENTAL=-super).
+    // `login`: as Routines' row says it (the start-at-login item, kept while Routines are on or a super thread is kept here).
     super: { on: superThreadsOn(), env: parseExperimentalEnv("super") ?? null, ...(superThreadsOn() && scheduledCap.loginState() ? { login: scheduledCap.loginState()! } : {}) },
     // The Inbox assistant (inbox-assistant.md): its Settings row; on, its Settings section and New message's To row. This computer's own.
     assistant: { on: assistantOn(), env: parseExperimentalEnv("assistant") ?? null },
@@ -6924,8 +6925,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       for (const listener of capabilityListeners) listener("scheduled_threads");
     },
     log: (line) => process.stderr.write(`${line}\n`),
-    // Super threads' watches and polls also need the Inbox started at login after a reboot.
-    alsoWants: superThreadsOn,
+    // Super threads' watches and polls also need the Inbox started at login after a reboot, while one is kept here.
+    alsoWants: superKeepsLogin(superThreadsOn, () => store.scheduledThreads()),
   });
   const scheduled: InboxScheduled = createInboxScheduled({
     store,
@@ -10334,7 +10335,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const answer = await scheduledRoute(req, path, { scheduled, on: scheduledCap.on, launchOn, serverSession, json, readBody, far: () => machines.farRoutines.read(), farWindow });
         if (answer) return answer;
       }
-      // Super Threads (inbox-super-routes.ts): hidden behind experimental.super / PLANNOTATOR_EXPERIMENTAL=super.
+      // Super Threads (inbox-super-routes.ts): while the switch is on (on unless turned off).
       if (path === "/api/inbox/super" || path.startsWith("/api/inbox/super/")) {
         if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
           return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
@@ -10356,6 +10357,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           fromDeviceDoor: fromDeviceDoor.has(req),
           replayed: fromDeviceDoor.get(req)?.replay === true,
         });
+        // A super thread made, deleted or brought back: the start-at-login item follows (`alsoWants` above).
+        if (answer && req.method === "POST" && (path === "/api/inbox/super" || /\/(delete|restore)$/.test(path))) void scheduledCap.syncLogin();
         if (answer) return answer;
       }
       // Local spaces (inbox-spaces-routes.ts): hidden behind experimental.spaces.

@@ -93,7 +93,7 @@ describe("the switch", () => {
     expect(await w.tools()).not.toContain("routine");
     const refused = await w.call({ op: "create", name: "Morning triage", prompt: "Triage.", schedule: w.daily, agent: FAKE });
     expect(refused.isError).toBe(true);
-    expect(refused.content[0]!.text).toBe("routines_off: Routines are off on this computer, so nothing was written. The person turns them on in Settings, Capabilities.");
+    expect(refused.content[0]!.text).toBe("routines_off: Routines are off on this computer, so nothing was written. The person turns them on in the Inbox: Super threads, +, Prompt on a schedule.");
     const list = await fetch(`${w.base}/api/inbox/scheduled`);
     expect(list.status).toBe(404);
     expect(((await list.json()) as { code: string }).code).toBe("routines_off");

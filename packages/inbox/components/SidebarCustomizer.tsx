@@ -37,7 +37,6 @@ import { TagIcon } from './InitiativePeek';
 import { useInboxAgents } from '../agentsList';
 import { Icon } from '../icons';
 import { usePhone } from '../phone';
-import { useSuperOn } from '../super/superOn';
 import { sidebarItemIcon } from '../sidebarItems';
 import { closeSidebarCustomizer, readSidebarLayout, useSidebarCustomizerOpen, useSidebarLayout, writeSidebarLayout } from '../sidebarLayout';
 import { useSidebarItemLabel } from '../coordinator/foldersLabel';
@@ -96,7 +95,6 @@ export function SidebarCustomizer({
 }) {
   const open = useSidebarCustomizerOpen();
   const phone = usePhone();
-  useSuperOn(); // the Routines slot's icon follows the switch (sidebarItemIcon)
   const labelOf = useSidebarItemLabel();
   const layout = useSidebarLayout();
   const panel = useRef<HTMLDivElement>(null);
