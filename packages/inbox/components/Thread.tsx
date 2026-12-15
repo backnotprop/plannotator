@@ -69,6 +69,7 @@ import { ThreadMore, type CopyMenuHost, type ThreadMoreLaunch } from './CopyMenu
 import { RunLine, RunLineAfter } from './RunLine';
 import { RunStopPlace, RunStopSlot } from './RunStop';
 import { FootDescriptions } from './FootDescriptions';
+import { useWorkerLinks } from '../coordinator/workerLinks';
 import { coordinatorChatSpeaker, speaksForCoordinator } from '../coordinator/coordinatorSpeaker';
 import { runLineSpeaks } from './runLineSpeaks';
 import { OwnStartMark } from '../parts/ownStartMark';
@@ -708,18 +709,13 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   const hiddenNow = new Set([...fold.hidden.flatMap((ids, index) => stillHidden(ids, fold.shown[index])), ...hiddenEarlier]);
   const allOpen = thread.messages.every((m) => !fold.folded.has(m.id)) && hiddenNow.size === 0;
   const sectionRef = useRef<HTMLElement>(null);
+  useWorkerLinks(sectionRef);
   const replyKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'reply' });
   const openItemsKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'openItems' });
   /** After a fold changes: keep the message the person acted on in place, then move focus. */
   const anchorRef = useRef<{ id: string | null; top: number; focus: string | null; folding: boolean; room?: boolean } | null>(null);
-  /**
-   * The room a step of the middle fold borrowed below the thread (`[data-fold-room]`): when the thread below
-   * the fold is too short to scroll as far as the step needs, the step adds this empty end so the newest
-   * messages stay put. It is only ever the blank part of the view below the last message, and it shrinks to
-   * the part still in view (`shrinkRoom`) on every scroll and after every change to the thread, so it never
-   * shows as an empty end, nothing moves when it goes, and an arrival or a send's scroll to the end never
-   * lands in it.
-   */
+  // A middle fold may need blank space at the end to keep the newest messages in place.
+  // Shrink it as the person scrolls or the thread changes so arrivals and sends never land in blank space.
   const roomRef = useRef<HTMLDivElement>(null);
   const shrinkRoom = useCallback(() => {
     const body = bodyRef.current;

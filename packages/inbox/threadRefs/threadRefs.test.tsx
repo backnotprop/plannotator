@@ -2,11 +2,6 @@
  * An agent's link to another thread, drawn as that thread (threadRefs/ThreadRef.tsx): a chip in a sentence, a card on a
  * line of its own, in a real MessageBody over the window's own list data.
  *
- * What regresses if this fails: a thread link shows as a raw URL or the agent's stale words instead of the thread's
- * current name and state; a rename does not reach the chip; a link that is not a thread's changes; a link alone on its
- * line is not a card; a card grows when the thread arrives late; a thread that is not there breaks the message (or
- * another Inbox's link turns into a dead chip).
- *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, expect, test } from 'bun:test';
@@ -80,12 +75,11 @@ function listOf(rows: InboxListRow[]): ListModel {
 const waitingRow = (name: string) => row(WAITING, { thread_name: name, section: 'waiting', questions: { open: 1, picked: 0, stopped: false, holds_up: [], prompt: 'Which window?' }, waiting_on_person: true });
 const doneRow = row(DONE, { thread_name: 'Fern nightly checks', project: { id: 'prj_01K7QQQQQQQQQQQQQQQQQQQQQQ', name: 'fern-api' }, latest_preview: 'All 212 routes answered.\nSecond line.' });
 
-/** `answers: false`: a read of a thread never answers (the thread stays looked up). */
-async function render(body: string, client: QueryClient, answers = true) {
+/** Record any reads the message starts, even for threads missing from the list. */
+async function render(body: string, client: QueryClient) {
   happy().setURL('http://localhost:4000/');
   globalThis.fetch = ((input: RequestInfo | URL) => {
     asked.push(String(input instanceof Request ? input.url : input));
-    if (!answers) return new Promise<Response>(() => {});
     return Promise.resolve(new Response(JSON.stringify({ error: 'thread_not_found' }), { status: 404, headers: { 'Content-Type': 'application/json' } }));
   }) as typeof fetch;
   const message = { id: MSG, thread_id: MSG, project_id: 'prj_01K7PPPPPPPPPPPPPPPPPPPPPP', author: { kind: 'agent', host: 'claude-code', session: 'ses_2', name: null }, body, attachments: [], questions: [], created_at: '2026-12-05T10:00:00.000Z' } as unknown as InboxMessageWire;
@@ -100,7 +94,7 @@ async function render(body: string, client: QueryClient, answers = true) {
       </QueryClientProvider>,
     );
   });
-  // The one read of a thread the list does not hold.
+  // Allow any accidental background requests to start.
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
   });
@@ -110,14 +104,13 @@ async function render(body: string, client: QueryClient, answers = true) {
 /** The window's own origin while a message is drawn (`render` sets the address). */
 const origin = () => 'http://localhost:4000';
 
-test.skipIf(!hasDom)('a thread link in a sentence is a chip with the thread’s current name and state, and a rename reaches it', async () => {
+test.skipIf(!hasDom)('a label survives a rename, while an id picks up the new name and both show live state', async () => {
   const client = createInboxQueryClient();
   putList(client, listOf([waitingRow('Rate limiter rollout'), doneRow]));
-  const body = await render(`What I need is in [the old name](${origin()}/#thread=${WAITING}), pick a window there.`, client);
+  const body = await render(`What I need is in [the plan](${origin()}/#thread=${WAITING}), also ${WAITING}.`, client);
   const chip = body.querySelector<HTMLAnchorElement>(`a[data-tref-chip="${WAITING}"]`);
   expect(chip).not.toBeNull();
-  expect(chip!.querySelector('.ib-tref-n')?.textContent).toBe('Rate limiter rollout');
-  expect(chip!.textContent).not.toContain('the old name');
+  expect(chip!.querySelector('.ib-tref-n')?.textContent).toBe('the plan');
   // A clean thread link: Copy link address gives the thread, nothing of the window's own.
   expect(chip!.getAttribute('href')).toBe(`#thread=${WAITING}`);
   expect(chip!.getAttribute('data-tref-state')).toBe('wait');
@@ -127,7 +120,42 @@ test.skipIf(!hasDom)('a thread link in a sentence is a chip with the thread’s 
   expect(asked).toEqual([]);
 
   await act(async () => putList(client, listOf([waitingRow('Rate limiter, phase 2'), doneRow])));
-  expect(body.querySelector(`a[data-tref-chip="${WAITING}"] .ib-tref-n`)?.textContent).toBe('Rate limiter, phase 2');
+  expect([...body.querySelectorAll('.ib-tref-n')].map((el) => el.textContent)).toEqual(['the plan', 'Rate limiter, phase 2']);
+});
+
+test.skipIf(!hasDom)('clicking a label or a bare URL in an ordinary message opens that thread with a way back', async () => {
+  const { useInboxLinkClicks } = await import('../app/useInboxLinkClicks');
+  const { inboxLinkHash } = await import('../links');
+  const { routeOf } = await import('../app/route');
+  const { writeRoute } = await import('../app/writeRoute');
+  function Navigation() {
+    useInboxLinkClicks((href) => {
+      const hash = inboxLinkHash(href, { origin: location.origin, addresses: [] });
+      return hash ? () => writeRoute(routeOf(hash)) : null;
+    });
+    return null;
+  }
+  const client = createInboxQueryClient();
+  putList(client, listOf([doneRow]));
+  const url = `${origin()}/#thread=${DONE}`;
+  const body = await render(`[the results](${url})\n\nAlso ${url} here.`, client);
+  const previous = window.history.state;
+  const listener = createRoot(document.createElement('div'));
+  try {
+    await act(async () => listener.render(<Navigation />));
+    const labels = body.querySelectorAll<HTMLElement>('a .ib-tref-n');
+    expect([...labels].map((label) => label.textContent)).toEqual(['the results', 'Fern nightly checks']);
+    window.history.replaceState(null, '', `#thread=${MSG}`);
+    for (const label of labels) {
+      await act(async () => label.click());
+      expect(location.hash).toBe(`#thread=${DONE}`);
+      await act(async () => window.history.back());
+      expect(location.hash).toBe(`#thread=${MSG}`);
+    }
+  } finally {
+    await act(async () => listener.unmount());
+    window.history.replaceState(previous, '', origin());
+  }
 });
 
 test.skipIf(!hasDom)('a thread link alone on its line is a card: name, project, state and the latest message’s first line', async () => {
@@ -144,15 +172,6 @@ test.skipIf(!hasDom)('a thread link alone on its line is a card: name, project, 
   expect(card!.querySelector('[data-tref-preview]')?.textContent).toBe('All 212 routes answered.');
 });
 
-test.skipIf(!hasDom)('a card keeps its second line while its thread is looked up, so nothing moves when it arrives', async () => {
-  const client = createInboxQueryClient();
-  putList(client, listOf([doneRow]));
-  const body = await render(`The plan:\n\n#thread=${WAITING}`, client, false);
-  const card = body.querySelector<HTMLAnchorElement>(`a[data-tref-card="${WAITING}"]`);
-  expect(card?.getAttribute('data-tref-state')).toBe('looking');
-  expect(card!.querySelectorAll('.ib-tref-cl2').length).toBe(1);
-});
-
 test.skipIf(!hasDom)('links that are not thread links and code stay as they are', async () => {
   const client = createInboxQueryClient();
   putList(client, listOf([waitingRow('Rate limiter rollout'), doneRow]));
@@ -166,66 +185,44 @@ test.skipIf(!hasDom)('links that are not thread links and code stay as they are'
   expect(body.querySelector('[data-tref-chip], [data-tref-card]')).toBeNull();
 });
 
-test.skipIf(!hasDom)('a thread that is not there: one read, then a quiet chip on this Inbox, and another Inbox’s link as written', async () => {
+test.skipIf(!hasDom)('an unknown id, a message id and a deleted thread stay text without lookups', async () => {
   const client = createInboxQueryClient();
-  putList(client, listOf([waitingRow('Rate limiter rollout'), doneRow]));
-  const body = await render(`Gone: [the berth plan](#thread=${GONE}), twice: #thread=${GONE}. Elsewhere: [the Laptop thread](https://laptop.example.test/#thread=${ELSEWHERE}).`, client);
-  const chips = body.querySelectorAll<HTMLAnchorElement>(`a[data-tref-chip="${GONE}"]`);
-  expect(chips.length).toBe(2);
-  expect([...chips].map((chip) => chip.getAttribute('data-tref-state'))).toEqual(['missing', 'missing']);
-  expect(chips[0]!.textContent).toBe('the berth plan');
-  expect(chips[1]!.textContent).toBe('Thread not found');
-  // One read per thread, however many links name it.
-  expect(asked.filter((url) => url.includes(GONE)).length).toBe(1);
-  // Another Inbox's thread this window does not hold: the agent's link, untouched.
-  expect(body.querySelector(`[data-tref-chip="${ELSEWHERE}"]`)).toBeNull();
-  const elsewhere = body.querySelector<HTMLAnchorElement>(`a[href="https://laptop.example.test/#thread=${ELSEWHERE}"]`);
-  expect(elsewhere?.textContent).toBe('the Laptop thread');
-
-  // Drawn again later (another message, the thread opened again): the answer is kept, nothing is read again, and a
-  // card for it says so.
-  act(() => root?.unmount());
-  host?.remove();
-  const later = await render(`The plan was here:\n\n#thread=${GONE}`, client);
-  const card = later.querySelector<HTMLAnchorElement>(`a[data-tref-card="${GONE}"]`);
-  expect(card?.getAttribute('data-tref-state')).toBe('missing');
-  expect(card?.querySelector('.ib-tref-cname')?.textContent).toBe('Thread not found');
-  expect(asked.filter((url) => url.includes(GONE)).length).toBe(1);
+  putList(client, listOf([doneRow]));
+  const body = await render(`See ${DONE}, ${GONE}, #thread=${GONE} and ${MSG}. Elsewhere: [Laptop](https://laptop.example.test/#thread=${ELSEWHERE}).`, client);
+  expect(body.querySelectorAll('[data-tref-chip]')).toHaveLength(1);
+  expect(body.querySelector(`a[href="https://laptop.example.test/#thread=${ELSEWHERE}"]`)?.textContent).toBe('Laptop');
+  await act(async () => putList(client, listOf([])));
+  expect(body.querySelectorAll('[data-tref-chip]')).toHaveLength(0);
+  expect(body.textContent).toContain(`See ${DONE}, ${GONE}, #thread=${GONE} and ${MSG}.`);
+  expect(asked).toEqual([]);
 });
 
-test.skipIf(!hasDom)('a thread that leaves the list keeps its chip while it is read again: no grey flash, no width change', async () => {
+test.skipIf(!hasDom)('a linked archived worker and a cached archive row resolve without a thread read', async () => {
   const client = createInboxQueryClient();
-  putList(client, listOf([waitingRow('Rate limiter rollout'), doneRow]));
-  // Reads never answer: the read the chip starts once its thread leaves the list stays pending.
-  const body = await render(`See ${origin()}/#thread=${WAITING} first.`, client, false);
-  await act(async () => putList(client, listOf([doneRow])));
+  const resolved_at = '2026-12-05T12:00:00.000Z';
+  putList(client, { ...listOf([]), coordinator_rows: [{ ...doneRow, resolved_at, machine: 'laptop' }] });
+  const { inboxKeys } = await import('../data/keys');
+  const body = await render(`See ${DONE} and #thread=${WAITING}.`, client);
+  expect(body.textContent).toContain(`#thread=${WAITING}`);
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    client.setQueryData(inboxKeys.archived(null, true, 20), { threads: [row(WAITING, { resolved_at, thread_name: 'Old rollout' })] });
   });
-  expect(asked.filter((url) => url.includes(WAITING)).length).toBe(1);
-  const chip = body.querySelector<HTMLAnchorElement>(`a[data-tref-chip="${WAITING}"]`);
-  expect(chip?.getAttribute('data-tref-state')).toBe('wait');
-  expect(chip?.querySelector('.ib-tref-n')?.textContent).toBe('Rate limiter rollout');
+  expect([...body.querySelectorAll('[data-tref-state="archived"] .ib-tref-n')].map((el) => el.textContent)).toEqual(['Fern nightly checks', 'Old rollout']);
+  expect(asked).toEqual([]);
 });
 
-test.skipIf(!hasDom)('a missing thread at an address this Inbox advertises is this Inbox’s: a card that says so, not a raw link', async () => {
+test.skipIf(!hasDom)('tailnet and hash links keep labels and message targets, including a cold archive link', async () => {
   const tailnet = 'https://studio.tailnet-0000.ts.net';
-  const publicUrl = 'https://inbox.example.test/';
-  adoptInboxAddresses({ url: 'http://localhost:4000', tailscale: { url: tailnet }, public_url: publicUrl });
+  adoptInboxAddresses({ url: 'http://localhost:4000', tailscale: { url: tailnet } });
   try {
     const client = createInboxQueryClient();
     putList(client, listOf([doneRow]));
-    const body = await render(`The plan was here:\n\n${tailnet}/#thread=${GONE}\n\nAnd: ${publicUrl}#thread=${GONE}.`, client);
-    const card = body.querySelector<HTMLAnchorElement>(`a[data-tref-card="${GONE}"]`);
-    expect(card?.getAttribute('data-tref-state')).toBe('missing');
-    expect(card?.querySelector('.ib-tref-cname')?.textContent).toBe('Thread not found');
-    expect(card?.querySelector('.ib-tref-cwhere')?.textContent).toBe('Not in this Inbox');
-    expect(body.querySelector(`a[data-tref-chip="${GONE}"]`)?.getAttribute('data-tref-state')).toBe('missing');
+    const body = await render(`See [the result](${tailnet}/#thread=${DONE}&msg=${MSG}) or [earlier work](#thread=${GONE}).`, client);
+    expect(body.querySelector(`a[href="#thread=${DONE}&msg=${MSG}"] .ib-tref-n`)?.textContent).toBe('the result');
+    expect(body.querySelector(`a[href="#thread=${GONE}"]`)?.textContent).toBe('earlier work');
+    expect(asked).toEqual([]);
   } finally {
-    await act(async () => {
-      adoptInboxAddresses(null);
-      await Promise.resolve();
-    });
+    await act(async () => { adoptInboxAddresses(null); });
   }
 });
 
