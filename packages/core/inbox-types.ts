@@ -4464,10 +4464,13 @@ export type InboxToolCostHost = "pi" | "opencode" | "dsh" | "cline" | "openclaw"
  * the entry on the real Pi at 19,281 bytes (5.3% over 18,316). The Board entry is not measured (it needs a live
  * Inbox): the same +965 on 20,291, 21,256. Tokens scaled at each entry's own bytes per token as before (3.72, 3.66),
  * rounded to the nearest 10: 5,180 and 5,810.
+ * What to decide and what to ask, reworded, and the `Decided:` line (2026-12-15), with what main had added since:
+ * measured on the entry a running Inbox builds, 20,378 bytes, 22,353 with the Board on; not measured on the real Pi.
+ * Tokens scaled as before: 5,480 and 6,110.
  */
-const INBOX_TOOL_COST_NOW = { bytes: 19281, tokens: 5180 };
+const INBOX_TOOL_COST_NOW = { bytes: 20378, tokens: 5480 };
 /** The entry with the Board on (the `card` action listed): for the switch's words, measured on Pi. */
-export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 21256, tokens: 5810 } as const;
+export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 22353, tokens: 6110 } as const;
 export const INBOX_TOOL_COST: Readonly<Record<InboxToolCostHost, { bytes: number; tokens: number }>> = {
   pi: INBOX_TOOL_COST_NOW,
   opencode: INBOX_TOOL_COST_NOW,
