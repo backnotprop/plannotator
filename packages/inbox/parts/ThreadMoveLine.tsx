@@ -35,7 +35,7 @@ export function ThreadMoveLine({
       {!plain && <Icon name={move.kind === 'handoff' ? 'forward' : move.kind === 'removed' ? 'minus' : 'plus'} size={14} />}
       <span className="ib-tmove-t">
         {move.kind === 'handoff' ? 'You handed this thread to ' : move.kind === 'removed' ? 'You removed ' : 'You added '}
-        {!plain && <HostMark host={move.host} />}
+        {!plain && <HostMark host={move.host} agent={move.session} />}
         <b>{move.names}</b>
         {move.kind === 'removed' ? ' from this thread' : move.kind === 'added' && !plain ? ' to this thread' : ''}
         <span className="ib-tmove-tm"> · {time}</span>

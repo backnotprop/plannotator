@@ -85,6 +85,7 @@ async function setup(onBoat: boolean, parts: { work?: LaunchBoatWork; tools?: La
   const target = launch.target({ launch: { agent: "codex", project_id: project.id } })!;
   const prepared = await launch.prepare(target, { name: "Tidy", body: "Please APPROVE this.", resolveProject: async () => project });
   const first = store.startPersonThread({ project_id: project.id, body: "Please APPROVE this.", to: prepared.to, idempotency_key: "first", thread_name: "Tidy", launch: { ...prepared.launch, ...(onBoat ? { boat: true as const } : {}) } }).message;
+  expect(launch.agents()[0]?.boat).toEqual(onBoat ? { machine: null } : undefined);
   launch.begin(first);
   const run = () => launch.runOf(first.id);
   const said = (text: string) => until(`the turn "${text}"`, () => (look(), fake.turnTexts().some((t) => t.includes(text))));
@@ -170,6 +171,7 @@ test("its machine falls asleep: still an idle agent, and a reply goes on in the 
   t.boat.sleep(machine);
   await Bun.sleep(150);
   expect(await t.run()).toBeNull();
+  expect(t.launch.agents()[0]?.boat).toEqual({ machine });
   expect(t.thread()).toEqual(before);
 
   await t.reply("Are you there?");

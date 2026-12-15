@@ -89,7 +89,11 @@ export async function coldCoordinator(page: Page, chat: string, message: string)
   const reading = new Promise<void>((resolve) => { release = resolve; });
   await page.route(path, async (route) => {
     await reading;
-    await route.continue();
+    // Forward retires the unfinished open. Playwright can already have
+    // finished that request by the time the hold is released.
+    await route.continue().catch((error: unknown) => {
+      if (!(error instanceof Error && error.message.includes('Route is already handled'))) throw error;
+    });
   });
   try {
     await page.goBack();
