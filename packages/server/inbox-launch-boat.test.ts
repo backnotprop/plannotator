@@ -1,0 +1,215 @@
+/**
+ * Codex on boat through the real launch engine and Codex wake, against the fake `codex` running on the fake boat
+ * (tests/helpers). What it guards is the bar: the thread of an agent on boat is the thread of one here.
+ */
+import { afterEach, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { INBOX_PERMISSION_ALLOW_ONCE } from "@plannotator/core/inbox-permission";
+import { InboxStore } from "@plannotator/shared/inbox/store";
+import { installFakeCodexLaunch } from "../../tests/helpers/fake-codex-launch";
+import { fakeBoat, FAKE_BOAT_KEY } from "../../tests/helpers/fake-boat";
+import { createAgentEnvironmentFor } from "./inbox-agents";
+import { boatFleet } from "./inbox-boat-fleet";
+import { boatStreams } from "./inbox-boat-streams";
+import { createInboxCodexWake } from "./inbox-codex-wake";
+import { createInboxLaunch } from "./inbox-launch";
+import { createLaunchBoat, type LaunchBoatTools, type LaunchBoatWork } from "./inbox-launch-boat";
+
+const cleanup: (() => void | Promise<void>)[] = [];
+afterEach(async () => {
+  for (const undo of cleanup.splice(0).reverse()) await undo();
+});
+
+async function until<T>(what: string, check: () => T | null | undefined | false | Promise<T | null | undefined | false>, ms = 10_000): Promise<T> {
+  for (const end = Date.now() + ms; ; await Bun.sleep(20)) {
+    const value = await check();
+    if (value) return value;
+    if (Date.now() > end) throw new Error(`timed out: ${what}`);
+  }
+}
+
+const CONFIG = '[mcp_servers.plannotator-inbox]\ncommand = "plannotator"\nargs = ["inbox", "mcp"]\n';
+
+async function setup(onBoat: boolean, parts: { work?: LaunchBoatWork; tools?: LaunchBoatTools } = {}) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "launch-boat-")));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  const [home, dataDir, folder] = ["home", "data", "project"].map((name) => join(root, name)) as [string, string, string];
+  for (const dir of [join(home, ".codex"), dataDir, folder]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(home, ".codex", "config.toml"), CONFIG);
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true } }));
+  const fake = installFakeCodexLaunch(join(root, "fake"));
+  const path = `${fake.bin}:/usr/bin:/bin`;
+  cleanup.push(() => {
+    for (const start of fake.starts()) if (fake.alive(start.pid)) process.kill(start.pid, "SIGKILL"); // inbox-guard: own child (the fake codex)
+  });
+  const boat = await fakeBoat({ path });
+  const streams = boatStreams(FAKE_BOAT_KEY, { origin: boat.origin });
+  const wait = () => Bun.sleep(5);
+  const fleet = boatFleet(FAKE_BOAT_KEY, boat.fetch, { wait });
+  cleanup.push(boat.stop, streams.close, fleet.close);
+  const store = InboxStore.open(dataDir);
+  const project = store.ensureProject({ name: "project", root: folder });
+  const launch = createInboxLaunch({
+    store,
+    live: { runStateOf: () => null },
+    dataDir,
+    serverSession: "srv",
+    homeDir: home,
+    platform: process.platform,
+    loginEnv: async () => ({ HOME: home, PATH: path, CODEX_HOME: join(home, ".codex"), PERSONS_SECRET: "stays-here" }),
+    ownEnv: () => ({ HOME: home, PATH: path }),
+    installDirs: [],
+    displayFolder: (p) => p,
+    readBody: async (req) => (await req.json()) as Record<string, unknown>,
+    json: (body, status = 200) => Response.json(body, { status }),
+    onChange: () => {},
+    log: () => {},
+    selfCommand: ["plannotator"],
+    boat: (launchDir) => createLaunchBoat({ calls: { key: FAKE_BOAT_KEY, fetch: boat.fetch, streams, wait }, fleet, launchDir, ...parts, home: (id) => boat.machines.get(id)!.home }),
+  });
+  cleanup.push(() => launch.stop());
+  const wake = createInboxCodexWake({
+    store,
+    environment: createAgentEnvironmentFor({ platform: process.platform, homeDir: home, env: { HOME: home, PATH: path } }),
+    commandOf: (item) => ({ type: item.reply_to ? "reply" : "message", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: item.subject ?? null, body: item.body, url: "" }),
+    deliver: (session, text, item) => launch.deliver("codex", session, text, item),
+    launched: (session) => launch.launched("codex", session),
+    extraClis: [],
+    log: () => {},
+  });
+  cleanup.push(() => wake.stop());
+  const look = () => (launch.sweep(true), void wake.sweep());
+
+  const target = launch.target({ launch: { agent: "codex", project_id: project.id } })!;
+  const prepared = await launch.prepare(target, { name: "Tidy", body: "Please APPROVE this.", resolveProject: async () => project });
+  const first = store.startPersonThread({ project_id: project.id, body: "Please APPROVE this.", to: prepared.to, idempotency_key: "first", thread_name: "Tidy", launch: { ...prepared.launch, ...(onBoat ? { boat: true as const } : {}) } }).message;
+  launch.begin(first);
+  const run = () => launch.runOf(first.id);
+  const said = (text: string) => until(`the turn "${text}"`, () => (look(), fake.turnTexts().some((t) => t.includes(text))));
+  const idle = () => until("idle", async () => (look(), (await run()) === null));
+  let replies = 0;
+  const reply = async (body: string) => {
+    store.sendReply(first.id, { idempotency_key: `reply-${++replies}`, words: body });
+    launch.sweep(true);
+    await said(body);
+  };
+  const thread = () =>
+    store.threadMessageIds(first.id).map((id) => {
+      const m = store.message(id)!;
+      return { by: m.author.kind, host: m.author.kind === "agent" ? m.author.host : null, body: m.body, questions: store.questionsOf(id).map((q) => ({ prompt: q.prompt, choices: q.choices.map((c) => c.label), state: q.state })) };
+    });
+  return { store, fake, boat, launch, first, folder, dataDir, run, said, idle, reply, thread, look };
+}
+
+/** A conversation with what an ordinary one has: an approval, a working turn, Stop, a reply after it, a failed turn. */
+async function conversation(t: Awaited<ReturnType<typeof setup>>) {
+  const seen: unknown[] = [];
+  const line = async () => {
+    const run = await t.run();
+    seen.push(run && { ...run, since: undefined, started_at: undefined, last_output_at: undefined, id: undefined });
+  };
+  const card = await until("the approval card", () => (t.look(), t.store.threadMessageIds(t.first.id).find((id) => t.store.questionsOf(id).length > 0)));
+  const q = t.store.questionsOf(card)[0]!;
+  const saved = t.store.savePicks(card, [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: "single", prompt: q.prompt, selected: [INBOX_PERMISSION_ALLOW_ONCE] } }], { unsentOnly: true, confirmFull: false });
+  t.store.sendReply(card, { idempotency_key: "approve", questions: [{ key: q.key, revision: saved[0]!.revision }] });
+  await t.idle();
+  await line();
+  await t.reply("SLOW one");
+  await until("working", async () => (await t.run())?.state === "working");
+  await line();
+  await t.launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${t.first.launch!.id}/stop`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ server_session: "srv" }) }), `/api/inbox/launch/${t.first.launch!.id}/stop`, "local");
+  await until("stopped", async () => (await t.run())?.state === "stopped");
+  await line();
+  t.fake.set({ failTurn: "The model is overloaded." });
+  await t.reply("Go on.");
+  await until("the failure's note", () => (t.look(), t.thread().some((m) => m.body.includes("overloaded"))));
+  return { seen, thread: t.thread() };
+}
+
+test("a whole conversation reads the same on boat as here", async () => {
+  const here = await setup(false);
+  const there = await setup(true);
+  const [a, b] = [await conversation(here), await conversation(there)];
+  // The one difference: no command for a terminal here, which could not reach that Codex.
+  const terminal = (run: unknown) => (run as { attach_command?: string } | null)?.attach_command;
+  expect(a.seen.some(terminal)).toBe(true);
+  expect(b.seen.some(terminal)).toBe(false);
+  for (const run of [...a.seen, ...b.seen]) if (run) delete (run as { attach_command?: string }).attach_command;
+  const plain = (value: unknown, t: typeof here) => JSON.stringify(value, null, 1).replaceAll(t.first.launch!.id, "LAUNCH").replaceAll(t.folder, "FOLDER").replaceAll(/msg_\w+/g, "MSG").replaceAll(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, "TIME");
+  expect(plain(b, there)).toBe(plain(a, here));
+
+  // The agent got its own folder, and the person's words that name theirs.
+  const home = realpathSync([...there.boat.machines.values()][0]!.home);
+  expect(there.fake.rpc("thread/start")[0]!.params.cwd).toBe(`${[...there.boat.machines.values()][0]!.home}/project`);
+
+  // It did run there, with nothing of this computer's: not its folder, not its login shell.
+  expect(here.boat.machines.size).toBe(0);
+  expect(there.boat.machines.size).toBe(1);
+  for (const start of there.fake.starts()) {
+    expect(start.cwd.startsWith(home)).toBe(true);
+    expect(JSON.stringify(start.env)).not.toContain("stays-here");
+  }
+}, 40_000);
+
+test("its machine falls asleep: still an idle agent, and a reply goes on in the same conversation", async () => {
+  const t = await setup(true);
+  await t.said("Please APPROVE this.");
+  const [machine] = [...t.boat.machines.keys()] as [string];
+  // While it waits for the person's answer its turn runs, so the machine is kept up.
+  await until("kept up", () => t.boat.machines.get(machine)!.ttlSeconds === 7200);
+  const card = await until("the card", () => (t.look(), t.store.threadMessageIds(t.first.id).find((id) => t.store.questionsOf(id).length > 0)));
+  const q = t.store.questionsOf(card)[0]!;
+  const saved = t.store.savePicks(card, [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: "single", prompt: q.prompt, selected: [INBOX_PERMISSION_ALLOW_ONCE] } }], { unsentOnly: true, confirmFull: false });
+  t.store.sendReply(card, { idempotency_key: "approve", questions: [{ key: q.key, revision: saved[0]!.revision }] });
+  await t.idle();
+  await until("left to sleep", () => t.boat.machines.get(machine)!.ttlSeconds === 600);
+
+  const before = t.thread();
+  t.boat.sleep(machine);
+  await Bun.sleep(150);
+  expect(await t.run()).toBeNull();
+  expect(t.thread()).toEqual(before);
+
+  await t.reply("Are you there?");
+  expect([...t.boat.machines.keys()]).toEqual([machine]);
+  expect(t.fake.rpc("thread/resume").map((c) => c.params.threadId)).toEqual([t.store.message(t.first.id)!.launch!.session_ref]);
+  expect(t.fake.rpc("thread/start")).toHaveLength(1);
+}, 20_000);
+
+test("deleting the agent deletes its machine", async () => {
+  const t = await setup(true);
+  await t.said("Please APPROVE this.");
+  const id = t.first.launch!.id;
+  const res = await t.launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${id}/delete`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ server_session: "srv" }) }), `/api/inbox/launch/${id}/delete`, "local");
+  expect(res!.status).toBe(200);
+  await until("the machine is gone", () => t.boat.machines.size === 0);
+  expect(existsSync(join(t.dataDir, "inbox", "launch", id))).toBe(false);
+}, 20_000);
+
+test("what each part plugs in: the code goes over before every turn and comes back after it, and the agent has its Inbox tools", async () => {
+  const did: string[] = [];
+  let note: string | null = null;
+  const work: LaunchBoatWork = {
+    send: async (place) => (did.push(`send ${place.here === t.folder}`), note),
+    bring: async () => void did.push("bring"),
+  };
+  const inbox = { command: "plannotator", args: ["inbox", "mcp"], env: { PLANNOTATOR_PAIRING: "pass" } };
+  const tools: LaunchBoatTools = { ready: async () => (did.push("tools"), inbox), ended: () => void did.push("ended") };
+  const t = await setup(true, { work, tools });
+  await t.said("Please APPROVE this.");
+  expect(did).toEqual(["send true", "tools", "send true"]);
+  expect(t.fake.rpc("thread/start")[0]!.params.config["mcp_servers.plannotator-inbox"]).toEqual(inbox);
+  const card = await until("the card", () => (t.look(), t.store.threadMessageIds(t.first.id).find((id) => t.store.questionsOf(id).length > 0)));
+  const q = t.store.questionsOf(card)[0]!;
+  const saved = t.store.savePicks(card, [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: "single", prompt: q.prompt, selected: [INBOX_PERMISSION_ALLOW_ONCE] } }], { unsentOnly: true, confirmFull: false });
+  t.store.sendReply(card, { idempotency_key: "approve", questions: [{ key: q.key, revision: saved[0]!.revision }] });
+  await t.idle();
+  await until("brought back", () => did.at(-1) === "bring");
+  note = "The person changed a.ts too.";
+  did.length = 0;
+  await t.reply("Go on.");
+  expect(did[0]).toBe("send true");
+  expect(t.fake.turnTexts().at(-1)).toStartWith("The person changed a.ts too.\n\n");
+}, 20_000);
