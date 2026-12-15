@@ -18,6 +18,7 @@ import type { ChatFileTabs, WorkerTarget } from './CoordinatorScreen';
 import { fileKindOf, type CoordinatorFileTab } from './coordinatorFiles';
 import { paneGutters } from '../stack';
 import { COORDINATOR_SPLIT } from './coordinatorRoom';
+import { GoalsDone } from './CoordinatorAsks';
 import { CoordinatorDockEdge } from './CoordinatorDockEdge';
 import { CoordinatorPick } from './CoordinatorPick';
 import { dockTabs, tabCapacity, type TabCapacity } from './dockTabs';
@@ -211,7 +212,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, lines, host, target,
           trailing={<>
             {active === THREADS && !selectedPlace && onJumpToAsk && !!coordinator.asks?.length && (
               <button type="button" className="ib-co-btn ib-co-quiet" data-co-jump-asks="" onClick={() => jumpToAsks.current?.()}>
-                Goals <span className="ib-co-n">{coordinator.asks.length}</span>
+                Goals <GoalsDone asks={coordinator.asks} />
               </button>
             )}
             {strip.length > 2 && (

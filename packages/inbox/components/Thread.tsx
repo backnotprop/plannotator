@@ -19,7 +19,10 @@ import { ThreadTagLine } from './ThreadTagLine';
 import { INBOX_ASSISTANT_WAITING_HOST, INBOX_UPLOAD_MAX_BYTES, inboxActionInDraft, inboxActionPersonMark, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxLaunchStops, inboxPersonAnsweredSince, inboxSessionlessSend, inboxTagsOnly, isInboxAssistantRelay, isInboxNote, isInboxT3WaitReason, type InboxAnnotationRecord, type InboxAttachmentState, type InboxDraftFile, type InboxInlineImage, type InboxMessageWire, type InboxQuestion, type InboxReplyDraft, type InboxThread, type InboxUpload } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { SentBy, StartedBy } from './StartedBy';
-import { earlierRunsLabel, RunDivider, runFolds, ScheduledFoot } from '../scheduled/thread';
+import { EarlierMessages } from '../thread/EarlierMessages';
+import { commentGroups } from '../thread/sentFeedbackRows';
+import { PersonMessage, openPersonMessage } from '../coordinator/PersonMessage';
+import { RunDivider, runFolds, ScheduledFoot } from '../scheduled/thread';
 import { useMessageRefRepos } from '../messageRefRepo';
 import { InboxApiError, InboxHeldError, inboxApi, type OutboxView, type TagMode, type ThreadModel } from '../api';
 import { createHeldPicks, heldPickLostWords } from '../heldPicks';
@@ -175,7 +178,7 @@ import { CloudMoveLive, ThreadMoveLine } from '../parts/ThreadMoveLine';
 import { followedSession, useReplyAim, wordsHeldAt, wordsSession } from '../thread/replyAim';
 import { isStartRow, replyStartsOf } from '../thread/replyStart';
 import { addAgentPeople, addedIds } from '../thread/replyAddAgent';
-import { useReplyLaunchBlock } from '../data/replyLaunch'; import { useGoneUntilLive } from '../thread/goneUntilLive';
+import { useReplyLaunchBlock } from '../data/replyLaunch'; import { useGoneUntilLive } from '../thread/goneUntilLive'; import { heldEnded, sendChecksLive } from '../thread/sendChecksLive';
 import { coverVoice, useThreadVoice } from '../thread/useThreadVoice';
 import { useLateVoice } from '../thread/useLateVoice';
 import type { FullScreenComposerValue } from './FullScreenComposer';
@@ -837,34 +840,6 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
     const left = rest.length - n;
     announce(`${plural(n, 'earlier message')} shown${left > 0 ? `, ${formatCount(left)} still folded` : ''}`);
   };
-  /**
-   * The middle fold: "↑ Show 20 earlier · N hidden" and a quiet "Show all" (only while more than a step is
-   * left). The step is the fold's head, so Shift+J / Shift+K reach it as they reach a message's; Tab reaches
-   * Show all. Each is a 44 px target on a phone. No key of its own.
-   */
-  const foldBand = (run: number): React.ReactNode => {
-    const rest = stillHidden(fold.hidden[run]!, fold.shown[run]);
-    const total = rest.length;
-    const n = Math.min(FOLD_STEP, total), runs = earlierRunsLabel(rest, thread.messages);
-    return (
-      <div className="ib-mfold ib-mfold-steps" key={`fold-${run}`} data-middle-fold="" role="group" aria-label={`${plural(total, 'earlier message')} folded`}>
-        <div className="ib-mfold-row">
-          <button type="button" className="ib-mfold-b ib-mfold-step" data-fold-head="" data-fold-step="" onClick={() => stepRun(run, false)} aria-label={`Show ${plural(n, 'earlier message')}`}>
-            <span>
-              <Icon name="arrowUp" size={14} />
-              <span className="ib-mfold-n">{runs?.[0] ?? `Show ${formatCount(n)} earlier`}</span>{runs && <span className="ib-mfold-range">{runs[1]}</span>}
-              {n < total && <span className="ib-mfold-when"> · {formatCount(total)} hidden</span>}
-            </span>
-          </button>
-          {n < total && (
-            <button type="button" className="ib-mfold-all" onClick={() => stepRun(run, true)} aria-label={`Show all ${plural(total, 'earlier message')}`} data-fold-all="">
-              Show all
-            </button>
-          )}
-        </div>
-      </div>
-    );
-  };
   /** Open a message that is folded or hidden in the middle fold; true when it was. */
   const unfold = useCallback((messageId: string): boolean => {
     const current = foldRef.current;
@@ -908,6 +883,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
   const jumpNow = (target: JumpTarget) => {
     const body = bodyRef.current;
     if (!body) return;
+    openPersonMessage(articleOf(target.messageId));
     const inMessage = `[data-message-id="${CSS.escape(target.messageId)}"]`;
     const element =
       target.kind === 'message'
@@ -979,6 +955,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
         onLandedRef.current?.();
         return;
       }
+      openPersonMessage(article);
       const inMessage = `[data-message-id="${CSS.escape(target.messageId)}"]`;
       const key = target.questionKey ? CSS.escape(target.questionKey) : null;
       const card = key ? body.querySelector<HTMLElement>(`${inMessage} [data-question-key="${key}"]`) : null;
@@ -1265,7 +1242,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
   /** Counts the Sends that started posting: a Send that waited for the ended check goes only if none started meanwhile. */
   const sendStarts = useRef(0);
   /** The newest render's `send`: a Send that waited for the ended check goes on with the state of now, not of the press. */
-  const latestSend = useRef<(options?: { despiteReplaced?: boolean; routed?: boolean; stayFull?: boolean; endedChecked?: ReadonlySet<string>; plan?: PlanSendMark; passedSent?: boolean }) => Promise<void>>(async () => {});
+  const latestSend = useRef<(options?: { despiteReplaced?: boolean; routed?: boolean; stayFull?: boolean; endedChecked?: ReadonlySet<string>; plan?: PlanSendMark; passedSent?: boolean; liveChecked?: boolean }) => Promise<void>>(async () => {});
   /** What the route choice is for: a reply, or a Re-ask (the same choice, its own words). */
   const [routeFor, setRouteFor] = useState<'reply' | 'reask'>('reply');
   const reaskRef = useRef<HTMLButtonElement>(null);
@@ -2938,7 +2915,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
    * the person must read in the thread first (a replaced pick's guard, where an ended session's reply goes)
    * takes them there, on the device's route.
    */
-  const send = async (options: { despiteReplaced?: boolean; routed?: boolean; stayFull?: boolean; endedChecked?: ReadonlySet<string>; plan?: PlanSendMark; passedSent?: boolean } = {}): Promise<void> => {
+  const send = async (options: { despiteReplaced?: boolean; routed?: boolean; stayFull?: boolean; endedChecked?: ReadonlySet<string>; plan?: PlanSendMark; passedSent?: boolean; liveChecked?: boolean } = {}): Promise<void> => {
     const byChord = sentByChord.current;
     sentByChord.current = false;
     // A plan card's Start / Send back, this Send's own (plan/usePlanThread.ts); a new press asks again where an ended session's reply goes (its list open: a second Send).
@@ -2967,8 +2944,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
         done: () => void (box.open && !options.stayFull && setBox({ open: false, text: '' })),
       });
     }
-    let gateEnded = askerEnded;
-    let gateAsking = asking;
+    let gateEnded = askerEnded; const liveCheck = options.routed || resolved || options.liveChecked !== undefined ? [] : heldEnded(askerEnded, asking, pillActive && !handingTo ? rcptChosen : null); // held reads say ended: read again first (sendChecksLive.ts)
+    if (liveCheck.length > 0) return sendChecksLive({ threadId: thread.thread_id, sessions: liveCheck, checking: checkingEnded, starts: sendStarts, onThread: () => threadRef.current.thread_id, reread: () => void loadLive(), go: (live) => ((sentByChord.current = byChord), latestSend.current({ ...options, plan: planMark, liveChecked: live })) }); let gateAsking = asking;
     if (!options.routed && !askerEnded && !resolved && !options.endedChecked && (otherEnded.unchecked || (!!planMark && planThread.unchecked))) {
       checkingEnded.current = true;
       const starts = sendStarts.current;
@@ -3000,7 +2977,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
       const gone = (rcptChosen.length > 0 && rcptChosen.every((r) => r.state === 'ended')) || (!!planEnded && !rcptPicked);
       const carriesNow = carriesOther || boxWords() !== '';
       const reaches = carriesNow || !!planEnded || rcptChosen.some((r) => sendEnded.has(r.session));
-      if (gone && reaches && rcptAgents.some((r) => r.state === 'live' || r.state === 'old') && !rcptAsked.current) {
+      if (gone && reaches && rcptAgents.some((r) => r.state === 'live' || r.state === 'old') && !rcptAsked.current && options.liveChecked !== true) {
         if (empty) return void setError('Write a reply or pick an answer first.');
         rcptAsked.current = true;
         setError(null);
@@ -3019,7 +2996,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
         return;
       }
     }
-    if (!pillActive && gateEnded && gateOtherLive && gateAsking && !options.routed) {
+    if (!pillActive && gateEnded && gateOtherLive && gateAsking && !options.routed && options.liveChecked !== true) {
       if (empty) return void setError('Write a reply or pick an answer first.');
       setError(null);
       setRoute((current) => mergeRouteRows({ ...current, open: true, error: null, focus: current.focus + 1 }, gateAsking, live));
@@ -3063,6 +3040,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
     const sendQuote = quoteToSend(quote, thread.messages);
     const preview = pendingReply(thread, drawnWords, pending, box.open ? replyFiles.uploaded : replyDraft.draft?.files ?? [], authors.nameOf, drawnWords ? sendQuote : undefined, noteOpenIn(bodyRef.current));
     ownSends.current.add(preview.message.id);
+    if (coordinatorChat && records.length) preview.comments = commentGroups(records, thread.messages, allFiles);
     const drawing = drawSend(preview);
     if (!empty || drawnWords !== '') {
       setWordsAway(box.open ? sendThread : null);
@@ -4885,7 +4863,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
               </div>,
             );
           }
-          if (run >= 0) before.push(foldBand(run));
+          if (run >= 0) before.push(<EarlierMessages key={`fold-${run}`} run={run} fold={fold} messages={thread.messages} stepRun={stepRun} />);
           if (hiddenNow.has(message.id)) return before;
           for (const move of threadMoves.byMessage.get(message.id) ?? []) before.push(moveLine(move, message));
           const isAgent = message.author.kind === 'agent';
@@ -4989,6 +4967,11 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
           const revealed = revealedId === message.id;
           const earlier = earlierDelivered(message);
           const originals = contexts?.get(message.id);
+          const contents = (children: React.ReactNode) => coordinatorChat && !isAgent && !message.coordinator_note && !isInboxNote(message)
+            ? <PersonMessage message={message} answers={preview?.answers ?? sentAnswersByReply.get(message.id)}
+                comments={preview?.comments ?? sentCommentsByReply.get(message.id)?.groups}
+                landed={landing?.messageId === message.id || landedOn.current === `${thread.thread_id}/${message.id}`} stopHold={stopHold}>{children}</PersonMessage>
+            : children;
           const ownReply = coordinatorChat && speaksForCoordinator(message, speakerNames, formerSpeakers);
           const routine = coordinatorChat && message === last && delivered?.state === 'delivered'
             && !delivered.stuck && !delivered.ended && !takeBackLast && !shownRun && !savedCard && !tagLines.length;
@@ -5059,6 +5042,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
                     )}
                   </div>
                 )}
+                {contents(<>
                 {(message.reask?.length ?? 0) > 0 ? (
                   <ReaskNote
                     message={message}
@@ -5094,6 +5078,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
                     newestId={newestFileId} newestKeycap={!file}
                   />
                 )}
+                </>)}
                 {isAgent && message.combine_left && <CombineLeftNote left={message.combine_left} />}
                 {message.guide &&
                   (codeReview && message.guide.review ? (

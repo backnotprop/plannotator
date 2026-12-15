@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { OutboxView } from '@plannotator/core/inbox-wire-models';
+import type { SentGroup } from '../../thread/sentFeedbackRows';
 import type { SentAnswerGroup } from '../../sentReply';
 import { useInboxQueryClient } from '../client';
 import { inboxKeys } from '../keys';
@@ -10,6 +11,7 @@ export interface SendDrawn {
   words: string;
   message: InboxMessageWire;
   answers: SentAnswerGroup[];
+  comments?: SentGroup[];
   /** Answers the person was writing words in at the press, as `<message id>/<key>`: their cards stay open. */
   writing: ReadonlySet<string>;
   held?: OutboxView;
@@ -83,7 +85,7 @@ export function useSendsDrawn(threadId: string, messages: readonly InboxMessageW
     const update = (change: (all: SendDrawn[]) => SendDrawn[]) => {
       if (read() !== NONE || change(NONE).length) put(change(read()));
     };
-    if (draw.words || draw.answers.length || draw.message.attachments?.length) update(all => [...all, draw]);
+    if (draw.words || draw.comments?.length || draw.answers.length || draw.message.attachments?.length) update(all => [...all, draw]);
     return {
       held: (held: OutboxView) => { end(true); update(all => all.map(d => d.message.id === draw.message.id ? { ...d, held } : d)); },
       went: () => { end(true); update(all => all.map(d => d.message.id === draw.message.id ? { ...d, went: true } : d)); },

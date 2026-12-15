@@ -72,14 +72,14 @@ afterEach(() => {
 
 const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
 
-async function render() {
+async function render(coordinatorChat = false) {
   host = document.createElement('div');
   document.body.appendChild(host);
   act(() => {
     root = createRoot(host!);
     root.render(
       <div className="pn-inbox">
-        <ThreadPane thread={thread} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} />
+        <ThreadPane coordinatorChat={coordinatorChat} thread={thread} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} />
       </div>,
     );
   });
@@ -95,7 +95,8 @@ function button(el: HTMLElement, text: string): HTMLButtonElement {
 }
 
 async function write(el: HTMLElement) {
-  act(() => button(el, 'Reply').click());
+  // A coordinator's chat keeps its box open: no Reply to press.
+  if (!el.querySelector('.ib-rbox textarea')) act(() => button(el, 'Reply').click());
   await settle();
   const text = el.querySelector('textarea:not([data-question-other])') as HTMLTextAreaElement;
   act(() => {
@@ -170,4 +171,34 @@ test.skipIf(!hasDom)('a session refused as gone that the next /sessions read lis
   await settle();
   expect(replies()).toHaveLength(2);
   expect(replies()[1]!.body.to).toEqual({ host: 'claude-code', session: 'ses_other' });
+});
+
+for (const coordinatorChat of [false, true]) test.skipIf(!hasDom)(`Send while the held read says the asker ended but it is back${coordinatorChat ? ' (a coordinator\'s always-open box)' : ''}: the Send reads again and the reply goes at once, with no list and no second press`, async () => {
+  sessions = { sessions: [live('ses_other', 'claude-code')], asker: { session: 'ses_asker', live: false } };
+  const el = await render(coordinatorChat);
+  expect(el.querySelector('[data-session-ended]')).not.toBeNull();
+  await write(el);
+  // It came back after the window's last read; the next poll has not run yet.
+  sessions = { sessions: [live('ses_asker', 'claude-code'), live('ses_other', 'claude-code')], asker: { session: 'ses_asker', live: true } };
+  act(() => (el.querySelector<HTMLButtonElement>('.ib-rbox [data-reply-send]') ?? button(el, 'Send')).click());
+  await settle();
+  await settle();
+  await settle();
+  expect(el.querySelector('[data-recipient-list]')).toBeNull();
+  expect(replies()).toHaveLength(1);
+  expect(replies()[0]!.body).toMatchObject({ words: WORDS });
+  expect(replies()[0]!.body.to).toBeUndefined();
+  // What the pane shows caught up too.
+  expect(el.querySelector('[data-session-ended]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('Send while the asker really ended: the read again says so, and the list opens as before with nothing sent', async () => {
+  sessions = { sessions: [live('ses_other', 'claude-code')], asker: { session: 'ses_asker', live: false } };
+  const el = await render();
+  await write(el);
+  act(() => button(el, 'Send').click());
+  await settle();
+  await settle();
+  expect(el.querySelector('[data-recipient-list]')).not.toBeNull();
+  expect(replies()).toEqual([]);
 });
