@@ -5,7 +5,7 @@
  * more than one value, the help shown while the switch is off, or a paired cloud agent let through.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
@@ -355,4 +355,21 @@ describe("run", () => {
     expect(bare.err[0]).toStartWith("session_unknown: ");
     expect([...paired.sent, ...bare.sent]).toEqual([]);
   });
+});
+
+test("the help names a coordinator's own subagents only while the hidden switch is on", () => {
+  const help = (on: boolean) => {
+    const dir = mkdtempSync(join(tmpdir(), "coordinator-help-"));
+    try {
+      writeFileSync(join(dir, "config.json"), JSON.stringify({ experimental: { coordinator: true, subagents: on } }));
+      const { PLANNOTATOR_EXPERIMENTAL: _switch, ...env } = process.env;
+      const run = Bun.spawnSync([process.execPath, "-e", `console.log((await import(${JSON.stringify(join(import.meta.dir, "inbox-coordinator-help.ts"))})).INBOX_COORDINATOR_HELP)`], { env: { ...env, PLANNOTATOR_DATA_DIR: dir } });
+      return run.stdout.toString();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  expect(help(true)).toContain("subagent of your own");
+  expect(help(false)).toContain("plannotator inbox coordinator start");
+  expect(help(false)).not.toContain("subagent of your own");
 });
