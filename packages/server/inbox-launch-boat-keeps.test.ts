@@ -418,6 +418,96 @@ test("the agent is deleted and the person changed the same file: theirs stays, a
   expect(sh(t.here, "git show refs/plannotator/kept/lnc_r/1:a.txt")).toBe("agent");
 }, 30_000);
 
+test("the person's folder is a shallow clone: what the agent commits goes in, also after the person fetched the rest", async () => {
+  const t = await world();
+  sh(t.root, "git init -q --bare far.git && git -C app remote add far ../far.git && for n in 1 2 3; do git -C app commit -q --allow-empty -m $n; done && git -C app push -q far HEAD:main && mv app full && git clone -q --depth=1 file://$PWD/far.git app && git -C app config user.name Pat && git -C app config user.email pat@person.invalid");
+  await t.launchBoat.open(t.launch);
+  await turn(t, "printf 'one\\n' > one.txt && git add -A && git commit -qm 'agent: one'");
+  expect(sh(t.here, "git log --format=%s")).toBe("agent: one\n3");
+  sh(t.here, "git fetch -q --unshallow");
+  await turn(t, "printf 'two\\n' > two.txt && git add -A && git commit -qm 'agent: two'");
+  expect(sh(t.here, "git log --format=%s | head -4")).toBe("agent: two\nagent: one\n3\n2");
+  expect(t.said).toEqual([]);
+}, 30_000);
+
+const placeOf = (t: Awaited<ReturnType<typeof world>>) => JSON.parse(readFileSync(join(t.root, "launch", "lnc_r", "boat.json"), "utf8"));
+
+test("this computer can't write the work down: its machine is left to sleep after a few tries, not woken without end, and nothing is lost", async () => {
+  const t = await world();
+  const machine = await owing(t);
+  const came = join(t.root, "launch", "lnc_r", "came");
+  // As a full disk does: no parcel can be put here.
+  writeFileSync(came, "in the way");
+  t.launchBoat.turn("lnc_r", false);
+  await until("it is said", () => t.said.some((words) => words.includes("stays on its machine")));
+  await Bun.sleep(100);
+  t.boat.sleep(machine);
+  await Bun.sleep(300);
+  expect(t.boat.machines.get(machine)!.state).toBe("archived");
+  rmSync(came);
+  await t.boat.fetch(`https://boat.dev/api/v1/sandboxes/${machine}/resume`, { method: "POST", headers: { Authorization: `Bearer ${FAKE_BOAT_KEY}` }, body: "{}" });
+  await Bun.sleep(50);
+  await t.launchBoat.remove("lnc_r");
+  expect(read(join(t.here, "work.txt"))).toBe("work\n");
+}, 30_000);
+
+test("a parcel nobody could look into when it came turns out to lack something: its machine gives all of it again, and later turns go on", async () => {
+  const t = await world();
+  await owing(t, "printf 'one\\n' > one.txt");
+  renameSync(t.here, `${t.here}-unplugged`);
+  t.launchBoat.turn("lnc_r", false);
+  await until("it is here", () => t.landing.waiting(placeOf(t)) === 1);
+  expect(t.landing.doubtful(placeOf(t))).toBe(true);
+  const empty = Buffer.concat([Buffer.from("PACK"), Buffer.from([0, 0, 0, 2, 0, 0, 0, 0])]);
+  writeFileSync(join(t.root, "launch", "lnc_r", "came", "000001.pack"), Buffer.concat([empty, createHash("sha1").update(empty).digest()]));
+  renameSync(`${t.here}-unplugged`, t.here);
+  await turn(t, "printf 'two\\n' > two.txt");
+  await until("both are in", () => read(join(t.here, "one.txt")) === "one\n" && read(join(t.here, "two.txt")) === "two\n");
+  expect(t.landing.waiting(placeOf(t))).toBe(0);
+}, 30_000);
+
+test("deleted with nothing owed, while a job it left running wrote more: a dropped line does not lose that", async () => {
+  const t = await world();
+  const machine = await owing(t);
+  t.launchBoat.turn("lnc_r", false);
+  await until("it is in", () => existsSync(join(t.here, "work.txt")));
+  await Bun.sleep(100);
+  sh(t.there(), "printf 'job\\n' > job.txt");
+  t.boat.loseAnswers(6);
+  const remove = async (): Promise<void> => t.launchBoat.remove("lnc_r").catch(async () => (await Bun.sleep(20), remove()));
+  await remove();
+  expect(read(join(t.here, "job.txt"))).toBe("job\n");
+  expect(t.boat.machines.has(machine)).toBe(false);
+}, 30_000);
+
+test("work that waited 40 days for a living agent: deleted now, it still has its 30 days", async () => {
+  const t = await world();
+  await owing(t);
+  renameSync(t.here, `${t.here}-unplugged`);
+  t.launchBoat.turn("lnc_r", false);
+  await until("it is here", () => t.landing.waiting(placeOf(t)) === 1);
+  const file = join(t.root, "launch", "lnc_r", "came", "000001.json");
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), at: new Date(Date.now() - 40 * 86_400_000).toISOString() }));
+  await expect(t.launchBoat.remove("lnc_r")).rejects.toThrow("isn't there now");
+  expect(t.landing.waiting(placeOf(t))).toBe(1);
+  // And a month after the delete it goes.
+  writeFileSync(join(t.root, "launch", "lnc_r", "deleted-at"), new Date(Date.now() - 31 * 86_400_000).toISOString());
+  await t.launchBoat.remove("lnc_r");
+}, 30_000);
+
+test("a conflict from before boat lost the machine: the agent on the new one has what it must merge, and is told", async () => {
+  const t = await world();
+  await owing(t, "printf 'agent\\n' > a.txt");
+  writeFileSync(join(t.here, "a.txt"), "person\n");
+  t.launchBoat.turn("lnc_r", false);
+  await until("it is said", () => t.said.some((words) => words.includes("`a.txt`")));
+  t.boat.machines.delete(t.launchBoat.machineOf("lnc_r")!);
+  await t.launchBoat.open(t.launch);
+  const note = (await t.launchBoat.beforeTurn(t.launch))!;
+  expect(note).toContain("`a.txt`");
+  expect([read(join(t.there(), "a.txt")), read(join(/kept in (\S+)\./.exec(note)![1]!, "a.txt"))]).toEqual(["person\n", "agent\n"]);
+}, 30_000);
+
 test("the folder is no repository any more: the machine is not kept for it, nor woken again, and a living agent works on and is told", async () => {
   const t = await world();
   const machine = await owing(t);

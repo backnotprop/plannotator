@@ -9,7 +9,7 @@
  *  - after the person links another key, a new start goes to the new account and a running one stays on its own.
  */
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_RUN_START_GRACE_MS } from "@plannotator/core/inbox-run-line";
@@ -209,4 +209,50 @@ test("its machine is gone and its work waits here: it goes in with a new key, an
     await inbox().remove("lnc_w");
     expect(readFileSync(join(here, "work.txt"), "utf8")).toBe("work\n");
   }
+}, 60_000);
+
+test("boat is unlinked while a turn runs, and the Inbox restarts: linked again, the turn's work comes by itself; what is here already goes in unlinked", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "launch-boat-unlinked-")));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  const boat = await fakeBoat({ path: "/usr/bin:/bin" });
+  cleanup.push(boat.stop);
+  const here = join(root, "app");
+  mkdirSync(here);
+  writeFileSync(join(here, "a.txt"), "a\n");
+  let key: string | null = FAKE_BOAT_KEY;
+  const wait = () => Bun.sleep(5);
+  const dirOf = (launch: string) => join(root, "launch", launch);
+  const inbox = () => {
+    const landing = createBoatLanding({ folders: join(root, "folders"), wait });
+    const linked = linkedLaunchBoat({ dataDir: join(root, "data"), keyOf: async () => key, fetch: boat.fetch, origin: boat.origin, wait, home: (m) => boat.machines.get(m)!.home, work: (calls) => launchBoatWork(calls, { landing }), landing });
+    cleanup.push(() => linked.close());
+    return linked.boat(dirOf);
+  };
+  const launch = { id: "lnc_u", agent: "codex" as const, folder: here };
+  const there = (b: ReturnType<typeof inbox>) => join(boat.machines.get(b.machineOf("lnc_u")!)!.home, "app");
+  const first = inbox();
+  const child = await (await first.open(launch)).spawn(["sleep", "30"]);
+  first.turn("lnc_u", true);
+  child.keep!(0, { turn: 1 });
+  writeFileSync(join(there(first), "work.txt"), "work\n");
+  child.detach!();
+  key = null;
+  const second = inbox();
+  await second.left(launch)!.child.exited;
+  second.catchUp("lnc_u");
+  await Bun.sleep(200);
+  expect(existsSync(join(here, "work.txt"))).toBe(false);
+  key = FAKE_BOAT_KEY;
+  second.catchUp("lnc_u");
+  await until("the turn's work", () => existsSync(join(here, "work.txt")));
+  // Work that waits here, boat unlinked, the agent deleted: in it goes; only its machine waits for the account.
+  second.turn("lnc_u", true);
+  writeFileSync(join(there(second), "more.txt"), "more\n");
+  renameSync(here, `${here}-away`);
+  second.turn("lnc_u", false);
+  await until("it is here", () => existsSync(join(dirOf("lnc_u"), "came", "000001.json")));
+  renameSync(`${here}-away`, here);
+  key = null;
+  await expect(inbox().remove("lnc_u")).rejects.toThrow("no boat account is linked");
+  expect(readFileSync(join(here, "more.txt"), "utf8")).toBe("more\n");
 }, 60_000);
