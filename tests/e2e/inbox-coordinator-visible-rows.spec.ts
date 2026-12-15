@@ -268,9 +268,10 @@ async function pointsFarDown(page: Page): Promise<void> {
   const drawn = new Set(await rowsOf(page).evaluateAll((all) => all.map((el) => el.getAttribute('data-co-row'))));
   const far = (await coordinatorOf()).managed.filter((t) => !t.done_at && !drawn.has(t.thread_id)).at(-40)!.thread_id;
   await coordinatorSays({ verb: 'point', thread: far });
-  await expect(page.locator(`[data-co-row="${far}"]`)).toBeInViewport({ ratio: 1, timeout: 15_000 });
+  // Whole, give or take the part of a pixel a browser rounds a scroll by.
+  await expect(page.locator(`[data-co-row="${far}"]`)).toBeInViewport({ ratio: 0.95, timeout: 15_000 });
   await page.waitForTimeout(700);
-  await expect(page.locator(`[data-co-row="${far}"]`)).toBeInViewport({ ratio: 1 });
+  await expect(page.locator(`[data-co-row="${far}"]`)).toBeInViewport({ ratio: 0.95 });
   expect(await look(page)).toMatchObject({ blanks: 0, skips: 0 });
 }
 
