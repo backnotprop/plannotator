@@ -50,7 +50,7 @@ export function PersonMessage({ message, answers, comments, landed, stopHold, ch
     const full = box.querySelector<HTMLElement>('.ib-co-full')!;
     const measure = () => {
       if (box.hasAttribute('data-long')) return;
-      // Include the bubble padding, the quote, sent rows and tiles. A short message can wrap after a resize.
+      // Include the band padding, the quote, sent rows and tiles. A short message can wrap after a resize.
       const limit = 20 + 4 * parseFloat(getComputedStyle(box).lineHeight);
       if (!batch && !(full.offsetHeight > limit + 1)) return;
       box.setAttribute('data-long', '');

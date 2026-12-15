@@ -807,6 +807,14 @@ for (const phone of [false, true]) {
       if (phone) await quotes.last().tap();
       else await quotes.last().press('Enter');
       await expect(pane.locator(`[data-message-article="${ids[2]}"]`)).toBeFocused();
+      // The jump reveals the original even if it was behind “Show earlier”.
+      // Its band, the reply preview and the answer share a left edge in both directions.
+      const original = pane.locator(`[data-message-article="${ids[2]}"] .ib-body`);
+      const answer = pane.locator('article.ib-message').filter({ has: view.locator(`[data-sent-quote="${ids[2]}"]`) }).locator('.ib-body');
+      const band = (await original.boundingBox({ timeout: 5000 }))!;
+      const text = (await answer.boundingBox({ timeout: 5000 }))!;
+      expect([text.x, text.width]).toEqual([band.x, band.width]);
+      expect((await quotes.last().boundingBox({ timeout: 5000 }))!.x).toBe(text.x);
       // Put the reply far enough below its original to need Back.
       for (let i = 0; i < 32; i++) await write(`Check ${i + 1} passed.`, thread);
       await write('The signed build is now live.', ids[0]);
@@ -851,6 +859,7 @@ test('a linked coordinator shows the comments on a message together and opens th
     const summary = row.locator('.ib-co-person > summary');
     await expect(summary).toBeVisible();
     await expect(summary).toContainText('6 comments');
+    expect((await summary.boundingBox())!.width).toBe((await row.boundingBox())!.width);
     await expect(summary).toHaveAccessibleName(/Which edition/);
     await expect(row.locator('[data-sent-row]').first()).toBeHidden();
     await pane.locator(`[data-sent-quote="${reply.id}"]`).tap();

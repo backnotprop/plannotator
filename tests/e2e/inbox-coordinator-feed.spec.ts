@@ -143,7 +143,7 @@ async function replyIn(pane: Locator, words: string) {
   await pane.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
 }
 
-test('the coordinator chat is a message feed: the person on the right, the coordinator on the left, nothing folded, and its work at the foot', async ({ browser }) => {
+test('the coordinator chat aligns messages in one column with progress at the foot', async ({ browser }) => {
   test.setTimeout(240_000);
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   const root = inboxScratch('plannotator-coordinator-feed-');
@@ -302,14 +302,13 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   expect(await geometry(pane)).toEqual(initial);
   await expect(pane.locator('[data-co-run-foot] .ib-co-face')).toHaveCount(0);
   await expect(pane.locator('article[data-author="agent"] .ib-fl-nm:visible')).toHaveCount(0);
-  // The person's bubble starts well right of the coordinator's, and ends past it (its own time and buttons have that room).
-  expect(shape.person!.left).toBeGreaterThan(shape.agent!.left + 120);
-  expect(shape.person!.right).toBeGreaterThan(shape.agent!.right + 60);
-  // Its waiting reply says so under the bubble, with Take back.
+  expect(shape.person).toEqual(shape.agent);
+  // Undelivered starts under the band, with Take back.
   const waiting = pane.locator('article[data-author="person"]').last();
   await expect(waiting.getByText(/Undelivered/)).toBeVisible();
   await expect(waiting.getByRole('button', { name: 'Take back' })).toBeVisible();
-  // No header on the bubble, yet Reply and More are there on hover.
+  expect((await waiting.locator('.ib-delivered').boundingBox())!.x).toBe(shape.agent!.left);
+  // No header on the band, yet Reply and More are there on hover.
   const mine = pane.locator('article[data-author="person"]').first();
   await expect(mine.locator('.ib-fl-nm')).toBeHidden();
   await page.mouse.move(1, 1);
@@ -387,8 +386,8 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   expect(onPhone.folded).toBe(0);
   expect(onPhone.runsInMessages).toBe(0);
   expect(onPhone.footAfterEveryMessage && onPhone.aboveReply).toBe(true);
-  expect(onPhone.person!.left).toBeGreaterThan(onPhone.agent!.left + 40);
-  // On a phone a tap on the bubble shows its time and More.
+  expect(onPhone.person).toEqual(onPhone.agent);
+  // On a phone a tap on the band shows its time and More.
   const phoneMine = phonePane.locator('article[data-author="person"]').first();
   await expect(phoneMine.locator('[data-message-more]')).toBeHidden();
   await phoneMine.locator('.ib-body').tap();
