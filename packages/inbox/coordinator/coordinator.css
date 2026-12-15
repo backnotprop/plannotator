@@ -627,18 +627,28 @@
 .pn-inbox [data-co-chat] > :is(.ib-pbody, .ib-pfoot) { padding-inline: max(20px, calc((100% - var(--co-feed)) / 2)); }
 .pn-inbox [data-co-chat] .ib-pbody > .ib-tmeta { justify-content: center; text-align: center; }
 /* Its reply box floats over the messages (the owner, 2026-12-14: "like Grokbot here, instead of the shadow and the line
-   above"; this chat only). The feed runs under the foot by the foot's height (`--co-foot`, measured in Thread.tsx), with
+   above"; this chat only). The feed runs under the foot by the foot's height (`--co-foot`, measured by floatingFoot.ts), with
    as much room at its end, so the last message scrolls clear of the box. The foot draws no band, line or shadow, and a
    press between its parts reaches the message under it; Reply's row and the open box are each a rounded box of their own. */
 /* It stops a corner's radius above the box's bottom edge, so no word shows in the box's rounded bottom corners. */
-.pn-inbox [data-co-chat] > .ib-pbody { margin-bottom: min(0px, calc(18px - var(--co-foot, 0px))); padding-bottom: var(--co-foot, 18px); scroll-padding-bottom: var(--co-foot, 0px); }
+.pn-inbox [data-co-chat] > .ib-pbody { margin-bottom: min(0px, calc(18px - var(--co-foot, 0px))); scroll-padding-bottom: var(--co-foot, 0px); }
+/* Room for the box whatever else sets the thread's padding: a short screen's keyboard takes it all, and decision mode's
+   pill asks for 64 px over the foot (inbox.css), kept here on top of the box. */
+:root .pn-inbox section.ib-pane[data-co-chat] > .ib-pbody { padding-bottom: calc(var(--co-foot, 18px) + var(--co-pill, 0px)); }
+.pn-inbox:has(.ib-dm-pill) [data-co-chat] { --co-pill: 46px; }
+/* "↓ N new" clears the box by 12 px. A sticky part stops at the feed's padding, which already ends 18 px above the foot. */
+.pn-inbox [data-co-chat] > .ib-pbody > .ib-npill-wrap { bottom: -6px; }
 .pn-inbox [data-co-chat] > .ib-pfoot, .pn-inbox [data-co-chat] > .ib-pfoot[data-under] { border-top: 0; background: transparent; box-shadow: none; pointer-events: none; }
 .pn-inbox [data-co-chat] > .ib-pfoot > * { pointer-events: auto; }
 .pn-inbox [data-co-chat] > .ib-pfoot > .ib-footrow { padding: 7px 8px; border: 1px solid var(--border); border-radius: 18px; background: var(--card); }
 .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox { margin-bottom: 0; border-radius: 18px; }
-.pn-inbox [data-co-chat] > .ib-pfoot > :is(.ib-archnote, .ib-acts:not(.ib-footrow)) { padding: 8px 12px; border-radius: 14px; background: var(--card); }
+.pn-inbox [data-co-chat] > .ib-pfoot > :is(.ib-archnote, .ib-acts:not(.ib-footrow), [data-foot-error], [data-foot-held], .ib-error) { padding: 8px 12px; border-radius: 14px; background: var(--card); }
 
-.pn-inbox [data-co-chat] .ib-message + .ib-message { border-top: 0; padding-top: 0; margin-top: 8px; }
+/* No line over any message, whatever it follows. A reply on its way ("Sending…") follows the working block, not a
+   message, so `+` alone left it the thread's line until it landed (the owner, 2026-12-14: "a flash of a weird line
+   border above the message"). */
+.pn-inbox [data-co-chat] .ib-pbody .ib-message { border-top: 0; }
+.pn-inbox [data-co-chat] .ib-message + .ib-message { padding-top: 0; margin-top: 8px; }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] + .ib-message[data-author="agent"],
 .pn-inbox [data-co-chat] .ib-message[data-author="agent"] + .ib-message[data-author="person"] { margin-top: 18px; }
 
