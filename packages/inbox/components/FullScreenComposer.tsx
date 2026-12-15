@@ -500,7 +500,8 @@ export function FullScreenComposer({
     );
   };
 
-  const showSent = sent && mode === 'reply' && !hasDraft;
+  // Never while a Send is out: its words left the box at the press, and the line would be the last Send's.
+  const showSent = sent && mode === 'reply' && !hasDraft && !reply.sending;
   // The comment's bin clears the file's comment field (its own words; a drawing stays until removed on its chip).
   const clearComment = () => {
     const field = cardRef.current?.querySelector<HTMLTextAreaElement>('[data-fcomp-comment-slot] textarea');
