@@ -1648,6 +1648,7 @@
               "type": "string",
               "enum": [
                 "replied",
+                "shipping",
                 "wrote_again"
               ],
               "x-open": true
@@ -3615,9 +3616,69 @@
           "type": "boolean",
           "const": true
         },
+        "ship_it": {
+          "type": "boolean",
+          "const": true
+        },
         "coordinator": {
           "type": "boolean",
           "const": true
+        },
+        "coordinator_welcome": {
+          "type": "object",
+          "properties": {
+            "folded": {
+              "type": "boolean",
+              "const": true
+            },
+            "workers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "machine": {
+                    "type": "string"
+                  },
+                  "agent": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "machine",
+                  "agent"
+                ],
+                "additionalProperties": true
+              }
+            },
+            "cloud": {
+              "type": "object",
+              "properties": {
+                "providers": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "boat",
+                      "conductor"
+                    ],
+                    "x-open": true
+                  }
+                },
+                "rule": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "providers",
+                "rule"
+              ],
+              "additionalProperties": true
+            },
+            "instructions": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": true
         },
         "start": {
           "$ref": "#/$defs/InboxDraftStart"
@@ -4682,6 +4743,7 @@
         "priority",
         "quiet",
         "sent",
+        "shipping",
         "snoozed",
         "stopped",
         "tagged",
@@ -4693,6 +4755,9 @@
     "InboxListRow": {
       "type": "object",
       "properties": {
+        "plan_limit": {
+          "$ref": "#/$defs/InboxPlanLimit"
+        },
         "project": {
           "type": "object",
           "properties": {
@@ -4734,6 +4799,16 @@
         },
         "section": {
           "$ref": "#/$defs/InboxSectionId"
+        },
+        "ship_it": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InboxShipIt"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "session_ended": {
           "type": "boolean"
@@ -5521,6 +5596,7 @@
             "kind": {
               "type": "string",
               "enum": [
+                "remind",
                 "stop",
                 "watch"
               ],
@@ -5532,6 +5608,16 @@
             "kind"
           ],
           "additionalProperties": true
+        },
+        "ship_it": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InboxShipIt"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "coordinator_note": {
           "type": "object",
@@ -6593,6 +6679,110 @@
       ],
       "additionalProperties": true,
       "x-source": "packages/core/picture-it-page.ts"
+    },
+    "InboxPlanLimit": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "near",
+            "waiting",
+            "went_on"
+          ],
+          "x-open": true
+        },
+        "plan": {
+          "type": "string",
+          "enum": [
+            "claude",
+            "codex"
+          ],
+          "x-open": true
+        },
+        "login": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "window": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "five_hour",
+                "other",
+                "week"
+              ],
+              "x-open": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "used_percent": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mark": {
+          "type": "number",
+          "enum": [
+            80,
+            95
+          ]
+        },
+        "back_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "at": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string",
+          "enum": [
+            "reset",
+            "time",
+            "unknown"
+          ],
+          "x-open": true
+        },
+        "wave": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "plan",
+        "login",
+        "window",
+        "used_percent",
+        "back_at",
+        "at"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
     },
     "InboxProject": {
       "type": "object",
@@ -8738,6 +8928,100 @@
         "owner",
         "wakes",
         "delivered_at"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxShipIt": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "agent": {
+          "type": "object",
+          "properties": {
+            "host": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "session": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "host",
+            "session"
+          ],
+          "additionalProperties": true
+        },
+        "instruction_id": {
+          "type": "string"
+        },
+        "stuck": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "text"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shipped": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "text"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "at",
+        "agent",
+        "instruction_id"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"

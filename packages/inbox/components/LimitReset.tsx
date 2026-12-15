@@ -3,12 +3,13 @@
 // Inbox on the account's own computer decides (inbox-codex-account.ts `useReset`): a press on an old count uses nothing.
 import { useState, type ReactNode } from 'react';
 import type { InboxCodexAccount, InboxLimitReset } from '@plannotator/core/inbox-types';
-import { inboxResetWorthIt } from '@plannotator/core/inbox-types';
+import { inboxResetWorthIt, INBOX_RESET_MIN_USED_PCT } from '@plannotator/core/inbox-types';
 import { monthDay } from '@plannotator/core/inbox-format';
 import { pressCodexReset } from '../data/limitResets';
 import { setCodexAccount, useUsageReads } from '../usageReads';
 import { useOverviewIfAny } from '../useOverview';
-import { claudeAccountToUse } from '../accountsOverview';
+import { Icon } from '../icons';
+import { claudeAccountToUse, resetText, STALE_AFTER_MS } from '../accountsOverview';
 
 const count = (n: number) => `${n} ${n === 1 ? 'reset' : 'resets'}`;
 
@@ -38,12 +39,22 @@ interface InThread {
   onUsing: (using: boolean) => void;
 }
 
-export function LimitReset({ account, machine, computer, thread = null }: { account: InboxCodexAccount | null; machine: string | null; computer: string | null; thread?: InThread | null }) {
+export function LimitReset({
+  account,
+  machine,
+  computer,
+  thread = null,
+}: {
+  account: InboxCodexAccount | null;
+  machine: string | null;
+  computer: string | null;
+  thread?: InThread | null;
+}) {
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<InboxLimitReset | null>(null);
   const signedIn = account?.state === 'signed_in' ? account : null;
   const resets = signedIn?.resets ?? null;
-  if (!resets && !said) return thread?.beside ? <span className="ib-run-acts">{thread.beside}</span> : null;
+  if (!thread && !resets && !said) return null;
   const worthIt = inboxResetWorthIt(signedIn?.limits ?? null, Date.now());
   const use = async () => {
     if (!resets) return;
@@ -58,35 +69,71 @@ export function LimitReset({ account, machine, computer, thread = null }: { acco
     thread?.onUsing(false);
   };
   const by = resets?.use_by ? monthDay(new Date(resets.use_by)) : null;
-  return (
-    <div className="ib-reset" data-limit-reset={busy ? 'using' : (said?.outcome ?? 'ready')}>
-      <span className="ib-reset-say" role="status">
-        {said && <span data-limit-reset-said="">{resetWords(said, computer)}</span>}
-        {resets && !(said && (said.outcome === 'reset' || said.outcome === 'already_used')) && (
-          <span data-limit-resets="">
-            {thread ? `You have ${count(resets.available)}` : `${count(resets.available)} left`}
-            {by && `, use ${resets.available > 1 ? 'the first ' : ''}by ${by}`}
-            {!worthIt && !busy && '. Almost nothing is used, so one would be wasted now.'}
-          </span>
-        )}
-      </span>
-      <span className="ib-reset-acts">
-        {resets && worthIt && (
-          <button type="button" className="ib-btn ib-sm" disabled={busy || thread?.locked} onClick={() => void use()} data-limit-reset-use="">
-            {busy ? 'Resetting…' : `${thread?.tryAgain ? 'Reset and try again' : 'Reset now'}, 1 of ${resets.available}`}
-          </button>
-        )}
-        {thread?.beside}
-      </span>
+  const used = said && (said.outcome === 'reset' || said.outcome === 'already_used');
+  const result = said && (
+    <span className={used ? 'ib-u-ok' : undefined} data-limit-reset-said="">
+      {used && <Icon name="checkCircle" size={16} />}
+      {resetWords(said, computer)}
+    </span>
+  );
+  const expiry = resets && by && (resets.available > 1 ? `First reset expires ${by}` : `Use by ${by}`);
+  const bank = resets && (
+    <span data-limit-resets="">
+      {worthIt ? expiry : [count(resets.available), by && `Use by ${by}`, `Available at ${INBOX_RESET_MIN_USED_PCT}% used`].filter(Boolean).join(' · ')}
+    </span>
+  );
+  const action = resets && worthIt && (
+    <button type="button" className="ib-btn ib-pri ib-u-reset" disabled={busy || thread?.locked} onClick={() => void use()} data-limit-reset-use="">
+      {busy ? 'Resetting…' : `${thread?.tryAgain ? 'Reset and try again' : 'Reset now'}, 1 of ${resets.available}`}
+    </button>
+  );
+  return thread ? (
+    <div data-limit-reset={busy ? 'using' : (said?.outcome ?? 'ready')}>
+      <div className="ib-u-secondary" role="status">
+        {!used && bank}
+        {result}
+      </div>
+      <div className="ib-u-stop-acts">
+        {action}
+        {thread.beside}
+      </div>
+    </div>
+  ) : (
+    <div className="ib-u-act" data-limit-reset={busy ? 'using' : (said?.outcome ?? 'ready')} role="status">
+      {action}
+      {result}
+      {used ? by && <span>Use by {by}</span> : bank}
     </div>
   );
+}
+
+/** A full week can outlast a full five-hour window. Neither a stale reading nor an
+ * unknown return time is evidence of when work can start again. */
+export function codexLimitTitle(account: InboxCodexAccount | null, readAt: number | undefined, now: number) {
+  const limits = account?.state === 'signed_in' && readAt != null && now - readAt <= STALE_AFTER_MS ? account.limits : null;
+  const full = (limits ?? []).filter((l) => l.used_percent >= 100 && (!l.resets_at || !(Date.parse(l.resets_at) <= now)));
+  const mins = full.length === 1 && full[0]?.window_mins;
+  const which = mins === 300 ? '5-hour' : mins === 10080 ? 'weekly' : 'usage';
+  const back = Math.max(...full.map((l) => Date.parse(l.resets_at ?? '')));
+  return { title: `Codex reached its ${which} limit`, back: Number.isFinite(back) ? resetText(new Date(back).toISOString(), new Date(now)) : null };
 }
 
 /** In a thread whose Codex stopped on its plan's limit: the same, for the account on the thread's computer. */
 export function ThreadLimitReset({ machine, computer, ...thread }: { machine: string | null; computer: string | null } & InThread) {
   const { codex, linked } = useUsageReads();
-  const account = machine ? linked.find(({ id }) => id === machine)?.codex?.read : codex?.read;
-  return <LimitReset account={account ?? null} machine={machine} computer={computer} thread={thread} />;
+  const reading = machine ? linked.find(({ id }) => id === machine)?.codex : codex;
+  const account = reading?.read ?? null;
+  const { title, back } = codexLimitTitle(account, reading?.at, useOverviewIfAny()?.now ?? Date.now());
+  return (
+    <div className="ib-u-stop">
+      <div className="ib-u-stop-title" role="status">
+        <Icon name="clock" size={16} />
+        {title}
+      </div>
+      <div className="ib-u-secondary">{[back && `Resets ${back}`, thread.tryAgain && 'Your message is saved.'].filter(Boolean).join(' · ')}</div>
+      <LimitReset account={account} machine={machine} computer={computer} thread={thread} />
+    </div>
+  );
 }
 
 /** Where Anthropic has the person use a Claude reset (support.claude.com, "What is a limit reset?"); Claude Code links to it too. */
@@ -96,23 +143,29 @@ const CLAUDE_USAGE_SETTINGS = 'https://claude.ai/settings/usage';
  * Claude's: a link, as Claude Code gives neither the count nor a way to use one without its terminal (2.1.347).
  * `account`: which one to be signed in to there, when that is not plain.
  */
-export function ClaudeResetLink({ account = null, beside = null }: { account?: string | null; beside?: ReactNode }) {
+export function ClaudeResetLink() {
   return (
-    <div className="ib-reset" data-claude-reset="">
-      <span className="ib-reset-say">
-        If you have a limit reset, use it on claude.ai.{account && ` Sign in there to ${account}.`}
-      </span>
-      <span className="ib-reset-acts">
-        <a className="ib-btn ib-sm" href={CLAUDE_USAGE_SETTINGS} target="_blank" rel="noopener noreferrer">
-          Open Claude’s usage settings
-        </a>
-        {beside}
-      </span>
-    </div>
+    <a className="ib-u-link" data-claude-reset="" href={CLAUDE_USAGE_SETTINGS} target="_blank" rel="noopener noreferrer">
+      Check resets on claude.ai <Icon name="external" size={14} />
+    </a>
   );
 }
 
-/** In a thread whose Claude Code stopped on its plan's limit. */
 export function ThreadClaudeReset({ machine, computer, beside }: { machine: string | null; computer: string | null; beside: ReactNode }) {
-  return <ClaudeResetLink account={claudeAccountToUse(useOverviewIfAny()?.groups ?? [], machine, computer)} beside={beside} />;
+  const account = claudeAccountToUse(useOverviewIfAny()?.groups ?? [], machine, computer);
+  return (
+    <div className="ib-u-stop" data-claude-reset="">
+      <div className="ib-u-stop-title" role="status">
+        <Icon name="clock" size={16} />
+        Claude Code reached its usage limit
+      </div>
+      {account && <div className="ib-u-secondary">Sign in to {account} on claude.ai.</div>}
+      <div className="ib-u-stop-acts">
+        <a className="ib-btn ib-pri" href={CLAUDE_USAGE_SETTINGS} target="_blank" rel="noopener noreferrer">
+          Check resets on claude.ai <Icon name="external" size={14} />
+        </a>
+        {beside}
+      </div>
+    </div>
+  );
 }

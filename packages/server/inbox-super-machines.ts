@@ -36,25 +36,27 @@ export interface FarSupers {
 }
 
 const SUPER_ID = /^sch_[A-Za-z0-9_-]{1,80}$/;
-const HELD_ROUTE = /^super\/(sch_[A-Za-z0-9_-]{1,80})(?:\/(on|off|delete))?$/;
+const HELD_ROUTE = /^super\/(sch_[A-Za-z0-9_-]{1,80})(?:\/(on|off|delete|restore))?$/;
 /** The fields an edit (`POST super/:id`) changes that a row shows. */
 const EDIT_FIELDS = ["name", "icon", "triggers", "grouping", "reach", "reader", "prompt", "apps", "agent", "model", "effort", "start_in", "folder"] as const;
 
-/** Rows with the person's held writes laid on, in the order they were made: an edit's fields, a turn, a delete. */
+/** Rows with the person's held writes laid on, in the order they were made: an edit's fields, a turn, a delete and its Undo. */
 export function withHeldSupers<R extends Row>(rows: readonly R[], held: readonly HeldRoutineWrite[]): R[] {
   const byId = new Map(rows.map((row) => [row.id, row]));
+  const gone = new Set<string>();
   for (const write of held) {
     const m = HELD_ROUTE.exec(write.route);
     const row = m ? byId.get(m[1]!) : undefined;
     if (!m || !row) continue;
-    if (m[2] === "delete") byId.delete(row.id);
+    if (m[2] === "delete") gone.add(row.id);
+    else if (m[2] === "restore") gone.delete(row.id);
     else if (m[2] === "on" || m[2] === "off") byId.set(row.id, { ...row, enabled: m[2] === "on" });
     else {
       const change = Object.fromEntries(EDIT_FIELDS.filter((field) => write.body[field] !== undefined).map((field) => [field, write.body[field]]));
       byId.set(row.id, { ...row, ...change });
     }
   }
-  return [...byId.values()];
+  return [...byId.values()].filter((row) => !gone.has(row.id));
 }
 
 /** A far answer's rows, each a super thread with a plain id, named as that computer's. */

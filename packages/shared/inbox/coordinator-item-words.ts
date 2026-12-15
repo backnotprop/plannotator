@@ -22,6 +22,7 @@ const COUNT_WORDS: Record<CoordinatorItemKind, readonly [string, string]> = {
   stale: ["stale", "stale"],
   checks: ["checks failing", "checks failing"],
   machine: ["machine", "machines"],
+  limit: ["plan limit", "plan limits"],
   message: ["message", "messages"],
   back: ["back from snooze", "back from snooze"],
   reminder: ["reminder", "reminders"],
@@ -59,6 +60,8 @@ export const rowLine = (row: CoordinatorItemRow, now: number, more: { place?: st
 
 /** One event's line. `place`: where its agent runs when not on this computer. */
 export function itemLine(item: CoordinatorItem, now: number, more: { place?: string | null; waits?: ItemWaits | null; fresh?: number; also?: readonly CoordinatorItemKind[]; questions?: number; before?: readonly string[] } = {}): string {
+  // Not a thread: its line is the whole of it.
+  if (item.kind === "limit") return `${itemName(item.n)} limit, ${ageWords(now - item.at)} ago: ${item.name.replace(/["()]/g, "")}: ${item.detail}.${item.state === "handled" ? " Handled." : ""}`;
   const who = [item.agent, more.place ? `on ${more.place}` : null].filter(Boolean).join(" ");
   const where = [who, item.project].filter(Boolean).map((text) => (text as string).replace(/["()]/g, "")).join(", ");
   const what = item.kind === "question" || item.kind === "blocked"

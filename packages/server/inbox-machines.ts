@@ -549,7 +549,7 @@ const LAUNCHES_WITH_TO = /^messages(\/[^/]+\/reply)?$/;
 /** A routine's write there (make, edit, turn, run, stop, delete, bring back, a change seen): that computer takes it only from a window. */
 const ROUTINE_WRITE = /^scheduled(\/sch_[^/]+(\/(on|off|run|stop|delete|restore|seen))?)?$/;
 /** A super thread's write there (inbox-super-door.ts): its agents start there, so a press in a window only, as a routine's. */
-const SUPER_WRITE = /^super(\/sch_[^/]+(\/(on|off|delete))?)?$/;
+const SUPER_WRITE = /^super(\/sch_[^/]+(\/(on|off|delete|restore))?)?$/;
 
 /**
  * Remote launch: a write that starts, stops or trusts an agent on another machine, which is code run there. Only a

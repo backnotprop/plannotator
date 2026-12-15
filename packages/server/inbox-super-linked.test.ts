@@ -132,6 +132,8 @@ describe("super threads across linked computers", () => {
       expect((await press(a.port, `${farB}/super/${id}`, { name: "fern-api reviews" })).status).toBe(200);
       const onB = (await get(b.port, `/api/inbox/super/${id}`)).super as Json;
       expect([onB.enabled, onB.name]).toEqual([false, "fern-api reviews"]);
+      // A's window reads its list again after a save, and B's row says what B now says.
+      expect(((await merged(a.port)).super as Json[]).map((r) => [r.id, r.name, r.enabled])).toEqual([[id, "fern-api reviews", false]]);
       const tried = await press(a.port, `${farB}/super/try`, { triggers: [{ kind: "github", repos: ["acme/fern-api"] }] });
       expect(tried.status).toBe(200);
       expect(((await tried.json()) as Json).dry_run).toBe(true);
@@ -167,6 +169,10 @@ describe("super threads across linked computers", () => {
       await waitFor("B back on A", async () => (await machineState(a.port, bId))?.state === "online", 30_000);
       expect((await press(a.port, `${farB}/super/${id}/delete`)).status).toBe(200);
       expect((await get(b.port, "/api/inbox/super")).super).toEqual([]);
+      // Undo from A brings it back on B, with its switch as it was.
+      expect((await press(a.port, `${farB}/super/${id}/restore`)).status).toBe(200);
+      expect(((await get(b.port, "/api/inbox/super")).super as Json[]).map((r) => [r.id, r.name, r.enabled])).toEqual([[id, "fern-api reviews", true]]);
+      expect(((await merged(a.port)).super as Json[]).some((r) => r.id === id && r.machine === bId)).toBe(true);
     } finally {
       a.stop();
       b.stop();

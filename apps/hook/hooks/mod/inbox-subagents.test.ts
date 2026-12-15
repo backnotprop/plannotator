@@ -13,7 +13,7 @@ const DATA = '/data'
 const REGISTRY = JSON.stringify({ v: 1, pid: 1, port: 4100, token: 't'.repeat(40), serverSession: 'srv', url: 'http://127.0.0.1:4100' })
 const agent = (n: number, more: Partial<EngineSubagent> = {}): EngineSubagent => ({ id: `a${n}`, description: `Job ${n}`, type: 'general-purpose', status: 'running', ...more })
 
-type Sent = { agents?: InboxBridgeSubagent[]; steps?: { id: string; events: { kind: string; text?: string }[] }[] }
+type Sent = { reports?: { id: string; text: string }[]; agents?: InboxBridgeSubagent[]; steps?: { id: string; events: { kind: string; text?: string }[] }[] }
 
 function feedWorld(list: EngineSubagent[]) {
   const sent: Sent[] = []
@@ -80,6 +80,20 @@ describe('the feed', () => {
     feed.step('a1', { kind: 'tool_end', id: 't1' })
     await tick()
     expect(w.sent.at(-1)!.steps).toEqual([{ id: 'a1', events: [{ kind: 'tool', id: 't1', name: 'Bash' }, { kind: 'tool_end', id: 't1' }] as never }])
+  })
+
+  test('what one hands back goes once, cut, and again when the Inbox did not answer; nothing while not asked', async () => {
+    const { w, feed, tick } = feedWorld([agent(1)])
+    feed.report('a1', 'Too early.')
+    feed.wanted('run-1')
+    w.taken = false
+    feed.report('a1', `Found it. ${'x'.repeat(9_000)}`)
+    await tick()
+    w.taken = true
+    await tick()
+    await tick()
+    const told = w.sent.flatMap((body) => body.reports ?? [])
+    expect(told.map((one) => [one.id, one.text.length, one.text.slice(0, 9)])).toEqual([['a1', 4_000, 'Found it.'], ['a1', 4_000, 'Found it.']])
   })
 
   test('an end no hook told of is found while one is at work; with none at work nothing is read', async () => {

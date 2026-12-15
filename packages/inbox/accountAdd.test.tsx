@@ -151,13 +151,14 @@ test.skipIf(!hasDom)('the same account again adds nothing and names the row it a
   world.finish = true;
   await until(() => el.querySelector('[data-ov-add="duplicate"]') !== null, 'the duplicate line');
   expect(el.querySelector('[data-ov-add="duplicate"]')!.textContent).toContain('That sign-in was work, already on the list. Nothing was added.');
-  expect(rowKeys(el)).toEqual(['claude-code:self:1', 'claude-code:self:2']);
+  expect(rowKeys(el).sort()).toEqual(['claude-code:self:1', 'claude-code:self:2']);
 }, 20_000);
 
 test.skipIf(!hasDom)('Remove: only an added account has it; it removes that folder and reads again, and a failed sign-out keeps the row and says so', async () => {
   const { asked } = inbox();
   const el = await page(true);
   expect(el.querySelector('[data-ov-row="claude-code:self:1"] .ib-ov-rm')).toBeNull();
+  await click(el.querySelector('[data-ov-row="claude-code:self:2"] [aria-expanded="false"]'));
   await click(el.querySelector('[aria-label="Remove work"]'));
   await until(() => !rowKeys(el).includes('claude-code:self:2'), 'the row to go');
   expect(asked).toContain('DELETE /api/inbox/accounts/claude/acc-work');
@@ -166,6 +167,7 @@ test.skipIf(!hasDom)('Remove: only an added account has it; it removes that fold
   host!.remove();
   inbox({ remove: 'failed' });
   const again = await page(true);
+  await click(again.querySelector('[data-ov-row="claude-code:self:2"] [aria-expanded="false"]'));
   await click(again.querySelector('[aria-label="Remove work"]'));
   await until(() => again.querySelector('[data-ov-remove="failed"]') !== null, 'the failure');
   expect(again.querySelector('[data-ov-remove="failed"]')!.textContent).toContain('Couldn’t sign out; kept.');

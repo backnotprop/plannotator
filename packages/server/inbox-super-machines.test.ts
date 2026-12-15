@@ -69,6 +69,12 @@ describe("the merged read of linked computers' super threads", () => {
     ]);
     expect(shown.map((r) => [r.id, r.name, r.enabled])).toEqual([[FERN, "fern-api reviews", false]]);
     expect("idempotency_key" in shown[0]!).toBe(false);
+    // A delete and its Undo, both waiting: the row stays, where it was.
+    const undone = withHeldSupers(rows, [
+      { route: `super/${FERN}/delete`, body: {}, queued_at: at },
+      { route: `super/${FERN}/restore`, body: {}, queued_at: at },
+    ]);
+    expect(undone.map((r) => r.id)).toEqual([FERN, "sch_01M9SUPERLINK000000000HA"]);
   });
 });
 

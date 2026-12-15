@@ -24,6 +24,6 @@ export const SUPER_DOOR_ROUTES: { method: "GET" | "POST"; route: RegExp; window:
   { method: "POST", route: /^super\/try$/, window: () => "/api/inbox/super/try", needs: "super" },
   { method: "POST", route: /^super\/sources\/composio\/connect\/([^/]+)$/, window: (m) => `/api/inbox/super/sources/composio/connect/${m[1]}`, needs: "super" },
   { method: "POST", route: re(`super\\/${ID}`), window: (m) => `/api/inbox/super/${m[1]}`, needs: "super" },
-  { method: "POST", route: re(`super\\/${ID}\\/(on|off|delete|test|read-now|poll)`), window: (m) => `/api/inbox/super/${m[1]}/${m[2]}`, needs: "super" },
+  { method: "POST", route: re(`super\\/${ID}\\/(on|off|delete|restore|test|read-now|poll)`), window: (m) => `/api/inbox/super/${m[1]}/${m[2]}`, needs: "super" },
   { method: "POST", route: re(`super\\/${ID}\\/quiet\\/([^/]+)\\/bring`), window: (m) => `/api/inbox/super/${m[1]}/quiet/${m[2]}/bring`, needs: "super" },
 ];

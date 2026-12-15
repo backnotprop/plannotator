@@ -273,6 +273,24 @@
       "relay": true
     },
     {
+      "name": "POST threads/:id/ship-it",
+      "method": "POST",
+      "path": "threads/{thread}/ship-it",
+      "params": [
+        "thread"
+      ],
+      "call": "postThreadShipIt",
+      "window": "/api/inbox/threads/{thread}/ship-it",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST threads/:id/pin",
       "method": "POST",
       "path": "threads/{thread}/pin",
@@ -3593,6 +3611,24 @@
       ],
       "call": "postSuperThreadDelete",
       "window": "/api/inbox/super/{superThread}/delete",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST super/:id/restore",
+      "method": "POST",
+      "path": "super/{superThread}/restore",
+      "params": [
+        "superThread"
+      ],
+      "call": "postSuperThreadRestore",
+      "window": "/api/inbox/super/{superThread}/restore",
       "grant": "phone",
       "auth": "token",
       "kind": "hold",

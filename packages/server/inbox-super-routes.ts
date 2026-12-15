@@ -211,6 +211,8 @@ export async function superThreadsRoute(
     case "delete":
       superThreads.remove(id);
       return json({ deleted: true });
+    case "restore":
+      return json({ super: superThreads.restore(id) });
     case "poll":
       return json(await superThreads.pollNow(id));
     case "read-now":

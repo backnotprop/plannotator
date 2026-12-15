@@ -167,6 +167,8 @@ export const createSuperThread = (input: SuperInput, machine: string | null = nu
 export const saveSuperThread = (id: string, input: Partial<SuperInput>) => write<{ super: SuperRecord }>(superIdUrl(id), { ...input }, asItStands(id));
 export const turnSuperThread = (id: string, on: boolean) => write<{ super: SuperRecord }>(superIdUrl(id, `/${on ? 'on' : 'off'}`), {}, asItStands(id));
 export const deleteSuperThread = (id: string) => write<{ deleted: true }>(superIdUrl(id, '/delete'), {}, () => ({ deleted: true }));
+/** A delete's Undo: back as it was, on the computer it lives on. */
+export const restoreSuperThread = (id: string) => write<{ super: SuperRecord }>(superIdUrl(id, '/restore'), {}, asItStands(id));
 /** Ask GitHub now for this super thread (and its siblings). Throttled: `polled: false` with `retry_at`. */
 export const pollSuperThread = (id: string) => write<SuperPollResult>(superIdUrl(id, '/poll'), {});
 
