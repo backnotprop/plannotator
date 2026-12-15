@@ -44,19 +44,24 @@ function scriptedTailscale(): TailscaleRunner {
 describe("the Archived group across linked machines", () => {
   const dirs: string[] = [];
   const sandboxWas = process.env.PLANNOTATOR_TEST_SANDBOX;
-  beforeAll(() => {
-    process.env.PLANNOTATOR_TEST_SANDBOX = "1";
-  });
-  afterAll(() => {
-    if (sandboxWas === undefined) delete process.env.PLANNOTATOR_TEST_SANDBOX;
-    else process.env.PLANNOTATOR_TEST_SANDBOX = sandboxWas;
-    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
-  });
+  const dataDirWas = process.env.PLANNOTATOR_DATA_DIR;
   const scratch = (prefix: string) => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
     dirs.push(dir);
     return dir;
   };
+  beforeAll(() => {
+    process.env.PLANNOTATOR_TEST_SANDBOX = "1";
+    // This file's own config.json: the rule and switch it saves must not reach a later file in this process.
+    process.env.PLANNOTATOR_DATA_DIR = scratch("plannotator-archived-linked-config-");
+  });
+  afterAll(() => {
+    if (sandboxWas === undefined) delete process.env.PLANNOTATOR_TEST_SANDBOX;
+    else process.env.PLANNOTATOR_TEST_SANDBOX = sandboxWas;
+    if (dataDirWas === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
+    else process.env.PLANNOTATOR_DATA_DIR = dataDirWas;
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  });
   const start = (dataDir: string, storeNow?: () => Date) => startInboxServer({ dataDir, binaryPath: null, phones: false, tailscale: scriptedTailscale(), ...(storeNow ? { storeNow } : {}) });
   const at = (port: number) => `http://127.0.0.1:${port}`;
   const get = async (port: number, path: string) => (await (await fetch(`${at(port)}${path}`)).json()) as Json;
