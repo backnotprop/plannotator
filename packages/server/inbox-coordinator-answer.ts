@@ -16,6 +16,7 @@ import { passedUpNow, questionParts } from "@plannotator/shared/inbox/coordinato
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxReplyInput } from "@plannotator/shared/inbox/store";
 import type { InboxCoordinatorStore } from "./inbox-coordinators";
+import { launchOff } from "./inbox-coordinator-linked";
 import { coordinatorNoteName } from "./inbox-coordinator-run";
 import { personStoppedRefusal } from "./inbox-coordinator-stop";
 import type { InboxThreadAgents, ThreadAgent } from "./inbox-thread-agent";
@@ -78,6 +79,8 @@ export interface CoordinatorAnswerDeps {
   runs?: (threadId: string) => readonly { run: InboxRun | null }[];
   /** The list row's `delivery`, so the answer says where the reply went as the person's own reply does. */
   delivery?: (threadId: string) => InboxRowDelivery | null;
+  /** Whether words for this agent may go (inbox-coordinator-run.ts `mayWake`). Absent: yes. */
+  mayWake?: (threadId: string, session: string) => boolean;
   now: () => number;
 }
 
@@ -180,6 +183,12 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     }
   };
 
+  /** An answer starts a stopped agent again, as a tell does: not while the person has "Starting agents" off. */
+  const mayReach = (threadId: string, asked: InboxMessage) => {
+    const session = givenTo(threadId, asked)?.agent.session ?? (asked.author.kind === "agent" ? asked.author.session : null);
+    if (session && deps.mayWake && !deps.mayWake(threadId, session)) throw launchOff();
+  };
+
   /** The agent the thread was given to since, when its agent then is the one that asked: the answer is for it now. */
   const givenTo = (threadId: string, asked: InboxMessage): { agent: ThreadAgent; to: { host: string; session: string; machine?: string } } | null => {
     const agent = deps.agents?.since(asked) ?? null;
@@ -220,6 +229,7 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
       chosen = { selected };
     } else chosen = { selected: [], other: words! };
     stoppedByPerson(entry.thread_id);
+    mayReach(entry.thread_id, message);
     if (!deps.reply) throw new InboxError("validation_error", "verb: answer is not taken by this Inbox.", { field: "verb" });
     const value: QuestionAnswer = { v: 1, key: q.key, kind: q.kind as QuestionAnswer["kind"], prompt: capQuestionPrompt(q.prompt), ...chosen };
     const t = deps.now();
@@ -241,7 +251,7 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
 
   const plan = (ask: CoordinatorAnswerAsk, c: InboxCoordinator): Answer => {
     const messageId = ask.message!;
-    const { entry, thread } = held(c, messageId, () => new InboxError("plan_not_found", W.noPlan(messageId)));
+    const { entry, thread, message } = held(c, messageId, () => new InboxError("plan_not_found", W.noPlan(messageId)));
     const state = inboxPlanStates(thread.messages, isInboxNote).get(messageId);
     if (!state) throw new InboxError("plan_not_found", W.noPlan(messageId));
     if (state.state === "started" || state.state === "sent_back") throw new InboxError("plan_settled", INBOX_PLAN_REFUSALS.settled);
@@ -251,6 +261,7 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     const comments = ask.comments === undefined ? null : cleanLines(ask.comments, Number.POSITIVE_INFINITY);
     if (ask.outcome === "send_back" && !comments) throw bad("comments", W.needsComments);
     stoppedByPerson(entry.thread_id);
+    mayReach(entry.thread_id, message);
     if (!deps.reply) throw new InboxError("validation_error", "verb: plan is not taken by this Inbox.", { field: "verb" });
     const t = deps.now();
     const planned = thread.messages.find((m) => m.id === messageId)!;

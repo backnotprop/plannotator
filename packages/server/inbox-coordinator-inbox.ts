@@ -62,7 +62,7 @@ export const questionOfItem = (items: CoordinatorItemStore, c: InboxCoordinator,
 };
 
 /** Whom a question waits on: the person once the coordinator passed it up. */
-const waitsOf = (c: InboxCoordinator, item: CoordinatorItem, now: number): ItemWaits | null => {
+export const waitsOf = (c: InboxCoordinator, item: CoordinatorItem, now: number): ItemWaits | null => {
   if ((item.kind !== "question" && item.kind !== "blocked") || item.state === "handled") return null;
   const up = c.managed.find((m) => m.thread_id === item.thread && isLiveEntry(m))?.passed_up?.find((p) => p.id === item.key);
   return up ? { on: "person", since: Number.isFinite(Date.parse(up.at)) ? ageWords(now - Date.parse(up.at)) : null } : { on: "you", since: null };

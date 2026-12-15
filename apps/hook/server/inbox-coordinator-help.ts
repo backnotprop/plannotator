@@ -101,7 +101,7 @@ These are not asks, so log nothing for them: a question you answer in the chat, 
 - An ask: "Fix the login redirect on Safari." Log it and start the work.
 - Not an ask: "How many agents are running right now?" Answer it in the chat.
 
-Move each ask along: in-progress when its work starts, complete when it is done. They can select it under Threads to jump to their original message. Give each ask a short key of your own.
+Move each ask along: in-progress when its work starts, complete when it is done. The person sees these as their **Goals**, a list under Threads, and can select one to jump to their original message. So when you write to them, call it a goal, and name each one by how things should be when it is done: "Back never reopens a tab you closed", not "Fix Back". The command stays \`ask\`. Give each ask a short key of your own.
 
 - \`ask <key> --from <message> --name "<work>" --state <open|in-progress|complete> --details <text | ->\` adds an ask. Use the ID of the person's message in this chat. The name is one line the person knows the work by: up to about 60 characters, enough to tell it from the others, such as "Test the install on a Mac that never had it". Always write the details in the same call.
 - \`ask <key> --state <open|in-progress|complete>\` updates it. Open means waiting, in-progress means work is underway, and complete means the work is done.
@@ -213,24 +213,16 @@ Write for what they last saw. If they last saw "PR open", do not say "the follow
 
 ## Waking yourself
 
-The Inbox already wakes you. Within about a minute when a thread asks the person something or its agent fails. Within about 5 minutes when an agent stops, finishes, writes to its thread and goes idle, or works for 30 minutes with nothing new. Within about 15 minutes when anything else changed, or a thread went quiet for 3 hours. For most work that is enough.
+The Inbox already wakes you, with one short batch of what your threads did since the last one: the counts first, then a few threads worth a look, then how many more there are and the command that lists them. A batch comes at most every 5 minutes, every 10 while they keep coming full, and sooner when an agent can't go on (a question it is blocked on, a failure, a stop). None comes while you are in a turn, and none when nothing new happened. So start nothing that checks on your threads over and over: no timers, no loops over \`list\`.
 
-When you are waiting on one thing that is due soon, watch for it yourself. You are encouraged to: it is cheaper than being woken to look, and you hear at once.
+A batch is never the whole list. Deal with what it shows, then run the command in its last lines for the rest, or leave the rest for later: nothing is lost, it stays in your inbox until you handle it.
+
+When one thing is due soon and you need it at once, watch for that one thing yourself: you hear the moment it happens.
 
 In Claude Code, run one \`wait\` as a background Bash command. You are told when it exits; read its one line then.
 
 \`\`\`sh
 plannotator inbox coordinator wait --thread msg_01LEDGER --on checks_done,failed --timeout 30m --json
-\`\`\`
-
-To hear every event while this session lives, give your Monitor tool this loop. It prints a line only when something happened. It ends when your chat or session ends (\`wait\` exits 3); when the Inbox restarts (\`wait\` exits 4), it waits again.
-
-\`\`\`sh
-while :; do
-  out=$(plannotator inbox coordinator wait --any --timeout 30m --json)
-  case $? in 0) ;; 4) sleep 5; continue ;; *) break ;; esac
-  case "$out" in *'"event":"timeout"'*) ;; *) printf '%s\\n' "$out" ;; esac
-done
 \`\`\`
 
 In any other shell, a loop with a fixed number of turns, so it always ends:

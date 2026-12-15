@@ -48,7 +48,7 @@ const PLAN = [
   ":::",
 ].join("\n");
 
-function setup(opts: { wakes?: boolean } = {}) {
+function setup(opts: { wakes?: boolean; mayWake?: (threadId: string, session: string) => boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-pass-up-"));
   dirs.push(dir);
   // Each thread's launches, oldest first, as the launch engine lists them (`threadRuns`).
@@ -77,6 +77,7 @@ function setup(opts: { wakes?: boolean } = {}) {
     reply: (id, input) => store.sendReply(id, input),
     runs: (id) => state.runs.get(id) ?? [],
     delivery: (id) => store.listRow(id)?.delivery ?? null,
+    ...(opts.mayWake ? { mayWake: opts.mayWake } : {}),
     now: () => state.now,
   });
   const route = createCoordinatorAgentRoute({
@@ -519,4 +520,18 @@ describe("plan", () => {
     expect(res.status).toBe(200);
     expect(w.store.message(res.json.json.reply)!.body).toContain(comments);
   });
+});
+
+test("an answer and a plan's Start go to an agent they would start again only while starting agents is on", async () => {
+  let running = false;
+  const asked: string[] = [];
+  const w = setup({ mayWake: (_thread, session) => (asked.push(session), running) });
+  const answer = () => w.call({ verb: "answer", question: w.qid("multi"), words: "Both." });
+  const plan = () => w.call({ verb: "plan", message: w.plan.id, outcome: "start" });
+  for (const refused of [await answer(), await plan()]) expect([refused.status, refused.json.code]).toEqual([409, "launch_off"]);
+  expect(asked).toEqual([WORKER.session!, WORKER.session!]);
+  expect(w.q("multi").state).toBe("open");
+  running = true;
+  for (const sent of [await answer(), await plan()]) expect(sent.status).toBe(200);
+  expect(w.q("multi").state).not.toBe("open");
 });

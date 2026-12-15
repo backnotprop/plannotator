@@ -321,8 +321,12 @@ export function FloaterBox({ row, phone, frame, takeFocus, onMinimize, onPutAway
       const away = answer.held ? linkedMachineFacts(machineOf(threadId) ?? '') : null;
       onSent(target.author.kind === 'agent' ? (target.author.name ?? agentLabel) : agentLabel, answer.held ? heldWords(away && { name: away.name, state: away.state as MachineView['state'] }) : null);
     } catch (cause) {
-      if (claimed) draft.release();
-      if (textRef.current.trim() !== '') draft.save(textRef.current, files.draftFiles(textRef.current));
+      if (claimed) {
+        draft.release();
+        // Another window wrote here meanwhile: both are kept, as the conflict (the save below then waits on the choice).
+        await draft.keepRefused(threadId, textRef.current);
+      }
+      if (textRef.current.trim() !== '') draft.saveNow(textRef.current, files.draftFiles(textRef.current));
       setError(errorText(cause, 'That did not send. Your words are still here.'));
     } finally {
       ends();
