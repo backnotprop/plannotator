@@ -57,3 +57,5 @@ measures a populated window. Concurrent agent throughput needs a separate test.
   Collections are outside the idle interval. This excludes native memory,
   GPU and server processes. Raw CDP keeps Network disabled to avoid retaining
   copies of every response.
+
+[Recorded measurements](results/2026-12-15.md) include the release baseline.
