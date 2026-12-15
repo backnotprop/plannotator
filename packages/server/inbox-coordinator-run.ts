@@ -28,6 +28,7 @@ import { INBOX_HOST_NAMES, inboxRunsInWords, inboxLaunchInOrca, inboxLaunchInRex
 import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { addRefusal, isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, coordinatorLinked, coordinatorStartAgents, coordinatorStartsWithNow, linkedProjectName } from "@plannotator/shared/inbox/coordinator-fields";
+import { coordinatorPage, coordinatorPageLines, holdsWords, tallyWords } from "@plannotator/shared/inbox/coordinator-pages";
 import { ghostQuoted } from "@plannotator/shared/inbox/ghost-thread";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
@@ -63,6 +64,8 @@ export interface CoordinatorRunAsk {
   text?: string;
   /** `send`: the running agent's session. `tell`: another agent in the thread, by its name there or its session. */
   to?: string;
+  /** `agents`: the session the page before ended with. */
+  after?: string;
   /** `start`: the linked computer to start on, by its name or id. Absent: this one. */
   computer?: string;
   /** A linked computer's own key for its start here, so one it sends twice is one thread. */
@@ -272,7 +275,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     return { all, whose, outside };
   };
 
-  const agents = (c: InboxCoordinator) => {
+  const agents = (ask: CoordinatorRunAsk, c: InboxCoordinator) => {
     const { all, whose, outside } = reachable(c);
     const runsIn = deps.runsIn?.() ?? (() => null);
     const inWords = (session: string, host: string | null) => {
@@ -283,11 +286,19 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     const you_run_in = you ? inWords(you.session, you.host) : null;
     const list = all
       .filter(({ s, project }) => !whose(s.session) && !outside(s, project))
-      .map(({ s, project }) => ({ session: s.session, name: s.label ?? hostAgentName(s.host), host: s.host, project: project.name, cloud: pairedCloud(s), busy: s.busy, runs_in: inWords(s.session, s.host) }));
-    const text = list.length
-      ? list.map((a) => [a.session, a.name, a.host, a.project, a.cloud ? "cloud" : a.runs_in && `in ${a.runs_in}`, a.busy && "busy"].filter(Boolean).join(" · ")).join("\n")
-      : "No running agent you can write to. Start one: plannotator inbox coordinator start.";
-    return { text: you_run_in ? `You run in ${you_run_in}.\n${text}` : text, json: { you_run_in, agents: list } };
+      .map(({ s, project }) => ({ session: s.session, name: s.label ?? hostAgentName(s.host), host: s.host, project: project.name, cloud: pairedCloud(s), busy: s.busy, runs_in: inWords(s.session, s.host) }))
+      .filter((a) => (!ask.project || a.project === ask.project) && holdsWords(ask.text, a.name, a.host, a.runs_in));
+    const rowText = (a: (typeof list)[number]) => [a.session, a.name, a.host, a.project, a.cloud ? "cloud" : a.runs_in && `in ${a.runs_in}`, a.busy && "busy"].filter(Boolean).join(" · ");
+    const none = ask.project || ask.text ? "No running agent you can write to matches." : "No running agent you can write to. Start one: plannotator inbox coordinator start.";
+    // One that is free can start at once, so those come first.
+    const page = coordinatorPage(list.map((a) => ({ id: a.session, text: rowText(a), rank: a.busy ? 1 : 0 })), {
+      command: "agents",
+      filter: { project: ask.project, text: ask.text },
+      after: ask.after,
+      counts: () => `${list.length.toLocaleString("en-US")} running agents you can write to, ${list.filter((a) => a.busy).length.toLocaleString("en-US")} busy. By project: ${tallyWords(list.map((a) => a.project))}. Free ones come first.`,
+    });
+    const text = list.length || ask.after !== undefined ? coordinatorPageLines(page, ask.after, "agents").join("\n") : none;
+    return { text: you_run_in && ask.after === undefined ? `You run in ${you_run_in}.\n${text}` : text, json: { you_run_in, agents: list } };
   };
 
   /** A new thread to an agent already running: New message's Send with that session in To, marked as the coordinator's. */
@@ -610,7 +621,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
 
   return async (ask: CoordinatorRunAsk, c: InboxCoordinator, session: string): Promise<{ text: string; json: Record<string, unknown> }> => {
     if (ask.verb === "start") return start(ask, c, session);
-    if (ask.verb === "agents") return agents(c);
+    if (ask.verb === "agents") return agents(ask, c);
     if (ask.verb === "send") return send(ask, c, session);
     if (ask.verb === "projects") {
       const here = projects(c);

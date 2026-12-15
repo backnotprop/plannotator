@@ -4,7 +4,7 @@
  * read, an edit, a command that fails, more thinking), and the Inbox shows them as Pi sends them. Nothing in the Inbox
  * is mocked: the steps go through the Pi launcher, the server's steps, the event stream and the window's store.
  *
- *  1. Working: one plain action, elapsed time and count. Pressing the line opens every
+ *  1. Working: one plain action and elapsed time. Pressing the line opens every
  *     step in a popover on the line, the failed command marked.
  *  2. Finished: Pi answers; under its answer, "Pi worked for … · 6 steps", which opens the same list in place.
  *
@@ -150,7 +150,7 @@ test('working and finished: Pi’s live action and history, on a desktop and a p
   // The gate holds the fourth action. No command or detail leaks into the headline.
   await expect(latest).toHaveText('Running the tests', { timeout: 30_000 });
   await expect(run).not.toContainText('bun test');
-  await expect(run.locator('.ib-work-meta')).toHaveText(/^\d+ (s|min) · 4 actions$/);
+  await expect(run.locator('.ib-work-meta')).toHaveText(/^\d+ (s|min)$/);
   await expectWorkStop(desk.locator('section.ib-pane:has([data-work-strip])'));
   await expect(latest).toHaveCSS('opacity', '1');
   await expect(latest).toBeInViewport({ ratio: 1 });
@@ -158,7 +158,7 @@ test('working and finished: Pi’s live action and history, on a desktop and a p
   await shot(desk, 'desktop-1-working');
   fake.configure({ steps: STEPS, hold: true, open: ['more'], answer: 'Ticks now merge by project id' });
   await expect(latest).toHaveText('Thinking', { timeout: 15_000 });
-  await expect(run.locator('.ib-work-meta')).toContainText(' · 6 actions');
+  await expect(run.locator('.ib-work-meta')).toHaveText(/^\d+ (s|min)$/);
   await expect(run).not.toContainText('Two windows');
   await expect(latest).toHaveCSS('opacity', '1');
   expect(await run.locator('[data-run-stop]').boundingBox()).toEqual(stopAt);

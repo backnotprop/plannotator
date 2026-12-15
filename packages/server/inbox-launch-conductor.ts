@@ -583,7 +583,7 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
   const withMissed = (text: string, missed: readonly string[]) => (missed.length ? `${text}\n\n(They also sent ${missed.join(", ")}, which could not be passed on to you. Say so if you need it.)` : text);
   const say = (launchId: string, session: string, kept: Kept, body: string, key: string) => {
     const root = threads?.rootOf(launchId);
-    if (threads && root) writeLaunchNote(threads, root, { author: { host: INBOX_CONDUCTOR_HOST, session, name: agentName(kept) }, body, key }, ctx.log);
+    if (threads && root) writeLaunchNote(threads, root, { author: { host: INBOX_CONDUCTOR_HOST, session, name: agentName(kept) }, body, key, machine: true }, ctx.log);
   };
 
   const host: LaunchHost & { readonly agent: typeof INBOX_CONDUCTOR_HOST } = {
