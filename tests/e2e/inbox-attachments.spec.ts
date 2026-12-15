@@ -1012,12 +1012,18 @@ test('Send carries the picks and then the annotations as feedback; read_thread r
   await pop.getByRole('button', { name: 'Cancel' }).click();
   // The file name opens the file at that place.
   await pop.locator('[data-annotation-row]').nth(2).getByRole('button', { name: /admin-view\.html/ }).click();
-  await expect(page.locator(`[data-attachment-pane="${world.attachments.html}"]`)).toBeVisible();
+  const pane = page.locator(`[data-attachment-pane="${world.attachments.html}"]`);
+  await expect(pane).toBeVisible();
   expect(page.url()).toContain('at=');
-  // Full screen: Write the reply is in the comments drawer's foot (the drawer never opens by itself).
-  await page.locator(`[data-attachment-pane="${world.attachments.html}"] [data-full-view-comments]`).click();
-  await page.locator(`[data-attachment-pane="${world.attachments.html}"]`).getByRole('button', { name: 'Write the reply' }).click();
-  await expect(page.locator(`[data-attachment-pane="${world.attachments.html}"]`)).not.toHaveClass(/ib-full/);
+  // Following a comment opens its drawer. Pressing Comments here would close it.
+  await expect(pane.locator('[data-full-view-comments]')).toHaveAttribute('aria-expanded', 'true');
+  const drawer = pane.locator('[data-comments-drawer="open"]');
+  await expect(drawer.locator('[data-annotation-id]').filter({ hasText: 'Retry all should ask first' })).toBeInViewport();
+  const write = drawer.getByRole('button', { name: 'Write the reply' });
+  await expect(write).toBeInViewport();
+  await shot('2.7b-reply-from-linked-comment');
+  await write.click();
+  await expect(pane).not.toHaveClass(/ib-full/);
 
   await page.getByRole('textbox', { name: 'Reply to Claude Code' }).fill('Two notes on the files below.');
   await page.locator('.ib-pfoot').getByRole('button', { name: 'Send' }).click();
