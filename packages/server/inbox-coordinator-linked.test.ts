@@ -3,7 +3,7 @@
  * ways, as inbox-remote-launch.test.ts builds them: each in its own scratch home, finding only its own fake `claude`.
  * Every proof runs both ways. The coordinator's commands are posted to its own Inbox as its agent's shell posts them.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, onTestFinished, test } from "bun:test";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { installFakeClaude, type FakeClaude } from "../../tests/helpers/fake-claude";
@@ -452,6 +452,9 @@ describe("a coordinator's agents on a linked computer", () => {
       const all = async (m: Machine, id: string) => ((await getJson(m, `/api/inbox/threads/${id}`)).thread.messages as Json[]).flatMap((x) => (x.questions ?? []).map((q: Json) => ({ ...q, id: `${x.id}/${q.key}`, message: x.id }))) as Json[];
       await mcp(there, { body: ":::question\nUp or even?\n\n- [ ] Up\n- [ ] Even\n:::", reply_to: thread, project_path: there.project.root, agent_session: session, agent_host: "claude-code" });
       expect((await command(here, { verb: "stop", thread })).status).toBe(200);
+      // An answer starts its stopped agent again: that start waits, so the agent has read nothing when Take back is pressed.
+      there.fake.configure({ startDelayMs: 120_000 });
+      onTestFinished(() => there.fake.configure({ startDelayMs: 0 }));
       const question = (await all(there, thread))[0]!.id as string;
       await waitFor("its question, read here", async () => ((await command(here, { verb: "show", thread })).json.questions as Json[]).some((q) => q.id === question));
       await mcp(here, { body: `:::question\nWhich way, ${there.name}?\n\nFor: ${question}\n\n- [ ] Up\n- [ ] Even\n:::`, reply_to: chat, agent_session: here.session, agent_host: "claude-code" });
