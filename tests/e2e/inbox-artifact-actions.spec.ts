@@ -181,7 +181,7 @@ const PICTURE_PAGE = [
 
 // A page whose Send button is decorated while it is held (a ripple, a class, a style, an icon) and re-rendered with
 // the same answers and words at the press: still the button the person pressed.
-// The ripple takes no presses, as a real one: WebKit sends no click at all when the element pressed is gone by the release.
+// The ripple takes no presses, as a real one.
 const DECOR_PAGE = [
   '<style>#send{position:relative;overflow:hidden;padding:8px 16px} #send.down{transform:scale(.97)} .ripple{position:absolute;inset:0;background:#0001;pointer-events:none}</style>',
   '<p id="out">script tried: -</p>',
@@ -193,7 +193,8 @@ const DECOR_PAGE = [
   "  send.classList.add('down'); send.style.boxShadow = '0 0 0 3px #2f6fed55';",
   "  send.insertAdjacentHTML('afterbegin', '<svg width=\"10\" height=\"10\" aria-hidden=\"true\"><circle cx=\"5\" cy=\"5\" r=\"4\"/></svg>');",
   "  send.setAttribute('data-pn-answers', send.getAttribute('data-pn-answers'));",
-  "  document.getElementById('words').textContent = 'Wait for the batch';",
+  // The words change in place, as a framework does: WebKit sends no click when the pressed text node is replaced.
+  "  document.getElementById('words').firstChild.nodeValue = 'Wait for the batch';",
   "});",
   "send.addEventListener('pointerup', function () { var r = send.querySelector('.ripple'); if (r) r.remove(); send.classList.remove('down'); });",
   ACKS,
