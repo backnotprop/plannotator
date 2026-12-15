@@ -79,6 +79,19 @@ describe("who is listed, and how", () => {
     expect(facts()["ses-set"]).toEqual([undefined, undefined]);
   });
 
+  test("a live Pi session carries what its model runs on from its latest poll, and a linked machine's is checked the same", async () => {
+    const { live } = liveSessions();
+    const runs_on = { provider: "openai-codex", name: "ChatGPT\u0007 Codex", signed_in: true };
+    await poll(live, "ses-pi", { runs_on: { ...runs_on, key: "kept out" } });
+    await poll(live, "ses-odd", { runs_on: { provider: "<b>x</b>", name: "X" } });
+    await poll(live, "ses-old");
+    const group = inboxAgentsGroup(evidence({ sessions: live.agentSessions(0) }));
+    const of = (id: string) => group.agents.find((agent) => agent.id === id)!.runs_on;
+    expect([of("ses-pi"), of("ses-odd"), of("ses-old")]).toEqual([{ provider: "openai-codex", name: "ChatGPT  Codex", signed_in: true }, undefined, undefined]);
+    const far = inboxPeerAgentsGroup([{ ...group, agents: group.agents.map((agent) => (agent.id === "ses-odd" ? { ...agent, runs_on: { provider: 7 } } : agent)) }], "ibx_far")!;
+    expect(far.agents.map((agent) => [agent.id, agent.runs_on?.provider])).toEqual(group.agents.map((agent) => [agent.id, agent.runs_on?.provider]));
+  });
+
   test("a live session carries its context window's fill from its latest poll; a bad figure, an older connection or an ended session carries none", async () => {
     const { live, clock } = liveSessions();
     await poll(live, "ses-full", { context: 63 });

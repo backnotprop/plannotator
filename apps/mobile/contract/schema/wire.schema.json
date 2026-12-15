@@ -2077,6 +2077,9 @@
         "context": {
           "type": "number"
         },
+        "runs_on": {
+          "$ref": "#/$defs/InboxRunsOn"
+        },
         "place": {
           "$ref": "#/$defs/InboxAgentPlace"
         },
@@ -8353,6 +8356,27 @@
       },
       "required": [
         "in"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxRunsOn": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "signed_in": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "provider",
+        "name",
+        "signed_in"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
