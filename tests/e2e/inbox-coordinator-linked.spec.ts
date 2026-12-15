@@ -359,7 +359,7 @@ test("3. From Studio's window, Laptop's chat replies through the threads' box, a
   await more.click();
   await page.getByRole('menuitem', { name: 'Change Tot' }).click();
   const picker = page.locator(`[data-tot-picker="${coordinator}"]`);
-  await expect(picker.getByRole('radio')).toHaveCount(38);
+  await expect(picker.getByRole('radio')).toHaveCount(35);
   await expect(picker.getByRole('radio', { checked: true })).toHaveAttribute('data-tot', 'claude-code');
   await picker.locator('[data-tot="codex"]').click();
   await expect(picker).toHaveCount(0);

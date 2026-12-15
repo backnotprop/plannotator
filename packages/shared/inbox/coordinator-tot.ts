@@ -36,11 +36,8 @@ export const AGENT_TOTS = [
   "claude-app",
   "orca",
   "devin",
-  "goose",
   "amp",
   "kiro",
-  "jetbrains",
-  "other-mcp",
 ] as const;
 
 export const COORDINATOR_TOTS = [...AGENT_TOTS, ...ORIGINAL_TOTS] as const;
@@ -67,7 +64,6 @@ const byHost = new Map<string, (typeof AGENT_TOTS)[number]>([
   ["windsurf", "devin"],
   ["cloud-devin", "devin"],
   ["kiro-cli", "kiro"],
-  ["other", "other-mcp"],
 ]);
 
 /** Follow the current agent. For a host without art, keep the original chat-id choice across renames and switches. */

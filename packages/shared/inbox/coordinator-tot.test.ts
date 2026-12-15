@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { automaticTot } from "./coordinator-tot";
+import { automaticTot, isCoordinatorTot } from "./coordinator-tot";
 
 test("a host without a Tot keeps its chat's original choice even when its name is a non-agent Tot key", () => {
   expect(automaticTot("msg_chat_A9", null)).toBe("release-captain");
@@ -16,5 +16,11 @@ test("the Inbox's host names choose the matching Tot, including cloud sessions",
   expect(automaticTot("msg_a", "qwen")).toBe("qwen-code");
   expect(automaticTot("msg_a", "claude")).toBe("claude-code");
   expect(automaticTot("msg_a", "claude-app")).toBe("claude-app");
-  expect(automaticTot("msg_a", "other")).toBe("other-mcp");
+});
+
+test("clients with only the generic code symbol use an original and cannot be picked", () => {
+  for (const key of ["goose", "jetbrains", "other-mcp", "other"]) {
+    expect(isCoordinatorTot(key)).toBe(false);
+    expect(automaticTot("msg_chat_A9", key)).toBe("release-captain");
+  }
 });

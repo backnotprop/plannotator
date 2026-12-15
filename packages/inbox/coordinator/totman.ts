@@ -20,11 +20,8 @@ import zed from '../assets/totman/zed.svg';
 import claudeApp from '../assets/totman/claude-app.svg';
 import orca from '../assets/totman/orca.svg';
 import devin from '../assets/totman/devin.svg';
-import goose from '../assets/totman/goose.svg';
 import amp from '../assets/totman/amp.svg';
 import kiro from '../assets/totman/kiro.svg';
-import jetbrains from '../assets/totman/jetbrains.svg';
-import otherMcp from '../assets/totman/other-mcp.svg';
 import classicTotman from '../assets/totman/classic-totman.svg';
 import releaseCaptain from '../assets/totman/release-captain.svg';
 import mailCarrier from '../assets/totman/mail-carrier.svg';
@@ -61,11 +58,8 @@ export const TOT_ART: Record<CoordinatorTot, string> = {
   'claude-app': claudeApp,
   orca,
   devin,
-  goose,
   amp,
   kiro,
-  jetbrains,
-  'other-mcp': otherMcp,
   'classic-totman': classicTotman,
   'release-captain': releaseCaptain,
   'mail-carrier': mailCarrier,
@@ -103,11 +97,8 @@ export const TOT_NAMES: Record<CoordinatorTot, string> = {
   'claude-app': 'Claude app',
   orca: 'Orca',
   devin: 'Devin',
-  goose: 'Goose',
   amp: 'Amp',
   kiro: 'Kiro',
-  jetbrains: 'JetBrains',
-  'other-mcp': 'Other MCP',
   'classic-totman': 'Classic Tot',
   'release-captain': 'Release captain',
   'mail-carrier': 'Mail carrier',

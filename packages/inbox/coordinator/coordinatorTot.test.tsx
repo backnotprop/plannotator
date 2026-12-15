@@ -182,7 +182,7 @@ test.skipIf(!hasDom)('Change Tot pressed with a key in a narrow window: the keys
   const choice = (key: string) => radios().find((el) => el.dataset.tot === key)!;
   expectFocusOn(choice('classic-totman'));
   await key(document.activeElement!, 'ArrowUp');
-  expectFocusOn(choice('jetbrains'));
+  expectFocusOn(choice('claude-app'));
   await key(document.activeElement!, 'ArrowDown');
   expectFocusOn(choice('classic-totman'));
   await key(document.activeElement!, 'ArrowRight');
@@ -195,7 +195,7 @@ test.skipIf(!hasDom)('Change Tot pressed with a key in a narrow window: the keys
   await act(async () => void item().dispatchEvent(new PointerEvent('click', { bubbles: true, cancelable: true, detail: 1, pointerType: 'touch' })));
   await until(() => radios().length);
   await settle();
-  expect(radios()).toHaveLength(38);
+  expect(radios()).toHaveLength(35);
   expect(radios().includes(document.activeElement as HTMLButtonElement)).toBe(false);
 });
 
@@ -253,7 +253,7 @@ test.skipIf(!hasDom)("leaving a chat while its picker is open does not consume t
   const host = await render(<CoordinatorTitle coordinator={record()} thread={thread} />);
   await act(async () => totPick.openTotPicker(CHAT, 'head', null, false));
   await until(() => radios().length);
-  expect(radios()).toHaveLength(38);
+  expect(radios()).toHaveLength(35);
   let opened = false;
   await act(async () => root!.render(
     <QueryClientProvider client={client}>
@@ -343,7 +343,7 @@ test.skipIf(!hasDom)('a tap on the header closes the picker a hold on it opened;
   await act(() => new Promise((resolve) => setTimeout(resolve, HOLD_MS + 50)));
   await until(() => radios().length);
   for (const type of ['pointerup', 'click']) await touch(type);
-  expect(radios()).toHaveLength(38);
+  expect(radios()).toHaveLength(35);
   for (const type of ['pointerdown', 'pointerup', 'click']) await touch(type);
   expect(radios()).toHaveLength(0);
 });
