@@ -3,11 +3,12 @@
  * sheet, and the thread's ⋯. The write goes to the thread's own machine (`threadUrl`), as Archive's does. Mark done
  * closes the open thread as Archive does; once the list read after the write lands, the row moves into Done (or back to
  * its group) at once.
- * The toast is Archive's, with its Undo: the mark as it was, and what Mark done read moved back.
+ * The toast is Archive's, with its Undo: the mark as it was, and what Mark done read moved back. A machine that is away
+ * holds the write (the toast says it applies when that machine is back; the row moves then); an older one is told to update.
  */
 import type { InboxDoneMark, InboxListRow } from '@plannotator/core/inbox-types';
 import { post } from './api';
-import { threadUrl } from './inboxUrl';
+import { hasMachineMark, linkedMachineFacts, machineOf, threadUrl } from './inboxUrl';
 import type { InboxToastModel } from './components/Toast';
 
 interface DoneHost {
@@ -34,6 +35,13 @@ export function doneWrites(host: DoneHost): { markDone: MarkDone } {
   const markDone: MarkDone = async (row, done) => {
     const threadId = row.thread_id;
     const open = host.routeRef.current.thread;
+    // A linked machine whose list was read and has no `done-marks` runs an older Plannotator: say so, write nothing.
+    const machine = machineOf(threadId);
+    const facts = machine ? linkedMachineFacts(machine) : null;
+    if (facts?.listed && !hasMachineMark(machine, 'done-marks')) {
+      host.showToast({ icon: 'warn', lead: `Update Plannotator on ${facts.name} to mark its threads done. Nothing changed.`, wrap: true });
+      return false;
+    }
     let answer: DoneAnswer;
     try {
       answer = await post<DoneAnswer>(threadUrl(threadId, '/done'), { done });
