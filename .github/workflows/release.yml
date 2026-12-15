@@ -82,9 +82,9 @@ jobs:
   # A test-only fix (the owner, asked on 2026-12-14 "When a full run fails in
   # one lane and the fix touches only test files, may I re-run just that lane
   # and release?", answered "Yes"): when a full heavy run on an earlier commit
-  # failed only in jobs of one suite and every change since is a test file, a
-  # partial run on the tag (`-f lanes="<the failed jobs>"`) that re-runs that
-  # suite green passes the gate too (scripts/release-gate-rerun.ts).
+  # failed in one lane only (one job) and every change since is a test file, a
+  # partial run on the tag (`-f lanes="<the failed job>"`) that re-runs that
+  # lane's suite green passes the gate too (scripts/release-gate-rerun.ts).
   heavy-gate:
     if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs['dry-run'] == 'false'))
     runs-on: ubuntu-24.04

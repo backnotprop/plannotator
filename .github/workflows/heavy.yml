@@ -24,9 +24,9 @@ name: Heavy
 #    test reuse.
 #  - A release (release.yml, heavy-gate) refuses to attest, release or publish
 #    unless a heavy run passed on the tagged commit: on main, or dispatched on
-#    the tag itself. Or, when a full run on an earlier commit failed only in
-#    jobs of one suite and every change since is a test file, a partial run
-#    on the tagged commit re-ran that suite green (the owner, asked on
+#    the tag itself. Or, when a full run on an earlier commit failed in one
+#    lane only (one job) and every change since is a test file, a partial run
+#    on the tagged commit re-ran that lane's suite green (the owner, asked on
 #    2026-12-14 "When a full run fails in one lane and the fix touches only
 #    test files, may I re-run just that lane and release?", answered "Yes";
 #    scripts/release-gate-rerun.ts).
