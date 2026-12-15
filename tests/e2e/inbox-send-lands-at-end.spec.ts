@@ -480,6 +480,9 @@ for (const { what, of, at } of CASES) {
       await expect(pane.locator('article[data-sending]')).toBeVisible();
       await expect(pane.locator('.ib-rsend-w')).toBeVisible();
       await expect(pane.locator('.ib-pbody .ib-run[data-run="working"]').last()).toBeVisible({ timeout: 30_000 });
+      // The agent can already be working when Send is pressed. Keep sampling through the actual
+      // acknowledgement, then observe the same post-send interval for any late movement.
+      await expect(pane.locator('article[data-sending]')).toHaveCount(0, { timeout: 30_000 });
       await page.waitForTimeout(900);
       const changes = await watch.evaluate(stop => stop());
       expect(changes[0]?.pending).toBe(true);
