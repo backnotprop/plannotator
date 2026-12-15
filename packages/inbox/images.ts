@@ -156,6 +156,8 @@ export const inboxImageSrcResolver: ImageSrcResolver = (path, base) => {
  */
 export const MESSAGE_IMAGE_WIDTH = 1600;
 export const GALLERY_IMAGE_WIDTH = 800;
+/** One more than four times as wide as tall is drawn the message's whole width, on a sharp screen too. */
+export const WIDE_GALLERY_IMAGE_WIDTH = 1600;
 export const TILE_IMAGE_WIDTH = 128;
 
 /**
