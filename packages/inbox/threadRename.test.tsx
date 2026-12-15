@@ -63,7 +63,7 @@ async function settle() {
   }
 }
 
-async function render(thread: InboxThread = THREAD) {
+async function render(thread: InboxThread = THREAD, coordinatorChat = false) {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     if (init?.method === 'POST') posted.push({ path, body: JSON.parse(String(init.body ?? '{}')) as Record<string, unknown> });
@@ -76,7 +76,7 @@ async function render(thread: InboxThread = THREAD) {
   document.body.appendChild(host);
   root = createRoot(host);
   act(() => {
-    root!.render(<ThreadPane thread={thread} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} />);
+    root!.render(<ThreadPane coordinatorChat={coordinatorChat} thread={thread} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} />);
   });
   await settle();
 }
@@ -182,3 +182,48 @@ test.skipIf(!hasDom)('an unnamed thread: the field holds its heading', async () 
   expect(input.value).toBe('Bob Tully wants the rollback notes checked before the drill');
   await key(input, 'Escape');
 });
+
+async function inCoordinatorChat(check: () => Promise<void>) {
+  const { setCoordinatorsForTest, resetCoordinatorsForTest } = await import('./coordinator/coordinatorStore');
+  try {
+    setCoordinatorsForTest(true, [{ id: 'coo_01KBZ0000000000000000000AB', thread_id: ROOT, name: 'Ops desk', managed: [], created_at: THREAD.messages[0]!.created_at }]);
+    await render(THREAD, true);
+    await check();
+  } finally {
+    act(() => root?.unmount());
+    root = null;
+    resetCoordinatorsForTest();
+  }
+}
+
+test.skipIf(!hasDom)('Rename coordinator starts with the displayed coordinator name when the chat has a different title', () =>
+  inCoordinatorChat(async () => {
+    await press(head().querySelector('[data-thread-more]')!);
+    await press(menu()!.querySelector('[data-thread-rename-item]')!);
+    const input = field()!;
+    const initial = input.value;
+    await key(input, 'Escape');
+    expect(initial).toBe('Ops desk');
+  }));
+
+test.skipIf(!hasDom)('the reply field names the coordinator for screen readers too', () =>
+  inCoordinatorChat(async () => {
+    await press(host!.querySelector('[data-reply-button]')!);
+    const box = host!.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')!;
+    expect(box.placeholder).toBe('Message Ops desk');
+    expect(box.getAttribute('aria-label')).toContain('Ops desk');
+  }));
+
+test.skipIf(!hasDom)("Rename coordinator can take its chat's own title: that is a new name for it, so it is sent", () =>
+  inCoordinatorChat(async () => {
+    await press(head().querySelector('[data-thread-more]')!);
+    await press(menu()!.querySelector('[data-thread-rename-item]')!);
+    const input = field()!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, THREAD.thread_name!);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await key(input, 'Enter');
+    await settle();
+    expect(posted.filter((p) => p.path.endsWith('/name')).map((p) => p.body.name)).toEqual([THREAD.thread_name]);
+  }));

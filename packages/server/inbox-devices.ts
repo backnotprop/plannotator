@@ -357,6 +357,9 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // `to`: Send to another session (7.41), a person message no session took yet. `ack`: 👍 Looks good and its Undo (7.56).
   // `reask`: Re-ask, the agent asks its open questions again in one message (7.61).
   { method: "POST", route: /^messages\/([^/]+)\/(picks|reply|resolve|to|ack|send-now|take-back|reask|reopen)$/, window: (m) => `/api/inbox/messages/${m[1]}/${m[2]}` },
+  // "Don't ask again" on this Inbox's threads' cards, from a paired phone or a linked machine's window (mark `rules`):
+  // the person's rules are one list on both (inbox-rules-shared.ts).
+  { method: "POST", route: /^messages\/([^/]+)\/questions\/([^/]+)\/dont-ask$/, window: (m) => `/api/inbox/messages/${m[1]}/questions/${m[2]}/dont-ask` },
   // A hand-off's Undo inside its window (approval "inbox-tag-handoff", contract 7.64): the reply goes as an Ask.
   { method: "POST", route: /^messages\/([^/]+)\/handoff\/undo$/, window: (m) => `/api/inbox/messages/${m[1]}/handoff/undo` },
   // A thread's Rename… (mark `thread-name`): a linked machine's window and a phone rename this Inbox's threads here.
@@ -394,7 +397,7 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // ones, and that window's presses on one (a write only with its window's mark). The plain 404 while the switch is off
   // here. Phones have no coordinators.
   { method: "GET", route: /^coordinators$/, window: () => "/api/inbox/coordinators", machineOnly: true },
-  { method: "POST", route: /^coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/(end|instructions|settings|clear|restart|switch)$/, window: (m) => `/api/inbox/coordinators/${m[1]}/${m[2]}`, machineOnly: true },
+  { method: "POST", route: /^coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/(end|instructions|settings|tot|clear|restart|switch)$/, window: (m) => `/api/inbox/coordinators/${m[1]}/${m[2]}`, machineOnly: true },
   { method: "GET", route: /^attachments\/([^/]+)\/view$/, window: (m) => `/api/inbox/attachments/${m[1]}/view` },
   // An image's bytes, a video's or a recording's (by Range) and any kind's download (by Range
   // too): the window's own routes, so the phone gets the same dotenv refusal,

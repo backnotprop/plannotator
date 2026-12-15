@@ -14,16 +14,35 @@ export { inboxDontAskAnswered, inboxDontAskDraft, inboxRuleLine } from "@plannot
 export const INBOX_ADD_RULE_TOOL = "add_rule";
 
 /** The `add_rule` MCP tool's description (no line in the agent tool's own description: INBOX_AGENT_ACTIONS_NO_LINE). */
-export const INBOX_ADD_RULE_DESCRIPTION = "Only when the person's reply asks for it: save one short rule to their rules for every agent.";
+export const INBOX_ADD_RULE_DESCRIPTION =
+  "Save one short rule to the person's rules for every agent: what they told you they want from now on, or how they keep deciding the same kind of question. When it came from a pattern you noticed, tell them once that you saved it; they can remove it in Settings.";
 
 /** The `rule` field's description. */
 export const INBOX_ADD_RULE_FIELD = "One line, in your words.";
 
-/** What `add_rule` answers when no request of the person's waits for this session on that reply. */
+/** The `reply_to` field's description. */
+export const INBOX_ADD_RULE_REPLY_TO_FIELD = "The id of the person's message it came from (their words or their answers), when it came from the Inbox.";
+
+/** The `replaces` field's description. */
+export const INBOX_ADD_RULE_REPLACES_FIELD = "A rule of theirs, exactly as written, that this one changes. With an empty rule, it is removed.";
+
+/**
+ * What `add_rule` answers a cloud agent when no request of the person's waits for it on that reply: a cloud agent
+ * saves a rule only when the person's "Don't ask again" asked it to.
+ */
 export const INBOX_ADD_RULE_REFUSED = "add_rule: nothing to save. Save a rule only when the person's reply asks for one, once.";
 
-/** The longest rule line, in characters. */
-export const INBOX_DONT_ASK_RULE_MAX = 500;
+/** `replaces` names no line of their rules. */
+export const INBOX_ADD_RULE_NO_SUCH_RULE = "add_rule: no rule reads exactly that. Copy it from their rules as you were given them.";
+
+/** A call with no session (a bare CLI call). */
+export const INBOX_ADD_RULE_NO_SESSION = "add_rule: run it from your session (agent_session).";
+
+/** The line is in their rules already. */
+export const INBOX_ADD_RULE_ALREADY = "add_rule: they already have that rule.";
+
+/** The "rules changed" paragraph's lines, in the connection contract (a wake's words never pass for them there). */
+export { INBOX_RULES_CHANGED_LINE, INBOX_RULES_CLEARED_LINE } from "./connection";
 
 /** What the agent reads for one ticked question: ask for a rule, or the rule the person wrote. */
 export function inboxDontAskLine(prompt: string, dontAsk: InboxDontAsk, replyId: string): string {

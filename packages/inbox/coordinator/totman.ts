@@ -1,3 +1,4 @@
+import type { CoordinatorTot } from '../../shared/inbox/coordinator-tot';
 import classicTotman from '../assets/totman/classic-totman.svg';
 import releaseCaptain from '../assets/totman/release-captain.svg';
 import mailCarrier from '../assets/totman/mail-carrier.svg';
@@ -11,11 +12,34 @@ import nightOwl from '../assets/totman/night-owl.svg';
 import rocketPilot from '../assets/totman/rocket-pilot.svg';
 import photographer from '../assets/totman/photographer.svg';
 
-const crew = [classicTotman, releaseCaptain, mailCarrier, prReviewer, securityGuard, librarian, buildEngineer, detective, artist, nightOwl, rocketPilot, photographer];
+/** Each crew member's picture (the crew's order and keys: packages/shared/inbox/coordinator-tot.ts). */
+export const TOT_ART: Record<CoordinatorTot, string> = {
+  'classic-totman': classicTotman,
+  'release-captain': releaseCaptain,
+  'mail-carrier': mailCarrier,
+  'pr-reviewer': prReviewer,
+  'security-guard': securityGuard,
+  librarian,
+  'build-engineer': buildEngineer,
+  detective,
+  artist,
+  'night-owl': nightOwl,
+  'rocket-pilot': rocketPilot,
+  photographer,
+};
 
-/** The chat outlives renames, agent handoffs and changes in the sidebar's order. */
-export function totmanForChat(chat: string): string {
-  let hash = 0;
-  for (let i = 0; i < chat.length; i++) hash = (Math.imul(hash, 31) + chat.charCodeAt(i)) >>> 0;
-  return crew[hash % crew.length]!;
-}
+/** What a screen reader says for each: the picker's choices. */
+export const TOT_NAMES: Record<CoordinatorTot, string> = {
+  'classic-totman': 'Classic Tot',
+  'release-captain': 'Release captain',
+  'mail-carrier': 'Mail carrier',
+  'pr-reviewer': 'PR reviewer',
+  'security-guard': 'Security guard',
+  librarian: 'Librarian',
+  'build-engineer': 'Build engineer',
+  detective: 'Detective',
+  artist: 'Artist',
+  'night-owl': 'Night owl',
+  'rocket-pilot': 'Rocket pilot',
+  photographer: 'Photographer',
+};

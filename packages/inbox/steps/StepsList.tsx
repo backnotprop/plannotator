@@ -4,6 +4,7 @@
  * popover, the phone's sheet and the Board's opened card. Read only: nothing here changes a step.
  */
 
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { useRef } from 'react';
 import type { InboxStepsWire } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
@@ -97,15 +98,15 @@ export function StepsHead({
           as of {asOf}
         </span>
       )}
+      {fold && <FoldChev open={fold.open} />}
       <span className="ib-st-grow" />
     </>
   );
   return (
     <div className="ib-st-head" data-steps-head="">
       {fold ? (
-        <button type="button" className="ib-st-fold" aria-expanded={fold.open} data-steps-fold="" onClick={fold.onToggle}>
+        <button type="button" className="ib-st-fold" aria-expanded={fold.open} data-fold-row="" data-steps-fold="" onClick={fold.onToggle}>
           {words}
-          <Icon name="chevD" size={14} className="ib-st-fold-arrow" />
         </button>
       ) : (
         words

@@ -96,6 +96,9 @@ const SCOPED: [key: string, name: string][] = [
 ];
 
 /** What one read says of a folder: its status, plan and usage. Lines that are not the two answers are skipped. */
+/** Where a Claude Code run starts: the home folder, or, where that folder is not there (a sandbox's agent home), the Inbox's own. */
+export const runFolder = (environment: AgentEnvironment): string | undefined => (existsSync(environment.homeDir) ? environment.homeDir : undefined);
+
 export function parseClaudeUsage(stdout: string): Pick<InboxAccount, "usageStatus" | "usageError" | "usage" | "plan"> {
   let account: Record<string, unknown> | null = null;
   let usage: Record<string, unknown> | null = null;
@@ -144,14 +147,15 @@ export interface ClaudeUsageOptions {
 type Reading = Pick<InboxAccount, "usageStatus" | "usageError" | "usage" | "plan">;
 
 export function createClaudeUsage({ environment, dataDir, timeoutMs = INBOX_ACCOUNTS_TIMEOUT_MS, hardLimitMs = INBOX_ACCOUNTS_HARD_LIMIT_MS, cacheMs = INBOX_ACCOUNTS_CACHE_MS }: ClaudeUsageOptions) {
-  const reads = new Map<string, { running: Promise<Reading> | null; startedAt: number; last: { at: number; reading: Reading } | null }>();
+  /** `good`: the newest reading that did not fail, for `last()`: a failed run later does not take its figures away. */
+  const reads = new Map<string, { running: Promise<Reading> | null; startedAt: number; last: { at: number; reading: Reading } | null; good: { at: number; reading: Reading } | null }>();
 
   const runOnce = async (claude: string, configDir: string | null): Promise<Reading> => {
     // Main: exactly the environment plain `claude` gets. An added account: its own folder, and none of the variables
     // that would outrank the folder's own login.
     const env = configDir ? { ...withoutLoginVariables(environment.env), CLAUDE_CONFIG_DIR: configDir } : environment.env;
     const run = await runUntilExit([claude, ...CLAUDE_USAGE_ARGS], env, hardLimitMs, {
-      cwd: environment.homeDir,
+      cwd: runFolder(environment),
       platform: environment.platform,
       which: environment.which,
       stdin: CLAUDE_USAGE_INPUT,
@@ -162,11 +166,11 @@ export function createClaudeUsage({ environment, dataDir, timeoutMs = INBOX_ACCO
   };
 
   /** The kept reading, the run going, or a new run, for one folder (`null`: Main). */
-  const readOne = (claude: string, key: string, configDir: string | null, fresh: boolean): { at: () => number; reading: Promise<Reading> } => {
+  const readOne = (claude: string, key: string, configDir: string | null, fresh: boolean, keepMs: number): { at: () => number; reading: Promise<Reading> } => {
     const now = Date.now();
-    const state = reads.get(key) ?? { running: null, startedAt: Number.NEGATIVE_INFINITY, last: null };
+    const state = reads.get(key) ?? { running: null, startedAt: Number.NEGATIVE_INFINITY, last: null, good: null };
     reads.set(key, state);
-    const recent = (at: number) => now >= at && now - at < cacheMs;
+    const recent = (at: number) => now >= at && now - at < keepMs;
     if (state.last && recent(state.last.at) && (!fresh || recent(state.startedAt))) {
       const kept = state.last;
       return { at: () => kept.at, reading: Promise.resolve(kept.reading) };
@@ -176,6 +180,7 @@ export function createClaudeUsage({ environment, dataDir, timeoutMs = INBOX_ACCO
       const run: Promise<Reading> = runOnce(claude, configDir)
         .then((reading) => {
           state.last = { at: Date.now(), reading };
+          if (reading.usageStatus !== null) state.good = state.last;
           return reading;
         })
         .finally(() => {
@@ -185,6 +190,20 @@ export function createClaudeUsage({ environment, dataDir, timeoutMs = INBOX_ACCO
     }
     return { at: () => state.last?.at ?? Date.now(), reading: state.running };
   };
+
+  const accountRow = (row: { key: string; name: string; added: boolean }, index: number, reading: Reading, at: number | null): InboxAccount => ({
+    number: index + 1,
+    alias: row.name,
+    ...(row.added ? { id: row.key } : {}),
+    email: null,
+    organizationName: null,
+    isOrganization: false,
+    // Main is what plain `claude` uses, so the agents started without an account run on it.
+    active: !row.added,
+    usageRetryAt: null,
+    usageAgeSeconds: at === null ? null : Math.max(0, Math.round((Date.now() - at) / 1000)),
+    ...reading,
+  });
 
   const late: Reading = { usageStatus: null, usageError: "timeout", usage: null, plan: null };
   /** Each caller waits its own limit; the run goes on and its answer is kept for the next read. */
@@ -197,28 +216,34 @@ export function createClaudeUsage({ environment, dataDir, timeoutMs = INBOX_ACCO
   };
 
   return {
-    async read({ fresh = false }: { fresh?: boolean } = {}): Promise<InboxAccountsRead> {
+    /** The kept readings as of now (each row says its age), a folder's last good one over a failed one since; starts nothing. Null: no folder read yet, or `claude` is gone. */
+    last(): { at: number; read: InboxAccountsRead } | null {
+      if (!environment.which("claude")) return null;
+      const rows = [{ key: MAIN_KEY, name: "Main", added: false }, ...readClaudeAccountFolders(dataDir).map((folder) => ({ key: folder.id, name: folder.name, added: true }))];
+      if (!rows.some((row) => reads.get(row.key)?.last)) return null;
+      const accounts = rows.map((row, index) => {
+        const state = reads.get(row.key);
+        const kept = state?.good ?? state?.last;
+        return accountRow(row, index, kept?.reading ?? { usageStatus: null, usageError: null, usage: null, plan: null }, kept?.at ?? null);
+      });
+      return { at: Date.now(), read: { state: "accounts", accounts } };
+    },
+    /** When the folder read longest ago was read, failed or not; null when one has not been. */
+    readAt(): number | null {
+      const ats = [MAIN_KEY, ...readClaudeAccountFolders(dataDir).map((folder) => folder.id)].map((key) => reads.get(key)?.last?.at ?? null);
+      return ats.some((at) => at === null) ? null : Math.min(...(ats as number[]));
+    },
+    /** `keepMs`: how old a folder's reading may be and still serve, so only the older ones run. */
+    async read({ fresh = false, keepMs = cacheMs }: { fresh?: boolean; keepMs?: number } = {}): Promise<InboxAccountsRead> {
       const claude = environment.which("claude");
-      if (!claude) return { state: "not_installed" };
+      if (!claude) return { state: "not_installed", tool: "claude" };
       const folders = readClaudeAccountFolders(dataDir);
       const rows = [{ key: MAIN_KEY, name: "Main", configDir: null as string | null }, ...folders.map((folder) => ({ key: folder.id, name: folder.name, configDir: claudeAccountDir(dataDir, folder.id) }))];
       const accounts = await Promise.all(
         rows.map(async (row, index): Promise<InboxAccount> => {
-          const one = readOne(claude, row.key, row.configDir, fresh);
+          const one = readOne(claude, row.key, row.configDir, fresh, keepMs);
           const reading = await waitAtMost(one.reading);
-          return {
-            number: index + 1,
-            alias: row.name,
-            ...(row.configDir ? { id: row.key } : {}),
-            email: null,
-            organizationName: null,
-            isOrganization: false,
-            // Main is what plain `claude` uses, so the agents started without an account run on it.
-            active: row.configDir === null,
-            usageRetryAt: null,
-            usageAgeSeconds: reading === late ? null : Math.max(0, Math.round((Date.now() - one.at()) / 1000)),
-            ...reading,
-          };
+          return accountRow({ key: row.key, name: row.name, added: row.configDir !== null }, index, reading, reading === late ? null : one.at());
         }),
       );
       return { state: "accounts", accounts };

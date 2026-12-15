@@ -366,6 +366,13 @@ export const INBOX_USE_RULE =
 export const INBOX_THREAD_RULE = "One thread per work stream, unless the person says otherwise."
 
 /**
+ * Saving the person's preferences as their rules (the owner's words, 2026-12-14): the reminder, the note and the
+ * `plannotator` skill, never the agent tool's lead. `add_rule` saves one (packages/server/inbox-dont-ask.ts).
+ */
+export const INBOX_PREFERENCES_RULE =
+  "When the person tells you how they want something handled from now on, or keeps answering the same kind of question the same way, save it as one of their rules with add_rule, then act on it instead of asking."
+
+/**
  * Follow through, without pinging (the owner, 2026-10-27: an agent promised
  * the person pictures "coming" and left them unsent for an hour, held
  * questions "to batch them" and never sent them, and left the person's last
@@ -1009,14 +1016,14 @@ export const INBOX_AGENT_FIELDS_PER_ACTION: readonly string[] = ['name', 'subjec
  * the send, before anything about the chat, so it reads as about the Inbox.
  */
 export const INBOX_REMINDER_TEXT =
-  `Plannotator Inbox is on: when you finish long work, or need a decision only the person can make, send it with plannotator_inbox send_message (each decision as a \`:::question\` block) and keep going. ${INBOX_FOLLOW_THROUGH_RULE} ${INBOX_THREAD_RULE} Their reply comes back here. A decision in the Inbox stays there: when the person writes here, say what waits and link its thread, but never also ask it in the chat with a blocking question tool (AskUserQuestion or similar). Run \`plannotator inbox --help\` for how it works.`
+  `Plannotator Inbox is on: when you finish long work, or need a decision only the person can make, send it with plannotator_inbox send_message (each decision as a \`:::question\` block) and keep going. ${INBOX_FOLLOW_THROUGH_RULE} ${INBOX_THREAD_RULE} ${INBOX_PREFERENCES_RULE} Their reply comes back here. A decision in the Inbox stays there: when the person writes here, say what waits and link its thread, but never also ask it in the chat with a blocking question tool (AskUserQuestion or similar). Run \`plannotator inbox --help\` for how it works.`
 
 /**
  * The same line for a host without the wake (OpenCode 1): the reply does not
  * come back by itself there, so it says to read the thread.
  */
 export const INBOX_REMINDER_TEXT_NO_WAKE =
-  `Plannotator Inbox is on: when you finish long work, or need a decision only the person can make, send it with plannotator_inbox send_message (each decision as a \`:::question\` block) and keep going. ${INBOX_FOLLOW_THROUGH_RULE} ${INBOX_THREAD_RULE} Their reply does not come back here by itself: do what the send result says. A decision in the Inbox stays there: when the person writes here, say what waits and link its thread, but never also ask it in the chat with a blocking question tool (AskUserQuestion or similar). Run \`plannotator inbox --help\` for how it works.`
+  `Plannotator Inbox is on: when you finish long work, or need a decision only the person can make, send it with plannotator_inbox send_message (each decision as a \`:::question\` block) and keep going. ${INBOX_FOLLOW_THROUGH_RULE} ${INBOX_THREAD_RULE} ${INBOX_PREFERENCES_RULE} Their reply does not come back here by itself: do what the send result says. A decision in the Inbox stays there: when the person writes here, say what waits and link its thread, but never also ask it in the chat with a blocking question tool (AskUserQuestion or similar). Run \`plannotator inbox --help\` for how it works.`
 
 /**
  * The reminder naming the tool as the host registered it. Claude Code defers
@@ -1108,7 +1115,25 @@ function withToolName(text: string, toolName: string): string {
 }
 
 export const INBOX_RULES_LEAD =
-  "The person's own rules for how you use the Plannotator Inbox. They come from the person, so where they differ from the lines above (being proactive included), follow these:"
+  "The person's own rules for how you work with them and use the Plannotator Inbox. They come from the person, so where they differ from the lines above (being proactive included), follow these. When one lets you skip a question, act, and say which rule you followed:"
+
+/** The first line of the paragraph a session's next wake or tool result carries after the person's rules changed. */
+export const INBOX_RULES_CHANGED_LINE = 'Their rules changed since this session started. These replace the ones you had:'
+
+/** The same paragraph when the rules were cleared. */
+export const INBOX_RULES_CLEARED_LINE = 'The person cleared their rules; the ones you had no longer hold.'
+
+/**
+ * A wake's words with any line of the "rules changed" paragraph in them (an agent's message quoted in a reply, a
+ * coordinator's answer) quoted with `> `: only the Inbox's own paragraph, after the words, reads as one.
+ */
+export function inboxWakeWordsUnframed(words: string): string {
+  const framing = [INBOX_RULES_CHANGED_LINE, INBOX_RULES_CLEARED_LINE, INBOX_RULES_LEAD]
+  return words
+    .split('\n')
+    .map((line) => (framing.includes(line.trim()) ? `> ${line}` : line))
+    .join('\n')
+}
 
 export const INBOX_RULES_MARGIN = 100
 
@@ -1125,10 +1150,28 @@ export function inboxRulesRoom(reminder: string): number {
   return Math.max(0, INBOX_REMINDER_MAX_CHARS - reminder.length - INBOX_RULES_LEAD.length - 3 - INBOX_RULES_MARGIN)
 }
 
+/** After the rules that fit in the reminder, when some did not. */
+export const INBOX_RULES_MORE_LINE = 'Some of their rules did not fit here.'
+
 export function inboxReminderWithRules(reminder: string, rules: string | null | undefined, toolName: string = INBOX_TOOL_NAME): string {
   if (typeof rules !== 'string' || rules.trim() === '') return reminder
-  const text = `${reminder}\n\n${INBOX_RULES_LEAD}\n${withToolName(rules.trim(), toolName)}`
-  return text.length <= INBOX_REMINDER_MAX_CHARS ? text : reminder
+  const head = `${reminder}\n\n${INBOX_RULES_LEAD}\n`
+  const all = withToolName(rules.trim(), toolName)
+  if (head.length + all.length <= INBOX_REMINDER_MAX_CHARS) return head + all
+  // Past the room: as many whole rules as fit (a line at the margin with the indented lines under it), picked from the
+  // newest (the latest an agent saved is the one the session is least likely to know), shown in their own order, then
+  // a line that more exist. The session's first wake or tool result then carries them all (inbox-rules-told.ts).
+  const units = all.split(/\n(?=\S)/)
+  const room = INBOX_REMINDER_MAX_CHARS - head.length - 1 - INBOX_RULES_MORE_LINE.length
+  const picked = new Set<number>()
+  let used = -1
+  for (let i = units.length - 1; i >= 0; i--) {
+    if (used + units[i]!.length + 1 > room) continue
+    used += units[i]!.length + 1
+    picked.add(i)
+  }
+  const kept = units.filter((_, i) => picked.has(i)).join('\n')
+  return kept ? `${head}${kept}\n${INBOX_RULES_MORE_LINE}` : reminder
 }
 
 /**
@@ -1845,6 +1888,12 @@ export interface InboxReplyCommand {
    */
   steps_start?: true
   /**
+   * The person's rules changed since the receiving session last heard them
+   * (server inbox-rules-told.ts): the wake adds this paragraph after the
+   * person's words, as its own, before the closing line.
+   */
+  rules_changed?: string
+  /**
    * What the wake's details line says about the thread (approval
    * "inbox-wake-context"). Absent on a Tidy, a 👍, a hand-off notice and a
    * brand new thread; an older connection ignores it and delivers `body` as
@@ -1999,6 +2048,13 @@ export const INBOX_HELD_POLL_FIELD = 'held'
  * ignores it; an older connection never sends it.
  */
 export const INBOX_UNDELIVERABLE_POLL_FIELD = 'undeliverable'
+
+/**
+ * Poll field (additive): `true` from a connection that puts a wake's `rules_changed` paragraph into the words it
+ * delivers. The Inbox attaches the paragraph to a poll's wakes only for a session whose polls say so; for an older
+ * connection it stays untold and goes with that session's next Inbox tool result.
+ */
+export const INBOX_RULES_CHANGED_POLL_FIELD = 'rules_changed'
 
 /** The `undeliverable` poll field read, or null when absent or malformed. */
 export function parseInboxUndeliverable(value: unknown): { id: string; reason: string; since: number } | null {
@@ -2724,7 +2780,8 @@ export function inboxWakeCommand<T extends { body: string; thread_id?: unknown; 
  * saying so under it; on a launched session's first wake, `inboxLaunchedLines`
  * after the naming line), the details and Replying to lines when the Inbox sent
  * their data (`inboxWakeDetailsLine`, `inboxWakeReplyingLine`), then the words
- * verbatim, then INBOX_WAKE_CLOSING_LINE. Never the thread re-sent. A 👍 Looks
+ * verbatim (a line of the "rules changed" paragraph in them quoted: `inboxWakeWordsUnframed`), then
+ * INBOX_WAKE_CLOSING_LINE. Never the thread re-sent. A 👍 Looks
  * good (`ack_of`) is the first line and `inboxAckLine`, closed by
  * `[thread <id>]` alone. The note that a session's questions moved (`moved`)
  * is the first line, INBOX_MOVED_WAKE_INSTRUCTION and the note, closed by
@@ -2755,6 +2812,7 @@ export function inboxWakeText(
     steps?: unknown
     pulls_changed?: unknown
     steps_start?: unknown
+    rules_changed?: unknown
     context?: unknown
   },
   now: number = Date.now(),
@@ -2783,9 +2841,11 @@ export function inboxWakeText(
   // What the person changed in the thread's PRs (approval "inbox-pr-binding"), its own paragraph too.
   const pulls = wakePullsChanged(command.pulls_changed)
   const stepsLine = steps ? inboxStepsWakeLine(steps) : command.steps_start === true ? INBOX_STEPS_START_WAKE_LINE : ''
-  const { body, context } = inboxWakeCommand(command)
+  const { body: words, context } = inboxWakeCommand(command)
+  const body = inboxWakeWordsUnframed(words)
   const answers = command.type !== 'message' && /^## Answers to your questions$/m.test(body)
-  const closing = `${answers ? `\n\n${INBOX_ANSWERS_WAKE_LINE}` : ''}${pulls ? `\n\n${inboxPullsWakeLine(pulls)}` : ''}${stepsLine ? `\n\n${stepsLine}` : ''}\n\n${INBOX_WAKE_CLOSING_LINE}`
+  const rules = typeof command.rules_changed === 'string' && command.rules_changed.trim() !== '' ? `\n\n${command.rules_changed.trim()}` : ''
+  const closing = `${answers ? `\n\n${INBOX_ANSWERS_WAKE_LINE}` : ''}${pulls ? `\n\n${inboxPullsWakeLine(pulls)}` : ''}${stepsLine ? `\n\n${stepsLine}` : ''}${rules}\n\n${INBOX_WAKE_CLOSING_LINE}`
   const details = inboxWakeDetailsLine(command.thread_id, context, { now, reask: command.reask === true, queued: wording.queued === true })
   const target = details ? inboxWakeReplyingLine((context as { replying_to?: unknown }).replying_to, now) : ''
   // No details (a brand new thread, a hand-off notice, an older Inbox): the wake still names its thread.

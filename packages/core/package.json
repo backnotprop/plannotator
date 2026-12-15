@@ -100,6 +100,7 @@
     "./inbox-thread-mention": "./inbox-thread-mention.ts",
     "./inbox-delivery-line": "./inbox-delivery-line.ts",
     "./inbox-run-line": "./inbox-run-line.ts",
+    "./inbox-waiting": "./inbox-waiting.ts",
     "./inbox-run-steps": "./inbox-run-steps.ts",
     "./inbox-run-step-words": "./inbox-run-step-words.ts",
     "./inbox-scheduled": "./inbox-scheduled.ts",

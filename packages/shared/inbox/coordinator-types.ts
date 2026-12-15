@@ -7,6 +7,7 @@
 import type { QuestionAnswer } from "@plannotator/core/question-block";
 import type { InboxRun } from "@plannotator/core/inbox-types";
 import type { CoordinatorNotRunning } from "./coordinator-wake";
+import type { CoordinatorTot } from "./coordinator-tot";
 
 /** The agent the person picked for a coordinator that has not taken its chat yet (server inbox-coordinator-switch.ts). */
 export interface InboxCoordinatorSwitching {
@@ -153,6 +154,8 @@ export interface InboxCoordinator {
   thread_id: string;
   /** The person's name for it; null reads as the chat's thread name. */
   name: string | null;
+  /** The Tot the person picked for its face (coordinator-tot.ts). Absent: the automatic one, from the chat's id. */
+  tot?: CoordinatorTot;
   managed: InboxCoordinatorThread[];
   /** Only in the Inbox's answer to a window: every `passed_up` item carries its `now`, and the permission prompts are there. Absent from an older linked computer. */
   says_now?: true;
@@ -211,7 +214,7 @@ export interface InboxCoordinator {
   /** The reminders it set (`remind`), oldest first; one is gone once it fires or is forgotten. */
   reminders?: InboxCoordinatorReminder[];
   /** When the Inbox's watch last woke it with a note or a digest, and when the last digest went (over a restart, the pace holds and a digest says since when); `reports_from`: an agent's words up to then are no report to tell (written before the watch told reports). */
-  watched?: { wake_at?: string; digest_at?: string; reports_from?: string; woke?: CoordinatorWoke | null; streak?: CoordinatorWakeStreak | null };
+  watched?: { wake_at?: string; digest_at?: string; reports_from?: string; /** The end of the last asks window a note named messages from: none before it is named again. */ asks_to?: string; woke?: CoordinatorWoke | null; streak?: CoordinatorWakeStreak | null };
 }
 
 /** Events a reminder or a `wait` can be for (coordinator-events.ts). */

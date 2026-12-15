@@ -25,7 +25,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { runUntilExit, windowsShimOf, type AgentEnvironment } from "./inbox-agents";
 import { INBOX_ACCOUNTS_HARD_LIMIT_MS } from "./inbox-accounts";
-import { claudeAccountDir, FOLDER_ID, readClaudeAccountFolders, withoutLoginVariables } from "./inbox-claude-usage";
+import { claudeAccountDir, FOLDER_ID, readClaudeAccountFolders, runFolder, withoutLoginVariables } from "./inbox-claude-usage";
 
 /** A sign-in the person left: past this, it is stopped and its folder, which holds no login yet, is deleted. */
 export const CLAUDE_SIGN_IN_LIMIT_MS = 15 * 60_000;
@@ -134,7 +134,7 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
   const signOut = async (dir: string): Promise<boolean> => {
     const claude = environment.which("claude");
     if (!claude) return false;
-    const run = await runUntilExit([claude, "auth", "logout"], folderEnv(dir), hardLimitMs, { cwd: environment.homeDir, platform: environment.platform, which: environment.which });
+    const run = await runUntilExit([claude, "auth", "logout"], folderEnv(dir), hardLimitMs, { cwd: runFolder(environment), platform: environment.platform, which: environment.which });
     return !run.timedOut && run.exitCode === 0;
   };
 
@@ -280,7 +280,7 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
       const dropOpener = () => opener && rmSync(opener, { recursive: true, force: true });
       let child: ChildProcess;
       try {
-        child = spawnChild(command!, args, { cwd: environment.homeDir, env: env as NodeJS.ProcessEnv, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+        child = spawnChild(command!, args, { cwd: runFolder(environment), env: env as NodeJS.ProcessEnv, stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
       } catch {
         dropOpener();
         rmSync(dir, { recursive: true, force: true });
