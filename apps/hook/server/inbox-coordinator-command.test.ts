@@ -126,6 +126,14 @@ describe("run", () => {
     return { deps, sent, out, err };
   }
 
+  test("an ask carries a result and pictures in the same call as completion", () => {
+    const flags = ["--result", "The title moved.", "--show", "msg_a/1,msg_b/2"];
+    expect(parseCoordinatorCommand(["ask", "title", "--state", "complete", ...flags])).toMatchObject({
+      ok: true, call: { key: "title", result: flags[1], show: flags[3], state: "complete" },
+    });
+    expect(parseCoordinatorCommand(["ask", "title", "--remove", ...flags]).ok).toBe(false);
+  });
+
   test("ask --details: text, stdin or empty to clear; a pipe that brought nothing changes nothing; asks takes one key", async () => {
     expect(parseCoordinatorCommand(["ask", "mac", "--details", "Wants: a clean Mac."])).toMatchObject({ ok: true, stdin: false, call: { verb: "ask", key: "mac", details: "Wants: a clean Mac." } });
     expect(parseCoordinatorCommand(["ask", "mac", "--details", ""])).toMatchObject({ ok: true, call: { key: "mac", details: "" } });

@@ -76,6 +76,7 @@ const AskRow = memo(function AskRow({ coordinator, ask, threads, links, activity
           <StepIcon status={icons[ask.state]} />
           <span className="ib-co-askrow-name" dir="auto">{ask.name}</span>
           <span className="ib-sr">{`, ${labels[ask.state]}`}{names ? `, ${names}` : ''}</span>
+          {!!ask.result?.media.length && <span className="ib-goal-photo"><Icon name="photo" size={14} /><span className="ib-sr">With pictures</span></span>}
           {activity?.stuck && <span className="ib-co-ask-stuck"><span className="ib-sr">All workers </span>Stuck</span>}
           <span className="ib-co-agent">{host && <HostMark host={host} place={placeOf(workers[0]?.thread.agent)} />}</span>
           {activity?.at && <time data-co-moved="" dateTime={activity.at} aria-label={age || undefined}>{relativeTime(activity.at, now)}</time>}
@@ -104,6 +105,7 @@ export function CoordinatorAsks({ jumpToAsks, coordinator, asks, threads, links,
   const [open, setOpen] = useState(true);
   const [onlyStuck, setOnlyStuck] = useState(false);
   const [query, setQuery] = useState('');
+  const [pictures, setPictures] = useState(false);
   const [doneOnly, setDoneOnly] = useState(false);
   const heading = useRef<HTMLButtonElement>(null);
   useImperativeHandle(jumpToAsks, () => () => {
@@ -125,8 +127,8 @@ export function CoordinatorAsks({ jumpToAsks, coordinator, asks, threads, links,
   const stuck = useMemo(() => listed.filter(ask => activity.get(ask.key)?.stuck), [listed, activity]);
   const filtered = useMemo(() => {
     const term = query.trim().toLowerCase();
-    return (onlyStuck ? stuck : listed).filter(a => (!doneOnly || a.state === 'complete') && a.name.toLowerCase().includes(term));
-  }, [onlyStuck, stuck, listed, doneOnly, query]);
+    return (onlyStuck ? stuck : listed).filter(a => (!pictures || a.result?.media.length) && (!doneOnly || a.state === 'complete') && a.name.toLowerCase().includes(term));
+  }, [onlyStuck, stuck, listed, doneOnly, pictures, query]);
   // The same function for every row and draw, so a change of one ask draws that row alone.
   const jump = useRef(onJump);
   useEffect(() => { jump.current = onJump; }, [onJump]);
@@ -152,10 +154,12 @@ export function CoordinatorAsks({ jumpToAsks, coordinator, asks, threads, links,
           </button>
         )}
       </h3>
-      {open && (asks.length > 10 || query || doneOnly) && <div className="ib-goal-find">
+      {open && (asks.length > 10 || query || doneOnly || pictures) && <div className="ib-goal-find">
         <input type="search" aria-label="Find goals" placeholder="Find goals" value={query} onChange={e => setQuery(e.target.value)} />
         <button type="button" className="ib-co-btn ib-co-quiet" aria-pressed={doneOnly}
           onClick={() => { setOnlyStuck(false); setDoneOnly(!doneOnly); }}>Done</button>
+        {(pictures || asks.some(ask => ask.result?.media.length)) && <button type="button" className="ib-co-btn ib-co-quiet" aria-pressed={pictures}
+          onClick={() => setPictures(!pictures)}>Pictures</button>}
       </div>}
       {open && !filtered.length && <p className="ib-co-empty">{onlyStuck && !stuck.length ? 'No goals have all workers stuck.' : 'No matching goals.'}</p>}
       {/* The window's tooltips close as the pointer leaves the row; these stay while it is on them, so long details scroll. */}

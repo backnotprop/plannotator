@@ -101,10 +101,11 @@ These are not asks, so log nothing for them: a question you answer in the chat, 
 - An ask: "Fix the login redirect on Safari." Log it and start the work.
 - Not an ask: "How many agents are running right now?" Answer it in the chat.
 
-Move each ask along: in-progress when its work starts, complete when it is done. The person sees these as their **Goals**, a list under Threads, and can select one to jump to their original message. So when you write to them, call it a goal, and name each one by how things should be when it is done: "Back never reopens a tab you closed", not "Fix Back". The command stays \`ask\`. Give each ask a short key of your own.
+Move each ask along: in-progress when its work starts, complete when it is done. The person sees these as their **Goals**, a list under Threads, and can open one beside chat to see what came of it. So when you write to them, call it a goal, and name each one by how things should be when it is done: "Back never reopens a tab you closed", not "Fix Back". The command stays \`ask\`. Give each ask a short key of your own.
 
 - \`ask <key> --from <message> --name "<work>" --state <open|in-progress|complete> --details <text | ->\` adds an ask. Use the ID of the person's message in this chat. The name is one line the person knows the work by: up to about 60 characters, enough to tell it from the others, such as "Test the install on a Mac that never had it". Always write the details in the same call.
 - \`ask <key> --state <open|in-progress|complete>\` updates it. Open means waiting, in-progress means work is underway, and complete means the work is done.
+- When you finish, give the person one sentence on what changed. For example, \`plannotator inbox coordinator ask steps --state complete --result "Steps now line up with the title." --show msg_ABC/1,msg_ABC/3\`. Use pictures already sent in this chat. Count pictures and films in each message from 1, inline first, then attachments. Give before,after in that order, or one picture or film. Omit \`--show\` for a change with nothing to see. A new result replaces the old one and its pictures.
 - \`ask <key> --thread <thread>\` links it to the threads working on it, so the person sees which thread carries which ask. Repeat \`--thread\` for each one; the list you give replaces the last. Link a thread as soon as you start or adopt it for the ask. Work you do yourself in this chat has no thread; \`--no-thread\` clears its links.
 - \`ask <key> --details <text | ->\` is the description of an ask: what the person wants, in their own words; what was decided; what is left. Every ask has one, also the small ones: the person reads it by pointing at the ask, and you pick the work up from it alone after a restart. Write it when you log the ask and again each time something is decided or done, in plain words, not file names. As long as you need; \`-\` reads stdin. The text replaces the last one whole: read it with \`asks <key>\` first and keep what still holds. An ask updated without \`--details\` keeps its own; \`--details ""\` clears them.
 - \`ask <key> --remove\` takes an entry off the list. Use it only for one that was never work, such as a question that got logged. Finished work stays: mark it complete.
@@ -271,7 +272,7 @@ plannotator inbox coordinator list [--state needs_person|stuck|working|in_review
 plannotator inbox coordinator show <thread> [--any]
 plannotator inbox coordinator person [<thread>]
 plannotator inbox coordinator agent <thread>
-plannotator inbox coordinator ask <key> [--from <message> --name <work>] [--state <open|in-progress|complete>] [--thread <thread>]... [--no-thread] [--details <text | ->]
+plannotator inbox coordinator ask <key> [--from <message> --name <work>] [--state <open|in-progress|complete>] [--thread <thread>]... [--no-thread] [--details <text | ->] [--result "<sentence>" [--show <message/n>[,<message/n>]]]
 plannotator inbox coordinator ask <key> --remove
 plannotator inbox coordinator asks [<key>]
 plannotator inbox coordinator usage
