@@ -382,12 +382,19 @@ for (const phone of [false, true]) {
       await page.waitForTimeout(400);
       expect((await measure(pane, pick)).gap, 'px from the end from the press on').toBeLessThanOrEqual(NEAR);
       await scrollUp(page, pane, 200, phone);
-      const reading = await place();
+      // The line being read, not the scroll offset: the answered card above gets shorter, and the browser or the window
+      // then changes the offset to keep this line where it is.
+      const line = pane.getByText('Why it matters 6', { exact: false }).last();
+      await expect(line).toBeInViewport();
+      const lineAt = () => line.evaluate((p) => Math.round(p.getBoundingClientRect().top));
+      const reading = await lineAt();
+      const offset = await place();
       release();
       await expect.poll(async () => (await messages(studio, thread)).at(-1)!.author.kind).toBe('person');
       await expect(pane.locator('article[data-author="person"]').filter({ hasText: pick }).last()).toBeAttached();
       await page.waitForTimeout(1500);
-      expect(Math.abs((await place()) - reading), 'px moved as the Send landed').toBeLessThanOrEqual(1);
+      console.log(`PICKS ${phone ? 'phone' : 'desktop'}: line ${reading} -> ${await lineAt()}, offset ${offset} -> ${await place()}`);
+      expect(Math.abs((await lineAt()) - reading), 'px the line being read moved as the Send landed').toBeLessThanOrEqual(1);
     } finally {
       release();
       fake.configure({ hold: false });
