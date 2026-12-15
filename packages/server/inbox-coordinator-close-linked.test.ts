@@ -119,6 +119,12 @@ describe("a coordinator and an agent on the other linked computer", () => {
 
       expect([(await command(here, { verb: "close", thread })).json.code, there.ended]).toEqual(["not_finished", []]);
       await command(here, { verb: "done", thread });
+      await waitFor(`${there.name} sees the completed worker and activity from ${here.name}`, async () => {
+        const response = await fetch(`${at(there)}/api/inbox/coordinators?machines=1`, { headers: { Origin: at(there), "Sec-Fetch-Site": "same-origin" } });
+        const far = ((await response.json()) as Json).coordinators.find((c: Json) => c.machine === here.id);
+        const done = far?.managed.find((m: Json) => m.thread_id === thread)?.done_at;
+        return !!done && far.activity?.some((a: Json) => a.kind === "done" && a.thread_id === thread && a.at === done);
+      }, 30_000);
       // The other computer's own check, in its words, with its name.
       there.typedAt = Date.now();
       const typing = await command(here, { verb: "close", thread });
