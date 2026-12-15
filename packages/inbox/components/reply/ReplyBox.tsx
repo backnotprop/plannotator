@@ -108,6 +108,8 @@ export interface ReplyBoxProps {
   errorLine: ReactNode;
   /** Send's word in place of "Send": a plan card's press whose next step this Send is ("Start"). Absent: "Send". */
   sendWord?: string;
+  /** A coordinator chat's Stop (components/RunStop.tsx), in the row before the bin or a phone's mic. */
+  aside?: ReactNode;
 }
 
 export function ReplyBox({ sendWord, ...props }: ReplyBoxProps) {

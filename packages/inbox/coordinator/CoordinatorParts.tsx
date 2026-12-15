@@ -69,16 +69,12 @@ interface HeaderProps extends Pick<CoordinatorPartProps, 'thread' | 'coordinator
   phone?: boolean;
   sidebar?: boolean;
   compact?: boolean;
+  turn?: 'working' | 'done';
   showList?: () => void;
 }
 
 /** The recap is an explicit read. Opening the chat leaves its unread or linked message in place. */
-/** Its face at the chat's foot while it works; the header's gives way meanwhile (coordinator.css). */
-export function CoordinatorRunFace({ coordinator, thread }: { coordinator: InboxCoordinator; thread: InboxThread }) {
-  return <CoordinatorFace chat={coordinator.thread_id} host={chatAgentHost(coordinator, thread.messages[0])} name={coordinatorName(coordinator, thread)} size={20} moving />;
-}
-
-export function CoordinatorHead({ coordinator, thread, phone, sidebar, compact, showList }: HeaderProps) {
+export function CoordinatorHead({ coordinator, thread, phone, sidebar, compact, turn, showList }: HeaderProps) {
   const recap = useContext(RecapContext);
   const lines = useCoordinatorLines(coordinator);
   const waiting = usePassedUpCount(passedUpOf(coordinator));
@@ -86,7 +82,7 @@ export function CoordinatorHead({ coordinator, thread, phone, sidebar, compact, 
   return (
     <>
       {sidebar && <SidebarTrigger className="ib-co-navtoggle" />}
-      <CoordinatorTitle coordinator={coordinator} thread={thread} />
+      <CoordinatorTitle coordinator={coordinator} thread={thread} turn={turn} />
       {/* A phone or a narrow window: one row of icon buttons, the size of the bar's others (the person, 2026-12-14). */}
       {phone || compact ? (
         <Tip content="Recap">
@@ -124,20 +120,17 @@ function CoordinatorPresence(props: React.ComponentProps<typeof RecapBody>) {
 }
 
 /**
- * The coordinator's own messages carry its name: its agent's sessions (the one it runs as now and those before) map to
- * it, and so do those of the agents that ran it before a switch. Its record names its agent's session (`chat_agent`),
- * so they keep the name while that agent is not running, when the agents' list has no row for it. The listed sessions, named or not, are also the ones whose status mark is on its top face (statusOnTop.ts). Set before
- * the first paint, so the mark is never drawn on both.
+ * The sessions whose messages carry the coordinator's name: its agent's, the one its record names (`chat_agent`, so they
+ * keep it while that agent is not running), those it continues, and the agents that ran it before a switch (these keep
+ * their own head: coordinatorSpeaker.ts).
  */
 function useSpeakers(coordinator: InboxCoordinator, thread: InboxThread, onSpeakers: CoordinatorPartProps['onSpeakers'], onStatusOnTop: CoordinatorPartProps['onStatusOnTop']) {
   const agent = useChatAgent(coordinator.thread_id);
   const name = coordinatorName(coordinator, thread);
-  const former = [...formerAgents(thread.messages)];
-  const sessions = agent || former.length > 0 ? [...(agent ? [agent.session, ...(agent.continues ?? [])] : []), ...former].join('\n') : '';
-  const speaking = [coordinator.chat_agent?.session, sessions].filter(Boolean).join('\n');
+  const sessions = [...new Set([coordinator.chat_agent?.session, agent?.session, ...(agent?.continues ?? []), ...formerAgents(thread.messages)].filter(Boolean))].join('\n');
   useLayoutEffect(() => {
-    onSpeakers?.(name && speaking ? new Map(speaking.split('\n').map((s) => [s, name])) : null);
-  }, [name, speaking, onSpeakers]);
+    onSpeakers?.(name && sessions ? new Map(sessions.split('\n').map((s) => [s, name])) : null);
+  }, [name, sessions, onSpeakers]);
   useLayoutEffect(() => {
     onStatusOnTop?.(sessions ? new Set(sessions.split('\n')) : null);
   }, [sessions, onStatusOnTop]);

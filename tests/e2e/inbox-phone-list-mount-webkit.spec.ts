@@ -10,6 +10,7 @@
  *    scroll indicator) ends at the very last row, with nothing more from the person;
  *  - a thread opened near the bottom and closed with Back leaves the list where it was (scrollTop within 2 px), that
  *    thread's row in view and every row still drawn.
+ *  - Settings and Usage keep the list position and mounted rows. Keyboard Back restores focus without jumping.
  *
  * The rules alone (first rows, each step, the open thread's row, Show's rows, Select all, a computer's list) are the
  * DOM test packages/inbox/phoneRowMount.test.tsx.
@@ -186,4 +187,50 @@ test('a thread opened near the bottom, then Back: the list is where it was, its 
   await expect(quietRows()).toHaveCount(QUIET);
   await row.focus();
   await expect(row).toBeFocused();
+});
+
+test('Back from Settings and Usage restores the last screen of a long list', async () => {
+  const before = await body().evaluate((el) => el.scrollTop);
+  expect(before).toBeGreaterThan(0);
+  for (const [hash, selector] of [['settings', '[data-settings-list]'], ['accounts', '[data-ov-refresh]']] as const) {
+    await page.evaluate((hash) => { location.hash = hash; }, hash);
+    await expect(page.locator(selector)).toBeVisible();
+    await expect(body()).toBeHidden();
+    await page.goBack();
+    await expect(body()).toBeVisible();
+    await expect(quietRows().last()).toHaveAttribute('data-thread-id', world.order[QUIET - 1]!);
+    await expect(quietRows().last()).toBeInViewport();
+    expect(Math.abs((await body().evaluate((el) => el.scrollTop)) - before)).toBeLessThanOrEqual(2);
+  }
+});
+
+test('keyboard Back from Settings restores the focused row without scrolling to the first one', async () => {
+  const row = quietRows().nth(QUIET - 3);
+  await row.focus();
+  await page.keyboard.press('Shift');
+  const top = await body().evaluate((el) => el.scrollTop);
+  expect(top).toBeGreaterThan(0);
+  await page.evaluate(() => { location.hash = 'settings'; });
+  await page.locator('[data-settings-list] [data-settings-link]').first().focus();
+  await page.goBack();
+  await expect(body()).toBeVisible();
+  await expect(row).toBeFocused();
+  expect(Math.abs((await body().evaluate((el) => el.scrollTop)) - top)).toBeLessThanOrEqual(2);
+});
+
+test('Back without a chosen row gives focus to a visible row at the current scroll position', async () => {
+  const top = await body().evaluate((el) => {
+    el.scrollTop = 1650;
+    return el.scrollTop;
+  });
+  await page.locator('[data-list-refresh]').focus();
+  await page.keyboard.press('Shift');
+  await page.evaluate(() => { location.hash = 'accounts'; });
+  await expect(page.locator('[data-ov-refresh]')).toBeVisible();
+  // A gap or overlay at the middle of the scroller must not send focus back to the first row.
+  const cover = await page.addStyleTag({ content: '.ib-lbody::after { content: ""; position: fixed; inset: 35% 0; z-index: 100; }' });
+  await page.goBack();
+  await expect(body().locator('[data-thread-id]:focus')).toBeInViewport();
+  await cover.evaluate((style) => style.remove());
+  expect(Math.abs((await body().evaluate((el) => el.scrollTop)) - top)).toBeLessThanOrEqual(2);
 });

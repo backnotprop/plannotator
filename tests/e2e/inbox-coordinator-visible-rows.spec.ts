@@ -276,6 +276,36 @@ async function pointsFarDown(page: Page): Promise<void> {
   expect(await look(page)).toMatchObject({ blanks: 0, skips: 0 });
 }
 
+/** The worker writes its checklist, as its agent does over MCP. */
+async function stepsOf(thread: string, done: number): Promise<void> {
+  const worker = /Worker (\d+), step 1/.exec(JSON.stringify(await read(laptop, `/api/inbox/threads/${thread}`)))![1];
+  const res = await fetch(`${base(laptop)}/mcp`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'steps', arguments: {
+      thread_id: thread, agent_session: `ses_fixture_w${worker}`, agent_host: 'claude-code', steps: Array.from({ length: 7 }, (_, i) => ({ step: `Part ${i + 1}`, status: i < done ? 'done' : i === done ? 'doing' : 'todo' })),
+    } } }),
+  });
+  expect(await res.text()).toContain('"changed":true');
+}
+
+/** A worker's count follows its checklist within a second, in view or scrolled to later. */
+async function countsFollow(page: Page): Promise<void> {
+  const { group } = await longest(page);
+  await toMiddleOf(page, group);
+  const { top } = await look(page);
+  const { id } = await topRow(page);
+  const count = page.locator(`[data-co-row="${id}"] .ib-co-steps`);
+  const from = Number(/^(\d)\/7$/.exec((await count.textContent()) ?? '')?.[1] ?? 0);
+  await stepsOf(id, from + 1);
+  await expect(count).toHaveText(`${from + 1}/7`, { timeout: 1000 });
+  await scrollTo(page, 0);
+  await expect(count).toHaveCount(0);
+  await stepsOf(id, from + 2);
+  await page.waitForTimeout(500);
+  await scrollTo(page, top);
+  await expect(count).toHaveText(`${from + 2}/7`, { timeout: 1000 });
+}
+
 for (const phone of [false, true]) {
   test(`measured: ${phone ? 'a phone' : 'a desktop'} opens the panel and takes one status line`, async ({ browser, browserName }) => {
     test.skip(browserName !== 'chromium', 'the chromium project only');
@@ -322,7 +352,7 @@ for (const phone of [false, true]) {
 }
 
 for (const where of ['Laptop', 'Studio'] as const) {
-  test(`desktop, ${where}'s window${where === 'Studio' ? ' (the coordinator on a linked computer)' : ''}: scroll, Tab, the drop-down, a point and the reading place`, async ({ browser, browserName }) => {
+  test(`desktop, ${where}'s window${where === 'Studio' ? ' (the coordinator on a linked computer)' : ''}: scroll, Tab, the drop-down, a step count, a point and the reading place`, async ({ browser, browserName }) => {
     test.skip(before || browserName !== 'chromium', 'the chromium project only');
     test.setTimeout(240_000);
     // Laptop's with motion (the point scrolls smoothly), Studio's without.
@@ -332,6 +362,7 @@ for (const where of ['Laptop', 'Studio'] as const) {
       await scrollsWhole(page);
       await tabsThrough(page);
       await dropDownStays(page);
+      await countsFollow(page);
       await pointsFarDown(page);
       await keepsReadingPlace(page);
       await page.screenshot({ path: join(shots, `after-${where.toLowerCase()}-middle.png`) });
@@ -342,7 +373,7 @@ for (const where of ['Laptop', 'Studio'] as const) {
   });
 }
 
-test('a phone: scroll, the drop-down and a point', async ({ browser, browserName }) => {
+test('a phone: scroll, the drop-down, a step count and a point', async ({ browser, browserName }) => {
   test.skip(before || browserName !== 'chromium', 'the chromium project only');
   test.setTimeout(240_000);
   const context = await browser.newContext({ ...devices['Pixel 7'], reducedMotion: 'reduce' });
@@ -350,6 +381,7 @@ test('a phone: scroll, the drop-down and a point', async ({ browser, browserName
     const page = await openPanel(context, laptop, true);
     await scrollsWhole(page);
     await dropDownStays(page);
+    await countsFollow(page);
     await pointsFarDown(page);
     await page.screenshot({ path: join(shots, 'after-phone-middle.png') });
     expect(errors).toEqual([]);

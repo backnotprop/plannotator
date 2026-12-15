@@ -132,14 +132,14 @@ export function RunStepsReel({ steps, machine = null }: { steps: InboxRunSteps; 
   );
 }
 
-export function RunStepsDone({ steps, name }: { steps: InboxRunSteps; name: string }) {
+export function RunStepsDone({ steps, name }: { steps: InboxRunSteps; name: string | null }) {
   if (steps.ended_at === undefined || steps.count === 0) return null;
   return (
     <div className="ib-rsl ib-rsl-done" data-run-steps-done="">
       <StepsPopover
         trigger={(ref) => (
           <Popover.Trigger ref={ref} className="ib-rsl-sum">
-            {name} worked for {stepTime(steps.ended_at! - steps.turn_at)} · {stepCount(steps.count)}
+            {name ? `${name} worked for` : 'Worked for'} {stepTime(steps.ended_at! - steps.turn_at)} · {stepCount(steps.count)}
           </Popover.Trigger>
         )}
         list={(id) => <StepList steps={steps} now={steps.ended_at!} id={id} />}

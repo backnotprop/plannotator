@@ -3,7 +3,7 @@
  * drawing every row again; a short list losing rows, or getting blanks; the scrolled height changing as rows come and
  * go (a jumping scrollbar); and the rows that must outlive a scroll being taken away: the focused one with its
  * neighbours (Tab), the open drop-down's, the one the coordinator points at. Also a list that grows past the limit
- * dropping the focus, rows above the view moving what is read, and an ask whose thread is not drawn reading as one that has none.
+ * dropping the focus, rows above the view moving what is read, a step count gone stale on a row that scrolls in, and an ask whose thread is not drawn reading as one that has none.
  *
  * happy-dom lays nothing out, so a small stand-in stacks the list's children: a blank by its style, a row 32 px.
  * DOM-gated: runs under DOM_TESTS=1, from tests/dom-test-list.txt.
@@ -202,4 +202,43 @@ test.if(hasDom)('the coordinator points at a thread far down: its row is drawn a
   await act(async () => void (await new Promise((done) => requestAnimationFrame(done))));
   expect(worker(300)).not.toBeNull();
   expect(went).toEqual(['msg_300']);
+});
+
+test.if(hasDom)("a worker's new step count shows at once in view, and on a row out of view when it scrolls in; rows nothing changed on read nothing", async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const { PanelSteps, usePanelSteps } = await import('./coordinatorStepChanges');
+  const { createStepsBus } = await import('../steps/useThreadSteps');
+  const bus = createStepsBus();
+  const lines = Array.from({ length: 400 }, (_, i) => {
+    const made = line(i);
+    return { ...made, place: { ...made.place, steps: { done: 0, total: 2 } } as CoordinatorLine['place'] };
+  });
+  const coordinator: InboxCoordinator = { id: 'coo_1', thread_id: 'msg_chat', name: 'Desk', created_at: at, managed: lines.map((l) => l.entry), activity: [] };
+  const all = { lines, groups: [{ group: 'working' as const, lines }], byId: new Map(lines.map((l) => [l.id, l])) };
+  const Panel = () => (
+    <PanelSteps.Provider value={usePanelSteps(all.byId, true, bus.subscribe)}><CoordinatorList coordinator={coordinator} lines={all} onOpen={() => {}} /></PanelSteps.Provider>
+  );
+  const reads: string[] = [];
+  const steps = [{ id: 'stp_1', presence: 'working', updated_at: at, agent: { kind: 'agent', host: 'codex', session: 's', name: null }, steps: [{ step: 'A', status: 'done', note: null, at }, { step: 'B', status: 'doing', note: null, at }] }];
+  const was = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    reads.push(String(input));
+    return Response.json({ on: true, steps });
+  }) as typeof fetch;
+  undo.push(() => void (globalThis.fetch = was));
+  const count = (i: number) => host!.querySelector(`[data-co-row="msg_${i}"] .ib-co-steps`)?.textContent;
+  const settle = () => act(async () => void (await new Promise((done) => setTimeout(done, 0))));
+  await draw(<Panel />);
+  expect([count(3), count(300)]).toEqual(['0/2', undefined]);
+  await act(async () => {
+    bus.emit('msg_3');
+    bus.emit('msg_300');
+  });
+  await settle();
+  expect(count(3)).toBe('1/2');
+  expect(reads).toEqual(['/api/inbox/threads/msg_3/steps']);
+  await scrollTo(300 * ROW);
+  await settle();
+  expect([count(300), count(301)]).toEqual(['1/2', '0/2']);
+  expect(reads.slice(1)).toEqual(['/api/inbox/threads/msg_300/steps']);
 });
