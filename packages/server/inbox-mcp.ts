@@ -1437,7 +1437,11 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
   const clock = () => context.now?.() ?? Date.now();
   const server = new McpServer(
     { name: "plannotator-inbox", version: "1.0.0" },
-    { instructions: inboxMcpInstructions(context.inboxReminder?.() ?? null, inboxMcpTierOf(context.mcpClient), context.words?.()), capabilities: { tools: {} } },
+    { instructions: inboxMcpInstructions(context.inboxReminder?.() ?? null, inboxMcpTierOf(context.mcpClient), context.words?.()),
+      // It never says that its tools changed. Said otherwise (the library's default), Claude Code opens
+      // `subscriptions/listen` at its start and waits about 27 seconds for it before its first message.
+      capabilities: { tools: { listChanged: false } },
+    },
   );
   // Every tool's result carries a Tidy waiting on an agent no connection wakes (MCP only), once, at its end, and, for an
   // agy CLI conversation nothing wakes yet, the command that links it, first (inbox-mcp-antigravity-link.ts).
