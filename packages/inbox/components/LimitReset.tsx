@@ -1,0 +1,72 @@
+// A plan's banked limit resets and the button that uses one: on the account's row (Usage) and where an agent stopped
+// on that limit (its thread's run line). One press uses one, no second question, so the button says which it is. The
+// Inbox on the account's own computer decides (inbox-codex-account.ts `useReset`): a press on an old count uses nothing.
+import { useState } from 'react';
+import type { InboxCodexAccount, InboxLimitReset } from '@plannotator/core/inbox-types';
+import { inboxResetWorthIt } from '@plannotator/core/inbox-types';
+import { monthDay } from '@plannotator/core/inbox-format';
+import { inboxApi } from '../api';
+import { setCodexAccount, useUsageReads } from '../usageReads';
+
+const count = (n: number) => `${n} ${n === 1 ? 'reset' : 'resets'}`;
+
+/** What came of a press, in a line. */
+export function resetWords({ outcome, account }: InboxLimitReset, computer: string | null): string {
+  const left = account?.state === 'signed_in' ? (account.resets?.available ?? 0) : null;
+  const leftWords = left === null ? '' : left === 0 ? ' None left.' : ` ${left} left.`;
+  if (outcome === 'reset') return `Reset used.${leftWords}`;
+  if (outcome === 'already_used') return `Your earlier press had already used one.${leftWords}`;
+  if (outcome === 'nothing_to_reset') return 'There’s nothing to reset now, so none was used.';
+  if (outcome === 'none_left') return 'No resets left.';
+  if (outcome === 'changed') return 'This had changed, so none was used. Here’s how it stands now.';
+  if (outcome === 'old') return 'Update Codex to use a reset here. None was used.';
+  if (outcome === 'offline') return `${computer ?? 'That computer'} is offline. None was used.`;
+  if (outcome === 'needs_update') return `Update Plannotator on ${computer ?? 'that computer'} to use a reset from here.`;
+  if (outcome === 'failed') return 'Couldn’t reach Codex. None was used.';
+  return 'Codex didn’t confirm it. Press again: it won’t use a second one.';
+}
+
+export function LimitReset({ account, machine, computer, inThread = false }: { account: InboxCodexAccount | null; machine: string | null; computer: string | null; inThread?: boolean }) {
+  const [using, setUsing] = useState(false);
+  const [said, setSaid] = useState<InboxLimitReset | null>(null);
+  const signedIn = account?.state === 'signed_in' ? account : null;
+  const resets = signedIn?.resets ?? null;
+  if (!resets && !said) return null;
+  const worthIt = inboxResetWorthIt(signedIn?.limits ?? null, Date.now());
+  const use = async () => {
+    if (!resets) return;
+    setUsing(true);
+    setSaid(null);
+    const answer = await inboxApi.useCodexReset(resets.available, machine).catch((): InboxLimitReset => ({ outcome: 'not_sure', account: null }));
+    if (answer.account) setCodexAccount(machine, answer.account);
+    setSaid(answer);
+    setUsing(false);
+  };
+  const by = resets?.use_by ? monthDay(new Date(resets.use_by)) : null;
+  return (
+    <div className="ib-reset" data-limit-reset={using ? 'using' : (said?.outcome ?? 'ready')}>
+      <span className="ib-reset-say" role="status">
+        {said && <span data-limit-reset-said="">{resetWords(said, computer)}</span>}
+        {resets && !(said && (said.outcome === 'reset' || said.outcome === 'already_used')) && (
+          <span data-limit-resets="">
+            {inThread ? `You have ${count(resets.available)}` : `${count(resets.available)} left`}
+            {by && `, use ${resets.available > 1 ? 'the first ' : ''}by ${by}`}
+            {!worthIt && !using && '. Almost nothing is used, so one would be wasted now'}
+          </span>
+        )}
+      </span>
+      {resets && worthIt && (
+        <button type="button" className="ib-btn ib-sm" disabled={using} onClick={() => void use()} data-limit-reset-use="">
+          {using ? 'Resetting…' : `Reset now, 1 of ${resets.available}`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** In a thread whose Codex stopped on its plan's limit: the same, for the account on the thread's computer. */
+export function ThreadLimitReset({ machine, computer }: { machine: string | null; computer: string | null }) {
+  const { codex, linked } = useUsageReads();
+  const account = machine ? linked.find(({ id }) => id === machine)?.codex?.read : codex?.read;
+  return <LimitReset account={account ?? null} machine={machine} computer={computer} inThread />;
+}

@@ -3489,6 +3489,38 @@
       "relay": true
     },
     {
+      "name": "GET accounts-codex",
+      "method": "GET",
+      "path": "accounts-codex",
+      "params": [],
+      "call": "getAccountsCodex",
+      "window": null,
+      "grant": "machine",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST accounts-codex-reset",
+      "method": "POST",
+      "path": "accounts-codex-reset",
+      "params": [],
+      "call": "postAccountsCodexReset",
+      "window": null,
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "GET agent-read",
       "method": "GET",
       "path": "agent-read",

@@ -1,0 +1,191 @@
+/**
+ * Banked Codex limit resets in a real browser: two compiled Inboxes linked on loopback, Studio and Mini, each with a
+ * stand-in `codex` of its own (tests/helpers/fake-codex-launch.ts). No real Codex runs and no real reset exists here.
+ *
+ * What only the full stack shows: one press on the Usage page uses one and the bars follow, a linked machine's is used
+ * there and nowhere else, and a thread whose Codex stopped on its limit offers the same, then goes on with Try again,
+ * on the thread's own machine and from the linked one. PNGs land in .local/proof/inbox-limit-resets/.
+ */
+import { expect, test, type Page } from './inbox-test';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { scratchProject } from '../../scripts/inbox-sim';
+import { installFakeCodexLaunch, type FakeCodexLaunch, type FakeCodexLaunchState } from '../helpers/fake-codex-launch';
+import { NO_BROWSER } from '../helpers/no-browser';
+import { markTourDecided } from '../helpers/tour-decided';
+import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
+
+const repo = resolve(__dirname, '../..');
+const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
+const proofDir = join(resolve(process.env.PLANNOTATOR_E2E_PROOF_DIR ?? join(repo, '.local/proof')), 'inbox-limit-resets');
+const CLOSED = 'http://127.0.0.1:9';
+const JAN_4 = Date.parse('2099-01-04T18:00:00Z') / 1000;
+
+const limits = (primary: number, secondary: number) => ({ limitId: 'codex', primary: { usedPercent: primary, windowDurationMins: 300, resetsAt: JAN_4 }, secondary: { usedPercent: secondary, windowDurationMins: 10080, resetsAt: JAN_4 }, planType: 'plus' });
+const AT_LIMIT: FakeCodexLaunchState = { turnMs: 300, failTurn: "You've hit your usage limit.", usageLimit: true, rateLimits: limits(100, 64), resets: [JAN_4 + 86_400, JAN_4] };
+
+interface Machine {
+  root: string;
+  dataDir: string;
+  env: Record<string, string>;
+  url: string;
+  codex: FakeCodexLaunch;
+}
+let studio: Machine;
+let mini: Machine;
+
+function cli(m: Machine, ...args: string[]) {
+  const run = spawnSync(binary, ['inbox', ...args], { env: m.env, cwd: m.root, encoding: 'utf8', timeout: 60_000 });
+  expect(run.status, run.stderr).toBe(0);
+  return run.stdout.trim();
+}
+
+function machine(name: string): Machine {
+  const root = inboxScratch(`plannotator-limit-resets-${name.toLowerCase()}-`);
+  const dataDir = join(root, 'data');
+  mkdirSync(join(dataDir, 'agents-home', '.codex'), { recursive: true });
+  mkdirSync(join(root, 'no-claude'), { recursive: true });
+  markTourDecided(dataDir);
+  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxLaunch: { enabled: true, fullPermissions: false } }));
+  writeFileSync(join(dataDir, 'agents-home', '.codex', 'config.toml'), '[mcp_servers.plannotator-inbox]\ncommand = "plannotator"\nargs = ["inbox", "mcp"]\n');
+  const codex = installFakeCodexLaunch(join(root, 'codex'), AT_LIMIT);
+  const m: Machine = {
+    root,
+    dataDir,
+    codex,
+    url: '',
+    env: {
+      PATH: '/usr/bin:/bin',
+      HOME: root,
+      PLANNOTATOR_DATA_DIR: dataDir,
+      PLANNOTATOR_TEST_SANDBOX: root,
+      PLANNOTATOR_TEST_LAUNCH_PATH: `${codex.bin}:/usr/bin:/bin`,
+      PLANNOTATOR_TEST_CLAUDE_DIR: join(root, 'no-claude'),
+      PLANNOTATOR_BROWSER: NO_BROWSER,
+      NO_BROWSER,
+      PLANNOTATOR_MACHINE_NAME: name,
+      PLANNOTATOR_INBOX_CONNECT: '0',
+      PLANNOTATOR_INBOX_PHONES: '0',
+      PLANNOTATOR_INBOX_NOTES: '0',
+      PLANNOTATOR_UPDATE_CHECK: '0',
+      NO_ANON_PING: '1',
+      PLANNOTATOR_RELAY_URL: CLOSED,
+      PLANNOTATOR_FEEDBACK_URL: `${CLOSED}/feedback`,
+    },
+  };
+  rememberInboxOf(dataDir);
+  m.url = cli(m, '--background');
+  return m;
+}
+
+const base = (m: Machine) => `http://127.0.0.1:${(JSON.parse(readFileSync(join(m.dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number }).port}`;
+const consumed = (m: Machine) => m.codex.rpc('account/rateLimitResetCredit/consume').length;
+
+/** A new Codex thread on `m`, from a press in its own window. */
+async function codexThread(m: Machine, project: string, body: string): Promise<string> {
+  const folder = scratchProject(join(m.root, 'src'), project);
+  const said = await fetch(`${base(m)}/mcp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: folder, agent_host: 'claude-code', agent_session: `ses-${project}`, subject: project, body: 'Set up.' } } }),
+  });
+  const text = await said.text();
+  const project_id = (JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as { result: { structuredContent: { project: { id: string } } } }).result.structuredContent.project.id;
+  const { serverSession } = (await (await fetch(`${base(m)}/api/inbox/health`)).json()) as { serverSession: string };
+  const sent = await fetch(`${base(m)}/api/inbox/messages`, { method: 'POST', headers: { Origin: base(m), 'Content-Type': 'application/json' }, body: JSON.stringify({ serverSession, to: { launch: { agent: 'codex', project_id } }, body, idempotency_key: `resets-${project}`, thread_name: body.replace('.', '') }) });
+  expect(sent.status, await sent.clone().text()).toBe(200);
+  return ((await sent.json()) as { thread_id: string }).thread_id;
+}
+
+async function shot(page: Page, name: string) {
+  await page.mouse.move(1, 1);
+  for (const colors of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: colors, reducedMotion: 'reduce' });
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: join(proofDir, `${name}-${colors}.png`) });
+  }
+}
+
+test.describe.configure({ mode: 'serial' });
+
+test.beforeAll(() => {
+  expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
+  rmSync(proofDir, { recursive: true, force: true });
+  mkdirSync(proofDir, { recursive: true });
+  studio = machine('Studio');
+  mini = machine('Mini');
+  cli(studio, 'link', cli(mini, 'link', '--offer'), '--address', base(mini), '--back', base(studio));
+});
+
+test.afterAll(async () => {
+  studio?.codex.endAll();
+  mini?.codex.endAll();
+  await removeInboxScratch();
+});
+
+test('a thread whose Codex stopped on its limit offers a reset; one press uses one there, and Try again goes on', async ({ page }) => {
+  test.setTimeout(120_000);
+  const thread = await codexThread(studio, 'harbor', 'Finish the download page.');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${studio.url}#thread=${thread}`);
+  const run = page.locator('[data-run="failed"]');
+  await expect(run.locator('[data-limit-resets]')).toHaveText('You have 2 resets, use the first by Jan 4', { timeout: 40_000 });
+  await shot(page, 'thread');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(run.locator('[data-limit-reset-use]')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await shot(page, 'thread-phone');
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  await run.locator('[data-limit-reset-use]').dblclick();
+  await expect(run.locator('[data-limit-reset-said]')).toHaveText('Reset used. 1 left.', { timeout: 20_000 });
+  expect([consumed(studio), consumed(mini)]).toEqual([1, 0]);
+  await shot(page, 'thread-used');
+  studio.codex.set({ ...AT_LIMIT, failTurn: null });
+  await run.locator('[data-run-retry]').click();
+  await expect(run).toHaveCount(0, { timeout: 20_000 });
+});
+
+test("the Usage page: each computer's own resets; a press on the linked one's uses one there, and its bars follow", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${studio.url}#accounts`);
+  const own = page.locator('[data-ov-row="codex:self:main"]');
+  const far = page.locator('[data-ov-tool="codex"] [data-ov-row]', { hasText: 'on Mini' });
+  // Just reset: nothing to win back, so no button to waste the other one.
+  await expect(own.locator('[data-limit-resets]')).toContainText('1 reset left, use by Jan 5. Almost nothing is used', { timeout: 20_000 });
+  await expect(own.locator('[data-limit-reset-use]')).toHaveCount(0);
+  await expect(far.locator('[data-limit-reset-use]')).toHaveText('Reset now, 1 of 2', { timeout: 30_000 });
+  await expect(far).toContainText('100% used');
+  await shot(page, 'usage');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await far.scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await shot(page, 'usage-phone');
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  await far.locator('[data-limit-reset-use]').click();
+  await expect(far.locator('[data-limit-reset-said]')).toHaveText('Reset used. 1 left.', { timeout: 30_000 });
+  await expect(far).not.toContainText('100% used');
+  expect([consumed(studio), consumed(mini)]).toEqual([1, 1]);
+  await shot(page, 'usage-used');
+});
+
+test("a linked computer's stopped thread offers that computer's resets, from this one", async ({ page }) => {
+  test.setTimeout(120_000);
+  rmSync(join(mini.codex.bin, 'used.json'), { force: true });
+  const thread = await codexThread(mini, 'fjord', 'Write the release notes.');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${studio.url}#thread=${thread}`);
+  const run = page.locator('[data-run="failed"]');
+  // Mini's Inbox keeps an answer for 30 s, so the read after the failure may still be the one before it.
+  await expect(run).toBeVisible({ timeout: 40_000 });
+  await expect(async () => {
+    await page.reload();
+    await expect(run.locator('[data-limit-reset-use]')).toHaveText('Reset now, 1 of 2', { timeout: 15_000 });
+  }).toPass({ timeout: 70_000 });
+  // Mini's one minute ago: its Inbox holds a second reset back for 30 s, which has passed by now.
+  await run.locator('[data-limit-reset-use]').click();
+  await expect(run.locator('[data-limit-reset-said]')).toHaveText('Reset used. 1 left.', { timeout: 30_000 });
+  expect([consumed(studio), consumed(mini)]).toEqual([1, 2]);
+});

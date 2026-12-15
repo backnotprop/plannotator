@@ -2950,6 +2950,22 @@
             },
             "machine_name": {
               "type": "string"
+            },
+            "subagent": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "additionalProperties": true
             }
           },
           "required": [
@@ -7992,6 +8008,13 @@
         "turn_error": {
           "type": "boolean",
           "const": true
+        },
+        "usage_limit": {
+          "type": "string",
+          "enum": [
+            "codex"
+          ],
+          "x-open": true
         },
         "no_retry": {
           "type": "boolean",
