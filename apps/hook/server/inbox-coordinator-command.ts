@@ -75,6 +75,7 @@ export interface CoordinatorCall {
   kind?: string;
   after?: string;
   items?: string[];
+  except?: string[];
   handled?: boolean;
 }
 
@@ -90,7 +91,7 @@ export const COORDINATOR_ANSWER_USAGE = {
   plan: "coordinator plan takes a message's id, then start or send-back; send-back takes --comments <text | ->.",
 } as const;
 
-const VALUE_FLAGS = ["--kind", "--text", "--after", "--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments", "--details", "--to"];
+const VALUE_FLAGS = ["--kind", "--text", "--after", "--except", "--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments", "--details", "--to"];
 const BOOL_FLAGS = ["--json", "--any", "--clear", "--all", "--no-thread", "--remove"];
 /** Which flags each verb takes (besides --json and --session). */
 const TAKES: Record<Verb, string[]> = {
@@ -107,7 +108,7 @@ const TAKES: Record<Verb, string[]> = {
   quiet: [],
   unquiet: [],
   pass: [],
-  inbox: ["--state", "--kind", "--project", "--thread", "--text", "--after", "--all"],
+  inbox: ["--state", "--kind", "--project", "--thread", "--text", "--after", "--all", "--except"],
   projects: [],
   instructions: [],
   usage: [],
@@ -253,11 +254,13 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       const filter = Object.fromEntries((["state", "kind", "project", "thread", "text"] as const).flatMap((name) => (value(`--${name}`) !== undefined ? [[name, value(`--${name}`)]] : [])));
       const after = value("--after");
       if (sub !== undefined && !handled) return { ok: false, error: "coordinator inbox takes handled, or filters: --state, --kind, --project, --thread, --text, --after." };
+      const except = value("--except")?.split(/[\s,]+/).filter(Boolean);
+      if (except && (!handled || ids.length)) return { ok: false, error: "--except goes with coordinator inbox handled and filters or --all." };
       if (!handled) return flags.has("--all") ? { ok: false, error: "--all goes with coordinator inbox handled." } : done({ ...filter, ...(after ? { after } : {}) });
       if (after !== undefined || (ids.length ? 1 : 0) + (Object.keys(filter).length ? 1 : 0) + (flags.has("--all") ? 1 : 0) !== 1) return { ok: false, error: "coordinator inbox handled takes items' ids (i4101 i4105), or filters (--kind merged --project web), or --all." };
-      const wrong = ids.find((id) => itemNumber(id) === null);
+      const wrong = [...ids, ...(except ?? [])].find((id) => itemNumber(id) === null);
       if (wrong) return { ok: false, error: `${wrong} is not an item's id (i4101).` };
-      return done({ handled: true, ...filter, ...(ids.length ? { items: ids } : {}), ...(flags.has("--all") ? { all: true } : {}) });
+      return done({ handled: true, ...filter, ...(ids.length ? { items: ids } : {}), ...(flags.has("--all") ? { all: true } : {}), ...(except ? { except } : {}) });
     }
     case "pass":
       if (rest.length !== 1 || (rest[0] !== "start" && rest[0] !== "done")) return { ok: false, error: "coordinator pass takes start or done." };

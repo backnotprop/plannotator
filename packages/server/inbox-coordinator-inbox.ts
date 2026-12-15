@@ -1,16 +1,19 @@
 /**
- * `plannotator inbox coordinator inbox` (docs/agent-guides/inbox-coordinator.md): a coordinator reads its own inbox in
- * pages and marks items handled, through the commands' route (inbox-coordinator-agent.ts, after its guards).
+ * `plannotator inbox coordinator inbox` (docs/agent-guides/inbox-coordinator.md): a coordinator reads its own inbox,
+ * one row a thread, and marks threads handled, through the commands' route (inbox-coordinator-agent.ts, after its guards).
  *
- * - Reading prints the counts of what the filter matches, then 20 items, and marks those seen.
- * - `handled` takes item ids, a filter, or `all`. By filter it leaves out what came in after the coordinator last read its
- *   inbox or was sent a note: it cannot mean what it does not know of.
- * - Every command that takes a thread or a question takes an item's id for it (`threadOfItem`, `questionOfItem`).
+ * - Reading prints the counts of what the filter matches, then 20 threads, and marks their events seen. `--thread` opens
+ *   one: its events. The last line is always the command that goes on from there.
+ * - `handled` takes ids, a filter, or `all`, and covers a thread up to what the coordinator was shown: it cannot mean what
+ *   it does not know of. The next event brings the thread back.
+ * - Every command that takes a thread or a question takes an event's id for it (`threadOfItem`, `questionOfItem`).
  */
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { COORDINATOR_ITEM_KINDS, COORDINATOR_ITEM_STATES, itemName, itemNumber, type CoordinatorItem, type CoordinatorItemFilter } from "@plannotator/shared/inbox/coordinator-items";
-import { afterItem, COORDINATOR_ITEM_PAGE, inItemOrder, isItemKind, itemCounts, itemFilterFlags, itemLine, type ItemWaits } from "@plannotator/shared/inbox/coordinator-item-words";
+import { afterItem, COORDINATOR_ITEM_PAGE, inItemOrder, isItemKind, itemCounts, itemFilterFlags, itemLine, rowLine, type ItemWaits } from "@plannotator/shared/inbox/coordinator-item-words";
+import { itemRows, type CoordinatorItemRow } from "@plannotator/shared/inbox/coordinator-item-rows";
+import { quoted } from "@plannotator/shared/inbox/coordinator-watch-words";
 import { ageWords } from "@plannotator/shared/inbox/coordinator-view";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { CoordinatorItemStore } from "./inbox-coordinator-items";
@@ -28,6 +31,8 @@ export interface CoordinatorInboxAsk {
   text?: string;
   after?: string;
   items?: string[];
+  /** With a filter or `all`: these stay as they are. */
+  except?: string[];
   handled?: boolean;
   all?: boolean;
 }
@@ -77,39 +82,73 @@ export function createCoordinatorInbox(deps: CoordinatorInboxDeps) {
       ...(ask.text ? { text: ask.text } : {}),
     };
     const filtered = Object.keys(filter).length > 0;
-    if (ask.handled) {
-      if ((ask.items?.length ? 1 : 0) + (filtered ? 1 : 0) + (ask.all ? 1 : 0) !== 1) throw bad("items", "item ids (i4101 …), a filter, or --all, one of them.");
-      if (ask.items?.length) {
-        const found = ask.items.map((id) => itemOf(items, c, id));
-        const moved = items.mark(c.id, found.map((i) => i.n), "handled", at);
-        return { text: `Handled ${n(moved)}.${moved < found.length ? ` ${n(found.length - moved)} already ${found.length - moved === 1 ? "was" : "were"}.` : ""}`, json: { handled: moved } };
-      }
-      const open = { ...filter, state: filter.state ?? ("open" as const) };
-      const known = items.known(c.id);
-      const matched = items.find(c.id, open);
-      const later = matched.filter((i) => i.n > known);
-      const moved = items.mark(c.id, matched.filter((i) => i.n <= known).map((i) => i.n), "handled", at);
-      const left = later.length ? ` ${n(later.length)} came in after you last read your inbox and ${later.length === 1 ? "was" : "were"} left: ${COMMAND}${itemFilterFlags({ ...filter, state: "new" })}` : "";
-      return { text: `Handled ${n(moved)}${moved ? `: ${itemCounts(matched.filter((i) => i.n <= known))}` : ""}.${left}`, json: { handled: moved, left: later.length } };
-    }
-    if (ask.items?.length) throw bad("items", `only ${COMMAND} handled takes ids. One thread: plannotator inbox coordinator show ${ask.items[0]}.`);
-    const matched = items.find(c.id, { ...filter, state: filter.state ?? "open" });
-    const rest = ask.after ? afterItem(inItemOrder(matched), itemOf(items, c, ask.after)) : inItemOrder(matched);
-    const page = rest.slice(0, COORDINATOR_ITEM_PAGE);
-    const more = rest.length - page.length;
-    const fresh = matched.filter((i) => i.state === "new").length;
-    const what = filter.state === "handled" ? "handled" : filter.state === "new" ? "new" : filter.state === "seen" ? "seen, not handled" : `not handled, ${n(fresh)} of them new`;
-    const head = matched.length ? `${n(matched.length)} ${what}: ${itemCounts(matched)}.` : filtered ? "Nothing in your inbox matches." : "Nothing in your inbox waits.";
-    const next = more > 0 ? `${COMMAND}${itemFilterFlags(filter)} --after ${itemName(page.at(-1)!.n)}` : null;
-    const lines = page.map((item) => itemLine(item, at, { place: deps.computerOf?.(item.thread) ?? null, waits: waitsOf(c, item, at) }));
-    items.mark(c.id, page.map((i) => i.n), "seen", at);
-    items.read(c.id);
-    return {
-      text: [head, ...lines, ...(next ? [`${n(more)} more: ${next}`] : [])].join("\n"),
-      json: { matched: matched.length, new: fresh, items: page.map(({ n: number, ...item }) => ({ id: itemName(number), ...item, at: new Date(item.at).toISOString(), waits_on: waitsOf(c, { n: number, ...item }, at)?.on ?? null })), more, next },
+    const rowsNow = (of: CoordinatorItemFilter) => itemRows(items.find(c.id), of, (item) => waitsOf(c, item, at)?.on === "person");
+    if (ask.handled) return handled(ask, c, filter, filtered, rowsNow, at);
+    if (ask.except) throw bad("except", "goes with inbox handled.");
+    if (ask.items?.length) throw bad("items", `only ${COMMAND} handled takes several ids. One thread's events: ${COMMAND} --thread ${ask.items[0]}.`);
+    const cursor = ask.after ? itemOf(items, c, ask.after) : null;
+    const place = (thread: string) => deps.computerOf?.(thread) ?? null;
+    const out = (head: string, lines: readonly string[], more: number, last: CoordinatorItem | undefined, shown: readonly CoordinatorItem[], json: Record<string, unknown>) => {
+      const next = more > 0 && last ? `${COMMAND}${itemFilterFlags(filter)} --after ${itemName(last.n)}` : null;
+      items.mark(c.id, shown.map((i) => i.n), "seen", at);
+      items.read(c.id);
+      // What is shown stops being new, so this one misses nothing that comes in between.
+      return { text: [head, ...lines, next ? `${n(more)} more: ${next}` : `What comes in from here on: ${COMMAND} --state new`].join("\n"), json: { ...json, more, next } };
     };
+    // One thread, opened: its events, oldest first.
+    if (filter.thread) {
+      const events = items.find(c.id, { ...filter, state: filter.state ?? undefined });
+      const rest = cursor ? events.filter((i) => i.n > cursor.n) : events;
+      const page = rest.slice(0, COORDINATOR_ITEM_PAGE);
+      return out(events.length ? `${n(events.length)} ${events.length === 1 ? "event" : "events"} in ${quoted(events.at(-1)!.name, 80)}, oldest first.` : "Nothing in your inbox matches.", page.map((item) => itemLine(item, at, { place: place(item.thread), waits: waitsOf(c, item, at) })), rest.length - page.length, page.at(-1), page, {
+        matched: events.length,
+        events: page.map((item) => eventJson(c, item, at)),
+      });
+    }
+    const rows = rowsNow(filter);
+    const byLead = new Map(rows.map((row) => [row.lead.n, row]));
+    const order = inItemOrder(rows.map((row) => row.lead));
+    const rest = cursor ? afterItem(order, cursor) : order;
+    const page = rest.slice(0, COORDINATOR_ITEM_PAGE).map((lead) => byLead.get(lead.n)!);
+    const fresh = rows.filter((row) => row.fresh > 0).length;
+    const threads = `${n(rows.length)} ${rows.length === 1 ? "thread" : "threads"}`;
+    const what = filter.state === "handled" ? "handled" : filter.state === "new" ? "with something new" : filter.state === "seen" ? "seen, not handled" : `not handled, ${n(fresh)} with something new`;
+    const head = rows.length ? `${threads} ${what}: ${itemCounts(order)}.` : filtered ? "Nothing in your inbox matches." : "Nothing in your inbox waits.";
+    return out(head, page.map((row) => rowLine(row, at, { place: place(row.thread), waits: waitsOf(c, row.lead, at) })), rest.length - page.length, page.at(-1)?.lead, page.flatMap((row) => row.events), {
+      matched: rows.length,
+      new: fresh,
+      threads: page.map((row) => ({ ...eventJson(c, row.lead, at), said: row.said, new: row.fresh, events: row.events.length })),
+    });
   };
+
+  /**
+   * Handled covers a thread up to what the coordinator knew of: the events it was shown, and by filter those there were
+   * when it last read its inbox or was sent a note. What came after stays, and the thread with it.
+   */
+  function handled(ask: CoordinatorInboxAsk, c: InboxCoordinator, filter: CoordinatorItemFilter, filtered: boolean, rowsNow: (of: CoordinatorItemFilter) => CoordinatorItemRow[], at: number) {
+    const { items } = deps;
+    if ((ask.items?.length ? 1 : 0) + (filtered ? 1 : 0) + (ask.all ? 1 : 0) !== 1) throw bad("items", "ids (i4101 …), a filter, or --all, one of them.");
+    if (ask.except && ask.items?.length) throw bad("except", "goes with a filter or --all, not with ids.");
+    const named = new Set(ask.items?.map((id) => itemOf(items, c, id).n));
+    const threads = new Set(ask.items?.map((id) => threadOfItem(items, c, id)));
+    const except = new Set(ask.except?.map((id) => threadOfItem(items, c, id)));
+    const known = items.known(c.id);
+    const rows = ask.items?.length ? rowsNow({}).filter((row) => threads.has(row.thread)) : rowsNow(filter).filter((row) => !except.has(row.thread));
+    const covers = (i: CoordinatorItem) => (ask.items?.length ? i.state === "seen" || named.has(i.n) : i.n <= known);
+    const done = rows.filter((row) => row.events.every(covers));
+    const left = rows.length - done.length;
+    items.mark(c.id, rows.flatMap((row) => row.events.filter(covers).map((i) => i.n)), "handled", at);
+    const counts = done.length ? `: ${itemCounts(done.map((row) => row.lead))}` : "";
+    const rest = left ? ` ${n(left)} ${left === 1 ? "has" : "have"} something newer than you were shown and ${left === 1 ? "stays" : "stay"}: ${COMMAND} --state new` : "";
+    const already = ask.items?.length ? threads.size - rows.length : 0;
+    return { text: `Handled ${n(done.length)} ${done.length === 1 ? "thread" : "threads"}${counts}.${already ? ` ${n(already)} already ${already === 1 ? "was" : "were"}.` : ""}${rest}`, json: { handled: done.length, left } };
+  }
 }
+
+const eventJson = (c: InboxCoordinator, item: CoordinatorItem, at: number) => {
+  const { n: number, ...rest } = item;
+  return { id: itemName(number), ...rest, at: new Date(item.at).toISOString(), waits_on: waitsOf(c, item, at)?.on ?? null };
+};
 
 /**
  * What a command the coordinator ran says of its items. `show` read the thread; an answer, a plan's go or a thread

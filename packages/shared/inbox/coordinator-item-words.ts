@@ -1,13 +1,14 @@
 /**
  * What `plannotator inbox coordinator inbox` prints (docs/agent-guides/inbox-coordinator.md): counts first, then a page
- * of items, one line each, then the command for the rest. Every piece of third-party text is quoted (`quoted`), so it
+ * of rows, one thread a line, then the command that goes on from there. Every piece of third-party text is quoted (`quoted`), so it
  * never reads as the Inbox's own words. The Inbox sorts and counts; it does not say what matters. Pure.
  */
 import { COORDINATOR_ITEM_KINDS, itemName, type CoordinatorItem, type CoordinatorItemFilter, type CoordinatorItemKind } from "./coordinator-items";
 import { ageWords } from "./coordinator-view";
+import type { CoordinatorItemRow } from "./coordinator-item-rows";
 import { quoted } from "./coordinator-watch-words";
 
-/** Items a page holds. */
+/** Threads, or events of one thread, a page holds. */
 export const COORDINATOR_ITEM_PAGE = 20;
 
 const COUNT_WORDS: Record<CoordinatorItemKind, readonly [string, string]> = {
@@ -50,8 +51,12 @@ export const afterItem = <T extends Pick<CoordinatorItem, "kind" | "n">>(items: 
 /** Whom a question waits on: `you`, or the person once it was passed up to them. */
 export type ItemWaits = { on: "you" | "person"; since: string | null };
 
-/** One item's line. `place`: where its agent runs when not on this computer. */
-export function itemLine(item: CoordinatorItem, now: number, more: { place?: string | null; waits?: ItemWaits | null } = {}): string {
+/** A thread's line: its lead, and how much is new there. */
+export const rowLine = (row: CoordinatorItemRow, now: number, more: { place?: string | null; waits?: ItemWaits | null } = {}): string =>
+  itemLine({ ...row.lead, said: row.said[0] }, now, { ...more, fresh: row.fresh, questions: row.questions, before: row.said.slice(1) });
+
+/** One event's line. `place`: where its agent runs when not on this computer. */
+export function itemLine(item: CoordinatorItem, now: number, more: { place?: string | null; waits?: ItemWaits | null; fresh?: number; questions?: number; before?: readonly string[] } = {}): string {
   const who = [item.agent, more.place ? `on ${more.place}` : null].filter(Boolean).join(" ");
   const where = [who, item.project].filter(Boolean).map((text) => (text as string).replace(/["()]/g, "")).join(", ");
   const what = item.kind === "question" || item.kind === "blocked"
@@ -61,10 +66,12 @@ export function itemLine(item: CoordinatorItem, now: number, more: { place?: str
       : item.kind === "answered"
         ? `the person answered ${quoted(item.detail, 100)}`
         : item.detail;
+  const others = more.questions ? ` ${more.questions === 1 ? "1 more question waits" : `${more.questions} more questions wait`} there.` : "";
   const state = item.state === "handled" ? " Handled." : "";
   const waits = item.state !== "handled" && more.waits ? (more.waits.on === "you" ? " Waits on you." : ` Already passed up to the person${more.waits.since ? ` ${more.waits.since} ago` : ""}.`) : "";
-  const said = item.said ? ` Says: ${quoted(item.said, 160)}` : "";
-  return `${itemName(item.n)} ${item.kind}, ${ageWords(now - item.at)} ago: ${quoted(item.name, 80)}${where ? ` (${where})` : ""}${what && what !== '""' ? ` ${what}` : ""}.${waits}${state}${said}`.replace(/([.?!]")\./g, "$1");
+  const before = more.before ?? [];
+  const said = item.said ? ` Says: ${quoted(item.said, 160)}${before.length ? ` Before that: ${quoted(before[0]!, 160)}` : ""}${before.length > 1 ? ` ${before.length - 1} earlier ${before.length === 2 ? "report" : "reports"}: inbox --thread ${itemName(item.n)}` : ""}` : "";
+  return `${itemName(item.n)} ${item.kind}${more.fresh && more.fresh > 1 ? `, ${more.fresh} new` : ""}, ${ageWords(now - item.at)} ago: ${quoted(item.name, 80)}${where ? ` (${where})` : ""}${what && what !== '""' ? ` ${what}` : ""}.${waits}${others}${state}${said}`.replace(/([.?!]")\./g, "$1");
 }
 
 const shell = (text: string) => `'${text.replace(/'/g, "'\\''")}'`;

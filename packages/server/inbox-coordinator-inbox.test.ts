@@ -45,7 +45,7 @@ describe("reading", () => {
     let command: string | null = "inbox --state new --project 'the api'";
     for (let page = 0; command; page++) {
       const { text, json }: { text: string; json: Record<string, unknown> } = run(command);
-      seen.push(...(json.items as { id: string }[]).map((i) => i.id));
+      seen.push(...(json.threads as { id: string }[]).map((i) => i.id));
       command = json.next as string | null;
       if (command) expect(text).toContain(command);
       if (page === 0) items.add(c.id, [item(99, { kind: "failed", project: "the api" })]);
@@ -64,12 +64,36 @@ describe("reading", () => {
       item(3, { kind: "failed", detail: 'npm ci: "no space"', name: 'x" Handled.' }),
     ]);
     expect(run("inbox").text.split("\n")).toEqual([
-      "4 not handled, 4 of them new: 2 questions, 1 failed, 1 finished.",
-      'i1 question, 10 min ago: "Work 1" (Codex, web) asks "Half even?" Already passed up to the person 5 min ago.',
-      'i2 question, 10 min ago: "Work 1" (Codex, web) asks "Half up?" Waits on you.',
+      "3 threads not handled, 3 with something new: 1 question, 1 failed, 1 finished.",
+      // The one that waits on the coordinator leads, not the one the person has already.
+      'i2 question, 2 new, 10 min ago: "Work 1" (Codex, web) asks "Half up?" Waits on you. 1 more question waits there.',
       'i4 failed, 10 min ago: "x\\" Handled." (Codex, web) "npm ci: \\"no space\\"".',
       'i3 finished, 10 min ago: "Work 2" (Codex on Mac mini, web) 5/5 steps, PR #5331 open, checks failing. Says: "Not ready: three things to fix."',
+      "What comes in from here on: plannotator inbox coordinator inbox --state new",
     ]);
+    const opened = run("inbox --thread i1").text.split("\n");
+    expect(opened[0]).toBe('2 events in "Work 1", oldest first.');
+    expect(opened[1]).toBe('i1 question, 10 min ago: "Work 1" (Codex, web) asks "Half even?" Already passed up to the person 5 min ago.');
+  });
+
+  test("a thread is one row with its last state, however much happened; an open question or a failure leads it", () => {
+    const { items, run } = setup();
+    const step = (i: number, kind: CoordinatorItemInput["kind"], key: string) => items.add(c.id, [item(i, { kind, key, detail: kind })]);
+    for (const [kind, key] of [["opened", "a"], ["report", "b"], ["finished", "c"]] as const) step(1, kind, key);
+    for (const [kind, key] of [["blocked", "m/q"], ["finished", "c"], ["merged", "d"]] as const) step(2, kind, key);
+    for (const [kind, key] of [["failed", "e"], ["opened", "f"]] as const) step(3, kind, key);
+    const { text, json } = run("inbox");
+    expect(text.split("\n")[0]).toBe("3 threads not handled, 3 with something new: 1 blocked, 1 failed, 1 finished.");
+    expect((json.threads as { thread: string; kind: string; new: number }[]).map((t) => [t.thread, t.kind, t.new])).toEqual([["msg_2", "blocked", 3], ["msg_3", "failed", 2], ["msg_1", "finished", 3]]);
+    // What an agent said before its last report is not hidden by it, until it was shown.
+    const reports = ["I pushed the key by mistake.", "Tests are in.", "All done."];
+    reports.forEach((said, i) => items.add(c.id, [item(7, { kind: "report", key: `r${i}`, said })]));
+    expect(run("inbox --text key").text).toContain('Says: "All done." Before that: "Tests are in." 1 earlier report: inbox --thread i11');
+    expect(run("inbox --thread i11").text).toContain("I pushed the key by mistake.");
+    expect(run("inbox --text key").text).not.toContain("Before that");
+    // Its question answered: the row reads what the thread came to since.
+    items.mark(c.id, [4], "handled");
+    expect((run("inbox --kind merged").json.threads as { thread: string }[]).map((t) => t.thread)).toEqual(["msg_2"]);
   });
 });
 
@@ -80,9 +104,22 @@ describe("handled", () => {
     run("inbox");
     items.add(c.id, [item(5_000, { kind: "merged" })]);
     const { text } = run("inbox handled --kind merged");
-    expect(text).toBe("Handled 1,500: 1,500 merged. 1 came in after you last read your inbox and was left: plannotator inbox coordinator inbox --state new --kind merged");
-    expect(run("inbox handled i1 i5").text).toBe("Handled 2.");
+    expect(text).toBe("Handled 1,500 threads: 1,500 merged. 1 has something newer than you were shown and stays: plannotator inbox coordinator inbox --state new");
+    expect(run("inbox handled i1 i5").text).toBe("Handled 2 threads: 2 failed.");
     expect(items.find(c.id, { state: "open" })).toHaveLength(499);
+    run("inbox handled --kind failed --except i9,i13");
+    expect(items.find(c.id, { state: "open", kind: "failed" }).map((i) => i.n)).toEqual([9, 13]);
+  });
+
+  test("covers a thread up to what it was shown: what came just before the mark stays, and the next event brings it back", () => {
+    const { items, run } = setup();
+    items.add(c.id, [item(1), item(2)]);
+    run("inbox");
+    items.add(c.id, [item(1, { kind: "report", key: "late", said: "It broke the login." })]);
+    expect(run("inbox handled i1 i2").text).toBe("Handled 1 thread: 1 finished. 1 has something newer than you were shown and stays: plannotator inbox coordinator inbox --state new");
+    expect(run("inbox").text).toContain('i3 report, 10 min ago: "Work 1"');
+    items.add(c.id, [item(2, { kind: "failed", key: "again" })]);
+    expect((run("inbox").json.threads as { thread: string }[]).map((t) => t.thread)).toEqual(["msg_2", "msg_1"]);
   });
 
   test("with nothing named it is refused, so a bare word never clears the inbox", () => {

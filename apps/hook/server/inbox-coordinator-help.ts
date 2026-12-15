@@ -71,16 +71,16 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
 
 **Your inbox**
 
-Everything your threads do is kept here as an item until you handle it: questions, failures, finished work, reports, PRs. It stays through a restart and a change of agent. A note that wakes you names only a few items; the rest are here.
+What your threads do is kept here until you handle it: questions, failures, finished work, reports, PRs. It stays through a restart and a change of agent. A note that wakes you names only a few threads; the rest are here.
 
-- \`inbox\`: the counts, then 20 items, most pressing kind first, oldest first in each. The last line is the command for the next 20. Narrow it with \`--kind\`, \`--project\`, \`--thread\`, \`--text <words>\` and \`--state new|seen|handled\`.
+- \`inbox\`: one line a thread, however much happened in it: what it is at now, how much is new, and what its agent said. Counts first, then 20 threads, most pressing kind first, oldest first in each. The last line is the command that goes on from there. Narrow it with \`--kind\`, \`--project\`, \`--text <words>\` and \`--state new|seen|handled\`. \`--thread <id>\` opens one thread: every event in it.
   \`plannotator inbox coordinator inbox --kind question\`
-  Kinds: \`blocked\` (a question its agent can't go on without), \`question\`, \`failed\`, \`stopped\`, \`finished\`, \`report\`, \`silent\` (at work, nothing new for 30 minutes), \`stale\` (nothing new for 3 hours), \`checks\` (failing), \`passing\`, \`merged\`, \`opened\`, \`answered\` and \`person\` (the person's answers and words in a thread).
-- "Says" is the first sentence of the agent's last report. When it tells you enough, do not read the thread.
-- An item's id (\`i4101\`) works wherever a thread's or a question's id does: \`show i4101\`, \`tell i4101 "…"\`, \`answer i4101 --pick "…"\`.
-- \`inbox handled\`: you are done with these. Give ids, or the same filters to take many at once. With filters, anything that came in after you last read your inbox is left, and it says how many.
+  Kinds: \`blocked\` (a question its agent can't go on without), \`question\`, \`failed\`, \`stopped\`, \`finished\`, \`report\`, \`silent\` (at work, nothing new for 30 minutes), \`stale\` (nothing new for 3 hours), \`checks\` (failing), \`passing\`, \`merged\`, \`opened\` (a PR), \`answered\` and \`person\` (the person's answers and words in a thread).
+- "Says" is the first sentence of the agent's last report, and "Before that" of the one before, when you have not seen it. When it tells you enough, do not read the thread.
+- The id at the start of a line (\`i4101\`) works wherever a thread's or a question's id does: \`show i4101\`, \`tell i4101 "…"\`, \`answer i4101 --pick "…"\`. It is yours only: to the person, name the thread, and link it with its own id (\`msg_…\`, in \`--json\`).
+- \`inbox handled\`: you are done with these threads for now. Give ids, or filters to take many at once; \`--except\` keeps the ones you still need. It covers what you were shown: anything newer stays, and the next event in a thread brings it back.
   \`plannotator inbox coordinator inbox handled i4101 i4105\`
-  \`plannotator inbox coordinator inbox handled --kind merged\`
+  \`plannotator inbox coordinator inbox handled --kind finished --except i4107,i4120\`
 - Much is handled without you saying so: a question once it is answered, a failure once its agent runs again, and what you saw of a thread once you \`tell\` its agent something or mark it \`done\`.
 
 **Your setup**
