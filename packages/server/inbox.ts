@@ -399,6 +399,7 @@ import { replyDraftPreview } from "@plannotator/core/inbox-reply-draft";
 import { createInboxReplyDrafts } from "./inbox-reply-drafts";
 import { createInboxCommentDrafts } from "./inbox-comment-drafts";
 import { decidedQueryOf, mergedDecided } from "./inbox-decided";
+import { allLookGood, joinLooks, ownLooksRead, readFarLooks } from "./inbox-looks";
 import { mergeDecisions, personDecisions } from "./inbox-decisions-merged";
 import { mergeCoordinators } from "./inbox-coordinators-far";
 import { createInboxTakeBack } from "./inbox-take-back";
@@ -1145,6 +1146,8 @@ const ERROR_STATUS: Record<string, number> = {
   offer_expired: 410,
   // 👍 Looks good: refused on a person's message, on an older agent message, and while a question is open.
   ack_not_allowed: 422,
+  look_replaced: 409,
+  look_sent: 409,
   ack_stale: 409,
   ack_after_reply: 409,
   ack_sent: 409,
@@ -1567,6 +1570,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const settleAcks = () => {
     try {
       store.settleAcks(setAsideDelayMs);
+      store.settleLooks(setAsideDelayMs);
     } catch (error) {
       process.stderr.write(`Inbox: an acknowledgment was not settled: ${error instanceof Error ? error.message : String(error)}\n`);
     }
@@ -9141,6 +9145,30 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const read = await mergedDecided(store, decidedQueryOf(url, projectFilterOf(url)), linked ? machines.decidedPeers() : [], rules);
         return json({ serverSession, ...read, rules });
       }
+      // Review's items (inbox-looks.ts): what agents made that the person looks at, and "All look good".
+      if (path === "/api/inbox/looks") {
+        if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
+          return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
+        }
+        if (req.method === "POST") {
+          const body = await readBody(req);
+          if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+          if (!Array.isArray(body.good)) throw new InboxError("validation_error", "good: a list of message ids.", { field: "good" });
+          return json(allLookGood(store, body.good, setAsideDelayMs));
+        }
+        if (req.method !== "GET") return json({ error: "Use GET or POST." }, 405);
+        const mine = coordinatorOn() ? coordinators.list() : [];
+        const own = ownLooksRead(store, mine, setAsideDelayMs);
+        // A linked computer's read: this one's part as it is, joined there.
+        if (fromDeviceDoor.get(req)) return json({ serverSession, cursor: store.cursor(), ...own });
+        const linked = url.searchParams.get("machines") === "1";
+        const of = url.searchParams.get("coordinator");
+        const [far, others] = await Promise.all([linked ? readFarLooks(machines.decidedPeers()) : { parts: [], away: [] }, linked && of ? machines.farCoordinators.read() : []]);
+        const holder = of ? [...mine, ...others.flat()].find((c) => c.id === of) : null;
+        if (of && !holder) throw new InboxError("coordinator_not_found", `No coordinator ${of}.`);
+        const only = holder ? new Set(holder.managed.flatMap((m) => (m.released_at ? [] : [m.thread_id]))) : null;
+        return json({ serverSession, cursor: store.cursor(), items: joinLooks([own, ...far.parts], only, url.searchParams.get("good") === "1"), away: far.away });
+      }
       if (path === "/api/inbox/projects" && req.method === "GET") return json({ serverSession, cursor: store.cursor(), projects: projectFolders() });
       // Settings → Activity: each thread's messages by hour over `from`..`to` (ISO times; the window sends its local
       // midnight so hours line up with its clock), one project (`project=prj_…`, its combined ones too) or all.
@@ -11206,6 +11234,18 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         return json(result);
       }
 
+      // Review's Looks good on one item, or its Undo (store `markLook`). With something left to merge, its agent is told after the Undo window.
+      const lookMatch = /^\/api\/inbox\/messages\/([A-Za-z0-9_]+)\/look$/.exec(path);
+      if (lookMatch) {
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const body = await readBody(req);
+        if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+        if (typeof body.good !== "boolean") throw new InboxError("validation_error", "good: must be a boolean.", { field: "good" });
+        const look = store.markLook(lookMatch[1]!, body.good);
+        if (look?.ship) scheduleAckSettle();
+        return json({ look });
+      }
+
       // An action item: the person's Done (with an optional note) or Can't do it
       // (with a reason). `staged: true` (the window; approval
       // "inbox-action-items-in-reply") puts it in the reply draft, sent with the
@@ -12186,7 +12226,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     for (const threadId of store.setAsideDue(0)) scheduleSetAside(threadId);
     // An ack a stop interrupted inside its Undo window.
     settleAcks();
-    if (store.acksPending() > 0) scheduleAckSettle();
+    if (store.acksPending() > 0 || store.looksPending()) scheduleAckSettle();
     // An action item's Done a stop interrupted inside its Undo window.
     settleActions();
     if (store.actionsPending() > 0) scheduleActionSettle();
