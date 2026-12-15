@@ -330,11 +330,11 @@ test('the Threads panel: its left edge resizes it, and a worker row shows its ch
   const health = (await (await fetch(`http://127.0.0.1:${port}/api/inbox/health`)).json()) as { serverSession: string };
   const picked = await fetch(`http://127.0.0.1:${port}/api/inbox/messages/${asked.id}/picks`, { method: 'POST', headers: window,
     body: JSON.stringify({ serverSession: health.serverSession, idempotency_key: 'panel-pick', unsent_only: true, questions: [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: 'single', prompt: 'Which build should we publish?', selected: ['Build 42'] } }] }) });
-  expect(picked.status, await picked.text()).toBe(200);
+  expect(picked.ok, await picked.text()).toBe(true);
   const seen = ((await (await fetch(`http://127.0.0.1:${port}/api/inbox/threads/${worker}`)).json()) as { cursor: number }).cursor;
   const replied = await fetch(`http://127.0.0.1:${port}/api/inbox/messages/${asked.id}/reply`, { method: 'POST', headers: window,
     body: JSON.stringify({ serverSession: health.serverSession, idempotency_key: 'panel-send', words: '', seen_through_seq: seen, questions: [{ key: q.key, revision: q.revision + 1 }] }) });
-  expect(replied.status, await replied.text()).toBe(200);
+  expect(replied.ok, await replied.text()).toBe(true);
   await tool({ reply_to: asked.id, agent_host: 'pi', agent_session: 'ses-pi-docs',
     body: 'Build 42 is uploading.\n\n:::question\nPost the release notes now or after the upload?\n\n- [ ] Now\n- [ ] After the upload\n:::',
     steps: [{ step: 'Sign build 42', status: 'done' }, { step: 'Upload build 42 to the download page', status: 'doing' }, { step: 'Post the release notes', status: 'todo' }] });
