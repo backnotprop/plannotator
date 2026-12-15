@@ -38,9 +38,11 @@ function watchTab(): void {
     'keydown',
     (event) => {
       if (!event.isTrusted || event.key !== 'Tab') return;
+      // When: the guard counts only focus that came in after it (a page's own focus() before the Tab is not theirs).
+      const at = Date.now();
       for (const port of tabPorts) {
         try {
-          port.postMessage({ type: ARTIFACT_FOCUS_MESSAGE });
+          port.postMessage({ type: ARTIFACT_FOCUS_MESSAGE, at });
         } catch {
           // Closed with its frame.
         }

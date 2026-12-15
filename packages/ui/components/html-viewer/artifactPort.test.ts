@@ -41,8 +41,8 @@ describe.if(hasDom)('watchFocusIn', () => {
     const b = setup();
     key({ key: 'Tab', shiftKey: true });
     await settle();
-    expect(a.got).toEqual([{ type: ARTIFACT_FOCUS_MESSAGE }]);
-    expect(b.got).toEqual([{ type: ARTIFACT_FOCUS_MESSAGE }]);
+    expect(a.got).toEqual([{ type: ARTIFACT_FOCUS_MESSAGE, at: expect.any(Number) }]);
+    expect(b.got).toEqual(a.got);
   });
 
   test("another key, a script's Tab, or a frame that is gone says nothing", async () => {

@@ -38,7 +38,10 @@ export const ARTIFACT_ACTION_MESSAGE = "plannotator-bridge-action";
  */
 export const ARTIFACT_ACK_MESSAGE = "plannotator-bridge-action-ack";
 
-/** Host to guard: the person just pressed Tab (or Shift+Tab) in the host, so focus it brings into the frame is theirs. */
+/**
+ * Host to guard: `{ type, at }`, the person just pressed Tab (or Shift+Tab) in the host, at `at` (Date.now()), so focus
+ * it brings into the frame is theirs.
+ */
 export const ARTIFACT_FOCUS_MESSAGE = "plannotator-bridge-focus";
 
 /** The frame's one offer per load: `{ type, key }`, with the port the guard keeps the other end of. */
@@ -184,19 +187,29 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions) {
     var TAB_MS = 300;
     var tabAt = -1e9;
     var focusAt = -1e9;
-    var pointed = function(e) { if (e.isTrusted) mine = true; };
+    // Focus came in with the Tab: at or after its keydown (the host's clock; one machine, one clock), and soon after.
+    var cameWithTab = function() { return focusAt >= tabAt - 2 && focusAt - tabAt <= TAB_MS; };
+    // A pointer press or focus leaving settles held keys too: they were not shown to be the person's, so they go.
+    var pointed = function(e) { if (e.isTrusted) { drop(); mine = true; } };
     listen(window, 'pointerdown', pointed, true);
     listen(window, 'mousedown', pointed, true);
-    listen(window, 'blur', function(e) { if (e.isTrusted && targetOf(e) === window) mine = false; }, true);
+    listen(window, 'blur', function(e) { if (e.isTrusted && targetOf(e) === window) { drop(); mine = false; } }, true);
     listen(window, 'focus', function(e) {
       if (!e.isTrusted || targetOf(e) !== window) return;
       focusAt = clock();
-      if (focusAt - tabAt <= TAB_MS) theirs();
+      if (cameWithTab()) theirs();
     }, true);
     var sent = objectOf(null);
     // Sends of a key press made just after focus came in, before the host's word of a Tab arrived (it comes from
-    // another process and can come after the key): kept here, sent once that word comes, dropped if it does not.
+    // another process and can come after the key): kept here, sent once that word comes; dropped if it does not come
+    // within TAB_MS, or the person presses in the frame or leaves it first.
     var held = null;
+    var drop = function() {
+      var list = held;
+      held = null;
+      if (!list) return;
+      for (var i = 0; i < list.length; i++) answer(list[i].id, false, 'no_gesture');
+    };
     var theirs = function() {
       mine = true;
       var list = held;
@@ -208,11 +221,7 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions) {
       if (!held) {
         var list = [];
         held = list;
-        later(function() {
-          if (held !== list) return;
-          held = null;
-          for (var i = 0; i < list.length; i++) answer(list[i].id, false, 'no_gesture');
-        }, TAB_MS);
+        later(function() { if (held === list) drop(); }, TAB_MS);
       }
       push(held, msg);
     };
@@ -229,7 +238,11 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions) {
       // The captured getter; a host whose event is not the window's own kind (a test's) is read plainly.
       try { d = dataOf(m); } catch (ex) { d = m.data; }
       if (!d || typeof d !== 'object') return;
-      if (d.type === FOCUS) { tabAt = clock(); if (hasFocus(doc) && tabAt - focusAt <= TAB_MS) theirs(); return; }
+      if (d.type === FOCUS) {
+        tabAt = typeof d.at === 'number' && d.at === d.at ? d.at : clock();
+        if (hasFocus(doc) && cameWithTab()) theirs();
+        return;
+      }
       if (d.type !== ACK || typeof d.id !== 'string') return;
       answer(d.id, d.ok === true, d.reason);
     };
