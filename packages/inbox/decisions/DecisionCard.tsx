@@ -74,6 +74,7 @@ export interface CardBody {
 }
 
 export interface DecisionCardProps {
+  reviewThread?: () => void;
   decision: InboxDecision;
   /** The thread's copy of the decision's message, read from the thread: null until it is there (the card waits). */
   body: CardBody | null;
@@ -284,6 +285,9 @@ export function DecisionCard(props: DecisionCardProps) {
             />
           </>
         )}
+        {props.reviewThread && <button type="button" className="ib-co-btn ib-review-thread" data-decision-open-thread="" onClick={props.reviewThread}>
+          Open thread <Icon name="external" size={14} />
+        </button>}
         {/* No chip for the message's other files (the owner, 2026-12-01, "One quiet line"): what the question draws in
             place stays in the question card, the rest is one line that opens the thread on the message. */}
         {filesLine && props.body && (

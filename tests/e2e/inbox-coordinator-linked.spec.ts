@@ -1005,8 +1005,9 @@ for (const phone of [false, true]) {
     const words = 'Keep the title on one line.';
     await pressOn(`/api/inbox/messages/${worker}/reply`, { words, idempotency_key: 'one-line' }, owner);
     await write(session + '-date', '', 'The title fits on one line.\n\n![Before](Before.png)\n\n![After](After.png)', worker);
+    await write(session, '', ':::question\nWhich day for release?\n\n- [ ] Tuesday\n- [ ] Thursday\n\nRecommended: Thursday\n:::', root);
+    // The next agent message releases the recommended question into Decide.
     await write(session, '', Array.from({ length: 6 }, () => 'I’ve updated the release preview.\n\n![Notes](Finished.png)').join('\n\n'), root);
-    await write(session, '', ':::question\nWhich day for release?\n\n- [ ] Tuesday\n- [ ] Thursday\n:::', root);
     const view = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 },
       isMobile: phone, hasTouch: phone, colorScheme: phone ? 'light' : 'dark', reducedMotion: 'reduce' });
     try {
@@ -1019,19 +1020,35 @@ for (const phone of [false, true]) {
       await expect(toggle).toHaveText(/Review\s*2/, { timeout: 30000 });
       const draft = chat.locator('.ib-rbox').getByRole('textbox').first();
       await draft.fill('Back to this');
+      const saved = async () => (await read<{draft: {body:string} | null}>(owner, `/api/inbox/threads/${root}/draft`)).draft?.body;
+      await expect.poll(saved).toBe('Back to this');
       await toggle.click();
-      await review.getByText('Tuesday', { exact: true }).first().click();
+      await expect(review.locator('[data-decision-close]')).toHaveCount(0);
+      await expect(review.locator('[data-decision-send]')).toHaveText('Accept recommended');
+      await expect(review.getByRole('button', { name: 'Accept recommended', exact: true })).toHaveCount(1);
+      await expect(review.getByText('Tuesday', { exact: true }).first()).toBeVisible();
       await view.screenshot({ path: join(shots, 'question-' + reader.name + '.png') });
+      if (!phone) {
+        await review.getByText('Tuesday', { exact: true }).first().click();
+        await review.getByRole('textbox', { name: 'Feedback' }).fill('The earlier day works.');
+        await expect(review.locator('[data-decision-send]')).toHaveText('Send');
+      }
       await review.locator('[data-decision-send]').click();
       await expect(review.locator('.ib-look-words')).toContainText(words);
+      const answered = await read<{ thread: { messages: { body: string }[] } }>(owner, `/api/inbox/threads/${root}`);
+      const answer = answered.thread.messages.at(-1)!.body;
+      expect(answer).toContain(phone ? 'Thursday' : 'Tuesday');
+      if (!phone) expect(answer).toContain('The earlier day works.');
       await expect(review.locator('.ib-look-media img')).toHaveJSProperty('complete', true);
-      await review.getByRole('button', { name: 'Before', exact: true }).click();
+      await review.getByRole('button', { name: 'What you sent back', exact: true }).click();
       await review.getByRole('button', { name: 'Open thread' }).click();
       await expect(view.locator('.ib-co-worker:visible')).toContainText('The title fits');
       await view.locator('.ib-co-tabs').getByRole('button', { name: 'Review', exact: true }).click();
-      await expect(review.getByRole('button', { name: 'Before', exact: true })).toHaveAttribute('aria-pressed', 'true');
+      await expect(review.getByRole('button', { name: 'What you sent back', exact: true })).toHaveAttribute('aria-pressed', 'true');
       await review.getByRole('button', { name: 'Chat', exact: true }).click();
       await expect(draft).toHaveValue('Back to this');
+      expect(await saved()).toBe('Back to this');
+      await expect(chat.locator('[data-review-caption="Redone with your words"]').first()).toBeVisible();
       await chat.locator('img[alt="Result"]').first().click();
       await expect(review.getByRole('button', { name: 'After', exact: true })).toHaveAttribute('aria-pressed', 'true');
       const scroll = chat.locator('.ib-pbody').first();

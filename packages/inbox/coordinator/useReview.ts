@@ -77,22 +77,37 @@ export function useReview(coordinator: InboxCoordinator | null, chat: InboxThrea
     if (open && !active) void result.refetch();
   };
   const select = (item: InboxLookItem) => show(true, { key: item.key });
-  const picture = (file: string) => {
-    if (!id) return false;
-    const image = chat.messages.flatMap(m => [...(m.inline_images ?? []), ...(m.attachments ?? [])]).find(f => f.id === file);
+  const pictures = useMemo(() => {
+    if (!live) return null;
+    const matches = new Map<string, { item: InboxLookItem; index: number }>();
+    const captions = new Map<string, string>();
     for (const item of items) {
       if (item.state === 'sent_back' || item.state === 'good') continue;
-      const index = reviewViews(item).findIndex(v => v.attachment_id === file ||
-        (image?.sent_sha256 && v.sent_sha256 === image.sent_sha256));
-      if (index < 0) continue;
-      change(item.id, { picture: index });
-      select(item);
-      return true;
+      reviewViews(item).forEach((view, index) => {
+        const hit = { item, index };
+        matches.set(view.attachment_id, hit);
+        if (!matches.has(view.sent_sha256)) matches.set(view.sent_sha256, hit);
+      });
     }
-    return false;
+    for (const message of chat.messages) {
+      for (const file of [...(message.inline_images ?? []), ...(message.attachments ?? [])]) {
+        const hit = matches.get(file.id) ?? matches.get(file.sent_sha256);
+        if (!hit) continue;
+        matches.set(file.id, hit);
+        captions.set(file.id, hit.item.state === 'waiting' ? 'Redone with your words' : hit.item.state === 'picked' ? 'As you picked' : 'Finished');
+      }
+    }
+    return { matches, captions };
+  }, [items, chat.messages, live]);
+  const picture = (file: string) => {
+    const hit = pictures?.matches.get(file);
+    if (!hit) return false;
+    change(hit.item.id, { picture: hit.index });
+    select(hit.item);
+    return true;
   };
   return {
-    enabled: !!id, active, count, questions, deciding, cards, queue, groups, current, result, show, select, picture,
+    enabled: !!id, active, count, questions, deciding, cards, queue, groups, current, result, show, select, picture, captions: pictures?.captions ?? null,
     draft: current && session.drafts.get(current.id) || blank(), change,
     restart: async () => {
       await result.refetch();

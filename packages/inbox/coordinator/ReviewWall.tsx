@@ -9,7 +9,7 @@ interface Tile {
   id: string;
   title: string;
   ships?: boolean;
-  views: readonly { attachment_id: string; kind: string; side: string | null; width: number | null }[];
+  views: readonly { attachment_id: string; kind: string; side: string | null; width: number | null; height?: number | null }[];
 }
 
 function Cover({ item, size }: { item: Tile; size: ArtifactSize }) {
@@ -17,9 +17,12 @@ function Cover({ item, size }: { item: Tile; size: ArtifactSize }) {
   const images = item.views.filter(view => view.kind === 'image');
   const cover = images.find(view => view.side === 'after') ?? images[0];
   if (!cover || failed) return <Icon name="doc" size={32} />;
-  const id = cover.attachment_id;
-  return <img alt="" loading="lazy" decoding="async" onError={() => setFailed(true)}
-    src={artifactImageUrl(attachmentImageUrl({ id }, 'sent'), cover.width ?? undefined, size, id)} />;
+  const before = images.find(view => view.side === 'before');
+  const tall = (image: typeof cover) => !!image.width && !!image.height && image.height > image.width;
+  const pair = before && before !== cover && tall(cover) && tall(before);
+  return <>{(pair ? [before, cover] : [cover]).map(image =>
+    <img key={image.attachment_id} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)}
+      src={artifactImageUrl(attachmentImageUrl({ id: image.attachment_id }, 'sent'), image.width ?? undefined, size, image.attachment_id)} />)}</>;
 }
 
 const firstId = (row: readonly Tile[]) => row[0]!.id;

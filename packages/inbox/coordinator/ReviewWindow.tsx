@@ -29,6 +29,7 @@ export function ReviewWindow({ coordinator, thread, review, host, open }: {
   open: (target: WorkerTarget) => void;
 }) {
   const { current, groups, queue, result, draft, show, active } = review;
+  const questionPlace = useRef<string | null>(null);
   const wallPlace = useRef({ top: 0, expanded: false });
   const [send] = useState(feedbackSender);
   const [error, setError] = useState('');
@@ -104,11 +105,17 @@ export function ReviewWindow({ coordinator, thread, review, host, open }: {
       </div>
     </header>
     {error && <p role="alert" className="ib-look-error">{error}</p>}
-    {review.deciding && host.review ? <DecisionMode open embedded globalQueue decisions={review.cards}
+    {review.deciding && host.review ? <DecisionMode open start={questionPlace.current} globalQueue decisions={review.cards}
+      embedded={{ chat: thread.thread_id, later: () => groups.waiting.length ? review.select(groups.waiting[0]!) : show(true, 'wall') }}
       phone={host.phone} {...host.review} outbox={host.outbox} refresh={queue.refresh} readFailed={queue.failed} onReadAgain={queue.refresh}
-      onTuck={(id, file, question) => full({ id, messageId: question?.messageId ?? (typeof file === 'object' ? file.messageId : undefined),
-        fileName: typeof file === 'object' ? file.path : undefined, questionKey: question?.key,
-        file: typeof file === 'string' ? { id: file, version: 'sent', focus: null } : undefined })}
+      onTuck={(id, file, question) => {
+        questionPlace.current = question?.key ? question.messageId + '/' + question.key : null;
+        full({
+          id, messageId: question?.messageId ?? (typeof file === 'object' ? file.messageId : undefined),
+          fileName: typeof file === 'object' ? file.path : undefined, questionKey: question?.key,
+          file: typeof file === 'string' ? { id: file, version: 'sent', focus: null } : undefined,
+        });
+      }}
       onClose={() => show(false)} /> : current ? (
         files.data ? <ReviewItem key={current.id} item={present(current, files.data, release.data ?? undefined)} draft={draft}
           change={patch => review.change(current.id, patch)} pending={pending} send={answer}

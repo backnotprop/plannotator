@@ -1,5 +1,6 @@
 /** A coordinator augments the ordinary thread pane without remounting it. Its worker tabs
  * have their own focus and reading positions. The window route stays on the coordinator. */
+import { ReviewCaptions } from '../parts/MessageBody/reviewCaptions';
 import { useReview } from './useReview';
 import { ReviewPart } from './coordinatorLazy';
 import { FileTools } from './fileTools';
@@ -321,7 +322,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
         <PaneScopeContext.Provider value={workerFocus || (covered && !fileNow && !refNow) ? { ...scope, active: false } : scope}>
           <WorkerLinks.Provider value={openWorker}>
             <FileTools.Provider value={tools}>
-              {cloneElement(pane, {
+              <ReviewCaptions.Provider value={review.captions}>{cloneElement(pane, {
                 onOpenFile: review.enabled ? (file, options) => {
                   if (file && !options?.replace && review.picture(file.id)) return;
                   pane.props.onOpenFile?.(file, options);
@@ -334,7 +335,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
                 landing: landingAsk ? { messageId: landingAsk, questionKey: null, terms: [] } : pane.props.landing,
                 onLanded: landingAsk ? () => setAskMessage(null) : pane.props.onLanded,
                 covered: covered || pane.props.covered, parked: covered || pane.props.parked,
-              })}
+              })}</ReviewCaptions.Provider>
             </FileTools.Provider>
           </WorkerLinks.Provider>
         </PaneScopeContext.Provider>

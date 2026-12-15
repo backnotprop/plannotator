@@ -11,7 +11,6 @@
 .ib-review-tools { margin-left: auto; display: flex; align-items: center; gap: 4px; }
 .ib-review-tools button[aria-pressed=true] { color: var(--primary); }
 .ib-review-window .ib-look { margin: clamp(10px, 1.5vw, 22px); }
-.ib-review-window > dialog.ib-dm[open] { position: relative; inset: auto; margin: 0; width: 100%; height: auto; min-height: 0; flex: 1; box-shadow: none; border-radius: 0; }
 .ib-review-done { margin: auto; font-weight: 600; font-size: var(--ib-fs-20, 20px); }
 @media(max-width: 760px) {
   .ib-review-window > header { gap: 4px; padding-inline: 6px; }
@@ -19,3 +18,26 @@
   .ib-flip button { padding: 0 8px; min-height: 36px; }
   .ib-review-window { padding-bottom: env(safe-area-inset-bottom); }
 }
+.ib-review-window > dialog.ib-dm[open] {
+  position: relative; inset: auto; height: auto; min-height: 0; flex: 1; box-shadow: none;
+  container: look / inline-size;
+  width: min(100%, clamp(820px, var(--ib-dm-picture, 0px) + 68px, 1240px));
+  margin: clamp(10px, 1.5vw, 22px) auto;
+  max-width: calc(100% - 20px);
+  background: var(--card);
+  border-radius: 14px;
+}
+.ib-review-window .ib-dm-deck { margin: 0; }
+.ib-review-window .ib-dm-card { box-shadow: none; }
+.ib-review-window .ib-dm-main { justify-content: flex-start; }
+.pn-inbox .ib-review-window .ib-review-thread { align-self: start; margin-inline: 6px; background: transparent; border: none; color: var(--muted-foreground); }
+/* Review moves the choice card’s Other field, note and recommendation into its single footer. */
+.ib-review-window .question-block > div.border-t :is(button.ml-auto, .ml-auto > button.border),
+.ib-review-window .ib-dm-card[data-kind=text] .question-block > textarea,
+.ib-review-window .ib-dm-qcard div:has(> div > textarea[data-question-other]),
+.ib-review-window .ib-dm-card:not([data-kind=text]) .ib-dm-qcard [data-pinpoint-ignore] > button[aria-expanded],
+.ib-review-window .ib-dm-card:not([data-kind=text]) .ib-dm-qcard div:has(> [data-question-note-label]) { display: none; }
+.ib-review-window .ib-look-foot .ib-co-btn { border: none; background: transparent; color: var(--muted-foreground); }
+.ib-body .ib-review-caption { display: block; margin-block: 4px 10px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
+.ib-body .ib-review-caption::after { content: attr(data-review-caption); }
+.ib-body .ib-review-caption:hover { color: var(--primary); }

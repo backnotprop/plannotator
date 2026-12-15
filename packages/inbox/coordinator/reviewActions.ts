@@ -12,11 +12,11 @@ import type { ReviewDraft, ReviewLook } from './ReviewItem';
 export function reviewViews(item: InboxLookItem) {
   const previous = item.earlier[0];
   const before = previous?.views.find(v => v.side === 'after') ?? previous?.views[0];
-  const views = [...item.views];
-  if (before && !views.some(v => v.sent_sha256 === before.sent_sha256)) {
-    views.push({ ...before, label: previous.said ? 'What you sent back' : 'Previous version' });
-  }
-  return views;
+  const after = item.views.find(v => v.side === 'after') ?? item.views.find(v => v.side !== 'before') ?? item.views[0];
+  if (!before || !after || before.sent_sha256 === after.sent_sha256) return item.views;
+  const old = item.views.find(v => v.sent_sha256 === before.sent_sha256) ?? before;
+  return [{ ...old, label: previous.said || item.asked?.sent_back ? 'What you sent back' : 'Previous version' },
+    after, ...item.views.filter(v => v !== old && v !== after)];
 }
 
 export function present(item: InboxLookItem, files: InboxAttachmentState[], release?: string): ReviewLook {
