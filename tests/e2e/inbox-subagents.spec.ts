@@ -74,12 +74,13 @@ test('a hundred subagents stay under their session’s thread, live', async ({ b
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(url);
   const rows = page.locator('[data-row]');
-  await page.getByText('Release check').first().click();
+  await expect(rows).toHaveCount(1);
+  // The thread's row, not its agent in the sidebar.
+  await rows.filter({ hasText: 'Release check' }).first().click();
   const pane = page.locator('section.ib-pane').first();
   const block = pane.locator('[data-subagents="thread"]');
   await expect(block.locator('.ib-sub-sum')).toHaveText(/^4 subagents working · \d+ finished$/);
   await expect(pane.locator('article.ib-message').last()).toContainText(NAMES[0]!);
-  const listed = await rows.count();
   if (shots) await page.screenshot({ path: join(shots, '1-thread.png') });
   await block.locator('.ib-sub-sum').click();
   await expect(block.locator('[data-state="working"]')).toHaveCount(4);
@@ -91,7 +92,8 @@ test('a hundred subagents stay under their session’s thread, live', async ({ b
   await expect(block.locator('[data-subagent="a0"] .ib-rsl-list li')).toHaveCount(2);
   await block.scrollIntoViewIfNeeded();
   if (shots) await page.screenshot({ path: join(shots, '2-thread-open.png') });
-  expect(await rows.count()).toBe(listed);
+  const listed = (await (await fetch(`http://127.0.0.1:${port}/api/inbox/threads`)).json()) as { sections: { threads: unknown[] }[] };
+  expect(listed.sections.flatMap((section) => section.threads)).toHaveLength(1);
   // The session came back without them: unfinished, so paused, and never finished by guess.
   await bridge('event', 'ses-own', { type: 'subagents', agents: [] });
   await expect(block.locator('[data-state="paused"]')).toHaveCount(4);
