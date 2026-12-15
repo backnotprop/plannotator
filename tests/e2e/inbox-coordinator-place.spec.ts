@@ -5,6 +5,7 @@
  * Laptop. In its Threads panel:
  *
  *  - Laptop's own window says nothing of a thread that runs there; Studio's names Laptop's computer, quietly;
+ *  - an agent in the Conductor app has Conductor's badge, and in Studio's window still its computer's name;
  *  - an agent moved to boat has boat's badge on its icon and no computer's name, in both windows;
  *  - a cloud agent reads "Cloud", never the computer it is paired to;
  *  - the app and what it runs in (Rex, Herdr) are in the row's tooltip and screen reader name, never drawn as words.
@@ -135,7 +136,7 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => removeInboxScratch());
 
-/** The window's list read, with one agent moved to boat and one a cloud agent; `apps`: also one in a Rex pane and an Oh My Pi one in Herdr. */
+/** The window's list read, with one agent moved to boat and one a cloud agent; `apps`: also one in a Rex pane an Oh My Pi one in Herdr and one in Conductor. */
 async function inTheCloud(context: BrowserContext, far: boolean, apps = false): Promise<void> {
   await context.route(/\/api\/inbox\/threads(\?|$)/, async (route) => {
     if (route.request().method() !== 'GET') return route.fallback();
@@ -154,6 +155,7 @@ async function inTheCloud(context: BrowserContext, far: boolean, apps = false): 
       if (apps) {
         agent(SESSION.here, { place: { kind: 'rex', line: 'Rex · Release / checks' } });
         agent(SESSION.asks, { host: 'pi', runtime: 'oh-my-pi', runs_in: { in: 'herdr' } });
+        agent(SESSION.done, { runs_in: { in: 'conductor' } });
       }
     }
     return route.fulfill({ response, json: list });
@@ -255,6 +257,10 @@ for (const where of ['Laptop', 'Studio'] as const) {
       await expect(row(page, ids.asks).locator('[data-mark="oh-my-pi"]')).toBeVisible();
       await expect(row(page, ids.boat)).toHaveAccessibleName(/Claude Code On boat/);
       await expect(row(page, ids.cloud)).toHaveAccessibleName(/in the Cloud Claude Code routine/);
+      await page.locator('.ib-co-side [data-co-group-of="done"] .ib-co-fold').click();
+      await expect(row(page, ids.done)).toHaveAccessibleName(named(`${on} Claude Code In Conductor`.trim()));
+      expect((await places(page)).done).toEqual({ words: on.trim() || null, badge: 'In Conductor' });
+      await expect(row(page, ids.done).locator('.ib-place-img')).toBeVisible();
       // Nothing of it is drawn: no word of the app or terminal takes room on the row.
       expect(await row(page, ids.here).evaluate((el) => [...el.querySelectorAll('.ib-co-agent .ib-sr')].every((s) => s.getBoundingClientRect().width <= 1))).toBe(true);
       await rowsFit(page);

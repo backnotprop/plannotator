@@ -444,3 +444,17 @@ test.skipIf(!hasDom)("a row's tooltip and its screen reader name say the app and
   expect(rowButton(omp.id)!.title).toContain('Oh My Pi');
   expect(agent(omp.id).querySelector('[data-mark="oh-my-pi"]')).not.toBeNull();
 });
+
+// The Conductor app runs on a computer: its badge never hides which one, and a screen reader hears Conductor once.
+test.skipIf(!hasDom)("an agent in Conductor has Conductor's badge on its icon, and a linked computer keeps its name", async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const agent = { host: 'claude-code', runsIn: 'Conductor', inConductor: true as const };
+  const here: CoordinatorLine = { ...LEDGER, machine: null, thread: { ...LEDGER.thread, agent: { ...LEDGER.thread.agent!, ...agent } } };
+  const far: CoordinatorLine = { ...QUIET, machine: "Romulus's Mac mini", thread: { ...QUIET.thread, agent: { ...QUIET.thread.agent!, ...agent } } };
+  await render(<CoordinatorList coordinator={coordinator()} lines={linesOf([here, far])} onOpen={() => {}} />);
+  const said = [here, far].map(({ id }) => [
+    rowButton(id)!.querySelector('[data-agent-place]')?.textContent ?? null, rowButton(id)!.querySelector('.ib-place [role="img"]')?.getAttribute('aria-label') ?? null, rowButton(id)!.querySelector('.ib-co-agent .ib-sr')!.textContent,
+  ]);
+  expect(said).toEqual([[null, 'In Conductor', 'Claude Code'], ["on Romulus's Mac mini", 'In Conductor', 'Claude Code']]);
+  expect(rowButton(far.id)!.title).toContain("Claude Code in Conductor · Romulus's Mac mini");
+});

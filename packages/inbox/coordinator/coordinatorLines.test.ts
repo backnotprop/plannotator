@@ -84,6 +84,8 @@ test("a worker's app and what it runs in reach its line, also on a linked comput
   const place = { kind: 'rex', line: 'Rex · Release / checks' };
   for (const far of [false, true]) expect(agentOf({ runtime: 'oh-my-pi', place }, far)).toMatchObject({ host: 'pi', app: 'oh-my-pi', runsIn: 'Rex · Release / checks' });
   for (const far of [false, true]) expect(agentOf({ runs_in: { in: 'terminal', app: 'ghostty' } }, far)?.runsIn).toBe('a terminal (Ghostty)');
+  for (const far of [false, true]) expect(agentOf({ runs_in: { in: 'conductor' } }, far)).toMatchObject({ runsIn: 'Conductor', inConductor: true });
+  expect(agentOf({ runs_in: { in: 'conductor' }, moved: { to: 'boat', state: 'there', thread_id: 'msg_a' } })?.inConductor).toBeUndefined();
   expect(agentOf({ place, runs_in: { in: 'herdr' }, moved: { to: 'boat', state: 'there', thread_id: 'msg_a' } })?.runsIn).toBeUndefined();
   expect(agentOf({})?.app).toBeUndefined();
   expect(agentOf(null)?.app).toBe('oh-my-pi');

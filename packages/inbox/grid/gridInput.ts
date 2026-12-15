@@ -142,7 +142,7 @@ export function gridThreads({ sections, rows: given, groups, machines, labels, s
         id: row.thread_id,
         name: titleOf(row),
         machine,
-        agent: agent ? { key: agent.key, name: agent.name, host: agent.host, ...(agent.cloud ? { cloud: agent.cloud } : {}), ...(agent.app ? { app: agent.app } : {}), ...(agent.runsIn ? { runsIn: agent.runsIn } : {}) } : null,
+        agent: agent ? { key: agent.key, name: agent.name, host: agent.host, ...(agent.cloud ? { cloud: agent.cloud } : {}), ...(agent.app ? { app: agent.app } : {}), ...(agent.runsIn ? { runsIn: agent.runsIn } : {}), ...(agent.inConductor ? { inConductor: true as const } : {}) } : null,
         agentState: agent?.state ?? null,
         agentHere: agent ? latest.get(agent.key)?.thread === row.thread_id : false,
         agentEndedAt: local(agent?.endedAt ?? null),

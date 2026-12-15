@@ -82,6 +82,8 @@ export interface ViewAgent {
   app?: string;
   /** What the list says it runs in: its Rex pane's line ("Rex · Release / checks"), else `runs_in` in words ("Herdr"); never for one in the cloud. */
   runsIn?: string;
+  /** It runs in the Conductor app on its computer (`runs_in`): Conductor's badge on its icon. */
+  inConductor?: true;
 }
 
 export interface AgentRow {
@@ -169,6 +171,7 @@ export function agentFinder({ groups, machines, labels = {}, chains }: AgentsInp
       if (cloud) view.cloud = cloud;
       else if (agent.place?.line) view.runsIn = agent.place.line;
       else if (agent.runs_in && agent.runs_in.in !== 'cloud') view.runsIn = inboxRunsInWords(agent.runs_in);
+      if (!cloud && agent.runs_in?.in === 'conductor') view.inConductor = true;
       const app = inboxMarkHost(agent.host, agent.runtime);
       if (app && app !== agent.host) view.app = app;
       if (agent.launch) byLaunch.set(at(machine, agent.launch.thread_id), view);
