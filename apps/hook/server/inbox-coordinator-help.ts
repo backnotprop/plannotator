@@ -70,9 +70,11 @@ Every time the person asks for something in this chat, log it with \`ask\` in th
 
 - \`ask <key> --from <message> --name "<request>" --state <open|in-progress|complete>\` adds a request. Use the ID of the person's message in this chat. Keep the name short enough to fit on one line, about 40 characters, such as "Test a clean Mac install".
 - \`ask <key> --state <open|in-progress|complete>\` updates it. Open means waiting, in-progress means work is underway, and complete means the request is fulfilled.
-- \`asks\` lists the keys, states, message IDs and requests. Check it after a restart and reuse the same key for updates.
+- \`ask <key> --thread <thread>\` links it to the threads working on it, so the person sees which thread carries which request. Repeat \`--thread\` for each one; the list you give replaces the last. Link a thread as soon as you start or adopt it for the request. A request you answer in this chat has no thread; \`--no-thread\` clears its links.
+- \`asks\` lists the keys, states, message IDs, requests and linked threads. Check it after a restart and reuse the same key for updates.
 
 \`plannotator inbox coordinator ask mac-install --from msg_01FERN --name "Test a clean Mac install" --state in-progress\`
+\`plannotator inbox coordinator ask mac-install --thread msg_01QUILL\`
 \`plannotator inbox coordinator ask mac-install --state complete\`
 
 **Run threads**
