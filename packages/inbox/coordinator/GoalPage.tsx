@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { forgePullRefText, forgePullUrl } from '@plannotator/core/forge-ref-card';
-import { inboxThreadPullRefOfKey } from '@plannotator/core/inbox-thread-pulls';
+import { inboxThreadPullRefOfKey } from '@plannotator/core/inbox-types';
 import type { InboxMessageWire, InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator, InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
 import { titleOf } from '../components/rowParts';
