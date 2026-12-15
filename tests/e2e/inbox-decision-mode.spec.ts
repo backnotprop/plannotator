@@ -419,11 +419,18 @@ test('a named thread shows a large picture above the first choices and opens fro
   const thread = 'Harbor export preview';
   const asked = await codex.send({
     project_path: harbor, thread,
+    body: [':::question', 'Include headers?', '', '- [ ] Yes', '- [ ] No', ':::'].join('\n'),
+  });
+  await codex.send({
+    project_path: harbor, reply_to: asked.message_id,
     body: ['The preview is ready.', '', ':::question', 'Which export should ship?', '',
       'Check the column names in this preview.', '', '![Preview](shots/preview.png)', '', '- [ ] CSV', '- [ ] Parquet', '- [ ] JSON', ':::'].join('\n'),
   });
   await openDecide(page, asked.thread_id);
   const dialog = dialogOf(page);
+  await goToCard(page, 'Include headers?');
+  const opening = (await dialog.boundingBox())!;
+  await goToCard(page, 'Which export should ship?');
   const picture = card(page).locator('img[data-image-src]');
   await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
   const first = option(page, 'CSV');
@@ -433,6 +440,11 @@ test('a named thread shows a large picture above the first choices and opens fro
   await expect(option(page, 'Parquet')).toBeInViewport({ ratio: 1 });
   const preview = (await picture.boundingBox())!;
   expect(preview.width).toBeGreaterThan(800);
+  // The text question already had room for this picture. Only the card insets
+  // separate the picture from the centered window's edges.
+  expect(await dialog.boundingBox()).toEqual(opening);
+  expect(opening.x + opening.width / 2).toBeCloseTo(page.viewportSize()!.width / 2, 0);
+  expect(opening.width - preview.width).toBeLessThan(80);
   expect((await first.boundingBox())!.y).toBeGreaterThanOrEqual(preview.y + preview.height);
 
   await page.setViewportSize({ width: 1024, height: 660 });

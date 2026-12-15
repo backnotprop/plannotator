@@ -7677,7 +7677,13 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 /* ───────────── Decision mode (approval "inbox-decision-mode", Queue; experimental) ─────────────
    One decision at a time in a large native <dialog>, the next peeking behind it, a strip of one chip
    per agent session. Every colour comes from the theme tokens; under reduced motion nothing moves. */
-dialog.ib-dm { position: fixed; inset: var(--pn-window-controls-height, 0px) 0 0; margin: auto; width: min(1240px, calc(100vw - 48px)); height: calc(100vh - 16px - var(--pn-window-controls-height, 0px)); max-width: none; max-height: none; padding: 0; border: 0; border-radius: var(--ib-lr-xl, 12px); background: var(--ib-ground, var(--background)); color: var(--foreground); box-shadow: var(--ib-float-shadow); display: none; flex-direction: column; overflow: hidden; }
+dialog.ib-dm { position: fixed; inset: var(--pn-window-controls-height, 0px) 0 0; margin: auto; height: calc(100vh - 16px - var(--pn-window-controls-height, 0px)); max-width: none; max-height: none; padding: 0; border: 0; border-radius: var(--ib-lr-xl, 12px); background: var(--ib-ground, var(--background)); color: var(--foreground); box-shadow: var(--ib-float-shadow); display: none; flex-direction: column; overflow: hidden; }
+/* The desktop card has 8px of surround, 6px of inset and up to 20px of
+   question padding and border on each side. Text alone gets a reading width. */
+dialog.ib-dm {
+  --ib-dm-cap: max(480px, 66dvh);
+  width: min(100vw - 48px, clamp(820px, var(--ib-dm-picture, 0px) + 68px, 1240px));
+}
 dialog.ib-dm[open] { display: flex; }
 dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-dm-head { display: flex; align-items: center; gap: 12px; padding: 4px 16px; flex: none; }
@@ -7830,7 +7836,7 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-dm-nav { position: relative; z-index: 2; display: flex; align-items: center; gap: 10px; padding: 4px 16px; flex: none; }
 .pn-inbox .ib-dm-qcard fieldset.question-block { margin-block: 0; padding-top: 10px; }
 /* Leave room for the first choices below the picture. Picture choices keep their own grid. */
-.ib-dm-qcard .ib-body img[data-ib-fit]:not([data-question-picture]) { --ib-cap: max(480px, 66dvh); }
+.ib-dm-qcard .ib-body img[data-ib-fit]:not([data-question-picture]) { --ib-cap: var(--ib-dm-cap); }
 .ib-dm-navsp { flex: 1 1 auto; }
 .ib-dm-send { flex: none; gap: 6px; }
 .ib-dm-banner { position: absolute; left: 50%; top: 14px; z-index: 3; translate: -50% 0; display: flex; align-items: center; gap: 8px; max-width: min(640px, calc(100% - 40px)); padding: 10px 14px; border-radius: var(--ib-lr-md, 9px); background: color-mix(in oklab, var(--warning, oklch(0.8 0.15 80)) 22%, var(--card)); font-size: var(--ib-fs-14, 14px); box-shadow: var(--ib-float-shadow); }
