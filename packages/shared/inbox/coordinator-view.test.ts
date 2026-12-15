@@ -164,7 +164,7 @@ test("the chat: last here is the later of the newest message they had seen and t
 test("list and show distinguish a merged phase from a finished thread", () => {
   const states = (done: number, more: Partial<InboxListRow> = {}) => {
     const t = held([], {}, { pulls: merged(1), steps_progress: { done, total: 8, doing: null, at: at(0) }, ...more });
-    return [listLineOf(t, NOW).state, showOf(t, NOW).state];
+    return [threadOut(t, NOW).state, showOf(t, NOW).state];
   };
   expect(states(4, { questions: { ...rowOf("msg_led").questions, open: 3, actions: 3 }, steps_waiting: true })).toEqual(["needs_person", "needs_person"]);
   expect(states(6)).toEqual(["working", "working"]);
