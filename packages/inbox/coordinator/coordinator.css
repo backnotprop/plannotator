@@ -354,7 +354,7 @@
   [data-co-chat] .ib-phead { --ib-cnt-ground: var(--card); }
   .pn-inbox [data-co-chat] .ib-phead > .ib-iconbtn { margin-left: 0; }
   .pn-inbox [data-co-chat] .ib-phead .ib-iconbtn.ib-artbtn { --ib-cnt-ring: var(--ib-cnt-ground); width: auto; min-width: 44px; padding: 0 3px 0 13.5px; gap: 0; justify-content: flex-start; }
-  .pn-inbox [data-co-chat] .ib-phead .ib-iconbtn.ib-artbtn[aria-pressed="true"] { --ib-cnt-ring: color-mix(in oklch, var(--primary) 12%, var(--ib-cnt-ground)); }
+  .pn-inbox [data-co-chat] .ib-phead .ib-iconbtn.ib-artbtn[aria-pressed="true"] { --ib-cnt-ring: color-mix(in srgb, var(--primary) 12%, var(--ib-cnt-ground)); }
   .pn-inbox [data-co-chat] .ib-phead .ib-artbtn > .ib-artbtn-n { display: block; flex: none; align-self: flex-start; margin: 9px 0 0 -3.5px; font-size: var(--ib-fs-11, 11px); line-height: 12px; font-weight: 700; white-space: nowrap; paint-order: stroke fill; -webkit-text-stroke: 3px var(--ib-cnt-ring); pointer-events: none; }
 }
 .ib-co-summary-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
@@ -666,12 +666,12 @@
 .pn-inbox [data-co-chat] .ib-message[data-author="agent"] > .ib-fline > .ib-fl-tm > :not([data-full-when]) { opacity: 0; transition: opacity 120ms; }
 .pn-inbox [data-co-chat] .ib-message[data-author="agent"]:is(:hover, :focus-within) > .ib-fline > .ib-fl-tm > * { opacity: 1; }
 @media (hover: hover) {
-  .pn-inbox [data-co-chat] .ib-message[data-author="agent"] + .ib-message[data-author="agent"] { position: relative; }
+  /* Its own short row above the words, kept while hidden: shown on hover, it never covers the first line. */
   .pn-inbox [data-co-chat] .ib-message[data-author="agent"] + .ib-message[data-author="agent"] > .ib-fline {
-    position: absolute; top: -8px; right: 0; z-index: 1; width: auto; height: 30px; margin: 0; padding: 0 4px; border-radius: 8px;
-    background: var(--card); opacity: 0; transition: opacity 120ms;
+    justify-content: flex-end; height: 24px; min-height: 0; margin-bottom: 0; padding-block: 0; opacity: 0; transition: opacity 120ms;
   }
-  /* Not on any focus inside: after a click on a picture or file, it would sit over the first line. */
+  .pn-inbox [data-co-chat] .ib-message[data-author="agent"] + .ib-message[data-author="agent"] > .ib-fline > .ib-fl-tm { flex: none; }
+  /* Not on any focus inside: after a click on a picture or file, it would stay shown. */
   .pn-inbox [data-co-chat] .ib-message[data-author="agent"] + .ib-message[data-author="agent"]:is(:hover, :has(> .ib-fline :focus-visible)) > .ib-fline { opacity: 1; }
   .pn-inbox [data-co-chat] .ib-message[data-author="agent"] + .ib-message[data-author="agent"] > .ib-fline > :not(.ib-fl-tm) { display: none; }
 }

@@ -44,16 +44,20 @@ export function skipAnswer(question: InboxQuestion, note: string): QuestionAnswe
   return { ...rest, selected: [], skipped: true, ...(note.trim() ? { note: note.trim() } : {}) };
 }
 
-/** What saving one answer posts (null takes the answer back). `unsentOnly`: refused when a reply already sent the question. */
+/**
+ * What saving one answer posts (null takes the answer back). `unsentOnly`: refused when a reply already sent the question.
+ * `skipNow`: a skip closes the question at once, with no Send and no wake (an Inbox that predates it saves it as a draft skip).
+ */
 export function inboxPickBody(
   key: string,
   revision: number,
   answer: QuestionAnswer | null,
-  options: { unsentOnly?: boolean; confirmFull?: boolean } = {},
-): { questions: { key: string; revision: number; answer: QuestionAnswer | null }[]; unsent_only?: true; confirm_full?: true } {
+  options: { unsentOnly?: boolean; confirmFull?: boolean; skipNow?: boolean } = {},
+): { questions: { key: string; revision: number; answer: QuestionAnswer | null }[]; unsent_only?: true; confirm_full?: true; skip_now?: true } {
   return {
     questions: [{ key, revision, answer }],
     ...(options.unsentOnly ? { unsent_only: true } : {}),
     ...(options.confirmFull ? { confirm_full: true } : {}),
+    ...(options.skipNow ? { skip_now: true } : {}),
   };
 }
