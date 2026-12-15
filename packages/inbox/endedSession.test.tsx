@@ -21,6 +21,7 @@ import { INBOX_OFF_REPLY_TEXT } from '@plannotator/core/inbox-delivery-line';
 
 const hasDom = typeof document !== 'undefined';
 // Viewer pulls in web-highlighter, which reads `window` at module-eval time.
+const { resetReplyDraftPageForTests } = (hasDom ? await import('./replyDraft') : {}) as typeof import('./replyDraft');
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
 
 const PROJECT: InboxProject = { id: 'prj_1', key: 'ledger-abcdef', name: 'ledger', root: '/work/ledger', created_at: '2026-10-11T10:00:00.000Z' };
@@ -126,6 +127,9 @@ let launchBlock: Record<string, unknown> | null = null;
 
 beforeEach(() => {
   if (!hasDom) return;
+  // Reusing an id must not reopen the previous case's unsent reply.
+  resetReplyDraftPageForTests();
+  localStorage.clear();
   savedFetch = globalThis.fetch;
   posted = [];
   sessions = { sessions: [], asker: { session: 'ses_asker', live: false } };

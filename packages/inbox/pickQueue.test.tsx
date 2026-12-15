@@ -11,6 +11,8 @@
  * The queue's own rules run everywhere; the window's parts are DOM-gated: they
  * run under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
+import { QueryClientProvider } from '@tanstack/react-query';
+import { createInboxQueryClient } from './data/client';
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from 'bun:test';
 
 // Typed words wait for their pause (typedAnswers.ts, 500 ms) before they save: a test that types waits for it.
@@ -262,7 +264,7 @@ async function render() {
   document.body.appendChild(host);
   act(() => {
     root = createRoot(host!);
-    root.render(<Pane />);
+    root.render(<QueryClientProvider client={createInboxQueryClient()}><Pane /></QueryClientProvider>);
   });
   await settle();
   return host;
