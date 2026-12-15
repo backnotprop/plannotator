@@ -1,6 +1,6 @@
 /**
  * A super thread's delete and the window's Undo (`restore`): the record comes back as it was, switch included, with
- * its ledger (its counts, quiet entries, what it has seen); an hour on, a prune takes a deleted one's ledger. A temp data dir, an injected GitHub token and fetch: no real gh, no network, no Inbox.
+ * its ledger (its counts, quiet entries, what it has seen); a day on, a prune takes a deleted one's ledger. A temp data dir, an injected GitHub token and fetch: no real gh, no network, no Inbox.
  */
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -63,7 +63,7 @@ test("Undo brings a deleted super thread back as it was, its counts too", async 
   expect(engine.ledger.counts(row.id)).toEqual(counts);
 });
 
-test("a deleted one's ledger stays for the Undo, and a prune an hour on takes it", async () => {
+test("a deleted one's ledger stays a day for the Undo (a late one comes back whole), and a prune past that takes it", async () => {
   const { dataDir, clock, engine } = world();
   const row = await engine.create({ name: "quill-docs mentions", triggers: [{ kind: "github" }], reach: "every", grouping: "per_item" });
   await engine.pollNow(row.id);
@@ -72,7 +72,15 @@ test("a deleted one's ledger stays for the Undo, and a prune an hour on takes it
   engine.remove(row.id);
   engine.tick();
   expect(existsSync(ledgerDir)).toBe(true);
+  const counts = engine.ledger.counts(row.id);
+  // An Undo held for a computer that was away lands hours later: what it has seen and its counts are still there.
   clock.now += 7 * 60 * 60 * 1000;
+  engine.tick();
+  expect(existsSync(ledgerDir)).toBe(true);
+  engine.restore(row.id);
+  expect(engine.ledger.counts(row.id)).toEqual(counts);
+  engine.remove(row.id);
+  clock.now += 25 * 60 * 60 * 1000;
   engine.tick();
   expect(existsSync(ledgerDir)).toBe(false);
 });

@@ -135,8 +135,8 @@ const TOOLKIT_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const COMPOSIO_TRIGGER_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{1,119}$/;
 const COUNT_EMIT_MIN_MS = 10_000;
 const PRUNE_EVERY_MS = 6 * 60 * 60 * 1000;
-/** A deleted super thread's ledger is kept this long, for the window's Undo. */
-const DELETED_LEDGER_KEPT_MS = 60 * 60 * 1000;
+/** A deleted super thread's ledger is kept this long, for the window's Undo (one held for an away computer lands late). */
+const DELETED_LEDGER_KEPT_MS = 24 * 60 * 60 * 1000;
 const COMPOSIO_ACCOUNTS_CACHE_MS = 15 * 60 * 1000;
 const COMPOSIO_FIRST_POLL_LOOKBACK_MS = 5 * 60 * 1000;
 const COMPOSIO_CLOCK_SKEW_LOOKBACK_MS = 3 * 60 * 1000;
