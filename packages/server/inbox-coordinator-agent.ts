@@ -28,6 +28,7 @@ import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorOpenedWhat,
 import { ASK_KEY_ERROR, ASK_STATES, ASK_USAGE, isAskKey, isAskState, isAskThreads } from "@plannotator/shared/inbox/coordinator-asks";
 import { isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, COORDINATOR_CAPS, COORDINATOR_PASS_STALE_MS, coordinatorLinked, linkedProjectName, passOf, passRunning } from "@plannotator/shared/inbox/coordinator-fields";
+import { cloudFactsLines } from "@plannotator/shared/inbox/cloud-facts";
 import { agentOf, ageWords, chatPersonOf, COORDINATOR_STATES, listLineOf, personOf, questionId, showOf, threadName, type CoordinatorAgentPlace, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
 import { itemNumber } from "@plannotator/shared/inbox/coordinator-items";
 import { coordinatorPage, coordinatorPageLines, holdsWords, tallyWords } from "@plannotator/shared/inbox/coordinator-pages";
@@ -197,7 +198,7 @@ const STATUS: Record<string, number> = {
   question_already_sent: 409,
 };
 
-const FIELDS = ["verb", "kind", "after", "until", "long", "items", "except", "handled", "op", "every", "kinds", "thread", "threads", "key", "from", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout", "path", "item", "pick", "words", "message", "outcome", "comments", "remove", "details", "result", "show"];
+const FIELDS = ["verb", "kind", "after", "until", "long", "items", "except", "handled", "op", "every", "kinds", "thread", "threads", "key", "from", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout", "path", "item", "pick", "words", "message", "outcome", "comments", "remove", "details", "result", "show", "as"];
 const THREAD_RE = /^[A-Za-z0-9_]{1,80}$/;
 const QUESTION_RE = /^([A-Za-z0-9_]{1,80})\/([A-Za-z0-9_-]{1,80})$/;
 const ITEM_RE = /^[A-Za-z0-9_]{1,80}(\/[A-Za-z0-9_-]{1,80})?$/;
@@ -212,6 +213,8 @@ interface Ask {
   clear?: boolean;
   question?: string;
   why?: string;
+  /** pass-up: the coordinator's own question that stands for the worker's. */
+  as?: string;
   state?: string;
   any?: boolean;
   agent?: string;
@@ -281,7 +284,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   const ask: Ask = { verb: body.verb as CoordinatorVerb, session };
   if (body.pass !== undefined && body.pass !== "start" && body.pass !== "done") throw bad("pass", '"start" or "done".');
   if (body.pass !== undefined) ask.pass = body.pass as "start" | "done";
-  for (const field of ["thread", "key", "from", "line", "text", "question", "why", "state", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "in", "at", "on", "quiet", "note", "reminder", "timeout", "path", "item", "words", "message", "comments", "details", "result", "show", "kind", "after", "until", "op", "every"] as const) {
+  for (const field of ["thread", "key", "from", "line", "text", "question", "why", "state", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "in", "at", "on", "quiet", "note", "reminder", "timeout", "path", "item", "words", "message", "comments", "details", "result", "show", "kind", "after", "until", "op", "every", "as"] as const) {
     const value = body[field];
     if (value === undefined || value === null) continue;
     if (typeof value !== "string") throw bad(field, "a string.");
@@ -318,6 +321,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   if (ask.after !== undefined && ask.verb !== "inbox" && !LONG_LISTS.has(ask.verb)) throw bad("after", `only ${[...LONG_LISTS].join(", ")} and inbox take it.`);
   for (const field of ["kind", "kinds", "until", "long", "items", "except", "handled", "op", "every"] as const) if (ask[field] !== undefined && ask.verb !== "inbox") throw bad(field, "only coordinator inbox takes it.");
   if (ask.item !== undefined && !ITEM_RE.test(ask.item)) throw bad("item", "a message's id (msg_…), or a question's (<message id>/<key>).");
+  if (ask.as !== undefined && (ask.verb !== "pass-up" || !QUESTION_RE.test(ask.as))) throw bad("as", "goes with pass-up: your own question's id, <message id>/<key>.");
   if (ask.message !== undefined && !THREAD_RE.test(ask.message)) throw bad("message", "a message's id (msg_…).");
   if (ask.verb === "answer" && ask.question !== undefined && itemNumber(ask.question) === null && !QUESTION_RE.test(ask.question)) throw bad("question", "a question's id, <message id>/<key> (show lists them).");
   // `send`: a session's shape (a T3 Code thread's included, at most its 4096 characters), never echoed back when it is not.
@@ -778,10 +782,14 @@ function personText(p: ReturnType<typeof personOf> & { passed_up: readonly Passe
 /** "in Rex", "in Herdr on Mac mini", or that it is not known. */
 const runsWords = (a: { runs_in: string | null; machine: string | null }) => `${a.runs_in ? `in ${a.runs_in}` : "where it runs not known"}${a.machine ? ` on ${a.machine}` : ""}`;
 
+const cloudText = (cloud: ReturnType<typeof showOf>["cloud"], now = Date.now()): string[] =>
+  cloud ? [...cloudFactsLines(cloud, now), ...(cloud.trouble ? [`last trouble: ${ghostQuoted(cloud.trouble.words)} (${ageWords(now - Date.parse(cloud.trouble.at))} ago)`] : [])] : [];
+
 function showText(s: ReturnType<typeof showOf> & { agent: { name: string | null }; others: readonly string[]; passed_up: readonly PassedUpNow[] }): string {
   return [
     `${s.id} · ${s.name} · ${s.state}${s.quiet ? " [quiet]" : ""} · ${s.how}`,
     `agent: ${s.agent.name ? `${ghostQuoted(s.agent.name)}, ` : ""}${s.agent.host ?? "not known"}, ${runsWords(s.agent)}, session ${s.agent.session ?? "not known"}, ${s.agent.doing ?? "not known"}${s.agent.blocked_on ? ` on ${s.agent.blocked_on}` : ""}`,
+    ...cloudText(s.cloud),
     s.others.length ? `also in it: ${s.others.map(ghostQuoted).join(", ")} (tell --to)` : null,
     s.runs.project ? `project: ${s.runs.project}` : null,
     s.steps ? `steps ${s.steps.done}/${s.steps.total}: ${s.steps.list.map((x) => `[${x.state}] ${x.text}`).join("; ")}` : "steps: none",

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { forgetReply } from '../../thread/keptReplies';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { OutboxView } from '@plannotator/core/inbox-wire-models';
 import type { SentGroup } from '../../thread/sentFeedbackRows';
@@ -8,6 +9,10 @@ import { inboxKeys } from '../keys';
 
 export interface SendDrawn {
   key: string;
+  /** A later press owns its own contents, never the first reply's server draft. */
+  queued?: boolean;
+  failed?: { line: string; retry: () => void; dismiss: () => void };
+  before?: string;
   words: string;
   message: InboxMessageWire;
   answers: SentAnswerGroup[];
@@ -63,10 +68,13 @@ export function useSendsDrawn(threadId: string, messages: readonly InboxMessageW
   };
   useLayoutEffect(() => {
     if (read() !== drawn) return;
+    for (const d of drawn) {
+      if (d.queued && !pending.includes(d)) forgetReply(threadId, d.key);
+    }
     const seen = (d: SendDrawn) => !d.listed && outbox.some(entry => entry.key === d.key);
     if (pending.length !== drawn.length || pending.some(seen)) put(pending.map(d => seen(d) ? { ...d, listed: true } : d));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `put` and `read` only name the client and the key
-  }, [client, key, drawn, pending, outbox]);
+  }, [client, key, drawn, pending, outbox, threadId]);
 
   // Gone from the held writes with no read that brings it: delivered, and the thread's read is close behind; or refused,
   // and dismissed in another window while this thread was closed. It is not left looking sent.
@@ -89,7 +97,11 @@ export function useSendsDrawn(threadId: string, messages: readonly InboxMessageW
     return {
       held: (held: OutboxView) => { end(true); update(all => all.map(d => d.message.id === draw.message.id ? { ...d, held } : d)); },
       went: () => { end(true); update(all => all.map(d => d.message.id === draw.message.id ? { ...d, went: true } : d)); },
-      written: (id: string) => update(all => all.map(d => d.message.id === draw.message.id ? { ...d, writtenId: id } : d)),
+      written: (id: string) => update(all => {
+        const at = all.findIndex(d => d.message.id === draw.message.id);
+        return all.map((d, i) => i === at ? { ...d, writtenId: id } : d.failed && !d.before && (at < 0 || i < at) ? { ...d, before: id } : d);
+      }),
+      failure: (failed?: SendDrawn['failed']) => update(all => all.map(d => d.message.id === draw.message.id ? { ...d, failed } : d)),
       // After `went`, the thread read again. The reply takes the bubble's place when it is drawn (`pending`), which
       // can be some frames after the read answered: dropping it on a frame count left frames with no message. Only a
       // read that failed, or came without the reply, reaches this timer. A held reply stays: it waits for its computer.
@@ -105,5 +117,5 @@ export function useSendsDrawn(threadId: string, messages: readonly InboxMessageW
       },
     };
   }
-  return { drawSend, pending, rowKey };
+  return { drawSend, pending, rowKey, hasSend: (id: string) => read().some(d => d.key === id) };
 }

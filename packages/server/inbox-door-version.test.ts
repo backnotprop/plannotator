@@ -32,8 +32,9 @@ function door(answer: (path: string) => Response = () => Response.json({ ok: tru
     port: () => 1,
     registry: () => ({ v: 1, pid: process.pid, port: 1, url: "", version: "dev", token: "t".repeat(64), serverSession: "0".repeat(32), startedAt: "" }),
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
-    // Every row this Inbox can answer is there: the `spaces` switch on.
+    // Every row this Inbox can answer is there: the `spaces` and `super` switches on.
     spacesOn: () => true,
+    superOn: () => true,
     dispatch: async (req) => {
       const path = new URL(req.url).pathname;
       handed.push({ path, headers: req.headers });

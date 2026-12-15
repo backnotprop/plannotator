@@ -8,7 +8,7 @@
  * `release` is null; the Inbox keeps how far a look reached (a seq), not when it happened, so "seen" is the time of
  * the newest message the person had seen.
  */
-import type { InboxAgent, InboxRunsIn, InboxListRow, InboxMessageWire, InboxQuestion, InboxSteps, InboxThread, InboxThreadPullsSummaryItem } from "@plannotator/core/inbox-types";
+import type { InboxAgent, InboxCloudFacts, InboxRunsIn, InboxListRow, InboxMessageWire, InboxQuestion, InboxSteps, InboxThread, InboxThreadPullsSummaryItem } from "@plannotator/core/inbox-types";
 import { inboxRunsInWords, isInboxCoordinatorPick, isInboxCoordinatorReply, isInboxNote } from "@plannotator/core/inbox-types";
 import { lookBoundary } from "@plannotator/core/inbox-folding";
 import type { InboxCoordinatorActivity, InboxCoordinatorThread } from "./coordinator-types";
@@ -76,7 +76,8 @@ export function threadName(t: Pick<CoordinatorThreadIn, "row" | "thread" | "entr
 
 const words = (m: InboxMessageWire) => !isInboxNote(m);
 const agentMessages = (t: CoordinatorThreadIn) => (t.thread?.messages ?? []).filter((m) => m.author.kind === "agent" && words(m));
-export const questionsOf = (t: CoordinatorThreadIn): InboxQuestion[] => (t.thread?.messages ?? []).flatMap((m) => m.questions ?? []);
+/** A message whose alert still waits (do-it.ts) asks nobody yet. */
+export const questionsOf = (t: CoordinatorThreadIn): InboxQuestion[] => (t.thread?.messages ?? []).flatMap((m) => (m.alert_held_until ? [] : (m.questions ?? [])));
 export const questionId = (q: Pick<InboxQuestion, "message_id" | "key">) => `${q.message_id}/${q.key}`;
 export const waiting = (q: InboxQuestion) => q.state === "open" || q.state === "picked";
 
@@ -113,9 +114,12 @@ function gridInOf(t: CoordinatorThreadIn, row: InboxListRow): GridThreadIn {
 }
 
 export function stateOf(t: CoordinatorThreadIn, now: number): CoordinatorStateName {
-  if (t.entry.done_at) return "done";
-  if (!t.row) return "unknown";
-  return STATE_OF[coordinatorPlaceOf(gridInOf(t, t.row), now, { release: null, stopped: t.stopped === true, failed: t.failed === true }).group];
+  if (!t.row) return t.entry.done_at ? "done" : "unknown";
+  if (t.row.answered_not_sent) return "needs_person";
+  const place = coordinatorPlaceOf(gridInOf(t, t.row), now, {
+    done: !!t.entry.done_at, stepsWaiting: t.row.steps_waiting, stopped: t.stopped, failed: t.failed,
+  });
+  return STATE_OF[place.group];
 }
 
 /** What its agent is doing: working, idle, blocked (and on what), stopped, failed, or ended. */
@@ -207,7 +211,15 @@ const answerWords = (q: InboxQuestion): string | null => {
 export interface CoordinatorAgentPlace {
   runs_in: InboxRunsIn | null;
   machine: string | null;
+  /** In the cloud: what is known of it without asking. */
+  cloud?: InboxCloudFacts | null;
 }
+/** What went wrong last in an agent's cloud or turn, in the note its thread has of it. */
+function lastTrouble(t: CoordinatorThreadIn): { at: string; words: string } | null {
+  const last = t.thread?.messages.findLast((m) => m.machine_note || m.turn_error);
+  return last ? { at: last.created_at, words: firstLine(last.body ?? "") } : null;
+}
+const cloudOf = (t: CoordinatorThreadIn, place?: CoordinatorAgentPlace) => (place?.cloud ? { cloud: { ...place.cloud, trouble: lastTrouble(t) } } : {});
 const placeWords = (place?: CoordinatorAgentPlace) => ({ runs_in: place?.runs_in ? inboxRunsInWords(place.runs_in) : null, machine: place?.machine ?? null });
 
 /** One thread's whole state (`show`). */
@@ -221,6 +233,7 @@ export function showOf(t: CoordinatorThreadIn, now: number, place?: CoordinatorA
     ...(t.entry.quiet_at ? { quiet: true } : {}),
     how: t.entry.how,
     agent: { host: t.agent?.host ?? t.owner?.host ?? null, session: t.agent ? (t.agent.live ? "live" : "ended") : null, ...placeWords(place), doing, blocked_on, last_seen: t.agent?.last_seen_at ?? null },
+    ...cloudOf(t, place),
     runs: { project: t.row?.project.name ?? t.thread?.project.name ?? null },
     steps: list.length ? { done: list.filter((s) => s.status === "done").length, total: list.length, doing: list.find((s) => s.status === "doing")?.step ?? null, list: list.map((s) => ({ text: s.step, state: s.status })) } : null,
     prs: activePulls(t).map((p) => ({ ref: p.label, state: p.state, checks: p.checks, checks_at: p.checks_at ?? null, review: p.review, merged_at: mergedAt(p), release: null })),
@@ -238,7 +251,7 @@ export function showOf(t: CoordinatorThreadIn, now: number, place?: CoordinatorA
 /** Which agent runs it, what it runs in and what its session is doing (`agent`). */
 export function agentOf(t: CoordinatorThreadIn, place?: CoordinatorAgentPlace) {
   const { doing, blocked_on } = doingOf(t);
-  return { thread: t.entry.thread_id, host: t.agent?.host ?? t.owner?.host ?? null, session: t.agent ? (t.agent.live ? "live" : "ended") : null, ...placeWords(place), doing, blocked_on, last_seen: t.agent?.last_seen_at ?? null, how: t.entry.how };
+  return { ...cloudOf(t, place), thread: t.entry.thread_id, host: t.agent?.host ?? t.owner?.host ?? null, session: t.agent ? (t.agent.live ? "live" : "ended") : null, ...placeWords(place), doing, blocked_on, last_seen: t.agent?.last_seen_at ?? null, how: t.entry.how };
 }
 
 /** The newest message the person had seen (the window's "New since you looked" boundary), and when it was written. */

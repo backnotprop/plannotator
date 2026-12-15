@@ -25,6 +25,7 @@
  * .local/proof/attachments/ with a contact sheet.
  */
 
+import { chooseSideBySide } from './file-toolbar';
 import { expect, test, type Browser, type BrowserContext, type FrameLocator, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync, appendFileSync, unlinkSync } from 'node:fs';
@@ -423,7 +424,7 @@ test('a selection comment on the plan is saved and listed in the reply box chip'
   await expect(pane).toHaveClass(/ib-full/);
   await expect(pane.locator('[data-strip-chip]')).toContainText('2 annotations ride your next Send');
   await shot('2.3-full-screen-annotation-mode');
-  await pane.getByRole('button', { name: 'Side by side' }).click();
+  await chooseSideBySide(page);
   await expect(pane).not.toHaveClass(/ib-full/);
 
   // The reply box lists each annotation with its file, quote and comment. Beside the file (the 440 px thread column)
@@ -455,7 +456,9 @@ test('the HTML prototype opens full screen: its image and frame load from its fo
   await expect(pane).toBeVisible();
   // HTML opens full screen by default, Side by side offered.
   await expect(pane).toHaveClass(/ib-full/);
-  await expect(pane.getByRole('button', { name: 'Side by side' })).toBeVisible();
+  await pane.locator('[data-full-view-more]').click();
+  await expect(page.getByRole('menuitem', { name: 'Side by side' })).toBeVisible();
+  await page.keyboard.press('Escape');
   const frame = pageFrame(page);
   await expect(frame.locator('#retry-all')).toHaveText('Retry all (40)');
   // The relative image resolved against the file's own folder.
@@ -509,7 +512,7 @@ test('the HTML prototype opens full screen: its image and frame load from its fo
   expect(await tab.evaluate(() => [document.documentElement.getAttribute('data-ran'), document.documentElement.getAttribute('data-read')])).toEqual([null, null]);
   await tab.close();
 
-  await pane.getByRole('button', { name: 'Side by side' }).click();
+  await chooseSideBySide(page);
   await expect(pane).not.toHaveClass(/ib-full/);
   await pane.getByRole('button', { name: 'Close admin-view.html' }).click();
   await expect(pane).toHaveCount(0);
@@ -672,7 +675,7 @@ test("the reply box's chips wrap inside it beside a file and stacked, a phone's 
   // The reply box is open (picks, the skip chip, 3 annotations) from the tests above.
   await page.getByRole('button', { name: 'Open admin-view.html' }).click();
   const pane = page.locator(`[data-attachment-pane="${world.attachments.html}"]`);
-  await pane.getByRole('button', { name: 'Side by side' }).click();
+  await chooseSideBySide(page);
   await expect(pane).not.toHaveClass(/ib-full/);
   // The 440 px thread column beside the file: the picks, the skip chip and "3 comments" do not fit beside Send and
   // its tools, so they fold into the one summary line (approval "inbox-reply-box", D4), which names the comments.
@@ -745,12 +748,12 @@ test('leaving full screen keeps the file beside the thread with ‹ Inbox leadin
   await page.getByRole('button', { name: 'Open admin-view.html' }).click();
   const pane = page.locator(`[data-attachment-pane="${world.attachments.html}"]`);
   await expect(pane).toHaveClass(/ib-full/);
-  const exit = pane.getByRole('button', { name: 'Side by side' });
+  await pane.locator('[data-full-view-more]').press('Enter');
+  const exit = page.getByRole('menuitem', { name: 'Side by side' });
   await exit.focus();
   await page.keyboard.press('Enter');
   await expect(pane).not.toHaveClass(/ib-full/);
-  // Focus on the header switch's Side by side, now pressed; the way back is in view at the top left, ahead of Mark read; Archive ends the header.
-  await expect(pane.getByRole('button', { name: 'Side by side' })).toBeFocused();
+  await expect(pane.getByRole('button', { name: 'Full screen' })).toBeFocused();
   await expect(back).toBeVisible();
   await expect(back).toHaveAccessibleName('Back to Inbox');
   await expect(back).toHaveText('Inbox');

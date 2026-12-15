@@ -13,7 +13,7 @@ export function useChatSendLine(enabled: boolean, preview: SendDrawn | undefined
   // It is still the same Send even when the outbox drops its entry first. An offline
   // computer keeps its own waiting line with the message instead.
   const connected = !machine || machine.state === 'online' || machine.state === 'connecting';
-  const pending = enabled && connected ? preview : null;
+  const pending = enabled && connected && !preview?.failed ? preview : null;
   const key = pending?.key ?? null;
   const accepted = enabled && connected && !preview && sentKey !== null && sentKey === lastKey;
   useLayoutEffect(() => {

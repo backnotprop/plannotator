@@ -66,7 +66,7 @@ const swapped = (text: string) => text.replace(OLD_REPLY, NEW_REPLY);
 const results = (options?: Parameters<typeof refreshInboxNotes>[2]) => refreshInboxNotes(dataDir, e, options).map((r) => `${r.agent}:${r.result}`);
 
 test("every version's block is frozen: a released note's bytes never change without a new version", () => {
-  // v1 (0.28.x, on users' disks), v2 (never released), v3 (0.28.34, on users' disks), v4 (0.28.36, on users' disks), v5 (on users' disks), v6 (on users' disks), v7 (on users' disks), v8 (0.28.47, on users' disks), v9 (on users' disks), v10 (on users' disks), v11. A change here means notes on disk would read as
+  // v1 (0.28.x, on users' disks), v2 (never released), v3 (0.28.34, on users' disks), v4 (0.28.36, on users' disks), v5 (on users' disks), v6 (on users' disks), v7 (on users' disks), v8 (0.28.47, on users' disks), v9 (on users' disks), v10 (on users' disks), v11, v12. A change here means notes on disk would read as
   // the person's edit and never be refreshed again: add a version instead (INBOX_NOTE_VERSION, the old block
   // into INBOX_NOTE_EARLIER_BLOCKS).
   expect([...INBOX_NOTE_EARLIER_BLOCKS, INBOX_NOTE_BLOCK].map(sha)).toEqual([
@@ -81,6 +81,8 @@ test("every version's block is frozen: a released note's bytes never change with
     "3aba949e3648565d268e8c0f9e4b988762db69ec9cebf9ce89de437c7b895c4d",
     "9fd4b1fd0e71d047ddcdac3673cf645e0ef8744f533821df439e6fe9de71c8cb",
     "8fceba78c9cdbdab7bd6a4a9d7f3f962bb08c9d12ed81de1c8b66f617fb11eed",
+    "ce3ffe3b87ce12f19534b5944b04efa66cc34cc390a0b6959edc4afe44a055f1",
+    "1984ae0cf3cc9730f784336f62cdb7e81797856ade1c5a0f8d30d048d40322fe",
   ]);
   expect(INBOX_NOTE_EARLIER_BLOCKS[0]).toBe(V1_BLOCK);
 });

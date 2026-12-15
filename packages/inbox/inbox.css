@@ -2583,6 +2583,36 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
   :is(.ib-main > .ib-view, .ib-main .ib-panedock > .ib-view):not(.ib-full) > .ib-vhead { border-bottom-color: transparent; }
 }
 .ib-vhead { display: flex; align-items: center; gap: 12px; padding: 0 14px 0 16px; background: var(--card); border-bottom: 1px solid color-mix(in oklch, var(--border) 60%, transparent); min-width: 0; }
+
+/* Files have one toolbar. The coordinator lends the active file the end of its tab row. */
+.pn-inbox .ib-view[data-tab-file]:not(.ib-fullview) { --ib-vhead-h: 0px; }
+.ib-tab-file-head, .ib-file-head { position: relative; z-index: 9; min-width: 0; }
+.ib-tab-file-head { min-height: 0; }
+.ib-tab-verdict { position: absolute; top: 8px; right: 8px; }
+.ib-tab-verdict:empty { display: none; }
+.pn-inbox .ib-vhead.ib-file-head { gap: 3px; padding-inline: 14px 8px; }
+.ib-file-head .ib-fn { margin-inline-end: 6px; }
+.ib-file-head .ib-stepper { flex: none; margin-right: 6px; }
+.ib-file-head .ib-stepbox { border-color: transparent; background: transparent; padding-inline: 0; }
+.ib-file-head .ib-endnote, .ib-tab-file-head .ib-endnote { position: absolute; top: calc(100% + 6px); right: 8px; background: var(--popover); border-radius: 6px; }
+.ib-file-head .ib-filepeek, .ib-tab-file-head .ib-filepeek, .ib-fvdock > .ib-filepeek {
+  top: calc(100% + 6px); bottom: auto; right: 8px; left: auto; max-width: calc(100% - 16px); pointer-events: auto;
+}
+.ib-fvdock > .ib-filepeek { top: 6px; }
+.ib-tab-file-head .ib-filepeek, .ib-file-head .ib-filepeek { background: var(--popover); border-radius: 10px; box-shadow: var(--ib-float-s); }
+.ib-filepeek > [data-peek-opener] { padding: 4px 8px 0; }
+.ib-filepeek > [data-peek-opener] + [role="grid"] { max-height: min(50vh, 400px); }
+.ib-file-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.ib-file-actions[hidden] { display: none; }
+.pn-inbox .ib-file-actions .ib-vcomments { background: transparent; border-color: transparent; padding: 0 6px; gap: 4px; height: 30px; min-width: 30px; color: var(--muted-foreground); }
+.pn-inbox .ib-file-actions .ib-vcomments:is(:hover, .ib-on) { background: var(--muted); color: var(--foreground); }
+.ib-fv-name { max-width: min(21vw, 240px); min-width: 0; overflow: hidden; font-size: var(--ib-fs-12-5, 12.5px); padding-inline: 7px; }
+.ib-fvbar:not(.ib-fvbar-phone) .ib-fvpos { order: -1; }
+.ib-fvbar:not(.ib-fvbar-phone) .ib-fv-name { order: -2; }
+@media (max-width: 900px) {
+  .ib-fv-name { display: none; }
+}
+
 .ib-vhead .ib-fn { font-weight: 600; font-size: var(--ib-fs-14, 14px); white-space: nowrap; min-width: 0; overflow: hidden; }
 .ib-vhead .ib-from { font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ib-vhead .ib-sp { flex: 1; }
@@ -2744,7 +2774,7 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .pn-inbox .ib-steppos:hover, .pn-inbox .ib-steppos[aria-expanded="true"] { background: var(--muted); }
 .ib-steppos .ib-stepn { color: var(--muted-foreground); font-variant-numeric: tabular-nums; font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
 /* A file still read over a question's choices the carried records cannot place: the count's box, no number yet (filePending.tsx). */
-[data-count-unknown] :is(.ib-vfoot [data-step-label], .ib-fvposb) { visibility: hidden; }
+[data-count-unknown] :is([data-step-label], .ib-fvposb) { visibility: hidden; }
 .ib-steppos .ib-stepnm { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .ib-steppos .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-endnote { font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); background: var(--muted); border-radius: 6px; padding: 3px 8px; white-space: nowrap; opacity: 0; transition: opacity 160ms ease; pointer-events: none; }
@@ -7091,13 +7121,10 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 /* After it went into its turn by itself: the check in the delivered tick's colour. */
 .pn-inbox .ib-delivered[data-auto] .ib-dl-main > svg { color: var(--ib-tick-delivered); }
 
-/* ── The view switch (approval "inbox-side-by-side"): "Side by side | Full screen" in the pane header,
-   and full screen's labelled "Side by side" ───────────────────────────────── */
+/* Segmented controls shared by Artifacts and Links. */
 .pn-inbox .ib-viewseg { flex: none; }
 .pn-inbox .ib-viewseg .ib-seg-o { height: 26px; padding: 0 10px; font-size: var(--ib-fs-12-5, 12.5px); }
 .pn-inbox .ib-viewseg .ib-seg-o:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-.pn-inbox .ib-fvb.ib-fvside { padding: 0 10px 0 8px; gap: 6px; background: var(--muted); color: var(--foreground); font-weight: 550; }
-.pn-inbox .ib-fvb.ib-fvside:hover { background: color-mix(in oklch, var(--muted) 70%, var(--foreground) 12%); }
 
 /* Open questions in one thread (approval "inbox-thread-open-questions", option A): the "N open questions"
    button in the foot's button row and the short list it opens; on a phone the list is a bottom sheet. */
@@ -11778,9 +11805,6 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 .ib-art-w-more .ib-reuse-card { right: 44px; }
 .ib-art-w:hover .ib-reuse-card, .ib-art-w:focus-within .ib-reuse-card, .pn-inbox .ib-reuse-card.ib-reuse-on { opacity: 1; }
 /* The viewer: the pane header's icon button, and a button of full screen's toolbar. */
-.pn-inbox .ib-reuse-pane { width: 30px; height: 30px; border-radius: 7px; }
-.pn-inbox .ib-reuse-bar { width: 30px; height: 30px; border-radius: 7px; }
-.ib-fvbar-phone .ib-reuse-bar { width: 44px !important; height: 44px !important; }
 /* A phone's HTML page opens clear, the pill and the toolbar in one row (approval "inbox-html-attachments-phone"): no room
    until the pill opens the card, so AttachmentPane draws no bar button while the pill shows (`phonePillShown`). */
 /* A screen with no hover: nothing new rests on the thread's pictures; the viewer holds the button. */
@@ -14245,8 +14269,19 @@ html[data-desktop] .ib-brand .ib-brand-desk {
   min-height: 26px;
   align-content: center;
 }
+/* A phone's receipt wraps. Give Sending the same two lines, with Take back
+   beside the text. Longer explanations and recovery actions can still grow. */
+@media (max-width: 480px) {
+  .pn-inbox .ib-pane .ib-message:last-of-type:not([data-send-tail]) .ib-msg > :is(.ib-send-status, .ib-delivered[data-delivery="saved"]:not(.ib-undl)) {
+    line-height: 1.5;
+    min-height: 2lh;
+  }
+  .pn-inbox .ib-pane:not([data-co-chat]) .ib-message:last-of-type .ib-delivered[data-delivery="saved"]:not(.ib-undl, [data-link-command]) > .ib-dl-main {
+    flex: 1 1 0;
+  }
+}
 .ib-message[data-sending]:has(.ib-run) .ib-send-status { display: none; }
-.ib-pfoot[data-sending-reply] :is([data-reply-files], [data-reply-files-count]) { display: none; }
+.ib-pfoot[data-sending-reply]:not([data-next-reply]) :is([data-reply-files], [data-reply-files-count]) { display: none; }
 .ib-pane:not([data-co-chat]):not(:has(> .ib-pfoot > [data-work-strip])) [data-send-tail] .ib-msg:not(:has(> :is(.ib-send-status, .ib-run, .ib-delivered, .ib-undl)))::after { content: ''; display: block; height: var(--ib-work-room, 36px); }
 /* While the feed follows its end, the browser must not anchor to an earlier paragraph. */
 .ib-pbody[data-follow-end] { overflow-anchor: none; }
@@ -14265,3 +14300,45 @@ dialog.ib-cp[data-phone] .ib-cp-welcome { flex: 1 1 auto; padding: 10px 18px 14p
 .ib-co-fold:hover { color: var(--foreground); }
 .pn-inbox .ib-co-pagemain > .ib-wc ~ * { display: none; }
 .ib-co-pagemain > [data-welcome-open] { align-self: flex-start; }
+
+/* Usage setup for agents already in the Inbox. */
+.ib-u-fig.ib-uo-nav { color:var(--ib-usage-accent);font-weight:530; }
+.ib-u-shell .ib-uo { margin-top:30px; }
+.ib-u-shell .ib-uo[data-full] { margin-top:52px; }
+.ib-uo-head {display:flex; align-items:center;justify-content:space-between;gap:12px;}
+.ib-u-shell .ib-uo h2 {margin:0;}
+.ib-u-shell .ib-uo[data-full] h2 {color:var(--foreground);font-size:20px;line-height:1.25;letter-spacing:-.028em;font-weight:630;}
+.ib-uo p {margin:0;color:var(--ib-usage-dim);line-height:1.48;text-wrap:pretty;}
+.ib-uo-rows {margin-top:3px;}
+.ib-uo[data-full] .ib-uo-rows {margin-top:22px;}
+.ib-uo-row {display:grid;grid-template-columns:16px minmax(0,1fr) auto;align-items:center;gap:6px 11px;padding:15px 0;}
+.ib-uo-row>.ib-mk {align-self:start;margin-top:3px;}
+.ib-uo-row strong {font-size:15px;font-weight:595;letter-spacing:-.012em;}
+.ib-uo-row div>span {font-size:14px;color:var(--ib-usage-dim);}
+.ib-uo-row p {font-size:13.5px;margin-top:3px;}
+.pn-inbox .ib-uo-row a,.pn-inbox .ib-uo button {border:0;display:inline-flex;align-items:center;justify-content:center;gap:9px;padding:0 12px;min-height:34px;line-height:1.35;font-weight:535;background:transparent;color:var(--foreground);font-size:13px;border-radius:9px;transition:transform 140ms var(--ib-usage-ease),background-color 140ms ease-out;}
+.pn-inbox .ib-uo .ib-uo-enable {background:var(--primary);color:var(--primary-foreground);border-radius:20px; padding-inline:19px;}
+.pn-inbox .ib-uo .ib-uo-command {background:color-mix(in oklab,var(--foreground) 5.5%,transparent);color:var(--foreground);}
+.ib-uo-row a {text-decoration:underline;text-underline-offset:3px;}
+.ib-uo-row .ib-uo-command code {user-select:text;}
+.ib-uo-command svg {color:var(--ib-usage-dim);}
+.ib-uo-command code {font-size:12.5px;color:inherit;background:none;padding:0;letter-spacing:-.018em;font-weight:470;}
+.pn-inbox .ib-uo .ib-uo-reopen,.pn-inbox .ib-uo .ib-uo-later {color:var(--ib-usage-dim);font-weight:475;padding-inline:9px;}
+.pn-inbox .ib-uo .ib-uo-later {margin-right:-9px;}
+.pn-inbox .ib-uo .ib-uo-reopen {margin-left:-9px;font-size:14px;}
+@media(hover:hover) and (pointer:fine){
+.pn-inbox .ib-uo button:not(.ib-uo-enable):hover {background:color-mix(in oklab,var(--foreground) 9%,transparent);color:var(--foreground);}
+.pn-inbox .ib-uo .ib-uo-enable:hover {background:color-mix(in oklab,var(--primary) 90%,var(--foreground));}
+}
+@media(prefers-reduced-motion:no-preference){.pn-inbox .ib-uo button:active {transform:scale(.975)}}
+@container (max-width:590px){
+.ib-u-shell .ib-uo[data-full] {margin-top:24px;}
+.ib-u-shell .ib-uo {margin-top:20px;}
+.ib-u-shell .ib-uo[data-full] h2 {font-size:18px;}
+.ib-uo[data-full] .ib-uo-rows {margin-top:16px;}
+.ib-uo-row {grid-template-columns:16px 1fr;gap:10px 9px;padding:12px 0;}
+.ib-uo-row strong {font-size:14px;}
+.ib-uo-row p {font-size:13px;}
+.pn-inbox .ib-uo :is(button,a) {min-height:44px;}
+.pn-inbox .ib-uo-row :is(button,a) {grid-column:2;justify-self:start;}
+}

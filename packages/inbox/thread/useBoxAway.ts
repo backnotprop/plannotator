@@ -100,7 +100,7 @@ export function useBoxAway({ persistent, threadId, open, mine, earlier, textRef,
      * Send never reaches what took its place, such as Archive. A press anywhere else always counts, and so does one on
      * Reply or a reopened Send in that very place, unless the browser says it is a double click (`detail` 2).
      */
-    onFootClick: (event: MouseEvent) => {
+    onFootClick: (event: MouseEvent, freshDraft: boolean) => {
       if (event.detail === 0) return;
       const last = lastClick.current;
       const click = { x: event.clientX, y: event.clientY, at: performance.now() };
@@ -109,7 +109,10 @@ export function useBoxAway({ persistent, threadId, open, mine, earlier, textRef,
       // A chat never closes. Stop can still replace Send under a second click.
       // A fresh Send (including an immediate retry) must still work.
       const onReply = target?.closest('[data-reply-send], [data-reply-button]');
-      if (same && (event.detail > 1 || !onReply)) event.stopPropagation();
+      // A phone can keep counting taps after the person filled the next draft.
+      // Only that draft can bypass the double click check, and only on Send.
+      const nextSend = freshDraft && target?.closest('[data-reply-send]');
+      if (same && !nextSend && (event.detail > 1 || !onReply)) event.stopPropagation();
       else {
         lastClick.current = click;
         if (persistent && onReply) leftAt.current = click.at;

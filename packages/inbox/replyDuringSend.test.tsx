@@ -3,16 +3,19 @@
  * - One press is one Send (the box's controller calls the pane's Send once), and Discard pressed while a Send is on its
  *   way does nothing: when that Send then fails, the words are still in the box and in its draft. The Draft line's
  *   Discard is disabled while it is out, and pressable again when it ends, gone or not.
- * - ⌘/Ctrl+Enter pressed while a Send is out is no press: a later click Send that lands draws no keyboard ring on the
+ * - ⌘/Ctrl+Enter with no new draft while a Send is out does nothing: a later click Send that lands draws no keyboard ring on the
  *   message (only a Send by ⌘/Ctrl+Enter does).
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
+import { resetLoneInboxQueryClientForTests } from './data/client';
+import { keptReplies } from './thread/keptReplies';
+import { setWriteIdleForTests } from './apiWrite';
 import { createRoot } from 'react-dom/client';
 import { expectFocusOn } from '../../tests/helpers/focus';
 import {
   ASKED, LIMIT, MAY_HAVE_GONE, OTHER_WORDS, THREAD, ThreadPane, WORDS, busy, hasDom, inbox, leave, mount,
-  open, otherDraftWrites, otherPane, pressSend, readAgain, replyPosts, settle, startInbox, state, stopInbox,
+  open, otherDraftWrites, otherPane, pane, pressSend, readAgain, replyPosts, settle, startInbox, state, stopInbox,
   stored, threadNow, threadReads, type, until, withOther, write,
 } from './sendAlwaysEnds.fixtures';
 
@@ -66,7 +69,7 @@ const chord = (el: HTMLElement) =>
 /** The keyboard ring a Send by ⌘/Ctrl+Enter leaves on the message it lands at (Thread.tsx `byChord`). */
 const sentRings = (el: HTMLElement) => el.querySelectorAll('[data-sent-focus]').length;
 
-test.skipIf(!hasDom)('⌘/Ctrl+Enter pressed while a Send is out is no press: when that Send fails and a click Send lands, no keyboard ring is drawn', async () => {
+test.skipIf(!hasDom)('⌘/Ctrl+Enter with no new draft while a Send is out does nothing: when that Send fails and a click Send lands, no keyboard ring is drawn', async () => {
   inbox.replyMode = 'hang';
   const el = await open();
   await pressSend(el);
@@ -94,6 +97,9 @@ test.skipIf(!hasDom)('a Send by ⌘/Ctrl+Enter that lands draws the keyboard rin
 
 /** Reply POSTs wait until `release()`; each then goes on as `replyMode` says. */
 function holdReplies(landed = false): () => void {
+  // A deliberate hold can outlast the short timeout on a busy runner (e.g. while remounting
+  // the pane). Only writes started after release should simulate a slow network.
+  setWriteIdleForTests(null);
   const inner = globalThis.fetch;
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
@@ -104,7 +110,7 @@ function holdReplies(landed = false): () => void {
     if (reply && landed) await held;
     return answer;
   }) as typeof fetch;
-  return release;
+  return () => { setWriteIdleForTests(LIMIT); release(); };
 }
 
 /** The Draft line's Discard (a phone, above the box; this file's pane is a phone's): null when none is drawn, else whether it can be pressed. */
@@ -431,7 +437,7 @@ for (const refused of [true, false]) {
   });
 }
 
-test.skipIf(!hasDom)('Reply pressed while a Send is out shows the box, empty and locked; it stays for the next words once that Send went', async () => {
+test.skipIf(!hasDom)('Reply pressed while a Send is out shows an editable empty box; it stays for the next words once that Send went', async () => {
   const release = holdReplies();
   const el = await open();
   const clickAt = (button: Element | null, clientX: number, detail = 1) => act(() => void button!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail, clientX, clientY: 20 })));
@@ -445,7 +451,7 @@ test.skipIf(!hasDom)('Reply pressed while a Send is out shows the box, empty and
   clickAt(reply(), 302);
   expect(boxShown(el)).toBe(true);
   const field = () => el.querySelector<HTMLTextAreaElement>('.ib-rbox:not([hidden]) textarea')!;
-  expect([field().value, field().readOnly]).toEqual(['', true]);
+  expect([field().value, field().readOnly]).toEqual(['', false]);
   release();
   await until(() => !sendingNow(el), LIMIT * 6);
   await settle(3);
@@ -545,6 +551,30 @@ for (const refused of [false, true]) {
   });
 }
 
+test.skipIf(!hasDom)('five taps at the same spot each send a fresh draft even when the phone counts consecutive taps', async () => {
+  const release = holdReplies();
+  const el = await mount(false, true);
+  const lines = [WORDS, 'Two new icons.', 'Three cards.', 'Four links.', 'Five rows.'];
+  try {
+    for (const [i, line] of lines.entries()) {
+      if (i) type(el, line);
+      const send = el.querySelector<HTMLButtonElement>('.ib-rbox [data-reply-send]')!;
+      expect(send.disabled).toBe(false);
+      const tap = { bubbles: true, cancelable: true, detail: i + 1, clientX: 300, clientY: 20 };
+      await act(async () => {
+        send.dispatchEvent(new MouseEvent('pointerdown', tap));
+        send.dispatchEvent(new MouseEvent('click', tap));
+      });
+      expect(state(el).words).toBe('');
+    }
+  } finally {
+    release();
+  }
+  await until(() => stored.size === 5, LIMIT * 6);
+  expect(replyPosts.map(p => p.words)).toEqual(lines);
+  act(() => inbox.root!.render(pane(false, true)));
+});
+
 test.skipIf(!hasDom)('a coordinator ignores the second click after a fast refusal, but accepts an immediate retry', async () => {
   inbox.replyModes = ['refuse-4xx'];
   const el = await mount(false, true);
@@ -563,6 +593,135 @@ test.skipIf(!hasDom)('a coordinator ignores the second click after a fast refusa
   await send(1);
   await until(() => stored.size === 1, LIMIT * 6);
   expect(replyPosts).toHaveLength(2);
+});
+
+for (const chat of [true, false]) {
+  test.skipIf(!hasDom)(`five replies while the first is on its way, one refused in the middle (${chat ? 'chat' : 'ordinary'})`, async () => {
+    const requests: { words: string; quote?: { of: string }; uploads?: string[] }[] = [];
+    const inner = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST' && String(input).endsWith('/reply')) requests.push(JSON.parse(String(init.body)));
+      return inner(input, init);
+    }) as typeof fetch;
+    const release = holdReplies();
+    inbox.replyModes = ['ok', 'ok', 'refuse-4xx', 'ok', 'ok'];
+    const el = await mount(false, chat);
+    await pressSend(el);
+    if (!chat) act(() => el.querySelector<HTMLButtonElement>('[data-reply-button]')!.click());
+    const lines = ['Second', 'Third', 'Fourth', 'Fifth'];
+    try {
+      act(() => el.querySelector<HTMLButtonElement>(`[data-message-reply="${THREAD}"]`)!.click());
+      const file = attachFile(el, `upl_second_${chat}`);
+      try {
+        await settle(2);
+        for (const line of lines) {
+          type(el, line);
+          expect(state(el).words).toBe(line);
+          if (line === 'Fourth') await chord(el);
+          else await pressSend(el);
+          expect(state(el).words).toBe('');
+          expect(el.querySelector('.ib-rbox [data-reply-quote]')).toBeNull();
+          expect(el.querySelector('.ib-rbox [data-reply-files]')).toBeNull();
+        }
+      } finally {
+        file.restore();
+      }
+      expect(requests).toHaveLength(0);
+      const rows = [...el.querySelectorAll('article[data-sending] .ib-body')].map(row => row.textContent);
+      expect(rows.slice(-5)).toEqual([WORDS, ...lines]);
+      expect(el.querySelectorAll('article[data-sending] .ib-send-status')).toHaveLength(1);
+      expect(el.querySelector('article[data-sending]:last-of-type .ib-send-status')?.textContent).toContain('Sending');
+      type(el, 'Unsent sixth');
+    } finally {
+      release();
+    }
+    await until(() => replyPosts.length === 5 && !sendingNow(el), LIMIT * 8);
+    expect(requests.map(r => r.words)).toEqual([WORDS, ...lines]);
+    expect(requests.map(r => r.quote?.of)).toEqual([undefined, THREAD, undefined, undefined, undefined]);
+    expect(requests.map(r => r.uploads)).toEqual([undefined, [`upl_second_${chat}`], undefined, undefined, undefined]);
+    expect([...stored.values()].map(r => r.words)).toEqual([WORDS, 'Second', 'Fourth', 'Fifth']);
+    // The stream replaces successful previews. The refused row still sits between two and four.
+    act(() => inbox.root!.render(pane(false, chat)));
+    await settle(2);
+    const bodies = [...el.querySelectorAll('article[data-author="person"] .ib-body')].map(row => row.textContent);
+    expect(bodies.slice(-5)).toEqual([WORDS, ...lines]);
+    const failure = el.querySelector('[data-send-failed]')!;
+    expect(failure.closest('article')!.textContent).toContain('Third');
+    expect(state(el).words).toBe('Unsent sixth');
+    act(() => failure.querySelector('button')!.click());
+    await until(() => stored.size === 5 && !sendingNow(el), LIMIT * 8);
+    act(() => inbox.root!.render(pane(false, chat)));
+    expect(replyPosts[5]!.key).toBe(replyPosts[2]!.key);
+    expect(el.querySelector('[data-send-failed]')).toBeNull();
+    expect(state(el).words).toBe('Unsent sixth');
+  });
+}
+
+test.skipIf(!hasDom)('a newly picked answer rides only the reply pressed with it', async () => {
+  const release = holdReplies();
+  const el = await mount(false, true);
+  try {
+    await pressSend(el);
+    await settle(2);
+    // A saved pick arrives during the first POST.
+    act(() => inbox.root!.render(pane(true, true)));
+    type(el, 'Start there.');
+    await pressSend(el);
+    expect(el.querySelector('.ib-rbox [data-reply-answers]')).toBeNull();
+    type(el, 'Then check the logs.');
+    await pressSend(el);
+  } finally {
+    release();
+  }
+  await until(() => replyPosts.length === 3, LIMIT * 6);
+  act(() => inbox.root!.render(pane(false, true)));
+  expect(replyPosts.map(p => [p.words, p.revisions])).toEqual([
+    [WORDS, []], ['Start there.', [1]], ['Then check the logs.', []],
+  ]);
+});
+
+test.skipIf(!hasDom)('two new drafts with identical words are two replies, even if the first Send is refused', async () => {
+  const release = holdReplies();
+  inbox.replyModes = ['refuse-4xx', 'ok', 'ok'];
+  const el = await mount(false, true);
+  try {
+    await pressSend(el);
+    for (let i = 0; i < 2; i++) {
+      type(el, 'Again');
+      const send = el.querySelector<HTMLButtonElement>('[data-reply-send]')!;
+      act(() => { send.click(); send.click(); });
+      expect(state(el).words).toBe('');
+    }
+  } finally {
+    release();
+  }
+  await until(() => stored.size === 2 && !sendingNow(el), LIMIT * 6);
+  expect(replyPosts.map(p => p.words)).toEqual([WORDS, 'Again', 'Again']);
+  act(() => inbox.root!.render(pane(false, true)));
+  expect(new Set(replyPosts.map(p => p.key)).size).toBe(3);
+  expect(state(el).words).toBe(WORDS);
+});
+
+test.skipIf(!hasDom)('leaving a thread with three replies in flight and losing the second acknowledgement keeps all three once', async () => {
+  const release = holdReplies();
+  inbox.replyModes = ['ok', 'land-then-hang', 'ok'];
+  const el = await mount(false, true);
+  try {
+    await pressSend(el);
+    await settle(2);
+    for (const words of ['Second while away', 'Third while away']) {
+      type(el, words);
+      await pressSend(el);
+    }
+    leave();
+  } finally {
+    release();
+  }
+  await until(() => stored.size === 3, LIMIT * 8);
+  const back = await mount(false, true);
+  expect(replyPosts.map(p => p.words)).toEqual([WORDS, 'Second while away', 'Third while away']);
+  expect(back.querySelector('[data-send-failed], article[data-sending]')).toBeNull();
+  expect(state(back).words).toBe('');
 });
 
 test.skipIf(!hasDom)('Reply during a coordinator Send keeps the new quote even before the person begins typing', async () => {
@@ -609,4 +768,73 @@ test.skipIf(!hasDom)('Send at the same spot after reopening with a quote is a fr
   } finally {
     performance.now = clock;
   }
+});
+
+test.skipIf(!hasDom)('a reopened window recovers a refused queued reply with its quote, file and answer', async () => {
+  const requests: { idempotency_key: string; quote?: { of: string }; uploads?: string[]; questions: unknown[] }[] = [];
+  const inner = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST' && String(input).endsWith('/reply')) requests.push(JSON.parse(String(init.body)));
+    return inner(input, init);
+  }) as typeof fetch;
+  const release = holdReplies();
+  inbox.replyModes = ['ok', 'refuse-4xx', 'ok'];
+  const el = await mount(false, true);
+  await pressSend(el);
+  await settle(2);
+  act(() => inbox.root!.render(pane(true, true)));
+  act(() => el.querySelector<HTMLButtonElement>(`[data-message-reply="${THREAD}"]`)!.click());
+  const file = attachFile(el, 'upl_recover');
+  try {
+    await settle(2);
+    type(el, 'A reply to recover.');
+    await pressSend(el);
+    expect(keptReplies(THREAD).map(d => d.preview.words)).toEqual(['A reply to recover.']);
+  } finally {
+    file.restore();
+    release();
+  }
+  await until(() => !!el.querySelector('[data-send-failed]'), LIMIT * 6);
+  leave();
+  resetLoneInboxQueryClientForTests();
+  const back = await mount(true, true);
+  const row = back.querySelector('[data-send-failed]')!.closest('article')!;
+  expect(row.textContent).toContain('A reply to recover.');
+  expect(row.textContent).toContain('late.txt');
+  expect(requests).toHaveLength(2);
+  act(() => row.querySelector<HTMLButtonElement>('[data-send-failed] button')!.click());
+  await until(() => stored.size === 2, LIMIT * 6);
+  expect(requests[2]).toEqual(requests[1]!);
+  expect(requests[2]!.quote?.of).toBe(THREAD);
+  expect(requests[2]!.uploads).toEqual(['upl_recover']);
+  expect(requests[2]!.questions).toHaveLength(1);
+  expect(keptReplies(THREAD)).toHaveLength(0);
+  act(() => inbox.root!.render(pane(true, true)));
+});
+
+test.skipIf(!hasDom)('if storage is full, a second Send leaves the new words in the editor', async () => {
+  const release = holdReplies();
+  const el = await mount(false, true);
+  const storage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')!;
+  try {
+    await pressSend(el);
+    type(el, 'Still waiting here.');
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true, value: new Proxy(localStorage, {
+        get(target, key) {
+          if (key === 'setItem') return () => { throw new DOMException('Full', 'QuotaExceededError'); };
+          return Reflect.get(target, key);
+        },
+      }),
+    });
+    await pressSend(el);
+    expect(state(el).words).toBe('Still waiting here.');
+    expect(el.querySelectorAll('article[data-sending]').length).toBe(1);
+  } finally {
+    Object.defineProperty(globalThis, 'localStorage', storage);
+    release();
+  }
+  await until(() => !sendingNow(el), LIMIT * 6);
+  expect(replyPosts.map(p => p.words)).toEqual([WORDS]);
+  expect(state(el).words).toBe('Still waiting here.');
 });
