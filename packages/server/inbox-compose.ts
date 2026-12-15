@@ -521,7 +521,7 @@ export function createInboxCompose(options: {
    * A coordinator's `start` (inbox-coordinator-run.ts): New message's own Send with a new session in To, from this
    * computer, marked as the coordinator's. Answers what the Send answers.
    */
-  const startForCoordinator = async (body: Record<string, unknown>, note: NonNullable<InboxMessage["coordinator_note"]>) => (await startThread(body, null, undefined, null, note)).json() as Promise<{ thread_id: string; project?: { name: string }; replayed: boolean; launch?: { state: string } }>;
+  const startForCoordinator = async (body: Record<string, unknown>, note: NonNullable<InboxMessage["coordinator_note"]>, from: InboxLaunchFrom | null = null) => (await startThread(body, from, undefined, null, note)).json() as Promise<{ thread_id: string; project?: { name: string }; replayed: boolean; launch?: { state: string } }>;
 
   /**
    * The Inbox assistant's placing (inbox-assistant-router.ts): New message's own Send from this computer, the person's
