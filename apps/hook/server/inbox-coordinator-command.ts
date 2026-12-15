@@ -15,6 +15,7 @@ import { resolve } from "node:path";
 import { loadConfig, resolveExperimental } from "@plannotator/shared/config";
 import { ASK_KEY_ERROR, ASK_USAGE, isAskKey, isAskState } from "@plannotator/shared/inbox/coordinator-asks";
 import { COORDINATOR_STATES } from "@plannotator/shared/inbox/coordinator-view";
+import { itemNumber } from "@plannotator/shared/inbox/coordinator-items";
 import { coordinatorDuration } from "@plannotator/shared/inbox/coordinator-watch-words";
 import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { inboxEnsureFailedWords, inboxStatus, type InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
@@ -27,7 +28,7 @@ import { writeWholeToStdout } from "./write-whole-stdout";
 const REQUEST_TIMEOUT_MS = 30_000;
 const ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_COMMAND_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", "projects", "instructions", "usage", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "close", "restart", "remind", "reminders", "forget", "wait", "pass-up", "take-back", "answer", "plan"] as const;
+export const COORDINATOR_COMMAND_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", "inbox", "projects", "instructions", "usage", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "close", "restart", "remind", "reminders", "forget", "wait", "pass-up", "take-back", "answer", "plan"] as const;
 type Verb = (typeof COORDINATOR_COMMAND_VERBS)[number];
 export const COORDINATOR_OFF_WORDS = "The experimental switch coordinator is off in this Plannotator Inbox.";
 
@@ -71,6 +72,11 @@ export interface CoordinatorCall {
   message?: string;
   outcome?: "start" | "send_back";
   comments?: string;
+  kind?: string;
+  after?: string;
+  items?: string[];
+  except?: string[];
+  handled?: boolean;
 }
 
 type StdinField = false | "text" | "body" | "words" | "comments" | "details";
@@ -85,7 +91,7 @@ export const COORDINATOR_ANSWER_USAGE = {
   plan: "coordinator plan takes a message's id, then start or send-back; send-back takes --comments <text | ->.",
 } as const;
 
-const VALUE_FLAGS = ["--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments", "--details", "--to"];
+const VALUE_FLAGS = ["--kind", "--text", "--after", "--except", "--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments", "--details", "--to"];
 const BOOL_FLAGS = ["--json", "--any", "--clear", "--all", "--no-thread", "--remove"];
 /** Which flags each verb takes (besides --json and --session). */
 const TAKES: Record<Verb, string[]> = {
@@ -102,6 +108,7 @@ const TAKES: Record<Verb, string[]> = {
   quiet: [],
   unquiet: [],
   pass: [],
+  inbox: ["--state", "--kind", "--project", "--thread", "--text", "--after", "--all", "--except"],
   projects: [],
   instructions: [],
   usage: [],
@@ -241,6 +248,20 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       if (error) return { ok: false, error };
       return done(/^msg_[A-Za-z0-9_]+$/.test(rest[0]!) ? { thread: rest[0] } : { path: resolve(cwd, rest[0]!) });
     }
+    case "inbox": {
+      const [sub, ...ids] = rest;
+      const handled = sub === "handled";
+      const filter = Object.fromEntries((["state", "kind", "project", "thread", "text"] as const).flatMap((name) => (value(`--${name}`) !== undefined ? [[name, value(`--${name}`)]] : [])));
+      const after = value("--after");
+      if (sub !== undefined && !handled) return { ok: false, error: "coordinator inbox takes handled, or filters: --state, --kind, --project, --thread, --text, --after." };
+      const except = value("--except")?.split(/[\s,]+/).filter(Boolean);
+      if (except && (!handled || ids.length)) return { ok: false, error: "--except goes with coordinator inbox handled and filters or --all." };
+      if (!handled) return flags.has("--all") ? { ok: false, error: "--all goes with coordinator inbox handled." } : done({ ...filter, ...(after ? { after } : {}) });
+      if (after !== undefined || (ids.length ? 1 : 0) + (Object.keys(filter).length ? 1 : 0) + (flags.has("--all") ? 1 : 0) !== 1) return { ok: false, error: "coordinator inbox handled takes items' ids (i4101 i4105), or filters (--kind merged --project web), or --all." };
+      const wrong = [...ids, ...(except ?? [])].find((id) => itemNumber(id) === null);
+      if (wrong) return { ok: false, error: `${wrong} is not an item's id (i4101).` };
+      return done({ handled: true, ...filter, ...(ids.length ? { items: ids } : {}), ...(flags.has("--all") ? { all: true } : {}), ...(except ? { except } : {}) });
+    }
     case "pass":
       if (rest.length !== 1 || (rest[0] !== "start" && rest[0] !== "done")) return { ok: false, error: "coordinator pass takes start or done." };
       return done({ pass: rest[0] });
@@ -280,7 +301,7 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       return rest.length === 1 && rest[0]!.trim() ? done({ item: rest[0] }) : { ok: false, error: COORDINATOR_ANSWER_USAGE.takeBack };
     case "answer": {
       const [words, why] = ["--words", "--why"].map(value);
-      if (rest.length !== 1 || !rest[0]!.includes("/") || (picks.length > 0) === (words !== undefined) || picks.some((p) => !p.trim()) || words?.trim() === "" || why?.trim() === "") return { ok: false, error: COORDINATOR_ANSWER_USAGE.answer };
+      if (rest.length !== 1 || (!rest[0]!.includes("/") && itemNumber(rest[0]!) === null) || (picks.length > 0) === (words !== undefined) || picks.some((p) => !p.trim()) || words?.trim() === "" || why?.trim() === "") return { ok: false, error: COORDINATOR_ANSWER_USAGE.answer };
       const call = { question: rest[0], ...(picks.length ? { pick: picks } : {}), ...(why ? { why } : {}) };
       return words === "-" ? done(call, "words") : done(words !== undefined ? { ...call, words } : call);
     }

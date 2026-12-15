@@ -115,6 +115,9 @@ function writeKind(path: string): string | null {
 /** A sample a parameter accepts, from the door's own pattern: asks the door which window route a path reaches. */
 const SAMPLES = ['id_SAMPLE', 'crd_SAMPLE', 'cmb_SAMPLE', 'sch_SAMPLE', 'coo_01KBZ0000000000000000000AB', 'a-0123abcd', 'path/SAMPLE'];
 
+/** A route whose words name another route's call (`messages/:id/actions/:id` is already `postMessageAction`). */
+const CALL_NAMES: Record<string, string> = { 'POST messages/:id/action': 'postMessagePageAction' };
+
 export function doorEntries(): DoorEntry[] {
   const entries = doorRouteTable().map((row): DoorEntry => {
     const parts = row.route.split('/');
@@ -147,7 +150,7 @@ export function doorEntries(): DoorEntry[] {
       method: row.method,
       path,
       params,
-      call: camel(words),
+      call: CALL_NAMES[row.name] ?? camel(words),
       window,
       grant: row.grant,
       auth: row.name === 'POST pair' ? 'none' : 'token',
