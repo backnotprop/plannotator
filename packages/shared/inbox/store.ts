@@ -51,6 +51,7 @@ import { inboxTwinChoicesRefusal } from "@plannotator/core/inbox-choice-twins";
 import type { InboxReviewAnchor, InboxReviewBatch, InboxReviewLive } from "@plannotator/core/review-threads";
 import { inboxRowPreview, inboxRowPreviewWords } from "@plannotator/core/inbox-folding";
 import { inboxLastSent, isInboxPersonSend, type InboxRowLastSent } from "@plannotator/core/inbox-last-sent";
+import { isCoordinatorPersonWords, type CoordinatorAnsweredBy } from "./coordinator-asks";
 import {
   checkInboxActionResult,
   composeInboxActionsReply,
@@ -1045,6 +1046,12 @@ export class InboxStore {
   private readonly sentBefore: InboxSentBefore = new Map();
   /** Each message's question ids (a question's message never changes, so the index only grows). */
   private readonly messageQuestions = new Map<string, Set<string>>();
+  /**
+   * Reply id → the questions that ever pointed at it (`sent_reply_id`, `answered_in_reply.reply_id`): the coordinator's
+   * asks check reads a reply's answers from here (`coordinatorPersonWords`), not from every question of its chat. Only
+   * added to; a reader checks each record still points at the reply.
+   */
+  private readonly questionsByReply = new Map<string, Set<string>>();
   /** Each thread's message ids in seq order. */
   private readonly threadMembers = new Map<string, string[]>();
   /**
@@ -1207,6 +1214,8 @@ export class InboxStore {
    * none of the thread's messages changed (no line for it, no re-read) reads it from here, not from the messages.
    */
   private readonly lastSends = new Map<string, { version: string; sent: InboxRowLastSent | null }>();
+  /** Per thread, when the person last sent there (`personLastSentAt`) with the `threadVersion` it was read at. */
+  private readonly lastSentAts = new Map<string, { version: string; at: string | null }>();
   /** During `buildRows`: the sent comments' words by reply id, null until first needed; undefined outside a build. */
   private rowCommentWords: Map<string, string[]> | null | undefined = undefined;
   /** Per thread, how many message lines were applied to it: `threadVersion`. */
@@ -1291,6 +1300,7 @@ export class InboxStore {
   private restoreQuestion(record: InboxQuestionRecord): void {
     this.changes += 1;
     this.questions.set(record.id, record);
+    this.noteQuestionReplies(record);
     const key = `question:${record.id}`;
     const line = this.latest.get(key);
     if (line && line.kind === "question") this.latest.set(key, { ...line, record });
@@ -1435,6 +1445,7 @@ export class InboxStore {
       case "question": {
         inboxNoteSentBefore(this.sentBefore, this.questions.get(line.record.id), line.record);
         this.questions.set(line.record.id, line.record);
+        this.noteQuestionReplies(line.record);
         this.notePersonAct(this.messages.get(line.record.message_id)?.thread_id, personActOfQuestion(line.record));
         const ids = this.messageQuestions.get(line.record.message_id);
         if (ids) ids.add(line.record.id);
@@ -8286,6 +8297,7 @@ export class InboxStore {
     this.questions.clear();
     this.sentBefore.clear();
     this.messageQuestions.clear();
+    this.questionsByReply.clear();
     this.threadMembers.clear();
     this.namedThreads.clear();
     this.routedRoots.clear();
@@ -9792,6 +9804,65 @@ export class InboxStore {
     }
     this.lastSends.set(threadId, { version, sent });
     return sent;
+  }
+
+  /**
+   * When the person last sent in the thread (`personLastSent`'s time alone), or null. Never reads a send's words or
+   * comments; kept per thread until one of its messages changes, worked out again from the newest message back.
+   */
+  personLastSentAt(threadId: string): string | null {
+    const version = this.threadVersion(threadId);
+    const kept = this.lastSentAts.get(threadId);
+    if (kept?.version === version) return kept.at;
+    const ids = this.threadMembers.get(threadId) ?? [];
+    let at: string | null = null;
+    for (let i = ids.length - 1; i >= 0 && at === null; i--) {
+      const message = this.messages.get(ids[i]!);
+      if (message && !message.taken_back_at && isInboxPersonSend(message)) at = message.created_at;
+    }
+    this.lastSentAts.set(threadId, { version, at });
+    return at;
+  }
+
+  /**
+   * The person's own words in a coordinator's chat (`isCoordinatorPersonWords`) written in (from, to] ms, oldest first:
+   * what its asks check reads. Read from the chat's newest message back to the first written at or before `from`, each
+   * reply's answers from `questionsByReply`: never the rest of the chat, another thread or the Inbox's annotations.
+   */
+  coordinatorPersonWords(threadId: string, from: number, to: number): string[] {
+    const ids = this.threadMembers.get(threadId) ?? [];
+    const out: string[] = [];
+    for (let i = ids.length - 1; i >= 0; i--) {
+      const message = this.messages.get(ids[i]!);
+      if (!message) continue;
+      const t = Date.parse(message.created_at);
+      if (t <= from) break;
+      if (t > to || message.taken_back_at || isUnlistedNote(message)) continue;
+      const answered: CoordinatorAnsweredBy[] = [];
+      for (const id of this.questionsByReply.get(message.id) ?? []) {
+        const record = this.questions.get(id);
+        const by = record && this.messages.get(record.message_id);
+        if (record && by) answered.push({ sent_reply_id: record.sent_reply_id, answered_in_reply: record.answered_in_reply ?? null, by: by.author });
+      }
+      if (isCoordinatorPersonWords(message, answered)) out.push(message.id);
+    }
+    return out.reverse();
+  }
+
+  /** When a message of the thread was written, in ms, or null when it has none by that id (or it was taken back): an ask's age. */
+  messageWrittenAt(threadId: string, messageId: string): number | null {
+    const message = this.messages.get(messageId);
+    return message && message.thread_id === threadId && !message.taken_back_at ? Date.parse(message.created_at) || null : null;
+  }
+
+  /** A question record now points at a reply: noted in `questionsByReply`. */
+  private noteQuestionReplies(record: InboxQuestionRecord): void {
+    for (const reply of [record.sent_reply_id, record.answered_in_reply?.reply_id]) {
+      if (!reply) continue;
+      const ids = this.questionsByReply.get(reply);
+      if (ids) ids.add(record.id);
+      else this.questionsByReply.set(reply, new Set([record.id]));
+    }
   }
 
   /**
