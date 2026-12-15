@@ -1,3 +1,4 @@
+@import "./chatBox.css";
 /*
  * The `coordinator` switch's screen (packages/inbox/coordinator/; docs/agent-guides/inbox-coordinator.md): the list of
  * its threads beside its chat, its pieces in the chat, its page, its sidebar entry. Existing tokens only, so light and
@@ -666,7 +667,9 @@
 .pn-inbox [data-co-chat] > .ib-pbody > .ib-npill-wrap { bottom: -6px; }
 .pn-inbox [data-co-chat] > .ib-pfoot, .pn-inbox [data-co-chat] > .ib-pfoot[data-under] { border-top: 0; background: transparent; box-shadow: none; pointer-events: none; }
 .pn-inbox [data-co-chat] > .ib-pfoot > * { pointer-events: auto; }
-.pn-inbox [data-co-chat] > .ib-pfoot > .ib-footrow { padding: 7px 8px; border: 1px solid var(--border); border-radius: 18px; background: var(--card); }
+/* Match the one-line editor (52 px, 54 px on touch) so accepting a
+   message does not shift the feed before its progress arrives. */
+.pn-inbox [data-co-chat] > .ib-pfoot > .ib-footrow { position: relative; padding: 9px 50px 9px 8px; border: 1px solid var(--border); border-radius: 18px; background: var(--card); }
 .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox { margin-bottom: 0; border-radius: 18px; }
 .pn-inbox [data-co-chat] > .ib-pfoot > :is(.ib-archnote, .ib-acts:not(.ib-footrow), [data-foot-error], [data-foot-held], .ib-error) { padding: 8px 12px; border-radius: 14px; background: var(--card); }
 
@@ -770,6 +773,8 @@
   .pn-inbox [data-co-chat] .ib-message:is([data-co-reply], [data-author="person"]) > .ib-fline [data-full-when] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-co-receipt { display: none; }
+/* The pending line and its receipt share the bubble's gap from the first frame. */
+.pn-inbox [data-co-chat] .ib-message:not([data-send-tail]) .ib-send-status { margin: 0 6px; }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered { display: block; width: auto; margin: 0 6px; padding: 0; border: 0; background: none; box-shadow: none; text-align: right; line-height: 1.5; }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered :is(.ib-dl-main, .ib-dl-text, .ib-tipwrap) { display: inline; }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered .ib-dl-acts { display: inline-flex; gap: 10px; margin-left: 10px; white-space: nowrap; vertical-align: baseline; }
@@ -813,29 +818,26 @@
 
 .ib-co-runfoot { margin-top: 22px; }
 .ib-co-runfoot > .ib-run { margin-top: 0; min-height: 26px; }
-/* The header's ring says it works and Stop is in the reply box: with no words, steps or error the line takes no room.
+/* While working, progress lives above Reply. An empty run line takes no room.
    Right under a message the person sent it keeps its room (the rules for `data-send-tail` below): taking it away as the agent starts would move that message. */
 .ib-co-runfoot .ib-run-main:has(> .ib-run-text:empty), .ib-co-runfoot .ib-run-acts:empty { display: none; }
 .ib-pbody:not(:has([data-send-tail])) .ib-co-runfoot:has(.ib-run-text:empty):not(:has(.ib-run > :not(.ib-run-main, .ib-run-acts:empty))) { display: none; }
 
-/* Stop's one place (components/RunStop.tsx): the right end of the reply box. Its room is always kept, so nothing moves
-   when it comes or goes: at the closed row's end, and in the open box before the bin (a phone: before the mic and Send). */
-.pn-inbox [data-co-chat] > .ib-pfoot > .ib-footrow { position: relative; padding-right: 48px; }
-.ib-rstop { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; }
-.ib-footrow > .ib-rstop { position: absolute; right: 8px; bottom: 7px; height: 34px; }
-.pn-inbox .ib-rstop .ib-rstop-b { width: 32px; height: 32px; border-radius: 999px; background: color-mix(in oklch, var(--foreground) 9%, transparent); color: var(--foreground); }
-.pn-inbox .ib-rstop .ib-rstop-b:hover:not(:disabled) { background: color-mix(in oklch, var(--foreground) 16%, transparent); }
-.ib-rstop-b > svg { width: 14px; height: 14px; }
-.ib-rstop-b > svg > * { fill: currentColor; }
-@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
-  .pn-inbox [data-co-chat] > .ib-pfoot > .ib-footrow { padding-right: 56px; }
-  .ib-rstop, .pn-inbox .ib-rstop .ib-rstop-b { width: 44px; height: 44px; }
-  .ib-footrow > .ib-rstop { right: 6px; height: 44px; }
-  /* A phone's open row draws its buttons at 36 px with a 44 px target (phoneComposer.css): Stop is one of them. */
-  .ib-rrow[data-phone] > .ib-rstop { width: 36px; height: 36px; }
-  /* A 44 px target round the same 32 px disc. */
-  .pn-inbox .ib-rstop .ib-rstop-b, .pn-inbox .ib-rstop .ib-rstop-b:hover:not(:disabled) { background: radial-gradient(circle closest-side, color-mix(in oklch, var(--foreground) 11%, transparent) 72%, transparent 75%); }
+.pn-inbox [data-co-chat] > .ib-pfoot > .ib-work-strip {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 18px 18px 0 0;
+  padding: 9px 14px 7px;
 }
+.pn-inbox [data-co-chat] > .ib-pfoot > .ib-work-strip ~ :is(.ib-rbox, .ib-acts.ib-footrow) {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  margin-top: -1px;
+}
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .pn-inbox [data-co-chat] > .ib-pfoot > .ib-footrow { padding-block: 4px; padding-right: 56px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pn-inbox [data-co-chat] .ib-message > .ib-fline, .pn-inbox [data-co-chat] .ib-message > .ib-fline > .ib-fl-tm > * { transition: none; }
 }
