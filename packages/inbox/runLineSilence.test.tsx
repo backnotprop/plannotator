@@ -35,7 +35,7 @@ function render(run: InboxRun): HTMLElement {
   act(() => root!.render(<RunLine run={run} canOpen={false} onChanged={() => {}} />));
   return host;
 }
-const lineOf = (el: HTMLElement) => el.querySelector('.ib-run-text')!.textContent!;
+const lineOf = (el: HTMLElement) => [...el.querySelectorAll('.ib-work-current, .ib-work-meta, [data-run-silent]')].map((node) => node.textContent).join(' · ');
 
 test.skipIf(!hasDom)('not silent: the working line is as before; silent: it adds how long since the server says the quiet began', () => {
   expect(lineOf(render(runOf({ last_output_at: ago(47) })))).toBe('Antigravity is working · 48 min');

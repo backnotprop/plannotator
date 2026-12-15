@@ -85,7 +85,7 @@ test.skipIf(!hasDom)('at the end, the last message stays above the box as a draf
   const body = open();
   body.scrollTop = 1e6;
   expect(lastBottom(body)).toBeLessThanOrEqual(footTop());
-  for (const change of [() => (box = 160), () => (box = 260), () => (pane = 420), () => (box = 60), () => (pane = 800)]) {
+  for (const change of [() => (box = 42), () => (box = 160), () => (box = 260), () => (pane = 420), () => (box = 60), () => (pane = 800)]) {
     change();
     fire();
     expect(lastBottom(body)).toBeLessThanOrEqual(footTop());
@@ -106,6 +106,18 @@ test.skipIf(!hasDom)('a reader higher up is not moved, and neither is one whose 
   box = 300;
   fire();
   expect(body.scrollTop).toBe(at);
+});
+
+test.skipIf(!hasDom)('ending work removes the phone strip without moving an earlier message under the reader', () => {
+  box = 52 + 57;
+  const body = open();
+  body.scrollTop = full() - view() - 140;
+  const reading = body.scrollTop;
+  const room = co();
+  box = 52;
+  fire();
+  expect(body.scrollTop).toBe(reading);
+  expect(room - co()).toBe(57);
 });
 
 test.skipIf(!hasDom)('a chat that fitted whole keeps its last message in view when the box grows over it', () => {
