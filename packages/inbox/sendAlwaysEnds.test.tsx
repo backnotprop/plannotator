@@ -212,7 +212,8 @@ beforeEach(() => {
   savedFetch = globalThis.fetch;
   const draft = (body: string | null): InboxReplyDraft | null => (body === null ? null : { v: 1, thread_id: THREAD, body, created_at: '2026-11-27T10:05:00.000Z', updated_at: '2026-11-27T10:05:00.000Z' });
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const path = String(input);
+    // A thread's first read may ask for its owner (`?machines=1`): matched by pathname.
+    const path = String(input).split('?')[0]!;
     const post = init?.method === 'POST';
     if (path.includes('/draft') && post && draftSaveHangs) return silent(init);
     if (path.endsWith('/draft/delete') && post) {
@@ -678,7 +679,7 @@ function withOther(): void {
   otherDraftWrites = [];
   const draft = { v: 1, thread_id: OTHER, body: OTHER_WORDS, created_at: '2026-11-27T10:05:00.000Z', updated_at: '2026-11-27T10:05:00.000Z' };
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const at = String(input);
+    const at = String(input).split('?')[0]!;
     if (at.includes(`/messages/${OTHER_ASKED}/reply`)) {
       otherPosts += 1;
       return silent(init);
