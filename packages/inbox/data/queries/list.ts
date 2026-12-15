@@ -24,6 +24,9 @@ export interface ListCursor {
   read?: number;
 }
 
+/** The cursor a read that was taken leaves. */
+export const listCursorOf = (list: ListModel): ListCursor => ({ session: list.serverSession, cursor: list.cursor, read: listReadOrder(list) });
+
 export function takeListRead(held: ListModel | null, next: ListModel, cursor: ListCursor | null, options: { firstDone: boolean; adopt: boolean; settings: boolean; again?: boolean }): 'older' | 'again' | 'same' | 'new' {
   const newest = held && cursor?.session === held.serverSession ? Math.max(cursor.cursor, held.cursor) : held?.cursor;
   // A pin, a tag or a deletion moves no cursor: of two answers at one cursor, the read that started first is the older.
