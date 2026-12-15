@@ -717,6 +717,9 @@ export async function runInboxMcpShim(options: InboxMcpShimOptions): Promise<voi
       return;
     }
     const isRequest = message && typeof message === "object" && "id" in message && typeof message.method === "string";
+    // A stream that stays open: answers go back here only once they are whole, so it would never have one. The Inbox
+    // sends no updates (inbox-mcp.ts says so; one still running from before this did not).
+    if (isRequest && message.method === "subscriptions/listen") return write(rpcError(message.id, METHOD_NOT_FOUND, -32601));
     if (message?.method === "initialize") {
       const info = message.params?.clientInfo as { name?: unknown; version?: unknown } | undefined;
       if (typeof info?.name === "string") clientName = info.name;
