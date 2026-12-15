@@ -2583,8 +2583,8 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
     if (!q) return null;
     if (q.state === 'sent') {
       const at = sentAt(q.sent_reply_id);
-      // Skipped with "Skip them" on the Send (approval "inbox-explicit-skip"), or on its card, which closed it with no reply.
-      if (q.answer?.skipped && (q.answer.by_reply || !q.sent_reply_id)) return (at ?? q.picked_at) ? `Skipped · ${whenTime((at ?? q.picked_at)!)}` : 'Skipped';
+      // Skipped with "Skip them" on the Send (approval "inbox-explicit-skip"), or on its card (closed, or a Stopped one's reply).
+      if (q.answer?.skipped && (q.answer.by_reply || !q.sent_reply_id || q.stopped)) return (at ?? q.picked_at) ? `Skipped · ${whenTime((at ?? q.picked_at)!)}` : 'Skipped';
       return at ? `Sent ${whenTime(at)}` : 'Sent';
     }
     if (q.state === 'closed' && q.set_aside_at) return `Closed unanswered when you marked it read · ${whenTime(q.set_aside_at)}`;

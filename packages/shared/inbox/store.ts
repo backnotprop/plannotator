@@ -6275,9 +6275,10 @@ export class InboxStore {
   /**
    * `skipNow` (Skip on a question card): a skip of an open or picked question closes it at once, with no reply and no
    * wake. The agent reads it skipped in the thread, and the next reply to it carries it (`untoldSkip`). A question its
-   * agent sent with a `Stopped:` line is sent as a reply of its own instead, so that agent is not left waiting.
+   * agent sent with a `Stopped:` line is sent as a reply of its own instead (`sentFrom`: where it was pressed), so that
+   * agent is not left waiting.
    */
-  savePicks(messageId: string, entries: readonly InboxAnswerEntry[], options: { unsentOnly?: boolean; confirmFull?: boolean; skipNow?: boolean } = {}): InboxQuestion[] {
+  savePicks(messageId: string, entries: readonly InboxAnswerEntry[], options: { unsentOnly?: boolean; confirmFull?: boolean; skipNow?: boolean; sentFrom?: InboxSentFrom | null } = {}): InboxQuestion[] {
     const message = this.targetMessage(messageId);
     if (!Array.isArray(entries) || entries.length === 0) {
       throw new InboxError("validation_error", "questions: at least one question is required.", { field: "questions" });
@@ -6285,7 +6286,7 @@ export class InboxStore {
     const plan = this.planAnswers(message, entries, "pick", undefined, options);
     const skip = options.skipNow && plan.length === 1 && plan[0]!.answer?.skipped && ["open", "picked"].includes(inboxQuestionState(plan[0]!.record, this.closedByArchive(message))) ? plan[0]! : null;
     if (skip?.record.stopped) {
-      this.sendReply(messageId, { questions: [{ key: skip.record.key, revision: skip.record.revision, answer: skip.answer! }], idempotency_key: `skip-${skip.record.id}-${skip.record.revision}` });
+      this.sendReply(messageId, { questions: [{ key: skip.record.key, revision: skip.record.revision, answer: skip.answer! }], idempotency_key: `skip-${skip.record.id}-${skip.record.revision}`, sent_from: options.sentFrom });
       return this.questionsOf(messageId);
     }
     const at = this.stamp();

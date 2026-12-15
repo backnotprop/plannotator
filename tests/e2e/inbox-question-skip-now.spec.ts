@@ -88,7 +88,7 @@ test('Skip closes the card at once with no Send and no wake; Undo opens it again
   await expect(second).toHaveAttribute('data-question-status', 'open');
   await expect(pane.locator('.ib-pfoot').getByRole('button', { name: 'Edit draft', exact: true })).toHaveCount(0);
   await expect(page.locator('.ib-pfoot [data-draft-count]')).toHaveCount(0);
-  const read = async () => (await (await page.request.get(`${world.url}/api/inbox/threads/${threadId}`)).json()).thread as { messages: { id: string; author: { kind: string }; questions?: { key: string; state: string; sent_reply_id: string | null }[] }[] };
+  const read = async () => (await (await page.request.get(new URL(`/api/inbox/threads/${threadId}`, world.url).href)).json()).thread as { messages: { id: string; author: { kind: string }; questions?: { key: string; state: string; sent_reply_id: string | null }[] }[] };
   const thread = await read();
   expect(thread.messages.filter((m) => m.author.kind === 'person')).toEqual([]);
   expect(thread.messages.find((m) => m.id === sent.message_id)!.questions!.map((q) => [q.state, q.sent_reply_id])).toEqual([['sent', null], ['open', null]]);

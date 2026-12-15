@@ -10445,7 +10445,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
               throw new InboxError("validation_error", "confirm_full: a boolean.", { field: "confirm_full" });
             }
             // `skip_now`: Skip on a question card closes it at once and wakes no one (store.savePicks).
-            const questions = store.savePicks(messageId, body.questions as never, { unsentOnly: body.unsent_only === true, confirmFull: body.confirm_full === true, skipNow: body.skip_now === true });
+            const questions = store.savePicks(messageId, body.questions as never, { unsentOnly: body.unsent_only === true, confirmFull: body.confirm_full === true, skipNow: body.skip_now === true, sentFrom: sentFromOf(req, via, body) });
             return json({ message_id: messageId, questions, reply: null });
           }
           case "reply": {

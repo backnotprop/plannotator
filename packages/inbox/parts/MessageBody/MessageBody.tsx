@@ -126,9 +126,9 @@ export function MessageBody({
   useLinkedReadsRev();
   const codeHovers = openInFiles && readsServedFor(message.id);
   const { tagLabels, tagHosts, tagLayerRef, tagMarks, resolveLocalLink } = useBodyLinks({ message, bodyRef, skills, replyFiles, replyFileList, projectRoot, threadAttachments, openInFiles, onOpenAttachment, setFallback, refsOn, openFileRefRef });
-  const { renderFooter, acceptBehavior, questionCard, belowPrompt, directiveBlock, afterChoices, answerLocked, statusLabel } = useQuestionCards({ message, projectRoot, readOnly, movedThread, footerFor, onReopenSkip, answers, renderReplacedCard, renderReplacesLine, renderActions, renderRunBlock, renderPlan, onTryPrototype, blocks, noteAtLine, notesRef, refRepo });
+  const { renderFooter, acceptBehavior, notePick, questionCard, belowPrompt, directiveBlock, afterChoices, answerLocked, statusLabel } = useQuestionCards({ message, projectRoot, readOnly, movedThread, footerFor, onReopenSkip, answers, renderReplacedCard, renderReplacesLine, renderActions, renderRunBlock, renderPlan, onTryPrototype, blocks, noteAtLine, notesRef, refRepo });
   const pictures = useCommentPictures();
-  const { viewerRef, commentList, selectedBadge, selectBadge, commentsRef, addComment, restoreReport, sideButton, side, answerQuestion, embedAnnotate, repaintRevealed } = useBodyComments({ comments, message, blocks, onPick, pictures });
+  const { viewerRef, commentList, selectedBadge, selectBadge, commentsRef, addComment, restoreReport, sideButton, side, answerQuestion, embedAnnotate, repaintRevealed } = useBodyComments({ comments, message, blocks, onPick: (key, answer) => { notePick(key, answer); onPick(key, answer); }, pictures });
   // The message's live html blocks take comments on their elements where its text takes them (the pen under a block).
   const annotatableEmbeds = useMemo(() => (embedAnnotate ? { ...htmlEmbeds, annotate: embedAnnotate } : htmlEmbeds), [htmlEmbeds, embedAnnotate]);
   // The person's own reply: what it carried as the quiet list (parts/SentFeedback), null to draw it as before.

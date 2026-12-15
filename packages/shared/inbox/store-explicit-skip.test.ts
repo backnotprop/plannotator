@@ -16,6 +16,7 @@ import type { QuestionAnswer } from "@plannotator/core/question-block";
 import type { InboxAuthor, InboxMessage, InboxQuestion } from "@plannotator/core/inbox-types";
 import { inboxStillOpenRevise } from "@plannotator/core/inbox-questions";
 import { InboxStore } from "./store";
+import { coordinatorEventsSince } from "./coordinator-watch";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -238,9 +239,10 @@ describe("Skip on a card closes the question at once (skip_now)", () => {
     const asked = store.sendMessage({ project_id: project.id, author: A, body }).message;
     const q = store.questionsOf(asked.id)[0]!;
     expect(q.stopped).toBe("the deploy waits on this");
-    skipNow(store, asked.id, q);
+    store.savePicks(asked.id, [{ key: q.key, revision: q.revision, answer: skip(q) }], { unsentOnly: true, skipNow: true, sentFrom: { kind: "phone" } });
     const sent = replies(store, asked.id);
     expect(sent).toHaveLength(1);
+    expect(sent[0]!.sent_from).toEqual({ kind: "phone" });
     expect(sent[0]!.body.split("\n\n")[0]).toBe("Skipped 1 question.");
     expect(store.questionsOf(asked.id)[0]).toMatchObject({ state: "sent", sent_reply_id: sent[0]!.id });
     expect(store.pendingReplies("ses_a").map((m) => m.id)).toEqual([sent[0]!.id]);
@@ -256,5 +258,31 @@ describe("Skip on a card closes the question at once (skip_now)", () => {
     const reply = store.sendReply(asked.id, { idempotency_key: "k-1", questions: [{ key: q2!.key, revision: 0, answer: pick(q2!) }] }).reply;
     expect(reply.body.split("\n\n")[0]).toBe("Answered 1 question.");
     expect(store.openQuestionsOf(asked.thread_id).map((q) => q.prompt)).toEqual(["Rename fern-api's client?"]);
+  });
+
+  test("Take back of the reply that carried it leaves it closed and untold, so the next Send carries it again", () => {
+    const { store, project } = open();
+    const asked = store.sendMessage({ project_id: project.id, author: A, body: asking("Rename fern-api's client?") }).message;
+    skipNow(store, asked.id, store.questionsOf(asked.id)[0]!);
+    const first = store.sendReply(asked.id, { idempotency_key: "k-1", words: "Thanks." }).reply;
+    expect(store.questionsOf(asked.id)[0]).toMatchObject({ state: "sent", sent_reply_id: first.id });
+    store.takeBack(first.id);
+    expect(store.questionsOf(asked.id)[0]).toMatchObject({ state: "sent", sent_reply_id: null, answer: { skipped: true } });
+    const again = store.sendReply(asked.id, { idempotency_key: "k-2", words: "Thanks again." }).reply;
+    expect(store.questionsOf(asked.id)[0]).toMatchObject({ state: "sent", sent_reply_id: again.id });
+  });
+
+  test("the coordinator's wait --on answered does not count it; an answer it does", () => {
+    const { store, project } = open();
+    const asked = store.sendMessage({ project_id: project.id, author: A, body: asking("Rename fern-api's client?", "Keep the v1 routes?") }).message;
+    const [q1, q2] = store.questionsOf(asked.id);
+    const answered = () => {
+      const t = { entry: { thread_id: asked.thread_id, added_at: asked.created_at, how: "started" }, thread: store.thread(asked.thread_id), row: null, owner: null, agent: null, agentHere: false, steps: null } as never;
+      return coordinatorEventsSince(t, null, 0, Date.now()).filter((hit) => hit.event === "answered");
+    };
+    skipNow(store, asked.id, q1!);
+    expect(answered()).toEqual([]);
+    store.sendReply(asked.id, { idempotency_key: "k-1", questions: [{ key: q2!.key, revision: 0, answer: pick(q2!) }] });
+    expect(answered().length).toBeGreaterThan(0);
   });
 });

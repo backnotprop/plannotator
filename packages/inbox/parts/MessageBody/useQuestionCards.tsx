@@ -47,7 +47,7 @@ export function useQuestionCards({
   // memoized callback, a listener) holds this render's scope, so none names them directly: they are read through
   // refs. Else each message drawn after a re-read pinned that read's whole thread view (#2948, a window left open
   // on a busy thread grew without end).
-  const { renderFooter: statusFooter, acceptBehavior } = useAcceptedUndo(message, readOnly, answers, footerFor, onReopenSkip);
+  const { renderFooter: statusFooter, acceptBehavior, notePick } = useAcceptedUndo(message, readOnly, answers, footerFor, onReopenSkip);
   // "Don't ask again" (components/DontAsk.tsx, around this body): its Cancel and Add rule take the status's place
   // while its field is open.
   const footerEnd = useContext(DontAskFooterEnd);
@@ -167,5 +167,5 @@ export function useQuestionCards({
     },
     [message.questions, movedThread],
   );
-  return { renderFooter, acceptBehavior, questionCard, belowPrompt, directiveBlock, afterChoices, answerLocked, statusLabel };
+  return { renderFooter, acceptBehavior, notePick, questionCard, belowPrompt, directiveBlock, afterChoices, answerLocked, statusLabel };
 }
