@@ -719,6 +719,10 @@ test('opening and closing a file beside a coordinator draft keeps the reply box 
     await field.fill(draft);
     const file = pane.locator('[data-attachment-name="outline.md"]').first();
     const tab = fileTab(page, 'chat');
+    // After the goals and their proof arrive, the earlier outline may be folded.
+    const earlier = pane.locator('[data-fold-step]').first();
+    if (await earlier.isVisible()) await earlier.click();
+    await expect(file).toBeVisible();
     await file.scrollIntoViewIfNeeded();
 
     // A file used to change the split and fold the sidebar on separate frames.
