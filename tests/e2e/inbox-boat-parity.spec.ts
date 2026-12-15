@@ -216,7 +216,7 @@ function plain(text: string, m: Inbox = studio): string {
   let s = text;
   for (const folder of [m.folders.here, m.folders.there, studio.folders.here, studio.folders.there]) s = s.split(folder).join('FOLDER');
   return s
-    .replace(/side-[lr](-[a-z0-9]{2})?\b/g, 'side-X')
+    .replace(/side-[lr](-[a-z0-9]{2,6})?\b/g, 'side-X')
     .replace(/\b(msg|lch|prj|ini|att|crd|ses)_[A-Za-z0-9]+/g, '$1_ID')
     .replace(/\bbx_[A-Za-z0-9]+/g, 'MACHINE')
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g, 'UUID')
