@@ -8,7 +8,8 @@ import { refuseRealDataDir } from "../../tests/helpers/real-data-dir";
 import { markTourDecided } from "../../tests/helpers/tour-decided";
 import type { InboxCoordinator } from "../../packages/shared/inbox/coordinator-types";
 
-const workers = 1000;
+const ordinary = process.argv.includes("--ordinary");
+const workers = process.argv.includes("--workers=20") ? 20 : 1000;
 const session = (i: number) => "bench-" + i;
 
 async function run(size: string) {
@@ -38,29 +39,30 @@ async function run(size: string) {
     }
     return { id: id!, author };
   }
-  const chat = thread(0, "Release desk", 1);
-  const created_at = new Date(clock).toISOString();
-  const coordinator: InboxCoordinator = {
-    id: "coo_01KBZ0000000000000000000AB", thread_id: chat.id, created_at, name: "Release desk", managed: [],
-  };
-  for (let i = 1; i <= workers; i++) {
+  const chat = ordinary ? null : thread(0, "Release desk", 1);
+  const coordinator: InboxCoordinator | null = chat ? {
+    id: "coo_01KBZ0000000000000000000AB", thread_id: chat.id, created_at: new Date(clock).toISOString(), name: "Release desk", managed: [],
+  } : null;
+  // In an ordinary Inbox the probe is itself the final worker's thread.
+  const others = ordinary ? workers - 1 : workers;
+  for (let i = 1; i <= others; i++) {
     const { id, author } = thread(i, "Review change " + i, 20);
     store.setThreadSteps({ thread_id: id, agent: author, steps: [
       { step: "Review layout", status: "doing" }, { step: "Verify build", status: "todo" },
     ] });
-    coordinator.managed.push({ thread_id: id, how: "adopted", from_message_id: null, added_at: new Date(clock).toISOString() });
+    coordinator?.managed.push({ thread_id: id, how: "adopted", from_message_id: null, added_at: new Date(clock).toISOString() });
   }
   // Managed threads are hidden from the main list. Give the last worker one ordinary conversation too.
   const probe = thread(workers, "Preview changes", 20);
   store.setThreadSteps({ thread_id: probe.id, agent: probe.author, steps: [
     { step: "Review layout", status: "doing" }, { step: "Verify build", status: "todo" },
   ] });
-  writeFileSync(join(dataDir, "inbox", "coordinators.json"), JSON.stringify({ v: 1, coordinators: [coordinator] }));
+  if (coordinator) writeFileSync(join(dataDir, "inbox", "coordinators.json"), JSON.stringify({ v: 1, coordinators: [coordinator] }));
   // Hold only the session clock still. Each mock connection polls once and stays live without background traffic.
   const server = await startInboxServer({ dataDir, htmlContent, phones: false, binaryPath: null, sessionsNow: () => now });
   try {
     const origin = "http://127.0.0.1:" + server.port;
-    for (let i = 0; i <= workers; i++) {
+    for (let i = ordinary ? 1 : 0; i <= workers; i++) {
       const poll = await fetch(origin + INBOX_BRIDGE_POLL_PATH, {
         method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + server.token },
         body: JSON.stringify({ session: session(i), host: "pi", waitMs: 0 }),
@@ -69,15 +71,26 @@ async function run(size: string) {
       await poll.text();
     }
     const list = await (await fetch(origin + "/api/inbox/threads?grid=1")).json();
-    const coordinators = await (await fetch(origin + "/api/inbox/coordinators", { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
+    const coordinators = ordinary ? null : await (await fetch(origin + "/api/inbox/coordinators", { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
     const group = list.agents[0];
-    const live = new Set([...group.agents, ...(group.past_cap ?? [])].filter(agent => agent.live).map(agent => agent.session));
-    if (group.total !== workers + 1 || live.size !== workers + 1 || coordinators.coordinators?.[0]?.managed.length !== workers) {
-      throw new Error(JSON.stringify({ total: group.total, live: live.size, keys: Object.keys(coordinators), managed: coordinators.coordinators?.[0]?.managed.length }));
+    // Projects supplies the workers beyond the sidebar. With Projects off,
+    // validate every ordinary row, the total agent count and each returned session.
+    const returned = [...group.agents, ...(group.past_cap ?? [])];
+    const live = new Set(returned.filter(agent => agent.live).map(agent => agent.session));
+    const expected = ordinary ? workers : workers + 1;
+    const rows = list.sections.flatMap((section: { threads: unknown[] }) => section.threads).length;
+    const managed = coordinators?.coordinators?.[0]?.managed.length;
+    const complete = ordinary ? rows === workers : live.size === expected && managed === workers;
+    if (!complete || group.total !== expected || !live.size || live.size !== returned.length) {
+      throw new Error(JSON.stringify({ total: group.total, live: live.size, rows, managed }));
     }
-    console.log("Fixture ready", size, live.size, "sessions including coordinator");
+    console.log("Fixture ready", size, expected, ordinary ? "ordinary threads" : "sessions including coordinator");
     await Bun.sleep(1000);
-    const fixture = { size, origin, chat: chat.id, probe: probe.id, probeSession: probe.author.session, sessions: Object.fromEntries(coordinator.managed.map((row, i) => [row.thread_id, session(i + 1)])) };
+    const fixture = {
+      size, navigationOnly: process.argv.includes("--navigation-only"), origin, chat: chat?.id,
+      probe: probe.id, probeSession: probe.author.session,
+      sessions: Object.fromEntries((coordinator?.managed ?? []).map((row, i) => [row.thread_id, session(i + 1)])),
+    };
     const browser = Bun.spawn([process.env.BENCH_NODE!, "scripts/inbox-bench/window.ts"], {
       stdin: new TextEncoder().encode(JSON.stringify(fixture)), stdout: "inherit", stderr: "inherit", windowsHide: true,
     });
@@ -98,11 +111,11 @@ if (import.meta.main) {
     for (const size of ["desktop", "phone"]) {
       const home = mkdtempSync(join(tmpdir(), "inbox-bench-"));
       try {
-        const child = Bun.spawn([process.execPath, import.meta.path, "--sandbox", size], {
+        const child = Bun.spawn([process.execPath, import.meta.path, "--sandbox", size, ...process.argv.slice(2)], {
           windowsHide: true, stdout: "inherit", stderr: "inherit",
           env: {
             HOME: home, PLANNOTATOR_TEST_SANDBOX: home, PATH: "/usr/bin:/bin", BENCH_NODE: node, PLANNOTATOR_DATA_DIR: join(home, "data"),
-            PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_EXPERIMENTAL: "coordinator",
+            PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_EXPERIMENTAL: ordinary ? "" : "coordinator",
             PLANNOTATOR_INBOX_CONNECT: "0", PLANNOTATOR_INBOX_TAILSCALE: "0", PLANNOTATOR_INBOX_PHONES: "0",
             PLANNOTATOR_UPDATE_CHECK: "0", PLANNOTATOR_INBOX_NOTES: "0", NO_ANON_PING: "1",
             PLANNOTATOR_RELAY_URL: "http://127.0.0.1:9", PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH,
