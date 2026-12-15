@@ -425,6 +425,9 @@
 .ib-co-tabs .pn-space-tab:has(.pn-space-tab-open > [hidden]) { display: none; }
 .ib-co-tabs .pn-space-tabs .pn-space-tab:not(:first-child) { flex: 0 1 auto; min-width: 0; }
 .ib-co-tabs .pn-space-tab[data-active]:not(:first-child) { min-width: min(108px, 100%); }
+/* Let long file names give way before the selected worker’s distinguishing word.
+   Cap the reservation at one tab slot so a long detail leaves its neighbours reachable. */
+.ib-co-tabs .pn-space-tabs .pn-space-tab[data-active]:has([data-tab-detail]) { flex-shrink: 0; max-width: min(160px, 100%); }
 .ib-co-tabs .pn-space-tab-open:has(.ib-co-n) { padding: 0 6px; }
 .ib-co-tabs .pn-space-tab[data-icon]:not([data-mono]) .pn-space-tab-open { gap: 8px; }
 .ib-co-tabs .pn-space-tab-name:has(> span + span) { display: flex; }
