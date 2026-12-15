@@ -39,7 +39,7 @@ interface ScreenProps {
   open: (thread: string) => void;
 }
 
-type PaneProps = Pick<ThreadPaneProps, 'notice' | 'sketchHeader' | 'sketchHeaderKey' | 'speakerNames' | 'tagSeam' | 'onToast' | 'coordinatorChat' | 'fileHost' | 'fileStacked' | 'run' | 'questionsExtra' | 'onPaneFocus' | 'covered' | 'parked' | 'landing' | 'onLanded' | 'artifacts' | 'onArtifacts' | 'file' | 'onOpenFile' | 'namedFile' | 'onOpenNamedFile' | 'headLine'>;
+type PaneProps = Pick<ThreadPaneProps, 'notice' | 'sketchHeader' | 'sketchHeaderKey' | 'speakerNames' | 'tagSeam' | 'onToast' | 'coordinatorChat' | 'showSubagents' | 'fileHost' | 'fileStacked' | 'run' | 'questionsExtra' | 'onPaneFocus' | 'covered' | 'parked' | 'landing' | 'onLanded' | 'artifacts' | 'onArtifacts' | 'file' | 'onOpenFile' | 'namedFile' | 'onOpenNamedFile' | 'headLine'>;
 
 export type WorkerTarget = { id: string; messageId?: string; questionKey?: string; file?: CoordinatorFile; fileName?: string };
 
@@ -95,6 +95,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   const [seenFile, setSeenFile] = useState('');
   const [fileHost, setFileHost] = useState<HTMLDivElement | null>(null);
   const [chatFileTab, setChatFileTab] = useState<ChatFileState>({ state: 'none' });
+  const [showWorkers, setShowWorkers] = useState(0);
   const [phoneOpened, setPhoneOpened] = useState<InboxCoordinatorOpened | null>(null);
   const latest = useRef({ file: fileNow, ref: refNow, onOpenFile: pane.props.onOpenFile, onOpenNamedFile: pane.props.onOpenNamedFile });
   latest.current = { file: fileNow, ref: refNow, onOpenFile: pane.props.onOpenFile, onOpenNamedFile: pane.props.onOpenNamedFile };
@@ -313,7 +314,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
             {cloneElement(pane, {
               notice, headLine, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}|coordinator|${narrow}`, speakerNames: speakers, tagSeam,
               // A tab only needs 360px for a file. The ordinary thread split reserves 480px.
-              coordinatorChat: true, fileHost, fileStacked: narrow && pane.props.fileStacked, onPaneFocus: () => { setWorkerFocus(false); setShowSide(false); },
+              coordinatorChat: true, showSubagents: () => { show(null); setShowWorkers(n => n + 1); }, fileHost, fileStacked: narrow && pane.props.fileStacked, onPaneFocus: () => { setWorkerFocus(false); setShowSide(false); },
               questionsExtra,
               landing: landingAsk ? { messageId: landingAsk, questionKey: null, terms: [] } : pane.props.landing,
               onLanded: landingAsk ? () => setAskMessage(null) : pane.props.onLanded,
@@ -324,7 +325,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
       </CoordinatorRecap>
       <CoordinatorBoundary retry={CoordinatorSidePart.retry}>
         <CoordinatorSidePart.Part key={coordinator.id} {...props} host={host} target={target} show={show} compact={narrow} visible={!narrow || showSide} obscured={pane.props.parked || pane.props.covered}
-          chatFile={chatFile} wide={wide} onWide={() => setWideTabs(!wide)} onJumpToAsk={jumpToAsk} onCompact={setCompact} onBack={() => back()} workerFocus={workerFocus && scope.active} onWorkerFocus={setWorkerFocus} openOutside={open} />
+          showWorkers={showWorkers} chatFile={chatFile} wide={wide} onWide={() => setWideTabs(!wide)} onJumpToAsk={jumpToAsk} onCompact={setCompact} onBack={() => back()} workerFocus={workerFocus && scope.active} onWorkerFocus={setWorkerFocus} openOutside={open} />
       </CoordinatorBoundary>
     </StatusOnTop.Provider>
     </PassedUpAnswersProvider>

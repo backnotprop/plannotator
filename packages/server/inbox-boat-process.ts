@@ -112,6 +112,8 @@ export interface BoatProcessEvents {
   exit: (exit: BoatExit) => void;
   /** Its output is heard again after a break: its machine may have fallen asleep meanwhile. */
   back?: () => void;
+  /** It works on nothing now. Asleep with its machine then, its output is heard again only once something is asked of it. */
+  idle?: () => boolean;
 }
 
 export interface BoatProcess {
@@ -231,7 +233,7 @@ export function attachBoatProcess(calls: BoatCalls, from: BoatProcessRef, on: Bo
         if (over) return;
         // No such process or machine (404), or a machine that is not up (409): it runs no more.
         if (status === 404 || status === 409) return finish({ code: null, signal: null, lost: true });
-        if (reconnecting) return listen();
+        if (reconnecting) return void (on.idle?.() ? rest() : listen());
         void wait(RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)]!).then(listen);
       },
     });
@@ -253,14 +255,32 @@ export function attachBoatProcess(calls: BoatCalls, from: BoatProcessRef, on: Bo
     }
     return state === "archiving" || state === "archived" ? "asleep" : ["gone", "error", "cancelled"].includes(state) ? "gone" : "up";
   };
+  // boat ends a stream every ten minutes. An idle agent's is not opened again while its machine sleeps: a thousand of
+  // them cost nothing. It is opened again, where it stopped, once something was asked of the agent and its machine is
+  // up for that (what boat says to a stream of a sleeping one is not known).
+  let resting = false;
+  let asked = 0;
+  const rest = async () => {
+    const before = asked;
+    if ((await machineIs()) !== "asleep" || asked !== before) return listen();
+    resting = true;
+  };
+  const hear = () => {
+    asked++;
+    if (!resting) return;
+    resting = false;
+    listen();
+  };
   const gone = () => finish({ code: null, signal: null, lost: true });
   const up = async (): Promise<"up" | "woke" | "over"> => {
     if (over) return "over";
+    asked++;
     const is = await machineIs();
     if (is === "asleep" && calls.wake) await calls.wake();
     if (is === "up" || (is === "asleep" && calls.wake)) {
       // Whoever woke the machine, boat may have lost the process in its sleep, and the stream doesn't say so.
       const left = await boatCall(calls.fetch, calls.key, "GET", `${base}/${ref.id}`).catch((e) => (e instanceof BoatError && e.status === 404 ? { status: "lost" } : null));
+      if (left?.status !== "lost" && !over) hear();
       if (left?.status !== "lost") return over ? "over" : is === "up" ? "up" : "woke";
     }
     gone();
@@ -303,11 +323,13 @@ export function attachBoatProcess(calls: BoatCalls, from: BoatProcessRef, on: Bo
   };
   const sendOne = async (text: string) => {
     const name = randomBytes(8).toString("hex");
+    asked++;
     for (let tries = 0; ; tries++) {
       if (over) throw ENDED();
       try {
         const taken = await boatCall(calls.fetch, calls.key, "POST", base, { command: `bash -c ${quote(WRITE)} _ ${ref.name} ${name}`, stdin: text });
         if (taken.exitCode !== 0) throw new Error("boat: the agent's input could not be written.");
+        hear();
         return;
       } catch (error) {
         if (refused(error) && (await up().catch(() => "up")) === "woke") continue;
@@ -348,9 +370,11 @@ export function attachBoatProcess(calls: BoatCalls, from: BoatProcessRef, on: Bo
       if (!over) await boatCall(calls.fetch, calls.key, "POST", base, { command: `bash -c ${quote(END)} _ ${ref.name}` }).catch(() => {});
     },
     async stop() {
+      asked++;
       for (let tries = 0; !over; tries++) {
         try {
-          return void (await boatCall(calls.fetch, calls.key, "DELETE", `${base}/${ref.id}`));
+          await boatCall(calls.fetch, calls.key, "DELETE", `${base}/${ref.id}`);
+          return hear();
         } catch (error) {
           // Asleep it is not woken to be ended: whoever wakes the machine ends it first (inbox-launch-boat.ts).
           if (refused(error) && ((error as BoatError).status === 404 || (await machineIs()) !== "up")) return gone();

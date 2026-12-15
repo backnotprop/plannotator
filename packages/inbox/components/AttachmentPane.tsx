@@ -56,7 +56,7 @@ import { whenTime, formatBytes } from '../format';
 export { relocateCodeRange };
 import { useFileRefLinks } from '../mentionLinks';
 import { inboxMarkdownImageBase } from '../images';
-import { useCommentPictures } from '../commentPictures';
+import { useCommentPictures } from '../commentPictures'; import { useAttachmentPagePorts } from '../views/pagePorts';
 import { ImageAttachmentView, type ImageSwipeEdges } from './ImageAttachmentView';
 import type { WheelHintGate } from '@plannotator/ui/components/ImageZoomStage';
 import { VideoAttachmentView, type VideoAttachmentViewHandle } from './VideoAttachmentView';
@@ -366,7 +366,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const [scrollViewport, setScrollViewport] = useState<HTMLDivElement | null>(null);
   const source = useInboxFileSource();
   const stage = useFileStage(source); // the files stepped through, kept, and the next and previous made ready (fileStage.ts)
-  const pictures = useCommentPictures();
+  const pictures = useCommentPictures(), pagePorts = useAttachmentPagePorts(attachment, props.attachments, props.fromPerson); // `views`: an agent's page acts, and draws its message's pictures
   const suggestion = source.suggestion?.(attachment) ?? null;
 
   // The current file cannot be read (gone, or no longer the file that was sent): the sent version opens.
@@ -2403,7 +2403,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               onContentWidth={phoneHtml ? onContentWidth : undefined}
               onPageScrollUp={phoneHtml ? sizeIcon.wake : undefined}
               onPageTap={phoneHtml ? onPageTap : undefined}
-              rawHtml={view.html}
+              rawHtml={view.html} {...pagePorts}
               // Its own document, served under its own policy: web pictures load in the page, never in the window.
               frameUrl={pageFrameTooLarge(source.pageFrameUrl, () => setTooLarge(true))}
               title={attachment.name}

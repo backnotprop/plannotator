@@ -49,6 +49,16 @@ describe("remote URL → issue link", () => {
   }
 });
 
+describe("parseRemoteUrl", () => {
+  test("a trailing slash and .git are trimmed from the repository name, on every host", () => {
+    for (const remote of ["https://bitbucket.org/acme/harbor/", "https://bitbucket.org/acme/harbor.git/", "git@bitbucket.org:acme/harbor.git/", "ssh://git@bitbucket.org:22/acme/harbor/"]) {
+      expect(parseRemoteUrl(remote)).toBe("acme/harbor");
+    }
+    expect(parseRemoteUrl("https://github.com/northwind/web//")).toBe("northwind/web");
+    expect(parseRemoteUrl("https://gitlab.com/group/sub/app.git/")).toBe("group/sub/app");
+  });
+});
+
 describe("parseRemoteHost", () => {
   test("never reports URL userinfo as the host", () => {
     expect(parseRemoteHost("https://user:tok@github.com/o/r")).toBe("github.com");
