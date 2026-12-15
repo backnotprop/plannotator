@@ -248,7 +248,7 @@ export { AckPill, MessageBody, routeSendAnnotations, sendTargetsOf, type SendTar
 /** What a press of Send is for: full screen's (`stayFull`), the route choice's (`routed`), the replaced pick's guard's. */
 type SendOptions = { despiteReplaced?: boolean; routed?: boolean; stayFull?: boolean; endedChecked?: ReadonlySet<string> };
 
-export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker = false, onPaneFocus, inReviews = false, reviewView = null, onInReviews, notice, headLine = null, footNote = null, thread: threadRead, threadSteps = null, codeReview = false, pullReview, machine = null, onMachineUpdate, onNewMessageWith, outbox = NO_OUTBOX, outboxAll, onDismissOutbox, sent, onQuestions, onSentRead, onPickSaves, onChanged, onTakenBack, draftChanged = 0, filesChanged = 0, draftSignal = null, filesSignal = null, onClose, file, onOpenFile, onOpenGuide, lookSeq, seenThrough = null, onSeen, covered = false, parked = false, onScreenChange, row, drawn = null, onMarkRead, onMarkUnread, onAck, onAction, onArchive, pinned = false, onPin, priority, onSnooze, onUnsnooze, snoozeBlocked, replyRequest, onReplyOpened, onSide, onSideWords, replyWords = null, onReplyWordsTaken, backLabel = 'Inbox', fileBackLabel, cardChip, phone = false, stacked = false, fileStacked = false, namedFile = null, onOpenNamedFile, remote = false, onBackToList, onToast, linkOf, onInboxLink, fullFromSide = false, fullExitFile = null, landing = null, onLanded, artifacts: artifactsRoute = false, onArtifacts, links: linksRoute = false, onLinks, decide = null, threadAlone = false, paired = false, fullSidebar = true, onFull, run: runLine, attachCommand = null, onRunChanged, openedWith = null, snoozeBack = null, agentContext = null, agentFilter = null, onAgentFilter, replyPart = null, onReplyPartTaken, onReplyPartOutcome, onOpenCanvas = null, sketchHeader = null, sketchHeaderKey = '', speakerNames = null, tagSeam = null, onMessageAgent = null, questionsExtra = null }: ThreadPaneProps) {
+export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false, onPaneFocus, inReviews = false, reviewView = null, onInReviews, notice, headLine = null, footNote = null, thread: threadRead, threadSteps = null, codeReview = false, pullReview, machine = null, onMachineUpdate, onNewMessageWith, outbox = NO_OUTBOX, outboxAll, onDismissOutbox, sent, onQuestions, onSentRead, onPickSaves, onChanged, onTakenBack, draftChanged = 0, filesChanged = 0, draftSignal = null, filesSignal = null, onClose, file, onOpenFile, onOpenGuide, lookSeq, seenThrough = null, onSeen, covered = false, parked = false, onScreenChange, row, drawn = null, onMarkRead, onMarkUnread, onAck, onAction, onArchive, pinned = false, onPin, priority, onSnooze, onUnsnooze, snoozeBlocked, replyRequest, onReplyOpened, onSide, onSideWords, replyWords = null, onReplyWordsTaken, backLabel = 'Inbox', fileBackLabel, cardChip, phone = false, stacked = false, fileStacked = false, namedFile = null, onOpenNamedFile, remote = false, onBackToList, onToast, linkOf, onInboxLink, fullFromSide = false, fullExitFile = null, landing = null, onLanded, artifacts: artifactsRoute = false, onArtifacts, links: linksRoute = false, onLinks, decide = null, threadAlone = false, paired = false, fullSidebar = true, onFull, run: runLine, attachCommand = null, onRunChanged, openedWith = null, snoozeBack = null, agentContext = null, agentFilter = null, onAgentFilter, replyPart = null, onReplyPartTaken, onReplyPartOutcome, onOpenCanvas = null, sketchHeader = null, sketchHeaderKey = '', speakerNames = null, tagSeam = null, onMessageAgent = null, questionsExtra = null }: ThreadPaneProps) {
   /**
    * The questions this pane's own saves brought back (by `<message id>/<key>`), and how many saves landed. The thread
    * drawn is the one read, its questions never older than these: a read that left before the last keys were saved
@@ -4374,7 +4374,13 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
     };
   };
   /** Who wrote a message, as the thread names them (thread/speaker.ts): its heads and bodies, and the questions view's. */
-  const speakerOf = (m: InboxMessageWire) => authors.speakerOf(m, speakerNames, m.author.kind === 'agent' ? (labelOf(sessionLabels, m.author.session) ?? null) : null);
+  const speaksForChat = (m: InboxMessageWire) => coordinatorChat && m.author.kind === 'agent' && !m.coordinator_guest
+    && !m.author.machine && !isScriptPost(m) && speakerNames?.has(m.author.session ?? '');
+  const speakerOf = (m: InboxMessageWire) => {
+    const author = m.author.kind === 'agent' ? m.author : null;
+    const speaker = authors.speakerOf(m, coordinatorChat && !speaksForChat(m) ? null : speakerNames, author ? (labelOf(sessionLabels, author.session) ?? null) : null);
+    return coordinatorChat && author?.machine_name ? { ...speaker, name: `${speaker.name} · ${author.machine_name}` } : speaker;
+  };
   const sendStrip = <SendStrip outbox={outbox} machine={machine} onDismiss={onDismissOutbox} sends={sendsDrawn} announced={announced} />;
   const permCard = (message: InboxMessageWire) => <PermissionCard message={message} time={whenTime(message.created_at)} run={isOthersPrompt(message, otherPrompts) ? null : (runLine ?? null)} phone={phone} newest={message.id === newestId} arrived={arrivedAfterOpen(message.id)} followUp={permFollowUp(message)} terminal={launchMenu && !isOthersPrompt(message, otherPrompts) ? { open: openTerminal, copyAttach: launchMenu.copyAttach } : null} fullUsed={permFullUsed(message)} machine={machine} onChanged={onChanged} />;
 
@@ -4686,7 +4692,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
         )}
         <ThreadMeta machine={machine} cardChip={cardChip} messages={thread.messages} />
         {notice}
-        {startedAs && !startedAs.adopted_session && <StartedBy launched={startedAs} root={thread.messages[0]} project={thread.project.name} />}
+        {startedAs && !startedAs.adopted_session && <StartedBy coordinatorChat={coordinatorChat} launched={startedAs} root={thread.messages[0]} project={thread.project.name} />}
         {confirmDelete && launched && (
           <LaunchDeleteConfirm
             launched={launched}
@@ -4884,14 +4890,17 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
           const tagNames = sentTags.map((t) => authors.sessionName(t.session) ?? tagName(t,ownerOfSent && 'host' in ownerOfSent ? ownerOfSent.host : null, ownerOfSent && 'session' in ownerOfSent ? ownerOfSent.session : null)).join(', ');
           const revealed = revealedId === message.id;
           const earlier = earlierDelivered(message);
+          const ownReply = speaksForChat(message);
           const routine = coordinatorChat && message === last && delivered?.state === 'delivered'
             && !delivered.stuck && !delivered.ended && !takeBackLast && !shownRun && !savedCard && !tagLines.length;
           before.push(
             <article
               className="ib-message"
               key={message.id}
-              data-author={message.author.kind}
+              data-author={coordinatorChat && message.coordinator_note ? 'agent' : message.author.kind}
               data-message-article={message.id}
+              data-co-reply={ownReply ? '' : undefined}
+              aria-label={coordinatorChat ? nameSaid : undefined}
               data-open={one ? undefined : ''}
               data-new={isNew ? '' : undefined}
               data-sighted={sightedIds.has(message.id) ? '' : undefined}
@@ -4905,6 +4914,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
               <MessageView
                 data={{
                   message,
+                  coordinatorReply: ownReply,
                   phone,
                   one,
                   isNew,
@@ -5009,7 +5019,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
                     ))}
                   </ul>
                 )}
-                {message === last && runInMessage && !runInCard && runLineEl}{message === last && !shownRun && launched && message.author.kind === 'agent' && <RunLineAfter launchId={launched.id} agent={launched.agent} machine={machine?.id ?? null} reply={message.id} />}
+                {message === last && runInMessage && !runInCard && runLineEl}{message === last && !shownRun && launched && message.author.kind === 'agent' && <RunLineAfter coordinatorChat={coordinatorChat} launchId={launched.id} agent={launched.agent} machine={machine?.id ?? null} reply={message.id} />}
                 {message === last && !shownRun && (delivered || inboxTagsOnly(last, askedBy(last))) && tagLines.length > 0 && (
                   // Lines (approval "inbox-tag-agents"): the owner first (none when only its tags get it), then each tagged session.
                   <ul className="ib-tg-dl" data-tag-lines="" tabIndex={-1}>
@@ -5089,7 +5099,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
           return before;
         })}
         {threadMoves.end.map((move) => moveLine(move))}<CloudMoveLive threadId={thread.thread_id} />
-        {coordinatorChat && shownRun && !runInCard && <div className="ib-co-runfoot" data-co-run-foot=""><RunLine lead={runLead} run={shownRun} canOpen={!!openTerminal} canReaddress={waitingCanMove && anotherCanTake} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => onRunChanged?.()} onChangeUrl={changeCloneUrl} /></div>}
+        {coordinatorChat && shownRun && !runInCard && <div className="ib-co-runfoot" data-co-run-foot=""><RunLine coordinatorChat run={shownRun} canOpen={!!openTerminal} canReaddress={waitingCanMove && anotherCanTake} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => onRunChanged?.()} onChangeUrl={changeCloneUrl} /></div>}
         {reviewView && <ReviewViewNote view={reviewView} />}
         {/* Held replies, "Sending…", the live regions (thread/SendStrip.tsx, the foot's held status): at the questions view's end while it is on. */}
         {!questionsOnly.on && sendStrip}

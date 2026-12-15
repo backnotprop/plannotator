@@ -12,7 +12,6 @@ export const CoordinatorNoticePart = lazyPart(() => parts().then((mod) => ({ def
 export const CoordinatorSidePart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorSide })));
 export const CoordinatorNavPart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorNavEntries })));
 export const CoordinatorHeadPart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorHead })));
-export const CoordinatorRunFacePart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorRunFace })));
 export const TotMarkPart = lazyPart(() => parts().then((mod) => ({ default: mod.TotMark })));
 export const CoordinatorPassedUpPart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorPassedUp })));
 

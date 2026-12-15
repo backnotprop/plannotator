@@ -30,7 +30,6 @@ import { chatAgentHost } from './CoordinatorStillFace';
 import { CoordinatorPage } from './CoordinatorPage';
 import { CoordinatorNotRunning } from './CoordinatorNotRunning';
 import { CoordinatorSwitching } from './CoordinatorAgent';
-import { formerAgents } from '../thread/switchNotes';
 import { COORDINATOR_NOT_RUNNING_NAV } from './notRunningWords';
 import { Tip } from '../components/Tip';
 import { CoordinatorNavMore } from './CoordinatorNavMore';
@@ -68,23 +67,19 @@ interface HeaderProps extends Pick<CoordinatorPartProps, 'thread' | 'coordinator
   phone?: boolean;
   sidebar?: boolean;
   compact?: boolean;
+  turn?: 'working' | 'done';
   showList?: () => void;
 }
 
 /** The recap is an explicit read. Opening the chat leaves its unread or linked message in place. */
-/** Its face at the chat's foot while it works; the header's gives way meanwhile (coordinator.css). */
-export function CoordinatorRunFace({ coordinator, thread }: { coordinator: InboxCoordinator; thread: InboxThread }) {
-  return <CoordinatorFace chat={coordinator.thread_id} host={chatAgentHost(coordinator, thread.messages[0])} name={coordinatorName(coordinator, thread)} size={20} moving />;
-}
-
-export function CoordinatorHead({ coordinator, thread, phone, sidebar, compact, showList }: HeaderProps) {
+export function CoordinatorHead({ coordinator, thread, phone, sidebar, compact, turn, showList }: HeaderProps) {
   const recap = useContext(RecapContext);
   const lines = useCoordinatorLines(coordinator);
   const pending = lines.groups.find((g) => g.group === 'needs_you')?.lines.length ?? 0;
   return (
     <>
       {sidebar && <SidebarTrigger className="ib-co-navtoggle" />}
-      <CoordinatorTitle coordinator={coordinator} thread={thread} />
+      <CoordinatorTitle coordinator={coordinator} thread={thread} turn={turn} />
       {/* A phone or a narrow window: one row of icon buttons, the size of the bar's others (the person, 2026-12-14). */}
       {phone || compact ? (
         <Tip content="Recap">
@@ -121,16 +116,11 @@ function CoordinatorPresence(props: React.ComponentProps<typeof RecapBody>) {
   );
 }
 
-/**
- * The coordinator's own messages carry its name: its agent's sessions (the one it runs as now and those before) map to
- * it, and so do those of the agents that ran it before a switch. Those sessions, named or not, are also the ones whose status mark is on its top face (statusOnTop.ts). Set before
- * the first paint, so the mark is never drawn on both.
- */
+/** Only the current owner and its continuations speak as the coordinator. Keep pre-switch authors distinct. */
 function useSpeakers(coordinator: InboxCoordinator, thread: InboxThread, onSpeakers: CoordinatorPartProps['onSpeakers'], onStatusOnTop: CoordinatorPartProps['onStatusOnTop']) {
   const agent = useChatAgent(coordinator.thread_id);
   const name = coordinatorName(coordinator, thread);
-  const former = [...formerAgents(thread.messages)];
-  const sessions = agent || former.length > 0 ? [...(agent ? [agent.session, ...(agent.continues ?? [])] : []), ...former].join('\n') : '';
+  const sessions = agent ? [agent.session, ...(agent.continues ?? [])].join('\n') : coordinator.chat_agent?.session ?? '';
   useLayoutEffect(() => {
     onSpeakers?.(name && sessions ? new Map(sessions.split('\n').map((s) => [s, name])) : null);
   }, [name, sessions, onSpeakers]);

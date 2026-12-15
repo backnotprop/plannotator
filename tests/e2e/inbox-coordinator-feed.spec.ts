@@ -43,6 +43,19 @@ async function shootGrouped(page: Page, article: Locator, name: string, hover: b
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
 }
 
+// Read rendered geometry, including visibility. A hidden face still has a box.
+async function geometry(pane: Locator) {
+  return pane.evaluate((el) => {
+    const rect = (selector: string) => {
+      const node = el.querySelector(selector)!;
+      const { x, y, width, height } = node.getBoundingClientRect();
+      return { x, y, width, height, visible: getComputedStyle(node).visibility === 'visible' };
+    };
+    const edges = Array.from(el.querySelectorAll('article[data-author="agent"] .ib-msg .ib-body[data-message-id]'), (body) => body.getBoundingClientRect().left);
+    return { bar: rect('.ib-phead'), face: rect('.ib-co-head .ib-co-face'), name: rect('.ib-co-head-name'), edges: [...new Set(edges)] };
+  });
+}
+
 async function feedShape(pane: Locator) {
   return pane.evaluate((section) => {
     const body = section.querySelector<HTMLElement>('.ib-pbody')!;
@@ -152,6 +165,9 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   const as = (args: Record<string, unknown>) => mcp({ reply_to: first.id, agent_session: session, agent_host: 'claude-code', ...args });
   const settle = async (n: number) => expect(chatPane.locator('article.ib-message')).toHaveCount(n, { timeout: 30_000 });
 
+  const initial = await geometry(chatPane);
+  expect(initial.edges).toHaveLength(1);
+  expect(initial.face.visible).toBe(true);
   await as({
     body: "Here's the plan for 2.4. Three threads are going: the changelog, the download page and the signing fix.",
     steps: [
@@ -196,13 +212,22 @@ test('the coordinator chat is a message feed: the person on the right, the coord
     ].join('\n'),
   });
   await settle(8);
+  const feed = chatPane.locator('.ib-pbody');
+  for (const end of [false, true]) {
+    const at = await feed.evaluate((b, end) => {
+      b.scrollTop = end ? b.scrollHeight : 0;
+      return b.scrollTop;
+    }, end);
+    expect(at > 0).toBe(end);
+    expect(await geometry(chatPane)).toEqual(initial);
+  }
   await fetch(`http://127.0.0.1:${port}/api/inbox/coordinator`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ verb: 'summary', text: 'Done: changelog for 2.4\nDone: download page, on desktop and phone\nWaiting: signing fix, on Apple notarization', by: { host: 'claude-code', session, name: 'Claude Code' } }),
   });
 
-  // Its turn keeps running: "Claude Code is working", and what the person writes meanwhile waits.
+  // Its turn keeps running and what the person writes meanwhile waits.
   fake.configure({ hold: true });
   await reply('Wait for the signing fix, then ship.');
   await expect(chatPane.locator('.ib-run[data-run="working"]')).toBeVisible({ timeout: 30_000 });
@@ -227,13 +252,14 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await shootGrouped(page, grouped, 'grouped-desktop', true);
   expect.soft(covered.meets, `the time row covers the first line: ${JSON.stringify(covered)}`).toBe(false);
   expect(shape.runsInMessages, 'the run line is never inside a message').toBe(0);
-  expect(shape.footWorking, '"Claude Code is working" at the foot').toBe(true);
+  expect(shape.footWorking).toBe(true);
+  await expect(pane.locator('[data-co-head] [data-rx-state="working"]')).toBeVisible();
+  await expect(pane.locator('article[data-author="agent"]').first()).toHaveAccessibleName(/Release desk/);
+  await expect(pane.locator('article[data-author="person"]').first()).toHaveAccessibleName('You');
   expect(shape.footAfterEveryMessage && shape.footIsLast, 'the work line is the feed\'s last thing').toBe(true);
-  // While it works its face is at the foot, not in the header.
-  await expect(pane.locator('[data-co-run-foot] .ib-co-face')).toBeVisible();
-  await expect(pane.locator('[data-co-run-foot] .ib-co-face[data-moving] .am')).toBeVisible();
-  await expect(pane.locator('[data-co-run-foot] .ib-co-arc')).toHaveCount(0);
-  await expect(pane.locator('.ib-co-head > .ib-co-face')).toBeHidden();
+  expect(await geometry(pane)).toEqual(initial);
+  await expect(pane.locator('[data-co-run-foot] .ib-co-face')).toHaveCount(0);
+  await expect(pane.locator('article[data-author="agent"] .ib-fl-nm:visible')).toHaveCount(0);
   // The person's bubble ends where the coordinator's text ends, and starts well right of it.
   expect(shape.person!.left).toBeGreaterThan(shape.agent!.left + 120);
   expect(Math.abs(shape.person!.right - shape.agent!.right)).toBeLessThan(40);
@@ -315,19 +341,27 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await phonePane.locator('[data-fold-step]').first().click();
   const phoneGrouped = phonePane.locator('article[data-author="agent"] + article[data-author="agent"]').filter({ hasText: 'Two of the three are ready' });
   await expect(phoneGrouped).toBeVisible({ timeout: 10_000 });
+  const phoneTime = phoneGrouped.locator('[data-full-when]').first();
+  const timeBox = (await phoneTime.boundingBox())!;
+  expect(timeBox.x).toBeGreaterThan(0);
+  expect(timeBox.x + timeBox.width).toBeLessThanOrEqual(phone.viewportSize()!.width);
   const phoneCovered = await stripMeetsFirstLine(phoneGrouped);
   await shootGrouped(phone, phoneGrouped, 'grouped-phone', false);
   expect.soft(phoneCovered.meets, `on a phone the time row covers the first line: ${JSON.stringify(phoneCovered)}`).toBe(false);
   await tall(phone, 'phone-whole', { width: 393, height: 3400 });
 
-  // Its turn ends: the foot empties and the face is back in the header.
-  const title = page.locator('[data-co-chat] .ib-co-head-name').first();
-  const titleAt = (await title.boundingBox())!.x;
+  // The header and text column stay put through completion.
   fake.configure({ hold: false });
   await expect(pane.locator('[data-co-run-foot]')).toHaveCount(0, { timeout: 60_000 });
   await expect(pane.locator('.ib-co-head > .ib-co-face')).toBeVisible();
-  // The title stays where it was when the face comes back.
-  expect(Math.abs((await title.boundingBox())!.x - titleAt)).toBeLessThanOrEqual(1);
+  expect(await geometry(pane)).toEqual(initial);
+
+
+  // The next agent is a guest, even immediately after the coordinator.
+  await mcp({ reply_to: first.id, body: 'I checked the installer.', agent_session: 'ses-checker', agent_host: 'codex' });
+  const guest = pane.locator('article.ib-message').filter({ hasText: 'I checked the installer.' }).last();
+  await expect(guest.locator('.ib-fl-nm')).toBeVisible();
+  await expect(guest).toHaveAccessibleName(/Codex/);
 
   // An ordinary thread: two messages in a row from one agent, the second hovered.
   await mcp({ reply_to: seeded.message_id, body: 'The harbor build is green on every platform, and the installer opens on a clean machine without a warning. Nothing here needs you before Friday.', agent_session: 'ses-harbor-seed', agent_host: 'claude-code' });
@@ -337,6 +371,7 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   const second = plain.locator('section.ib-pane:not([data-co-chat]) article.ib-message').filter({ hasText: 'The harbor build is green' });
   await expect(second.locator('.ib-body').first()).toBeVisible({ timeout: 30_000 });
   await second.locator('.ib-body').first().hover();
+  await expect(second.locator('.ib-fl-nm')).toBeVisible();
   const plainCovered = await stripMeetsFirstLine(second);
   await shootGrouped(plain, second, 'thread-desktop', true);
   expect.soft(plainCovered.meets, `in a thread the header covers the first line: ${JSON.stringify(plainCovered)}`).toBe(false);
@@ -398,7 +433,7 @@ const STEPS = [
   think('The signing fix still waits on Apple.', 1500),
 ];
 
-test('while the coordinator works, its face moves at the foot with its rolling lines, and no arc goes round it', async ({ browser }) => {
+test('the coordinator stays in the header through streamed steps and completion', async ({ browser }) => {
   test.setTimeout(240_000);
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   const root = inboxScratch('plannotator-coordinator-feed-pi-');
@@ -446,12 +481,8 @@ test('while the coordinator works, its face moves at the foot with its rolling l
   const pane = page.locator('section.ib-pane[data-co-chat]').first();
   const foot = pane.locator('[data-co-run-foot]');
   await expect(foot.locator('[data-run-steps-reel] .ib-rsl-row').filter({ hasText: 'CHANGELOG.md' }).first()).toBeAttached({ timeout: 30_000 });
-  await expect(foot.locator('.ib-co-face[data-moving] .am')).toBeVisible();
-  await expect(foot.locator('.ib-co-arc')).toHaveCount(0);
-  await expect(pane.locator('.ib-co-head > .ib-co-face')).toBeHidden();
-  const lineTop = async () => foot.locator('.ib-run-main').evaluate((el) => el.getBoundingClientRect().top);
-  const faceBox = await foot.locator('.ib-co-face').boundingBox();
-  expect(Math.abs(faceBox!.y - (await lineTop())) < 16).toBe(true);
+  const streaming = await geometry(pane);
+  expect(streaming.face.visible).toBe(true);
   await expect(foot.locator('.ib-run-text')).toContainText('4 steps', { timeout: 30_000 });
   // At the foot too, the newest line is on the reel's bottom row.
   await expect.poll(() => newestGap(foot.locator('[data-run-steps-reel]'))).toBe(0);
@@ -464,7 +495,7 @@ test('while the coordinator works, its face moves at the foot with its rolling l
   await phone.goto(`${url}#thread=${await pane.getAttribute('data-thread-id')}`);
   const phoneFoot = phone.locator('section.ib-pane[data-co-chat] [data-co-run-foot]').first();
   await expect(phoneFoot.locator('[data-run-steps-reel]')).toBeVisible({ timeout: 30_000 });
-  await expect(phoneFoot.locator('.ib-co-face[data-moving] .am')).toBeVisible();
+  await expect(phone.locator('[data-co-head] .ib-co-face')).toBeVisible();
   await expect.poll(() => newestGap(phoneFoot.locator('[data-run-steps-reel]'))).toBe(0);
   if (shots) {
     await phone.waitForTimeout(400);
@@ -473,25 +504,33 @@ test('while the coordinator works, its face moves at the foot with its rolling l
 
   fake.configure({ steps: STEPS, hold: true, open: ['more'], answer: 'The changelog and download page are ready.' });
   await expect(foot.locator('.ib-run-text')).toContainText('6 steps', { timeout: 30_000 });
+  expect(await geometry(pane)).toEqual(streaming);
   await page.waitForTimeout(shots ? 4000 : 0);
   fake.configure({ steps: STEPS, hold: false, open: ['more'], answer: 'The changelog and download page are ready.' });
   await expect(foot).toHaveCount(0, { timeout: 60_000 });
   await expect(pane.locator('.ib-co-head > .ib-co-face')).toBeVisible();
+  const finished = await geometry(pane);
+  expect(finished.edges).toHaveLength(1);
+  expect({ ...finished, edges: [] }).toEqual(streaming);
   await page.waitForTimeout(shots ? 1500 : 0);
 
   // The chat just fits, and the person's send is what first makes it overflow: the view follows it to the
-  // foot's "Pi is working", and the answer lands in view, with no "1 new".
+  // work controls, and the answer lands in view, with no "1 new".
   const room = await pane.locator('.ib-pbody').evaluate((b) => b.clientHeight - b.scrollHeight);
   const wide = page.viewportSize()!;
   await page.setViewportSize({ width: wide.width, height: wide.height - room + 20 });
   await expect.poll(() => pane.locator('.ib-pbody').evaluate((b) => b.scrollHeight <= b.clientHeight)).toBe(true);
-  fake.configure({ hold: true, answer: 'Signing still waits on Apple.' });
+  const beforeSend = await geometry(pane);
+  fake.configure({ hold: true, steps: [think('Checking signing.')], answer: 'Signing still waits on Apple.' });
   await replyIn(pane, 'How is the signing fix going?');
   await expect(foot.locator('.ib-run')).toBeVisible({ timeout: 30_000 });
   await expect.poll(() => footInView(pane), { timeout: 10_000 }).toBe(true);
+  await expect(foot.locator('[data-run-steps-reel]')).toBeVisible();
+  expect(await geometry(pane)).toEqual(beforeSend);
   fake.configure({ hold: false, answer: 'Signing still waits on Apple.' });
   await expect(pane.getByText('Signing still waits on Apple.', { exact: false })).toBeInViewport({ timeout: 60_000 });
   await expect(pane.locator('.ib-npill-wrap').getByText(/1 new/)).toBeHidden();
+  expect(await geometry(pane)).toEqual(beforeSend);
   await page.setViewportSize(wide);
   await expect(foot).toHaveCount(0, { timeout: 60_000 });
   await page.waitForTimeout(1500);
@@ -515,8 +554,9 @@ test('while the coordinator works, its face moves at the foot with its rolling l
   const foldedOrEmpty = () => pane.locator('article.ib-message').evaluateAll((all) => all.filter((a) => a.hasAttribute('data-folded') || a.getBoundingClientRect().height < 30 || !a.textContent?.trim()).length);
   expect(await foldedOrEmpty(), 'no folded or empty message after a reload').toBe(0);
   await expect(pane.getByText('How is the signing fix going?', { exact: true })).toBeVisible();
-  // A click on a message's header folds an ordinary thread's message; in the feed it stays as it is.
-  await pane.locator('article[data-author="agent"] [data-fold-head]').first().dispatchEvent('click');
+  // A coordinator reply offers no fold button. Its time does not fold it either.
+  await expect(pane.locator('article[data-author="agent"] [data-fold-head]')).toHaveCount(0);
+  await pane.locator('article[data-author="agent"] [data-full-when]').first().dispatchEvent('click');
   await page.waitForTimeout(300);
   expect(await foldedOrEmpty(), 'a header click folds nothing').toBe(0);
 

@@ -156,14 +156,14 @@ test.skipIf(!hasDom)('the presence: greeting from its counts, the arc only while
   const resting = coordinator('A2', 'Release week', { pass: { started_at: iso(10 * MIN), threads: 4, ended_at: iso(4 * MIN) }, summary: { text: 'msg_a waits on you.', at: iso(60 * MIN) } });
   const host = await render(<CoordinatorPresence coordinator={resting} thread={chatThread(resting)} lines={lines} onOpen={() => {}} />);
   expect(host.querySelector('[data-co-greeting] b')?.textContent).toBe('2 things need you, and 1 is stuck.');
-  expect(host.querySelector('.ib-co-pres-name')?.textContent).toBe('Release week');
+  expect(host.querySelector('[data-co-presence]')?.getAttribute('aria-label')).toBe('Release week');
   expect(host.querySelector('[data-co-state]')?.getAttribute('data-co-state')).toBe('checked');
   expect(host.querySelector('.ib-co-arc')).toBeNull();
 
   const checking = { ...resting, pass: { started_at: iso(MIN), threads: 4, ended_at: null } };
   await act(async () => root!.render(<CoordinatorPresence coordinator={checking} thread={chatThread(checking)} lines={lines} onOpen={() => {}} />));
   expect(host.querySelector('[data-co-state]')?.getAttribute('data-co-state')).toBe('checking');
-  expect(host.querySelectorAll('.ib-co-face[data-checking] .ib-co-arc')).toHaveLength(1);
+  expect(host.querySelector('[data-co-state] .ib-co-ring')).not.toBeNull();
   // A pass that began long ago and never ended is not running: no arc, no state.
   const died = { ...resting, pass: { started_at: iso(60 * MIN), threads: 4, ended_at: null } };
   await act(async () => root!.render(<CoordinatorPresence coordinator={died} thread={chatThread(died)} lines={lines} onOpen={() => {}} />));
@@ -296,7 +296,7 @@ test.skipIf(!hasDom)("its name is one in the sidebar and in its presence: the ch
   );
   await until(host, '[data-coordinator-nav]');
   expect(host.querySelector('[data-coordinator-nav] .ib-co-navname')?.textContent).toBe('Keep harbor moving');
-  expect(host.querySelector('.ib-co-pres-name')?.textContent).toBe('Keep harbor moving');
+  expect(host.querySelector('[data-co-presence]')?.getAttribute('aria-label')).toBe('Keep harbor moving');
 });
 
 test.skipIf(!hasDom)("the compact identity appears before scrolling and leaves the title accessible and editable", async () => {
@@ -328,7 +328,7 @@ test.skipIf(!hasDom)("the compact identity appears before scrolling and leaves t
     // No state, and nothing after the name (no rule, no gap) in the block or in the header.
     expect(host.querySelector('[data-co-state]')).toBeNull();
     expect([...head.children].map((e) => e.className)).toEqual(['ib-co-face', 'ib-co-head-name']);
-    expect([...host.querySelector('.ib-co-pres-l1')!.children].map((e) => e.className)).toEqual(['ib-co-pres-name']);
+    expect(host.querySelector('[data-co-presence] .ib-co-face, .ib-co-pres-name')).toBeNull();
     // The title is hidden to the eye only: still the pane's h2, focusable, read by a screen reader.
     const title = host.querySelector<HTMLElement>('h2.ib-phsubj')!;
     expect(getComputedStyle(title).display).not.toBe('none');

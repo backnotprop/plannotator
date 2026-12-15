@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { inboxRunInRex, inboxRunInT3, type InboxLaunchAgent, type InboxRun } from '@plannotator/core/inbox-types';
 import { INBOX_ORCA_IN_TERMINAL, INBOX_ORCA_STARTED, INBOX_ORCA_TOO_OLD, inboxOrcaFallbackWords, inboxOrcaInTerminalWords, inboxOrcaNotPassedWords, inboxOrcaStartingWords } from '@plannotator/core/inbox-launch-choice';
 import { INBOX_REX_SERVER_AWAY, INBOX_REX_SHARED, INBOX_RUN_REX_NOT_CONNECTED, INBOX_RUN_T3_NOT_CONNECTED, INBOX_T3_NOT_HERE, INBOX_TURN_FAILED_WORDS, inboxRunSilenceWords, inboxT3RefusedWords } from '@plannotator/core/inbox-run-line';
@@ -54,10 +54,10 @@ const STOP_TIP = 'Stops the session. Commands it started in the background keep 
  * nothing was kept; a repo that brings hooks, MCP servers or settings waits for Trust and start.
  */
 /** `machine`: the linked machine the launch runs on (its steps are read there), null for this Inbox's own. `reply`: the reply it is under. */
-export function RunLineAfter({ launchId, agent, machine = null, reply = null }: { launchId: string; agent: InboxLaunchAgent; machine?: string | null; reply?: string | null }) {
+export function RunLineAfter({ launchId, agent, coordinatorChat, machine = null, reply = null }: { launchId: string; agent: InboxLaunchAgent; coordinatorChat?: boolean; machine?: string | null; reply?: string | null }) {
   // A turn that is over: its steps are read once, nothing more is asked of a linked machine.
   const steps = useRunSteps(launchId, machine, false, reply);
-  return steps && steps.ended_at !== undefined ? <RunStepsDone steps={steps} name={hostLabel(agent)} /> : null;
+  return steps && steps.ended_at !== undefined ? <RunStepsDone steps={steps} name={coordinatorChat ? null : hostLabel(agent)} /> : null;
 }
 
 export function RunLine(props: Parameters<typeof AgentRunLine>[0]) {
@@ -74,7 +74,7 @@ function AgentRunLine({
   ofMessage = true,
   onChanged,
   onChangeUrl,
-  lead,
+  coordinatorChat,
 }: {
   run: InboxRun;
   canOpen: boolean;
@@ -85,8 +85,7 @@ function AgentRunLine({
   ofMessage?: boolean;
   onChanged: () => void;
   onChangeUrl?: (url: string) => void;
-  /** Drawn in place of the spinner while it works: the coordinator chat's face. */
-  lead?: ReactNode;
+  coordinatorChat?: boolean;
 }) {
   const [busy, setBusy] = useState<null | 'stop' | 'open' | 'retry' | 'trust'>(null);
   const [error, setError] = useState<string | null>(null);
@@ -209,7 +208,7 @@ function AgentRunLine({
         )
       ) : (
         <>
-          Starting {name} in <bdi>{run.project}</bdi>…
+          Starting {coordinatorChat ? 'in' : `${name} in`} <bdi>{run.project}</bdi>…
           {/* E11: the name was taken between the pick and the clone. */}
           {clone?.renamed_from && clone.folder_shown ? (
             <span className="ib-run-sub" data-run-clone-renamed="">
@@ -319,8 +318,8 @@ function AgentRunLine({
       const silence = inboxRunSilenceWords(run, now);
       text = (
         <>
-          {name} is working{minutes ? ` · ${minutes}` : ''}{turnSteps ? ` · ${stepCount(turnSteps.count)}` : ''}
-          {silence ? <span data-run-silent=""> · {silence}</span> : null}
+          {[!coordinatorChat && `${name} is working`, minutes, turnSteps && stepCount(turnSteps.count)].filter(Boolean).join(' · ')}
+          {silence ? <span data-run-silent="">{coordinatorChat && !minutes && !turnSteps ? '' : ' · '}{silence}</span> : null}
         </>
       );
       actions = stopHere;
@@ -495,7 +494,7 @@ function AgentRunLine({
   return (
     <div className="ib-run" data-run={run.state} data-run-again={run.again ? '' : undefined} tabIndex={-1}>
       <span className="ib-run-main">
-        {icon === 'spin' ? (lead ?? <span className="ib-run-spin" aria-hidden="true" />) : icon === 'warn' ? <Icon name="warn" size={14} /> : <span className="ib-run-stopmark" aria-hidden="true" />}
+        {icon === 'spin' ? (!coordinatorChat && <span className="ib-run-spin" aria-hidden="true" />) : icon === 'warn' ? <Icon name="warn" size={14} /> : <span className="ib-run-stopmark" aria-hidden="true" />}
         <span className="ib-run-text" role={run.state === 'failed' || run.state === 'waiting_terminal' || run.state === 'clone_failed' ? 'status' : undefined}>
           {text}
           {run.rex?.unavailable && (run.state === 'starting' || run.state === 'working') && (

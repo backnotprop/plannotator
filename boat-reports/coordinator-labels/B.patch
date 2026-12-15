@@ -1,0 +1,19 @@
+--- a/packages/inbox/coordinator/coordinator.css
++++ b/packages/inbox/coordinator/coordinator.css
+@@ -712,3 +712,16 @@
+ .ib-totpick-one[aria-checked="true"]::after { content: ""; position: absolute; bottom: 2px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--primary); }
+ /* A finger held on a coordinator's entry or header opens the picker: no text selection or the system's own menu. */
+ .pn-inbox [data-tot-hold] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
++
++/* B. A conversation in paired bubbles. */
++.pn-inbox [data-co-chat] .ib-message[data-co-reply] > .ib-msg {
++  width: fit-content; max-width: 82%; padding: 10px 16px;
++  border-radius: 4px 20px 20px; background: var(--co-bubble);
++}
++.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-body {
++  background: color-mix(in srgb, var(--primary) 12%, var(--card)); border-radius: 20px 4px 20px 20px;
++}
++.pn-inbox [data-co-chat] .ib-message[data-co-reply] > .ib-fline.ib-is-open { float: none; margin: 0; }
++.pn-inbox [data-co-chat] .ib-message[data-co-reply] { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
++.pn-inbox [data-co-chat] .ib-message[data-co-reply] > .ib-msg { order: -1; }
++.pn-inbox [data-co-chat] .ib-message[data-co-reply] > .ib-co-under { width: 100%; }
