@@ -119,6 +119,7 @@ async function git(folder: string, args: string[], env: Record<string, string> =
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
+    windowsHide: true,
   });
   const [out, err, code] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
   if (code !== 0) throw new Error(`git ${args[0]}: ${err.trim() || `exit ${code}`}`);
