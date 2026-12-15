@@ -21,6 +21,7 @@
  * `words`, `why`) and `plan` (`message`, `outcome`, `comments`) (inbox-coordinator-answer.ts). Each answers `{ text, … }`: `text` is the plain lines the command prints; the rest is its
  * `--json` value under `json`.
  */
+import { INBOX_LOOK_STATES, isInboxLookState, type InboxLookItem } from "@plannotator/core/inbox-looks";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { inboxHostName, inboxRunsInWords, isInboxActionReport, isInboxNote, isInboxSessionId, isT3ThreadId, type InboxAgent, type InboxListRow, type InboxSteps, type InboxThread } from "@plannotator/core/inbox-types";
 import { basename, isAbsolute } from "node:path";
@@ -49,7 +50,7 @@ import { actedWords, actsOnCoordinator, inFull, inFullText, inListState, namedCo
 
 export const INBOX_COORDINATOR_AGENT_ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_VERBS = ["coordinators", "list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", "usage", "inbox", "follow", "unfollow", ...COORDINATOR_RUN_VERBS, ...COORDINATOR_REMIND_VERBS, ...COORDINATOR_ANSWER_VERBS] as const;
+export const COORDINATOR_VERBS = ["coordinators", "list", "show", "person", "agent", "ask", "asks", "looks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", "usage", "inbox", "follow", "unfollow", ...COORDINATOR_RUN_VERBS, ...COORDINATOR_REMIND_VERBS, ...COORDINATOR_ANSWER_VERBS] as const;
 export type CoordinatorVerb = (typeof COORDINATOR_VERBS)[number];
 
 /** How long `usage` waits for the cloud accounts' lines. */
@@ -128,6 +129,8 @@ export interface CoordinatorAgentDeps {
     list: () => Promise<{ machine: { id: string; name: string }; coordinators: InboxCoordinator[] }[]>;
     ask: (machine: string, body: Record<string, unknown>) => Promise<Record<string, unknown>>;
   };
+  /** Its items in Review with the linked computers' (inbox-looks.ts), the ones the person said are good too; `away`: the names of those that did not answer. Absent: `looks` is refused. */
+  looks?: (coordinatorId: string) => Promise<{ items: InboxLookItem[]; away: string[] }>;
   /** A live coordinator's session ran a command now, one that only reads too (the watch's `acted`). */
   acted?: (coordinatorId: string) => void;
   /** The ids a session's conversation had before this one (`/clear`, a resume). Absent: none. */
@@ -287,7 +290,7 @@ interface Ask {
 }
 
 /** The lists that come a page at a time (shared coordinator-pages.ts). */
-const LONG_LISTS: ReadonlySet<string> = new Set(["list", "person", "asks", "agents"]);
+const LONG_LISTS: ReadonlySet<string> = new Set(["list", "person", "asks", "looks", "agents"]);
 /** The most threads an ask's row names; `asks <key>` names them all. */
 const ASK_ROW_THREADS = 3;
 
@@ -357,6 +360,8 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
     if (ask.remove && (ask.from !== undefined || ask.name !== undefined || ask.state !== undefined || ask.threads !== undefined || ask.details !== undefined)) throw bad("remove", "takes the ask off the list; give it the key alone.");
   } else if (ask.verb === "asks") {
     if (ask.state !== undefined && !isAskState(ask.state)) throw bad("state", `one of ${ASK_STATES.join(", ")}.`);
+  } else if (ask.verb === "looks") {
+    if (ask.state !== undefined && !isInboxLookState(ask.state)) throw bad("state", `one of ${INBOX_LOOK_STATES.join(", ")}.`);
   } else if (ask.verb !== "inbox" && ask.state !== undefined && !(COORDINATOR_LIST_STATES as readonly string[]).includes(ask.state)) throw bad("state", `one of ${COORDINATOR_LIST_STATES.join(", ")}.`);
   if (ask.verb === "asks" && ask.key !== undefined && !isAskKey(ask.key)) throw bad("key", ASK_KEY_ERROR);
   if ((ask.result !== undefined || ask.show !== undefined) && (ask.verb !== "ask" || ask.state !== "complete" || !cleanLine(ask.result, 320))) throw bad("result", ASK_USAGE);
@@ -431,6 +436,15 @@ function askText(ask: { result: InboxCoordinatorAsk["result"] | null; key: strin
   ].join("\n");
 }
 
+/** `looks`: one thing an agent made, and under it what the person said of it. */
+function lookLines(item: InboxLookItem, t: number): string {
+  const said = item.said ?? (item.asked?.sent_back ? item.asked.text : null);
+  return [
+    [item.id, item.state, item.title, `thread ${item.thread.id}`, `${ageWords(t - Date.parse(item.at))} ago`, item.ships && item.state !== "good" ? "not merged" : ""].filter(Boolean).join("  "),
+    ...(said ? [`  They said: ${said.replace(/\s+/g, " ").trim()}`] : []),
+  ].join("\n");
+}
+
 /** The commands that say how its threads are now, and how long they wait for a linked computer to say it. */
 const LINKED_READS: ReadonlySet<string> = new Set(["list", "show", "person", "agent", "pass-up", "take-back", "answer", "plan"]);
 const LINKED_READ_WAIT_MS = 4_000;
@@ -469,6 +483,20 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       if (!entry) throw new InboxError("thread_not_managed", `${threadId} is not on your list of threads. Your threads: plannotator inbox coordinator list.`);
       return entry;
     };
+    if (ask.verb === "looks") {
+      if (!deps.looks) throw new InboxError("validation_error", "verb: looks is not taken by this Inbox.", { field: "verb" });
+      const read = await deps.looks(c.id);
+      const items = read.items.filter((item) => (ask.state ? item.state === ask.state : item.state !== "good"));
+      const page = coordinatorPage(items.map((item, i) => ({ id: item.id, text: lookLines(item, t), rank: i })), {
+        command: `${of}looks`,
+        filter: { state: ask.state },
+        after: ask.after,
+        counts: () => `${items.length} things: ${tallyWords(items.map((item) => item.state))}.`,
+      });
+      const none = !items.length && ask.after === undefined;
+      const lines = none ? [ask.state ? `Nothing is ${ask.state}.` : "Nothing to look at."] : coordinatorPageLines(page, ask.after, "looks");
+      return { text: [...lines, ...(read.away.length ? [`Not answering now, so theirs are missing: ${read.away.join(", ")}.`] : [])].join("\n"), json: { items, away: read.away } };
+    }
     if (ask.verb === "asks" || ask.verb === "ask") {
       const rows = () => deps.list().rows;
       const nameIn = (list: readonly InboxListRow[]) => (id: string) => threadName({ row: list.find((r) => r.thread_id === id) ?? null, thread: deps.thread(id), entry: { thread_id: id, how: "adopted", from_message_id: null, added_at: "" } });

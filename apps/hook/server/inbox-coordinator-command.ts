@@ -15,6 +15,7 @@
 
 import { resolve } from "node:path";
 import { loadConfig, resolveExperimental } from "@plannotator/shared/config";
+import { INBOX_LOOK_STATES, isInboxLookState } from "@plannotator/core/inbox-looks";
 import { ASK_KEY_ERROR, ASK_STATES, ASK_USAGE, isAskKey, isAskState } from "@plannotator/shared/inbox/coordinator-asks";
 import { COORDINATOR_LIST_STATES } from "@plannotator/shared/inbox/coordinator-view";
 import { itemNumber } from "@plannotator/shared/inbox/coordinator-items";
@@ -31,7 +32,7 @@ import { writeWholeToStdout } from "./write-whole-stdout";
 const REQUEST_TIMEOUT_MS = 30_000;
 const ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_COMMAND_VERBS = ["coordinators", "list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", "inbox", "follow", "unfollow", "projects", "instructions", "usage", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "close", "restart", "remind", "reminders", "forget", "wait", "pass-up", "take-back", "answer", "plan"] as const;
+export const COORDINATOR_COMMAND_VERBS = ["coordinators", "list", "show", "person", "agent", "ask", "asks", "looks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", "inbox", "follow", "unfollow", "projects", "instructions", "usage", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "close", "restart", "remind", "reminders", "forget", "wait", "pass-up", "take-back", "answer", "plan"] as const;
 type Verb = (typeof COORDINATOR_COMMAND_VERBS)[number];
 export const COORDINATOR_OFF_WORDS = "The experimental switch coordinator is off in this Plannotator Inbox.";
 
@@ -123,6 +124,7 @@ const TAKES: Record<Verb, string[]> = {
   agent: [],
   ask: ["--from", "--name", "--state", "--thread", "--no-thread", "--remove", "--details", "--result", "--show"],
   asks: ["--state", "--after"],
+  looks: ["--state", "--after"],
   status: [],
   summary: ["--clear"],
   point: [],
@@ -227,6 +229,10 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       if (rest.length && (flags.has("--state") || flags.has("--after"))) return { ok: false, error: "coordinator asks takes an ask's key, or --state and --after." };
       if (flags.has("--state") && !isAskState(value("--state"))) return { ok: false, error: `--state takes one of ${ASK_STATES.join(", ")}.` };
       return done(rest.length ? { key: rest[0] } : listed("state", "after"));
+    case "looks":
+      if (rest.length) return { ok: false, error: "coordinator looks takes --state and --after." };
+      if (flags.has("--state") && !isInboxLookState(value("--state"))) return { ok: false, error: `--state takes one of ${INBOX_LOOK_STATES.join(", ")}.` };
+      return done(listed("state", "after"));
     case "ask": {
       const [key] = rest;
       const from = value("--from"), name = value("--name"), state = value("--state"), details = value("--details");

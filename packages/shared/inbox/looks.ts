@@ -107,7 +107,7 @@ export function ownLooks(store: InboxStore, threadIds: Iterable<string>, undoMs:
     const ships = lookShips(store, threadId);
     // A coordinator's briefing is not the person's words: its goal brings those.
     const first = isInboxPersonSend(root) && !root.coordinator_note ? (root.own_words ?? replyWords(root.body)).trim() : "";
-    for (const { key, state, newest, earlier, sentBack } of looks) {
+    for (const { key, state, newest, earlier, sentBack, said } of looks) {
       const message = store.message(newest.id)!;
       if (message.author.kind !== "agent") continue;
       const { host, name, session } = message.author;
@@ -117,6 +117,7 @@ export function ownLooks(store: InboxStore, threadIds: Iterable<string>, undoMs:
         title: newest.mark?.name ?? root.thread_name ?? subject ?? "",
         at: newest.at,
         asked: sentBack ? { ...sentBack, thread_id: threadId, sent_back: true } : first ? { text: first, at: root.created_at, message_id: root.id, thread_id: threadId, sent_back: false } : null,
+        ...(said ? { said } : {}),
         line: inboxDecisionExcerpt(message.body),
         views: newest.views,
         earlier: earlier.map(({ message: m, said }) => ({ id: m.id, at: m.at, views: m.views, said })),

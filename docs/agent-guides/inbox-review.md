@@ -23,4 +23,6 @@ What agents made, as items the person looks at one by one, so a picture does not
 
 **Linked computers** (mark `looks`): the item and its mark live with the thread, on the computer that has it. `GET /api/inbox/looks?machines=1` joins every computer's items, and takes a goal from whichever one the coordinator is on. Looks good goes through the forward to the thread's computer and is kept while that one is away. An older computer is not asked.
 
+**By command**: `plannotator inbox coordinator looks [--state <state>]` (and `--of "<name>"`, for any coordinator) lists a coordinator's items with the same rules and, with `--json`, the same item shape as the window's read. It only reads: Looks good is the person's.
+
 Tests: `packages/core/inbox-looks.test.ts` (the rules), `packages/server/inbox-looks.test.ts` (two linked Inboxes both ways, Undo, merge once).

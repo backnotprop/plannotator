@@ -32,11 +32,11 @@ afterAll(() => {
 });
 
 const at = (server: InboxServer) => `http://127.0.0.1:${server.port}`;
-const start = (name: string, setAsideDelayMs: number) => {
+const start = (name: string, setAsideDelayMs: number, coordinator = false) => {
   const dataDir = join(root, name);
   mkdirSync(dataDir, { recursive: true });
   writeFileSync(join(dataDir, "config.json"), "{}");
-  return startInboxServer({ dataDir, binaryPath: null, phones: false, setAsideDelayMs, threadPullFixture: () => ({}), tailscale: () => ({ status: 1, stdout: "", stderr: "" }) });
+  return startInboxServer({ dataDir, binaryPath: null, phones: false, coordinator, setAsideDelayMs, threadPullFixture: () => ({}), tailscale: () => ({ status: 1, stdout: "", stderr: "" }) });
 };
 const post = async (url: string, body: Json) => {
   const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -217,5 +217,37 @@ test("only words about it call a Looks good off: not an answer beside it, and on
     for (const each of [[plain, "good"], [list, "good"], [menu, "sent_back"]]) expect(now).toContainEqual(each);
   } finally {
     server.stop();
+  }
+}, 60_000);
+
+test("a coordinator lists what its threads made, with the person's words, on its own computer and by name from a linked one", async () => {
+  const studio = await start("coo-studio", 60_000, true);
+  const laptop = await start("coo-laptop", 60_000, true);
+  try {
+    const offered = await post(`${at(laptop)}/api/inbox/machines/offer`, {});
+    expect((await post(`${at(studio)}/api/inbox/machines/link`, { link: offered.json.link, address: at(laptop), back: at(studio) })).status).toBe(201);
+    const project = studio.store.ensureProject({ name: "desk", root: "/work/desk" });
+    const chat = studio.store.startPersonThread({ project_id: project.id, body: "Keep it moving.", to: { host: "codex", session: "ses_coo" }, idempotency_key: "chat" }).message;
+    const made = await fetch(`${at(studio)}/api/inbox/coordinators`, { method: "POST", headers: { "Content-Type": "application/json", Origin: at(studio), "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ serverSession: studio.serverSession, thread_id: chat.id, name: "Release week" }) });
+    expect(made.status).toBe(200);
+    const menu = await send(studio, "menu", { body: "The menu is in.", subject: "Menu", look: "new" }, ["Menu"]);
+    const list = await send(studio, "list", { body: "The list is in.", subject: "List", look: "new" }, ["List"]);
+    await send(studio, "other", { body: "Not its thread.", subject: "Other", look: "new" }, ["Other"]);
+    const run = (server: InboxServer, body: Json) => post(`${at(server)}/api/inbox/coordinator`, body);
+    const by = { host: "codex", session: "ses_coo" };
+    for (const thread of [menu, list]) expect((await run(studio, { verb: "adopt", thread, by })).status).toBe(200);
+    studio.store.sendReply(list, { words: "Too dense.", questions: [], idempotency_key: "l1" } as never);
+    studio.store.markLook(menu, true);
+
+    const own = await run(studio, { verb: "looks", by });
+    expect(own.json.json.items.map((i: Json) => [i.id, i.state, i.said])).toEqual([[list, "sent_back", "Too dense."]]);
+    expect(own.json.text).toContain("They said: Too dense.");
+    expect((await run(studio, { verb: "looks", state: "good", by })).json.json.items.map((i: Json) => i.id)).toEqual([menu]);
+    expect((await run(studio, { verb: "looks", state: "liked", by })).status).toBe(422);
+    await waitFor("the laptop knows the coordinator", async () => (await run(laptop, { verb: "looks", of: "Release week" })).status === 200, 15_000);
+    expect((await run(laptop, { verb: "looks", of: "Release week" })).json.json.items.map((i: Json) => i.id)).toEqual([list]);
+  } finally {
+    studio.stop();
+    laptop.stop();
   }
 }, 60_000);

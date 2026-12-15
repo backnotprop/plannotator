@@ -39,7 +39,9 @@ export interface InboxLooked {
  * `picked`: came out as they picked: folded at the end, never counted.
  * `good`: they said it looks good. `sent_back`: their words went to the agent, and no newer version came yet.
  */
-export type InboxLookState = "waiting" | "finished" | "picked" | "good" | "sent_back";
+export const INBOX_LOOK_STATES = ["waiting", "finished", "picked", "sent_back", "good"] as const;
+export type InboxLookState = (typeof INBOX_LOOK_STATES)[number];
+export const isInboxLookState = (value: unknown): value is InboxLookState => (INBOX_LOOK_STATES as readonly unknown[]).includes(value);
 
 /** One picture, film or page of a look, in the order the agent showed them. Bytes: the attachment routes, by `attachment_id`. */
 export interface InboxLookView {
@@ -75,6 +77,8 @@ export interface InboxLookItem {
   at: string;
   /** The person's own words this came from: what they sent back last, else the goal's message, else the thread's first. */
   asked: { text: string; at: string; message_id: string; thread_id: string; sent_back: boolean } | null;
+  /** With `sent_back`: what the person wrote on this version. */
+  said?: string;
   /** The agent's first sentence beside the pictures. */
   line: string | null;
   views: InboxLookView[];
@@ -157,6 +161,8 @@ export interface InboxLookVersions {
   earlier: { message: InboxLookMessage; said: string | null }[];
   /** Their words on the version before the newest, and when. */
   sentBack: { text: string; at: string; message_id: string } | null;
+  /** Their words on the newest, while they stand. */
+  said: string | null;
 }
 
 /** A picture's side: by what the agent called it, else by its file's name (`before.png` under a "Before" heading). */
@@ -227,6 +233,7 @@ export function inboxLooksOf(threadId: string, messages: readonly InboxLookMessa
       newest,
       earlier: versions.slice(0, -1).reverse().map((message) => ({ message, said: said.get(message.id)?.words ?? null })),
       sentBack: back ? { text: back.words!, at: back.at, message_id: back.id } : null,
+      said: state === "sent_back" ? words!.words : null,
     };
   });
 }

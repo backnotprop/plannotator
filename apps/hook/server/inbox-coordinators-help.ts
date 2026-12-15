@@ -31,6 +31,7 @@ plannotator inbox coordinator --of "<name>" <command> [--json]
 | \`show <thread>\` | one thread: its agent, steps, pull requests, open questions with their ids and choices |
 | \`asks [--state open\\|in-progress\\|complete]\` | its goals |
 | \`asks <key>\` | one goal in full: what the person wants, what was decided, its threads, their own message |
+| \`looks [--state <state>]\` | what its agents made for the person to look at: waiting, finished, picked or sent_back; good only with \`--state good\` |
 | \`person [<thread>]\` | what the person has seen of it, and what waits for them |
 | \`agent <thread>\` | what a thread's agent is doing |
 | \`inbox\` | what its threads did that it has not handled yet |

@@ -6,6 +6,7 @@
  * its off switch is set. This text is printed without asking the Inbox, so it cannot know the switch; the server's
  * refusal names the kinds it takes.
  */
+import { INBOX_LOOK_STATES } from "@plannotator/core/inbox-looks";
 import { loadConfig, resolveExperimental } from "@plannotator/shared/config";
 import { COORDINATOR_HELP_AGENTS } from "@plannotator/shared/inbox/coordinator-fields";
 
@@ -134,6 +135,7 @@ Move each ask along: in-progress when its work starts, complete when it is done.
 - \`ask <key> --details <text | ->\` is the description of an ask: what the person wants, in their own words; what was decided; what is left. Every ask has one, also the small ones: the person reads it by pointing at the ask, and you pick the work up from it alone after a restart. Write it when you log the ask and again each time something is decided or done, in plain words, not file names. As long as you need; \`-\` reads stdin. The text replaces the last one whole: read it with \`asks <key>\` first and keep what still holds. An ask updated without \`--details\` keeps its own; \`--details ""\` clears them.
 - \`ask <key> --remove\` takes an entry off the list. Use it only for one that was never work, such as a question that got logged. Finished work stays: mark it complete.
 - \`asks\` lists the keys, states, message IDs, names and linked threads, with \`[details]\` on each ask that has them. Check it after a restart and reuse the same key for updates.
+- \`looks\` lists what your threads' agents made that the person can look at, and where each stands: \`waiting\` (redone, they look again), \`finished\`, \`picked\` (built as they picked), \`sent_back\` (their words went to its agent, no new version yet). What they said looks good is left out; \`--state good\` lists it. \`--json\` adds the pictures, earlier versions and pull requests. Only the person says it looks good.
 - \`asks <key>\` shows one ask in full: its details, its threads and the person's message. After a restart, read each unfinished ask marked \`[details]\` this way before you act on it: what you knew is there.
 
 \`printf 'Wants: "it has to work on a Mac that never had it".\\nLeft: pick the macOS versions, then test.\\n' | plannotator inbox coordinator ask mac-install --from msg_01FERN --name "Test the install on a Mac that never had it" --state in-progress --details -\`
@@ -329,6 +331,7 @@ plannotator inbox coordinator agent <thread>
 plannotator inbox coordinator ask <key> [--from <message> --name <work>] [--state <open|in-progress|complete>] [--thread <thread>]... [--no-thread] [--details <text | ->] [--result "<sentence>" [--show <message/n>[,<message/n>]]]
 plannotator inbox coordinator ask <key> --remove
 plannotator inbox coordinator asks [<key> | [--state <open|in-progress|complete>] [--after <key>]]
+plannotator inbox coordinator looks [--state <${INBOX_LOOK_STATES.join("|")}>] [--after <message>]
 plannotator inbox coordinator inbox [--kind <kind>] [--project <name>] [--text <words>] [--state new|seen|handled|snoozed|unfollowed] [--thread <thread>] [--after <id>]
 plannotator inbox coordinator inbox handled <id>... | (<filters> | --all) [--except <id>,<id>]
 plannotator inbox coordinator inbox brief [<filters>]

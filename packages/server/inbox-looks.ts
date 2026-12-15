@@ -5,7 +5,7 @@
  * person's words. The window's read (`machines=1`) joins every computer's: an item takes its goal from whichever
  * computer the coordinator lives on. An older computer lacks the mark `looks` and is never asked.
  */
-import type { InboxLookItem } from "@plannotator/core/inbox-looks";
+import { isInboxLookState, type InboxLookItem } from "@plannotator/core/inbox-looks";
 import { isInboxId, type InboxMessage } from "@plannotator/core/inbox-types";
 import { replyWords } from "@plannotator/core/inbox-folding";
 import { withoutInboxActionsSection } from "@plannotator/core/inbox-actions";
@@ -47,14 +47,13 @@ export function ownLooksRead(store: InboxStore, coordinators: readonly InboxCoor
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
-const STATES = new Set(["waiting", "finished", "picked", "good", "sent_back"]);
 
 /** A far computer's answer, picked by shape: what does not read as an item or a goal is left out. */
 export function farLooksOf(machine: string, body: unknown): OwnLooks {
   const list = (key: string) => (isObject(body) && Array.isArray(body[key]) ? (body[key] as unknown[]) : []);
   const items = list("items").flatMap((entry) => {
     const i = entry as InboxLookItem;
-    const ok = isObject(entry) && isInboxId("msg", i.id) && typeof i.key === "string" && STATES.has(i.state) && typeof i.title === "string" && Number.isFinite(Date.parse(i.at))
+    const ok = isObject(entry) && isInboxId("msg", i.id) && typeof i.key === "string" && isInboxLookState(i.state) && typeof i.title === "string" && Number.isFinite(Date.parse(i.at))
       && Array.isArray(i.views) && Array.isArray(i.earlier) && Array.isArray(i.pulls) && isObject(i.thread) && isInboxId("msg", i.thread.id) && isObject(i.thread.project) && isObject(i.agent);
     return ok ? [{ ...i, machine }] : [];
   });
