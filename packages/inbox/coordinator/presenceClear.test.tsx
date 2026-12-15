@@ -200,3 +200,18 @@ test.skipIf(!hasDom)('stays cleared: the coordinator writes the same words again
   expect(host.querySelector('.ib-co-pres-lines')).toBeNull();
   expect(greeting(host)).not.toContain('Since you were last here');
 });
+
+test.skipIf(!hasDom)("an agent's own list marker is not drawn after the line's bullet; clearing it hides the line, as does a clear of the same words without the marker", async () => {
+  // A summary kept before the summary verb took markers off.
+  const text = ['- Merged: harbor docs links, #212', '* Stuck: ledger rounding, tests red', '1. Waiting on you: fern-api schema question'].join('\n');
+  const cleared = [{ text: 'Waiting on you: fern-api schema question', at: new Date().toISOString() }];
+  store.setCoordinatorsForTest(true, [coordinator({ cleared, summary: { text, at: new Date().toISOString() } })]);
+  const sent = holdWrites();
+  const host = await render();
+  expect(shownLines(host)).toEqual(['Merged: harbor docs links, #212', 'Stuck: ledger rounding, tests red']);
+  await act(async () => host.querySelectorAll<HTMLButtonElement>('button.ib-co-x')[0]!.click());
+  expect(shownLines(host)).toEqual(['Stuck: ledger rounding, tests red']);
+  // The summary still holds the marker; the line stays hidden once the record has the clear the route was sent.
+  await act(async () => store.setCoordinatorsForTest(true, [coordinator({ cleared: [...cleared, { text: sent[0]!.lines[0]!, at: new Date().toISOString() }], summary: { text, at: new Date().toISOString() } })]));
+  expect(shownLines(host)).toEqual(['Stuck: ledger rounding, tests red']);
+});
