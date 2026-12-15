@@ -13628,8 +13628,9 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 /* A phone's bands are flush: the Done band keeps the desktop's gap under the Snoozed band, so the two never touch. */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .ib-lbody .ib-group[data-section-id="snoozed"] + .ib-group[data-section-id="done"] { margin-top: 12px; }
-  /* Simple list's strip of stopped agents (StoppedTop.tsx) ends with the same gap, its own: it comes and goes with it. */
-  .ib-lbody .ib-group[data-stopped-top] { margin-bottom: 12px; }
+  /* Simple list's strip of stopped agents (StoppedTop.tsx) ends with the same 12 px, in the bands' colour (white space
+     alone between white rows does not read); its own, so it comes and goes with the strip. */
+  .ib-lbody .ib-group[data-stopped-top]::after { content: ""; display: block; height: 12px; background: var(--ib-band-bg-s, var(--ib-band)); }
 }
 /* The thread's button, left of Artifacts, at its icon's size. */
 .pn-inbox .ib-iconbtn.ib-prbtn { flex: none; }
