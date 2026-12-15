@@ -2083,6 +2083,25 @@
         "runs_in": {
           "$ref": "#/$defs/InboxRunsIn"
         },
+        "boat": {
+          "type": "object",
+          "properties": {
+            "machine": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "machine"
+          ],
+          "additionalProperties": true
+        },
         "moved": {
           "$ref": "#/$defs/InboxAgentMoved"
         },
@@ -4480,6 +4499,10 @@
         },
         "t3": {
           "$ref": "#/$defs/InboxLaunchT3"
+        },
+        "boat": {
+          "type": "boolean",
+          "const": true
         },
         "orca": {
           "$ref": "#/$defs/InboxLaunchOrca"

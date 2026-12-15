@@ -667,7 +667,7 @@ test.skipIf(!hasDom)('the Accounts row sits above Settings with Claude Code or w
     window.location.hash = '';
     const el = await openInbox();
     await until(() => !el.querySelector('.ib-side-foot')!.hasAttribute('data-held') && accountsRow(el) !== null, 'the Accounts row');
-    expect(foot(el).filter(Boolean).slice(-2)).toEqual(['Accounts', 'Settings']);
+    expect(foot(el).filter(Boolean).slice(-2)).toEqual(['Usage', 'Settings']);
     await act(async () => accountsRow(el)!.click());
     await until(() => overview(el)?.querySelector('[data-ov-tool="claude-code"]') !== null, 'the Accounts page');
     expect(window.location.hash).toBe('#accounts');
@@ -693,7 +693,7 @@ test.skipIf(!hasDom)('the foot stays hidden until settings answer, then draws wi
   expect(footer.hasAttribute('data-held')).toBe(true);
   await act(async () => answerSettings());
   await until(() => !footer.hasAttribute('data-held'), 'the foot');
-  expect(foot(el).filter(Boolean).slice(-2)).toEqual(['Accounts', 'Settings']);
+  expect(foot(el).filter(Boolean).slice(-2)).toEqual(['Usage', 'Settings']);
   // Nothing is read as the window opens.
   expect(accountReads).toEqual([]);
 });
@@ -724,7 +724,7 @@ test.skipIf(!hasDom)('the row is plain until any account nears a limit, then sho
     await firstReadShown();
     await until(() => accountsRow(el) !== null && (shown === null || figure(el) === shown), 'the Accounts row and its figure');
     expect(figure(el)).toBe(shown);
-    expect(accountsRow(el)!.getAttribute('aria-label')).toBe(shown ? `Accounts: ${shown.slice(0, -1)} percent used` : null);
+    expect(accountsRow(el)!.getAttribute('aria-label')).toBe(shown ? `Usage: ${shown.slice(0, -1)} percent used` : null);
     act(() => root?.unmount());
     host?.remove();
   }

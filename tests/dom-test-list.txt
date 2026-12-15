@@ -125,6 +125,7 @@ packages/inbox/coordinator/coordinatorNewEntry.test.tsx
 packages/inbox/coordinator/coordinatorNotRunning.test.tsx
 packages/inbox/coordinator/coordinatorOff.test.tsx
 packages/inbox/coordinator/coordinatorPassedUp.test.tsx
+packages/inbox/coordinator/coordinatorPassedUpAnswers.test.tsx
 packages/inbox/coordinator/coordinatorPeek.test.tsx
 packages/inbox/coordinator/coordinatorPresence.test.tsx
 packages/inbox/coordinator/coordinatorScreen.test.tsx
@@ -477,6 +478,7 @@ packages/inbox/agentsSettings.test.tsx
 packages/inbox/launchModelFilter.test.tsx
 packages/inbox/agents/agentMotion.test.tsx
 packages/inbox/accountsSection.test.tsx
+packages/inbox/accountAdd.test.tsx
 packages/inbox/promptsSettings.test.tsx
 packages/inbox/connectNextStep.test.tsx
 packages/inbox/settingsSections.test.tsx
@@ -704,7 +706,6 @@ packages/editor/App.codeDocument.test.tsx
 packages/editor/App.refCards.test.tsx
 packages/editor/App.callbackReturnLink.test.tsx
 packages/editor/App.htmlChrome.test.tsx
-packages/editor/App.sidebarTabsAgentTerminal.test.tsx
 packages/editor/App.htmlLinkDraft.test.tsx
 packages/editor/App.decisionControl.test.tsx
 packages/editor/App.planDecisionControl.test.tsx
@@ -862,7 +863,6 @@ packages/editor/components/FolderAnnotationEmptyState.test.tsx
 packages/editor/components/AppHeader.mobile.test.tsx
 packages/editor/components/AppHeader.documentName.test.tsx
 packages/editor/components/CompactAnnotationControls.test.tsx
-packages/editor/components/AnnotateAgentTerminalPanel.displayReset.test.tsx
 packages/inbox/shortcutHints.test.tsx
 packages/inbox/tagHandoff.test.tsx
 packages/review-editor/App.localReviewDraft.test.tsx

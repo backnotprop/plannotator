@@ -4,10 +4,9 @@
  * dark follow the theme. A linked or hovered line steps its background (never an outline); a pointed line takes the
  * list's own fading fill (`ib-rws-flash-a/b`, inbox.css); reduced motion: a plain brief background step.
  */
-/* Beside the coordinator's list the Inbox list steps aside, drawn and hidden as full screen keeps it (inbox.css
-   `data-thread-full`): J/K still read its order; the sidebar stays. */
-.pn-inbox .ib-main:has(> :is(.ib-co-dock, .ib-co-page)) { position: relative; }
-.pn-inbox .ib-main:has(> :is(.ib-co-dock, .ib-co-page)) > .ib-listcol { position: absolute; inset: 0; visibility: hidden; }
+/* Park just the chat in its original DOM position. No layout or paint of the offscreen
+   transcript, and no detach/reinsert of all its articles when the route comes back. */
+.pn-inbox .ib-main > [data-co-chat][inert] { display: none; }
 .ib-co-side {
   --co-step: color-mix(in oklch, var(--muted) 75%, transparent);
   --co-amber: var(--ib-st-amber, var(--warning));
@@ -285,6 +284,9 @@
   display: flex; align-items: center; gap: 8px; width: 100%; max-width: 640px; min-height: 40px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 10px;
   background: var(--card); color: var(--foreground); font: inherit; font-size: var(--ib-fs-13, 13px); text-align: left; cursor: pointer;
 }
+.ib-co-pu-skipped { display: flex; align-items: center; gap: 10px; max-width: 640px; }
+.ib-co-pu-skipped .ib-co-pu-fold { flex: 1 1 auto; min-width: 0; }
+.ib-co-pu-skipped .ib-co-link { flex: none; font-size: var(--ib-fs-13, 13px); }
 .ib-co-pu-fold:hover { background: var(--muted); }
 .ib-co-pu-fold .ib-mk { flex: none; transform: scale(0.82); }
 .ib-co-pu-q { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -292,7 +294,7 @@
 .ib-co-pu-at { flex: none; margin-left: auto; color: var(--muted-foreground); white-space: nowrap; }
 .ib-co-pu-chev { flex: none; color: var(--muted-foreground); }
 @media (max-width: 640px) {
-  .ib-co-pu-fold { min-height: 44px; }
+  .ib-co-pu-fold, .ib-co-pu-skipped .ib-co-link { min-height: 44px; }
   .pn-inbox .ib-co-pu-foot .ib-btn { min-height: 44px; }
 }
 
@@ -309,13 +311,11 @@
 
 /* The coordinator portrait occupies the row icon’s place. */
 .ib-co-navname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ib-co-nav .ib-co-navn { margin-left: auto; }
 .ib-co-nav > .ib-co-face { margin: 0 -2px; }
 /* Its own session not running while something needs it: the warning icon before its count ("Not running" its Tip). */
 .ib-co-navdown { margin-left: auto; display: inline-flex; align-items: center; flex: none; }
 /* Above `.ib-nav .ib-ic` and `.ib-nav.ib-on .ib-ic` (inbox.css): the warning colour in the plain and the selected row. */
 .ib-co-nav .ib-co-navdown > svg.ib-ic { color: var(--warning); }
-.ib-co-nav .ib-co-navdown + .ib-co-navn { margin-left: 0; }
 /* The restart action stays visible at the top of the chat. */
 .ib-co-down { margin: 2px 0 14px; color: var(--foreground); }
 /* A row's menu takes the count's place on hover. On touch it has its own space. */
@@ -325,8 +325,7 @@
 .ib-co-navrow[data-menu] > .ib-co-nav:not(.ib-on) { background: var(--ib-side-menu); }
 .ib-co-navrow[data-menu] .ib-co-more { color: var(--foreground); }
 @media (hover: hover) and (min-width: 768px) {
-  .ib-co-navrow:is(:hover, :has(:focus-visible), [data-menu]) .ib-co-navn { opacity: 0; }
-  .ib-co-navrow:is(:hover, :has(:focus-visible), [data-menu]) > .ib-co-nav:not(:has(.ib-co-navn)) { padding-right: 32px; }
+  .ib-co-navrow:is(:hover, :has(:focus-visible), [data-menu]) > .ib-co-nav { padding-right: 32px; }
 }
 @media (hover: none) {
   .pn-inbox .ib-co-navrow .ib-co-more { opacity: 1; }
@@ -699,6 +698,12 @@
 @media (prefers-reduced-motion: reduce) {
   .pn-inbox [data-co-chat] .ib-message > .ib-fline, .pn-inbox [data-co-chat] .ib-message > .ib-fline > .ib-fl-tm > *, .pn-inbox [data-co-chat] .ib-co-head > .ib-co-face { transition: none; }
 }
+
+/* Where it starts agents (CoordinatorWhere.tsx): a service's mark before its name. */
+.ib-co-setl { display: inline-flex; align-items: center; gap: 8px; }
+.ib-co-cmark { display: inline-grid; place-items: center; width: 16px; height: 16px; flex: none; }
+.ib-co-cmark > svg, .ib-co-cmark > img { width: 100%; height: 100%; border-radius: 3px; }
+:root:not(.light) .ib-co-cmark:has(> svg) { border-radius: 3px; background: #ededed; }
 
 /* The Tot picker (TotPicker.tsx): the crew on a plate over the face (the menus' popover colour), four to a row; the one shown has a dot under
    it, as the agents' face picker marks the face shown. A finger's targets are 52 px. */

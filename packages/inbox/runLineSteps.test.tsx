@@ -10,12 +10,16 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { QueryClient } from '@tanstack/react-query';
 import type { InboxRunStep, InboxRunSteps } from '@plannotator/core/inbox-run-steps';
 import type { InboxRun } from '@plannotator/core/inbox-types';
+import type { MachineView } from './api';
+import { expectFocusNotOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { RunLine, RunLineAfter } = (hasDom ? await import('./components/RunLine') : {}) as typeof import('./components/RunLine');
-const { runSteps, mergeRunSteps, runStepsMachineBack, takeRunStepsFrame } = (hasDom ? await import('./data/runSteps') : {}) as typeof import('./data/runSteps');
+const { hearMachines, resetMachineStates } = (hasDom ? await import('./data/machineStates') : {}) as typeof import('./data/machineStates');
+const { runSteps, mergeRunSteps, takeRunStepsFrame } = (hasDom ? await import('./data/runSteps') : {}) as typeof import('./data/runSteps');
 const { setSelfMachine } = (hasDom ? await import('./inboxUrl') : {}) as typeof import('./inboxUrl');
 
 const T0 = Date.parse('2026-12-14T10:00:00Z');
@@ -49,6 +53,7 @@ afterEach(() => {
   root = null;
   host = null;
   runSteps.clear();
+  resetMachineStates();
   setSystemTime();
 });
 
@@ -160,7 +165,7 @@ test.skipIf(!hasDom)('when the reel scrolls out of view the list closes without 
   await scrollTo(-30);
   expect(reel.getAttribute('aria-expanded')).toBe('false');
   expect(pop()).toBeNull();
-  expect(document.activeElement).not.toBe(reel);
+  expectFocusNotOn(reel);
   await press(reel);
   expect(pop()).not.toBeNull();
 });
@@ -274,10 +279,13 @@ test.skipIf(!hasDom)('a linked computer away and back mid-turn: the steps it too
   await settle();
   expect(rows(el)).toEqual(['1 Read a.ts']);
   const asked = recordRequests(turn([step(1, 'Read a.ts', { end: T0 + 2000 }), step(2, 'Edited a.ts', { end: T0 + 3000 }), step(3, 'Ran bun test')]));
-  act(() => runStepsMachineBack(OLD));
+  const client = new QueryClient();
+  const heard = (mini: string, old: string) => act(() => void hearMachines(client, [{ id: MINI, self: false, state: mini }, { id: OLD, self: false, state: old }] as MachineView[]));
+  heard('offline', 'offline');
+  heard('offline', 'online');
   await settle();
   expect(asked).toEqual([]);
-  act(() => runStepsMachineBack(MINI));
+  heard('online', 'online');
   await settle();
   expect(rows(el)).toEqual(['-1 Read a.ts', '0 Edited a.ts', '1 Ran bun test']);
   expect(asked.map((a) => a.url)).toEqual([`/api/inbox/m/${MINI}/launch/${LAUNCH}/steps`]);

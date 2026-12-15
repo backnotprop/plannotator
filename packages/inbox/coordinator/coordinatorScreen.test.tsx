@@ -80,7 +80,7 @@ function answerWrites(after: (body: Record<string, unknown>, path: string) => In
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
-    sent.push({ path, body });
+    if (init?.method === 'POST') sent.push({ path, body });
     return Response.json({ serverSession: 's', ok: true, coordinator: after(body, path) });
   }) as typeof fetch;
   return sent;
@@ -459,6 +459,28 @@ for (const phone of [false, true]) {
     }
   });
 }
+
+test.skipIf(!hasDom)('the page: where it starts agents shows once boat or Conductor is linked, read from what is linked alone', async () => {
+  const { CoordinatorPage } = await import('./CoordinatorPage');
+  for (const linked of [[], [{ provider: 'boat', account: 'dana-reyes' }]]) {
+    const asked: string[] = [];
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        asked.push(String(input));
+        return Response.json({ linked });
+      },
+      { preconnect: realFetch.preconnect },
+    );
+    await render(<CoordinatorPage coordinator={coordinator()} name="Coordinator" agent="claude-code" lines={linesOf(LINES)} onOpen={() => {}} />);
+    await act(async () => new Promise<void>((r) => setTimeout(r, 0)));
+    expect(asked).toEqual(['/api/inbox/cloud-accounts/linked']);
+    const section = document.querySelector('[data-co-where]');
+    if (linked.length === 0) expect(section).toBeNull();
+    else expect([...section!.querySelectorAll('[data-co-where-account]')].map((row) => row.textContent)).toEqual(['boatLinked · dana-reyes', 'ConductorLink in Settings → Cloud agents']);
+    act(() => root?.unmount());
+    root = null;
+  }
+});
 
 test.skipIf(!hasDom)('a focused ask stops dimming the remaining workers when its worker moves under Done', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');

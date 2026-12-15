@@ -15,7 +15,8 @@
  *
  * Verbs: `list` (`state`), `show` (`thread`, `any`), `person` (`thread`), `agent` (`thread`), `status` (`thread`,
  * `line`), `summary` (`text` or `clear`), `point` (`thread`), `open` (`thread` or `path`), `pass`
- * (`pass`: "start" or "done"; done only while one runs, `409 pass_not_running`), the run verbs
+ * (`pass`: "start" or "done"; done only while one runs, `409 pass_not_running`), `usage` (this computer's load, and
+ * the Accounts page's readings, read again when 15 minutes old; coordinator-usage.ts, inbox-usage-refresh.ts), the run verbs
  * (inbox-coordinator-run.ts), and `pass-up` (`item`, `why`), `take-back` (`item`), `answer` (`question`, `pick` or
  * `words`, `why`) and `plan` (`message`, `outcome`, `comments`) (inbox-coordinator-answer.ts). Each answers `{ text, … }`: `text` is the plain lines the command prints; the rest is its
  * `--json` value under `json`.
@@ -34,13 +35,16 @@ import { coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordin
 import { COORDINATOR_RUN_VERBS, isCoordinatorRunVerb, type CoordinatorRunAsk } from "./inbox-coordinator-run";
 import { COORDINATOR_REMIND_VERBS, isCoordinatorRemindVerb, type CoordinatorRemindAsk } from "./inbox-coordinator-remind";
 import { COORDINATOR_ANSWER_VERBS, isCoordinatorAnswerVerb, type CoordinatorAnswerAsk } from "./inbox-coordinator-answer";
+import { cloudAgentsLine, computerAgents, coordinatorUsage, coordinatorUsageText, type ComputerLoad, type CoordinatorUsageReads } from "@plannotator/shared/inbox/coordinator-usage";
 import { passedUpLine, passedUpNow, type PassedUpNow } from "@plannotator/shared/inbox/coordinator-pass-up";
 
 export const INBOX_COORDINATOR_AGENT_ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", ...COORDINATOR_RUN_VERBS, ...COORDINATOR_REMIND_VERBS, ...COORDINATOR_ANSWER_VERBS] as const;
+export const COORDINATOR_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", "usage", ...COORDINATOR_RUN_VERBS, ...COORDINATOR_REMIND_VERBS, ...COORDINATOR_ANSWER_VERBS] as const;
 export type CoordinatorVerb = (typeof COORDINATOR_VERBS)[number];
 
+/** How long `usage` waits for the cloud accounts' lines. */
+const COORDINATOR_CLOUD_WAIT_MS = 5_000;
 
 export interface CoordinatorAgentDeps {
   /** The experimental switch, read on every request. */
@@ -85,6 +89,16 @@ export interface CoordinatorAgentDeps {
   fileHere?: (path: string) => Promise<"ok" | "missing" | "refused">;
   /** Absent: `pass-up`, `take-back`, `answer` and `plan` are refused. */
   answers?: (ask: CoordinatorAnswerAsk, c: InboxCoordinator) => Promise<{ text: string; json: Record<string, unknown> }>;
+  /** Reads usage again where the last reading is 15 minutes old (inbox-usage-refresh.ts), before `usage` below. It never rejects. */
+  refreshUsage?: () => Promise<void>;
+  /** The usage readers' kept answers (the Accounts page's reads). It starts no read. Absent: none was read. */
+  usage?: () => CoordinatorUsageReads;
+  /** This computer's load now (inbox-computer-load.ts). Absent: not read. */
+  computerLoad?: () => Promise<ComputerLoad>;
+  /** `usage`: one line per linked cloud account, what room it has. Absent: no line. */
+  cloud?: () => Promise<string[]>;
+  /** Tests: how long `usage` waits for those lines (`COORDINATOR_CLOUD_WAIT_MS`). */
+  cloudWaitMs?: number;
   /** A live coordinator's session ran a command now, one that only reads too (the watch's `acted`). */
   acted?: (coordinatorId: string) => void;
   now?: () => number;
@@ -97,6 +111,7 @@ const STATUS: Record<string, number> = {
   thread_not_managed: 409,
   thread_not_found: 404,
   question_not_found: 404,
+  ask_not_found: 404,
   question_not_open: 409,
   coordinator_ended: 409,
   folder_untrusted: 409,
@@ -154,7 +169,7 @@ const STATUS: Record<string, number> = {
   question_already_sent: 409,
 };
 
-const FIELDS = ["verb", "thread", "threads", "key", "from", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "model", "effort", "project", "folder", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout", "path", "item", "pick", "words", "message", "outcome", "comments"];
+const FIELDS = ["verb", "thread", "threads", "key", "from", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "model", "effort", "project", "folder", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout", "path", "item", "pick", "words", "message", "outcome", "comments", "remove"];
 const THREAD_RE = /^[A-Za-z0-9_]{1,80}$/;
 const QUESTION_RE = /^([A-Za-z0-9_]{1,80})\/([A-Za-z0-9_-]{1,80})$/;
 const ITEM_RE = /^[A-Za-z0-9_]{1,80}(\/[A-Za-z0-9_-]{1,80})?$/;
@@ -197,6 +212,8 @@ interface Ask {
   pick?: string[];
   /** `ask --thread`: the held threads working on the request; none clears them (`--no-thread`). */
   threads?: string[];
+  /** `ask --remove`: take the ask off the list (one that was never work). */
+  remove?: boolean;
   words?: string;
   message?: string;
   outcome?: "start" | "send_back";
@@ -222,7 +239,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
     if (typeof value !== "string") throw bad(field, "a string.");
     ask[field] = value;
   }
-  for (const field of ["clear", "any", "all"] as const) {
+  for (const field of ["clear", "any", "all", "remove"] as const) {
     if (body[field] === undefined) continue;
     if (typeof body[field] !== "boolean") throw bad(field, "true or false.");
     ask[field] = body[field] as boolean;
@@ -249,8 +266,10 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   if (ask.verb === "ask") {
     if (!isAskKey(ask.key)) throw bad("key", ASK_KEY_ERROR);
     if (ask.state !== undefined && !isAskState(ask.state)) throw bad("state", ASK_USAGE);
+    if (ask.remove && (ask.from !== undefined || ask.name !== undefined || ask.state !== undefined || ask.threads !== undefined)) throw bad("remove", "takes the ask off the list; give it the key alone.");
   } else if (ask.state !== undefined && !(COORDINATOR_STATES as readonly string[]).includes(ask.state)) throw bad("state", `one of ${COORDINATOR_STATES.join(", ")}.`);
   const needs: Partial<Record<CoordinatorVerb, (keyof Ask)[]>> = { show: ["thread"], agent: ["thread"], status: ["thread", "line"], point: ["thread"], quiet: ["thread"], unquiet: ["thread"], pass: ["pass"], start: ["name", "body"], send: ["to", "name", "body"], tell: ["thread", "text"], adopt: ["thread"], release: ["thread"], done: ["thread"], stop: ["thread"], close: ["thread"], restart: ["thread"], "pass-up": ["item"], "take-back": ["item"], answer: ["question"], plan: ["message", "outcome"] };
+  if (ask.remove !== undefined && ask.verb !== "ask") throw bad("remove", "only coordinator ask takes it.");
   for (const field of needs[ask.verb] ?? []) if (ask[field] === undefined) throw bad(field, `coordinator ${ask.verb} needs it.`);
   if (ask.verb === "summary" && (ask.text === undefined) === !ask.clear) throw bad("text", "the summary's lines, or clear.");
   if (ask.verb === "open" && (ask.thread === undefined) === (ask.path === undefined)) throw bad("thread", "a thread's or a message's id, or a path.");
@@ -307,6 +326,11 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       if (ask.verb === "asks") {
         const asks = c.asks ?? [];
         return { text: asks.map(row).join("\n") || "No asks yet.", json: { asks } };
+      }
+      if (ask.remove) {
+        const removed = deps.coordinators.removeAsk(c.id, ask.key!);
+        if (!removed) throw new InboxError("ask_not_found", `No ask has the key ${ask.key}. Your asks: plannotator inbox coordinator asks.`);
+        return { text: `Removed ${removed.key}: ${removed.name}`, json: { removed } };
       }
       const existing = c.asks?.find((item) => item.key === ask.key);
       const messageId = ask.from ?? existing?.message_id;
@@ -439,6 +463,31 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     return { text: `Pointed the person at ${ask.thread}.`, json: { thread: ask.thread, pointed: true, at: pointed?.pointed?.at ?? null } };
   };
 
+  /** Another computer's service answers this: a slow or failed read never holds or loses the rest. */
+  const cloudLines = (): Promise<string[]> | string[] => {
+    if (!deps.cloud) return [];
+    const notRead = ["Cloud accounts: could not be read."];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<string[]>((done) => {
+      timer = setTimeout(() => done(notRead), deps.cloudWaitMs ?? COORDINATOR_CLOUD_WAIT_MS);
+    });
+    return Promise.race([deps.cloud().catch(() => notRead), late]).finally(() => clearTimeout(timer));
+  };
+
+  const usageNow = async () => {
+    const [load, cloud] = await Promise.all([
+      deps.computerLoad?.().catch(() => null) ?? null,
+      cloudLines(),
+      deps.refreshUsage?.(),
+    ]);
+    const { agents } = deps.list();
+    const computer = load && { ...load, agents: computerAgents(agents) };
+    const connected = cloudAgentsLine(agents);
+    const t = now();
+    const usage = coordinatorUsage(deps.usage?.() ?? { claude: null, codex: null, opencode: null }, computer, connected ? [connected, ...cloud] : cloud, t);
+    return { text: coordinatorUsageText(usage, t), json: usage };
+  };
+
   /** `open`: a thread it looks after, a message with attachments in its chat or one of those threads, or a file here. */
   const open = async (ask: Ask, c: InboxCoordinator): Promise<{ text: string; json: unknown }> => {
     let what: InboxCoordinatorOpenedWhat;
@@ -494,7 +543,9 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
             ? await deps.answers!({ ...ask, verb: ask.verb }, c)
             : ask.verb === "open"
               ? await open(ask, c)
-              : await answer(ask, c);
+              : ask.verb === "usage"
+                ? await usageNow()
+                : await answer(ask, c);
       return Response.json(result);
     } catch (error) {
       if (!(error instanceof InboxError)) throw error;
