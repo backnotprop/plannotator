@@ -1301,7 +1301,7 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
    */
   const reload = useCallback(async (boxWords: () => { text: string; files: ReplyDraftFiles } | null = () => null, revision?: string): Promise<{ draft: InboxReplyDraft | null; replaceBox: boolean; offered?: string } | undefined> => {
     const target = current.current;
-    const read = ++readSeq.current;
+    let read: number | undefined;
     const generation = generationOf(target);
     let draft: InboxReplyDraft | null | undefined;
     for (let attempt = 0; ; attempt += 1) {
@@ -1310,6 +1310,8 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
       if (target !== current.current) return undefined;
       // Our own echo may precede the POST response. Compare after the chain settles.
       if (revision && revision === baseOf(target) && !offers.has(target)) return undefined;
+      // A confirmation does not start a read. It must not cancel one already fetching another window's edits.
+      read ??= ++readSeq.current;
       const knew = learned.current;
       draft = await readDraft(target);
       if (draft === undefined || target !== current.current || read !== readSeq.current) return undefined;

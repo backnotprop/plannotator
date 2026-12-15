@@ -173,3 +173,27 @@ test.skipIf(!hasDom)('two open pages typing over one revision retain both edits 
   await wait(20);
   expect(reopened.current.draft?.body).toBe('From my phone');
 });
+
+test.skipIf(!hasDom)('a delayed echo of our own save cannot cancel a read of another window’s newer words', async () => {
+  const { store, drafts } = hostStore();
+  const original = { v: 1, thread_id: THREAD, body: 'Opening lines', created_at: STAMP, updated_at: STAMP } as const;
+  drafts.set(THREAD, original);
+  const page = mount(createReplyDraftPage({ keepInBrowser: false }), store);
+  await wait(20);
+  expect(page.current.draft?.body).toBe(original.body);
+  const newer = { ...original, body: 'Opening lines and a new paragraph', updated_at: '2026-11-02T10:11:00.000Z' };
+  const pending = Promise.withResolvers<InboxReplyDraft>();
+  const reading = Promise.withResolvers<void>();
+  store.read = () => {
+    reading.resolve();
+    return pending.promise;
+  };
+  await act(async () => {
+    const remote = page.current.reload(() => ({ text: original.body, files: [] }), newer.updated_at);
+    await reading.promise;
+    await page.current.reload(() => null, original.updated_at);
+    pending.resolve(newer);
+    expect(await remote).toMatchObject({ replaceBox: true, draft: newer });
+  });
+  expect(page.current.draft?.body).toBe(newer.body);
+});
