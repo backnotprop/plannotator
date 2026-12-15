@@ -5,7 +5,7 @@
  * the words are pure; the key rule reads the DOM the event came from.
  */
 
-import { inboxAttachmentKindLabel, type InboxAttachmentState, type InboxMessageWire } from '@plannotator/core/inbox-types';
+import { inboxAttachmentKindLabel, readInboxAttachmentKind, type InboxAttachmentState, type InboxMessageWire } from '@plannotator/core/inbox-types';
 import { threadArtifacts, type Artifact } from './artifacts';
 import { ANNOTATOR_STAGE, hasCommandModifier, inOverlay, isComposingKey, isEditableTarget, isRepeatKey, singleKeysLive } from './shortcuts/guards';
 
@@ -53,6 +53,13 @@ export function stepsOf(artifacts: readonly Artifact[]): AttachmentStep[] {
 /** A file's place in the steps, by its own id or the twin record it was folded into; -1 when it is not there. */
 export function stepIndexOf(steps: readonly AttachmentStep[], attachmentId: string): number {
   return steps.findIndex((s) => s.attachment.id === attachmentId || (s.alsoIds?.includes(attachmentId) ?? false));
+}
+
+// A coordinator's picture tab stays inside the message. Its file menu still lists the whole thread.
+export function messagePictures(steps: AttachmentStep[], id: string): AttachmentStep[] {
+  const current = steps[stepIndexOf(steps, id)];
+  if (!current || readInboxAttachmentKind(current.attachment.kind) !== 'image') return steps;
+  return steps.filter((step) => step.messageId === current.messageId && readInboxAttachmentKind(step.attachment.kind) === 'image');
 }
 
 export const LAST_NOTE = 'Last file in this thread';
