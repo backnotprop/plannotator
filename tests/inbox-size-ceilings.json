@@ -1,6 +1,6 @@
 {
   "packages/inbox/App.tsx": 6109,
-  "packages/inbox/components/Thread.tsx": 5442,
+  "packages/inbox/components/Thread.tsx": 5440,
   "packages/inbox/components/AttachmentPane.tsx": 3063,
   "packages/inbox/api.ts": 2089,
   "packages/inbox/pulls/pullReviewKept.test.tsx": 2299,
