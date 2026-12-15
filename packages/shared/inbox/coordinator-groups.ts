@@ -49,6 +49,11 @@ export interface CoordinatorGroupIn {
   release?: string | null;
   /** Its agent was stopped (by the person or the coordinator) and has not started again: stuck, never working. */
   stopped?: boolean;
+  /**
+   * What it asks in the Inbox is the coordinator's to answer or bring up, and it has not brought it: never "needs you".
+   * Its place is then what its agent does.
+   */
+  unasked?: boolean;
   /** Its agent failed (its start, its clone, its last turn, or its CLI is gone): stuck, never working. */
   failed?: boolean;
 }
@@ -64,7 +69,7 @@ function lineOf(t: GridThreadIn, now: number): GridLine {
 }
 
 export function coordinatorPlaceOf(t: GridThreadIn, now: number, extra: CoordinatorGroupIn = {}): CoordinatorPlace {
-  const line = lineOf(t, now);
+  const line = lineOf(extra.unasked ? { ...t, waiting_since: null, open: 0, section: "" } : t, now);
   const steps = t.steps && t.steps.total > 0 ? { done: Math.min(t.steps.done, t.steps.total), total: t.steps.total } : null;
   const base = { steps, pr: line.pr, at: line.at };
   if (line.group === "you") return { ...base, group: "needs_you", mark: "question", why: line.ask };

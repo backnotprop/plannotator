@@ -1,6 +1,6 @@
 /** The coordinator chat as a message feed (approval "coordinator-chat-feed"). FEED_SHOTS=<dir> also writes pictures. */
 import { expect, test, devices, type Locator, type Page } from './inbox-test';
-import { backThroughWall, backToCoordinator } from './coordinator-back';
+import { backThroughWall, backToCoordinator, coldCoordinator } from './coordinator-back';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -72,7 +72,7 @@ async function feedShape(pane: Locator) {
       runsInMessages: body.querySelectorAll('article.ib-message .ib-run').length,
       footWorking: !!foot?.querySelector('.ib-run[data-run="working"]'),
       footAfterEveryMessage: !!foot && !!lastArticle && !!(lastArticle.compareDocumentPosition(foot) & Node.DOCUMENT_POSITION_FOLLOWING),
-      footIsLast: !!foot && [...body.children].filter((c) => (c as HTMLElement).offsetHeight > 1 && !c.matches('[data-fold-room], .ib-sr, .ib-npill-wrap')).at(-1) === foot,
+      footIsLast: !!foot && [...body.children].filter((c) => (c === foot || (c as HTMLElement).offsetHeight > 1) && !c.matches('[data-fold-room], .ib-sr, .ib-npill-wrap')).at(-1) === foot,
       person: person && { left: person.left, right: person.right },
       agent: agent && { left: agent.left, right: agent.right },
     };
@@ -80,6 +80,49 @@ async function feedShape(pane: Locator) {
 }
 
 test.afterAll(async () => removeInboxScratch());
+
+/**
+ * The reply box's parts, rounded, closed or open: its row or box, every button in it but Stop, and Stop's own place. With
+ * and without Stop they are the same, so nothing moves when it comes or goes. (👍 comes with an answer, not with Stop.)
+ */
+const boxParts = (pane: Locator) =>
+  pane.evaluate((section) => {
+    const at = (el: Element | null) => {
+      if (!el) return null;
+      const { left, top, width, height } = el.getBoundingClientRect();
+      return [left, top, width, height].map(Math.round);
+    };
+    const foot = section.querySelector('.ib-pfoot')!;
+    return {
+      box: at(foot.querySelector('.ib-footrow, .ib-rbox')),
+      buttons: [...foot.querySelectorAll('[data-reply-button], [data-reply-send], [data-reply-discard], [data-reply-close], .ib-rplus, [data-reply-skills]')].map(at),
+      slot: at(foot.querySelector('[data-run-stop-slot]')),
+    };
+  });
+/** Stop fills its slot, inside the box at its right end, and covers none of its buttons. */
+async function expectStopInBox(pane: Locator, phone = false) {
+  await expect(pane.locator('[data-run-stop]')).toHaveCount(1);
+  const stop = (await pane.locator('.ib-pfoot [data-run-stop-slot] [data-run-stop]').boundingBox())!;
+  const { box, buttons } = await boxParts(pane);
+  const [left, top, width, height] = box!;
+  expect(stop.x).toBeGreaterThan(left! + width! * 0.5);
+  expect(stop.x + stop.width).toBeLessThanOrEqual(left! + width!);
+  expect(stop.y).toBeGreaterThanOrEqual(top!);
+  expect(stop.y + stop.height).toBeLessThanOrEqual(top! + height!);
+  if (phone) expect(Math.min(stop.width, stop.height)).toBeGreaterThanOrEqual(44);
+  for (const b of buttons) {
+    const [x, y, w, h] = b!;
+    expect(stop.x >= x! + w! - 1 || stop.x + stop.width <= x! + 1 || stop.y >= y! + h! - 1 || stop.y + stop.height <= y! + 1, `Stop covers a button: ${JSON.stringify({ stop, b })}`).toBe(true);
+  }
+}
+const openBox = async (pane: Locator) => {
+  await pane.locator('[data-reply-button]').click();
+  await expect(pane.locator('.ib-rbox')).toBeVisible();
+};
+const closeBox = async (pane: Locator) => {
+  await pane.locator('[data-reply-close]').click();
+  await expect(pane.locator('[data-reply-button]')).toBeVisible();
+};
 
 async function replyIn(pane: Locator, words: string) {
   const write = pane.locator('[data-reply-button]');
@@ -231,7 +274,7 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   // Its turn keeps running and what the person writes meanwhile waits.
   fake.configure({ hold: true });
   await reply('Wait for the signing fix, then ship.');
-  await expect(chatPane.locator('.ib-run[data-run="working"]')).toBeVisible({ timeout: 30_000 });
+  await expect(chatPane.locator('[data-run-stop]')).toBeVisible({ timeout: 30_000 });
   await reply('And post the release notes in the docs channel when it ships.');
   await expect(chatPane.getByText(/Undelivered/)).toBeVisible({ timeout: 30_000 });
   await page.waitForTimeout(1500);
@@ -239,8 +282,8 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   const pane = chatPane;
   // Its agent is listed once, under Coordinators, not again under Agents.
   await expect(page.locator('[data-agents-section]').getByText('Release desk')).toHaveCount(0);
-  // Its own open question counts on its sidebar row, as a thread's does in the list.
-  await expect(page.locator('[data-coordinator-nav] .ib-co-navn')).toBeVisible();
+  // Its sidebar entry carries no count no other thread has (the owner, 2026-12-14).
+  await expect(page.locator('[data-coordinator-nav] .ib-n')).toHaveCount(0);
   // The header offers nothing to fold.
   await expect(pane.locator('[data-expand-all]')).toHaveCount(0);
   const shape = await feedShape(pane);
@@ -254,7 +297,7 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   expect.soft(covered.meets, `the time row covers the first line: ${JSON.stringify(covered)}`).toBe(false);
   expect(shape.runsInMessages, 'the run line is never inside a message').toBe(0);
   expect(shape.footWorking).toBe(true);
-  await expect(pane.locator('[data-co-head] [data-rx-state="working"]')).toBeVisible();
+  await expect(pane.locator('[data-co-head] [data-co-working]')).toBeVisible();
   await expect(pane.locator('article[data-author="agent"]').first()).toHaveAccessibleName(/Release desk/);
   await expect(pane.locator('article[data-author="person"]').first()).toHaveAccessibleName('You');
   expect(shape.footAfterEveryMessage && shape.footIsLast, 'the work line is the feed\'s last thing').toBe(true);
@@ -307,6 +350,15 @@ test('the coordinator chat is a message feed: the person on the right, the coord
     await p.setViewportSize(was);
   };
   await shoot(page, 'desktop');
+  // Stop has one place, the reply box's right end, closed or open; the line above the box takes no room with nothing to say.
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
+  await expectStopInBox(pane);
+  const closedWorking = await boxParts(pane);
+  await openBox(pane);
+  await expectStopInBox(pane);
+  const openWorking = await boxParts(pane);
+  await shoot(page, 'desktop-box-open');
+  await closeBox(pane);
 
   // A click on a file in a message that follows another of its messages leaves its time row hidden.
   const shotMessage = pane.locator('article.ib-message').filter({ has: page.getByAltText('The new download page') });
@@ -324,7 +376,7 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await phone.goto(`${started.stdout.trim()}#thread=${chat}`);
   const phonePane = phone.locator('section.ib-pane[data-co-chat]').first();
   await expect(phonePane.locator('article.ib-message').first()).toBeVisible({ timeout: 30_000 });
-  await expect(phonePane.locator('[data-co-run-foot] .ib-run[data-run="working"]')).toBeVisible({ timeout: 30_000 });
+  await expect(phonePane.locator('[data-run-stop]')).toBeVisible({ timeout: 30_000 });
   const onPhone = await feedShape(phonePane);
   expect(onPhone.folded).toBe(0);
   expect(onPhone.runsInMessages).toBe(0);
@@ -338,6 +390,13 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await phone.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await expect(phoneMine.locator('[data-message-more]')).toBeHidden();
   await shoot(phone, 'phone');
+  await expectStopInBox(phonePane, true);
+  const phoneClosedWorking = await boxParts(phonePane);
+  await openBox(phonePane);
+  await expectStopInBox(phonePane, true);
+  const phoneOpenWorking = await boxParts(phonePane);
+  await shoot(phone, 'phone-box-open');
+  await closeBox(phonePane);
   // The phone opens with the older messages behind "Show 6 earlier".
   await phonePane.locator('[data-fold-step]').first().click();
   const phoneGrouped = phonePane.locator('article[data-author="agent"] + article[data-author="agent"]').filter({ hasText: 'Two of the three are ready' });
@@ -356,7 +415,16 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await expect(pane.locator('[data-co-run-foot]')).toHaveCount(0, { timeout: 60_000 });
   await expect(pane.locator('.ib-co-head > .ib-co-face')).toBeVisible();
   expect(await geometry(pane)).toEqual(initial);
-
+  // Stop went, and the reply box is as it was: closed and open, on a computer and a phone.
+  for (const [p, closed, open, name] of [[pane, closedWorking, openWorking, 'desktop'], [phonePane, phoneClosedWorking, phoneOpenWorking, 'phone']] as const) {
+    await expect(p.locator('[data-run-stop]')).toHaveCount(0, { timeout: 30_000 });
+    await expect(p.locator('[data-co-head] [data-co-working]')).toHaveCount(0);
+    expect(await boxParts(p), `${name}, closed`).toEqual(closed);
+    await shoot(p.page(), `${name}-done`);
+    await openBox(p);
+    expect(await boxParts(p), `${name}, open`).toEqual(open);
+    await closeBox(p);
+  }
 
   // The next agent is a guest, even immediately after the coordinator.
   await mcp({ reply_to: first.id, body: 'I checked the installer.', agent_session: 'ses-checker', agent_host: 'codex' });
@@ -413,6 +481,7 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await backToCoordinator(page, seeded.thread_id);
   await backToCoordinator(phone);
   await backThroughWall(page, seeded.thread_id);
+  await coldCoordinator(page, chat, first.id);
   expect(errors).toEqual([]);
   fake.stopAll();
   await phoneCtx.close();

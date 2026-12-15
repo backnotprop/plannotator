@@ -166,6 +166,9 @@
 .ib-co-arc { position: absolute; inset: -5px; width: calc(100% + 10px); height: calc(100% + 10px); fill: none; stroke: var(--primary); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 72 300; rotate: -60deg; pointer-events: none; }
 .ib-co-face[data-size="30"] .ib-co-arc { inset: -4px; width: calc(100% + 8px); height: calc(100% + 8px); stroke-width: 4; }
 .ib-co-face[data-size="20"] .ib-co-arc { inset: -3px; width: calc(100% + 6px); height: calc(100% + 6px); stroke-width: 5; }
+/* Its agent works: a bolder ring on a quiet track, clear of the face, readable at a glance and while still. */
+.ib-co-face .ib-co-arc[data-co-working] { inset: -5px; width: calc(100% + 10px); height: calc(100% + 10px); overflow: visible; stroke-width: 7; stroke-dasharray: 100 300; }
+.ib-co-arc-track { stroke: var(--ib-st-track); stroke-dasharray: none; }
 @media (prefers-reduced-motion: no-preference) {
   .ib-co-arc { animation: rex-working 1900ms linear infinite; }
 }
@@ -278,6 +281,9 @@
   display: flex; align-items: center; gap: 8px; width: 100%; max-width: 640px; min-height: 40px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 10px;
   background: var(--card); color: var(--foreground); font: inherit; font-size: var(--ib-fs-13, 13px); text-align: left; cursor: pointer;
 }
+.ib-co-pu-skipped { display: flex; align-items: center; gap: 10px; max-width: 640px; }
+.ib-co-pu-skipped .ib-co-pu-fold { flex: 1 1 auto; min-width: 0; }
+.ib-co-pu-skipped .ib-co-link { flex: none; font-size: var(--ib-fs-13, 13px); }
 .ib-co-pu-fold:hover { background: var(--muted); }
 .ib-co-pu-fold .ib-mk { flex: none; transform: scale(0.82); }
 .ib-co-pu-q { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -285,7 +291,7 @@
 .ib-co-pu-at { flex: none; margin-left: auto; color: var(--muted-foreground); white-space: nowrap; }
 .ib-co-pu-chev { flex: none; color: var(--muted-foreground); }
 @media (max-width: 640px) {
-  .ib-co-pu-fold { min-height: 44px; }
+  .ib-co-pu-fold, .ib-co-pu-skipped .ib-co-link { min-height: 44px; }
   .pn-inbox .ib-co-pu-foot .ib-btn { min-height: 44px; }
 }
 
@@ -302,13 +308,11 @@
 
 /* The coordinator portrait occupies the row icon’s place. */
 .ib-co-navname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ib-co-nav .ib-co-navn { margin-left: auto; }
 .ib-co-nav > .ib-co-face { margin: 0 -2px; }
 /* Its own session not running while something needs it: the warning icon before its count ("Not running" its Tip). */
 .ib-co-navdown { margin-left: auto; display: inline-flex; align-items: center; flex: none; }
 /* Above `.ib-nav .ib-ic` and `.ib-nav.ib-on .ib-ic` (inbox.css): the warning colour in the plain and the selected row. */
 .ib-co-nav .ib-co-navdown > svg.ib-ic { color: var(--warning); }
-.ib-co-nav .ib-co-navdown + .ib-co-navn { margin-left: 0; }
 /* The restart action stays visible at the top of the chat. */
 .ib-co-down { margin: 2px 0 14px; color: var(--foreground); }
 /* A row's menu takes the count's place on hover. On touch it has its own space. */
@@ -318,8 +322,7 @@
 .ib-co-navrow[data-menu] > .ib-co-nav:not(.ib-on) { background: var(--ib-side-menu); }
 .ib-co-navrow[data-menu] .ib-co-more { color: var(--foreground); }
 @media (hover: hover) and (min-width: 768px) {
-  .ib-co-navrow:is(:hover, :has(:focus-visible), [data-menu]) .ib-co-navn { opacity: 0; }
-  .ib-co-navrow:is(:hover, :has(:focus-visible), [data-menu]) > .ib-co-nav:not(:has(.ib-co-navn)) { padding-right: 32px; }
+  .ib-co-navrow:is(:hover, :has(:focus-visible), [data-menu]) > .ib-co-nav { padding-right: 32px; }
 }
 @media (hover: none) {
   .pn-inbox .ib-co-navrow .ib-co-more { opacity: 1; }
@@ -684,10 +687,24 @@
 
 .ib-co-runfoot { margin-top: 22px; }
 .ib-co-runfoot > .ib-run { margin-top: 0; }
-.ib-co-runfoot .ib-run-main:has(> .ib-run-text:empty) { display: none; }
-/* A dot inside the same working ring as live steps arrive. */
-[data-co-chat]:has([data-co-run-foot] [data-run-steps-reel]) .ib-co-head .ib-rxm[data-rx-state="working"]::after {
-  content: ""; position: absolute; inset: 36%; border-radius: 50%; background: var(--primary);
+/* The header's ring says it works and Stop is in the reply box: with no words, steps or error the line takes no room. */
+.ib-co-runfoot .ib-run-main:has(> .ib-run-text:empty), .ib-co-runfoot .ib-run-acts:empty { display: none; }
+.ib-co-runfoot:has(.ib-run-text:empty):not(:has(.ib-run > :not(.ib-run-main, .ib-run-acts:empty))) { display: none; }
+
+/* Stop's one place (components/RunStop.tsx): the right end of the reply box. Its room is always kept, so nothing moves
+   when it comes or goes: at the closed row's end, and in the open box before the bin (a phone: before the mic and Send). */
+.pn-inbox [data-co-chat] > .ib-pfoot > .ib-footrow { position: relative; padding-right: 48px; }
+.ib-rstop { flex: none; display: inline-flex; width: 32px; height: 32px; }
+.ib-footrow > .ib-rstop { position: absolute; right: 8px; bottom: 7px; height: 34px; align-items: center; }
+.pn-inbox .ib-rstop .ib-rstop-b { width: 32px; height: 32px; border-radius: 999px; background: color-mix(in oklch, var(--foreground) 9%, transparent); color: var(--foreground); }
+.pn-inbox .ib-rstop .ib-rstop-b:hover:not(:disabled) { background: color-mix(in oklch, var(--foreground) 16%, transparent); }
+.ib-rstop-b > svg { fill: currentColor; width: 14px; height: 14px; }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .pn-inbox [data-co-chat] > .ib-pfoot > .ib-footrow { padding-right: 56px; }
+  .ib-rstop, .pn-inbox .ib-rstop .ib-rstop-b { width: 44px; height: 44px; }
+  .ib-footrow > .ib-rstop { right: 6px; height: 44px; }
+  /* A 44 px target round the same 32 px disc. */
+  .pn-inbox .ib-rstop .ib-rstop-b, .pn-inbox .ib-rstop .ib-rstop-b:hover:not(:disabled) { background: radial-gradient(circle closest-side, color-mix(in oklch, var(--foreground) 11%, transparent) 72%, transparent 75%); }
 }
 @media (prefers-reduced-motion: reduce) {
   .pn-inbox [data-co-chat] .ib-message > .ib-fline, .pn-inbox [data-co-chat] .ib-message > .ib-fline > .ib-fl-tm > * { transition: none; }

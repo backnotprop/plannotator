@@ -8,8 +8,8 @@ import { whenTime } from '../format';
 import { Icon } from '../icons';
 import { hostLabel } from '../compose/model';
 import { REX_WAITING_WORDS } from '../agents/model';
-import { Tip } from './Tip';
 import { OwnRunLine } from './OwnRunLine';
+import { RunStop } from './RunStop';
 import { useMinuteClock } from './Undelivered';
 import { useHeldWrite } from './heldWrite';
 import { useRunSteps } from '../data/runSteps';
@@ -152,11 +152,7 @@ function AgentRunLine({
   const inOrca = !!run.orca && !run.orca.unavailable && !run.orca.refused;
   const orcaAway = run.state === 'starting' || run.state === 'working' ? inboxOrcaFallbackWords(run.orca) : null;
   const stop = inT3 || inOrca ? null : (
-    <Tip content={STOP_TIP}>
-      <button type="button" className="ib-run-btn" disabled={locked} onClick={() => void act('stop')} data-run-stop="">
-        Stop
-      </button>
-    </Tip>
+    <RunStop tip={STOP_TIP} disabled={locked} onStop={() => void act('stop')} />
   );
   const openTerminal = (
     <button type="button" className="ib-btn ib-sm" disabled={locked} onClick={() => void act('open')} data-run-open="">

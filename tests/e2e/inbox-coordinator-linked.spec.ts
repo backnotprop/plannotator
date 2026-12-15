@@ -333,6 +333,8 @@ test("3. From Studio's window, Laptop's chat replies through the threads' box, a
   await field.press('Enter');
   await expect(page.locator(`[data-coordinator-nav="${coordinator}"]`)).toContainText('Harbor desk', { timeout: 20_000 });
   await expect(chatPane.locator('[data-co-head]')).toContainText('Harbor desk');
+  // Its messages too, though its agent is not running.
+  await expect(chatPane.locator('article[data-author="agent"]').first()).toHaveAccessibleName(/^Harbor desk/);
   await expect
     .poll(async () => {
       const res = await fetch(`${base(laptop)}/api/inbox/coordinators`, { headers: { 'Sec-Fetch-Site': 'same-origin' } });

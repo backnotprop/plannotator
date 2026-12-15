@@ -61,6 +61,8 @@ export function CoordinatorFace({ chat, host, name, size, checking = false, turn
   const picked = useAgentFace(agent?.id);
   const agentMark = useRexMarkOf(status && agent ? agent.id : null);
   const mark = agentMark ?? (turn && { state: turn });
+  // Working is the ring round the whole face: the corner's small ring was too faint to see at a glance.
+  const working = mark?.state === 'working';
   const coordinator = coordinatorOfChat(useCoordinators(), chat);
   const face = useRef<HTMLSpanElement>(null);
   const picking = useTotPicker(chat, place);
@@ -74,12 +76,13 @@ export function CoordinatorFace({ chat, host, name, size, checking = false, turn
   return (
     <span ref={face} className="ib-co-face" data-size={size} data-co-face={agent?.id ?? ''} data-co-tot={showTot ? tot : undefined} data-checking={checking ? '' : undefined}>
       {showTot ? <img className="ib-co-totman" alt="" draggable={false} src={TOT_ART[tot]} /> : <StillFace agent={agent} host={host} />}
-      {checking && (
-        <svg className="ib-co-arc" viewBox="0 0 100 100" aria-hidden="true">
+      {(checking || working) && (
+        <svg className="ib-co-arc" viewBox="0 0 100 100" {...(working ? { role: 'img', 'aria-label': 'Working', 'data-co-working': '' } : { 'aria-hidden': true })}>
+          {working && <circle className="ib-co-arc-track" cx="50" cy="50" r="47" />}
           <circle cx="50" cy="50" r="47" />
         </svg>
       )}
-      {mark && <RexMark mark={mark} seed={agent?.id ?? chat} size={30} />}
+      {mark && !working && <RexMark mark={mark} seed={agent?.id ?? chat} size={30} />}
       {picker}
     </span>
   );

@@ -188,6 +188,22 @@ test.skipIf(!hasDom)('the presence: greeting from its counts, the arc only while
   expect(names ? Object.fromEntries(names) : null).toEqual({ ses_a2: 'Release week', ses_a2_old: 'Release week' });
 });
 
+test.skipIf(!hasDom)("its agent not running (no row in the agents' list): its messages still carry the coordinator's name", async () => {
+  const { withCoordinator } = await import('./CoordinatorScreen');
+  const c = coordinator('A4', 'Harbor desk', { chat_agent: { session: 'ses_ended', host: 'claude-code' } });
+  setInboxAgents([]);
+  store.setCoordinatorsForTest(true, [c]);
+  let names: ReadonlyMap<string, string> | null | undefined;
+  function Pane({ notice, speakerNames }: { notice?: ReactNode; speakerNames?: ReadonlyMap<string, string> | null }) {
+    names = speakerNames;
+    return <section className="ib-pane" data-thread-id={c.thread_id}>{notice}</section>;
+  }
+  const screen = await render(withCoordinator({ thread: chatThread(c), phone: false, open: () => {} }, <Pane />));
+  await until(screen, '[data-coordinator-list]');
+  for (let i = 0; i < 20 && !names; i++) await act(() => new Promise((r) => setTimeout(r, 10)));
+  expect(names ? Object.fromEntries(names) : null).toEqual({ ses_ended: 'Harbor desk' });
+});
+
 test.skipIf(!hasDom)('several coordinators: one group, each with its face and count; the open one alone is current; one coordinator stays in the group', async () => {
   const { Sidebar } = await import('../components/Sidebar');
   const { SidebarProvider } = await import('../shell/sidebar');
@@ -419,9 +435,11 @@ test.skipIf(!hasDom)("the coordinator's status is announced once in the header w
     setInboxAgents([{ agents: [{ ...chatAgent(c.thread_id, 'f1'), state: 'working', rex_mark: mark } as InboxAgent, otherAgent], total: 2, ended_today: 0 }]);
     store.setCoordinatorsForTest(true, [c]);
     const host = await render(withCoordinator({ thread: chat, phone: false, open: () => {} }, <Pane thread={chat} />));
-    await until(host, '[data-co-head] .ib-rxm');
+    // Working is the ring round the whole face; every other state is the mark on its corner.
+    const status = state === 'working' ? '[data-co-working]' : '.ib-rxm';
+    await until(host, `[data-co-head] ${status}`);
     expect(host.querySelector('[data-co-presence]')).toBeNull();
-    expect(host.querySelector('[data-co-head] .ib-co-face .ib-rxm')?.getAttribute('data-rx-state')).toBe(state);
+    expect([...host.querySelectorAll('[data-co-head] .ib-co-face :is(.ib-rxm, [data-co-working])')].map((el) => el.getAttribute('data-rx-state') ?? 'working')).toEqual([state]);
     // Not on its messages' marks, of either session, from the first draw the face carries it; another agent's keeps its own.
     expect([...host.querySelectorAll('article')].map((a) => [a.getAttribute('data-m'), a.querySelector('.ib-rxm')?.getAttribute('data-rx-state') ?? null])).toEqual([
       ['now', null],
@@ -429,7 +447,7 @@ test.skipIf(!hasDom)("the coordinator's status is announced once in the header w
       ['other', state],
     ]);
     // Said once on the header's face.
-    const heard = [...host.querySelectorAll('.ib-co-face .ib-rxm[role="img"]')].filter((el) => !unsaid(el));
+    const heard = [...host.querySelectorAll('.ib-co-face :is(.ib-rxm, .ib-co-arc)[role="img"]')].filter((el) => !unsaid(el));
     expect(heard.map((el) => [el.closest('[data-co-head]') !== null, el.getAttribute('aria-label')])).toEqual([[true, words]]);
     act(() => root?.unmount());
     root = null;
