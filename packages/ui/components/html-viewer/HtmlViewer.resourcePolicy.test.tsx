@@ -39,6 +39,11 @@ describe.if(hasDom)('HtmlViewer resourcePolicy', () => {
     { src: '' }, { liveSession: { origin: 'http://localhost', token: 'test' } },
     { liveSandbox: '' }, { bridgeScriptUrl: '' }, { frameUrl: async () => null },
     { hostNavigates: true }, { sandbox: 'allow-scripts allow-same-origin' }, { sandbox: '' },
+    // Exactly two values pass: anything added to them, reordered or loosely typed is refused, never trimmed to fit.
+    { sandbox: 'allow-scripts allow-forms allow-same-origin' }, { sandbox: 'allow-same-origin' },
+    { sandbox: 'allow-scripts allow-popups' }, { sandbox: 'allow-scripts allow-top-navigation' },
+    { sandbox: 'allow-scripts allow-modals' }, { sandbox: 'allow-forms allow-scripts' }, { sandbox: ' allow-scripts' },
+    { sandbox: null as unknown as string },
   ];
   for (const conflict of conflicts) {
     test(`rejects ${Object.keys(conflict)[0]}=${String(Object.values(conflict)[0])} without mounting an iframe`, async () => {
