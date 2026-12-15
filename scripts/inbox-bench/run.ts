@@ -2,6 +2,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { getPlannotatorDataDir } from "../../packages/shared/data-dir";
 import { NO_BROWSER } from "../../tests/helpers/no-browser";
 import { refuseRealDataDir } from "../../tests/helpers/real-data-dir";
 import { markTourDecided } from "../../tests/helpers/tour-decided";
@@ -11,7 +12,8 @@ const workers = 1000;
 const session = (i: number) => "bench-" + i;
 
 async function run(size: string) {
-  const dataDir = process.env.PLANNOTATOR_DATA_DIR!;
+  const dataDir = getPlannotatorDataDir();
+  if (dataDir !== join(process.env.HOME!, "data")) throw new Error("Expected scratch data directory");
   refuseRealDataDir(dataDir, "inbox-bench");
   const { InboxStore } = await import("../../packages/shared/inbox/store");
   const { startInboxServer } = await import("../../packages/server/inbox");
