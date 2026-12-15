@@ -22,6 +22,7 @@
  */
 
 import { inboxTagColoursRead, isInboxId, isInboxInitiativeRecord, isInboxTagLook, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxTagColours } from "@plannotator/core/inbox-types";
+import { applyInboxListDelta, inboxAgentsTogether, type InboxListDeltaModel, type InboxListDelta } from "@plannotator/core/inbox-list-delta";
 import { inboxPeerAgentsGroup } from "./inbox-agents-list";
 import { inboxPeerSessionNames } from "./inbox-session-names";
 import type { InboxLinkRecord } from "./inbox-links";
@@ -261,6 +262,9 @@ export class PeerLink {
   private running = false;
   private stream: AbortController | null = null;
   private wake: (() => void) | null = null;
+  // Keep the accepted wire model for deltas. PeerList has already flattened sections
+  // and applied local machine ids, so it cannot serve as the base.
+  private listBase: (InboxListDeltaModel & Json) | null = null;
   private listing: Promise<boolean> | null = null;
   private listAgain = false;
   /** The stream is ended on purpose to ask again for what this Inbox wants (Grid turned on or off): dial at once, still online. */
@@ -596,7 +600,9 @@ export class PeerLink {
         try {
           // `grid=1` only while Grid or the coordinator is on here: that machine adds Grid's fields to its rows only then.
           const gridFields = this.options.gridOn?.() === true || this.options.coordinatorOn?.() === true;
-          const response = await this.options.transport.request("threads", gridFields ? "?grid=1" : "", { method: "GET", headers: this.auth(), signal: AbortSignal.timeout(this.t.requestMs) });
+          const base = this.listBase;
+          const query = `?${gridFields ? "grid=1&" : ""}same=1&apart=1&since=${encodeURIComponent(base?.list_version ?? "")}`;
+          const response = await this.options.transport.request("threads", query, { method: "GET", headers: this.auth(), signal: AbortSignal.timeout(this.t.requestMs) });
           if (!response.ok) {
             void response.body?.cancel().catch(() => {});
             continue;
@@ -606,7 +612,21 @@ export class PeerLink {
             this.listTooLarge();
             continue;
           }
-          accepted = this.acceptList(JSON.parse(text) as Json, asked);
+          const wire = JSON.parse(text) as Json;
+          let model = wire;
+          if (wire.delta) {
+            const delta: InboxListDelta = wire.delta;
+            const full = base && delta.since === base.list_version ? applyInboxListDelta(base, { ...wire, delta }) : null;
+            if (!full) {
+              // Try once without a version. Never replace the visible list with a partial one.
+              this.listBase = null;
+              if (base) this.listAgain = true;
+              continue;
+            }
+            model = full;
+          }
+          accepted = this.acceptList(model, asked);
+          if (accepted) this.listBase = typeof model.list_version === "string" ? model as InboxListDeltaModel & Json : null;
         } catch {
           // The stream's own failure handling marks the line.
         }
@@ -650,7 +670,7 @@ export class PeerLink {
             .map(({ look, ...tag }: InboxInitiative & { look?: unknown }) => (isInboxTagLook(look) ? { ...tag, look } : tag))
         : [],
       tag_colours: inboxTagColoursRead(list.tag_colours),
-      agents: inboxPeerAgentsGroup(list.agents, this.id),
+      agents: inboxPeerAgentsGroup(list.agents_more ? inboxAgentsTogether(list) : list.agents, this.id),
       session_labels: inboxPeerSessionNames(list.session_labels),
       session_titles: inboxPeerSessionNames(list.session_titles),
       show_archived: list.show_archived === undefined ? null : readShowArchived(list.show_archived),

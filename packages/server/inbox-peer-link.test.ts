@@ -394,6 +394,37 @@ describe("the list (rule 5)", () => {
     expect(peer.list!.rules).toMatchObject({ rules: { shared: "Be brief." }, stamp: 7 });
   });
 
+  test("the peer requests changes from its accepted version and restores rows, pins and held agents", async () => {
+    const kept = { thread_id: "msg_keep", latest_preview: "unchanged" };
+    const agent = { id: "agt_1", session: "ses_1", state: "idle" };
+    let answer: object = {
+      cursor: 1, list_version: "v1", sections: [{ threads: [kept] }],
+      agents: [{ agents: [] }], agents_more: { "\nagt_1": agent },
+    };
+    const d = door({ threads: () => Response.json(answer) });
+    const { peer } = link(d.url);
+    expect(await peer.refreshList()).toBe(true);
+    answer = {
+      cursor: 2, list_version: "v2", agents_more: {},
+      delta: {
+        since: "v1", rows: [{ thread_id: "msg_new" }],
+        sections: [{ threads: ["msg_new", "msg_keep"] }], lists: { pins: ["msg_keep"] },
+        same: ["agents"], maps: { agents_more: [] },
+      },
+    };
+    expect(await peer.refreshList()).toBe(true);
+    expect(new URLSearchParams(d.stats.threadAsks[1]).get("since")).toBe("v1");
+    expect(peer.list!.rows.map(r => r.thread_id)).toEqual(["msg_new", "msg_keep"]);
+    expect(peer.list!.rows[1]!.latest_preview).toBe("unchanged");
+    expect(peer.list!.pins).toEqual(["msg_keep"]);
+    expect(peer.list!.agents?.past_cap?.[0]?.session).toBe("ses_1");
+    // A restart or an older server can return a whole unversioned list.
+    answer = { cursor: 3, sections: [] };
+    expect(await peer.refreshList()).toBe(true);
+    expect(peer.list!.rows).toEqual([]);
+    expect(peer.list!.agents).toBeNull();
+  });
+
   test("a list older than the one held is dropped", () => {
     const { peer } = link("http://127.0.0.1:9");
     expect(peer.acceptList({ cursor: 10, sections: [{ threads: [{ thread_id: "new" }] }] })).toBe(true);
