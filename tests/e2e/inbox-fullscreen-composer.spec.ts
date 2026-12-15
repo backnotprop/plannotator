@@ -852,3 +852,56 @@ test('the line says the time in the person’s own time zone, not the server’s
     await elsewhere.close();
   }
 });
+
+test('a quoted draft from the thread stays on Reply through every frame of a full-screen Send', async ({ browser }) => {
+  const { threadId, messageId, open, people } = await takes('quoted-draft', ['shots/checkout.png'], 'Keep the blue header?');
+  await world.claude.send({ project_path: world.project, reply_to: messageId, body: 'The footer is ready too.' });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await page.goto(`${world.url}#thread=${threadId}`);
+    const article = page.locator(`[data-message-article="${messageId}"]`);
+    await expect(article).toBeVisible();
+    const folded = page.locator(`[data-message-article="${messageId}"][data-folded] [data-fold-head]`);
+    if (await folded.count()) await folded.first().click();
+    await article.locator('[data-message-reply]').click();
+    const words = 'Keep the blue header.';
+    await page.locator('.ib-rbox textarea').first().fill(words);
+    // The draft itself selects Reply. Picking the tab by hand masks a switch back to Comment.
+    await page.goto(open('checkout.png'));
+    await expect(replyField(page)).toHaveValue(words);
+    await expect(card(page).locator(`[data-reply-quote="${messageId}"]`)).toBeVisible();
+    await page.route(/\/api\/inbox\/.*\/reply$/, async route => {
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      await route.continue();
+    });
+    const watch = await page.evaluateHandle(() => {
+      const frames: { mode?: string; words?: string; quote: boolean; sending: boolean; sent: boolean }[] = [];
+      let raf: number;
+      const sample = () => {
+        const card = document.querySelector<HTMLElement>('[data-fcomp]');
+        frames.push({
+          mode: card?.dataset.fcompModeOn,
+          words: card?.querySelector<HTMLTextAreaElement>('[data-fcomp-field] textarea')?.value,
+          quote: !!card?.querySelector('[data-reply-quote]'),
+          sending: !!card?.querySelector('[data-fcomp-send][aria-busy="true"]'),
+          sent: !!card?.querySelector('[data-fcomp-sent]'),
+        });
+        raf = requestAnimationFrame(sample);
+      };
+      sample();
+      return () => { cancelAnimationFrame(raf); return frames; };
+    });
+    await card(page).locator('[data-fcomp-send]').click();
+    await expect(card(page).locator('[data-fcomp-sent]')).toBeVisible();
+    const frames = await watch.evaluate(stop => stop());
+    expect(frames.some(f => f.sending)).toBe(true);
+    let left = false;
+    for (const [i, frame] of frames.entries()) {
+      left ||= frame.sending || frame.sent;
+      expect(frame, `frame ${i}`).toMatchObject({ mode: 'reply', words: left ? '' : words, quote: !left });
+    }
+    expect(await people()).toHaveLength(1);
+  } finally {
+    await page.close();
+  }
+});

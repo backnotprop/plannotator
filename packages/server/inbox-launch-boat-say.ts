@@ -10,6 +10,9 @@ import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { BoatSay } from "./inbox-launch-boat";
 import { writeLaunchNote } from "./inbox-launch-host";
 
+/** The notes that say its work is gone, stays on one side or lies beside the person's own: a coordinator hears of them. */
+const TROUBLE = /^(lost|stuck|apart|waits|aside|beside)-/;
+
 export function boatSay(store: InboxStore, log: (line: string) => void): BoatSay {
   return (place, key, words, always) => {
     const { launchId } = place;
@@ -32,7 +35,7 @@ export function boatSay(store: InboxStore, log: (line: string) => void): BoatSay
       if (root.launch.deleted_at && !always) return true;
       const to = root.to;
       if (!to || !root.launch.session_ref || to.session.startsWith("launch:")) return always ? (alone(), true) : false;
-      writeLaunchNote({ store, onChange: () => {} }, root, { author: { host: to.host, session: to.session, name: INBOX_HOST_NAMES[to.host] ?? to.host }, body: words, key: idempotency_key }, log);
+      writeLaunchNote({ store, onChange: () => {} }, root, { author: { host: to.host, session: to.session, name: INBOX_HOST_NAMES[to.host] ?? to.host }, body: words, key: idempotency_key, machine: TROUBLE.test(key) }, log);
       return true;
     };
     if (now()) return;

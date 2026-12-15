@@ -1,0 +1,287 @@
+/**
+ * Watch a quoted reply on every animation frame, including the interval before
+ * the owner accepts it. The two Inboxes are real, only a refusal is synthetic.
+ */
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { scratchProject } from '../../scripts/inbox-sim';
+import { TagConnection } from '../helpers/inbox-tag-world';
+import { markTourDecided } from '../helpers/tour-decided';
+import { inboxScratch, rememberInboxOf, removeInboxScratch, scratchEnv } from './inbox-scratch';
+import { expect, test, type Locator, type Page } from './inbox-test';
+
+const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(__dirname, '../../.local/plannotator'));
+const words = 'Keep the blue header.';
+const connections: TagConnection[] = [];
+
+function start(name: string) {
+  const root = inboxScratch('plannotator-send-quote-');
+  const env = {
+    ...scratchEnv(root, { home: root }),
+    PATH: '/usr/bin:/bin',
+    PLANNOTATOR_TEST_SANDBOX: root,
+    PLANNOTATOR_EXPERIMENTAL: 'coordinator',
+    PLANNOTATOR_MACHINE_NAME: name,
+    PLANNOTATOR_INBOX_CONNECT: '0',
+    PLANNOTATOR_INBOX_PHONES: '0',
+    PLANNOTATOR_INBOX_NOTES: '0',
+    PLANNOTATOR_INBOX_TAILSCALE: '0',
+    PLANNOTATOR_UPDATE_CHECK: '0',
+  };
+  markTourDecided(env.PLANNOTATOR_DATA_DIR);
+  function cli(...args: string[]) {
+    const run = spawnSync(binary, ['inbox', ...args], { env, cwd: root, encoding: 'utf8', timeout: 60_000 });
+    expect(run.status, run.stderr).toBe(0);
+    return run.stdout.trim();
+  }
+  const url = cli('--background');
+  rememberInboxOf(env.PLANNOTATOR_DATA_DIR);
+  const { port, token } = JSON.parse(readFileSync(join(env.PLANNOTATOR_DATA_DIR, 'inbox', 'inbox.json'), 'utf8')) as { port: number; token: string };
+  const base = `http://127.0.0.1:${port}`;
+  async function read<T>(path: string): Promise<T> {
+    const response = await fetch(base + path);
+    expect(response.ok, path).toBe(true);
+    return response.json() as Promise<T>;
+  }
+  async function post(path: string, data: object) {
+    const { serverSession } = await read<{ serverSession: string }>('/api/inbox/health');
+    const res = await fetch(base + path, {
+      method: 'POST', headers: { Origin: base, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ serverSession, ...data }),
+    });
+    expect(res.ok, await res.text()).toBe(true);
+  }
+  return { root, url, cli, base, token, read, post };
+}
+
+type Machine = ReturnType<typeof start>;
+let studio: Machine;
+let laptop: Machine;
+
+test.beforeAll(async () => {
+  studio = start('Studio');
+  laptop = start('Laptop');
+  expect(studio.cli('link', laptop.cli('link', '--offer'), '--address', laptop.base, '--back', studio.base)).toContain('both ways');
+  for (const m of [studio, laptop]) {
+    await fetch(m.base + '/api/inbox/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ notifications: { dismissed: true } }) });
+    await expect.poll(async () => {
+      const { machines } = await m.read<{ machines: { marks?: string[] }[] }>('/api/inbox/machines');
+      return machines.some(peer => peer.marks?.includes('coordinators'));
+    }, { timeout: 30_000 }).toBe(true);
+  }
+});
+
+test.afterAll(async () => {
+  try {
+    await Promise.all(connections.map(c => c.stop()));
+  } finally {
+    await removeInboxScratch();
+  }
+});
+
+const cases = ['phone', 'phone-linked', 'phone-reverse', 'ordinary-quote', 'ordinary-refuse', 'recipient'] as const;
+type Scenario = typeof cases[number];
+
+async function seed(owner: Machine, scenario: Scenario) {
+  const project = scratchProject(join(owner.root, 'src'), scenario);
+  const session = 'ses-' + scenario;
+  const first = { agent_session: session, agent_host: 'claude-code' };
+  const second = { agent_session: 'ses-footer', agent_host: 'codex' };
+  const multi = scenario === 'recipient';
+  if (multi) {
+    const live = { busy: false, tags: true, sendNow: true, startedAt: Date.now() - 3600_000 };
+    connections.push(
+      new TagConnection(owner.base, owner.token, session, 'claude-code', project, { ...live, label: 'header' }),
+      new TagConnection(owner.base, owner.token, second.agent_session, 'codex', project, { ...live, label: 'footer' }),
+    );
+  }
+
+  async function say(args: object) {
+    const response = await fetch(owner.base + '/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: {
+        name: 'send_message', arguments: { project_path: project, ...args },
+        ...(multi ? { _meta: { 'ai.plannotator/inbox-wakes': true } } : {}),
+      } }),
+    });
+    const text = await response.text();
+    const event = text.split('\n').find(line => line.startsWith('data:'));
+    const { result } = JSON.parse(event ? event.slice(5) : text);
+    if (!result?.structuredContent || result.isError) throw new Error(text);
+    return result.structuredContent as { thread_id: string; message_id: string };
+  }
+
+  const { thread_id: id, message_id: target } = await say({
+    ...first, subject: 'Release notes', body: 'Should I keep the blue header for the release?',
+  });
+  // The last bubble in each run has its own visible Reply button on a phone.
+  if (scenario.startsWith('phone')) {
+    await owner.post('/api/inbox/coordinators', { thread_id: id, name: 'Release desk ' + scenario });
+    await owner.post(`/api/inbox/messages/${target}/reply`, { words: 'Check the footer too.', idempotency_key: 'check-' + scenario });
+  }
+  if (multi) {
+    await expect.poll(async () => {
+      const { sessions } = await owner.read<{ sessions: { session: string }[] }>(`/api/inbox/threads/${id}/taggable`);
+      return sessions.map(s => s.session);
+    }).toEqual(expect.arrayContaining([session, second.agent_session]));
+    await owner.post(`/api/inbox/messages/${target}/reply`, {
+      words: '@footer please check the footer.', idempotency_key: 'tag-footer',
+      tags: [{ host: 'codex', session: second.agent_session, label: 'footer' }],
+    });
+  }
+  // Reply on the newest agent message would be a plain reply.
+  const last = await say({
+    ...(multi ? second : first), reply_to: target,
+    body: scenario === 'ordinary-refuse' ? ':::question\nWhich day works?\n\n- [ ] Tuesday\n- [ ] Friday\n:::' : 'The footer is finished too.',
+  });
+  expect(last.thread_id).toBe(id);
+  return { id, target, session, latest: last.message_id };
+}
+
+async function ticks(page: Page, count: number) {
+  await page.evaluate(n => new Promise<void>(resolve => {
+    const next = () => --n ? requestAnimationFrame(next) : resolve();
+    requestAnimationFrame(next);
+  }), count);
+}
+
+// Read the entire handoff in one callback. Sequential locator checks could
+// easily straddle the paint that drops the quote or restores a refused reply.
+async function watch(pane: Locator, target: string) {
+  return pane.evaluateHandle((el, { target, words }) => {
+    const visible = (node: Element | null | undefined) => !!node?.getClientRects().length && getComputedStyle(node).visibility !== 'hidden';
+    function sample() {
+      const box = el.querySelector('.ib-pfoot .ib-rbox');
+      const field = box?.querySelector<HTMLTextAreaElement>('textarea');
+      const rows = [...el.querySelectorAll('article[data-author="person"]')].filter(row => row.textContent?.includes(words));
+      const row = rows[0];
+      return {
+        top: row?.querySelector('.ib-body')?.getBoundingClientRect().top,
+        recipient: row?.querySelector('.ib-to')?.textContent?.trim(),
+        stamp: visible(el.querySelector('.ib-pfoot [data-draft-stamp]')),
+        thumb: visible(el.querySelector('.ib-pfoot [data-ack]')),
+        words: visible(field) ? field!.value : '',
+        quote: visible(box?.querySelector(`[data-reply-quote="${target}"]`)),
+        chip: visible(box?.querySelector('[data-recipient-chip]')),
+        file: visible(box?.querySelector('[data-reply-files]')),
+        pick: visible(box?.querySelector('[data-reply-answers]')),
+        count: rows.length,
+        sentQuote: !!row?.querySelector(`[data-sent-quote="${target}"]`),
+        visible: visible(row),
+        sentFile: visible(row?.querySelector('[data-attachment-name]')),
+        sentPick: !!row?.textContent?.includes('Tuesday'),
+        sending: !!el.querySelector('[data-sending-reply]'),
+      };
+    }
+    const frames = [sample()];
+    let raf: number;
+    const tick = () => {
+      frames.push(sample());
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(raf);
+      return frames;
+    };
+  }, { target, words });
+}
+
+for (const scenario of cases) {
+  test(`quoted Send moves the whole draft in one frame (${scenario})`, async ({ browser }) => {
+    const phone = scenario.startsWith('phone');
+    const refused = scenario === 'ordinary-refuse';
+    const viewer = scenario === 'phone-reverse' ? laptop : studio;
+    const owner = scenario === 'phone-linked' ? laptop : studio;
+    const { id, target, session, latest } = await seed(owner, scenario);
+    const context = await browser.newContext({
+      viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+      isMobile: phone, hasTouch: phone, deviceScaleFactor: 1,
+    });
+    const page = await context.newPage();
+    const hit = (button: Locator) => phone ? button.tap() : button.click();
+    const url = viewer.url + '#thread=' + id;
+    const pane = page.locator(`section.ib-pane[data-thread-id="${id}"]:not(.ib-co-page)`).first();
+    const box = pane.locator('.ib-pfoot .ib-rbox').first();
+    const quote = `[data-reply-quote="${target}"]`;
+    try {
+      await page.goto(url);
+      await expect(pane.locator(`[data-message-article="${latest}"]`)).toBeVisible();
+      if (phone) {
+        await expect(pane).toHaveAttribute('data-co-chat', '');
+        await expect(box.locator('textarea').first()).toHaveValue('');
+      }
+      if (refused) await pane.locator('label[data-question-option]').filter({ hasText: 'Tuesday' }).first().click();
+      const article = pane.locator(`[data-message-article="${target}"]`);
+      const arrow = article.locator('[data-message-reply]');
+      await expect(async () => {
+        const folded = pane.locator(`[data-message-article="${target}"][data-folded] [data-fold-head]`);
+        if (await folded.count()) await folded.first().click();
+        if (phone && !await arrow.isVisible()) await article.locator('.ib-body').tap();
+        await expect(arrow).toBeVisible({ timeout: 1000 });
+      }).toPass({ timeout: 15_000 });
+      await hit(arrow);
+      await expect(box.locator(quote)).toBeVisible();
+      await box.locator('textarea').first().fill(words);
+      if (phone) await expect(pane.locator('[data-chat-action="send"]')).toBeVisible();
+      if (refused) {
+        await box.locator('[data-reply-attach]').first().setInputFiles({
+          name: 'notes.md', mimeType: 'text/markdown', buffer: Buffer.from('# Release notes'),
+        });
+        await expect(box.locator('[data-compose-file="done"]')).toBeVisible();
+        await expect(box.locator('[data-reply-answers]')).toContainText('Tuesday');
+      }
+      if (scenario === 'recipient') {
+        const chip = box.locator('[data-recipient-chip]');
+        await expect(chip).toBeVisible();
+        await expect(chip).toHaveAttribute('data-recipient-chosen', session);
+      }
+      const button = box.locator('[data-reply-send]').first();
+      await expect(button).toBeEnabled();
+      const reply = /\/api\/inbox\/.*\/reply(?:\?|$)/;
+      await page.route(reply, async route => {
+        if (route.request().method() !== 'POST') return route.continue();
+        await ticks(page, 6);
+        if (refused) return route.fulfill({ status: 400, json: { error: 'Reply refused for this test' } });
+        await route.continue();
+      });
+      const recording = await watch(pane, target);
+      const [response] = await Promise.all([page.waitForResponse(reply), hit(button)]);
+      expect(response.status()).toBe(refused ? 400 : 200);
+      await expect(pane.locator('[data-sending-reply]')).toHaveCount(0);
+      if (refused) {
+        await expect(box.locator(quote)).toBeVisible();
+        await expect(box.locator('textarea').first()).toHaveValue(words);
+      } else {
+        await expect(pane.locator(`article[data-author="person"] [data-sent-quote="${target}"]`)).toBeVisible();
+      }
+      await ticks(page, 8);
+      const frames = await recording.evaluate(stop => stop());
+      const { thread } = await owner.read<{ thread: { messages: { body: string; quote?: { of: string } }[] } }>(`/api/inbox/threads/${id}`);
+      const saved = thread.messages.filter(m => m.body.includes(words));
+      expect(saved.map(m => m.quote?.of)).toEqual(refused ? [] : [target]);
+
+      const positions = frames.flatMap(f => f.count && f.top !== undefined ? [f.top] : []);
+      expect(positions.length).toBeGreaterThan(0);
+      expect(Math.max(...positions) - Math.min(...positions), 'vertical travel after the reply first appears').toBeLessThanOrEqual(1);
+      // In a two-agent thread, check the pending row's addressee too.
+      const phases = frames.map(f => {
+        if (scenario === 'recipient' && f.count && !f.recipient?.includes('header')) return 'wrong addressee';
+        if (phone && f.count && (f.stamp || f.thumb)) return 'stale phone controls';
+        const draft = f.words === words && f.quote && f.chip === (scenario === 'recipient') && f.file === refused && f.pick === refused;
+        if (draft && !f.count) return 'draft';
+        const empty = !f.words && !f.quote && !f.chip && !f.file && !f.pick;
+        if (empty && f.visible && f.count === 1 && f.sentQuote && f.sentFile === refused && f.sentPick === refused) return 'sent';
+        return 'partial draft or reply';
+      });
+      const bad = phases.findIndex(phase => phase !== 'draft' && phase !== 'sent');
+      if (bad >= 0) throw new Error(`${phases[bad]} at frame ${bad}: ${JSON.stringify(frames[bad])}`);
+      expect(frames.some(f => f.sending)).toBe(true);
+      expect(phases.filter((phase, i) => phase !== phases[i - 1])).toEqual(refused ? ['draft', 'sent', 'draft'] : ['draft', 'sent']);
+    } finally {
+      await context.close();
+    }
+  });
+}
