@@ -17,7 +17,8 @@
  * on a phone never lying over a foot button. Last, skipping from the list
  * (approval "oq-skip-select", variant A): no Skip on a row, a skipped row
  * quiet at rest, "Skip…" entering a select mode whose ticks save nothing until
- * "Skip N", which saves what the card's own Skip saves; then the phone sheet.
+ * "Skip N", which saves draft skips (the card's own Skip instead closes its
+ * question at once, and it leaves the list); then the phone sheet.
  * The button counts only the unanswered questions (approval "reply-bar-pairs":
  * a picked one is the draft's to count, its row stays), and with a pick waiting
  * the list's first row is this Send's skip (the foot's old skip chip).
@@ -391,18 +392,17 @@ const skipShape = (a: Record<string, unknown> | null) => {
   return rest;
 };
 
-test('Skip from the list: "Skip…", tick two, "Skip 2" saves what the card\'s Skip saves; Escape and Unskip; then the phone sheet', async () => {
+test('Skip from the list: "Skip…", tick two, "Skip 2" saves draft skips; Escape and Unskip; then the phone sheet', async () => {
   const { page, ids } = world;
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${world.url}#thread=${world.threadId}`);
   const pane = page.locator('section.ib-pane');
   await expect(pane.getByRole('heading', { name: 'Retry worker for failed Stripe charges' })).toBeVisible();
-  // The card's own Skip on the runbook question (the last message, drawn open).
+  // The card's own Skip on the runbook question (the last message, drawn open) closes it at once, sent with no reply.
   const runbook = pane.locator(`[data-message-id="${ids.at(-1)}"] [data-question-key]`);
   await runbook.getByRole('button', { name: 'Skip', exact: true }).click();
-  await expect(runbook.getByRole('button', { name: 'Unskip', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await expect.poll(async () => (await serverQuestion(ids.at(-1)!)).state).toBe('picked');
-  const byCard = await serverQuestion(ids.at(-1)!);
+  await expect(runbook).toHaveAttribute('data-question-status', 'skipped');
+  await expect.poll(async () => (await serverQuestion(ids.at(-1)!)).state).toBe('sent');
 
   const button = pane.locator('.ib-pfoot [data-open-questions]');
   await button.click();
@@ -410,10 +410,8 @@ test('Skip from the list: "Skip…", tick two, "Skip 2" saves what the card\'s S
   await expect(list).toBeVisible();
   const row = (messageId: string) => list.locator(`[data-open-question^="${messageId}/"]`);
   const skipMode = list.locator('[data-open-questions-skip-mode]');
-  // At rest the runbook row is quiet: the skip glyph for its number, "Skipped", no Skip pill anywhere.
-  await expect(row(ids.at(-1)!)).toHaveAttribute('data-skipped', '');
-  await expect(row(ids.at(-1)!).locator('.ib-oq-skipped')).toHaveText('Skipped');
-  await expect(row(ids.at(-1)!).locator('.ib-oq-draft')).toHaveCount(0);
+  // The card's skip left the list (it no longer waits on the person); no Skip pill on any row.
+  await expect(row(ids.at(-1)!)).toHaveCount(0);
   await expect(list.locator('[data-open-question-skip]')).toHaveCount(0);
 
   // The keyboard: End reaches "Skip…", Enter enters select mode, Space ticks, Escape drops the ticks.
@@ -449,17 +447,18 @@ test('Skip from the list: "Skip…", tick two, "Skip 2" saves what the card\'s S
   await apply.click();
   await expect(list).toBeVisible();
   await expect(skipMode).toBeFocused();
-  // Saved exactly as the card's Skip saved its own: a pick marked skipped, in the draft until the Send.
+  // Saved as draft skips: a pick marked skipped, in the draft until the Send; each row quiet at rest ("Skipped").
   for (const id of [ids[0]!, ids[1]!]) {
     await expect.poll(async () => (await serverQuestion(id)).state).toBe('picked');
     const saved = await serverQuestion(id);
-    expect(skipShape(saved.answer)).toEqual({ ...skipShape(byCard.answer), kind: 'single' });
+    expect(skipShape(saved.answer)).toEqual({ kind: 'single', selected: [], skipped: true });
     await expect(row(id)).toHaveAttribute('data-skipped', '');
+    await expect(row(id).locator('.ib-oq-skipped')).toHaveText('Skipped');
+    await expect(row(id).locator('.ib-oq-draft')).toHaveCount(0);
   }
-  expect(skipShape(byCard.answer)).toMatchObject({ selected: [], skipped: true });
   // Saved skips are answers in the draft: the button counts the 2 still unanswered (the 409 and the logging one).
   await expect(button).toHaveText('2 open questions· Stopped');
-  // At rest again: three skipped rows, quiet.
+  // At rest again: two skipped rows, quiet.
   await page.mouse.move(10, 10);
   for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
@@ -470,7 +469,7 @@ test('Skip from the list: "Skip…", tick two, "Skip 2" saves what the card\'s S
   await skipMode.focus();
   await page.keyboard.press('Escape');
   await expect(list).toHaveCount(0);
-  await expect(pane.locator('.ib-pfoot [data-foot-status] [data-draft-foot]')).toContainText('4 picks');
+  await expect(pane.locator('.ib-pfoot [data-foot-status] [data-draft-foot]')).toContainText('3 picks');
   expect(world.errors).toEqual([]);
 
   // The phone sheet: 44 px targets; tick the queue question and Unskip it.

@@ -1,6 +1,6 @@
 /**
- * Codex accounts, one `CODEX_HOME` folder each (docs/agent-guides/inbox-accounts.md): their read, and Add and Remove
- * (`experimental.accounts`).
+ * Codex accounts, one `CODEX_HOME` folder each (docs/agent-guides/inbox-accounts.md): their read, and Add and Remove,
+ * all only while `experimental.accounts` is on. Off, Codex's one line stays `GET /api/inbox/codex/account`.
  *
  * Main is the Codex home a launch uses, read by `inbox-codex-account.ts` and never changed here. An added account's
  * folder is `<data dir>/accounts/codex/<id>`. Codex itself does every step through a `codex app-server` started with
@@ -107,6 +107,8 @@ export function parsePeerCodexAccounts(value: unknown): InboxMachineCodexAccount
 }
 
 export interface CodexAccountsOptions {
+  /** Clear leftovers as the Inbox starts (default). Not while `experimental.accounts` is off: each Add clears them too. */
+  sweepAtStart?: boolean;
   environment: () => AgentEnvironment;
   /** Main's reader: the same one Settings → Agents uses, so the two share a run. */
   main: InboxCodexAccountReader;
@@ -116,7 +118,7 @@ export interface CodexAccountsOptions {
   signInLimitMs?: number;
 }
 
-export function createCodexAccounts({ environment, main, dataDir, extraClis, signInLimitMs = CODEX_SIGN_IN_LIMIT_MS }: CodexAccountsOptions) {
+export function createCodexAccounts({ sweepAtStart = true, environment, main, dataDir, extraClis, signInLimitMs = CODEX_SIGN_IN_LIMIT_MS }: CodexAccountsOptions) {
   const signIns = new Map<string, SignIn>();
   const readers = new Map<string, InboxCodexAccountReader>();
   const running = new Set<CodexAppServerProcess>();
@@ -192,7 +194,7 @@ export function createCodexAccounts({ environment, main, dataDir, extraClis, sig
       .finally(() => {
         sweeping = null;
       }));
-  void sweep();
+  if (sweepAtStart) void sweep();
 
   const readerOf = (id: string): InboxCodexAccountReader => {
     const kept = readers.get(id);

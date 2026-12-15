@@ -201,6 +201,11 @@ export interface InboxCoordinator {
    * `store.threadOwner`), launched by the Inbox or not; the window draws its face. Absent: none, or an older Inbox.
    */
   chat_agent?: { session: string; host: string | null };
+  /**
+   * On the same answer only: every session known to have been its chat's agent, the one now first (the agents a switch
+   * took it from, and the ids a conversation had before), so its page shows the rules any of them saved. Absent: an older Inbox.
+   */
+  chat_sessions?: string[];
   /** On the same answer only: the project its chat is in. */
   sits_in?: string;
   /** On the window's read only (`machines=1`, never stored): the linked computer it lives on; its writes go there. Absent: this computer's. */

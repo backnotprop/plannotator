@@ -13,6 +13,7 @@ import { useEffect } from 'react';
 import type { SettingsModel } from '../api';
 import { listGridAsked, setListGrid } from '../listRead';
 import { setSidebarUnsaved } from '../sidebarLayout';
+import { cloudAgentsOnOf, setCloudAgentsSwitch } from '../cloud/cloudAgentsOn';
 import { setCoordinatorSwitch, useCoordinatorListIds } from '../coordinator/coordinatorStore';
 
 const AGAIN_MS = 150;
@@ -29,6 +30,8 @@ export function useGridOn(settings: Pick<SettingsModel, 'experimental'> | null, 
   // The `coordinator` switch (coordinator/coordinatorStore.ts), from the same settings: off, its record is never asked for.
   const coordinatorOn = settings?.experimental?.coordinator?.on === true;
   useEffect(() => setCoordinatorSwitch(coordinatorOn), [coordinatorOn]);
+  const cloudAgentsOn = cloudAgentsOnOf(settings);
+  useEffect(() => setCloudAgentsSwitch(cloudAgentsOn), [cloudAgentsOn]);
   useEffect(() => {
     const read = () => refreshList(false);
     reader = read;

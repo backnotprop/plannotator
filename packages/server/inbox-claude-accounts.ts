@@ -59,6 +59,8 @@ export function handsBackHere(link: string): boolean {
 }
 
 export interface ClaudeAccountsOptions {
+  /** Clear leftovers as the Inbox starts (default). Not while `experimental.accounts` is off: each Add clears them too. */
+  sweepAtStart?: boolean;
   environment: AgentEnvironment;
   dataDir: string;
   /** Defaults above; tests give short ones. */
@@ -69,7 +71,7 @@ export interface ClaudeAccountsOptions {
 
 type SignIn = { name: string; state: ClaudeSignIn; child: ChildProcess | null; cancelled: boolean; codeSent: boolean; afterCode: ReturnType<typeof setTimeout> | null };
 
-export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLAUDE_SIGN_IN_LIMIT_MS, linkWaitMs = CLAUDE_SIGN_IN_LINK_WAIT_MS, hardLimitMs = INBOX_ACCOUNTS_HARD_LIMIT_MS }: ClaudeAccountsOptions) {
+export function createClaudeAccounts({ sweepAtStart = true, environment, dataDir, signInLimitMs = CLAUDE_SIGN_IN_LIMIT_MS, linkWaitMs = CLAUDE_SIGN_IN_LINK_WAIT_MS, hardLimitMs = INBOX_ACCOUNTS_HARD_LIMIT_MS }: ClaudeAccountsOptions) {
   const signIns = new Map<string, SignIn>();
 
   const folderEnv = (dir: string) => ({ ...withoutLoginVariables(environment.env), CLAUDE_CONFIG_DIR: dir });
@@ -175,7 +177,7 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
     })().finally(() => {
       sweeping = null;
     }));
-  void sweep();
+  if (sweepAtStart) void sweep();
 
   /** A temp folder holding the stand-in for a browser, which keeps the link it is given; null if it can't be made. */
   const makeOpener = (): string | null => {

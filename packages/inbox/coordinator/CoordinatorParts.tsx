@@ -11,7 +11,7 @@
  */
 import { useContext, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { InboxThread } from '@plannotator/core/inbox-types';
+import type { InboxListRow, InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { writeRoute } from '../app/writeRoute';
 import { Icon } from '../icons';
@@ -191,13 +191,10 @@ export function CoordinatorSide({ coordinator, thread, phone, open, ...tabs }: C
   return <CoordinatorTabs {...tabs} coordinator={coordinator} thread={thread} phone={phone} lines={lines} />;
 }
 
-function NavEntry({ coordinator, current, wrap }: { coordinator: InboxCoordinator; current: string | null; wrap: (fn: () => void) => () => void }) {
+function NavEntry({ coordinator, chatRow, current, wrap }: { chatRow?: InboxListRow; coordinator: InboxCoordinator; current: string | null; wrap: (fn: () => void) => () => void }) {
   const [menu, setMenu] = useState(false);
   // A finger held on the entry opens the Tot picker on its face (the agents' face picker's long press); focus comes back to its "…".
   const hold = useHoldPress(true, () => openTotPicker(coordinator.thread_id, 'nav', document.querySelector<HTMLElement>(`[data-coordinator-more="${CSS.escape(coordinator.id)}"]`), true));
-  const list = useListModel(useQueryClient());
-  const sections = list?.sections ?? null;
-  const chatRow = useMemo(() => (sections ? gridRows(sections).find((r) => r.thread_id === coordinator.thread_id) : undefined), [sections, coordinator.thread_id]);
   // Its name as its presence says it (`coordinatorName`). None yet (the list not read): no entry, never an empty button.
   const label = coordinatorName(coordinator, chatRow);
   if (!label) return null;
@@ -235,5 +232,7 @@ function NavEntry({ coordinator, current, wrap }: { coordinator: InboxCoordinato
 }
 
 export function CoordinatorNavEntries({ live, current, wrap }: { live: readonly InboxCoordinator[]; current: string | null; wrap: (fn: () => void) => () => void }) {
-  return <>{live.map((c) => <NavEntry key={c.id} coordinator={c} current={current} wrap={wrap} />)}</>;
+  const sections = useListModel(useQueryClient())?.sections;
+  const chats = useMemo(() => sections && new Map(gridRows(sections).map(row => [row.thread_id, row])), [sections]);
+  return <>{live.map((c) => <NavEntry key={c.id} coordinator={c} chatRow={chats?.get(c.thread_id)} current={current} wrap={wrap} />)}</>;
 }

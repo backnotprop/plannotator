@@ -568,8 +568,8 @@ const DOOR_OWN_ROUTES = [
   { method: "POST", route: "accounts-claude-add", grant: "machine", needs: "accounts" },
   { method: "POST", route: "accounts-claude-code", grant: "machine", needs: "accounts" },
   { method: "POST", route: "accounts-claude-remove", grant: "machine", needs: "accounts" },
-  // Codex's: the read always, as `accounts`; the rest as Claude's (inbox-codex-accounts.ts).
-  { method: "GET", route: "accounts-codex", grant: "machine" },
+  // Codex's, the read too (inbox-codex-accounts.ts).
+  { method: "GET", route: "accounts-codex", grant: "machine", needs: "accounts" },
   { method: "GET", route: "accounts-codex-sign-in", grant: "machine", needs: "accounts" },
   { method: "POST", route: "accounts-codex-add", grant: "machine", needs: "accounts" },
   { method: "POST", route: "accounts-codex-remove", grant: "machine", needs: "accounts" },
@@ -1606,7 +1606,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
       return json({ ok: !!id && typeof body.code === "string" && context.claudeAccounts!.code(id, body.code) });
     },
     "POST accounts-claude-remove": async (req) => removeAccount(context.claudeAccounts!, req),
-    "GET accounts-codex": async (_req, _url, device) => (context.codexAccounts ? json(await context.codexAccounts.read()) : routeNotFound(device)),
+    "GET accounts-codex": async () => json(await context.codexAccounts!.read()),
     "GET accounts-codex-sign-in": async (_req, url) => signInStatus(context.codexAccounts!, url),
     "POST accounts-codex-add": async (req) => addAccount(context.codexAccounts!, req),
     "POST accounts-codex-remove": async (req) => removeAccount(context.codexAccounts!, req),
