@@ -370,7 +370,7 @@ test.skipIf(!hasDom)('main Inbox keeps a pending question clickable while the co
   expect(child()).not.toBeNull();
 });
 
-test.skipIf(!hasDom)('the Coordinator row in the main Inbox has no chevron on its left: the whole row folds, its chevron at the end', async () => {
+test.skipIf(!hasDom)('the Coordinator row in the main Inbox has no chevron on its left: the whole row folds, its chevron after the count', async () => {
   const { CoordinatorInbox } = await import('./CoordinatorInbox');
   const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
   const { putList } = await import('../data/queries/list');
@@ -389,7 +389,7 @@ test.skipIf(!hasDom)('the Coordinator row in the main Inbox has no chevron on it
   const row = buttons[0]!;
   expect(row.getAttribute('aria-expanded')).toBe('false');
   expect(row.firstElementChild?.matches('svg[data-icon^="chev"], .ib-fold-chev')).toBe(false);
-  expect(row.lastElementChild?.classList.contains('ib-fold-chev')).toBe(true);
+  expect(row.querySelector('.ib-co-n')?.nextElementSibling?.classList.contains('ib-fold-chev')).toBe(true);
   expect(row.querySelector('.ib-fold-chev')!.hasAttribute('data-open')).toBe(false);
   await act(async () => row.click());
   expect(row.getAttribute('aria-expanded')).toBe('true');

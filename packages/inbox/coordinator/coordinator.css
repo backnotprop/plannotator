@@ -523,7 +523,6 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
   cursor: pointer; text-align: left; border: 0; border-radius: 6px;
 }
 .ib-co-inbox-head button { flex: 1; }
-.ib-co-inbox-head .ib-co-waiting + .ib-fold-chev { margin-left: 0; }
 .ib-co-inbox-head button:hover, .ib-co-child:hover { background: var(--ib-sel); }
 .ib-co-inbox strong, .ib-co-child > span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
 .ib-co-inbox-head strong { font-weight: 575; }

@@ -8,13 +8,15 @@
  *  1. Before: Laptop's chat and its workers are ordinary rows in Studio's plain list.
  *  2. Made a coordinator on Laptop: Studio's window shows its sidebar entry and its entry above the plain list, the
  *     workers folded under it and gone from the list with the chat; Laptop's other thread stays a row.
+ *  2b. Its row starts where the thread rows start (no chevron on its left), the whole row folds, and the chevron shows
+ *     after the count on hover, on a phone only while open.
  *  3. Ended on Laptop: Studio's window unfolds them by itself (the change reaches it with no reload).
  *
  * Pictures: whole-window shots at 1440×900, light and dark, in PLANNOTATOR_COORDINATOR_LINKED_SHOTS or
  * .local/test-results/coordinator-linked/. Made-up projects and people only. Build the binary first (see inbox.spec.ts).
  */
 
-import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -209,6 +211,74 @@ test("2. Made a coordinator on Laptop: Studio's window folds its workers under i
   await page.reload();
   await expect(entry()).toBeVisible({ timeout: 20_000 });
   for (const thread of [chat, ...workers]) await expect(row(thread)).toHaveCount(0);
+});
+
+/** Where an element's drawn content starts: the leftmost mark or text in it, its own padding left out. */
+const contentLeft = (on: Locator) => on.evaluate((el) => {
+  const lefts: number[] = [];
+  for (const node of el.querySelectorAll('svg, img')) {
+    const box = node.getBoundingClientRect();
+    if (box.width > 0 && getComputedStyle(node).visibility !== 'hidden') lefts.push(box.left);
+  }
+  const words = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  while (words.nextNode()) {
+    if (!words.currentNode.textContent?.trim()) continue;
+    const range = document.createRange();
+    range.selectNodeContents(words.currentNode);
+    const box = range.getBoundingClientRect();
+    if (box.width > 2) lefts.push(box.left);
+  }
+  return Math.min(...lefts);
+});
+
+test('2b. The coordinator row starts where the thread rows start, and shows its chevron after the count only when pointed at', async () => {
+  const head = entry().locator('.ib-co-inbox-head');
+  // Beside an open thread, the narrow list of the person's picture.
+  await page.goto(`${studio.url}#thread=${other}`);
+  await expect(head).toBeVisible({ timeout: 20_000 });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.mouse.move(1, 1);
+  await settled(page);
+  await page.screenshot({ path: join(shots, 'row-desktop-rest.png') });
+  await head.locator('.ib-co-n').hover();
+  await settled(page);
+  await page.screenshot({ path: join(shots, 'row-desktop-hover.png') });
+
+  // A phone on the same window: the chevron only while open.
+  const phone = await context.browser()!.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2, colorScheme: 'light' });
+  try {
+    const small = await phone.newPage();
+    await small.goto(studio.url);
+    const there = small.locator(`[data-co-inbox="${coordinator}"] .ib-co-inbox-head`);
+    await expect(there).toBeVisible({ timeout: 30_000 });
+    await settled(small);
+    await small.screenshot({ path: join(shots, 'row-phone-closed.png') });
+
+    const chev = head.locator('.ib-fold-chev');
+    await expect(chev).toBeVisible();
+    const count = (await head.locator('.ib-co-n').boundingBox())!;
+    expect((await chev.boundingBox())!.x).toBeGreaterThanOrEqual(count.x + count.width);
+    await page.mouse.move(1, 1);
+    await expect(chev).toBeHidden();
+    expect(Math.abs((await contentLeft(head)) - (await contentLeft(row(other))))).toBeLessThanOrEqual(2);
+    // The whole row opens and closes it, and the thread beside it stays open.
+    await head.locator('.ib-co-n').click();
+    await expect(entry().locator('[data-co-child]')).toHaveCount(2);
+    await expect(page).toHaveURL(new RegExp(other));
+    await settled(page);
+    await page.screenshot({ path: join(shots, 'row-desktop-open.png') });
+    await head.locator('strong').click();
+    await expect(entry().locator('[data-co-child]')).toHaveCount(0);
+
+    await expect(there.locator('.ib-fold-chev')).toBeHidden();
+    expect(Math.abs((await contentLeft(there)) - (await contentLeft(small.locator(`.ib-lbody [data-thread-id="${other}"]`))))).toBeLessThanOrEqual(2);
+    await there.locator('button').tap();
+    await expect(there.locator('.ib-fold-chev')).toBeVisible();
+    await settled(small);
+    await small.screenshot({ path: join(shots, 'row-phone-open.png') });
+  } finally {
+    await phone.close();
+  }
 });
 
 test("3. Ended on Laptop: Studio's window unfolds the rows by itself", async () => {

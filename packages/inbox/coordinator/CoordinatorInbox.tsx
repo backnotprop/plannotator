@@ -27,13 +27,13 @@ function Entry({ coordinator, onOpen }: { coordinator: InboxCoordinator; onOpen:
   return (
     <section className="ib-co-inbox" data-co-inbox={coordinator.id} aria-label={name}>
       <div className="ib-co-inbox-head">
-        {/* The whole row opens and closes the fold; its chevron shows at the end on hover (FoldChev), never on the left. */}
+        {/* The whole row opens and closes the fold; its chevron shows after the count on hover (FoldChev), never on the left. */}
         <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} data-fold-row="">
           <CoordinatorFace chat={coordinator.thread_id} host={null} name={name} size={20} />
           <strong dir="auto">{name}</strong>
           <span className="ib-co-n">{lines.length} {lines.length === 1 ? 'thread' : 'threads'}</span>
-          {waiting > 0 && <span className="ib-co-waiting">{waiting} {waiting === 1 ? 'needs' : 'need'} you</span>}
           <FoldChev open={open} />
+          {waiting > 0 && <span className="ib-co-waiting">{waiting} {waiting === 1 ? 'needs' : 'need'} you</span>}
         </button>
       </div>
       {(open || waiting > 0) && <div className="ib-co-inbox-rows">
