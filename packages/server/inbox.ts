@@ -382,7 +382,7 @@ import { withRexMark, withRexStatus } from "./inbox-rex-status";
 import { createInboxAgentStatusSetting } from "./inbox-agent-status-setting";
 import { createInboxUsage } from "./inbox-usage";
 import { claudePlanWindows, codexPlanWindows, createPlanLimits } from "./inbox-plan-limits";
-import { codexRoom, claudeRoom, reportedRoom, type LimitReading } from "./inbox-limit-waits";
+import { codexRoom, codexResetReading, claudeRoom, reportedRoom, type LimitReading } from "./inbox-limit-waits";
 import { createInboxCodexAccount } from "./inbox-codex-account";
 import { createInboxOpenCodeUsage } from "./inbox-opencode-usage";
 import { readComputerLoad } from "./inbox-computer-load";
@@ -8377,8 +8377,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   const resetCodexUsage = async (seen: number) => {
     const result = await codexAccount.useReset(seen);
-    const room = result.account && shareReading("codex", codexRoom(result.account, Date.now()));
-    if (room) launch.observeLimits("codex", { ...room, reset: result.outcome === "reset" || result.outcome === "already_used" });
+    const room = codexResetReading(result, Date.now());
+    if (room?.windows.length) shareReading("codex", room);
+    launch.observeLimits("codex", room);
     return result;
   };
   // OpenCode's usage (Settings → Agents, the Accounts overview): read with the env its model lists are read with.
