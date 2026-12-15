@@ -39,6 +39,7 @@ afterEach(async () => {
 });
 
 async function until<T>(what: string, check: () => T | null | undefined | false | Promise<T | null | undefined | false>, ms = 60_000): Promise<T> {
+  if (process.env.BOAT_DEBUG) console.log(new Date().toISOString(), "until", what);
   for (const end = Date.now() + ms; ; await Bun.sleep(25)) {
     const value = await check();
     if (value) return value;
@@ -93,7 +94,7 @@ async function heapMb(): Promise<number> {
 }
 
 /** One Inbox with `n` Codex launches on the fake boat, all started together under one coordinator. */
-async function inbox(n: number) {
+async function inbox(n: number, delay?: (method: string, path: string) => number) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "launch-boat-scale-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const [home, dataDir, folder] = ["home", "data", "project"].map((name) => join(root, name)) as [string, string, string];
@@ -106,7 +107,7 @@ async function inbox(n: number) {
   // Only for this computer's checks before a start: no agent runs here.
   const local = installFakeCodexLaunch(join(root, "fake"));
   const path = `${local.bin}:/usr/bin:/bin`;
-  const boat = await fakeBoat({ path, codex: {} });
+  const boat = await fakeBoat({ path, codex: {}, delay });
   cleanup.push(boat.stop);
   const store = InboxStore.open(dataDir);
   const project = store.ensureProject({ name: "project", root: folder });
@@ -242,7 +243,8 @@ const allIdle = async (t: Inbox) => (await t.runs()).every((run) => run === null
 async function measure(n: number, timers: ReturnType<typeof timerCount>) {
   const out: Record<string, unknown> = { n };
   const heap0 = await heapMb();
-  const t = await inbox(n);
+  // boat's own time to answer: a create a second, any other call 50 ms.
+  const t = await inbox(n, (method, path) => (method === "POST" && path === "/sandboxes" ? 1_000 : 50));
   out.prepare_ms = Math.round(t.prepareMs);
   // Send to the turn running, all started together.
   await until(`${n} turns running`, () => t.boat.codex.working() === n, 120_000);
@@ -355,3 +357,4 @@ test.skipIf(!asked)("the table: 10, 100 and 1,000 on boat", async () => {
     for (const undo of cleanup.splice(1).reverse()) await undo();
   }
 }, 1_800_000);
+

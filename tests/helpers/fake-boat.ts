@@ -48,7 +48,7 @@ export interface FakeCodexTurn {
   steered: boolean;
 }
 
-export async function fakeBoat(options: { answer?: (command: string) => string; codex?: { turnMs?: number }; startsAMinute?: number; clock?: () => number; path?: string; /** What a command waits before it begins, after boat said it started. */ beginsAfterS?: number } = {}) {
+export async function fakeBoat(options: { answer?: (command: string) => string; codex?: { turnMs?: number }; /** How long boat takes to answer each call (ms). */ delay?: (method: string, path: string) => number; startsAMinute?: number; clock?: () => number; path?: string; /** What a command waits before it begins, after boat said it started. */ beginsAfterS?: number } = {}) {
   const root = mkdtempSync(join(tmpdir(), "fake-boat-"));
   const machines = new Map<string, FakeMachine>();
   const calls: { method: string; path: string; body: any }[] = [];
@@ -226,6 +226,8 @@ export async function fakeBoat(options: { answer?: (command: string) => string; 
     if (headers.Authorization !== `Bearer ${FAKE_BOAT_KEY}`) return refuse(401, "unauthorized");
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ method: init.method ?? "GET", path, body });
+    const slow = options.delay?.(init.method ?? "GET", path) ?? 0;
+    if (slow > 0) await Bun.sleep(slow);
     if (Date.now() < busyUntil) return refuse(429, "rate_limited", { "Retry-After": String(busyAfterS) });
     const res = await answer(init.method ?? "GET", path, body, headers);
     if (lose > 0 && init.method === "POST") {
