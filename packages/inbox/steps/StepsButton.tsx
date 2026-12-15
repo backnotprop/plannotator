@@ -16,6 +16,7 @@ import { Popover } from '@base-ui/react/popover';
 import type { InboxMessageWire, InboxStepsWire } from '@plannotator/core/inbox-types';
 import { agentName } from '../format';
 import { drawStepsFit, fitFootRow, laidOutChildren, markFootClose } from '../footFit';
+import { pageAttentive } from '../idleClock';
 import { pollWhileShown } from '../data/shownPoll';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
@@ -51,6 +52,32 @@ export interface StepsButtonProps {
 function lastHeardOf(messages: StepsButtonProps['messages'], session: string | null | undefined): string | null {
   if (!messages || !session) return null;
   return messages.reduce<string | null>((last, m) => (m.author.kind === 'agent' && m.author.session === session && (!last || m.created_at > last) ? m.created_at : last), null);
+}
+
+/** Pause only the live name's paint. A new step still arrives and is announced while the window is away. */
+function watchShimmer(name: HTMLSpanElement | null) {
+  if (!name) return;
+  let visible = true;
+  const pause = () => { name.style.animationPlayState = 'paused'; };
+  const sync = () => {
+    name.style.animationPlayState = visible && pageAttentive() ? '' : 'paused';
+  };
+  const observer = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver((entries) => {
+    visible = entries[entries.length - 1]!.isIntersecting;
+    sync();
+  });
+  observer?.observe(name);
+  window.addEventListener('blur', pause);
+  window.addEventListener('focus', sync);
+  document.addEventListener('visibilitychange', sync);
+  sync();
+  return () => {
+    observer?.disconnect();
+    window.removeEventListener('blur', pause);
+    window.removeEventListener('focus', sync);
+    document.removeEventListener('visibilitychange', sync);
+    name.style.animationPlayState = '';
+  };
 }
 
 export function StepsButton({ lists, phone, onWaiting, boardCard = null, answeredSince, onPane = null, messages }: StepsButtonProps) {
@@ -144,6 +171,7 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
             <span className="ib-st-lead">
               {line.position && !phone && <span className="ib-st-dot ib-st-at">·</span>}
               <span
+                ref={line.live ? watchShimmer : undefined}
                 className="ib-st-name"
                 dir="auto"
                 data-steps-live={line.live ? '' : undefined}
