@@ -56,7 +56,7 @@ export interface ThreadPaneProps {
   onOpenGuide: (messageId: string, at?: { path: string; line: number; side?: 'old' }) => void;
   lookSeq?: number | null;
   snoozeBack?: string | null;
-  agentContext?: { rows: readonly InboxListRow[]; machines: MachinesModel } | null;
+  agentContext?: { source?: object | null; rows: readonly InboxListRow[]; machines: MachinesModel } | null;
   agentFilter?: string | null;
   onAgentFilter?: (agentId: string | null) => void;
   seenThrough?: number | null;

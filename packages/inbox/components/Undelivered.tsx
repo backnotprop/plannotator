@@ -40,8 +40,8 @@ const several = (wait: Wait) => (wait.count ?? 1) > 1;
 /**
  * The row's badge, in place of the count: blue while it can go in now, grey when it cannot. On a three-line or phone
  * row it says the short form, "Undelivered 3m", "2h", "1d" (approval "inbox-row-byline", option A), and the row
- * (InboxList's `CountWords`, which keeps the clock) puts "Undelivered 3 min" in the tooltip and its name; on a wide
- * row (`full`) the full words.
+ * keeps "Undelivered 3 min" in the tooltip. Wide rows (`full`) show the full words. CountWords adds the wait
+ * duration to the row's accessible name alongside the queued tick.
  */
 export function UndeliveredBadge({ wait, now, full = false }: { wait: Wait; now: number; full?: boolean }) {
   return (

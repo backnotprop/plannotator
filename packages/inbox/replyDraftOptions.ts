@@ -5,6 +5,8 @@ import type { ReplyDraftFiles } from './replyDraftKeys';
 import type { ThreadMentions } from './threadMentions';
 
 export interface ReplyDraftOptions {
+  /** The field and its stamp subscribe separately, so a plain text save need not draw the host. */
+  openField?: boolean;
   /** Where drafts are kept (default: this Inbox's, over HTTP). */
   store?: ReplyDraftStore;
   /**
