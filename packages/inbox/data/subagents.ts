@@ -63,7 +63,7 @@ export function useThreadSubagents(threadId: string | null, machine: string | nu
         const { now, ...value } = readInboxThreadSubagents(await apiGet<unknown>(inboxUrl(`/threads/${encodeURIComponent(asked)}/subagents`, open ? `open=${encodeURIComponent(open)}` : undefined)));
         if (gone) return;
         ahead.current = Math.min(ahead.current, Date.now() - now);
-        keepHeld({ thread: asked, value: rows ? value : { ...value, subagents: value.subagents.map(({ doing: _doing, ...one }) => ({ ...one, steps: 0 })) } });
+        keepHeld({ thread: asked, value: rows ? value : { ...value, subagents: value.subagents.map(({ doing: _doing, checklist: _checklist, ...one }) => ({ ...one, steps: 0 })) } });
       } catch {
         // Kept as last read: the next frame, or the stream coming back, reads again.
       } finally {

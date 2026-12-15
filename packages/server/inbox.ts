@@ -368,6 +368,7 @@ import { boatSay } from "./inbox-launch-boat-say";
 import { changesNotOnOrigin, createBoatLanding, launchBoatWork } from "./inbox-launch-boat-work";
 import { createRunSteps, type RunSteps } from "./inbox-run-steps";
 import { createInboxSubagents } from "./inbox-subagents";
+import { readSubagentWork } from "./inbox-subagent-work";
 import { createStepWatches, stepWatchLaunches } from "./inbox-machine-run-steps";
 import { createInboxRex, type InboxRex, type InboxRexReach, type InboxRexStatus } from "./inbox-rex";
 import { inboxRaiseAfterFarShow } from "./inbox-rex-far";
@@ -2267,6 +2268,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // The Inbox assistant's runs read without moving anything (`launch` is made below; read only when a call comes).
     quietReaders: () => launch.ephemeralSessions("assistant"),
     subagentsOn: () => subagentsOn(),
+    subagentThread: (session, id) => subagents.threadOf(session, id),
     baseUrl: agentBaseUrl,
     resolveProject,
     projectRootOf: (path) => projectRoots.resolve(path),
@@ -6518,7 +6520,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
   });
   const stepsRoute = createInboxStepsRoute({ store, serverSession, live, stepsOn, json });
-  const subagents = createInboxSubagents({ on: subagentsOn, threadOf: (session) => store.lastThreadOf(session), isLive: (session) => live.isSessionLive(session) });
+  const subagents = createInboxSubagents({ on: subagentsOn, threadOf: (session) => store.lastThreadOf(session), isLive: (session) => live.isSessionLive(session), work: (threadId) => readSubagentWork(store, threadId) });
+  const unsubscribeSubagents = store.subscribe((line) => {
+    const threadId = line.kind === "message" || line.kind === "steps" ? line.record.thread_id : line.kind === "question" ? store.message(line.record.message_id)?.thread_id : null;
+    if (threadId) subagents.moved(threadId);
+  });
 
   // Launch: compose starts Claude Code, Pi or Codex in a project, behind `inboxLaunch.enabled`, on unless false (packages/server/inbox-launch.ts).
   // A start gets the person's login-shell env (read for that start only); a sandboxed test Inbox reads no shell and finds no CLI.
@@ -11674,6 +11680,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     scheduled.stop();
     superThreads?.stop();
     launch.stop();
+    unsubscribeSubagents();
     subagents.close();
     launchBoat.close();
     rex.close();

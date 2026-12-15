@@ -241,7 +241,7 @@ export function CoordinatorList({ selectedPlace, coordinator, lines, onOpen, onJ
           </WorkerGroup>
         ))}
         {/* Its own subagents: workers with no thread of their own (parts/Subagents.tsx). */}
-        <Subagents threadId={coordinator.thread_id} machine={coordinator.machine ?? null} place="panel" />
+        <Subagents threadId={coordinator.thread_id} machine={coordinator.machine ?? null} place="panel" onJump={onJumpToAsk} />
         {!selectedPlace && onJumpToAsk && asks.length > 0 && <CoordinatorAsks coordinator={coordinator.id} asks={asks} threads={lines.byId} links={links} onJump={onJumpToAsk} />}
       </div></div>
     </aside>

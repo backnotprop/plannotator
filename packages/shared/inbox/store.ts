@@ -245,7 +245,7 @@ import {
   type InboxCardPr,
   type InboxCardWire,
 } from "@plannotator/core/inbox-types";
-import { isInboxStepsRecord, normalizeInboxSteps, sameInboxSteps, type InboxSteps } from "@plannotator/core/inbox-types";
+import { inboxStepsAddress, isInboxStepsRecord, normalizeInboxSteps, sameInboxSteps, type InboxSteps } from "@plannotator/core/inbox-types";
 import {
   INBOX_THREAD_PULLS_MAX,
   isInboxThreadPullRecord,
@@ -10118,8 +10118,17 @@ export class InboxStore {
     return id ? (this.stepsById.get(id) ?? null) : null;
   }
 
-  /** A thread's lists that hold steps, one per agent session, the latest first. */
+  /** A thread's lists that hold steps, one per agent session, the latest first; its subagents' own are `subagentSteps`. */
   threadSteps(threadId: string): InboxSteps[] {
+    return this.stepsIn(threadId).filter((record) => !record.agent.subagent);
+  }
+
+  /** The lists a thread's subagents keep of their own (inbox-subagents.md): never their session's, nor judged as one. */
+  subagentSteps(threadId: string): InboxSteps[] {
+    return this.stepsIn(threadId).filter((record) => !!record.agent.subagent);
+  }
+
+  private stepsIn(threadId: string): InboxSteps[] {
     const root = this.messages.get(threadId)?.thread_id ?? threadId;
     const out: InboxSteps[] = [];
     for (const id of this.stepsIdsByThread.get(root) ?? []) {
@@ -10156,11 +10165,11 @@ export class InboxStore {
     return false;
   }
 
-  /** Every list that holds steps, in threads that still exist (Tidy reads them). */
+  /** Every session's list that holds steps, in threads that still exist (Tidy reads them). */
   allSteps(): InboxSteps[] {
     const out: InboxSteps[] = [];
     for (const record of this.stepsById.values()) {
-      if (record.steps.length > 0 && this.messages.get(record.thread_id)?.thread_id === record.thread_id) out.push(record);
+      if (record.steps.length > 0 && !record.agent.subagent && this.messages.get(record.thread_id)?.thread_id === record.thread_id) out.push(record);
     }
     return out;
   }
@@ -10183,7 +10192,7 @@ export class InboxStore {
     if (!message) throw new InboxError("thread_not_found", `No thread or message ${input.thread_id}.`, { field: "thread_id" });
     const root = this.messages.get(message.thread_id);
     if (!root) throw new InboxError("thread_not_found", `No thread ${message.thread_id}.`, { field: "thread_id" });
-    const session = agent.session.trim();
+    const session = inboxStepsAddress(agent)!;
     const previous = this.stepsOf(root.id, session);
     const at = this.now().toISOString();
     const checked = normalizeInboxSteps(input.steps, previous?.steps ?? [], at);
@@ -10195,7 +10204,7 @@ export class InboxStore {
       id: previous?.id ?? inboxId("stp"),
       project_id: root.project_id,
       thread_id: root.id,
-      agent: { kind: "agent", host: agent.host, session, name: agent.name },
+      agent: { kind: "agent", host: agent.host, session, name: agent.name, ...(agent.subagent ? { subagent: agent.subagent } : {}) },
       steps: checked.steps,
       updated_at: at,
     };

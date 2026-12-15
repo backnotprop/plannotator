@@ -6,8 +6,9 @@
  * of subagents in a few weeks, so none is a record, a list row or a notification: each belongs to the thread its
  * session wrote in last when it was first heard of, and only a window showing that thread reads it.
  */
+import { inboxStepsProgress } from "@plannotator/core/inbox-types";
 import { inboxStepText, type InboxRunSteps } from "@plannotator/core/inbox-run-steps";
-import { inboxSubagentUnfinished, type InboxSubagentView, type InboxSubagentViewState, type InboxThreadSubagents } from "@plannotator/core/inbox-subagents";
+import { inboxSubagentUnfinished, type InboxSubagentView, type InboxSubagentViewState, type InboxSubagentWork, type InboxThreadSubagents } from "@plannotator/core/inbox-subagents";
 import { INBOX_SUBAGENTS_MAX } from "@plannotator/shared/inbox/connection";
 import { createRunSteps } from "./inbox-run-steps";
 import { createRunStepFeeds } from "./inbox-run-steps-feed";
@@ -36,6 +37,8 @@ export interface InboxSubagentsOptions {
   /** The thread this session wrote in last; null when it wrote in none. */
   threadOf(session: string): string | null;
   isLive(session: string): boolean;
+  /** What each made of its own in a thread, by address (inbox-subagent-work.ts). Absent: nothing. */
+  work?(thread: string): ReadonlyMap<string, InboxSubagentWork>;
   now?: () => number;
   frameMs?: number;
 }
@@ -160,9 +163,10 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
     return moved;
   };
 
-  const viewOf = (session: string, one: Held, live: boolean): InboxSubagentView => {
+  const viewOf = (session: string, one: Held, live: boolean, work: InboxSubagentWork | undefined): InboxSubagentView => {
     const turn = steps.read(keyOf(session, one.id));
     const last = turn?.steps[turn.steps.length - 1];
+    const asked = work?.sent.find((sent) => sent.open)?.message_id;
     return {
       key: keyOf(session, one.id),
       session,
@@ -175,6 +179,8 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
       ...(one.ended_at !== undefined ? { ended_at: one.ended_at } : {}),
       ...(last ? { doing: { label: last.label, ...(last.detail ? { detail: last.detail } : {}) } } : {}),
       steps: turn?.count ?? 0,
+      ...(work?.checklist.length ? { checklist: inboxStepsProgress(work.checklist) } : {}),
+      ...(asked ? { asked } : {}),
     };
   };
 
@@ -196,6 +202,7 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
       const out: InboxSubagentView[] = [];
       let shown: InboxRunSteps | null = null;
       let more = 0;
+      let work: ReadonlyMap<string, InboxSubagentWork> | null = null;
       if (options.on()) {
         for (const [session, held] of sessions) {
           place(session, held.values());
@@ -203,15 +210,29 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
           const here = [...held.values()].filter((one) => one.thread === thread);
           if (here.length === 0) continue;
           const live = options.isLive(session);
+          work ??= options.work?.(thread) ?? new Map();
           for (const one of here) {
-            out.push(viewOf(session, one, live));
+            out.push(viewOf(session, one, live, work.get(keyOf(session, one.id))));
             if (open === keyOf(session, one.id)) shown = steps.read(open);
           }
         }
       }
       const rank = (one: InboxSubagentView) => (inboxSubagentUnfinished(one.state) ? 0 : 1);
       out.sort((a, b) => rank(a) - rank(b) || (rank(a) === 0 ? a.started_at - b.started_at : (b.ended_at ?? 0) - (a.ended_at ?? 0)));
-      return { subagents: out, more_finished: more, open: shown, now: now() };
+      return { subagents: out, more_finished: more, open: shown, work: (open && work?.get(open)) || null, now: now() };
+    },
+
+    /** The thread this one belongs to: where its words go when it names none. Null: not known here. */
+    threadOf(session: string, id: string): string | null {
+      const held = sessions.get(session);
+      if (held) place(session, held.values());
+      return held?.get(id)?.thread ?? options.threadOf(session);
+    },
+
+    /** A message, a question or a checklist changed in a thread: its windows read again, when it has subagents. */
+    moved(thread: string): void {
+      if (!options.on()) return;
+      for (const held of sessions.values()) for (const one of held.values()) if (one.thread === thread) return tell(thread);
     },
 
     subscribe(listener: (threadId: string) => void): () => void {

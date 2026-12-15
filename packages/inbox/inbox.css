@@ -13976,6 +13976,16 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-sub-row i { font-style: normal; font-variant-numeric: tabular-nums; opacity: .75; }
 .ib-sub-doing { grid-column: 2 / -1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-sub-steps { padding: 2px 8px 6px 24px; }
+.ib-sub-state { display: inline-flex; align-items: center; gap: 10px; }
+.ib-sub-list { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
+.pn-inbox .ib-sub-asked { display: block; margin: 0 0 4px 20px; padding: 2px 4px; border: 0; background: none; color: var(--ib-st-amber, var(--warning)); font: inherit; border-radius: 5px; cursor: pointer; }
+.pn-inbox .ib-sub-asked:hover { text-decoration: underline; text-underline-offset: 2px; }
+.ib-sub-work { padding: 2px 8px 4px 14px; }
+.pn-inbox .ib-sub-sent { display: flex; gap: 10px; width: 100%; padding: 4px 10px; border: 0; background: none; color: inherit; font: inherit; text-align: left; border-radius: 6px; cursor: pointer; }
+.pn-inbox .ib-sub-sent:hover { color: var(--foreground); background: color-mix(in oklch, var(--muted) 60%, transparent); }
+.ib-sub-sent span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-sub-sent i { flex: none; font-style: normal; opacity: .75; }
+.pn-inbox :is(.ib-sub-asked, .ib-sub-sent):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .ib-co-side .ib-sub { padding: 4px 8px 8px; }
 
 /* ─────────────── Desktop (Plannotator Desktop's window; shell/DesktopRail.tsx) ───────────────

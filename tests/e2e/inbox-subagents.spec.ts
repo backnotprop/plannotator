@@ -47,13 +47,15 @@ test('a hundred subagents stay under their session’s thread, live', async ({ b
   mkdirSync(harbor, { recursive: true });
   spawnSync('/usr/bin/git', ['init', '-q'], { cwd: harbor, env: { PATH: process.env.PATH, HOME: home } });
 
-  const send = async (args: Record<string, unknown>, subagent?: { id: string; name: string }) => {
+  const send = (args: Record<string, unknown>, subagent?: { id: string; name: string }) => tool('send_message', { project_path: harbor, agent_host: 'claude-code', ...args }, subagent);
+  const tool = async (name: string, args: Record<string, unknown>, subagent?: { id: string; name: string }) => {
     const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: harbor, agent_host: 'claude-code', ...args }, ...(subagent ? { _meta: { 'ai.plannotator/subagent': subagent } } : {}) } }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args, ...(subagent ? { _meta: { 'ai.plannotator/subagent': subagent } } : {}) } }),
     });
     expect(res.ok).toBe(true);
+    expect(await res.text()).not.toContain('"isError":true');
   };
   const bridge = (path: string, session: string, body: object) =>
     fetch(`http://127.0.0.1:${port}/api/inbox/bridge/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ session, host: 'claude-code', ...body }) }).then((res) => res.json() as Promise<Record<string, unknown>>);
@@ -95,6 +97,20 @@ test('a hundred subagents stay under their session’s thread, live', async ({ b
   await expect(block.locator('[data-subagent="a0"] .ib-rsl-list li')).toHaveCount(2);
   await block.scrollIntoViewIfNeeded();
   if (shots) await page.screenshot({ path: join(shots, '2-thread-open.png') });
+  // Its own checklist, files and question: on its row, with nothing pressed, and still one thread in the list.
+  writeFileSync(join(harbor, 'fonts.md'), '# Fonts\n\nBoth stylesheets load Inter.\n');
+  await tool('steps', { agent_session: 'ses-own', agent_host: 'claude-code', steps: [{ step: 'Find every place that loads fonts', status: 'done' }, { step: 'Drop the old stylesheet', status: 'doing' }, { step: 'Check the page again', status: 'todo' }] }, { id: 'a0', name: NAMES[0]! });
+  await send({ body: 'What loads what, in one file.', agent_session: 'ses-own', attachments: ['fonts.md'] }, { id: 'a0', name: NAMES[0]! });
+  await send({ body: ':::question\nShould the changelog name the people who reported each bug?\n\n- [ ] Yes, by name\n- [ ] No names\n\nRecommended: Yes, by name\n:::', agent_session: 'ses-own' }, { id: 'a1', name: NAMES[1]! });
+  await expect(block.locator('.ib-sub-sum')).toHaveText('4 subagents working · 96 finished · 1 waiting on you');
+  await expect(block.locator('[data-subagent="a0"] .ib-sub-list')).toHaveText('1/3');
+  await expect(block.locator('[data-subagent="a0"] [data-step-status]')).toHaveCount(3);
+  await expect(block.locator('[data-subagent="a0"] .ib-sub-sent').last()).toContainText('1 file');
+  await block.locator('[data-subagent="a1"]').scrollIntoViewIfNeeded();
+  if (shots) await page.screenshot({ path: join(shots, '5-own.png') });
+  await block.locator('[data-subagent="a1"] .ib-sub-asked').click();
+  await expect(pane.getByText('Should the changelog name the people')).toBeInViewport();
+  if (shots) await page.screenshot({ path: join(shots, '6-question.png') });
   const listed = (await (await fetch(`http://127.0.0.1:${port}/api/inbox/threads`)).json()) as { sections: { threads: unknown[] }[] };
   expect(listed.sections.flatMap((section) => section.threads)).toHaveLength(1);
   // The session came back without them: unfinished, so paused, and never finished by guess.

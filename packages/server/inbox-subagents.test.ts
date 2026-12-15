@@ -134,7 +134,19 @@ async function inbox(on: boolean) {
   const threads = (await (await fetch(`${base}/api/inbox/threads`)).json()) as { sections: { threads: { thread_id: string }[] }[] };
   const id = threads.sections.flatMap((section) => section.threads)[0]!.thread_id;
   await bridge(INBOX_BRIDGE_EVENT_PATH, { type: "subagents", agents: [agent("a1")] });
-  return { server, base, id, asked, poll };
+  /** An Inbox tool called by `sess-1`, or by its subagent `who`. */
+  const call = async (name: string, args: Record<string, unknown>, who?: string) => {
+    const result = (await client.callTool({
+      name,
+      arguments: { ...args, agent_session: "sess-1", ...(name === "steps" ? { agent_host: "claude-code" } : {}), ...(name === "send_message" ? { agent_host: "claude-code", project_path: folder } : {}) },
+      ...(who ? { _meta: { [INBOX_SUBAGENT_META_KEY]: { id: who, name: `Job ${who}` } } } : {}),
+    })) as { isError?: boolean; content: { text: string }[]; structuredContent: Record<string, any> };
+    expect(result.isError, result.content[0]?.text).toBeFalsy();
+    return { text: result.content[0]!.text, ...result.structuredContent } as Record<string, any> & { text: string };
+  };
+  const get = async (path: string) => (await (await fetch(`${base}/api/inbox/threads/${id}/${path}`)).json()) as any;
+  const rows = async () => ((await (await fetch(`${base}/api/inbox/threads`)).json()) as { sections: { threads: { thread_id: string }[] }[] }).sections.flatMap((section) => section.threads);
+  return { server, base, id, asked, poll, call, get, rows };
 }
 
 test("off: no session is asked, no name is kept, and the route is unknown", async () => {
@@ -157,4 +169,43 @@ test("on: the message says which subagent wrote it, the reply goes to its sessio
   expect(((await poll()).commands as { body: string }[]).map((command) => command.body)).toEqual(["Release it."]);
   const rows = ((await (await fetch(`${base}/api/inbox/threads`)).json()) as { sections: { threads: unknown[] }[] }).sections.flatMap((section) => section.threads);
   expect(rows.length).toBe(1);
+});
+
+test("a subagent keeps its own checklist, named by no thread; its session's is untouched, and is all the thread's list shows", async () => {
+  const { id, call, get } = await inbox(true);
+  await call("steps", { thread_id: id, steps: [{ step: "Ship the fix", status: "doing" }] });
+  expect((await call("steps", { steps: [{ step: "Read the lock", status: "done" }, { step: "Release it", status: "doing" }] }, "a1")).thread_id).toBe(id);
+  expect((await get("steps")).steps.map((list: any) => list.steps.map((step: any) => step.step))).toEqual([["Ship the fix"]]);
+  const view = await get("subagents?open=sess-1.a1");
+  expect(view.subagents[0].checklist).toMatchObject({ done: 1, total: 2, doing: "Release it" });
+  expect(view.work.checklist.map((step: any) => step.step)).toEqual(["Read the lock", "Release it"]);
+  // Each reads its own as its own.
+  expect((await call("read_thread", { thread_id: id }, "a1")).text).toContain("Your steps (1 of 2 done; doing: Release it");
+  expect((await call("read_thread", { thread_id: id })).text).toContain("Your steps (0 of 1 done; doing: Ship the fix");
+});
+
+test("a subagent's question waits on its row until answered; its words never start a thread of their own", async () => {
+  const { server, base, id, call, get, rows } = await inbox(true);
+  const asked = await call("send_message", { body: ":::question\nRelease it on exit?\n\n- [ ] Yes\n- [ ] No\n:::", thread: "The lock", subject: "The lock" }, "a1");
+  expect([asked.thread_id, (await rows()).length]).toEqual([id, 1]);
+  expect(asked.text).toContain("goes to the agent that started you");
+  expect((await get("subagents")).subagents[0].asked).toBe(asked.message_id);
+  expect((await get("subagents?open=sess-1.a1")).work.sent.map((one: any) => one.open ?? 0)).toEqual([0, 1]);
+  const { thread } = (await (await fetch(`${base}/api/inbox/threads/${id}`)).json()) as any;
+  const question = thread.messages.find((m: any) => m.id === asked.message_id).questions[0];
+  const reply = await fetch(`${base}/api/inbox/messages/${asked.message_id}/reply`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: base },
+    body: JSON.stringify({ serverSession: server.serverSession, words: "", questions: [{ key: question.key, revision: question.revision, answer: { v: 1, key: question.key, kind: "single", prompt: question.prompt, selected: ["Yes"] } }], idempotency_key: "q1" }),
+  });
+  expect(reply.status, await reply.clone().text()).toBeLessThan(300);
+  expect((await get("subagents")).subagents[0].asked).toBeUndefined();
+});
+
+test("a subagent reading the thread takes nothing from its session: the person's reply still reaches it", async () => {
+  const { server, base, id, call, poll } = await inbox(true);
+  const { thread } = (await (await fetch(`${base}/api/inbox/threads/${id}`)).json()) as any;
+  await fetch(`${base}/api/inbox/messages/${thread.messages[0].id}/reply`, { method: "POST", headers: { "Content-Type": "application/json", Origin: base }, body: JSON.stringify({ serverSession: server.serverSession, words: "Release it.", idempotency_key: "r2" }) });
+  expect((await call("read_thread", { thread_id: id }, "a1")).text).toContain("Release it.");
+  expect(((await poll()).commands as { body: string }[]).map((command) => command.body)).toEqual(["Release it."]);
 });

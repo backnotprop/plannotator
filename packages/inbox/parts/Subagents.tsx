@@ -1,6 +1,8 @@
 import { useState } from 'react';
-import { inboxSubagentUnfinished, type InboxSubagentView } from '@plannotator/core/inbox-subagents';
+import { inboxSubagentUnfinished, type InboxSubagentView, type InboxSubagentWork } from '@plannotator/core/inbox-subagents';
+import { StepsPie } from '@plannotator/ui/components/inbox-thread/StepsMarks';
 import { useThreadSubagents } from '../data/subagents';
+import { StepsList } from '../steps/StepsList';
 import { StepList, stepTime, useSecondClock } from './RunSteps';
 
 /** How many finished ones show before "Show all". */
@@ -17,13 +19,31 @@ const STATE_WORDS: Record<InboxSubagentView['state'], string> = {
 
 const plural = (n: number) => `${n} ${n === 1 ? 'subagent' : 'subagents'}`;
 
-/** "3 subagents working · 1 paused · 12 finished": only the parts there are. */
+/** "3 subagents working · 1 paused · 12 finished · 1 waiting on you": only the parts there are. */
 export function subagentsSummary(all: readonly InboxSubagentView[], moreFinished = 0): string {
   const working = all.filter((one) => one.state === 'working' || one.state === 'waiting').length;
   const paused = all.filter((one) => one.state === 'paused').length;
   const ended = all.length - working - paused + moreFinished;
   const parts = [[working, 'working'], [paused, 'paused'], [ended, 'finished']].filter(([n]) => n as number > 0) as [number, string][];
-  return parts.map(([n, word], i) => (i === 0 ? `${plural(n)} ${word}` : `${n} ${word}`)).join(' · ');
+  const asking = all.filter((one) => one.asked).length;
+  return [...parts.map(([n, word], i) => (i === 0 ? `${plural(n)} ${word}` : `${n} ${word}`)), ...(asking ? [`${asking} waiting on you`] : [])].join(' · ');
+}
+
+const filesWords = (n: number) => `${n} ${n === 1 ? 'file' : 'files'}`;
+
+/** What an open row's subagent made of its own: its checklist, then each message it wrote, a press from its place in the thread. */
+function Work({ work, onJump }: { work: InboxSubagentWork; onJump: (messageId: string) => void }) {
+  return (
+    <div className="ib-sub-work">
+      {work.checklist.length > 0 && <StepsList list={{ steps: work.checklist }} />}
+      {work.sent.map((sent) => (
+        <button key={sent.message_id} type="button" className="ib-sub-sent" onClick={() => onJump(sent.message_id)}>
+          <span dir="auto">{sent.words || (sent.open ? 'A question' : 'A message')}</span>
+          {sent.files ? <i>{filesWords(sent.files)}</i> : null}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 /** The ones a subagent started come right after it, one step in. */
@@ -52,7 +72,7 @@ export function nestedSubagents(all: readonly InboxSubagentView[]): { one: Inbox
  * A Claude Code session's subagents, under its thread and in a coordinator's Threads panel (docs/agent-guides/inbox-subagents.md):
  * one line that says how many, opening to a row for each, and a row opening to its steps. Draws nothing when there are none.
  */
-export function Subagents({ threadId, machine = null, place }: { threadId: string | null; machine?: string | null; place: 'thread' | 'panel' }) {
+export function Subagents({ threadId, machine = null, place, onJump = () => {} }: { threadId: string | null; machine?: string | null; place: 'thread' | 'panel'; /** To a message in the thread. */ onJump?: (messageId: string) => void }) {
   const [shown, setShown] = useState(place === 'panel');
   const [open, setOpen] = useState<string | null>(null);
   const [everyEnded, setEveryEnded] = useState(false);
@@ -63,7 +83,7 @@ export function Subagents({ threadId, machine = null, place }: { threadId: strin
   const now = Date.now() - held.ahead;
   const rows = nestedSubagents(all);
   let ended = 0;
-  const visible = rows.filter(({ one }) => inboxSubagentUnfinished(one.state) || everyEnded || one.key === open || ++ended <= ENDED_SHOWN);
+  const visible = rows.filter(({ one }) => inboxSubagentUnfinished(one.state) || everyEnded || one.key === open || one.asked || ++ended <= ENDED_SHOWN);
   return (
     <section className="ib-sub" data-subagents={place} aria-label="Subagents">
       <button type="button" className="ib-sub-sum" aria-expanded={shown} onClick={() => setShown(!shown)}>
@@ -81,13 +101,23 @@ export function Subagents({ threadId, machine = null, place }: { threadId: strin
                 <button type="button" className="ib-sub-row" aria-expanded={isOpen} style={depth ? { paddingLeft: 8 + Math.min(depth, 4) * 14 } : undefined} onClick={() => setOpen(isOpen ? null : one.key)}>
                   <span className="ib-sub-dot" aria-hidden="true" />
                   <span className="ib-sub-name">{one.name}</span>
-                  <span className="ib-sub-state">{STATE_WORDS[one.state]}</span>
+                  <span className="ib-sub-state">
+                    {one.checklist && (
+                      <span className="ib-sub-list" aria-label={`${one.checklist.done} of ${one.checklist.total} done`}>
+                        <StepsPie done={one.checklist.done} total={one.checklist.total} size={11} />
+                        <span aria-hidden="true">{one.checklist.done}/{one.checklist.total}</span>
+                      </span>
+                    )}
+                    {STATE_WORDS[one.state]}
+                  </span>
                   {/* Paused, no clock runs: nothing does. */}
                   <i>{one.state === 'paused' ? '' : stepTime((one.ended_at ?? now) - one.started_at)}</i>
                   {one.doing && inboxSubagentUnfinished(one.state) && (
                     <span className="ib-sub-doing">{one.doing.detail ? `${one.doing.label} · ${one.doing.detail}` : one.doing.label}</span>
                   )}
                 </button>
+                {one.asked && <button type="button" className="ib-sub-asked" onClick={() => onJump(one.asked!)}>Waiting on you ›</button>}
+                {isOpen && held.work && <Work work={held.work} onJump={onJump} />}
                 {steps && steps.steps.length > 0 && (
                   <div className="ib-sub-steps"><StepList steps={cut === null ? steps : { ...steps, ended_at: cut }} now={cut ?? now} id={`ib-sub-${one.key}`} /></div>
                 )}
