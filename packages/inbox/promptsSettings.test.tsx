@@ -52,12 +52,15 @@ function model(over: Partial<InboxPromptsSettings['reminder']> = {}): InboxPromp
   };
 }
 
-/** A fetch that applies `{ prompts: { inbox } }` to the model like the server, and records what was sent. */
-function server(start: InboxPromptsSettings) {
-  const state = structuredClone(start);
+/**
+ * A fetch that applies `{ prompts: { inbox } }` to the model like the server, and records what was sent; a read
+ * (`GET /settings`) answers `state`, which a test may change as an agent or another window would.
+ */
+function server(start: InboxPromptsSettings, state = structuredClone(start)) {
   const sent: unknown[] = [];
   globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
-    const body = JSON.parse(String(init?.body));
+    if (!init?.body) return new Response(JSON.stringify({ prompts: structuredClone(state) }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    const body = JSON.parse(String(init.body));
     sent.push(body.prompts);
     const inbox = body.prompts.inbox ?? {};
     const clean = (value: string | null) => (value === null || value.trim() === '' ? null : value);
@@ -450,6 +453,59 @@ test.skipIf(!hasDom)('an agent the rules do not reach is named under the box the
   // Everyone reached, or an older Inbox that does not say: no line.
   expect(mount(withRules({ shared: 'Keep messages short.', unsent: [] }), false).querySelector('[data-rules-unsent]')).toBeNull();
   expect(mount(withRules({ shared: 'Keep messages short.' }), false).querySelector('[data-rules-unsent]')).toBeNull();
+});
+
+/** `event: rules` reaching the window (an agent's add_rule, another tab, a linked computer), and the read it starts. */
+async function rulesChangedElsewhere() {
+  const { rulesEvents } = await import('./coordinator/coordinatorEvents');
+  await act(async () => {
+    rulesEvents.emit();
+    for (let tick = 0; tick < 5; tick++) await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+test.skipIf(!hasDom)('the open list follows rules added and removed elsewhere: rows that stay are the same rows, and focus stays on its button', async () => {
+  const start = withRules({ shared: 'Keep messages short.\nMerge when green.' });
+  const state = structuredClone(start);
+  server(start, state);
+  const el = mount(start, false);
+  const rows = () => [...el.querySelectorAll('[data-rules-text="shared"] [data-rule]')];
+  const merge = rows()[1]!;
+  const mergeRemove = q<HTMLButtonElement>(merge, '[data-rule-remove]')!;
+  act(() => mergeRemove.focus());
+
+  state.rules!.shared = 'Merge when green.\nAsk before deploys.';
+  await rulesChangedElsewhere();
+  expect(rows().map((row) => row.textContent)).toEqual(['Merge when green.', 'Ask before deploys.']);
+  expect(rows()[0]).toBe(merge);
+  expectFocusOn(mergeRemove, "the remaining rule's remove button");
+
+  state.rules!.shared = null;
+  state.rules!.runtimes.pi = 'Pi only.';
+  await rulesChangedElsewhere();
+  expect(q(el, '[data-rules-text="shared"]')).toBeNull();
+  expect(rows()).toHaveLength(0);
+  expect(q(el, '[data-rules-text="pi"]')?.textContent).toBe('Pi only.');
+});
+
+test.skipIf(!hasDom)('the open editor keeps what the person typed when the rules change elsewhere; Save keeps a rule added meanwhile and does not bring back one removed', async () => {
+  const start = withRules({ shared: 'Keep messages short.\nMerge when green.' });
+  const state = structuredClone(start);
+  const sent = server(start, state);
+  const el = mount(start, false);
+  await click(q(el, '[data-rules-edit="shared"]'));
+  const box = q<HTMLTextAreaElement>(document.body, '[data-rules-field]')!;
+  type(box, 'Keep messages short.\nMerge when green.\nNo emoji.');
+
+  state.rules!.shared = 'Keep messages short.\nAsk before deploys.';
+  await rulesChangedElsewhere();
+  expect(q(document.body, '[data-dialog="rules-editor"]')).not.toBeNull();
+  expect(box.value).toBe('Keep messages short.\nMerge when green.\nNo emoji.');
+  expectFocusOn(box, 'the rules field');
+
+  await click(q(document.body, '[data-rules-save]'));
+  expect(sent.at(-1)).toEqual({ inbox: { rules: 'Keep messages short.\nNo emoji.\nAsk before deploys.' } });
+  expect([...el.querySelectorAll('[data-rules-text="shared"] [data-rule]')].map((row) => row.textContent)).toEqual(['Keep messages short.', 'No emoji.', 'Ask before deploys.']);
 });
 
 const mcp = (over: Partial<NonNullable<NonNullable<InboxPromptsSettings['rules']>['mcp']>> = {}) => ({ reminder_dropped: [], ...over });
