@@ -8,6 +8,8 @@ import { listBody } from './settle';
  * FIRST_ROWS_WAIT_MS, so a slow or failed settings read never keeps rows off the screen.
  */
 export const FIRST_ROWS_WAIT_MS = 300;
+/** How long rows drawn ahead of the settings are held still at most (a queue read that never answers). */
+const HOLD_STILL_MS = 5000;
 
 let ready: () => void = () => {};
 let rowsMay: Promise<void> | null = null;
@@ -38,10 +40,11 @@ export function useFirstRows(settled: boolean, list: RefObject<HTMLElement | nul
   useEffect(() => {
     if (settled) ready();
   }, [settled]);
-  const anchor = useRef<{ id: string; at: number } | null>(null);
+  const anchor = useRef<{ id: string; at: number; since: number } | null>(null);
   const done = useRef(false);
   useLayoutEffect(() => {
     if (done.current) return;
+    if (anchor.current && performance.now() - anchor.current.since > HOLD_STILL_MS) return void (done.current = true);
     if (settled) done.current = true;
     const scroller = listBody(list.current);
     if (!scroller) return;
@@ -51,11 +54,11 @@ export function useFirstRows(settled: boolean, list: RefObject<HTMLElement | nul
     if (!row) return;
     if (!was) {
       // Rows on screen before the settings: from here they hold still.
-      if (!settled) anchor.current = { id: row.getAttribute('data-thread-id')!, at: at(row) };
+      if (!settled) anchor.current = { id: row.getAttribute('data-thread-id')!, at: at(row), since: performance.now() };
       return;
     }
     const moved = at(row) - was.at;
     if (moved !== 0) scroller.scrollTop += moved;
-    anchor.current = { id: was.id, at: at(row) };
+    anchor.current = { ...was, at: at(row) };
   });
 }
