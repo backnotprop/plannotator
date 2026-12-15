@@ -1401,14 +1401,15 @@ for (const refused of [true, false]) {
 test.skipIf(!hasDom)('Reply pressed while a Send is out shows the box, empty and locked; it stays for the next words once that Send went', async () => {
   const release = holdReplies();
   const el = await open();
-  const clickAt = (button: Element | null, clientX: number) => act(() => void button!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX, clientY: 20 })));
+  const clickAt = (button: Element | null, clientX: number, detail = 1) => act(() => void button!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail, clientX, clientY: 20 })));
   const reply = () => el.querySelector('[data-reply-button]');
   clickAt(el.querySelector('.ib-rbox [data-reply-send]'), 300);
   expect([boxShown(el), sendingNow(el)]).toEqual([false, true]);
-  // The second click of a double click on Send lands on what is there now: it does nothing. One elsewhere, as soon, counts.
-  clickAt(reply(), 302);
+  // The second click of a double click on Send lands on what is there now: it does nothing. A press on Reply of its own,
+  // as soon and in that very place (a coordinator's chat), counts.
+  clickAt(reply(), 302, 2);
   expect(boxShown(el)).toBe(false);
-  clickAt(reply(), 40);
+  clickAt(reply(), 302);
   expect(boxShown(el)).toBe(true);
   const field = () => el.querySelector<HTMLTextAreaElement>('.ib-rbox:not([hidden]) textarea')!;
   expect([field().value, field().readOnly]).toEqual(['', true]);
@@ -1416,4 +1417,31 @@ test.skipIf(!hasDom)('Reply pressed while a Send is out shows the box, empty and
   await until(() => !sendingNow(el), LIMIT * 6);
   await settle(3);
   expect([field().value, field().readOnly, stored.size]).toEqual(['', false, 1]);
+});
+
+test.skipIf(!hasDom)('Reply pressed as the Send ends (the message has landed, the thread is being read): the box shows at once, and takes words', async () => {
+  let read!: () => void;
+  const reading = new Promise<void>((done) => (read = done));
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  act(() => {
+    root = createRoot(host!);
+    root.render(
+      <div className="pn-inbox">
+        <ThreadPane thread={threadNow(false, 1)} sent={null} onQuestions={() => {}} onChanged={() => reading} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} phone />
+      </div>,
+    );
+  });
+  await settle();
+  const el = host;
+  await pressSend(el);
+  await until(() => stored.size === 1, LIMIT * 6);
+  await settle(3);
+  expect([boxShown(el), sendingNow(el)]).toEqual([false, true]);
+  act(() => el.querySelector<HTMLButtonElement>('[data-reply-button]')!.click());
+  expect(boxShown(el)).toBe(true);
+  read();
+  await until(() => !sendingNow(el), LIMIT * 6);
+  await settle(3);
+  expect([boxShown(el), el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')?.readOnly]).toEqual([true, false]);
 });
