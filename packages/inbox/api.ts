@@ -1936,13 +1936,13 @@ export const inboxApi = {
   /** The connect line showed: the report it said (`at`, null for none) and the notes written by themselves it listed; only those are marked said. */
   agentsSeen: (reportAt: string | null, notes: readonly InboxNoteAutoAdd[]) =>
     post<InboxAgentsModel>(inboxUrl('/agents/seen'), { report_at: reportAt, notes: notes.map(({ agent, path }) => ({ agent, path })) }),
-  /** Ask AI (packages/server/inbox-ask.ts): the chat list, one thread's chat, a question, and what the window saw. */
-  askChats: () => get<{ chats: InboxAskChat[] }>(inboxUrl('/ask')),
-  askRead: (threadId: string) => get<InboxAskModel>(inboxUrl(`/threads/${threadId}/ask`)),
+  /** Ask AI (packages/server/inbox-ask.ts), on the thread's machine: the chat list, one thread's chat, a question, what the window saw. */
+  askChats: (machine?: string | null) => get<{ chats: InboxAskChat[] }>(inboxUrl('/ask', undefined, machine)),
+  askRead: (threadId: string) => get<InboxAskModel>(threadUrl(threadId, '/ask')),
   askSend: (threadId: string, turnId: string, question: string, source?: string) =>
-    post<InboxAskPosted>(inboxUrl(`/threads/${threadId}/ask`), { turn_id: turnId, question, ...(source ? { source } : {}) }),
-  askSeen: (threadId: string, seenAt: string) => post<unknown>(inboxUrl(`/threads/${threadId}/ask/seen`), { seen_at: seenAt }),
-  askStop: (threadId: string, turnId: string) => post<{ stopped: boolean }>(inboxUrl(`/threads/${threadId}/ask/stop`), { turn_id: turnId }),
+    post<InboxAskPosted>(threadUrl(threadId, '/ask'), { turn_id: turnId, question, ...(source ? { source } : {}) }),
+  askSeen: (threadId: string, seenAt: string) => post<unknown>(threadUrl(threadId, '/ask/seen'), { seen_at: seenAt }),
+  askStop: (threadId: string, turnId: string) => post<{ stopped: boolean }>(threadUrl(threadId, '/ask/stop'), { turn_id: turnId }),
   deleteProject: (projectId: string) => post<{ store: InboxStorageModel }>(inboxUrl(`/projects/${encodeURIComponent(projectId)}/delete`), {}),
 };
 

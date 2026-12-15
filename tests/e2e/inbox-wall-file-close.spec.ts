@@ -120,13 +120,25 @@ const wallOf = (page: Page) => page.locator('[data-artifacts-wall]');
 const tilesOf = (page: Page) => wallOf(page).locator('[data-wall-artifact]');
 const wallTop = (page: Page) => wallOf(page).evaluate((el) => el.scrollTop);
 
+// The fixture is one day's list. Only the rows near the viewport are mounted.
+const atIndex = (page: Page, index: number) => wallOf(page).locator(`[data-wall-artifact][aria-posinset="${index + 1}"]`);
+const listSize = async (page: Page) => Number(await tilesOf(page).first().getAttribute('aria-setsize'));
+
+async function seek(page: Page, tile: Locator, direction = 1) {
+  await expect.poll(async () => {
+    if (await tile.count()) return true;
+    await wallOf(page).evaluate((el, by) => el.scrollBy(0, by * el.clientHeight * 0.75), direction);
+    return false;
+  }, { intervals: [50, 100], timeout: 10_000 }).toBe(true);
+}
+
 async function openWall(page: Page, hash: string, count: number, settled = false): Promise<void> {
   let reads = 0;
   page.on('response', (r) => {
     if (r.url().includes('/api/inbox/artifacts?')) reads += 1;
   });
   await page.goto(`${world.url}${hash}`);
-  await expect(tilesOf(page)).toHaveCount(count, { timeout: 20_000 });
+  await expect(tilesOf(page).first()).toHaveAttribute('aria-setsize', String(count), { timeout: 20_000 });
   if (settled) await expect.poll(() => reads).toBeGreaterThanOrEqual(2);
 }
 
@@ -141,12 +153,13 @@ async function loadAll(page: Page, count: number): Promise<void> {
   await expect
     .poll(async () => {
       await wallOf(page).evaluate((el) => el.scrollTo(0, el.scrollHeight));
-      return tilesOf(page).count();
+      return listSize(page);
     })
     .toBe(count);
 }
 
 async function scrollTo(page: Page, tile: Locator): Promise<number> {
+  await seek(page, tile, -1);
   await tile.evaluate((el) => el.scrollIntoView({ block: 'center' }));
   return wallTop(page);
 }
@@ -171,7 +184,7 @@ test('a file opened from the Wall closes back to the Wall where it was, by Ã—, â
       await openWall(page, '#artifacts', 60, true);
       await showDocuments(page);
       await loadAll(page, DOCUMENTS);
-      const tile = tilesOf(page).nth(DOCUMENTS - 6);
+      const tile = atIndex(page, DOCUMENTS - 6);
       const top = await scrollTo(page, tile);
       expect(top).toBeGreaterThan(1000);
       const name = (await tile.locator('[data-wall-name]').getAttribute('data-wall-name'))!;
@@ -214,7 +227,8 @@ test('Pinned: a close comes back to Pinned; a tile unpinned in the viewer meanwh
   const page = await context.newPage();
   await openWall(page, '#artifacts', 60);
   for (let i = 0; i < 40; i++) {
-    const cell = tilesOf(page).nth(i);
+    const cell = atIndex(page, i);
+    await seek(page, cell);
     await cell.hover();
     await cell.locator('[data-artifact-pin]').click();
     await expect(cell.locator('[data-artifact-pin]')).toHaveAttribute('aria-pressed', 'true');
@@ -223,7 +237,8 @@ test('Pinned: a close comes back to Pinned; a tile unpinned in the viewer meanwh
 
   const pinned = await context.newPage();
   await openWall(pinned, '#artifacts=pinned', 40);
-  const tile = tilesOf(pinned).nth(30);
+  const tile = atIndex(pinned, 30);
+  await seek(pinned, tile);
   const top = await scrollTo(pinned, tile);
   expect(top).toBeGreaterThan(300);
   await tile.locator('.ib-wall-tile').click();
@@ -242,7 +257,7 @@ test('Pinned: a close comes back to Pinned; a tile unpinned in the viewer meanwh
   await expect(pane).toHaveCount(0);
   await expect(wallOf(pinned)).toBeVisible();
   expect(new URL(pinned.url()).hash).toBe('#artifacts=pinned');
-  await expect(tilesOf(pinned)).toHaveCount(39);
+  await expect(tilesOf(pinned).first()).toHaveAttribute('aria-setsize', '39');
   await expect(wallOf(pinned).getByRole('heading', { name: 'Artifacts', level: 1 })).toBeFocused();
   await expect.poll(() => wallTop(pinned), { message: 'the place is kept with the tile gone' }).toBeGreaterThan(300);
   await context.close();
@@ -460,7 +475,7 @@ test('in a short window with motion on, the Wall comes back at the exact scroll 
       el.scrollTo(0, el.scrollHeight - el.clientHeight - 20);
       return el.scrollTop;
     });
-    const tile = tilesOf(page).nth(DOCUMENTS - 2);
+    const tile = atIndex(page, DOCUMENTS - 2);
     const name = (await tile.locator('[data-wall-name]').getAttribute('data-wall-name'))!;
     await tile.locator('.ib-wall-tile').click();
     const pane = page.locator('[data-attachment-pane]');

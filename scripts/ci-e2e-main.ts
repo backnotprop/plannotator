@@ -159,7 +159,7 @@ type ReportTest = { status?: string };
 type ReportSpec = { file?: string; tests?: ReportTest[] };
 type ReportSuite = { file?: string; specs?: ReportSpec[]; suites?: ReportSuite[] };
 
-/** The spec files of a Playwright JSON report with a failed test, relative to `root`. */
+/** The spec files of a Playwright JSON report with a test that failed (every try), relative to `root`. */
 export function failedSpecs(report: Report, root = repoRoot): string[] {
   const real = (path: string) => (existsSync(path) ? realpathSync(path) : path);
   root = real(root);
@@ -170,7 +170,8 @@ export function failedSpecs(report: Report, root = repoRoot): string[] {
     for (const spec of suite.specs ?? []) {
       const f = spec.file ?? here;
       if (!f) continue;
-      if ((spec.tests ?? []).some((t) => t.status === 'unexpected' || t.status === 'flaky')) failed.add(relative(root, resolve(rootDir, f)).replaceAll('\\', '/'));
+      // A test that failed and passed on its retry (`flaky`) is no break: the hunt's probes run once, so it could blame a merge for it.
+      if ((spec.tests ?? []).some((t) => t.status === 'unexpected')) failed.add(relative(root, resolve(rootDir, f)).replaceAll('\\', '/'));
     }
     for (const child of suite.suites ?? []) walk(child, here);
   };
@@ -410,6 +411,15 @@ function failed(shard: string, reportPath: string, outPath: string): void {
   console.log(`e2e: shard ${shard} failed ${out.specs.length} spec files${out.note ? ` (${out.note})` : ''}.`);
 }
 
+/**
+ * A probe's command: the specs in the shards' image, with no retry. The full run retries a failed test once
+ * (scripts/ci-e2e-shard.ts CI_RETRIES); a probe must see the raw result, or a flaky pass would move the bisection to the
+ * wrong merge. `--retries=0` is given, not left to the config, so a probe of any commit runs once.
+ */
+export function probeArgs(helper: string, dir: string, specs: string[]): string[] {
+  return ['bash', helper, dir, 'bunx', 'playwright', 'test', '-c', E2E_CONFIG, '--reporter=list,json', '--retries=0', ...specs.map(fileFilter)];
+}
+
 /** Reruns specs on a commit in a worktree of its own: built as the build job builds it, run in the shards' image. */
 function realProbe(dir: string): (sha: string, specs: string[]) => ProbeResult {
   const helper = join(repoRoot, 'scripts/ci-e2e-in-image.sh');
@@ -431,7 +441,7 @@ function realProbe(dir: string): (sha: string, specs: string[]) => ProbeResult {
       ];
       for (const cmd of build) if (!step(cmd)) return { error: `${cmd.slice(0, 3).join(' ')} failed` };
       const out = join(dir, '.local/e2e-blame', `report-${count}-${sha.slice(0, 9)}.json`);
-      step(['bash', helper, dir, 'bunx', 'playwright', 'test', '-c', E2E_CONFIG, '--reporter=list,json', ...present.map(fileFilter)], { PLAYWRIGHT_JSON_OUTPUT_NAME: out });
+      step(probeArgs(helper, dir, present), { PLAYWRIGHT_JSON_OUTPUT_NAME: out });
       if (!existsSync(out)) return { error: 'Playwright wrote no report' };
       const rep = JSON.parse(readFileSync(out, 'utf8')) as Report;
       // A spec that does not load (or a global setup that fails) is a break too.

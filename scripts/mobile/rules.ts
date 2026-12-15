@@ -35,8 +35,9 @@ export function doorRules(): string[] {
   }
   for (const e of entries) {
     if (e.method === 'GET' && (e.kind !== 'read' || e.key !== null)) bad.push(`door.json: ${e.name} is a GET, so its kind is read and it has no key`);
+    else if (e.kind === 'live' && (e.key !== null || e.grant !== 'machine')) bad.push(`door.json: ${e.name} is live: a linked computer's only, with no key`);
     else if (e.kind === 'bytes' && (e.key !== 'query' || e.relay)) bad.push(`door.json: ${e.name} takes a file: its key rides the query and the relay never carries it`);
-    else if (e.method === 'POST' && e.kind !== 'bytes' && e.auth === 'token' && e.name !== 'POST revoke' && e.key !== 'body') bad.push(`door.json: ${e.name} is a write with no key in its body`);
+    else if (e.method === 'POST' && e.kind !== 'bytes' && e.kind !== 'live' && e.auth === 'token' && e.name !== 'POST revoke' && e.key !== 'body') bad.push(`door.json: ${e.name} is a write with no key in its body`);
   }
   if (entries.find((e) => e.name === 'GET events')?.relay !== false) bad.push('door.json: GET events, the stream, is carried by the relay');
   if (entries.find((e) => e.name === 'POST pair')?.auth !== 'none') bad.push('door.json: POST pair asks for a token');

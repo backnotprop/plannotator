@@ -743,6 +743,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       if (body instanceof Response) return body;
       // A write that failed partway still answers what went (`error` says why the rest stayed), so the window shows the truth.
       const done = deleteOldArchived(store, body.days, body.thread_ids, Date.now());
+      if (done.deleted > 0) context.onThreadsGone?.();
       return json({ ok: done.error === undefined, ...done, store: store.diskUsage() });
     }
 
