@@ -66,7 +66,7 @@ The person sets these on your setup page; you read them, you do not change them.
 
 Log each request the person makes in this chat. They can select it under Threads to jump to their original message. Give each request a short key of your own, even when one message contains several requests.
 
-- \`ask <key> --from <message> --name "<request>" --state <open|in-progress|complete>\` adds a request. Use the ID of the person's message in this chat.
+- \`ask <key> --from <message> --name "<request>" --state <open|in-progress|complete>\` adds a request. Use the ID of the person's message in this chat. Keep the name short enough to fit on one line, about 40 characters, such as "Test a clean Mac install".
 - \`ask <key> --state <open|in-progress|complete>\` updates it. Open means waiting, in-progress means work is underway, and complete means the request is fulfilled.
 - \`asks\` lists the keys, states, message IDs and requests. Check it after a restart and reuse the same key for updates.
 

@@ -102,8 +102,24 @@ test.skipIf(!hasDom)('Asks follows worker groups and keeps completed links and s
   await rerender(show(asks));
   const panel = document.querySelector('[aria-label="Asks"]')!;
   expect(panel.previousElementSibling?.hasAttribute('data-co-group-of')).toBe(true);
-  const rows = () => [...panel.querySelectorAll<HTMLButtonElement>('button')];
+  const rows = () => [...panel.querySelectorAll<HTMLButtonElement>('button[data-co-ask]')];
   expect(rows().map((r) => r.dataset.coAsk)).toEqual(['test', 'hold', 'verify']);
+  // Each reads as a worker row (the person, 2026-12-14): its name on one line, the full name on hover, and no state word
+  // on screen (the icon says it; a screen reader still hears it).
+  expect(rows().map((r) => r.querySelector('.ib-co-ask-name')!.textContent)).toEqual(['Test', 'Hold', 'Verify']);
+  expect(rows().map((r) => r.title)).toEqual(['Test', 'Hold', 'Verify']);
+  expect(rows().map((r) => [...r.children].filter((c) => !c.classList.contains('ib-sr')).map((c) => c.textContent).join(''))).toEqual(['Test', 'Hold', 'Verify']);
+  expect(rows().map((r) => r.querySelector('.ib-sr')!.textContent)).toEqual([', In progress', ', Open', ', Complete']);
+  expect(panel.querySelector('.ib-co-ask-status, [data-co-ask] .ib-ic')).toBeNull();
+  // Its heading is Working's: a fold button with no chevron before it, open at first, folding on a press.
+  const fold = panel.querySelector<HTMLButtonElement>('.ib-co-gh > .ib-co-fold')!;
+  expect(fold.textContent).toBe('Asks 3');
+  expect(fold.firstChild!.nodeType).toBe(Node.TEXT_NODE);
+  expect(fold.getAttribute('aria-expanded')).toBe('true');
+  await act(async () => fold.click());
+  expect(rows()).toHaveLength(0);
+  await act(async () => fold.click());
+  expect(rows()).toHaveLength(3);
   for (const row of rows()) await act(async () => row.click());
   expect(jumped).toEqual(['msg_first', 'msg_last', 'msg_first']);
   await rerender(show(asks.map((a) => a.key === 'test' ? { ...a, state: 'complete' } : a)));

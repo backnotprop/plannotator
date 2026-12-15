@@ -50,21 +50,25 @@
 @media (hover: none) { .ib-co-fold[aria-expanded="true"] .ib-co-fold-ic { opacity: 1; } }
 @media (prefers-reduced-motion: no-preference) { .ib-co-fold-ic { transition: opacity 120ms ease-out; } }
 
-.ib-co-asks { margin-top: 18px; border-top: 1px solid var(--ib-hair); }
-.ib-co-asks h3 { display: flex; align-items: center; gap: 7px; margin: 0; padding: 14px 8px 8px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 550; }
-.ib-co-asks button {
-  display: flex; gap: 9px; align-items: center; text-align: left; width: 100%; min-height: 35px; padding: 5px 8px;
-  font: inherit; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 450; border: 0; border-radius: 6px;
-  color: var(--foreground); background: none; cursor: pointer; overflow-wrap: anywhere;
+/* Asks read as the worker rows above (the person, 2026-12-14): the heading as Working's (a fold button, as Done's), each
+   row one line at a worker row's height, indent and size, cut with an ellipsis, its icon saying its state. */
+.ib-co-asks { margin-top: 10px; border-top: 1px solid var(--ib-hair); padding-top: 3px; }
+.ib-co-asks .ib-co-gh { padding: 0; }
+.ib-co-asks .ib-co-fold { display: block; min-height: 0; padding: 8px 8px 4px; color: inherit; text-align: start; }
+.ib-co-asks .ib-co-fold:hover { background: none; }
+.ib-co-ask {
+  display: flex; gap: 8px; align-items: center; width: 100%; min-height: 32px; padding: 0 8px 0 30px; text-align: left;
+  font: inherit; border: 0; border-radius: 6px; color: var(--foreground); background: none; cursor: pointer;
 }
-.ib-co-asks button:is(:hover, :focus-visible, [data-selected]) { background: var(--ib-sel); }
-.ib-co-asks button > svg { flex: none; color: var(--muted-foreground); }
-.ib-co-asks [data-state="in-progress"] > .pn-space-icon { color: var(--primary); }
-.ib-co-asks [data-state="complete"] > .pn-space-icon { color: var(--success, #25ac7d); }
-.ib-co-ask-status { margin-left: auto; font-weight: 400; white-space: nowrap; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
+.ib-co-ask:is(:hover, :focus-visible, [data-selected]) { background: var(--co-step, var(--ib-sel)); }
+.ib-co-ask:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.ib-co-ask > .pn-space-icon { flex: none; width: 16px; height: 16px; color: var(--muted-foreground); }
+.ib-co-ask[data-state="in-progress"] > .pn-space-icon { color: var(--primary); }
+.ib-co-ask[data-state="complete"] > .pn-space-icon { color: var(--success, #25ac7d); }
+.ib-co-ask-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 @media (max-width: 767px), (pointer: coarse) {
-  .ib-co-asks h3 { font-size: var(--ib-fs-15, 15px); }
-  .ib-co-asks button { min-height: 46px; font-size: var(--ib-fs-14, 14px); }
+  .ib-co-ask { min-height: 44px; }
+  .ib-co-asks .ib-co-fold { min-height: 44px; padding-block: 12px 4px; }
 }
 
 /* During an ask jump, highlight the person's words inside the message, leaving the header quiet. */
