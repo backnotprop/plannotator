@@ -10,7 +10,7 @@ import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { inboxKeys } from '../keys';
 import type { HeldThread } from '../apply/record';
 import { InboxHeldError } from '../../api';
-import { drawCardPress, pickSaveOptions } from './picks';
+import { drawCardPress, keepSavedQuestions, pickSaveOptions } from './picks';
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -71,6 +71,42 @@ test("a Skip pressed while another question's save is out draws closed at the pr
   answers[1]!(json({ questions: [{ ...q2, state: 'sent', revision: 1, answer: skip2 }] }));
   await second;
   expect(q2Drawn()).toMatchObject({ state: 'sent', revision: 1 });
+  // Its press ended with its save: a later answer of the message draws Q2 as the Inbox has it.
+  keepSavedQuestions(client, T, [{ ...q2, state: 'open', revision: 2, answer: null }]);
+  expect(q2Drawn()).toMatchObject({ state: 'open', revision: 2, answer: null });
+});
+
+test('a pick right after Undo goes as that Undo (opening the question), and leaves no press behind once it lands', async () => {
+  const closed = { ...open, state: 'sent', revision: 1, answer: skip } as InboxQuestion;
+  const client = held();
+  keepSavedQuestions(client, T, [closed]);
+  drawCardPress(client, { messageId: T, key: 'q1', answer: null, card: 'reopen' });
+  expect(drawn(client)).toMatchObject({ state: 'open', answer: null });
+  // "Yes" before the Undo's save ran: it takes that save's place in the line, and must still open the question.
+  const yes: QuestionAnswer = { v: 1, key: 'q1', kind: 'single', prompt: 'Ship harbor today?', selected: ['Yes'] };
+  const save = { messageId: T, key: 'q1', revision: 1, answer: yes, ...drawCardPress(client, { messageId: T, key: 'q1', answer: yes }) };
+  expect(save.card).toBe('reopen');
+  expect(drawn(client)).toMatchObject({ state: 'picked', answer: { selected: ['Yes'] } });
+  let body: { unsent_only?: true } = {};
+  globalThis.fetch = (async (_url: unknown, init: { body: string }) => {
+    body = JSON.parse(init.body);
+    return json({ questions: [{ ...open, state: 'picked', revision: 2, answer: yes }] });
+  }) as unknown as typeof fetch;
+  await new MutationObserver(client, pickSaveOptions(client)).mutate(save);
+  expect(body.unsent_only).toBeUndefined();
+  expect(drawn(client)).toMatchObject({ state: 'picked', revision: 2, answer: { selected: ['Yes'] } });
+  // A later save of the message draws the card as the Inbox answers it, never from the Undo's press.
+  keepSavedQuestions(client, T, [{ ...open, state: 'sent', revision: 3, answer: yes, sent_reply_id: 'msg_01M7REPLY' } as InboxQuestion]);
+  expect(drawn(client)).toMatchObject({ state: 'sent', revision: 3, answer: { selected: ['Yes'] } });
+});
+
+test('a plain pick ends a press of its question', () => {
+  const client = held();
+  drawCardPress(client, { messageId: T, key: 'q1', answer: skip, card: 'skip' });
+  const no: QuestionAnswer = { v: 1, key: 'q1', kind: 'single', prompt: 'Ship harbor today?', selected: ['No'] };
+  expect(drawCardPress(client, { messageId: T, key: 'q1', answer: no })).toEqual({});
+  keepSavedQuestions(client, T, [{ ...open, state: 'picked', revision: 1, answer: no }]);
+  expect(drawn(client)).toMatchObject({ state: 'picked', revision: 1, answer: { selected: ['No'] } });
 });
 
 test('a skip held for an offline linked machine stays closed (no flip back to the draft look)', async () => {

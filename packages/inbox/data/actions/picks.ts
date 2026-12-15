@@ -13,7 +13,10 @@ export interface PickSave {
   revision: number;
   answer: QuestionAnswer | null;
   keepalive?: boolean;
-  /** Pressed on the question's card: `skip` closes the question at once (`skip_now`); `reopen` takes back a skip already closed. */
+  /**
+   * Pressed on the question's card: `skip` closes the question at once (`skip_now`); `reopen` takes back a skip already
+   * closed (its `answer` a pick made before that Undo saved, else null).
+   */
   card?: 'skip' | 'reopen';
 }
 
@@ -41,7 +44,7 @@ function pressesOf(client: QueryClient): Map<string, Press> {
   return presses;
 }
 const drawnBy = (press: Press, q: InboxQuestion): InboxQuestion =>
-  press.card === 'skip' ? { ...q, state: 'sent', answer: press.answer, sent_reply_id: null, picked_at: press.at } : { ...q, state: 'open', answer: null };
+  press.card === 'skip' ? { ...q, state: 'sent', answer: press.answer, sent_reply_id: null, picked_at: press.at } : { ...q, state: press.answer ? 'picked' : 'open', answer: press.answer };
 
 /** This save's press, taken out of the drawn ones (none: a newer press of its card decides). */
 function takePress(client: QueryClient, save: PickSave): Press | undefined {
@@ -54,13 +57,17 @@ function takePress(client: QueryClient, save: PickSave): Press | undefined {
 
 /**
  * A card's Skip draws closed at the press, and its Undo open, even while another question's save runs ahead of it in
- * the line; an earlier save landing meanwhile does not draw it back. Answers the save's `card`.
+ * the line; an earlier save landing meanwhile does not draw it back. A plain pick over an Undo still on its way goes as
+ * that Undo (it opens the question too, its answer in it); any other plain pick ends the press. Answers the save's `card`.
  */
 export function drawCardPress(client: QueryClient, save: Pick<PickSave, 'messageId' | 'key' | 'answer' | 'card'>): Pick<PickSave, 'card'> {
-  const card = save.card;
-  if (!card) return {};
   const id = `${save.messageId}/${save.key}`;
   const earlier = pressesOf(client).get(id);
+  const card = save.card ?? (earlier?.card === 'reopen' ? 'reopen' : undefined);
+  if (!card) {
+    pressesOf(client).delete(id);
+    return {};
+  }
   drawQuestion(client, save.messageId, save.key, (q) => {
     const press: Press = { card, answer: save.answer, at: new Date().toISOString(), was: earlier?.was ?? q };
     pressesOf(client).set(id, press);
@@ -93,7 +100,7 @@ export function pickSaveOptions(client: QueryClient) {
     mutationKey: inboxKeys.pickSave(),
     mutationFn: (save: PickSave) => inboxApi.pick(save.messageId, save.key, save.revision, save.answer, { unsentOnly: save.card !== 'reopen', keepalive: save.keepalive, skipNow: save.card === 'skip' }),
     // Drawn at the press already (`drawCardPress`); again here for a save that goes once more after a conflict.
-    onMutate: (save: PickSave) => void drawCardPress(client, save),
+    onMutate: (save: PickSave) => void (save.card && drawCardPress(client, save)),
     // A failed save puts the question back as the Inbox last answered it (its error line says why), while no newer
     // answer of it landed (one landing raises the revision). A held one stays closed: it applies when that machine takes it.
     onError: (cause: unknown, save: PickSave) => {
