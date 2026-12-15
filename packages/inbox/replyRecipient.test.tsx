@@ -1015,7 +1015,7 @@ test.skipIf(!hasDom)("a coordinator's chat: the box names the coordinator, the a
     document.body.appendChild(host);
     act(() => {
       root = createRoot(host!);
-      root.render(<ThreadPane coordinatorChat thread={threadOf(agentMessage(M1, CLAUDE, 41), agentMessage(M2, PI, 45), agentMessage(M3, CLAUDE, 47))} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} />);
+      root.render(<div className="pn-inbox"><ThreadPane coordinatorChat thread={threadOf(agentMessage(M1, CLAUDE, 41), agentMessage(M2, PI, 45), agentMessage(M3, CLAUDE, 47))} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} /></div>);
     });
     await settle();
     await settle();
