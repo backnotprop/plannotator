@@ -60,7 +60,7 @@ function decision(key: string, thread = T): InboxDecision {
     },
     message: { id: messageId, created_at: '2026-11-27T10:00:00.000Z', author: { kind: 'agent', host: 'claude-code', session: 'ses_a', name: null }, excerpt: null },
     pictures: { inline: [], attachments: [] },
-    thread: { id: thread, subject: thread === T ? SUBJECT : 'Another thread', thread_name: null, project: { id: 'prj_1', name: 'ledger-api' }, section: 'waiting' },
+    thread: { id: thread, subject: thread === T ? SUBJECT : 'Another thread', thread_name: thread === T ? 'Release checks' : null, project: { id: 'prj_1', name: 'ledger-api' }, section: 'waiting' },
     session: { key: 's:claude-code\u0000ses_a', host: 'claude-code', session: 'ses_a', name: null, wakes: false },
   };
 }
@@ -210,8 +210,8 @@ async function openBeforeTheThreadsRead(): Promise<{ land: (value: { decisions: 
 test.skipIf(!hasDom)("(a) the thread's read lands: the cards show, with the thread's name in the head", async () => {
   const { land } = await openBeforeTheThreadsRead();
   await act(async () => land({ decisions: ALL }));
-  expect(await until(() => q('[data-decision-head]')?.textContent !== 'Reading what waits on you…', 2_000)).toBe(true);
-  expect(q('[data-decision-scope]')?.textContent).toBe(SUBJECT);
+  expect(await until(() => q('[data-decision-card]') !== null, 2_000)).toBe(true);
+  expect(q('[data-decision-scope]')?.textContent).toBe('Release checks');
 });
 
 test.skipIf(!hasDom)('(b) the read finds nothing left in the thread: the sitting ends, it does not hang on loading', async () => {
@@ -234,11 +234,11 @@ test.skipIf(!hasDom)('(c) every read fails: it goes again, then says it could no
   expect(q('[data-decision-read-failed]')?.textContent).toContain("Couldn't read the question.");
   answer = () => Promise.resolve({ decisions: ALL });
   act(() => q('[data-decision-read-failed] button')!.click());
-  expect(await until(() => q('[data-decision-scope]')?.textContent === SUBJECT, 2_000)).toBe(true);
+  expect(await until(() => q('[data-decision-scope]')?.textContent === 'Release checks', 2_000)).toBe(true);
   expect(q('[data-decision-read-failed]')).toBeNull();
 }, 15_000);
 
-test.skipIf(!hasDom)('(d) one decision waits in the thread: the way in is offered, and its sitting is "1 of 1"', async () => {
+test.skipIf(!hasDom)('(d) one decision waits in the thread: the way in is offered, and its sitting needs no navigation', async () => {
   answer = () => Promise.resolve({ decisions: [decision('q-1'), decision('q-9', 'msg_other')] });
   host = document.createElement('div');
   host.className = 'pn-inbox';
@@ -250,7 +250,8 @@ test.skipIf(!hasDom)('(d) one decision waits in the thread: the way in is offere
   expect(await until(() => q('[data-decide-entry]') !== null, 2_000)).toBe(true);
   expect(q('[data-decide-entry]')?.textContent).toBe('Decide this one');
   act(() => q('[data-decide-entry]')!.click());
-  expect(await until(() => q('[data-decision-head]')?.textContent?.includes('1 of 1') === true, 2_000)).toBe(true);
+  expect(await until(() => q('[data-decision-card]') !== null, 2_000)).toBe(true);
+  expect(q('[data-decision-head]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('a coordinator can decide just the second worker question and return focus to its disclosure', async () => {
@@ -266,7 +267,7 @@ test.skipIf(!hasDom)('a coordinator can decide just the second worker question a
   act(() => opener.click());
   await flush();
   expect(q('[data-decision-card]')?.getAttribute('data-decision-card')).toBe(ALL[1]!.id);
-  expect(q('[data-decision-next]')?.hasAttribute('disabled')).toBe(true);
+  expect(q('[data-decision-next]')).toBeNull();
   act(() => q('[data-decision-close]')!.click());
   await flush();
   expect(await until(() => document.activeElement === opener, 500)).toBe(true);
