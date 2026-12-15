@@ -8,6 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { artifactActionsAgentText, artifactActionsFolded, artifactActionsShownBody, artifactActionsShownLines, readArtifactAction, sameArtifactAction } from "./artifact-action";
+import type { InboxMessageWire } from "./inbox-types";
 
 const ID = `act_${"a1".repeat(16)}`;
 const base = { v: 1, id: ID, action: "ship", label: "Ship", gesture: "submit" };
@@ -83,4 +84,23 @@ test("the frame guard imports nothing: the Inbox's build config loads it under p
   // apps/inbox/vite.config.ts imports bridge-script.ts, which reaches @plannotator/core/frame-guard as a package: Node
   // loads it as it is, and an extensionless relative import there stops the Inbox build.
   expect(readFileSync(join(import.meta.dir, "frame-guard.ts"), "utf8")).not.toMatch(/^\s*(import|export)\s[^;]*\sfrom\s/m);
+});
+
+test("the person's own page row reads what they pressed wherever its first line shows, as the list row does, never the agent's words", async () => {
+  const { foldSnippet, inboxRowPreview } = await import("./inbox-folding");
+  const { inboxLastSentText } = await import("./inbox-last-sent");
+  const actions = [{ ...readArtifactAction({ ...base, label: "Send 4 pictures" })!, at: "2026-12-14T22:28:00.000Z" }];
+  const row = {
+    id: "msg_row",
+    thread_id: "msg_x",
+    reply_to: "msg_x",
+    author: { kind: "person" },
+    body: artifactActionsAgentText("msg_x", actions),
+    created_at: "2026-12-14T22:28:00.000Z",
+    idempotency_key: null,
+    page_actions: { actions, settled_at: "2026-12-14T22:28:01.000Z" },
+  } as unknown as InboxMessageWire;
+  expect(inboxRowPreview({ message: row })).toBe("You: Sent from the page: Send 4 pictures");
+  expect(foldSnippet(row)).toEqual({ kind: "words", text: "Sent from the page: Send 4 pictures" });
+  expect(inboxLastSentText(row)).toBe("Sent from the page: Send 4 pictures");
 });

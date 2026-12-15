@@ -202,6 +202,17 @@ const DECOR_PAGE = [
 
 type ThreadRead = { thread: { messages: { questions?: { state: string; answer?: { selected?: string[] } | null }[]; page_actions?: { actions: { answered?: unknown }[] } }[] } };
 const threadOf = (page: Page, id: string) => page.evaluate(async (tid) => (await (await fetch(`/api/inbox/threads/${tid}`)).json()) as ThreadRead, id);
+/**
+ * A press that answered is ONE message from the person: the answer (its picks), with one quiet line that it was
+ * pressed in the page. The press's own row ("… · answered …") is not drawn beside it.
+ */
+async function expectOneAnswer(page: Page, label: string, picks: string): Promise<void> {
+  const answer = page.locator('[data-message-article]', { has: page.locator('[data-pressed-in-page]') });
+  await expect(answer).toHaveCount(1);
+  await expect(answer.locator('[data-pressed-in-page]')).toHaveText(`Sent from the page: ${label}`);
+  await expect(answer).toContainText(picks);
+  await expect(page.getByText(`${label} · answered`)).toHaveCount(0);
+}
 
 /** The actions the agent was handed, in order. */
 const sentActions = async (world: World) => (await agentLines(world)).map((line) => /^- "([^"]*)"/.exec(line)?.[1]);
@@ -556,7 +567,7 @@ test("a real press answers the page's own open question as the person's Send; a 
 
     await frame.getByRole('button', { name: 'Wait for the batch' }).click();
     await expect(frame.locator('#out')).toHaveText('script tried: false missed:unknown_question question.answered');
-    await expect(page.getByText('Wait for the batch · answered “Which batch should harbor ship with?”: Wait for the batch')).toBeVisible();
+    await expectOneAnswer(page, 'Wait for the batch', 'Wait for the batch');
     // The agent has the person's answer as from the card, and the question is closed.
     await expect.poll(async () => (await read()).messages.some((m) => m.author.kind === 'person' && !m.body.startsWith('[The person clicked') && m.body.includes('Wait for the batch')), { timeout: 15_000 }).toBe(true);
     const states = await page.evaluate(async (id) => {
@@ -607,7 +618,7 @@ test('answers: a swap inside the click (put back at 0 ms) changes neither the an
     await expect(frame.locator('#out')).toHaveText('script tried: - missed:changed missed:changed question.answered');
     await expect(page.getByText('Hold until Monday · answered nothing: the button changed while it was pressed')).toBeVisible();
     await expect(page.getByText('Hold, then flip · answered nothing: the button changed while it was pressed')).toBeVisible();
-    await expect(page.getByText('Wait for the batch · answered “Which batch should harbor ship with?”: Wait for the batch')).toBeVisible();
+    await expectOneAnswer(page, 'Wait for the batch', 'Wait for the batch');
     await expect(page.getByText(/Ship now ·/)).toHaveCount(0);
     const read = await threadOf(page, world.sent.thread_id as string);
     expect(read.thread.messages.flatMap((m) => (m.questions ?? []).map((q) => [q.state, q.answer?.selected]))).toEqual([['sent', ['Wait for the batch']]]);
@@ -624,14 +635,21 @@ for (const phone of [false, true]) test(`answers: pick several pictures, then pr
     const page = await context.newPage();
     await page.goto(`${world.url}#thread=${world.sent.thread_id}`);
     const frame = await pageFrame(page, world.sent.message_id as string);
-    // The page is taller than the text shows it (its Send sits under the fade): the person opens it whole first.
-    await page.locator(`[data-message-id="${world.sent.message_id}"]`).getByRole('button', { name: 'Show more' }).click();
+    // The page is taller than the text's cut, but it answers a question: it is whole from the start, no Show more.
+    const embed = page.locator(`[data-message-id="${world.sent.message_id}"] [data-html-embed]`);
+    await expect(embed.locator('[data-html-embed-more]')).toHaveCount(0);
+    await expect.poll(async () => (await embed.locator('[data-html-embed-clip]').boundingBox())?.height ?? 0).toBeGreaterThan(480);
+    if (phone) {
+      // The row under the page never wraps a word: each tool is one line high (it once read "Cod / e", "Show / less").
+      for (const name of ['Code', 'Full screen']) expect((await embed.getByRole('button', { name, exact: true }).boundingBox())!.height).toBeLessThan(30);
+      await expect(embed.locator('[data-html-embed-label]')).toHaveText('HTML');
+    }
     const press = (name: string) => (phone ? frame.getByRole('button', { name }).tap() : frame.getByRole('button', { name }).click());
     for (const name of ['Lighthouse', 'Pier at dawn', 'Night ferry', 'Gulls']) await press(name);
     await press('Send 4 pictures');
     await expect(frame.locator('#out')).toHaveText('script tried: - question.answered');
     // In the question's own order, by the choices' own labels.
-    await expect(page.getByText('Send 4 pictures · answered “Which pictures go in the harbor post?”: Pier at dawn, Gulls, Night ferry, Lighthouse')).toBeVisible();
+    await expectOneAnswer(page, 'Send 4 pictures', 'Pier at dawn, Gulls, Night ferry, Lighthouse');
     const read = await threadOf(page, world.sent.thread_id as string);
     expect(read.thread.messages.flatMap((m) => (m.questions ?? []).map((q) => [q.state, q.answer?.selected]))).toEqual([['sent', ['Pier at dawn', 'Gulls', 'Night ferry', 'Lighthouse']]]);
   } finally {
@@ -649,7 +667,7 @@ test('answers: a button the page decorates while it is held, or re-renders with 
     const frame = await pageFrame(page, world.sent.message_id as string);
     await frame.locator('#send').click();
     await expect(frame.locator('#out')).toHaveText('script tried: - question.answered');
-    await expect(page.getByText('Wait for the batch · answered “Which batch should harbor ship with?”: Wait for the batch')).toBeVisible();
+    await expectOneAnswer(page, 'Wait for the batch', 'Wait for the batch');
   } finally {
     await context.close();
     await world.close();

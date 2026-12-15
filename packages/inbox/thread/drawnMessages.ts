@@ -12,6 +12,9 @@ import { isInboxPermissionSession } from '@plannotator/core/inbox-permission';
 import { isInboxUndrawnNote, type InboxMessageWire } from '@plannotator/core/inbox-types';
 import { isSwitchNote } from './switchNotes';
 
+/** A page press that answered, drawn on its answer (pagePress.ts): the pane reads its thread through this too. */
+export { withPressesOnAnswers } from './pagePress';
+
 /** A launched session's permission prompt, drawn as its card (with launching on). */
 export const isPermissionPrompt = (message: InboxMessageWire, launchOn: boolean) => launchOn && message.author.kind === 'agent' && isInboxPermissionSession(message.author.session);
 

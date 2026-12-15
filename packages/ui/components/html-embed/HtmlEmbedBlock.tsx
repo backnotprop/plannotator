@@ -522,7 +522,10 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
   }, []);
   const escapePage = big ? escapeBig : escapeInline;
 
-  const clipped = !big && !expanded && height !== undefined && height > EMBED_CLIP_PX;
+  // A page that can answer the agent's questions (its source names `data-pn-answers`, and the host takes its presses:
+  // the Inbox's `views`) is drawn whole from the start, so its Send is never under the clip. Every other page as before.
+  const answersPage = onAction !== undefined && block.content.includes('data-pn-answers');
+  const clipped = !big && !expanded && !answersPage && height !== undefined && height > EMBED_CLIP_PX;
   const title = host.author ? `HTML from ${host.author}` : 'HTML page';
   const caption = host.author ? `From ${host.author}. It runs in a sandbox and can load from the web.` : 'It runs in a sandbox and can load from the web.';
   const live = !showCode && url !== null;
@@ -635,7 +638,7 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
               <button
                 type="button"
                 data-html-embed-more=""
-                className="rounded-full border border-border bg-background px-3.5 py-1 text-xs font-medium text-foreground shadow-sm hover:bg-muted"
+                className="whitespace-nowrap rounded-full border border-border bg-background px-3.5 py-1 text-xs font-medium text-foreground shadow-sm hover:bg-muted"
                 onClick={() => setExpanded(true)}
               >
                 Show more
@@ -649,7 +652,7 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
           type="button"
           data-html-embed-code=""
           aria-pressed={showCode}
-          className={`rounded px-1.5 py-0.5 hover:bg-muted hover:text-foreground ${showCode ? 'bg-muted text-foreground' : ''}`}
+          className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 hover:bg-muted hover:text-foreground ${showCode ? 'bg-muted text-foreground' : ''}`}
           onClick={() => setShowCode((value) => !value)}
         >
           Code
@@ -663,7 +666,7 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
               data-html-embed-annotate=""
               aria-pressed={penOn}
               disabled={!live}
-              className={`rounded px-1.5 py-[3px] disabled:pointer-events-none disabled:opacity-50 max-sm:-my-2 max-sm:px-2.5 max-sm:py-2.5 ${penOn ? 'bg-primary text-primary-foreground' : 'hover:bg-muted hover:text-foreground'}`}
+              className={`shrink-0 rounded px-1.5 py-[3px] disabled:pointer-events-none disabled:opacity-50 max-sm:-my-2 max-sm:px-2.5 max-sm:py-2.5 ${penOn ? 'bg-primary text-primary-foreground' : 'hover:bg-muted hover:text-foreground'}`}
               onClick={() => {
                 setRefused(false);
                 setArmed((value) => !value);
@@ -702,11 +705,14 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
       <figcaption data-html-embed-caption="" className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
         <Code aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
         <HostTitle title={caption}>
-          <span className="truncate">HTML · sandboxed</span>
+          {/* The words give way first: on a phone only "HTML", then cut; the tools after it never wrap. */}
+          <span data-html-embed-label="" className="min-w-0 truncate">
+            HTML<span className="max-sm:hidden"> · sandboxed</span>
+          </span>
         </HostTitle>
         <span className="flex-1" />
         {expanded && !showCode && (
-          <button type="button" className="rounded px-1.5 py-0.5 hover:bg-muted hover:text-foreground" onClick={() => setExpanded(false)}>
+          <button type="button" className="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 hover:bg-muted hover:text-foreground" onClick={() => setExpanded(false)}>
             Show less
           </button>
         )}
@@ -715,7 +721,7 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
           type="button"
           data-html-embed-full=""
           disabled={url === null || showCode}
-          className="rounded px-1.5 py-0.5 hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+          className="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
           onClick={() => setFull(true)}
         >
           Full screen

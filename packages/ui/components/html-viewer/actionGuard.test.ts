@@ -288,7 +288,7 @@ describe.if(hasDom)('the frame guard with actions on', () => {
     for (const change of cases) {
       const a = answering();
       fire(a, 'pointerdown', true);
-      const now = change(a) ?? a;
+      const now = (change(a) as HTMLElement | void) || a;
       await settle();
       fire(now, 'click', true);
       await settle();
@@ -314,7 +314,7 @@ describe.if(hasDom)('the frame guard with actions on', () => {
     for (const change of cases) {
       const a = answering();
       fire(a, 'pointerdown', true);
-      const now = change(a) ?? a;
+      const now = (change(a) as HTMLElement | void) || a;
       await settle();
       fire(now, 'click', true);
       await settle();
