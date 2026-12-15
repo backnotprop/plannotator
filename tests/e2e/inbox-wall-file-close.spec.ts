@@ -389,7 +389,8 @@ test('a file opened from the Wall, switched to its sent version, still closes ba
     for (const way of ways) {
       const page = await context.newPage();
       const { tile, top, pane } = await openLinkingFromWall(page);
-      await pane.getByRole('button', { name: 'View sent version' }).first().click();
+      await pane.locator('[data-versions], [data-full-view-more]').click();
+      await page.locator('[data-full-view-version]').click();
       await expect(pane).toHaveAttribute('data-version', 'sent');
       const shots = way === 'close';
       if (shots) await page.screenshot({ path: join(shotsDir, `version-${size.label}-1-switched.png`) });
