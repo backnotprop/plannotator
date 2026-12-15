@@ -112,6 +112,16 @@ test.if(hasDom)('scrolled anywhere, the view is full of rows in order and the li
   }
 });
 
+// The panel went blank here: just past a list, in the group or the Asks under it, its range never settled (React's error 185).
+test.if(hasDom)('scrolled from the end of a list to any place past it, it settles', async () => {
+  await draw(list(ids(1000)));
+  for (let past = 0; past <= 2 * VIEW; past += VIEW / 8) {
+    await scrollTo(1000 * ROW - VIEW);
+    await scrollTo(1000 * ROW + past);
+    expect(total(), `${past} px past the end`).toBe(1000 * ROW);
+  }
+});
+
 test.if(hasDom)('scrolled far away, the focused row with its neighbours, the kept row and both ends are still there', async () => {
   await draw(list(ids(1000), ['r700']));
   await scrollTo(3200);

@@ -55,7 +55,9 @@ export function rangeFor(tops: ArrayLike<number>, from: number, to: number, now:
   const span = (past: number): Range =>
     to + past <= 0 || from - past >= total ? { start: 0, end: 0 } : { start: rowAt(tops, from - past), end: rowAt(tops, to + past) + 1 };
   const want = span(screen);
-  if (want.start === want.end) return now.start === now.end ? now : want;
+  // The same object for the same rows: a new one renders the list again, which asks here again, without end.
+  if (want.start === want.end ? now.start === now.end : want.start === now.start && want.end === now.end) return now;
+  if (want.start === want.end) return want;
   const need = span(screen / 2);
   return now.end <= count && now.start < now.end && need.start >= now.start && need.end <= now.end ? now : want;
 }

@@ -118,6 +118,8 @@ const frames = (page: Page) => page.evaluate(() => new Promise<void>((done) => r
 async function openPanel(context: BrowserContext, m: Machine, phone = false): Promise<Page> {
   const page = await context.newPage();
   page.on('pageerror', (error) => errors.push(error.message));
+  // A crashed panel is caught and leaves an empty place: only the console says why.
+  page.on('console', (m) => void (m.type() === 'error' && m.text().includes('A part of the page could not load') && errors.push(m.text())));
   if (phone) {
     chat ||= (await coordinatorOf()).thread_id;
     await page.goto(`${m.url}#thread=${chat}`);
