@@ -7,13 +7,15 @@
  * own entry (a "Message <agent>" button, a paperclip over a file input, a Send): now its foot is a thread's, the same
  * Reply / Draft N and Send, and Reply opens the threads' reply box with the picks, files and Send a thread has.
  *
- * And, the same day: the foot floats over the feed, and Send draws no line or shadow over the box in any frame.
+ * And, the same day: the foot floats over the feed, and no frame after Send draws a line in the feed or over the box.
  *
- * Pictures: PLANNOTATOR_COORDINATOR_REPLY_SHOTS (default .local/proof/coordinator-reply).
+ * Pictures: PLANNOTATOR_COORDINATOR_REPLY_SHOTS (default .local/proof/coordinator-reply). With
+ * PLANNOTATOR_COORDINATOR_REPLY_VIDEO=1 the Send tests also record there.
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { installFakePi } from '../helpers/fake-pi';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
 import { E2E_LAUNCH_OFF, inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
@@ -25,18 +27,30 @@ const shots = resolve(process.env.PLANNOTATOR_COORDINATOR_REPLY_SHOTS ?? join(re
 const NOTES = { name: 'release-notes.md', mimeType: 'text/markdown', buffer: Buffer.from('# Release\n\nShip the docs first.\n') };
 
 let url = '';
+let pi: ReturnType<typeof installFakePi>;
 let send: (session: string, subject: string, body: string) => Promise<string>;
 
 test.beforeAll(async () => {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   const root = inboxScratch('inbox-coordinator-reply-');
-  const [home, dataDir] = [join(root, 'home'), join(root, 'data')];
-  for (const dir of [home, dataDir]) mkdirSync(dir, { recursive: true });
+  const [home, dataDir, bin] = [join(root, 'home'), join(root, 'data'), join(root, 'bin')];
+  for (const dir of [home, dataDir, bin]) mkdirSync(dir, { recursive: true });
+  // An agent whose turn keeps running: two steps, then it holds.
+  pi = installFakePi({ bin, state: join(root, 'fake-pi'), home: realpathSync(home) });
+  pi.configure({
+    steps: [
+      { waitMs: 200, event: { type: 'tool_execution_start', toolCallId: 't1', toolName: 'read', args: { path: 'docs/CHANGELOG.md' } } },
+      { waitMs: 200, event: { type: 'tool_execution_end', toolCallId: 't1', result: { content: [] }, isError: false } },
+    ],
+    hold: true,
+    answer: 'The changelog is ready.',
+  });
   writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ ...E2E_LAUNCH_OFF, inboxLaunch: { enabled: true } }));
   markTourDecided(dataDir);
   const env = {
-    PATH: '/usr/bin:/bin',
-    HOME: home,
+    PATH: `${bin}:/usr/bin:/bin`,
+    HOME: realpathSync(home),
+    SHELL: pi.shell,
     PLANNOTATOR_DATA_DIR: dataDir,
     PLANNOTATOR_TEST_SANDBOX: root,
     PLANNOTATOR_EXPERIMENTAL: 'coordinator',
@@ -71,6 +85,7 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
+  pi?.stopAll();
   await removeInboxScratch();
 });
 
@@ -162,35 +177,124 @@ for (const phone of [true, false]) {
 }
 
 // The owner, 2026-12-14: "whenever I send a message, there's like a flash of a weird line border above the message".
-// The person's message landed under the bar for a frame or two, and the bar began to fade in its "text under me"
-// shadow. Every frame from Send until the message is drawn: no line and no shadow above the coordinator's box.
-test('desktop: Send in the coordinator chat draws no line or shadow above the box in any frame', async ({ browser }) => {
+// Two things drew one. While the agent worked, the reply still "Sending…" followed its working block and not a message,
+// so it kept the thread's line over it until it landed. And as a sent message passed under the bar, the bar's "text
+// under me" shadow began to fade in.
+/** From now on, every frame: each line drawn across the feed, and any line or shadow of the foot, until `__stop`. */
+const watchLines = (p: Locator) =>
+  p.evaluate((pane) => {
+    const seen = { lines: new Set<string>(), frames: 0, pending: 0, pendingUnderWork: 0, stop: false };
+    (window as unknown as { __seen: typeof seen }).__seen = seen;
+    const canvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+    const visible = (color: string) => {
+      canvas.clearRect(0, 0, 1, 1);
+      canvas.fillStyle = color;
+      canvas.fillRect(0, 0, 1, 1);
+      return canvas.getImageData(0, 0, 1, 1).data[3]! > 0;
+    };
+    const side = (cs: CSSStyleDeclaration, which: 'top' | 'bottom' | 'left') =>
+      parseFloat(cs.getPropertyValue(`border-${which}-width`)) > 0 && cs.getPropertyValue(`border-${which}-style`) !== 'none' && visible(cs.getPropertyValue(`border-${which}-color`));
+    const look = () => {
+      const body = pane.querySelector<HTMLElement>(':scope > .ib-pbody')!;
+      const foot = pane.querySelector<HTMLElement>(':scope > .ib-pfoot')!;
+      const pending = body.querySelector('[data-sending]');
+      seen.frames += 1;
+      if (pending) seen.pending += 1;
+      if (pending && body.querySelector('[data-co-run-foot] .ib-run')) seen.pendingUnderWork += 1;
+      const wide = body.clientWidth / 2;
+      for (const el of body.querySelectorAll<HTMLElement>('*')) {
+        const box = el.getBoundingClientRect();
+        if (box.width < wide) continue;
+        const name = `${el.tagName.toLowerCase()}.${String(el.className).split(' ')[0]}${el.hasAttribute('data-sending') ? '[sending]' : ''}`;
+        const cs = getComputedStyle(el);
+        // A card has all its sides; a rule across the feed has a top or a bottom only.
+        if (!side(cs, 'left') && (side(cs, 'top') || side(cs, 'bottom'))) seen.lines.add(`${name}: border`);
+        if (box.height > 0 && box.height <= 2 && visible(cs.backgroundColor)) seen.lines.add(`${name}: thin`);
+      }
+      const cs = getComputedStyle(foot);
+      if (side(cs, 'top')) seen.lines.add('foot: border');
+      if (cs.boxShadow !== 'none' && visible(cs.boxShadow.replace(/ -?[\d.]+px.*$/, ''))) seen.lines.add('foot: shadow');
+      if (!seen.stop) requestAnimationFrame(look);
+    };
+    look();
+  });
+const linesSeen = (page: Page) =>
+  page.evaluate(() => {
+    const seen = (window as unknown as { __seen: { lines: Set<string>; frames: number; pending: number; pendingUnderWork: number; stop: boolean } }).__seen;
+    seen.stop = true;
+    return { lines: [...seen.lines], frames: seen.frames, pending: seen.pending, pendingUnderWork: seen.pendingUnderWork };
+  });
+
+/** The Send's own request takes a moment, as it does on a busy computer, so "Sending…" is on screen for many frames. */
+const slowSend = (page: Page) =>
+  page.route(/\/api\/inbox\/messages\/[^/]+\/reply$/, async (route) => {
+    await new Promise((done) => setTimeout(done, 1_200));
+    await route.continue();
+  });
+
+for (const scheme of ['light', 'dark'] as const) {
+  const sendContext = (browser: Browser) =>
+    browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      colorScheme: scheme,
+      ...(process.env.PLANNOTATOR_COORDINATOR_REPLY_VIDEO ? { recordVideo: { dir: join(shots, `video-${scheme}`), size: { width: 1440, height: 900 } } } : {}),
+    });
+
+  test(`Send while the agent works (${scheme}): no line over the message on its way, nor over the box, in any frame`, async ({ browser }) => {
+    test.setTimeout(120_000);
+    const context = await sendContext(browser);
+    const page = await context.newPage();
+    try {
+      await page.goto(url);
+      await page.locator('[data-coordinator-new]').first().click();
+      const d = page.locator('dialog[data-compose]');
+      await d.locator('[data-compose-to]').click();
+      await d.locator('[data-compose-start="pi"]').click();
+      await d.getByRole('textbox', { name: 'Message' }).fill('Look after the 2.4 release across our repos.');
+      await d.getByRole('textbox', { name: 'Thread name' }).fill(`Release desk ${scheme}`);
+      await d.locator('[data-compose-send]').click();
+      await expect(d).toHaveCount(0);
+      const p = page.locator('section.ib-pane[data-co-chat]').first();
+      await expect(p.locator('[data-co-run-foot] .ib-run[data-run="working"]')).toBeVisible({ timeout: 30_000 });
+      await slowSend(page);
+      await p.locator('[data-reply-button]').click();
+      await p.getByRole('textbox', { name: /^(Reply|Message)/ }).fill('Wait for the signing fix, then ship.');
+      await watchLines(p);
+      await p.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
+      await expect(p.locator('[data-sending]')).toBeVisible();
+      mkdirSync(shots, { recursive: true });
+      await page.screenshot({ path: join(shots, `working-${scheme}-sending.png`) });
+      await expect(p.locator('[data-sending]')).toHaveCount(0, { timeout: 15_000 });
+      await expect(p.locator('.ib-message[data-author="person"]').last()).toContainText('Wait for the signing fix, then ship.');
+      await page.waitForTimeout(800);
+      const seen = await linesSeen(page);
+      // It looked at the state the person saw: the reply on its way, under the working block.
+      expect(seen.pendingUnderWork).toBeGreaterThan(5);
+      expect(seen.lines).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+}
+
+test('Send in a chat that scrolls: no line or shadow over the box, nor over the message, in any frame', async ({ browser }) => {
   const context = await contextOf(browser, false);
   const page = await context.newPage();
-  const { chat } = await openCoordinator(page, 'ses-flash', LONG);
-  const p = pane(page, chat);
-  await p.locator('.ib-pfoot [data-reply-button]').click();
-  await p.locator('.ib-rbox').getByRole('textbox').fill('Ship it after the docs land.');
-  await page.evaluate((chat) => {
-    const pane = document.querySelector(`section.ib-pane[data-thread-id="${chat}"]:not(.ib-co-page)`)!;
-    const seen: string[] = [];
-    (window as unknown as { __lines: string[] }).__lines = seen;
-    const t0 = performance.now();
-    const look = () => {
-      const foot = pane.querySelector<HTMLElement>(':scope > .ib-pfoot');
-      if (foot) {
-        const cs = getComputedStyle(foot);
-        const line = parseFloat(cs.borderTopWidth) > 0 && cs.borderTopStyle !== 'none' && !/(\/ 0\)|, 0\))$|transparent/.test(cs.borderTopColor);
-        const shadow = cs.boxShadow !== 'none' && !/^(oklab|oklch|rgba)\([^)]*(\/ 0|, 0)\)/.test(cs.boxShadow);
-        if (line || shadow) seen.push(`${Math.round(performance.now() - t0)}ms ${line ? `line ${cs.borderTopColor}` : ''} ${shadow ? `shadow ${cs.boxShadow}` : ''}`);
-      }
-      if (performance.now() - t0 < 2000) requestAnimationFrame(look);
-    };
-    requestAnimationFrame(look);
-  }, chat);
-  await p.locator('.ib-rbox').getByRole('button', { name: /^Send/ }).first().click();
-  await expect(p.locator('.ib-message[data-author="person"]').last()).toContainText('Ship it after the docs land.');
-  await page.waitForTimeout(2100);
-  expect(await page.evaluate(() => (window as unknown as { __lines: string[] }).__lines)).toEqual([]);
-  await context.close();
+  try {
+    const { chat } = await openCoordinator(page, 'ses-flash', LONG);
+    const p = pane(page, chat);
+    await slowSend(page);
+    await p.locator('[data-reply-button]').click();
+    await p.getByRole('textbox', { name: /^(Reply|Message)/ }).fill('Ship it after the docs land.');
+    await watchLines(p);
+    await p.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
+    await expect.poll(async () => (await lastMessage(page, chat)).body, { timeout: 15_000 }).toContain('Ship it after the docs land.');
+    await expect(p.locator('[data-sending]')).toHaveCount(0, { timeout: 15_000 });
+    await page.waitForTimeout(800);
+    const seen = await linesSeen(page);
+    expect(seen.pending).toBeGreaterThan(5);
+    expect(seen.lines).toEqual([]);
+  } finally {
+    await context.close();
+  }
 });

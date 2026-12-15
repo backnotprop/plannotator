@@ -5,6 +5,7 @@
  * it (touch) or "Change Tot" in that place's "…" menu. Focus goes back where it was when the picker closes.
  */
 import { useSyncExternalStore } from 'react';
+import { isTouchScreen } from '../phone';
 
 export const CHANGE_TOT = 'Change Tot';
 
@@ -14,6 +15,8 @@ export interface TotRequest {
   place: TotPlace;
   /** Where focus was when it opened (the "…" that opened it): it goes back there on close. */
   back: HTMLElement | null;
+  /** A finger opened it: nothing in it takes focus (no ring under the finger). Keys and a pointer get the focus in it. */
+  finger: boolean;
 }
 
 let request: TotRequest | null = null;
@@ -22,10 +25,14 @@ const tell = () => {
   for (const listener of listeners) listener();
 };
 
-export function openTotPicker(chat: string, place: TotPlace, back: HTMLElement | null = null): void {
-  request = { chat, place, back: back ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null) };
+export function openTotPicker(chat: string, place: TotPlace, back: HTMLElement | null, finger: boolean): void {
+  request = { chat, place, finger, back: back ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null) };
   tell();
 }
+
+/** A menu item's press was a finger's. A key's click has `detail` 0, on a touch screen too. */
+export const pressedByFinger = (event: { detail: number; nativeEvent: Event }): boolean =>
+  event.detail !== 0 && ((event.nativeEvent as PointerEvent).pointerType === 'touch' || isTouchScreen());
 
 export function closeTotPicker(): void {
   if (!request) return;
@@ -33,6 +40,13 @@ export function closeTotPicker(): void {
   request = null;
   tell();
   if (back?.isConnected) requestAnimationFrame(() => back.focus({ preventScroll: true }));
+}
+
+/** The face a picker was open on is gone (its chat was left): so is the request, and focus stays where the person went. */
+export function dropTotPicker(gone: TotRequest): void {
+  if (request !== gone) return;
+  request = null;
+  tell();
 }
 
 /** A tap on the entry or header while its picker is open closes the picker, and does nothing else. */
@@ -47,7 +61,7 @@ const subscribe = (listener: () => void) => {
   return () => listeners.delete(listener);
 };
 
-/** Whether the picker is open on this face. */
-export function useTotPickerOpen(chat: string, place: TotPlace | undefined): boolean {
-  return useSyncExternalStore(subscribe, () => !!place && request?.chat === chat && request.place === place, () => false);
+/** The picker's request while it is open on this face, else null. */
+export function useTotPicker(chat: string, place: TotPlace | undefined): TotRequest | null {
+  return useSyncExternalStore(subscribe, () => (place && request?.chat === chat && request.place === place ? request : null), () => null);
 }

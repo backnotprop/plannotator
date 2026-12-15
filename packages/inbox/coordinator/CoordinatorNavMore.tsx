@@ -10,7 +10,7 @@ import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { Icon } from '../icons';
 import { usePhone } from '../phone';
 import { STOP_COORDINATOR, stopCoordinator } from './stopCoordinator';
-import { CHANGE_TOT, openTotPicker } from './totPick';
+import { CHANGE_TOT, openTotPicker, pressedByFinger } from './totPick';
 
 export function CoordinatorNavMore({ coordinator, name, open, onOpenChange }: { coordinator: InboxCoordinator; name: string; open: boolean; onOpenChange: (open: boolean) => void }) {
   const phone = usePhone();
@@ -31,7 +31,7 @@ export function CoordinatorNavMore({ coordinator, name, open, onOpenChange }: { 
             <div className="ib-pm-title" dir="auto" aria-hidden="true">
               {name}
             </div>
-            <Menu.Item className="ib-pmi" label={CHANGE_TOT} onClick={() => openTotPicker(coordinator.thread_id, 'nav', more.current)} data-coordinator-tot="">
+            <Menu.Item className="ib-pmi" label={CHANGE_TOT} onClick={(event) => openTotPicker(coordinator.thread_id, 'nav', more.current, pressedByFinger(event))} data-coordinator-tot="">
               <Icon name="user" size={15} />
               {CHANGE_TOT}
             </Menu.Item>

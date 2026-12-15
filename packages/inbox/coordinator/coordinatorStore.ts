@@ -7,6 +7,7 @@
  * writes go there through the forward (`/api/inbox/m/<machine>/…`).
  */
 import { useSyncExternalStore } from 'react';
+import { replaceEqualDeep } from '@tanstack/react-query';
 import type { InboxAgent, InboxListSection } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator, InboxCoordinatorSettings, InboxCoordinatorsWire } from '../../shared/inbox/coordinator-types';
 import { get, post } from '../api';
@@ -27,9 +28,12 @@ export interface CoordinatorsState {
   on: boolean;
   /** Every coordinator not ended, oldest first. */
   live: readonly InboxCoordinator[];
+  /** `live` by its chat's thread and by its own id, made once per change: every face and message mark looks itself up. */
+  byChat: ReadonlyMap<string, InboxCoordinator>;
+  byId: ReadonlyMap<string, InboxCoordinator>;
 }
 
-const OFF: CoordinatorsState = { on: false, live: [] };
+const OFF: CoordinatorsState = { on: false, live: [], byChat: new Map(), byId: new Map() };
 let state: CoordinatorsState = OFF;
 const none: ReadonlySet<string> = new Set();
 let owned = none;
@@ -61,15 +65,29 @@ export function withoutCoordinators(sections: readonly InboxListSection[], ids: 
     ...section, threads: section.threads.filter((row) => !ids.has(row.thread_id)),
   }));
 }
+/** The record as its owners last said it: an answer or a read, never a Tot still on its way (`picks`). */
 let all: InboxCoordinator[] = [];
+/** The Tot last picked for a coordinator, until its save is answered: drawn over the record. */
+const picks = new Map<string, { tot: CoordinatorTot | null; saved: Promise<unknown> }>();
+const withPick = (coordinator: InboxCoordinator): InboxCoordinator => {
+  const pick = picks.get(coordinator.id);
+  if (!pick) return coordinator;
+  const { tot: _saved, ...rest } = coordinator;
+  return pick.tot ? { ...rest, tot: pick.tot } : rest;
+};
 const listeners = new Set<() => void>();
 let started = false;
 let reading: Promise<void> | null = null;
 let again = false;
+/** Reads drawn so far: one drawn while a save was out may be newer than the save's answer. */
+let reads = 0;
 
+/** Each read and answer is new JSON: what did not change keeps its object, so only the coordinator that did is worked out again. */
 function publish(on: boolean, list: InboxCoordinator[]) {
-  all = list;
-  state = on ? { on: true, live: list.filter((c) => !c.ended_at) } : OFF;
+  const held = new Map(all.map((c) => [c.id, c]));
+  all = list.map((c) => replaceEqualDeep(held.get(c.id), c));
+  const live = on ? all.filter((c) => !c.ended_at).map(withPick) : [];
+  state = on ? { on: true, live, byChat: new Map(live.map((c) => [c.thread_id, c])), byId: new Map(live.map((c) => [c.id, c])) } : OFF;
   const next = coordinatorListIds(state.live);
   if (owned.size !== next.size || [...next].some((id) => !owned.has(id))) owned = next;
   for (const listener of listeners) listener();
@@ -85,7 +103,10 @@ export function readCoordinators(): Promise<void> {
     try {
       const wire = await get<InboxCoordinatorsWire>(inboxUrl('/coordinators', 'machines=1'));
       // Turned off while the read ran: it stays off.
-      if (switchOn) publish(true, wire.coordinators);
+      if (switchOn) {
+        reads += 1;
+        publish(true, wire.coordinators);
+      }
     } catch (error) {
       // Off (404), or not this computer's window (403): nothing draws. Any other failure keeps what was read.
       if (error instanceof InboxApiError && (error.status === 404 || error.status === 403)) publish(false, []);
@@ -140,7 +161,7 @@ export function useCoordinators(): CoordinatorsState {
 
 /** The coordinator, not ended, whose chat is this thread. */
 export const coordinatorOfChat = (list: CoordinatorsState, threadId: string | null | undefined): InboxCoordinator | null =>
-  (threadId && list.live.find((c) => c.thread_id === threadId)) || null;
+  (threadId && list.byChat.get(threadId)) || null;
 
 /**
  * Its name, wherever it shows (the presence, the header, the sidebar entry, its page, the reply box): the person's,
@@ -175,10 +196,13 @@ export function useIsCoordinatorChat(threadId?: string | null): boolean {
 async function write(path: string, body: Record<string, unknown>): Promise<InboxCoordinator> {
   // A linked computer's coordinator: the press goes to it, and its answer stays named as its.
   const machine = all.find((c) => path.startsWith(`/coordinators/${c.id}/`))?.machine ?? null;
+  const before = reads;
   const answer = await post<{ coordinator: InboxCoordinator }>(inboxUrl(path, undefined, machine), body);
   const coordinator = machine ? { ...answer.coordinator, machine } : answer.coordinator;
   const next = all.some((c) => c.id === coordinator.id) ? all.map((c) => (c.id === coordinator.id ? coordinator : c)) : [...all, coordinator];
   publish(true, next);
+  // Another device's change may have been read before this answer came: ask its owner again what it keeps now.
+  if (reads !== before && switchOn) void readCoordinators();
   return coordinator;
 }
 
@@ -201,23 +225,29 @@ export const coordinatorWrites = {
   switchAgent: (id: string, to: CoordinatorSwitchTo) => write(`/coordinators/${id}/switch`, { ...to }),
 };
 
-/** The face changes at once, on every face of it; a refusal (or an Inbox that did not answer) puts the one before back. */
+/**
+ * The face changes at once, on every face of it. Picks for one coordinator are saved in the order they were made, and
+ * only the newest is drawn until it is answered: then, or refused, the face is the one its owner last said it kept.
+ */
 async function pickTot(id: string, tot: CoordinatorTot | null): Promise<InboxCoordinator> {
-  const before = all.find((c) => c.id === id)?.tot;
-  const swap = (next: CoordinatorTot | undefined) => {
-    if (!state.on) return;
-    publish(true, all.map((c) => {
-      if (c.id !== id) return c;
-      const { tot: _was, ...rest } = c;
-      return next ? { ...rest, tot: next } : rest;
-    }));
+  const before = picks.get(id)?.saved ?? Promise.resolve();
+  const saved = before.catch(() => {}).then(() => write(`/coordinators/${id}/tot`, { tot }));
+  const pick = { tot, saved };
+  const draw = () => {
+    if (state.on) publish(true, all);
   };
-  swap(tot ?? undefined);
+  picks.set(id, pick);
+  draw();
   try {
-    return await write(`/coordinators/${id}/tot`, { tot });
-  } catch (error) {
-    if (all.find((c) => c.id === id)?.tot === (tot ?? undefined)) swap(before);
-    throw error;
+    const answer = await saved;
+    // A read under way says what its owner keeps now: the pick is drawn until then, so no older face shows between.
+    while (reading) await reading;
+    return answer;
+  } finally {
+    if (picks.get(id) === pick) {
+      picks.delete(id);
+      draw();
+    }
   }
 }
 
@@ -254,5 +284,6 @@ export function resetCoordinatorsForTest(): void {
   switchOn = false;
   reading = null;
   again = false;
+  picks.clear();
   publish(false, []);
 }

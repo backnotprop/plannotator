@@ -8,7 +8,7 @@
  * - `CoordinatorPresence`: the recap's greeting, pass state and clearable summary.
  * - `CoordinatorTitle`: the identity that stays in the pane header while reading the chat.
  */
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
@@ -17,9 +17,9 @@ import { Icon } from '../icons';
 import { shortTime } from '../format';
 import { useAgentFace } from '../agents/agentFaces';
 import { TOT_ART } from './totman';
-import { coordinatorTot, type CoordinatorTot } from '../../shared/inbox/coordinator-tot';
+import { automaticTot, pickedTot, type CoordinatorTot } from '../../shared/inbox/coordinator-tot';
 import { coordinatorName, coordinatorOfChat, useCoordinators } from './coordinatorStore';
-import { closeTotPickerOn, openTotPicker, useTotPickerOpen, type TotPlace } from './totPick';
+import { closeTotPickerOn, dropTotPicker, openTotPicker, useTotPicker, type TotPlace } from './totPick';
 import { useHoldPress } from '../holdPress';
 import { TotPicker } from './TotPicker';
 import { usePhone } from '../phone';
@@ -74,12 +74,14 @@ export function CoordinatorFace({ chat, host, name, size, checking = false, movi
   const mark = useRexMarkOf(status && agent ? agent.id : null);
   const coordinator = coordinatorOfChat(useCoordinators(), chat);
   const face = useRef<HTMLSpanElement>(null);
-  const picking = useTotPickerOpen(chat, place);
+  const picking = useTotPicker(chat, place);
+  useEffect(() => (picking ? () => dropTotPicker(picking) : undefined), [picking]);
   const touch = usePhone() || (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches);
   // The person's pick of the crew is theirs for this coordinator: it shows over a face picked for its agent.
-  const tot = coordinatorTot(coordinator ?? { thread_id: chat });
-  const showTot = !!coordinator?.tot || picked === 'agent';
-  const picker = picking && coordinator && face.current ? <TotPicker coordinator={coordinator} name={name} anchor={face.current} touch={touch} /> : null;
+  const own = pickedTot(coordinator);
+  const tot = own ?? automaticTot(chat);
+  const showTot = !!own || picked === 'agent';
+  const picker = picking && coordinator && face.current ? <TotPicker coordinator={coordinator} name={name} anchor={face.current} shown={showTot ? tot : null} touch={touch} finger={picking.finger} /> : null;
   if (moving) {
     return (
       <span ref={face} className="ib-co-face" data-size={size} data-co-face={agent?.id ?? ''} data-co-tot={tot} data-moving="">
@@ -90,7 +92,7 @@ export function CoordinatorFace({ chat, host, name, size, checking = false, movi
   }
   return (
     <span ref={face} className="ib-co-face" data-size={size} data-co-face={agent?.id ?? ''} data-co-tot={showTot ? tot : undefined} data-checking={checking ? '' : undefined}>
-      {(size !== 48 || coordinator?.tot) && showTot ? (
+      {(size !== 48 || own) && showTot ? (
         <img className="ib-co-totman" alt="" draggable={false} src={TOT_ART[tot]} />
       ) : size === 48 && agent ? (
         <AgentMark id={agent.id} host={agent.host} name={name} agent={agent} size={44} />
@@ -173,7 +175,7 @@ export function CoordinatorTitle({ coordinator, thread, onRecap }: { coordinator
   const name = coordinatorName(coordinator, thread);
   const chat = coordinator.thread_id;
   // A finger held on it opens the Tot picker on its face (the agents' face picker's long press); a tap still opens the recap.
-  const hold = useHoldPress(true, () => openTotPicker(chat, 'head', document.querySelector<HTMLElement>(`section.ib-pane[data-thread-id="${CSS.escape(chat)}"] [data-thread-more]`)));
+  const hold = useHoldPress(true, () => openTotPicker(chat, 'head', document.querySelector<HTMLElement>(`section.ib-pane[data-thread-id="${CSS.escape(chat)}"] [data-thread-more]`), true));
   const identity = (
     <>
       <CoordinatorFace chat={chat} host={chatAgentHost(coordinator, thread.messages[0])} name={name} size={30} checking={checkingNow(coordinator, now)} status place="head" />
@@ -188,5 +190,9 @@ export function CoordinatorTitle({ coordinator, thread, onRecap }: { coordinator
       {identity}<Icon name="chevD" size={12} />
     </button>
   );
-  return <div className="ib-co-head" data-co-head="" data-fit-subject="" data-tot-hold="" {...hold.props} onClickCapture={(e) => hold.swallowClick() && e.stopPropagation()}>{identity}</div>;
+  // The picker's own clicks come through here too (React's portal): only one on the header itself ends the hold.
+  const endHold = (e: MouseEvent<HTMLElement>) => {
+    if (e.currentTarget.contains(e.target as Node) && hold.swallowClick()) e.stopPropagation();
+  };
+  return <div className="ib-co-head" data-co-head="" data-fit-subject="" data-tot-hold="" {...hold.props} onClickCapture={endHold}>{identity}</div>;
 }

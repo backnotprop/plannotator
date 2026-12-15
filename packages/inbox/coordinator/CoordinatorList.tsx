@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { InboxCoordinator, InboxCoordinatorActivity, InboxCoordinatorCleared } from '../../shared/inbox/coordinator-types';
+import { pickedTot } from '../../shared/inbox/coordinator-tot';
 import { HostMark, Icon } from '../icons';
 import { shortTime } from '../format';
 import { rowTimeIso } from '../rowDelivery';
@@ -166,6 +167,8 @@ export function CoordinatorList({ coordinator, lines, onOpen, onJumpToAsk, histo
   const [peek, setPeek] = useState<string | null>(null);
   const activity = coordinator.activity ?? NO_ACTIVITY;
   const cleared = coordinator.cleared ?? NO_CLEARED;
+  const tot = pickedTot(coordinator);
+  const own = tot ? { host: face?.host ?? null, session: face?.session ?? null, tot } : face;
   return (
     <aside ref={root} className="ib-co-side" aria-label="Threads" data-coordinator-list="">
       <div className="ib-co-sidehead">
@@ -182,7 +185,7 @@ export function CoordinatorList({ coordinator, lines, onOpen, onJumpToAsk, histo
         {lines.groups.map(({ group, lines: inGroup }) => (
           <WorkerGroup key={group} group={group} lines={inGroup} point={coordinator.pointed}>
             {inGroup.map((line) => (
-              <Row key={line.id} line={line} history={history} onOpen={onOpen} peekOpen={peek === line.id} onPeek={setPeek} activity={activity} cleared={cleared} face={face} />
+              <Row key={line.id} line={line} history={history} onOpen={onOpen} peekOpen={peek === line.id} onPeek={setPeek} activity={activity} cleared={cleared} face={own} />
             ))}
           </WorkerGroup>
         ))}
