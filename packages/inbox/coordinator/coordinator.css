@@ -678,5 +678,7 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 :root:not(.light) .ib-co-cmark:has(> svg) { border-radius: 3px; background: #ededed; }
 /* What it has learned: the person's rules this coordinator saved, each a line that wraps, its date and Delete after. */
 .ib-co-subh { margin: 14px 0 2px; font-size: inherit; font-weight: 600; }
-.ib-co-set.ib-co-rule { white-space: normal; align-items: baseline; padding: 8px 0; }
-.ib-co-rulet { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ib-co-set.ib-co-rule { align-items: baseline; gap: 12px; padding: 8px 0; }
+.ib-co-set.ib-co-rule > .ib-co-rulet { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.ib-co-rule > .ib-co-hint, .ib-co-rule > .ib-co-link { flex: none; }
+.ib-co-rule + .ib-co-hint { padding: 4px 0 12px; }
