@@ -420,41 +420,41 @@ const Tile = memo(function Tile({
       </span>
       <span className="ib-art-cap" onPointerEnter={() => setShowTips(true)}>
         <TooltipArmed.Provider value={showTips}>
-        {artifact.type === 'file' ? (
-          <FileName name={name} className="ib-art-nm" />
-        ) : (
-          <Tip content={name} cut>
-            <span className="ib-art-nm" dir="auto">
-              {name}
-            </span>
-          </Tip>
-        )}
-        {!compact && <>
-          <Tip content={artifactDetail(artifact)} cut>
-            <span className="ib-art-kd">{artifactDetail(artifact)}</span>
-          </Tip>
-          <span className="ib-art-from">
-            {artifact.fromPerson ? (
-              <span className="ib-mk">
-                <Icon name="reply" />
-              </span>
-            ) : (
-              <HostMark host={artifact.host} agent={artifact.session} />
-            )}
-            <Tip content={fullTime(artifact.at)}>
-              <span className="ib-art-when">
-                <span className="ib-art-who">{artifact.sender} · </span>
-                {artifact.sentAt}
-                {inText ? ' · in text' : ''}
+          {artifact.type === 'file' ? (
+            <FileName name={name} className="ib-art-nm" />
+          ) : (
+            <Tip content={name} cut>
+              <span className="ib-art-nm" dir="auto">
+                {name}
               </span>
             </Tip>
-            {downloads && (
-              <span className="ib-art-dl" aria-hidden="true">
-                <Icon name="download" size={13} />
-              </span>
-            )}
-          </span>
-        </>}
+          )}
+          {!compact && <>
+            <Tip content={artifactDetail(artifact)} cut>
+              <span className="ib-art-kd">{artifactDetail(artifact)}</span>
+            </Tip>
+            <span className="ib-art-from">
+              {artifact.fromPerson ? (
+                <span className="ib-mk">
+                  <Icon name="reply" />
+                </span>
+              ) : (
+                <HostMark host={artifact.host} agent={artifact.session} />
+              )}
+              <Tip content={fullTime(artifact.at)}>
+                <span className="ib-art-when">
+                  <span className="ib-art-who">{artifact.sender} · </span>
+                  {artifact.sentAt}
+                  {inText ? ' · in text' : ''}
+                </span>
+              </Tip>
+              {downloads && (
+                <span className="ib-art-dl" aria-hidden="true">
+                  <Icon name="download" size={13} />
+                </span>
+              )}
+            </span>
+          </>}
         </TooltipArmed.Provider>
       </span>
     </>
