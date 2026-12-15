@@ -363,7 +363,7 @@
   [data-co-chat] .ib-phead { --ib-cnt-ground: var(--card); }
   .pn-inbox [data-co-chat] .ib-phead > .ib-iconbtn { margin-left: 0; }
   .pn-inbox [data-co-chat] .ib-phead .ib-iconbtn.ib-artbtn { --ib-cnt-ring: var(--ib-cnt-ground); width: auto; min-width: 44px; padding: 0 3px 0 13.5px; gap: 0; justify-content: flex-start; }
-  .pn-inbox [data-co-chat] .ib-phead .ib-iconbtn.ib-artbtn[aria-pressed="true"] { --ib-cnt-ring: color-mix(in oklch, var(--primary) 12%, var(--ib-cnt-ground)); }
+  .pn-inbox [data-co-chat] .ib-phead .ib-iconbtn.ib-artbtn[aria-pressed="true"] { --ib-cnt-ring: color-mix(in srgb, var(--primary) 12%, var(--ib-cnt-ground)); }
   .pn-inbox [data-co-chat] .ib-phead .ib-artbtn > .ib-artbtn-n { display: block; flex: none; align-self: flex-start; margin: 9px 0 0 -3.5px; font-size: var(--ib-fs-11, 11px); line-height: 12px; font-weight: 700; white-space: nowrap; paint-order: stroke fill; -webkit-text-stroke: 3px var(--ib-cnt-ring); pointer-events: none; }
 }
 .ib-co-summary-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
