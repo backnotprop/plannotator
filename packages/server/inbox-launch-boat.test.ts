@@ -10,6 +10,7 @@ import { INBOX_PERMISSION_ALLOW_ONCE } from "@plannotator/core/inbox-permission"
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { installFakeCodexLaunch } from "../../tests/helpers/fake-codex-launch";
 import { fakeBoat, FAKE_BOAT_KEY } from "../../tests/helpers/fake-boat";
+import { claudeConversation, claudeConversationsCompared, claudeWorld } from "../../tests/helpers/fake-claude-stream";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { boatFleet } from "./inbox-boat-fleet";
 import { boatStreams } from "./inbox-boat-streams";
@@ -213,3 +214,18 @@ test("what each part plugs in: the code goes over before every turn and comes ba
   expect(did[0]).toBe("send true");
   expect(t.fake.turnTexts().at(-1)).toStartWith("The person changed a.ts too.\n\n");
 }, 20_000);
+
+// Claude Code: today's host and its fake (`claude --bg`, its plugin polling the Inbox) against Claude Code on boat (one
+// `claude -p` speaking stream-json, inbox-launch-claude-boat.ts) and its fake. The same engine, conversation and words.
+test("a whole Claude Code conversation reads the same on boat as here", async () => {
+  const push = (undo: () => void | Promise<void>) => void cleanup.push(undo);
+  const here = await claudeWorld({ onBoat: false, cleanup: push });
+  const there = await claudeWorld({ onBoat: true, cleanup: push });
+  const compared = claudeConversationsCompared({ w: here, said: await claudeConversation(here) }, { w: there, said: await claudeConversation(there) });
+  // The one difference, as for Codex: no command for a terminal, which could not reach that Claude Code.
+  expect(compared.commands.here.every((command) => command?.includes("claude attach"))).toBe(true);
+  expect(compared.commands.there.every((command) => command === null)).toBe(true);
+  expect(compared.there).toBe(compared.here);
+  expect(there.boat.machines.size).toBe(1);
+  expect(here.boat.machines.size).toBe(0);
+}, 90_000);
