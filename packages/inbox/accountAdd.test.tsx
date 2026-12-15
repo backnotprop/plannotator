@@ -295,7 +295,7 @@ test.skipIf(!hasDom)('turned on or off while a read is out: that read was answer
   await until(() => held.length === 1, 'the first read');
   const figure = () => host!.querySelector('[data-accounts-figure]')?.textContent;
   // On while the first read, answered as off, is still out; then off while the next one, answered as on, is.
-  for (const [next, shown] of [[true, undefined], [false, '95%']] as const) {
+  for (const [next, shown] of [[true, undefined], [false, '95% used']] as const) {
     on = next;
     act(draw);
     letGo();
@@ -340,7 +340,7 @@ test.skipIf(!hasDom)('turned on or off and read before the save reached the Inbo
   root = createRoot(host);
   act(() => root!.render(<Page />));
   const figure = () => host!.querySelector('[data-accounts-figure]')?.textContent;
-  for (const shown of ['95%', undefined]) {
+  for (const shown of ['95% used', undefined]) {
     const before = reads;
     await click(host.querySelector<HTMLElement>('[role="switch"]')!);
     await until(() => reads > before && save !== null, 'the read the switch asked for');

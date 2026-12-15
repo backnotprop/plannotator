@@ -106,6 +106,41 @@ test.skipIf(!hasDom)("one Totman per chat in the header and sidebar until a face
   expect(face.querySelector('[data-agent-face]')?.getAttribute('data-agent-face')).toBe('glass-teal');
 });
 
+test.skipIf(!hasDom)('sidebar, header and earlier notes follow the new chat owner until a Tot is picked', async () => {
+  const { CoordinatorFace } = await import('./CoordinatorPresence');
+  const { CoordinatorNoteMark } = await import('./CoordinatorStillFace');
+  const c = coordinator('A9', 'Harbor desk', { chat_agent: { session: 'ses_old', host: 'claude-code' } });
+  const old = chatAgent(c.thread_id, 'old');
+  setInboxAgents([{ agents: [old] }]);
+  store.setCoordinatorsForTest(true, [c]);
+  const host = await render(<>
+    <CoordinatorFace chat={c.thread_id} host="claude-code" name="Harbor desk" size={30} />
+    <CoordinatorFace chat={c.thread_id} host={null} name="Harbor desk" size={20} />
+    <CoordinatorNoteMark note={{ coordinator: c.id, name: 'Harbor desk', host: 'claude-code', kind: 'start' }} />
+  </>);
+  const drawn = () => [...host.querySelectorAll('[data-co-tot]')].map((el) => el.getAttribute('data-co-tot'));
+  await until(host, '.ib-mk[data-co-tot]');
+  expect(drawn()).toEqual(['claude-code', 'claude-code', 'claude-code']);
+
+  // The old launch is still listed. The new owner's session has not reached the agents list yet.
+  const next = { ...c, switched: { message_id: 'msg_switch', at: iso(MIN) }, chat_agent: { session: 'ses_new', host: 'codex' } };
+  act(() => store.setCoordinatorsForTest(true, [next]));
+  expect(drawn()).toEqual(['codex', 'codex', 'codex']);
+
+  const pi = { ...next, chat_agent: { session: 'ses_pi', host: 'pi' } };
+  act(() => {
+    setInboxAgents([{ agents: [old, { ...chatAgent(c.thread_id, 'pi'), host: 'pi', runtime: 'oh-my-pi' }] }]);
+    // A newer linked Inbox picked a key this one does not know.
+    store.setCoordinatorsForTest(true, [{ ...pi, tot: 'future-tot' } as unknown as InboxCoordinator]);
+  });
+  expect(drawn()).toEqual(['oh-my-pi', 'oh-my-pi', 'oh-my-pi']);
+
+  // Picking the automatic Tot deliberately pins it, even after switching back.
+  act(() => store.setCoordinatorsForTest(true, [{ ...pi, tot: 'oh-my-pi' }]));
+  act(() => store.setCoordinatorsForTest(true, [{ ...next, tot: 'oh-my-pi' }]));
+  expect(drawn()).toEqual(['oh-my-pi', 'oh-my-pi', 'oh-my-pi']);
+});
+
 test.skipIf(!hasDom)('a linked coordinator keeps one place on its Tot, at work and at rest, and on a picked face when the agent moves', async () => {
   const { CoordinatorFace } = await import('./CoordinatorPresence');
   const chat = 'msg_chat';
@@ -170,9 +205,10 @@ test.skipIf(!hasDom)('the presence: greeting from its counts, the arc only while
   const { CoordinatorPresence } = await import('./CoordinatorPresence');
   const { withCoordinator } = await import('./CoordinatorScreen');
   const lines = linesOf([line('msg_a', { open: 1 }), line('msg_b', { open: 2 }), line('msg_c', { pulls: [failing] }), line('msg_d', { running: true })]);
-  const resting = coordinator('A2', 'Release week', { pass: { started_at: iso(10 * MIN), threads: 4, ended_at: iso(4 * MIN) }, summary: { text: 'msg_a waits on you.', at: iso(60 * MIN) } });
+  const resting = coordinator('A2', 'Release week', { pass: { started_at: iso(10 * MIN), threads: 4, ended_at: iso(4 * MIN) }, summary: { text: '**msg_a** waits on you.', at: iso(60 * MIN) } });
   const host = await render(<CoordinatorPresence coordinator={resting} thread={chatThread(resting)} lines={lines} onOpen={() => {}} />);
   expect(host.querySelector('[data-co-greeting] b')?.textContent).toBe('2 things need you, and 1 is stuck.');
+  expect(host.querySelector('.ib-co-since-t strong .ib-co-link')?.textContent).toBe('msg_a');
   expect(host.querySelector('[data-co-presence]')?.getAttribute('aria-label')).toBe('Release week');
   expect(host.querySelector('[data-co-state]')?.getAttribute('data-co-state')).toBe('checked');
   expect(host.querySelector('.ib-co-arc')).toBeNull();
@@ -225,7 +261,8 @@ test.skipIf(!hasDom)('several coordinators: one group, each with its face and co
   const { Sidebar } = await import('../components/Sidebar');
   const { SidebarProvider } = await import('../shell/sidebar');
   const three = [coordinator('B1', 'Release week'), coordinator('B2', 'ledger'), coordinator('B3', 'quill-docs')];
-  setInboxAgents([{ agents: three.map((c, i) => chatAgent(c.thread_id, `b${i + 1}`)), total: 3, ended_today: 0 }]);
+  const hosts = ['claude-code', 'codex', 'pi'];
+  setInboxAgents([{ agents: three.map((c, i) => ({ ...chatAgent(c.thread_id, `b${i + 1}`), host: hosts[i] })), total: 3, ended_today: 0 }]);
   const sidebar = async (open: string) => {
     window.location.hash = `thread=${open}`;
     const noop = () => {};
@@ -258,6 +295,7 @@ test.skipIf(!hasDom)('several coordinators: one group, each with its face and co
   expect(entries.map((e) => e.querySelector('.ib-co-face')?.getAttribute('data-co-face'))).toEqual(['lch_b1', 'lch_b2', 'lch_b3']);
   expect([...host.querySelectorAll('[aria-current="page"]')].map((e) => e.getAttribute('data-coordinator-nav'))).toEqual([three[1]!.id]);
   expect(host.querySelector('[data-inbox-nav]')?.classList.contains('ib-on')).toBe(false);
+  expect(entries.map((e) => e.querySelector('.ib-co-face')?.getAttribute('data-co-tot'))).toEqual(hosts);
   const portraits = entries.map((e) => e.querySelector('img')?.getAttribute('src'));
   expect(new Set(portraits).size).toBe(3);
   act(() => crew!.click());
@@ -491,4 +529,40 @@ test.skipIf(!hasDom)("the coordinator's status is announced once in the header w
     document.body.innerHTML = '';
     store.resetCoordinatorsForTest();
   }
+});
+
+test.skipIf(!hasDom)('linked turns drive both Tots, a prompt beats work, and success plays once only for a turn seen running', async () => {
+  const { CoordinatorFace } = await import('./CoordinatorPresence');
+  const chat = 'msg_linked';
+  const agent = chatAgent(chat, 'tot');
+  const update = (over: Partial<InboxAgent>) => act(() => {
+    setInboxAgents([{ machine: 'studio', agents: [{ ...agent, ...over }] }]);
+  });
+  update({ rex_mark: { state: 'done' } });
+  const host = await render(<>
+    <CoordinatorFace chat={chat} host="claude-code" name="Release" size={30} status />
+    <CoordinatorFace chat={chat} host="claude-code" name="Release" size={20} place="nav" />
+  </>);
+  const expectBoth = (mood: string) => expect([...host.querySelectorAll('[data-mood]')].map(el => el.getAttribute('data-mood'))).toEqual([mood, mood]);
+  expectBoth('idle');
+  update({ state: 'working' });
+  expectBoth('working');
+  update({ state: 'working', status_mark: { state: 'blocked', where: 'terminal', kind: 'permission' } });
+  expectBoth('ask');
+  update({ launch: { ...agent.launch!, run: 'waiting_answer' } });
+  expectBoth('ask');
+  update({ launch: { ...agent.launch!, run: 'working' } });
+  expectBoth('working');
+  update({ launch: { ...agent.launch!, run: 'failed', turn_error: true } });
+  expectBoth('idle');
+  update({ state: 'working' });
+  update({ rex_mark: { state: 'done' } });
+  expectBoth('done');
+  act(() => {
+    for (const head of host.querySelectorAll('.ib-tot-head')) {
+      head.dispatchEvent(Object.assign(new Event('animationend', { bubbles: true }), { animationName: 'ib-pride' }));
+    }
+  });
+  update({ rex_mark: { state: 'done' }, last_seen_at: iso(0) });
+  expectBoth('idle');
 });
