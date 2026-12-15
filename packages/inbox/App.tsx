@@ -778,10 +778,10 @@ function Inbox() {
     return () => window.removeEventListener('click', onClick, true);
   }, [inboxLink]);
 
+  const listRow = useRef<string | null>(null);
   useEffect(() => {
-    let listRow: string | null = null;
     const onHash = () => {
-      if (routeRef.current.page === 'inbox') listRow = listFocus.current;
+      if (routeRef.current.page === 'inbox') listRow.current = listFocus.current;
       // A Back this window started: its rewrite of the entry it landed on comes first (history.ts settleLanding).
       settleLanding();
       stripClickSignal();
@@ -795,7 +795,7 @@ function Inbox() {
     const onTraverse = () => {
       const from = routeRef.current;
       onHash();
-      placeFocusAfterTraverse(from, listRow);
+      placeFocusAfterTraverse(from, listRow.current);
     };
     stripClickSignal();
     settleReviewsAlias();
@@ -1941,16 +1941,14 @@ function Inbox() {
   if (route.page !== 'settings' && route.page !== 'whats-new' && route.page !== 'tour') whatsNewReturn.current = hashOf(route);
   /**
    * Back from Settings or What's new to where the person was (‹ Inbox, Escape), focus on what is there: an open
-   * file's pane, else the open thread's row, else its subject, else the first row (never left on the page as the
-   * sidebar slides back).
+   * file's pane, else the open thread's row, else its subject, else a visible row.
    */
   const pageBackRef = useRef(() => {});
   pageBackRef.current = () => {
     const hash = route.page === 'whats-new' ? whatsNewReturn.current : settingsReturn.current;
     const to = routeOf(hash);
-    if (route.page === 'whats-new') {
-      if (!backTo(hash)) go(to);
-    } else go(to);
+    if (route.page !== 'whats-new' || !backTo(hash)) go(to);
+    if (route.page === 'settings' && to.page === 'inbox' && !to.thread) return placeFocusAfterTraverse(route, listRow.current);
     focusSoon([
       // A file was open (beside the thread or full screen): its pane, which may cover the row.
       ...(to.file ? ['[data-attachment-pane]'] : []),
@@ -3301,7 +3299,9 @@ function Inbox() {
       goInbox: {
         when: (event) => appKeyAllowed(event),
         handle: () => {
-          if (routeRef.current.page !== 'inbox') leave({ page: 'inbox', project: null, thread: null });
+          const from = routeRef.current;
+          if (from.page !== 'inbox') leave({ page: 'inbox', project: null, thread: null });
+          if (from.page === 'settings' || from.page === 'accounts') return placeFocusAfterTraverse(from, listRow.current);
           focusTheList();
         },
       },
