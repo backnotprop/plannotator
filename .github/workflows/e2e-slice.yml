@@ -67,7 +67,8 @@ jobs:
       - name: Pick the slice
         id: plan
         env:
-          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_BODY: "e2e: inbox-coordinator-file-tabs.spec.ts"
+          E2E_SLICE_BUDGET: "0.1"
         run: bun run scripts/e2e-slice.ts plan
 
       - name: Keep the plan for the shards

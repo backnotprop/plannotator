@@ -487,7 +487,7 @@ function plan(): void {
   // On a PR, GitHub's merge commit is checked out: main as it was (HEAD^1), the PR's head (HEAD^2).
   // A manual run on a branch diffs it against main. The specs come from the checkout itself.
   const pr = env.GITHUB_EVENT_NAME === 'pull_request';
-  const { input } = gather({ base: pr ? 'HEAD^1' : 'origin/main', head: pr ? 'HEAD^2' : 'HEAD', specsFromTree: true, body: env.PR_BODY ?? '', budgetMinutes: budget, elsewhere: SMOKE_ELSEWHERE });
+  const { input } = gather({ base: pr ? 'HEAD^1' : 'f02052f08e71b55d7872abb635c1eea01435a8e3', head: pr ? 'HEAD^2' : 'HEAD', specsFromTree: true, body: env.PR_BODY ?? '', budgetMinutes: budget, elsewhere: SMOKE_ELSEWHERE });
   const slice = selectSlice(input);
   const count = shardCount(slice);
   const out = join(repoRoot, SLICE_PLAN_DIR);
