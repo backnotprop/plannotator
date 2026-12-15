@@ -387,8 +387,9 @@ describe("an older linked machine (its list names no `linked-reads`)", () => {
       const tagged = (await (await fetch(`${base}/api/inbox/search?q=notes&tag=${tag.id}&machines=1`)).json()) as Json;
       expect(tagged.unanswered).toBeUndefined();
       expect(searches()).toBe(before);
-      // And nothing of the new reads was ever asked of it by the server on its own.
-      expect(asked.filter((one) => /steps|guide\/|open-in\//.test(one))).toEqual([]);
+      // And nothing of the new reads was ever asked of it by the server on its own (the stream's own asks, which an
+      // older Inbox ignores, are not reads).
+      expect(asked.filter((one) => !one.startsWith("events?") && /steps|guide\/|open-in\//.test(one))).toEqual([]);
     } finally {
       inbox.stop();
       door.stop(true);

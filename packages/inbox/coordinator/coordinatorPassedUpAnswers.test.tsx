@@ -149,7 +149,8 @@ async function world(workers: number, options: { readMs?: (index: number) => num
       await act(async () => choice(i, option)!.click());
     },
     count: () => document.querySelector('[data-questions-only-switch]')?.getAttribute('aria-label') ?? null,
-    send: () => document.querySelector<HTMLButtonElement>('.ib-co-input button[aria-label="Send"]')!,
+    /** The foot's Send, there only while something waits for it. */
+    send: () => [...document.querySelectorAll<HTMLButtonElement>('.ib-pfoot [data-foot-buttons] button')].find((b) => b.textContent?.trim() === 'Send')!,
     state: (i: number) => store.questionsOf(asked[i]!.id)[0]!,
   };
 }
@@ -162,7 +163,7 @@ test.skipIf(!hasDom)("the chat's Send delivers the picks on passed-up questions,
   const own = document.querySelector<HTMLInputElement>(`article[data-message-article="${w.chat.id}"] fieldset input[data-question-control]`)!;
   await act(async () => own.click());
   await until(() => w.store.questionsOf(w.chat.id)[0]!.state === 'picked' && w.state(0).state === 'picked' && w.state(1).state === 'picked');
-  expect(w.send().disabled).toBe(false);
+  expect(w.send()?.disabled).toBe(false);
   await act(async () => w.send().click());
   await until(() => w.store.questionsOf(w.chat.id)[0]!.state === 'sent' && w.state(0).state === 'sent' && w.state(1).state === 'sent');
 
@@ -187,7 +188,7 @@ test.skipIf(!hasDom)('a pick on a passed-up question outlives a reload, and the 
   expect(w.count()).toBeNull();
   expect(w.choice(0, 1)!.checked).toBe(true);
   expect(w.replies).toEqual([]);
-  await until(() => !w.send().disabled);
+  await until(() => w.send()?.disabled === false);
   await act(async () => w.send().click());
   await until(() => w.state(0).state === 'sent');
   expect(w.state(0)).toMatchObject({ state: 'sent', answer: { selected: ['No'] } });
@@ -201,14 +202,14 @@ test.skipIf(!hasDom)('an answer that did not go is said at the Send, stays picke
   await w.pick(1, 0);
   await until(() => w.state(0).state === 'picked' && w.state(1).state === 'picked');
   w.refuse.add(w.asked[1]!.id);
-  await until(() => !w.send().disabled);
+  await until(() => w.send()?.disabled === false);
   await act(async () => w.send().click());
   await until(() => document.querySelector('[role="alert"]') && w.state(0).state === 'sent');
   expect(w.state(0).state).toBe('sent');
   expect(w.state(1).state).toBe('picked');
   expect(document.querySelector('.ib-pfoot [role="alert"], .ib-error')?.textContent).toContain('1 answer wasn’t sent');
   w.refuse.clear();
-  await until(() => !w.send().disabled);
+  await until(() => w.send()?.disabled === false);
   await act(async () => w.send().click());
   await until(() => w.state(1).state === 'sent');
   expect(w.state(1).state).toBe('sent');
@@ -285,7 +286,7 @@ test.skipIf(!hasDom)('Skip closes a passed-up question at once, as on any card: 
   expect(w.count()).toBe('Only questions, 1 open');
   expect(w.card(0)).toBeNull();
   expect((document.activeElement as HTMLElement).dataset.coPassedUpFold).toBeTruthy();
-  expect(w.send().disabled).toBe(true);
+  expect(w.send()).toBeUndefined();
   expect(w.replies).toEqual([]);
 
   const undo = document.querySelector<HTMLButtonElement>('[data-co-passed-up-undo]')!;
@@ -295,7 +296,7 @@ test.skipIf(!hasDom)('Skip closes a passed-up question at once, as on any card: 
   expect(w.card(0)!.contains(document.activeElement)).toBe(true);
   expect(w.count()).toBe('Only questions, 2 open');
   await w.pick(0, 1);
-  await until(() => w.state(0).state === 'picked' && !w.send().disabled);
+  await until(() => w.state(0).state === 'picked' && w.send()?.disabled === false);
   await act(async () => w.send().click());
   await until(() => w.state(0).state === 'sent');
   expect(w.state(0)).toMatchObject({ state: 'sent', answer: { selected: ['No'] } });

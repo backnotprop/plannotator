@@ -2680,6 +2680,40 @@
       "relay": true
     },
     {
+      "name": "GET launch/steps-watch",
+      "method": "GET",
+      "path": "launch/steps-watch",
+      "params": [],
+      "call": "getLaunchStepsWatch",
+      "window": "/api/inbox/launch/steps-watch",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "GET launch/:id/steps",
+      "method": "GET",
+      "path": "launch/{launch}/steps",
+      "params": [
+        "launch"
+      ],
+      "call": "getLaunchSteps",
+      "window": "/api/inbox/launch/{launch}/steps",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST messages/:id/resume",
       "method": "POST",
       "path": "messages/{message}/resume",

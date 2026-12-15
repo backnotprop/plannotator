@@ -38,7 +38,6 @@ import { closeCoordinatorPage, useCoordinatorPageOpen } from './coordinatorPageO
 import { RecapContext } from './CoordinatorScreen';
 import { passedUpWaiting } from './passedUpItems';
 import { useCoordinatorLines } from './useCoordinatorLines';
-export { CoordinatorInbox } from './CoordinatorInbox';
 import css from './coordinator.css?inline';
 
 if (typeof document !== 'undefined' && !document.getElementById('ib-co-styles')) {

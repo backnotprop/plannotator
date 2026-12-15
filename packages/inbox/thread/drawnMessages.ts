@@ -9,8 +9,8 @@
  * - in the Reviews view, what came before the first review (`hidden`).
  */
 import { isInboxPermissionSession } from '@plannotator/core/inbox-permission';
-import type { InboxMessageWire } from '@plannotator/core/inbox-types';
-import { isSwitchNote, isUnsettledSwitch } from './switchNotes';
+import { isInboxUndrawnNote, type InboxMessageWire } from '@plannotator/core/inbox-types';
+import { isSwitchNote } from './switchNotes';
 
 /** A launched session's permission prompt, drawn as its card (with launching on). */
 export const isPermissionPrompt = (message: InboxMessageWire, launchOn: boolean) => launchOn && message.author.kind === 'agent' && isInboxPermissionSession(message.author.session);
@@ -24,9 +24,9 @@ export function permissionAnswerReplies(prompts: readonly InboxMessageWire[]): S
  * The coordinator watch's note to its own agent (server inbox-coordinator-watch.ts), and a switch to another agent that
  * did not move the chat (switchNotes.ts): never drawn, counted, folded or
  * copied. The pane reads its thread without them (`withoutUndrawnNotes`), so the head's "N messages", the middle fold's
- * "N hidden" and Copy thread never see one.
+ * "N hidden" and Copy thread never see one. The store reads the list's row past the same notes.
  */
-export const isUndrawnNote = (message: Pick<InboxMessageWire, 'coordinator_note' | 'handoff'>) => message.coordinator_note?.kind === 'watch' || isUnsettledSwitch(message);
+export const isUndrawnNote = (message: Pick<InboxMessageWire, 'coordinator_note' | 'handoff'>) => isInboxUndrawnNote(message);
 
 /** The thread without the notes it never draws: the same object when it has none. */
 export function withoutUndrawnNotes<T extends { messages: readonly InboxMessageWire[] }>(thread: T): T {
