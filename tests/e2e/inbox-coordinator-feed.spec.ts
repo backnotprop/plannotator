@@ -268,6 +268,29 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await phone.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await expect(phoneMine.locator('[data-message-more]')).toBeHidden();
   await shoot(phone, 'phone');
+
+  // PROBE: a tap on the chat's message box lets the person type.
+  const chooser: string[] = [];
+  phone.on('filechooser', () => chooser.push('filechooser'));
+  const probeBox = phonePane.locator('[data-reply-button]').first();
+  await probeBox.scrollIntoViewIfNeeded();
+  const pb = (await probeBox.boundingBox())!;
+  const at = { x: pb.x + 40, y: pb.y + pb.height / 2 };
+  const hit = await phone.evaluate(({ x, y }) => {
+    const el = document.elementFromPoint(x, y) as HTMLElement | null;
+    const path: string[] = [];
+    for (let e: HTMLElement | null = el; e && path.length < 6; e = e.parentElement) path.push(`${e.tagName.toLowerCase()}${e.className && typeof e.className === 'string' ? '.' + e.className.split(' ').join('.') : ''}${e.getAttribute('type') ? '[' + e.getAttribute('type') + ']' : ''}`);
+    return path.join(' < ');
+  }, at);
+  console.log('PROBE box', JSON.stringify(pb), 'hit', hit);
+  await phone.touchscreen.tap(at.x, at.y);
+  await phone.waitForTimeout(800);
+  const after = await phone.evaluate(() => ({ active: `${document.activeElement?.tagName}.${(document.activeElement as HTMLElement)?.className}`, textarea: !!document.querySelector('section.ib-pane[data-co-chat] .ib-rbox textarea, section.ib-pane[data-co-chat] .ib-rbox [contenteditable]'), pane: !!document.querySelector('[data-attachment-pane]'), hash: location.hash }));
+  console.log('PROBE after', JSON.stringify(after), chooser.join(','));
+  await phone.screenshot({ path: join(repo, '.local/proof/probe-phone-tap.png') });
+  expect(chooser, 'no file chooser from a tap on the box').toEqual([]);
+  expect(after.pane, 'no attachment opens').toBe(false);
+  expect(after.textarea, 'the reply box opens').toBe(true);
   await tall(phone, 'phone-whole', { width: 393, height: 3400 });
 
   // Its turn ends: the foot empties and the face is back in the header.
