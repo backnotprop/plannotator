@@ -64,6 +64,7 @@ export interface CoordinatorCall {
   item?: string;
   pick?: string[];
   threads?: string[];
+  remove?: boolean;
   words?: string;
   message?: string;
   outcome?: "start" | "send_back";
@@ -83,14 +84,14 @@ export const COORDINATOR_ANSWER_USAGE = {
 } as const;
 
 const VALUE_FLAGS = ["--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments"];
-const BOOL_FLAGS = ["--json", "--any", "--clear", "--all", "--no-thread"];
+const BOOL_FLAGS = ["--json", "--any", "--clear", "--all", "--no-thread", "--remove"];
 /** Which flags each verb takes (besides --json and --session). */
 const TAKES: Record<Verb, string[]> = {
   list: ["--state"],
   show: ["--any"],
   person: [],
   agent: [],
-  ask: ["--from", "--name", "--state", "--thread", "--no-thread"],
+  ask: ["--from", "--name", "--state", "--thread", "--no-thread", "--remove"],
   asks: [],
   status: [],
   summary: ["--clear"],
@@ -155,6 +156,11 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       const [key] = rest;
       const from = value("--from"), name = value("--name"), state = value("--state");
       const unlink = flags.has("--no-thread");
+      if (flags.has("--remove")) {
+        if (rest.length !== 1 || from !== undefined || name !== undefined || state !== undefined || unlink || threads.length > 0) return { ok: false, error: ASK_USAGE };
+        if (!isAskKey(key)) return { ok: false, error: ASK_KEY_ERROR };
+        return done({ key, remove: true });
+      }
       const stateOk = state === undefined ? unlink || threads.length > 0 : isAskState(state);
       if (rest.length !== 1 || !stateOk || (unlink && threads.length > 0) || (name !== undefined && !name.trim()) || (from !== undefined && !from.trim())) return { ok: false, error: ASK_USAGE };
       if (!isAskKey(key)) return { ok: false, error: ASK_KEY_ERROR };

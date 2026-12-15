@@ -396,6 +396,32 @@ describe("coordinator asks", () => {
     expect(createInboxCoordinators(dir).get(id)!.asks).toEqual([{ key: "mac", name: "Test on a Mac", message_id: "msg_chat", state: "complete" }]);
   });
 
+  test("ask --remove takes an entry that was never work off the list, tells the window at once, and keeps the others", async () => {
+    const { call, coordinators, dir, id, state } = setup();
+    await call(create);
+    await call({ ...create, key: "count", name: "How many run right now" });
+    let updates = 0;
+    const unsubscribe = coordinators.subscribe(() => updates++);
+    const removed = await call({ verb: "ask", key: "count", remove: true });
+    expect([removed?.status, removed?.json.json, removed?.json.text]).toEqual([200, { removed: { key: "count", name: "How many run right now", message_id: "msg_chat", state: "open" } }, "Removed count: How many run right now"]);
+    // One save: the stream that carries asks to this window and to linked computers' windows fires once.
+    expect(updates).toBe(1);
+    expect(createInboxCoordinators(dir).get(id)!.asks).toEqual([{ key: "mac", name: "Test on a Mac", message_id: "msg_chat", state: "open" }]);
+    // Gone is gone: a second remove names the key; nothing else changed.
+    expect(await call({ verb: "ask", key: "count", remove: true })).toMatchObject({ status: 404, json: { code: "ask_not_found" } });
+    expect(updates).toBe(1);
+    // The key alone: no other ask field beside it, and no other verb takes it.
+    for (const extra of [{ state: "complete" }, { name: "x" }, { from: "msg_chat" }, { threads: [] }]) expect((await call({ verb: "ask", key: "mac", remove: true, ...extra }))!.status).toBe(422);
+    expect((await call({ verb: "asks", remove: true }))!.status).toBe(422);
+    expect((await call({ verb: "ask", key: "mac", remove: "yes" }))!.status).toBe(422);
+    // Only the chat's own agent: another session is refused and the ask stays.
+    state.owner = "ses_new";
+    expect((await call({ verb: "ask", key: "mac", remove: true }))!.status).toBe(403);
+    expect((await call({ verb: "ask", key: "mac", remove: true }, { session: "ses_new" }))!.status).toBe(200);
+    expect(createInboxCoordinators(dir).get(id)!.asks ?? []).toEqual([]);
+    unsubscribe();
+  });
+
   test("a request must link to the person's message in this chat and keep its source", async () => {
     const person = THREADS.msg_chat!.messages[0]!;
     const { call, coordinators, id } = setup({ chat: thread("msg_chat", "Chat", [
