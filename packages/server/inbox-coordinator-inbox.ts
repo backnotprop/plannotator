@@ -91,7 +91,8 @@ export function createCoordinatorInbox(deps: CoordinatorInboxDeps) {
     const out = (head: string, lines: readonly string[], more: number, last: CoordinatorItem | undefined, shown: readonly CoordinatorItem[], json: Record<string, unknown>) => {
       const next = more > 0 && last ? `${COMMAND}${itemFilterFlags(filter)} --after ${itemName(last.n)}` : null;
       items.mark(c.id, shown.map((i) => i.n), "seen", at);
-      items.read(c.id);
+      // Only a look at the whole inbox says what there is; one thread's or one kind's says nothing of the rest.
+      if (!filter.kind && !filter.project && !filter.thread && !filter.text) items.read(c.id);
       // What is shown stops being new, so this one misses nothing that comes in between.
       return { text: [head, ...lines, next ? `${n(more)} more: ${next}` : `What comes in from here on: ${COMMAND} --state new`].join("\n"), json: { ...json, more, next } };
     };
@@ -122,8 +123,8 @@ export function createCoordinatorInbox(deps: CoordinatorInboxDeps) {
   };
 
   /**
-   * Handled covers a thread up to what the coordinator knew of: the events it was shown, and by filter those there were
-   * when it last read its inbox or was sent a note. What came after stays, and the thread with it.
+   * Handled covers a thread up to what the coordinator knew of: the events it was shown, and by filter also those there
+   * were when it last read its whole inbox or was sent a note. What came after stays, and the thread with it.
    */
   function handled(ask: CoordinatorInboxAsk, c: InboxCoordinator, filter: CoordinatorItemFilter, filtered: boolean, rowsNow: (of: CoordinatorItemFilter) => CoordinatorItemRow[], at: number) {
     const { items } = deps;
@@ -134,7 +135,7 @@ export function createCoordinatorInbox(deps: CoordinatorInboxDeps) {
     const except = new Set(ask.except?.map((id) => threadOfItem(items, c, id)));
     const known = items.known(c.id);
     const rows = ask.items?.length ? rowsNow({}).filter((row) => threads.has(row.thread)) : rowsNow(filter).filter((row) => !except.has(row.thread));
-    const covers = (i: CoordinatorItem) => (ask.items?.length ? i.state === "seen" || named.has(i.n) : i.n <= known);
+    const covers = (i: CoordinatorItem) => i.state === "seen" || (ask.items?.length ? named.has(i.n) : i.n <= known);
     const done = rows.filter((row) => row.events.every(covers));
     const left = rows.length - done.length;
     items.mark(c.id, rows.flatMap((row) => row.events.filter(covers).map((i) => i.n)), "handled", at);

@@ -122,6 +122,17 @@ describe("handled", () => {
     expect((run("inbox").json.threads as { thread: string }[]).map((t) => t.thread)).toEqual(["msg_2", "msg_1"]);
   });
 
+  test("a look at one thread or one kind says nothing of the rest: what it never counted is not handled with everything", () => {
+    const { items, run } = setup();
+    items.add(c.id, [item(1), item(2, { kind: "failed" })]);
+    run("inbox");
+    items.add(c.id, [item(3, { kind: "blocked", key: "m/q" })]);
+    run("inbox --thread i1");
+    run("inbox --kind failed");
+    run("inbox handled --all");
+    expect(items.find(c.id, { state: "open" }).map((i) => i.n)).toEqual([3]);
+  });
+
   test("with nothing named it is refused, so a bare word never clears the inbox", () => {
     const { run } = setup();
     expect(() => run("inbox handled")).toThrow("or --all");
