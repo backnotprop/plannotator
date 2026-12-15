@@ -18,6 +18,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyInboxListDelta, type InboxListDelta } from "@plannotator/core/inbox-list-delta";
+import { INBOX_AGENTS_LISTED_MAX } from "@plannotator/core/inbox-types";
 import { INBOX_BRIDGE_POLL_PATH } from "@plannotator/shared/inbox/connection";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { changeRunner, HOSTS, random, SESSIONS, storeChanges } from "../../tests/helpers/inbox-random-changes";
@@ -142,7 +143,7 @@ async function machine(name: string, seed: number, next: () => number, options: 
   const made = storeChanges({ next, store: () => server.store, now: () => new Date(Date.now() + clock.ahead), dir: join(root, `${seed}-${name}-work`), seed: `${seed}-${name}` });
   const { int, pick, thread } = made;
   const poll = (session: string, waitMs = 0) =>
-    post(server, INBOX_BRIDGE_POLL_PATH, { session, host: HOSTS[session], project_path: pick(server.store.allProjects()).root, waitMs, tags: true }, { Authorization: `Bearer ${server.token}` });
+    post(server, INBOX_BRIDGE_POLL_PATH, { session, host: HOSTS[session] ?? "claude-code", project_path: pick(server.store.allProjects()).root, waitMs, tags: true }, { Authorization: `Bearer ${server.token}` });
   const coordinators = async () => ((await (await fetch(`${at(server)}/api/inbox/coordinators`, { headers: own(server) })).json()) as Json).coordinators as Json[];
   const asCoordinator = async (verb: string) => {
     const c = pick((await coordinators()).filter((one) => !one.ended_at));
@@ -178,6 +179,13 @@ async function machine(name: string, seed: number, next: () => number, options: 
       clock.ahead += 1 + int(50);
       return run();
     },
+    crowd: async () => {
+      for (const session of SESSIONS) await poll(session);
+      for (let i = 0; i < INBOX_AGENTS_LISTED_MAX + 3; i++) {
+        clock.ahead += 10;
+        await poll(`ses_crowd_${i}`);
+      }
+    },
     restart: async () => {
       door.cut();
       server.stop();
@@ -193,10 +201,11 @@ async function machine(name: string, seed: number, next: () => number, options: 
 type Machine = Awaited<ReturnType<typeof machine>>;
 const inboxId = async (server: InboxServer) => ((await (await fetch(`${at(server)}/api/inbox/health`)).json()) as Json).inbox_id as string;
 
+let reads = 0;
 /** A window: it names the list it holds and puts each change together with it, as listRead.ts does. */
 function window(machine: Machine, query: string) {
   let model: Json | null = null;
-  const ask = async (since: string) => (await (await fetch(`${at(machine.server)}/api/inbox/threads?${query}&same=1&apart=1&since=${encodeURIComponent(since)}`, { headers: own(machine.server) })).json()) as Json;
+  const ask = async (since: string, more = "") => (await (await fetch(`${at(machine.server)}/api/inbox/threads?${query}&same=1&apart=1&since=${encodeURIComponent(since)}${more}`, { headers: own(machine.server) })).json()) as Json;
   return {
     deltas: 0,
     async read() {
@@ -210,12 +219,28 @@ function window(machine: Machine, query: string) {
       } else model = answer;
       return model;
     },
-    /** A whole read, by a server that forgot its kept rows. */
+    /** A whole read of its own (never one shared with a window's), by a server that forgot its kept rows. */
     whole: () => {
       Object.assign(machine.server.store, { rowsMemo: null });
-      return ask("");
+      return ask("", `&alone=${++reads}`);
     },
   };
+}
+
+/** A read asked for after a write holds it, whatever read was out when the write landed. */
+async function checkRace(machine: Machine, [early, late]: ReturnType<typeof window>[], what: string) {
+  const { store } = machine.server;
+  for (let n = 0; n < 4; n++) {
+    // Snoozed by an earlier change, it is rightly not on the window's list.
+    for (const one of store.snoozes()) if (store.message(one.thread_id)?.thread_name === "race") store.clearSnooze(one.thread_id);
+    const out = early!.read();
+    if (n) await Bun.sleep(n - 1);
+    const { message } = store.sendMessage({ project_id: store.allProjects()[0]!.id, author: { kind: "agent", host: "codex", session: "ses_race", name: null }, body: `Race ${n}`, thread: "race" });
+    const model = await late!.read();
+    const row = (model!.sections as { threads: Json[] }[]).flatMap((section) => section.threads).find((one) => one.thread_id === message.thread_id);
+    expect({ what, n, last: row?.last_at >= message.created_at }).toEqual({ what, n, last: true });
+    await out;
+  }
 }
 
 async function checkWindows(windows: ReturnType<typeof window>[], what: string) {
@@ -230,6 +255,19 @@ async function checkWindows(windows: ReturnType<typeof window>[], what: string) 
   }
 }
 
+/** A first read of a machine's whole list, as it was asked before lists came as changes: no version, every field, every agent in place. */
+function firstRead(options: PeerLinkOptions) {
+  const plain: PeerLinkOptions["transport"] = {
+    ...options.transport,
+    request: (route, search, init) => {
+      const asked = new URLSearchParams(search);
+      for (const name of ["since", "same", "apart"]) asked.delete(name);
+      return options.transport.request(route, asked.size ? `?${asked}` : "", init);
+    },
+  };
+  return new PeerLink({ ...options, transport: plain, onChange: () => {}, onRecord: () => {} });
+}
+
 /** What `here` holds of `there`, with no refresh asked for, against a first read of its whole list. */
 async function checkPeer(here: Machine, thereId: string, what: string) {
   const peer = [...live].find((one) => one.id === thereId && (one as unknown as { options: PeerLinkOptions }).options.link.id === thereId);
@@ -238,7 +276,7 @@ async function checkPeer(here: Machine, thereId: string, what: string) {
   let last: string | null = "never read";
   const until = Date.now() + 8_000;
   while (Date.now() < until) {
-    const first = new PeerLink({ ...options, onChange: () => {}, onRecord: () => {} });
+    const first = firstRead(options);
     if (await first.refreshList()) {
       const { rules: _a, reactions: _b, ...mine } = held(peer);
       const { rules: _c, reactions: _d, ...whole } = held(first);
@@ -253,7 +291,7 @@ async function checkPeer(here: Machine, thereId: string, what: string) {
     await Bun.sleep(20);
   }
   const heard = await peer.refreshList();
-  const first = new PeerLink({ ...options, onChange: () => {}, onRecord: () => {} });
+  const first = firstRead(options);
   await first.refreshList();
   expect({ what, from: here.name, differs: last, heard, afterAsking: difference(held(peer), held(first)) }).toEqual({ what, from: here.name, differs: null, heard: true, afterAsking: null });
 }
@@ -270,6 +308,8 @@ for (let seed = FROM; seed < FROM + SEEDS; seed++) {
     const laptop = await machine("laptop", seed, next, options);
     try {
       for (const one of [studio, laptop]) for (let i = 0; i < 15; i++) await one.change();
+      // More agents than a list shows (INBOX_AGENTS_LISTED_MAX): those a coordinator holds past them go apart.
+      for (const one of [studio, laptop]) await one.crowd();
       const offered = await post(laptop.server, "/api/inbox/machines/offer", {});
       await post(studio.server, "/api/inbox/machines/link", { link: offered.link, address: laptop.door.url, back: studio.door.url });
       const ids = { studio: await studio.id, laptop: await laptop.id };
@@ -335,6 +375,7 @@ for (let seed = FROM; seed < FROM + SEEDS; seed++) {
           store.sendMessage({ project_id: store.allProjects()[0]?.id ?? store.ensureProject({ name: "shop", root: join(root, "again") }).id, author: agent, body: `Last ${i}`, thread: "last" });
           say("a message");
         }
+        if (!(OTHER && on === studio)) await checkRace(on, windows[on === studio ? 0 : 1]!, `seed ${seed}, round ${i}`);
         await settle(`seed ${seed}, round ${i}: ${did.join(", ")}`);
       }
       // The runs read changes, not whole lists: else they prove nothing about them.
