@@ -1,15 +1,29 @@
 import { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { ImageLightbox } from '@plannotator/ui/components/ImageLightbox';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
 import { attachmentImageUrl, attachmentVideoUrl } from '../attachments';
 
 type Media = { id: string; name: string; kind: string };
 
+/** Keep a normal link for modified clicks. A plain press stays above the goal. */
+export function GoalPicture({ src, alt, label = alt }: { src: string; alt: string; label?: string }) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <a href={src} target="_blank" rel="noreferrer" aria-label={`Open ${label} at full size`} onClick={event => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      setOpen(true);
+    }}>
+      <img src={src} alt={alt} loading="lazy" />
+    </a>
+    {open && createPortal(<ImageLightbox src={src} alt={alt} swipe onClose={() => setOpen(false)} />, document.body)}
+  </>;
+}
+
 function Picture({ file, label }: { file: Media; label: string }) {
-  const src = attachmentImageUrl(file, 'sent');
-  return <a href={src} target="_blank" rel="noreferrer" aria-label={`Open ${label} at full size`}>
-    <img src={src} alt={file.name} loading="lazy" />
-  </a>;
+  return <GoalPicture src={attachmentImageUrl(file, 'sent')} alt={file.name} label={label} />;
 }
 
 /** Keep old goals honest. Pictures in the conversation might be sketches, options or bug reports. */
