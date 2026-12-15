@@ -52,6 +52,8 @@ function world(w: World = {}) {
     hostPids: async () => [],
     claudeDirs: () => [],
     saysBusy: () => false,
+    lastPoll: () => ({ at: NOW - 5_000, holding: true }),
+    startedAt: async () => NOW - 3_600_000,
     listing: async () => LISTING,
     endProcess: (pid) => (did.push(`end ${pid}`), true),
     typedAt: async () => ("typedMsAgo" in w ? (w.typedMsAgo == null ? (w.typedMsAgo as null | undefined) : NOW - w.typedMsAgo) : NOW - TYPED_WITHIN_MS - 1),
@@ -200,6 +202,31 @@ describe("closed", () => {
     const on = (flag: string) => world({ who: { host: "opencode" }, runs: { in: "background" }, launched: () => ({ in: "background", block: null, ref: SES }), listing: async () => `  100 1 -zsh\n  101 100 opencode ${flag}--session ${SES}` });
     expect(await refusal(on(""))).toBe("close_unsure");
     for (const flag of ["--standalone ", "--server http://127.0.0.1:1 "]) expect(await on(flag).closer.close(SES)).toMatchObject({ closed: true });
+  });
+
+  test("a process known only by its pane is ended only while the session's own connection vouches for it", async () => {
+    const codex = { who: { host: "codex" } as Partial<InboxAgent>, pane: idle, listing: async () => "  100 1 -zsh\n  101 100 codex" };
+    const me = { session: SES, host: "codex", live: true, state: "idle" } as unknown as InboxAgent;
+    const next = { ...me, session: "ses-next", state: "working" } as InboxAgent;
+    const inHerdr = { runs: { in: "herdr" as const }, place: { kind: "herdr" as const, pane: "w1:p1" } };
+    for (const at of [inRex, inHerdr]) {
+      const w = { ...at, ...codex };
+      expect(await refusal(world(w))).toBe("closed");
+      // It quit, and a new agent started in its pane has not told the Inbox its place yet (or is not listed at all).
+      expect(await refusal(world({ ...w, agents: () => [me, next], said: (s) => (s === SES ? at.place! : null), startedAt: async () => NOW - 1_000 }))).toBe("close_unsure");
+      expect(await refusal(world({ ...w, startedAt: async () => NOW - 1_000 }))).toBe("close_unsure");
+      expect(await refusal(world({ ...w, startedAt: async () => null }))).toBe("close_unsure");
+      expect(await refusal(world({ ...w, lastPoll: () => ({ at: NOW - 5_000, holding: false }) }))).toBe("close_unsure");
+      expect(await refusal(world({ ...w, lastPoll: () => null }))).toBe("close_unsure");
+      // Its own connection holds, and another live agent says the same pane.
+      expect(await refusal(world({ ...w, agents: () => [me, next], said: () => at.place! }))).toBe("close_unsure");
+      expect(await refusal(world({ ...w, agents: () => [me, next], said: (s) => (s === SES ? at.place! : { kind: "terminal", app: "ghostty" }) }))).toBe("closed");
+      // It quits while the Inbox looks.
+      let quit = false;
+      expect(await refusal(world({ ...w, lastPoll: () => ({ at: NOW - 5_000, holding: !quit }), typedAt: async () => ((quit = true), null) }))).toBe("close_unsure");
+    }
+    // One that names its session needs no such word.
+    expect(await refusal(world({ ...inRex, pane: idle, lastPoll: () => null }))).toBe("closed");
   });
 
   test("a flag's value is no session, and an agent behind its interpreter is still an agent", async () => {

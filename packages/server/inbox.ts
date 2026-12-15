@@ -7011,6 +7011,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
     stop: (session) => launch.stopSession(session),
     said: (session) => live.saidPlaceOf(session),
+    lastPoll: (session) => live.lastPollOf(session),
     pending: (session) => store.pendingReplies(session).length > 0 || farWakes.pendingFor(session).length > 0,
     coordinates: (sessions) => coordinators.list().some((c) => !c.ended_at && sessions.includes(store.threadOwner(c.thread_id)?.session ?? "")),
     owes: owesHere,

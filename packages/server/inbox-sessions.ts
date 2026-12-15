@@ -1752,6 +1752,12 @@ export function createInboxLiveSessions(options: {
     return !!entry && entry.wakeOnly === undefined && !isLive(entry);
   };
 
+  /** When `session` last polled, and whether it holds a poll now; null for one that never polls (only the Inbox wakes it). */
+  const lastPollOf = (session: string): { at: number; holding: boolean } | null => {
+    const entry = sessions.get(session);
+    return entry && entry.wakeOnly === undefined ? { at: entry.lastSeen, holding: entry.holding > 0 } : null;
+  };
+
   /** Where a live session said it lives (its latest poll's place hint), in any app; null when it said none or is not live. */
   const saidPlaceOf = (session: string): InboxSessionPlace | null => {
     const entry = sessions.get(session);
@@ -1774,6 +1780,7 @@ export function createInboxLiveSessions(options: {
 
   return {
     lastHeardOf,
+    lastPollOf,
     endedOf,
     pollStarted,
     placeOf,

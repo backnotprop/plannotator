@@ -70,6 +70,10 @@ export interface InboxAgentCloseDeps {
   saysBusy: (session: string) => boolean | null;
   listing?: () => Promise<string | null>;
   endProcess?: (pid: number) => boolean;
+  /** When the session last polled, and whether it holds a poll now; null (or no dep) when it never polls. */
+  lastPoll?: (session: string) => { at: number; holding: boolean } | null;
+  /** When the process began (ms); null when it cannot be told. */
+  startedAt?: (pid: number) => Promise<number | null>;
   /** When a key was last pressed in the process's terminal (ms); null when it has none; undefined when it cannot be told. */
   typedAt?: (pid: number) => Promise<number | null | undefined>;
   now?: () => number;
@@ -135,6 +139,10 @@ const sessionsNamed = (command: string): string[] => [...inboxCommandBeforeName(
 /** It names some session, whichever: an id has a digit in it, a flag's value (`-s workspace-write`) or the next flag has none. */
 const namesSession = (command: string): boolean => sessionsNamed(command).some((id) => id.length >= 8 && !id.startsWith("-") && /\d/.test(id));
 
+/** Whether two sessions say the same pane. A Herdr pane whose socket one of them did not name may be the same one. */
+const samePlace = (a: InboxSessionPlace | { kind: "rex"; block: string | null } | null, b: InboxSessionPlace | null): boolean =>
+  a?.kind === "rex" && b?.kind === "rex" ? a.block === b.block : a?.kind === "herdr" && b?.kind === "herdr" ? a.pane === b.pane && (!a.socket || !b.socket || a.socket === b.socket) : false;
+
 const refuse = (code: string, words: string, details: Record<string, unknown> = {}) => new InboxError(code, words, details);
 
 const sigterm = (pid: number): boolean => {
@@ -147,6 +155,24 @@ const sigterm = (pid: number): boolean => {
   }
 };
 
+/** `ps`'s `etime` (`[[dd-]hh:]mm:ss`, whole seconds) as when the process began. */
+const beganAt = (ran: string | undefined): number | null => {
+  const [, days, hours, minutes, seconds] = /^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)$/.exec(ran ?? "") ?? [];
+  return seconds === undefined ? null : Date.now() - (((Number(days ?? 0) * 24 + Number(hours ?? 0)) * 60 + Number(minutes)) * 60 + Number(seconds)) * 1000;
+};
+const psOf = async (pid: number, columns: string): Promise<string | null> => {
+  const ps = Bun.spawn(["/bin/ps", "-o", columns, "-p", String(pid)], { env: { PATH: "/usr/bin:/bin" }, stdout: "pipe", stderr: "ignore", stdin: "ignore", windowsHide: true });
+  const text = (await new Response(ps.stdout).text()).trim();
+  return (await ps.exited) === 0 ? text : null;
+};
+export async function processStartedAt(pid: number): Promise<number | null> {
+  try {
+    return beganAt((await psOf(pid, "etime=")) ?? undefined);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * When something was last typed in a process's terminal: the terminal device's last read, which `w` shows as idle time.
  * Null for a process with no terminal. A terminal not read since the process began says when that was, or when the
@@ -154,17 +180,14 @@ const sigterm = (pid: number): boolean => {
  */
 export async function terminalTypedAt(pid: number): Promise<number | null | undefined> {
   try {
-    const ps = Bun.spawn(["/bin/ps", "-o", "tty=,etime=", "-p", String(pid)], { env: { PATH: "/usr/bin:/bin" }, stdout: "pipe", stderr: "ignore", stdin: "ignore", windowsHide: true });
-    const [name, ran] = (await new Response(ps.stdout).text()).trim().split(/\s+/);
-    if ((await ps.exited) !== 0) return undefined;
+    const row = await psOf(pid, "tty=,etime=");
+    if (row === null) return undefined;
+    const [name, ran] = row.split(/\s+/);
     if (!name || /^\?+$/.test(name) || name === "-") return null;
     if (!/^[A-Za-z0-9/]{1,40}$/.test(name)) return undefined;
     const at = (await stat(join("/dev", name))).atimeMs;
-    // `[[dd-]hh:]mm:ss`, in whole seconds.
-    const [, days, hours, minutes, seconds] = /^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)$/.exec(ran ?? "") ?? [];
-    if (seconds === undefined) return at;
-    const began = Date.now() - (((Number(days ?? 0) * 24 + Number(hours ?? 0)) * 60 + Number(minutes)) * 60 + Number(seconds)) * 1000;
-    return at <= began + 2_000 ? 0 : at;
+    const began = beganAt(ran);
+    return began !== null && at <= began + 2_000 ? 0 : at;
   } catch {
     return undefined;
   }
@@ -197,6 +220,7 @@ export function createInboxAgentClose(deps: InboxAgentCloseDeps) {
   const now = deps.now ?? Date.now;
   const endProcess = deps.endProcess ?? sigterm;
   const typedAt = deps.typedAt ?? terminalTypedAt;
+  const startedAt = deps.startedAt ?? processStartedAt;
 
   /**
    * The agent, when nothing the Inbox knows says to leave it: read again right before it is ended. Null: not running.
@@ -252,9 +276,21 @@ export function createInboxAgentClose(deps: InboxAgentCloseDeps) {
     const { agent, ids } = rest;
     const { session, host } = agent;
     const runs = deps.runsIn(session, host);
+    /** Its process names no session: known only as the one agent of its kind in its pane. */
+    let byPaneAlone = false;
+    /** Then its own connection must vouch for it: an agent that just quit still reads live, and a new one may have its pane. */
+    const itsPaneStill = (): number => {
+      const at = deps.said(session) ?? (launched?.in === "rex" ? ({ kind: "rex", block: launched.block } as const) : null);
+      const other = deps.agents().find((a) => a.live && a.session !== session && !ids.includes(a.session) && samePlace(at, deps.said(a.session)));
+      if (other) throw refuse("close_unsure", "Another agent says it runs in the same pane, and nothing says which of them the process there is. Nothing was closed.");
+      const poll = deps.lastPoll?.(session) ?? null;
+      if (!poll?.holding) throw refuse("close_unsure", "Its agent is not connected to the Inbox now, so it may have quit and the one in its pane may be another. Nothing was closed.");
+      return poll.at;
+    };
     /** Right before it ends: still at rest, and still the same conversation. */
     const stillAtRest = () => {
       if (atRest(asked, finished)?.agent.session !== session) throw refuse("close_unsure", "Its session changed while the Inbox looked. Nothing was closed.");
+      if (byPaneAlone) itsPaneStill();
     };
 
     if (runs && (runs.in === "orca" || runs.in === "conductor" || runs.in === "cloud")) {
@@ -322,8 +358,15 @@ export function createInboxAgentClose(deps: InboxAgentCloseDeps) {
       // None names its session (`claude --continue`, `codex`): the pane's only agent of this kind is it; of two, nobody can tell.
       const unnamed = withoutWrappers([...rows.keys()].filter((pid) => ofHost(pid) && !attaches(pid) && !files.has(pid) && !namesSession(rows.get(pid)!.command) && inItsPane(pid)));
       if (unnamed.length > 1) throw unsure();
+      // A background agent's own path never goes by this.
+      byPaneAlone = unnamed.length > 0 && launched?.in !== "background";
       return unnamed;
     })();
+    if (byPaneAlone) {
+      const polled = itsPaneStill();
+      const began = await startedAt(inPane[0]!);
+      if (began === null || began >= polled) throw refuse("close_unsure", "The agent in its pane started after this one was last heard from, or nothing says when, so it may be another. Nothing was closed.");
+    }
 
     /** An agent it started that still runs (`codex exec` in its background) goes down with it: not closed till that ends. */
     const runsNoOther = (pids: readonly number[]) => {
