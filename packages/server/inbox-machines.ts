@@ -25,6 +25,7 @@
  *    (`link-back`, `unlink`).
  */
 
+import { FAR_READ_MAX_BYTES } from "./inbox-far-read-cap";
 import type { AgentOwes, InboxAgentClosed } from "./inbox-agent-close";
 import { inboxPeerAgentsGroup } from "./inbox-agents-list";
 import { INBOX_LINKED_MARKS, INBOX_RUN_STEPS_MARK, inboxRunsInChecked, inboxPullUrlOfKey, inboxRowArchived, isInboxId, type InboxAgent, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxReplyDraftRow, type InboxMachineAccountsRead, type InboxMachineAntigravityUsage, type InboxMachineOpenCodeUsage, type InboxSentFrom, type InboxTagColours } from "@plannotator/core/inbox-types";
@@ -75,6 +76,7 @@ import type { SharedRules } from "./inbox-rules-shared";
 import { createFarRoutines } from "./inbox-scheduled-machines";
 import { createFarDecisions, FAR_DECISIONS_WAIT_MS } from "./inbox-decisions-merged";
 import { COORDINATORS_MARK, createFarCoordinators } from "./inbox-coordinators-far";
+import { COORDINATOR_LINKED_WAIT_MS } from "./inbox-coordinator-linked";
 import { CAPABILITY_SET_MARK, type CapabilitySet } from "./inbox-capability-set";
 import type { SharedReactions } from "./inbox-reactions-shared";
 import { FAR_AGENT_REPLY_ROUTE, FAR_DELIVERED_ROUTE, FAR_TAGGABLE_ROUTE, FAR_WAKE_ROUTE } from "./inbox-far-tags";
@@ -84,7 +86,7 @@ import { createLinkThrough, LINK_THROUGH_ASK_ROUTE, LINK_THROUGH_INTRODUCE_ROUTE
 import type { LinkThroughView } from "@plannotator/core/inbox-link-through";
 
 /** A far tag's door routes (inbox-far-tags.ts): this Inbox sends them itself; the forward never does. */
-const FAR_TAG_OWN_ROUTES = new Set([FAR_TAGGABLE_ROUTE, FAR_WAKE_ROUTE, FAR_AGENT_REPLY_ROUTE, FAR_DELIVERED_ROUTE, "agent-close", "agent-look", "swarm"]);
+const FAR_TAG_OWN_ROUTES = new Set([FAR_TAGGABLE_ROUTE, FAR_WAKE_ROUTE, FAR_AGENT_REPLY_ROUTE, FAR_DELIVERED_ROUTE, "agent-close", "agent-look", "coordinator-linked", "swarm"]);
 
 /** The most rows a linked machine's door gives in one archived page (its `INBOX_ARCHIVED_PAGE_MAX`). */
 const FAR_ARCHIVED_LIMIT_MAX = 200;
@@ -200,6 +202,8 @@ export interface InboxMachinesContext {
   canvasOn?: () => boolean;
   /** The experimental switch `coordinator` is on here: only then are linked machines' coordinators read again unasked. */
   coordinatorOn?: () => boolean;
+  /** The threads this Inbox's own coordinators hold on linked computers, with the computer each is on (inbox-coordinator-linked.ts). */
+  coordinatorThreadsThere?: () => ReadonlyMap<string, string>;
   /** A write whose file kept failing to go to a linked computer put its words and files in this Inbox's Drafts. */
   onDraftsKept?: () => void;
   /** Where the person wrote a write this Inbox forwards, told from the request (inbox-sent-from.ts). */
@@ -654,7 +658,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
    * so a worker snoozed there can still be answered in its coordinator here.
    */
   const farDecisions = createFarDecisions(() => peers.values(), FAR_DECISIONS_WAIT_MS, (machine) =>
-    context.coordinatorOn?.() ? [...farCoordinators.held()].flatMap(([thread, on]) => (on === machine ? [thread] : [])) : [],
+    context.coordinatorOn?.() ? [...new Map([...farCoordinators.held(), ...(context.coordinatorThreadsThere?.() ?? [])])].flatMap(([thread, on]) => (on === machine ? [thread] : [])) : [],
   );
   // An agent here reads a linked machine's thread, and saves its files here (inbox-machine-agent-read.ts).
   const agentRead = createMachineAgentRead({ peers: () => peers.values(), nameOf: (id) => links.get(id)?.name ?? "A linked machine" });
@@ -1636,6 +1640,77 @@ export function createInboxMachines(context: InboxMachinesContext) {
     }
   };
 
+  /** Coordinators' commands on their way to a linked computer, with their passes there. */
+  type CommandGoing = { machine: string; coordinator: unknown; pass: unknown; ended: boolean };
+  const commandsGoing = new Set<CommandGoing>();
+  /** Take one back, if that computer has not begun it. Unheard, its pass runs out there by itself. */
+  const cancelCommand = (one: CommandGoing) => {
+    if (typeof one.pass === "string") void askCoordinatorLinked(one.machine, { op: "cancel", pass: one.pass }).catch(() => {});
+  };
+  /** The coordinators changed: the commands of one that has ended are taken back. */
+  const cancelCoordinatorLinked = (live: (coordinator: string) => boolean) => {
+    for (const one of commandsGoing) {
+      if (one.ended || typeof one.coordinator !== "string" || live(one.coordinator)) continue;
+      one.ended = true;
+      cancelCommand(one);
+    }
+  };
+
+  /**
+   * A coordinator here, on a linked computer (inbox-coordinator-linked.ts): asked now or not at all. That Inbox makes
+   * every check; its refusal comes back in its own words, named.
+   */
+  const askCoordinatorLinked = async (machine: string, body: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    const name = links.get(machine)?.name ?? "The linked computer";
+    const peer = peers.get(machine);
+    const older = () => new InboxError("machine_needs_update", `Plannotator on ${name} is too old for this. Nothing was done there; tell the person to update it.`);
+    const away = (sent: boolean) =>
+      new InboxError("machine_offline", sent ? `${name} did not answer, so it is not known whether this was done there; if it was not, it will not be later. ${body.verb === "start" ? `If it did start, it comes onto your list by itself once ${name} answers: look at \`list\` before you start it again.` : "Look at the thread before you try again."}` : `${name} cannot be reached now. Nothing was done there: try again once it is back, or use another computer.`);
+    if (peer?.state === "needs_update") throw older();
+    if (!peer || peer.state !== "online") {
+      peer?.poke();
+      throw away(false);
+    }
+    // A command carries a pass (inbox-coordinator-linked.ts): what reaches that computer after this wait is refused there.
+    let sent = body;
+    let going: CommandGoing | null = null;
+    if (body.op === "run") {
+      going = { machine, coordinator: (body.coordinator as { id?: unknown } | undefined)?.id, pass: null, ended: false };
+      commandsGoing.add(going);
+      try {
+        going.pass = (await askCoordinatorLinked(machine, { op: "pass" })).pass;
+      } catch (error) {
+        commandsGoing.delete(going);
+        throw error instanceof InboxError && error.code === "machine_offline" ? away(false) : error;
+      }
+      if (going.ended) {
+        commandsGoing.delete(going);
+        throw new InboxError("coordinator_ended", "The person ended this coordinator. Nothing was done.");
+      }
+      sent = { ...body, pass: going.pass };
+    }
+    let status: number;
+    let answer: Record<string, unknown> | null = null;
+    try {
+      const response = await peer.request("coordinator-linked", "", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sent), timeoutMs: COORDINATOR_LINKED_WAIT_MS, signal: AbortSignal.timeout(COORDINATOR_LINKED_WAIT_MS) });
+      status = response.status;
+      const raw = await readCapped(response, FAR_READ_MAX_BYTES);
+      answer = raw === null ? null : (JSON.parse(raw) as Record<string, unknown> | null);
+    } catch {
+      if (going) cancelCommand(going);
+      throw away(true);
+    } finally {
+      if (going) commandsGoing.delete(going);
+    }
+    const code = typeof answer?.code === "string" ? answer.code : null;
+    if (status === 404 && (code === null || code === "device_route_not_found")) throw older();
+    if (status !== 200 || !answer) {
+      const said = typeof answer?.error === "string" ? answer.error.replace(/\p{Cc}/gu, " ").slice(0, 600) : "it did not say why.";
+      throw new InboxError(code !== null && /^[a-z_]{1,40}$/.test(code) ? code : "validation_error", `On ${name}: ${said}`);
+    }
+    return answer;
+  };
+
   /**
    * A coordinator here closes an agent on a linked computer (inbox-coordinator-close.ts): asked of that computer now or
    * not at all. Its own Inbox makes every check and answers what it did, or why not, in its own words.
@@ -2090,6 +2165,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
     hasTailnetLinks: tailnetLinked,
     /** A linked machine's name, or null when it is not linked. */
     nameOf: (machine: string): string | null => links.get(machine)?.name ?? null,
+    /** Whether it answers now. */
+    isOnline: (machine: string): boolean => peers.get(machine)?.state === "online",
     /** Every linked machine's id (a Ship tells each of them, inbox-ship-watch.ts `onStart`). */
     linkedIds: (): string[] => links.list().map((link) => link.id),
     machinesView,
@@ -2203,6 +2280,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
     claudeAccountOf,
     planUsageOf,
     closeAgent,
+    askCoordinatorLinked,
+    cancelCoordinatorLinked,
     lookAtAgent,
     rowsOf,
     linkBack,

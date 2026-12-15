@@ -47,7 +47,8 @@ import { ArtifactDiagramFace } from './ArtifactDiagramFace';
 import { opensInWindow, sizeLine } from './AttachmentTiles';
 import { FileName } from './FileName';
 import { ReuseButton } from '../reuse';
-import { TileMenu, type OpenInSurface } from './OpenIn';
+import { MiniArtifact } from './MiniArtifact';
+import { MiniMenus, TileMenu, type OpenInSurface } from './OpenIn';
 import { Tip } from './Tip';
 import { gridStep, isGridKey, type GridKey } from '../gridMove';
 import { inboxArtifactsShortcuts } from '../shortcuts/grid.shortcuts';
@@ -611,14 +612,24 @@ export const ArtifactsView = forwardRef<HTMLHeadingElement, ArtifactsViewProps>(
     },
   };
   useShortcutScope({ scope: inboxArtifactsShortcuts, handlers: { move: tileKey, ends: tileKey } });
-  const tileOf = (artifact: Artifact) => {
+  const mini = useGridSize() === 'mini';
+  const tileOf = (artifact: Artifact, defer: boolean) => {
     const current = isCurrent(artifact);
+    const comments = artifact.type === 'file' ? (annotationCounts.get(artifact.attachment.path) ?? 0) : 0;
+    if (mini) {
+      const file = artifact.type === 'file' ? artifact.attachment : null;
+      const name = artifact.type === 'file' ? artifact.attachment.name : artifact.type === 'html' ? htmlArtifactName(artifact) : artifact.guide.title;
+      return <MiniArtifact id={artifactKey(artifact)} threadId={threadId} name={name} current={current} file={file} defer={defer}
+        label={defer ? name : artifactLabel(artifact, comments)} download={!!file && !opensInWindow(file)} openIn={phone ? undefined : openIn}
+        onOpen={() => artifact.type === 'file' ? onOpen(artifact) : artifact.type === 'guide' ? onOpenGuide(artifact) : openHtml(artifact)}
+        onOpenAs={artifact.type === 'file' && onOpenAs ? view => onOpenAs(artifact, view) : undefined} />;
+    }
     return (
       <Tile
         key={artifactKey(artifact)}
         artifact={artifact}
         threadId={threadId}
-        comments={artifact.type === 'file' ? (annotationCounts.get(artifact.attachment.path) ?? 0) : 0}
+        comments={comments}
         current={current}
         openIn={phone ? undefined : openIn}
         onOpen={onOpen}
@@ -632,7 +643,7 @@ export const ArtifactsView = forwardRef<HTMLHeadingElement, ArtifactsViewProps>(
     <ArtifactGrid ref={pins ? pinsGrid : restGrid} kind={pins ? 'pinned' : 'thread'} items={items} keyOf={artifactKey} render={tileOf}
       label={plural(items.length, pins ? 'pinned artifact' : 'artifact')} current={openId === null ? -1 : items.findIndex(isCurrent)} />
   );
-  return (
+  const content = (
     <section ref={section} className="ib-art" aria-labelledby="ib-art-h" data-artifacts-view="">
       {/* For a screen reader and for focus: the view's switch is what the eye reads. */}
       <h2 id="ib-art-h" ref={headingRef} className="ib-sr" tabIndex={-1}>
@@ -674,4 +685,5 @@ export const ArtifactsView = forwardRef<HTMLHeadingElement, ArtifactsViewProps>(
       )}
     </section>
   );
+  return <MiniMenus enabled={mini}>{content}</MiniMenus>;
 });

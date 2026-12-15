@@ -161,8 +161,12 @@ export const WIDE_GALLERY_IMAGE_WIDTH = 1600;
 export const TILE_IMAGE_WIDTH = 128;
 
 /** Match the CSS card size and screen density without requesting the original screenshot. */
-export function artifactImageUrl(url: string, width: number | undefined, size: 'standard' | 'large', id: string): string {
+export function artifactImageUrl(url: string, width: number | undefined, size: 'mini' | 'standard' | 'large', id: string): string {
   const dense = typeof window !== 'undefined' && window.devicePixelRatio > 1;
+  if (size === 'mini') {
+    const wide = dense && hasMachineMark(machineOf(id), 'artifact-thumbnails');
+    return drawnImageUrl(url, width, wide ? 320 : TILE_IMAGE_WIDTH);
+  }
   // Older hosts ignore unknown widths and would send the whole screenshot.
   const limit = size === 'large'
     ? (dense ? WIDE_GALLERY_IMAGE_WIDTH : GALLERY_IMAGE_WIDTH)

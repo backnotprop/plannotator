@@ -18,7 +18,7 @@ export type RunStepWords = "Thinking" | "Writing";
 interface Turn {
   turn: InboxRunSteps;
   open: Map<string, InboxRunStep>;
-  words: { kind: RunStepWords; text: string } | null;
+  words: { kind: RunStepWords; text: string; pending?: string } | null;
   timer: ReturnType<typeof setTimeout> | null;
   sentAt: number;
   /** Steps changed since the last frame: a frame carries all of them, however many. */
@@ -35,7 +35,7 @@ export interface RunSteps {
   turnEnd(launchId: string): void;
   read(launchId: string): InboxRunSteps | null;
   forget(launchId: string): void;
-  subscribe(listener: (steps: InboxRunSteps) => void): () => void;
+  subscribe(listener: (steps: InboxRunSteps) => void, wants?: (launchId: string) => boolean): () => void;
 }
 
 const WORDS_MAX = 4000;
@@ -43,7 +43,9 @@ const WORDS_MAX = 4000;
 export function wordsDetail(text: string): string {
   const flat = text.replace(/\s+/g, " ").trim();
   if (!flat) return "";
-  const sentences = flat.match(/[^.!?]+[.!?]+(?=\s|$)/g);
+  // Only a start or a punctuation boundary can begin a new match. Otherwise
+  // an unfinished sentence is scanned again from every character on every delta.
+  const sentences = flat.match(/(?:^|(?<=[.!?]))[^.!?]+[.!?]+(?=\s|$)/g);
   return inboxStepDetail(sentences?.length ? sentences[sentences.length - 1] : flat);
 }
 
@@ -51,21 +53,45 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number }
   const now = options.now ?? Date.now;
   const frameMs = options.frameMs ?? 250;
   const turns = new Map<string, Turn>();
-  const listeners = new Set<(steps: InboxRunSteps) => void>();
+  const listeners = new Map<(steps: InboxRunSteps) => void, ((launchId: string) => boolean) | undefined>();
 
-  const snapshot = (t: Turn, steps = t.turn.steps): InboxRunSteps => ({ ...t.turn, steps: steps.map((step) => ({ ...step })) });
+  // A burst of tokens usually produces just one visible frame. Only format the latest
+  // words when somebody reads them, or before another step replaces the live one.
+  const finishDetail = (t: Turn) => {
+    if (!t.words?.pending) return;
+    t.turn.steps[t.turn.steps.length - 1]!.detail = wordsDetail(t.words.pending);
+    t.words.pending = undefined;
+  };
+  const snapshot = (t: Turn, steps = t.turn.steps): InboxRunSteps => {
+    finishDetail(t);
+    return { ...t.turn, steps: steps.map((step) => ({ ...step })) };
+  };
   const send = (t: Turn) => {
     if (t.timer) clearTimeout(t.timer);
     t.timer = null;
     t.sentAt = now();
+    // Linked computers name the launches they show. Test this at send time:
+    // a watch can change while the frame waits.
+    const recipients = [...listeners].filter(([, wants]) => !wants || wants(t.turn.launch_id));
+    if (!recipients.length) {
+      t.changed.clear();
+      return;
+    }
     const frame = snapshot(t, [...t.changed].sort((a, b) => a.n - b.n));
     t.changed.clear();
-    for (const listener of listeners) listener(frame);
+    for (const [listener] of recipients) listener(frame);
   };
   // Every change is heard later than the last, even within a millisecond: of two snapshots, the one heard later is newer.
   let heard = 0;
   const changed = (t: Turn, atOnce = false) => {
     t.turn.heard_at = heard = Math.max(heard + 1, now());
+    // The next window reads a snapshot. There is no frame to schedule while disconnected.
+    if (!listeners.size) {
+      if (t.timer) clearTimeout(t.timer);
+      t.timer = null;
+      t.changed.clear();
+      return;
+    }
     if (atOnce) return send(t);
     if (t.timer) return;
     const wait = Math.max(0, t.sentAt + frameMs - now());
@@ -91,6 +117,7 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number }
       newest.end = at;
       t.changed.add(newest);
     }
+    finishDetail(t);
     t.words = null;
   };
   const push = (t: Turn, label: string, detail: string | undefined, at: number): InboxRunStep => {
@@ -158,8 +185,9 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number }
       }
       t.words.text = (whole ? text : t.words.text + text).slice(-WORDS_MAX);
       const step = t.turn.steps[t.turn.steps.length - 1]!;
-      const detail = wordsDetail(t.words.text);
-      if (detail) step.detail = detail;
+      // A whole update containing only whitespace keeps the last useful detail,
+      // even if both updates arrived between frames.
+      if (/[^\s\u0000-\u001f\u007f]/.test(t.words.text)) t.words.pending = t.words.text;
       t.changed.add(step);
       changed(t);
     },
@@ -173,6 +201,7 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number }
         t.changed.add(step);
       }
       t.open.clear();
+      finishDetail(t);
       t.words = null;
       t.turn.ended_at = at;
       changed(t, true);
@@ -186,8 +215,8 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number }
       if (t?.timer) clearTimeout(t.timer);
       turns.delete(launchId);
     },
-    subscribe(listener) {
-      listeners.add(listener);
+    subscribe(listener, wants) {
+      listeners.set(listener, wants);
       return () => listeners.delete(listener);
     },
   };

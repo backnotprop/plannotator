@@ -3,7 +3,7 @@
  * Pin): every thread's artifacts on one page, newest first, by day, a dense
  * picture wall with the name on hover. The sidebar's Artifacts row opens it on
  * All (`#artifacts`); Pinned (`#artifacts=pinned`) shows the pinned ones.
- * Type chips (Images, Pages, Documents, Other files), two sizes (Standard,
+ * Type chips (Images, Pages, Documents, Other files), three sizes (Mini, Standard,
  * Large), and the filter menu's "Show archived" (archived threads are out by
  * default). One server read per page (`GET /api/inbox/artifacts`); more load as
  * the person nears the end. A tile opens what its card in the thread opens.
@@ -24,6 +24,7 @@ import { Icon } from '../icons';
 import { SidebarTrigger } from '../shell/sidebar';
 import { ArtifactPinButton } from './ArtifactPinButton';
 import { ArtifactSizes, ArtifactSizeContext, useArtifactSize } from './ArtifactSize';
+import { MiniArtifact } from './MiniArtifact';
 import { ArtifactGrid } from './ArtifactGrid';
 import { usePdfPages, WallFace } from './WallFace';
 import { wallTypeLabel } from '../wallFaceText';
@@ -325,7 +326,10 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
                 label={plural(d.rows.length, 'artifact')}
                 items={d.rows}
                 keyOf={row => row.key}
-                render={row => <WallTile row={row} onOpen={open} />}
+                render={(row, defer) => size === 'mini' ? (
+                  <MiniArtifact wall id={row.key} name={nameOf(row)} file={row.attachment} threadId={row.thread_id}
+                    label={`${nameOf(row)}, in ${row.thread_title}`} defer={defer} onOpen={() => openWallRow(row, open)} />
+                ) : <WallTile row={row} onOpen={open} />}
                 restore={back.current ? { index: d.rows.findIndex(row => row.key === back.current?.key), top: back.current.top, ready: restore } : undefined}
               />
             </section>
