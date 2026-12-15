@@ -708,7 +708,7 @@ test("answers: typed spaces never answer when the page moves the focus to its bu
     await expect(frame.locator('#out')).toHaveText('script tried: - missed:moved missed:moved missed:moved');
     let read = await threadOf(page, world.sent.thread_id as string);
     expect(read.thread.messages.flatMap((m) => (m.questions ?? []).map((q) => q.state))).toEqual(['open']);
-    await expect(page.getByText('ok · answered nothing: the page moved the focus to it')).toHaveCount(3);
+    await expect(page.getByText('ok · answered nothing: click it to answer')).toHaveCount(3);
 
     // The control: the person tabs from the note to the button and presses Space.
     await frame.locator('#note').click();
@@ -720,7 +720,7 @@ test("answers: typed spaces never answer when the page moves the focus to its bu
     await expect(answer).toHaveCount(1);
     await expect(answer.locator('[data-pressed-in-page]')).toHaveText('Sent from the page: ok');
     await expect(answer).toContainText('Wait for the batch');
-    await expect(page.getByText('ok · answered nothing: the page moved the focus to it')).toHaveCount(3);
+    await expect(page.getByText('ok · answered nothing: click it to answer')).toHaveCount(3);
     read = await threadOf(page, world.sent.thread_id as string);
     expect(read.thread.messages.flatMap((m) => (m.questions ?? []).map((q) => [q.state, q.answer?.selected]))).toEqual([['sent', ['Wait for the batch']]]);
   } finally {

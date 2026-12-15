@@ -210,7 +210,9 @@ const RESULT_TEXT = { done: "done", cant: "can't do it", skip: "skipped" } as co
 export function artifactAnsweredText(a: { answered?: ArtifactAnswered }): string {
   const { answered } = a;
   if (!answered || typeof answered !== "object") return "";
-  if ("missed" in answered) return `answered nothing: ${MISSED_TEXT[answered.missed] ?? answered.missed}`;
+  // A key press the guard could not tell was on what the person focused and saw (a script's focus, a hidden control, or
+  // the browser's own Tab or a shadow root it cannot follow): the row says what works, never whose fault.
+  if ("missed" in answered) return `answered nothing: ${answered.missed === "moved" ? "click it to answer" : (MISSED_TEXT[answered.missed] ?? answered.missed)}`;
   const asked = `“${oneLine(answered.asked ?? "")}”`;
   if (answered.taken_back_at) return `answer to ${asked} taken back`;
   if (answered.type === "item.marked") return `marked ${asked}: ${RESULT_TEXT[answered.result]}${answered.note ? `: ${answered.note}` : ""}`;

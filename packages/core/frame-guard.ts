@@ -392,20 +392,20 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
         watchTake = callOf(Watcher.prototype.takeRecords);
       } catch (ex) { watcher = null; }
     }
-    // The element the PERSON focused (chosen): Enter or Space answers only on it. Worked out in the guard's first
-    // listener of the person's own event, from the document as the browser reads it, never from where focus went:
-    // - their pointer down: what the browser focuses for it, the nearest focusable at or above what they pressed (a
-    //   label's control for a label);
-    // - their Tab (Shift+Tab): the next (previous) stop in the page's tab order from what had focus (or from where
-    //   they last pressed, when nothing had);
-    // - their Tab in the host bringing focus in: the first or last stop;
-    // - their arrow key (Home, End) on a radio or on an item of a menu, listbox, tab list, toolbar, grid or tree: the
-    //   item of that same group focus lands on next (the page's own roving focus, or the browser's for radios).
-    // Focus a page's script moves (inside the person's event or not) is never chosen: Enter or Space on it still
-    // presses, and answers nothing (moved).
+    // The element the PERSON focused (chosen): Enter or Space answers only on it, and only while they can see it.
+    // - Their press names where focus should go (pending), read in the guard's first listener of their own event from
+    //   the document as the browser reads it: their pointer down, the nearest focusable at or above what they pressed
+    //   (a label's control for a label); their Tab (Shift+Tab), the next (previous) stop in the page's tab order; their
+    //   arrow key (Home, End) on a radio, or on an item of a menu, listbox, tab list, toolbar, grid or tree along its
+    //   own axis, an item of that same group.
+    // - It becomes chosen only by the first trusted focus that lands while that press lasts (its task; a pointer's until
+    //   its release), on that element, made by the browser: no other event of the page still being dispatched (a
+    //   page's focus() runs inside one of them). A group's roving item is the page's own focus(), so any item of it.
+    // - Focus landing anywhere else drops the guess; focus leaving chosen ends it, and a script bringing focus back
+    //   never restores it. Only the frame's window losing focus and getting it back on that same element does.
+    // - At the key press the element must be drawn where the person sees it (seeable below).
     var chosen = null;
     var startFrom = null;
-    var roving = null;
     var queryDoc = callOf(Document.prototype.querySelectorAll);
     var bodyOf = getterOf(Document.prototype, 'body');
     var rootOf = getterOf(Document.prototype, 'documentElement');
@@ -502,20 +502,119 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       if (tag === 'INPUT') { var k = typeAttr(el); return k === 'radio' || k === 'checkbox' || k === 'button' || k === 'submit' || k === 'reset'; }
       return true;
     };
+    var activeOf = getterOf(Document.prototype, 'activeElement');
+    // The last of each event the browser dispatches around a press: a focus made while one of them is still being
+    // dispatched was made by script inside it (the browser moves focus for a press only once its events are done).
+    var flight = objectOf(null);
+    var FLIGHT = ['keydown', 'keypress', 'keyup', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu', 'blur', 'focusout', 'focusin', 'change', 'input', 'beforeinput', 'select', 'selectstart', 'invalid', 'submit', 'reset', 'toggle', 'compositionend', 'touchstart', 'touchend'];
+    var record = function(e) { flight[typeOf(e)] = e; };
+    for (var fi = 0; fi < FLIGHT.length; fi++) listen(window, FLIGHT[fi], record, true);
+    var midEvent = function() {
+      for (var k in flight) { try { if (phaseOf(flight[k]) !== 0) return true; } catch (ex) { return true; } }
+      return false;
+    };
+    var pending = null;
+    var away = null;
+    var left = null;
+    // A guess lasts while its press does: a key's task, a pointer's until the task after its release.
+    var guess = function(p, timed) {
+      pending = p;
+      if (timed && p) later(function() { if (pending === p) pending = null; }, 0);
+    };
     listen(window, 'focus', function(e) {
+      if (!e.isTrusted) return;
       var g = targetOf(e);
       if (!g || nodeTypeOf(g) !== 1) return;
-      var r = roving;
-      roving = null;
-      // Any first focus after the arrow, made or dispatched: it can only name an item the page could focus anyway.
-      if (!r || g === r.from || !isItem(g)) return;
-      if (r.widget ? contains(r.widget, g) : sameGroup(r.from, g)) chosen = g;
+      var p = pending;
+      var back = away;
+      pending = null; away = null; left = null; chosen = null;
+      if (back && g === back) { chosen = g; return; }
+      if (!p) return;
+      if (p.rove) { if (g !== p.from && isItem(g) && (p.widget ? contains(p.widget, g) : sameGroup(p.from, g))) chosen = g; return; }
+      if (g === p.el && !midEvent()) chosen = g;
     }, true);
+    listen(window, 'blur', function(e) {
+      if (!e.isTrusted) return;
+      var g = targetOf(e);
+      if (g === window) {
+        var c = chosen || left;
+        chosen = null; left = null; pending = null;
+        away = c && activeOf(doc) === c ? c : null;
+        return;
+      }
+      if (g && g === chosen) { left = chosen; chosen = null; }
+    }, true);
+    // Arrow keys move along a group's own axis: a toolbar's, tab list's or menu bar's Left and Right (unless it says
+    // vertical), a menu's, listbox's or tree's Up and Down (unless it says horizontal); a radio group and a grid all four.
+    var alongAxis = function(w, k) {
+      if (!w || k === 'Home' || k === 'End') return true;
+      var role = attr(w, 'role');
+      if (role === 'radiogroup' || role === 'grid' || role === 'treegrid') return true;
+      var o = attr(w, 'aria-orientation');
+      var vertical = o === 'vertical' || (o !== 'horizontal' && (role === 'menu' || role === 'listbox' || role === 'tree'));
+      return vertical ? k === 'ArrowUp' || k === 'ArrowDown' : k === 'ArrowLeft' || k === 'ArrowRight';
+    };
+    // Drawn where the person sees it, read with the browser's own layout: shown, not faded out with its ancestors
+    // (together at least a quarter opaque), a box of at least MIN_SIDE on each side, its centre in the view, and the
+    // element hit there is it, something inside it, or a label of it. A checkbox or radio drawn by its label (the
+    // native one hidden) counts by a label drawn so.
+    var MIN_SIDE = 6;
+    var rectOf = callOf(Element.prototype.getBoundingClientRect);
+    var hitAt = callOf(Document.prototype.elementFromPoint);
+    var propOf = callOf(CSSStyleDeclaration.prototype.getPropertyValue);
+    var rx = getterOf(DOMRectReadOnly.prototype, 'x');
+    var ry = getterOf(DOMRectReadOnly.prototype, 'y');
+    var rw = getterOf(DOMRectReadOnly.prototype, 'width');
+    var rh = getterOf(DOMRectReadOnly.prototype, 'height');
+    var hostOf = typeof ShadowRoot === 'function' ? getterOf(ShadowRoot.prototype, 'host') : null;
+    var parentNodeOf = getterOf(Node.prototype, 'parentNode');
+    var labelsOf = getterOf(HTMLInputElement.prototype, 'labels');
+    var opaque = function(el) {
+      var o = 1;
+      for (var n = el; n; ) {
+        var type = nodeTypeOf(n);
+        if (type === 11 && hostOf) { n = hostOf(n); continue; }
+        if (type !== 1) break;
+        var st = styleOf(n);
+        var raw = propOf(st, 'opacity');
+        var v = raw === '' ? 1 : +raw;
+        if (v === v) o *= v;
+        if (propOf(st, 'display') === 'none') return false;
+        n = parentNodeOf(n);
+      }
+      var vis = propOf(styleOf(el), 'visibility');
+      return o >= 0.25 && vis !== 'hidden' && vis !== 'collapse';
+    };
+    var drawn = function(el, owner) {
+      try {
+        if (!shown(el) || !opaque(el)) return false;
+        var r = rectOf(el);
+        var w = rw(r), h = rh(r);
+        if (!(w >= MIN_SIDE && h >= MIN_SIDE)) return false;
+        var hit = hitAt(doc, rx(r) + w / 2, ry(r) + h / 2);
+        if (!hit) return false;
+        if (hit === el || contains(el, hit)) return true;
+        var lab = closest(hit, 'label');
+        return !!lab && tagOf(owner) !== 'LABEL' && labelControlOf(lab) === owner;
+      } catch (ex) { return false; }
+    };
+    var seeable = function(el) {
+      if (!el || nodeTypeOf(el) !== 1) return false;
+      if (drawn(el, el)) return true;
+      if (tagOf(el) !== 'INPUT') return false;
+      var kind = typeAttr(el);
+      if (kind !== 'checkbox' && kind !== 'radio') return false;
+      var labels;
+      try { labels = labelsOf(el); } catch (ex) { return false; }
+      var n = labels ? countOf(labels) : 0;
+      for (var i = 0; i < n; i++) if (drawn(nodeAt(labels, i), nodeAt(labels, i))) return true;
+      return false;
+    };
     var ownFocus = function(e) {
       var t = targetOf(e);
-      if (t && t === chosen) return true;
+      if (t && t === chosen) return seeable(t);
       // Keys pressed as focus came in, before the host's word of the Tab: the first or last stop (the key is held).
-      return !mine && stampOf(e) - focusStamp <= TAB_MS && edgeStop(t);
+      return !mine && stampOf(e) - focusStamp <= TAB_MS && edgeStop(t) && seeable(t);
     };
     var pressStart = function(e, moved) {
       pressedAt = null;
@@ -534,28 +633,38 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
     };
     listen(window, 'pointerdown', function(e) {
       if (!e.isTrusted) return;
-      roving = null;
       startFrom = targetOf(e);
-      chosen = pointFocus(startFrom);
+      var to = pointFocus(startFrom);
+      // Pressed on what already has focus: no focus event comes, and it is theirs as if it had.
+      if (to && to === activeOf(doc)) { chosen = to; guess(null); }
+      else guess(to ? { el: to, rove: false } : null, false);
       if (buttonOf(e) === 0) pressStart(e);
       else pressedAt = null;
     }, true);
+    // A pointer's guess ends with the task after its release (a label's click focuses its control in the release's).
+    var released = function(e) { if (e.isTrusted && pending && !pending.rove) guess(pending, true); };
+    listen(window, 'pointerup', released, true);
+    listen(window, 'click', released, true);
     listen(window, 'keydown', function(e) {
       if (!e.isTrusted) return;
       var k = keyOf(e);
-      roving = null;
+      guess(null);
       if (k === 'Tab') {
         var from = targetOf(e);
         if ((!from || from === bodyOf(doc)) && startFrom) from = startFrom;
         startFrom = null;
-        chosen = nextStop(from, shiftOf(e));
+        var next = nextStop(from, shiftOf(e));
+        var t = objectOf(null);
+        t.el = next; t.rove = false;
+        if (next) guess(t, true);
       } else if (k === 'ArrowDown' || k === 'ArrowUp' || k === 'ArrowLeft' || k === 'ArrowRight' || k === 'Home' || k === 'End') {
         var on = targetOf(e);
         if (on === chosen && isItem(on)) {
           var r = objectOf(null);
+          r.rove = true;
           r.from = on;
           r.widget = isRadio(on) ? null : closest(on, WIDGETS);
-          if (r.widget || isRadio(on)) roving = r;
+          if ((r.widget || isRadio(on)) && alongAxis(r.widget, k)) guess(r, true);
         }
       }
       if (repeatOf(e)) return;

@@ -45,12 +45,13 @@ function pageAsks(store: InboxStore, page: InboxMessage): InboxMessage[] {
  * The one the page named, by its key or its words: the one still waiting, `ambiguous` for two, else why not. `prior`:
  * this press's own answer, already written (the Inbox stopped before the press's row took it): the one it answered.
  */
-function named(store: InboxStore, page: InboxMessage, name: string, kind: "question" | "action", prior: string | null): { q: InboxQuestion; prompt: boolean } | ArtifactAnswerMiss {
+function named(store: InboxStore, page: InboxMessage, name: string, kind: "question" | "action", prior: string | null, takenBack: boolean): { q: InboxQuestion; prompt: boolean } | ArtifactAnswerMiss {
   const words = normalizeQuestionText(name);
   const found = pageAsks(store, page)
     .flatMap((message) => store.questionsOf(message.id).map((q) => ({ q, prompt: message.author.kind === "agent" && isInboxPermissionSession(message.author.session) })))
     .filter(({ q }) => (kind === "action" ? q.kind === "action" : q.kind !== "action") && (q.key === name || (words !== "" && normalizeQuestionText(q.prompt) === words)));
-  const open = found.filter(({ q }) => (prior ? q.sent_reply_id === prior : waits(q)));
+  // Its answer taken back since: the one the press named, whatever it waits on now (the row says it was taken back).
+  const open = takenBack ? found : found.filter(({ q }) => (prior ? q.sent_reply_id === prior : waits(q)));
   if (open.length > 1) return "ambiguous";
   if (open.length === 1) return open[0]!;
   if (found.length > 0) return kind === "action" ? "already_marked" : "already_answered";
@@ -74,13 +75,18 @@ export function answerForPress(store: InboxStore, page: InboxMessage, action: Ar
   if (!answers) return missed(action.unanswered ?? "empty_answer");
   const key = `page-${action.id}`;
   // A retry after the Inbox stopped between writing this answer and stamping the row: the same answer again.
-  const prior = (store.thread(page.thread_id)?.messages ?? []).find((m) => m.author.kind === "person" && (m as InboxMessage).idempotency_key === key)?.id ?? null;
+  // Taken back ones included (a thread's read leaves them out): the Send would replay one as if it still stood.
+  let priorMessage: InboxMessage | null = null;
+  for (const m of store.everyMessage()) if (m.thread_id === page.thread_id && m.author.kind === "person" && m.idempotency_key === key) priorMessage = m;
+  const prior = priorMessage?.id ?? null;
+  // And the person took that answer back before the retry: the row says it was answered and taken back, never "answered".
+  const takenBack = priorMessage?.taken_back_at || null;
   // The answer is marked as pressed in the page: the agent reads that the words are its control's, not typed.
   const send = (messageId: string, input: Record<string, unknown>) =>
     store.sendReply(messageId, { questions: [], idempotency_key: key, pressed_in_page: { label: action.label || action.action, row: rowId }, ...(sentFrom ? { sent_from: sentFrom as never } : {}), ...input }).reply.id;
 
   if ("question" in answers) {
-    const hit = named(store, page, answers.question, "question", prior);
+    const hit = named(store, page, answers.question, "question", prior, takenBack !== null);
     if (typeof hit === "string") return missed(hit);
     const { q, prompt } = hit;
     if (prompt) return missed("not_allowed");
@@ -98,6 +104,7 @@ export function answerForPress(store: InboxStore, page: InboxMessage, action: Ar
       selected: chosen,
       ...(q.kind === "text" ? { text: picks[0] } : {}),
     };
+    if (takenBack) return { message: prior!, type: "question.answered", asked: q.prompt, chosen, ...(q.kind === "text" ? { text: picks[0]! } : {}), taken_back_at: takenBack };
     try {
       const message = send(q.message_id, { questions: [{ key: q.key, revision: q.revision, answer }] });
       return { message, type: "question.answered", asked: q.prompt, chosen, ...(q.kind === "text" ? { text: picks[0]! } : {}) };
@@ -106,11 +113,12 @@ export function answerForPress(store: InboxStore, page: InboxMessage, action: Ar
     }
   }
 
-  const hit = named(store, page, answers.item, "action", prior);
+  const hit = named(store, page, answers.item, "action", prior, takenBack !== null);
   if (typeof hit === "string") return missed(hit);
   const { q } = hit;
   const note = answers.result === "cant" ? answers.note.trim() : "";
   if (answers.result === "cant" && !note) return missed("empty_answer");
+  if (takenBack) return { message: prior!, type: "item.marked", asked: q.prompt, result: answers.result, ...(note ? { note } : {}), taken_back_at: takenBack };
   // The card's Done or Can't do it, put in the draft, then sent with this Send alone; a refused Send takes it out again.
   try {
     if (!prior) store.markAction(q.message_id, q.key, { outcome: answers.result, ...(note ? { note } : {}), staged: true });

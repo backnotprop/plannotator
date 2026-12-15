@@ -189,6 +189,28 @@ describe("a press that answers", () => {
     expect(stamp(await w.row(page2.id, press2))).toEqual(written);
     expect(w.store.thread(page2.thread_id)!.messages.filter((m) => m.author.kind === "person").map((m) => m.id)).toEqual([recorded.row.id, (written as { message: string }).message]);
   });
+
+  test("a retry after the answer was written and then taken back, before the row was stamped: the row says taken back and nothing is answered again", async () => {
+    const w = world();
+    for (const [body, answers, thread] of [
+      [ASK, (q: string) => ({ question: q, pick: "Ship now" }), "Release"],
+      [":::action\n- [ ] Rotate the key\n:::", (q: string) => ({ item: q, result: "done" }), "Keys"],
+    ] as const) {
+      const page = w.send(`${body}\n\n${PAGE}`, thread);
+      const kind = "item" in answers("k") ? "action" : "question";
+      const press = act(answers(w.question(page.id, kind).key));
+      const action = readArtifactAction(press)!;
+      const recorded = w.store.recordPageAction(page.id, action, undefined, { alone: true });
+      const written = answerForPress(w.store, page, action, recorded.row.id) as { message: string };
+      w.store.takeBack(written.message);
+      expect(w.question(page.id, kind).state).not.toBe("sent");
+      const retried = await w.row(page.id, press);
+      expect(stamp(retried)).toMatchObject({ message: written.message, taken_back_at: expect.any(String) });
+      expect(artifactActionsShownLines(retried.message.page_actions.actions as never)[0]).toContain("taken back");
+      expect(w.question(page.id, kind).state).not.toBe("sent");
+      expect(w.store.thread(page.thread_id)!.messages.filter((m) => m.author.kind === "person" && !m.taken_back_at).map((m) => m.id)).toEqual([recorded.row.id]);
+    }
+  });
 });
 
 describe("a hostile page", () => {

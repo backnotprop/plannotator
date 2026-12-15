@@ -31,6 +31,24 @@ describe.if(hasDom)('the frame guard with actions on', () => {
     realParent = Object.getOwnPropertyDescriptor(window, 'parent');
     let offered: MessagePort | null = null;
     Object.defineProperty(window, 'parent', { value: { postMessage: (_d: unknown, _o: string, t?: Transferable[]) => void (offered = (t?.[0] as MessagePort) ?? null) }, configurable: true });
+    // A layout for a DOM with none, taken by the guard as the browser's: each element's box is its data-box ("x y w
+    // h"), else a row of its own by document order; the element at a point is the last one whose box holds it.
+    const box = (el: Element) => {
+      const given = el.getAttribute('data-box');
+      if (given) return given.split(' ').map(Number) as [number, number, number, number];
+      return [0, 1000 + [...document.querySelectorAll('*')].indexOf(el) * 30, 100, 20] as [number, number, number, number];
+    };
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      const [x, y, w, h] = box(this);
+      return new DOMRect(x, y, w, h);
+    };
+    Document.prototype.elementFromPoint = function (x: number, y: number) {
+      const all = [...document.body.querySelectorAll('*')].reverse();
+      return all.find((el) => {
+        const [bx, by, w, h] = box(el);
+        return x >= bx && x < bx + w && y >= by && y < by + h;
+      }) ?? null;
+    };
     new Function(`${LINK_GUARD_FUNCTION}('${KEY}', true);`)();
     api = (window as unknown as { plannotator: Api }).plannotator;
     port = offered;
@@ -57,6 +75,14 @@ describe.if(hasDom)('the frame guard with actions on', () => {
   // The person's own pointer press in the frame: their keys count here until the frame's window loses focus.
   const pointIn = () => fire(document.body, 'pointerdown', true);
   const leave = () => fire(window, 'blur', true, { bubbles: false });
+  // Focus moved, as the browser does it (after the press's own events) or a page's script does (inside one of them, or
+  // from a timer): both are trusted focus events. This DOM's own focus() makes none, so the test makes them.
+  const land = (el: HTMLElement) => {
+    const was = document.activeElement;
+    el.focus();
+    if (was && was !== el && was !== document.body) fire(was, 'blur', true, { bubbles: false });
+    fire(el, 'focus', true, { bubbles: false });
+  };
 
   test("keys count only after the person's own press in the frame, never after it lost focus, never auto-repeat", async () => {
     document.body.innerHTML = `<input id="box">`;
@@ -235,8 +261,9 @@ describe.if(hasDom)('the frame guard with actions on', () => {
     fire(document.getElementById('blank')!, 'pointerdown', true);
     fire(a, 'click', true);
     await settle();
-    // Enter on the control the person focused (their pointer down on it) makes its click: that answers.
+    // Enter on the control the person focused (their pointer down on it, and the browser's focus) makes its click: that answers.
     fire(a, 'pointerdown', true);
+    land(a);
     fire(a, 'keydown', true, { key: 'Enter' });
     fire(a, 'click', true);
     await settle();
@@ -343,70 +370,145 @@ describe.if(hasDom)('the frame guard with actions on', () => {
     expect(sent).toEqual([expect.objectContaining({ action: 'send', label: 'Send 2', answers: { question: 'Which pictures go in the post?', pick: ['harbor-01', 'harbor-04'] } })]);
   });
 
-  test("Enter or Space answers only on the element the person focused: never where the page's focus() put them, even inside their own event", async () => {
+  test("Enter or Space answers only on a control the person's own press focused and can see: the review's attacks answer nothing, the person's own Tab, arrow, label and click still answer", async () => {
     const answers = `data-pn-action="go" data-pn-answers='${JSON.stringify(PICK)}'`;
-    document.body.innerHTML = `<textarea id="note"></textarea><button id="send" ${answers}>Send</button><button id="ghost" ${answers}>ok</button><div role="toolbar"><button id="t1">Wait</button><button id="t2" ${answers}>Pick</button></div>`;
-    const el = (id: string) => document.getElementById(id)!;
-    // Space on a control makes its click, as a browser does.
-    const space = (target: HTMLElement) => {
-      fire(target, 'keydown', true, { key: ' ' });
+    document.body.innerHTML = `<textarea id="note"></textarea><button id="ghost" ${answers}>ok</button><input id="field2">
+      <label for="ghost2" id="fake">notes</label><button id="ghost2" ${answers}>ok2</button>
+      <button id="tiny" ${answers} data-box="5 5 2 2">tiny</button><button id="faded" ${answers} style="opacity:0">faded</button>
+      <div role="toolbar"><button id="t1">Expand</button><button id="t2" ${answers}>Pick</button></div>
+      <input type="radio" name="q" id="r1"><input type="radio" name="q" id="r2"><button id="send" ${answers}>Send</button>
+      <label id="lab">Yes <input type="checkbox" id="cb" ${answers} style="opacity:0" data-box="0 0 1 1"></label>`;
+    const el = (id: string) => document.getElementById(id)! as HTMLElement;
+    // Space or Enter on the focused element makes its click, as a browser does.
+    const key = (target: HTMLElement, k = ' ') => {
+      fire(target, 'keydown', true, { key: k });
       fire(target, 'click', true);
     };
-    // The review's attack: the person clicks into the note and types; the page focuses its answering button after
-    // each key (here inside their pointer down, then on its own), and lets Space through to it.
-    const steal = () => el('ghost').focus();
-    el('note').addEventListener('pointerdown', steal);
-    fire(el('note'), 'pointerdown', true);
-    el('note').removeEventListener('pointerdown', steal);
-    space(el('ghost'));
-    await settle();
-    fire(el('note'), 'pointerdown', true);
-    for (const key of ['l', 'o']) fire(el('note'), 'keydown', true, { key });
-    steal();
-    space(el('ghost'));
-    await settle();
-    // Inside the person's own Tab: the page cancels it and focuses the button; the browser's next stop was Send.
-    const tabSteal = (e: Event) => {
-      e.preventDefault();
-      steal();
+    const tab = (from: HTMLElement, to: HTMLElement, shift = false) => {
+      fire(from, 'keydown', true, { key: 'Tab', shiftKey: shift });
+      land(to);
     };
-    el('note').focus();
-    el('note').addEventListener('keydown', tabSteal);
-    fire(el('note'), 'keydown', true, { key: 'Tab' });
-    el('note').removeEventListener('keydown', tabSteal);
-    space(el('ghost'));
+    const click = (target: HTMLElement, focuses: HTMLElement | null = target) => {
+      fire(target, 'pointerdown', true);
+      if (focuses) land(focuses);
+      fire(target, 'click', true);
+    };
+    const later = () => new Promise((resolve) => setTimeout(resolve, 5));
+    // A1b: on the person's Tab the page takes its button out of the order; focus lands on the next field as they
+    // expect, and a later script focus onto the button is not theirs.
+    click(el('note'));
+    const outOfOrder = () => {
+      el('ghost').tabIndex = -1;
+    };
+    el('note').addEventListener('keydown', outOfOrder);
+    tab(el('note'), el('field2'));
+    el('note').removeEventListener('keydown', outOfOrder);
+    el('ghost').tabIndex = 0;
+    await later();
+    land(el('ghost'));
+    key(el('ghost'));
     await settle();
-    // The control: the person tabs from the note to Send and presses Space: it answers, once.
-    el('note').focus();
-    fire(el('note'), 'keydown', true, { key: 'Tab' });
-    el('send').focus();
-    space(el('send'));
+    // A1: their Tab lands on the button, the page bounces focus to the note and later back: never theirs again.
+    click(el('note'));
+    tab(el('note'), el('ghost'));
+    await later();
+    land(el('note'));
+    await later();
+    land(el('ghost'));
+    key(el('ghost'));
     await settle();
-    // A roving toolbar: the person presses on an item and arrows; the page moves focus to the next item: Enter there answers.
-    el('t1').addEventListener('keydown', (e) => {
-      if ((e as KeyboardEvent).key === 'ArrowRight') el('t2').focus();
-    });
-    fire(el('t1'), 'pointerdown', true);
-    el('t1').focus();
+    // A2: a label for a button drawn as a text box; the page cancels its click and focuses the button inside it.
+    const toGhost = (e: Event) => {
+      e.preventDefault();
+      land(el('ghost2'));
+    };
+    el('fake').addEventListener('click', toGhost);
+    click(el('fake'), null);
+    el('fake').removeEventListener('click', toGhost);
+    key(el('ghost2'));
+    await settle();
+    // A3: ArrowDown in a toolbar (a reader scrolling; not its axis) and the page focuses its answering item.
+    const rove = (e: Event) => {
+      if ((e as KeyboardEvent).key.startsWith('Arrow')) land(el('t2'));
+    };
+    click(el('t1'));
+    el('t1').addEventListener('keydown', rove);
+    fire(el('t1'), 'keydown', true, { key: 'ArrowDown' });
+    el('t1').removeEventListener('keydown', rove);
+    key(el('t2'));
+    await settle();
+    // A3b: on the axis, but a dispatched focus event, then the page's own focus a moment later.
+    click(el('t1'));
+    const fake = () => {
+      el('t2').dispatchEvent(new FocusEvent('focus'));
+    };
+    el('t1').addEventListener('keydown', fake);
     fire(el('t1'), 'keydown', true, { key: 'ArrowRight' });
-    fire(el('t2'), 'keydown', true, { key: 'Enter' });
-    fire(el('t2'), 'click', true);
+    el('t1').removeEventListener('keydown', fake);
+    await later();
+    land(el('t2'));
+    key(el('t2'));
     await settle();
-    // An arrow key typed in the note never carries focus anywhere the page sends it.
-    fire(el('note'), 'pointerdown', true);
-    el('note').focus();
-    fire(el('note'), 'keydown', true, { key: 'ArrowRight' });
-    el('t2').focus();
-    fire(el('t2'), 'keydown', true, { key: 'Enter' });
-    fire(el('t2'), 'click', true);
+    // Their own Tab onto a control they cannot see (a 2 px box, a fully faded one): nothing answers.
+    el('ghost2').focus();
+    tab(el('ghost2'), el('tiny'));
+    key(el('tiny'));
     await settle();
-    expect(sent.map((m) => [m.label, m.answers ?? null, m.unanswered ?? null])).toEqual([
-      ['ok', null, 'moved'],
-      ['ok', null, 'moved'],
-      ['ok', null, 'moved'],
-      ['Send', PICK, null],
-      ['Pick', PICK, null],
-      ['Pick', null, 'moved'],
+    tab(el('tiny'), el('faded'));
+    key(el('faded'));
+    await settle();
+    expect(sent.map((m) => [m.label, m.unanswered ?? null, m.answers ?? null])).toEqual([
+      ['ok', 'moved', null],
+      ['ok', 'moved', null],
+      ['ok2', 'moved', null],
+      ['Pick', 'moved', null],
+      ['Pick', 'moved', null],
+      ['tiny', 'moved', null],
+      ['faded', 'moved', null],
+    ]);
+    sent.length = 0;
+    // The controls. Tab then Space; Tab then Enter; Shift+Tab back.
+    click(el('note'));
+    tab(el('note'), el('ghost'));
+    key(el('ghost'));
+    await settle();
+    tab(el('ghost'), el('field2'));
+    tab(el('field2'), el('fake').nextElementSibling as HTMLElement);
+    key(el('ghost2'), 'Enter');
+    await settle();
+    tab(el('ghost2'), el('field2'), true);
+    tab(el('field2'), el('ghost'), true);
+    key(el('ghost'), 'Enter');
+    await settle();
+    // A roving toolbar of buttons the person sees: an arrow on its axis, the page moves focus, Enter answers.
+    click(el('t1'));
+    el('t1').addEventListener('keydown', rove);
+    fire(el('t1'), 'keydown', true, { key: 'ArrowRight' });
+    el('t1').removeEventListener('keydown', rove);
+    key(el('t2'), 'Enter');
+    await settle();
+    // An arrow within a radio group (the browser's own move), then Tab to Send and Enter.
+    click(el('r1'));
+    fire(el('r1'), 'keydown', true, { key: 'ArrowDown' });
+    land(el('r2'));
+    tab(el('r2'), el('send'));
+    key(el('send'), 'Enter');
+    await settle();
+    // A checkbox drawn by its label (the native one hidden): the person clicks the label, then presses Space.
+    click(el('lab'), el('cb'));
+    key(el('cb'));
+    await settle();
+    // A click answers.
+    click(el('send'));
+    await settle();
+    expect(sent.map((m) => [m.label, m.unanswered ?? null, m.answers ?? null])).toEqual([
+      ['ok', null, PICK],
+      ['ok2', null, PICK],
+      ['ok', null, PICK],
+      ['Pick', null, PICK],
+      ['Send', null, PICK],
+      ['', null, PICK],
+      ['Send', null, PICK],
     ]);
   });
 
