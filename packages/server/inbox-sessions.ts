@@ -37,10 +37,10 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename } from "node:path";
-import { INBOX_AUTO_SEND_AFTER_MS, INBOX_SENDING_FOR_MS, inboxAgentRuntimeOf, type InboxAgentRuntime, type InboxHostSessions, type InboxMessage, type InboxOpenSession, type InboxProject, type InboxRestartAgents, type InboxSentFrom, type InboxSessionOutdated, type InboxTag, type InboxToolHostId } from "@plannotator/core/inbox-types";
+import { INBOX_AUTO_SEND_AFTER_MS, INBOX_SENDING_FOR_MS, inboxAgentRuntimeOf, type InboxAgentRuntime, type InboxHostSessions, type InboxMessage, type InboxOpenSession, type InboxProject, type InboxRunsOn, type InboxRestartAgents, type InboxSentFrom, type InboxSessionOutdated, type InboxTag, type InboxToolHostId } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { INBOX_BLOCKED_AT_FIELD, INBOX_BLOCKED_FIELD, INBOX_BLOCKED_STALE_MS, parseInboxBlocked, type InboxBlockedKind } from "@plannotator/shared/inbox/connection";
-import { INBOX_ASK_POLL_FIELD, INBOX_AUTO_RELOAD_POLL_FIELD, INBOX_CONTEXT_POLL_FIELD, INBOX_CONTINUES_POLL_FIELD, INBOX_EFFORT_LEVELS, INBOX_EFFORT_POLL_FIELD, INBOX_MODEL_POLL_FIELD, INBOX_PLACE_POLL_FIELD, parseInboxPlace, type InboxPlace, type InboxSessionPlace, INBOX_ORCA_CHAT_POLL_FIELD, parseInboxOrcaChat, INBOX_FIRST_STARTED_POLL_FIELD, INBOX_HANDED_OVER_POLL_FIELD, INBOX_HELD_POLL_FIELD, INBOX_OFF_POLL_FIELD, INBOX_RELOAD_FIELD, INBOX_SEND_NOW_POLL_FIELD, INBOX_SESSION_LABEL_INPUT_MAX, INBOX_SESSION_LIVE_MS, INBOX_TAGS_POLL_FIELD, INBOX_TITLE_POLL_FIELD } from "@plannotator/shared/inbox/connection";
+import { INBOX_ASK_POLL_FIELD, INBOX_AUTO_RELOAD_POLL_FIELD, INBOX_CONTEXT_POLL_FIELD, INBOX_RUNS_ON_POLL_FIELD, INBOX_CONTINUES_POLL_FIELD, INBOX_EFFORT_LEVELS, INBOX_EFFORT_POLL_FIELD, INBOX_MODEL_POLL_FIELD, INBOX_PLACE_POLL_FIELD, parseInboxPlace, type InboxPlace, type InboxSessionPlace, INBOX_ORCA_CHAT_POLL_FIELD, parseInboxOrcaChat, INBOX_FIRST_STARTED_POLL_FIELD, INBOX_HANDED_OVER_POLL_FIELD, INBOX_HELD_POLL_FIELD, INBOX_OFF_POLL_FIELD, INBOX_RELOAD_FIELD, INBOX_SEND_NOW_POLL_FIELD, INBOX_SESSION_LABEL_INPUT_MAX, INBOX_SESSION_LIVE_MS, INBOX_TAGS_POLL_FIELD, INBOX_TITLE_POLL_FIELD } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
 import { graphemesOf, inboxStoredAgentName } from "@plannotator/core/inbox-format";
@@ -60,6 +60,15 @@ const runtimeField = (entry: { host: string; plugin: LoadedPlugin | null }): { r
 
 export function modelIdOf(value: unknown): string | null {
   return typeof value === "string" && /^[\w.:/@\[\]-]{1,120}$/.test(value) ? value : null;
+}
+
+/** A poll's, or a linked machine's, `runs_on`, checked. */
+export function runsOnOf(value: unknown): InboxRunsOn | null {
+  if (!value || typeof value !== "object") return null;
+  const { provider, name, signed_in } = value as Record<string, unknown>;
+  if (typeof provider !== "string" || !/^[\w.-]{1,60}$/.test(provider)) return null;
+  const shown = typeof name === "string" ? name.replace(/[\p{Cc}\p{Cf}]/gu, " ").trim().slice(0, 60) : "";
+  return { provider, name: shown || provider, signed_in: signed_in === true };
 }
 
 export function effortLevelOf(value: unknown): string | null {
@@ -115,6 +124,8 @@ export interface InboxAgentSession {
   model: string | null;
   effort: string | null;
   context: number | null;
+  /** Pi: what its model runs on; live only. */
+  runsOn?: InboxRunsOn | null;
   /** The title its host generated (INBOX_TITLE_POLL_FIELD); null when it sent none. */
   title: string | null;
   /** The app it runs in when not its host's own (Oh My Pi); absent otherwise. */
@@ -257,6 +268,7 @@ interface SeenSession {
   model: string | null;
   effort: string | null;
   context: number | null;
+  runsOn?: InboxRunsOn | null;
   /**
    * Where its latest poll said it lives (INBOX_PLACE_POLL_FIELD: a Rex or Herdr pane's ids, Conductor, a terminal's
    * name). A hint: a pane is never shown as it is (inbox-rex.ts asks Rex before anything is drawn), nor closed
@@ -770,6 +782,7 @@ export function createInboxLiveSessions(options: {
     entry.model = modelIdOf(body[INBOX_MODEL_POLL_FIELD]);
     entry.effort = effortLevelOf(body[INBOX_EFFORT_POLL_FIELD]);
     entry.context = contextPercentOf(body[INBOX_CONTEXT_POLL_FIELD]);
+    entry.runsOn = runsOnOf(body[INBOX_RUNS_ON_POLL_FIELD]);
     if (typeof body.project_path === "string" && body.project_path) entry.cwd = body.project_path;
     const folder = parseSessionFolder(body.session_folder);
     if (folder) entry.folder = folder;
@@ -1233,6 +1246,7 @@ export function createInboxLiveSessions(options: {
         model: live ? entry.model : null,
         effort: live ? entry.effort : null,
         context: live ? entry.context : null,
+        runsOn: live ? (entry.runsOn ?? null) : null,
         title: entry.title ?? null,
         ...runtimeField(entry),
       });
@@ -1249,7 +1263,7 @@ export function createInboxLiveSessions(options: {
   const agentsSignature = (since: number): string =>
     agentSessions(since)
       // Which ids its conversation continues: an agent is listed once for them all (inbox-agents-list.ts).
-      .map((entry) => `${entry.session}:${entry.live ? (entry.busy === true ? "b" : entry.busy === false ? "i" : "n") : "e"}${entry.blocked ? `!${entry.blocked}` : ""}:${entry.root ?? ""}:${entry.model ?? ""}:${entry.effort ?? ""}:${entry.context === null ? "" : Math.floor(entry.context / 5)}${entry.live ? continuations.lineOf(entry.session).map((old) => `>${old}`).join("") : ""}`)
+      .map((entry) => `${entry.session}:${entry.live ? (entry.busy === true ? "b" : entry.busy === false ? "i" : "n") : "e"}${entry.blocked ? `!${entry.blocked}` : ""}:${entry.root ?? ""}:${entry.model ?? ""}:${entry.effort ?? ""}:${entry.context === null ? "" : Math.floor(entry.context / 5)}${entry.runsOn ? `@${entry.runsOn.provider}${entry.runsOn.signed_in ? "+" : ""}` : ""}${entry.live ? continuations.lineOf(entry.session).map((old) => `>${old}`).join("") : ""}`)
       .join("|") + `#${continuations.signature()}#k${agentChanges}`;
 
   /**

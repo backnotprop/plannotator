@@ -7,7 +7,7 @@ import { claudeAccounts } from '../data/claudeAccounts';
 import { useAccounts } from '../useAccounts';
 import { AccountAdd, signInHeld } from './AccountAdd';
 
-function Meter({ cell, column, now }: { cell: OverviewCell; column: string; now: Date }) {
+function Meter({ cell, column, now }: { cell: NonNullable<OverviewCell>; column: string; now: Date }) {
   if ('none' in cell) {
     return (
       <div className="ib-ov-m" data-none="">
@@ -74,7 +74,7 @@ function AccountRow({ row, group, now, onRemoved }: { row: OverviewRow; group: O
           )}
         </div>
       ) : (
-        row.cells.map((cell, i) => <Meter key={group.columns[i]} cell={cell} column={group.columns[i]!} now={now} />)
+        row.cells.map((cell, i) => cell === null ? <span key={group.columns[i]} className="ib-ov-gap" aria-hidden="true" /> : <Meter key={group.columns[i]} cell={cell} column={group.columns[i]!} now={now} />)
       )}
       {onRemoved && row.removable && <RemoveAccount removable={row.removable} name={row.name} onRemoved={onRemoved} />}
     </div>
@@ -134,7 +134,7 @@ export function AccountsPage({ phone, adding = false }: { phone: boolean; adding
           )}
         </span>
       </div>
-      {groups.length === 0 && !busy && <p className="ib-ov-empty">{adding ? 'No Claude Code, Codex or OpenCode account found on this computer.' : 'No Codex or OpenCode account found on this computer.'}</p>}
+      {groups.length === 0 && !busy && <p className="ib-ov-empty">{adding ? 'No Claude Code, Codex, Antigravity or OpenCode account found on this computer.' : 'No Codex, Antigravity or OpenCode account found on this computer.'}</p>}
       {/* One keyed list with the groups, under Claude Code's: a read landing mid-sign-in moves the row, never resets it. */}
       {[
         ...(add && !groups.some((group) => group.tool === 'claude-code') ? [add] : []),

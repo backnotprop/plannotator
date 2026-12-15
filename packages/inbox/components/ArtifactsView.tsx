@@ -37,6 +37,8 @@ import { openHtmlArtifact } from '../htmlArtifactOpen';
 export { HtmlArtifactOpen } from './HtmlArtifactOpen';
 import { readableVersion } from '../attachments';
 import { artifactImageUrl } from '../images';
+import { TooltipArmed } from '@plannotator/ui/components/Tooltip';
+import { useGridSize } from './ArtifactSize';
 import { ArtifactGrid, type ArtifactGridHandle } from './ArtifactGrid';
 import { useInboxFileSource, type InboxFileSource } from '../fileSource';
 import { formatBytes, formatCount, fullTime, plural } from '../format';
@@ -238,6 +240,7 @@ const PAGE_WIDTH = 1024;
 /** The face of a file: what it is, at a glance. Also the Artifacts wall's (ArtifactsWall.tsx). */
 function FileFace({ artifact }: { artifact: FileArtifact }) {
   const { attachment } = artifact;
+  const size = useGridSize();
   const source = useInboxFileSource();
   const kind = readInboxAttachmentKind(attachment.kind);
   const version = readableVersion(attachment);
@@ -265,7 +268,7 @@ function FileFace({ artifact }: { artifact: FileArtifact }) {
   if (kind === 'image') {
     return (
       <span className="ib-art-prev ib-art-f-img" data-face="image">
-        {!failed ? <img src={artifactImageUrl(source.imageUrl(attachment, version), attachment.width)} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} /> : typed}
+        {!failed ? <img src={artifactImageUrl(source.imageUrl(attachment, version), attachment.width, size, attachment.id)} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} /> : typed}
       </span>
     );
   }
@@ -395,6 +398,7 @@ const Tile = memo(function Tile({
   onOpenAs?: (artifact: FileArtifact, view: 'full' | 'side') => void;
 }) {
   const source = useInboxFileSource();
+  const [showTips, setShowTips] = useState(false);
   const key = artifactKey(artifact);
   const label = artifactLabel(artifact, comments);
   const changed = artifact.type === 'file' ? artifactChanged(artifact.attachment) : null;
@@ -413,40 +417,42 @@ const Tile = memo(function Tile({
           </span>
         )}
       </span>
-      <span className="ib-art-cap">
-        {artifact.type === 'file' ? (
-          <FileName name={name} className="ib-art-nm" />
-        ) : (
-          <Tip content={name} cut>
-            <span className="ib-art-nm" dir="auto">
-              {name}
-            </span>
-          </Tip>
-        )}
-        <Tip content={artifactDetail(artifact)} cut>
-          <span className="ib-art-kd">{artifactDetail(artifact)}</span>
-        </Tip>
-        <span className="ib-art-from">
-          {artifact.fromPerson ? (
-            <span className="ib-mk">
-              <Icon name="reply" />
-            </span>
+      <span className="ib-art-cap" onPointerEnter={() => setShowTips(true)}>
+        <TooltipArmed.Provider value={showTips}>
+          {artifact.type === 'file' ? (
+            <FileName name={name} className="ib-art-nm" />
           ) : (
-            <HostMark host={artifact.host} agent={artifact.session} />
+            <Tip content={name} cut>
+              <span className="ib-art-nm" dir="auto">
+                {name}
+              </span>
+            </Tip>
           )}
-          <Tip content={fullTime(artifact.at)}>
-            <span className="ib-art-when">
-              <span className="ib-art-who">{artifact.sender} · </span>
-              {artifact.sentAt}
-              {inText ? ' · in text' : ''}
-            </span>
+          <Tip content={artifactDetail(artifact)} cut>
+            <span className="ib-art-kd">{artifactDetail(artifact)}</span>
           </Tip>
-          {downloads && (
-            <span className="ib-art-dl" aria-hidden="true">
-              <Icon name="download" size={13} />
-            </span>
-          )}
-        </span>
+          <span className="ib-art-from">
+            {artifact.fromPerson ? (
+              <span className="ib-mk">
+                <Icon name="reply" />
+              </span>
+            ) : (
+              <HostMark host={artifact.host} agent={artifact.session} />
+            )}
+            <Tip content={fullTime(artifact.at)}>
+              <span className="ib-art-when">
+                <span className="ib-art-who">{artifact.sender} · </span>
+                {artifact.sentAt}
+                {inText ? ' · in text' : ''}
+              </span>
+            </Tip>
+            {downloads && (
+              <span className="ib-art-dl" aria-hidden="true">
+                <Icon name="download" size={13} />
+              </span>
+            )}
+          </span>
+        </TooltipArmed.Provider>
       </span>
     </>
   );
@@ -493,6 +499,7 @@ const Tile = memo(function Tile({
   }
   return (
     <TileMenu
+      deferMenu
       attachment={artifact.attachment}
       surface={openIn}
       onOpenAs={onOpenAs && !downloads ? (view) => onOpenAs(artifact, view) : undefined}

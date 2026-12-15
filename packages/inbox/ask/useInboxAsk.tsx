@@ -131,7 +131,7 @@ export function useInboxAsk({ on, codeReview, threadId, phone, openThread, reply
 
   const [read, keepRead, setRead] = useKeptState<{ threadId: string; model: InboxAskModel } | null>(null);
   /** A linked computer's thread whose computer could not be reached on the last read: Side says so, in its words. */
-  const [away, setAway] = useKeptState<{ threadId: string; words: string } | null>(null);
+  const [away, keepAway] = useKeptState<{ threadId: string; words: string } | null>(null);
   // That computer asleep or back: its thread's chat is read again (askMachine.ts).
   const ownerState = useSyncExternalStore(onLinkedMachines, () => linkedMachineFacts(machineOf(askFor) ?? '')?.state ?? null, () => null);
   const [picked, setPicked] = useState<InboxAskChat | null>(null);
@@ -163,11 +163,11 @@ export function useInboxAsk({ on, codeReview, threadId, phone, openThread, reply
         // every thread's Ask, and a new object each time drew the whole window again for nothing.
         if (seq !== readSeq.current) return;
         keepRead({ threadId: reading, model });
-        setAway(null);
+        keepAway(null);
       },
       (cause) => {
         // Nothing to show for this thread; the next event reads again. A linked computer away says so on Side.
-        if (seq === readSeq.current && cause instanceof InboxApiError && cause.code === 'machine_offline') setAway({ threadId: reading, words: cause.message });
+        if (seq === readSeq.current && cause instanceof InboxApiError && cause.code === 'machine_offline') keepAway({ threadId: reading, words: cause.message });
       },
     );
   }, []);

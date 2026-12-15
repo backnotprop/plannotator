@@ -51,7 +51,7 @@ async function until(what: string, check: () => boolean): Promise<void> {
 }
 
 /** The real extension on a fake Pi whose session manager the test controls, polling a recorder. `isStale`: reading the ctx throws, as a stale Pi ctx does. */
-async function startPi(sessionManager: Record<string, unknown>, isStale: () => boolean = () => false, omp = false) {
+async function startPi(sessionManager: Record<string, unknown>, isStale: () => boolean = () => false, omp = false, over: Record<string, unknown> = {}) {
 	const dataDir = process.env.PLANNOTATOR_DATA_DIR!;
 	mkdirSync(join(dataDir, "inbox"), { recursive: true });
 	const bodies: Record<string, unknown>[] = [];
@@ -87,6 +87,7 @@ async function startPi(sessionManager: Record<string, unknown>, isStale: () => b
 		modelRegistry: { find: () => undefined },
 		sessionManager: { getBranch: () => [], getEntries: () => [], getSessionId: () => "ses-pi-label", getSessionFile: () => null, ...sessionManager },
 		ui: { notify: () => undefined, setStatus: () => undefined, setWidget: () => undefined, theme: { bold: (t: string) => t, fg: (_c: string, t: string) => t, strikethrough: (t: string) => t } },
+		...over,
 	};
 	const pi = {
 		...(omp ? { arktype: {}, pi: {} } : {}),
@@ -179,4 +180,32 @@ describe("Pi's session name", () => {
 		await until("two more polls", () => bodies.length >= seen + 2);
 		expect(bodies.slice(seen).every((body) => body.label === "Fix login redirect")).toBe(true);
 	}, 30_000);
+});
+
+describe("what a Pi session's model runs on", () => {
+	const over = {
+		model: { provider: "openai-codex", id: "gpt-6-sol" },
+		modelRegistry: {
+			find: () => undefined,
+			getProviderDisplayName: () => "ChatGPT Codex",
+			isUsingOAuth: (model: { provider: string }) => model.provider === "openai-codex",
+			getApiKeyForProvider: () => {
+				throw new Error("never asked");
+			},
+		},
+	};
+
+	test("a poll says the provider, and signed in or a key", async () => {
+		const { bodies } = await startPi({ getSessionName: () => undefined }, undefined, false, over);
+		await until("a poll with the provider", () => bodies.at(-1)?.runs_on !== undefined);
+		expect(bodies.at(-1)!.runs_on).toEqual({ provider: "openai-codex", name: "ChatGPT Codex", signed_in: true });
+	}, 30_000);
+
+	for (const [what, omp, given] of [["with no model", false, {}], ["in Oh My Pi", true, over]] as const) {
+		test(`${what} it says nothing`, async () => {
+			const { bodies } = await startPi({ getSessionName: () => undefined }, undefined, omp, given);
+			await until("two polls", () => bodies.length >= 2);
+			expect(bodies.some((body) => "runs_on" in body)).toBe(false);
+		}, 30_000);
+	}
 });
