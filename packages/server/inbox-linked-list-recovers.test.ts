@@ -1,8 +1,8 @@
 /**
  * What a linked computer, and another window of this one, shows after the one
  * thing that would have told it is lost or was never sent: the list answer
- * after a message fails once, and a thread is deleted (which writes no
- * record). Two real Inboxes on loopback, nothing else happening on either:
+ * after a message fails once, a thread is deleted, or a session takes or
+ * returns an item. Two real Inboxes on loopback, nothing else happening on either:
  * any later event would hide the fault.
  */
 import { afterEach, expect, test } from "bun:test";
@@ -157,3 +157,21 @@ test("a deleted thread, and a deleted project's, leave the linked computer's lis
   await post(laptop.server, `projects/${laptop.project}/delete`, {});
   await until("the deleted project's threads to leave", async () => (await count(desk.server, other)) === 0 && (await count(desk.server, laptop.thread)) === 0);
 }, 30_000);
+
+test("handing a pending item to a session and giving it back update the other list without another message", async () => {
+  const { desk, laptop } = await linkedPair();
+  for (const [own, other] of [[desk, laptop], [laptop, desk]] as const) {
+    const { store } = own.server;
+    const { message } = store.startPersonThread({ project_id: own.project, body: "Check it", to: { host: agent.host, session: agent.session }, idempotency_key: "check" });
+    const reason = async () => (await get(other.server, "threads?machines=1")).sections
+      .flatMap((s: Json) => s.threads).find((r: Json) => r.thread_id === message.id)?.delivery?.reason;
+    const before = store.listRow(message.id)!.delivery!.reason;
+    expect(before).not.toBe("handed");
+    await until("the pending item", async () => (await reason()) === before);
+    expect(store.handover.hand(message, agent.session, "poll")).toBe(true);
+    expect(store.listRow(message.id)!.delivery!.reason).toBe("handed");
+    await until("the handoff", async () => (await reason()) === "handed");
+    store.handover.giveBack(message.id, agent.session);
+    await until("the return", async () => (await reason()) === before);
+  }
+}, 45_000);
