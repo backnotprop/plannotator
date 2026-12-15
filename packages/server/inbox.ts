@@ -388,7 +388,8 @@ import { createInboxRunSetup } from "./inbox-run-setup";
 import { replyDraftPreview } from "@plannotator/core/inbox-reply-draft";
 import { createInboxReplyDrafts } from "./inbox-reply-drafts";
 import { createInboxCommentDrafts } from "./inbox-comment-drafts";
-import { mergeDecisions } from "./inbox-decisions-merged";
+import { mergeDecisions, personDecisions } from "./inbox-decisions-merged";
+import { mergeCoordinators } from "./inbox-coordinators-far";
 import { createInboxTakeBack } from "./inbox-take-back";
 import { createInboxResumeSaved } from "./inbox-resume-saved";
 import { createInboxAsk } from "./inbox-ask";
@@ -490,11 +491,11 @@ import { shipBinds, shipLaunchFailed, shipSessionEnded, shipShipper, type InboxS
 import { inboxNoticeOf, shipActive, shipsMergedShown, type InboxShip } from "@plannotator/core/inbox-pull-handoff";
 import { createInboxShipRoutes } from "./inbox-ship-routes";
 import { coordinatorPanel, coordinatorSettings, createInboxCoordinators } from "./inbox-coordinators";
+import { coordinatorLinked, coordinatorOpens, linkedProjectName } from "@plannotator/shared/inbox/coordinator-fields";
 import { createCoordinatorItems } from "./inbox-coordinator-items";
-import { coordinatorOpens } from "@plannotator/shared/inbox/coordinator-fields";
 import { coordinatorFolders } from "./inbox-coordinator-folders";
 import { coordinatorSetupLines } from "@plannotator/shared/inbox/coordinator-setup-words";
-import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
+import type { CoordinatorComputersWire, InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { questionsOf, stateOf, waiting } from "@plannotator/shared/inbox/coordinator-view";
 import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
 import { createCoordinatorBrought } from "./inbox-coordinator-brought";
@@ -504,7 +505,7 @@ import { coordinatorThreadReader, createCoordinatorAgentRoute } from "./inbox-co
 import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
 import { coordinatorNoteName, createCoordinatorRun, type CoordinatorRunDeps } from "./inbox-coordinator-run";
 import { inboxHostName } from "@plannotator/core/inbox-types";
-import { createLinkedAnswers, createLinkedCoordinatorDoor, createLinkedReadings, startedByLinked } from "./inbox-coordinator-linked";
+import { createLinkedAnswers, createLinkedComputers, createLinkedCoordinatorDoor, createLinkedReadings, startedByLinked } from "./inbox-coordinator-linked";
 import { createInboxThreadAgents } from "./inbox-thread-agent";
 import { agentFailed, agentStopped } from "./inbox-coordinator-stop";
 import { coordinatorThreadFinished, type CoordinatorThreadWork } from "./inbox-coordinator-close";
@@ -514,7 +515,7 @@ import { runsInReader, type InboxRunsInReader } from "./inbox-runs-in";
 import { createCoordinatorWatch, type CoordinatorWatch } from "./inbox-coordinator-watch";
 import { createCoordinatorRemind } from "./inbox-coordinator-remind";
 import { createCoordinatorAnswer, type CoordinatorAnswerDeps } from "./inbox-coordinator-answer";
-import { isLiveEntry } from "@plannotator/shared/inbox/coordinator";
+import { coordinatorHolding, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { coordinatorStartAgents } from "@plannotator/shared/inbox/coordinator-fields";
 import { createInboxShipStore } from "./inbox-ship-store";
 import { createInboxShipWatch, shipEndedWaiting } from "./inbox-ship-watch";
@@ -1869,6 +1870,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   let heldStoppedSoon: () => void = () => {};
   /** The coordinators' watch (inbox-coordinator-watch.ts), made below: told when a run line moved; the recap a coordinator's chat adds. */
   let coordinatorWatch: CoordinatorWatch | null = null;
+  /** It is in a turn, or at a prompt in one: a note now would go into it. */
+  const coordinatorChatWorking = (c: { thread_id: string }, list: ReturnType<typeof coordinatorReads.list>): boolean => {
+    const owner = store.threadOwner(c.thread_id);
+    const agent = owner ? list.agents.find((a) => a.session === owner.session || a.continues?.includes(owner.session)) : null;
+    const run = launch.threadRun(c.thread_id)?.run?.state;
+    return agent?.state === "working" || run === "starting" || run === "working" || run === "waiting_answer" || run === "waiting_terminal";
+  };
   // What each agent here runs in (inbox-runs-in.ts), bound once the launch engine and the wakes exist.
   let runsInNow: () => InboxRunsInReader = () => () => null;
   /** The made note held while a new coordinator's agent starts (inbox-coordinator-made.ts), made below. */
@@ -7153,6 +7161,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Every agent its page offers ("Starts new threads with"), and any the Inbox can wake.
     knownAgent: (host) => coordinatorStartAgents(() => true).includes(host) || (INBOX_WAKING_HOSTS as readonly string[]).includes(host),
     projectExists: (id) => store.project(id) !== null,
+    isLinked: (machine) => machine !== machines.selfId && machines.nameOf(machine) !== null,
+    computers: async (machine) => {
+      const said = machine && machine !== machines.selfId ? ((await machines.askCoordinatorLinked(machine, { op: "computers" })).computers as CoordinatorComputersWire["computers"]) : await linkedComputers();
+      return (Array.isArray(said) ? said : []).map((one) => (one.machine === machines.selfId ? { ...one, self: true } : one));
+    },
     // The thread's newest launch is stopped, a session the person started there too: a stopped agent never reads working.
     stopped: (threadId) => linkedThreads.get(threadId)?.stopped ?? agentStopped(launch.threadRun(threadId)),
     failed: (threadId) => linkedThreads.get(threadId)?.failed ?? agentFailed(launch.threadRun(threadId)),
@@ -7213,7 +7226,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const coordinatorSetup = (c: InboxCoordinator): string => {
     const looks = coordinatorSettings(c).looks_after;
     const names = (ids: readonly string[]) => ids.flatMap((id) => store.project(id)?.name ?? []);
-    return coordinatorSetupLines({ projects: looks === "all" ? null : names(looks), opens: names(coordinatorSettings(c).opens), given: coordinatorGiven(c.thread_id), instructions: c.instructions?.text });
+    const linked = coordinatorLinked(coordinatorSettings(c)).filter((one) => machines.nameOf(one.machine) !== null).map(linkedProjectName);
+    return coordinatorSetupLines({ linked, projects: looks === "all" ? null : names(looks), opens: names(coordinatorSettings(c).opens), given: coordinatorGiven(c.thread_id), instructions: c.instructions?.text });
   };
   // Whose agent a thread is, for its coordinator: never whoever wrote last there.
   const threadAgents = createInboxThreadAgents({
@@ -7236,6 +7250,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     stopped: (threadId: string) => agentStopped(launch.threadRun(threadId)),
     failed: (threadId: string) => agentFailed(launch.threadRun(threadId)),
   };
+  /** What "Looks after" lists on this Inbox's coordinators. */
+  const linkedComputers = createLinkedComputers({
+    self: () => ({ machine: machines.selfId, name: machines.machinesView().find((m) => m.id === machines.selfId)?.name ?? "This computer", home: homedir(), projects: store.listProjects().map(({ id, name, root }) => ({ id, name, root })) }),
+    machines: () => machines.machinesView().filter((m) => m.id !== machines.selfId).map((m) => ({ id: m.id, name: m.name })),
+    ask: (machine, body) => machines.askCoordinatorLinked(machine, body),
+  });
   // The threads its coordinators started on linked computers, as those last said them (inbox-coordinator-linked.ts).
   const linkedThreads = createLinkedReadings({
     coordinators,
@@ -7378,7 +7398,21 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return machine && machine !== machines.selfId ? { id: machine, name: machines.nameOf(machine) ?? "a linked computer" } : null;
   };
   // What its commands run on here: for this computer's coordinators, and for a linked one's threads here (`coordinatorDoor`).
+  /** This agent of the thread is live here: words for it start no process of its own again. */
+  const agentRunning = (threadId: string, session: string): boolean => {
+    const agent = coordinatorReads.list().agents.find((a) => a.session === session || a.continues?.includes(session));
+    const run = launch.threadRun(threadId, session)?.run?.state;
+    return !!agent?.live && agent.state !== "ended" && run !== "stopped" && run !== "missing" && run !== "failed";
+  };
+  /**
+   * With "Starting agents" off, a coordinator's words are refused only where they would start an agent: one this Inbox
+   * launched (the launch engine starts those again on a message) that is not running now. Any other just has them saved
+   * until it next reads the thread, and one on a linked computer is that computer's to decide.
+   */
+  const mayWake = (threadId: string, session: string) => launch.enabled() || !launch.launchedSessions().has(session) || agentRunning(threadId, session) || farAgentOf(threadId, session) !== null;
   const coordinatorRunDeps: Omit<CoordinatorRunDeps, "coordinators" | "start" | "linked"> = {
+    launchOn: () => launch.enabled(),
+    mayWake,
     root: (threadId) => store.message(threadId),
     threadOwner: (threadId) => store.threadOwner(threadId),
     agents: threadAgents,
@@ -7413,6 +7447,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     now: () => Date.now(),
   };
   const coordinatorAnswerDeps: Omit<CoordinatorAnswerDeps, "coordinators"> = {
+    mayWake,
     thread: (threadId) => store.windowThread(threadId),
     threadOfMessage: (messageId) => store.message(messageId)?.thread_id ?? null,
     threadOwner: (threadId) => store.threadOwner(threadId),
@@ -7422,24 +7457,24 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     delivery: (threadId) => store.listRow(threadId)?.delivery ?? null,
     now: () => Date.now(),
   };
-  /** This agent of the thread is live here: words for it start no process of its own again. */
-  const agentRunning = (threadId: string, session: string): boolean => {
-    const agent = coordinatorReads.list().agents.find((a) => a.session === session || a.continues?.includes(session));
-    const run = launch.threadRun(threadId, session)?.run?.state;
-    return !!agent?.live && agent.state !== "ended" && run !== "stopped" && run !== "missing" && run !== "failed";
-  };
   coordinatorDoor = createLinkedCoordinatorDoor({
     threadOfMessage: coordinatorAnswerDeps.threadOfMessage,
     answer: (held, host) => createCoordinatorAnswer({ ...coordinatorAnswerDeps, coordinators: held, threadOwner: (threadId) => (threadId ? store.threadOwner(threadId) : host ? { host, session: "" } : null) }),
     machineName: (machine) => machines.nameOf(machine),
     root: (threadId) => store.message(threadId),
     projects: () => store.listProjects(),
+    home: () => homedir(),
+    computers: () => linkedComputers(),
+    holderHere: (threadId) => {
+      const holder = coordinatorHolding(coordinators.list(), threadId);
+      return holder && `The coordinator "${holder.name ?? store.message(holder.thread_id)?.thread_name ?? "Coordinator"}"`;
+    },
     launchOn: () => launch.enabled(),
-    running: agentRunning,
     startedBy: (machine, coordinator) =>
       coordinatorReads.list().rows.flatMap((row) => {
         const root = store.message(row.thread_id);
-        return root?.launch && startedByLinked(root, machine, coordinator) ? [{ thread: root.id, name: root.thread_name ?? root.subject ?? root.id, agent: root.launch.agent }] : [];
+        // One a coordinator here took on meanwhile is its own.
+        return root?.launch && startedByLinked(root, machine, coordinator) && !coordinatorHolding(coordinators.list(), root.id) ? [{ thread: root.id, name: root.thread_name ?? root.subject ?? root.id, agent: root.launch.agent }] : [];
       }),
     agents: () => (launch.enabled() ? coordinatorStartAgents((kind) => launch.offers(kind)) : []),
     run: (held, host, from) =>
@@ -7451,7 +7486,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         chatLaunch: () => null,
         newestChatMessage: () => null,
         start: (body, note) => compose.startForCoordinator(body, note, from),
-        fromLinked: { keepsTrust: (agent) => launch.keepsTrust(agent), mayTell: (threadId, session) => launch.enabled() || agentRunning(threadId, session) },
+        fromLinked: { keepsTrust: (agent) => launch.keepsTrust(agent) },
       }),
     readings: (threadIds) => {
       const list = coordinatorReads.list();
@@ -7543,6 +7578,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     run: createCoordinatorRun({
       ...coordinatorRunDeps,
       coordinators,
+      linkedHolder: async (root) => {
+        const [machine, id] = [root.launch?.from?.machine, root.coordinator_note?.coordinator];
+        if (!machine || !id || !startedByLinked(root, machine, id)) return null;
+        const computer = machines.nameOf(machine);
+        if (!computer) return null;
+        const holder = await machines.farCoordinators.holding(machine, id, root.id);
+        return holder === null ? null : { name: holder?.name ?? null, computer, away: holder === undefined };
+      },
       start: (body, note) => compose.startForCoordinator(body, note),
       linked: {
         machines: () => machines.machinesView().filter((m) => m.id !== machines.selfId).map((m) => ({ id: m.id, name: m.name })),
@@ -7572,6 +7615,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     owner: (threadId) => linkedThreads.get(threadId)?.owner ?? store.threadOwner(threadId),
     // A note to a session that ended would start it again: the watch holds its news until the person writes there.
     chatLive: coordinatorChatLive,
+    chatWorking: coordinatorChatWorking,
+    computerOf: (threadId) => {
+      const machine = coordinatorThreadsThere().get(threadId);
+      return machine ? (machines.nameOf(machine) ?? null) : null;
+    },
     // Its waits end only when its session ended for good: not a failed turn, a gap in its presence or a missing agent.
     chatEnded: (c, list) => {
       const owner = store.threadOwner(c.thread_id);
@@ -8790,7 +8838,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // A worker expanded in its own coordinator can still be answered there without ending a personal snooze.
         // A linked computer's window asks for its coordinators' workers here (inbox-decisions-merged.ts): a machine's read
         // that says a window asked (`X-Plannotator-Window`), never a phone's, nor an agent's through that computer's forward.
-        const asked = url.searchParams.getAll("worker");
+        const queue = url.searchParams.get("queue") === "1";
+        const asked = queue ? [] : url.searchParams.getAll("worker");
         const door = fromDeviceDoor.get(req);
         const workersRead = coordinatorOn() && (door ? door.platform === MACHINE_PLATFORM && door.window : req.headers.get("sec-fetch-site") === "same-origin");
         const requested = new Set(asked.filter((id) => snoozedNow.has(id)));
@@ -8815,9 +8864,21 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         });
         // `machines=1` (the window's): each linked computer's too, through its door (inbox-decisions-merged.ts).
         // A linked computer's coordinator's worker snoozed there comes only for this window's own `worker=` read of it.
-        const far = url.searchParams.get("machines") === "1" ? await machines.farDecisions.readWorkers(new Set(workersRead && !door ? asked : [])) : { lists: [], snoozed: [] };
+        const linked = url.searchParams.get("machines") === "1";
+        // A worker and the coordinator deciding which questions to bring up can live on different computers.
+        // Read both before selecting the cards. An explicit thread sitting keeps its full set as before.
+        const [far, others] = await Promise.all([
+          linked ? machines.farDecisions.readWorkers(new Set(workersRead && !door ? asked : []), queue) : { lists: [], snoozed: [] },
+          linked && queue ? machines.farCoordinators.read(true) : [],
+        ]);
         snoozedWorkers.push(...far.snoozed);
-        return json({ serverSession, cursor: store.cursor(), ...(snoozedWorkers.length ? { snoozed_workers: snoozedWorkers } : {}), decisions: mergeDecisions(decisions, far.lists, (id) => !!store.thread(id), projectFilterOf(url)) });
+        const holds = (id: string) => !!store.message(id);
+        const merged = mergeDecisions(decisions, far.lists, holds, projectFilterOf(url));
+        const cards = queue ? personDecisions(merged, mergeCoordinators(coordinatorOn() ? coordinators.list() : [], others, holds,
+          (id, machine, coordinator) => startedByLinked(store.message(id), machine, coordinator))) : merged;
+        return json({ serverSession, cursor: store.cursor(), ...(snoozedWorkers.length ? { snoozed_workers: snoozedWorkers } : {}), decisions:
+          queue && url.searchParams.get("summary") === "1" ? cards.map(({ id, thread }) => ({ id, thread: { id: thread.id } })) : cards });
+
       }
       if (path === "/api/inbox/projects" && req.method === "GET") return json({ serverSession, cursor: store.cursor(), projects: projectFolders() });
       // Settings → Activity: each thread's messages by hour over `from`..`to` (ISO times; the window sends its local

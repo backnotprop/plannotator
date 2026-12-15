@@ -403,7 +403,7 @@ test.skipIf(!hasDom)('two agents: the recipient chip, a second agent ticked ("2 
 
 for (const coordinatorChat of [false, true]) test.skipIf(!hasDom)(`${coordinatorChat ? 'coordinator chat' : 'thread'}: a tap keeps the mic ready to finish the take`, async () => {
   const el = await open({ coordinatorChat });
-  await reply(el);
+  if (!coordinatorChat) await reply(el);
   const mic = el.querySelector<HTMLButtonElement>('[data-voice-mic]')!;
   act(() => mic.click());
   await until(() => mic.dataset.state === 'live', 'listening until the next press');
@@ -418,7 +418,7 @@ for (const coordinatorChat of [false, true]) test.skipIf(!hasDom)(`${coordinator
 
 for (const coordinatorChat of [false, true]) test.skipIf(!hasDom)(`${coordinatorChat ? 'coordinator chat' : 'thread'}: Send waits for the recording and transcription`, async () => {
   const el = await open({ coordinatorChat });
-  await reply(el);
+  if (!coordinatorChat) await reply(el);
   const mic = el.querySelector('.ib-rbox [data-voice-mic]');
   expect(!!mic).toBe(true);
   const pointer = (type: 'pointerdown' | 'pointerup') => act(() => void mic!.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, pointerId: 1 })));
@@ -468,7 +468,7 @@ test.skipIf(!hasDom)('a phone with two agents: who gets the reply in the row', a
 test.skipIf(!hasDom)('coordinator on a phone keeps the way out of a draft conflict without offering to delete the saved draft', async () => {
   const chat = { phone: true, coordinatorChat: true };
   const el = await open(chat);
-  await reply(el);
+  expect(el.querySelector('[data-reply-button]')).toBeNull();
   const field = box(el)!;
   typeOn(el, 'Review the notes.');
   await until(() => drafts.get(ONE)?.body === 'Review the notes.', 'the save');

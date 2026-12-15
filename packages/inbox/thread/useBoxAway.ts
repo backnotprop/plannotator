@@ -11,6 +11,7 @@ const SAME_PRESS_MS = 400;
 const SAME_PRESS_NEAR = 12;
 
 interface BoxAwayInput {
+  persistent: boolean;
   threadId: string;
   /** The box is open (the thread's state, drawn or not). */
   open: boolean;
@@ -30,9 +31,9 @@ const nothingFocused = () => {
   return !active || active === document.body || !active.isConnected;
 };
 
-export function useBoxAway({ threadId, open, mine, earlier, textRef, sectionRef, restoringRef, focusTaken }: BoxAwayInput) {
+export function useBoxAway({ persistent, threadId, open, mine, earlier, textRef, sectionRef, restoringRef, focusTaken }: BoxAwayInput) {
   const [back, setBack] = useState(false);
-  const out = mine || earlier;
+  const out = !persistent && (mine || earlier);
   useEffect(() => {
     if (!out) setBack(false);
   }, [out, threadId]);
@@ -47,7 +48,7 @@ export function useBoxAway({ threadId, open, mine, earlier, textRef, sectionRef,
   useEffect(() => {
     const before = seen.current;
     seen.current = { open, away, mine, thread: threadId };
-    if (restoringRef.current) {
+    if (persistent || restoringRef.current) {
       restoringRef.current = false;
       return;
     }
@@ -76,7 +77,7 @@ export function useBoxAway({ threadId, open, mine, earlier, textRef, sectionRef,
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the box opens, closes, goes or comes back, never on a thread change alone
-  }, [open, away]);
+  }, [open, away, persistent]);
   return {
     away,
     shown,
@@ -104,9 +105,15 @@ export function useBoxAway({ threadId, open, mine, earlier, textRef, sectionRef,
       const last = lastClick.current;
       const click = { x: event.clientX, y: event.clientY, at: performance.now() };
       const same = leftAt.current >= last.at && click.at - last.at < SAME_PRESS_MS && Math.hypot(click.x - last.x, click.y - last.y) <= SAME_PRESS_NEAR;
-      const onReply = event.target instanceof Element && event.target.closest('[data-reply-button]') !== null;
+      const target = event.target instanceof Element ? event.target : null;
+      // A chat never closes. Stop can still replace Send under a second click.
+      // A fresh Send (including an immediate retry) must still work.
+      const onReply = target?.closest(persistent ? '[data-reply-send]' : '[data-reply-button]');
       if (same && (event.detail > 1 || !onReply)) event.stopPropagation();
-      else lastClick.current = click;
+      else {
+        lastClick.current = click;
+        if (persistent && onReply) leftAt.current = click.at;
+      }
     },
     /** The person asked for the box while its Send was out: it stays open, empty, once that one went. */
     wanted: (): boolean => now.current.back,
