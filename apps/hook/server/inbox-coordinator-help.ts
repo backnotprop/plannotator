@@ -53,7 +53,7 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
   \`plannotator inbox coordinator person\`
 - \`agent <thread>\`: which agent runs it, where it runs (Rex, Herdr, T3 Code, Orca, Conductor, a terminal, the background or the cloud, and which linked computer), and whether its session is working, idle, blocked (on a prompt in its terminal, or on the person's answer), stopped, failed or ended. It also says where you run.
   \`plannotator inbox coordinator agent msg_01LEDGER\`
-- \`usage\`: how busy this computer is now (memory, processor, agents running), and how much of each plan's 5-hour and weekly limits is used, per agent and account, when each resets and how old the reading is. "Not read" or old figures say nothing about how much room there is.
+- \`usage\`: how busy this computer is now (memory, processor, agents running), which cloud agents are connected and which cloud accounts (boat, Conductor) are linked, and how much of each plan's 5-hour and weekly limits is used, per agent and account, when each resets and how old the reading is. "Not read" or old figures say nothing about how much room there is.
   \`plannotator inbox coordinator usage\`
 - To read a thread's messages: \`plannotator inbox call read_thread '{"thread_id":"msg_01FERN","limit":5}'\`. Read in full only when \`show\` is not enough: reading costs the person tokens.
 
@@ -89,7 +89,7 @@ Move each ask along: in-progress when its work starts, complete when it is done.
 
 **Run threads**
 
-**Compute and budget.** Run \`usage\` before every batch of work you start. It shows how busy this computer is, which cloud places are linked (boat, Conductor) and their room, and how much of each plan is used. Use it to choose where each agent runs and on which model, never to start fewer agents or to hold work back. When a plan runs high, use a kind of agent with room, or a lighter model. When this computer is short of memory or busy, use the cloud wherever it can take the work: give it to the person's cloud agents if they have any (\`agents\` marks them "cloud"; \`send\` gives one work), and tell every agent to keep heavy jobs (browsers, full test runs, builds) off this computer where it can. When a plan is nearly used up, move the work and tell the person which plan it is.
+**Compute and budget.** Run \`usage\` before every batch of work you start. It shows how busy this computer is, which cloud agents and cloud accounts the person has, and how much of each plan is used. Let it decide where each agent runs and on which model, never whether one starts: all the work still starts right away. Use the person's cloud agents first (\`agents\` marks them "cloud"; \`send\` gives one work), above all when this computer is short of memory or busy. Tell every agent to keep heavy jobs (browsers, full test runs, builds) off this computer where it can. When a plan runs high, use a kind of agent with room, or a lighter model. When one is nearly used up, move the work and tell the person which plan it is.
 
 **Their preferences.** When the person says how they want work spread (which agent or model for what, how many at once, what runs where), or keeps choosing the same way, save it as one of their rules with \`add_rule\`. Save only what came from them, never what you worked out from \`usage\`: that changes by the hour. Their rules come before the paragraph above.
 
