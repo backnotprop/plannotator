@@ -370,6 +370,8 @@ export function createInboxLaunch(options: {
   /** The mod's bridge poll: Claude Code's sessions say through it whether they are live and busy. */
   live: { runStateOf(session: string): LaunchLive | null; lastHeardOf?(session: string): number | null };
   runSteps?: RunSteps;
+  /** `LaunchHostContext.codexLimits`. */
+  codexLimits?: (params: unknown) => void;
   /** Background work a launched agent at rest still waits on (inbox-waiting-jobs.ts); its own by default. */
   waitingJobs?: WaitingJobs;
   /** A started Antigravity session named itself (ACP's title update): the session's name, as the agentapi path names one. */
@@ -733,6 +735,7 @@ export function createInboxLaunch(options: {
     displayFolder: options.displayFolder,
     bridge: options.live,
     steps: stepFeeds,
+    ...(options.codexLimits ? { codexLimits: options.codexLimits } : {}),
     ...(options.boat ? { boat: options.boat(launchDir) } : {}),
     sessionElsewhere: (session, launchId) => sessionElsewhere(session, launchId),
     sessionHeld: (session, launchId) => sessionHeld(session, launchId),

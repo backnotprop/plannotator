@@ -219,6 +219,7 @@ import {
   INBOX_SESSION_LIVE_MS,
   INBOX_STEER_POLLS_POLL_FIELD,
   INBOX_TAGS_POLL_FIELD,
+  INBOX_PLAN_LIMITS_POLL_FIELD,
   inboxStopNoticeId,
   inboxReminderRulesText,
   type InboxPlace,
@@ -323,6 +324,7 @@ import { inboxUndeliverableNotes } from "./inbox-undeliverable";
 import { parseInboxContinues } from "./inbox-continuations";
 import { INBOX_CONTINUES_POLL_FIELD, INBOX_MCP_CLIENT_HEADER, INBOX_RULES_CHANGED_POLL_FIELD, INBOX_TOGETHER_EVENT_FIELD, INBOX_TOGETHER_MAX, INBOX_UNDELIVERABLE_POLL_FIELD, inboxMcpClientOfHeader } from "@plannotator/shared/inbox/connection";
 import { inboxWritingStyleOf } from "@plannotator/shared/inbox/writing-style";
+import { claudePlanWindows, codexPlanWindows, createPlanLimits } from "./inbox-plan-limits";
 import { withRuntimeAgentName } from "./inbox-runtime-name";
 import { inboxAgentsEndedSince, inboxAgentsGroup, inboxFolderProject, inboxMergedAgents, inboxStartOfDay, type InboxAgentWait } from "./inbox-agents-list";
 import { createInboxFirstSeen } from "./inbox-first-seen";
@@ -2633,6 +2635,21 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** The threads this Inbox's coordinators hold on linked computers, with the computer each is on (inbox-coordinator-linked.ts). */
   const coordinatorThreadsThere = (): ReadonlyMap<string, string> =>
     new Map(coordinators.list().flatMap((c) => (c.ended_at ? [] : c.managed.flatMap((m) => (m.machine && !m.released_at ? [[m.thread_id, m.machine] as const] : [])))));
+  /** `plan_limit` on a row (additive): the limit its agent is near. Boat's agents run on a login of their own. */
+  const planLimitDecorator = (): ((row: InboxListRow) => InboxListRow) => {
+    if (!planLimits.anyNear()) return (row) => row;
+    const codex = new Set<string>();
+    const away = new Set<string>();
+    for (const agent of launch.agents()) {
+      if (agent.boat) away.add(agent.session);
+      else if (agent.host === INBOX_CODEX_HOST) codex.add(agent.session);
+    }
+    return (row) => {
+      const session = inboxRowArchived(row) ? null : store.threadOwner(row.thread_id)?.session;
+      const near = session && !away.has(session) ? planLimits.near(session, codex.has(session) ? "codex" : undefined) : null;
+      return near ? { ...row, plan_limit: near } : row;
+    };
+  };
   const listModel = (projectFilter: string | null, archived: "include" | "exclude", merged = false, snoozedMode: "include" | "exclude" = "include", hidePulls = false, grid = false, machineRead = false, agentsRead: "listed" | "held" | "every" = "listed", coordinatorRows = false) => {
     // One pass over the store feeds both the folders' counts and the sections.
     // `pinned_at`, `snoozed` and `priority` (additive) on the window's and the phone's rows only: never on anything an agent reads.
@@ -2647,6 +2664,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Resolved once per list: off, it is the identity and no row costs anything. Only this Inbox's own rows: a linked
     // machine's launches are that machine's to decorate.
     const decorate = launch.rowDecorator();
+    const withPlanLimit = planLimitDecorator();
     // Snoozes, by this reader's clock now (core inbox-snooze.ts): a row past its time stands as a return, in every mode.
     // Applied after the launch decoration, so a launched row keeps its run word and section under a snooze.
     const now = new Date();
@@ -2697,7 +2715,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const withDone = doneRowDecorator(threadPulls, checklists, (id) => store.threadMessageIds(id).flatMap((m) => store.message(m) ?? []));
     const allOwn = store
       .listRows()
-      .map((row) => withDone(withGrid(withActed(withHidePulls(withTags(withPriority(withPulls(withSnooze(withStepsWaiting(decorate(pinnedAt.has(row.thread_id) ? { ...row, pinned_at: pinnedAt.get(row.thread_id)! } : row)), byThread, now)))))))));
+      .map((row) => withPlanLimit(withDone(withGrid(withActed(withHidePulls(withTags(withPriority(withPulls(withSnooze(withStepsWaiting(decorate(pinnedAt.has(row.thread_id) ? { ...row, pinned_at: pinnedAt.get(row.thread_id)! } : row)), byThread, now))))))))));
     const own = hiddenPulls ? allOwn.filter((row) => !hiddenPulls.out(row)) : allOwn;
     hiddenPulls?.keep();
     if (pullsByThread.size > 0) {
@@ -5814,6 +5832,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const waitMs = Math.min(Math.max(requested, 0), INBOX_BRIDGE_POLL_MAX_MS);
     // Step 8: a polling session is live (New message can reach it) while its poll is held.
     const started = await live.pollStarted(session, bridgeHost(body), body);
+    if (bridgeHost(body) === "claude-code") planLimits.heard(session, "claude", claudePlanWindows(body[INBOX_PLAN_LIMITS_POLL_FIELD]));
     // Released once, whatever happens (#4208): a poll that threw before it answered left its session live until a restart,
     // so the person's new threads went to a session that never read them. Released twice, it would end another poll's hold.
     let released = false;
@@ -6728,7 +6747,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     fetch: (url, init) => (conductorAccount ? conductorAccount.fetch(url, init) : Promise.reject(new Error("not ready"))),
     ...(options.conductorOrigin ? { origin: options.conductorOrigin } : {}),
   });
+  // How full the person's plans are, from what their agents say anyway (inbox-plan-limits.ts).
+  const planLimits = createPlanLimits();
+  const unsubscribePlanLimits = planLimits.subscribe(({ crossed }) => {
+    // A mark passed: the rows say it, in every window, on every linked computer and to the coordinator's watch.
+    if (!crossed) return;
+    for (const listener of deliveryListeners) listener(false, true, false, true);
+    coordinatorWatch?.changed();
+  });
   const launch = createInboxLaunch({
+    codexLimits: (params) => planLimits.put("codex", null, codexPlanWindows(params)),
     conductor: { api: conductorApi, linked: () => conductorAccount?.linked() === true, changes: (folder) => changesNotOnOrigin(folder, join(store.dir, "boat-folders")), ...(options.conductorCheckMs ? { quickMs: options.conductorCheckMs, slowMs: options.conductorCheckMs * 5, aloneMs: options.conductorCheckMs * 3 } : {}) },
     runSteps,
     rex,
@@ -7636,6 +7664,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const live = c.managed.filter((m) => isLiveEntry(m) && (!m.machine || linkedThreads.get(m.thread_id)));
       return live.map(coordinatorThreadReader(withLinked(coordinatorReads), list, live.map((m) => m.thread_id)));
     },
+    machineName: (machine) => machines.nameOf(machine) ?? null,
     followed: (c, list) => {
       const mine = new Set(c.managed.filter(isLiveEntry).map((m) => m.thread_id));
       const entries = coordinatorItems.prefs(c.id).followed.filter((f) => !mine.has(f.thread) && (f.machine ? linkedThreads.get(f.thread) : store.message(f.thread))).map((f) => ({ thread_id: f.thread, how: "adopted" as const, from_message_id: null, added_at: new Date(f.at).toISOString(), ...(f.machine ? { machine: f.machine } : {}) }));
@@ -12004,6 +12033,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     shipWatch.close();
     unsubscribeCoordinatorWatch();
     unsubscribeCoordinatorSwitch();
+    unsubscribePlanLimits();
     unsubscribeBrought();
     coordinatorBrought.stop();
     coordinatorWatch?.close();

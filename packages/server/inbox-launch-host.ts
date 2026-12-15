@@ -295,6 +295,8 @@ export interface LaunchHostContext {
   /** The mod's bridge poll (createInboxLaunch's `live`), for a host whose sessions connect through the mod. */
   bridge: { runStateOf(session: string): LaunchLive | null };
   steps?: RunStepFeeds;
+  /** Codex said how full its plan is (`account/rateLimits/updated`), on this computer's login (inbox-plan-limits.ts). */
+  codexLimits?: (params: unknown) => void;
   /** Where a launch with `boat` runs its process. Absent: no launch has it. */
   boat?: LaunchBoat;
   /**

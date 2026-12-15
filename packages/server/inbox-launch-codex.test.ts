@@ -71,6 +71,7 @@ function setup(options: { state?: FakeCodexLaunchState; config?: string | null; 
   const project = store.ensureProject({ name: "project", root: folder });
   const clock = { ahead: 0 };
   const logs: string[] = [];
+  const limits: unknown[] = [];
   const launch = createInboxLaunch({
     store,
     // Codex has no bridge poll: its host's own process is what is live.
@@ -87,6 +88,7 @@ function setup(options: { state?: FakeCodexLaunchState; config?: string | null; 
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     json: (body, status = 200) => Response.json(body, { status }),
     onChange: () => {},
+    codexLimits: (params) => void limits.push(params),
     // As the Inbox does: what Terminal did not take goes on here at once (wake is made just below).
     lookAgain: () => void wake.sweep(),
     log: (line) => void logs.push(line),
@@ -126,7 +128,7 @@ function setup(options: { state?: FakeCodexLaunchState; config?: string | null; 
     launch.sweep(true);
     void wake.sweep();
   };
-  return { retryNow, store, project, folder, dataDir, codexHome, fake, launch, wake, clock, logs, send, stopRoute, retryRoute };
+  return { limits, retryNow, store, project, folder, dataDir, codexHome, fake, launch, wake, clock, logs, send, stopRoute, retryRoute };
 }
 
 describe("Codex through the launch engine, against the fake codex", () => {
@@ -222,6 +224,15 @@ describe("Codex through the launch engine, against the fake codex", () => {
     expect(t.store.message(root.id)!.delivery).toMatchObject({ host: "codex", session: thread });
     expect(t.fake.calls().some((call) => call.event === "cli" && call.argv[0] === "queue")).toBe(false);
     expect(readFileSync(join(t.codexHome, "config.toml"), "utf8")).toBe(before);
+  });
+
+  test("how full its plan is, as Codex says it during a turn, is handed on", async () => {
+    const primary = { usedPercent: 82, windowDurationMins: 300, resetsAt: 1 };
+    const t = setup({ state: { limitsUpdate: { limitId: "codex", primary } } });
+    await until("offered", () => t.launch.target({ launch: { agent: "codex", project_id: t.project.id } }));
+    await t.send("Go.");
+    await until("the limits", () => t.limits.length > 0);
+    expect(t.limits).toEqual([{ rateLimits: { limitId: "codex", primary } }]);
   });
 
   test("a reply is a new turn on the same app-server; Stop interrupts the turn and ends it; the next reply resumes the thread", async () => {

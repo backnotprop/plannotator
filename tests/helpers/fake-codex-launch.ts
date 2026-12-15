@@ -31,6 +31,8 @@ export interface FakeCodexLaunchState {
   plan?: string;
   /** `account/rateLimits/read`'s `rateLimits`, or "fail". */
   rateLimits?: Record<string, unknown> | "fail";
+  /** `account/rateLimits/updated`, sent before each turn ends. */
+  limitsUpdate?: Record<string, unknown>;
   /** How long that answer takes (ms). */
   rateLimitsMs?: number;
   /** How long a turn runs (ms). */
@@ -197,6 +199,7 @@ function finish(turn, status) {
   clearTimeout(turn.timer);
   active = null;
   const failTurn = state().failTurn;
+  if (state().limitsUpdate) send({ method: "account/rateLimits/updated", params: { rateLimits: state().limitsUpdate } });
   if (status === "failed") send({ method: "error", params: { threadId: thread, turnId: turn.id, willRetry: false, error: { message: failTurn } } });
   send({ method: "turn/completed", params: { threadId: thread, turn: { id: turn.id, status, error: status === "failed" ? { message: failTurn } : null } } });
   const next = waiting.shift();
