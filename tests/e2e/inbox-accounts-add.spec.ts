@@ -57,7 +57,7 @@ exit 2
   const env = {
     PATH: bin,
     // A sandboxed Inbox finds `claude` only here, never the person's.
-    PLANNOTATOR_TEST_LAUNCH_PATH: `${bin}:/usr/bin:/bin`,
+    PLANNOTATOR_TEST_CLAUDE_DIR: bin,
     HOME: root,
     PLANNOTATOR_DATA_DIR: dataDir,
     PLANNOTATOR_TEST_SANDBOX: root,

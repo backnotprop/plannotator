@@ -111,15 +111,13 @@ function claudeRow(accounts: InboxAccount[], account: InboxAccount, answeredAt: 
 }
 
 const CLAUDE_FAILED = 'Claude Code’s usage could not be read just now.';
-/** Claude Code's usage, not read on this computer: the Usage page says how to turn it on (AccountsPage.tsx). */
-export const CLAUDE_NOT_READ = 'Claude Code usage isn’t read yet.';
 
 function claudeGroup(self: Timed<AccountsView> | null, machines: MachineAccounts[], machinesAt: number, now: number, running: RunningAgents): OverviewGroup | null {
   const rows: OverviewRow[] = [];
   let line: string | null = null;
   const view = self?.read ?? null;
   if (view?.state === 'accounts') rows.push(...view.accounts.map((account) => claudeRow(view.accounts, account, self!.at, now, null, running)));
-  else if (view?.state === 'not_installed') line = CLAUDE_NOT_READ;
+  else if (view?.state === 'not_installed') line = 'Claude Code wasn’t found on this computer.';
   else if (view?.state === 'failed' || view?.state === 'unreachable') line = CLAUDE_FAILED;
   for (const machine of machines) {
     if (machine.read?.state !== 'accounts') continue;

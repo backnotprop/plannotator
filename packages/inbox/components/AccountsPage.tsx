@@ -2,7 +2,7 @@ import { useEffect, useState, type CSSProperties } from 'react';
 import { IconBarChart } from '@pierre/icons';
 import { HostMark, Icon } from '../icons';
 import { useOverview } from '../useOverview';
-import { ageText, CLAUDE_NOT_READ, overviewNearLimit, resetText, type OverviewCell, type OverviewGroup, type OverviewRow } from '../accountsOverview';
+import { ageText, overviewNearLimit, resetText, type OverviewCell, type OverviewGroup, type OverviewRow } from '../accountsOverview';
 import { SidebarTrigger } from '../shell/sidebar';
 import { claudeAccounts } from '../data/claudeAccounts';
 import { useAccounts } from '../useAccounts';
@@ -147,14 +147,7 @@ export function AccountsPage({ phone, adding = false }: { phone: boolean; adding
               </span>
             ))}
           </div>
-          {group.line &&
-            (group.line === CLAUDE_NOT_READ && !adding ? (
-              <p className="ib-ov-line">
-                Turn on <a href="#settings/experimental">Several accounts in Settings</a> to see Claude Code’s usage.
-              </p>
-            ) : (
-              <p className="ib-ov-line">{group.line}</p>
-            ))}
+          {group.line && <p className="ib-ov-line">{group.line}</p>}
           <div role="list">
             {group.rows.map((row) => (
               <AccountRow key={row.key} row={row} group={group} now={clock} onRemoved={adding ? readAgain : null} />
