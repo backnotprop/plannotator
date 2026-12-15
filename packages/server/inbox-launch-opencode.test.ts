@@ -335,6 +335,36 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     expect(t.fake.http("POST", /^\/api\/session$/)).toHaveLength(1);
   }, 30_000);
 
+  test("a coordinator's other projects open in its session, and a start again opens the ones on record then, keeping the session's other rules", async () => {
+    const t = setup({ state: { turnMs: 100 } });
+    const folderOf = (name: string) => {
+      const folder = join(t.folder, "..", name);
+      mkdirSync(folder);
+      return { folder, rule: { action: "external_directory", resource: `${folder}/*`, effect: "allow" }, project_id: t.store.ensureProject({ name, root: folder }).id };
+    };
+    const ledger = folderOf("ledger");
+    const website = folderOf("website");
+    const prepared = await t.launch.prepare(t.launch.target({ launch: { agent: "opencode", project_id: t.project.id, also: [{ project_id: ledger.project_id }] } })!, { name: "Desk", body: "First job.", resolveProject: async () => t.project });
+    const root = t.store.startPersonThread({ project_id: t.project.id, body: "First job.", to: prepared.to, idempotency_key: "send-also", thread_name: "Desk", launch: prepared.launch }).message;
+    t.launch.begin(root);
+    await until("the root marked delivered", () => t.store.message(root.id)!.delivery);
+    expect(t.fake.http("POST", /^\/api\/session$/)[0]!.body.permissions).toEqual([ledger.rule]);
+    expect(t.launch.openFolders(root.id)).toMatchObject({ folders: [t.folder, ledger.folder], given: true });
+
+    // The person saved a rule of their own on the session, then swapped the project on the setup page.
+    const session = t.store.message(root.id)!.launch!.session_ref!;
+    const file = join(t.fake.bin, `session-${session}.json`);
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    const own = { action: "shell", resource: "git push *", effect: "deny" };
+    writeFileSync(file, JSON.stringify({ ...saved, permissions: [...saved.permissions, own] }));
+    t.launch.setAlsoFolders(root.id, [t.folder, website.folder]);
+    await t.stopRoute(t.store.message(root.id)!.launch!.id);
+    await until("the server ended", () => !t.fake.alive(t.fake.starts()[0]!.pid));
+    t.store.sendReply(root.id, { words: "Please go on.", idempotency_key: "reply-also" });
+    const changed = await until("the session's rules changed", () => t.fake.http("PATCH", new RegExp(`/${session}$`))[0]);
+    expect(changed.body.permissions).toEqual([website.rule, own]);
+  }, 30_000);
+
   test("a plugin that can share: every session runs on one server from the home folder, each in its own folder, each listed for its plugin", async () => {
     const t = setup({ shares: true });
     const other = join(t.home, "..", "second");

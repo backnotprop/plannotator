@@ -359,7 +359,7 @@ export async function runInboxCoordinatorCommand(argv: readonly string[], deps: 
   if (!caller.ok) return refused(caller.code, caller.message, caller.usage ? 2 : 1);
   if (!caller.caller) {
     const shell = inboxShellAgentOf(deps.env);
-    return refused("session_unknown", `This shell names no agent session${shell ? ` of ${shell.name}` : ""}: pass --session <id> (your agent's session id).`);
+    return refused("session_unknown", `This shell names no agent session${shell ? ` of ${shell.name}` : ""}: pass --session <id> (your agent's session id).${shell?.host === "opencode" ? " Plannotator's OpenCode plugin gives it to your shell by itself, but not an older one: ask the person to update the plugin and restart OpenCode." : ""}`);
   }
   const body: Record<string, unknown> = { ...parsed.call, by: { host: caller.caller.host, session: caller.caller.session, name: caller.caller.name } };
   if (parsed.stdin) {
