@@ -2080,6 +2080,9 @@
         "place": {
           "$ref": "#/$defs/InboxAgentPlace"
         },
+        "moved": {
+          "$ref": "#/$defs/InboxAgentMoved"
+        },
         "rex_status": {
           "type": "object",
           "properties": {
@@ -2201,6 +2204,147 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxAgentMove": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "session": {
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "to": {
+          "type": "string",
+          "enum": [
+            "back",
+            "boat"
+          ],
+          "x-open": true
+        },
+        "computer": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "after": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "uncommitted": {
+          "type": "number"
+        },
+        "commits": {
+          "type": "number"
+        },
+        "aside": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "host",
+        "session",
+        "to",
+        "at",
+        "after",
+        "branch",
+        "uncommitted"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-cloud-accounts.ts"
+    },
+    "InboxAgentMoved": {
+      "type": "object",
+      "properties": {
+        "to": {
+          "type": "string",
+          "const": "boat"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "back",
+            "failed",
+            "moving",
+            "there"
+          ],
+          "x-open": true
+        },
+        "thread_id": {
+          "type": "string"
+        },
+        "home": {
+          "type": "string"
+        },
+        "branch": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "uncommitted": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "to",
+        "state",
+        "thread_id",
+        "home",
+        "branch",
+        "uncommitted",
+        "error"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-cloud-accounts.ts"
+    },
     "InboxAgentPlace": {
       "type": "object",
       "properties": {
@@ -2256,6 +2400,10 @@
           "const": true
         },
         "status_marks": {
+          "type": "boolean",
+          "const": true
+        },
+        "boat": {
           "type": "boolean",
           "const": true
         },
@@ -5164,6 +5312,19 @@
               "type": "array",
               "items": {
                 "$ref": "#/$defs/InboxRemoval"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "moves": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/InboxAgentMove"
               }
             },
             {

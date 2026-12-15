@@ -7,6 +7,8 @@
  */
 import type { ReactNode } from 'react';
 import { HostMark, Icon } from '../icons';
+import { CloudAccountMark } from '../cloud/accountMarks';
+export { CloudMoveLive } from '../cloud/CloudMoveLive';
 import type { ThreadMove } from '../thread/threadMoves';
 
 export function ThreadMoveLine({
@@ -26,6 +28,7 @@ export function ThreadMoveLine({
   /** A held hand-off's Undo: busy while it goes, and why it failed (`view`: drawn as a status while it waits for the thread's linked computer). */
   undo?: { busy: boolean; error: string | null; view?: (line: string | null, error: (text: string) => ReactNode) => ReactNode; onUndo: () => void } | null;
 }) {
+  if (move.kind === 'moved' || move.kind === 'back') return <CloudMovedLine move={move} time={time} />;
   const plain = quiet && move.kind !== 'handoff';
   return (
     <div className="ib-tmove" data-thread-move={move.kind} data-held={held ? '' : undefined} data-quiet={plain ? '' : undefined}>
@@ -58,6 +61,43 @@ export function ThreadMoveLine({
               {undo.error}
             </span>
           )}
+    </div>
+  );
+}
+
+const files = (n: number) => `${n} uncommitted file${n === 1 ? '' : 's'}`;
+
+/**
+ * A move to boat and back (server inbox-cloud-move.ts), as drawn in the Cloud agents proposal: "You moved Claude Code
+ * to boat. Branch passkeys and 3 uncommitted files went with it." and "You brought Claude Code back to MacBook. The 2
+ * commits and the conversation came with it."
+ */
+function CloudMovedLine({ move, time }: { move: ThreadMove; time: string }) {
+  const c = move.cloud!;
+  let what: string;
+  if (move.kind === 'moved') {
+    what = `Branch ${c.branch}${c.uncommitted > 0 ? ` and ${files(c.uncommitted)}` : ''} went with it.`;
+  } else {
+    const parts = [c.commits ? `The ${c.commits === 1 ? 'commit' : `${c.commits} commits`}` : null, c.uncommitted > 0 ? files(c.uncommitted) : null].filter((p): p is string => !!p);
+    const work = parts.length ? `${parts.join(', ')} and the conversation came with it.` : 'The conversation came with it.';
+    what = c.aside ? `${work} They are on branch ${c.aside}, since ${c.branch} changed here meanwhile.` : work;
+  }
+  return (
+    <div className="ib-tmove ib-cmoved" data-thread-move={move.kind}>
+      {move.kind === 'moved' ? (
+        <span className="ib-tmove-mark">
+          <CloudAccountMark provider="boat" />
+        </span>
+      ) : (
+        <Icon name="laptop" size={14} />
+      )}
+      <span className="ib-tmove-t">
+        {move.kind === 'moved' ? 'You moved ' : 'You brought '}
+        {move.names}
+        {move.kind === 'moved' ? ' to ' : ' back to '}
+        <b>{move.kind === 'moved' ? 'boat' : (c.computer ?? 'this computer')}</b>. {what}
+      </span>
+      <span className="ib-cmoved-tm">{time}</span>
     </div>
   );
 }

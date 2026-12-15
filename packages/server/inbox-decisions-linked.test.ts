@@ -478,3 +478,137 @@ describe("coordinators on a linked computer", () => {
     }
   }, 120_000);
 });
+
+/**
+ * A linked computer's coordinator folds its snoozed and archived workers here as it does there. Its own window reads
+ * them in `snoozed` and `coordinator_rows`; this window's read brings the far ones in the same two lists, each named by
+ * its computer, so opening one goes there. A snoozed worker's question is answered in place: the decisions read asks for
+ * it by its worker id there (a machine's window read), and the person's snooze there stays.
+ *
+ * What this catches: a far coordinator's archived worker missing from `coordinator_rows` (its fold loses it), or its
+ * snoozed worker missing from `snoozed`, either way; a far row without its computer (opening it goes to the wrong
+ * Inbox); a far snoozed worker's question missing from the decisions read when asked for, listed when not asked for,
+ * or its snooze ended there by the read.
+ */
+describe("a linked coordinator's snoozed and archived workers", () => {
+  const dirs: string[] = [];
+  const clients: Client[] = [];
+  const envWas = { sandbox: process.env.PLANNOTATOR_TEST_SANDBOX, home: process.env.HOME, experimental: process.env.PLANNOTATOR_EXPERIMENTAL, data: process.env.PLANNOTATOR_DATA_DIR };
+  let root = "";
+  beforeAll(() => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-coordinators-hidden-")));
+    dirs.push(root);
+    process.env.PLANNOTATOR_TEST_SANDBOX = root;
+    process.env.HOME = join(root, "home");
+    process.env.PLANNOTATOR_DATA_DIR = join(root, "config");
+    delete process.env.PLANNOTATOR_EXPERIMENTAL;
+    mkdirSync(process.env.HOME, { recursive: true });
+    mkdirSync(process.env.PLANNOTATOR_DATA_DIR, { recursive: true });
+  });
+  afterAll(async () => {
+    for (const client of clients.splice(0)) await client.close().catch(() => {});
+    for (const [name, was] of [["PLANNOTATOR_TEST_SANDBOX", envWas.sandbox], ["HOME", envWas.home], ["PLANNOTATOR_EXPERIMENTAL", envWas.experimental], ["PLANNOTATOR_DATA_DIR", envWas.data]] as const) {
+      if (was === undefined) delete process.env[name];
+      else process.env[name] = was;
+    }
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  });
+  const dataDir = (name: string) => {
+    const dir = join(root, name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "config.json"), "{}");
+    return dir;
+  };
+  const at = (port: number) => `http://127.0.0.1:${port}`;
+  const own = (port: number) => ({ Origin: at(port), "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json" });
+  const read = async (port: number, path: string) => (await (await fetch(`${at(port)}${path}`, { headers: own(port) })).json()) as Json;
+  /** The coordinator screen's list read: Grid's fields, archived and snoozed apart, with the held workers outside them. */
+  const hidden = async (port: number) => {
+    const list = await read(port, "/api/inbox/threads?machines=1&archived=exclude&snoozed=exclude&grid=1");
+    const of = (rows: Json[] | undefined) => (rows ?? []).map((row) => [row.thread_id, row.machine ?? null]);
+    return { snoozed: of(list.snoozed), outside: of(list.coordinator_rows) };
+  };
+  /** A coordinator on that Inbox holding two agents' threads: one archived there, one asking questions and snoozed there. */
+  const coordinatorOn = async (server: InboxServer, name: string) => {
+    const folder = join(root, `ledger-${name}`);
+    mkdirSync(folder, { recursive: true });
+    const project = server.store.ensureProject({ name: `ledger-${name}`, root: folder });
+    const launch = `lch_${name}`;
+    const chat = server.store.startPersonThread({
+      project_id: project.id,
+      body: "Keep the release moving.",
+      to: { host: "claude-code", session: `launch:${launch}` },
+      idempotency_key: `chat-${name}`,
+      launch: { id: launch, agent: "claude-code", session_ref: null, folder, scratch: false, started_at: new Date().toISOString() },
+    }).message;
+    const archived = server.store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: `ses_done_${name}`, name: "Claude Code" }, subject: "Fix the rounding", body: "The rounding fix is merged.", wakes: true }).message;
+    const client = new Client({ name: "inbox-coordinators-hidden-test", version: "1.0.0" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${at(server.port)}/mcp`)));
+    clients.push(client);
+    const asked = await client.callTool({ name: "send_message", arguments: { project_path: folder, agent_session: `ses_ask_${name}`, agent_host: "claude-code", subject: "Ship the harbor search index?", body: QUESTIONS } });
+    expect(asked.isError).toBeFalsy();
+    const snoozed = (asked.structuredContent as { thread_id: string }).thread_id;
+    const made = await fetch(`${at(server.port)}/api/inbox/coordinators`, { method: "POST", headers: own(server.port), body: JSON.stringify({ serverSession: server.serverSession, thread_id: chat.thread_id, name: `Release ${name}` }) });
+    expect(made.status).toBe(200);
+    const agent = (body: Json) => fetch(`${at(server.port)}/api/inbox/coordinator`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ by: { host: "claude-code", session: `launch:${launch}` }, ...body }) });
+    for (const thread of [archived.thread_id, snoozed]) expect((await agent({ verb: "adopt", thread })).status).toBe(200);
+    server.store.resolveThread(archived.thread_id, true, "person");
+    server.store.setSnooze(snoozed, new Date(Date.now() + 86_400_000).toISOString());
+    return { archived: archived.thread_id, snoozed };
+  };
+
+  test("each window folds the other's coordinator's archived and snoozed workers, named by computer, and answers its snoozed worker's questions without ending the snooze there", async () => {
+    const dataStudio = dataDir("studio");
+    const dataLaptop = dataDir("laptop");
+    const studio = await startInboxServer({ dataDir: dataStudio, binaryPath: null, phones: false, tailscale: scriptedTailscale(), coordinator: true });
+    const laptop = await startInboxServer({ dataDir: dataLaptop, binaryPath: null, phones: false, tailscale: scriptedTailscale(), coordinator: true });
+    try {
+      const offered = (await (await fetch(`${at(laptop.port)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+      const linked = await fetch(`${at(studio.port)}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: at(laptop.port), back: at(studio.port) }) });
+      expect(linked.status).toBe(201);
+      const laptopId = (JSON.parse(readFileSync(join(dataStudio, "inbox", "machines.json"), "utf8")) as Json).links[0].id as string;
+      const studioId = (JSON.parse(readFileSync(join(dataLaptop, "inbox", "machines.json"), "utf8")) as Json).links[0].id as string;
+      const takes = async (port: number, id: string) => ((await (await fetch(`${at(port)}/api/inbox/machines`)).json()) as Json).machines.find((m: Json) => m.id === id)?.marks?.includes("coordinators") === true;
+      await waitFor("Laptop's list on Studio", () => takes(studio.port, laptopId), 15_000);
+      await waitFor("Studio's list on Laptop", () => takes(laptop.port, studioId), 15_000);
+
+      const onLaptop = await coordinatorOn(laptop, "laptop");
+      const onStudio = await coordinatorOn(studio, "studio");
+      // A merged read names every row by its computer, this one's own included (each link is named by the other's id).
+      const holds = (seen: { snoozed: unknown[][]; outside: unknown[][] }, worker: { archived: string; snoozed: string }, machine: string) =>
+        seen.outside.some(([id, m]) => id === worker.archived && m === machine) && seen.snoozed.some(([id, m]) => id === worker.snoozed && m === machine);
+      // Each coordinator's own window: its archived worker outside the sections, its snoozed one in `snoozed`.
+      expect(holds(await hidden(laptop.port), onLaptop, laptopId)).toBe(true);
+      expect(holds(await hidden(studio.port), onStudio, studioId)).toBe(true);
+
+      // Studio's window: Laptop's archived and snoozed workers, named with Laptop.
+      await waitFor("Laptop's hidden workers on Studio", async () => holds(await hidden(studio.port), onLaptop, laptopId), 15_000);
+      // And the other way: Laptop's window has Studio's, named with Studio.
+      await waitFor("Studio's hidden workers on Laptop", async () => holds(await hidden(laptop.port), onStudio, studioId), 15_000);
+
+      // Laptop's snoozed worker's questions: in Studio's decisions read when the window asks for that worker, not otherwise.
+      const decisionsOf = async (worker?: string) => {
+        const body = await read(studio.port, `/api/inbox/decisions?machines=1${worker ? `&worker=${worker}` : ""}`);
+        return { threads: (body.decisions as Json[]).filter((d) => d.thread.id === onLaptop.snoozed).map((d) => d.machine), snoozed: (body.snoozed_workers ?? []) as string[] };
+      };
+      expect((await decisionsOf()).threads).toEqual([]);
+      await waitFor("Laptop's snoozed worker's questions on Studio", async () => (await decisionsOf(onLaptop.snoozed)).threads.length === 2, 15_000);
+      expect(await decisionsOf(onLaptop.snoozed)).toEqual({ threads: [laptopId, laptopId], snoozed: [onLaptop.snoozed] });
+      // A read that does not ask for it (another window, an agent) still leaves it out, though Laptop gave it once.
+      expect(await decisionsOf()).toEqual({ threads: [], snoozed: [] });
+      expect(((await (await fetch(`${at(studio.port)}/api/inbox/decisions?machines=1&worker=${onLaptop.snoozed}`)).json()) as Json).decisions.filter((d: Json) => d.thread.id === onLaptop.snoozed)).toEqual([]);
+      // The read ended nothing there: the person's snooze on Laptop stays.
+      expect(laptop.store.snoozedThreads().has(onLaptop.snoozed)).toBe(true);
+      expect((await hidden(laptop.port)).snoozed).toContainEqual([onLaptop.snoozed, laptopId]);
+      // An agent's bare read through Studio's forward never reaches the snoozed worker's questions.
+      const bareAnswer = await fetch(`${at(studio.port)}/api/inbox/m/${laptopId}/decisions?worker=${onLaptop.snoozed}`);
+      expect(bareAnswer.status).toBe(200);
+      const bare = (await bareAnswer.json()) as Json;
+      expect(Array.isArray(bare.decisions)).toBe(true);
+      expect((bare.decisions as Json[]).filter((d) => d.thread.id === onLaptop.snoozed)).toEqual([]);
+    } finally {
+      studio.stop();
+      laptop.stop();
+    }
+  }, 120_000);
+});
