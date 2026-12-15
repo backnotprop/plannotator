@@ -338,12 +338,12 @@ async function sendFromLinkedChat(pane: Locator, owner: Machine, threadId: strin
   // A signed-out warning would expand the box before we could measure a one-line reply.
   await pane.page().route('**/voice/status*', (route) => route.fulfill({ json: { state: 'ready', plan: null } }));
   const press = (button: Locator) => (phone ? button.tap() : button.click());
-  const reply = pane.locator('.ib-pfoot [data-reply-button]');
-  await press(reply);
   const box = pane.locator('.ib-rbox');
   const field = box.getByRole('textbox');
   const mic = box.locator('[data-voice-mic]');
   const send = box.getByRole('button', { name: 'Send', exact: true });
+  await expect(field).not.toBeFocused();
+  await press(field);
   await expect(field).toBeFocused();
   await expect(mic).toBeVisible();
   // The short message stays on the same row as Add and the mic, even when Send becomes primary.
@@ -367,8 +367,9 @@ async function sendFromLinkedChat(pane: Locator, owner: Machine, threadId: strin
   await field.fill(words);
   await expect(pane.locator('.ib-pfoot').getByRole('button', { name: /Discard/ })).toHaveCount(0);
   await press(send);
-  await expect(box).toHaveCount(0);
-  await expect(reply).toBeVisible();
+  await expect(field).toBeVisible();
+  await expect(field).toHaveValue('');
+  await expect.poll(async () => (await box.boundingBox())?.height).toBe(empty.height);
   await expect.poll(async () => {
     const { thread } = await read<{ thread: { messages: { author: { kind: string }; body: string }[] } }>(owner, `/api/inbox/threads/${threadId}`);
     const last = thread.messages.at(-1)!;
@@ -419,7 +420,6 @@ test("3. From Studio's window, Laptop's chat sends from the right, and its Tot i
       return ((await res.json()) as { coordinators: { id: string; name: string | null }[] }).coordinators.find((c) => c.id === coordinator)?.name;
     }, { timeout: 20_000 })
     .toBe('Harbor desk');
-  if (await chatPane.locator('.ib-pfoot [data-reply-button]').isVisible()) await chatPane.locator('.ib-pfoot [data-reply-button]').click();
   await expect(chatPane.locator('.ib-rbox').getByRole('textbox')).toHaveAttribute('placeholder', 'Message Harbor desk');
   await page.keyboard.press('Escape');
   await shot('03-laptop-chat-from-studio-reply-and-tot');

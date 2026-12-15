@@ -231,7 +231,7 @@ const short = (frames: Frame[]) => frames.filter((f) => f.gap > NEAR).map((f) =>
 /** Reply opened, `words` in the box; the press itself is `press`, so a watch can start before it. */
 async function write(pane: Locator, words: string, phone: boolean): Promise<{ press: () => Promise<void> }> {
   const hit = (target: Locator) => (phone ? target.tap() : target.click());
-  await hit(pane.locator('.ib-pfoot [data-reply-button]'));
+  if (await pane.getAttribute('data-co-chat') === null) await hit(pane.locator('.ib-pfoot [data-reply-button]'));
   await pane.locator('.ib-rbox').getByRole('textbox').fill(words);
   return { press: () => hit(pane.locator('.ib-rbox').getByRole('button', { name: /^Send/ }).first()) };
 }
@@ -428,6 +428,9 @@ for (const { what, of, at } of CASES) {
     try {
       m.fake.configure({ hold: true });
       await page.goto(`${studio.url}#thread=${thread}`);
+      const field = pane.locator('.ib-rbox textarea');
+      if (at === 'chat') await expect(field).toBeVisible();
+      const restingHeight = at === 'chat' ? (await pane.locator('.ib-rbox').boundingBox())!.height : 0;
       const send = await write(pane, words, phone);
       if (at === 'chat') await expect(pane.locator('[data-work-strip]')).toHaveCount(0);
       await page.route(/\/messages\/[^/]+\/reply$/, async route => {
@@ -436,7 +439,7 @@ for (const { what, of, at } of CASES) {
       });
       await page.waitForTimeout(600);
       const watch = await pane.evaluateHandle((section, words) => {
-        const changes: { n: number; count: number; same: boolean; clear: boolean; open: boolean; strip: boolean; receipt: boolean; y: number; width: number; height: number; background: string; opacity: string; gap: number; pending: boolean; parts: string }[] = [];
+        const changes: { n: number; count: number; same: boolean; clear: boolean; open: boolean; editor: number; strip: boolean; receipt: boolean; y: number; width: number; height: number; background: string; opacity: string; gap: number; pending: boolean; parts: string }[] = [];
         let firstBody: Element | null = null;
         let first: Element | undefined;
         let frame = 0;
@@ -459,7 +462,7 @@ for (const { what, of, at } of CASES) {
             const room = () => parseFloat(getComputedStyle(body).paddingBottom) || 0;
             const before = room();
             const state = {
-              n, count: rows.length, same: row === first && bubble === firstBody, clear: !field || field.value === '', open: !!field, strip: !!foot.querySelector('[data-work-strip]'), receipt: !!row?.querySelector('.ib-undl'),
+              n, count: rows.length, same: row === first && bubble === firstBody, clear: !field || field.value === '', open: !!field, editor: field?.closest('.ib-rbox')?.getBoundingClientRect().height ?? 0, strip: !!foot.querySelector('[data-work-strip]'), receipt: !!row?.querySelector('.ib-undl'),
               background: bubble ? getComputedStyle(bubble).backgroundColor : '', opacity: row ? getComputedStyle(row).opacity : '',
               pending: !!row?.hasAttribute('data-sending'),
             };
@@ -486,7 +489,8 @@ for (const { what, of, at } of CASES) {
       }, words);
       await send.press();
       await expect(pane.locator('article[data-sending]')).toBeVisible();
-      await expect(pane.locator('.ib-pfoot[data-sending-reply] [data-reply-button]')).toBeVisible();
+      if (at === 'chat') await expect(field).toHaveValue('');
+      else await expect(pane.locator('.ib-pfoot[data-sending-reply] [data-reply-button]')).toBeVisible();
       if (at === 'chat') await expect(pane.locator('[data-work-sending]')).toHaveText('Sending…');
       await expect(pane.locator('[data-work-strip]:not([data-work-sending])').last()).toBeVisible({ timeout: 30_000 });
       // A working line can be there before this Send: the reply itself has to land before the last frames are watched.
@@ -503,7 +507,7 @@ for (const { what, of, at } of CASES) {
       const moves: string[] = [];
       let was = '';
       for (const frame of changes) {
-        expect(frame).toMatchObject({ count: 1, same: true, clear: true, open: false, opacity: '1', width, height, background });
+        expect(frame).toMatchObject({ count: 1, same: true, clear: true, open: at === 'chat', editor: restingHeight, opacity: '1', width, height, background });
         if (at === 'chat') expect(frame.strip, `Sending and Working share the foot from the first frame (${frame.n}, ${frame.parts})`).toBe(true);
         // "Undelivered …" with its buttons is news the reply brings: it makes its own room over the end while it shows.
         if (frame.receipt) continue;
@@ -512,7 +516,7 @@ for (const { what, of, at } of CASES) {
           prior = frame.y;
           if (frame.gap <= 1 && frame.pending) settled = frame.y;
         } else if (Math.abs(frame.y - settled) > 1) {
-          // Once it is there, nothing moves it: the box closed at the press, and the answer and the agent's start take no room.
+          // Once it is there, nothing moves it: the box reset at the press, and the answer and the agent's start take no room.
           moves.push(`${settled} to ${frame.y}, box ${frame.open ? 'open' : 'closed'}, ${frame.pending ? 'sending' : 'sent'} (${was} then ${frame.parts})`);
           settled = frame.y;
         }
@@ -538,6 +542,8 @@ test('a refused attachment returns to the field, then a retry and consecutive se
   try {
     studio.fake.configure({ hold: true });
     await page.goto(`${studio.url}#thread=${thread}`);
+    await expect(field).toBeVisible();
+    const restingHeight = (await pane.locator('.ib-rbox').boundingBox())!.height;
     const send = await write(pane, words, false);
     await pane.locator('[data-reply-attach]').setInputFiles({ name: 'agenda.md', mimeType: 'text/markdown', buffer: Buffer.from('Ship Friday') });
     await expect(pane.locator('[data-compose-file="done"]')).toHaveCount(1);
@@ -550,8 +556,9 @@ test('a refused attachment returns to the field, then a retry and consecutive se
     await send.press();
     const pending = pane.locator('article[data-sending]');
     await expect(pending).toContainText('agenda.md');
-    await expect(field).toBeHidden();
     await expect(field).toBeVisible();
+    await expect(field).toHaveValue('');
+    expect((await pane.locator('.ib-rbox').boundingBox())!.height).toBe(restingHeight);
     await expect(field).toHaveValue(words);
     await expect(pending).toHaveCount(0);
     await expect(pane.locator('[data-compose-file="done"]')).toBeVisible();
@@ -572,7 +579,9 @@ test('a refused attachment returns to the field, then a retry and consecutive se
       await write(pane, text, false);
       await field.press('Control+Enter');
       await expect(pending.filter({ hasText: text })).toBeVisible();
-      await expect(field).toHaveCount(0);
+      await expect(field).toBeVisible();
+      await expect(field).toHaveValue('');
+      expect((await pane.locator('.ib-rbox').boundingBox())!.height).toBe(restingHeight);
       expect(await strip.evaluate(el => el.isConnected && !el.hasAttribute('data-work-sending'))).toBe(true);
     }
     await expect(pending).toHaveCount(0);
