@@ -116,7 +116,7 @@ function AsWritten({ target }: { target: ThreadRefTarget }) {
 
 export function ThreadRefChip({ target }: { target: ThreadRefTarget }) {
   const found = useThreadRef(target.id);
-  const now = useRelativeClock(found.status === 'found' && !!found.row?.steps_progress?.doing);
+  const now = useRelativeClock(found.status === 'found' && !!(found.row?.steps_progress?.doing || found.row?.waiting_on));
   if (found.status === 'missing' && target.from) return <AsWritten target={target} />;
   // A clean thread link, so Copy link address gives the thread's address and nothing of the window's own.
   const href = hashOf(target);
@@ -142,7 +142,7 @@ export function ThreadRefChip({ target }: { target: ThreadRefTarget }) {
 
 export function ThreadRefCard({ target }: { target: ThreadRefTarget }) {
   const found = useThreadRef(target.id);
-  const now = useRelativeClock(found.status === 'found' && !!found.row?.steps_progress?.doing);
+  const now = useRelativeClock(found.status === 'found' && !!(found.row?.steps_progress?.doing || found.row?.waiting_on));
   if (found.status === 'missing' && target.from) return <AsWritten target={target} />;
   const href = hashOf(target);
   const state = found.status === 'found' && found.row ? threadRefState(found.row, now, found.agentWorking) : null;

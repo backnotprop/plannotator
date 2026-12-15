@@ -8,7 +8,8 @@
  * for a tool of that MCP server; one holding `ASK` asks `item/tool/requestUserInput`; one holding
  * `SLOW` runs until it is interrupted. Each turn echoes the person's words as a `userMessage` item, then starts an
  * `agentMessage` item, except one holding `QUIET`, which says nothing of its own; `OPENCALL` starts a command item
- * that never completes; `SUBAGENT` has a sub-agent's thread speak once `speak` is set. Every start, call, answer and stop goes to `calls.jsonl`. The real Codex is
+ * that never completes; `BACKGROUND` starts a command with a process of its own (a background terminal) that outlives its
+ * turn and completes once `backgroundDone` is set; `SUBAGENT` has a sub-agent's thread speak once `speak` is set. Every start, call, answer and stop goes to `calls.jsonl`. The real Codex is
  * never run, and nothing reads the person's `~/.codex`.
  *
  * Runs under Bun and node. POSIX only.
@@ -52,6 +53,8 @@ export interface FakeCodexLaunchState {
   gone?: boolean;
   /** A running `SUBAGENT` turn's sub-agent thread speaks once this is set. */
   speak?: boolean;
+  /** A `BACKGROUND` turn's command (left running past its turn) exits once this is set. */
+  backgroundDone?: boolean;
 }
 
 export type FakeCodexLaunchCall =
@@ -123,6 +126,16 @@ function runTurn(turn) {
   if (!turn.text.includes("QUIET")) send({ method: "item/started", params: { threadId: thread, turnId: turn.id, item: { type: "agentMessage", id: "msg-" + turn.id } } });
   // OPENCALL: a command that waits on the person (a Plannotator review) and does not end here.
   if (turn.text.includes("OPENCALL")) send({ method: "item/started", params: { threadId: thread, turnId: turn.id, item: { type: "commandExecution", id: "cmd-" + turn.id, command: "plannotator review" } } });
+  // BACKGROUND: a command left running in a background terminal: its item completes when its process exits, after the turn.
+  if (turn.text.includes("BACKGROUND")) {
+    const item = { type: "commandExecution", id: "bg-" + turn.id, command: "bun run test:e2e --shard 2", processId: "4242", status: "inProgress" };
+    send({ method: "item/started", params: { threadId: thread, turnId: turn.id, item } });
+    const watch = setInterval(() => {
+      if (!state().backgroundDone) return;
+      clearInterval(watch);
+      send({ method: "item/completed", params: { threadId: thread, turnId: turn.id, item: { ...item, status: "completed", exitCode: 0, aggregatedOutput: "41 passed" } } });
+    }, 50);
+  }
   if (turn.text.includes("SUBAGENT")) {
     const tick = setInterval(() => {
       if (active !== turn) return clearInterval(tick);

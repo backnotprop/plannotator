@@ -11,6 +11,8 @@ import { CoordinatorMark, GROUP_WORDS } from './CoordinatorMark';
 import { coordinatorFocus, linkHandlers, POINT_FRESH_MS, POINT_SHOWN_MS, useCoordinatorMarks } from './coordinatorFocus';
 import { heldEntries, type CoordinatorLine, type CoordinatorLines } from './useCoordinatorLines';
 import { CoordinatorPeek, OpenThread } from './CoordinatorPeek';
+import { inboxWaitingWords } from '@plannotator/core/inbox-waiting';
+import { useRelativeClock } from '../relativeTime';
 
 const NO_ASKS: readonly InboxCoordinatorAsk[] = [];
 const NO_NAMES: readonly string[] = [];
@@ -27,6 +29,15 @@ interface PeekProps {
   onPeek: (thread: string | null) => void;
 }
 
+/**
+ * "Waiting on <what> · 8 min" while the thread's agent is at rest but background work it started still runs. On the
+ * window's one shared clock (no timer per row), and only while it waits.
+ */
+function useWaitingLine(row: CoordinatorLine['row']): string | null {
+  const now = useRelativeClock(!!row.waiting_on);
+  return row.waiting_on ? inboxWaitingWords(row.waiting_on, now).long : null;
+}
+
 function Row({ line, onOpen, history, peekOpen, onPeek, asks, links }: { line: CoordinatorLine; onOpen: (thread: string) => void; asks: readonly string[]; links: AskLinks } & PeekProps) {
   const marks = useCoordinatorMarks(line.id);
   const status = line.entry.status_line?.text ?? null;
@@ -38,6 +49,8 @@ function Row({ line, onOpen, history, peekOpen, onPeek, asks, links }: { line: C
   const main = useRef<HTMLButtonElement>(null);
   const link = useLinkRow(links, 'thread', line.id, main);
   const title = titleOf(line.row);
+  // Its agent is at rest but still waits on background work it started: said quietly under the title.
+  const waiting = useWaitingLine(line.row);
   return (
     <li
       className="ib-co-li"
@@ -89,6 +102,11 @@ function Row({ line, onOpen, history, peekOpen, onPeek, asks, links }: { line: C
         {!peekOpen && reason && (
           <span className="ib-co-l2" dir="auto">
             {reason}
+          </span>
+        )}
+        {!peekOpen && !reason && waiting && (
+          <span className="ib-co-l2" data-co-waiting="" dir="auto">
+            {waiting}
           </span>
         )}
       </button>

@@ -343,6 +343,7 @@
   "inbox-video.spec.ts": 17,
   "inbox-view-skill.spec.ts": 10,
   "inbox-voice.spec.ts": 493,
+  "inbox-waiting-on.spec.ts": 25,
   "inbox-wall-file-close.spec.ts": 59,
   "inbox-whats-new-behind.spec.ts": 2,
   "inbox-whats-new-tailnet.spec.ts": 2,
