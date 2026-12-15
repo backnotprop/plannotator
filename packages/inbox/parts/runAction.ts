@@ -36,7 +36,7 @@ const actions = new Map([
   ['Used steps', 'Updating the checklist'], ['Used read', 'Reading files'], ['Used edit', 'Editing files'],
 ]);
 
-export function runAction(step: InboxRunStep): string {
+export function runAction<T extends Pick<InboxRunStep, 'label' | 'failed'>>(step: T): string {
   const { label } = step;
   if (step.failed) return label.startsWith('Ran ') ? 'Command failed' : 'Step failed';
   if (label.startsWith('Ran ')) return command(label.slice(4));

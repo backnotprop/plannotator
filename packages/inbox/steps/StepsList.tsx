@@ -12,7 +12,7 @@ import { STEP_STATUS_WORDS, presenceClass, stepMeta, stepsAsOf, stepsCount, step
 import { StepGlyph, StepsPie } from '@plannotator/ui/components/inbox-thread/StepsMarks';
 
 type Work = { history: React.ReactNode; under?: { list: string; index: number } };
-export function StepsList({ list, onWaiting, now, work }: { work?: Work; list: InboxStepsWire; onWaiting?: (() => void) | null; now?: Date }) {
+export function StepsList({ list, onWaiting, now, work }: { work?: Work; list: Pick<InboxStepsWire, 'steps'> & { id?: string }; onWaiting?: (() => void) | null; now?: Date }) {
   return (
     <ul className="ib-sts" data-steps-list="">
       {list.steps.map((step, index) => {
@@ -47,7 +47,7 @@ export function StepsList({ list, onWaiting, now, work }: { work?: Work; list: I
                 <span className="ib-st-m ib-st-wait">Waiting on you</span>
               ))}
           </li>
-          {work?.under?.list === list.id && work.under.index === index && <li className="ib-work-under">{work.history}</li>}
+          {work?.under && work.under.list === list.id && work.under.index === index && <li className="ib-work-under">{work.history}</li>}
           </Fragment>
         );
       })}
