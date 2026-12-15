@@ -11,7 +11,10 @@
 }
 .pn-inbox .ib-rrow.ib-chatbar[data-touch] { --chat-size: 36px; --chat-gap: 8px; }
 .ib-chatbar .ib-rplus { grid-area: 2 / 1; }
-.ib-chatbar .ib-rclose { grid-area: 2 / 3; }
+.ib-chat-tools { grid-area: 2 / 3; display: flex; align-items: center; gap: 4px; }
+.ib-chat-tools:empty { display: none; }
+.pn-inbox .ib-chat-tools .ib-btn { padding-inline: 6px; height: var(--chat-size); border: none; background: transparent; }
+.ib-chat-tools .ib-oq-chev { display: none; }
 .ib-chatbar .ib-vmic { grid-area: 2 / 4; }
 .ib-chatbar .ib-chat-action { grid-area: 2 / 5; }
 .ib-chatbar .ib-rscroll, .ib-chat-fit { grid-area: 2 / 2; min-width: 0; }
@@ -38,11 +41,11 @@
 .ib-chatbar:is([data-extra], :has([data-wrap], .ib-vnote)) .ib-rscroll { grid-area: 1 / 1 / 2 / -1; margin-block: 5px 8px; }
 .pn-inbox .ib-pfoot .ib-chatbar:is([data-extra], :has([data-wrap], .ib-vnote)) .ib-rscroll :is(.ib-rtext, .ib-rmirror) { padding-inline: 8px; }
 
-.pn-inbox .ib-pfoot .ib-chatbar :is(.ib-rclose, .ib-rplus, .ib-vmic) {
+.pn-inbox .ib-pfoot .ib-chatbar :is(.ib-rplus, .ib-vmic) {
   position: relative; inset: auto; width: var(--chat-size); height: var(--chat-size); margin: 0; padding: 0; border-radius: 50%;
 }
 .ib-chatbar .ib-vmic > svg { width: 19px; height: 19px; }
-.pn-inbox .ib-chatbar[data-touch] button:is(.ib-rplus, .ib-rclose, .ib-vmic)::after {
+.pn-inbox .ib-chatbar[data-touch] button:is(.ib-rplus, .ib-vmic)::after {
   content: ''; position: absolute; inset: -4px; border-radius: 50%;
 }
 .pn-inbox .ib-chatbar:has([data-chat-action="empty"]) .ib-vmic[data-state="idle"]:not([aria-disabled]) {
@@ -50,9 +53,8 @@
 }
 .pn-inbox .ib-chatbar .ib-vmic[data-state="live"] { background: none; color: var(--primary); }
 
-/* The same right edge and centre point, including the closed Reply row. */
+/* The same right edge and centre point, even as the message wraps. */
 .ib-chat-action { display: inline-grid; place-items: center; width: var(--chat-size, 34px); height: var(--chat-size, 34px); }
-.ib-footrow > .ib-chat-action { position: absolute; right: 8px; bottom: 8px; }
 .pn-inbox .ib-chat-action :is(.ib-rstop, .ib-rstop-b, .ib-chat-main, .ib-rstop > .ib-tipwrap) {
   display: inline-flex; align-items: center; justify-content: center; position: relative;
   width: 100%; height: 100%; padding: 0; margin: 0; border: 0; border-radius: 50%;
@@ -65,7 +67,6 @@
   .pn-inbox .ib-chat-action button:is(.ib-rstop-b, .ib-chat-main):hover:not(:disabled) { background: color-mix(in oklch, var(--primary) 90%, var(--foreground)); }
 }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
-  .ib-footrow > .ib-chat-action { --chat-size: 36px; }
   .ib-chat-action button::after { content: ''; position: absolute; inset: -4px; border-radius: 50%; }
 }
 .ib-chat-context { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; padding: 8px 12px 0; }

@@ -423,7 +423,8 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
    * field alone, never this pane and its messages. Read the words with `replyText.get()` (or `boxRef`) where
    * they are acted on. The stamp and writing indicators follow the field separately.
    */
-  const [boxOpen, setBoxOpen] = useState(false);
+  const [replyOpen, setBoxOpen] = useState(false);
+  const boxOpen = coordinatorChat || replyOpen;
   /** A save of this window's landed: the box takes the draft's files (set below, once the tiles exist). */
   const takeMergedFiles = useRef<(threadId: string, draft: InboxReplyDraft, wanted: readonly string[]) => void>(() => {});
   /** Only another window changed the words: the box takes them (set below, once the tiles exist); what it did. */
@@ -558,6 +559,11 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   };
   /** T6's down arrow or Escape: the box closes and keeps its draft, which floats in the corner (approval "inbox-reply-floaters"). */
   const setAside = () => {
+    if (coordinatorChat) {
+      replyDraft.flush();
+      textRef.current?.blur();
+      return;
+    }
     if (boxAway.hide()) return;
     closeBox();
     replyBoxSetAside(thread.thread_id);
@@ -719,7 +725,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   const hiddenNow = new Set([...fold.hidden.flatMap((ids, index) => stillHidden(ids, fold.shown[index])), ...hiddenEarlier]);
   const allOpen = thread.messages.every((m) => !fold.folded.has(m.id)) && hiddenNow.size === 0;
   const sectionRef = useRef<HTMLElement>(null);
-  const boxAway = useBoxAway({ threadId: thread.thread_id, open: box.open, mine: wordsAway === thread.thread_id, earlier: sendOutEarlier, textRef: replyComposer.handle.textRef, sectionRef, restoringRef, focusTaken: () => focusSent.current || sendingFromComposer.current });
+  const boxAway = useBoxAway({ persistent: coordinatorChat, threadId: thread.thread_id, open: box.open, mine: wordsAway === thread.thread_id, earlier: sendOutEarlier, textRef: replyComposer.handle.textRef, sectionRef, restoringRef, focusTaken: () => focusSent.current || sendingFromComposer.current });
   useWorkerLinks(sectionRef);
   const openItemsKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'openItems' });
   /** After a fold changes: keep the message the person acted on in place, then move focus. */
@@ -2707,6 +2713,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   const { sentActionsByReply, sentAnswersByReply, sentCommentsByReply } = useSentReplies(thread.messages, files, authors.nameOf);
 
   const openBox = () => {
+    if (coordinatorChat) return focusReplyEndOf(textRef);
     if (boxAway.reveal()) return;
     setNewMessage(null);
     setRoute((current) => ({ ...current, open: false, error: null }));
@@ -3892,7 +3899,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
     const words = given ?? (pressed?.id === message.id ? pressed.words : null) ?? selectedWordsIn(article);
     const { quote: arrowQuote, aim: session } = arrowReply(thread.messages, message, words, !!quoteRef.current);
     // In a chat, the person's own intervening messages also put the agent's bubble in the past.
-    if (coordinatorChat && !words && message.author.kind === 'agent' && message.id !== newestId) setQuote({ of: message.id });
+    if (coordinatorChat && !words) setQuote({ of: message.id });
     else if (arrowQuote !== undefined) setQuote(arrowQuote);
     if (words) window.getSelection()?.removeAllRanges();
     // The box open already: focus goes to it, the caret after its words (never left on the arrow, where keys are shortcuts).
@@ -4007,7 +4014,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
     if (replyCommands || getCachedSkillCatalog().some(skillFilter)) return slash();
     void fetchSkillCatalog().then((catalog) => (catalog.some(skillFilter) ? slash() : none()));
   };
-  const { draftAboveRef, measure } = useDraftLine(phone && boxAway.shown && !routeChoiceOpen);
+  const { draftAboveRef, measure } = useDraftLine(phone && !coordinatorChat && boxAway.shown && !routeChoiceOpen);
   const draftStamp = <ReplyDraftStamp view={replyDraft.view} text={replyText} files={replyFiles.files.length > 0} measure={measure} onDiscard={coordinatorChat ? undefined : replyComposer.handle.discard} disabled={sending} />;
   // The reply's recipients, as the box's control takes them (reply/ReplyBoxRecipients.tsx): a phone's in the box's
   // row, a computer's the field's lead. A row picked alone, or ticked in or out, aims the reply and says to whom.
@@ -4452,8 +4459,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
     answeredSince: stepsAnswered,
     messages: thread.messages,
   };
-  // A chat shares one action between the closed row and the editor. A file
-  // takes the slot even during upload. The normal Send path waits for it.
+  // A file takes the action slot even during upload. Send waits for it.
   const chatReady = waiting || draftKept || sendCarries || (boxAway.shown && replyFiles.files.length > 0) || skipping || !!planThread.sendWord;
   const chatStop = footWork && !!launchMenu?.stop && !chatReady && !voice.busy && !sending && !passedSending;
   const chatAction = coordinatorChat && (
@@ -4463,12 +4469,61 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
       sendRef={sendRef}
       sendAria={sendAria}
       sendWord={planThread.sendWord}
-      describedBy={boxAway.shown ? undefined : footStatusIds}
       sending={sending}
       disabled={voice.busy || voice.others.busy || passedSending}
       onSend={() => void pressSend()}
       onFinish={voice.session.stop}
     />
+  );
+  const footTools = (
+    <>
+      {ackOffered && !boxAway.away && !waiting && !planWaiting && !draftKept && (
+        <ReactionTray
+          messageId={ackTarget!.id}
+          agent={authors.nameOf(ackTarget!)}
+          on={ackOn}
+          current={ackTarget!.ack?.reaction ?? null}
+          phone={phone}
+          onAck={(next, reaction, was) => onAck!(ackTarget!.id, next, authors.nameOf(ackTarget!), reaction, was)}
+          onSkill={(reaction, from) => reactApi.react(ackTarget!, reaction, from)}
+          openRequest={trayRequest}
+        />
+      )}
+      {/* What is open comes right after Reply and the reaction, each group set apart by space: the open questions, then
+          Plan; then an ended session's two, then the checklist's line. This is the tab order too. */}
+      {/* The thread's open questions (approval "inbox-thread-open-questions"): a list that takes the person to each
+          card, with Re-ask at its foot (owner, 2026-10-23: the open questions again, in one message per session). */}
+      {openQShown && (
+        <OpenQuestionsButton
+          questions={openQ.questions}
+          actions={openActions}
+          reask={
+            reaskShown
+              ? { label: reaskItemLabel(reaskOpen), tooltip: reaskTooltip(reaskList), busy: reasking, onReask: () => void sendReask() }
+              : null
+          }
+          decide={decide}
+          onPane={sidePane.into('waiting')}
+          triggerRef={reaskRef}
+          phone={phone}
+          measure={measureOpenQuestions}
+          onPick={(q) => jumpTo({ kind: 'question', messageId: q.messageId, key: q.key })}
+          onPickAction={(a) => jumpTo({ kind: 'action', messageId: a.messageId, key: a.key })}
+          onSetSkipped={setSkippedFromList}
+          rowForm={coordinatorChat ? (phone ? 'count' : 'short') : rowFit && footStatusShown ? footRowOpenQuestionsForm(rowFit.level, rowFit.max) : (phoneFit?.form ?? null)}
+          openRequest={openItemsRequest}
+          keyShortcuts={openItemsKeys}
+          keyHint={!coordinatorChat && <ShortcutHint scope={inboxThreadShortcuts} action="openItems" className="ib-kbd ib-btn-kbd" />}
+          // The foot's skip chip, moved into the list (approval "reply-bar-pairs"; "inbox-explicit-skip").
+          skip={waiting && unanswered.length > 0 ? { count: keepOpen ? unanswered.length : skipIds.size, keepOpen, onToggle: toggleKeepOpen } : null}
+        />
+      )}
+      {/* A plan waiting for Start (plan/PlanWaiting.tsx), then the agents' steps (approval "inbox-thread-steps", A1): beside the open questions, by their list's rules. */}
+      <PlanWaitingChip messages={thread.messages} closed={resolved && !cameBack} onJump={(messageId) => jumpTo({ kind: 'message', messageId })} />
+      {/* The session ended (the note above says so): what the person can do about it; one line on a phone too (thread/phoneFootFit.ts). */}
+      {endedActions}
+      {!footWork && !chatSend && stepLists.length > 0 && <StepsButton {...stepsProps} />}
+    </>
   );
   /** What the open box shows and does (components/reply/ReplyBox.tsx), read by its controller as the box is drawn. */
   const replyBoxView = (): ReplyComposerWiringView => ({
@@ -4492,7 +4547,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
               onDiscard: discardMine,
             },
       changedNotice: staleQuestions.length > 0 && <ChangedNotice questions={staleQuestions} thread={thread} onJump={jumpTo} />,
-      quote: sending ? null : quote, quotedMessage, onRemoveQuote: removeQuote, scrollRef: replyScrollRef, replyToNames, placeholder: coordinatorReply ? `Message ${coordinatorReply}` : 'Write a reply. Type / for a skill',
+      quote: sending ? null : quote, quotedMessage, onRemoveQuote: removeQuote, scrollRef: replyScrollRef, replyToNames, placeholder: coordinatorChat ? `Message ${coordinatorReply ?? heading}` : 'Write a reply. Type / for a skill',
       askerNoteId: showAskerNote ? noteId : null, tags: composerTags, onShowFiles: showReplyFiles, onCanvas: onOpenCanvas, draftAnswers: sending ? [] : draftAnswers, draftActions, replySkip, dropped: dropped.length,
       comments: takesAnnotations ? { props: commentsListProps, list: commentsList, onList: setCommentsList } : null,
       replySummaryShown, chips: replyChips, fold: replyFold, onFold: setReplyFold, fitKey: replyFitKey, routeChoiceOpen: !!routeChoiceOpen, routeChoice, sendAria,
@@ -5202,7 +5257,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
           <ReplyBox
             {...replyComposer.box.props}
             away={boxAway.away}
-            variant={coordinatorChat ? { kind: 'chat', action: boxAway.away ? null : chatAction } : undefined}
+            variant={coordinatorChat ? { kind: 'chat', action: chatAction, tools: footTools } : undefined}
             sendWord={planThread.sendWord}
           />
         )}
@@ -5252,61 +5307,12 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
               thing. The open questions count the unanswered ones and hold the skip for this Send; on a phone Edit draft
               carries the draft's count ("Draft 2") and no status is drawn. */}
           <div className="ib-acts ib-footrow" data-foot-row="" data-fit={rowLevel ? footRowTokens(rowLevel) : phoneFit?.tokens || undefined} ref={footRowRef}>
-            {chatAction}
             <div className="ib-footbtns" data-foot-buttons="">
-              <ClosedReplyButtons coordinatorChat={coordinatorChat} phone={phone} draft={waiting || draftKept}
+              <ClosedReplyButtons phone={phone} draft={waiting || draftKept}
                 draftCount={draftCount} draftWords={draftWords} footStatusIds={footStatusIds} openBox={openBox}
                 onHold={ackOffered && !boxAway.away ? () => setTrayRequest((n) => n + 1) : undefined}
                 busy={sending || passedSending || voice.others.busy} onSend={() => void pressSend()} sendRef={sendRef} />
-              {/* 👍 Looks good beside Reply: sent to the agent after the Undo window; hidden while a question waits.
-                  Before the checklist: the actions first, the status after. */}
-              {/* With its tray of reactions (approval "inbox-reaction-tray"): one click still marks it Looks good. */}
-              {ackOffered && !boxAway.away && !waiting && !planWaiting && !draftKept && (
-                <ReactionTray
-                  messageId={ackTarget!.id}
-                  agent={authors.nameOf(ackTarget!)}
-                  on={ackOn}
-                  current={ackTarget!.ack?.reaction ?? null}
-                  phone={phone}
-                  onAck={(next, reaction, was) => onAck!(ackTarget!.id, next, authors.nameOf(ackTarget!), reaction, was)}
-                  onSkill={(reaction, from) => reactApi.react(ackTarget!, reaction, from)}
-                  openRequest={trayRequest}
-                />
-              )}
-              {/* What is open comes right after Reply and the reaction, each group set apart by space: the open questions, then
-                  Plan; then an ended session's two, then the checklist's line. This is the tab order too. */}
-              {/* The thread's open questions (approval "inbox-thread-open-questions"): a list that takes the person to each
-                  card, with Re-ask at its foot (owner, 2026-10-23: the open questions again, in one message per session). */}
-              {openQShown && (
-                <OpenQuestionsButton
-                  questions={openQ.questions}
-                  actions={openActions}
-                  reask={
-                    reaskShown
-                      ? { label: reaskItemLabel(reaskOpen), tooltip: reaskTooltip(reaskList), busy: reasking, onReask: () => void sendReask() }
-                      : null
-                  }
-                  decide={decide}
-                  onPane={sidePane.into('waiting')}
-                  triggerRef={reaskRef}
-                  phone={phone}
-                  measure={measureOpenQuestions}
-                  onPick={(q) => jumpTo({ kind: 'question', messageId: q.messageId, key: q.key })}
-                  onPickAction={(a) => jumpTo({ kind: 'action', messageId: a.messageId, key: a.key })}
-                  onSetSkipped={setSkippedFromList}
-                  rowForm={rowFit && footStatusShown ? footRowOpenQuestionsForm(rowFit.level, rowFit.max) : (phoneFit?.form ?? null)}
-                  openRequest={openItemsRequest}
-                  keyShortcuts={openItemsKeys}
-                  keyHint={<ShortcutHint scope={inboxThreadShortcuts} action="openItems" className="ib-kbd ib-btn-kbd" />}
-                  // The foot's skip chip, moved into the list (approval "reply-bar-pairs"; "inbox-explicit-skip").
-                  skip={waiting && unanswered.length > 0 ? { count: keepOpen ? unanswered.length : skipIds.size, keepOpen, onToggle: toggleKeepOpen } : null}
-                />
-              )}
-              {/* A plan waiting for Start (plan/PlanWaiting.tsx), then the agents' steps (approval "inbox-thread-steps", A1): beside the open questions, by their list's rules. */}
-              <PlanWaitingChip messages={thread.messages} closed={resolved && !cameBack} onJump={(messageId) => jumpTo({ kind: 'message', messageId })} />
-              {/* The session ended (the note above says so): what the person can do about it; one line on a phone too (thread/phoneFootFit.ts). */}
-              {endedActions}
-              {!footWork && !chatSend && stepLists.length > 0 && <StepsButton {...stepsProps} />}
+              {footTools}
               {/* The in-thread New message button is off (approval "inbox-acknowledge", 2026-10-15): Reply and compose cover it.
                   Its route, door row and code stay; turn SHOW_NEW_MESSAGE_BUTTON on to bring it back. */}
               {SHOW_NEW_MESSAGE_BUTTON && !archived && <NewMessageButton live={live} mode={newMessage} onClick={() => void pressNewMessage()} />}

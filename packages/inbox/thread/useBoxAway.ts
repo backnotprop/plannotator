@@ -11,6 +11,7 @@ const SAME_PRESS_MS = 400;
 const SAME_PRESS_NEAR = 12;
 
 interface BoxAwayInput {
+  persistent: boolean;
   threadId: string;
   /** The box is open (the thread's state, drawn or not). */
   open: boolean;
@@ -30,9 +31,9 @@ const nothingFocused = () => {
   return !active || active === document.body || !active.isConnected;
 };
 
-export function useBoxAway({ threadId, open, mine, earlier, textRef, sectionRef, restoringRef, focusTaken }: BoxAwayInput) {
+export function useBoxAway({ persistent, threadId, open, mine, earlier, textRef, sectionRef, restoringRef, focusTaken }: BoxAwayInput) {
   const [back, setBack] = useState(false);
-  const out = mine || earlier;
+  const out = !persistent && (mine || earlier);
   useEffect(() => {
     if (!out) setBack(false);
   }, [out, threadId]);
@@ -47,7 +48,7 @@ export function useBoxAway({ threadId, open, mine, earlier, textRef, sectionRef,
   useEffect(() => {
     const before = seen.current;
     seen.current = { open, away, mine, thread: threadId };
-    if (restoringRef.current) {
+    if (persistent || restoringRef.current) {
       restoringRef.current = false;
       return;
     }
@@ -76,7 +77,7 @@ export function useBoxAway({ threadId, open, mine, earlier, textRef, sectionRef,
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the box opens, closes, goes or comes back, never on a thread change alone
-  }, [open, away]);
+  }, [open, away, persistent]);
   return {
     away,
     shown,
