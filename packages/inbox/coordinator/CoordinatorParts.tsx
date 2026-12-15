@@ -5,7 +5,7 @@
  *
  * - `CoordinatorNotice`: restart notices, passed-up items and related workers attached to chat messages.
  * - `CoordinatorPassedUp`: the passed-up items in the chat's "Only the questions".
- * - `CoordinatorHead`: persistent identity, Recap and the narrow layout's Threads button.
+ * - `CoordinatorHead`: persistent identity, Recap and the narrow layout's Threads button, both icons there.
  * - `CoordinatorSide`: worker tabs and the list, or the coordinator setup page.
  * - `CoordinatorNavEntries`: the sidebar's entries, one per coordinator chat.
  */
@@ -81,16 +81,26 @@ export function CoordinatorHead({ coordinator, thread, phone, sidebar, compact, 
   return (
     <>
       {sidebar && <SidebarTrigger className="ib-co-navtoggle" />}
-      <CoordinatorTitle coordinator={coordinator} thread={thread} onRecap={phone ? () => recap?.setOpen(true) : undefined} />
-      {!phone && (
+      <CoordinatorTitle coordinator={coordinator} thread={thread} />
+      {/* A phone or a narrow window: one row of icon buttons, the size of the bar's others (the person, 2026-12-14). */}
+      {phone || compact ? (
+        <Tip content="Recap">
+          <button type="button" className="ib-iconbtn ib-co-recap" aria-label="Recap" aria-haspopup="dialog" onClick={() => recap?.setOpen(true)}>
+            <Icon name="clock" size={17} />
+          </button>
+        </Tip>
+      ) : (
         <button type="button" className="ib-co-btn ib-co-recap" aria-label="Recap" aria-haspopup="dialog" title="Recap" onClick={() => recap?.setOpen(true)}>
           <Icon name="clock" size={15} /><span>Recap</span>
         </button>
       )}
       {compact && (
-        <button type="button" className="ib-co-btn ib-co-show" onClick={showList} data-co-phone-toggle="">
-          Threads{pending > 0 && <span className="ib-co-needed">{pending}<span className="ib-sr"> need you</span></span>}
-        </button>
+        <Tip content="Threads">
+          <button type="button" className="ib-iconbtn ib-artbtn ib-co-show" aria-label={pending > 0 ? `Threads, ${pending} need${pending === 1 ? 's' : ''} you` : 'Threads'} onClick={showList} data-co-phone-toggle="">
+            <Icon name="contents" size={17} />
+            {pending > 0 && <span className="ib-artbtn-n ib-co-needed" aria-hidden="true">{pending}</span>}
+          </button>
+        </Tip>
       )}
     </>
   );
