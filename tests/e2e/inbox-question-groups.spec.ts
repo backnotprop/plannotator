@@ -235,6 +235,27 @@ test('flat labels beside their text on desktop and phone; no "Based on" without 
   expect(world.errors).toEqual([]);
 });
 
+test('Stakes alone leaves no empty space for a longer label on desktop or phone', async () => {
+  const card = await open('Local setup', PLAIN.replace('use?\n', 'use?\nStakes: every developer’s local setup\n'));
+  const row = card.locator('[data-question-row="stakes"]');
+  try {
+    for (const width of [1440, 414]) {
+      await world.page.setViewportSize({ width, height: 900 });
+      await expect(row).toBeVisible();
+      // Measure the end of the word. The badge itself stretches to fill the label column.
+      const gap = await row.evaluate((el) => {
+        const label = el.querySelector('[data-question-badge]')!.lastElementChild!;
+        const words = el.querySelector('[data-question-part]')!.getClientRects()[0]!;
+        return (words.left - label.getBoundingClientRect().right) / parseFloat(getComputedStyle(label).fontSize);
+      });
+      expect(gap).toBeGreaterThan(0);
+      expect(gap).toBeLessThan(1);
+    }
+  } finally {
+    await world.page.setViewportSize({ width: 1440, height: 900 });
+  }
+});
+
 test('a plain question draws none of the new parts', async () => {
   const card = await open('Dev server port', PLAIN);
   await expect(card.locator('[data-question-part="context"]')).toHaveText('The old one clashes with the proxy.');
