@@ -284,12 +284,21 @@ describe("Settings → Prompts", () => {
 
   test("no length refuses rules: past the room they follow, and past the reminder's own cap, they are saved", async () => {
     const { server, onDisk } = await world({ displayName: "Ann" });
-    const room = (await read(server)).rules!.room.shared;
-    const over = await post(server, { serverSession: server.serverSession, prompts: { inbox: { rules: "r".repeat(room + 1) } } });
+    const over = await post(server, { serverSession: server.serverSession, prompts: { inbox: { rules: "r".repeat(10_000) } } });
     expect(over.status).toBe(200);
     const long = await post(server, { serverSession: server.serverSession, prompts: { inbox: { runtimes: { pi: { rules: "p".repeat(20_000) } } } } });
     expect(long.status).toBe(200);
-    expect(onDisk().prompts.inbox).toEqual({ rules: "r".repeat(room + 1), runtimes: { pi: { rules: "p".repeat(20_000) } } });
+    expect(onDisk().prompts.inbox).toEqual({ rules: "r".repeat(10_000), runtimes: { pi: { rules: "p".repeat(20_000) } } });
+  });
+
+  test("rules.saved_by lists who saved the rules still there; a Settings edit that takes one out drops its record", async () => {
+    const ada = { text: "Ship on Fridays.", session: "ses-ada", host: "codex", at: "2026-12-14T09:00:00.000Z" };
+    const gone = { text: "Merge when green.", session: "ses-bob", host: "claude-code", at: "2026-12-14T08:00:00.000Z" };
+    const { server, onDisk } = await world({ prompts: { inbox: { rules: "Be brief.\nShip on Fridays." } }, inboxRulesSavedBy: [ada, gone] });
+    expect((await read(server)).rules!.saved_by).toEqual([ada]);
+    await post(server, { serverSession: server.serverSession, prompts: { inbox: { remove_rule: "Ship on Fridays." } } });
+    expect((await read(server)).rules!.saved_by).toEqual([]);
+    expect(onDisk().inboxRulesSavedBy).toEqual([]);
   });
 
   test("remove_rule takes one rule out of every list that holds it, as the lists are when it lands", async () => {

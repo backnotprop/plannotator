@@ -91,7 +91,7 @@ import { useHeldRead } from './app/useHeldRead';
 import { ListFilterEmpty, RecentViewEmpty, clearedFrom } from './components/ListFilter';
 import { addOwnThreads, drawnSection, foldedBand, listGroups, putReadRowBack, putRowBack, refreshHeldRows, replaceHeldRow, goneRows, hasRows, settleOwn, settlesOnBack, settleThread, showBroughtIn, snoozeChangedRows, shownAfter, waitingCount, type OpenThread, priorityChangedRows } from './held';
 import { deliveriesReadList } from './rowDelivery';
-import { inboxAgentsWatched, setInboxAgents, inboxAgentsNow } from './agentsList';
+import { inboxAgentsWatched, setInboxAgentsRead, inboxAgentsNow } from './agentsList';
 import {
   captureSettle,
   closedFocusRow,
@@ -939,7 +939,7 @@ function Inbox() {
       if (taken === 'older') return held;
       listCursor.current = { session: next.serverSession, cursor: next.cursor };
       // Each machine's agents (agentsList.ts): their own store, so a read that moved only them never draws the list.
-      setInboxAgents(next.agents);
+      setInboxAgentsRead(next);
       // Nothing new (listSame.ts): the list held stays, and nothing is drawn again. A row's own state shows in place
       // as before (an own write's row put back by the read, the open thread's row).
       if (taken === 'same' && held) {

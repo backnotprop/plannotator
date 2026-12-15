@@ -20,7 +20,10 @@ import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { createInboxCoordinators } from "./inbox-coordinators";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createListReader, type ListReadAnswer } from "../inbox/listRead";
+import { inboxAgentsApart, inboxAgentsTogether } from "@plannotator/core/inbox-list-delta";
+import type { InboxAgent, InboxAgentsGroup } from "@plannotator/core/inbox-types";
 import { startInboxServer, type InboxServer } from "./inbox";
+import { createInboxListVersions } from "./inbox-list-delta";
 
 type Json = Record<string, any>;
 type Model = Json & { sections: Json[]; snoozed?: Json[]; pins?: Json[]; list_version?: string };
@@ -61,15 +64,15 @@ async function getJson(server: InboxServer, path: string): Promise<Model> {
 function windowReader(server: () => InboxServer) {
   const answers: ("delta" | "whole")[] = [];
   const reader = createListReader<Model>(async (since) => {
-    // `same=1` as the window asks: the fields left out come from the list the reader holds.
-    const answer = (await getJson(server(), `${WINDOW_LIST}&same=1&since=${encodeURIComponent(since)}`)) as ListReadAnswer<Model>;
+    // `same=1` and `apart=1` as the window asks: what is left out comes from the list the reader holds.
+    const answer = (await getJson(server(), `${WINDOW_LIST}&same=1&apart=1&since=${encodeURIComponent(since)}`)) as ListReadAnswer<Model>;
     answers.push("delta" in answer && answer.delta ? "delta" : "whole");
     return answer;
   });
   return { reader, answers };
 }
 
-const withoutVersion = ({ list_version: _version, ...model }: Model) => model;
+const withoutVersion = ({ list_version: _version, agents_more: _more, boats: _boats, places: _places, ...model }: Model) => ({ ...model, agents: inboxAgentsTogether({ agents: model.agents, agents_more: _more, boats: _boats, places: _places }) });
 
 /** The reader's list equals a full read of the same store, field for field. */
 async function expectSameAsFull(server: InboxServer, merged: Model, step: string) {
@@ -398,4 +401,51 @@ describe("a linked machine's rows in the window's list", () => {
       peer.stop(true);
     }
   }, 60_000);
+});
+
+test("1,000 agents past the first 40: a read carries the ones that changed, and the groups are put together as they are", async () => {
+  const one = (i: number, state: InboxAgent["state"] = "idle", machine = `bx_${i}`) =>
+    ({ id: `lch_${i}`, session: `ses_${i}`, host: "codex", project: { id: "prj_1", name: "ledger" }, state, waiting: 0, live: true, started_at: null, last_seen_at: null, ...(i % 2 === 0 ? { boat: { machine } } : { runs_in: { in: "conductor" } }) }) as InboxAgent;
+  let mine = Array.from({ length: 1000 }, (_, i) => one(i));
+  const theirs = [one(0, "working", "bx_far")];
+  const groups = (): InboxAgentsGroup[] => [
+    {
+      machine: "ibx_a", agents: [one(5000)], total: mine.length + 1, ended_today: 0,
+      ...(mine.length ? {
+        past_cap: mine,
+        boats: mine.filter((a) => a.boat).map((a) => a.session),
+        places: { "conductor-app": mine.filter((a) => a.runs_in).map((a) => a.session).sort() },
+      } : {}),
+    },
+    { machine: "ibx_b", agents: [], total: 1, ended_today: 0, past_cap: theirs },
+  ];
+  const versions = createInboxListVersions();
+  let bytes = 0;
+  let fields: string[] = [];
+  const reader = createListReader<Model>(async (since) => {
+    const text = JSON.stringify(versions.answer("window", { sections: [], ...inboxAgentsApart(groups()) }, since || null, { same: true, maps: ["agents_more"] }));
+    bytes = text.length;
+    fields = Object.keys(JSON.parse(text));
+    return JSON.parse(text);
+  });
+  const read = async () => {
+    const list = (all: InboxAgentsGroup[]) => all.map((g) => ({ ...g, boats: undefined, past_cap: [...(g.past_cap ?? [])].sort((a, b) => a.id.localeCompare(b.id)) }));
+    const model = await reader.read();
+    expect(list(inboxAgentsTogether(model as any)!)).toEqual(list(groups()));
+    expect(model.boats).toEqual(mine.filter((a) => a.boat).map((a) => a.session).sort());
+    return bytes;
+  };
+  expect(await read()).toBeGreaterThan(100_000);
+  expect(await read()).toBeLessThan(1_000);
+  mine = mine.map((a, i) => (i === 7 ? one(7, "working") : a));
+  expect(await read()).toBeLessThan(1_500);
+  expect(fields).not.toContain("boats");
+  expect(fields).not.toContain("places");
+  const left = mine[7]!;
+  mine = mine.filter((a) => a !== left);
+  await read();
+  mine = [...mine, left];
+  await read();
+  mine = [];
+  await read();
 });

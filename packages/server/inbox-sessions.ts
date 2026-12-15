@@ -558,6 +558,11 @@ export function createInboxLiveSessions(options: {
    * between kept "Waiting for your permission" with no event to read it again.
    */
   let agentChanges = 0;
+  // A session entering or leaving Conductor changes its icon, even when it stays idle.
+  const setPlace = (entry: SeenSession, place: InboxSessionPlace | null) => {
+    if ((entry.place?.kind === "conductor") !== (place?.kind === "conductor")) agentChanges += 1;
+    entry.place = place;
+  };
   const setDeliveryFlags = (entry: SeenSession, busy: boolean | null, sendNow: boolean) => {
     if (entry.busy !== busy) agentChanges += 1;
     if (entry.busy !== busy || entry.sendNow !== sendNow) deliveryChanges += 1;
@@ -739,7 +744,7 @@ export function createInboxLiveSessions(options: {
     setInboxOff(entry, body[INBOX_OFF_POLL_FIELD] === true);
     entry.tags = body[INBOX_TAGS_POLL_FIELD] === true;
     // Sent on every poll, so the latest stands: a poll without it (an older connection, or no longer in Rex) says none.
-    entry.place = parseInboxPlace(body[INBOX_PLACE_POLL_FIELD]);
+    setPlace(entry, parseInboxPlace(body[INBOX_PLACE_POLL_FIELD]));
     // Sent on every poll while a prompt is up in its terminal, so the latest stands: a poll without it says none.
     setBlocked(entry, body, at);
     // Sent on every poll, so the latest stands: a poll without it withdraws the claim (and without `handed_over`, the
@@ -932,7 +937,7 @@ export function createInboxLiveSessions(options: {
       entry.worktree = resolved.worktree;
     }
     if (typeof projectPath === "string" && projectPath) entry.cwd = projectPath;
-    if (said.place !== undefined) entry.place = said.place;
+    if (said.place !== undefined) setPlace(entry, said.place);
     if (options.sessionOff) setInboxOff(entry, options.sessionOff(session));
     sessions.set(session, entry);
   };

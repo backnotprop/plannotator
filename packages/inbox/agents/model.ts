@@ -6,7 +6,7 @@
 import type { GridAgentCloud } from '../../shared/inbox/grid';
 import { isInboxCloudHost, isInboxCloudSession } from '@plannotator/core/inbox-cloud';
 import { launchInnerWords } from '@plannotator/core/inbox-launch-choice';
-import { inboxHostName, type InboxAgent, type InboxAgentsGroup, type InboxListRow, type InboxListSection, type InboxParticipant } from '@plannotator/core/inbox-types';
+import { inboxAgentCloudProvider, inboxHostName, type InboxAgent, type InboxAgentsGroup, type InboxListRow, type InboxListSection, type InboxParticipant } from '@plannotator/core/inbox-types';
 import { whenTime } from '../format';
 import { INBOX_OFF_LABEL } from '@plannotator/core/inbox-delivery-line';
 import type { MachineView } from '../api';
@@ -381,8 +381,6 @@ export function threadSessions(
  * Where an agent runs when on no computer of the person's: the service it moved to (until a move lands it is still
  * here, and on its way back still there), or `cloud` for a cloud agent (`isCloudAgent`). Null: on its computer.
  */
-export function agentCloudOf(agent: Pick<InboxAgent, 'host' | 'session' | 'moved'>): GridAgentCloud | null {
-  const { moved } = agent;
-  if (moved?.state === 'there' || moved?.state === 'back') return moved.to;
-  return isCloudAgent(agent) ? 'cloud' : null;
+export function agentCloudOf(agent: Pick<InboxAgent, 'host' | 'session' | 'moved' | 'boat'>): GridAgentCloud | null {
+  return inboxAgentCloudProvider(agent) ?? (isCloudAgent(agent) ? 'cloud' : null);
 }

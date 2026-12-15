@@ -1,10 +1,8 @@
 import { INBOX_NOTE_AGENT_IDS, INBOX_PROMPT_HOSTS, type InboxNoteAgentId, type InboxPromptHost, type InboxPromptsSettings, type InboxRulesUnsent } from "@plannotator/core/inbox-types";
 import type { InboxNoteRulesState } from "./inbox-agent-notes";
 import type { PlannotatorConfig } from "@plannotator/shared/config";
-import { inboxReminderCustomText, inboxReminderFor, inboxRulesRoom } from "@plannotator/shared/inbox/connection";
-import { INBOX_MCP_RULES_ROOMS, INBOX_MCP_TIERS, inboxMcpSent, resolveInboxMcpReminder } from "./inbox-mcp-instructions";
-
-const LONGEST_TOOL_NAME = "mcp__plannotator__plannotator_inbox";
+import { INBOX_MCP_TIERS, inboxMcpSent, resolveInboxMcpReminder } from "./inbox-mcp-instructions";
+import { rulesOfConfig, savedByKept, savedByOf } from "./inbox-rules-shared";
 
 type Wakes = Record<InboxPromptHost, boolean>;
 
@@ -14,10 +12,6 @@ function record(value: unknown): Record<string, unknown> | undefined {
 
 function text(value: unknown): string | null {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
-}
-
-function reminderOf(config: PlannotatorConfig, host: InboxPromptHost, wakes: Wakes): string {
-  return inboxReminderFor(inboxReminderCustomText(config, host), LONGEST_TOOL_NAME, { wakes: wakes[host] });
 }
 
 function slots(config: PlannotatorConfig): { shared: string | null; runtimes: Record<InboxPromptHost, string | null> } {
@@ -41,19 +35,11 @@ export interface InboxRulesDelivery {
 
 export function inboxRulesModel(config: PlannotatorConfig, wakes: Wakes, delivery?: InboxRulesDelivery): NonNullable<InboxPromptsSettings["rules"]> {
   const { shared, runtimes } = slots(config);
-  const room = Object.fromEntries(INBOX_PROMPT_HOSTS.map((host) => [host, inboxRulesRoom(reminderOf(config, host, wakes))])) as Record<InboxPromptHost, number>;
-  const reached = INBOX_PROMPT_HOSTS.filter((host) => runtimes[host] === null);
-  const sharedRoom = Math.min(...(reached.length > 0 ? reached : INBOX_PROMPT_HOSTS).map((host) => room[host]));
   // Agents over MCP: the shared text only, in the server instructions' smaller room (inbox-mcp-instructions.ts).
   const mcpText = resolveInboxMcpReminder(config);
-  const sent = INBOX_MCP_TIERS.map((tier) => [tier, inboxMcpSent(mcpText, tier)] as const);
-  const mcp = {
-    room: INBOX_MCP_RULES_ROOMS.claude_code,
-    rooms: { ...INBOX_MCP_RULES_ROOMS },
-    dropped: mcpText?.rules != null ? sent.filter(([, fit]) => !fit.rules).map(([tier]) => tier) : [],
-    reminder_dropped: mcpText?.custom != null ? sent.filter(([, fit]) => !fit.reminder).map(([tier]) => tier) : [],
-  };
-  if (!delivery) return { shared, runtimes, room: { shared: sharedRoom, runtimes: room }, mcp };
+  const mcp = { reminder_dropped: mcpText?.custom != null ? INBOX_MCP_TIERS.filter((tier) => !inboxMcpSent(mcpText, tier).reminder) : [] };
+  const saved_by = savedByKept(savedByOf(config.inboxRulesSavedBy), rulesOfConfig(config));
+  if (!delivery) return { shared, runtimes, saved_by, mcp };
   // The note agents other than Claude Code, Pi and OpenCode (Codex, Gemini CLI, Qwen Code): connected through MCP, they
   // read the shared rules in the server instructions, or on their first tool result when they do not fit there
   // (inbox-rules-told.ts).
@@ -68,5 +54,5 @@ export function inboxRulesModel(config: PlannotatorConfig, wakes: Wakes, deliver
     if (!host && mcpCarries && delivery.mcp?.[agent]) continue;
     unsent.push({ agent, slot: host && runtimes[host] !== null ? host : "shared", why: state.why, fix: state.fix });
   }
-  return { shared, runtimes, room: { shared: sharedRoom, runtimes: room }, mcp, unsent };
+  return { shared, runtimes, saved_by, mcp, unsent };
 }

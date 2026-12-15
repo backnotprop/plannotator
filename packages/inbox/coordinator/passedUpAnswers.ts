@@ -19,7 +19,7 @@ import { rememberMachine } from '../inboxUrl';
 import { usePageLeave } from '../pageLeave';
 import { useWindowOutbox } from '../windowOutbox';
 import { readCoordinators } from './coordinatorStore';
-import { PASSED_UP_READ_MS, type PassedUpItem } from './passedUpItems';
+import { PASSED_UP_READ_MS, unanswered, type PassedUpItem } from './passedUpItems';
 
 /** A pick waiting for the Send. */
 export interface PassedUpPick {
@@ -51,12 +51,19 @@ export interface PassedUpAnswers {
   lineOf: (id: string) => string | null;
   /** Its Send waits for the linked computer it lives on: nothing more to answer until that is settled. */
   sentAway: (id: string) => boolean;
+  /** Whether it still counts as waiting, this window's own press first: one made here leaves the count at once, its linked computer away or not. */
+  waits: (item: PassedUpItem) => boolean;
   /** Sends every pick, each to the agent that asked, or the one on the card `only` is. */
   send: (only?: InboxQuestion) => Promise<PassedUpSent>;
 }
 
 const Context = createContext<PassedUpAnswers | null>(null);
 export const PassedUpAnswersProvider = Context.Provider;
+/** How many wait on the person, as this window has them; outside the chat, as the record says. */
+export function usePassedUpCount(items: readonly PassedUpItem[]): number {
+  const here = useContext(Context);
+  return items.filter(here ? here.waits : unanswered).length;
+}
 export function usePassedUpAnswersHere(): PassedUpAnswers {
   const here = useContext(Context);
   if (!here) throw new Error('A passed-up card is drawn in its coordinator’s chat.');
@@ -277,6 +284,15 @@ export function usePassedUpAnswers(items: readonly PassedUpItem[]): PassedUpAnsw
         return (send && (send.lost || isSentAway(id)) ? heldSendLine([send.outboxKey], outbox)?.text : null) ?? notes.get(id) ?? null;
       },
       sentAway: isSentAway,
+      waits: (item) => {
+        if (item.now && item.now.state !== 'waiting') return false;
+        if (isSentAway(item.id)) return false;
+        const empty = (answer: QuestionAnswer | null) => !answer || isQuestionAnswerEmpty(answer);
+        if (pending.has(item.id)) return empty(pending.get(item.id)!);
+        const mine = saved.get(item.id);
+        if (mine && mine.revision > (item.now?.revision ?? 0)) return !mine.closed && empty(mine.answer);
+        return !item.now || unanswered(item);
+      },
       send: (only) => act.current.send(only),
     }),
     [items, pending, saved, sending, heldSends, notes, outbox], // eslint-disable-line react-hooks/exhaustive-deps
