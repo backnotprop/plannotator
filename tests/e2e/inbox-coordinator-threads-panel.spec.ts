@@ -230,7 +230,12 @@ async function dropDownShowsOnlyWhatIsOpen(page: Page): Promise<void> {
 async function asksReadAsRows(page: Page): Promise<void> {
   const asks = page.locator('[data-co-ask]');
   await expect(asks).toHaveCount(ASKS.length);
-  const rowHeight = Math.round((await row(page, desktop).boundingBox())!.height);
+  // A one-line worker row's height (Done's rows have no second line).
+  const fold = doneFold(page);
+  const wasOpen = (await fold.getAttribute('aria-expanded')) === 'true';
+  if (!wasOpen) await fold.click();
+  const rowHeight = Math.round((await row(page, done[0]!).boundingBox())!.height);
+  if (!wasOpen) await fold.click();
   for (const [key, name] of ASKS) {
     const ask = page.locator(`[data-co-ask="${key}"]`);
     await expect(ask).toHaveAttribute('title', name);
