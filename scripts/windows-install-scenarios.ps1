@@ -434,6 +434,33 @@ try {
         Assert-Exists ".config\opencode\commands\plannotator-annotate.md"
         Assert-OnlyUnder @(".claude\", ".agents\", ".config\opencode\")
     }
+
+    # 8. install.ps1 over a copy install.cmd put in .local\bin: the old copy goes
+    # only once the new binary is in place, so a failed download leaves it working.
+    if ($Installer -eq "install.ps1") {
+        $oldCopy = ".local\bin\plannotator.exe"
+        Invoke-Scenario "8 a failed download keeps the copy in .local\bin" {
+            $script:sb = New-Sandbox "old-copy-kept"
+            Set-HomeFile $script:sb $oldCopy "old binary"
+            $realVersion = $script:Version
+            try {
+                $script:Version = "v0.0.1-no-such-release"
+                Start-Run
+            } finally {
+                $script:Version = $realVersion
+            }
+            if ($script:run.Code -eq 0) { throw "the installer exited 0 for a release that does not exist" }
+            Assert-Text $oldCopy "old binary"
+        }
+        Invoke-Scenario "8 an install that works removes the copy in .local\bin" {
+            $script:sb = New-Sandbox "old-copy-gone"
+            Set-HomeFile $script:sb $oldCopy "old binary"
+            Start-Run
+            Assert-Exit0
+            Assert-Binary
+            Assert-Missing $oldCopy
+        }
+    }
 } finally {
     [Environment]::SetEnvironmentVariable("Path", $savedUserPath, "User")
 }
