@@ -7,6 +7,8 @@
  * - `GET /api/inbox/coordinators`: every coordinator, ended ones too (`InboxCoordinatorsWire`); `name` is the person's,
  *   else the chat's thread name. The window's own read (`Sec-Fetch-Site: same-origin`); `?machines=1` adds each linked
  *   computer's live ones, each with `machine` (inbox-coordinators-far.ts). Through a machine's door: the live ones.
+ * - `GET /api/inbox/coordinators/:id/asks?keys=<key>,…` (1 to 50): those asks' details (`InboxCoordinatorAskDetailsWire`), which
+ *   the list only marks (`details_at`). Guarded as the list is; a linked computer's are read there by this Inbox.
  * - `POST /api/inbox/coordinators` `{ thread_id, name?, serverSession }`: make one. The thread must be on this computer,
  *   started by the person with an agent the Inbox launched; one coordinator per thread (packages/shared/inbox/coordinator.ts).
  *   Once made, `onMade` tells the chat's agent (inbox-coordinator-made.ts).
@@ -27,10 +29,11 @@
  * A write is the window's press (`isWindowRequest`, or through the door a machine's write with its window's mark): an
  * agent's call is refused `403 window_only`.
  */
-import type { InboxCoordinator, InboxCoordinatorsWire, InboxCoordinatorSwitching } from "@plannotator/shared/inbox/coordinator-types";
+import type { InboxCoordinator, InboxCoordinatorAskDetails, InboxCoordinatorAskDetailsWire, InboxCoordinatorsWire, InboxCoordinatorSwitching } from "@plannotator/shared/inbox/coordinator-types";
 import type { CoordinatorNotRunning } from "@plannotator/shared/inbox/coordinator-wake";
 import { chatRefusal, isLiveEntry, makeRefusal, type CoordinatorChatRoot } from "@plannotator/shared/inbox/coordinator";
 import { COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, coordinatorOpens, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
+import { ASK_DETAILS_READ_CHARS, ASK_DETAILS_READ_KEYS, askDetailsKeysOf } from "@plannotator/shared/inbox/coordinator-asks";
 import { clearedText } from "@plannotator/shared/inbox/coordinator-cleared";
 import { isCoordinatorTot } from "@plannotator/shared/inbox/coordinator-tot";
 import { InboxError } from "@plannotator/shared/inbox/schema";
@@ -72,6 +75,8 @@ export interface InboxCoordinatorRoutesOptions {
   machineDoor?: (req: Request) => { window: boolean } | null;
   /** Each linked computer's live coordinators, for the window's `machines=1` read (inbox-coordinators-far.ts). */
   far?: () => Promise<InboxCoordinator[][]>;
+  /** A linked computer's coordinator's asks' details, read there. Absent: none. */
+  farAskDetails?: (id: string, keys: readonly string[]) => Promise<Record<string, InboxCoordinatorAskDetails>>;
   /** Whether this computer holds a thread: a far coordinator whose chat is one is passed over. */
   holds?: (threadId: string) => boolean;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
@@ -105,11 +110,18 @@ const STATUS: Record<string, number> = {
   agent_at_work: 409,
   session_not_live: 409,
   launch_off: 409,
+  machine_offline: 503,
 };
 
 const ACTIONS = ["end", "instructions", "settings", "tot", "clear", "restart", "switch"] as const;
 // Written out (not built from ACTIONS), so the route table and the phone's contract read each route from it.
 const ONE_RE = /^\/api\/inbox\/coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/(end|instructions|settings|tot|clear|restart|switch)$/;
+const ASKS_RE = /^\/api\/inbox\/coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/asks$/;
+
+/** As much of each ask's details as a window draws. */
+const drawn = (details: Record<string, InboxCoordinatorAskDetails>) =>
+  Object.fromEntries(Object.entries(details).map(([key, d]) => [key, d.text.length > ASK_DETAILS_READ_CHARS ? { ...d, text: `${d.text.slice(0, ASK_DETAILS_READ_CHARS).trimEnd()}…` } : d]));
+
 function threadIdOf(value: unknown): string {
   if (typeof value !== "string" || !/^[A-Za-z0-9_]{1,80}$/.test(value)) throw new InboxError("validation_error", "thread_id: a thread on this computer.", { field: "thread_id" });
   return value;
@@ -174,7 +186,8 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
 
   const answer = async (req: Request, path: string): Promise<Response | null> => {
     const one = ONE_RE.exec(path);
-    if (path !== INBOX_COORDINATORS_ROUTE && !one) return null;
+    const asks = ASKS_RE.exec(path);
+    if (path !== INBOX_COORDINATORS_ROUTE && !one && !asks) return null;
     if (!options.on()) return notFound();
     const machine = options.fromDeviceDoor(req) ? (options.machineDoor?.(req) ?? null) : undefined;
     if (machine === null || (machine && !one && req.method !== "GET")) return notFound();
@@ -185,6 +198,17 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
       const far = options.far && new URL(req.url).searchParams.get("machines") === "1" ? await options.far() : [];
       const wire: InboxCoordinatorsWire = { serverSession: options.serverSession, coordinators: mergeCoordinators(own, far, options.holds ?? (() => false)) };
       return json(wire);
+    }
+    if (asks) {
+      if (req.method !== "GET") return machine ? notFound() : json({ error: "Use GET." }, 405);
+      if (!machine && req.headers.get("sec-fetch-site") !== "same-origin") return windowOnly();
+      const keys = askDetailsKeysOf(new URL(req.url).searchParams.get("keys"));
+      if (!keys) throw new InboxError("validation_error", `keys: 1 to ${ASK_DETAILS_READ_KEYS} asks' keys.`, { field: "keys" });
+      const id = asks[1]!;
+      const own = options.coordinators.get(id);
+      if (!own && machine) throw new InboxError("coordinator_not_found", "No such coordinator.");
+      const details = own ? drawn(options.coordinators.askDetails(id, keys)) : ((await options.farAskDetails?.(id, keys)) ?? {});
+      return json({ serverSession: options.serverSession, details } satisfies InboxCoordinatorAskDetailsWire);
     }
     if (req.method !== "POST") return json({ error: one ? "Use POST." : "Use GET or POST." }, 405);
     const body = await options.readBody(req);

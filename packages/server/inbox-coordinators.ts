@@ -1,7 +1,8 @@
 /**
  * The `coordinator` experimental switch's record (docs/agent-guides/inbox-coordinator.md), this computer only:
  *
- *   inbox/coordinators.json   { v: 1, coordinators: InboxCoordinator[] }
+ *   inbox/coordinators.json             { v: 1, coordinators: InboxCoordinator[] }
+ *   inbox/coordinator-ask-details.json  { v: 1, details: { <coordinator id>: { <ask key>: { text, at } } } }
  *
  * Not a store record kind: nothing of it streams to a linked computer. Read once, lazily; nothing is written until a
  * coordinator is made, so a switch that stays off leaves no file. Written whole to a temp file, then renamed, 0600. A
@@ -10,6 +11,9 @@
  * a refusal throws an `InboxError` with the rule's code. Every text is cleaned and capped as
  * packages/shared/inbox/coordinator-fields.ts says, on write and again on read; fields this build does not know are
  * kept as they are on every write.
+ *
+ * The asks' details are a file of their own: they may be long, the record is copied on every read and written on every
+ * look of the watch, and neither should carry them. An ask says only when its details last changed (`details_at`).
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -22,6 +26,7 @@ import type {
   CoordinatorWoke,
   InboxCoordinator,
   InboxCoordinatorAsk,
+  InboxCoordinatorAskDetails,
   InboxCoordinatorActivity,
   InboxCoordinatorOpened,
   InboxCoordinatorOpenedWhat,
@@ -32,7 +37,7 @@ import type {
 } from "@plannotator/shared/inbox/coordinator-types";
 import { addRefusal, isLiveEntry, makeRefusal, type CoordinatorRefusal } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, COORDINATOR_ACTIVITY_KINDS, COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, passOf, settingsOf } from "@plannotator/shared/inbox/coordinator-fields";
-import { coordinatorAsksOf } from "@plannotator/shared/inbox/coordinator-asks";
+import { askDetailsText, coordinatorAsksOf } from "@plannotator/shared/inbox/coordinator-asks";
 import { isCoordinatorTot, type CoordinatorTot } from "@plannotator/shared/inbox/coordinator-tot";
 import { boundedCleared, clearedOf, clearedStillIn, withCleared } from "@plannotator/shared/inbox/coordinator-cleared";
 import { coordinatorToldStarted } from "@plannotator/shared/inbox/coordinator-watch";
@@ -40,6 +45,7 @@ import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 
 export const INBOX_COORDINATORS_FILE = "coordinators.json";
+export const INBOX_ASK_DETAILS_FILE = "coordinator-ask-details.json";
 
 export interface InboxCoordinatorStore {
   /** Every coordinator, ended ones too, oldest first. */
@@ -80,8 +86,10 @@ export interface InboxCoordinatorStore {
   /** A held thread's status line; null clears it. Null answer: it does not hold the thread (live or done). Cut at its cap. */
   setQuiet(id: string, threadId: string, quiet: boolean, now?: Date): InboxCoordinatorThread | null;
   setStatusLine(id: string, threadId: string, text: string | null, now?: Date): InboxCoordinatorThread | null;
-  /** Record a request or update its state and short name, preserving its position and source. */
-  setAsk(id: string, ask: InboxCoordinatorAsk): InboxCoordinatorAsk;
+  /** Record a request or update its state and short name, preserving its position and source. `details`: replaces them; null or blank clears them; absent, they stay. */
+  setAsk(id: string, ask: InboxCoordinatorAsk, details?: string | null, now?: Date): InboxCoordinatorAsk;
+  /** The details of these asks, whole, by key; one with none is left out. */
+  askDetails(id: string, keys: readonly string[]): Record<string, InboxCoordinatorAskDetails>;
   /** `ask <key> --remove`: takes the ask off its list; the one removed, or null when it has no ask by that key. */
   removeAsk(id: string, key: string): InboxCoordinatorAsk | null;
   /** The summary; null clears it. Cut at its caps. */
@@ -317,43 +325,98 @@ const refused = (refusal: CoordinatorRefusal): never => {
   throw new InboxError(code, message, details);
 };
 
+/** Each coordinator's asks' details by key, from the file; what is not one is passed over. */
+function detailsOf(value: unknown): Map<string, Map<string, InboxCoordinatorAskDetails>> {
+  const out = new Map<string, Map<string, InboxCoordinatorAskDetails>>();
+  for (const [id, asks] of Object.entries(value as Record<string, unknown>)) {
+    if (!asks || typeof asks !== "object") continue;
+    const kept = new Map<string, InboxCoordinatorAskDetails>();
+    for (const [key, entry] of Object.entries(asks)) {
+      const details = stampedOf(entry, askDetailsText);
+      if (details) kept.set(key, details);
+    }
+    if (kept.size) out.set(id, kept);
+  }
+  return out;
+}
+
 export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore {
   const dir = inboxDir(dataDir);
   const file = join(dir, INBOX_COORDINATORS_FILE);
+  const detailsFile = join(dir, INBOX_ASK_DETAILS_FILE);
   let held: InboxCoordinator[] | null = null;
+  let heldDetails: ReturnType<typeof detailsOf> | null = null;
   const listeners = new Set<() => void>();
 
-  const load = (): InboxCoordinator[] => {
-    if (held) return held;
-    held = [];
-    if (!existsSync(file)) return held;
+  /** What `path` holds as `of` reads it; `none` when there is no file, or one that cannot be read (moved aside). */
+  const readFile = <T>(path: string, of: (parsed: { v?: unknown; coordinators?: unknown; details?: unknown }) => T, none: T): T => {
+    if (!existsSync(path)) return none;
     try {
-      const parsed = JSON.parse(readFileSync(file, "utf8")) as { v?: unknown; coordinators?: unknown };
-      if (parsed?.v !== 1 || !Array.isArray(parsed.coordinators)) throw new Error("not a coordinators file");
-      held = parsed.coordinators.map(coordinatorOf).filter((c): c is InboxCoordinator => c !== null);
+      const parsed = JSON.parse(readFileSync(path, "utf8"));
+      if (parsed?.v !== 1) throw new Error("not this build's file");
+      return of(parsed);
     } catch {
       try {
-        renameSync(file, `${file}.unreadable-${Date.now()}`);
+        renameSync(path, `${path}.unreadable-${Date.now()}`);
       } catch {
         // Left where it is; the next write replaces it only by a rename of a whole file.
       }
-      held = [];
+      return none;
     }
-    return held;
+  };
+  const writeFile = (path: string, value: unknown) => {
+    try {
+      mkdirSync(dir, { recursive: true });
+      const temp = `${path}.${process.pid}.${ulid()}.tmp`;
+      writeFileSync(temp, `${JSON.stringify(value)}\n`, { mode: 0o600 });
+      chmodSync(temp, 0o600);
+      renameSync(temp, path);
+    } catch {
+      // A read-only folder: the change stays in memory.
+    }
+  };
+
+  const load = (): InboxCoordinator[] =>
+    (held ??= readFile(
+      file,
+      (parsed) => {
+        if (!Array.isArray(parsed.coordinators)) throw new Error("not a coordinators file");
+        return parsed.coordinators.map(coordinatorOf).filter((c): c is InboxCoordinator => c !== null);
+      },
+      [],
+    ));
+  const loadDetails = () =>
+    (heldDetails ??= readFile(
+      detailsFile,
+      (parsed) => {
+        if (!parsed.details || typeof parsed.details !== "object") throw new Error("not a details file");
+        return detailsOf(parsed.details);
+      },
+      new Map(),
+    ));
+
+  /** Keeps `text` as the ask's details (null: none); whether that changed anything. Told to no one: the caller does. */
+  const keepDetails = (id: string, key: string, text: string | null, now: Date): boolean => {
+    const all = loadDetails();
+    const was = all.get(id)?.get(key);
+    if ((was?.text ?? null) === text) return false;
+    const mine = all.get(id) ?? new Map<string, InboxCoordinatorAskDetails>();
+    // A window keeps the text it read by this time: a change always moves it, a clock set back included.
+    if (text) mine.set(key, { text, at: new Date(Math.max(now.getTime(), was ? Date.parse(was.at) + 1 || 0 : 0)).toISOString() });
+    else mine.delete(key);
+    if (mine.size) all.set(id, mine);
+    else all.delete(id);
+    writeFile(detailsFile, { v: 1, details: Object.fromEntries([...all].map(([c, asks]) => [c, Object.fromEntries(asks)])) });
+    return true;
   };
 
   let agentThreads: Set<string> | undefined;
   const save = () => {
     agentThreads = undefined;
-    try {
-      mkdirSync(dir, { recursive: true });
-      const temp = `${file}.${process.pid}.${ulid()}.tmp`;
-      writeFileSync(temp, `${JSON.stringify({ v: 1, coordinators: load() })}\n`, { mode: 0o600 });
-      chmodSync(temp, 0o600);
-      renameSync(temp, file);
-    } catch {
-      // A read-only folder: the change stays in memory.
-    }
+    writeFile(file, { v: 1, coordinators: load() });
+    tell();
+  };
+  const tell = () => {
     for (const listener of listeners) {
       try {
         listener();
@@ -363,7 +426,15 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
     }
   };
 
-  const copy = (c: InboxCoordinator): InboxCoordinator => structuredClone(c);
+  /** An ask as every read gives it: whether it has details, never their text. */
+  const askOf = (id: string, ask: InboxCoordinatorAsk): InboxCoordinatorAsk => {
+    const at = loadDetails().get(id)?.get(ask.key)?.at;
+    return { ...ask, ...(ask.threads ? { threads: [...ask.threads] } : {}), ...(at ? { details_at: at } : {}) };
+  };
+  const copy = (c: InboxCoordinator): InboxCoordinator => {
+    const { asks, ...rest } = c;
+    return { ...structuredClone(rest), ...(asks ? { asks: asks.map((ask) => askOf(c.id, ask)) } : {}) };
+  };
   const find = (id: string) => load().find((c) => c.id === id) ?? null;
   /** Coordinator `id`, not ended: else the rule's refusal. */
   const live = (id: string): InboxCoordinator => {
@@ -524,26 +595,36 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       save();
       return structuredClone(entry);
     },
-    setAsk(id, ask) {
+    setAsk(id, { details_at: _read, ...ask }, details, now = new Date()) {
       const c = live(id);
       const asks = c.asks ??= [];
       const current = asks.find((item) => item.key === ask.key);
       if (current) {
         if (current.message_id !== ask.message_id) throw new InboxError("validation_error", "This key already points to another message. Use a different key.");
         const threads = ask.threads ?? current.threads ?? [];
-        if (current.name === ask.name && current.state === ask.state && threads.join() === (current.threads ?? []).join()) return { ...current };
+        const told = details !== undefined && keepDetails(id, ask.key, askDetailsText(details), now);
+        if (current.name === ask.name && current.state === ask.state && threads.join() === (current.threads ?? []).join()) {
+          if (told) tell();
+          return askOf(id, current);
+        }
         current.name = ask.name;
         current.state = ask.state;
         if (threads.length) current.threads = [...threads];
         else delete current.threads;
         save();
-        return { ...current };
+        return askOf(id, current);
       }
       const { threads, ...rest } = ask;
       const added = { ...rest, ...(threads?.length ? { threads: [...threads] } : {}) };
       asks.push(added);
+      // None given: what an ask once removed under this key left behind is not this one's.
+      keepDetails(id, ask.key, askDetailsText(details), now);
       save();
-      return { ...added };
+      return askOf(id, added);
+    },
+    askDetails(id, keys) {
+      const mine = loadDetails().get(id);
+      return Object.fromEntries(keys.flatMap((key) => (mine?.has(key) ? [[key, { ...mine.get(key)! }]] : [])));
     },
     removeAsk(id, key) {
       const c = live(id);
@@ -551,6 +632,7 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       if (at < 0) return null;
       const [removed] = c.asks!.splice(at, 1);
       if (!c.asks!.length) delete c.asks;
+      keepDetails(id, key, null, new Date());
       save();
       return { ...removed! };
     },
