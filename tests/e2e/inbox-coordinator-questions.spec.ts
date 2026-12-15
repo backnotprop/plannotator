@@ -57,10 +57,12 @@ function machine(name: string): Machine {
   const root = inboxScratch(`plannotator-coordinator-questions-${name.toLowerCase()}-`);
   const bin = join(root, 'bin');
   const dataDir = join(root, 'data');
-  for (const dir of [bin, dataDir, join(root, '.claude')]) mkdirSync(dir, { recursive: true });
+  // Where a sandboxed Inbox looks for its agents' own files.
+  const home = join(dataDir, 'agents-home');
+  for (const dir of [bin, join(home, '.claude')]) mkdirSync(dir, { recursive: true });
   writeFileSync(join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n');
   chmodSync(join(bin, 'tailscale'), 0o755);
-  writeFileSync(join(root, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'plannotator@plannotator': true } }));
+  writeFileSync(join(home, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'plannotator@plannotator': true } }));
   const fake = installFakeClaude({ bin, state: join(root, 'fake-claude') });
   markTourDecided(dataDir);
   const config = join(dataDir, 'config.json');
@@ -68,7 +70,7 @@ function machine(name: string): Machine {
   return {
     name, root, dataDir, fake, id: '', url: '',
     env: {
-      PATH: `${bin}:/usr/bin:/bin`, HOME: root, SHELL: fake.shell, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_TEST_SANDBOX: root,
+      PATH: `${bin}:/usr/bin:/bin`, HOME: root, SHELL: fake.shell, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_TEST_SANDBOX: root, PLANNOTATOR_TEST_LAUNCH_PATH: `${bin}:/usr/bin:/bin`,
       PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_EXPERIMENTAL: 'coordinator', PLANNOTATOR_MACHINE_NAME: name,
       PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_INBOX_PHONES: '0', PLANNOTATOR_INBOX_NOTES: '0', PLANNOTATOR_UPDATE_CHECK: '0', NO_ANON_PING: '1',
       PLANNOTATOR_RELAY_URL: CLOSED, PLANNOTATOR_UPDATE_API_URL: `${CLOSED}/releases/latest`, PLANNOTATOR_INSTALL_SCRIPT_URL: `${CLOSED}/install.sh`,
@@ -182,9 +184,9 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   await expect
     .poll(async () => (await read<{ machines: { id: string; marks?: string[] }[] }>(studio, '/api/inbox/machines')).machines.find((m) => m.id === laptop.id)?.marks?.includes('coordinators') ?? false, { timeout: 30_000 })
     .toBe(true);
-  folder = scratchProject(join(laptop.root, 'src'), 'harbor');
+  folder = scratchProject(join(laptop.dataDir, 'agents-home', 'src'), 'harbor');
   // The person trusted this folder for Claude Code once.
-  writeFileSync(join(laptop.root, '.claude.json'), JSON.stringify({ projects: { [realpathSync(folder)]: { hasTrustDialogAccepted: true } } }));
+  writeFileSync(join(laptop.dataDir, 'agents-home', '.claude.json'), JSON.stringify({ projects: { [realpathSync(folder)]: { hasTrustDialogAccepted: true } } }));
   fresh = async () => {
     const wide = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
     const small = await browser.newContext({ ...devices['iPhone 13'], defaultBrowserType: undefined, colorScheme: 'light' } as never);
