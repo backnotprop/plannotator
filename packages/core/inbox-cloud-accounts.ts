@@ -30,3 +30,46 @@ export interface InboxCloudAccount {
 export interface InboxCloudAccounts {
   accounts: InboxCloudAccount[];
 }
+
+/**
+ * Whether the Agents list offers Move to boat. Off until an agent runs there (Cloud agents plan, step 5): until then a
+ * moved agent could not answer (the owner, 2026-12-14: "hide it until step 5"). The moves themselves are built and tested.
+ */
+export const INBOX_CLOUD_MOVE_OFFERED = false;
+
+/**
+ * A move of an agent's work and conversation to the person's boat account, or back (Cloud agents, step 4; server
+ * inbox-cloud-move.ts). One entry per finished move, on the thread's root (`InboxMessage.moves`): the thread draws
+ * "You moved Claude Code to boat. Branch passkeys and 3 uncommitted files went with it." where it happened.
+ */
+export interface InboxAgentMove {
+  host: string | null;
+  session: string;
+  name?: string | null;
+  /** "boat", or "back" to this computer (`computer`, its name). */
+  to: "boat" | "back";
+  computer?: string;
+  at: string;
+  /** The thread's last message when it moved: the line is drawn after it. */
+  after: string;
+  branch: string;
+  uncommitted: number;
+  /** Back: the commits made there. */
+  commits?: number;
+  /** Back: the branch the work landed on beside `branch`, when this computer's copy had changed meanwhile. */
+  aside?: string | null;
+}
+
+/** Where a moved agent is now, on its row in the Agents list (`InboxAgent.moved`). */
+export interface InboxAgentMoved {
+  to: "boat";
+  /** "moving": finishing its turn here, then going; "there": on boat; "back": on its way back; "failed": a move that stopped, so it is still here (`error` says why). */
+  state: "moving" | "there" | "back" | "failed";
+  thread_id: string;
+  /** The computer it comes back to, by name ("Bring back to MacBook"). */
+  home: string;
+  branch: string | null;
+  uncommitted: number | null;
+  /** Why the last move or Bring back stopped, in words: it is still where it was. */
+  error: string | null;
+}

@@ -2,7 +2,7 @@
  * A coordinator's Tot in the window (TotPicker.tsx, coordinatorStore.ts `tot`, TotMark.tsx), no server: the record and
  * the agents set as reads would leave them, the saves answered by a stand-in fetch. What this catches: the automatic Tot
  * chosen over a face picked for the agent closing the picker and changing nothing; a pick missing from the coordinator's
- * messages in its workers' threads or from its lines in a peek, a linked computer's too; refused picks leaving a face
+ * messages in its workers' threads, a linked computer's too; refused picks leaving a face
  * nobody kept; Change Tot pressed with a key in a narrow window leaving the keys nothing to move; and each face walking
  * every coordinator to find its own.
  *
@@ -11,7 +11,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { InboxAgent, InboxListRow, InboxMessageWire } from '@plannotator/core/inbox-types';
+import type { InboxAgent, InboxMessageWire } from '@plannotator/core/inbox-types';
 import { automaticTot, COORDINATOR_TOTS, type CoordinatorTot } from '../../shared/inbox/coordinator-tot';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { expectFocusOn } from '../../../tests/helpers/focus';
@@ -119,23 +119,6 @@ test.skipIf(!hasDom)("a pick shows on the coordinator's messages in other thread
   await until(() => host.querySelector('[data-co-tot]'));
   expect(host.querySelectorAll('.ib-mk')).toHaveLength(1);
   expect(src(host.querySelector('.ib-mk.ib-big[data-co-tot="artist"]'))).toBe(TOT_ART.artist);
-});
-
-test.skipIf(!hasDom)("a pick shows on the coordinator's own lines in a thread's peek", async () => {
-  const { CoordinatorList } = await import('./CoordinatorList');
-  const { coordinatorPlaceOf } = await import('../../shared/inbox/coordinator-groups');
-  const entry = { thread_id: 'msg_w', how: 'started' as const, from_message_id: null, added_at: at };
-  const thread = {
-    id: 'msg_w', name: 'Changelog', machine: null, agent: { key: 'a', name: 'Codex', host: 'codex' }, agentState: 'working', agentHere: true, agentEndedAt: null, terminal: null, running: true, created_at: at,
-    last_agent_at: null, section: 'quiet', waiting_since: null, prompt: null, open: 0, actions: 0, sent: null, session_ended: false, pulls: [], rowPull: null, steps: null, seen: null, nudge: null, hidden: false,
-  } as unknown as Parameters<typeof coordinatorPlaceOf>[0];
-  const row = { thread_id: 'msg_w', thread_name: 'Changelog', subject: 'Changelog', last_at: at, project: { id: 'prj_harbor', name: 'harbor' }, project_id: 'prj_harbor', questions: { open: 0 } } as unknown as InboxListRow;
-  const line = { id: 'msg_w', row, thread, machine: null, place: coordinatorPlaceOf(thread, Date.now()), entry };
-  const lines = { lines: [line], byId: new Map([[line.id, line]]), groups: [{ group: 'working' as const, lines: [line] }] };
-  const draw = (over: Partial<InboxCoordinator>) => <CoordinatorList coordinator={record({ managed: [entry], ...over })} lines={lines} onOpen={() => {}} face={{ host: 'claude-code', session: 'ses_chat' }} />;
-  const host = await render(draw({ tot: 'artist' }));
-  await act(async () => host.querySelector<HTMLButtonElement>('[data-co-row="msg_w"]')!.click());
-  expect(src(host.querySelector('[data-co-who="coordinator"] [data-co-tot="artist"]'))).toBe(TOT_ART.artist);
 });
 
 test.skipIf(!hasDom)('two picks refused in turn put back the Tot its owner kept; a slow first answer never shows over the newer pick', async () => {
@@ -340,4 +323,21 @@ test.skipIf(!hasDom)("a Tot saved, and the read its change brings, work out no c
   await act(async () => store.readCoordinators());
   expect(host.querySelector<HTMLElement>('i')!.dataset.tot).toBe('artist');
   expect(reads).toBe(0);
+});
+
+test.skipIf(!hasDom)('a tap on the header closes the picker a hold on it opened; the lift that ended the hold does not', async () => {
+  const { CoordinatorTitle } = await import('./CoordinatorPresence');
+  const { HOLD_MS } = await import('../holdPress');
+  store.setCoordinatorsForTest(true, [record()]);
+  const thread = { thread_id: CHAT, messages: [] } as unknown as Parameters<typeof CoordinatorTitle>[0]['thread'];
+  const host = await render(<CoordinatorTitle coordinator={record()} thread={thread} />);
+  const name = host.querySelector('[data-co-head] .ib-co-head-name')!;
+  const touch = (type: string) => act(async () => void name.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'touch', button: 0 })));
+  await touch('pointerdown');
+  await act(() => new Promise((resolve) => setTimeout(resolve, HOLD_MS + 50)));
+  await until(() => radios().length);
+  for (const type of ['pointerup', 'click']) await touch(type);
+  expect(radios()).toHaveLength(12);
+  for (const type of ['pointerdown', 'pointerup', 'click']) await touch(type);
+  expect(radios()).toHaveLength(0);
 });

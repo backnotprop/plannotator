@@ -1,6 +1,5 @@
 /**
- * A picked Tot as a message's or an activity line's mark (CoordinatorStillFace.tsx `CoordinatorNoteMark`,
- * CoordinatorPeek.tsx): still, and bare as its other faces are, so no tile. In the coordinator's chunk with the
+ * A picked Tot as a message's mark (CoordinatorStillFace.tsx `CoordinatorNoteMark`): still, and bare as its other faces are, so no tile. In the coordinator's chunk with the
  * pictures (totman.ts), so the window's first load carries none.
  */
 import type { CoordinatorTot } from '../../shared/inbox/coordinator-tot';

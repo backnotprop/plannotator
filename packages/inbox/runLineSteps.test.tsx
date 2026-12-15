@@ -50,6 +50,9 @@ function render(node: React.ReactNode): HTMLElement {
 }
 const frame = (steps: InboxRunSteps) => act(() => takeRunStepsFrame(JSON.stringify(steps)));
 const rows = (el: HTMLElement) => [...el.querySelectorAll('.ib-rsl-reel .ib-rsl-row')].map((r) => `${r.getAttribute('data-s')} ${r.querySelector('.ib-rsl-label')!.textContent}`);
+/** Each line's row counted up from the reel's bottom (0 the bottom, 3 gone), and how many rows the reel holds. */
+const rowsUp = (el: HTMLElement) => [...el.querySelectorAll('.ib-rsl-reel .ib-rsl-row')].map((r) => `${r.getAttribute('data-y')} ${r.querySelector('.ib-rsl-label')!.textContent}`);
+const reelLines = (el: HTMLElement) => el.querySelector('.ib-rsl-reel')!.getAttribute('data-lines');
 
 test.skipIf(!hasDom)('working: the step before, the step now and its detail; the count joins the line', () => {
   const el = render(<RunLine run={run} canOpen={false} onChanged={() => {}} />);
@@ -60,8 +63,29 @@ test.skipIf(!hasDom)('working: the step before, the step now and its detail; the
   // A new step rolls the lines up: the same row moves, keyed by its number.
   const thinking = el.querySelector('.ib-rsl-row[data-s="1"]');
   frame(turn([step(3, 'Thinking', { end: T0 + 4000, detail: 'Two windows can tick at once.' }), step(4, 'Ran bun test', { detail: '42 passed so far' })]));
-  expect(rows(el)).toEqual(['-1 Edited inbox.css', '0 Thinking', '1 Ran bun test', '2 42 passed so far']);
+  expect(rows(el)).toEqual(['-2 Read inbox.css', '-1 Edited inbox.css', '0 Thinking', '1 Ran bun test', '2 42 passed so far']);
   expect(el.querySelector('.ib-rsl-row[data-s="0"]')).toBe(thinking);
+});
+
+test.skipIf(!hasDom)('the newest line is always on the bottom row, older ones above it, and the reel holds only the lines it has', () => {
+  const el = render(<RunLine run={run} canOpen={false} onChanged={() => {}} />);
+  // One step: one row, the step itself, with no empty rows around it.
+  frame(turn([step(1, 'Read inbox.css')]));
+  expect(rowsUp(el)).toEqual(['0 Read inbox.css']);
+  expect(reelLines(el)).toBe('1');
+  frame(turn([step(1, 'Read inbox.css', { end: T0 + 1500 }), step(2, 'Edited inbox.css')]));
+  expect(rowsUp(el)).toEqual(['1 Read inbox.css', '0 Edited inbox.css']);
+  expect(reelLines(el)).toBe('2');
+  // A third step with no detail: still at the bottom, never in the middle with a blank row under it.
+  frame(turn([step(2, 'Edited inbox.css', { end: T0 + 3000 }), step(3, 'Ran bun test')]));
+  expect(rowsUp(el)).toEqual(['2 Read inbox.css', '1 Edited inbox.css', '0 Ran bun test']);
+  expect(reelLines(el)).toBe('3');
+  // Its detail arrives: the detail is the newest line, at the bottom, with its step right above it.
+  frame(turn([step(3, 'Ran bun test', { detail: '42 passed so far' })]));
+  expect(rowsUp(el)).toEqual(['3 Read inbox.css', '2 Edited inbox.css', '1 Ran bun test', '0 42 passed so far']);
+  // The next step rolls everything up one row; the oldest has left.
+  frame(turn([step(3, 'Ran bun test', { end: T0 + 9000, detail: '42 passed' }), step(4, 'Thinking')]));
+  expect(rowsUp(el)).toEqual(['3 Read inbox.css', '2 Edited inbox.css', '1 Ran bun test', '0 Thinking']);
 });
 
 test.skipIf(!hasDom)('a silent turn (the Inbox’s rule, inbox-run-line.ts): the line says so beside its steps, and the reel keeps its last step', () => {
@@ -73,24 +97,65 @@ test.skipIf(!hasDom)('a silent turn (the Inbox’s rule, inbox-run-line.ts): the
   expect(rows(el)).toEqual(['1 Thinking', '2 Hm.']);
 });
 
-test.skipIf(!hasDom)('pressing the lines opens every step held, with how many came before; Close steps rolls them back', () => {
+/** A real press: Base UI's Popover opens and closes on the pointer and the click together. */
+async function press(target: Element) {
+  await act(async () => {
+    target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    target.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+    (target as HTMLElement).click();
+  });
+}
+const pop = () => document.querySelector<HTMLElement>('[data-run-steps-pop]');
+const escape = () => act(async () => void (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+
+test.skipIf(!hasDom)('pressing the lines opens every step held in a popover on the line, never a panel under it; the lines close it again, and so does Escape', async () => {
   const el = render(<RunLine run={run} canOpen={false} onChanged={() => {}} />);
   frame(turn([step(46, 'Read a.ts', { end: T0 + 47_000 }), step(47, 'Ran bun test', { end: T0 + 60_000, failed: true, detail: '3 failed' }), step(48, 'Edited a.ts')], { count: 48 }));
-  act(() => (el.querySelector('[data-run-steps-reel]') as HTMLButtonElement).click());
-  const list = [...el.querySelectorAll('[data-run-steps-list] li')].map((li) => li.textContent);
+  const reel = el.querySelector<HTMLButtonElement>('[data-run-steps-reel]')!;
+  await press(reel);
+  // The list is in the popover, outside the run line: nothing is added below the messages.
+  expect(pop()).not.toBeNull();
+  expect(el.querySelector('[data-run-steps-list]')).toBeNull();
+  expect(reel.getAttribute('aria-expanded')).toBe('true');
+  // The reel stays where it was, the control that closes it.
+  expect(el.querySelector('[data-run-steps-reel]')).toBe(reel);
+  const list = [...pop()!.querySelectorAll('[data-run-steps-list] li')].map((li) => li.textContent);
   expect(list).toEqual(['45 steps before these', 'Read a.ts1 s', 'Ran bun test3 failed13 s', 'Edited a.tsnow']);
-  expect(el.querySelector('[data-run-steps-list] li[data-failed]')!.textContent).toContain('Ran bun test');
-  act(() => (el.querySelector('[data-run-steps-close]') as HTMLButtonElement).click());
-  expect(el.querySelector('[data-run-steps-reel]')).not.toBeNull();
+  expect(pop()!.querySelector('li[data-failed]')!.textContent).toContain('Ran bun test');
+  await press(reel);
+  expect(pop()).toBeNull();
+  expect(reel.getAttribute('aria-expanded')).toBe('false');
+  await press(reel);
+  expect(pop()).not.toBeNull();
+  await escape();
+  expect(pop()).toBeNull();
 });
 
-test.skipIf(!hasDom)('over: no reel on the line; under the reply, how long it worked and how many steps, opening the same list', () => {
+test.skipIf(!hasDom)('over: no reel on the line; under the reply, how long it worked and how many steps, opening the same list in place; the line, Escape or a press outside closes it', async () => {
   frame(turn([step(1, 'Read a.ts', { end: T0 + 2000 }), step(2, 'Edited a.ts', { end: T0 + 24 * 60_000 })], { ended_at: T0 + 24 * 60_000 }));
-  const el = render(<RunLineAfter launchId={LAUNCH} agent="claude-code" />);
-  const done = el.querySelector('[data-run-steps-done] button')!;
+  const el = render(
+    <>
+      <p data-elsewhere="">A message</p>
+      <RunLineAfter launchId={LAUNCH} agent="claude-code" />
+    </>,
+  );
+  const done = el.querySelector<HTMLButtonElement>('[data-run-steps-done] button')!;
   expect(done.textContent).toBe('Claude Code worked for 24 min · 2 steps');
-  act(() => (done as HTMLButtonElement).click());
-  expect(el.querySelectorAll('[data-run-steps-list] li')).toHaveLength(2);
+  await press(done);
+  expect(pop()!.querySelectorAll('[data-run-steps-list] li')).toHaveLength(2);
+  expect(el.querySelector('[data-run-steps-done] [data-run-steps-list]')).toBeNull();
+  // The same line closes it.
+  await press(done);
+  expect(pop()).toBeNull();
+  await press(done);
+  await escape();
+  expect(pop()).toBeNull();
+  await press(done);
+  expect(pop()).not.toBeNull();
+  await press(el.querySelector('[data-elsewhere]')!);
+  expect(pop()).toBeNull();
 });
 
 test.skipIf(!hasDom)('a launch on a linked computer reads nothing here and shows the line without steps', () => {
