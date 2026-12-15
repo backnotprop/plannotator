@@ -79,6 +79,8 @@ export interface InboxCoordinatorRoutesOptions {
   farAskDetails?: (id: string, keys: readonly string[]) => Promise<Record<string, InboxCoordinatorAskDetails>>;
   /** Whether this computer holds a thread: a far coordinator whose chat is one is passed over. */
   holds?: (threadId: string) => boolean;
+  /** Whether that computer's coordinator started this thread here (inbox-coordinator-linked.ts): then it holds it. */
+  startedHere?: (threadId: string, machine: string, coordinator: string) => boolean;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   /** The Inbox's JSON answer (its headers: no-store, nosniff). */
   json: (body: unknown, status?: number) => Response;
@@ -196,7 +198,7 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
       if (req.headers.get("sec-fetch-site") !== "same-origin") return windowOnly();
       const own = options.coordinators.list().map(listed);
       const far = options.far && new URL(req.url).searchParams.get("machines") === "1" ? await options.far() : [];
-      const wire: InboxCoordinatorsWire = { serverSession: options.serverSession, coordinators: mergeCoordinators(own, far, options.holds ?? (() => false)) };
+      const wire: InboxCoordinatorsWire = { serverSession: options.serverSession, coordinators: mergeCoordinators(own, far, options.holds ?? (() => false), options.startedHere) };
       return json(wire);
     }
     if (asks) {
