@@ -168,6 +168,7 @@ async function inbox(n: number, delay?: (method: string, path: string) => number
   }
   const prepareMs = performance.now() - t0;
   // Send, all together.
+  if (process.env.BOAT_PROFILE) require("bun:jsc").startSamplingProfiler();
   loop.reset();
   for (const t of threads) {
     t.sentAt = performance.now();
@@ -253,6 +254,24 @@ async function measure(n: number, timers: ReturnType<typeof timerCount>) {
   out.send_to_turn_max_ms = pct(started, 100);
   out.loop_blocked_start_ms = t.loop.worst();
   out.calls_to_start_all = t.boat.calls.length;
+  // `BOAT_PROFILE=1 BOAT_ONLY=start`: where the starts spend their time (JSC's sampling profiler).
+  if (process.env.BOAT_PROFILE) {
+    // The functions most often on top of the stack while they started.
+    type Frame = { name: string; sourceURL?: string; line?: number };
+    const { traces } = require("bun:jsc").samplingProfilerStackTraces() as { traces: { frames: Frame[] }[] };
+    const self = new Map<string, number>();
+    const total = new Map<string, number>();
+    const where = (f: Frame) => `${f.name} ${(f.sourceURL ?? "").replace(/.*\/(packages|tests|node_modules)\//, "$1/")}:${f.line ?? 0}`;
+    for (const { frames } of traces) {
+      if (frames[0]) self.set(where(frames[0]), (self.get(where(frames[0])) ?? 0) + 1);
+      for (const f of new Set(frames.map(where))) total.set(f, (total.get(f) ?? 0) + 1);
+    }
+    console.log(traces.length, "samples; self:");
+    for (const [f, c] of [...self].sort((x, y) => y[1] - x[1]).slice(0, 20)) console.log(" ", c, f);
+    console.log("total:");
+    for (const [f, c] of [...total].sort((x, y) => y[1] - x[1]).slice(0, 40)) console.log(" ", c, f);
+  }
+  if (process.env.BOAT_ONLY === "start") return out;
 
   // All working.
   await Bun.sleep(1_500);
@@ -321,6 +340,14 @@ async function measure(n: number, timers: ReturnType<typeof timerCount>) {
   await Bun.sleep(500);
   t.boat.codex.finish();
   const dropped = performance.now();
+  if (process.env.BOAT_DEBUG) {
+    const iv = setInterval(async () => {
+      const states = (await t.runs()).reduce((m, r) => m.set(`${r?.state ?? null}${r?.cause ? `:${r.cause.slice(0, 40)}` : ""}`, (m.get(`${r?.state ?? null}`) ?? 0) + 1), new Map<string, number>());
+      console.log("drop", ms(dropped), JSON.stringify([...states]), "working", t.boat.codex.working(), "streams", t.boat.openStreams());
+    }, 2_000);
+    cleanup.push(() => clearInterval(iv));
+    void until("drop debug end", () => allIdle(t), 120_000).then(() => clearInterval(iv), () => clearInterval(iv));
+  }
   await until("all idle after the drop", () => allIdle(t), 120_000);
   out.drop_back_ms = ms(dropped);
 
@@ -358,3 +385,50 @@ test.skipIf(!asked)("the table: 10, 100 and 1,000 on boat", async () => {
   }
 }, 1_800_000);
 
+
+/**
+ * The guard, at 1,000: starts that wait only on boat, replies that go side by side, an idle fleet that costs nothing,
+ * and every reply once after the connections drop and after a restart, with no machine the Inbox doesn't know of.
+ */
+test.skipIf(!!asked)("1,000 agents on boat: what one costs does not grow with the others", async () => {
+  const timers = timerCount();
+  const n = 1_000;
+  // boat takes a second to answer a create and 50 ms for anything else.
+  const t = await inbox(n, (method, path) => (method === "POST" && path === "/sandboxes" ? 1_000 : 50));
+  // Eight at a time, a thousand creates of a second each took two minutes; side by side they take seconds.
+  const sent = performance.now();
+  await until("every turn running", () => t.boat.codex.working() === n, 60_000);
+  expect(performance.now() - sent).toBeLessThan(20_000);
+  expect(t.boat.connections()).toBeLessThanOrEqual(Math.ceil(n / 100) + 1);
+
+  t.boat.codex.finish();
+  await until("all idle", () => allIdle(t), 60_000);
+  await until("all left to sleep", () => [...t.boat.machines.values()].every((m) => m.ttlSeconds === 600), 60_000);
+  // Idle: no request, and the timers are the Inbox's few, not one an agent.
+  await Bun.sleep(500);
+  expect(await perMinute(t, 3_000)).toBe(0);
+  expect(timers.count()).toBeLessThan(10);
+
+  // A reply to each at once: one after another at 50 ms a call they took minutes.
+  const replies = performance.now();
+  t.replyAll("Again");
+  await until("every reply taken", () => eachOnce(t, "Again").lost === 0, 60_000);
+  expect(performance.now() - replies).toBeLessThan(20_000);
+  expect(eachOnce(t, "Again")).toEqual({ lost: 0, doubled: 0 });
+
+  // Every connection drops while all work.
+  t.boat.drop();
+  await Bun.sleep(300);
+  t.boat.codex.finish();
+  await until("all idle after the drop", () => allIdle(t), 60_000);
+
+  // The Inbox restarts; each reply after it goes once, to the machine the launch keeps.
+  t.restart();
+  await until("read again after the restart", async () => (await t.runs()).every((run) => run === null || run.state === "stopped"), 120_000);
+  t.replyAll("After");
+  await until("every reply after the restart", () => eachOnce(t, "After").lost === 0, 60_000);
+  expect(eachOnce(t, "After")).toEqual({ lost: 0, doubled: 0 });
+  const known = t.machines();
+  expect(t.boat.machines.size).toBe(n);
+  expect([...t.boat.machines.keys()].filter((id) => !known.has(id))).toEqual([]);
+}, 600_000);
