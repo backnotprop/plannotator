@@ -937,3 +937,28 @@
   65% { transform: rotate(-3deg); }
 }
 @keyframes ib-peek { 0%,100% { transform: none; } 36% { transform: translateY(-5%) rotate(6deg); } 68% { transform: rotate(-3deg); } }
+
+/* Only a person's message in the chat. Delivery and recovery controls stay outside the disclosure. */
+.ib-co-person { min-width: 0; max-width: 100%; font-size: var(--ib-fs-15, 15px); line-height: 1.65; }
+.ib-co-full { display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
+.ib-co-full > * { min-width: 0; max-width: 100%; }
+.ib-co-person > summary {
+  display: block; list-style: none; padding: 10px 16px 7px; border-radius: 20px 4px 20px 20px;
+  background: var(--co-mine); cursor: pointer; overflow-wrap: anywhere;
+}
+.ib-co-person > summary::-webkit-details-marker { display: none; }
+.ib-co-person[open] > summary,
+.ib-co-person:not([data-long]) > .ib-co-less { display: none; }
+.ib-co-excerpt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.ib-co-excerpt::before { content: attr(data-words); }
+.ib-co-disclose, .ib-co-less { font: 500 var(--ib-fs-13, 13px)/24px var(--font-sans); }
+.ib-co-disclose { display: flex; flex-wrap: wrap; column-gap: 10px; color: color-mix(in srgb, var(--foreground) 76%, var(--co-mine)); }
+.ib-co-excerpt + .ib-co-disclose { margin-top: 4px; }
+.ib-co-disclose strong, .ib-co-less { font-weight: 600; color: color-mix(in srgb, var(--primary) 55%, var(--foreground)); }
+.ib-co-less { display: block; margin-left: auto; background: none; border: none; border-radius: 8px; padding: 2px 12px; cursor: pointer; }
+@media (hover: hover) and (pointer: fine) {
+  .ib-co-person > summary:hover strong, .ib-co-less:hover { text-decoration: underline; text-underline-offset: 3px; }
+}
+@media (pointer: coarse) {
+  .ib-co-less, .ib-co-person > summary { min-height: 44px; }
+}
