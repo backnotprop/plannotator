@@ -7353,18 +7353,21 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .pn-inbox .ib-iconbtn.ib-artbtn[aria-pressed="true"] { background: color-mix(in oklch, var(--primary) 12%, transparent); color: var(--primary); }
 .ib-phead .ib-artbtn + .ib-iconbtn, .ib-phead .ib-artbtn + span + .ib-iconbtn { margin-left: 2px; }
 /* Off a phone, a thread bar's count rides small on its icon's top-right corner (the owner, 2026-12-13, "Number on
-   the corner"). Every button stays a 30 px square whatever its count, so nothing moves when 9 becomes 10; a ring of the
-   button's own ground cuts the digits out of the icon's stroke. What waits on the person (Work and decisions, open
+   the corner"). A button with no count or one digit is a 30 px square; a longer one grows to the right to hold its number,
+   so a pressed or pointed-at button's ground covers it and never runs into the next (2026-12-14). Pressing changes no
+   width: the number keeps its weight. A ring of the button's own ground cuts the digits out of the icon's stroke. (Pressed, it is mixed in
+   srgb, as the browser lays the see-through ground over the bar: in oklch it came out pink on white.) What waits on the person (Work and decisions, open
    questions, new Ghost messages) bold in full ink; what the thread holds (Artifacts, PRs) lighter, in the button's colour.
    A phone keeps its count after the icon. */
 @media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
   .ib-phead { --ib-cnt-ground: var(--card); gap: 6px; }
-  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn { --ib-cnt-ring: var(--ib-cnt-ground); position: relative; width: 30px; min-width: 30px; padding: 0; gap: 0; justify-content: center; }
+  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn { --ib-cnt-ring: var(--ib-cnt-ground); width: auto; min-width: 30px; padding: 0 4px 0 4.5px; gap: 0; justify-content: flex-start; }
   .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn:hover { --ib-cnt-ring: var(--ib-hb-hover-s, var(--muted)); }
-  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn:is([aria-pressed="true"], [aria-expanded="true"]) { --ib-cnt-ring: color-mix(in oklch, var(--primary) 12%, var(--ib-cnt-ground)); }
-  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn > :not(.ib-artbtn-n) { flex: none; translate: -2px 0; }
-  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn > .ib-artbtn-n { position: absolute; left: 19px; top: 3px; font-size: var(--ib-fs-10, 10px); line-height: 11px; font-weight: 600; color: inherit; letter-spacing: 0; white-space: nowrap; paint-order: stroke fill; -webkit-text-stroke: 3px var(--ib-cnt-ring); pointer-events: none; }
-  .pn-inbox .ib-phead :is(.ib-tp-btn, .ib-qo-switch, .ib-ghostbtn):not([aria-pressed="true"]) > .ib-artbtn-n { color: var(--foreground); font-weight: 700; }
+  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn:is([aria-pressed="true"], [aria-expanded="true"]) { --ib-cnt-ring: color-mix(in srgb, var(--primary) 12%, var(--ib-cnt-ground)); }
+  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn > :not(.ib-artbtn-n) { flex: none; }
+  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn > .ib-artbtn-n { position: relative; flex: none; align-self: flex-start; margin: 3px 0 0 -2.5px; font-size: var(--ib-fs-10, 10px); line-height: 11px; font-weight: 600; color: inherit; letter-spacing: 0; white-space: nowrap; paint-order: stroke fill; -webkit-text-stroke: 3px var(--ib-cnt-ring); pointer-events: none; }
+  .pn-inbox .ib-phead .ib-iconbtn:is(.ib-tp-btn, .ib-qo-switch, .ib-ghostbtn) > .ib-artbtn-n { font-weight: 700; }
+  .pn-inbox .ib-phead :is(.ib-tp-btn, .ib-qo-switch, .ib-ghostbtn):not([aria-pressed="true"]) > .ib-artbtn-n { color: var(--foreground); }
   .ib-phead .ib-artbtn + .ib-iconbtn, .ib-phead .ib-artbtn + span + .ib-iconbtn { margin-left: 0; }
   .ib-phead .ib-vsep { margin: 0; }
   /* Where its room is short (a thread beside its file, side by side) the title steps down a size, so more of it stays
@@ -13826,7 +13829,7 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .pn-inbox .ib-rsl-reel { position: relative; display: block; width: 100%; max-width: 560px; height: 63px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; overflow: hidden; cursor: pointer; border-radius: 5px; }
 .pn-inbox .ib-rsl-reel[data-lines="1"] { height: 21px; }
 .pn-inbox .ib-rsl-reel[data-lines="2"] { height: 42px; }
-.pn-inbox .ib-rsl-reel:focus-visible, .pn-inbox .ib-rsl-close:focus-visible, .pn-inbox .ib-rsl-sum:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.pn-inbox .ib-rsl-reel:focus-visible, .pn-inbox .ib-rsl-sum:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 /* The newest line sits on the bottom row (data-y 0); older ones roll up and fade (1, 2); 3 has left. */
 .ib-rsl-row { position: absolute; left: 0; right: 0; bottom: 0; height: 21px; line-height: 21px; display: flex; gap: 10px; white-space: nowrap; opacity: .55; transition: transform .34s cubic-bezier(.22, 1, .36, 1), opacity .34s ease-out; }
 .ib-rsl-row .ib-rsl-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -13844,15 +13847,20 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
   .ib-rsl-row[data-s="1"], .ib-rsl-row.ib-rsl-dt { animation: ib-rsl-fade .2s; }
   @keyframes ib-rsl-fade { from { opacity: 0; } }
 }
-.ib-rsl-list { list-style: none; margin: 2px 0 0; padding: 0; max-width: 560px; max-height: 240px; overflow: auto; }
+.ib-rsl-list { list-style: none; margin: 0; padding: 0; max-height: min(240px, 50vh); overflow: auto; }
+/* Every step, in a popover on the line that opened it (parts/RunSteps.tsx): never a panel below the messages. */
+.ib-rsl-pos { z-index: 80; outline: none; }
+.ib-rsl-pop { width: min(520px, calc(100vw - 24px)); padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--popover); color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); box-shadow: 0 10px 28px -14px color-mix(in oklch, var(--foreground) 45%, transparent); transform-origin: var(--transform-origin, bottom left); animation: ib-st-in 160ms var(--ib-st-calm, ease-out) both; outline: none; }
+:root:not(.light) .ib-rsl-pop { box-shadow: 0 12px 30px -12px oklch(0 0 0 / 0.55); }
+@media (prefers-reduced-motion: reduce) { .ib-rsl-pop { animation: none; } }
 .ib-rsl-list li { display: flex; flex-wrap: wrap; gap: 0 10px; line-height: 21px; }
 .ib-rsl-list li .ib-rsl-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
 .ib-rsl-list li[data-current] .ib-rsl-label { color: var(--foreground); }
 .ib-rsl-list li[data-failed] .ib-rsl-label { color: var(--destructive); }
 .ib-rsl-list .ib-rsl-detail { order: 3; flex: 1 0 100%; padding-left: 12px; opacity: .7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-rsl-list .ib-rsl-more { opacity: .7; }
-.pn-inbox .ib-rsl-close, .pn-inbox .ib-rsl-sum { margin-top: 2px; padding: 2px 4px; margin-left: -4px; border: 0; background: none; color: inherit; font: inherit; border-radius: 5px; cursor: pointer; }
-.pn-inbox .ib-rsl-close:hover, .pn-inbox .ib-rsl-sum:hover { color: var(--foreground); background: color-mix(in oklch, var(--muted) 70%, transparent); }
+.pn-inbox .ib-rsl-sum { margin-top: 2px; padding: 2px 4px; margin-left: -4px; border: 0; background: none; color: inherit; font: inherit; border-radius: 5px; cursor: pointer; }
+.pn-inbox .ib-rsl-sum:hover, .pn-inbox .ib-rsl-sum[data-popup-open] { color: var(--foreground); background: color-mix(in oklch, var(--muted) 70%, transparent); }
 .ib-rsl-done { margin-top: 8px; padding-left: 0; }
 
 /* ─────────────── Desktop (Plannotator Desktop's window; shell/DesktopRail.tsx) ───────────────

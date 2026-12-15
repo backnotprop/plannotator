@@ -24,7 +24,8 @@ import { addTick, alsoOfTicks, folderOfTick, tickRows, ticksLabel, toggleTick, t
 import { folderProject, SCRATCH_PICK, type LaunchProject } from '../compose/model';
 import type { FolderTicks } from '../compose/FolderMenu';
 
-export const NEW_COORDINATOR = 'New coordinator';
+/** The feature is shown as "Projects" (the owner, 2026-12-14): each project has a coordinator, the agent that runs it. */
+export const NEW_COORDINATOR = 'New project';
 /** The thread "…" menu's own words, the chip's Tip and name. */
 const MAKE_COORDINATOR = 'Make this a coordinator';
 
