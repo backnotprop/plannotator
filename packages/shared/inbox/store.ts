@@ -985,6 +985,8 @@ function sendingEndsAt(rows: readonly InboxListRow[]): number {
   return until;
 }
 
+const newestRowFirst = (a: InboxListRow, b: InboxListRow) => b.last_at.localeCompare(a.last_at) || b.thread_id.localeCompare(a.thread_id);
+
 export class InboxStore {
   readonly dir: string;
   /** The live sessions, for the rows' delivery; null (tests, tools): not known, every session counts as there. */
@@ -1188,9 +1190,9 @@ export class InboxStore {
   /** How many times the store was read again from disk (a deletion): a reader's derived view is stale once it changes. */
   private reloads = 0;
   /**
-   * Counts every change to what the list rows read (`listRow`): each line applied, a question or annotation put
+   * Counts every change to what the list rows read (`listRow`): a line affecting multiple rows, a question or annotation put
    * back, a reply draft saved or dropped, a re-read, the live sessions handed in. `listRows()` keeps its last
-   * answer while this stays the same (`rowsMemo`).
+   * answer while this stays the same, refreshing threads marked dirty by new agent messages (`rowsMemo`).
    */
   private changes = 0;
   /**
@@ -1198,7 +1200,7 @@ export class InboxStore {
    * (`InboxDeliveryPresence`, keyed by the call): it is given again while nothing in the store changed and every
    * one of those calls still answers the same, so it is exactly what building it again would give.
    */
-  private rowsMemo: { changes: number; presence: InboxDeliveryPresence | null; calls: Map<string, { ask: () => unknown; answer: string }>; rows: InboxListRow[]; until: number } | null = null;
+  private rowsMemo: { dirty: Set<string>; changes: number; presence: InboxDeliveryPresence | null; calls: Map<string, { ask: () => unknown; answer: string }>; rows: InboxListRow[]; until: number } | null = null;
   /**
    * Each agent session's latest message id (by its first line's seq), kept as each message is first applied, in
    * the order the sessions first wrote: `latestAgentMessages` and `lastThreadsBySession` read it instead of every
@@ -1326,7 +1328,11 @@ export class InboxStore {
     }
     // Checklists decorate rows in the server after listRows(). The base rows do
     // not read them. Keep checking live delivery and sending expiry as usual.
-    if (line.kind !== "steps") this.changes += 1;
+    // A new agent message affects its own thread. Keep broad invalidation for
+    // edits, project changes and other records. A later full rebuild wins.
+    if (line.kind === "message" && line.record.author.kind === "agent" && !this.messageSeq.has(line.record.id)) {
+      this.rowsMemo?.dirty.add(line.record.thread_id);
+    } else if (line.kind !== "steps") this.changes += 1;
     if (line.seq > this.seq) this.seq = line.seq;
     const id = `${line.kind}:${line.id}`;
     const previous = this.latest.get(id);
@@ -3231,7 +3237,7 @@ export class InboxStore {
   private listRowsRead(filter: { projectId?: string | null; session?: string | null }): InboxListRow[] {
     if (filter.projectId || filter.session) return this.buildRows(filter);
     // Every thread: the last answer while nothing it read changed (`rowsMemo`). A copy of the list, the same rows.
-    const memo = this.rowsMemo;
+    let memo = this.rowsMemo;
     if (memo && memo.changes === this.changes && memo.presence === this.deliveryPresence && this.now().getTime() < memo.until) {
       let same = true;
       for (const { ask, answer } of memo.calls.values()) {
@@ -3240,23 +3246,35 @@ export class InboxStore {
           break;
         }
       }
-      if (same) return memo.rows.slice();
-    }
+      if (!same) memo = null;
+      else if (!memo.dirty.size) return memo.rows.slice();
+    } else memo = null;
     const presence = this.deliveryPresence;
-    const calls = new Map<string, { ask: () => unknown; answer: string }>();
+    // Keep checking every presence dependency of the retained rows, and
+    // record dependencies introduced by the new messages as well.
+    const calls = memo?.calls ?? new Map<string, { ask: () => unknown; answer: string }>();
+    const build = () => {
+      if (!memo) return this.buildRows(filter);
+      const rows = memo.rows.filter(row => !memo.dirty.has(row.thread_id));
+      for (const id of memo.dirty) {
+        const row = this.listRow(id);
+        if (row) rows.push(row);
+      }
+      return rows.sort(newestRowFirst);
+    };
     const changes = this.changes;
     let rows: InboxListRow[];
     if (presence) {
       this.deliveryPresence = this.recordingPresence(presence, calls);
       try {
-        rows = this.buildRows(filter);
+        rows = build();
       } finally {
         this.deliveryPresence = presence;
       }
     } else {
-      rows = this.buildRows(filter);
+      rows = build();
     }
-    this.rowsMemo = { changes, presence, calls, rows, until: sendingEndsAt(rows) };
+    this.rowsMemo = { dirty: new Set(), changes, presence, calls, rows, until: sendingEndsAt(rows) };
     return rows.slice();
   }
 
@@ -3288,7 +3306,7 @@ export class InboxStore {
       const row = this.listRow(threadId);
       if (row) out.push(row);
     }
-    return out.sort((a, b) => b.last_at.localeCompare(a.last_at) || b.thread_id.localeCompare(a.thread_id));
+    return out.sort(newestRowFirst);
   }
 
   /**

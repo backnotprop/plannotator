@@ -101,8 +101,9 @@ describe("the list's memo", () => {
     expect(builds.count).toBe(5);
     expect(new Set(answers).size).toBe(1);
     store.sendMessage({ project_id: project.id, author: agent("ses_0"), body: "One more", thread: "t0" });
-    expect(rows(store)).toBe(fresh(dir));
-    expect(builds.count).toBeGreaterThan(5);
+    const updated = rows(store);
+    expect(builds.count).toBe(6);
+    expect(updated).toBe(fresh(dir));
   });
 
   test("a caller that sorts or trims its copy never changes the next answer", () => {
@@ -131,6 +132,13 @@ describe("the list's memo", () => {
     const rowOf = () => store.listRows().find((row) => row.thread_id === sent.message.thread_id)!;
     const there = JSON.stringify(rowOf());
     expect(rowOf().session_ended).toBeUndefined();
+    // A new row adds its own presence dependency without losing the previous one.
+    live.add("ses_other");
+    const other = store.sendMessage({ project_id: project.id, author: agent("ses_other"), body: "Ready?", thread: "two", wakes: true });
+    const otherRow = () => store.listRows().find(row => row.thread_id === other.message.id)!;
+    expect(otherRow().session_ended).toBeUndefined();
+    live.delete("ses_other");
+    expect(otherRow().session_ended).toBe(true);
     // Read twice with the session still there: the same answer.
     expect(JSON.stringify(rowOf())).toBe(there);
     live.delete("ses_live");
