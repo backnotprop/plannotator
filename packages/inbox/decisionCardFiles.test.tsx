@@ -209,6 +209,16 @@ describe.skipIf(!hasDom)('the files line lands the thread on the asking message'
       expect(decideLanding.current).toBeNull();
       expect(searchLanding.current).toBeNull();
       expect(sitting).toEqual({ tucked: true, file: false });
+
+      // A global sitting can have advanced past its first thread. Resume must follow this card.
+      sitting = { globalQueue: true, thread: 'msg_01K7AAAAAAAAAAAAAAAAAAAAAA', tucked: false };
+      tuckDecide(
+        { setDecide: ((update: (s: unknown) => unknown) => (sitting = update(sitting))) as never, routeRef: { current: readRoute() }, decideLanding, searchLanding },
+        thread,
+        undefined,
+        { messageId: asking },
+      );
+      expect(sitting).toEqual({ globalQueue: true, thread, tucked: true, file: false });
     } finally {
       window.history.replaceState(null, '', before);
     }
