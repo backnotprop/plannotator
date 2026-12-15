@@ -39,7 +39,7 @@ const ASKS = [
   ask(5, 'search', 'Faster project search', 'in-progress', 'msg_search'),
   ask(6, 'dark', 'Dark mode for emails', 'in-progress', 'msg_dark'),
   ask(7, 'rename', 'Rename Teams to Groups', 'in-progress', 'msg_rename'),
-  ask(8, 'key', 'How do I rotate the API key?', 'complete'),
+  ask(8, 'node', 'Upgrade the API to Node 24', 'complete'),
 ];
 const lines: CoordinatorLines = { lines: LINES, byId: new Map(LINES.map((l) => [l.id, l])), groups: panelGroups(LINES) };
 const coordinator = { id: 'coo_01KBZ0000000000000000000AB', thread_id: 'msg_chat', name: 'Release desk', created_at: iso(MIN), managed: LINES.map((l) => l.entry), asks: ASKS } as InboxCoordinator;
