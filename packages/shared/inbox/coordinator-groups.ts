@@ -84,10 +84,7 @@ export function coordinatorPlaceOf(t: GridThreadIn, now: number, extra: Coordina
   // remaining work by the agent's activity, including a stopped or stale worker.
   const unfinished = line.group === "land" && steps && steps.done < steps.total;
   if (unfinished) {
-    // The window rebuilds an unlisted agent as ended without an end time. As in
-    // show/list, only a known end (including session_ended) should make it stuck.
-    const agentState = t.agentState === "ended" && !t.agentEndedAt ? null : t.agentState;
-    line = lineOf({ ...t, agentState, pulls: [] }, now);
+    line = lineOf({ ...t, pulls: [] }, now);
     base.at = line.at;
   }
   if (line.group === "land") return { ...base, group: "merged", mark: extra.release ? "shipped" : "merged", why: null };

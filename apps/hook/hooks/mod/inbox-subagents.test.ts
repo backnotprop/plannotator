@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from 'bun:test'
 import { InboxLink, inboxRegistryPathOf } from './inbox'
-import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_BRIDGE_SUBAGENTS_EVENT, INBOX_SUBAGENTS_WANTED_FIELD, type InboxBridgeSubagent } from './inbox-contract'
+import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_BRIDGE_SUBAGENTS_EVENT, INBOX_SUBAGENTS_DO_FIELD, INBOX_SUBAGENTS_WANTED_FIELD, type InboxBridgeSubagent } from './inbox-contract'
 import { SubagentFeed, bridgeSubagents, type EngineSubagent } from './subagents'
 import { fakeHost } from './testing/fake-host'
 
@@ -153,5 +153,56 @@ describe('on the session’s connection', () => {
     const off = await linkWorld(null)
     await off.link.callTool(SEND, '/work', 'a1')
     expect([off.events.length, off.calls[0]!._meta?.[key]]).toEqual([0, undefined])
+  })
+
+  test('a reply for one subagent goes to it while the session works; one it cannot take goes to the session; orders are done once', async () => {
+    const run = async (takes: boolean, busy: boolean) => {
+      const host = fakeHost()
+      host.files.set(inboxRegistryPathOf(DATA), REGISTRY)
+      const told: string[] = []
+      const stopped: string[] = []
+      const rows: string[] = []
+      Object.assign(host, {
+        listSubagents: async () => [agent(1)],
+        sessionAppendAvailable: async () => true,
+        appendUserRow: async (text: string) => void rows.push(text),
+        tellSubagent: async (id: string, text: string) => {
+          if (!takes) throw new Error('gone')
+          told.push(`${id}: ${text}`)
+        },
+        stopSubagent: async (id: string) => void stopped.push(id),
+      })
+      let waits = true
+      const polls: Record<string, unknown>[] = []
+      const refused: number[] = []
+      host.onFetch = (url, body) => {
+        const record = body as Record<string, any>
+        if (url.endsWith(INBOX_BRIDGE_POLL_PATH)) {
+          polls.push(record)
+          const reply = { type: 'reply', id: 'msg_r1', thread_id: 'msg_t1', reply_to: 'msg_q1', subject: 'Release', body: 'Use Fastnet.', url: 'http://127.0.0.1:4100/', subagent: { id: 'a1', name: 'Job 1' } }
+          return { status: 200, ok: true, text: JSON.stringify({ commands: waits ? [reply] : [], [INBOX_SUBAGENTS_WANTED_FIELD]: 'run-1', [INBOX_SUBAGENTS_DO_FIELD]: [{ n: 1, id: 'a7', op: 'resume', text: 'Go on.' }, { n: 2, id: 'a8', op: 'stop', with: 1 }, { n: 3, id: 'a9', op: 'stop', along: true }] }) }
+        }
+        if (record?.type === 'delivered') waits = false
+        if (record?.type === INBOX_BRIDGE_SUBAGENTS_EVENT) refused.push(...(record.refused ?? []))
+        return { status: 200, ok: true, text: JSON.stringify({ serverSession: 'srv' }) }
+      }
+      const link = new InboxLink({ host, dataDir: DATA, sessionId: 'sess-1', tools: TOOLS, isBusy: () => busy, instanceId: 'me' })
+      link.start()
+      for (let n = 0; n < 8; n += 1) {
+        host.clock += 1_000
+        await host.tick()
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      }
+      return { told, rows, stopped, refused, polls, waits, submits: host.submits.map(String) }
+    }
+    const direct = await run(true, true)
+    // The session hears what the person did, with no turn: of the one whose Stop was pressed, not of each stopped with it.
+    expect([...direct.rows].sort()).toEqual([expect.stringContaining('pressed Stop on your subagent "Subagent" (agent a8). What it had started itself is stopped too (1).'), expect.stringContaining('wrote to your subagent "Job 1" (agent a1), and it has the message: "Use Fastnet."')])
+    expect(direct.polls[0]![INBOX_SUBAGENTS_DO_FIELD]).toBe(true)
+    expect(direct.told.map((text) => text.split('\n')[0])).toEqual(expect.arrayContaining(['a1: Plannotator Inbox: Release (msg_r1)', 'a7: Go on.']))
+    expect([direct.told.length, direct.stopped, direct.submits, direct.waits]).toEqual([2, ['a8', 'a9'], [], false])
+    const gone = await run(false, false)
+    expect([gone.told, gone.refused, gone.submits.length]).toEqual([[], [1], 1])
+    expect(gone.submits[0]).toContain('[This is for your subagent "Job 1" (agent a1)')
   })
 })

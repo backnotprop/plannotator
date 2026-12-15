@@ -345,6 +345,14 @@ function hostOf($: Engine, debugPath: string | null, dataDir: string | null = nu
       }
     },
     listSubagents: () => $.agent.list(),
+    tellSubagent: async (id, text) => {
+      const sent = await $.session.send({ to: { agentId: id }, text })
+      if (sent?.isDelivered !== true) throw new Error(String(sent?.reason ?? 'not delivered'))
+    },
+    stopSubagent: async (id) => {
+      const stopped = await $.tool.call({ tool: 'TaskStop', task_id: id })
+      if (stopped && typeof stopped.deny === 'string') throw new Error(stopped.deny)
+    },
     // Beside PLANNOTATOR_SESSION_TAG: the session's Inbox project folder (INBOX_SESSION_PROJECT_ENV in inbox.ts).
     setSessionProject: async (value) => {
       await $.env.set('PLANNOTATOR_SESSION_PROJECT', value)
@@ -497,7 +505,7 @@ const subagentsTold = new Set<string>()
 async function tellSubagent($: Engine, agentId: string): Promise<void> {
   if (!inboxToolName || allowed?.inboxWords.reviewOnly || subagentsTold.has(agentId)) return
   subagentsTold.add(agentId)
-  await Promise.resolve($.session.append({ agentId, message: { type: 'user', content: [{ type: 'text', text: inboxSubagentNote(inboxToolName) }] } })).catch(() => undefined)
+  await Promise.resolve($.session.append({ agentId, message: { type: 'user', content: [{ type: 'text', text: inboxSubagentNote(inboxToolName, engineHasSessionAppend(await readEngineVersion($))) }] } })).catch(() => undefined)
 }
 
 function reminderAfterOn(settings: Allowed | null): boolean {

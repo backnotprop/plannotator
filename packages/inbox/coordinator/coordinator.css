@@ -24,7 +24,8 @@
 .ib-co-sidehead h2 { margin: 0; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; }
 .ib-co-n { color: var(--muted-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }
 .ib-co-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 8px 16px; }
-.ib-co-group + .ib-co-group { margin-top: 10px; }
+/* Changing a group's own margin disables scroll anchoring for its rows when a group appears above it. */
+.ib-co-group + .ib-co-group > .ib-co-gh { margin-top: 10px; }
 /* Holding no thread: one quiet line, in the group headings' place (the Board lane's `ib-lane-empty`). */
 .ib-co-empty { margin: 0; padding: 8px 8px 4px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); line-height: 1.45; }
 .ib-co-gh { margin: 0; padding: 8px 8px 4px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; color: var(--muted-foreground); }
@@ -35,7 +36,8 @@
 .ib-co-snoozed { display: inline-flex; color: var(--muted-foreground); flex: none; }
 .ib-co-group[data-co-fold] { border-top: 1px solid var(--ib-hair); padding-top: 3px; }
 .ib-co-group[data-co-fold] .ib-co-gh { padding: 0; }
-.ib-co-group[data-co-fold] + :is(.ib-co-group[data-co-fold], .ib-co-asks) { margin-top: 0; }
+.ib-co-group[data-co-fold] + .ib-co-group[data-co-fold] > .ib-co-gh,
+.ib-co-group[data-co-fold] + .ib-co-asks { margin-top: 0; }
 .ib-co-fold {
   display: flex; align-items: center; gap: 6px; padding: 0 8px; border: 0; border-radius: 6px;
   font: inherit; color: var(--foreground); background: none; width: 100%; min-height: 38px; cursor: pointer;
@@ -392,10 +394,9 @@
 /* The picker replaces sideways scrolling. Reserve the close target before fitting each name. */
 .ib-co-tabs .pn-space-tabs { overflow: clip; mask-image: none; }
 .ib-co-tabs .pn-space-tab:has(.pn-space-tab-open > [hidden]) { display: none; }
-.ib-co-tabs .pn-space-tabs .pn-space-tab:not(:first-child) { flex: 0 1 auto; min-width: 0; }
-.ib-co-tabs .pn-space-tab[data-active]:not(:first-child) { min-width: min(108px, 100%); }
-/* Let long file names give way before the selected worker’s distinguishing word.
-   Cap the reservation at one tab slot so a long detail leaves its neighbours reachable. */
+/* Share spare width evenly. A long neighbour must never push another name
+   or its close target past the edge of the strip. */
+.ib-co-tabs .pn-space-tabs .pn-space-tab:not(:first-child) { flex: 0 1 auto; min-width: 0; max-width: 100%; }
 .ib-co-tabs .pn-space-tabs .pn-space-tab[data-active]:has([data-tab-detail]) { flex-shrink: 0; max-width: min(160px, 100%); }
 .ib-co-tabs .pn-space-tab-open:has(.ib-co-n) { padding: 0 6px; }
 .ib-co-tabs .pn-space-tab[data-icon]:not([data-mono]) .pn-space-tab-open { gap: 8px; }
@@ -422,7 +423,8 @@
    drop-down keeps the same two columns. */
 .ib-co-panel .ib-co-peek { padding-inline-start: 10px; }
 .ib-co-panel .ib-co-l1 { width: 100%; }
-.ib-co-panel .ib-co-name { max-width: min(70%, calc(100% - 107px)); }
+/* A goal count or snooze can take more room than a fixed allowance on a narrow row. */
+.ib-co-panel .ib-co-name { flex-shrink: 1; min-width: 0; max-width: 70%; }
 /* As wide as "10/12" on every row, a count or none, so the agent marks stand in one column (the person, 2026-12-15). */
 .ib-co-panel .ib-co-steps { width: auto; min-width: 36px; }
 /* Keep an action or terminal request visible until the disclosure actually contains that prompt. */

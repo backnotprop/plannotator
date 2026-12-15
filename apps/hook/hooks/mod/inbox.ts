@@ -117,6 +117,11 @@ import {
   mcpAnswerOfResponse,
   parseInboxAskWaits,
   parseInboxBridgeCommands,
+  parseInboxSubagentOrders,
+  inboxSubagentWakeText,
+  inboxSubagentByPersonText,
+  inboxWakeCommand,
+  INBOX_SUBAGENTS_DO_FIELD,
   parseInboxReloadOffer,
   parseInboxRegistry,
   parseInboxToolList,
@@ -1684,6 +1689,8 @@ export class InboxLink {
   /** The `alive` refresh in flight, which `release` waits for so no write lands in a claim it removed. */
   private aliveRefresh: Promise<void> = Promise.resolve()
   private delivering = false
+  /** Replies for one subagent that could not be handed to it: the session gets them. */
+  private readonly noDirect = new Set<string>()
   /**
    * Claude Code dropped a wake (`PromptDropped`: the person stopped the
    * session and nobody has typed since). No delivery is tried until the
@@ -1768,6 +1775,16 @@ export class InboxLink {
     this.subagents = new SubagentFeed({
       now: () => this.host.now(),
       list: async () => (await this.host.listSubagents?.()) ?? [],
+      tell: (id, text) => this.tellSubagent(id, text),
+      stop: async ({ id, along, with: others }) => {
+        if (!this.host.stopSubagent) throw new Error('not here')
+        // Before it stops: Claude Code wakes the session for that, and the session must not start it again.
+        if (!along) {
+          const name = (await this.subagents.who(id))?.name ?? 'Subagent'
+          await this.host.appendUserRow?.(inboxSubagentByPersonText({ id, name }, { stopped: true, along: others })).catch(() => undefined)
+        }
+        await this.host.stopSubagent(id)
+      },
       send: async (body) => (await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: INBOX_BRIDGE_SUBAGENTS_EVENT, ...body }))?.status === 200,
     })
   }
@@ -2122,7 +2139,18 @@ export class InboxLink {
    * stops it here (`isBusy`). `delivering` is set before anything is awaited, so the tick and a poll never both start one.
    */
   private startDelivery(): void {
-    if (this.disposed || !this.leader || this.delivering || this.heldForInput || this.inboxOff || this.pending.size === 0) return
+    if (this.disposed || !this.leader || this.delivering || this.inboxOff || this.pending.size === 0) return
+    // For one subagent: it goes there at once, whatever the session itself does.
+    const direct = [...this.pending.values()].find((command) => this.goesDirect(command))
+    if (direct) {
+      this.delivering = true
+      const run = ++this.deliveryRun
+      void this.deliverToSubagent(direct).finally(() => {
+        if (this.deliveryRun === run) this.delivering = false
+      })
+      return
+    }
+    if (this.heldForInput) return
     // Send now (the person pressed it in the Inbox): the waiting replies go in without waiting for two
     // idle ticks, oldest first (an urgent reply never overtakes an older one), but only when there is a
     // turn they may go into or the session is idle: never into this session's own Ask question.
@@ -2409,6 +2437,7 @@ export class InboxLink {
       // A prompt up in its terminal (the kind only): said again on every poll while it lasts.
       ...inboxBlockedField(this.lastBlocked, this.blockedAt ?? undefined),
       [INBOX_STEER_POLLS_POLL_FIELD]: true,
+      ...(this.host.tellSubagent && this.host.stopSubagent && (await this.engineWrites()) ? { [INBOX_SUBAGENTS_DO_FIELD]: true } : {}),
       // Tags (approval "inbox-tag-agents"): this connection words a reply it was tagged in truthfully.
       [INBOX_TAGS_POLL_FIELD]: true,
       // What this process loaded (additive): the Inbox says when a restart would load a newer plugin.
@@ -2424,6 +2453,7 @@ export class InboxLink {
     if (!response || response.status !== 200) return null
     this.messagesWanted = parseInboxMessagesWanted(response.text)
     this.subagents.wanted(parseInboxSubagentsWanted(response.text))
+    this.subagents.order(parseInboxSubagentOrders(response.text))
     if (parseInboxAskWaits(response.text)) void this.startAskClient()
     if (this.options.reload) {
       this.options.reload.setOffer(parseInboxReloadOffer(response.text))
@@ -2535,7 +2565,11 @@ export class InboxLink {
 
   /** Whether Send now can work here: the engine has `$.session.append`, it never refused a row, and the session tells its turns apart. */
   private async canAppend(): Promise<boolean> {
-    if (!this.host.appendUserRow || !this.options.steerableTurn || this.steerRefused) return false
+    return !!this.host.appendUserRow && !!this.options.steerableTurn && !this.steerRefused && this.engineWrites()
+  }
+
+  /** Whether the engine has the calls that write into a conversation by themselves (`$.session.append`, `$.session.send`). */
+  private async engineWrites(): Promise<boolean> {
     if (this.appendOk === null) this.appendOk = (await this.host.sessionAppendAvailable?.().catch(() => false)) ?? false
     return this.appendOk
   }
@@ -2546,7 +2580,7 @@ export class InboxLink {
    * the running turn while one runs (`appendUserRow`), else as a turn.
    */
   private async deliverNext(urgent = false): Promise<void> {
-    const waiting = this.pending.values().next().value as InboxReplyCommand | undefined
+    const waiting = [...this.pending.values()].find((command) => !this.goesDirect(command))
     if (!waiting) return
     // Still waiting? An agent may have read it through the tool meanwhile, or
     // another process delivered it.
@@ -2585,7 +2619,7 @@ export class InboxLink {
     this.held.add(command.id)
     await this.host.writeFile(`${dir}/alive`, String(await this.host.now())).catch(() => undefined)
     // The ones waiting after it in its thread go in with it, as one turn, each under its own claim.
-    const group = [command, ...(await this.claimTogether(inboxTogether(fresh, command, urgent).slice(1)))]
+    const group = [command, ...(await this.claimTogether(inboxTogether(fresh.filter((one) => !this.goesDirect(one)), command, urgent).slice(1)))]
     const also = group.slice(1)
     const ids = group.map((one) => one.id)
     // A launched session's first wake: the reminder rides in the turn's own words (no hook adds it here).
@@ -2682,6 +2716,59 @@ export class InboxLink {
       if (ids.length > 1) this.wentTogether.set(id, ids.length)
     }
     for (const id of ids) await this.acknowledge(id)
+  }
+
+  /** A reply for one subagent, handed to it and not to the session; one it could not be handed to goes to the session. */
+  private goesDirect(command: InboxReplyCommand): boolean {
+    return !!command.subagent && !!this.host.tellSubagent && !this.noDirect.has(command.id)
+  }
+
+  private async tellSubagent(id: string, text: string): Promise<void> {
+    if (!this.host.tellSubagent) throw new Error('not here')
+    await this.host.tellSubagent(id, text)
+  }
+
+  /** As `deliverNext`, for a reply one subagent gets: the same list, lease, claim and acknowledgement. */
+  private async deliverToSubagent(waiting: InboxReplyCommand): Promise<void> {
+    const fresh = await this.pendingNow(0)
+    if (fresh === null) return this.notDelivering(waiting.id, 'fresh_null', 'the Inbox did not say whether it still waits')
+    const command = fresh.find((candidate) => candidate.id === waiting.id)
+    if (!command) {
+      this.pending.delete(waiting.id)
+      return this.notDelivering(waiting.id, 'not_listed', 'the Inbox no longer has it waiting here')
+    }
+    const to = command.subagent
+    if (!to) {
+      this.pending.set(command.id, command)
+      return
+    }
+    if (this.disposed) return this.notDelivering(command.id, 'disposed', 'this link was disposed')
+    if (!(await this.holdLease(await this.host.now()))) return this.notDelivering(command.id, 'lease_lost', 'another process on this session holds the lease')
+    const dir = this.claimDir(command.id)
+    const claim = await this.script(inboxClaimArgv(dir, this.options.instanceId)).catch(() => null)
+    if (claim?.exitCode === INBOX_CLAIM_EXIT.lost) {
+      this.pending.delete(command.id)
+      this.elsewhere.set(command.id, { command, since: await this.host.now() })
+      return this.notDelivering(command.id, 'claim_lost', 'another process claimed it')
+    }
+    if (claim?.exitCode !== INBOX_CLAIM_EXIT.won) return this.notDelivering(command.id, 'claim_failed', 'the claim failed')
+    this.held.add(command.id)
+    await this.host.writeFile(`${dir}/alive`, String(await this.host.now())).catch(() => undefined)
+    try {
+      await this.tellSubagent(to.id, inboxSubagentWakeText(command))
+    } catch (error) {
+      // It went nowhere: the session gets it instead, with whom it is for.
+      this.noDirect.add(command.id)
+      await this.release(command.id)
+      this.host.debug(`inbox: ${command.id} could not go to subagent ${to.id} (${error instanceof Error ? error.message : String(error)}); the session gets it`)
+      return
+    }
+    this.host.debug(`inbox: delivered ${command.type} ${command.id} to subagent ${to.id}`)
+    await this.host.writeFile(`${dir}/delivered`, String(await this.host.now())).catch(() => undefined)
+    this.settle(command.id)
+    this.unacked.add(command.id)
+    await this.host.appendUserRow?.(inboxSubagentByPersonText(to, { wrote: inboxWakeCommand(command).body })).catch(() => undefined)
+    await this.acknowledge(command.id)
   }
 
   /**

@@ -43,7 +43,7 @@ test('asks and threads linked: counts on the workers, the agent on each ask, and
   mkdirSync(project, { recursive: true });
   const say = async (host: string, session: string, subject: string) => {
     const res = await fetch(`${base}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: project, agent_host: host, agent_session: session, subject, body: `${subject}: on it.` } } }) });
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: project, agent_host: host, agent_session: session, subject, body: `${subject}: on it.`, steps: [{ step: 'Check layout', status: 'done' }, { step: 'Verify', status: 'doing' }] } } }) });
     const text = await res.text();
     return (JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as { result: { structuredContent: { thread_id: string; message_id: string } } }).result.structuredContent;
   };
@@ -56,7 +56,7 @@ test('asks and threads linked: counts on the workers, the agent on each ask, and
   };
 
   const chat = await say('claude-code', 'ses-chat', 'Release desk');
-  const reply = await say('claude-code', 'ses-reply', 'Coordinator chat: reply box and Tot picker');
+  const reply = await say('claude-code', 'ses-reply', 'Coordinator chat: reply box, Tot picker and phone layout');
   const panel = await say('claude-code', 'ses-panel', 'Threads panel: draggable sidebar');
   const audit = await say('codex', 'ses-audit', 'Main Inbox visual audit');
   expect((await window('/api/inbox/coordinators', { thread_id: chat.thread_id, name: 'Release desk' })).status).toBe(200);
@@ -120,6 +120,15 @@ test('asks and threads linked: counts on the workers, the agent on each ask, and
   await phone.locator('[data-co-phone-toggle]').first().tap();
   const phoneList = phone.locator('[data-coordinator-list]').first();
   await expect(phoneList.locator(`[data-co-row="${reply.thread_id}"]`)).toBeVisible({ timeout: 30_000 });
+  // A long title and its goal count must leave the same two columns as a short title.
+  await expect(phoneList.locator(`[data-co-row="${reply.thread_id}"] .ib-co-askn`)).toHaveText('2');
+  for (const width of [320, 390]) {
+    await phone.setViewportSize({ width, height: 844 });
+    const columns = await phoneList.locator('[data-co-row]').evaluateAll(rows => rows.map(row =>
+      ['.ib-co-agent', '.ib-co-steps'].map(sel => Math.round(row.querySelector(sel)!.getBoundingClientRect().left))));
+    expect(columns).toHaveLength(3);
+    for (const pair of columns) expect(pair).toEqual(columns[0]!);
+  }
   await phoneList.locator(`[data-co-row="${reply.thread_id}"]`).tap();
   await expect.poll(() => phoneList.locator('[data-co-linked]').evaluateAll((all) => all.map((el) => el.getAttribute('data-co-ask')))).toEqual(['reply-box', 'tot']);
   if (shots) await phone.screenshot({ path: join(shots, 'phone-1-worker-tapped.png') });

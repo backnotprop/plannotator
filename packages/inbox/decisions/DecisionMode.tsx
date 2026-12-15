@@ -35,7 +35,7 @@ import { UPLOADING_LINE } from '../sendFailure';
 import { replyKeysToRenew, type SendTarget, type SentContents } from '../sendTargets';
 import { agentName, formatCount } from '../format';
 import { HostMark, Icon } from '../icons';
-import { outboxLine } from '../machines';
+import { outboxLine, outboxReadAskedAt } from '../machines';
 import { prefersReducedMotion } from '../settle';
 import { registerReloadFlush } from '../stalePage';
 import { Tip } from '../components/Tip';
@@ -199,6 +199,7 @@ export function DecisionMode(props: DecisionModeProps) {
   const queueRef = useRef(queue);
   queueRef.current = queue;
   const [sends, setSends] = useState<Map<string, GroupSend>>(new Map());
+  const heldSince = useRef(new Map<string, number>());
   const sendsRef = useRef(sends);
   sendsRef.current = sends;
   /** The decisions each group's replies carried in this sitting (a follow-up answered later is not among them). */
@@ -628,7 +629,10 @@ export function DecisionMode(props: DecisionModeProps) {
         });
         const created = (result.reply as { created_at?: unknown } | null)?.created_at;
         if (typeof created === 'string') sentAt = created;
-        if (result.held) held.push(result.held.key);
+        if (result.held) {
+          held.push(result.held.key);
+          heldSince.current.set(result.held.key, performance.now());
+        }
         // What this reply took, so a follow-up answered later is told apart from it.
         const ids = contents.answers.map(answerIdOf);
         setCarried((current) => new Map(current).set(key, new Set([...(current.get(key) ?? []), ...ids])));
@@ -658,8 +662,15 @@ export function DecisionMode(props: DecisionModeProps) {
   // every group's carried answers (including the Inbox queue's sentAndNext).
   const [finishSend, setFinishSend] = useState(false);
   useLayoutEffect(() => {
+    // A full read omits delivered replies. Remember delivery even after the frame
+    // disappears, but don't mistake a read from before Send for confirmation.
+    const asked = props.outbox && outboxReadAskedAt(props.outbox);
+    for (const [key, since] of heldSince.current) {
+      const entry = props.outbox?.get(key);
+      if (entry?.state === 'delivered' || (!entry && asked != null && asked > since)) heldSince.current.delete(key);
+    }
     if (!finishSend) return;
-    const waiting = [...sends.values()].some((s) => s.kind === 'sent' && s.held?.some((key) => props.outbox?.get(key)?.state !== 'delivered'));
+    const waiting = [...sends.values()].some((s) => s.kind === 'sent' && s.held?.some((key) => heldSince.current.has(key)));
     if (waiting && !leftCount(queue) && props.open) return;
     setFinishSend(false);
     if (!props.open || swapPending || sendingAny || answeredCount || [...sends.values()].some((s) => s.kind === 'failed' || s.kind === 'draft')) return;
