@@ -36,9 +36,16 @@ async function feedShape(pane: Locator) {
   });
 }
 
+async function replyIn(pane: Locator, words: string) {
+  const write = pane.locator('[data-reply-button]');
+  if (await write.isVisible()) await write.click();
+  await pane.getByRole('textbox', { name: /^(Reply|Message)/ }).fill(words);
+  await pane.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
+}
+
 test.afterAll(async () => removeInboxScratch());
 
-test('PROBE webkit: a tap on the coordinator chat box with picks', async ({ browser }) => {
+test('pictures: the coordinator chat reply box', async ({ browser }) => {
   test.setTimeout(240_000);
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   const root = inboxScratch('plannotator-coordinator-feed-');
@@ -135,41 +142,29 @@ test('PROBE webkit: a tap on the coordinator chat box with picks', async ({ brow
     ].join('\n'),
   });
 
-  const { defaultBrowserType: _b, ...iphone } = devices['iPhone 15'];
-  const phoneCtx = await browser.newContext({ ...iphone, colorScheme: 'light' });
+  const out = process.env.REPLY_SHOTS || join(repo, '.local/proof/reply-box');
+  mkdirSync(out, { recursive: true });
+  const tag = process.env.REPLY_TAG || 'x';
+  await page.reload();
+  await expect(chatPane.locator('article.ib-message').first()).toBeVisible({ timeout: 30_000 });
+  await page.waitForTimeout(1200);
+  await chatPane.getByText('Wait for the signing fix', { exact: true }).first().click();
+  await page.waitForTimeout(800);
+  await page.mouse.move(1, 1);
+  await page.screenshot({ path: join(out, `${tag}-desktop-1-bar.png`) });
+  await chatPane.locator('[data-reply-button]').first().click();
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: join(out, `${tag}-desktop-2-open.png`) });
+  const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, colorScheme: 'light' });
   const phone = await phoneCtx.newPage();
-  const seen: string[] = [];
-  phone.on('filechooser', () => seen.push('filechooser'));
-  phone.on('pageerror', (error) => seen.push(`error: ${error.message}`));
   await phone.goto(`${started.stdout.trim()}#thread=${chat}`);
   const phonePane = phone.locator('section.ib-pane[data-co-chat]').first();
   await expect(phonePane.locator('article.ib-message').first()).toBeVisible({ timeout: 30_000 });
   await phone.waitForTimeout(1500);
-  const card = phonePane.getByText('Wait for the signing fix', { exact: true }).first();
-  await card.scrollIntoViewIfNeeded();
-  await card.tap();
-  await phone.waitForTimeout(1200);
-  const dir = join(repo, '.local/proof');
-  mkdirSync(dir, { recursive: true });
-  await phone.screenshot({ path: join(dir, 'probe-webkit-0-picked.png') });
-  const write = phonePane.locator('[data-reply-button]').first();
-  console.log('PROBE write text', JSON.stringify(await write.textContent()));
-  const pb = (await write.boundingBox())!;
-  for (const [label, x] of [['words', pb.x + 40], ['picks', pb.x + pb.width - 30]] as const) {
-    const at = { x, y: pb.y + pb.height / 2 };
-    const hit = await phone.evaluate(({ x, y }) => {
-      const out: string[] = [];
-      for (let e = document.elementFromPoint(x, y) as HTMLElement | null; e && out.length < 5; e = e.parentElement) out.push(`${e.tagName.toLowerCase()}.${String(e.className).split(' ').slice(0, 2).join('.')}`);
-      return out.join(' < ');
-    }, at);
-    console.log('PROBE', label, JSON.stringify(at), 'hit', hit);
-  }
-  const at = { x: pb.x + 40, y: pb.y + pb.height / 2 };
-  await phone.touchscreen.tap(at.x, at.y);
+  await phone.screenshot({ path: join(out, `${tag}-phone-1-bar.png`) });
+  await phonePane.locator('[data-reply-button]').first().tap();
   await phone.waitForTimeout(1000);
-  const after = await phone.evaluate(() => ({ active: `${document.activeElement?.tagName}.${String((document.activeElement as HTMLElement)?.className).slice(0, 60)}`, rbox: !!document.querySelector('section.ib-pane[data-co-chat] .ib-rbox'), pane: !!document.querySelector('[data-attachment-pane]'), dialogs: [...document.querySelectorAll('dialog[open]')].map((d) => d.className).join('|'), hash: location.hash }));
-  console.log('PROBE after', JSON.stringify(after), seen.join(','));
-  await phone.screenshot({ path: join(dir, 'probe-webkit-1-after-tap.png') });
+  await phone.screenshot({ path: join(out, `${tag}-phone-2-open.png`) });
   await phoneCtx.close();
   fake.stopAll();
   await desk.close();

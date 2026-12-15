@@ -237,6 +237,10 @@ test('the coordinator chat is a message feed: the person on the right, the coord
     await p.setViewportSize(was);
   };
   await shoot(page, 'desktop');
+  await pane.locator('[data-foot-row] [data-reply-button]').click();
+  await expect(pane.locator('.ib-rbox textarea.ib-rtext')).toBeFocused();
+  await shoot(page, 'desktop-reply-open');
+  await page.keyboard.press('Escape');
 
   // A click on a file in a message that follows another of its messages leaves the time strip hidden: shown, it would cover the first line.
   const shotMessage = pane.locator('article.ib-message').filter({ has: page.getByAltText('The new download page') });
@@ -248,7 +252,7 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await tall(page, 'desktop-whole', { width: 1440, height: 3000 });
 
   const { defaultBrowserType: _b, ...iphone } = devices['iPhone 15'];
-  const phoneCtx = await browser.newContext({ ...iphone, colorScheme: 'light' });
+  const phoneCtx = await browser.newContext({ ...iphone, viewport: { width: 390, height: 844 }, colorScheme: 'light' });
   const phone = await phoneCtx.newPage();
   phone.on('pageerror', (error) => errors.push(`phone: ${error.message}`));
   await phone.goto(`${started.stdout.trim()}#thread=${chat}`);
@@ -269,29 +273,17 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await expect(phoneMine.locator('[data-message-more]')).toBeHidden();
   await shoot(phone, 'phone');
 
-  // PROBE: a tap on the chat's message box lets the person type.
+  // The chat's foot is the threads' reply bar: a tap on Reply opens the threads' reply box, ready to type, and nothing else.
   const chooser: string[] = [];
   phone.on('filechooser', () => chooser.push('filechooser'));
-  const probeBox = phonePane.locator('[data-reply-button]').first();
-  await probeBox.scrollIntoViewIfNeeded();
-  const pb = (await probeBox.boundingBox())!;
-  const at = { x: pb.x + 40, y: pb.y + pb.height / 2 };
-  const hit = await phone.evaluate(({ x, y }) => {
-    const el = document.elementFromPoint(x, y) as HTMLElement | null;
-    const path: string[] = [];
-    for (let e: HTMLElement | null = el; e && path.length < 6; e = e.parentElement) path.push(`${e.tagName.toLowerCase()}${e.className && typeof e.className === 'string' ? '.' + e.className.split(' ').join('.') : ''}${e.getAttribute('type') ? '[' + e.getAttribute('type') + ']' : ''}`);
-    return path.join(' < ');
-  }, at);
-  console.log('PROBE box', JSON.stringify(pb), 'hit', hit);
-  await phone.touchscreen.tap(at.x, at.y);
-  await phone.waitForTimeout(800);
-  const after = await phone.evaluate(() => ({ active: `${document.activeElement?.tagName}.${(document.activeElement as HTMLElement)?.className}`, textarea: !!document.querySelector('section.ib-pane[data-co-chat] .ib-rbox textarea, section.ib-pane[data-co-chat] .ib-rbox [contenteditable]'), pane: !!document.querySelector('[data-attachment-pane]'), hash: location.hash }));
-  console.log('PROBE after', JSON.stringify(after), chooser.join(','));
-  await phone.screenshot({ path: join(repo, '.local/proof/probe-phone-tap.png') });
-  expect(chooser, 'no file chooser from a tap on the box').toEqual([]);
-  expect(after.pane, 'no attachment opens').toBe(false);
-  expect(after.textarea, 'the reply box opens').toBe(true);
-  await tall(phone, 'phone-whole', { width: 393, height: 3400 });
+  await shoot(phone, 'phone-reply-bar');
+  await phonePane.locator('[data-foot-row] [data-reply-button]').tap();
+  await expect(phonePane.locator('.ib-rbox textarea.ib-rtext')).toBeFocused();
+  expect(chooser).toEqual([]);
+  await expect(phone.locator('[data-attachment-pane]')).toHaveCount(0);
+  await shoot(phone, 'phone-reply-open');
+  await phone.keyboard.press('Escape');
+  await tall(phone, 'phone-whole', { width: 390, height: 3400 });
 
   // Its turn ends: the foot empties and the face is back in the header.
   const title = page.locator('[data-co-chat] .ib-co-head-name').first();

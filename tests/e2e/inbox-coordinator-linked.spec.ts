@@ -219,7 +219,7 @@ test("2b. Laptop's chat in Studio's window has the threads' reply bar: a reply f
     await expect(pane.locator('.ib-co-input')).toHaveCount(0);
     const reply = pane.locator('[data-foot-row] [data-reply-button]');
     await (tap ? reply.tap() : reply.click());
-    const box = pane.getByRole('textbox', { name: /^Reply/ });
+    const box = pane.locator('.ib-rbox textarea.ib-rtext');
     await expect(box).toBeFocused();
     await box.fill(words);
     const send = pane.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true });
