@@ -4,7 +4,7 @@
  * Mutations are window-only (`isWindowRequest`), matching Routines and `:::run`; a local agent's two calls
  * (`verdict`, and a watch's `watch/composio`) are from this computer only instead.
  */
-import type { InboxSuperVerdict } from "@plannotator/core/inbox-types";
+import type { InboxComposioToolkit, InboxSuperComposioStatus, InboxSuperVerdict } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { INBOX_WINDOW_ONLY_BODY, isWindowRequest } from "./inbox-cross-site";
@@ -36,6 +36,13 @@ function composioHttpStatus(errorCode: string): number {
       return 502;
   }
 }
+
+/**
+ * Composio's line as the door gives it (a phone, a linked computer's window): its state alone. Never the key's last
+ * characters, the `user_id` or a connected account's id or label: the dialog for another computer shows none of them.
+ */
+const doorComposio = ({ connected, state, retry_at, error }: InboxSuperComposioStatus) => ({ connected, state, retry_at, error });
+const doorToolkits = <T extends { toolkits?: InboxComposioToolkit[] }>(answer: T): T => ({ ...answer, ...(answer.toolkits ? { toolkits: answer.toolkits.map(({ account_label: _label, ...app }) => app) } : {}) });
 
 export async function superThreadsRoute(
   req: Request,
@@ -78,7 +85,7 @@ export async function superThreadsRoute(
         super: [...superRows, ...far.flatMap((one) => one.rows)],
         counts: Object.assign({}, ...far.map((one) => one.counts), superThreads.counts()),
         modes: superThreads.modes,
-        sources: { github: gh, composio },
+        sources: { github: gh, composio: deps.fromDeviceDoor ? doorComposio(composio) : composio },
         ...(merged ? { computers: far.map(({ machine, on, away, read_at, github, modes }) => ({ id: machine, on, away, read_at, github, modes })) } : {}),
       });
     }
@@ -90,13 +97,15 @@ export async function superThreadsRoute(
       const url = new URL(req.url);
       const fresh = url.searchParams.get("fresh") === "1";
       if (parts[2] === "status" && parts.length === 3) {
-        return json(await superThreads.composioStatus(fresh));
+        const status = await superThreads.composioStatus(fresh);
+        return json(deps.fromDeviceDoor ? doorComposio(status) : status);
       }
       if (parts[2] === "toolkits" && parts.length === 3) {
         const q = url.searchParams.get("q") ?? undefined;
         const rawLimit = url.searchParams.get("limit");
         const limit = rawLimit ? Number.parseInt(rawLimit, 10) : undefined;
-        return json(await superThreads.listComposioToolkits({ q, limit: Number.isFinite(limit) ? limit : undefined, fresh }));
+        const apps = await superThreads.listComposioToolkits({ q, limit: Number.isFinite(limit) ? limit : undefined, fresh });
+        return json(deps.fromDeviceDoor ? doorToolkits(apps) : apps);
       }
       if (parts[2] === "toolkits" && parts.length === 5 && parts[4] === "triggers") {
         return json(await superThreads.listComposioTriggerTypes(decodeURIComponent(parts[3]!), fresh));

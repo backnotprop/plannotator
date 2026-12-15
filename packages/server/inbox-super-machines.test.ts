@@ -49,7 +49,8 @@ describe("the merged read of linked computers' super threads", () => {
     ]);
     expect(first[0]!.counts).toEqual({ [FERN]: { today: 2 } });
     expect(first[0]!.github).toEqual({ state: "ok" });
-    // Never a key, not even its last four: the merged read carries GitHub's line and the modes alone.
+    // The merged read carries GitHub's line and the modes alone, whatever the far answer held (the door itself gives
+    // no key's last four: inbox-super-door-answers.test.ts).
     expect(JSON.stringify(first)).not.toContain("abcd");
     expect(older.asked).toEqual([]);
 
