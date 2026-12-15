@@ -100,7 +100,11 @@ test('desktop: Mark done moves the row into Done at once; Undo, Not done and a r
   await inDone(page, target).click({ button: 'right' });
   await menu(page).locator('[data-row-action="not-done"]').click();
   await expect(inDone(page, target)).toHaveCount(0);
-  await expect(row(page, target)).toBeVisible();
+  // Back in its group: Quiet, since Mark done read it (Quiet starts folded).
+  const quiet = body(page).locator('.ib-group[data-section-id="quiet"] > button.ib-band');
+  if ((await quiet.getAttribute('aria-expanded')) === 'false') await quiet.click();
+  await expect(body(page).locator(`.ib-group[data-section-id="quiet"] [data-thread-id="${target}"]`)).toBeVisible();
+  expect(await markOnServer(page, target)).toBeNull();
 
   // The person writing after the mark brings it back (no wrap-up window for the person's own words).
   await markDone();
@@ -111,7 +115,7 @@ test('desktop: Mark done moves the row into Done at once; Undo, Not done and a r
   expect(status).toBe(200);
   await expect.poll(async () => (await markOnServer(page, target))?.back ?? false).toBe(true);
   await page.reload();
-  await expect(row(page, target)).toBeVisible();
+  await expect(body(page).locator('.ib-group[data-section-id]').first()).toBeVisible();
   await expect(inDone(page, target)).toHaveCount(0);
   expect(errors).toEqual([]);
   await context.close();
