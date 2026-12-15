@@ -530,14 +530,14 @@ describe.skipIf(!hasDom)('seen on sight in the thread pane', () => {
     expect(el.querySelectorAll('[data-new-pill][tabindex="0"]:not([aria-hidden="true"])').length).toBe(1);
   });
 
-  test('following a coordinator arrival at the end brings its text above the floating Reply row', async () => {
-    // The 60px phone row ends 18px below the scroller. The foot has 10px padding above and below.
-    const row = rect(758, 60);
+  test('following a coordinator arrival at the end brings its text above the always-open composer', async () => {
+    // The 60px phone composer ends 18px below the scroller. The foot has 10px padding above and below.
+    const composer = rect(758, 60);
     const measure = HTMLElement.prototype.getBoundingClientRect;
     stub(HTMLElement.prototype, 'getBoundingClientRect', {
       value(this: HTMLElement) {
         if (this.matches('.ib-pfoot')) return rect(748, 80);
-        if (this.matches('[data-foot-row]')) return row;
+        if (this.matches('.ib-rbox')) return composer;
         return measure.call(this);
       },
     });
@@ -556,8 +556,8 @@ describe.skipIf(!hasDom)('seen on sight in the thread pane', () => {
     height += 108;
     rerender({ ...props, thread: thread(A2) });
     await wait(0);
-    expect(el.querySelector('[data-foot-row]')).toBeTruthy();
-    expect(748 + 90 - (top - 400)).toBeLessThanOrEqual(row.top);
+    expect(el.querySelector('.ib-pfoot .ib-rbox textarea')).toBeTruthy();
+    expect(748 + 90 - (top - 400)).toBeLessThanOrEqual(composer.top);
   });
 
   test('at the end of the thread an arrival scrolls just far enough to show its first lines; scrolled up, nothing moves', async () => {
