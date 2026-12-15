@@ -16,10 +16,11 @@ let clock = 1_000_000;
 /** One machine: its config.json in memory, and its list as a linked machine reads it. */
 function machine(rules: string | null = null, own: Record<string, string> = {}) {
   const config: Config = { prompts: { inbox: { rules, runtimes: Object.fromEntries(Object.entries(own).map(([h, r]) => [h, { rules: r }])) } } };
+  const writable = { now: true };
   const shared = createRulesShared({
     now: () => (clock += 1000),
     loadConfig: () => config,
-    saveConfig: (patch) => Object.assign(config, patch),
+    saveConfig: (patch) => writable.now && !!Object.assign(config, patch),
     savePrompts: (change: InboxPromptsChange) => {
       if (change.inbox && "rules" in change.inbox) config.prompts!.inbox!.rules = change.inbox.rules;
       for (const [host, slot] of Object.entries(change.inbox?.runtimes ?? {})) config.prompts!.inbox!.runtimes![host] = { rules: slot?.rules ?? null };
@@ -28,7 +29,7 @@ function machine(rules: string | null = null, own: Record<string, string> = {}) 
   });
   /** Its list as the machine `reader` reads it (with what the two last agreed on). */
   const list = (reader: string | null = null): SharedRules => JSON.parse(JSON.stringify(shared.state(reader)!));
-  return { config, shared, list, rules: () => rulesOfConfig(config).shared, type: (text: string | null) => shared.save({ inbox: { rules: text } }) };
+  return { config, shared, list, writable, rules: () => rulesOfConfig(config).shared, type: (text: string | null) => shared.save({ inbox: { rules: text } }) };
 }
 
 /** Each machine reads every other's list until nothing changes (a link's polls). */
@@ -410,6 +411,52 @@ describe("three linked machines", () => {
     const pi = [all.a, all.b].map((m) => rulesOfConfig(m.config).runtimes.pi);
     expect(ruleUnits(pi[0]!).sort()).toEqual(["Ask first.", "No emojis.", "Use tabs."]);
     expect(pi[1]).toBe(pi[0]!);
+  });
+
+  test("a rule from before marks is not taken out with the same words typed and deleted on another machine", () => {
+    const a = machine("Be brief.\nAsk first.");
+    const b = machine();
+    settle({ a, b });
+    const c = machine();
+    c.type("Ask first.");
+    b.shared.adopt("c", c.list("b"));
+    a.shared.adopt("b", b.list("a"));
+    c.shared.save({ inbox: { remove_rule: "Ask first." } });
+    settle({ a, b, c });
+    expect([a, b, c].map((m) => ruleUnits(m.rules()).sort())).toEqual(Array(3).fill(["Ask first.", "Be brief."]));
+  });
+
+  test("a rule read by an Inbox from before marks, then deleted there once it updated, stays deleted", () => {
+    const a = machine("Be brief.");
+    const c = machine();
+    settle({ a, c });
+    a.type("Be brief.\nAsk first.");
+    settle({ a, c });
+    // What the older Inbox left: the rule and the base, no marks.
+    delete (c.config as Record<string, unknown>).inboxRulesMarks;
+    c.shared.save({ inbox: { remove_rule: "Ask first." } });
+    settle({ a, c });
+    expect([a.rules(), c.rules()]).toEqual(["Be brief.", "Be brief."]);
+  });
+
+  test("a Pi list taken out of config.json by hand stays out", () => {
+    const a = machine("Be brief.", { pi: "Old." });
+    const b = machine("Be brief.", { pi: "Old." });
+    a.shared.save({ inbox: { runtimes: { pi: { rules: "Old.\nUse tabs." } } } });
+    settle({ a, b });
+    delete a.config.prompts!.inbox!.runtimes!.pi;
+    settle({ a, b });
+    expect(rulesOfConfig(a.config).runtimes.pi).toBeNull();
+  });
+
+  test("a config.json that cannot be saved sends the same marks on every read", () => {
+    const a = machine("Be brief.");
+    a.type("Be brief.\nAsk first.");
+    a.config.prompts!.inbox!.rules = "Be brief.";
+    a.list();
+    a.config.prompts!.inbox!.rules = "Be brief.\nAsk first.";
+    a.writable.now = false;
+    expect(a.list().marks).toEqual(a.list().marks!);
   });
 
   test("a config.json restored from before a rule was typed takes it out of no other machine", () => {

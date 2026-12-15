@@ -162,13 +162,13 @@ export function marksOf(value: unknown): RuleMark[] {
 /**
  * The marks once the rules are `rules`, so each says what the lists say: every mark of a rule not there is gone (one that
  * had none, held `before` or in the list just read, is marked so), and a rule there with only gone marks, or typed just
- * now (`typed`: not held `before`), has a new one. An agent kind's slot this machine has not, and had not, says nothing
- * of that kind's rules: their marks stay as they are.
+ * now (`typed`: not held `before`), has a new one.
  */
 function marksNow(marks: readonly RuleMark[], rules: RuleSlots, before: RuleSlots = rules, far: RuleSlots = rules, typed = false): RuleMark[] {
   return marksOf(SLOTS.flatMap((slot) => {
     const mine = marks.filter((mark) => mark.slot === slot);
-    if (slot !== "shared" && slotText(rules, slot) === null && slotText(before, slot) === null) return mine;
+    // An agent kind's slot this machine has not: what the linked machine holds there is none of its rules.
+    if (slot !== "shared" && slotText(rules, slot) === null && slotText(before, slot) === null) return mine.map((mark) => ({ ...mark, gone: true as const }));
     const [held, had] = [ruleUnits(slotText(rules, slot)), ruleUnits(slotText(before, slot))];
     const of = (text: string) => mine.filter((mark) => mark.text === text);
     const fresh = (text: string): RuleMark => ({ slot, text, id: randomUUID() });
@@ -179,6 +179,38 @@ function marksNow(marks: readonly RuleMark[], rules: RuleSlots, before: RuleSlot
       return own.length > 0 || (typed && !had.includes(text)) ? [...own, fresh(text)] : [];
     });
   }));
+}
+
+const marksFor = (marks: readonly RuleMark[], slot: Slot, text: string) => marks.filter((mark) => mark.slot === slot && mark.text === text);
+const holds = (rules: RuleSlots | null, slot: Slot, text: string) => !!rules && ruleUnits(slotText(rules, slot)).includes(text);
+
+/** One side of a merge: its rules, its marks, and what it last agreed on with the other. */
+interface Side {
+  rules: RuleSlots;
+  marks: readonly RuleMark[];
+  base: RuleSlots | null;
+}
+
+/**
+ * The marks a merge may go by. Where one side took a rule out with no mark of it to say so (it was read or taken out by
+ * an Inbox from before marks), the other's marks would bring it back: they are left out, so the three-way merge decides.
+ */
+function marksWeighed(mine: Side, theirs: Side): { mine: RuleMark[]; theirs: RuleMark[] } {
+  const tookOut = (side: Side, other: Side, { slot, text }: RuleMark) =>
+    holds(side.base, slot, text) && !holds(side.rules, slot, text) &&
+    !marksFor(side.marks, slot, text).some((mark) => mark.id !== "") && !marksFor(other.marks, slot, text).some((mark) => mark.gone);
+  const weighed = (marks: readonly RuleMark[]) => marks.filter((mark) => !tookOut(mine, theirs, mark) && !tookOut(theirs, mine, mark));
+  return { mine: weighed(mine.marks), theirs: weighed(theirs.marks) };
+}
+
+/**
+ * A mark of their own for this side's unmarked rules that the other side typed too, apart (`agreed`, the merge's base,
+ * has them not): the other's mark alone would stand for both, and taking its rule out there would take this one too.
+ */
+function marksOfOwn(mine: RuleSlots, marks: readonly RuleMark[], theirs: readonly RuleMark[], agreed: RuleSlots | null): RuleMark[] {
+  return SLOTS.flatMap((slot) => ruleUnits(slotText(mine, slot)).filter((text) =>
+    !holds(agreed, slot, text) && !marksFor(marks, slot, text).some((mark) => !mark.gone) && marksFor(theirs, slot, text).some((mark) => !mark.gone),
+  ).map((text) => ({ slot, text, id: randomUUID() })));
 }
 
 /** What two lists' marks settle in one slot before its three-way merge. */
@@ -434,17 +466,16 @@ export function createRulesShared(host: RulesSharedHost) {
   const keepSavedBy = (records: InboxRuleSavedBy[]) => {
     if (JSON.stringify(records) !== JSON.stringify(savedBy())) host.saveConfig({ inboxRulesSavedBy: records });
   };
-  /** Writes the marks when they changed; whether they did. */
-  const keepMarks = (next: RuleMark[]): boolean => {
-    if (JSON.stringify(next) === JSON.stringify(marksOf(host.loadConfig().inboxRulesMarks))) return false;
-    host.saveConfig({ inboxRulesMarks: next });
-    return true;
-  };
+  const marksHeld = () => marksOf(host.loadConfig().inboxRulesMarks);
+  /** Writes the marks when they changed; whether they did (false too when the save did not land). */
+  const keepMarks = (next: RuleMark[]): boolean => JSON.stringify(next) !== JSON.stringify(marksHeld()) && host.saveConfig({ inboxRulesMarks: next }) !== false;
   /** This Inbox's marks, as its rules are now: a rule taken out of config.json, or put back, by hand is marked so here, once. */
   const marksHere = (rules: RuleSlots): RuleMark[] => {
-    const next = marksNow(marksOf(host.loadConfig().inboxRulesMarks), rules);
-    keepMarks(next);
-    return next;
+    const held = marksHeld();
+    const next = marksNow(held, rules);
+    if (JSON.stringify(next) === JSON.stringify(held) || keepMarks(next)) return next;
+    // Not saved: a new id would be another one on every read, and two machines would tell each other of them for good.
+    return next.filter((mark) => mark.id === "" || marksFor(held, mark.slot, mark.text).some(({ id }) => id === mark.id));
   };
   /**
    * This Inbox's list; for a linked machine (`peer`, its link id), with what the two last agreed on. Null while
@@ -528,7 +559,8 @@ export function createRulesShared(host: RulesSharedHost) {
       // earlier build sends none: its rules are weighed three ways alone.
       const shares = (slot: Slot) => slot === "shared" || (mine.runtimes[slot] !== null && far.rules.runtimes[slot] !== null) || (from !== null && from.runtimes[slot] !== null);
       const marks = { mine: own.marks ?? [], theirs: (far.marks ?? []).filter(({ slot }) => shares(slot)) };
-      const settled = settleSharedRules(mine, far.rules, from, far.marks ? marks : undefined);
+      marks.mine = [...marks.mine, ...marksOfOwn(mine, marks.mine, marks.theirs, from)];
+      const settled = settleSharedRules(mine, far.rules, from, far.marks ? marksWeighed({ rules: mine, marks: marks.mine, base: held ?? null }, { rules: far.rules, marks: marks.theirs, base: far.base ?? null }) : undefined);
       const next = { ...settled, rules: withSavedFollowed(settled.rules, mine, far.rules, own.saved_by ?? [], far.saved_by ?? []) };
       const moved = !same(next.rules, mine);
       if (moved) {
