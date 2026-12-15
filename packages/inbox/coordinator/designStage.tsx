@@ -24,7 +24,7 @@ function line(id: string, name: string, host: string, over: Record<string, unkno
 const LINES = [
   line('msg_hooks', 'Webhook retries', 'claude-code', { open: 1, prompt: 'Retry on 429, or return the error?', steps: { done: 3, total: 5, doing: null, at: iso(MIN) } }),
   line('msg_login', 'Safari login loop', 'codex', { agentState: 'ended', session_ended: true, agentEndedAt: iso(20 * MIN) }),
-  line('msg_csv', 'Invoice CSV export', 'claude-code', { running: true, steps: { done: 2, total: 6, doing: null, at: iso(MIN) } }),
+  line('msg_csv', '(boat, Codex) Invoice CSV export', 'codex', { running: true, steps: { done: 2, total: 6, doing: null, at: iso(MIN) } }),
   line('msg_board', 'Webhook delivery log', 'codex', { running: true }),
   line('msg_dark', 'Email templates', 'claude-code', { agentState: 'idle', last_agent_at: iso(40 * MIN) }),
   line('msg_search', 'Search index', 'claude-code', { agentState: 'idle', pulls: [pull(88, 'open')] }),

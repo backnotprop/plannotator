@@ -10,7 +10,7 @@ import { E2E_GROUP_TIP_SEEN, inboxScratch, rememberInboxOf, removeInboxScratch }
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
 const out = resolve(process.env.ASK_STATES_OUT ?? join(repo, '.local/proof/ask-states'));
-const stage = readFileSync(join(repo, '.local/stage/designStage.js'), 'utf8');
+const stage = readFileSync(join(__dirname, 'design-ask-states/designStage.js'), 'utf8');
 const css = readFileSync(join(__dirname, 'design-ask-states/look.css'), 'utf8');
 const LOOKS = [['today', 'Today'], ['a', 'A · Mark only'], ['b', 'B · Mark and a word']] as const;
 
