@@ -465,6 +465,18 @@ test('phone: the panel is full width with no edge; the drop-down and Done are th
     if (!before) await asksReadAsRows(page);
     await page.locator('.ib-co-asks').scrollIntoViewIfNeeded();
     await shot(page, 'phone-asks');
+    if (!before) {
+      await row(page, busy).tap();
+      await peek(page, busy).locator('.ib-co-open-thread').tap();
+      const tabs = page.locator('.ib-co-tabs');
+      await expect(tabs.locator('[role="tab"]')).toHaveCount(2);
+      for (const button of await tabs.locator('button:visible').all()) {
+        const box = (await button.boundingBox())!;
+        expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+      }
+      await tabs.locator('.pn-space-tab-close').tap();
+      await expect(row(page, busy)).toBeVisible();
+    }
     expect(errors).toEqual([]);
   } finally {
     await context.close();
