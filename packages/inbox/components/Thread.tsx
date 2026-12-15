@@ -2796,7 +2796,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   };
 
   const nextChat = useNextChatDraft(coordinatorChat ? thread.thread_id : null, sending,
-    replyDraft.loadedFor === thread.thread_id, hasWords || !!quote || !!replyFiles.files.length || waiting || (restoredFor.current !== thread.thread_id && !!replyDraft.draft), changeReply);
+    replyDraft.loadedFor === thread.thread_id, hasWords || !!quote || !!replyFiles.files.length || waiting || (restoredFor.current !== thread.thread_id && !!replyDraft.draft), changeReply, setQuote);
   const onLateVoice = useLateVoice({ thread, threadRef, boxRef, textRef, boxOpen: box.open, sending, changeReply });
 
   /** The reply box opens behind full screen, without taking focus (full screen's composer writes into it). */
@@ -2922,7 +2922,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
     const wanted = boxAway.wanted();
     setBox({ open: later || wanted, text: '' });
     if (wanted) focusSent.current = false;
-    if (carriedWords) forgetQuote();
+    if (carriedWords && quoteRef.current === quote) forgetQuote();
     setTaggedIds([]);
     setTagMode('ask');
     // The pill's choice resets after Send: the next reply follows the last writer until the box holds something or the person aims it.
@@ -3057,7 +3057,9 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
     sendingAnywhere.current = true;
     setSendingThread(sendThread);
     const drawnWords = boxWords();
-    const preview = pendingReply(thread, drawnWords, pending, box.open ? replyFiles.uploaded : replyDraft.draft?.files ?? [], authors.nameOf, drawnWords ? quoteToSend(quoteRef.current, thread.messages) : undefined, noteOpenIn(bodyRef.current));
+    // Use the same quote from the press in the preview and POST, even after waiting for draft saves.
+    const sendQuote = quoteToSend(quote, thread.messages);
+    const preview = pendingReply(thread, drawnWords, pending, box.open ? replyFiles.uploaded : replyDraft.draft?.files ?? [], authors.nameOf, drawnWords ? sendQuote : undefined, noteOpenIn(bodyRef.current));
     ownSends.current.add(preview.message.id);
     const drawing = drawSend(preview);
     if (!empty || drawnWords !== '') {
@@ -3218,8 +3220,6 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
       }
       const lastKey = parts.at(-1)!.key;
       const planKey = planPartKey(parts, planMark, current.messages); // the reply to the plan's session carries the card's answer
-      // The message the words answer, with its time as this window shows it (approval "inbox-reply-quote").
-      const sendQuote = quoteToSend(quoteRef.current, current.messages);
       // Every tag of this Send (the words', the pill's other recipients' and every carried comment's), once each, on the last reply.
       const sendTags = sendTagsByTarget(
         parts.map((p) => ({ id: p.key, owner: p.wordsTo ? p.wordsTo.session : p.target.message.author.kind === 'agent' ? (p.target.message.author.session ?? null) : null })),
@@ -3902,8 +3902,8 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
     const words = given ?? (pressed?.id === message.id ? pressed.words : null) ?? selectedWordsIn(article);
     const { quote: arrowQuote, aim: session } = arrowReply(thread.messages, message, words, !!quoteRef.current);
     // Explicit Reply in a chat always quotes its message, including the latest one.
-    if (coordinatorChat && !words) setQuote({ of: message.id });
-    else if (arrowQuote !== undefined) setQuote(arrowQuote);
+    if (coordinatorChat && !words) nextChat.selectQuote({ of: message.id });
+    else if (arrowQuote !== undefined) nextChat.selectQuote(arrowQuote);
     if (words) window.getSelection()?.removeAllRanges();
     // The box open already: focus goes to it, the caret after its words (never left on the arrow, where keys are shortcuts).
     if (!pillActive || !session) return boxRef.current.open ? focusReplyEnd() : openBox();
@@ -4537,7 +4537,9 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
               onDiscard: discardMine,
             },
       changedNotice: staleQuestions.length > 0 && <ChangedNotice questions={staleQuestions} thread={thread} onJump={jumpTo} />,
-      quote: sending || nextChat.field ? null : quote, quotedMessage, onRemoveQuote: removeQuote, scrollRef: replyScrollRef, replyToNames, placeholder: coordinatorChat ? `Message ${coordinatorReply ?? heading}` : 'Write a reply. Type / for a skill',
+      quote: nextChat.field ? nextChat.quote : sending ? null : quote,
+      quotedMessage: nextChat.field ? thread.messages.find(m => m.id === nextChat.quote?.of) : quotedMessage,
+      onRemoveQuote: () => removeQuote(nextChat.selectQuote), scrollRef: replyScrollRef, replyToNames, placeholder: coordinatorChat ? `Message ${coordinatorReply ?? heading}` : 'Write a reply. Type / for a skill',
       askerNoteId: showAskerNote ? noteId : null, tags: composerTags, onShowFiles: showReplyFiles, onCanvas: onOpenCanvas, draftAnswers: sending || nextChat.field ? [] : draftAnswers, draftActions: nextChat.field ? [] : draftActions, replySkip, dropped: dropped.length,
       comments: takesAnnotations ? { props: commentsListProps, list: commentsList, onList: setCommentsList } : null,
       replySummaryShown: !nextChat.field && replySummaryShown, chips: replyChips, fold: replyFold, onFold: setReplyFold, fitKey: replyFitKey, routeChoiceOpen: !!routeChoiceOpen, routeChoice, sendAria,

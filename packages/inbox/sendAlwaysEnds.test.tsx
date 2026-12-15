@@ -1466,18 +1466,36 @@ test.skipIf(!hasDom)('Reply pressed as the Send ends (the message has landed, th
 });
 
 for (const refused of [false, true]) {
-  test.skipIf(!hasDom)(`a coordinator keeps words typed during a Send that ${refused ? 'is refused' : 'goes through'}`, async () => {
-    const release = holdReplies();
+  test.skipIf(!hasDom)(`a coordinator keeps the words and quote chosen during a Send that ${refused ? 'is refused' : 'goes through'}`, async () => {
+    // Hold the first draft save, before the POST is built. A second Reply here
+    // must change neither the optimistic message nor the request that follows it.
+    const inner = globalThis.fetch;
+    let release!: () => void;
+    const held = new Promise<void>(resolve => (release = resolve));
+    const sent: { words: string; quote?: { of: string } }[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        if (String(input).includes('/draft')) await held;
+        if (String(input).endsWith('/reply')) sent.push(JSON.parse(String(init.body)));
+      }
+      return inner(input, init);
+    }) as typeof fetch;
     if (refused) replyMode = 'refuse-4xx';
     const el = await mount(false, true);
     const field = el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')!;
     expect(state(el).words).toBe(WORDS);
     expect(document.activeElement === field).toBe(false);
+    const reply = (id: string) => act(() => el.querySelector<HTMLButtonElement>(`[data-message-reply="${id}"]`)!.click());
+    const quote = () => el.querySelector('.ib-rbox [data-reply-quote]')?.getAttribute('data-reply-quote');
     try {
+      reply(THREAD);
+      expect(quote()).toBe(THREAD);
       await pressSend(el);
       await settle(2);
       expect([sendingNow(el), boxShown(el), field.readOnly, field.value]).toEqual([true, true, false, '']);
-      field.focus();
+      expect(sent).toHaveLength(0);
+      reply(ASKED);
+      expect(quote()).toBe(ASKED);
       type(el, 'And check the dates.');
       expect(field.value).toBe('And check the dates.');
     } finally {
@@ -1487,11 +1505,14 @@ for (const refused of [false, true]) {
     await settle(3);
     expect(state(el).words).toBe('And check the dates.');
     expect(document.activeElement === field).toBe(true);
+    expect(sent[0]?.quote?.of).toBe(THREAD);
+    expect(quote()).toBe(ASKED);
     if (refused) {
       expect(state(el).sendable).toBe(false);
       const switchDraft = () => act(() => el.querySelector<HTMLButtonElement>('[data-chat-drafts] button')!.click());
       switchDraft();
       expect(state(el).words).toBe(WORDS);
+      expect(quote()).toBe(THREAD);
       switchDraft();
       expect(state(el).words).toBe('And check the dates.');
       switchDraft();
@@ -1501,6 +1522,12 @@ for (const refused of [false, true]) {
     }
     await until(() => draftNow === 'And check the dates.', LIMIT * 8);
     expect(draftNow).toBe('And check the dates.');
+    expect(quote()).toBe(ASKED);
+    await pressSend(el);
+    await until(() => !sendingNow(el), LIMIT * 6);
+    expect(sent.at(-1)?.words).toBe('And check the dates.');
+    expect(sent.at(-1)?.quote?.of).toBe(ASKED);
+    expect(quote()).toBeUndefined();
   });
 }
 
@@ -1522,4 +1549,23 @@ test.skipIf(!hasDom)('a coordinator ignores the second click after a fast refusa
   await send(1);
   await until(() => stored.size === 1, LIMIT * 6);
   expect(replyPosts).toHaveLength(2);
+});
+
+test.skipIf(!hasDom)('Reply during a coordinator Send keeps the new quote even before the person begins typing', async () => {
+  const release = holdReplies();
+  const el = await mount(false, true);
+  const line = () => el.querySelector('.ib-rbox [data-reply-quote]')?.getAttribute('data-reply-quote');
+  try {
+    await pressSend(el);
+    act(() => el.querySelector<HTMLButtonElement>(`[data-message-reply="${ASKED}"]`)!.click());
+    expect(line()).toBe(ASKED);
+  } finally {
+    release();
+  }
+  await until(() => !sendingNow(el), LIMIT * 6);
+  await settle(3);
+  expect(line()).toBe(ASKED);
+  expect(state(el).words).toBe('');
+  act(() => el.querySelector<HTMLButtonElement>('[data-reply-quote-remove]')!.click());
+  expect(line()).toBeUndefined();
 });
