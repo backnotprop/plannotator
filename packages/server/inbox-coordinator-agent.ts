@@ -538,7 +538,8 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     };
     if (ask.verb === "list") {
       const entries = c.managed.filter((m) => !m.released_at);
-      const read = coordinatorThreadReader(deps, deps.list(), entries.map((m) => m.thread_id));
+      // Only the live ones say where an agent is now: one that last wrote in a done thread still works on its live one.
+      const read = coordinatorThreadReader(deps, deps.list(), ids);
       const lines = entries
         .filter((entry) => ask.state === "done" || isLiveEntry(entry))
         .map((entry) => ({ entry, one: read(entry) }))
@@ -762,7 +763,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
   };
   const overview = (c: InboxCoordinator, list: ReturnType<CoordinatorAgentDeps["list"]>, state: string | undefined, t: number) => {
     const entries = c.managed.filter((m) => !m.released_at);
-    const read = coordinatorThreadReader(deps, list, entries.map((m) => m.thread_id));
+    const read = coordinatorThreadReader(deps, list, entries.filter(isLiveEntry).map((m) => m.thread_id));
     const threads = entries.map(read);
     const chat = isLiveCoordinator(c) ? read({ thread_id: c.thread_id, how: "adopted", from_message_id: null, added_at: c.created_at }) : null;
     const agent = chat?.owner ? { host: chat.owner.host, doing: doingOf(chat).doing } : null;
@@ -791,7 +792,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
    * the words that name it are the asker's to add.
    */
   const run = async (ask: Ask, there: boolean, signal?: AbortSignal): Promise<Record<string, unknown>> => {
-    if (ask.session && !there) deps.arrived?.(ask.session);
+    if (ask.session && ask.of === undefined && ask.verb !== "coordinators") deps.arrived?.(ask.session);
     if (ask.verb === "coordinators" && ask.of === undefined) {
       const all = [...(await overviews(ask)), ...(there ? [] : await farOverviews(ask))];
       return { text: overviewsText(all, ask.state), json: { coordinators: all } };
@@ -802,7 +803,8 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     const here: NamedCoordinator[] = own.filter(isLiveCoordinator).map((c) => ({ id: c.id, name: nameOf(c) }));
     const far = byId || there ? [] : ((await deps.far?.list()) ?? []).flatMap(({ machine, coordinators }) => coordinators.map((c): NamedCoordinator => ({ id: c.id, name: c.name, machine })));
     const named = byId ? { id: byId.id, name: nameOf(byId) } : namedCoordinator(ask.of, [...here, ...far.filter((one) => !own.some((c) => c.id === one.id))]);
-    const mine = !there && !named.machine && !!ask.session && deps.threadOwner(deps.coordinators.get(named.id)!.thread_id)?.session === ask.session;
+    // An ended one is nobody's: it can only be read.
+    const mine = !there && !named.machine && !!ask.session && own.some((c) => c.id === named.id && isLiveCoordinator(c)) && deps.threadOwner(deps.coordinators.get(named.id)!.thread_id)?.session === ask.session;
     const acts = !mine && !readsCoordinator(ask);
     if (acts) mayAct(ask);
     let result: Record<string, unknown>;
@@ -822,7 +824,9 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     if (ask.verb === "coordinators" && named.machine) return { text: `On ${named.machine.name}: ${typeof result.text === "string" ? result.text : ""}`, json: { ...(result.json as object), computer: named.machine.name } };
     if (mine || there || ask.verb === "coordinators") return result;
     const head = `Coordinator ${ghostQuoted(named.name ?? "Coordinator")}${named.machine ? ` on ${named.machine.name}` : ""}${acts || SAYS_YOU.has(ask.verb) ? ' ("you" is that coordinator)' : ""}:`;
-    return { ...result, text: `${head}\n${typeof result.text === "string" ? result.text : ""}` };
+    // A page names the command for the next one; what it names must be one this reader can run.
+    const words = (typeof result.text === "string" ? result.text : "").replace(/( more: plannotator inbox coordinator )(?!--of )/g, `$1--of ${named.id} `);
+    return { ...result, text: `${head}\n${words}` };
   };
 
   /** Whether another agent may run this on a coordinator that is not it. */
