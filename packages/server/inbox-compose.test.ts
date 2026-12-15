@@ -171,6 +171,21 @@ describe("a thread the person starts", () => {
     expect(await (await send(goal)).json()).toMatchObject({ replayed: true, thread_id: result.thread_id, coordinator: { id: result.coordinator.id } });
   });
 
+  test("welcome: promotion stays open through its own notice and folds on the person's first reply, before a poll", async () => {
+    const { server, billing } = await setup(undefined, undefined, true);
+    const to = { host: "pi", session: "ses-promoted" };
+    await poll(server, to.session, to.host, billing);
+    const response = await post(server, "/api/inbox/messages", { to, body: "Check the release.", idempotency_key: "original" });
+    const { thread_id } = await response.json() as { thread_id: string };
+    await poll(server, to.session, to.host, billing);
+    const made = await post(server, "/api/inbox/coordinators", { thread_id }, { Origin: base(server) });
+    expect(await made.json()).toMatchObject({ coordinator: { welcome: "pending" } });
+    const read = async () => (await fetch(`${base(server)}/api/inbox/coordinators`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json();
+    expect(await read()).toMatchObject({ coordinators: [{ welcome: "pending" }] });
+    expect((await post(server, `/api/inbox/messages/${thread_id}/reply`, { words: "Start with the docs.", idempotency_key: "promoted" })).ok).toBe(true);
+    expect(await read()).toMatchObject({ coordinators: [{ welcome: "done" }] });
+  });
+
   test("goes to the chosen session only, as a new-thread wake; its delivery and the agent's answer follow in the same thread", async () => {
     const { server, client, billing } = await setup();
     await poll(server, "ses-pi", "pi", billing);
