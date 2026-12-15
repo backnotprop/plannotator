@@ -5,7 +5,10 @@ import { useThreadArmed } from '../threadArmed';
 import { postDecisions, threadHasQuestionCards } from '../decisionExport';
 import { ThreadPullsButton } from '../threadPulls/ThreadPulls';
 import { machineOf } from '../inboxUrl';
-import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { WorkerHeader } from '../coordinator/workerHeader';
+import { WorkerHeading } from '../coordinator/WorkerHeading';
+import { startTransition, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { capturePlace, holdPlace, landingBlock, landingTop, latestInViewTop, openerOf, opensFile, parsePlaceLayout, placeInView, placeLayoutKey, placeSelector, placeShown, restorePlace, type ThreadPlace } from '../threadPlace';
 import { AnnotationType, type Annotation } from '@plannotator/ui/types';
 import type { InboxNoteBlock } from '@plannotator/core/inbox-context-notes';
@@ -70,6 +73,8 @@ import { ThreadMore, type CopyMenuHost, type ThreadMoreLaunch } from './CopyMenu
 import { RunLine, RunLineAfter } from './RunLine';
 import { RunStopPlace, RunStopSlot } from './RunStop';
 import { FootDescriptions } from './FootDescriptions';
+import { ReplyContext, replyContexts } from '../coordinator/ReplyContext';
+import { useWorkerLinks } from '../coordinator/workerLinks';
 import { coordinatorChatSpeaker, speaksForCoordinator } from '../coordinator/coordinatorSpeaker';
 import { runLineSpeaks } from './runLineSpeaks';
 import { OwnStartMark } from '../parts/ownStartMark';
@@ -235,7 +240,7 @@ import { answersItself, replyKeysToRenew, routeReplyContents, routeSendAnnotatio
 import { carriedFile, FilePanePending, fileNamedIn, inFileHost } from '../thread/filePending';
 import { FOLD_STEP, isSuperseded, NO_ANNOTATIONS, NO_QUESTIONS, NO_IDS, NO_OUTBOX, NO_SENT_ANSWERS, askingSessionOf, commentTags, emptyAnswerFor, isOtherAgent, isScriptPost, moveMessageFocus, newBelow, otherSendSessions, reducedMotion, replyKeyOf, reviewOutcomesOf, SCRIPT_AUTHOR_NAME, spanWords, stillHidden, threadAskerName, topVisibleMessage, type FoldState } from '../thread/helpers';
 import { ThreadTickRail } from '../parts/ThreadTickRail';
-import { isPermissionPrompt, permissionAnswerReplies, withoutUndrawnNotes } from '../thread/drawnMessages';
+import { drawnMessages, isPermissionPrompt, permissionAnswerReplies, withoutUndrawnNotes } from '../thread/drawnMessages';
 import { isQuietNote, QuietNote } from '../parts/QuietNote'; import { formerAgents, isOthersPrompt, launchedAtOf } from '../thread/switchNotes';
 import { NO_SKILLS_HINT_MS, SHOW_NEW_MESSAGE_BUTTON, THREAD_GONE_TEXT, useCanvasReply } from '../thread/replyBox';
 import { useSideCommand } from '../ask/sideCommand';
@@ -314,8 +319,8 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   // While the agent rests there is no line: the attach command still comes with the thread (a phone has no Open in Terminal).
   const attach = runLine?.attach_command ?? attachCommand;
   // Terminal is on the Inbox's computer: never from a phone or the tailnet, and only with a session or a refused folder.
-  // Not for another machine's thread either (remote launch): its Terminal is on that machine; Copy attach command is the way in.
-  const openTerminal = launched && !phone && remote !== true && !machine && !inboxLaunchInRex(launched) && (launched.session_ref || runLine?.untrusted) ? () => void launchAct(() => inboxApi.launchOpen(launched.id)) : null;
+  // Not for another machine's thread either (remote launch): its Terminal is on that machine; Copy attach command is the way in. Nor on boat: no terminal here reaches that session.
+  const openTerminal = launched && !phone && remote !== true && !machine && !inboxLaunchInRex(launched) && !launched.boat && (launched.session_ref || runLine?.untrusted) ? () => void launchAct(() => inboxApi.launchOpen(launched.id)) : null;
   const launchMenu: ThreadMoreLaunch | null =
     launched && runLine !== undefined && !launched.deleted_at
       ? {
@@ -709,18 +714,13 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   const hiddenNow = new Set([...fold.hidden.flatMap((ids, index) => stillHidden(ids, fold.shown[index])), ...hiddenEarlier]);
   const allOpen = thread.messages.every((m) => !fold.folded.has(m.id)) && hiddenNow.size === 0;
   const sectionRef = useRef<HTMLElement>(null);
+  useWorkerLinks(sectionRef);
   const replyKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'reply' });
   const openItemsKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'openItems' });
   /** After a fold changes: keep the message the person acted on in place, then move focus. */
   const anchorRef = useRef<{ id: string | null; top: number; focus: string | null; folding: boolean; room?: boolean } | null>(null);
-  /**
-   * The room a step of the middle fold borrowed below the thread (`[data-fold-room]`): when the thread below
-   * the fold is too short to scroll as far as the step needs, the step adds this empty end so the newest
-   * messages stay put. It is only ever the blank part of the view below the last message, and it shrinks to
-   * the part still in view (`shrinkRoom`) on every scroll and after every change to the thread, so it never
-   * shows as an empty end, nothing moves when it goes, and an arrival or a send's scroll to the end never
-   * lands in it.
-   */
+  // A middle fold may need blank space at the end to keep the newest messages in place.
+  // Shrink it as the person scrolls or the thread changes so arrivals and sends never land in blank space.
   const roomRef = useRef<HTMLDivElement>(null);
   const shrinkRoom = useCallback(() => {
     const body = bodyRef.current;
@@ -2017,6 +2017,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
     const target = keyTarget(event);
     if (!target || target === document.body) return paneOverThread(sectionRef.current) ? null : 'thread';
     if (sectionRef.current?.contains(target) && !target.closest('[data-thread-pane]')) return 'thread';
+    if (worker && headRef.current?.contains(target)) return 'thread';
     if (coordinatorWorker && target.closest('.ib-co-tabs [role="tab"]')?.getAttribute('data-key') === thread.thread_id) return 'thread';
     if (target.closest('[data-attachment-pane]')) return 'file';
     const row = target.closest('.ib-listcol [data-thread-id]');
@@ -3488,7 +3489,14 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
       (x) => x.id !== m.id && x.author.kind === 'agent' && x.author.session === session && (x.questions ?? []).some((q) => q.state === 'sent' && !!q.answer?.selected.includes(INBOX_PERMISSION_FULL)),
     );
   };
-  const askedBy = (message: InboxMessageWire) => (message.reply_to ? thread.messages.find((m) => m.id === message.reply_to) : undefined);
+  const messagesById = useMemo(() => new Map(thread.messages.map(m => [m.id, m])), [thread.messages]);
+  const askedBy = (message: InboxMessageWire) => message.reply_to ? messagesById.get(message.reply_to) : undefined;
+  const feed = useMemo(() => questionsOnly.on || !sendsDrawn.length ? thread.messages : [...thread.messages, ...sendsDrawn.map(d => d.message)], [questionsOnly.on, sendsDrawn, thread.messages]);
+  const contexts = useMemo(() => {
+    if (!coordinatorChat) return null;
+    const drawn = drawnMessages(feed, { launchOn: promptsOn, hidden: hiddenEarlier });
+    return replyContexts(feed.filter(m => !m.taken_back_at && drawn(m)), sentAnswersByReply);
+  }, [coordinatorChat, feed, promptsOn, hiddenEarlier, sentAnswersByReply]);
   // A reply the person sent to another session names the session that took it
   // ("Claude Code (another session)" when it is the asker's own host).
   const toName = (message: InboxMessageWire, to: { host: string; session: string }) => // two agents: as the "to" list names it
@@ -3908,7 +3916,9 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
     const article = bodyRef.current?.querySelector(`[data-message-article="${CSS.escape(message.id)}"] .ib-msg`) ?? null;
     const words = given ?? (pressed?.id === message.id ? pressed.words : null) ?? selectedWordsIn(article);
     const { quote: arrowQuote, aim: session } = arrowReply(thread.messages, message, words, !!quoteRef.current);
-    if (arrowQuote !== undefined) setQuote(arrowQuote);
+    // In a chat, the person's own intervening messages also put the agent's bubble in the past.
+    if (coordinatorChat && !words && message.author.kind === 'agent' && message.id !== newestId) setQuote({ of: message.id });
+    else if (arrowQuote !== undefined) setQuote(arrowQuote);
     if (words) window.getSelection()?.removeAllRanges();
     // The box open already: focus goes to it, the caret after its words (never left on the arrow, where keys are shortcuts).
     if (!pillActive || !session) return boxRef.current.open ? focusReplyEnd() : openBox();
@@ -4337,13 +4347,16 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
 
   // A phone's header gives way one step at a time so it stays on one line with room for the subject (headFit.ts):
   // tighter padding, the Artifacts count, then the way back's label; the subject shows only with room to read.
+  const worker = useContext(WorkerHeader);
+  const foldInMenu = worker && (phone || worker.tight);
+
   const headRef = useRef<HTMLDivElement>(null);
   const headSig = [phone, artifactsOn, artifactsButton, artifactList.length, linkList.count, linksOn, one, !!sketchHeader, sketchHeaderKey, markReadOffered, markUnreadOffered, readAt !== null, backLabel, typeKey, sidePane.sig, questionsOnly.sig(openCounts(openQ.questions, openActions).total + (planWaiting ? 1 : 0) + (questionsExtra?.open ?? 0))].join('|');
   const headFittedFor = useRef('');
   const fitHeadRef = useRef<(force?: boolean) => void>(() => {});
   fitHeadRef.current = (force = false) => {
     const head = headRef.current;
-    if (!head) return;
+    if (!head || worker) return;
     const key = `${head.getBoundingClientRect().width}|${headSig}`;
     if (!force && key === headFittedFor.current) return;
     headFittedFor.current = key;
@@ -4405,7 +4418,6 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   };
   // The questions view draws a held reply from this list, as it always did; the thread draws it as its own bubble.
   const visibleOutbox = outbox.filter(entry => (questionsOnly.on || !sendsDrawn.some(d => d.key === entry.key)) && !thread.messages.some(m => m.idempotency_key === entry.key));
-  const feed = questionsOnly.on || !sendsDrawn.length ? thread.messages : [...thread.messages, ...sendsDrawn.map(d => d.message)];
   const sendStrip = <SendStrip outbox={visibleOutbox} machine={machine} onDismiss={onDismissOutbox} sends={questionsOnly.on ? sendsDrawn : []} announced={announced} />;
   const permCard = (message: InboxMessageWire) => <PermissionCard message={message} time={whenTime(message.created_at)} run={isOthersPrompt(message, otherPrompts) ? null : (runLine ?? null)} phone={phone} newest={message.id === newestId} arrived={arrivedAfterOpen(message.id)} followUp={permFollowUp(message)} terminal={launchMenu && !isOthersPrompt(message, otherPrompts) ? { open: openTerminal, copyAttach: launchMenu.copyAttach } : null} fullUsed={permFullUsed(message)} machine={machine} onChanged={onChanged} />;
 
@@ -4524,36 +4536,11 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
     close: setAside, discard: discardReply,
     attach: (list) => (phone ? replyFiles.attach(list) : replyFiles.add(list)),
   });
-  return (
-    <CommentPictures thread={thread.thread_id} records={records}>
-    <ReuseContext.Provider value={reuseApi}><HeldScopeContext.Provider value={footHeld.scope}><AuthorNamesProvider value={authors.sharedName} menu={authors.acts}><OwnStartMark name={runLine?.own?.name} session={startedTo?.session}>
-    <section
-      ref={sectionRef}
-      onFocusCapture={onPaneFocus}
-      onPointerDownCapture={onPaneFocus}
-      data-co-chat={coordinatorChat ? '' : undefined} inert={coordinatorChat && parked || undefined}
-      className={`ib-pane${(fileOpen && !coordinatorChat) || swarmUi.beside ? ' ib-withfile' : ''}`}
-      data-full={threadAlone && !fileOpen && !swarmUi.beside ? '' : undefined}
-      aria-label={thread.subject ?? 'Thread'}
-      data-thread-id={thread.thread_id}
-      {...paneDrop.handlers}
-    >
-      <ReplyWriting threadId={thread.thread_id} open={box.open} onOpen={openBox} text={replyText} kept={keptWords !== ''} sending={sending}
-        loading={replyDraft.loadedFor !== thread.thread_id} subject={unsentSubject} unsentFiles={unsentFiles} files={replyFiles.files.length > 0} pane={sectionRef} />
-      {paneDrop.over && (
-        <div className="ib-panedrop" aria-hidden="true" data-pane-drop="">
-          <span className="ib-panedrop-card">
-            <Icon name="clip" size={20} />
-            <span>
-              <b>Drop to attach to your reply</b>
-              <span className="ib-panedrop-sub">Images, PDFs, any file up to {INBOX_UPLOAD_MAX_BYTES / (1024 * 1024)} MB</span>
-            </span>
-          </span>
-        </div>
-      )}
-      <div className="ib-phead" ref={headRef} data-artifacts-on={artifactsOn ? '' : undefined}>
+  const workerName = thread.thread_name?.trim() || heading;
+  const controls = (
+      <div className="ib-phead" ref={headRef} data-worker-tools={worker ? '' : undefined} data-fit={phone && worker ? 'questions' : undefined} data-artifacts-on={artifactsOn ? '' : undefined}>
         {/* A phone leads with the way back to the list; the ⋯ menu (with Archive) sits at the right, where the close was. */}
-        {phone && artifactsOn ? (
+        {worker ? null : phone && artifactsOn ? (
           // On a phone Artifacts is a screen of its own: its way back is to the thread (the browser's Back, so the swipe agrees).
           <>
             <button type="button" className="ib-pback" onClick={() => onArtifacts?.(false)} aria-label="Back to the thread" data-artifacts-phone-back="">
@@ -4615,7 +4602,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
             {/* The thread's title, always in the bar and nowhere in the body (the owner, 2026-11-15): its name (the list's
                 rule, `threadChipName`; in Reviews, `barName`) with its heading after it, muted, else its heading; cut, a
                 tap opens it whole (thread/ThreadBarTitle.tsx). The pane's h2, the focus target when focus has nowhere else to go. */}
-            <ThreadBarTitle key={thread.thread_id} thread={thread} name={barName} heading={heading} />{!artifactsOn && swarmUi.button}
+            {!worker && <ThreadBarTitle key={thread.thread_id} thread={thread} name={barName} heading={heading} />}{!artifactsOn && swarmUi.button}
             {!artifactsOn && sidePane.button}{sketchHeader}{!artifactsOn && <QuestionsOnlySwitch state={questionsOnly} count={openCounts(openQ.questions, openActions).total + (planWaiting ? 1 : 0) + (questionsExtra?.open ?? 0)} />}
             {/* The thread's PRs (approval "inbox-pr-binding"): Artifacts' sibling, right before it (the owner, 2026-12-09), at its icon's size;
                 none, no button (the ⋯ menu's Add a pull request shows it with its card open on the Add field). */}
@@ -4651,7 +4638,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
                 </button>
               </Tip>
             )}
-            {!one && !artifactsOn && !(phone && coordinatorChat) && !(coordinatorChat && allOpen) && (
+            {!one && !artifactsOn && !(phone && coordinatorChat) && !foldInMenu && !(coordinatorChat && allOpen) && (
               <Tip content={allOpen ? 'Fold the earlier messages' : 'Expand all messages'}>
                 <button type="button" className="ib-iconbtn" data-expand-all="" onClick={expandAll} aria-label={allOpen ? 'Fold the earlier messages' : 'Expand all messages'}>
                   <Icon name={allOpen ? 'fold' : 'unfold'} size={16} />
@@ -4660,7 +4647,9 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
             )}
             <ThreadMore
               {...copyHost}
-              chatActions={phone && coordinatorChat ? {
+              chatActions={foldInMenu ? {
+                artifacts: null, fold: one ? null : { allOpen, toggle: expandAll },
+              } : phone && coordinatorChat ? {
                 artifacts: artifactsButton ? { label: linksOnly ? `Links, ${linkList.count}` : `Artifacts, ${artifactList.length}`, open: () => onArtifacts?.(true) } : null,
                 fold: one || allOpen ? null : { allOpen, toggle: expandAll },
               } : undefined}
@@ -4687,7 +4676,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
               }
             />
 
-            {phone || backBesideFile || ((stacked || threadAlone) && !paired) ? null : (
+            {worker || phone || backBesideFile || ((stacked || threadAlone) && !paired) ? null : (
               <>
                 <span className="ib-vsep" aria-hidden="true" />
                 <Tip content="Close">
@@ -4700,6 +4689,36 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
           </>
         )}
       </div>
+  );
+  return (
+    <CommentPictures thread={thread.thread_id} records={records}>
+    <ReuseContext.Provider value={reuseApi}><HeldScopeContext.Provider value={footHeld.scope}><AuthorNamesProvider value={authors.sharedName} menu={authors.acts}><OwnStartMark name={runLine?.own?.name} session={startedTo?.session}>
+    <section
+      ref={sectionRef}
+      onFocusCapture={onPaneFocus}
+      onPointerDownCapture={onPaneFocus}
+      data-co-chat={coordinatorChat ? '' : undefined} inert={coordinatorChat && parked || undefined}
+      className={`ib-pane${(fileOpen && !coordinatorChat) || swarmUi.beside ? ' ib-withfile' : ''}`}
+      data-full={threadAlone && !fileOpen && !swarmUi.beside ? '' : undefined}
+      aria-label={worker ? workerName : thread.subject ?? 'Thread'}
+      data-thread-id={thread.thread_id}
+      {...paneDrop.handlers}
+    >
+      <ReplyWriting threadId={thread.thread_id} open={box.open} onOpen={openBox} text={replyText} kept={keptWords !== ''} sending={sending}
+        loading={replyDraft.loadedFor !== thread.thread_id} subject={unsentSubject} unsentFiles={unsentFiles} files={replyFiles.files.length > 0} pane={sectionRef} />
+      {paneDrop.over && (
+        <div className="ib-panedrop" aria-hidden="true" data-pane-drop="">
+          <span className="ib-panedrop-card">
+            <Icon name="clip" size={20} />
+            <span>
+              <b>Drop to attach to your reply</b>
+              <span className="ib-panedrop-sub">Images, PDFs, any file up to {INBOX_UPLOAD_MAX_BYTES / (1024 * 1024)} MB</span>
+            </span>
+          </span>
+        </div>
+      )}
+      {worker && <WorkerHeading threadId={thread.thread_id} name={workerName} controls={headRef} />}
+      {worker ? worker.slot && createPortal(controls, worker.slot) : controls}
       {headLine}<div
         className={`ib-pbody${one ? '' : ' ib-folding'}`}
         ref={bodyRef}
@@ -4920,6 +4939,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
           const tagNames = sentTags.map((t) => authors.sessionName(t.session) ?? tagName(t,ownerOfSent && 'host' in ownerOfSent ? ownerOfSent.host : null, ownerOfSent && 'session' in ownerOfSent ? ownerOfSent.session : null)).join(', ');
           const revealed = revealedId === message.id;
           const earlier = earlierDelivered(message);
+          const originals = contexts?.get(message.id);
           const ownReply = coordinatorChat && speaksForCoordinator(message, speakerNames, formerSpeakers);
           const routine = coordinatorChat && message === last && delivered?.state === 'delivered'
             && !delivered.stuck && !delivered.ended && !takeBackLast && !shownRun && !savedCard && !tagLines.length;
@@ -4999,8 +5019,10 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
                 ) : (
                 <>
                 {reviewView?.asked && message.id === thread.messages[0]?.id && <p className="ib-rvasked" data-review-asked="">{reviewView.asked}</p>}
-                {message.author.kind === 'person' && message.quote && (
-                  <SentQuoteLine message={thread.messages.find((m) => m.id === message.quote!.of)} words={message.quote.words} phone={phone} onJump={() => jumpToQuote(message.quote!)} />
+                {originals ? (
+                  <ReplyContext originals={originals} name={m => speakerOf(m).name} jump={jumpToQuote} />
+                ) : !coordinatorChat && message.author.kind === 'person' && message.quote && (
+                  <SentQuoteLine message={messagesById.get(message.quote.of)} words={message.quote.words} phone={phone} onJump={() => jumpToQuote(message.quote!)} />
                 )}
                 {voice.others.wrap(<MessageView data={bodyData(previewPicks(message, sendsDrawn), name)} draw={drawMessageBody} />)}
                 </>

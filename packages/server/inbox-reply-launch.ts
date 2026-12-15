@@ -45,7 +45,7 @@ export function createInboxReplyLaunch(options: {
   store: { replyByKey(messageId: string, key: string): InboxMessage | null; message(id: string): InboxMessage | null | undefined };
   /** The folders a live coordinator's chat opens; none for any other thread. */
   opens?: (threadId: string) => Promise<readonly string[]>;
-  launch: Pick<InboxLaunch, "enabled" | "target" | "prepare" | "abandon" | "begin" | "resumes" | "gone">;
+  launch: Pick<InboxLaunch, "enabled" | "target" | "prepare" | "abandon" | "begin" | "resumes" | "gone"> & Partial<Pick<InboxLaunch, "launchOfThread" | "startsIn">>;
   live: { askerLive(session: string): boolean };
   resolveProject: (path: string) => Promise<InboxProject>;
   /** The Orca chat a Claude Code session was (inbox-orca-chat-wake.ts): a reply in its place starts a new chat in Orca. */
@@ -80,6 +80,8 @@ export function createInboxReplyLaunch(options: {
           ...(value.model !== undefined ? { model: value.model } : {}),
           ...(value.effort !== undefined ? { effort: value.effort } : {}),
           ...(value.primary_agent !== undefined ? { primary_agent: value.primary_agent } : {}),
+          // The session it replaces ran on boat: the new one starts there too (its agent has the place it had).
+          ...(options.launch.launchOfThread?.(answered.thread_id)?.boat && typeof value.agent === "string" && options.launch.startsIn?.("boat", value.agent) ? { start_in: "boat" } : {}),
         },
       };
       const target = options.launch.target(to);

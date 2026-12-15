@@ -8,6 +8,13 @@
  *
  * Nor does boat say that a start can be sent twice. So the process's folder, named here before the start is sent, is
  * what lets it begin: a start without an answer is called off by that name, and ends whether it began already or not yet.
+ *
+ * One more channel rides on its stderr, apart from the agent's stdout: lines a helper on the machine writes for this
+ * Inbox (the agent's Inbox tools, inbox-launch-boat-tools.ts). The agent's stderr is a pipe, the `chan` FIFO in the
+ * process's folder, that one `cat` hands on to boat; a helper the agent started finds that folder (its `pid` file names
+ * the runner, one of the helper's ancestors) and writes the same FIFO. Each of its lines is `BOAT_CHANNEL_MARK` + text
+ * + newline in one write under the pipe's atomic size, so the agent's own stderr never cuts one. They are taken out of
+ * what `stderr` hears and handed to `channel` whole, at whatever place in the stream they come.
  */
 import { randomBytes } from "node:crypto";
 import { BoatError, boatCall, type BoatFetch } from "./inbox-boat-machine";
@@ -25,13 +32,16 @@ const RETRY_MS = [500, 1_000, 2_000, 5_000, 10_000, 30_000];
  */
 const RUN = `d="${DIR}/$1"; shift
 exec 3< <(exec sh -c 'echo $$ > "$1/reader"; exec tail -c +1 -f "$1/in" 2>/dev/null' _ "$d")
+mkfifo "$d/chan"; cat < "$d/chan" >&2 & c=$!
+exec 4<>"$d/chan"
 set -m
-"$@" <&3 3<&- &
-p=$!; exec 3<&- 2>/dev/null
-trap 'kill -TERM -- -$p 2>/dev/null; kill "$(cat "$d/reader")" 2>/dev/null; exit 143' TERM
+"$@" <&3 3<&- 2>&4 4>&- &
+p=$!; exec 3<&- 4>&- 2>/dev/null
+trap 'kill -TERM -- -$p 2>/dev/null; kill "$(cat "$d/reader")" $c 2>/dev/null; exit 143' TERM
 echo "$p $$" > "$d/pid.new"; mv "$d/pid.new" "$d/pid"
 wait $p; code=$?
 kill "$(cat "$d/reader")" 2>/dev/null
+n=0; while kill -0 $c 2>/dev/null && [ $n -lt 20 ]; do sleep 0.1; n=$((n+1)); done; kill $c 2>/dev/null
 exit $code`;
 
 /**
@@ -63,9 +73,19 @@ if ln "t.$$" "w.$2" 2>/dev/null; then cat "t.$$" >> in; fi
 rm -f "t.$$"
 find . -name 'w.*' -mmin +60 -delete`;
 
-/** The end of its input, as a local child's stdin closes. */
-const END = `n=0; until [ -f "${DIR}/$1/reader" ]; do [ $n -ge 100 ] && exit 0; sleep 0.1; n=$((n+1)); done
-kill "$(cat "${DIR}/$1/reader")" 2>/dev/null; true`;
+/**
+ * The end of its input, as a local child's stdin closes: what was written goes through first. Linux says how far the
+ * reader is in the file (/proc); elsewhere (a test's machine) it has a moment.
+ */
+const END = `cd "${DIR}/$1" || exit 0
+n=0; until [ -f reader ]; do [ $n -ge 100 ] && exit 0; sleep 0.1; n=$((n+1)); done
+r=$(cat reader); size=$(wc -c < in | tr -d ' ')
+n=0; while [ $n -lt 100 ] && kill -0 "$r" 2>/dev/null; do
+  if [ -d "/proc/$r/fdinfo" ]; then cat /proc/$r/fdinfo/* 2>/dev/null | grep -q "^pos:[[:space:]]*$size$" && break
+  elif [ $n -ge 6 ]; then break; fi
+  sleep 0.05; n=$((n+1))
+done
+sleep 0.05; kill "$r" 2>/dev/null; true`;
 
 export interface BoatProcessRef {
   machine: string;
@@ -88,6 +108,8 @@ export interface BoatExit {
 export interface BoatProcessEvents {
   stdout: (text: string) => void;
   stderr?: (text: string) => void;
+  /** A line of the extra channel (without its mark and newline). */
+  channel?: (line: string) => void;
   exit: (exit: BoatExit) => void;
 }
 
@@ -157,9 +179,11 @@ async function callOff(calls: BoatCalls, path: string, name: string): Promise<vo
  * off, may have left. Before a new agent starts on it, so one at a time works there.
  */
 export async function endBoatProcesses(calls: BoatCalls, machine: string): Promise<void> {
-  const all = `mkdir -p "${DIR}"; cd "${DIR}"; for d in */; do [ -d "$d" ] || continue; bash -c ${quote(CALL_OFF)} _ "\${d%/}" || exit 1; done; rm -rf "${DIR}"`;
+  const all = `mkdir -p "${DIR}"; cd "${DIR}"; for d in */; do [ -d "$d" ] || continue; bash -c ${quote(CALL_OFF)} _ "\${d%/}" || exit 1; done
+# A last write to one that ended may still land here: a folder that fills while it is removed is tried again.
+n=0; until rm -rf "${DIR}" 2>/dev/null; do [ $n -ge 100 ] && exit 2; sleep 0.1; n=$((n+1)); done`;
   const done = await boatCall(calls.fetch, calls.key, "POST", `/sandboxes/${machine}/commands`, { command: `bash -c ${quote(all)}`, timeoutSeconds: 120 });
-  if (done.exitCode !== 0) throw new Error("boat: an agent still runs on the machine and could not be ended.");
+  if (done.exitCode !== 0) throw new Error(done.exitCode === 2 ? "boat: what an earlier agent left on the machine could not be cleared." : "boat: an agent still runs on the machine and could not be ended.");
 }
 
 /** Goes on with a process from its `ref`: what it wrote meanwhile comes first. */
@@ -170,6 +194,7 @@ export function attachBoatProcess(calls: BoatCalls, from: BoatProcessRef, on: Bo
   let over = false;
   let closeStream = () => {};
   let failures = 0;
+  const stderr = channelSplitter(on);
 
   const finish = (exit: BoatExit) => {
     if (over) return;
@@ -187,7 +212,8 @@ export function attachBoatProcess(calls: BoatCalls, from: BoatProcessRef, on: Bo
         failures = 0;
         if (frame.type === "stdout" || frame.type === "stderr") {
           ref[frame.type] = frame.nextOffset as number;
-          on[frame.type]?.(String(frame.data ?? ""));
+          if (frame.type === "stderr") stderr(String(frame.data ?? ""));
+          else on.stdout(String(frame.data ?? ""));
         } else if (frame.type === "exit") {
           finish({ code: (frame.exitCode as number | null) ?? null, signal: (frame.signal as string | null) ?? null, lost: frame.status === "lost" });
         } else if (frame.type === "reconnect") reconnecting = true;
@@ -299,5 +325,57 @@ export function attachBoatProcess(calls: BoatCalls, from: BoatProcessRef, on: Bo
     },
   };
 }
+
+/** What starts a line of the extra channel on a process's stderr: no agent writes it. */
+export const BOAT_CHANNEL_MARK = "\u001ePLNB ";
+/** The most a writer puts in one line, mark and newline included: one write under any pipe's atomic size (4096). */
+export const BOAT_CHANNEL_LINE_MAX = 4000;
+
+/** stderr as it comes, with the channel's lines taken out whole; a line or a mark cut between two pieces waits. */
+function channelSplitter(on: BoatProcessEvents): (text: string) => void {
+  let held = "";
+  return (piece) => {
+    let text = held + piece;
+    held = "";
+    let plain = "";
+    for (;;) {
+      const at = text.indexOf(BOAT_CHANNEL_MARK);
+      if (at < 0) {
+        // The start of a mark at the very end may be cut: it waits for the next piece.
+        const cut = text.lastIndexOf("\u001e");
+        if (cut >= 0 && BOAT_CHANNEL_MARK.startsWith(text.slice(cut))) [plain, held] = [plain + text.slice(0, cut), text.slice(cut)];
+        else plain += text;
+        break;
+      }
+      const end = text.indexOf("\n", at);
+      plain += text.slice(0, at);
+      if (end < 0) {
+        held = text.slice(at);
+        break;
+      }
+      on.channel?.(text.slice(at + BOAT_CHANNEL_MARK.length, end));
+      text = text.slice(end + 1);
+    }
+    if (plain) on.stderr?.(plain);
+  };
+}
+
+/**
+ * Who hears a machine's channel: the part that put the helper there (inbox-launch-boat-tools.ts) listens; the launch's
+ * child (inbox-launch-boat.ts) hands on what it heard. By boat account (its `fetch`) and machine; one listener each.
+ */
+const channels = new WeakMap<BoatFetch, Map<string, (line: string) => void>>();
+export const boatChannels = {
+  listen(fetch: BoatFetch, machine: string, heard: (line: string) => void): () => void {
+    let all = channels.get(fetch);
+    if (!all) channels.set(fetch, (all = new Map()));
+    all.set(machine, heard);
+    return () => void (all.get(machine) === heard && all.delete(machine));
+  },
+  /** A line no one listens for is dropped: its writer sends it again until it has an answer. */
+  heard(fetch: BoatFetch, machine: string, line: string): void {
+    channels.get(fetch)?.get(machine)?.(line);
+  },
+};
 
 const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
