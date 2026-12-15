@@ -110,6 +110,8 @@ export interface InboxCoordinatorAsk {
   message_id: string;
   name: string;
   state: "in-progress" | "open" | "complete";
+  /** The held threads working on it (`ask --thread`). None: answered in the chat. */
+  threads?: string[];
 }
 
 /** `file`: a message's first attachment in the chat or a held thread; `path`: a file on this computer, shown as one the chat's newest message names. */
