@@ -201,10 +201,10 @@ export function inboxLaunchedSession(root: { to?: { session: string } | null; la
 export function inboxLaunchedWakeOf(message: {
   to?: { session: string } | null;
   launch?: Pick<InboxLaunchRecord, "agent" | "session" | "session_ref" | "scratch" | "made_folder" | "clone" | "deleted_at"> | null;
-}): { agent: Exclude<InboxLaunchRecord["agent"], "oh-my-pi" | "antigravity" | "muse">; project: boolean } | null {
+}): { agent: Exclude<InboxLaunchRecord["agent"], "oh-my-pi" | "antigravity" | "muse" | "conductor">; project: boolean } | null {
   const launch = message.launch;
-  // Antigravity's and Muse Code's wake text carries no bridge fields (inbox-vibe-wake.ts), so they get none: the wire is unchanged.
-  if (!launch || launch.deleted_at || !message.to || launch.agent === "antigravity" || launch.agent === "muse") return null;
+  // Antigravity's, Muse Code's and Conductor's wake text carries no bridge fields (inbox-vibe-wake.ts), so they get none: the wire is unchanged.
+  if (!launch || launch.deleted_at || !message.to || launch.agent === "antigravity" || launch.agent === "muse" || launch.agent === "conductor") return null;
   if (inboxLaunchedSession(message) !== message.to.session) return null;
   // Oh My Pi runs Plannotator's Pi extension: its session is told what a Pi session is, word for word.
   return { agent: launch.agent === "oh-my-pi" ? "pi" : launch.agent, project: !launch.scratch && !launch.made_folder && !launch.clone };
