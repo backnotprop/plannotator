@@ -13,6 +13,7 @@ import { inboxRunsInWords, isInboxCoordinatorPick, isInboxCoordinatorReply, isIn
 import { lookBoundary } from "@plannotator/core/inbox-folding";
 import type { InboxCoordinatorActivity, InboxCoordinatorThread } from "./coordinator-types";
 import { COORDINATOR_CAPS } from "./coordinator-fields";
+import { waitsForLimit } from "./coordinator-limits";
 import { coordinatorPlaceOf, type CoordinatorGroup } from "./coordinator-groups";
 import type { GridThreadIn } from "./grid";
 
@@ -121,6 +122,7 @@ export function stateOf(t: CoordinatorThreadIn, now: number): CoordinatorStateNa
 /** What its agent is doing: working, idle, blocked (and on what), stopped, failed, or ended. */
 export function doingOf(t: CoordinatorThreadIn): { doing: "working" | "idle" | "blocked" | "stopped" | "failed" | "ended" | null; blocked_on: string | null } {
   if (t.stopped) return { doing: "stopped", blocked_on: null };
+  if (t.row?.plan_limit?.state === "waiting") return { doing: "blocked", blocked_on: waitsForLimit(t.row.plan_limit, Date.now()) };
   if (t.failed) return { doing: "failed", blocked_on: null };
   const agent = t.agent;
   const mark = agent?.status_mark;

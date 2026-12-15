@@ -49,6 +49,7 @@ import { coordinatorAsksLine, coordinatorDurationWords, coordinatorIsoSeconds, c
 import { coordinatorChatWake, coordinatorNotWokenWhy, coordinatorWakeStep, type CoordinatorNotRunning } from "@plannotator/shared/inbox/coordinator-wake";
 import type { CoordinatorTold, InboxCoordinatorStore } from "./inbox-coordinators";
 import type { CoordinatorItem, CoordinatorItemInput, CoordinatorItemKind } from "@plannotator/shared/inbox/coordinator-items";
+import { coordinatorLimitNews } from "@plannotator/shared/inbox/coordinator-limits";
 import { coordinatorItemSettled, coordinatorItemsOf } from "@plannotator/shared/inbox/coordinator-item-read";
 import type { CoordinatorItemStore } from "./inbox-coordinator-items";
 import { waitsOf } from "./inbox-coordinator-inbox";
@@ -99,6 +100,8 @@ export interface CoordinatorWatchDeps<L = unknown> {
   chatLive: (c: InboxCoordinator, look: L) => boolean;
   /** The chat's agent is in a turn: no note goes into it. Absent: never. */
   chatWorking?: (c: InboxCoordinator, look: L) => boolean;
+  /** A linked computer's name. Absent: not known. */
+  machineName?: (machine: string) => string | null;
   /** The computer a thread's agent runs on, when it is not this one. */
   computerOf?: (threadId: string) => string | null;
   /**
@@ -689,7 +692,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     const held = new Set([...c.managed.filter(isLiveEntry).map((m) => m.thread_id), ...follows.keys()]);
     const found: CoordinatorItemInput[] = [];
     const past = new Set<string>();
-    const settled = [...open].filter(([id]) => !held.has(id)).flatMap(([, mine]) => mine.filter((i) => i.kind !== "reminder").map((i) => i.n));
+    const settled = [...open].filter(([id]) => !held.has(id)).flatMap(([, mine]) => mine.filter((i) => i.kind !== "reminder" && i.kind !== "limit").map((i) => i.n));
     for (const t of threads) {
       const id = t.entry.thread_id;
       const read = readOf(t);
@@ -700,7 +703,9 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       found.push(...coordinatorItemsOf(t, { read, run: deps.run(id), now: at, endedAt: endAt.get(id), has: (kind, key) => items.has(c.id, id, kind, key), carried: (message) => items.carries(c.id, id, message) }));
     }
     items.add(c.id, found, (item) => (item.at <= (follows.get(item.thread) ?? 0) ? "handled" : !past.has(item.thread) ? "new" : item.kind === "question" || item.kind === "blocked" ? "seen" : "handled"));
-    items.mark(c.id, settled, "handled", at);
+    const limits = coordinatorLimitNews(threads.filter((t) => !follows.has(t.entry.thread_id) && !deps.takenOver(t.entry.thread_id)), items.find(c.id, { kind: "limit" }), at, { told: (item) => item.state !== "new" || item.n <= items.known(c.id), nameOf: deps.machineName });
+    items.add(c.id, limits.add);
+    items.mark(c.id, [...settled, ...limits.settled], "handled", at);
     // A snooze whose time has come is an event of its own, so it comes with the next batch and is never lost.
     if (prefs.snoozed.length) {
       const all = items.find(c.id);
