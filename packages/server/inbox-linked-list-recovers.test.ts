@@ -355,7 +355,7 @@ test("a session that expires and comes back takes one reply sent from the other 
     await poll(owner.server);
     expect(await asker()).toMatchObject({ session: "ses_back", live: true });
     const before = owner.server.store.thread(owner.thread)!.messages.length;
-    await post(other.server, `m/${machine}/messages/${asked}/reply`, { idempotency_key: `back-${machine}`, words: "The first one.", questions: [] });
+    await post(other.server, `m/${machine}/messages/${asked}/reply`, { idempotency_key: `back-${machine}`, words: "The first one.", questions: [], seen_through_seq: (await get(other.server, `m/${machine}/threads/${owner.thread}`)).cursor });
     await until("the reply on the owner", () => owner.server.store.thread(owner.thread)!.messages.length === before + 1);
     expect(owner.server.store.thread(owner.thread)!.messages.at(-1)).toMatchObject({ author: { kind: "person" }, reply_to: asked });
   }

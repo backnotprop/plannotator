@@ -9,7 +9,7 @@ import { inboxAgentsWatched, setInboxAgentsRead, subscribeInboxAgents } from './
 const stops: (() => void)[] = [];
 afterEach(() => {
   while (stops.length) stops.pop()!();
-  setInboxAgentsRead({ agents: null } as Parameters<typeof setInboxAgentsRead>[0]);
+  setInboxAgentsRead({} as unknown as Parameters<typeof setInboxAgentsRead>[0]);
 });
 
 test('a change heard while nothing draws the agents reads the list once, when something draws them again', () => {
@@ -29,7 +29,7 @@ test('nothing heard, or a list read since: drawing them reads nothing', () => {
   expect(reads).toBe(0);
   stops.pop()!();
   inboxAgentsWatched(true, () => reads++);
-  setInboxAgentsRead({ agents: null } as Parameters<typeof setInboxAgentsRead>[0]);
+  setInboxAgentsRead({} as unknown as Parameters<typeof setInboxAgentsRead>[0]);
   stops.push(subscribeInboxAgents(() => {}));
   expect(reads).toBe(0);
 });
