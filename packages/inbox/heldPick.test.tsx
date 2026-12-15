@@ -415,6 +415,21 @@ test.skipIf(!hasDom)('a held reply this thread never saw in the held writes, ref
   expect(el.querySelectorAll('article[data-sending]').length).toBe(0);
 }, 10_000);
 
+test.skipIf(!hasDom)('a reply to a computer that sleeps says, as its held line, that it goes when the computer is back; a screen reader hears it', async () => {
+  const inner = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const response = await inner(input, init);
+    if (!String(input).endsWith('/reply')) return response;
+    return Response.json({ outbox: { ...held(replyKey), route: `messages/${M1}/reply`, thread: M1 }, machine: MACBOOK }, { status: 202 });
+  }) as typeof fetch;
+  await replyHeld('Ship the ledger fix.');
+  await settle();
+  const line = document.querySelector('article[data-sending] [data-outbox-line]');
+  expect([line?.textContent, line?.querySelector('svg') !== null]).toEqual(['Will send when MacBook is back', true]);
+  await act(async () => void (await new Promise((done) => setTimeout(done, 60))));
+  expect(document.querySelector('[data-fold-live]')?.textContent).toBe('Will send when MacBook is back');
+});
+
 test.skipIf(!hasDom)('back in a linked computer\'s thread while it still answers the Send: the Send is on its way there too, so it cannot go twice', async () => {
   const inner = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {

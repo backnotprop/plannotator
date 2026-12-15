@@ -281,6 +281,11 @@ async function asksReadAsRows(page: Page): Promise<void> {
   }
   if (hovers) await page.mouse.move(1, 1);
   await expect(page.locator('[data-co-asktip]')).toHaveCount(0);
+  // Every row's agent mark in one column, "9/11" beside "1/5" or no count (the person, 2026-12-15).
+  const ends = await page.locator('.ib-co-l1 > .ib-co-agent').evaluateAll((all) => all.map((el) => Math.round(el.getBoundingClientRect().left)).filter((x) => x > 0));
+  expect(ends.length).toBeGreaterThan(1);
+  expect(new Set(ends).size).toBe(1);
+  await page.screenshot({ path: join(shots, `rows-${page.viewportSize()!.width}.png`) });
   // The long one is cut on its line, not wrapped.
   const name = page.locator('[data-co-ask="reply-box"] .ib-co-askrow-name');
   expect(await name.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);

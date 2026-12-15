@@ -514,7 +514,9 @@ test('4. MacBook asleep: greyed rows under "MacBook asleep since"; an answer wai
   await reply('Split it per account first; index after if it is still slow.');
   const held = pane.locator('[data-outbox]');
   await expect(held.locator('[data-outbox-line]')).toHaveText('Will send when MacBook is back');
-  await expect(held.locator('.ib-held-words')).toHaveText('Split it per account first; index after if it is still slow.');
+  // Drawn as the message it becomes, once.
+  await expect(held.locator('.ib-body')).toHaveText('Split it per account first; index after if it is still slow.');
+  await expect(held).toHaveCount(1);
   await expect(pane).not.toContainText(/Delivered/);
   await shot('03-asleep-held');
   await phoneShot('03-asleep', '');
