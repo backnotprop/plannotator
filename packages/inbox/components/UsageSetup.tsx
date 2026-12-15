@@ -70,7 +70,7 @@ export function UsageSetup({ setup, enable, error }: { setup: ReturnType<typeof 
           )}
           <div className="ib-uo-rows">
             {steps.map(({ tool, computer, key, text, command, action }) => (
-              <div key={key} data-usage-step={key} className="ib-uo-row">
+              <div key={key} data-ov-tool={tool} data-usage-step={key} className="ib-uo-row">
                 <HostMark host={tool} />
                 <div>
                   <strong>{inboxHostName(tool)}</strong>

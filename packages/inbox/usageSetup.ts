@@ -68,7 +68,7 @@ export function usageSteps({ activity, view, machines, usage, canEnable }: Usage
         push('claude-code', 'Show your Claude plan and its limits here.', { action: 'enable' });
         offered = true;
       } else if (read?.state === 'not_installed') {
-        push('claude-code', 'The Inbox can’t find Claude Code. If it’s installed, restart the Inbox.');
+        push('claude-code', 'The Inbox can’t find Claude Code. If it’s already on this computer, restart the Inbox.');
       } else if (read?.state === 'accounts') {
         const main = read.accounts.find((a) => a.active);
         if (main?.usageStatus === 'no_credentials' || main?.usageStatus === 'relogin_required') {

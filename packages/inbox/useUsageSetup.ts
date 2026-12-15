@@ -45,6 +45,8 @@ export function useUsageSetup(groups: OverviewGroup[], threads: readonly InboxLi
   const activity = useMemo(() => usageActivity(threads, agents, self), [threads, agents, self]);
   const steps = useMemo(() => usageSteps({ activity, view, machines, usage, canEnable }), [activity, view, machines, usage, canEnable]);
   const shown = useMemo(() => withoutSetupRows(groups, steps), [groups, steps]);
-  const first = steps.length > 0 && !shown.some((g) => g.rows.length || g.line);
+  // The usage store can still hold a previous window's readers at mount. Never advertise
+  // setup before this window has heard back about Claude or while its first rows are landing.
+  const first = view !== null && steps.length > 0 && !shown.some((g) => g.rows.length || g.line);
   return { groups: shown, steps, first, later };
 }
