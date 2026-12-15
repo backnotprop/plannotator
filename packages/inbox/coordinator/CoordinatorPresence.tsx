@@ -19,7 +19,7 @@ import { useAgentFace } from '../agents/agentFaces';
 import { TOT_ART } from './totman';
 import { automaticTot, pickedTot, type CoordinatorTot } from '../../shared/inbox/coordinator-tot';
 import { coordinatorName, coordinatorOfChat, useCoordinators } from './coordinatorStore';
-import { closeTotPickerOn, dropTotPicker, openTotPicker, useTotPicker, type TotPlace } from './totPick';
+import { dropTotPicker, openTotPicker, useTotPicker, type TotPlace } from './totPick';
 import { useHoldPress } from '../holdPress';
 import { TotPicker } from './TotPicker';
 import { usePhone } from '../phone';
@@ -170,29 +170,21 @@ export function CoordinatorPresence({ coordinator, thread, lines, onOpen, phone 
   );
 }
 
-export function CoordinatorTitle({ coordinator, thread, onRecap }: { coordinator: InboxCoordinator; thread: InboxThread; onRecap?: () => void }) {
+export function CoordinatorTitle({ coordinator, thread }: { coordinator: InboxCoordinator; thread: InboxThread }) {
   const now = useMinuteClock();
   const name = coordinatorName(coordinator, thread);
   const chat = coordinator.thread_id;
-  // A finger held on it opens the Tot picker on its face (the agents' face picker's long press); a tap still opens the recap.
+  // A finger held on it opens the Tot picker on its face (the agents' face picker's long press).
   const hold = useHoldPress(true, () => openTotPicker(chat, 'head', document.querySelector<HTMLElement>(`section.ib-pane[data-thread-id="${CSS.escape(chat)}"] [data-thread-more]`), true));
-  const identity = (
-    <>
-      <CoordinatorFace chat={chat} host={chatAgentHost(coordinator, thread.messages[0])} name={name} size={30} checking={checkingNow(coordinator, now)} status place="head" />
-      <span className="ib-co-head-name" dir="auto">{name}</span>
-    </>
-  );
-  if (onRecap) return (
-    <button type="button" className="ib-co-head" data-co-head="" data-fit-subject="128" aria-label={`Recap for ${name}`} aria-haspopup="dialog" data-tot-hold="" {...hold.props}
-      onClick={() => {
-        if (!hold.swallowClick() && !closeTotPickerOn(chat)) onRecap();
-      }}>
-      {identity}<Icon name="chevD" size={12} />
-    </button>
-  );
   // The picker's own clicks come through here too (React's portal): only one on the header itself ends the hold.
   const endHold = (e: MouseEvent<HTMLElement>) => {
     if (e.currentTarget.contains(e.target as Node) && hold.swallowClick()) e.stopPropagation();
   };
-  return <div className="ib-co-head" data-co-head="" data-fit-subject="" data-tot-hold="" {...hold.props} onClickCapture={endHold}>{identity}</div>;
+  // Its least room on a phone (headFit.ts): the face and about eight letters, so a 360 px bar keeps every button.
+  return (
+    <div className="ib-co-head" data-co-head="" data-fit-subject="100" data-tot-hold="" {...hold.props} onClickCapture={endHold}>
+      <CoordinatorFace chat={chat} host={chatAgentHost(coordinator, thread.messages[0])} name={name} size={30} checking={checkingNow(coordinator, now)} status place="head" />
+      <span className="ib-co-head-name" dir="auto">{name}</span>
+    </div>
+  );
 }

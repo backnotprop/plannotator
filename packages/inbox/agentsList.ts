@@ -50,6 +50,8 @@ export function setInboxAgents(next: unknown): void {
             ...(typeof group.machine === 'string' && group.faces !== undefined && group.face_tiles === true ? { face_tiles: true as const } : {}),
             // The person's "Agent status" setting (agents/agentStatus.ts): this Inbox's own group says it.
             ...(group.status_marks === true ? { status_marks: true as const } : {}),
+            // Its boat account is linked there: its agents can move (agents/AgentsSection.tsx, Move to boat).
+            ...(group.boat === true ? { boat: true as const } : {}),
             // A coordinator's agents the list leaves out (`useInboxAgents(true)`).
             ...(pastCap.length > 0 ? { past_cap: pastCap } : {}),
           };

@@ -376,6 +376,10 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   // own machine; a second press writes nothing.
   "POST threads/:id/remove-agent": "set",
   "POST threads/:id/remove-agent/undo": "set",
+  // A move to boat and back runs on the agent's machine now, or not at all: it makes and deletes machines.
+  "POST cloud-moves/:id/move": "now",
+  "POST cloud-moves/:id/move-cancel": "now",
+  "POST cloud-moves/:id/bring-back": "now",
   // A thread's Rename… (mark `thread-name`): the root's name, the last one written wins; the same name writes nothing.
   "POST threads/:id/name": "set",
   "POST messages/:id/actions/(a-[0-9a-f]{8}(?:-\\d{1,3})?)": "set",
@@ -427,6 +431,9 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST far-wake": "set",
   "POST agent-reply": "append",
   "POST far-delivered": "set",
+  // A coordinator's `close` for an agent there (inbox-machines.ts `closeAgent`): now or not at all, never held, so a late
+  // one can never end an agent that has new work since.
+  "POST agent-close": "now",
   // Swarm (inbox-swarm-route.ts): a linked computer's agent's swarm command, never forwarded (the forward's kind). That
   // computer holds its own `say` while this one is away, written here once under its key (inbox-swarm-far.ts).
   "POST swarm": "now",

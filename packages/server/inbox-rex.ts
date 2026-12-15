@@ -40,6 +40,7 @@ import { lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "n
 import { dirname, join } from "node:path";
 import { graphemesOf } from "@plannotator/core/inbox-format";
 import type { InboxPlace } from "@plannotator/shared/inbox/connection";
+import type { InboxPaneNow } from "./inbox-herdr";
 import { connectRex, RexCallError, RexUnavailable, type RexConnection } from "./inbox-rex-socket";
 import { inboxRexSocketPick, type InboxRexSocket } from "./inbox-rex-where";
 
@@ -65,6 +66,11 @@ const IDLE_CLOSE_MS = 3_000;
 const NAME_MAX = 60;
 const TERMINAL_FLAVOR = "com.superlogical.terminal.shell";
 const SESSION_ID = /^session:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+/** How long Rex's word on which session holds a pane stands before it is asked again (a pane can be moved). */
+const INBOX_REX_HELD_MS = 30_000;
+/** The most panes whose session is remembered. */
+const HOLDERS_KEPT = 5_000;
 
 /** What closing a pane came to (`closePane`). */
 export type InboxRexClosed = "closed" | "gone" | "refused" | "no_answer";
@@ -521,6 +527,41 @@ export function createInboxRex(options: InboxRexOptions) {
     return text(target.window_id) || null;
   };
 
+  /** The session Rex's answer about `block` places it in; "" when Rex has no such pane; null when it says neither. */
+  const heldIn = (result: Resolved | undefined, block: string): string | null => {
+    if (result?.status === "not_found") return "";
+    const session = result?.status === "resolved" && result.target?.block_id === block ? text(result.target.session_id) : "";
+    return SESSION_ID.test(session) ? session : null;
+  };
+  const sessionHolding = async (rex: RexConnection, block: string) => heldIn(resultsOf(await rex.call("target.resolve", { kinds: ["block"], queries: [block] }))[0], block);
+  /** Each block's session as Rex last said (`heldBy`), and the looks under way. */
+  const holders = new Map<string, { session: string | null; at: number }>();
+  const holding = new Set<string>();
+  let holdTimer: ReturnType<typeof setTimeout> | null = null;
+  const lookUpHolders = () => {
+    holdTimer = null;
+    const blocks = [...holding];
+    void read((rex) => rex.call("target.resolve", { kinds: ["block"], queries: blocks }))
+      .then((answer) => {
+        const results = answer ? resultsOf(answer) : [];
+        let moved = false;
+        blocks.forEach((block, i) => {
+          const was = holders.get(block)?.session ?? null;
+          // No answer (no Rex, a slow one): what it said last stands.
+          const next = answer ? (heldIn(results[i], block) ?? was) || null : was;
+          holders.delete(block);
+          holders.set(block, { session: next, at: now() });
+          if (next !== was) moved = true;
+        });
+        for (const block of holders.keys()) {
+          if (holders.size <= HOLDERS_KEPT) break;
+          holders.delete(block);
+        }
+        if (moved) changed();
+      })
+      .finally(() => blocks.forEach((block) => holding.delete(block)));
+  };
+
   /** One read: the hinted places Rex confirms, with names, and the app attached here. */
   const readNow = async (hints: ReadonlyMap<string, InboxPlace>) => {
     const found = await read(async (rex) => {
@@ -892,6 +933,58 @@ export function createInboxRex(options: InboxRexOptions) {
       return closed ?? "no_answer";
     },
 
+    /**
+     * The Rex session that holds `block` now, as Rex last said: a pane said by its block alone (Rex 0.1 gives its
+     * programs no session id). Null until it has answered, and when it has no such pane; an unknown or old answer
+     * starts the next look, never waited on.
+     */
+    heldBy(block: string): string | null {
+      const known = holders.get(block);
+      if (!holding.has(block) && (!known || now() - known.at >= INBOX_REX_HELD_MS)) {
+        holding.add(block);
+        // One call for every pane asked about in this pass, however many there are.
+        if (!holdTimer) holdTimer = setTimeout(lookUpHolders, 0);
+      }
+      return known?.session ?? null;
+    },
+
+    /**
+     * A pane as Rex sees it now, for a coordinator's `close` (inbox-agent-close.ts): its session, whether it is the
+     * focused pane of its session's active tab while one of this person's Rex apps is attached to that session (what
+     * they type there goes to it), and the processes in it (ids only; its contents are never read). "gone": Rex has no
+     * such pane. Null: no answer.
+     */
+    async paneNow(block: string): Promise<(InboxPaneNow & { session: string }) | "gone" | null> {
+      return act(showTimeout, (rex) =>
+        within(
+          showTimeout,
+          (async () => {
+            await reachAll(rex);
+            const session = await sessionHolding(rex, block);
+            if (session === null) return null;
+            if (!session) return "gone" as const;
+            const answer = await rex.call("session.view", { session_id: session });
+            const view = (answer.view && typeof answer.view === "object" ? answer.view : answer) as { active_window_id?: unknown; windows?: unknown };
+            const active = (Array.isArray(view.windows) ? (view.windows as Record<string, unknown>[]) : []).find((w) => w?.window_id === view.active_window_id);
+            const focused = !!active && active.focused_block_id === block;
+            const clients = focused ? await rex.call("client.list", { kinds: ["app"] }) : {};
+            const apps = Array.isArray(clients.clients) ? (clients.clients as Record<string, unknown>[]) : [];
+            // An older server names no sessions on a client: any app attached counts.
+            const inFront = apps.some((app) => (app.connection_state === undefined || app.connection_state === "connected") && (!Array.isArray(app.session_ids) || app.session_ids.includes(session)));
+            const ran = await rex.call("block.method", { session_id: session, block_id: block, method: "process" });
+            const pidIn = (value: unknown) => {
+              const pid = (value as { pid?: unknown } | null | undefined)?.pid;
+              return typeof pid === "number" && Number.isInteger(pid) && pid > 1 ? [pid] : [];
+            };
+            const root = pidIn(ran.child)[0] ?? null;
+            const pids = [...new Set([...pidIn(ran.child), ...(Array.isArray(ran.ancestors) ? ran.ancestors.flatMap(pidIn) : []), ...pidIn(ran.foreground)])];
+            const status = inboxRexStatusOf(await rex.call("block.method", { session_id: session, block_id: block, method: "program_status" }).catch(() => null))?.state;
+            return { session, inFront: focused && inFront, status: status === "working" || status === "blocked" ? status : status === "idle" || status === "done" ? "idle" : null, pids, root };
+          })(),
+        ),
+      );
+    },
+
     /** What the list's Rex part depends on (the delivery watch says `agents` when it moves). */
     version: () => version,
 
@@ -978,6 +1071,7 @@ export function createInboxRex(options: InboxRexOptions) {
     /** Close what is open (the Inbox stops). */
     close(): void {
       closed = true;
+      if (holdTimer) clearTimeout(holdTimer);
       dropReader();
       if (showBack) clearTimeout(showBack);
     },
