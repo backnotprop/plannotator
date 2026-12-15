@@ -2509,6 +2509,14 @@ export function inboxSubagentResumeText(own: readonly { id: string; name: string
   return lines.join('\n')
 }
 
+/** What the session that started a subagent is told, with no turn of its own, when the person stopped it or wrote to it. */
+export function inboxSubagentByPersonText(one: { id: string; name: string }, did: { stopped: true } | { wrote: string }): string {
+  const who = `your subagent "${wakeQuote(one.name) || 'Subagent'}" (agent ${one.id})`
+  return 'stopped' in did
+    ? `Plannotator Inbox: the person pressed Stop on ${who}. Don't start its work again unless they ask.`
+    : `Plannotator Inbox: the person wrote to ${who}, and it has the message: "${wakeQuote(did.wrote)}". It goes on with that itself; nothing for you to do.`
+}
+
 /** The wake of a reply that goes straight to the subagent it is for: the session's own lines (its steps, its PRs) left out. */
 export function inboxSubagentWakeText(command: InboxReplyCommand, now: number = Date.now()): string {
   const { subagent: _subagent, steps: _steps, steps_start: _start, pulls_changed: _pulls, rules_changed: _rules, context, ...rest } = command

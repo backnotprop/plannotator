@@ -116,6 +116,8 @@ import {
   parseInboxBridgeCommands,
   parseInboxSubagentOrders,
   inboxSubagentWakeText,
+  inboxSubagentByPersonText,
+  inboxWakeCommand,
   INBOX_SUBAGENTS_DO_FIELD,
   parseInboxReloadOffer,
   parseInboxRegistry,
@@ -1769,7 +1771,13 @@ export class InboxLink {
       now: () => this.host.now(),
       list: async () => (await this.host.listSubagents?.()) ?? [],
       tell: (id, text) => this.tellSubagent(id, text),
-      stop: (id) => this.host.stopSubagent?.(id) ?? Promise.reject(new Error('not here')),
+      stop: async (id) => {
+        if (!this.host.stopSubagent) throw new Error('not here')
+        // Before it stops: Claude Code wakes the session for that, and the session must not start it again.
+        const name = (await this.subagents.who(id))?.name ?? 'Subagent'
+        await this.host.appendUserRow?.(inboxSubagentByPersonText({ id, name }, { stopped: true })).catch(() => undefined)
+        await this.host.stopSubagent(id)
+      },
       send: async (body) => (await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: INBOX_BRIDGE_SUBAGENTS_EVENT, ...body }))?.status === 200,
     })
   }
@@ -2731,7 +2739,7 @@ export class InboxLink {
     await this.host.writeFile(`${dir}/delivered`, String(await this.host.now())).catch(() => undefined)
     this.settle(command.id)
     this.unacked.add(command.id)
-    await this.host.appendNotice?.(`Plannotator Inbox: the person's reply (${command.subject ?? 'a thread'}) went to your subagent "${to.name}".`).catch(() => undefined)
+    await this.host.appendUserRow?.(inboxSubagentByPersonText(to, { wrote: inboxWakeCommand(command).body })).catch(() => undefined)
     await this.acknowledge(command.id)
   }
 

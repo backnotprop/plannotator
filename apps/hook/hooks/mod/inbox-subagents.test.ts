@@ -161,9 +161,11 @@ describe('on the session’s connection', () => {
       host.files.set(inboxRegistryPathOf(DATA), REGISTRY)
       const told: string[] = []
       const stopped: string[] = []
+      const rows: string[] = []
       Object.assign(host, {
         listSubagents: async () => [agent(1)],
         sessionAppendAvailable: async () => true,
+        appendUserRow: async (text: string) => void rows.push(text),
         tellSubagent: async (id: string, text: string) => {
           if (!takes) throw new Error('gone')
           told.push(`${id}: ${text}`)
@@ -191,9 +193,11 @@ describe('on the session’s connection', () => {
         await host.tick()
         await new Promise((resolve) => setTimeout(resolve, 0))
       }
-      return { told, stopped, refused, polls, waits, submits: host.submits.map(String) }
+      return { told, rows, stopped, refused, polls, waits, submits: host.submits.map(String) }
     }
     const direct = await run(true, true)
+    // The session hears what the person did, with no turn.
+    expect([...direct.rows].sort()).toEqual([expect.stringContaining('pressed Stop on your subagent "Subagent" (agent a8)'), expect.stringContaining('wrote to your subagent "Job 1" (agent a1), and it has the message: "Use Fastnet."')])
     expect(direct.polls[0]![INBOX_SUBAGENTS_DO_FIELD]).toBe(true)
     expect(direct.told.map((text) => text.split('\n')[0])).toEqual(expect.arrayContaining(['a1: Plannotator Inbox: Release (msg_r1)', 'a7: Go on.']))
     expect([direct.told.length, direct.stopped, direct.submits, direct.waits]).toEqual([2, ['a8'], [], false])
