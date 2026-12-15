@@ -4,6 +4,7 @@
  * project names and counts, the list's title, and the held "N new" line. Reads only; App holds the state.
  */
 
+import { beforeDrafts } from '../data/apply/draft';
 import { useCallback, useMemo } from 'react';
 import { flushSync } from 'react-dom';
 import { useCoordinatorListIds, withoutCoordinators } from '../coordinator/coordinatorStore';
@@ -107,7 +108,7 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   const filterMachine = route.page === 'inbox' && route.machine ? (machines.all.find((m) => m.id === route.machine) ?? null) : null;
   /** Every row the window has (every section, the snoozed too): where an agent's threads are found. */
   const windowRows = useMemo(() => (latest ? [...latest.sections.flatMap((section) => section.threads), ...(latest.snoozed ?? [])] : []), [latest]);
-  const threadAgentContext = useMemo(() => ({ rows: windowRows, machines }), [windowRows, machines]);
+  const threadAgentContext = useMemo(() => ({ rows: windowRows, machines, source: latest && beforeDrafts(latest) }), [windowRows, machines, latest]);
   // The Agents section's filter (`#agent=<id>`): one agent's threads, named by its row's name.
   const filterAgent = useAgentListFilter(route.page === 'inbox' ? (route.agent ?? null) : null, machines, windowRows);
   const { tagsOfRow, filterTagsOfRow, filterTag, shownTagId, threadTagsHost, sidebarTags, listColours } = useThreadTagsHost({ ...tags, routeTag: route.page === 'inbox' ? (route.tag ?? null) : null, machines, windowRows, openRow: threadRow, latestSections, tagColours: latest?.tag_colours ?? null, projects, usedMark: latest?.tags_used === true });

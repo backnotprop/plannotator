@@ -8,6 +8,8 @@ import { ANSWERED_IN_REPLY_LINE } from './apiError';
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
 
+const { resetReplyDraftPageForTests } = (hasDom ? await import('./replyDraft') : {}) as typeof import('./replyDraft');
+
 const PROJECT: InboxProject = { id: 'prj_1', key: 'harbor-abcdef', name: 'harbor', root: '/work/harbor', created_at: '2026-11-27T16:00:00.000Z' };
 const AGENT = { kind: 'agent' as const, host: 'claude-code', session: 'ses_a', name: null };
 const ASKED = 'msg_01M4H6G73M9H3Z32T859E72DPY';
@@ -59,6 +61,9 @@ let refuse: ((path: string) => Response | null) | null = null;
 
 beforeEach(() => {
   if (!hasDom) return;
+  // Each fixture reuses the same thread id. A refused Send left words for that id on the previous page.
+  resetReplyDraftPageForTests();
+  localStorage.clear();
   savedFetch = globalThis.fetch;
   posted = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {

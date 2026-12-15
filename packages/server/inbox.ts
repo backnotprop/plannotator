@@ -46,7 +46,7 @@ import { listIntroAtStart, listIntroDue, listIntroLookPicked } from "./inbox-lis
 import { codeReviewOfferAtStart, codeReviewOfferDue } from "./inbox-code-review-offer";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { timingSafeEqual } from "node:crypto";
 import { type InboxSidebarLayout } from "@plannotator/core/inbox-sidebar";
 import { inboxSidebarOff, inboxSidebarState, saveInboxSidebar } from "./inbox-sidebar-save";
@@ -378,6 +378,7 @@ import { COORDINATOR_USAGE_OLD_MS } from "@plannotator/shared/inbox/coordinator-
 import type { LaunchHost, LaunchHostContext } from "./inbox-launch-host";
 import { createLoginEnv, launchPlainEnv } from "./inbox-launch-env";
 import { createInboxRunSetup } from "./inbox-run-setup";
+import { replyDraftPreview } from "@plannotator/core/inbox-reply-draft";
 import { createInboxReplyDrafts } from "./inbox-reply-drafts";
 import { createInboxCommentDrafts } from "./inbox-comment-drafts";
 import { mergeDecisions } from "./inbox-decisions-merged";
@@ -1604,7 +1605,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * A reply draft was saved or deleted (inbox-reply-drafts.ts), or a compose draft saved, deleted or sent
    * (inbox-compose.ts, no thread: null): the windows' streams say `event: drafts`.
    */
-  const draftListeners = new Set<(threadId: string | null) => void>();
+  const draftListeners = new Set<(data: string) => void>();
+  // Build once per edit, independent of how many windows and peers are listening.
+  const tellDraft = (threadId: string | null) => {
+    if (!draftListeners.size) return;
+    const listed = threadId && store.listRow(threadId);
+    const row = listed ? { ...withActed(withSnooze(launch.rowDecorator()(listed))), reply_preview: replyDraftPreview(store.replyDraft(listed.thread_id)) } : undefined;
+    const data = JSON.stringify(threadId === null ? { compose: true } : { thread_id: threadId, row });
+    for (const listener of draftListeners) listener(data);
+  };
   /** An Ask AI conversation changed (inbox-ask.ts): the owner's windows' streams say `event: ask`. */
   const askListeners = new Set<(threadId: string) => void>();
   /** The sidebar's pins changed (inbox-pins.ts): the windows' streams say `event: pins`. */
@@ -5227,10 +5236,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // (inbox-restart-verdicts.ts): a read that lands in between was pushed before this stream listened. So a
         // window hears the status as it is now, at once; a later change comes as it lands.
         if (windowId) onStatus(live.restartAgents());
-        // A reply draft changed (any window's, or this one's): the list reads the rows' `unsent` again. Windows, and a
+        // A reply draft changed (any window's, or this one's): send just its row to each subscriber. Windows, and a
         // linked machine that asks (`drafts=1`, mark `reply-drafts`: its windows show this Inbox's threads' drafts).
         // A compose draft has no thread: `{ compose: true }` (additive; a window that predates it skips the frame).
-        const onDraft = (threadId: string | null) => send(`event: drafts\ndata: ${JSON.stringify(threadId === null ? { compose: true } : { thread_id: threadId })}\n\n`);
+        const onDraft = (data: string) => send(`event: drafts\ndata: ${data}\n\n`);
         if (windowId || url.searchParams.get("drafts") === "1") draftListeners.add(onDraft);
         // An Ask AI conversation changed: the window reads it again. Only the owner's own window hears of it.
         const onAsk = (threadId: string) => send(`event: ask\ndata: ${JSON.stringify({ thread_id: threadId })}\n\n`);
@@ -6434,7 +6443,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     rexWatch();
     const launched = launch.signature();
     // Swarm: a linked computer's agents as last read here are its members' states there (inbox-swarm-context.ts).
-    const signature = live.deliverySignature() + launched + (swarmOn() ? `#${farTags.liveSignature()}` : "");
+    const signature = live.deliverySignature() + store.listDeliveryAlerts() + launched + (swarmOn() ? `#${farTags.liveSignature()}` : "");
     const presence = live.presenceSignature();
     const sessions = presence !== lastPresenceSignature;
     const moved = sessions || signature !== lastDeliverySignature;
@@ -7620,7 +7629,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     machine: () => machines.selfId,
     places: (sessions) => rex.places(rexHints(sessions)),
     onDraftsChange: () => {
-      for (const listener of draftListeners) listener(null);
+      tellDraft(null);
     },
     farReplies: () => machines.replyDraftRows(),
     onSent: noteSend,
@@ -7640,7 +7649,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // As a normal reply's: a running agent, or a launched one a reply starts again.
     reaches: (threadId, session) => thereInThread(live, launch, threadId).askerLive(session),
     draftsChanged: () => {
-      for (const listener of draftListeners) listener(null);
+      tellDraft(null);
     },
   });
   assistantUploads = () => assistant.pendingUploads();
@@ -7666,7 +7675,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     readBody: (req) => readBody(req),
     json,
     onChange: (threadId) => {
-      for (const listener of draftListeners) listener(threadId);
+      tellDraft(threadId);
     },
     // A draft changed or dropped is the person's doing in the thread ("Recent activity", acted.ts); a save of the same draft is not.
     onEdited: (threadId) => acted.note(threadId),
@@ -8154,12 +8163,18 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   void warmCompressed("/", "br");
   for (const entry of windowEntryScripts) void warmCompressed(entry, "br");
+  // The window starts this import as soon as it mounts. Have it compressed too,
+  // even on a cold local start, so it can finish before the first page switch.
+  const windowScripts = packedTextAssetPaths(options.htmlContent ?? "");
+  for (const path of windowScripts) {
+    if (path.endsWith(".js") && basename(path).startsWith("secondaryPages-")) void warmCompressed(path, "br");
+  }
   // The window's other text scripts (Mermaid, Graphviz, each code grammar…) are compressed one by one a while
   // after start, so the first diagram or code block over a slow link never waits on its one-time pass either
   // (the largest takes ~0.1-0.3 s). One at a time, off the event loop; a stop ends it.
   const lazyAssetWarm = setTimeout(() => {
     void (async () => {
-      for (const path of packedTextAssetPaths(options.htmlContent ?? "")) {
+      for (const path of windowScripts) {
         if (stopped) return;
         await warmCompressed(path, "br");
       }
@@ -11038,7 +11053,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
               const words = typeof body.words === "string" ? body.words : undefined;
               if (threadId && store.clearSentReplyDraft(threadId, body.clear_draft, words, uploads)) {
                 usage.count("inbox.drafts.sent");
-                for (const listener of draftListeners) listener(threadId);
+                tellDraft(threadId);
               }
             }
             // Sent from the thread's canvas, and stored: the things the reply lists are now shown, as they were when it was
@@ -11056,7 +11071,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             // a paste this Send did not carry, or another thread's): each draft that changed is told to its windows.
             else if (attachments.length > 0) {
               removeInboxUploads(store.dir, uploads);
-              for (const threadId of store.dropSentUploadsFromReplyDrafts(uploads)) for (const listener of draftListeners) listener(threadId);
+              for (const threadId of store.dropSentUploadsFromReplyDrafts(uploads)) tellDraft(threadId);
             }
             // `with_thread` (the window's Send, its last reply): the thread as a read of it would answer now, so the
             // sent reply is drawn from this answer, with no read of the thread after it.
@@ -11460,7 +11475,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       coordinatorOn: () => coordinatorOn(),
       // As a compose draft saved here: the windows read their Drafts again.
       onDraftsKept: () => {
-        for (const listener of draftListeners) listener(null);
+        tellDraft(null);
       },
       showArchivedSaid: (value) => {
         try {

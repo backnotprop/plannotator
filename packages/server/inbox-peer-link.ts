@@ -25,7 +25,7 @@
  *   reached the machine (rule 15).
  */
 
-import { inboxTagColoursRead, isInboxId, isInboxInitiativeRecord, isInboxTagLook, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxTagColours } from "@plannotator/core/inbox-types";
+import { inboxTagColoursRead, isInboxId, isInboxInitiativeRecord, isInboxTagLook, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxReplyDraftRow, type InboxTagColours } from "@plannotator/core/inbox-types";
 import { applyInboxListDelta, type InboxListDeltaModel, type InboxListDelta } from "@plannotator/core/inbox-list-delta";
 import { inboxPeerAgentsGroup } from "./inbox-agents-list";
 import { inboxPeerSessionNames } from "./inbox-session-names";
@@ -186,10 +186,10 @@ export interface PeerLinkOptions {
   /** Its Board was read again (`cards`): the windows read the merged Board. */
   onCards?: () => void;
   /**
-   * A thread's reply draft changed there (`drafts`, mark `reply-drafts`) and its list was read again for the Draft mark.
+   * A thread's reply draft changed there. Older machines send just the id, so read their list for the Draft mark.
    * `refreshed` false: that read failed, so the list held may predate the change.
    */
-  onDrafts?: (threadId: string, refreshed: boolean) => void;
+  onDrafts?: (threadId: string, refreshed: boolean, row?: InboxReplyDraftRow) => void;
   /**
    * That machine's live sessions moved its rows (a delivery, "Session ended") and its list was read again: the windows
    * read theirs. `sessions`: a session ended or came back there; `agents`: its Agents section moved; `labels`: a
@@ -271,6 +271,9 @@ export class PeerLink {
   private listBase: (InboxListDeltaModel & Json) | null = null;
   private listing: Promise<boolean> | null = null;
   private listAgain = false;
+  private readonly rowIndex = new Map<string, number>();
+  /** A list already on its way can predate a draft even at the same cursor. Replay only changes during that read. */
+  private draftsDuringRead: Map<string, InboxReplyDraftRow> | null = null;
   /** Its whole list passed the size limit with its version on it: asked for without one until the next hello. */
   private listPlain = false;
   private lastStepRead = -Infinity;
@@ -278,7 +281,7 @@ export class PeerLink {
   /** A list read failed with the line up: the next try, and how long after it the one after that waits. */
   private listRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private listRetryDelay = 0;
-  /** What the windows were to hear after a list read that failed, by event: said once a read is taken. */
+  /** Notifications waiting for an accepted list, including after a failed read. */
   private readonly owed = new Map<string, () => void>();
   /** The stream is ended on purpose to ask again for what this Inbox wants (Grid turned on or off): dial at once, still online. */
   private redial = false;
@@ -543,6 +546,12 @@ export class PeerLink {
             this.upSince = Date.now();
             this.listPlain = false;
             this.setState("online");
+            // The online event can reach a window before this read. A deletion while away moves
+            // no cursor, so use the same list invalidation as a live deletion once the read lands.
+            const held = this.list?.cursor;
+            if (held !== undefined) this.owed.set("hello", () => {
+              if (this.list?.cursor === held) this.options.onReread?.("pins");
+            });
             void this.refreshList().then(() => this.refreshCards());
             // A file that failed while the line was down goes now, not after its pause.
             this.files.lineBack();
@@ -573,7 +582,12 @@ export class PeerLink {
             // A thread's reply draft there: its row's Draft mark is in the list. A compose draft there is its own.
             const change = JSON.parse(parsed.data) as Json;
             const threadId = typeof change.thread_id === "string" ? change.thread_id : null;
-            if (threadId) this.listThen(`drafts ${threadId}`, (refreshed) => this.options.onDrafts?.(threadId, refreshed));
+            const row = change.row as InboxReplyDraftRow | undefined;
+            if (threadId && row?.thread_id === threadId && "reply_preview" in row && "unsent" in row) {
+              this.draftsDuringRead?.set(threadId, row);
+              this.applyDraft(row);
+              this.options.onDrafts?.(threadId, true, row);
+            } else if (threadId) this.listThen(`drafts ${threadId}`, (refreshed) => this.options.onDrafts?.(threadId, refreshed));
           } else if (parsed.event === "deliveries") {
             const change = JSON.parse(parsed.data) as Json;
             this.deliveriesMoved(change.sessions === true, change.agents === true, change.labels === true);
@@ -604,6 +618,18 @@ export class PeerLink {
   }
 
   // ── The list: one fetch at a time, never backwards (rule 5). ──
+
+  row(threadId: string) {
+    const index = this.rowIndex.get(threadId);
+    return index === undefined ? undefined : this.list?.rows[index];
+  }
+
+  /** Keep this machine's decorations (including optional Grid fields). Draft words stay out of list responses. */
+  private applyDraft({ thread_id, unsent, acted_at, section, unread, session_ended }: InboxReplyDraftRow) {
+    const index = this.rowIndex.get(thread_id);
+    if (!this.list || index === undefined) return;
+    this.list.rows[index] = { ...this.list.rows[index]!, unsent, acted_at, section, unread, session_ended };
+  }
 
   // Every record reaches the open checklist immediately. For the sidebar and
   // Grid, read the first step immediately too, then collect a burst for one
@@ -658,6 +684,7 @@ export class PeerLink {
         accepted = false;
         failed = true;
         const asked = ++this.listAsked;
+        this.draftsDuringRead = new Map();
         try {
           // `grid=1` only while Grid or the coordinator is on here: that machine adds Grid's fields to its rows only then.
           const gridFields = this.options.gridOn?.() === true || this.options.coordinatorOn?.() === true;
@@ -697,10 +724,12 @@ export class PeerLink {
             model = full;
           }
           accepted = this.acceptList(model, asked);
-          failed = false;
+          failed = !accepted;
           if (accepted) this.listBase = typeof model.list_version === "string" ? model as InboxListDeltaModel & Json : null;
         } catch {
           // The stream's own failure handling marks the line.
+        } finally {
+          this.draftsDuringRead = null;
         }
       } while (this.listAgain && this.running);
       if (failed) this.retryList();
@@ -760,6 +789,9 @@ export class PeerLink {
       link_through: readLinkThroughWire(list.link_through),
       clock_ms: peerClockMs(list.now, Date.now()),
     };
+    this.rowIndex.clear();
+    this.list.rows.forEach((row, index) => this.rowIndex.set(row.thread_id, index));
+    this.draftsDuringRead?.forEach((row) => this.applyDraft(row));
     this.options.onChange();
     return true;
   }

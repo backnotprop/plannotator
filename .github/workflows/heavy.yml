@@ -35,9 +35,13 @@ name: Heavy
 # its summary names the first failing job (`<suite> / <job>`, for example
 # `Test / Unit tests (unit-3)`) and the commits on main since the last green
 # heavy run (the range a breaking merge is in). No notification and no issue:
-# whoever watches main reads it there. The Inbox window e2e's own blame job
-# (inbox-e2e.yml) also bisects a red e2e run to the merge. scripts read the
-# runs by these names: the job `Heavy CI (all green)`, and inside a suite
+# whoever watches main reads it there. It reports, and the run ends, as soon
+# as every suite's jobs have ended, so `gh run rerun <id> --failed` can start
+# at once. When the Inbox window e2e failed on main, the hunt for the merge
+# that turned it red starts after this run ends, in a workflow of its own
+# (e2e-blame.yml, a run titled `Inbox window e2e blame: heavy run <id>`; the
+# red summary says so). Nothing here waits for it. scripts read the runs by
+# these names: the job `Heavy CI (all green)`, and inside a suite
 # `<this file's job name> / <the suite's job name>`.
 on:
   schedule:
@@ -134,7 +138,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      pull-requests: read
     uses: ./.github/workflows/inbox-e2e.yml
 
   browser-smoke:
@@ -196,7 +199,9 @@ jobs:
   # The one check of a heavy run. Passes only when every suite above ran and
   # succeeded (a skipped suite is a failure here); on a red run it fails and
   # names the first failing job and the commits on main since the last green
-  # heavy run (scripts/ci-heavy.ts summary). It does not run in a scheduled run
+  # heavy run (scripts/ci-heavy.ts summary), and where the hunt for the
+  # breaking merge will appear when the browser suite failed (it never waits
+  # for that hunt: no suite runs it). It does not run in a scheduled run
   # that skipped (main's head already had one) or in a cancelled run, which is
   # how release.yml's gate and scripts/release-test-reuse.ts tell those from a
   # real one: neither ever counts as green. In a partial run it is named
