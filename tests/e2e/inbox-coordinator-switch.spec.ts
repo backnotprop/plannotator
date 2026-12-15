@@ -279,7 +279,8 @@ test('the coordinator can quiet a worker after a switch and its pending question
   };
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(url);
-  // In the list the coordinator's chat is a thread like any other; the worker it holds is not there.
+  // In the list the coordinator's chat is a thread like any other, under Quiet once read; the worker it holds is not there.
+  await page.locator('.ib-lbody [data-section-id="quiet"] .ib-band').click();
   await expect(page.locator(`.ib-lbody [data-thread-id="${worker}"]`)).toHaveCount(0);
   await page.locator(`.ib-lbody [data-thread-id="${chat}"]`).click();
   await page.locator('[data-co-phone-toggle]').click();

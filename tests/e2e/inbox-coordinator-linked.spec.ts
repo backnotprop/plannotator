@@ -207,15 +207,22 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   await expect(page.locator('.ib-lbody')).not.toContainText(/\d threads|needs? you/);
 
   // The person read both; then the coordinator writes: its row goes to the top, unread.
-  for (const thread of [chat, other]) {
+  // Read, both fold into Quiet, the coordinator's as the other.
+  for (const [thread, left] of [[chat, [other]], [other, []]] as const) {
     await row(thread).click();
-    await expect(row(thread)).not.toHaveClass(/\bib-u\b/);
+    await expect(page.locator(`section.ib-pane[data-thread-id="${thread}"]`).first()).toBeVisible();
+    await expect(async () => {
+      await page.goto('about:blank');
+      await page.goto(studio.url);
+      await expect(page.locator('.ib-lbody [data-section-id="quiet"] .ib-band')).toBeVisible();
+      expect(await drawn(page)).toEqual([...left]);
+    }).toPass({ timeout: 30_000 });
   }
-  await page.goto('about:blank');
   await say(CHAT_SESSION, '', 'The signing fix passed. Alice Moreno still has the changelog.', chat);
-  await page.goto(studio.url);
-  await expect.poll(() => drawn(page), { timeout: 20_000 }).toEqual([chat, other]);
+  await expect.poll(() => drawn(page), { timeout: 20_000 }).toEqual([chat]);
   await expect(row(chat)).toHaveClass(/\bib-u\b/);
+  await page.locator('.ib-lbody [data-section-id="quiet"] .ib-band').click();
+  await expect.poll(() => drawn(page)).toEqual([chat, other]);
   await expect(row(other)).not.toHaveClass(/\bib-u\b/);
   await shot('02b-the-coordinator-wrote');
 
@@ -223,7 +230,8 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   try {
     const small = await phone.newPage();
     await small.goto(studio.url);
-    await expect.poll(() => drawn(small), { timeout: 30_000 }).toEqual([chat, other]);
+    await expect.poll(async () => (await drawn(small))[0], { timeout: 30_000 }).toBe(chat);
+    await expect(small.locator(`.ib-lbody [data-thread-id="${chat}"]`)).toHaveClass(/\bib-u\b/);
     await settled(small);
     await small.screenshot({ path: join(shots, '02c-phone.png') });
     await small.locator(`.ib-lbody [data-thread-id="${chat}"]`).tap();
