@@ -374,6 +374,9 @@ for (const where of ['Laptop', 'Studio'] as const) {
       await page.keyboard.press('End');
       const main = (await page.locator('.ib-main').boundingBox())!;
       expect(Math.round(main.width - (await dock(page).boundingBox())!.width)).toBeGreaterThanOrEqual(480);
+      // The chat itself, without the panes' gutter; and the edge announces the width that is drawn.
+      expect(Math.round((await page.locator('[data-co-chat]').boundingBox())!.width)).toBeGreaterThanOrEqual(480);
+      expect(Number(await separator.getAttribute('aria-valuenow'))).toBe(Math.round((await dock(page).boundingBox())!.width));
       await page.keyboard.press('Home');
       await expect.poll(async () => Math.round((await dock(page).boundingBox())!.width)).toBe(360);
       // Back to the default width for the pictures: a right panel widens with ArrowLeft.
