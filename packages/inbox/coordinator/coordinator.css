@@ -25,7 +25,9 @@
 /* Holding no thread: one quiet line, in the group headings' place (the Board lane's `ib-lane-empty`). */
 .ib-co-empty { margin: 0; padding: 8px 8px 4px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); line-height: 1.45; }
 .ib-co-gh { margin: 0; padding: 8px 8px 4px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; color: var(--muted-foreground); }
-.ib-co-group ul { list-style: none; margin: 0; padding: 0; }
+:is(.ib-co-group, .ib-co-asks) ul { list-style: none; margin: 0; padding: 0; }
+/* The rows a long list leaves out (VisibleRows.tsx): never what the browser holds the scroll to. */
+.ib-co-gap { overflow-anchor: none; }
 
 .ib-co-snoozed { display: inline-flex; color: var(--muted-foreground); flex: none; }
 .ib-co-group[data-co-fold] { border-top: 1px solid var(--ib-hair); padding-top: 3px; }
@@ -69,6 +71,11 @@
   .ib-co-askrow { min-height: 44px; }
   .ib-co-asks .ib-co-fold { min-height: 44px; padding-block: 12px 4px; }
 }
+
+/* An ask's tooltip: its whole name, then the coordinator's details as they were written, scrolling once they are long. */
+.ib-co-asktip { width: max-content; max-width: min(420px, calc(100vw - 2rem)); max-height: min(60vh, 520px); overflow-y: auto; overscroll-behavior: contain; white-space: normal; overflow-wrap: anywhere; line-height: 1.45; padding: 2px 0; }
+.ib-co-asktip-name { font-weight: 600; }
+.ib-co-asktip-text { margin-top: 4px; white-space: pre-wrap; }
 
 /* Asks and threads linked (the person, 2026-12-14, option C): a worker's count of the person's asks; under the pointer
    or focus, one side lights what it links on the other and the rest of that side steps back. */
