@@ -180,7 +180,7 @@ import { launchTipDue } from './compose/launchTip';
 import { useLaunchTipClaim } from './data/actions/launchTip';
 import { type RevealFeature, turnOnFromReveal as turnOnRevealFeature } from './revealTurnOn';
 import { NativeDiagramProvider } from '@plannotator/ui/components/diagram/NativeDiagramProvider';
-import { capabilityListener } from './capabilities';
+import { canOfferClaudeUsage, capabilityListener } from './capabilities';
 import { openSnoozeMenu } from './snoozeIntroTry';
 import { adoptSavedRows, hearRowsEvent, listLookReadMark, readListLook, writeListLookOptions } from './listLook';
 import { adoptSavedSidebar, hearSidebarEvent, sidebarLayoutReadMark, useSidebarCustomizerOpen } from './sidebarLayout';
@@ -3439,7 +3439,7 @@ function Inbox() {
       if (retry) clearTimeout(retry);
     };
   }, [whatsNewVersion, whatsNewRetry]);
-  const canEnableUsage = settings?.experimental?.accounts?.env === null && !settings.experimental.accounts.on;
+  const canEnableUsage = canOfferClaudeUsage(settings?.experimental?.accounts);
   const { toggleTool, toggleCookieHost, toggleBoard, toggleFloatDrafts, toggleMarkReadWarning, toggleSteps, toggleCodeReview, toggleFullInbox, toggleSystem, toggleChapterDiagrams, toggleScheduled, toggleDecisionMode, toggleExperimental, tailscaleBusy, toggleTailscale, deleteThread, deleteProject } =
     useSettingsSaves({ setSettings, setError: setSettingsError, refresh: refreshSettings, adoptStore, readStore, refreshList });
   const scheduledOn = useRoutinesRow(settings, settingsReadFailed);

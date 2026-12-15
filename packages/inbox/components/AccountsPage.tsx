@@ -73,7 +73,6 @@ function AccountRow({ account, solo, now, onRemoved }: { account: UsageAccount; 
     group.tool === 'antigravity' && (primary?.scope ?? (row.name !== 'Main' && row.name)),
     pi && row.name !== 'Codex' && row.name !== 'OpenCode Go' && row.name,
     row.note?.replace(/^on /, ''),
-    row.cells.length === 0 && row.note?.endsWith('API key') && 'No plan limits',
     row.agents > 0 && `${row.agents} ${row.agents === 1 ? 'agent' : 'agents'}`,
   ]
     .filter(Boolean)

@@ -62,14 +62,18 @@ export function usageSteps({ activity, view, machines, usage, canEnable }: Usage
     const source = id === 'self' ? usage : usage.linked.find((peer) => peer.id === id);
     const push = (tool: OverviewTool, text: string, extra: Pick<UsageStep, 'command' | 'action'> = {}, suffix = '') =>
       steps.push({ tool, text, wrote: active.has('writer:' + tool), key: tool + ':' + id + suffix, computer: name, ...extra });
+    const unknown = (tool: OverviewTool, suffix = '') => {
+      if (name) push(tool, 'Couldn’t read usage. Check Settings → Agents on ' + name + '.', {}, suffix);
+      else push(tool, 'Couldn’t read usage. Check Settings → Agents.', { action: 'agents' }, suffix);
+    };
     if (active.has('claude-code')) {
       // One press sets the shared preference. Never offer it for an environment override.
       if (read?.state === 'off' && canEnable && !offered) {
         push('claude-code', 'Show your Claude plan and its limits here.', { action: 'enable' });
         offered = true;
-      } else if (read?.state === 'not_installed') {
+      } else if (view && view.state !== 'off' && read?.state === 'not_installed') {
         push('claude-code', 'The Inbox can’t find Claude Code. If it’s already on this computer, restart the Inbox.');
-      } else if (read?.state === 'accounts') {
+      } else if (view && view.state !== 'off' && read?.state === 'accounts') {
         const main = read.accounts.find((a) => a.active);
         if (main?.usageStatus === 'no_credentials' || main?.usageStatus === 'relogin_required') {
           push('claude-code', 'Sign in to Claude Code in Terminal.', { command: 'claude auth login' }, ':' + main.number);
@@ -85,21 +89,24 @@ export function usageSteps({ activity, view, machines, usage, canEnable }: Usage
           push('codex', 'The Inbox can’t find Codex. If it’s installed, restart the Inbox.');
           break;
         case 'unknown':
-          push('codex', 'Check the Codex connection in Settings.', { action: 'agents' }, ':main');
+          unknown('codex', ':main');
           break;
       }
     }
     if (active.has('opencode')) {
       if (source?.opencode?.read.state === 'signed_out') {
-        push('opencode', 'For Go or budgets, run this, choose “OpenCode” and sign in.', { command: '/connect' });
-      } else if (source?.opencode?.read.state === 'missing') {
-        push('opencode', 'The Inbox needs OpenCode 2 to show Go and budgets. If it’s installed, restart the Inbox.');
+        push('opencode', 'If you use Go or budgets, choose “OpenCode” and sign in.', { command: '/connect' });
+      } else if (source?.opencode?.read.state === 'unknown') {
+        unknown('opencode', ':main');
       }
     }
     if (active.has('antigravity')) {
       switch (source?.antigravity?.read.state) {
         case 'missing':
           push('antigravity', 'The Inbox can’t find the Antigravity CLI. If it’s installed, restart the Inbox.');
+          break;
+        case 'unknown':
+          unknown('antigravity');
           break;
         case 'old':
           push('antigravity', 'In Terminal, update Antigravity to 1.5.22 or later.', { command: 'agy update' });
