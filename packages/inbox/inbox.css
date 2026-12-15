@@ -7633,7 +7633,8 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 /* The stage: the card, the overview, or the end screen. */
 .ib-dm-stage { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .ib-dm-deck { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
-.ib-dm-card { position: relative; flex: 1 1 auto; min-height: 0; display: flex; overflow: hidden; animation: ib-dm-rise 180ms ease-out; touch-action: pan-y; }
+/* Keep the question's raised picture controls below the prototype window and lightbox. */
+.ib-dm-card { position: relative; z-index: 1; flex: 1 1 auto; min-height: 0; display: flex; overflow: hidden; animation: ib-dm-rise 180ms ease-out; touch-action: pan-y; }
 @keyframes ib-dm-rise { from { opacity: 0; translate: 0 10px; } to { opacity: 1; translate: 0 0; } }
 .ib-dm-card[data-stamped] { animation: ib-dm-leave 240ms ease-in 110ms forwards; }
 @keyframes ib-dm-leave { to { opacity: 0; translate: 0 -14px; } }
