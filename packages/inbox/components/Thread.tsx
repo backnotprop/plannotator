@@ -5009,7 +5009,8 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
                 {/* An agent's files, and the person's own (compose): the same tiles and viewers. */}
                 {(message.attachments?.length ?? 0) > 0 && !planHoldsFiles(message) && (
                   <AttachmentTiles
-                    attachments={isAgent ? attachments.filter((a) => a.message_id === message.id) : replyTiles(message, attachments)}
+                    placement={coordinatorChat ? 'coordinator' : 'foot'}
+                    attachments={isAgent ? messageFiles : replyTiles(message, attachments)}
                     annotationCounts={countsByPath}
                     onOpen={openFromMessage}
                     onOpenAs={phone || fileStacked ? undefined : openFromMessage}

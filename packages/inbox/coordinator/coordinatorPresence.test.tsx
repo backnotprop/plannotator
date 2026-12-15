@@ -205,9 +205,10 @@ test.skipIf(!hasDom)('the presence: greeting from its counts, the arc only while
   const { CoordinatorPresence } = await import('./CoordinatorPresence');
   const { withCoordinator } = await import('./CoordinatorScreen');
   const lines = linesOf([line('msg_a', { open: 1 }), line('msg_b', { open: 2 }), line('msg_c', { pulls: [failing] }), line('msg_d', { running: true })]);
-  const resting = coordinator('A2', 'Release week', { pass: { started_at: iso(10 * MIN), threads: 4, ended_at: iso(4 * MIN) }, summary: { text: 'msg_a waits on you.', at: iso(60 * MIN) } });
+  const resting = coordinator('A2', 'Release week', { pass: { started_at: iso(10 * MIN), threads: 4, ended_at: iso(4 * MIN) }, summary: { text: '**msg_a** waits on you.', at: iso(60 * MIN) } });
   const host = await render(<CoordinatorPresence coordinator={resting} thread={chatThread(resting)} lines={lines} onOpen={() => {}} />);
   expect(host.querySelector('[data-co-greeting] b')?.textContent).toBe('2 things need you, and 1 is stuck.');
+  expect(host.querySelector('.ib-co-since-t strong .ib-co-link')?.textContent).toBe('msg_a');
   expect(host.querySelector('[data-co-presence]')?.getAttribute('aria-label')).toBe('Release week');
   expect(host.querySelector('[data-co-state]')?.getAttribute('data-co-state')).toBe('checked');
   expect(host.querySelector('.ib-co-arc')).toBeNull();
