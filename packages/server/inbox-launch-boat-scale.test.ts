@@ -415,7 +415,8 @@ test.skipIf(!!asked)("1,000 agents on boat: what one costs does not grow with th
   // Idle: no request, and the timers are the Inbox's few, not one an agent.
   await Bun.sleep(500);
   expect(await perMinute(t, 3_000)).toBe(0);
-  expect(timers.count()).toBeLessThan(10);
+  // Named by where they were made, so a failure says whose they are.
+  if (timers.count() >= 10) throw new Error(`${timers.count()} timers alive while all are idle: ${JSON.stringify(timers.top())}`);
 
   // A reply to each at once: one after another at 50 ms a call they took minutes.
   const replies = performance.now();
