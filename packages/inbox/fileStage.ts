@@ -228,7 +228,7 @@ export function viewKey(view: AttachmentView, version: StageVersion): string {
 const sameFileVersion = (a: string, b: string) => a.slice(0, a.lastIndexOf(':')) === b.slice(0, b.lastIndexOf(':'));
 
 function drawReadyDefault(attachment: InboxAttachmentState, view: AttachmentView): Promise<void> {
-  return attachmentDrawReady(inboxViewKind(attachment.kind, attachment.name, view.text), attachment.name, view.text, view.text.length <= CODE_HIGHLIGHT_MAX_CHARS);
+  return attachmentDrawReady(inboxViewKind(attachment.kind, attachment.name, view.text), attachment.name, view, view.text.length <= CODE_HIGHLIGHT_MAX_CHARS);
 }
 
 /** Stops a picture's load and lets its decoded copy go. */

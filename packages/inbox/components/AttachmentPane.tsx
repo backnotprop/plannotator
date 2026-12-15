@@ -1209,7 +1209,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       .linkedPage(attachment, relative)
       .then(async (page) => {
         // A linked Markdown page waits for its code and math as the file does.
-        if (page.html === null) await attachmentDrawReady('markdown', page.name, page.text);
+        if (page.html === null) await attachmentDrawReady('markdown', page.name, page);
         if (cancelled) return;
         setLinkedStack((stack) => [...stack.filter((p) => p.attachmentId === attachment.id), { ...page, relative, hash, attachmentId: attachment.id }]);
         announce(`${page.name}. It is not attached, so comments are off.`);
