@@ -918,7 +918,7 @@ for (const phone of [false, true]) {
       await expect(goal).toContainText(words);
       await view.screenshot({ path: join(shots, `uncurated-${owner.name}.png`) });
       const finished = cli(owner, 'coordinator', 'ask', 'date', '--state', 'complete', '--result', 'The date and title share one line.',
-        '--show', `${proof}/1,${proof}/2`, '--thread', worker, '--session', session);
+        '--show', `${proof}/1,${proof}/2`, '--details', 'Keep the title on one line.', '--thread', worker, '--session', session);
       expect(finished.status, finished.err).toBe(0);
       await expect(goal).toContainText('The date now appears');
       await expect(goal).not.toContainText('The build is green.');
@@ -931,6 +931,23 @@ for (const phone of [false, true]) {
         await expect(comparison.first()).toBeHidden();
       }
       await expect.poll(() => comparison.last().evaluate(i => (i as HTMLImageElement).naturalWidth)).toBe(440);
+      await expect(goal.getByRole('textbox', { name: 'Reply about this goal' })).toHaveCSS('resize', 'none');
+      for (const label of ['Goal details', 'The work']) {
+        const section = goal.locator('details').filter({ hasText: label });
+        const summary = section.locator('summary');
+        await expect(summary).toHaveCSS('list-style-type', 'none');
+        await expect(summary.locator('svg')).toBeVisible();
+        expect(await summary.evaluate(el => {
+          const text = document.createRange();
+          text.selectNodeContents(el.firstChild!);
+          return el.querySelector('svg')!.getBoundingClientRect().left >= text.getBoundingClientRect().right;
+        })).toBe(true);
+        await summary.click();
+        await expect(section.locator('summary + *')).toBeVisible();
+        if (label === 'The work') await view.screenshot({ path: join(shots, `work-open-${owner.name}.png`) });
+        await summary.click();
+        await expect(section.locator('summary + *')).toBeHidden();
+      }
       if (!phone) await expect(chat).toBeVisible();
       for (const colorScheme of ['light', 'dark'] as const) {
         await view.emulateMedia({ colorScheme });
