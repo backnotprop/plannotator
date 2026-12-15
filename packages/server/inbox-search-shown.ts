@@ -5,7 +5,7 @@
  * own words, the body the agent was sent, unchanged.
  */
 import { skillReactionText } from "@plannotator/core/inbox-folding";
-import { artifactActionsPreview } from "@plannotator/core/artifact-action";
+import { artifactPageWords } from "@plannotator/core/artifact-action";
 import { inboxSearchRanges, inboxSearchSnippet, type InboxSearchRow } from "@plannotator/core/inbox-search";
 import type { InboxSearchAnswer } from "@plannotator/shared/inbox/search";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -18,7 +18,7 @@ export function searchShownToPerson<A extends InboxSearchAnswer>(answer: A, stor
     if (row.type !== "message" || row.author.kind !== "me") return row;
     const message = store.message(row.id);
     // A press in an agent's page reads as the list row says it ("Sent from the page: …"), never the agent's lead line.
-    const text = !message ? null : message.page_actions ? artifactActionsPreview(message.page_actions.actions) : skillReactionText(message);
+    const text = !message ? null : (artifactPageWords(message) ?? skillReactionText(message));
     if (text === null) return row;
     changed = true;
     return { ...row, snippet: inboxSearchSnippet(text, inboxSearchRanges(text, answer.terms)) };

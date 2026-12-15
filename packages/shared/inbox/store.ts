@@ -45,7 +45,7 @@ import {
   type ParsedInboxQuestion,
 } from "@plannotator/core/inbox-questions";
 import type { InboxPictureItPage } from "@plannotator/core/picture-it-page";
-import { artifactActionsAgentText, sameArtifactAction, type ArtifactAction, type ArtifactAnswered } from "@plannotator/core/artifact-action";
+import { artifactActionsAgentText, sameArtifactAction, type ArtifactAction, type ArtifactAnswered, type ArtifactPressedInPage } from "@plannotator/core/artifact-action";
 import { withoutInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
 import { inboxAlertWaits } from "./do-it";
 import { inboxStoredSkips, inboxSupersedeSkipState, type InboxStoredMessage, type InboxSupersedeSkip } from "./supersede-skips";
@@ -448,6 +448,8 @@ export interface InboxReplyInput {
   viewing?: unknown;
   /** Where the person wrote it, as the server told it from the request (`InboxMessage.sent_from`); absent from this computer. */
   sent_from?: InboxSentFrom | null;
+  /** Written by a press in an agent's page, never from a request's body (`InboxMessage.pressed_in_page`). */
+  pressed_in_page?: ArtifactPressedInPage;
   /** From the thread's canvas (the server checks and words it: inbox-canvas.ts `replySketch`). */
   sketch?: InboxReplySketch;
   /** The Inbox assistant put it here (server inbox-assistant-router.ts): never from a request's body. */
@@ -6974,6 +6976,7 @@ export class InboxStore {
       ...(planReply ? { plan_result: { ...planReply.result, at } } : {}),
       ...(viewing ? { viewing } : {}),
       ...(input.sent_from ? { sent_from: input.sent_from } : {}),
+      ...(input.pressed_in_page ? { pressed_in_page: { label: input.pressed_in_page.label, row: input.pressed_in_page.row } } : {}),
       ...(input.sketch ? { sketch: input.sketch } : {}),
       ...(input.routed_by ? { routed_by: input.routed_by } : {}),
       ...(input.coordinator_note ? { coordinator_note: input.coordinator_note } : {}),

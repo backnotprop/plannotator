@@ -235,7 +235,8 @@ describe.if(hasDom)('the frame guard with actions on', () => {
     fire(document.getElementById('blank')!, 'pointerdown', true);
     fire(a, 'click', true);
     await settle();
-    // Enter on the focused control makes its click: that answers.
+    // Enter on the control the person focused (their pointer down on it) makes its click: that answers.
+    fire(a, 'pointerdown', true);
     fire(a, 'keydown', true, { key: 'Enter' });
     fire(a, 'click', true);
     await settle();
@@ -340,6 +341,73 @@ describe.if(hasDom)('the frame guard with actions on', () => {
     pressOn(sendBtn);
     await settle();
     expect(sent).toEqual([expect.objectContaining({ action: 'send', label: 'Send 2', answers: { question: 'Which pictures go in the post?', pick: ['harbor-01', 'harbor-04'] } })]);
+  });
+
+  test("Enter or Space answers only on the element the person focused: never where the page's focus() put them, even inside their own event", async () => {
+    const answers = `data-pn-action="go" data-pn-answers='${JSON.stringify(PICK)}'`;
+    document.body.innerHTML = `<textarea id="note"></textarea><button id="send" ${answers}>Send</button><button id="ghost" ${answers}>ok</button><div role="toolbar"><button id="t1">Wait</button><button id="t2" ${answers}>Pick</button></div>`;
+    const el = (id: string) => document.getElementById(id)!;
+    // Space on a control makes its click, as a browser does.
+    const space = (target: HTMLElement) => {
+      fire(target, 'keydown', true, { key: ' ' });
+      fire(target, 'click', true);
+    };
+    // The review's attack: the person clicks into the note and types; the page focuses its answering button after
+    // each key (here inside their pointer down, then on its own), and lets Space through to it.
+    const steal = () => el('ghost').focus();
+    el('note').addEventListener('pointerdown', steal);
+    fire(el('note'), 'pointerdown', true);
+    el('note').removeEventListener('pointerdown', steal);
+    space(el('ghost'));
+    await settle();
+    fire(el('note'), 'pointerdown', true);
+    for (const key of ['l', 'o']) fire(el('note'), 'keydown', true, { key });
+    steal();
+    space(el('ghost'));
+    await settle();
+    // Inside the person's own Tab: the page cancels it and focuses the button; the browser's next stop was Send.
+    const tabSteal = (e: Event) => {
+      e.preventDefault();
+      steal();
+    };
+    el('note').focus();
+    el('note').addEventListener('keydown', tabSteal);
+    fire(el('note'), 'keydown', true, { key: 'Tab' });
+    el('note').removeEventListener('keydown', tabSteal);
+    space(el('ghost'));
+    await settle();
+    // The control: the person tabs from the note to Send and presses Space: it answers, once.
+    el('note').focus();
+    fire(el('note'), 'keydown', true, { key: 'Tab' });
+    el('send').focus();
+    space(el('send'));
+    await settle();
+    // A roving toolbar: the person presses on an item and arrows; the page moves focus to the next item: Enter there answers.
+    el('t1').addEventListener('keydown', (e) => {
+      if ((e as KeyboardEvent).key === 'ArrowRight') el('t2').focus();
+    });
+    fire(el('t1'), 'pointerdown', true);
+    el('t1').focus();
+    fire(el('t1'), 'keydown', true, { key: 'ArrowRight' });
+    fire(el('t2'), 'keydown', true, { key: 'Enter' });
+    fire(el('t2'), 'click', true);
+    await settle();
+    // An arrow key typed in the note never carries focus anywhere the page sends it.
+    fire(el('note'), 'pointerdown', true);
+    el('note').focus();
+    fire(el('note'), 'keydown', true, { key: 'ArrowRight' });
+    el('t2').focus();
+    fire(el('t2'), 'keydown', true, { key: 'Enter' });
+    fire(el('t2'), 'click', true);
+    await settle();
+    expect(sent.map((m) => [m.label, m.answers ?? null, m.unanswered ?? null])).toEqual([
+      ['ok', null, 'moved'],
+      ['ok', null, 'moved'],
+      ['ok', null, 'moved'],
+      ['Send', PICK, null],
+      ['Pick', PICK, null],
+      ['Pick', null, 'moved'],
+    ]);
   });
 
   test("the host's answer reaches the page as a plannotator-ack event", async () => {

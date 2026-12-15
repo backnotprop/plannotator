@@ -166,6 +166,7 @@
         "ambiguous",
         "changed",
         "empty_answer",
+        "moved",
         "not_allowed",
         "one_choice_only",
         "unknown_choice",
@@ -203,6 +204,23 @@
           "type": "null"
         }
       ],
+      "x-source": "packages/core/artifact-action.ts"
+    },
+    "ArtifactPressedInPage": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "row": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "row"
+      ],
+      "additionalProperties": true,
       "x-source": "packages/core/artifact-action.ts"
     },
     "DoorAckAnswer": {
@@ -6953,7 +6971,8 @@
                   "unanswered": {
                     "type": "string",
                     "enum": [
-                      "changed"
+                      "changed",
+                      "moved"
                     ],
                     "x-open": true
                   },
@@ -7070,6 +7089,9 @@
             "actions"
           ],
           "additionalProperties": true
+        },
+        "pressed_in_page": {
+          "$ref": "#/$defs/ArtifactPressedInPage"
         },
         "nudge": {
           "$ref": "#/$defs/InboxGridNudge"

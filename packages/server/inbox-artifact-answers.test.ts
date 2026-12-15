@@ -11,7 +11,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { artifactActionsShownLines } from "@plannotator/core/artifact-action";
+import { ARTIFACT_PRESSED_IN_PAGE_LINE, artifactActionsShownLines, readArtifactAction } from "@plannotator/core/artifact-action";
+import { inboxBodyForAgent } from "@plannotator/shared/inbox/uploads";
+import { answerForPress } from "./inbox-artifact-answers";
+import { agentMessage, agentMessageLine, inboxFullReadLines } from "./inbox-mcp-read";
 import { INBOX_PERMISSION_SESSION_PREFIX } from "@plannotator/core/inbox-permission";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createInboxArtifactActions } from "./inbox-artifact-actions";
@@ -137,6 +140,54 @@ describe("a press that answers", () => {
     expect(stamp(r)).toEqual({ missed: "changed" });
     expect(w.question(page.id).state).toBe("open");
     expect(artifactActionsShownLines(r.message.page_actions.actions as never)[0]).toBe("Wait for the batch · answered nothing: the button changed while it was pressed");
+    // Enter or Space on a button the page's own script focused: the same, with its own reason.
+    const moved = await w.row(page.id, act(undefined, { unanswered: "moved" }));
+    expect(stamp(moved)).toEqual({ missed: "moved" });
+    expect(w.question(page.id).state).toBe("open");
+  });
+
+  test("the agent is told the answer came from the page: the press names what it answered in the control's words, and the answer carries one line wherever it is read", async () => {
+    const w = world();
+    const page = w.send(`${ASK}\n\n${PAGE}`);
+    const r = await w.row(page.id, act({ question: w.question(page.id).key, pick: "Wait for the batch" }));
+    const replyId = stamp(r)!.message!;
+    const pressLine = r.message.page_actions && (w.store.message(r.message.id)!.body.split("\n")[1] ?? "");
+    expect(pressLine).toContain(`answered your question "Which batch should harbor ship with?" with "Wait for the batch": the words your page's control carried, not words they typed; sent to you as reply ${replyId}`);
+    const reply = w.store.message(replyId)!;
+    expect(reply.pressed_in_page).toEqual({ label: "Wait for the batch", row: r.message.id });
+    const delivered = inboxBodyForAgent(reply);
+    expect(delivered).toContain(ARTIFACT_PRESSED_IN_PAGE_LINE);
+    expect(agentMessage(reply as never).pressed_in_page).toBe(ARTIFACT_PRESSED_IN_PAGE_LINE);
+    expect(agentMessageLine(reply as never).pressed_in_page).toBe(ARTIFACT_PRESSED_IN_PAGE_LINE);
+    // A full read (here, or served to a linked computer): the line, never the mark's parts.
+    expect(inboxFullReadLines(reply).pressed_in_page).toBe(ARTIFACT_PRESSED_IN_PAGE_LINE);
+    // A typed reply has none.
+    const typed = w.store.sendReply(page.id, { words: "Thanks", questions: [], idempotency_key: "typed-1" }).reply;
+    expect(inboxBodyForAgent(typed)).not.toContain(ARTIFACT_PRESSED_IN_PAGE_LINE);
+    expect(agentMessage(typed as never).pressed_in_page).toBeUndefined();
+  });
+
+  test("a retry after the Inbox stopped between the press and its answer writes the answer then, once", async () => {
+    const w = world();
+    // Stopped after recording the press, before answering: the retry answers it.
+    const page = w.send(`${ASK}\n\n${PAGE}`);
+    const press = act({ question: w.question(page.id).key, pick: "Hold until Monday" });
+    const { row } = w.store.recordPageAction(page.id, readArtifactAction(press)!, undefined, { alone: true });
+    expect(row.page_actions!.actions[0]!.answered).toBeUndefined();
+    const retried = await w.row(page.id, press);
+    expect(retried.replayed).toBe(true);
+    expect(stamp(retried)).toMatchObject({ type: "question.answered", chosen: ["Hold until Monday"] });
+    expect(w.question(page.id).state).toBe("sent");
+    // Stopped after writing the answer, before stamping the row: the retry stamps that same answer, never a second.
+    const page2 = w.send(`${MULTI}\n\n${PAGE}`, "Checks");
+    const press2 = act({ question: w.question(page2.id).key, pick: ["lint"] });
+    const action2 = readArtifactAction(press2)!;
+    const recorded = w.store.recordPageAction(page2.id, action2, undefined, { alone: true });
+    const written = answerForPress(w.store, page2, action2, recorded.row.id);
+    const again = await w.row(page2.id, press2);
+    expect(stamp(again)).toEqual(written);
+    expect(stamp(await w.row(page2.id, press2))).toEqual(written);
+    expect(w.store.thread(page2.thread_id)!.messages.filter((m) => m.author.kind === "person").map((m) => m.id)).toEqual([recorded.row.id, (written as { message: string }).message]);
   });
 });
 

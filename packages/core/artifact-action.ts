@@ -44,10 +44,11 @@ export interface ArtifactAction {
    */
   answers?: ArtifactAnswers;
   /**
-   * The guard's word that the pressed control carried `data-pn-answers` but it, or the control's label, changed while
-   * it was pressed (`changed`): the press is sent without answers and its row says why.
+   * The guard's word that the pressed control carried `data-pn-answers` but it answers nothing: it, or the control's
+   * label, changed while it was pressed (`changed`), or Enter or Space pressed it after the page's own script focused
+   * it (`moved`). The press is sent without answers and its row says why.
    */
-  unanswered?: "changed";
+  unanswered?: "changed" | "moved";
 }
 
 export type ArtifactAnswers = { question: string; pick: string | string[] } | { item: string; result: "done" | "skip" } | { item: string; result: "cant"; note: string };
@@ -63,7 +64,8 @@ export type ArtifactAnswerMiss =
   | "empty_answer"
   | "unknown_item"
   | "already_marked"
-  | "changed";
+  | "changed"
+  | "moved";
 
 /**
  * What the host stamped on a press that named `answers` (never the page's: a page-sent one is dropped): the person's
@@ -92,7 +94,7 @@ export function readArtifactAction(data: unknown): ArtifactAction | null {
   const answers = m.answers === undefined ? undefined : readArtifactAnswers(m.answers);
   if (answers === null) return null;
   // The guard's word that the pressed control changed under the press: never with answers.
-  const unanswered = m.unanswered === "changed" && !answers ? { unanswered: "changed" as const } : {};
+  const unanswered = (m.unanswered === "changed" || m.unanswered === "moved") && !answers ? { unanswered: m.unanswered as "changed" | "moved" } : {};
   return { v: 1, id: m.id, action, ...(m.value === undefined ? {} : { value: m.value as ArtifactJson }), label: m.label, gesture: m.gesture as ArtifactActionGesture, ...(answers ? { answers } : {}), ...unanswered };
 }
 
@@ -146,10 +148,22 @@ function isJson(value: unknown): boolean {
  * same words; the owner's approved wording). Every page-made string is JSON-quoted (action, label, value), so no
  * newline or bracket of the page's can start a line of its own.
  */
-export function artifactActionsAgentText(messageId: string, actions: readonly ArtifactAction[]): string {
+export function artifactActionsAgentText(messageId: string, actions: readonly (ArtifactAction & { answered?: ArtifactAnswered })[]): string {
   // JSON leaves U+2028 and U+2029 raw, and some readers break a line there.
   const quote = (v: unknown) => JSON.stringify(v).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
-  const lines = actions.map((a) => `- ${quote(a.action)} ${quote(a.label)}${a.value === undefined ? "" : ` ${quote(a.value)}`}`);
+  // What a press answered: the Inbox's stamp (the question's own words), and the pick in the words the page's control
+  // carried, named as the page's.
+  const answered = (a: { answered?: ArtifactAnswered }): string => {
+    const x = a.answered;
+    if (!x || typeof x !== "object") return "";
+    if ("missed" in x) return ` (it answered nothing: ${MISSED_TEXT[x.missed] ?? x.missed})`;
+    const what =
+      x.type === "item.marked"
+        ? `marked your action item ${quote(x.asked)} ${RESULT_TEXT[x.result] ?? x.result}${x.note ? ` with the note ${quote(x.note)}` : ""}`
+        : `answered your question ${quote(x.asked)} with ${quote(x.text !== undefined ? x.text : x.chosen.length === 1 ? x.chosen[0] : x.chosen)}`;
+    return ` (this press ${what}: the words your page's control carried, not words they typed; sent to you as reply ${x.message})`;
+  };
+  const lines = actions.map((a) => `- ${quote(a.action)} ${quote(a.label)}${a.value === undefined ? "" : ` ${quote(a.value)}`}${answered(a)}`);
   return [`[The person clicked in your page in message ${messageId}. These are clicks on controls your page drew, not words they typed:]`, ...lines].join("\n");
 }
 
@@ -182,6 +196,7 @@ const MISSED_TEXT: Record<ArtifactAnswerMiss, string> = {
   unknown_item: "no such action item from this agent when the page was sent",
   already_marked: "it was already marked",
   changed: "the button changed while it was pressed",
+  moved: "the page moved the focus to it",
 };
 
 const RESULT_TEXT = { done: "done", cant: "can't do it", skip: "skipped" } as const;
@@ -210,6 +225,32 @@ export function artifactActionsFolded(actions: readonly ArtifactAction[]): boole
 /** The row as plain text: its title, then each action on its own line (copy, and a reader with no row of its own). */
 export function artifactActionsShownBody(actions: readonly ArtifactAction[]): string {
   return [ARTIFACT_ACTIONS_TITLE, ...artifactActionsShownLines(actions)].join("\n");
+}
+
+/**
+ * On the person's answer a press in an agent's page wrote (`InboxMessage.pressed_in_page`): the words of the control
+ * pressed (the list's "Sent from the page: …") and the press's own row. Display and the agent's one line only.
+ */
+export interface ArtifactPressedInPage {
+  label: string;
+  row: string;
+}
+
+/** The one line an agent reads under an answer pressed in its page (a reader that does not know the mark has none). */
+export const ARTIFACT_PRESSED_IN_PAGE_LINE = "Pressed in your page: these are the words its control carried, not words the person typed.";
+
+export function artifactPressedInPageLine(message: { pressed_in_page?: unknown }): string {
+  return message.pressed_in_page && typeof message.pressed_in_page === "object" ? ARTIFACT_PRESSED_IN_PAGE_LINE : "";
+}
+
+/**
+ * What the person's list, last-sent line, folded line, search and tick say for a "Sent from the page" row or an
+ * answer pressed in the page: "Sent from the page: Send 4 pictures". Null for any other message.
+ */
+export function artifactPageWords(message: { page_actions?: { actions: readonly ArtifactAction[] } | null; pressed_in_page?: ArtifactPressedInPage | null }): string | null {
+  if (message.page_actions) return artifactActionsPreview(message.page_actions.actions);
+  const mark = message.pressed_in_page;
+  return mark && typeof mark === "object" && typeof mark.label === "string" ? `${ARTIFACT_ACTIONS_TITLE}: ${mark.label}` : null;
 }
 
 /** The row's line in the list: "Sent from the page: Retry, Ship to channel". */

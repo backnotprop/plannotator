@@ -55,6 +55,7 @@ import { inboxSketchBlock, inboxViewingLine } from "@plannotator/shared/inbox/up
 import { reviewAnchorBlock, reviewAnchorPlace } from "@plannotator/core/review-threads";
 import type { AgentFile } from "./inbox-agent-files";
 import { inboxMessageForReader, type InboxSentFromReader } from "./inbox-sent-from-reader";
+import { artifactPressedInPageLine } from "@plannotator/core/artifact-action";
 
 /** Messages read_thread shows in full by default: the newest six. */
 export const INBOX_THREAD_WINDOW = 6;
@@ -170,6 +171,8 @@ export interface AgentMessage {
   viewing?: string;
   /** `inboxSentFromLine`, on a message the person wrote away from this computer. `body` stays the person's words. */
   sent_from?: string;
+  /** `artifactPressedInPageLine`, on an answer a press in the agent's page wrote. `body` stays as written. */
+  pressed_in_page?: string;
   /** `inboxSketchBlock`, on a reply sent from the thread's canvas. */
   sketch?: string;
   review_comment?: string;
@@ -223,6 +226,7 @@ export interface AgentMessageLine {
   board_request?: true;
   viewing?: string;
   sent_from?: string;
+  pressed_in_page?: string;
   /** `inboxSketchBlock`, on a reply sent from the thread's canvas. */
   sketch?: string;
   review_comment?: string;
@@ -536,18 +540,20 @@ export function agentMessage(message: InboxMessageWire, form: AgentMessageForm =
     ...(message.rows_ask === true ? { rows_ask: true as const } : {}),
     ...(inboxViewingLine(message) ? { viewing: inboxViewingLine(message) } : {}),
     ...(inboxSentFromLine(message) ? { sent_from: inboxSentFromLine(message) } : {}),
+    ...(artifactPressedInPageLine(message) ? { pressed_in_page: artifactPressedInPageLine(message) } : {}),
     ...(inboxSketchBlock(message) ? { sketch: inboxSketchBlock(message) } : {}),
     ...(message.review_anchor ? { review_comment: reviewCommentText(message) } : {}),
   };
 }
 
 /** A record in read_thread's `format: "full"`: what was on screen and where the person wrote it, as their lines, not their parts. */
-export function inboxFullReadLines<M extends { viewing?: unknown; sent_from?: unknown }>(message: M): Omit<M, "viewing" | "sent_from"> & { viewing?: string; sent_from?: string } {
+export function inboxFullReadLines<M extends { viewing?: unknown; sent_from?: unknown; pressed_in_page?: unknown }>(message: M): Omit<M, "viewing" | "sent_from" | "pressed_in_page"> & { viewing?: string; sent_from?: string; pressed_in_page?: string } {
   // Nothing to word: the record as it was, so a read of an older reply is unchanged.
-  if (!message.viewing && !message.sent_from) return message as Omit<M, "viewing" | "sent_from">;
-  const { viewing, sent_from, ...rest } = message;
+  if (!message.viewing && !message.sent_from && !message.pressed_in_page) return message as Omit<M, "viewing" | "sent_from" | "pressed_in_page">;
+  const { viewing, sent_from, pressed_in_page, ...rest } = message;
   const from = sent_from ? inboxSentFromLine(message) : "";
-  return { ...rest, ...(viewing ? { viewing: inboxViewingLine(message as { viewing?: never }) } : {}), ...(from ? { sent_from: from } : {}) };
+  const pressed = pressed_in_page ? artifactPressedInPageLine(message) : "";
+  return { ...rest, ...(viewing ? { viewing: inboxViewingLine(message as { viewing?: never }) } : {}), ...(from ? { sent_from: from } : {}), ...(pressed ? { pressed_in_page: pressed } : {}) };
 }
 
 /**
@@ -601,6 +607,7 @@ export function agentMessageLine(message: InboxMessageWire, caller: string | nul
     ...(message.board_request === true ? { board_request: true as const } : {}),
     ...(inboxViewingLine(message) ? { viewing: inboxViewingLine(message) } : {}),
     ...(inboxSentFromLine(message) ? { sent_from: inboxSentFromLine(message) } : {}),
+    ...(artifactPressedInPageLine(message) ? { pressed_in_page: artifactPressedInPageLine(message) } : {}),
     ...(inboxSketchBlock(message) ? { sketch: inboxSketchBlock(message) } : {}),
     ...(message.review_anchor ? { review_comment: reviewCommentLine(message) } : {}),
     ...(carriesOf(message).length > 0 ? { carries: carriesOf(message) } : {}),
@@ -863,6 +870,7 @@ export function messageLineText(line: AgentMessageLine, context: TranscriptConte
   if (carries?.length) mid.push(`with ${carries.join(", ")} (expand shows them)`);
   if (line.viewing) mid.push(line.viewing);
   if (line.sent_from) mid.push(line.sent_from);
+  if (line.pressed_in_page) mid.push(line.pressed_in_page);
   if (line.sketch) mid.push(line.sketch);
   if (line.review_comment) mid.push(line.review_comment);
   const tail: string[] = [];
@@ -915,6 +923,7 @@ export function messageText(message: AgentMessage, context: TranscriptContext): 
   const lines = [`[${head.join(" · ")}]`, message.body.trimEnd()];
   if (message.viewing) lines.push(message.viewing);
   if (message.sent_from) lines.push(message.sent_from);
+  if (message.pressed_in_page) lines.push(message.pressed_in_page);
   if (message.sketch) lines.push(message.sketch);
   if (message.review_comment) lines.push(message.review_comment);
   if (message.questions?.length) lines.push(`Questions: ${message.questions.map((q) => questionWords(q)).join("; ")}`);

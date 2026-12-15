@@ -36,6 +36,7 @@ import {
   embedIdFromUrl,
   embedThemeMessage,
   readEmbedMessage,
+  EMBED_ANSWERS_MAX_HEIGHT,
   type EmbedMode,
   type EmbedTheme,
 } from '@plannotator/core/html-embed';
@@ -185,6 +186,8 @@ export function useEmbedMessages(
     onReady?: () => void;
     /** The key of the load the host started, and where its actions go: the guard's one offer with it is taken. */
     actions?: { key: string; onAction: ArtifactActionHandler; files?: PageFiles };
+    /** The tallest the page may report itself (EMBED_MAX_HEIGHT when absent). */
+    maxHeight?: number;
   },
 ): void {
   const frameOfRef = useRef(frameOf);
@@ -202,7 +205,7 @@ export function useEmbedMessages(
         attachActionPort(event, frame, handlersRef, taken);
         return;
       }
-      const message = readEmbedMessage(event.data);
+      const message = readEmbedMessage(event.data, handlersRef.current.maxHeight);
       if (!message) return;
       if (!spoke.current) {
         spoke.current = true;
@@ -271,11 +274,13 @@ function EmbedFrame({
   onReady,
   onAction,
   files,
+  maxHeight,
 }: {
   url: string;
   theme: EmbedTheme;
   mode: EmbedMode;
   title: string;
+  maxHeight?: number;
   height?: number;
   onHeight?: (height: number) => void;
   onEscape: (frame: HTMLIFrameElement | null) => void;
@@ -293,7 +298,7 @@ function EmbedFrame({
   const [src] = useState(() => (key ? withLinkKey(url, key, window.location.href) : url) + embedFragment(theme, mode));
   const handlers = useRef({ onLoaded });
   handlers.current = { onLoaded };
-  useEmbedMessages(() => ref.current, { onHeight, onEscape, onReady, actions: key && onAction ? { key, onAction, files } : undefined });
+  useEmbedMessages(() => ref.current, { onHeight, onEscape, onReady, maxHeight, actions: key && onAction ? { key, onAction, files } : undefined });
 
   useEffect(() => {
     if (loaded.current) ref.current?.contentWindow?.postMessage(embedThemeMessage(theme), '*');
@@ -621,6 +626,7 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
                 theme={theme}
                 mode="inline"
                 title={title}
+                maxHeight={answersPage ? EMBED_ANSWERS_MAX_HEIGHT : undefined}
                 height={height}
                 onHeight={setHeight}
                 onEscape={escapePage}

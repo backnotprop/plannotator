@@ -41,13 +41,16 @@ function pageAsks(store: InboxStore, page: InboxMessage): InboxMessage[] {
   return messages.slice(0, at + 1).filter((m) => sameAgent(m.author, page.author));
 }
 
-/** The one the page named, by its key or its words: the one still waiting, `ambiguous` for two, else why not. */
-function named(store: InboxStore, page: InboxMessage, name: string, kind: "question" | "action"): { q: InboxQuestion; prompt: boolean } | ArtifactAnswerMiss {
+/**
+ * The one the page named, by its key or its words: the one still waiting, `ambiguous` for two, else why not. `prior`:
+ * this press's own answer, already written (the Inbox stopped before the press's row took it): the one it answered.
+ */
+function named(store: InboxStore, page: InboxMessage, name: string, kind: "question" | "action", prior: string | null): { q: InboxQuestion; prompt: boolean } | ArtifactAnswerMiss {
   const words = normalizeQuestionText(name);
   const found = pageAsks(store, page)
     .flatMap((message) => store.questionsOf(message.id).map((q) => ({ q, prompt: message.author.kind === "agent" && isInboxPermissionSession(message.author.session) })))
     .filter(({ q }) => (kind === "action" ? q.kind === "action" : q.kind !== "action") && (q.key === name || (words !== "" && normalizeQuestionText(q.prompt) === words)));
-  const open = found.filter(({ q }) => waits(q));
+  const open = found.filter(({ q }) => (prior ? q.sent_reply_id === prior : waits(q)));
   if (open.length > 1) return "ambiguous";
   if (open.length === 1) return open[0]!;
   if (found.length > 0) return kind === "action" ? "already_marked" : "already_answered";
@@ -66,15 +69,18 @@ function missOf(error: unknown, fallback: ArtifactAnswerMiss): ArtifactAnswerMis
  * Writes the answer a press named, as the person's Send from its card, and says what it wrote. `page`: the message
  * that owns the page. Called once per action id (a retry replays the stamp the first one got).
  */
-export function answerForPress(store: InboxStore, page: InboxMessage, action: ArtifactAction, sentFrom?: unknown): ArtifactAnswered {
+export function answerForPress(store: InboxStore, page: InboxMessage, action: ArtifactAction, rowId: string, sentFrom?: unknown): ArtifactAnswered {
   const answers = action.answers;
-  if (!answers) return missed(action.unanswered === "changed" ? "changed" : "empty_answer");
+  if (!answers) return missed(action.unanswered ?? "empty_answer");
   const key = `page-${action.id}`;
+  // A retry after the Inbox stopped between writing this answer and stamping the row: the same answer again.
+  const prior = (store.thread(page.thread_id)?.messages ?? []).find((m) => m.author.kind === "person" && (m as InboxMessage).idempotency_key === key)?.id ?? null;
+  // The answer is marked as pressed in the page: the agent reads that the words are its control's, not typed.
   const send = (messageId: string, input: Record<string, unknown>) =>
-    store.sendReply(messageId, { questions: [], idempotency_key: key, ...(sentFrom ? { sent_from: sentFrom as never } : {}), ...input }).reply.id;
+    store.sendReply(messageId, { questions: [], idempotency_key: key, pressed_in_page: { label: action.label || action.action, row: rowId }, ...(sentFrom ? { sent_from: sentFrom as never } : {}), ...input }).reply.id;
 
   if ("question" in answers) {
-    const hit = named(store, page, answers.question, "question");
+    const hit = named(store, page, answers.question, "question", prior);
     if (typeof hit === "string") return missed(hit);
     const { q, prompt } = hit;
     if (prompt) return missed("not_allowed");
@@ -100,14 +106,14 @@ export function answerForPress(store: InboxStore, page: InboxMessage, action: Ar
     }
   }
 
-  const hit = named(store, page, answers.item, "action");
+  const hit = named(store, page, answers.item, "action", prior);
   if (typeof hit === "string") return missed(hit);
   const { q } = hit;
   const note = answers.result === "cant" ? answers.note.trim() : "";
   if (answers.result === "cant" && !note) return missed("empty_answer");
   // The card's Done or Can't do it, put in the draft, then sent with this Send alone; a refused Send takes it out again.
   try {
-    store.markAction(q.message_id, q.key, { outcome: answers.result, ...(note ? { note } : {}), staged: true });
+    if (!prior) store.markAction(q.message_id, q.key, { outcome: answers.result, ...(note ? { note } : {}), staged: true });
   } catch (error) {
     return missed(missOf(error, "already_marked"));
   }

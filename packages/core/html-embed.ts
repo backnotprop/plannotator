@@ -65,6 +65,12 @@ export const EMBED_MAX_BYTES = 512 * 1024;
 export const EMBED_MAX_HEIGHT = 20_000;
 
 /**
+ * The tallest a page that can answer the agent's questions reports itself (a hundred pictures to pick from, one per
+ * row on a phone, and its Send under them): out of any real page's way, but a page that keeps growing still stops.
+ */
+export const EMBED_ANSWERS_MAX_HEIGHT = 1_000_000;
+
+/**
  * The host's theme tokens an embed receives as CSS variables of the same
  * name (`var(--foreground)`, `var(--chart-1)` …), with `color-scheme`.
  */
@@ -270,11 +276,11 @@ export type EmbedMessage =
  * A message from an embed, checked; null for anything else. The caller has
  * already checked that it came from its own frame (`event.source`).
  */
-export function readEmbedMessage(data: unknown): EmbedMessage | null {
+export function readEmbedMessage(data: unknown, maxHeight: number = EMBED_MAX_HEIGHT): EmbedMessage | null {
   if (!data || typeof data !== "object" || (data as { pnEmbed?: unknown }).pnEmbed !== 1) return null;
   const m = data as Record<string, unknown>;
   if (m.kind === "height" && typeof m.height === "number" && Number.isFinite(m.height)) {
-    return { kind: "height", height: Math.max(0, Math.min(EMBED_MAX_HEIGHT, Math.round(m.height))) };
+    return { kind: "height", height: Math.max(0, Math.min(maxHeight, Math.round(m.height))) };
   }
   if (m.kind === "link" && typeof m.url === "string" && m.url.length <= 4096 && /^https?:\/\/[^\s]+$/i.test(m.url)) {
     return { kind: "link", url: m.url };

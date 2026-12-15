@@ -25,7 +25,7 @@ import type { InboxCard } from "./inbox-cards";
 import type { InboxCloudWake } from "./inbox-cloud";
 import { isInboxStartInOwn, type InboxOwnRunLink, type InboxStartInOwn } from "./inbox-own-start";
 import type { InboxSteps } from "./inbox-steps";
-import type { ArtifactAction, ArtifactAnswered } from "./artifact-action";
+import type { ArtifactAction, ArtifactAnswered, ArtifactPressedInPage } from "./artifact-action";
 import type { InboxThreadPull, InboxThreadPullsSummary } from "./inbox-thread-pulls";
 import type { InboxInitiative } from "./inbox-initiatives";
 import type { InboxScheduledChange, InboxScheduledRun, InboxScheduledThread } from "./inbox-scheduled-types";
@@ -1291,6 +1291,12 @@ export interface InboxMessage {
    * own, settled at once, with what the Inbox stamped (`answered`: the person's answer it wrote, or why none).
    */
   page_actions?: { actions: (ArtifactAction & { at: string; block?: number; answered?: ArtifactAnswered })[]; settled_at?: string };
+  /**
+   * On the person's answer a press in an agent's page wrote (experimental `views`, server inbox-artifact-answers.ts):
+   * the control's words and the press's row. Agents read one line under it (`ARTIFACT_PRESSED_IN_PAGE_LINE`); the
+   * window draws it as "Sent from the page: <label>". Absent on every other message, and unknown to an older Inbox.
+   */
+  pressed_in_page?: ArtifactPressedInPage;
   /**
    * On a person's reply sent by pressing Nudge on a stale line of Grid (approval "inbox-agent-grid", round 4): the
    * start of the quiet stretch it was sent in, so the window marks the reply "Nudge from Grid" and Grid keeps that

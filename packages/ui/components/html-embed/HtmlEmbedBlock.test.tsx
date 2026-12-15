@@ -136,16 +136,21 @@ describe.skipIf(!hasDom)('fences a host draws', () => {
     expect(el.querySelector('[data-html-embed-more]')).toBeNull();
   });
 
-  test('a tall page that can answer (data-pn-answers, a host that takes presses) is whole from the start; without the host it is clipped', async () => {
+  test('a tall page that can answer (data-pn-answers, a host that takes presses) is whole from the start, past the height cap; without the host it is clipped and capped', async () => {
     const answering = ['```html', '<button data-pn-answers=\'{"question":"Q1","pick":"A"}\'>Send</button>', '```', ''].join('\n');
     const withPresses = await mount({ ...servedAt('/api/inbox/embeds/abc'), onArtifactAction: () => {} }, answering);
     await say(frameOf(withPresses)!.contentWindow, { pnEmbed: 1, kind: 'height', height: 1200 });
     expect(withPresses.querySelector<HTMLElement>('[data-html-embed-clip]')!.style.maxHeight).toBe('');
     expect(withPresses.querySelector('[data-html-embed-more]')).toBeNull();
+    // A hundred pictures one per row on a phone, its Send under them: drawn its whole height, past any other page's.
+    await say(frameOf(withPresses)!.contentWindow, { pnEmbed: 1, kind: 'height', height: 31_000 });
+    expect(frameOf(withPresses)!.style.height).toBe('31000px');
     await act(async () => root!.unmount());
     root = null;
 
     const without = await mount(servedAt('/api/inbox/embeds/abc'), answering);
+    await say(frameOf(without)!.contentWindow, { pnEmbed: 1, kind: 'height', height: 31_000 });
+    expect(frameOf(without)!.style.height).toBe('20000px');
     await say(frameOf(without)!.contentWindow, { pnEmbed: 1, kind: 'height', height: 1200 });
     expect(without.querySelector<HTMLElement>('[data-html-embed-clip]')!.style.maxHeight).toBe('480px');
     expect(without.querySelector('[data-html-embed-more]')).not.toBeNull();

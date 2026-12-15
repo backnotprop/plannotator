@@ -32,17 +32,20 @@ const ACTION_ROUTE = /^\/api\/inbox\/messages\/([A-Za-z0-9_]+)\/action$/;
 export function applyArtifactAction(store: InboxStore, messageId: string, action: ArtifactAction, block?: number, sentFrom?: unknown): { row: InboxMessage; replayed: boolean } {
   // A press that answers (or whose control changed under it, which then answers nothing and says why) is a row of its
   // own, never folded into a burst; a retry replays its first stamp.
-  const answering = !!action.answers || action.unanswered === "changed";
+  const answering = !!action.answers || !!action.unanswered;
   const recorded = store.recordPageAction(messageId, action, block, { alone: answering });
-  if (!answering || recorded.replayed) return recorded;
+  if (!answering) return recorded;
+  // A retry replays the first stamp; one whose row has none (the Inbox stopped before writing it) answers now, once:
+  // the answer's `page-<id>` key keeps it to one.
+  if (recorded.replayed && recorded.row.page_actions?.actions.find((a) => a.id === action.id)?.answered) return recorded;
   let answered: ArtifactAnswered;
   try {
-    answered = answerForPress(store, store.message(messageId)!, action, sentFrom);
+    answered = answerForPress(store, store.message(messageId)!, action, recorded.row.id, sentFrom);
   } catch (error) {
     process.stderr.write(`Inbox: a page's answer was not written: ${error instanceof Error ? error.message : String(error)}\n`);
     answered = { missed: "not_allowed" };
   }
-  return { row: store.stampPageAction(recorded.row.id, action.id, answered), replayed: false };
+  return { row: store.stampPageAction(recorded.row.id, action.id, answered), replayed: recorded.replayed };
 }
 
 export function createInboxArtifactActions(deps: {

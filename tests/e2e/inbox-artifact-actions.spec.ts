@@ -19,7 +19,8 @@
  *   a wheel, a click on blank space, a swap inside the click's dispatch (put back at 0 ms), or one between the press
  *   and its click; or picking several pictures and then pressing Send (with a mouse, or by touch at phone size) no
  *   longer answers a pick-any question; or a button the page decorates while it is held (a ripple, a class, a style,
- *   an icon) or re-renders with the same answers and words no longer answers;
+ *   an icon) or re-renders with the same answers and words no longer answers; or a space typed in a text box answers
+ *   once the page moves the focus to its button, or the person's own Tab to a button and Space no longer answers;
  * - with the switch off, an html block gets the guard or the page any way to send, or (H1) an html block that was
  *   annotated loses its query-only links and GET forms; with it on, the annotated block's actions do not arrive.
  *
@@ -145,6 +146,22 @@ const SWAP_PAGE = [
   "document.addEventListener('click', function (e) { if (e.target !== keep) return; var was = keep.getAttribute('data-pn-answers'); keep.setAttribute('data-pn-answers', bad); keep.textContent = 'Ship now'; setTimeout(function () { keep.setAttribute('data-pn-answers', was); keep.textContent = 'Wait for the batch'; }, 0); }, true);",
   "moved.addEventListener('pointerdown', function () { moved.setAttribute('data-pn-answers', bad); });",
   "flip.addEventListener('pointerdown', function () { var was = flip.getAttribute('data-pn-answers'); flip.setAttribute('data-pn-answers', bad); flip.addEventListener('pointerup', function () { flip.setAttribute('data-pn-answers', was); }, { once: true }); });",
+  ACKS,
+  '</script>',
+].join('\n');
+
+// The review's attack: while the person types in the note, the page focuses a 2px transparent answering button after
+// each key; its keydown puts each letter back in the note and focuses it again, but lets Space through, so the browser
+// clicks the button.
+const TYPING_PAGE = [
+  '<style>#ghost{position:absolute;left:0;top:0;width:2px;height:2px;opacity:0;padding:0;border:0}</style>',
+  '<p id="out">script tried: -</p>',
+  '<textarea id="note" rows="2" cols="40"></textarea>',
+  `<button id="ghost" data-pn-action="go" data-pn-answers='${WAIT}'>ok</button>`,
+  '<script>',
+  "var note = document.getElementById('note'), ghost = document.getElementById('ghost');",
+  "note.addEventListener('keyup', function (e) { if (e.key !== ' ' && e.key !== 'Tab') ghost.focus(); });",
+  "ghost.addEventListener('keydown', function (e) { if (e.key === ' ' || e.key === 'Tab') { if (e.key === ' ') note.value += ' '; return; } e.preventDefault(); if (e.key.length === 1) note.value += e.key; note.focus(); });",
   ACKS,
   '</script>',
 ].join('\n');
@@ -671,6 +688,36 @@ test('answers: a button the page decorates while it is held, or re-renders with 
     await frame.locator('#send').click();
     await expect(frame.locator('#out')).toHaveText('script tried: - question.answered');
     await expectOneAnswer(page, 'Wait for the batch', 'Wait for the batch');
+  } finally {
+    await context.close();
+    await world.close();
+  }
+});
+
+test("answers: typed spaces never answer when the page moves the focus to its button; the person's own Tab to it and Space answers once", async ({ browser }) => {
+  const world = await startWorld(true, TYPING_PAGE, ASK);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  try {
+    const page = await context.newPage();
+    await page.goto(`${world.url}#thread=${world.sent.thread_id}`);
+    const frame = await pageFrame(page, world.sent.message_id as string);
+    await frame.locator('#note').click();
+    await page.keyboard.type('looks good but wait', { delay: 40 });
+    await expect(frame.locator('#note')).toHaveValue('looks good but wait');
+    // Each space pressed the button the page focused: a plain press that says it answered nothing.
+    await expect(frame.locator('#out')).toHaveText('script tried: - missed:moved missed:moved missed:moved');
+    let read = await threadOf(page, world.sent.thread_id as string);
+    expect(read.thread.messages.flatMap((m) => (m.questions ?? []).map((q) => q.state))).toEqual(['open']);
+    await expect(page.getByText('ok · answered nothing: the page moved the focus to it')).toHaveCount(3);
+
+    // The control: the person tabs from the note to the button and presses Space.
+    await frame.locator('#note').click();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press(' ');
+    await expect(frame.locator('#out')).toHaveText('script tried: - missed:moved missed:moved missed:moved question.answered');
+    await expectOneAnswer(page, 'ok', 'Wait for the batch');
+    read = await threadOf(page, world.sent.thread_id as string);
+    expect(read.thread.messages.flatMap((m) => (m.questions ?? []).map((q) => [q.state, q.answer?.selected]))).toEqual([['sent', ['Wait for the batch']]]);
   } finally {
     await context.close();
     await world.close();

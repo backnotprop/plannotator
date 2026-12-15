@@ -30,8 +30,9 @@
  *   makes, on a real control (a button, link, input, summary, label, a button-like role, or a `data-pn-action`). The
  *   guard reads the control, its `data-pn-answers` and its label when the press starts (pointer down, or the key
  *   down), in its first window listener, before any page script of that press, and sends from that record: if either
- *   changed before the click, the press goes without answers (`unanswered: "changed"`). `plannotator.send` never
- *   answers anything, and no other key, scroll or click does.
+ *   changed before the click, the press goes without answers (`unanswered: "changed"`). Enter or Space answers only
+ *   on the element the person focused (`chosen` below); on one a page's script focused it answers nothing
+ *   (`unanswered: "moved"`). `plannotator.send` never answers anything, and no other key, scroll or click does.
  * - The envelope has no prototype, and every built-in the guard calls later is captured here, before page script.
  *
  * Files (`files` true, with actions): an `<img src="name">` draws that picture of the page's own message, near the
@@ -391,7 +392,133 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
         watchTake = callOf(Watcher.prototype.takeRecords);
       } catch (ex) { watcher = null; }
     }
-    var pressStart = function(e) {
+    // The element the PERSON focused (chosen): Enter or Space answers only on it. Worked out in the guard's first
+    // listener of the person's own event, from the document as the browser reads it, never from where focus went:
+    // - their pointer down: what the browser focuses for it, the nearest focusable at or above what they pressed (a
+    //   label's control for a label);
+    // - their Tab (Shift+Tab): the next (previous) stop in the page's tab order from what had focus (or from where
+    //   they last pressed, when nothing had);
+    // - their Tab in the host bringing focus in: the first or last stop;
+    // - their arrow key (Home, End) on a radio or on an item of a menu, listbox, tab list, toolbar, grid or tree: the
+    //   item of that same group focus lands on next (the page's own roving focus, or the browser's for radios).
+    // Focus a page's script moves (inside the person's event or not) is never chosen: Enter or Space on it still
+    // presses, and answers nothing (moved).
+    var chosen = null;
+    var startFrom = null;
+    var roving = null;
+    var queryDoc = callOf(Document.prototype.querySelectorAll);
+    var activeOf = getterOf(Document.prototype, 'activeElement');
+    var bodyOf = getterOf(Document.prototype, 'body');
+    var rootOf = getterOf(Document.prototype, 'documentElement');
+    var countOf = getterOf(NodeList.prototype, 'length');
+    var nodeAt = callOf(NodeList.prototype.item);
+    var tabIndexOf = getterOf(HTMLElement.prototype, 'tabIndex');
+    var matches = callOf(Element.prototype.matches);
+    var position = callOf(Node.prototype.compareDocumentPosition);
+    var shiftOf = getterOf(KeyboardEvent.prototype, 'shiftKey');
+    var labelControlOf = getterOf(HTMLLabelElement.prototype, 'control');
+    var checkedOf = getterOf(HTMLInputElement.prototype, 'checked');
+    var formOf = getterOf(HTMLInputElement.prototype, 'form');
+    var visible = typeof Element.prototype.checkVisibility === 'function' ? callOf(Element.prototype.checkVisibility) : null;
+    var styleOf = getComputedStyle;
+    var FOCUSABLE = 'a[href], area[href], button, input, select, textarea, summary, iframe, [tabindex], [contenteditable]';
+    var WIDGETS = '[role=menu], [role=menubar], [role=listbox], [role=radiogroup], [role=tablist], [role=toolbar], [role=grid], [role=tree], [role=treegrid]';
+    var NATIVE = 'a[href], area[href], button, input, select, textarea, summary, iframe';
+    var indexOfEl = function(el) {
+      var t = -1;
+      try { t = tabIndexOf(el); } catch (ex) { t = hasAttr(el, 'tabindex') ? 0 : -1; }
+      // An engine whose HTMLElement getter does not know a control's own default (a test DOM): the control's.
+      return t < 0 && !hasAttr(el, 'tabindex') && matches(el, NATIVE) ? 0 : t;
+    };
+    var shown = function(el) {
+      if (visible) { try { var o = objectOf(null); o.visibilityProperty = true; return visible(el, o); } catch (ex) {} }
+      try { var st = styleOf(el); return st.display !== 'none' && st.visibility !== 'hidden'; } catch (ex2) { return false; }
+    };
+    var isRadio = function(el) { return tagOf(el) === 'INPUT' && typeAttr(el) === 'radio' && !!attr(el, 'name'); };
+    var sameGroup = function(a, b) { return isRadio(a) && isRadio(b) && attr(a, 'name') === attr(b, 'name') && formOf(a) === formOf(b); };
+    // The page's tab order now: positive tabindex first, then document order; one stop per named radio group (its
+    // checked one, else its first, or its last going back).
+    var tabOrder = function(back) {
+      var all = queryDoc(doc, FOCUSABLE);
+      var pos = [];
+      var zero = [];
+      var count = countOf(all);
+      for (var i = 0; i < count; i++) {
+        var el = nodeAt(all, i);
+        var t = indexOfEl(el);
+        if (!(t >= 0) || matches(el, ':disabled') || closest(el, '[inert]') || (tagOf(el) === 'INPUT' && typeAttr(el) === 'hidden') || !shown(el)) continue;
+        if (t > 0) { var at = pos.length; push(pos, el); while (at > 0 && indexOfEl(pos[at - 1]) > t) { pos[at] = pos[at - 1]; pos[at - 1] = el; at--; } }
+        else push(zero, el);
+      }
+      var list = [];
+      var both = [pos, zero];
+      for (var b = 0; b < 2; b++) for (var j = 0; j < both[b].length; j++) push(list, both[b][j]);
+      var out = [];
+      for (var k = 0; k < list.length; k++) {
+        var r = list[k];
+        if (isRadio(r)) {
+          var group = [];
+          var checked = null;
+          for (var g = 0; g < list.length; g++) if (sameGroup(r, list[g])) { push(group, list[g]); if (checkedOf(list[g])) checked = list[g]; }
+          if (r !== (checked || (back ? group[group.length - 1] : group[0]))) continue;
+        }
+        push(out, r);
+      }
+      return out;
+    };
+    var nextStop = function(from, back) {
+      var list = tabOrder(back);
+      var n = list.length;
+      if (!n) return null;
+      for (var i = 0; i < n; i++) if (list[i] === from) return back ? (i > 0 ? list[i - 1] : null) : (i < n - 1 ? list[i + 1] : null);
+      if (!from || from === bodyOf(doc) || from === rootOf(doc)) return back ? list[n - 1] : list[0];
+      // From a place no Tab stops at (text the person pressed, an element with tabindex -1): the next one after it.
+      var best = null;
+      for (var j = 0; j < n; j++) {
+        if (indexOfEl(list[j]) !== 0) continue;
+        var rel = position(from, list[j]);
+        if (!back && (rel & 4)) return list[j];
+        if (back && (rel & 2) && !(rel & 8)) best = list[j];
+      }
+      return best;
+    };
+    var edgeStop = function(el) {
+      if (!el) return false;
+      var list = tabOrder(false);
+      if (list.length && (el === list[0] || el === list[list.length - 1])) return true;
+      var back = tabOrder(true);
+      return back.length > 0 && (el === back[0] || el === back[back.length - 1]);
+    };
+    var pointFocus = function(t) {
+      for (var el = t; el && nodeTypeOf(el) === 1; el = parentOf(el)) {
+        if ((indexOfEl(el) >= 0 || hasAttr(el, 'tabindex')) && !matches(el, ':disabled')) return el;
+        if (tagOf(el) === 'LABEL') { try { var c = labelControlOf(el); if (c) return c; } catch (ex) {} }
+      }
+      return null;
+    };
+    var isItem = function(el) {
+      if (!el || nodeTypeOf(el) !== 1 || closest(el, CONTROLS) !== el) return false;
+      var tag = tagOf(el);
+      if (tag === 'TEXTAREA' || tag === 'SELECT') return false;
+      if (tag === 'INPUT') { var k = typeAttr(el); return k === 'radio' || k === 'checkbox' || k === 'button' || k === 'submit' || k === 'reset'; }
+      return true;
+    };
+    listen(window, 'focus', function(e) {
+      var g = targetOf(e);
+      if (!g || nodeTypeOf(g) !== 1) return;
+      var r = roving;
+      roving = null;
+      // Any first focus after the arrow, made or dispatched: it can only name an item the page could focus anyway.
+      if (!r || g === r.from || !isItem(g)) return;
+      if (r.widget ? contains(r.widget, g) : sameGroup(r.from, g)) chosen = g;
+    }, true);
+    var ownFocus = function(e) {
+      var t = targetOf(e);
+      if (t && t === chosen) return true;
+      // Keys pressed as focus came in, before the host's word of the Tab: the first or last stop (the key is held).
+      return !mine && stampOf(e) - focusStamp <= TAB_MS && edgeStop(t);
+    };
+    var pressStart = function(e, moved) {
       pressedAt = null;
       var control = controlOf(e);
       if (!control) return;
@@ -403,17 +530,37 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       r.label = labelOf(control);
       // No watcher (an old engine): a change cannot be seen, so the press answers nothing.
       r.changed = !watcher;
+      r.moved = moved === true;
       pressedAt = r;
     };
     listen(window, 'pointerdown', function(e) {
       if (!e.isTrusted) return;
+      roving = null;
+      startFrom = targetOf(e);
+      chosen = pointFocus(startFrom);
       if (buttonOf(e) === 0) pressStart(e);
       else pressedAt = null;
     }, true);
     listen(window, 'keydown', function(e) {
-      if (!e.isTrusted || repeatOf(e)) return;
+      if (!e.isTrusted) return;
       var k = keyOf(e);
-      if (k === 'Enter' || k === ' ' || k === 'Spacebar') pressStart(e);
+      roving = null;
+      if (k === 'Tab') {
+        var from = targetOf(e);
+        if ((!from || from === bodyOf(doc)) && startFrom) from = startFrom;
+        startFrom = null;
+        chosen = nextStop(from, shiftOf(e));
+      } else if (k === 'ArrowDown' || k === 'ArrowUp' || k === 'ArrowLeft' || k === 'ArrowRight' || k === 'Home' || k === 'End') {
+        var on = targetOf(e);
+        if (on === chosen && isItem(on)) {
+          var r = objectOf(null);
+          r.from = on;
+          r.widget = isRadio(on) ? null : closest(on, WIDGETS);
+          if (r.widget || isRadio(on)) roving = r;
+        }
+      }
+      if (repeatOf(e)) return;
+      if (k === 'Enter' || k === ' ' || k === 'Spacebar') pressStart(e, !ownFocus(e));
       else pressedAt = null;
     }, true);
     listen(window, 'click', function(e) {
@@ -432,10 +579,11 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
         if (r.control === control || (raw === r.raw && labelOf(control) === r.label)) {
           c.label = r.label;
           if (r.raw !== null) {
-            if (r.changed || raw !== r.raw || labelOf(control) !== r.label) c.unanswered = true;
+            if (r.moved) c.unanswered = 'moved';
+            else if (r.changed || raw !== r.raw || labelOf(control) !== r.label) c.unanswered = 'changed';
             else { try { c.answers = parse(r.raw); } catch (ex) { c.answers = r.raw; } }
           }
-        } else if (r.raw !== null || raw !== null) c.unanswered = true;
+        } else if (r.raw !== null || raw !== null) c.unanswered = r.moved ? 'moved' : 'changed';
       }
       clicked = c;
     }, true);
@@ -510,7 +658,7 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       msg.gesture = kind || KINDS[typeOf(e)] || 'click';
       if (json !== undefined) msg.value = json;
       if (took && took.answers !== undefined) msg.answers = took.answers;
-      else if (took && took.unanswered) msg.unanswered = 'changed';
+      else if (took && took.unanswered) msg.unanswered = took.unanswered;
       // Held for the host's word of a Tab: it has not left yet (false); its ack says whether it landed.
       if (p.held && !mine) {
         sent[msg.id] = action;
