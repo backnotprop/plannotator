@@ -76,7 +76,9 @@ test("off, as everyone has it: nothing leaves for boat or Conductor, though both
   }
   expect(await (await fetch(`${base}/api/inbox/settings`)).text()).not.toMatch(/cloud_agents|boat|conductor\.build/);
   // New message offers no such place, and a start there is refused with nothing written.
-  expect(await (await fetch(`${base}/api/inbox/compose`)).text()).not.toContain("boat");
+  const sessions = await fetch(`${base}/api/inbox/sessions`);
+  expect(sessions.status).toBe(200);
+  expect(await sessions.text()).not.toContain("boat");
   expect(await usageOf(off)).not.toMatch(/boat|Conductor/);
   // A list read and the Inbox's own first seconds: no background read of either.
   await fetch(`${base}/api/inbox/threads?machines=1`);

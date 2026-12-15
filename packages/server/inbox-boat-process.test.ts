@@ -49,6 +49,21 @@ describe("a process on boat", () => {
     await expect(p.write("late\n")).rejects.toThrow("has ended");
   });
 
+  test("the end of its input comes after all that was written, however soon after", async () => {
+    const { fleet, calls } = await world();
+    const machine = await fleet.up(null, "agent");
+    const COUNT = ["bash", "-c", 'n=0; while IFS= read -r l; do n=$((n+1)); done; echo "$n $l"'];
+    await Promise.all(Array.from({ length: 12 }, async () => {
+      const { h, on } = heard();
+      const p = await startBoatProcess(calls, machine, { argv: COUNT }, on);
+      await p.write("one\n");
+      void p.write(`${"x".repeat(50_000)}\nlast\n`);
+      await p.end();
+      await until(() => h.exit !== null);
+      expect(h.out).toBe("3 \n");
+    }));
+  }, 20_000);
+
   test("a dropped connection, boat's own reconnect and a new Inbox each go on at the same byte", async () => {
     const { boat, fleet, calls } = await world();
     const a = heard();

@@ -73,9 +73,19 @@ if ln "t.$$" "w.$2" 2>/dev/null; then cat "t.$$" >> in; fi
 rm -f "t.$$"
 find . -name 'w.*' -mmin +60 -delete`;
 
-/** The end of its input, as a local child's stdin closes. */
-const END = `n=0; until [ -f "${DIR}/$1/reader" ]; do [ $n -ge 100 ] && exit 0; sleep 0.1; n=$((n+1)); done
-kill "$(cat "${DIR}/$1/reader")" 2>/dev/null; true`;
+/**
+ * The end of its input, as a local child's stdin closes: what was written goes through first. Linux says how far the
+ * reader is in the file (/proc); elsewhere (a test's machine) it has a moment.
+ */
+const END = `cd "${DIR}/$1" || exit 0
+n=0; until [ -f reader ]; do [ $n -ge 100 ] && exit 0; sleep 0.1; n=$((n+1)); done
+r=$(cat reader); size=$(wc -c < in | tr -d ' ')
+n=0; while [ $n -lt 100 ] && kill -0 "$r" 2>/dev/null; do
+  if [ -d "/proc/$r/fdinfo" ]; then cat /proc/$r/fdinfo/* 2>/dev/null | grep -q "^pos:[[:space:]]*$size$" && break
+  elif [ $n -ge 6 ]; then break; fi
+  sleep 0.05; n=$((n+1))
+done
+sleep 0.05; kill "$r" 2>/dev/null; true`;
 
 export interface BoatProcessRef {
   machine: string;

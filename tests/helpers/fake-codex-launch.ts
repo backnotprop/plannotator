@@ -181,7 +181,8 @@ function runTurn(turn) {
       log({ event: "tool", name: call.name, result: await callTool(call.name, call.arguments) });
       if (active !== turn) return;
     }
-    if (turn.text.includes("ASK")) {
+    // A word of its own: a random message id can hold these letters.
+    if (/\\bASK\\b/.test(turn.text)) {
       await ask("item/tool/requestUserInput", { threadId: thread, turnId: turn.id, itemId: "ask-" + turn.id, questions: [{ id: "q1", header: "Pick", question: "Which colour?", options: [{ label: "Red" }] }] });
       if (active !== turn) return;
     }

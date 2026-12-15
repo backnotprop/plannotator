@@ -11,7 +11,7 @@
  *  - with boat unlinked, a start there is refused in words that say how to link it, and nothing is written.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_BRIDGE_POLL_PATH } from "@plannotator/shared/inbox/connection";
@@ -206,6 +206,43 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     await answered(thread_id, "From the laptop LAP1");
     expect(launchOf(thread_id).from?.machine).toBe(laptop.id);
   }, 40_000);
+
+  test("all of it together: the code as it is here, the agent's own message with a file of its machine, and its work back in the folder", async () => {
+    const repo = join(root, "shop");
+    mkdirSync(repo);
+    const git = (cwd: string, script: string) => {
+      const run = Bun.spawnSync(["bash", "-c", script], { cwd, env: { PATH: "/usr/bin:/bin", HOME: root } });
+      if (run.exitCode !== 0) throw new Error(run.stderr.toString());
+      return run.stdout.toString().trim();
+    };
+    git(repo, "git init -q -b main && git config user.name Dana && git config user.email dana@shop.invalid && git remote add origin git@github.com:acme/shop.git && echo one > a.txt && git add -A && git commit -qm base && echo two > a.txt && echo KEY=1 > .env");
+    const shop = studio.server.store.ensureProject({ name: "shop", root: repo });
+    const sent = await windowPost(studio, "/api/inbox/messages", send(shop.id, "All together TOGETHER1", { start_in: "boat" }));
+    expect(sent.status).toBe(200);
+    const { thread_id } = (await sent.json()) as Json;
+    await answered(thread_id, "All together TOGETHER1");
+    const id = launchOf(thread_id).id;
+    const machine = JSON.parse(readFileSync(join(studio.data, "inbox", "launch", id, "boat.json"), "utf8")).machine as string;
+    const there = join(boat.machines.get(machine)!.home, "shop");
+    expect(readFileSync(join(there, "a.txt"), "utf8")).toBe("two\n");
+    expect(existsSync(join(there, ".env"))).toBe(false);
+    expect(git(there, "git remote get-url origin && git config user.email")).toBe("https://github.com/acme/shop.git\ndana@shop.invalid");
+
+    // Its work, and a message of its own with a file that is only there.
+    git(there, "echo three > b.txt && git add b.txt && git commit -qm 'Add b' && echo notes > notes.md");
+    const reply = `TOOL:${JSON.stringify({ name: "send_message", arguments: { reply_to: thread_id, body: "My notes.", attachments: ["notes.md"] } })}`;
+    expect((await windowPost(studio, `/api/inbox/messages/${thread_id}/reply`, { words: reply, idempotency_key: "together-2" })).status).toBe(200);
+    const mine = await waitFor("its own message", async () => ((await getJson(studio, `/api/inbox/threads/${thread_id}`)).thread.messages as Json[]).find((m) => m.body === "My notes."), 30_000);
+    expect(mine.author).toMatchObject({ kind: "agent", host: "codex" });
+    expect(mine.attachments.map((a: Json) => a.name)).toEqual(["notes.md"]);
+    await waitFor("its work is here", () => existsSync(join(repo, "b.txt")) && existsSync(join(repo, "notes.md")), 20_000);
+    await waitFor("its commit is here as it made it", () => git(repo, "git rev-parse HEAD") === git(there, "git rev-parse HEAD"), 10_000);
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("two\n");
+    expect(readFileSync(join(repo, ".env"), "utf8")).toBe("KEY=1\n");
+    // Where it runs, for the badge and the machine graph.
+    const groups = (await getJson(studio, "/api/inbox/threads?machines=1")).agents as Json[];
+    expect(groups.flatMap((g) => [...g.agents, ...(g.past_cap ?? [])]).find((a) => a.launch?.id === id)?.boat).toEqual({ machine });
+  }, 90_000);
 
   test("a coordinator's start --in boat: Codex starts on boat and answers; a kind boat doesn't run, or boat unlinked, is refused with why", async () => {
     // A running chat (a Claude Code session the bridge knows) made a coordinator.

@@ -215,7 +215,7 @@ test("a question with a picture from its machine, and the person's answer back: 
       .replaceAll(/[^"(\s]*\/inbox\/(uploads|blobs)\//g, "FILES/")
       .replaceAll(/(msg|prj|att)_\w+/g, "ID")
       .replaceAll(/[0-9a-f]{4}[0-9a-f-]{20,}/g, "ID")
-      .replaceAll(/\d{4}-\d\d-\d\d[T ][\d:.]+Z/g, "TIME");
+      .replaceAll(/(\d{4}-\d\d-\d\d[T ])?\d\d:\d\d(:[\d.]+)?Z/g, "TIME");
   expect(plain(b, there)).toBe(plain(a, here));
 
   // It is the agent's own message, with its picture shown from the machine: the person's folder never had it.
