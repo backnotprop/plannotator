@@ -160,7 +160,7 @@ test.skipIf(!hasDom)('a hidden panel catches up once and a late reply cannot res
     host={host} phone compact visible={visible} lines={linesOf(LINES)} target={null} show={() => {}}
     onBack={() => {}} onCompact={() => {}} onWorkerFocus={() => {}} workerFocus={false} openOutside={() => {}} />;
   const replies: ((answer: Response) => void)[] = [];
-  globalThis.fetch = (async () => new Promise<Response>((resolve) => replies.push(resolve))) as typeof fetch;
+  globalThis.fetch = Object.assign(() => new Promise<Response>((resolve) => replies.push(resolve)), { preconnect: realFetch.preconnect });
   await render(dock(false));
   await act(async () => {
     stepsBus.emit('*');

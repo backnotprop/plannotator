@@ -1555,6 +1555,7 @@ function Inbox() {
             return;
           }
           // As for linked steps via `onSteps`, only the open checklist and its coordinator row read again.
+          // Keep these events silent. They do not need a list refresh or an unread mark.
           if (event?.kind === 'steps') {
             stepsBus.emit(event.thread_id);
             return;
