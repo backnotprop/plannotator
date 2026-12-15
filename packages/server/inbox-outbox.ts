@@ -473,6 +473,7 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/end": "now",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/instructions": "now",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/settings": "now",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/tot": "now",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/clear": "now",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/restart": "now",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/switch": "now",

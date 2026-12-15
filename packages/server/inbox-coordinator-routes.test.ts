@@ -167,6 +167,10 @@ describe("a linked computer's window (mark `coordinators`)", () => {
     expect(read?.json.coordinators.map((c: InboxCoordinator) => [c.id, c.name])).toEqual([[live.id, "Release week"]]);
     expect((await call(at(live.id, "instructions"), { ...window, body: { instructions: "Propose first.", idempotency_key: "k1" } }))?.json.coordinator.instructions.text).toBe("Propose first.");
     expect(coordinators.get(live.id)?.instructions?.text).toBe("Propose first.");
+    // Its Tot, picked in the linked computer's window, is kept here, on the coordinator's own computer.
+    expect((await call(at(live.id, "tot"), { ...window, body: { tot: "artist" } }))?.json.coordinator.tot).toBe("artist");
+    expect((await call("/api/inbox/coordinators", { window: false, machine: { window: false } }))?.json.coordinators[0].tot).toBe("artist");
+    expect((await call(at(live.id, "tot"), { ...bare, body: { tot: "detective" } }))?.json.code).toBe("window_only");
     expect((await call(at(live.id, "instructions"), { ...bare, body: { instructions: "Mine" } }))?.json.code).toBe("window_only");
     expect((await call("/api/inbox/coordinators", { ...window, body: { thread_id: "msg_chat2" } }))?.status).toBe(404);
     // A phone: the plain 404, its read too.
@@ -347,6 +351,7 @@ describe("the person's parts", () => {
     const bodies: [string, Record<string, unknown>][] = [
       ["instructions", { instructions: "Mine" }],
       ["settings", { settings: { starts_with: "codex" } }],
+      ["tot", { tot: "detective" }],
       ["clear", { lines: ["Merged: harbor docs links"] }],
     ];
     for (const [action, body] of bodies) {
@@ -358,7 +363,24 @@ describe("the person's parts", () => {
       expect((await call(at(id, action), { method: "GET" }))?.status).toBe(405);
     }
     const after = coordinators.get(id)!;
-    expect([after.instructions, after.settings, after.summary, after.cleared]).toEqual([undefined, undefined, undefined, undefined]);
+    expect([after.instructions, after.settings, after.summary, after.cleared, after.tot]).toEqual([undefined, undefined, undefined, undefined, undefined]);
+  });
+
+  test("tot: the person's pick of the crew, kept across a new store and on every read; null goes back to the automatic one; anything else refused", async () => {
+    const { call, coordinators, dir } = setup();
+    const id = made(coordinators);
+    expect((await call("/api/inbox/coordinators"))?.json.coordinators[0].tot).toBeUndefined();
+    expect((await call(at(id, "tot"), { body: { tot: "night-owl" } }))?.json.coordinator.tot).toBe("night-owl");
+    expect((await call("/api/inbox/coordinators"))?.json.coordinators[0].tot).toBe("night-owl");
+    expect(createInboxCoordinators(dir).get(id)?.tot).toBe("night-owl");
+    for (const tot of ["Night owl", "", 3, undefined, "../artist", "totman"]) {
+      expect(await call(at(id, "tot"), { body: { tot } })).toMatchObject({ status: 422, json: { field: "tot" } });
+    }
+    expect(coordinators.get(id)?.tot).toBe("night-owl");
+    expect((await call(at(id, "tot"), { body: { tot: null } }))?.json.coordinator.tot).toBeUndefined();
+    expect(createInboxCoordinators(dir).get(id)?.tot).toBeUndefined();
+    coordinators.end(id);
+    expect(await call(at(id, "tot"), { body: { tot: "artist" } })).toMatchObject({ status: 409, json: { code: "coordinator_ended" } });
   });
 
   test("clear: the person's summary lines, from the window only; checked; kept, so the same words stay cleared; none for an ended one", async () => {
