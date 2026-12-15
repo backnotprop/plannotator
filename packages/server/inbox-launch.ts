@@ -369,6 +369,8 @@ export function createInboxLaunch(options: {
   store: InboxStore;
   /** The mod's bridge poll: Claude Code's sessions say through it whether they are live and busy. */
   live: { runStateOf(session: string): LaunchLive | null; lastHeardOf?(session: string): number | null };
+  /** Whether a turn runs in a T3 Code thread, as T3's own state says (inbox-t3-turns.ts): a launch in T3 Code's. */
+  t3BusyOf?: (thread: string) => boolean | null;
   runSteps?: RunSteps;
   /** `LaunchHostContext.codexLimits`. */
   codexLimits?: (params: unknown) => void;
@@ -734,6 +736,7 @@ export function createInboxLaunch(options: {
     startLog,
     displayFolder: options.displayFolder,
     bridge: options.live,
+    ...(options.t3BusyOf ? { t3BusyOf: options.t3BusyOf } : {}),
     steps: stepFeeds,
     ...(options.codexLimits ? { codexLimits: options.codexLimits } : {}),
     ...(options.boat ? { boat: options.boat(launchDir) } : {}),
@@ -1070,7 +1073,7 @@ export function createInboxLaunch(options: {
   const liveOf = (host: LaunchHost, root: InboxMessage, memo: Memo) => {
     const session = root.to?.session;
     if (!session || session.startsWith("launch:")) return null;
-    const state = withOutput(host, root.launch!, session, host.live(session));
+    const state = withOutput(host, root.launch!, session, host.live(session, root.launch!));
     if (state && memo.quietPolls !== null) {
       if (state.polls <= memo.quietPolls) return null;
       // It polled since: started again (a respawn, or by hand in a terminal).
@@ -3840,7 +3843,7 @@ ${result.text}`);
     /** Whether a turn of a session the Inbox started runs, as its host says now; null when it says nothing. */
     busyOf(session: string): boolean | null {
       const root = roots().filter((m) => !m.launch!.deleted_at && inboxLaunchedSession(m) === session).at(-1);
-      return (root && hostOf(root.launch!)?.live(session)?.busy) ?? null;
+      return (root && hostOf(root.launch!)?.live(session, root.launch!)?.busy) ?? null;
     },
     /** The processes `agent`'s own host finds for a session (Pi's claims); none for a host that has no such check. */
     /** The Claude folder the person's shell sets, as last read; null when it sets none. */

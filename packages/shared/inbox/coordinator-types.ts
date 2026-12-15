@@ -165,6 +165,8 @@ export interface InboxCoordinatorAsk {
    * coordinator with `asks <key>`. Absent: none, or an older linked computer.
    */
   details_at?: string;
+  /** The last completion. Sent attachment ids, in before/after order. */
+  result?: { text: string; media: string[] };
 }
 
 /** What the person wants, what was decided and what is left, as the coordinator last wrote it. */

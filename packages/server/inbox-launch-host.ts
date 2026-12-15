@@ -298,6 +298,8 @@ export interface LaunchHostContext {
   displayFolder: (path: string) => string;
   /** The mod's bridge poll (createInboxLaunch's `live`), for a host whose sessions connect through the mod. */
   bridge: { runStateOf(session: string): LaunchLive | null };
+  /** Whether a turn runs in a T3 Code thread, as T3's own state says (inbox-t3-turns.ts); null when it does not say. */
+  t3BusyOf?: (thread: string) => boolean | null;
   steps?: RunStepFeeds;
   /** Codex said how full its plan is (`account/rateLimits/updated`), on this computer's login (inbox-plan-limits.ts). */
   codexLimits?: (params: unknown) => void;
@@ -502,7 +504,7 @@ export interface LaunchHost {
   /** Every session it knows, read once (the engine caches it 10 s, and only while a line could change); null when it could not be read. */
   sessions(): Promise<LaunchSessions | null>;
   /** The session connected to the Inbox now; null when not. `polls` must rise whenever it shows new life (Stop waits for a higher count). */
-  live(session: string): LaunchLive | null;
+  live(session: string, launch?: InboxLaunchRecord): LaunchLive | null;
   /** For a host whose `live` can't tell `lastOutputAt`: when the launch's session last wrote anything (ms), and whether a call is open; null: can't tell (nothing found to read). */
   output?(launch: InboxLaunchRecord, session: string): { at: number; callOpen: boolean } | null;
   /**
