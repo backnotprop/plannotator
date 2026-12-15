@@ -220,6 +220,7 @@ export function DecisionCard(props: DecisionCardProps) {
                 <MessageBody
                   message={props.body.message}
                   onlyQuestion={q.key}
+                  hideQuestionStatus={!!props.reviewThread && q.state === 'open'}
                   projectRoot={props.body.projectRoot}
                   repo={props.body.repo}
                   readOnly={locked}

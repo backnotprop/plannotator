@@ -1005,6 +1005,11 @@ for (const phone of [false, true]) {
         <h1>Release notes</h1><p>${title} · December 15</p>`);
       await sample.screenshot({ path: join(project, title + '.png') });
     }
+    await sample.setViewportSize({ width: 390, height: 844 });
+    for (const day of ['Tuesday', 'Thursday']) {
+      await sample.setContent(`<h1>Release on ${day}</h1>`);
+      await sample.screenshot({ path: join(project, day + '.png') });
+    }
     await sample.close();
     const write = (agent: string, name: string, body: string, replyTo?: string) => say(agent, name, body, replyTo, owner, project);
     const root = await write(session, 'Coordinator', 'The date is beside the heading.\n\n![Result](After.png)');
@@ -1018,10 +1023,15 @@ for (const phone of [false, true]) {
     const words = 'Keep the title on one line.';
     await pressOn(`/api/inbox/messages/${worker}/reply`, { words, idempotency_key: 'one-line' }, owner);
     await write(session + '-date', '', 'The title fits on one line.\n\n![Before](Before.png)\n\n![After](After.png)', worker);
-    await write(session, '', ':::question\nWhich day for release?\n\n- [ ] Tuesday\n- [ ] Thursday\n\nRecommended: Thursday\n:::', root);
+    await write(session, '', [
+      ':::question', 'Which day for release?', '',
+      '- [ ] Tuesday — ![Tuesday](Tuesday.png) Early in the week.',
+      '- [ ] Thursday — ![Thursday](Thursday.png) After testing.',
+      '', 'Recommended: Thursday', ':::',
+    ].join('\n'), root);
     // The next agent message releases the recommended question into Decide.
     await write(session, '', Array.from({ length: 6 }, () => 'I’ve updated the release preview.\n\n![Notes](Finished.png)').join('\n\n'), root);
-    const view = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+    const view = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1900, height: 1180 },
       isMobile: phone, hasTouch: phone, colorScheme: phone ? 'light' : 'dark', reducedMotion: 'reduce' });
     try {
       view.setDefaultTimeout(8000);
@@ -1040,6 +1050,16 @@ for (const phone of [false, true]) {
       await expect(review.locator('[data-decision-send]')).toHaveText('Accept recommended');
       await expect(review.getByRole('button', { name: 'Accept recommended', exact: true })).toHaveCount(1);
       await expect(review.getByText('Tuesday', { exact: true }).first()).toBeVisible();
+      await expect(review.getByText('Open', { exact: true })).toHaveCount(0);
+      const pair = review.locator('[data-question-tile]');
+      await expect(pair).toHaveCount(2);
+      if (!phone) {
+        await expect.poll(() => pair.evaluateAll(tiles => {
+          const [left, right] = tiles.map(tile => tile.getBoundingClientRect());
+          const grid = tiles[0].closest('[data-question-tiles]')!.getBoundingClientRect();
+          return left.width > 320 && Math.abs((left.left - grid.left) - (grid.right - right.right)) < 2;
+        })).toBe(true);
+      }
       await view.screenshot({ path: join(shots, 'question-' + reader.name + '.png') });
       if (!phone) {
         await review.getByText('Tuesday', { exact: true }).first().click();

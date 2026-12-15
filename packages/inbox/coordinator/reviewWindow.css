@@ -29,7 +29,22 @@
 }
 .ib-review-window .ib-dm-deck { margin: 0; }
 .ib-review-window .ib-dm-card { box-shadow: none; }
-.ib-review-window .ib-dm-main { justify-content: flex-start; }
+.ib-review-window .ib-dm-main { justify-content: flex-start; padding: 14px 20px 8px; }
+.pn-inbox .ib-review-window .ib-dm-qcard .ib-body fieldset.question-block {
+  padding: 0; border: 0; background: transparent; box-shadow: none;
+}
+/* In Review, a pair of phone captures can use the height left after the prompt, captions and reply. */
+@container ib-pics (min-width: 650px) {
+  .pn-inbox .ib-review-window .question-block [data-question-tiles][data-question-tiles-shape="tall"][data-question-tiles-count="2"] {
+    --ib-qpic-max: clamp(600px, 100dvh - 414px, 960px);
+    grid-template-columns: repeat(2, minmax(0, calc(var(--ib-qpic-max) * .5 + 22px)));
+    justify-content: center;
+    gap: 16px;
+  }
+}
+@container look (max-width: 560px) {
+  .ib-review-window .ib-dm-main { padding: 12px 10px 6px; }
+}
 .pn-inbox .ib-review-window .ib-review-thread { align-self: start; margin-inline: 6px; background: transparent; border: none; color: var(--muted-foreground); }
 /* Review moves the choice card’s Other field, note and recommendation into its single footer. */
 .ib-review-window .question-block > div.border-t :is(button.ml-auto, .ml-auto > button.border),
