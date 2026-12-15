@@ -7,7 +7,7 @@
  * list when it changed, and each one's steps since the last event. Words a
  * model streams are cut to their end, so a hundred writing at once stay small.
  */
-import { INBOX_SUBAGENTS_MAX, type InboxBridgeStep, type InboxBridgeSubagent, type InboxBridgeSubagentSteps, type InboxSubagentState } from './inbox-contract'
+import { INBOX_SUBAGENT_REPORT_MAX, INBOX_SUBAGENTS_MAX, type InboxBridgeStep, type InboxBridgeSubagent, type InboxBridgeSubagentReport, type InboxBridgeSubagentSteps, type InboxSubagentState } from './inbox-contract'
 
 export const SUBAGENT_SEND_MS = 1_000
 /** The list is read again this often while one is at work: an end no hook told (killed, a lost agent) still lands. */
@@ -72,12 +72,13 @@ export interface SubagentFeedOptions {
   now(): Promise<number>
   list(): Promise<readonly EngineSubagent[]>
   /** True once the Inbox took it. */
-  send(body: { agents?: InboxBridgeSubagent[]; steps?: InboxBridgeSubagentSteps[] }): Promise<boolean>
+  send(body: { agents?: InboxBridgeSubagent[]; steps?: InboxBridgeSubagentSteps[]; reports?: InboxBridgeSubagentReport[] }): Promise<boolean>
 }
 
 export class SubagentFeed {
   private wantedBy: string | null = null
   private readonly waiting = new Map<string, InboxBridgeStep[]>()
+  private readonly reports = new Map<string, string>()
   private known: InboxBridgeSubagent[] = []
   private sentList = ''
   private stale = false
@@ -99,6 +100,7 @@ export class SubagentFeed {
     this.stale = by !== null
     if (by === null) {
       this.waiting.clear()
+      this.reports.clear()
       this.known = []
     }
   }
@@ -115,6 +117,14 @@ export class SubagentFeed {
     if (events.length > STEPS_WAITING_MAX) events.splice(0, events.length - STEPS_WAITING_MAX)
     // Started, ended, or not on the list yet: its name and state are read at the next send.
     if (event.kind === 'turn_start' || event.kind === 'turn_end' || !this.known.some((agent) => agent.id === id)) this.stale = true
+  }
+
+  /** What `id` handed back as it ended. A resumed one's next report takes its place. */
+  report(id: string, text: string): void {
+    const said = text.trim()
+    if (!this.on || !said) return
+    this.reports.set(id, said.length > INBOX_SUBAGENT_REPORT_MAX ? `${said.slice(0, INBOX_SUBAGENT_REPORT_MAX - 1)}…` : said)
+    this.stale = true
   }
 
   /** Who `id` is, for a call it makes. Null while the Inbox does not ask for subagents. */
@@ -137,7 +147,7 @@ export class SubagentFeed {
     const now = await this.options.now()
     if (now - this.sentAt < SUBAGENT_SEND_MS) return
     const working = this.known.some((agent) => agent.state === 'working' || agent.state === 'waiting')
-    if (!this.stale && this.waiting.size === 0 && !(working && now - this.listedAt >= SUBAGENT_LIST_MS)) return
+    if (!this.stale && this.waiting.size === 0 && this.reports.size === 0 && !(working && now - this.listedAt >= SUBAGENT_LIST_MS)) return
     this.sending = true
     try {
       if (this.stale || now - this.listedAt >= SUBAGENT_LIST_MS) await this.readList()
@@ -145,17 +155,20 @@ export class SubagentFeed {
       const steps = [...this.waiting].map(([id, events]) => ({ id, events }))
       // Told once even when empty: a session that came back without the ones it had says so.
       const agents = list !== this.sentList
-      if (!agents && steps.length === 0) return
+      const reports = [...this.reports].map(([id, text]) => ({ id, text }))
+      if (!agents && steps.length === 0 && reports.length === 0) return
       const by = this.wantedBy
       this.waiting.clear()
+      this.reports.clear()
       this.sentAt = now
-      const taken = await this.options.send({ ...(agents ? { agents: this.known } : {}), ...(steps.length ? { steps } : {}) }).catch(() => false)
+      const taken = await this.options.send({ ...(agents ? { agents: this.known } : {}), ...(steps.length ? { steps } : {}), ...(reports.length ? { reports } : {}) }).catch(() => false)
       if (taken) {
         if (agents && this.wantedBy === by) this.sentList = list
         return
       }
       // Not taken: kept in order for the next send, with what came meanwhile after it.
       if (!this.on) return
+      for (const { id, text } of reports) if (!this.reports.has(id)) this.reports.set(id, text)
       for (const { id, events } of steps) this.waiting.set(id, [...events, ...(this.waiting.get(id) ?? [])].slice(-STEPS_WAITING_MAX))
     } finally {
       this.sending = false

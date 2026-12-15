@@ -7,6 +7,7 @@ import { Suspense, type ReactNode } from 'react';
 import { LazyBlockBoundary } from '@plannotator/ui/components/LazyBlockBoundary';
 import { lazyPart } from '../lazyParts';
 
+export const CoordinatorWelcomePart = lazyPart(() => import('./CoordinatorWelcome').then((mod) => ({ default: mod.CoordinatorWelcome })));
 const parts = () => import('./CoordinatorParts');
 export const CoordinatorNoticePart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorNotice })));
 export const CoordinatorSidePart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorSide })));

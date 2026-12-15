@@ -10,7 +10,7 @@ import type {
 } from "../../hooks/useAnnotationHighlighter";
 import { BRIDGE_PROTOCOL_VERSION } from "./bridge-script";
 import { ARTIFACT_ACTION_MESSAGE, readArtifactAction, type ArtifactAction, type ArtifactActionResult } from "@plannotator/core/artifact-action";
-import { answerArtifactAction, watchFocusIn } from "./artifactPort";
+import { answerArtifactAction, servePageFiles, watchFocusIn, type PageFiles } from "./artifactPort";
 import {
   MAX_RICH_CLIPBOARD_HTML_LENGTH,
   MAX_RICH_CLIPBOARD_OUTPUT_LENGTH,
@@ -279,6 +279,8 @@ export interface UseHtmlAnnotationOptions {
   onLinkClick?: (href: string) => void;
   /** A person's action in the page (core artifact-action.ts), on the same port as links, checked by `readArtifactAction`. */
   onArtifactAction?: (action: ArtifactAction) => Promise<ArtifactActionResult> | ArtifactActionResult | void;
+  /** With `onArtifactAction`: the pictures of the page's message, served on the same port (artifactPort.ts). */
+  pageFiles?: PageFiles;
   /** scrollIntoView behavior for scroll-to (selecting an annotation).
    *  Absent: smooth, as before; pass 'auto' to honor reduced motion. */
   scrollBehavior?: 'smooth' | 'auto';
@@ -680,6 +682,7 @@ export function useHtmlAnnotation({
   onPageChange,
   onLinkClick,
   onArtifactAction,
+  pageFiles,
   onBridgePointer,
   onUnanchoredChange,
   maxAdditionalTargets,
@@ -796,6 +799,8 @@ export function useHtmlAnnotation({
   onLinkClickRef.current = onLinkClick;
   const onArtifactActionRef = useRef(onArtifactAction);
   onArtifactActionRef.current = onArtifactAction;
+  const pageFilesRef = useRef(pageFiles);
+  pageFilesRef.current = pageFiles;
   // The link guard's port (linkGuard.ts) for the document the host loaded
   // last, and the key that load's one offer must carry.
   const linkPortRef = useRef<MessagePort | null>(null);
@@ -972,7 +977,10 @@ export function useHtmlAnnotation({
         return;
       }
       offer.taken = true;
+      // A page that takes actions hears of its message's pictures (none: an empty list) on the same port.
+      const onFile = onArtifactActionRef.current ? servePageFiles(port, pageFilesRef.current) : () => false;
       port.onmessage = (event: MessageEvent<unknown>) => {
+        if (onFile(event.data)) return;
         const message = parseBridgeMessage(event.data);
         if (message?.type === `${PREFIX}link-click`) onLinkClickRef.current?.(message.href);
         else if (isRecord(event.data) && event.data.type === ARTIFACT_ACTION_MESSAGE) {

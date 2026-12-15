@@ -16,6 +16,7 @@ export interface OverviewMeter {
   resetsAt: string | null;
   high: boolean;
   expired: boolean;
+  limited?: boolean;
 }
 
 /** Null: a limit of another length, with nothing to say here (an OpenCode budget is monthly). */
@@ -28,6 +29,7 @@ export interface OverviewRow {
   note: string | null;
   cells: OverviewCell[];
   extra: string | null;
+  scoped?: { name: string; meter: OverviewMeter }[];
   problem: { text: string; command?: string } | null;
   readAt: number | null;
   stale: boolean;
@@ -78,7 +80,7 @@ const isPast = (iso: string | null, now: number) => iso !== null && Date.parse(i
 
 function meter(pct: number, resetsAt: string | null, now: number, refused = false): OverviewMeter {
   const shown = Math.max(0, Math.min(100, Math.round(pct)));
-  return { pct: shown, resetsAt, high: refused || shown >= OVERVIEW_HIGH_PCT, expired: isPast(resetsAt, now) };
+  return { pct: shown, resetsAt, high: refused || shown >= OVERVIEW_HIGH_PCT, expired: isPast(resetsAt, now), ...(refused || pct >= 100 ? { limited: true } : {}) };
 }
 
 const stale = (readAt: number | null, now: number) => readAt !== null && now - readAt > STALE_AFTER_MS;
@@ -104,8 +106,8 @@ export function ageText(readAt: number, now: number): string {
 const CLAUDE_COLUMNS = ['5 hours', 'Week'];
 
 function claudeRow(accounts: InboxAccount[], account: InboxAccount, answeredAt: number, now: number, machine: { id: string; name: string } | null, running: RunningAgents): OverviewRow {
-  const { label, number } = rowName(accounts, account);
-  const name = number === null ? label : `${label} #${number}`;
+  const { label, number, organization } = rowName(accounts, account);
+  const name = [number === null ? label : `${label} #${number}`, organization].filter(Boolean).join(' · ');
   const key = `claude-code:${machine?.id ?? 'self'}:${account.number}`;
   const readAt = account.usageAgeSeconds === null ? answeredAt : answeredAt - account.usageAgeSeconds * 1000;
   const agents = account.active ? (running.get(machine?.id ?? 'self')?.['claude-code'] ?? 0) : 0;
@@ -117,9 +119,9 @@ function claudeRow(accounts: InboxAccount[], account: InboxAccount, answeredAt: 
   const usage = account.usage;
   if (!usage) return { ...base, readAt: null, stale: false, cells: [], problem: { text: 'No reading yet' } };
   const cell = (window: InboxUsageWindow | null): OverviewCell => (window ? meter(window.pct, window.resetsAt, now) : { none: 'Not reported' });
-  const extra = usage.scoped.map((window) => `${window.name} ${Math.round(window.pct)}% used`).join(' · ') || null;
+  const scoped = usage.scoped.map(window => ({ name: window.name, meter: meter(window.pct, window.resetsAt, now) }));
   const near = [usage.fiveHour, usage.sevenDay, ...usage.scoped].some((window) => window !== null && window.pct >= OVERVIEW_HIGH_PCT && !isPast(window.resetsAt, now));
-  return { ...base, cells: [cell(usage.fiveHour), cell(usage.sevenDay)], extra, problem: null, ...(near ? { claudeReset: true } : {}) };
+  return { ...base, cells: [cell(usage.fiveHour), cell(usage.sevenDay)], scoped, problem: null, ...(near ? { claudeReset: true } : {}) };
 }
 
 /**
@@ -293,7 +295,7 @@ export function overviewNearLimit(groups: OverviewGroup[]): { tool: OverviewTool
   for (const group of groups) {
     for (const row of group.rows) {
       if (row.stale) continue;
-      for (const cell of row.cells) {
+      for (const cell of [...row.cells, ...(row.scoped ?? []).map(s => s.meter)]) {
         if (!cell || 'none' in cell || cell.expired || !cell.high) continue;
         if (!top || cell.pct > top.pct) top = { tool: group.tool, pct: cell.pct };
       }

@@ -6,6 +6,7 @@ import { ReuseButton } from '../reuse';
 import { withShortcut } from '../shortcuts/hint';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import { ArtifactPinButton } from './ArtifactPinButton';
+import { VersionsButton, type FileVersions } from './FileVersions';
 import { FileName } from './FileName';
 import { FullScreenMore, OpenInControl, type OpenInSurface } from './OpenIn';
 import { Tip } from './Tip';
@@ -84,9 +85,10 @@ export function ViewHead({
 
 /** The same actions in the loading shell and the viewer. Keep the HTML pen,
  * Comments, view switch and close directly accessible at every width. */
-export function FileActions({ attachment, version, folded, surface, pin, open, onOpenChange }: {
+export function FileActions({ attachment, version, folded, surface, pin, versionAction, open, onOpenChange }: {
   attachment: InboxAttachmentState;
   version: 'current' | 'sent';
+  versionAction?: FileVersions | null;
   folded: boolean;
   surface?: OpenInSurface;
   pin?: { threadId: string; key: string } | null;
@@ -96,12 +98,13 @@ export function FileActions({ attachment, version, folded, surface, pin, open, o
   const source = useInboxFileSource();
   if (folded) return (
     <FullScreenMore attachment={attachment} version={version} surface={surface} phone={false}
-      open={open} onOpenChange={onOpenChange} versionAction={null} reuse
+      open={open} onOpenChange={onOpenChange} versionAction={versionAction ?? null} reuse
       pin={pin && { ...pin, name: attachment.name }} />
   );
   const downloadName = `Download ${attachment.name}${version === 'sent' ? ' (the version it sent)' : ''}`;
   return (
     <>
+      {versionAction && <VersionsButton versions={versionAction} />}
       {pin && <ArtifactPinButton threadId={pin.threadId} artifactKey={pin.key} name={attachment.name} surface="bar" />}
       <ReuseButton file={attachment} surface="pane" version={version} />
       {surface && <OpenInControl attachment={attachment} version={version} surface={surface} label />}

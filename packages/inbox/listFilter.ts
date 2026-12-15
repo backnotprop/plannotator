@@ -40,9 +40,18 @@ import { agentName } from './tags';
 export type RowTagsOf = (row: InboxListRow) => readonly string[];
 const ownTags: RowTagsOf = (row) => row.tags ?? [];
 
-/** The row is the thread of one of this computer's routines (listFilterRoutines.ts): the filter's Routine group tests it. */
-export type RowIsRoutine = (row: InboxListRow) => boolean;
+/** The row is the thread of one of this computer's routines (listFilterRoutines.ts), of routine `id` when given. */
+export type RowIsRoutine = (row: InboxListRow, id?: string) => boolean;
 const noRoutine: RowIsRoutine = () => false;
+
+/** A routine pressed in the Super threads group is kept in `supers` as `routine:<id>`: told apart before routines are read. */
+const ROUTINE_SUPER = 'routine:';
+export const routineSuperPick = (id: string): string => `${ROUTINE_SUPER}${id}`;
+export const routineOfSuperPick = (pick: string): string | null => (pick.startsWith(ROUTINE_SUPER) ? pick.slice(ROUTINE_SUPER.length) : null);
+const superPickMatches = (row: InboxListRow, pick: string, isRoutine: RowIsRoutine): boolean => {
+  const routine = routineOfSuperPick(pick);
+  return routine === null ? row.super?.id === pick : isRoutine(row, routine);
+};
 
 /** The Routine group's picks: a routine's own thread, or every other thread. */
 export type RoutinePick = 'routine' | 'other';
@@ -117,8 +126,8 @@ export interface ListFilter {
   /** Routine picks; empty: every thread. Apply only while Routines are on (`appliedFilter`'s `routinesOn`). */
   routines: readonly RoutinePick[];
   /**
-   * Super thread ids (the sidebar's Super threads group, super/SuperSection.tsx): only their rows (`row.super.id`).
-   * Apply only while Super threads are on (`appliedFilter`); absent from a filter made before them.
+   * Super thread ids (the sidebar's Super threads group, super/SuperSection.tsx): only their rows (`row.super.id`), or a
+   * routine there (`routineSuperPick`): its thread. Apply only while Super threads are on (`appliedFilter`); absent from a filter made before them.
    */
   supers?: readonly string[];
 }
@@ -137,16 +146,21 @@ export const UPDATED_OPTIONS: ReadonlyArray<{ value: UpdatedPreset; label: strin
  * The picks that apply where the list is: on a project's page (`scoped`) its Project picks step aside, on a tag's
  * list (`tagScoped`) its Tag picks, while Routines are off or not read yet (`routinesOn` false) its Routine picks, and
  * while Super threads are off or the settings not read yet (`superOn` false, super/superOn.ts `useSuperOn`) its Super
- * thread picks (kept, so they apply once the switch reads on). How many of them there are is the header's badge: one
- * per ticked row of the menu.
+ * thread picks (kept, so they apply once the switch reads on). A routine among those picks steps aside too while
+ * Routines are off, or once they are read (`routineIds`) without it. How many of them there are is the header's
+ * badge: one per ticked row of the menu.
  */
-export function appliedFilter(filter: ListFilter, scoped: boolean, tagScoped = false, routinesOn = false, superOn = false): ListFilter {
+export function appliedFilter(filter: ListFilter, scoped: boolean, tagScoped = false, routinesOn = false, superOn = false, routineIds: ReadonlySet<string> | null = null): ListFilter {
   const projects = scoped && filter.projects.length > 0;
   const tags = tagScoped && filter.tags.length > 0;
   const routines = !routinesOn && filter.routines.length > 0;
-  const supers = !superOn && (filter.supers?.length ?? 0) > 0;
+  const keep = (pick: string) => {
+    const routine = routineOfSuperPick(pick);
+    return routine === null || (routinesOn && (routineIds === null || routineIds.has(routine)));
+  };
+  const supers = (filter.supers?.length ?? 0) > 0 && (!superOn || !filter.supers!.every(keep));
   if (!projects && !tags && !routines && !supers) return filter;
-  return { ...filter, ...(projects ? { projects: [] } : {}), ...(tags ? { tags: [] } : {}), ...(routines ? { routines: [] } : {}), ...(supers ? { supers: [] } : {}) };
+  return { ...filter, ...(projects ? { projects: [] } : {}), ...(tags ? { tags: [] } : {}), ...(routines ? { routines: [] } : {}), ...(supers ? { supers: superOn ? filter.supers!.filter(keep) : [] } : {}) };
 }
 
 export function pickCount(filter: ListFilter): number {
@@ -214,7 +228,7 @@ export function rowMatches(row: InboxListRow, filter: ListFilter, now: number, s
   if (skip !== 'notSeen' && filter.notSeen && !rowNotSeen(row)) return false;
   if (skip !== 'tags' && filter.tags.length > 0 && !tagsOf(row).some((id) => filter.tags.includes(id))) return false;
   if (skip !== 'routines' && filter.routines.length > 0 && !filter.routines.includes(isRoutine(row) ? 'routine' : 'other')) return false;
-  if (skip !== 'supers' && filter.supers && filter.supers.length > 0 && !(row.super && filter.supers.includes(row.super.id))) return false;
+  if (skip !== 'supers' && filter.supers && filter.supers.length > 0 && !filter.supers.some((pick) => superPickMatches(row, pick, isRoutine))) return false;
   return true;
 }
 

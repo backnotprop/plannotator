@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { inboxRegistryPathOf } from './inbox'
-import { INBOX_ASK_POLL_FIELD, INBOX_OFF_POLL_FIELD } from './inbox-contract'
+import { INBOX_ASK_POLL_FIELD, INBOX_OFF_POLL_FIELD, INBOX_SUBAGENTS_WANTED_FIELD } from './inbox-contract'
 
 const DATA = '/data'
 const MARK = `${DATA}/inbox/turned-on`
@@ -34,7 +34,7 @@ const REPLY = {
   url: 'http://127.0.0.1:4100/#thread=msg_thread1',
 }
 
-function engineOver(env: Record<string, string>, options: { reply?: boolean; refuseInboxTool?: boolean } = {}) {
+function engineOver(env: Record<string, string>, options: { reply?: boolean; refuseInboxTool?: boolean; subagents?: boolean } = {}) {
   let waiting = options.reply === true
   const files = new Map<string, string>([
     ['/bin/sh', ''],
@@ -49,6 +49,8 @@ function engineOver(env: Record<string, string>, options: { reply?: boolean; ref
     tools: [] as string[],
     polls: [] as Record<string, unknown>[],
     submits: [] as string[],
+    appended: [] as { agentId?: string; message: { content: { text: string }[] } }[],
+    events: [] as Record<string, any>[],
     refused: 0,
     markReads: 0,
     tick: async (n: number) => {
@@ -86,6 +88,7 @@ function engineOver(env: Record<string, string>, options: { reply?: boolean; ref
         cwd: async () => '/home/me/src/app',
         root: async () => '/home/me/src/app',
         messages: async () => [],
+        append: async (entry: never) => void world.appended.push(entry),
         version: async () => ({ version: '2.1.319', base: '2.1.319' }),
       },
       clock: {
@@ -111,7 +114,8 @@ function engineOver(env: Record<string, string>, options: { reply?: boolean; ref
           const body = JSON.parse(init.body ?? '{}') as Record<string, unknown>
           if (url.endsWith('/api/inbox/bridge/poll')) world.polls.push(body)
           if (body.type === 'delivered') waiting = false
-          return { status: 200, ok: true, text: JSON.stringify({ commands: waiting ? [REPLY] : [] }) }
+          if (body.type) world.events.push(body)
+          return { status: 200, ok: true, text: JSON.stringify({ commands: waiting ? [REPLY] : [], ...(options.subagents ? { [INBOX_SUBAGENTS_WANTED_FIELD]: 'run-1' } : {}) }) }
         },
       },
       tool: {
@@ -125,7 +129,7 @@ function engineOver(env: Record<string, string>, options: { reply?: boolean; ref
         },
       },
       command: { list: async () => [], register: async () => undefined, run: async () => ({}) },
-      agent: { list: async () => [] },
+      agent: { list: async () => (options.subagents ? [{ id: 'a1', description: 'Read the notes', type: 'general-purpose', status: 'running' }] : []) },
       ui: { log: () => undefined, status: () => undefined, toast: () => undefined },
       prompt: { submit: async (input: { text: string }) => void world.submits.push(input.text), suggest: async () => undefined, read: async () => ({ text: '', cursor: 0 }) },
       turn: { abort: async () => undefined },
@@ -220,4 +224,30 @@ test('the engine refuses the tool at the late link: nothing links, as at a start
   expect(world.tools).not.toContain(INBOX_TOOL)
   expect(world.polls).toEqual([])
   await hook('session.end')(world.$, {}, async (e) => e)
+})
+
+test('a subagent is told once how the Inbox works for it, and the last words it hands back reach the Inbox', async () => {
+  const run = async (name: string, config: string, subagents: boolean) => {
+    const hook = await freshHooks(name)
+    const world = engineOver({}, { subagents })
+    world.files.set(`${DATA}/config.json`, config)
+    world.files.set(MARK, '{"on":true,"by":"command"}')
+    await hook('session.start')(world.$, { isInteractive: true }, async () => ({ cwd: '/home/me/src/app' }))
+    await world.turnStart(hook)
+    await world.tick(4)
+    for (const turnId of ['s1', 's2']) await hook('turn.start')(world.$, { turnId, agentId: 'a1', text: 'Read the notes.' }, async (e) => e)
+    await hook('turn.complete')(world.$, { turnId: 's2', agentId: 'a1', answer: 'Two files matter.' }, async (e) => e)
+    await world.tick(4)
+    await hook('session.end')(world.$, {}, async (e) => e)
+    return { appended: world.appended, reports: world.events.flatMap((event) => event.reports ?? []) }
+  }
+  const on = await run('subagent-note', '{}', true)
+  expect(on.appended.map((entry) => entry.agentId)).toEqual(['a1'])
+  expect(on.appended[0]!.message.content[0]!.text).toContain(`mcp__plugin_plannotator__${INBOX_TOOL}`)
+  expect(on.reports).toEqual([{ id: 'a1', text: 'Two files matter.' }])
+  // The Inbox does not show subagents: they work exactly as before.
+  const off = await run('subagent-note-off', '{}', false)
+  expect([off.appended, off.reports]).toEqual([[], []])
+  // The person turned the reminder off: no words of ours in anyone's conversation.
+  expect((await run('subagent-note-quiet', '{"inboxReminder":false}', true)).appended).toEqual([])
 })
