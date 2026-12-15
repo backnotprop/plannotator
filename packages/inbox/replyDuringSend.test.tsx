@@ -8,6 +8,7 @@
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
+import { setWriteIdleForTests } from './apiWrite';
 import { createRoot } from 'react-dom/client';
 import { expectFocusOn } from '../../tests/helpers/focus';
 import {
@@ -94,6 +95,9 @@ test.skipIf(!hasDom)('a Send by ⌘/Ctrl+Enter that lands draws the keyboard rin
 
 /** Reply POSTs wait until `release()`; each then goes on as `replyMode` says. */
 function holdReplies(landed = false): () => void {
+  // A deliberate hold can outlast the short timeout on a busy runner (e.g. while remounting
+  // the pane). Only writes started after release should simulate a slow network.
+  setWriteIdleForTests(null);
   const inner = globalThis.fetch;
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
@@ -104,7 +108,7 @@ function holdReplies(landed = false): () => void {
     if (reply && landed) await held;
     return answer;
   }) as typeof fetch;
-  return release;
+  return () => { setWriteIdleForTests(LIMIT); release(); };
 }
 
 /** The Draft line's Discard (a phone, above the box; this file's pane is a phone's): null when none is drawn, else whether it can be pressed. */
