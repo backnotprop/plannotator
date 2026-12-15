@@ -38,7 +38,6 @@ import type { CoordinatorToast } from './PresenceLines';
 import { closeCoordinatorPage, useCoordinatorPageOpen } from './coordinatorPageOpen';
 import { RecapContext } from './CoordinatorScreen';
 import { useCoordinatorLines } from './useCoordinatorLines';
-export { CoordinatorInbox } from './CoordinatorInbox';
 import css from './coordinator.css?inline';
 
 if (typeof document !== 'undefined' && !document.getElementById('ib-co-styles')) {
