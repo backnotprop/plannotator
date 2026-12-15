@@ -15,7 +15,7 @@ const GOOD = "boat_stand_in_key_7abc";
 const CONDUCTOR = "conductor_stand_in_key_9xyz";
 
 /** boat and Conductor as stand-ins: two of the Inbox's machines (one up, one stopped this morning) and one older. */
-function services() {
+function services(answers: { limits?: unknown } = {}) {
   const seen: string[] = [];
   const reply = (body: unknown, status = 200) => Promise.resolve(Response.json(body, { status }));
   const fake = (url: string, init: RequestInit) => {
@@ -38,15 +38,16 @@ function services() {
     }
     const usage = /sandboxes\/(bx_\w+)\/usage\?since=2026-12-14T00%3A00%3A00.000Z$/.exec(url);
     if (usage) return reply({ dollars: usage[1] === "bx_aaaaaaaa" ? 1.234 : 0.61 });
+    if (url === "https://boat.dev/api/v1/limits") return reply(answers.limits ?? { ok: true, canStart: true, activeSandboxes: 3, maxActiveSandboxes: 100, starts: { unlimited: false, day: { limit: 150, used: 47, remaining: 103 } } });
     return reply({}, 404);
   };
   return { fake, seen };
 }
 
-function setup() {
+function setup(answers?: Parameters<typeof services>[0]) {
   const dataDir = mkdtempSync(join(tmpdir(), "cloud-accounts-"));
   const vault = fileVault(join(dataDir, "inbox", "secrets"));
-  const { fake, seen } = services();
+  const { fake, seen } = services(answers);
   const accounts = createCloudAccounts({ dataDir, vault, serverSession: "s", json, readBody, fetch: fake, now: () => new Date("2026-12-14T15:00:00.000Z") });
   return { dataDir, vault, accounts, seen };
 }
@@ -94,4 +95,21 @@ test("refused: plain http from the tailnet, a stale page, a value that is not a 
   expect((await accounts.route(stale, "/api/inbox/cloud-accounts/boat", "local"))!.status).toBe(409);
   await expect(accounts.route(post("boat", "short"), "/api/inbox/cloud-accounts/boat", "local")).rejects.toThrow("doesn't look like an API key");
   expect(await accounts.route(list(), "/api/inbox/cloud-accounts/other", "local")).toBeNull();
+});
+
+test("the coordinator's read: what is linked, and its room from boat's own limits", async () => {
+  const { accounts } = setup();
+  expect(await accounts.room()).toEqual([]);
+  await accounts.route(post("boat", GOOD), "/api/inbox/cloud-accounts/boat", "local");
+  await accounts.route(post("conductor", CONDUCTOR), "/api/inbox/cloud-accounts/conductor", "local");
+  expect(await accounts.room()).toEqual([
+    "boat (stand-in): 3 of 100 machines running, 103 starts left today; cloud starts are not on yet.",
+    "Conductor (Stand-in): linked; cloud starts are not on yet.",
+  ]);
+});
+
+test("boat's own answer: no start limit on an unlimited account", async () => {
+  const { accounts } = setup({ limits: { canStart: true, activeSandboxes: 12, maxActiveSandboxes: null, starts: { unlimited: true } } });
+  await accounts.route(post("boat", GOOD), "/api/inbox/cloud-accounts/boat", "local");
+  expect(await accounts.room()).toEqual(["boat (stand-in): 12 machines running; cloud starts are not on yet."]);
 });

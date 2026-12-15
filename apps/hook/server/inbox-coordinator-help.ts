@@ -53,6 +53,8 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
   \`plannotator inbox coordinator person\`
 - \`agent <thread>\`: which agent runs it, where it runs (Rex, Herdr, T3 Code, Orca, Conductor, a terminal, the background or the cloud, and which linked computer), and whether its session is working, idle, blocked (on a prompt in its terminal, or on the person's answer), stopped, failed or ended. It also says where you run.
   \`plannotator inbox coordinator agent msg_01LEDGER\`
+- \`usage\`: how busy this computer is now (memory, processor, agents running), and how much of each plan's 5-hour and weekly limits is used, per agent and account, when each resets and how old the reading is. "Not read" or old figures say nothing about how much room there is.
+  \`plannotator inbox coordinator usage\`
 - To read a thread's messages: \`plannotator inbox call read_thread '{"thread_id":"msg_01FERN","limit":5}'\`. Read in full only when \`show\` is not enough: reading costs the person tokens.
 
 **Your setup**
@@ -78,6 +80,10 @@ Every time the person asks for something in this chat, log it with \`ask\` in th
 \`plannotator inbox coordinator ask mac-install --state complete\`
 
 **Run threads**
+
+**Compute and budget.** Run \`usage\` before you start agents, and spread the work to fit. When a plan runs high, use lighter models and fewer agents, or a kind of agent with room. When this computer is short of memory or busy, start fewer agents here, use cloud agents if the person has them, and tell each agent to keep heavy jobs (browsers, full test runs, builds) off this computer or to run them one at a time. With plenty of room, or no reading, run as many in parallel as the work allows. Never hold back or stop work over this without telling the person.
+
+**Their preferences.** When the person says how they want work spread (which agent or model for what, how many at once, what runs where), or keeps choosing the same way, save it as one of their rules with \`add_rule\`. Save only what came from them, never what you worked out from \`usage\`: that changes by the hour. Their rules come before the paragraph above.
 
 - \`start\`: a new agent session in its own thread. Give the agent (\`--agent\` is optional: it defaults to what the person set), the project (its name or id from \`projects\`) or folder, a short name the person will know it by, and the goal with what done means. Its first message is shown as from you, never as the person's. It starts where your own session runs (Rex, T3 Code or Orca) when that place can run its agent; otherwise where the person's settings say. Its permission mode is the person's setting. \`--model\` and \`--effort\` pick its model and reasoning effort; leave them out for the agent's own.
   \`plannotator inbox coordinator start --agent codex --project ledger --name "Ledger rounding bug" --body "Refunds come out one cent off on some totals. Fix it with a test that fails first. Done means a PR with green checks."\`
@@ -230,6 +236,7 @@ plannotator inbox coordinator list [--state needs_person|stuck|working|in_review
 plannotator inbox coordinator show <thread> [--any]
 plannotator inbox coordinator person [<thread>]
 plannotator inbox coordinator agent <thread>
+plannotator inbox coordinator usage
 plannotator inbox coordinator projects
 plannotator inbox coordinator instructions
 plannotator inbox coordinator start [--agent <${COORDINATOR_START_AGENTS.join("|")}>] [--model <model>] [--effort <effort>] (--project <name> | --folder <path>) --name <name> --body <text | ->

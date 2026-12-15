@@ -51,6 +51,8 @@ describe("parse", () => {
     expect(call(["restart", "msg_01LEDGER", "Fix", "only", "totals.ts."])).toEqual({ verb: "restart", thread: "msg_01LEDGER", text: "Fix only totals.ts." });
     expect(call(["restart", "msg_01LEDGER", "-"])).toEqual({ verb: "restart", thread: "msg_01LEDGER", stdin: true });
     expect(call(["agents", "--json"])).toEqual({ verb: "agents", json: true });
+    expect(call(["usage", "--json"])).toEqual({ verb: "usage", json: true });
+    expect(call(["usage", "codex"])).toBe("coordinator usage takes no words.");
     expect(call(["send", "cloud.3f9a1c2b7d4e", "--name", "Weekly changelog", "--body", "Draft it."])).toEqual({ verb: "send", to: "cloud.3f9a1c2b7d4e", name: "Weekly changelog", body: "Draft it." });
     expect(call(["send", "ses_ledger", "--name", "Weekly changelog", "--body", "-"])).toEqual({ verb: "send", to: "ses_ledger", name: "Weekly changelog", stdin: true });
     expect(call(["pass", "start"])).toEqual({ verb: "pass", pass: "start" });
