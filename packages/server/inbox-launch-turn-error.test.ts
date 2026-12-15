@@ -439,6 +439,10 @@ describe("Claude Code's transcript", () => {
 
   test("a turn that ended well, or a prompt after the error, is no error; a tool's result goes on with the turn", () => {
     expect(claudeTurnErrorOf([prompt("hi"), failed("rate_limit", "x"), prompt("again"), good].join("\n"))).toBeNull();
+    // A limit of the person's plan, which a banked reset helps; not a server slowdown or a spend limit, all `rate_limit`.
+    const limited = (words: string) => claudeTurnErrorOf([prompt("hi"), failed("rate_limit", words)].join("\n"))?.limit === true;
+    expect(["You've hit your session limit · resets 7:27pm", "You've hit your weekly limit · resets Dec 19", "You've hit your Opus limit", "You've reached your Fable limit for this week."].map(limited)).toEqual([true, true, true, true]);
+    expect(["Server is temporarily limiting requests (not your usage limit)", "Request rejected (429)", "You've hit your monthly spend limit · /usage-credits to raise it", "You've hit your org's monthly usage limit", "You've hit your fast limit"].map(limited)).toEqual([false, false, false, false, false]);
     expect(claudeTurnErrorOf([failed("rate_limit", "x"), prompt("again")].join("\n"))).toBeNull();
     const toolResult = entry({ type: "user", uuid: "u-2", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t", content: "ok" }] } });
     expect(claudeTurnErrorOf([prompt("hi"), failed("server_error", "API Error: 500"), toolResult].join("\n"))?.text).toBe("API Error: 500");

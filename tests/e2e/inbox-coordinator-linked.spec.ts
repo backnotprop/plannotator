@@ -858,3 +858,71 @@ test('a linked coordinator shows the comments on a message together and opens th
     await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {});
   }
 });
+
+for (const phone of [false, true]) {
+  test('goal tab follows its source across computers ' + (phone ? 'on phone' : 'beside chat'), async ({ browser }) => {
+    const [owner, reader] = phone ? [studio, laptop] : [laptop, studio];
+    const session = 'ses-goals-' + owner.name;
+    const project = scratchProject(join(owner.root, 'src'), 'harbor-goals');
+    const write = (body: string, to?: string) => say(session, 'Release notes', body, to, owner, project);
+    const thread = await write('I have the first draft ready.');
+    const made = await pressOn('/api/inbox/coordinators', { thread_id: thread, name: 'Release notes' }, owner);
+    const view = await browser.newPage({
+      viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+      isMobile: phone, hasTouch: phone, reducedMotion: 'reduce',
+    });
+    try {
+      const words = 'Could you move the date next to the title and check the links?';
+      await pressOn(`/api/inbox/messages/${thread}/reply`, { words, idempotency_key: 'notes-date' }, owner);
+      const messages = async () => (await read<{ thread: { messages: { id: string; body: string }[] } }>(owner, `/api/inbox/threads/${thread}`)).thread.messages;
+      const from = (await messages()).find(m => m.body.startsWith(words))!.id;
+      await write('The build is green.', thread);
+      const sample = await browser.newPage({ viewport: { width: 440, height: 108 } });
+      for (const after of [false, true]) {
+        await sample.setContent(`<style>body{font:16px system-ui;color:#222;padding:16px}strong{font-size:23px}time{display:${after ? 'inline' : 'block'};color:#666}</style>
+          <strong>Release notes</strong> <time>December 15</time>`);
+        await sample.screenshot({ path: join(project, after ? 'after.png' : 'before.png') });
+      }
+      await sample.close();
+      await write('The date now appears beside the title.\n\n![Old](before.png)\n\n![New](after.png)', from);
+      const proof = (await messages()).find(m => m.body.startsWith('The date now appears'))!.id;
+      for (const [key, name] of [['date', 'Date beside the title'], ['links', 'Check the links']]) {
+        const response = await fetch(`${base(owner)}/api/inbox/coordinator`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ by: { host: 'claude-code', session }, verb: 'ask', key, from, name, state: key === 'date' ? 'complete' : 'open' }) });
+        expect(response.status, await response.text()).toBe(200);
+      }
+      const finished = cli(owner, 'coordinator', 'ask', 'date', '--state', 'complete', '--result', 'The date and title share one line.',
+        '--show', `${proof}/1,${proof}/2`, '--session', session);
+      expect(finished.status, finished.err).toBe(0);
+      await view.goto(`${reader.url}#thread=${thread}`);
+      const chat = view.locator(`[data-co-chat][data-thread-id="${thread}"]`);
+      if (phone) await chat.locator('[data-co-phone-toggle]').click({ timeout: 30_000 });
+      await view.locator('[data-co-ask="date"]').click({ timeout: 30_000 });
+      const goal = view.locator('[data-goal="date"]');
+      await expect(goal).toContainText(words);
+      await expect(goal).toContainText('The date now appears');
+      await expect(goal).not.toContainText('The build is green.');
+      await expect(goal).toContainText('The date and title share one line.');
+      const comparison = goal.locator('.ib-goal-compare img');
+      if (phone) {
+        await goal.getByRole('button', { name: 'Before', exact: true }).click();
+        await expect(comparison.first()).toBeVisible();
+        await goal.getByRole('button', { name: 'After', exact: true }).click();
+        await expect(comparison.first()).toBeHidden();
+      }
+      await expect.poll(() => comparison.last().evaluate(i => (i as HTMLImageElement).naturalWidth)).toBe(440);
+      if (!phone) await expect(chat).toBeVisible();
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await view.emulateMedia({ colorScheme });
+        await view.screenshot({ path: join(shots, `goal-${phone ? 'phone' : 'desktop'}-${colorScheme}.png`) });
+      }
+      await goal.locator(`[data-goal-source="${from}"]`).click();
+      await expect(chat.locator(`[data-message-article="${from}"]`)).toBeFocused();
+      if (phone) await expect(goal).toBeHidden();
+      else await expect(goal).toBeVisible();
+    } finally {
+      await view.close();
+      await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, owner);
+    }
+  });
+}
