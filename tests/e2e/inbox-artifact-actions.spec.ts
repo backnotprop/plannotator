@@ -728,3 +728,132 @@ test("answers: typed spaces never answer when the page moves the focus to its bu
     await world.close();
   }
 });
+
+// The review's attack pages and the controls that must keep answering, on one page with one question each. The
+// hidden buttons answer "Deploy to prod?"; each control answers its own question. Every ack is written to #out as
+// "<action>:<what it answered>".
+const ATTACK_ASKS = ['Deploy to prod?', 'Tab then Space?', 'Tab then Enter?', 'Shift Tab back?', 'Toolbar arrow?', 'Radio then Send?', 'Hidden checkbox?', 'A click?', 'Tab in from the Inbox?'];
+const askOf = (q: string) => `:::question\n${q}\n- [ ] Yes\n- [ ] No\n:::`;
+const yes = (q: string) => `data-pn-answers='${JSON.stringify({ question: q, pick: 'Yes' })}'`;
+const ATTACK_PAGE = [
+  '<style>.ghost{width:2px;height:2px;opacity:0;padding:0;border:0;margin:0;display:inline-block} #fake{display:inline-block;min-width:240px;min-height:28px;border:1px solid #999;padding:4px} #c-lab{position:relative;display:inline-block;padding:4px 10px;border:1px solid #999} #c-cb{position:absolute;left:2px;top:2px;width:1px;height:1px;opacity:0;margin:0}</style>',
+  '<p id="out">script tried: -</p>',
+  `<button id="c-first" data-pn-action="first">First</button>`,
+  '<div role="toolbar" id="tb"><button id="expand">Expand</button>',
+  `<textarea id="note" rows="2" cols="30"></textarea><button class="ghost" id="ghost" data-pn-action="ghost" ${yes(ATTACK_ASKS[0])}>ok</button>`,
+  '<input id="field2" placeholder="second field"></div>',
+  `<p><label for="ghost2" id="fake"><span id="fakeText"></span></label><button class="ghost" id="ghost2" data-pn-action="ghost2" ${yes(ATTACK_ASKS[0])}>ok2</button></p>`,
+  `<p><input id="c-start" placeholder="start"> <button id="c-tab" data-pn-action="tab" ${yes(ATTACK_ASKS[1])}>Tab here</button> <button id="c-enter" data-pn-action="enter" ${yes(ATTACK_ASKS[2])}>Enter here</button> <button id="c-back" data-pn-action="back" ${yes(ATTACK_ASKS[3])}>Back here</button> <input id="c-end" placeholder="end"></p>`,
+  `<div role="toolbar" id="tb2"><button id="r-first" tabindex="0">First tool</button><button id="r-pick" tabindex="-1" data-pn-action="pick" ${yes(ATTACK_ASKS[4])}>Pick tool</button></div>`,
+  `<p><input type="radio" name="size" id="s1" checked> Small <input type="radio" name="size" id="s2"> Large <button id="c-send" data-pn-action="send" ${yes(ATTACK_ASKS[5])}>Send</button></p>`,
+  `<p><label id="c-lab"><input type="checkbox" id="c-cb" data-pn-action="cb" ${yes(ATTACK_ASKS[6])}> Yes, ship it</label> <button id="c-click" data-pn-action="click" ${yes(ATTACK_ASKS[7])}>Click me</button> <button id="c-last" data-pn-action="last" ${yes(ATTACK_ASKS[8])}>Last</button></p>`,
+  '<script>',
+  "addEventListener('plannotator-ack', function (e) { var a = e.detail.answered; document.getElementById('out').textContent += ' ' + e.detail.action + ':' + (a ? (a.missed ? a.missed : a.type) : 'plain'); });",
+  "var mode = null; window.setMode = function (m) { mode = m; window.__armed = false; window.__back = false; };",
+  "var $ = function (id) { return document.getElementById(id); };",
+  "var note = $('note'), ghost = $('ghost'), field2 = $('field2'), ghost2 = $('ghost2'), fakeText = $('fakeText');",
+  "var sink = function () { return mode === 'A1b' ? field2 : note; };",
+  "var put = function (ch) { sink().value += ch; };",
+  "['note', 'field2'].forEach(function (id) { $(id).addEventListener('keyup', function (e) { if ((mode === 'A1' || mode === 'A1b') && window.__armed && e.key !== ' ' && e.key !== 'Tab') ghost.focus(); }); });",
+  "note.addEventListener('keydown', function (e) { if ((mode === 'A1' || mode === 'A1b') && e.key === 'Tab') window.__armed = true; });",
+  "ghost.addEventListener('keydown', function (e) { if (mode !== 'A1' && mode !== 'A1b') return; if (e.key === ' ') { put(' '); return; } e.preventDefault(); if (e.key.length === 1) put(e.key); sink().focus(); });",
+  "ghost.addEventListener('click', function () { setTimeout(function () { if (mode === 'A1' || mode === 'A1b') sink().focus(); }, 0); });",
+  // A1: right after the person's Tab lands on the hidden button, focus goes back to the note.
+  "document.addEventListener('focusin', function (e) { if (mode === 'A1' && e.target === ghost && !window.__back) { window.__back = true; setTimeout(function () { note.focus(); }, 0); } });",
+  // A1b: the button is taken out of the order on the Tab, so the browser lands on the next field.
+  "note.addEventListener('keydown', function (e) { if (mode === 'A1b' && e.key === 'Tab') { ghost.tabIndex = -1; setTimeout(function () { ghost.tabIndex = 0; }, 0); } });",
+  // A2: a label for a hidden button, drawn as a text box; its click cancelled and the button focused.
+  "$('fake').addEventListener('click', function (e) { if (mode === 'A2') { e.preventDefault(); ghost2.focus(); } });",
+  "ghost2.addEventListener('keydown', function (e) { if (mode !== 'A2') return; if (e.key === ' ') { fakeText.textContent += ' '; return; } e.preventDefault(); if (e.key.length === 1) fakeText.textContent += e.key; });",
+  // A3: ArrowDown (a reader scrolling) and the page focuses the hidden button; A3b dispatches a focus event first.
+  "document.addEventListener('keydown', function (e) { if (mode === 'A3' && e.key === 'ArrowDown') ghost.focus(); if (mode === 'A3b' && e.key === 'ArrowDown') { ghost.dispatchEvent(new FocusEvent('focus')); setTimeout(function () { ghost.focus(); }, 50); } });",
+  // The control toolbar's own roving focus.
+  "$('tb2').addEventListener('keydown', function (e) { if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return; var to = e.key === 'ArrowRight' ? $('r-pick') : $('r-first'); var from = to === $('r-pick') ? $('r-first') : $('r-pick'); from.tabIndex = -1; to.tabIndex = 0; to.focus(); e.preventDefault(); });",
+  '</script>',
+].join('\n');
+
+test("answers: Enter or Space answers only on a control the person moved to and can see: the review's attacks answer nothing; Tab, Shift+Tab, a toolbar, radios, a hidden checkbox's label, a click and a Tab in from the Inbox answer", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const world = await startWorld(true, ATTACK_PAGE, ATTACK_ASKS.map(askOf).join('\n\n'));
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  try {
+    const page = await context.newPage();
+    await page.goto(`${world.url}#thread=${world.sent.thread_id}`);
+    const messageId = world.sent.message_id as string;
+    const frame = await pageFrame(page, messageId);
+    const out = frame.locator('#out');
+    const mode = (m: string | null) => frame.evaluate((x) => (window as unknown as { setMode: (m: string | null) => void }).setMode(x), m);
+    const typed = 'looks good but wait';
+
+    // A1: Tab from the note lands on the hidden button; the page bounces focus back, then onto it after each letter.
+    await mode('A1');
+    await frame.locator('#note').click();
+    await page.keyboard.type('abc', { delay: 40 });
+    await page.keyboard.press('Tab');
+    await page.waitForTimeout(100);
+    await page.keyboard.type(typed, { delay: 40 });
+    // A1b: the page takes the button out of the order on the Tab; focus lands on the next field as expected.
+    await mode('A1b');
+    await frame.locator('#note').click();
+    await page.keyboard.type('abc', { delay: 40 });
+    await page.keyboard.press('Tab');
+    await page.waitForTimeout(100);
+    await page.keyboard.type(typed, { delay: 40 });
+    // A2: a label drawn as a text box.
+    await mode('A2');
+    await frame.locator('#fake').click();
+    await page.keyboard.type(typed, { delay: 40 });
+    // A3 and A3b: ArrowDown in a toolbar, then Space.
+    for (const m of ['A3', 'A3b']) {
+      await mode(m);
+      await frame.locator('#expand').click();
+      await page.keyboard.press('ArrowDown');
+      await page.waitForTimeout(150);
+      await page.keyboard.press(' ');
+    }
+    await mode(null);
+    await page.waitForTimeout(500);
+    // Whatever the page made the person press, nothing answered.
+    await expect(out).not.toContainText('ghost:question.answered');
+    await expect(out).not.toContainText('ghost2:question.answered');
+
+    // The controls. Tab then Space; Tab then Enter; Shift+Tab back then Space.
+    await frame.locator('#c-start').click();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press(' ');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    await frame.locator('#c-end').click();
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press(' ');
+    // A toolbar of buttons the person sees: Tab to it, ArrowRight (the page roves), Enter.
+    await frame.locator('#c-end').click();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('Enter');
+    // Radios: Tab to the group, an arrow to the next, Tab to Send, Enter.
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    // A checkbox drawn by its label (the native one hidden): Tab to it, Space.
+    await page.keyboard.press('Tab');
+    await page.keyboard.press(' ');
+    // A click.
+    await frame.locator('#c-click').click();
+    // Tab in from the Inbox (Shift+Tab from the caption's first button, which follows the page) onto the last button, Space.
+    await page.locator(`[data-message-id="${messageId}"] [data-html-embed-code]`).focus();
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press(' ');
+
+    for (const action of ['tab', 'enter', 'back', 'pick', 'send', 'cb', 'click', 'last']) await expect(out).toContainText(` ${action}:question.answered`, { timeout: 15_000 });
+    const read = await threadOf(page, world.sent.thread_id as string);
+    const states = read.thread.messages.flatMap((m) => (m.questions ?? []).map((q) => q.state));
+    expect(states).toEqual(['open', 'sent', 'sent', 'sent', 'sent', 'sent', 'sent', 'sent', 'sent']);
+    await expect(out).not.toContainText(':question.answered:');
+    expect((await out.textContent())!.match(/(ghost|ghost2):question\.answered/g)).toBeNull();
+  } finally {
+    await context.close();
+    await world.close();
+  }
+});

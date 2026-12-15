@@ -196,7 +196,7 @@ const MISSED_TEXT: Record<ArtifactAnswerMiss, string> = {
   unknown_item: "no such action item from this agent when the page was sent",
   already_marked: "it was already marked",
   changed: "the button changed while it was pressed",
-  moved: "the page moved the focus to it",
+  moved: "the key press was not on a control the person had moved to themselves and could see",
 };
 
 const RESULT_TEXT = { done: "done", cant: "can't do it", skip: "skipped" } as const;

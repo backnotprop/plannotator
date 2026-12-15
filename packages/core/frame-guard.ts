@@ -31,8 +31,10 @@
  *   guard reads the control, its `data-pn-answers` and its label when the press starts (pointer down, or the key
  *   down), in its first window listener, before any page script of that press, and sends from that record: if either
  *   changed before the click, the press goes without answers (`unanswered: "changed"`). Enter or Space answers only
- *   on the element the person focused (`chosen` below); on one a page's script focused it answers nothing
- *   (`unanswered: "moved"`). `plannotator.send` never answers anything, and no other key, scroll or click does.
+ *   on a control the person moved to themselves and can see (`chosen` and `seeable` below): where the browser's own
+ *   focus landed for their Tab, pointer press or arrow key (or their Tab in from the host), not a page's focus(), and
+ *   drawn where they see it at the press. Anything else still presses and answers nothing (`unanswered: "moved"`).
+ *   `plannotator.send` never answers anything, and no other key, scroll or click does.
  * - The envelope has no prototype, and every built-in the guard calls later is captured here, before page script.
  *
  * Files (`files` true, with actions): an `<img src="name">` draws that picture of the page's own message, near the
@@ -209,6 +211,11 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
     // the page's own focus() otherwise: a key the person meant for the host is never theirs here. It ends when the
     // frame's window loses focus.
     var mine = false;
+    // Focus coming in with the window's: the window's focus event (entering), then the element the browser focused
+    // first after it, an edge stop and not a script's (entered); tabbedIn once the host said a Tab brought it.
+    var entering = null;
+    var entered = null;
+    var tabbedIn = false;
     var clock = Date.now;
     var TAB_MS = 300;
     var tabAt = -1e9;
@@ -225,7 +232,7 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
     listen(window, 'pointerdown', pointed, true);
     listen(window, 'mousedown', pointed, true);
     // Leaving ends the focus a Tab brought: that Tab's word, here or still on its way, counts for nothing after it.
-    listen(window, 'blur', function(e) { if (e.isTrusted && targetOf(e) === window) { drop(); mine = false; tabAt = -1e9; blurAt = clock(); } }, true);
+    listen(window, 'blur', function(e) { if (e.isTrusted && targetOf(e) === window) { drop(); mine = false; tabbedIn = false; entering = null; entered = null; tabAt = -1e9; blurAt = clock(); } }, true);
     // When the focus event was made, on the wall clock the host's Tab time is on: now, less the event's age on the
     // frame's own monotonic clock (a page busy past TAB_MS runs this late). Not timeOrigin + timeStamp: that is the
     // monotonic clock read as a date, which drifts from Date.now() (seconds after a sleep, and per document), so it
@@ -235,6 +242,8 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
     listen(window, 'focus', function(e) {
       if (!e.isTrusted || targetOf(e) !== window) return;
       focusStamp = stampOf(e);
+      entering = e;
+      entered = null;
       var age = 0;
       try { age = perfNow(perf) - focusStamp; } catch (ex) {}
       focusAt = clock() - (age > 0 ? age : 0);
@@ -253,6 +262,9 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
     };
     var theirs = function() {
       mine = true;
+      tabbedIn = true;
+      // The first or last stop the browser brought focus to with this Tab is the person's own.
+      if (entered && entered === activeOf(doc)) chosen = entered;
       var list = held;
       held = null;
       if (!list) return;
@@ -514,8 +526,6 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       return false;
     };
     var pending = null;
-    var away = null;
-    var left = null;
     // A guess lasts while its press does: a key's task, a pointer's until the task after its release.
     var guess = function(p, timed) {
       pending = p;
@@ -524,25 +534,25 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
     listen(window, 'focus', function(e) {
       if (!e.isTrusted) return;
       var g = targetOf(e);
-      if (!g || nodeTypeOf(g) !== 1) return;
+      if (!g || g === window || nodeTypeOf(g) !== 1) return;
       var p = pending;
-      var back = away;
-      pending = null; away = null; left = null; chosen = null;
-      if (back && g === back) { chosen = g; return; }
-      if (!p) return;
-      if (p.rove) { if (g !== p.from && isItem(g) && (p.widget ? contains(p.widget, g) : sameGroup(p.from, g))) chosen = g; return; }
-      if (g === p.el && !midEvent()) chosen = g;
-    }, true);
-    listen(window, 'blur', function(e) {
-      if (!e.isTrusted) return;
-      var g = targetOf(e);
-      if (g === window) {
-        var c = chosen || left;
-        chosen = null; left = null; pending = null;
-        away = c && activeOf(doc) === c ? c : null;
+      var w = entering;
+      pending = null; entering = null; chosen = null;
+      var made = !midEvent() && !(w && phaseOf(w) !== 0);
+      // Focus that came in with the window's: its first or last stop, the browser's own, is the person's once the
+      // host says their Tab brought it (theirs above), or at once when it already has.
+      if (w) {
+        entered = made && edgeStop(g) ? g : null;
+        if (entered && tabbedIn) chosen = g;
         return;
       }
-      if (g && g === chosen) { left = chosen; chosen = null; }
+      entered = null;
+      if (!p) return;
+      if (p.rove) { if (g !== p.from && isItem(g) && (p.widget ? contains(p.widget, g) : sameGroup(p.from, g))) chosen = g; return; }
+      if (g === p.el && made) chosen = g;
+    }, true);
+    listen(window, 'blur', function(e) {
+      if (e.isTrusted && targetOf(e) === chosen) chosen = null;
     }, true);
     // Arrow keys move along a group's own axis: a toolbar's, tab list's or menu bar's Left and Right (unless it says
     // vertical), a menu's, listbox's or tree's Up and Down (unless it says horizontal); a radio group and a grid all four.
@@ -579,6 +589,17 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
         var raw = propOf(st, 'opacity');
         var v = raw === '' ? 1 : +raw;
         if (v === v) o *= v;
+        // A filter's opacity() fades it the same way (a number, or a percentage).
+        var f = propOf(st, 'filter');
+        var at = f ? indexOf(f, 'opacity(') : -1;
+        while (at >= 0) {
+          var close = indexOf(f, ')', at);
+          var arg = trim(slice(f, at + 8, close < 0 ? f.length : close));
+          var pct = arg !== '' && charAt(arg, arg.length - 1) === '%';
+          var fv = arg === '' ? 1 : +(pct ? slice(arg, 0, arg.length - 1) : arg) / (pct ? 100 : 1);
+          if (fv === fv) o *= fv;
+          at = close < 0 ? -1 : indexOf(f, 'opacity(', close);
+        }
         if (propOf(st, 'display') === 'none') return false;
         n = parentNodeOf(n);
       }
