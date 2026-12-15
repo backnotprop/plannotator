@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type MutableRefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { HostMark } from '../icons';
-import { useOnBoat } from '../agents/boatMark';
+import { placeSuffix, useAgentPlace } from '../agents/placeMark';
 import { Tip } from '../components/Tip';
 import { SideCircleMenu } from '../parts/SideCircleMenu';
 import { SIDE_CORNER, SIDE_CORNER_HIT, SIDE_CORNER_R, isRingShadow, parseBoxShadows, scoopFits, scoopMask, scoopMaskReact, scoopMaskStyle, shadowText, sideCornerHitPath, type ScoopGeometry } from './scoop';
@@ -376,7 +376,7 @@ export function SideChatCorner({ host, session, unseen, answering, onOpen, fligh
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const boat = useOnBoat(session);
+  const place = useAgentPlace(session);
   const hit = sideCornerHitPath(cut ? cut.gx : 0, cut ? cut.gy : 0);
   const work = SIDE_CORNER.d + 6;
   const edge = pane && cut?.geo ? <ScoopEdge cut={cut} geo={cut.geo} /> : null;
@@ -390,7 +390,7 @@ export function SideChatCorner({ host, session, unseen, answering, onOpen, fligh
             ref={buttonRef}
             type="button"
             className="ib-sc-btn"
-            aria-label={sideChatName(unseen, answering) + (boat ? ', On boat' : '')}
+            aria-label={sideChatName(unseen, answering) + placeSuffix(place)}
             data-chat-launcher={covered ? undefined : ''}
             data-side-chat-corner=""
             data-unseen={unseen ? '' : undefined}
