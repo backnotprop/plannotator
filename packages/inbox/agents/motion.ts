@@ -4,11 +4,12 @@ import { coverAgentMarks } from '@plannotator/ui/components/agentFace/motion';
 
 export * from '@plannotator/ui/components/agentFace/motion';
 
-export function useCoveredMarks(ref: RefObject<HTMLElement | null>, covered: boolean) {
+export function useCoveredMarks(ref: RefObject<HTMLElement | null>, covered: boolean, selector?: string) {
   useLayoutEffect(() => {
-    const el = ref.current;
-    if (!covered || !el) return;
+    if (!covered) return;
+    const el = selector ? ref.current?.querySelector<HTMLElement>(selector) : ref.current;
+    if (!el) return;
     coverAgentMarks(el, true);
     return () => coverAgentMarks(el, false);
-  }, [ref, covered]);
+  }, [ref, covered, selector]);
 }
