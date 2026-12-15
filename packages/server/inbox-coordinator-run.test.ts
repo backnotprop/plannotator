@@ -94,6 +94,7 @@ function setup(opts: { on?: boolean; untrusted?: boolean; trusts?: (agent: strin
       return { id: `msg_note${told.length}` } as InboxMessage;
     },
     newestChatMessage: () => "msg_said",
+    runsIn: () => (session) => (session === "ses_ledger" ? { in: "rex" } : session === "ses_coord" ? { in: "t3" } : session.startsWith("cloud.") ? { in: "cloud" } : null),
     now: () => state.now,
   });
   const route = createCoordinatorAgentRoute({
@@ -325,12 +326,13 @@ describe("agents and send: a new thread to an agent already running", () => {
     const all = await w.call({ verb: "agents" });
     expect(all.status).toBe(200);
     expect(all.json.json.agents).toEqual([
-      { session: "ses_ledger", name: "Codex", host: "codex", project: "ledger", cloud: false, busy: false },
-      { session: "ses_harbor", name: "Pi", host: "pi", project: "harbor", cloud: false, busy: false },
-      { session: "cloud.3f9a1c2b7d4e", name: "Grok helper", host: "cloud-grok", project: "Grok helper", cloud: true, busy: false },
-      { session: "ses_loose", name: "OpenCode", host: "opencode", project: "scratch", cloud: false, busy: false },
+      { session: "ses_ledger", name: "Codex", host: "codex", project: "ledger", cloud: false, busy: false, runs_in: "Rex" },
+      { session: "ses_harbor", name: "Pi", host: "pi", project: "harbor", cloud: false, busy: false, runs_in: null },
+      { session: "cloud.3f9a1c2b7d4e", name: "Grok helper", host: "cloud-grok", project: "Grok helper", cloud: true, busy: false, runs_in: "the cloud" },
+      { session: "ses_loose", name: "OpenCode", host: "opencode", project: "scratch", cloud: false, busy: false, runs_in: null },
     ]);
-    expect(all.json.text.split("\n")[2]).toBe("cloud.3f9a1c2b7d4e · Grok helper · cloud-grok · Grok helper · cloud");
+    expect(all.json.text.split("\n").slice(0, 2)).toEqual(["You run in T3 Code.", "ses_ledger · Codex · codex · ledger · in Rex"]);
+    expect(all.json.text.split("\n")[3]).toBe("cloud.3f9a1c2b7d4e · Grok helper · cloud-grok · Grok helper · cloud");
     // Looks after ledger only: its agents, and the cloud agent; a folder no project has is outside.
     w.coordinators.setSettings(w.me().id, { looks_after: ["prj_l"] });
     expect(((await w.call({ verb: "agents" })).json.json.agents as { session: string }[]).map((a) => a.session)).toEqual(["ses_ledger", "cloud.3f9a1c2b7d4e"]);
