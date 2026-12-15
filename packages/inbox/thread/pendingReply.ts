@@ -8,7 +8,7 @@ import { newUuid } from '../uuid';
 
 /** The same reply body, answer groups and tiles as a read, without changing the thread used for routing or drafts. */
 export function pendingReply(thread: InboxThread, words: string, picks: ReadonlyMap<string, QuestionAnswer | null>,
-  uploads: readonly InboxUpload[], nameOf: (m: InboxMessageWire) => string, quote: InboxMessageWire['quote']): SendDrawn {
+  uploads: readonly InboxUpload[], nameOf: (m: InboxMessageWire) => string, quote: InboxMessageWire['quote'], noteOpen: (at: string) => boolean = () => false): SendDrawn {
   const key = newUuid();
   const id = 'send-' + key;
   const message: InboxMessageWire = {
@@ -20,19 +20,22 @@ export function pendingReply(thread: InboxThread, words: string, picks: Readonly
       sent_mtime: u.created_at, sent_at: u.created_at,
     })),
   };
+  const writing = new Set<string>();
   const asking = thread.messages.map(m => !m.questions ? m : {
     ...m, questions: m.questions.map(q => {
       if (q.state !== 'open' && q.state !== 'picked') return q;
       const at = m.id + '/' + q.key;
       const answer = picks.has(at) ? picks.get(at) : q.answer;
-      return answer && !isQuestionAnswerEmpty(answer) ? { ...q, answer, sent_reply_id: id } : q;
+      if (!answer || isQuestionAnswerEmpty(answer)) return q;
+      if (hasWords(answer) || hasWords(q.answer) || noteOpen(at)) writing.add(at);
+      return { ...q, answer, sent_reply_id: id };
     }),
   });
   const answers = sentAnswersOf(message, asking, m => nameOf(m) + "'s message, " + whenTime(m.created_at));
   const count = answers.reduce((n, group) => n + group.answers.length, 0);
   // The body's normal parser separates this summary from the words and draws the groups from the answers.
   if (count) message.body = `Answered ${count} question${count === 1 ? '' : 's'}.\n\n${words}`;
-  return { key, words, message, answers };
+  return { key, words, message, answers, writing };
 }
 
 /** The attachments read can arrive after the thread read. The message already has the sent metadata. */
@@ -43,17 +46,27 @@ export function replyTiles(message: InboxMessageWire, files: readonly InboxAttac
   });
 }
 
+/** The answer holds words of the person's own: an "Other…", a free-text answer or a note. */
+const hasWords = (answer: QuestionAnswer | null | undefined) => !!(answer?.other || answer?.text || answer?.note);
+
 /**
- * Collapse a picked card with its reply, so confirmation cannot move the text below it. An answer in the person's own
- * words keeps its field until the reply lands: what they type or dictate into it right after the press still goes.
+ * Collapse a picked card with its reply, so confirmation cannot move the text below it. A card the person was writing
+ * in (`SendDrawn.writing`) keeps its fields until the reply lands: what they type or dictate right after the press,
+ * its first save still running or not, is saved as before.
  */
 export function previewPicks(message: InboxMessageWire, sends: readonly SendDrawn[]): InboxMessageWire {
   if (!message.questions?.length || !sends.length) return message;
   const groups = sends.flatMap(send => send.answers.filter(group => group.messageId === message.id)
-    .map(group => ({ group, id: send.message.id })));
+    .map(group => ({ group, id: send.message.id, writing: send.writing })));
   if (!groups.length) return message;
   return { ...message, questions: message.questions.map(q => {
     const sent = groups.find(({ group }) => group.answers.some(a => a.key === q.key));
-    return sent && !q.answer?.other ? { ...q, state: 'sent', sent_reply_id: sent.id } : q;
+    return sent && !sent.writing.has(message.id + '/' + q.key) && !hasWords(q.answer) ? { ...q, state: 'sent', sent_reply_id: sent.id } : q;
   }) };
 }
+
+/** Whether a question's note is open in the thread, empty or not (`<message id>/<key>`), read once, at the press. */
+export const noteOpenIn = (body: HTMLElement | null) => (at: string): boolean => {
+  const [id, key] = [at.slice(0, at.indexOf('/')), at.slice(at.indexOf('/') + 1)];
+  return !!body?.querySelector(`[data-message-article="${CSS.escape(id)}"] [data-question-key="${CSS.escape(key)}"] [data-question-note-label]`);
+};

@@ -10,12 +10,21 @@ export interface SendDrawn {
   words: string;
   message: InboxMessageWire;
   answers: SentAnswerGroup[];
+  /** Answers the person was writing words in at the press, as `<message id>/<key>`: their cards stay open. */
+  writing: ReadonlySet<string>;
   held?: OutboxView;
+  /** The window's held writes have listed it: from then on they alone say where it is, and gone from them means delivered. */
+  listed?: boolean;
   /** The reply's own id, once the Inbox answered the Send. */
   writtenId?: string;
+  /** The Send is over: it went, and only the read that brings it is awaited. */
+  went?: boolean;
 }
 
 const NONE: SendDrawn[] = [];
+
+/** How long a reply that went may wait for the read that brings it, before its bubble is left to the next read. */
+const READ_MS = 5000;
 
 /**
  * A separate overlay on the thread read. A stream record can beat the POST or the
@@ -40,28 +49,34 @@ export function useSendsDrawn(threadId: string, messages: readonly InboxMessageW
   };
   const pending = useMemo(() => drawn.filter(d =>
     !messages.some(m => m.author.kind === 'person' && (m.idempotency_key === d.key || m.id === d.writtenId))
-    && !outbox.some(entry => entry.key === d.key && entry.notice)), [drawn, messages, outbox]);
+    && !outbox.some(entry => entry.key === d.key && (entry.notice || entry.state === 'cancelled'))), [drawn, messages, outbox]);
+  const put = (next: SendDrawn[]) => {
+    client.setQueryData(key, next);
+    // Never kept empty: this data has no expiry (data/client.ts), and a window can visit a thousand threads.
+    if (!next.length) client.removeQueries({ queryKey: key, exact: true });
+  };
   useLayoutEffect(() => {
-    if (pending.length !== drawn.length && read() === drawn) client.setQueryData(key, pending);
-  }, [client, key, drawn, pending]);
+    if (read() !== drawn) return;
+    const seen = (d: SendDrawn) => !d.listed && outbox.some(entry => entry.key === d.key);
+    if (pending.length !== drawn.length || pending.some(seen)) put(pending.map(d => seen(d) ? { ...d, listed: true } : d));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `put` and `read` only name the client and the key
+  }, [client, key, drawn, pending, outbox]);
 
   function drawSend(draw: SendDrawn) {
-    const update = (change: (all: SendDrawn[]) => SendDrawn[]) =>
-      client.setQueryData<SendDrawn[]>(key, (all = NONE) => change(all));
+    const update = (change: (all: SendDrawn[]) => SendDrawn[]) => {
+      if (read() !== NONE || change(NONE).length) put(change(read()));
+    };
     if (draw.words || draw.answers.length || draw.message.attachments?.length) update(all => [...all, draw]);
     return {
       held: (held: OutboxView) => update(all => all.map(d => d.message.id === draw.message.id ? { ...d, held } : d)),
       written: (id: string) => update(all => all.map(d => d.message.id === draw.message.id ? { ...d, writtenId: id } : d)),
-      // It went and the thread was read again. A read that failed, or came without the reply, must not leave it
-      // "Sending…": dropped once a read that did bring it is surely drawn, so there is no frame without the message.
-      // A hidden window draws no frames: the timer ends the wait there.
-      read: async () => {
+      // It went and the thread was read again. The reply takes the bubble's place when it is drawn (`pending`), which
+      // can be some frames after the read answered: dropping it on a frame count left frames with no message. Only a
+      // read that failed, or came without the reply, reaches this timer.
+      read: () => {
         if (!read().some(d => d.message.id === draw.message.id)) return;
-        await new Promise<void>(done => {
-          requestAnimationFrame(() => requestAnimationFrame(() => done()));
-          setTimeout(done, 100);
-        });
-        update(all => all.filter(d => d.message.id !== draw.message.id));
+        update(all => all.map(d => d.message.id === draw.message.id ? { ...d, went: true } : d));
+        setTimeout(() => update(all => all.filter(d => d.message.id !== draw.message.id)), READ_MS);
       },
       stopped: () => update(all => all.filter(d => d.message.id !== draw.message.id)),
       // A retry can carry the earlier request's key.

@@ -699,6 +699,7 @@ export function FullScreenComposer({
               skillFilter={reply.skillFilter}
               mentionThread={threadId}
               value={replyWords}
+              wordsAway={reply.sending}
               onChange={(text) => {
                 // Writing here keeps the card on Reply for the thread (a draft emptied never flips it back).
                 state.setMode('reply');

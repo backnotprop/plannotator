@@ -7,6 +7,7 @@
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { resetLoneInboxQueryClientForTests } from './data/client';
 import { TYPED_ANSWER_SAVE_MS } from './typedAnswers';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -154,6 +155,7 @@ afterEach(() => {
   root = null;
   host = null;
   globalThis.fetch = savedFetch;
+  resetLoneInboxQueryClientForTests();
   resetMachineRoutes();
 });
 
@@ -342,4 +344,41 @@ test.skipIf(!hasDom)('a Send held for a sleeping machine shows once: the held re
   expect(mine).toHaveLength(1);
   expect(mine[0]!.textContent).toContain('Will send when MacBook is back');
   await act(async () => release());
+});
+
+/** A reply written and sent, its answer held back, as the Inbox holds it for MacBook: its key is `replyKey`. */
+async function replyHeld(words: string) {
+  const el = await render();
+  const reply = [...el.querySelectorAll('section.ib-pane .ib-pfoot button')].find((b) => b.textContent?.trim() === 'Reply') as HTMLButtonElement;
+  await act(async () => reply.click());
+  await settle();
+  const text = el.querySelector('textarea:not([data-question-other])') as HTMLTextAreaElement;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(text, words);
+    text.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await settle();
+  await act(async () => ([...el.querySelectorAll('section.ib-pane button')].find((b) => b.textContent?.trim() === 'Send') as HTMLButtonElement).click());
+  await until(() => replies === 1, 'the reply');
+  return el;
+}
+
+test.skipIf(!hasDom)('a held reply in "Only the questions" says what it waits for; gone from the held writes, it no longer says so', async () => {
+  changed = () => new Promise<void>(() => {});
+  const words = 'Ship the ledger fix.';
+  const el = await replyHeld(words);
+  const entry = { ...held(replyKey), route: `messages/${M1}/reply`, words, thread: M1 };
+  act(() => draw([entry]));
+  await settle();
+  const times = (what: string) => el.querySelector('section.ib-pane')!.textContent!.split(what).length - 1;
+  await act(async () => el.querySelector<HTMLButtonElement>('[data-questions-only-switch]')!.click());
+  await settle();
+  expect([times('Will send when MacBook is back'), times('Sending…')]).toEqual([1, 0]);
+  await act(async () => el.querySelector<HTMLButtonElement>('[data-questions-only-switch]')!.click());
+  await settle();
+  expect([times(words), times('Will send when MacBook is back')]).toEqual([1, 1]);
+  // Delivered, and the held writes read again before the thread is: the words stay, the old line does not.
+  act(() => draw([]));
+  await settle();
+  expect([times(words), times('Will send when MacBook is back')]).toEqual([1, 0]);
 });

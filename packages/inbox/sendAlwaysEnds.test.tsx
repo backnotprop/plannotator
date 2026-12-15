@@ -1107,3 +1107,20 @@ test.skipIf(!hasDom)("the Draft line's Discard is disabled while a Send is out, 
   await until(() => discardable(el) !== null, LIMIT * 6);
   expect(discardable(el)).toBe(true);
 });
+
+test.skipIf(!hasDom)('leaving the thread while its Send is out and pressing Send again on return posts nothing more; once it went, one reply is stored', async () => {
+  const release = holdReplies();
+  let el = await open();
+  await pressSend(el);
+  await settle(2);
+  leave();
+  el = await open();
+  await pressSend(el);
+  await settle(2);
+  expect(state(el).line).toBe('Your reply is still sending. Send again in a moment.');
+  release();
+  await until(() => stored.size > 0, LIMIT * 6);
+  await settle(4);
+  expect(replyPosts.length).toBe(1);
+  expect(stored.size).toBe(1);
+});
