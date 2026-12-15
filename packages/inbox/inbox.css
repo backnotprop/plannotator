@@ -5442,6 +5442,8 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
 .ib-cp-folders .ib-cp-list:has(.ib-cp-tick) { grid-template-columns: auto minmax(0, max-content) minmax(min(12ch, 30%), 1fr) max-content; }
 .ib-cp-check[data-sits] { width: auto; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
 .ib-cp-folders .ib-cp-list > .ib-cp-cap-line { grid-column: 1 / -1; margin: 4px 2px; }
+/* The line is inset 2px; a computer's name under it starts where the first one's does. */
+.ib-cp-folders .ib-cp-list > .ib-cp-cap.ib-cp-cap-line { padding-left: 6px; }
 .ib-cp-scratch .ib-cp-trust { color: var(--muted-foreground); }
 /* Under an untrusted scratch row: what the first start asks (the root is the folder to trust). */
 .ib-cp-scratch-hint { grid-column: 2 / -1; padding: 0 8px 6px 0; margin-top: -4px; font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.4; color: var(--muted-foreground); }

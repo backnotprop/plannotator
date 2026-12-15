@@ -489,11 +489,11 @@ import { shipBinds, shipLaunchFailed, shipSessionEnded, shipShipper, type InboxS
 import { inboxNoticeOf, shipActive, shipsMergedShown, type InboxShip } from "@plannotator/core/inbox-pull-handoff";
 import { createInboxShipRoutes } from "./inbox-ship-routes";
 import { coordinatorPanel, coordinatorSettings, createInboxCoordinators } from "./inbox-coordinators";
+import { coordinatorLinked, coordinatorOpens, linkedProjectName } from "@plannotator/shared/inbox/coordinator-fields";
 import { createCoordinatorItems } from "./inbox-coordinator-items";
-import { coordinatorOpens } from "@plannotator/shared/inbox/coordinator-fields";
 import { coordinatorFolders } from "./inbox-coordinator-folders";
 import { coordinatorSetupLines } from "@plannotator/shared/inbox/coordinator-setup-words";
-import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
+import type { CoordinatorComputersWire, InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { questionsOf, stateOf, waiting } from "@plannotator/shared/inbox/coordinator-view";
 import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
 import { createCoordinatorBrought } from "./inbox-coordinator-brought";
@@ -503,7 +503,7 @@ import { coordinatorThreadReader, createCoordinatorAgentRoute } from "./inbox-co
 import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
 import { coordinatorNoteName, createCoordinatorRun, type CoordinatorRunDeps } from "./inbox-coordinator-run";
 import { inboxHostName } from "@plannotator/core/inbox-types";
-import { createLinkedAnswers, createLinkedCoordinatorDoor, createLinkedReadings, startedByLinked } from "./inbox-coordinator-linked";
+import { createLinkedAnswers, createLinkedComputers, createLinkedCoordinatorDoor, createLinkedReadings, startedByLinked } from "./inbox-coordinator-linked";
 import { createInboxThreadAgents } from "./inbox-thread-agent";
 import { agentFailed, agentStopped } from "./inbox-coordinator-stop";
 import { coordinatorThreadFinished, type CoordinatorThreadWork } from "./inbox-coordinator-close";
@@ -7124,6 +7124,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Every agent its page offers ("Starts new threads with"), and any the Inbox can wake.
     knownAgent: (host) => coordinatorStartAgents(() => true).includes(host) || (INBOX_WAKING_HOSTS as readonly string[]).includes(host),
     projectExists: (id) => store.project(id) !== null,
+    isLinked: (machine) => machine !== machines.selfId && machines.nameOf(machine) !== null,
+    computers: async (machine) => {
+      const said = machine && machine !== machines.selfId ? ((await machines.askCoordinatorLinked(machine, { op: "computers" })).computers as CoordinatorComputersWire["computers"]) : await linkedComputers();
+      return (Array.isArray(said) ? said : []).map((one) => (one.machine === machines.selfId ? { ...one, self: true } : one));
+    },
     // The thread's newest launch is stopped, a session the person started there too: a stopped agent never reads working.
     stopped: (threadId) => linkedThreads.get(threadId)?.stopped ?? agentStopped(launch.threadRun(threadId)),
     failed: (threadId) => linkedThreads.get(threadId)?.failed ?? agentFailed(launch.threadRun(threadId)),
@@ -7184,7 +7189,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const coordinatorSetup = (c: InboxCoordinator): string => {
     const looks = coordinatorSettings(c).looks_after;
     const names = (ids: readonly string[]) => ids.flatMap((id) => store.project(id)?.name ?? []);
-    return coordinatorSetupLines({ projects: looks === "all" ? null : names(looks), opens: names(coordinatorSettings(c).opens), given: coordinatorGiven(c.thread_id), instructions: c.instructions?.text });
+    const linked = coordinatorLinked(coordinatorSettings(c)).filter((one) => machines.nameOf(one.machine) !== null).map(linkedProjectName);
+    return coordinatorSetupLines({ linked, projects: looks === "all" ? null : names(looks), opens: names(coordinatorSettings(c).opens), given: coordinatorGiven(c.thread_id), instructions: c.instructions?.text });
   };
   // Whose agent a thread is, for its coordinator: never whoever wrote last there.
   const threadAgents = createInboxThreadAgents({
@@ -7207,6 +7213,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     stopped: (threadId: string) => agentStopped(launch.threadRun(threadId)),
     failed: (threadId: string) => agentFailed(launch.threadRun(threadId)),
   };
+  /** What "Looks after" lists on this Inbox's coordinators. */
+  const linkedComputers = createLinkedComputers({
+    self: () => ({ machine: machines.selfId, name: machines.machinesView().find((m) => m.id === machines.selfId)?.name ?? "This computer", home: homedir(), projects: store.listProjects().map(({ id, name, root }) => ({ id, name, root })) }),
+    machines: () => machines.machinesView().filter((m) => m.id !== machines.selfId).map((m) => ({ id: m.id, name: m.name })),
+    ask: (machine, body) => machines.askCoordinatorLinked(machine, body),
+  });
   // The threads its coordinators started on linked computers, as those last said them (inbox-coordinator-linked.ts).
   const linkedThreads = createLinkedReadings({
     coordinators,
@@ -7414,6 +7426,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     machineName: (machine) => machines.nameOf(machine),
     root: (threadId) => store.message(threadId),
     projects: () => store.listProjects(),
+    home: () => homedir(),
+    computers: () => linkedComputers(),
     holderHere: (threadId) => {
       const holder = coordinatorHolding(coordinators.list(), threadId);
       return holder && `The coordinator "${holder.name ?? store.message(holder.thread_id)?.thread_name ?? "Coordinator"}"`;

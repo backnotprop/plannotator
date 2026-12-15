@@ -29,10 +29,10 @@
  * A write is the window's press (`isWindowRequest`, or through the door a machine's write with its window's mark): an
  * agent's call is refused `403 window_only`.
  */
-import type { InboxCoordinator, InboxCoordinatorAskDetails, InboxCoordinatorAskDetailsWire, InboxCoordinatorsWire, InboxCoordinatorSwitching } from "@plannotator/shared/inbox/coordinator-types";
+import type { CoordinatorComputersWire, InboxCoordinator, InboxCoordinatorAskDetails, InboxCoordinatorAskDetailsWire, InboxCoordinatorsWire, InboxCoordinatorSwitching } from "@plannotator/shared/inbox/coordinator-types";
 import type { CoordinatorNotRunning } from "@plannotator/shared/inbox/coordinator-wake";
 import { chatRefusal, isLiveEntry, makeRefusal, type CoordinatorChatRoot } from "@plannotator/shared/inbox/coordinator";
-import { COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, coordinatorOpens, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
+import { COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, coordinatorLinked, coordinatorOpens, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
 import { ASK_DETAILS_READ_CHARS, ASK_DETAILS_READ_KEYS, askDetailsKeysOf } from "@plannotator/shared/inbox/coordinator-asks";
 import { clearedText } from "@plannotator/shared/inbox/coordinator-cleared";
 import { isCoordinatorTot } from "@plannotator/shared/inbox/coordinator-tot";
@@ -42,6 +42,8 @@ import { coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordin
 import { mergeCoordinators } from "./inbox-coordinators-far";
 
 export const INBOX_COORDINATORS_ROUTE = "/api/inbox/coordinators";
+/** `GET …?machine=<id>`: the computers and projects "Looks after" lists; `machine`, for a coordinator that lives there. */
+export const INBOX_COORDINATORS_PROJECTS_ROUTE = "/api/inbox/coordinators/projects";
 
 const NAME_MAX = 80;
 
@@ -59,6 +61,10 @@ export interface InboxCoordinatorRoutesOptions {
   knownAgent: (host: string) => boolean;
   /** Whether a `looks_after` project id is one of this Inbox's projects. */
   projectExists: (id: string) => boolean;
+  /** Whether this id is a computer linked to this one now. */
+  isLinked?: (machine: string) => boolean;
+  /** The computers "Looks after" lists, for a coordinator here, or for one on that linked computer. Absent: no such read. */
+  computers?: (machine: string | null) => Promise<CoordinatorComputersWire["computers"]>;
   /** Whether a thread's agent is stopped now (the launch engine's run line). Absent: none read as stopped. */
   stopped?: (threadId: string) => boolean;
   /** Whether a thread's agent failed now (the same run line). Absent: none read as failed. */
@@ -148,11 +154,12 @@ function nameOf(value: unknown): string | null {
 /** What a coordinator is told of its projects: a Save that leaves it the same tells nothing. */
 const scopeKey = (c: InboxCoordinator): string => {
   const settings = coordinatorSettings(c);
-  return JSON.stringify([settings.looks_after, coordinatorOpens(settings)]);
+  return JSON.stringify([settings.looks_after, coordinatorOpens(settings), coordinatorLinked(settings).map((one) => [one.machine, one.project])]);
 };
 
 export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOptions) {
   const { json } = options;
+  const isLinked = (machine: string) => options.isLinked?.(machine) === true;
   // The same answer, body and headers, as a route the Inbox does not have.
   const notFound = () => json({ error: "Not found", code: "not_found" }, 404);
   const windowOnly = () => json({ error: "This is the Inbox window's.", code: "window_only" }, 403);
@@ -169,7 +176,7 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
     const switching = c.ended_at ? null : (options.switching?.of(c) ?? null);
     const seen = options.brought?.(view(c)) ?? view(c);
     // Projects deleted since are no longer ticked: the window has no row for one.
-    const settings = seen.settings ? { settings: { ...seen.settings, ...(Array.isArray(seen.settings.looks_after) ? { looks_after: seen.settings.looks_after.filter(options.projectExists) } : {}), ...(seen.settings.opens ? { opens: seen.settings.opens.filter(options.projectExists) } : {}) } } : {};
+    const settings = seen.settings ? { settings: { ...seen.settings, ...(Array.isArray(seen.settings.looks_after) ? { looks_after: seen.settings.looks_after.filter(options.projectExists) } : {}), ...(seen.settings.opens ? { opens: seen.settings.opens.filter(options.projectExists) } : {}), ...(seen.settings.linked ? { linked: seen.settings.linked.filter((one) => isLinked(one.machine)) } : {}) } } : {};
     return { ...seen, ...settings, ...(stopped.length > 0 ? { stopped_threads: stopped } : {}), ...(failed.length > 0 ? { failed_threads: failed } : {}), ...(notRunning ? { not_running: notRunning } : {}), ...(agent ? { chat_agent: { session: agent.session, host: agent.host } } : {}), ...(earlier.length > 0 ? { chat_sessions: earlier } : {}), ...(options.root(c.thread_id)?.project_id ? { sits_in: options.root(c.thread_id)!.project_id! } : {}), ...(switching ? { switching } : {}) };
   };
 
@@ -187,6 +194,13 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
   };
 
   const answer = async (req: Request, path: string): Promise<Response | null> => {
+    if (path === INBOX_COORDINATORS_PROJECTS_ROUTE) {
+      // This window's read only: a linked computer's comes through its Inbox (`op: "computers"`).
+      if (!options.on() || !options.computers || options.fromDeviceDoor(req)) return notFound();
+      if (req.method !== "GET") return json({ error: "Use GET." }, 405);
+      if (req.headers.get("sec-fetch-site") !== "same-origin") return windowOnly();
+      return json({ computers: await options.computers(new URL(req.url).searchParams.get("machine")) } satisfies CoordinatorComputersWire);
+    }
     const one = ONE_RE.exec(path);
     const asks = ASKS_RE.exec(path);
     if (path !== INBOX_COORDINATORS_ROUTE && !one && !asks) return null;
@@ -252,6 +266,8 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
           const there = (ids: string[]) => ids.filter((one) => options.projectExists(one) || !ticked.includes(one));
           if (Array.isArray(patch.looks_after)) patch.looks_after = there(patch.looks_after);
           if (patch.opens) patch.opens = there(patch.opens);
+          // A computer unlinked since goes the same way.
+          if (patch.linked) patch.linked = patch.linked.filter((one) => isLinked(one.machine));
           if (Array.isArray(patch.looks_after) && patch.looks_after.length === 0) throw new InboxError("validation_error", "looks_after: none of those projects is in this Inbox any more.", { field: "looks_after" });
           if (Array.isArray(patch.looks_after) && !patch.looks_after.every(options.projectExists)) throw new InboxError("validation_error", "looks_after: this Inbox's project ids, or \"all\".", { field: "looks_after" });
           if (patch.opens && !patch.opens.every(options.projectExists)) throw new InboxError("validation_error", "opens: this Inbox's project ids.", { field: "opens" });
@@ -306,6 +322,9 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
     // New coordinator's picker: the projects ticked there only, or every project with the ticked ones' files open.
     const scope = body.looks_after;
     if (scope !== undefined && scope !== "all" && scope !== "ticked") throw new InboxError("validation_error", 'looks_after: "all" or "ticked".', { field: "looks_after" });
+    const linkedPatch = body.linked === undefined ? {} : settingsPatchOf({ linked: body.linked });
+    if (isFieldRefusal(linkedPatch)) throw new InboxError("validation_error", linkedPatch.message, { field: linkedPatch.field });
+    const linked = linkedPatch.linked?.filter((one) => isLinked(one.machine));
     // An agent in it: its owner, or the agent the Inbox is starting there (New coordinator's Send: no session yet).
     const root = options.root(threadId);
     const refusal = chatRefusal(root, !!root?.launch || !!options.owner?.(threadId));
@@ -319,7 +338,7 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
     }
     const ticked = scope ? ((await options.ticked?.(threadId)) ?? []).slice(0, COORDINATOR_CAPS.looks_after) : [];
     let made = options.coordinators.make({ thread_id: threadId, name });
-    if (ticked.length > 0) made = options.coordinators.setSettings(made.id, scope === "ticked" ? { looks_after: ticked } : { opens: ticked });
+    if (ticked.length > 0) made = options.coordinators.setSettings(made.id, { ...(scope === "ticked" ? { looks_after: ticked } : { opens: ticked }), ...(linked?.length ? { linked } : {}) });
     // The record is saved: a note that cannot be written must not turn the make into a failure the window would retry.
     try {
       options.onMade?.(made);

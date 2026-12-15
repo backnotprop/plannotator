@@ -27,7 +27,7 @@ import { isInboxCloudHost, isInboxCloudSession } from "@plannotator/core/inbox-c
 import { INBOX_HOST_NAMES, inboxRunsInWords, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, type InboxComposeProject, type InboxLaunchRecord, type InboxMessage, type InboxStartInPlace } from "@plannotator/core/inbox-types";
 import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { addRefusal, isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
-import { cleanLine, cleanLines, coordinatorStartAgents, coordinatorStartsWithNow } from "@plannotator/shared/inbox/coordinator-fields";
+import { cleanLine, cleanLines, coordinatorLinked, coordinatorStartAgents, coordinatorStartsWithNow, linkedProjectName } from "@plannotator/shared/inbox/coordinator-fields";
 import { ghostQuoted } from "@plannotator/shared/inbox/ghost-thread";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
@@ -195,7 +195,13 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     if (looks === "all") return null;
     const projects = deps.projects();
     if (projects.some((p) => looks.includes(p.id) && inside(p))) return null;
-    return looks.map((id) => projects.find((p) => p.id === id)?.name ?? id).join(", ");
+    return looksNames(c);
+  };
+  /** Every project it looks after, by name: this computer's, then the linked ones'. */
+  const looksNames = (c: InboxCoordinator): string => {
+    const settings = coordinatorSettings(c);
+    const here = settings.looks_after === "all" ? [] : settings.looks_after.map((id) => deps.projects().find((p) => p.id === id)?.name ?? id);
+    return [...here, ...coordinatorLinked(settings).map(linkedProjectName)].join(", ");
   };
   const looksAfterError = (names: string, what: string) => new InboxError("not_looked_after", `The person asked you to look after ${names} only; ${what} is not in it.`);
   /**
@@ -261,7 +267,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     const outside = (s: { session: string; host: string }, project: { id: string | null; name: string }): InboxError | null => {
       if (pairedCloud(s)) return null;
       if (looks === "all" || (project.id !== null && looks.includes(project.id))) return null;
-      return looksAfterError(looks.map((id) => deps.projects().find((p) => p.id === id)?.name ?? id).join(", "), project.name);
+      return looksAfterError(looksNames(c), project.name);
     };
     return { all, whose, outside };
   };
@@ -357,13 +363,13 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
   /** A start on a linked computer: its own Inbox checks and starts it there; this one holds the thread. */
   const startLinked = async (ask: CoordinatorRunAsk, c: InboxCoordinator, session: string, agent: string) => {
     const machine = machineNamed(ask.computer!);
-    const looks = coordinatorSettings(c).looks_after;
-    // "Looks after" lists this computer's projects, so a list of them takes in none of another's.
-    if (looks !== "all") throw looksAfterError(outsideLooksAfter(c, () => false) ?? "", machine.name);
+    // With a list of projects, only that computer's ticked ones: it checks the start against them itself (`only`).
+    const only = coordinatorSettings(c).looks_after === "all" ? undefined : coordinatorLinked(coordinatorSettings(c)).filter((one) => one.machine === machine.id).map((one) => one.project);
+    if (only?.length === 0) throw looksAfterError(looksNames(c), machine.name);
     const t = deps.now();
     const from = deps.newestChatMessage(c.thread_id, session);
     const { verb, name, body, project, folder, model, effort } = ask;
-    const asked = deps.linked!.ask(machine.id, { op: "run", coordinator: who(c), verb, agent, name, body, project, folder, model, effort, in: ask.in, idempotency_key: `coordinator-${c.id}-${t}-${++sends}` });
+    const asked = deps.linked!.ask(machine.id, { op: "run", coordinator: who(c), verb, agent, name, body, project, folder, model, effort, in: ask.in, only, idempotency_key: `coordinator-${c.id}-${t}-${++sends}` });
     const answer = await asked.catch((error) => {
       // No answer: it may have started, and is then taken on as that computer says so.
       if (error instanceof InboxError && error.code === "machine_offline") deps.linked!.look(c.id, machine.id);
@@ -398,13 +404,15 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     return { text: `On ${name}: ${text}`, json: { ...json, computer: name } };
   };
 
-  /** The linked computers' projects, for a coordinator that looks after every project. */
-  const linkedProjects = async (): Promise<{ lines: string[]; computers: Record<string, unknown>[] }> => {
+  /** The linked computers' projects it looks after: all of them, or the ticked ones. */
+  const linkedProjects = async (c: InboxCoordinator): Promise<{ lines: string[]; computers: Record<string, unknown>[] }> => {
+    const all = coordinatorSettings(c).looks_after === "all";
+    const ticked = coordinatorLinked(coordinatorSettings(c));
     const said = await Promise.all(
-      (deps.linked?.machines() ?? []).map(async (m) => {
+      (deps.linked?.machines() ?? []).filter((m) => all || ticked.some((one) => one.machine === m.id)).map(async (m) => {
         try {
           const { projects: list, agents: kinds } = await deps.linked!.ask(m.id, { op: "projects" });
-          const there = (Array.isArray(list) ? list : []).filter((p): p is { id: string; name: string; folder: string } => !!p && [p.id, p.name, p.folder].every((v) => typeof v === "string"));
+          const there = (Array.isArray(list) ? list : []).filter((p): p is { id: string; name: string; folder: string } => !!p && [p.id, p.name, p.folder].every((v) => typeof v === "string")).filter((p) => all || ticked.some((one) => one.machine === m.id && one.project === p.id));
           const agents = (Array.isArray(kinds) ? kinds : []).filter((k): k is string => typeof k === "string");
           const head = agents.length ? `On ${m.name} (start there with --computer ${ghostQuoted(m.name)}; it takes ${agents.join(", ")}):` : `On ${m.name} (starting agents is off there):`;
           return { lines: [head, ...there.map((p) => `${p.name} · ${p.id} · ${p.folder}`)], computer: { name: m.name, id: m.id, agents, projects: there } };
@@ -606,8 +614,8 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     if (ask.verb === "send") return send(ask, c, session);
     if (ask.verb === "projects") {
       const here = projects(c);
-      if (!deps.linked || here.json.looks_after !== "all") return here;
-      const { lines, computers } = await linkedProjects();
+      if (!deps.linked) return here;
+      const { lines, computers } = await linkedProjects(c);
       return lines.length ? { text: [here.text, ...lines].join("\n"), json: { ...here.json, computers } } : here;
     }
     if (ask.verb === "instructions") return instructions(c);
