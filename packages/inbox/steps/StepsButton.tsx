@@ -27,6 +27,12 @@ import { StepsLists, type StepsFolds } from './StepsList';
 import { ListCheckGlyph } from '../threadPane/ListCheckGlyph';
 
 export interface StepsButtonProps {
+  work?: {
+    content: React.ReactNode;
+    description: string;
+    history: React.ReactNode;
+    under?: { list: string; index: number };
+  };
   /** The lists with steps, newest first (model.ts `shownStepLists`). Empty: no button. */
   lists: readonly InboxStepsWire[];
   phone: boolean;
@@ -80,7 +86,7 @@ function watchShimmer(name: HTMLSpanElement | null) {
   };
 }
 
-export function StepsButton({ lists, phone, onWaiting, boardCard = null, answeredSince, onPane = null, messages }: StepsButtonProps) {
+export function StepsButton({ work, lists, phone, onWaiting, boardCard = null, answeredSince, onPane = null, messages }: StepsButtonProps) {
   const [open, setOpen] = useState(false);
   // An ended list the person opened stays open when the popover closes and opens again, while the thread is open.
   const [folds, setFolds] = useState<StepsFolds>({});
@@ -98,7 +104,7 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
   const fitRef = useRef<() => void>(() => {});
   fitRef.current = () => {
     const buttons = trigger.current?.closest<HTMLElement>('[data-foot-buttons]');
-    if (!buttons || buttons.querySelector('[data-open-questions]')) return;
+    if (work || !buttons || buttons.querySelector('[data-open-questions]')) return;
     const key = `${buttons.getBoundingClientRect().width}|${laidOutChildren(buttons).map((el) => el.textContent ?? '').join('|')}`;
     if (key === fittedFor.current) return;
     fittedFor.current = key;
@@ -121,7 +127,7 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
   }, [!!first]);
   // Read at each render; the minute tick below draws it again while its words follow the clock.
   const line = first ? stepsEdgeLine(first, { answeredSince, lastHeard: lastHeardOf(messages, first.agent.session) }) : null;
-  const ticks = !!line?.ticks;
+  const ticks = !work && !!line?.ticks;
   // The time on the step or "quiet 2 hours" moves with the clock alone, and the minute steps read draws nothing when
   // the lists come back the same: so a tick here, and only here (not the thread). None while the tab is hidden; drawn
   // at once when it is shown again; none at all when the line has no time.
@@ -154,15 +160,18 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
         setOpen(next);
       }}
     >
-      <span className="ib-st-edge" data-steps-line="">
+      <span className={work ? "ib-work-edge" : "ib-st-edge"} data-steps-line="">
         <Popover.Trigger
           ref={trigger}
-          className={`ib-btn ib-st-line ${presenceClass(first.presence)}`}
+          className={work ? "ib-work-button" : `ib-btn ib-st-line ${presenceClass(first.presence)}`}
           data-steps-button=""
           data-steps-state={line.mark}
           data-phone={phone ? '' : undefined}
           aria-label={name}
+          aria-description={work?.description}
+          data-run-steps-reel={work ? '' : undefined}
         >
+          {work ? work.content : <>
           {/* Keyed by the step: a new step draws new words, which rise once (`data-moved`); the first one never moves. */}
           <span className="ib-st-words" key={line.key} data-moved={moved ? '' : undefined} aria-hidden="true">
             <EdgeMarkGlyph mark={line.mark} />
@@ -199,6 +208,7 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
               <Icon name="chevU" size={13} />
             </span>
           )}
+          </>}
         </Popover.Trigger>
         {/* Says the step when it changes, never the time (the minute tick redraws it in silence). */}
         <span className="ib-sr" role="status" aria-live="polite" data-steps-said="">
@@ -211,7 +221,9 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
           <Popover.Popup className="ib-stp" aria-label={lists.length > 1 ? 'Checklist' : stepsName(agentName(first.agent), first)} data-steps-panel="" finalFocus={() => (jumped.current ? false : (trigger.current ?? true))}>
             {phone && <div className="ib-st-grab" aria-hidden="true" />}
             <div className="ib-stp-scroll">
+              {work && !work.under && work.history}
               <StepsLists
+                work={work}
                 lists={lists}
                 onWaiting={waitingFor}
                 folds={folds}

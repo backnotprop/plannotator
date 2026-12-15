@@ -1378,6 +1378,24 @@
       "relay": true
     },
     {
+      "name": "POST messages/:id/action",
+      "method": "POST",
+      "path": "messages/{message}/action",
+      "params": [
+        "message"
+      ],
+      "call": "postMessagePageAction",
+      "window": "/api/inbox/messages/{message}/action",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "hold",
+      "write": "append",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST messages/:id/questions/:id/dont-ask",
       "method": "POST",
       "path": "messages/{message}/questions/{question}/dont-ask",

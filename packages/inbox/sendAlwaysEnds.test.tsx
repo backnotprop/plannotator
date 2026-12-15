@@ -222,7 +222,12 @@ beforeEach(() => {
       return Response.json({ ok: true, deleted: true });
     }
     // The box opens holding a saved draft; a save is taken as it is.
-    if (path.includes('/draft') && post) draftNow = JSON.parse(String(init!.body)).body;
+    if (path.includes('/draft') && post) {
+      const save = JSON.parse(String(init!.body)) as { body: string; base?: string | null };
+      // As the Inbox does: a save over a draft that is gone (sent or discarded elsewhere) is refused.
+      if (save.base && draftNow === null) return Response.json({ error: 'The draft changed.', code: 'draft_conflict' }, { status: 409 });
+      draftNow = save.body;
+    }
     if (path.includes('/draft')) return Response.json({ serverSession: 's', draft: draft(draftNow) });
     if (path.includes('/attachments')) return Response.json({ serverSession: 's', attachments: [], annotations: [] });
     if (path.includes('/sessions')) return Response.json({ serverSession: 's', home: '/home/me', project: PROJECT, sessions: [] });
@@ -291,19 +296,19 @@ async function settle(turns = 4, ms = 20) {
   }
 }
 
-const pane = (asks: boolean) => (
+const pane = (asks: boolean, chat = false) => (
   <div className="pn-inbox">
-    <ThreadPane thread={threadNow(asks, 1)} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} phone />
+    <ThreadPane coordinatorChat={chat} thread={threadNow(asks, 1)} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} phone />
   </div>
 );
 
 /** The thread open (the box opens holding its draft, when there is one). */
-async function mount(asks = false): Promise<HTMLElement> {
+async function mount(asks = false, chat = false): Promise<HTMLElement> {
   host = document.createElement('div');
   document.body.appendChild(host);
   act(() => {
     root = createRoot(host!);
-    root.render(pane(asks));
+    root.render(pane(asks, chat));
   });
   await settle();
   return host;
@@ -362,6 +367,20 @@ async function until(done: () => boolean, ms: number): Promise<void> {
   const end = Date.now() + ms;
   while (!done() && Date.now() < end) await settle(1, 25);
 }
+
+test.skipIf(!hasDom)('the last coordinator receipt moves aside with a second preview and comes back if that Send fails', async () => {
+  store('previous', 'The first reply.');
+  replyMode = 'hang';
+  const el = await mount(false, true);
+  const previous = el.querySelector('article[data-author="person"]')!;
+  expect(previous.querySelector('.ib-delivered')).not.toBeNull();
+  await pressSend(el);
+  expect(el.querySelector('article[data-sending]')?.textContent).toContain(WORDS);
+  expect(previous.querySelector('.ib-delivered')).toBeNull();
+  await until(() => !el.querySelector('[data-sending-reply]'), LIMIT * 6);
+  expect(el.querySelector('article[data-sending]')).toBeNull();
+  expect(previous.querySelector('.ib-delivered')).not.toBeNull();
+});
 
 test.skipIf(!hasDom)("the reply's POST never answers: Send ends with the line that it may not have gone, the words stay in the box, and Send can be pressed again", async () => {
   replyMode = 'hang';

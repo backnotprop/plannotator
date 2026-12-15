@@ -1,0 +1,86 @@
+/**
+ * The host's half of a page's actions on the frame guard's port (core artifact-action.ts, frame-guard.ts), the same
+ * for both frame hosts (HtmlEmbedBlock's embed frame and HtmlViewer). The guard's own proof (a trusted press in the
+ * frame, while it has the person's focus) is the rule; the host adds two things:
+ * - it answers every action on the port, whether it landed (`plannotator-ack` in the page);
+ * - it tells the guard when the person pressed Tab in the host, so focus their Tab brings in is theirs and a
+ *   keyboard-only person acts there with no extra step (the guard cannot tell that from the page's own focus()).
+ */
+import { ARTIFACT_ACK_MESSAGE, ARTIFACT_FOCUS_MESSAGE, type ArtifactAction, type ArtifactActionResult } from '@plannotator/core/artifact-action';
+
+/** A host's callback for a page's action: what it answers goes back to the page (nothing: it landed). */
+export type ArtifactActionHandler = (action: ArtifactAction, frame: HTMLIFrameElement) => Promise<ArtifactActionResult> | ArtifactActionResult | void;
+
+/** Runs the host's answer to one action and posts it to the page on its port. */
+export function answerArtifactAction(port: MessagePort, id: string, result: Promise<ArtifactActionResult> | ArtifactActionResult | void): void {
+  const post = (answer: ArtifactActionResult) => {
+    try {
+      port.postMessage({ type: ARTIFACT_ACK_MESSAGE, id, ...answer });
+    } catch {
+      // A port closed with its frame: nobody is left to answer.
+    }
+  };
+  Promise.resolve(result).then(
+    (answer) => post((answer as ArtifactActionResult | undefined) ?? { ok: true }),
+    () => post({ ok: false, reason: 'failed' }),
+  );
+}
+
+// The person's Tab in the host counts for the one action frame it moves focus into, and for nothing else: noted at
+// its keydown, it is forgotten when focus lands on a host element (the Tab stayed in the host), when a handler
+// cancelled it, or after TAB_MS (long: the host's blur waits while the page runs its own focus handlers). When it
+// takes focus out of the host window (its blur), the frame that has focus then
+// and still has it a task later (a page that took focus with its own focus() in between gets nothing) hears of it,
+// with the Tab's time; the guard counts focus that came in with that Tab only (frame-guard.ts). A key pressed before
+// the word arrives waits in the frame for it.
+const TAB_MS = 1000;
+const tabPorts = new Map<HTMLIFrameElement, MessagePort>();
+let tab: { at: number; event: KeyboardEvent } | null = null;
+let tabWatched = false;
+function watchTab(): void {
+  if (tabWatched) return;
+  tabWatched = true;
+  document.addEventListener(
+    'keydown',
+    (event) => {
+      if (event.isTrusted && event.key === 'Tab') tab = { at: Date.now(), event };
+    },
+    true,
+  );
+  document.addEventListener(
+    'focusin',
+    (event) => {
+      if (!(event.target instanceof HTMLIFrameElement)) tab = null;
+    },
+    true,
+  );
+  // Not a capture listener: an element's blur does not bubble, so this is the window's own.
+  window.addEventListener('blur', () => {
+    const pressed = tab;
+    tab = null;
+    if (!pressed || pressed.event.defaultPrevented || Date.now() - pressed.at > TAB_MS) return;
+    const frame = document.activeElement;
+    if (!(frame instanceof HTMLIFrameElement) || !tabPorts.has(frame)) return;
+    setTimeout(() => {
+      if (document.activeElement !== frame) return;
+      try {
+        tabPorts.get(frame)?.postMessage({ type: ARTIFACT_FOCUS_MESSAGE, at: pressed.at });
+      } catch {
+        // Closed with its frame.
+      }
+    }, 0);
+  });
+}
+
+/**
+ * Tells the frame's guard, on its port, when the person's Tab (or Shift+Tab) in the host moves focus into this frame:
+ * focus that came in with it is theirs (frame-guard.ts). Neither Chromium nor WebKit fires a focus event on the frame
+ * element then, so the host reads where focus is when its window loses it.
+ */
+export function watchFocusIn(frame: HTMLIFrameElement, port: MessagePort): () => void {
+  watchTab();
+  tabPorts.set(frame, port);
+  return () => {
+    if (tabPorts.get(frame) === port) tabPorts.delete(frame);
+  };
+}
