@@ -7860,16 +7860,31 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .pn-inbox .ib-dm-qcard fieldset.question-block { margin-block: 0; padding-top: 10px; }
 /* Center the reading column. Only a picture or a row of picture choices needs the card's full width. */
 .ib-dm-main > .ib-dm-qcard:has(img[data-image-src], [data-question-tile]) { max-width: none; }
+/* Share the preview's two edges, including the line above the fieldset. A grid
+   of pictures uses the whole row. Short text lines start at the same edge. */
+.ib-dm-main { --ib-dm-cap: max(690px, 100dvh - 260px); }
 @media (min-width: 920px) {
-  .ib-dm-qcard [data-question-heading],
-  .ib-dm-qcard .question-block:has([data-question-part="context"] img) > :is(div, p, textarea):not(:has(img)),
-  .ib-dm-qcard [data-question-part="context"] > :not(:has(img)) { max-width: 880px; margin-inline: auto; }
+  .ib-dm-main:has([data-question-part="context"] img[data-ib-fit=""]):not(:has([data-question-tile])) {
+    --ib-dm-span: max(560px, min(var(--ib-dm-width) * 1.15px, var(--ib-dm-cap) * var(--ib-dm-width) / var(--ib-dm-height)));
+  }
+  .ib-dm-main:has(.ib-dm-qcard img) {
+    --ib-dm-inset: max(20px, (100% - var(--ib-dm-span, 100%)) / 2);
+  }
+  .ib-dm-main:has(.ib-dm-qcard img) > .ib-dm-excerpt {
+    align-self: flex-start; width: auto; max-width: 880px; margin-inline: var(--ib-dm-inset);
+  }
+  .pn-inbox .ib-dm-qcard fieldset.question-block:has(img) { padding-inline: calc(var(--ib-dm-inset) - 1px); }
+  .ib-dm-qcard [data-question-part="prompt"],
+  .ib-dm-qcard [data-question-part="context"] > :not(:has(img)),
+  .ib-dm-qcard [data-question-rows] { max-width: 880px; }
+  /* Other has its own 9px hit inset, while a tile starts at the fieldset edge. */
+  .ib-dm-qcard [data-question-tiles] ~ div:has([data-question-control]) { margin-inline-start: -9px; }
   .pn-inbox .ib-dm-qcard .question-block [data-question-tiles][data-question-tiles-count="2"] { --ib-qpic-max: max(440px, 50dvh); }
 }
 .ib-dm-qcard .ib-body img[data-ib-fit]:not([data-question-picture]) {
   display: block;
   margin-inline: auto;
-  --ib-cap: max(690px, 100dvh - 260px);
+  --ib-cap: var(--ib-dm-cap);
 }
 /* Leave the first choice in view on a tall screen. On short screens scroll for choices.
    Limit enlargement so a small embedded image doesn't become a page of its own. */
@@ -7950,7 +7965,9 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
   .ib-dm-card { flex-direction: column; overflow-y: auto; }
   .ib-dm-main { padding-inline: 4px; overflow: visible; }
   .pn-inbox .ib-dm-qcard fieldset.question-block { padding-inline: 6px; }
+  .ib-dm-main:has(.ib-dm-qcard img) > .ib-dm-excerpt { padding-inline: 7px; }
   .ib-dm-qcard [data-question-rows] { margin-inline: -6px; }
+  .ib-dm-qcard [data-question-rows] > :has(> [data-question-control]) { padding-inline-start: 6px; }
   .ib-dm-qcard .ib-body img[data-ib-fit]:not([data-question-picture]) { --ib-cap: clamp(180px, 40dvh, 520px); }
   .ib-dm-prompt { font-size: var(--ib-fs-22, 22px); }
   .ib-dm-choices.ib-dm-two { flex-direction: column; }

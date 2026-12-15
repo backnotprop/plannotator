@@ -144,6 +144,16 @@ const card = (page: Page) => page.locator('[data-decision-mode] [data-decision-c
 const promptOf = (page: Page) => card(page).locator('[data-decision-question] [data-question-part="prompt"]');
 const option = (page: Page, label: string) => card(page).locator('[data-question-option]', { hasText: label });
 
+/** The picture or row of picture choices sets both edges, even when the prompt is short. */
+async function checkPictureEdges(page: Page, left: number, right: number) {
+  const excerpt = (await card(page).locator('.ib-dm-excerpt').boundingBox())!;
+  const prompt = (await promptOf(page).boundingBox())!;
+  const tag = (await card(page).locator('[data-question-heading] [data-question-tag]').boundingBox())!;
+  expect(Math.abs(excerpt.x - left)).toBeLessThan(2);
+  expect(Math.abs(prompt.x - left)).toBeLessThan(2);
+  expect(Math.abs(tag.x + tag.width - right)).toBeLessThan(2);
+}
+
 /** Whether the element is what a person sees at its middle: above the dialog, not behind it. */
 function onTop(page: Page, selector: string): Promise<boolean> {
   return page.evaluate((sel) => {
@@ -281,6 +291,9 @@ async function walk(page: Page, run: Run, tag: 'desktop' | 'phone'): Promise<voi
   if (tag === 'desktop') {
     const [a, b] = await tiles.evaluateAll(els => els.map(el => el.getBoundingClientRect().top));
     expect(a).toBeCloseTo(b, 0);
+    const left = (await tiles.first().boundingBox())!;
+    const right = (await tiles.last().boundingBox())!;
+    await checkPictureEdges(page, left.x, right.x + right.width);
   }
   await shot(page, tag, '03-picture-choices');
 
@@ -448,6 +461,9 @@ test('a named thread shows a large picture above the first choices and opens fro
   const preview = (await picture.boundingBox())!;
   expect(opening.width).toBeGreaterThan(1500);
   expect(preview.width).toBeGreaterThan(1100);
+  await checkPictureEdges(page, preview.x, preview.x + preview.width);
+  const control = (await first.locator('[data-question-control]').boundingBox())!;
+  expect(Math.abs(control.x - preview.x)).toBeLessThan(2);
   expect(await dialog.boundingBox()).toEqual(opening);
   expect(opening.x + opening.width / 2).toBeCloseTo(page.viewportSize()!.width / 2, 0);
   expect(preview.x + preview.width / 2).toBeCloseTo(opening.x + opening.width / 2, 0);

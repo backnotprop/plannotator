@@ -10,7 +10,7 @@
  *
  * An action item keeps decision mode's own card (Open, Copy, Done and Can't do it), as before.
  */
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { InlineMarkdown, RefUserLinksContext } from '@plannotator/ui/components/InlineMarkdown';
 import type { InboxAttachment, InboxDecision, InboxInlineImage, InboxMessageWire, InboxProjectRepo, InboxQuestion } from '@plannotator/core/inbox-types';
 import { readInboxQuestionKind } from '@plannotator/core/inbox-types';
@@ -117,6 +117,11 @@ export interface DecisionCardProps {
 export function DecisionCard(props: DecisionCardProps) {
   const { decision } = props;
   const q = decision.question;
+  // Only the content column follows the preview. Its recorded size is available before it loads.
+  const preview = decision.pictures.inline.find(image => q.context?.includes(image.ref));
+  const previewSize = preview?.width && preview.height
+    ? { '--ib-dm-width': preview.width, '--ib-dm-height': preview.height } as CSSProperties
+    : undefined;
   const refRepo = useRefRepo(decision.message.repo !== undefined ? decision.message.repo : (decision.thread.project.repo ?? null));
   // A bare `@name` in the prompt and the context links by who asked, as in the thread (mentionLinks.ts).
   const refUserLink = useMentionLink(decision.message.author, refRepo);
@@ -208,7 +213,7 @@ export function DecisionCard(props: DecisionCardProps) {
       {props.banner}
       {/* On a phone the viewer is drawn above the card: first in the page too, so Tab goes as the eye does. */}
       {stacked && lookPane}
-      <div className="ib-dm-main">
+      <div className="ib-dm-main" style={previewSize}>
         {kind !== 'action' ? (
           <>
             {decision.message.excerpt && <p className="ib-dm-excerpt">{decision.message.excerpt}</p>}
