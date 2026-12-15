@@ -31,6 +31,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { inboxLaunchFullPermissions } from "@plannotator/core/inbox-permission";
 import { CLAUDE_CODE_MOD_MIN_VERSION, claudeCodeTooOldForMod, type InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { getDefaultPlannotatorDataDir } from "@plannotator/shared/data-dir";
@@ -122,7 +123,7 @@ export function claudeAuthState(result: AgentRunResult): "signed_in" | "signed_o
 
 /** The short id and name `claude --bg` printed, or null. */
 export function parseBackgrounded(stdout: string): { short: string; name: string } | null {
-  const match = /backgrounded · ([0-9a-f]{8}) · ([^\n]*?)(?: \(idle[^\n]*\))?\s*$/m.exec(stdout);
+  const match = /backgrounded · ([0-9a-f]{8}) · ([^\n]*?)(?: \(idle[^\n]*\))?\s*$/m.exec(stripVTControlCharacters(stdout));
   return match ? { short: match[1]!, name: match[2]!.trim() } : null;
 }
 
