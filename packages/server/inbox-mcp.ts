@@ -937,9 +937,9 @@ export function notLinkedText(waiting: readonly StandInForgotten[] | undefined, 
   if (!waiting?.length) return "";
   const lines = waiting.map((one) => {
     const prompt = one.prompt.replace(/\s+/g, " ").trim();
-    return `- ${one.question}${one.alike ? " (reads like yours)" : ""}: "${prompt.length > 100 ? `${prompt.slice(0, 99)}…` : prompt}"\n  plannotator inbox coordinator pass-up ${one.question} --as ${one.yours}`;
+    return `- ${one.question}${one.alike ? " (reads like yours)" : ""}: "${prompt.length > 100 ? `${prompt.slice(0, 99)}…` : prompt}"\n  ${one.alike ? "If it is the same question, link them" : "To show it to the person as it is"}: plannotator inbox coordinator pass-up ${one.question}${one.alike ? ` --as ${one.yours}` : ""}`;
   });
-  return `\nYour agents still wait for an answer to what is below. If a question you just sent asks one of these, link them now with the command under it: then the person's answer goes straight to that agent, with nothing for you to carry over. Next time put \`For: <its id>\` in the question block.\n${lines.join("\n")}${more > 0 ? `\nand ${more} more: plannotator inbox coordinator inbox --kind question` : ""}`;
+  return `\nYour agents still wait for an answer to what is below. When a question of yours asks one of these, link the two (\`pass-up <its id> --as ${waiting[0]!.yours}\`): the person's answer then goes straight to that agent, with nothing for you to carry over. Next time put \`For: <its id>\` in the question block.\n${lines.join("\n")}${more > 0 ? `\nand ${more} more: plannotator inbox coordinator inbox --kind question` : ""}`;
 }
 
 /**

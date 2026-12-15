@@ -196,12 +196,33 @@ export function createLaunchBoat(options: {
     );
   /** Not known (boat doesn't answer): it may be. */
   const isUp = (place: BoatPlace) => stateOf(place).then((state) => !["gone", "error", "cancelled", "archived", "archiving"].includes(state), () => true);
+  /**
+   * An agent stopped while its machine slept, or was falling asleep, is frozen there and would go on at the wake:
+   * whoever wakes the machine ends it first. A file, so the next Inbox knows it too.
+   */
+  const stopFile = (place: BoatPlace) => join(place.dir, BOAT_STOPPED);
+  const stopping = new Map<string, Promise<void>>();
+  const stopped = (place: BoatPlace): Promise<void> => {
+    let one = stopping.get(place.launchId);
+    if (one || !existsSync(stopFile(place))) return one ?? Promise.resolve();
+    one = endBoatProcesses(calls, place.machine)
+      .then(() => {
+        rmSync(join(place.dir, LEFT_FILE), { force: true });
+        rmSync(stopFile(place), { force: true });
+      })
+      .finally(() => stopping.delete(place.launchId));
+    stopping.set(place.launchId, one);
+    return one;
+  };
   /** Its machine up, so its work can be read; `BoatGone` when boat has it no more. */
   const wake = async (place: BoatPlace): Promise<void> => {
     const state = await stateOf(place);
     if (state === "gone" || state === "error" || state === "cancelled") throw new BoatGone("its machine is gone");
     await fleet.up(place.machine, basename(place.here));
+    await stopped(place);
   };
+  /** boat's calls for an agent's process: what is written to it wakes its machine. */
+  const callsOf = (place: BoatPlace): BoatCalls => ({ ...calls, wake: () => wake(place) });
   /**
    * One round: the work asked for, a dropped line tried again. Nothing is owed once it is here. `rests`: its machine was
    * up for this, or for the turn before it, and may sleep after; another's time is left as it is.
@@ -302,6 +323,8 @@ export function createLaunchBoat(options: {
     });
     const place = placeOf(launch.id)!;
     // An agent this Inbox lost hold of (it was killed) may still run there: one at a time writes the conversation.
+    await stopping.get(launch.id)?.catch(() => {});
+    for (const file of [LEFT_FILE, BOAT_STOPPED]) rmSync(join(place.dir, file), { force: true });
     await endBoatProcesses(calls, machine);
     await boatMachine(machine, calls.key, calls.fetch).run(`mkdir -p '${place.there}'`);
     await meet(place);
@@ -309,7 +332,7 @@ export function createLaunchBoat(options: {
     return {
       inbox,
       spawn: async (argv, env) => {
-        const child = await boatChild(calls, machine, (on) => startBoatProcess(calls, machine, { argv, cwd: place.there, env }, on), place, 0, options.files);
+        const child = await boatChild(calls, machine, (on) => startBoatProcess(callsOf(place), machine, { argv, cwd: place.there, env }, on), place, 0, () => working.has(launch.id), options.files);
         // One that ended with no turn (a start that failed) keeps its machine up for nothing.
         void child.exited.then(() => !working.has(launch.id) && !bringing.has(launch.id) && fleet.idle(machine));
         return child;
@@ -334,7 +357,14 @@ export function createLaunchBoat(options: {
       await bringing.get(launch.id);
       const place = placeOf(launch.id);
       if (!place) return null;
-      return meet(place);
+      try {
+        return await meet(place);
+      } catch (error) {
+        // It fell asleep just now.
+        if (!(error instanceof BoatError) || error.status !== 409) throw error;
+        await wake(place);
+        return meet(place);
+      }
     },
     turn(launchId, works) {
       const place = placeOf(launchId);
@@ -352,6 +382,8 @@ export function createLaunchBoat(options: {
     },
     catchUp(launchId) {
       const place = placeOf(launchId);
+      // Stopped, and that Inbox quit before boat had it: it may still run.
+      if (place && existsSync(stopFile(place))) void isUp(place).then((up) => (up ? stopped(place) : undefined)).catch(() => {});
       if (place && owes(launchId) && !stuck(launchId) && !working.has(launchId) && !late.has(launchId)) behind(place);
     },
     close() {
@@ -369,7 +401,10 @@ export function createLaunchBoat(options: {
       fleet.working(place.machine);
       // Before its output is heard; a tool call that waits there comes again by itself.
       await tools?.ready(place, launch).catch(() => {});
-      return boatChild(calls, place.machine, async (on) => attachBoatProcess(calls, left!.ref, on), place, left!.ref.stdout, options.files);
+      const child = await boatChild(calls, place.machine, async (on) => attachBoatProcess(callsOf(place), left!.ref, on), place, left!.ref.stdout, () => working.has(launch.id), options.files);
+      // This computer may have been off for long enough that boat put it to sleep in the middle of its turn.
+      void child.up?.().catch(() => {});
+      return child;
     },
     machineOf: (launchId) => placeOf(launchId)?.machine ?? null,
     async remove(launchId) {
@@ -428,11 +463,13 @@ class BoatGone extends Error {}
 /** There while a turn of the launch has work that is not here yet. */
 export const BOAT_OWED = "boat-owed";
 const LEFT_FILE = "boat-process.json";
-/** What `LaunchChild.keep` wrote for a launch. */
+/** There from a Stop until its agent is known to have ended. */
+export const BOAT_STOPPED = "boat-stopped";
+/** What `LaunchChild.keep` wrote for a launch; nothing for one that was stopped. */
 export function leftIn(dir: string): { ref: BoatProcessRef; state: unknown } | null {
   try {
     const file = join(dir, LEFT_FILE);
-    return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { ref: BoatProcessRef; state: unknown }) : null;
+    return existsSync(file) && !existsSync(join(dir, BOAT_STOPPED)) ? (JSON.parse(readFileSync(file, "utf8")) as { ref: BoatProcessRef; state: unknown }) : null;
   } catch {
     return null;
   }
@@ -462,11 +499,12 @@ export function lateChild(coming: Promise<LaunchChild>): LaunchChild {
     kill: (signal) => then((child) => child.kill(signal)),
     keep: (lines, state) => then((child) => child.keep?.(lines, state)),
     detach: () => then((child) => child.detach?.()),
+    up: () => coming.then((child) => child.up?.() ?? "up", () => "over" as const),
   };
 }
 
 /** A process on boat with the parts of a local child a launch host uses. */
-async function boatChild(calls: BoatCalls, machine: string, begin: (on: BoatProcessEvents) => Promise<BoatProcess>, folder: BoatPlace, from: number, files?: BoatFiles): Promise<LaunchChild> {
+async function boatChild(calls: BoatCalls, machine: string, begin: (on: BoatProcessEvents) => Promise<BoatProcess>, folder: BoatPlace, from: number, works: () => boolean, files?: BoatFiles): Promise<LaunchChild> {
   const toHere = folderSwap(folder.there, folder.here);
   const toThere = folderSwap(folder.here, folder.there);
   const bytes = new TextEncoder();
@@ -483,6 +521,7 @@ async function boatChild(calls: BoatCalls, machine: string, begin: (on: BoatProc
   const exited = new Promise<number>((resolve) => (ended = resolve));
   const slept = new Promise<void>((resolve) => (sleeps = resolve));
   let asleep = false;
+  let detached = false;
   let before: Promise<unknown> = Promise.resolve();
   /** Where the output's lines end, in bytes, from line `first` on; `heard`: how far it has been heard. */
   let ends = [from];
@@ -503,6 +542,8 @@ async function boatChild(calls: BoatCalls, machine: string, begin: (on: BoatProc
       rest = text.slice(end);
     },
     stderr: err.add,
+    // As after this computer slept: an agent at work goes on with its turn; an idle one is left asleep.
+    back: () => void (works() && process.up().catch(() => {})),
     // The agent's Inbox tools there (inbox-launch-boat-tools.ts): their calls come with its output.
     channel: (line) => boatChannels.heard(calls.fetch, machine, line),
     exit({ code, lost }) {
@@ -530,7 +571,17 @@ async function boatChild(calls: BoatCalls, machine: string, begin: (on: BoatProc
     stderr: err.stream,
     exited,
     slept,
-    kill: () => (asleep ? ended(143) : void process.stop().catch(() => {})),
+    // One its machine sleeps with is over without its own end.
+    kill() {
+      if (asleep) return ended(143);
+      // Before boat is asked: a wake that ends after that finds it (`stopped`).
+      const file = join(folder.dir, BOAT_STOPPED);
+      writeFileSync(file, "");
+      void process.stop().then(
+        () => (asleep ? ended(143) : detached || rmSync(file, { force: true })),
+        () => {},
+      );
+    },
     keep(lines, state) {
       const file = join(folder.dir, LEFT_FILE);
       ends = ends.slice(Math.max(0, lines - first));
@@ -538,6 +589,10 @@ async function boatChild(calls: BoatCalls, machine: string, begin: (on: BoatProc
       if (state === null) return rmSync(file, { force: true });
       writeAgentFileAtomic(file, JSON.stringify({ ref: { ...process.ref, stdout: ends[0] }, state }), 0o600);
     },
-    detach: () => process.detach(),
+    detach() {
+      detached = true;
+      process.detach();
+    },
+    up: () => process.up(),
   };
 }

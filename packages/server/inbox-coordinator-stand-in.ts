@@ -38,6 +38,7 @@ export const STAND_IN_WORDS = {
   noChoice: (label: string, id: string, labels: readonly string[]) => `For: ${label} is not a choice of ${id}. Its choices: ${labels.join(", ")}. Nothing was sent.`,
   noQuestion: (id: string) => `${id} is not a question of yours in your chat.`,
   notBack: "The other computer did not answer, so the answer its agent has still stands there. Try again when it is back.",
+  taken: (as: string, other: string) => `${as} already stands for ${other}. One question stands for one: ask this one in a question of its own, or pass it up as it is.`,
   late: (prompt: string, answer: string) => `> ${prompt.split("\n").join("\n> ")}\n\n${answer}`,
 } as const;
 
@@ -185,6 +186,7 @@ export function createCoordinatorStandIn(deps: StandInDeps) {
     const message = parts ? store.message(parts.message) : null;
     const own = message && message.thread_id === c.thread_id && message.author.kind === "agent" ? store.questionsOf(message.id).find((q) => q.key === parts!.key) : undefined;
     if (!own || own.kind === "action") throw new InboxError("question_not_found", STAND_IN_WORDS.noQuestion(as), { field: "as" });
+    if (own.stand_in && own.stand_in.question !== id && !own.stand_in.settled) throw new InboxError("stand_in_refused", STAND_IN_WORDS.taken(as, own.stand_in.question), { field: "as" });
     if (!waits(own)) throw new InboxError("question_not_open", STAND_IN_WORDS.closed(as, own.state), { field: "as" });
     const made = linkOf(c, own, id, own.stand_in?.question === id ? [as] : []);
     record(c, parts!.message, made, why);

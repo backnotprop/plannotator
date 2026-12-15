@@ -39,6 +39,7 @@ export const COORDINATOR_ANSWER_WORDS = {
   planNotOpen: (message: string, state: string) => `The plan in ${message} is not waiting on the person (${state.replace("_", " ")}).`,
   noPlan: (message: string) => `${message} holds no plan in a thread you coordinate.`,
   standsFor: (as: string, item: string) => `${as} now stands for ${item}: the person's answer to yours goes straight to that agent.`,
+  standsAlone: (id: string) => `The person reads it in your chat without that thread around it. If it does not say by itself which part of the product it is about, what that is like today and what each choice changes, add what is missing: ask it in your own words with \`For: ${id}\` in the block, or take it back and pass it up again with --why.`,
   asText: (labels: readonly string[]) => `${labels.map((label) => `"${label}"`).join(", ")} ${labels.length === 1 ? "is" : "are"} no choice of that agent's question: picked, ${labels.length === 1 ? "it goes" : "they go"} to it as text.`,
   passedUp: (ids: readonly string[]) => `Passed up to the person: ${ids.join(", ")}. They see it in your chat as it is.`,
   alreadyPassedUp: (ids: readonly string[]) => `Already passed up: ${ids.join(", ")}. Nothing changed.`,
@@ -158,7 +159,7 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     }
     const now = deps.coordinators.get(c.id)?.managed.find((m) => m.thread_id === entry.thread_id && isLiveEntry(m))?.passed_up ?? [];
     const mine = [...saved.added, ...saved.already].map((x) => passedUpNow(now.find((p) => p.id === x.id) ?? x, thread));
-    const text = [saved.added.length ? W.passedUp(saved.added.map((x) => x.id)) : null, saved.already.length ? W.alreadyPassedUp(saved.already.map((x) => x.id)) : null].filter(Boolean).join(" ");
+    const text = [saved.added.length ? W.passedUp(saved.added.map((x) => x.id)) : null, saved.already.length ? W.alreadyPassedUp(saved.already.map((x) => x.id)) : null, !why && saved.added[0]?.kind === "question" ? W.standsAlone(saved.added[0].id) : null].filter(Boolean).join(" ");
     return { text, json: { thread: entry.thread_id, passed_up: mine, added: saved.added.map((x) => x.id), already: saved.already.map((x) => x.id) } };
   };
 

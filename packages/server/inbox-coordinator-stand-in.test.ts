@@ -220,6 +220,9 @@ describe("a link that cannot hold refuses the send", () => {
     const mine = w.ask(":::question\nWhich way?\n\n- [ ] Half up\n- [ ] Leave it\n:::");
     const made = w.standIn.linkSent(w.coordinators.get(w.c.id)!, w.id(w.asked.id), w.id(mine.id), null);
     expect(made.as_text).toEqual(["Leave it"]);
+    // One stands for one: a second agent's question never takes the answer meant for the first.
+    const other = w.send("Another.\n\n:::question\nKeep old invoices?\n\n- [ ] Keep\n- [ ] Drop\n:::", WORKER, w.asked.id);
+    expect(refusal(() => w.standIn.linkSent(w.coordinators.get(w.c.id)!, w.id(other.id), w.id(mine.id), null))).toContain("already stands for");
     await w.answer(mine.id, { selected: ["Half up"] });
     expect(w.q(w.asked.id)).toMatchObject({ state: "sent", answer: { selected: ["Half up"] } });
   });

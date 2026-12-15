@@ -280,6 +280,8 @@ export interface InboxCoordinatorReminder {
   kind: "at" | "event" | "quiet";
   at?: string | null;
   thread_id?: string | null;
+  /** `event` for several threads (the first is `thread_id`): fires once, when all of them have come to `on`. */
+  threads?: string[];
   on?: CoordinatorEvent | null;
   quiet_ms?: number | null;
   note: string | null;
