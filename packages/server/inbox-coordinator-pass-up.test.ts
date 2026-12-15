@@ -138,6 +138,14 @@ describe("pass-up", () => {
     expect(w.entry().passed_up!.map((p) => p.kind)).toEqual(["question", "question", "question"]);
   });
 
+  test("a question passed up with no --why says to check that it stands alone, and is passed up all the same; with one, or a plan, it says nothing", async () => {
+    const w = setup();
+    const bare = await w.call({ verb: "pass-up", item: w.qid("single") });
+    expect(bare.json.json.added).toEqual([w.qid("single")]);
+    expect(bare.json.text).toContain(`For: ${w.qid("single")}`);
+    for (const call of [{ item: w.qid("multi"), why: "The download page offers macOS only today." }, { item: w.plan.id }]) expect((await w.call({ verb: "pass-up", ...call })).json.text).not.toContain("For:");
+  });
+
   test("the same item twice answers the one kept: nothing added, no second activity line", async () => {
     const w = setup();
     await w.call({ verb: "pass-up", item: w.qid("single"), why: "First." });
@@ -308,7 +316,7 @@ describe("answer", () => {
     w.personAnswers("multi", { selected: ["Linux"] });
     w.state.now += 3 * 3_600_000;
     const person = (await w.call({ verb: "person", thread: w.thread })).json;
-    const asked = (id: string) => person.json.questions.find((x: { id: string }) => x.id === id);
+    const asked = (id: string) => person.json.past_questions.find((x: { id: string }) => x.id === id);
     expect(asked(w.qid("single"))).toMatchObject({ state: "sent", answered_by: "coordinator" });
     expect(asked(w.qid("multi"))).toMatchObject({ state: "sent", answered_by: "person" });
     expect(person.json.would_wonder).toEqual(['They answered "Linux" 3 h ago. Nothing since.']);

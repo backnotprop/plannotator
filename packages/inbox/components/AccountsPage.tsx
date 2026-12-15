@@ -7,6 +7,7 @@ import { SidebarTrigger } from '../shell/sidebar';
 import { claudeAccounts } from '../data/claudeAccounts';
 import { useAccounts } from '../useAccounts';
 import { AccountAdd, signInHeld } from './AccountAdd';
+import { useWaitingAgents } from '../planRecovery';
 import { ClaudeResetLink, LimitReset } from './LimitReset';
 
 function Track({ meter }: { meter: OverviewMeter }) {
@@ -54,6 +55,8 @@ function RemoveAccount({ removable, name, onRemoved }: { removable: { id: string
 function AccountRow({ account, solo, now, onRemoved }: { account: UsageAccount; solo: boolean; now: Date; onRemoved: (() => void) | null }) {
   const { row, group, primary, limits } = account;
   const { problem, removable } = row;
+  const claudeWaiting = useWaitingAgents('claude', row.claudeMain?.machine ?? null);
+  const waiting = row.claudeMain ? claudeWaiting : 0;
   const [expanded, setExpanded] = useState(false);
   const details = useId();
   const open = solo || expanded;
@@ -128,7 +131,7 @@ function AccountRow({ account, solo, now, onRemoved }: { account: UsageAccount; 
             {onRemoved && removable && <RemoveAccount removable={removable} name={row.name} onRemoved={onRemoved} />}
           </div>
         </div>
-        {row.claudeReset && <ClaudeResetLink />}
+        {(row.claudeReset || waiting > 0) && <ClaudeResetLink waiting={waiting} />}
         {row.codex && <LimitReset account={row.codex.account} machine={row.codex.machine?.id ?? null} computer={row.codex.machine?.name ?? null} />}
       </div>
     </div>

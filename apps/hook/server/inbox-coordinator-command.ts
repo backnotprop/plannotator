@@ -99,7 +99,7 @@ export type ParsedCoordinatorCommand = { ok: true; call: CoordinatorCall; each?:
 
 /** DRAFT words: the owner approves them. */
 export const COORDINATOR_ANSWER_USAGE = {
-  passUp: "coordinator pass-up takes the ids of one or more messages or questions (<message>/<key>); then --why <sentence> if you like.",
+  passUp: "coordinator pass-up takes the ids of one or more messages or questions (<message>/<key>); then --why <sentence> if you like. To link a question of yours you already sent: one question's id, then --as <your message>/<key>.",
   takeBack: "coordinator take-back takes a message's id, or a question's (<message>/<key>).",
   answer: 'coordinator answer takes one or more questions\' ids (<message>/<key>), then --pick "<choice>" (once per choice) or --words <text | ->.',
   plan: "coordinator plan takes a message's id, then start or send-back; send-back takes --comments <text | ->.",
@@ -108,7 +108,7 @@ export const COORDINATOR_ANSWER_USAGE = {
 /** A thread's or an event's id: `tell` reads these as its threads, and the first other word starts its text. */
 const TARGET = /^(msg_[A-Za-z0-9_]+|i[1-9]\d*)$/;
 const QUESTION_TARGET = /^(msg_[A-Za-z0-9_]+(\/[A-Za-z0-9_-]+)?|i[1-9]\d*)$/;
-const VALUE_FLAGS = ["--of", "--until", "--kind", "--text", "--after", "--except", "--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments", "--details", "--result", "--show", "--to"];
+const VALUE_FLAGS = ["--of", "--until", "--kind", "--text", "--after", "--except", "--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments", "--details", "--result", "--show", "--to", "--as"];
 const BOOL_FLAGS = ["--long", "--json", "--any", "--clear", "--all", "--no-thread", "--remove"];
 /** As inbox-coordinator-choices.ts on the Inbox's side. */
 const INBOX_OPS = ["every", "silence", "unsilence", "snooze", "unsnooze", "settings", "brief"] as const;
@@ -150,7 +150,7 @@ const TAKES: Record<Verb, string[]> = {
   reminders: [],
   forget: ["--all"],
   wait: ["--thread", "--on", "--any", "--timeout"],
-  "pass-up": ["--why"],
+  "pass-up": ["--why", "--as"],
   "take-back": [],
   answer: ["--pick", "--words", "--why"],
   plan: ["--comments"],
@@ -371,9 +371,9 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       return done({ text });
     }
     case "pass-up": {
-      const why = value("--why");
-      if (!rest.length || !rest.every((id) => id.trim()) || (rest.length > 1 && !rest.every((id) => QUESTION_TARGET.test(id))) || (why !== undefined && !why.trim())) return { ok: false, error: COORDINATOR_ANSWER_USAGE.passUp };
-      return many(rest, (item) => ({ item, ...(why ? { why } : {}) }));
+      const [why, as] = ["--why", "--as"].map(value);
+      if (!rest.length || !rest.every((id) => id.trim()) || (rest.length > 1 && !rest.every((id) => QUESTION_TARGET.test(id))) || (why !== undefined && !why.trim()) || (as !== undefined && (rest.length !== 1 || !as.includes("/")))) return { ok: false, error: COORDINATOR_ANSWER_USAGE.passUp };
+      return many(rest, (item) => ({ item, ...(why ? { why } : {}), ...(as ? { as } : {}) }));
     }
     case "take-back":
       return rest.length === 1 && rest[0]!.trim() ? done({ item: rest[0] }) : { ok: false, error: COORDINATOR_ANSWER_USAGE.takeBack };

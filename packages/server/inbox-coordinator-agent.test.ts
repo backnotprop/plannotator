@@ -153,7 +153,11 @@ describe("from outside, by name", () => {
     // One shape for a thread, whichever command gives it.
     const listed = (await call({ verb: "list", of: id, ...anyone }))!.json.json.threads[0];
     const shown = (await call({ verb: "show", of: id, thread: "msg_led", ...anyone }))!.json.json;
-    for (const key of ["id", "name", "state", "how", "project", "prs", "questions", "last_activity", "line"]) expect(shown[key]).toEqual(listed[key]);
+    const person = (await call({ verb: "person", of: id, thread: "msg_led", ...anyone }))!.json.json;
+    for (const key of ["id", "name", "state", "how", "project", "prs", "questions", "last_activity", "line"]) {
+      expect(shown[key]).toEqual(listed[key]);
+      expect(person[key]).toEqual(listed[key]);
+    }
     expect(shown.agent).toMatchObject(listed.agent);
     expect(state.marks).toEqual([]);
     expect(JSON.stringify(coordinators.get(id))).toBe(before);

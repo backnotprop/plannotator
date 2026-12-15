@@ -396,6 +396,88 @@ describe("a coordinator's agents on a linked computer", () => {
     }
   }, 120_000);
 
+  test("its own question stands for one its agent there asks: answered on either computer, both are, and the agent there gets it", async () => {
+    for (const [here, there] of pairs()) {
+      const started = await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "Halves", body: "Pick a rule." });
+      const thread = started.json.thread as string;
+      const messagesOf = async (m: Machine, id: string) => (await getJson(m, `/api/inbox/threads/${id}`)).thread.messages as Json[];
+      await waitFor("its first answer", async () => (await messagesOf(there, thread)).some((m) => m.author.kind === "agent"));
+      const session = (await messagesOf(there, thread)).find((m) => m.author.kind === "agent")!.author.session;
+      const chat = ((await getJson(here, "/api/inbox/coordinators")).coordinators as Json[]).find((c) => c.id === here.coordinator)!.thread_id as string;
+      const find = async (m: Machine, where: string, id: string) => (await messagesOf(m, where)).flatMap((x) => (x.questions ?? []).map((q: Json) => ({ ...q, id: `${x.id}/${q.key}` }))).find((q) => q.id === id) as Json;
+      const ask = async (words: string) => {
+        await mcp(there, { body: `:::question\n${words}\n\n- [ ] Up\n- [ ] Even\n:::`, reply_to: thread, project_path: there.project.root, agent_session: session, agent_host: "claude-code" });
+        const question = await waitFor("its question, read here", async () => ((await command(here, { verb: "show", thread })).json.questions as Json[]).find((q) => q.prompt === words && q.state !== "sent")?.id as string | undefined);
+        const sent = await mcp(here, { body: `:::question\nIn plain words: ${words}\n\nFor: ${question}\n\n- [ ] Always up\n  For: Up\n- [ ] To the nearest even cent\n  For: Even\n:::`, reply_to: chat, agent_session: here.session, agent_host: "claude-code" });
+        expect(sent).toContain(`stands for ${question}`);
+        const mine = (await messagesOf(here, chat)).flatMap((x) => (x.questions ?? []).map((q: Json) => ({ ...q, id: `${x.id}/${q.key}` }))).find((q) => q.prompt === `In plain words: ${words}`)!.id as string;
+        return { question: question!, mine };
+      };
+      const answer = async (m: Machine, where: string, id: string, label: string) => {
+        const q = await find(m, where, id);
+        const { serverSession } = await getJson(m, "/api/inbox/health");
+        const sent = await post(m, `/api/inbox/messages/${id.split("/")[0]}/reply`, { serverSession, idempotency_key: `person-${id}`, words: "", questions: [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: q.kind, prompt: q.prompt, selected: [label] } }] }, true);
+        expect(sent.status).toBe(200);
+      };
+
+      // One decision, not two, in the queue of either computer.
+      const one = await ask("Which way for tax?");
+      const queued = async (m: Machine) => ((await getJson(m, "/api/inbox/decisions?machines=1&queue=1")).decisions as Json[]).map((d) => d.id).filter((id) => id === one.question || id === one.mine);
+      expect(await queued(here)).toEqual([one.mine]);
+      await waitFor("the same on that computer", async () => JSON.stringify(await queued(there)) === JSON.stringify([one.mine]));
+
+      const before = words(there), mineBefore = words(here);
+      await answer(here, chat, one.mine, "To the nearest even cent");
+      await waitFor("answered there", async () => (await find(there, thread, one.question)).state === "sent");
+      expect((await find(there, thread, one.question)).answer.selected).toEqual(["Even"]);
+      await waitFor("the agent there has it", async () => words(there) === before + 1);
+      expect(words(here)).toBe(mineBefore);
+      // Not a wake: the answer waits in the coordinator's inbox for its next batch.
+      await waitFor("the coordinator can read of it", async () => ((await command(here, { verb: "inbox", kind: "answered", thread })).json.events as Json[]).some((e) => e.key === one.question), 60_000);
+
+      const two = await ask("Which way for fees?");
+      await answer(there, thread, two.question, "Up");
+      await waitFor("answered here", async () => (await find(here, chat, two.mine)).state === "sent");
+      expect((await find(here, chat, two.mine)).answer.selected).toEqual(["Always up"]);
+    }
+  }, 180_000);
+
+  test("an answer an agent there has not read yet is taken back in the coordinator's chat: both are open, and the next Send goes", async () => {
+    for (const [here, there] of pairs()) {
+      const thread = (await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "Away", body: "Pick a rule." })).json.thread as string;
+      const author = async () => ((await getJson(there, `/api/inbox/threads/${thread}`)).thread.messages as Json[]).find((m) => m.author.kind === "agent")?.author as Json | undefined;
+      const session = (await waitFor("its first answer", author)).session as string;
+      const chat = ((await getJson(here, "/api/inbox/coordinators")).coordinators as Json[]).find((c) => c.id === here.coordinator)!.thread_id as string;
+      const all = async (m: Machine, id: string) => ((await getJson(m, `/api/inbox/threads/${id}`)).thread.messages as Json[]).flatMap((x) => (x.questions ?? []).map((q: Json) => ({ ...q, id: `${x.id}/${q.key}`, message: x.id }))) as Json[];
+      await mcp(there, { body: ":::question\nUp or even?\n\n- [ ] Up\n- [ ] Even\n:::", reply_to: thread, project_path: there.project.root, agent_session: session, agent_host: "claude-code" });
+      expect((await command(here, { verb: "stop", thread })).status).toBe(200);
+      const question = (await all(there, thread))[0]!.id as string;
+      await waitFor("its question, read here", async () => ((await command(here, { verb: "show", thread })).json.questions as Json[]).some((q) => q.id === question));
+      await mcp(here, { body: `:::question\nWhich way, ${there.name}?\n\nFor: ${question}\n\n- [ ] Up\n- [ ] Even\n:::`, reply_to: chat, agent_session: here.session, agent_host: "claude-code" });
+      const mine = async () => (await all(here, chat)).find((q) => q.prompt === `Which way, ${there.name}?`)!;
+      const { serverSession } = await getJson(here, "/api/inbox/health");
+      const answer = async (label: string) => {
+        const q = await mine();
+        const sent = await post(here, `/api/inbox/messages/${q.message}/reply`, { serverSession, idempotency_key: `away-${there.name}-${label}`, words: "", questions: [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: q.kind, prompt: q.prompt, selected: [label] } }] }, true);
+        expect(sent.status).toBe(200);
+        await waitFor(`${label}, answered there`, async () => JSON.stringify((await all(there, thread)).find((x) => x.id === question && x.state === "sent")?.answer.selected) === JSON.stringify([label]));
+        return ((await sent.json()) as Json).reply.id as string;
+      };
+      const reply = await answer("Up");
+      const back = await post(here, `/api/inbox/messages/${reply}/take-back`, { serverSession }, true);
+      expect([back.status, await back.json()]).toMatchObject([200, { message: { id: reply } }]);
+      expect((await all(there, thread)).find((q) => q.id === question)!.state).toBe("picked");
+      // Readings of that computer come in meanwhile: an old one never closes the card again.
+      for (let i = 0; i < 3; i++) {
+        await command(here, { verb: "show", thread });
+        await Bun.sleep(150);
+        expect((await mine()).state).toBe("picked");
+      }
+      await answer("Even");
+      expect((await mine()).state).toBe("sent");
+    }
+  }, 180_000);
+
   test("a plan's limit its agents there are near is one line here, with the computer's name", async () => {
     const resets = new Date(Date.now() + 2 * 3_600_000).toISOString();
     for (const [here, there] of pairs()) {

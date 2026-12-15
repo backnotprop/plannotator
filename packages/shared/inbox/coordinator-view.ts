@@ -191,8 +191,8 @@ export interface CoordinatorAgentPlace {
 const placeWords = (place?: CoordinatorAgentPlace) => ({ runs_in: place?.runs_in ? inboxRunsInWords(place.runs_in) : null, machine: place?.machine ?? null });
 
 /**
- * One held thread, the same shape in every answer that has one (`list`, `show`, `coordinators --state`). `show` adds to
- * it and never renames: each step, what the agent runs in, the other agents there.
+ * One held thread, the same shape in every answer that has one (`list`, `show`, `person`, `coordinators --state`).
+ * `show` and `person` add to it and never rename: each step, what the agent runs in; what the person has seen of it.
  */
 export function threadOf(t: CoordinatorThreadIn, now: number) {
   const { doing, blocked_on } = doingOf(t);
@@ -316,7 +316,8 @@ export function personOf(t: CoordinatorThreadIn, chat: CoordinatorChatIn, now: n
     const at = mergedAt(p);
     if (at && !told && !gap) wonder.push(`Merged ${p.label} ${since(at, now)} ago. They were never told.`);
   }
-  const questions = questionsOf(t).flatMap((q) => {
+  /** Answered, or replaced under a pick that was never sent; the waiting ones are the thread's `questions`. */
+  const past = questionsOf(t).flatMap((q) => {
     const asked = messageOf(t, q.message_id)?.created_at ?? null;
     const askedAt = asked ? Date.parse(asked) : now;
     const base = { id: questionId(q), prompt: q.prompt, state: q.state, asked, age: since(asked, now) };
@@ -325,7 +326,7 @@ export function personOf(t: CoordinatorThreadIn, chat: CoordinatorChatIn, now: n
       const parts = [moved.steps_done ? `${moved.steps_done} step${moved.steps_done === 1 ? "" : "s"} done` : null, ...moved.prs, moved.messages ? `${moved.messages} message${moved.messages === 1 ? "" : "s"} from its agent` : null].filter((x): x is string => !!x);
       // Passed up, it is already put to them in the coordinator's chat.
       if (!passedUp.has(questionId(q)) && now - askedAt > WONDER_QUESTION_AGE_MS && parts.length) wonder.push(`Asked ${since(asked, now)} ago. The work moved on: ${parts.join(", ")}. Does the question still matter?`);
-      return [base];
+      return [];
     }
     if (q.state === "sent" || q.state === "answered_in_reply") {
       const at = answeredAt(t, q);
@@ -346,14 +347,12 @@ export function personOf(t: CoordinatorThreadIn, chat: CoordinatorChatIn, now: n
   const neverOpened = seen.seq === 0;
   if (t.entry.how !== "adopted" && neverOpened && (state === "needs_person" || questionsOf(t).some(waiting))) wonder.push("They have never opened this thread.");
   return {
-    id: t.entry.thread_id,
-    name: threadName(t),
+    ...threadOf(t, now),
     seen_up_to: seen.at,
     never_opened: neverOpened,
     unseen: t.row?.unseen ?? 0,
-    line_now: t.entry.status_line?.text ?? null,
     last_told: told,
-    questions,
+    past_questions: past,
     would_wonder: wonder,
   };
 }

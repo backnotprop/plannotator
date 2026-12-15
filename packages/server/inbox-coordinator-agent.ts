@@ -205,7 +205,7 @@ const STATUS: Record<string, number> = {
   question_already_sent: 409,
 };
 
-const FIELDS = ["verb", "of", "kind", "after", "until", "long", "items", "except", "handled", "op", "every", "kinds", "thread", "threads", "key", "from", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout", "path", "item", "pick", "words", "message", "outcome", "comments", "remove", "details", "result", "show"];
+const FIELDS = ["verb", "of", "kind", "after", "until", "long", "items", "except", "handled", "op", "every", "kinds", "thread", "threads", "key", "from", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout", "path", "item", "pick", "words", "message", "outcome", "comments", "remove", "details", "result", "show", "as"];
 const THREAD_RE = /^[A-Za-z0-9_]{1,80}$/;
 const QUESTION_RE = /^([A-Za-z0-9_]{1,80})\/([A-Za-z0-9_-]{1,80})$/;
 const ITEM_RE = /^[A-Za-z0-9_]{1,80}(\/[A-Za-z0-9_-]{1,80})?$/;
@@ -222,6 +222,8 @@ interface Ask {
   clear?: boolean;
   question?: string;
   why?: string;
+  /** pass-up: the coordinator's own question that stands for the worker's. */
+  as?: string;
   state?: string;
   any?: boolean;
   agent?: string;
@@ -293,7 +295,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   const ask: Ask = { verb: body.verb as CoordinatorVerb, session };
   if (body.pass !== undefined && body.pass !== "start" && body.pass !== "done") throw bad("pass", '"start" or "done".');
   if (body.pass !== undefined) ask.pass = body.pass as "start" | "done";
-  for (const field of ["of", "thread", "key", "from", "line", "text", "question", "why", "state", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "in", "at", "on", "quiet", "note", "reminder", "timeout", "path", "item", "words", "message", "comments", "details", "result", "show", "kind", "after", "until", "op", "every"] as const) {
+  for (const field of ["of", "thread", "key", "from", "line", "text", "question", "why", "state", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "in", "at", "on", "quiet", "note", "reminder", "timeout", "path", "item", "words", "message", "comments", "details", "result", "show", "kind", "after", "until", "op", "every", "as"] as const) {
     const value = body[field];
     if (value === undefined || value === null) continue;
     if (typeof value !== "string") throw bad(field, "a string.");
@@ -331,6 +333,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   if (ask.after !== undefined && ask.verb !== "inbox" && !LONG_LISTS.has(ask.verb)) throw bad("after", `only ${[...LONG_LISTS].join(", ")} and inbox take it.`);
   for (const field of ["kind", "kinds", "until", "long", "items", "except", "handled", "op", "every"] as const) if (ask[field] !== undefined && ask.verb !== "inbox") throw bad(field, "only coordinator inbox takes it.");
   if (ask.item !== undefined && !ITEM_RE.test(ask.item)) throw bad("item", "a message's id (msg_…), or a question's (<message id>/<key>).");
+  if (ask.as !== undefined && (ask.verb !== "pass-up" || !QUESTION_RE.test(ask.as))) throw bad("as", "goes with pass-up: your own question's id, <message id>/<key>.");
   if (ask.message !== undefined && !THREAD_RE.test(ask.message)) throw bad("message", "a message's id (msg_…).");
   if (ask.verb === "answer" && ask.question !== undefined && itemNumber(ask.question) === null && !QUESTION_RE.test(ask.question)) throw bad("question", "a question's id, <message id>/<key> (show lists them).");
   // `send`: a session's shape (a T3 Code thread's included, at most its 4096 characters), never echoed back when it is not.
@@ -522,6 +525,11 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       const missing = ask.details === undefined && item.state !== "complete" && !item.details_at;
       return { text: missing ? `${row(item)}\nThis ask has no description yet. Write what the person wants, what is decided and what is left: plannotator inbox coordinator ask ${item.key} --details -` : row(item), json: goalOf(item, nameIn(rows())) };
     }
+    /** The linked computer its agent is on; nothing for this one. */
+    const placeOf = (entry: InboxCoordinatorThread): { computer?: string; away?: true } => {
+      const on = deps.computerOf?.(entry) ?? null;
+      return on ? { computer: on.name, ...(on.away ? { away: true } : {}) } : {};
+    };
     if (ask.verb === "list") {
       const entries = c.managed.filter((m) => !m.released_at);
       const read = coordinatorThreadReader(deps, deps.list(), entries.map((m) => m.thread_id));
@@ -530,14 +538,13 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
         .map((entry) => ({ entry, one: read(entry) }))
         .filter(({ one }) => inListState(one, ask.state, t))
         .map(({ entry, one }) => {
-          const on = deps.computerOf?.(entry) ?? null;
           const line = threadOf(one, t);
-          return { ...line, name: recordName(c, line), ...(on ? { computer: on.name, ...(on.away ? { away: true } : {}) } : {}), passed_up: passedUpOf(one) };
+          return { ...line, name: recordName(c, line), ...placeOf(entry), passed_up: passedUpOf(one) };
         })
         .filter((line) => (!ask.project || line.project === ask.project) && holdsWords(ask.text, line.name, line.line?.text, line.questions[0]?.prompt));
       const json = { coordinator: { id: c.id, name: nameOf(c) }, open: live.length, done: entries.length - live.length, person_last_here: chatPersonOf(chat).last_here, threads: lines };
       const prWords = (p: (typeof lines)[number]["prs"][number]) => `${p.ref} ${p.state}${p.checks ? `, checks ${p.checks}` : ""}`;
-      const rowText = (l: (typeof lines)[number]) => [l.id, l.state, l.quiet && "[quiet]", l.name, l.agent.host, "computer" in l && `on ${l.computer}${"away" in l ? " (away now; this is how it last was)" : ""}`, l.steps && `steps ${l.steps.done}/${l.steps.total}`, l.prs[0] && prWords(l.prs[0]), l.questions[0] && `asks: ${l.questions[0].prompt} (${l.questions[0].age})`, l.line && `line: ${l.line.text}`, passedUpCount(l.passed_up)].filter(Boolean).join(" · ");
+      const rowText = (l: (typeof lines)[number]) => [l.id, l.state, l.quiet && "[quiet]", l.name, l.agent.host, l.computer && `on ${l.computer}${l.away ? " (away now; this is how it last was)" : ""}`, l.steps && `steps ${l.steps.done}/${l.steps.total}`, l.prs[0] && prWords(l.prs[0]), l.questions[0] && `asks: ${l.questions[0].prompt} (${l.questions[0].age})`, l.line && `line: ${l.line.text}`, passedUpCount(l.passed_up)].filter(Boolean).join(" · ");
       const filtered = ask.project !== undefined || ask.text !== undefined;
       if (!lines.length && ask.after === undefined) return { text: filtered ? "No thread you coordinate matches." : ask.state ? `No thread you coordinate is ${ask.state}.` : "You coordinate no open threads.", json };
       const states: readonly string[] = COORDINATOR_STATES;
@@ -554,11 +561,11 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       if (ask.verb === "person" && !ask.thread) {
         const threads = live.map((entry) => {
           const one = read(entry);
-          return { ...personOf(one, chat, t), passed_up: passedUpOf(one) };
+          return { ...personOf(one, chat, t), ...placeOf(entry), passed_up: passedUpOf(one) };
         });
         // The summary lines the person cleared, newest first: the window draws none of them, nor the same words written again.
         const cleared = [...(c.cleared ?? [])].reverse();
-        // What the person wrote for it and chose on its page: only this chat's own agent reads them (`coordinatorOfSession`).
+        // What the person wrote for it and chose on its page.
         const instructions = c.instructions ?? null;
         const settings = settingsNow(c);
         const json = { ...chatPersonOf(chat), instructions, settings, cleared, threads };
@@ -569,7 +576,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
           ? [`Their instructions for you${Number.isFinite(savedAt) ? ` (saved ${ageWords(t - savedAt)} ago)` : ""}:`, ...instructions.text.split("\n").map((l) => (l ? `  ${l}` : ""))]
           : ["They gave you no instructions."];
         const clears = cleared.map((x) => `  summary line they cleared (${x.at}): ${x.text}`);
-        const asksThem = (p: (typeof threads)[number]) => p.questions.some((q) => q.state === "open" || q.state === "picked") || p.passed_up.some((x) => x.state === "waiting");
+        const asksThem = (p: (typeof threads)[number]) => p.questions.length > 0 || p.passed_up.some((x) => x.state === "waiting");
         const page = coordinatorPage(threads.map((p) => ({ id: p.id, text: personText(p), rank: p.would_wonder.length ? 0 : asksThem(p) ? 1 : p.unseen > 0 ? 2 : 3 })), {
           command: `${of}person`,
           after: ask.after,
@@ -607,7 +614,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
         return { text: `${json.thread} · ${name ? `${name} · ` : ""}${json.host ?? "agent not known"} · ${runsWords(json)} · session ${json.session ?? "not known"} · ${json.doing ?? "not known"}${json.blocked_on ? ` on ${json.blocked_on}` : ""}${awayText}`, json };
       }
       if (ask.verb === "person") {
-        const json = { ...personOf(one, chat, t), passed_up: passedUpOf(one) };
+        const json = { ...personOf(one, chat, t), ...placeOf(entry), passed_up: passedUpOf(one) };
         return { text: personText(json), json };
       }
       const shown = showOf(one, t, place);
@@ -901,9 +908,9 @@ function passedUpCount(items: readonly PassedUpNow[]): string | null {
 }
 
 function personText(p: ReturnType<typeof personOf> & { passed_up: readonly PassedUpNow[] }): string {
-  const head = `${p.id} · ${p.name} · ${p.never_opened ? "never opened" : `seen up to ${p.seen_up_to ?? "not known"}`} · ${p.unseen} new to them${p.line_now ? ` · line: ${p.line_now}` : ""}`;
+  const head = `${p.id} · ${p.name} · ${p.never_opened ? "never opened" : `seen up to ${p.seen_up_to ?? "not known"}`} · ${p.unseen} new to them${p.line ? ` · line: ${p.line.text}` : ""}`;
   const told = p.last_told ? `  last told (${p.last_told.where}, ${p.last_told.at}): ${p.last_told.words}` : "  never told";
-  const questions = p.questions.map((q) => `  question ${q.id} ${q.state}${"answered_by" in q && q.answered_by === "coordinator" ? " by you" : ""}${q.age ? ` ${q.age}` : ""}: ${q.prompt}`);
+  const questions = [...p.questions, ...p.past_questions].map((q) => `  question ${q.id} ${q.state}${"answered_by" in q && q.answered_by === "coordinator" ? " by you" : ""}${q.age ? ` ${q.age}` : ""}: ${q.prompt}`);
   return [head, told, ...questions, ...p.passed_up.map((x) => `  ${passedUpLine(x)}`), ...p.would_wonder.map((w) => `  would wonder: ${w}`)].join("\n");
 }
 

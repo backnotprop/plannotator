@@ -115,7 +115,7 @@ describe("would_wonder", () => {
     const asked = (hoursAgo: number) => [message("msg_led", 1, AGENT, "Start.", 45, { person_seen_seq: 2 }), message("msg_q", 2, AGENT, "One question.", hoursAgo, { questions: [question("msg_q", "q-1")] })];
     const old = held(asked(30), { steps: steps(5) } as Partial<CoordinatorThreadIn>);
     expect(personOf(old, chat(), NOW).would_wonder).toEqual(["Asked 1 d ago. The work moved on: 2 steps done. Does the question still matter?"]);
-    expect(personOf(old, chat(), NOW).questions).toEqual([{ id: "msg_q/q-1", prompt: "Round half up or half even?", state: "open", asked: at(30), age: "1 d" }]);
+    expect(personOf(old, chat(), NOW).questions).toMatchObject([{ id: "msg_q/q-1", prompt: "Round half up or half even?", state: "open", asked: at(30), age: "1 d" }]);
     expect(personOf(held(asked(5), { steps: steps(2) } as Partial<CoordinatorThreadIn>), chat(), NOW).would_wonder).toEqual([]);
     expect(personOf(held(asked(30)), chat(), NOW).would_wonder).toEqual([]);
     // The coordinator passed it up: the question is already put to them.
@@ -132,9 +132,9 @@ describe("would_wonder", () => {
     ];
     const quiet = personOf(held(answered(3)), chat(), NOW);
     expect(quiet.would_wonder).toEqual(['They answered "Half even" 3 h ago. Nothing since.']);
-    expect(quiet.questions[0]).toMatchObject({ state: "sent", answered: at(3), answer: "Half even", acted_on: false });
+    expect(quiet.past_questions[0]).toMatchObject({ state: "sent", answered: at(3), answer: "Half even", acted_on: false });
     const acted = personOf(held(answered(3, [message("msg_a", 4, AGENT, "Using half even.", 2)])), chat(), NOW);
-    expect([acted.would_wonder, acted.questions[0]?.acted_on]).toEqual([[], true]);
+    expect([acted.would_wonder, acted.past_questions[0]?.acted_on]).toEqual([[], true]);
     expect(personOf(held(answered(1)), chat(), NOW).would_wonder).toEqual([]);
   });
 

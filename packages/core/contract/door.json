@@ -3345,6 +3345,373 @@
       "relay": true
     },
     {
+      "name": "GET super",
+      "method": "GET",
+      "path": "super",
+      "params": [],
+      "call": "getSuper",
+      "window": "/api/inbox/super",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "GET super/sources/github/status",
+      "method": "GET",
+      "path": "super/sources/github/status",
+      "params": [],
+      "call": "getSuperSourcesGithubStatus",
+      "window": "/api/inbox/super/sources/github/status",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "GET super/sources/composio/status",
+      "method": "GET",
+      "path": "super/sources/composio/status",
+      "params": [],
+      "call": "getSuperSourcesComposioStatus",
+      "window": "/api/inbox/super/sources/composio/status",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "GET super/sources/composio/toolkits",
+      "method": "GET",
+      "path": "super/sources/composio/toolkits",
+      "params": [],
+      "call": "getSuperSourcesComposioToolkits",
+      "window": "/api/inbox/super/sources/composio/toolkits",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "GET super/sources/composio/toolkits/:id/triggers",
+      "method": "GET",
+      "path": "super/sources/composio/toolkits/{toolkit}/triggers",
+      "params": [
+        "toolkit"
+      ],
+      "call": "getSuperSourcesComposioToolkitTriggers",
+      "window": "/api/inbox/super/sources/composio/toolkits/{toolkit}/triggers",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "GET super/sources/composio/toolkits/:id/options",
+      "method": "GET",
+      "path": "super/sources/composio/toolkits/{toolkit}/options",
+      "params": [
+        "toolkit"
+      ],
+      "call": "getSuperSourcesComposioToolkitOptions",
+      "window": "/api/inbox/super/sources/composio/toolkits/{toolkit}/options",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "GET super/sources/composio/toolkits/:id/logo",
+      "method": "GET",
+      "path": "super/sources/composio/toolkits/{toolkit}/logo",
+      "params": [
+        "toolkit"
+      ],
+      "call": "getSuperSourcesComposioToolkitLogo",
+      "window": "/api/inbox/super/sources/composio/toolkits/{toolkit}/logo",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "bytes",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "GET super/:id",
+      "method": "GET",
+      "path": "super/{superThread}",
+      "params": [
+        "superThread"
+      ],
+      "call": "getSuperThread",
+      "window": "/api/inbox/super/{superThread}",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "GET super/:id/quiet",
+      "method": "GET",
+      "path": "super/{superThread}/quiet",
+      "params": [
+        "superThread"
+      ],
+      "call": "getSuperThreadQuiet",
+      "window": "/api/inbox/super/{superThread}/quiet",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST super",
+      "method": "POST",
+      "path": "super",
+      "params": [],
+      "call": "postSuper",
+      "window": "/api/inbox/super",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST super/try",
+      "method": "POST",
+      "path": "super/try",
+      "params": [],
+      "call": "postSuperTry",
+      "window": "/api/inbox/super/try",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST super/sources/composio/connect/:id",
+      "method": "POST",
+      "path": "super/sources/composio/connect/{toolkit}",
+      "params": [
+        "toolkit"
+      ],
+      "call": "postSuperSourcesComposioConnect",
+      "window": "/api/inbox/super/sources/composio/connect/{toolkit}",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST super/:id",
+      "method": "POST",
+      "path": "super/{superThread}",
+      "params": [
+        "superThread"
+      ],
+      "call": "postSuperThread",
+      "window": "/api/inbox/super/{superThread}",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST super/:id/on",
+      "method": "POST",
+      "path": "super/{superThread}/on",
+      "params": [
+        "superThread"
+      ],
+      "call": "postSuperThreadOn",
+      "window": "/api/inbox/super/{superThread}/on",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST super/:id/off",
+      "method": "POST",
+      "path": "super/{superThread}/off",
+      "params": [
+        "superThread"
+      ],
+      "call": "postSuperThreadOff",
+      "window": "/api/inbox/super/{superThread}/off",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST super/:id/delete",
+      "method": "POST",
+      "path": "super/{superThread}/delete",
+      "params": [
+        "superThread"
+      ],
+      "call": "postSuperThreadDelete",
+      "window": "/api/inbox/super/{superThread}/delete",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST super/:id/restore",
+      "method": "POST",
+      "path": "super/{superThread}/restore",
+      "params": [
+        "superThread"
+      ],
+      "call": "postSuperThreadRestore",
+      "window": "/api/inbox/super/{superThread}/restore",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST super/:id/test",
+      "method": "POST",
+      "path": "super/{superThread}/test",
+      "params": [
+        "superThread"
+      ],
+      "call": "postSuperThreadTest",
+      "window": "/api/inbox/super/{superThread}/test",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST super/:id/read-now",
+      "method": "POST",
+      "path": "super/{superThread}/read-now",
+      "params": [
+        "superThread"
+      ],
+      "call": "postSuperThreadReadNow",
+      "window": "/api/inbox/super/{superThread}/read-now",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST super/:id/poll",
+      "method": "POST",
+      "path": "super/{superThread}/poll",
+      "params": [
+        "superThread"
+      ],
+      "call": "postSuperThreadPoll",
+      "window": "/api/inbox/super/{superThread}/poll",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST super/:id/quiet/:id/bring",
+      "method": "POST",
+      "path": "super/{superThread}/quiet/{entry}/bring",
+      "params": [
+        "superThread",
+        "entry"
+      ],
+      "call": "postSuperThreadQuietEntryBring",
+      "window": "/api/inbox/super/{superThread}/quiet/{entry}/bring",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "GET capabilities",
       "method": "GET",
       "path": "capabilities",
