@@ -795,19 +795,20 @@
 .ib-co-cmark > svg, .ib-co-cmark > img { width: 100%; height: 100%; border-radius: 3px; }
 :root:not(.light) .ib-co-cmark:has(> svg) { border-radius: 3px; background: #ededed; }
 
-/* The Tot picker (TotPicker.tsx): the crew on a plate over the face (the menus' popover colour), four to a row; the one shown has a dot under
+/* The Tot picker (TotPicker.tsx): the crew on a plate over the face (the menus' popover colour), six to a row; the one shown has a dot under
    it, as the agents' face picker marks the face shown. A finger's targets are 52 px. */
 .ib-totpick-pos { z-index: 60; }
-.ib-totpick { padding: 8px; border-radius: 16px; border: 1px solid color-mix(in oklch, var(--border) 80%, transparent); background: var(--popover, var(--card)); box-shadow: 0 12px 32px -10px color-mix(in oklch, var(--ib-shadow-ink, black) 30%, transparent); outline: none; transform-origin: var(--transform-origin); transition: opacity 140ms ease-out, scale 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+.ib-totpick { --tot-columns: 6; --tot-cell: 44px; max-height: var(--available-height); overflow-y: auto; overscroll-behavior: contain; padding: 8px; border-radius: 16px; border: 1px solid color-mix(in oklch, var(--border) 80%, transparent); background: var(--popover, var(--card)); box-shadow: 0 12px 32px -10px color-mix(in oklch, var(--ib-shadow-ink, black) 30%, transparent); outline: none; transform-origin: var(--transform-origin); transition: opacity 140ms ease-out, scale 160ms cubic-bezier(0.23, 1, 0.32, 1); }
 .ib-totpick[data-starting-style], .ib-totpick[data-ending-style] { opacity: 0; scale: 0.96; }
 @media (prefers-reduced-motion: reduce) { .ib-totpick { transition: opacity 140ms ease-out; } .ib-totpick[data-starting-style], .ib-totpick[data-ending-style] { scale: 1; } }
-.ib-totpick-grid { display: grid; grid-template-columns: repeat(4, 44px); gap: 4px; }
-.ib-totpick[data-touch] .ib-totpick-grid { grid-template-columns: repeat(4, 52px); gap: 6px; }
-.pn-inbox .ib-totpick-one { position: relative; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 12px; background: none; cursor: pointer; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; transition: background-color 120ms ease-out, translate 160ms cubic-bezier(0.23, 1, 0.32, 1); }
-.ib-totpick[data-touch] .ib-totpick-one { width: 52px; height: 52px; }
-.pn-inbox .ib-totpick-one .am { --am: 30px; cursor: inherit; }
-.pn-inbox .ib-totpick[data-touch] .ib-totpick-one .am { --am: 36px; }
-.ib-totpick-one .am-plain > .ib-co-totman { width: var(--am); height: var(--am); }
+.ib-totpick[data-touch] { --tot-cell: 52px; }
+@media (max-width: 369px) { .ib-totpick { --tot-columns: 5; } }
+.ib-totpick-label { padding: 4px 7px; color: var(--muted-foreground); font-size: 12px; font-weight: 600; line-height: 16px; }
+.ib-totpick [role="group"] + [role="group"] { border-top: 1px solid var(--border); margin-top: 6px; padding-top: 6px; }
+.ib-totpick-grid { display: grid; grid-template-columns: repeat(var(--tot-columns), var(--tot-cell)); gap: 4px; }
+.pn-inbox .ib-totpick-one { position: relative; display: grid; place-items: center; width: var(--tot-cell); height: var(--tot-cell); padding: 0; border: 0; border-radius: 12px; background: none; cursor: pointer; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; transition: background-color 120ms ease-out, translate 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+.pn-inbox .ib-totpick-one img { width: 32px; height: 32px; }
+.pn-inbox .ib-totpick[data-touch] .ib-totpick-one img { width: 36px; height: 36px; }
 @media (hover: hover) { .pn-inbox .ib-totpick-one:hover { background: color-mix(in oklch, var(--foreground) 7%, transparent); translate: 0 -1px; } }
 .pn-inbox .ib-totpick-one:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .ib-totpick-one[aria-checked="true"]::after { content: ""; position: absolute; bottom: 2px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--primary); }
