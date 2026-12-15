@@ -134,7 +134,7 @@ export function AccountsPage({ phone, adding = false }: { phone: boolean; adding
           )}
         </span>
       </div>
-      {groups.length === 0 && !busy && <p className="ib-ov-empty">{adding ? 'No Claude Code, Codex or OpenCode account found on this computer.' : 'No Codex or OpenCode account found on this computer.'}</p>}
+      {groups.length === 0 && !busy && <p className="ib-ov-empty">{adding ? 'No Claude Code, Codex, Antigravity or OpenCode account found on this computer.' : 'No Codex, Antigravity or OpenCode account found on this computer.'}</p>}
       {/* One keyed list with the groups, under Claude Code's: a read landing mid-sign-in moves the row, never resets it. */}
       {[
         ...(add && !groups.some((group) => group.tool === 'claude-code') ? [add] : []),

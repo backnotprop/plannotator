@@ -3321,6 +3321,22 @@
       "relay": true
     },
     {
+      "name": "GET accounts-antigravity",
+      "method": "GET",
+      "path": "accounts-antigravity",
+      "params": [],
+      "call": "getAccountsAntigravity",
+      "window": null,
+      "grant": "machine",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "GET agent-read",
       "method": "GET",
       "path": "agent-read",

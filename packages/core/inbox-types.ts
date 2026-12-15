@@ -1611,6 +1611,32 @@ export type InboxOpenCodeUsage =
   | { state: "missing" }
   | { state: "unknown" };
 
+/** One limit of an Antigravity model group: a percentage used, or, where Antigravity counts instead, how many are `left`. */
+export interface InboxAntigravityLimit {
+  window: "5h" | "week" | "other";
+  /** Antigravity's own name for it. */
+  name: string | null;
+  used_percent: number | null;
+  left: number | null;
+  /** ISO time, or null: none reported, or its window has not started. */
+  resets_at: string | null;
+}
+
+/** The models that share limits, by Antigravity's own name ("Gemini models", "Claude and GPT models"). */
+export interface InboxAntigravityGroup {
+  name: string;
+  limits: InboxAntigravityLimit[];
+}
+
+/**
+ * Antigravity's plan usage (`GET /api/inbox/accounts/antigravity`), from its own `agy usage`. `read` with no groups: the
+ * plan reports no limits. `old`: an `agy` from before that command. `signed_out`: no Google sign-in (an API key too).
+ */
+export type InboxAntigravityUsage = { state: "read"; groups: InboxAntigravityGroup[] } | { state: "signed_out" } | { state: "old" } | { state: "missing" } | { state: "unknown" };
+
+/** `GET /api/inbox/accounts/<machine>/antigravity`: a linked machine's, or why there is none (as `InboxMachineAccountsRead`). */
+export type InboxMachineAntigravityUsage = InboxAntigravityUsage | { state: "offline" } | { state: "needs_update" } | { state: "unreachable" };
+
 /** Why a launch did not start (`InboxLaunchRecord.error`): `untrusted` folder, the CLI `missing`, or anything else. */
 export interface InboxLaunchError {
   code: "untrusted" | "missing" | "failed";

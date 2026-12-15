@@ -44,6 +44,33 @@ describe('the Accounts overview', () => {
     expect(group!.rows[1]!.readAt).toBe(NOW - (STALE_AFTER_MS + 60_000));
   });
 
+  test("Antigravity: a row per group of models, here and on a linked machine; a count has no bar, and a plan with no limits says so", () => {
+    const limit = (window: '5h' | 'week' | 'other', used_percent: number | null, over: object = {}) => ({ window, name: null, used_percent, left: null, resets_at: inHours(2), ...over });
+    const groups = overviewGroups(
+      input({
+        antigravity: { at: NOW, read: { state: 'read', groups: [{ name: 'Gemini models', limits: [limit('5h', 20), limit('week', 92)] }, { name: 'Claude and GPT models', limits: [limit('week', null, { left: 12 }), limit('other', 50, { name: 'Credits' })] }] } },
+        linked: [
+          { id: 'm1', name: 'Mini', antigravity: { at: NOW, read: { state: 'read', groups: [] } } },
+          { id: 'm2', name: 'Studio', antigravity: { at: NOW, read: { state: 'old' } } },
+          { id: 'm3', name: 'Away', antigravity: null },
+        ],
+      }),
+    );
+    const [group] = groups;
+    expect(group!.name).toBe('Antigravity');
+    expect(group!.rows.map((row) => [row.name, row.note, row.problem?.text ?? null])).toEqual([
+      ['Gemini models', null, null],
+      ['Claude and GPT models', null, null],
+      ['Main', 'on Mini', 'This plan doesn’t report limits.'],
+      ['Main', 'on Studio', 'Update Antigravity to see its limits.'],
+    ]);
+    expect(group!.rows[0]!.cells.map((cell) => meterOf(cell).pct)).toEqual([20, 92]);
+    expect(group!.rows[1]!.cells).toEqual([{ none: 'Not reported' }, { none: '12 left' }]);
+    expect(group!.rows[1]!.extra).toBe('Credits 50% used');
+    expect(overviewNearLimit(groups)).toEqual({ tool: 'antigravity', pct: 92 });
+    for (const state of ['signed_out', 'missing'] as const) expect(overviewGroups(input({ antigravity: { at: NOW, read: { state } } }))).toEqual([]);
+  });
+
   test('two Codex windows, Claude on a linked machine and OpenCode Go side by side, in that tool order', () => {
     const groups = overviewGroups(
       input({

@@ -1,10 +1,10 @@
 // Figures are used, not left (approval "accounts-page", 2026-11-01). A limit whose reset has passed shows no figure.
-import type { InboxAccount, InboxAgentsGroup, InboxCodexAccount, InboxOpenCodeUsage, InboxUsageWindow } from '@plannotator/core/inbox-types';
+import type { InboxAccount, InboxAgentsGroup, InboxAntigravityLimit, InboxAntigravityUsage, InboxCodexAccount, InboxOpenCodeUsage, InboxUsageWindow } from '@plannotator/core/inbox-types';
 import { clockTime, monthDay, weekdayName } from '@plannotator/core/inbox-format';
 import type { AccountsView, MachineAccounts } from './useAccounts';
 import { rowName } from './components/Accounts';
 
-export type OverviewTool = 'claude-code' | 'codex' | 'opencode';
+export type OverviewTool = 'claude-code' | 'codex' | 'antigravity' | 'opencode';
 
 export const OVERVIEW_HIGH_PCT = 90;
 export const STALE_AFTER_MS = 15 * 60_000;
@@ -153,6 +153,43 @@ function codexGroup(codex: Timed<InboxCodexAccount> | null, now: number, running
   return { tool: 'codex', name: 'Codex', columns: CODEX_COLUMNS, rows: [row], line: null };
 }
 
+/** What a linked machine last answered of its own plans; null: nothing yet, or it is too old to ask. */
+export interface LinkedUsage {
+  id: string;
+  name: string;
+  antigravity: Timed<InboxAntigravityUsage> | null;
+}
+
+const ANTIGRAVITY_COLUMNS = ['5 hours', 'Week'];
+
+/** One row per group of models, each with limits of its own: `agy` does not say which group an agent is on, so no agents are counted. */
+function antigravityRows({ read, at }: Timed<InboxAntigravityUsage>, now: number, machine: LinkedUsage | null): OverviewRow[] {
+  // Not signed in with Google: Antigravity may run on an API key, billed per use, with no limits to show.
+  if (read.state === 'missing' || read.state === 'signed_out') return [];
+  const base = { key: `antigravity:${machine?.id ?? 'self'}`, name: 'Main', plan: null, note: machine ? `on ${machine.name}` : null, cells: [], extra: null, agents: 0 };
+  const said = (text: string): OverviewRow[] => [{ ...base, problem: { text }, readAt: null, stale: false }];
+  if (read.state === 'unknown') return said('Couldn’t read usage just now');
+  if (read.state === 'old') return said('Update Antigravity to see its limits.');
+  if (read.groups.length === 0) return said('This plan doesn’t report limits.');
+  const cell = (limit: InboxAntigravityLimit | undefined): OverviewCell =>
+    !limit ? { none: 'Not reported' } : limit.used_percent === null ? { none: `${limit.left} left` } : meter(limit.used_percent, limit.resets_at, now);
+  return read.groups.map((group, index) => ({
+    ...base,
+    key: `${base.key}:${index + 1}`,
+    name: group.name,
+    cells: [cell(group.limits.find((limit) => limit.window === '5h')), cell(group.limits.find((limit) => limit.window === 'week'))],
+    extra: group.limits.filter((limit) => limit.window === 'other').map((limit) => `${limit.name ?? 'Other limit'} ${limit.used_percent === null ? `${limit.left} left` : `${Math.round(limit.used_percent)}% used`}`).join(' · ') || null,
+    problem: null,
+    readAt: at,
+    stale: stale(at, now),
+  }));
+}
+
+function antigravityGroup({ antigravity, linked, now }: OverviewInput): OverviewGroup | null {
+  const rows = [...(antigravity ? antigravityRows(antigravity, now, null) : []), ...(linked ?? []).flatMap((machine) => (machine.antigravity ? antigravityRows(machine.antigravity, now, machine) : []))];
+  return rows.length > 0 ? { tool: 'antigravity', name: 'Antigravity', columns: ANTIGRAVITY_COLUMNS, rows, line: null } : null;
+}
+
 const OPENCODE_COLUMNS = ['5 hours', 'Week', 'Month'];
 
 function openCodeGroup(opencode: Timed<InboxOpenCodeUsage> | null, now: number, running: RunningAgents): OverviewGroup | null {
@@ -182,13 +219,15 @@ export interface OverviewInput {
   machinesAt: number;
   codex: Timed<InboxCodexAccount> | null;
   opencode: Timed<InboxOpenCodeUsage> | null;
+  antigravity?: Timed<InboxAntigravityUsage> | null;
+  linked?: LinkedUsage[];
   running?: RunningAgents;
   now: number;
 }
 
 export function overviewGroups(input: OverviewInput): OverviewGroup[] {
   const running = input.running ?? new Map();
-  return [claudeGroup(input.claude, input.machines, input.machinesAt, input.now, running), codexGroup(input.codex, input.now, running), openCodeGroup(input.opencode, input.now, running)].filter((group): group is OverviewGroup => group !== null);
+  return [claudeGroup(input.claude, input.machines, input.machinesAt, input.now, running), codexGroup(input.codex, input.now, running), antigravityGroup(input), openCodeGroup(input.opencode, input.now, running)].filter((group): group is OverviewGroup => group !== null);
 }
 
 // An old reading, or a limit reset since, is no warning.

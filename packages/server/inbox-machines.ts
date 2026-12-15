@@ -27,7 +27,7 @@
 
 import type { AgentOwes, InboxAgentClosed } from "./inbox-agent-close";
 import { inboxPeerAgentsGroup } from "./inbox-agents-list";
-import { INBOX_LINKED_MARKS, INBOX_RUN_STEPS_MARK, inboxRunsInChecked, inboxPullUrlOfKey, inboxRowArchived, isInboxId, type InboxAgent, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxReplyDraftRow, type InboxMachineAccountsRead, type InboxSentFrom, type InboxTagColours } from "@plannotator/core/inbox-types";
+import { INBOX_LINKED_MARKS, INBOX_RUN_STEPS_MARK, inboxRunsInChecked, inboxPullUrlOfKey, inboxRowArchived, isInboxId, type InboxAgent, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxReplyDraftRow, type InboxMachineAccountsRead, type InboxMachineAntigravityUsage, type InboxSentFrom, type InboxTagColours } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { inboxSnoozeRefusal, inboxSnoozeRunning } from "@plannotator/core/inbox-snooze";
@@ -37,6 +37,7 @@ import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { isForwardedHtmlAssetPath } from "@plannotator/shared/inbox/tailnet";
 import { decodePathSegment } from "@plannotator/shared/path-segment";
 import { INBOX_MACHINE_PULL_WINDOW_ONLY_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, isWindowRequest } from "./inbox-cross-site";
+import { parsePeerAntigravityUsage } from "./inbox-antigravity-usage";
 import { INBOX_ACCOUNTS_HARD_LIMIT_MS, INBOX_MACHINE_ACCOUNTS_MAX_BYTES, INBOX_MACHINE_ACCOUNTS_WAIT_MS, parsePeerAccounts } from "./inbox-accounts";
 import { buildLinkOffer, InboxLinks, parseLinkOffer, type InboxLinkRecord } from "./inbox-links";
 import { createMachinePulls } from "./inbox-machine-pulls";
@@ -1663,6 +1664,43 @@ export function createInboxMachines(context: InboxMachinesContext) {
     return { closed: body.closed, ...(body.already === true ? { already: true as const } : {}), runs_in: inboxRunsInChecked(body.runs_in) ?? null, left, ...(body.restarts === true ? { restarts: true } : {}) };
   };
 
+  /** One ask of a linked machine's account routes: its answer, or why there is none, in the read's words. */
+  const askAccounts = async (
+    machine: string,
+    [route, search, init]: readonly [string, string, { method: "GET" | "POST"; headers: Record<string, string>; body?: string }],
+    { waitMs, maxBytes, signal }: { waitMs: number; maxBytes: number; signal?: AbortSignal },
+  ): Promise<{ body: Record<string, unknown> } | { state: "offline" | "needs_update" | "unreachable" }> => {
+    const peer = peers.get(machine);
+    if (!peer) throw new InboxError("machine_not_linked", "That machine is not linked.");
+    if (peer.state === "needs_update") return { state: "needs_update" };
+    if (peer.state === "revoked") return { state: "unreachable" };
+    if (peer.state === "offline") {
+      peer.poke();
+      return { state: "offline" };
+    }
+    try {
+      const late = AbortSignal.timeout(waitMs);
+      const response = await peer.request(route, search, { ...init, timeoutMs: waitMs, signal: signal ? AbortSignal.any([signal, late]) : late });
+      const raw = await readCapped(response, maxBytes);
+      let body: unknown = null;
+      try {
+        body = raw === null ? null : JSON.parse(raw);
+      } catch {
+        // Not JSON: no answer, below.
+      }
+      if (response.status === 404 && (body as { code?: unknown } | null)?.code === "device_route_not_found") return { state: "needs_update" };
+      return response.ok && body && typeof body === "object" ? { body: body as Record<string, unknown> } : { state: "unreachable" };
+    } catch {
+      return { state: peer.state === "online" ? "unreachable" : "offline" };
+    }
+  };
+
+  /** A linked machine's Antigravity plan usage (inbox-antigravity-usage.ts there), asked as `accountsOf` asks for its Claude accounts. */
+  const antigravityUsageOf = async (machine: string, signal: AbortSignal): Promise<InboxMachineAntigravityUsage> => {
+    const answer = await askAccounts(machine, ["accounts-antigravity", "", { method: "GET", headers: {} }], { waitMs: context.timings?.accountsMs ?? INBOX_MACHINE_ACCOUNTS_WAIT_MS, maxBytes: 64 * 1024, signal });
+    return "body" in answer ? parsePeerAntigravityUsage(answer.body.usage) : answer;
+  };
+
   /**
    * Add and Remove on a linked machine's Accounts row (inbox-claude-accounts.ts there): the same four steps as this
    * computer's, through that machine's door. Not linked, asleep or a version apart answers as the read does; a door
@@ -2155,6 +2193,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     control,
     accountsOf,
     claudeAccountOf,
+    antigravityUsageOf,
     closeAgent,
     lookAtAgent,
     rowsOf,
