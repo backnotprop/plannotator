@@ -2080,6 +2080,9 @@
         "place": {
           "$ref": "#/$defs/InboxAgentPlace"
         },
+        "runs_in": {
+          "$ref": "#/$defs/InboxRunsIn"
+        },
         "moved": {
           "$ref": "#/$defs/InboxAgentMoved"
         },
@@ -8274,6 +8277,33 @@
         "working"
       ],
       "x-open": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxRunsIn": {
+      "type": "object",
+      "properties": {
+        "in": {
+          "type": "string",
+          "enum": [
+            "background",
+            "cloud",
+            "conductor",
+            "herdr",
+            "orca",
+            "rex",
+            "t3",
+            "terminal"
+          ],
+          "x-open": true
+        },
+        "app": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "in"
+      ],
+      "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
     "InboxScheduledChange": {
