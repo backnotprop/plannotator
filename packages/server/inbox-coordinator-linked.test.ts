@@ -3,7 +3,7 @@
  * ways, as inbox-remote-launch.test.ts builds them: each in its own scratch home, finding only its own fake `claude`.
  * Every proof runs both ways. The coordinator's commands are posted to its own Inbox as its agent's shell posts them.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, onTestFinished, test } from "bun:test";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { installFakeClaude, type FakeClaude } from "../../tests/helpers/fake-claude";
@@ -238,7 +238,7 @@ describe("a coordinator's agents on a linked computer", () => {
       mkdirSync(join(home, ".codex"), { recursive: true });
       writeFileSync(join(home, ".codex", "config.toml"), '[mcp_servers.plannotator-inbox]\ncommand = "plannotator"\nargs = ["inbox", "mcp"]\n');
       mkdirSync(join(home, ".claude"), { recursive: true });
-      writeFileSync(join(w.dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true }, experimental: { coordinator: true } }));
+      writeFileSync(join(w.dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true }, experimental: { coordinator: true, subagents: true } }));
       writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ enabledPlugins: { "plannotator@plannotator": true } }));
       cli(m, "--background");
       m.id = (await getJson(m, "/api/inbox/health")).inbox_id;
@@ -358,8 +358,9 @@ describe("a coordinator's agents on a linked computer", () => {
       const heard = command(here, { verb: "wait", thread, on: "asked", timeout: "1m" });
       // Open before the question: one already read when a wait begins is not news to it.
       await Bun.sleep(300);
+      // No recommendation: with one its agent could settle it alone, and its alert waits a minute first (do-it.ts).
       const asked = (words: string) =>
-        mcp(there, { body: `:::question\n${words}\n\n- [ ] Up\n- [ ] Even\n\nRecommended: Even\n:::`, reply_to: thread, project_path: there.project.root, agent_session: session, agent_host: "claude-code" });
+        mcp(there, { body: `:::question\n${words}\n\n- [ ] Up\n- [ ] Even\n:::`, reply_to: thread, project_path: there.project.root, agent_session: session, agent_host: "claude-code" });
       expect(await asked("Round up or to even?")).toContain("asking 1 question");
       expect((await heard).json).toMatchObject({ event: "asked", thread });
 
@@ -451,6 +452,9 @@ describe("a coordinator's agents on a linked computer", () => {
       const all = async (m: Machine, id: string) => ((await getJson(m, `/api/inbox/threads/${id}`)).thread.messages as Json[]).flatMap((x) => (x.questions ?? []).map((q: Json) => ({ ...q, id: `${x.id}/${q.key}`, message: x.id }))) as Json[];
       await mcp(there, { body: ":::question\nUp or even?\n\n- [ ] Up\n- [ ] Even\n:::", reply_to: thread, project_path: there.project.root, agent_session: session, agent_host: "claude-code" });
       expect((await command(here, { verb: "stop", thread })).status).toBe(200);
+      // An answer starts its stopped agent again: that start waits, so the agent has read nothing when Take back is pressed.
+      there.fake.configure({ startDelayMs: 120_000 });
+      onTestFinished(() => there.fake.configure({ startDelayMs: 0 }));
       const question = (await all(there, thread))[0]!.id as string;
       await waitFor("its question, read here", async () => ((await command(here, { verb: "show", thread })).json.questions as Json[]).some((q) => q.id === question));
       await mcp(here, { body: `:::question\nWhich way, ${there.name}?\n\nFor: ${question}\n\n- [ ] Up\n- [ ] Even\n:::`, reply_to: chat, agent_session: here.session, agent_host: "claude-code" });
@@ -502,6 +506,28 @@ describe("a coordinator's agents on a linked computer", () => {
       expect((await command(here, { verb: "inbox", kind: "limit", state: "open" })).json.matched).toBe(1);
     }
   }, 120_000);
+
+  test("a subagent that ended in its thread there is in its inbox here, with what it handed back, once", async () => {
+    for (const [here, there] of pairs()) {
+      const { thread } = (await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "With help", body: "Go." })).json;
+      const session = (await waitFor("its agent", async () => ((await getJson(there, `/api/inbox/threads/${thread}`)).thread.messages as Json[]).find((m) => m.author.kind === "agent")?.author.session as string | undefined))!;
+      // As Plannotator's mod says it.
+      const say = (body: Json) =>
+        fetch(`${base(there)}/api/inbox/bridge/event`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${registry(there.w).token}` },
+          body: JSON.stringify({ session, host: "claude-code", type: "subagents", ...body }),
+        });
+      const events = async () => ((await command(here, { verb: "inbox", thread })).json.events as Json[]).filter((e) => e.kind === "subagent");
+      for (const id of ["a1", "a2"]) {
+        expect((await say({ agents: [{ id, name: `Read ${id}`, state: "working" }] })).status).toBe(200);
+        await say({ agents: [{ id, name: `Read ${id}`, state: "done" }], reports: [{ id, text: "Two files.\nNo lock." }] });
+        await waitFor(`${id}, heard of here`, async () => (await events()).some((e) => e.detail.includes(id)), 60_000);
+      }
+      expect((await events()).map((e) => [e.detail, e.words])).toEqual(["a1", "a2"].map((id) => [`its subagent "Read ${id}" finished`, "Two files.\nNo lock."]));
+      expect((await command(here, { verb: "inbox", thread })).text).toContain("  > No lock.");
+    }
+  }, 240_000);
 
   test("limited to certain projects, it starts agents in the ones ticked there, and nowhere else there", async () => {
     for (const [here, there] of pairs()) {

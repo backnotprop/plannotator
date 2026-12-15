@@ -605,6 +605,13 @@ for (const phone of [false, true]) {
       await rerender(<div className="pn-inbox" />);
       await rerender(<div className="pn-inbox"><Chat /></div>);
       expect(asked.length).toBe(1);
+      expect(tab()?.getAttribute('aria-selected')).toBe('false');
+      await act(async () => { tab()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true })); });
+      expect(tab()).toBeUndefined();
+      await rerender(<div className="pn-inbox" />);
+      await rerender(<div className="pn-inbox"><Chat /></div>);
+      expect(tab()).toBeUndefined();
+      expect(asked.length).toBe(1);
     } finally {
       await act(async () => resetCoordinatorsForTest());
     }

@@ -15,7 +15,7 @@ import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
 import { useAskDetails } from './askDetails';
 import { GoalReply } from './GoalReply';
 import { GoalRelease } from './GoalRelease';
-import { GoalResult, GoalPictures } from './GoalResult';
+import { GoalPicture, GoalResult, GoalPictures } from './GoalResult';
 import { goalHistory, goalWords } from './goalHistory';
 
 type Jump = (message: string) => void;
@@ -32,9 +32,7 @@ function Decisions({ messages, jump }: { messages: readonly InboxMessageWire[]; 
       <div className="ib-goal-options">{q.choices.map(choice =>
         <div key={choice.label} data-picked={q.answer?.selected.includes(choice.label) || undefined}>
           {choice.label}
-          {choice.image && <a href={inboxMessageImageUrl(message.id, choice.image.src)} target="_blank" rel="noreferrer">
-            <img loading="lazy" src={inboxMessageImageUrl(message.id, choice.image.src)} alt={choice.image.alt || choice.label} />
-          </a>}
+          {choice.image && <GoalPicture src={inboxMessageImageUrl(message.id, choice.image.src)} alt={choice.image.alt || choice.label} />}
         </div>)}</div>
       <button className="ib-goal-link" onClick={() => jump(q.sent_reply_id ?? q.answered_in_reply?.reply_id ?? result?.message_id ?? message.id)}>{answer} ↗</button>
       {(result?.note || q.answer?.note) && <p>{result?.note || q.answer?.note}</p>}

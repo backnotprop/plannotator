@@ -136,12 +136,15 @@ test("Stop takes along all it had started itself, also one heard of after the pr
   // The person tells it to go on: what it starts now is its work.
   subagents.take("s1", { agents: [agent("a1"), agent("late", "stopped", { parent: "kid" }), agent("next", "working", { parent: "a1" }), agent("other")] });
   expect(subagents.ordersFor("s1")).toEqual([]);
-  // Nothing runs them: stopped here, none picked up later.
+  // Nothing runs them: stopped here, none picked up later, and the coordinators hear each once.
+  const ends: string[] = [];
+  subagents.onEnd(({ address, state }) => ends.push(`${address} ${state}`));
   w.live = false;
   expect(subagents.stop("msg_A", "s1.a1")).toBe(true);
   w.live = true;
   subagents.take("s1", { agents: [agent("other")] });
   expect([subagents.ordersFor("s1"), states().filter((one) => /^(a1|next) /.test(one)).sort()]).toEqual([[], ["a1 stopped", "next stopped"]]);
+  expect(ends).toEqual(["s1.a1 stopped", "s1.next stopped"]);
 });
 
 test("every one cut off gets its turn, though the Inbox or the session is started anew in between", () => {
