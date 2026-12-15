@@ -88,7 +88,7 @@ test.beforeAll(async () => {
   studio = machine('Studio');
   laptop = machine('Laptop');
   const filled = spawnSync('bun', [join(repo, 'scripts/dev/coordinator-scale-fixture.ts'), '--json'], {
-    env: { PATH: process.env.PATH ?? '', HOME: laptop.root, TMPDIR: process.env.TMPDIR ?? '', PLANNOTATOR_DATA_DIR: laptop.dataDir }, encoding: 'utf8', timeout: 120_000,
+    env: { PATH: process.env.PATH ?? '', HOME: laptop.root, TMPDIR: process.env.TMPDIR ?? '', PLANNOTATOR_DATA_DIR: laptop.dataDir, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9' }, encoding: 'utf8', timeout: 120_000,
   });
   expect(filled.status, filled.stderr).toBe(0);
   await start(studio);
