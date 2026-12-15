@@ -56,7 +56,8 @@ const layout = (page: Page, scope: string) =>
     const short: Record<string, string> = { pinned: 'Pin', tags: 'Tag', agents: 'Ag', projects: 'Proj' };
     let line = '';
     let bottom: number | null = null;
-    for (const el of root.querySelectorAll('[data-sidebar-section], .ib-sidescroll .ib-pins, .ib-sidescroll .ib-tags, .ib-sidescroll .ib-agents-body, .ib-sidescroll .ib-projs')) {
+    // The Super threads group (on by default) is a nav row in Routines' place, not one of the sections measured here.
+    for (const el of root.querySelectorAll('[data-sidebar-section]:not([data-sidebar-section="super"]), .ib-sidescroll .ib-pins, .ib-sidescroll .ib-tags, .ib-sidescroll .ib-agents-body, .ib-sidescroll .ib-projs')) {
       const section = el.getAttribute('data-sidebar-section');
       const rows = section ? [el] : [...el.children];
       if (rows.length === 0) continue;

@@ -31,13 +31,11 @@
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .pn-inbox .sp-sec .ib-side-sec { height: 44px; font-size: var(--ib-fs-15-5, 15.5px); }
 }
-/* "All routines" after the routines: a quiet line, as the empty line is (.ib-side-empty). */
-.pn-inbox .sp-sec .sp-all { display: block; width: 100%; padding: 2px 9px; font-size: var(--ib-fs-13, 13px); line-height: 1.5; color: var(--muted-foreground); text-align: left; border-radius: var(--ib-r8-s, 6px); }
+/* "All routines" after the routines: a row of the group with no mark, its name in the quiet colour, set on the names' edge. */
+.pn-inbox .sp-sec .sp-all.ib-proj { gap: 8px; }
+.pn-inbox .sp-sec .sp-all .ib-name { color: var(--muted-foreground); }
 @media (hover: hover) {
-  .pn-inbox .sp-sec .sp-all:hover { color: var(--foreground); }
-}
-@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
-  .pn-inbox .sp-sec .sp-all { min-height: 44px; font-size: var(--ib-fs-15, 15px); }
+  .pn-inbox .sp-sec .sp-all:hover .ib-name { color: var(--foreground); }
 }
 /* The phone's sheet: a nav row there too, not a section heading. */
 .pn-inbox .ib-sb-sheet-in .ib-sidescroll .sp-sec > .ib-secrow { margin-top: 0; }

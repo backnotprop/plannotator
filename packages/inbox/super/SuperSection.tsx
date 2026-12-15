@@ -202,8 +202,9 @@ function SuperSectionOn({ rows, pick, phone, toInbox, onRoutines }: Props) {
       </ContextMenu.Trigger>
         {/* The whole table of routines, a quiet line after them (their runs, next times, every computer's). */}
         {open && routines.length > 0 && onRoutines && (
-          <button type="button" className="sp-all" onClick={onRoutines} data-super-all-routines="">
-            {W.allRoutines}
+          <button type="button" className="ib-proj sp-all" onClick={onRoutines} data-super-all-routines="">
+            <span className="sp-side-mk" aria-hidden="true" style={{ '--sp-side-n': slots } as CSSProperties} />
+            <span className="ib-name">{W.allRoutines}</span>
           </button>
         )}
         {open && records && list.length === 0 && routines.length === 0 && <div className="ib-side-empty">{scheduled.offered || scheduled.on ? W.groupEmptyRoutines : W.groupEmpty}</div>}
