@@ -741,7 +741,7 @@ describe("a coordinator's agents on a linked computer", () => {
 
         expect((await act({ verb: "done", thread })).status).toBe(200);
         const did = ((await act({ verb: "coordinators" })).json.activity as Json[]).filter((a) => a.thread === thread);
-        expect(did.map((a) => [a.kind, a.by])).toEqual([["done", label], ["answered", label], ["told", label], ["started", label]]);
+        expect(did.map((a) => [a.kind, String(a.by).startsWith(label)])).toEqual([["done", true], ["answered", true], ["told", true], ["started", true]]);
         expect((await act({ verb: "summary", text: "Not mine to say." })).code).toBe("only_itself");
       }
       // Without a pass, or from a build that only reads: nothing is done.

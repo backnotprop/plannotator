@@ -807,6 +807,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     const mine = !there && !named.machine && !!ask.session && own.some((c) => c.id === named.id && isLiveCoordinator(c)) && deps.threadOwner(deps.coordinators.get(named.id)!.thread_id)?.session === ask.session;
     const acts = !mine && !readsCoordinator(ask);
     if (acts) mayAct(ask);
+    if (acts && !there) ask.caller = callerName(ask);
     let result: Record<string, unknown>;
     if (named.machine) {
       const { session, caller, of: _of, ...rest } = ask;
@@ -829,6 +830,12 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     return { ...result, text: `${head}\n${words}` };
   };
 
+  /** "Codex, "Fix the links"": its host's name, and which of that host's sessions it is, as the Inbox lists it. */
+  const callerName = (ask: Ask): string => {
+    const agent = deps.list().agents.find((one) => one.session === ask.session || one.continues?.includes(ask.session));
+    const title = cleanLine(agent?.label ?? agent?.title ?? agent?.first_thread?.name, 60);
+    return `${ask.caller}${title ? `, ${ghostQuoted(title)}` : ""}`;
+  };
   /** Whether another agent may run this on a coordinator that is not it. */
   const mayAct = (ask: Ask) => {
     if (!actsOnCoordinator(ask) || ask.op === "brief") throw new InboxError("only_itself", `${ask.verb} is how that coordinator speaks to the person or waits, so only its own agent runs it.`);

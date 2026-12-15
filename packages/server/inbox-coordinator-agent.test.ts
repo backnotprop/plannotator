@@ -182,6 +182,13 @@ describe("from outside, by name", () => {
     expect((await call({ verb: "quiet", thread: "msg_fern", of: id, ...by }))!.json.code).toBe("coordinator_ended");
   });
 
+  test("the activity says which of a host's sessions it was", async () => {
+    const { call, coordinators, id, state } = setup();
+    state.agent = { title: "Fix the links" };
+    await call({ verb: "quiet", thread: "msg_fern", of: id, by: { host: "codex", session: "ses_worker", name: "Codex" } });
+    expect(coordinators.get(id)!.activity!.at(-1)!.by).toBe('Codex, "Fix the links"');
+  });
+
   test("an answer for the person says where they decided it, and is never the asking agent's own", async () => {
     const { call, id, state } = setup();
     const answer = { verb: "answer", question: "msg_q/q-1", pick: ["Half even"], of: id };
