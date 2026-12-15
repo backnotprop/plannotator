@@ -4,7 +4,7 @@
  * plannotator sidebar. no click to collapse though"). What this catches: the edge missing beside the chat, the default
  * width or floor slipping back to the old narrow panel, the chat losing its 480 px, a drag or a key not resizing (a
  * right panel widens leftward), the width not persisting, a click or Enter closing the panel, and an edge drawn where
- * the panel is full width (narrow window, phone, full screen) or an open file takes its room.
+ * the panel is full width (narrow window, phone, full screen).
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
