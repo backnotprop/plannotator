@@ -715,7 +715,12 @@ test("answers: typed spaces never answer when the page moves the focus to its bu
     await page.keyboard.press('Tab');
     await page.keyboard.press(' ');
     await expect(frame.locator('#out')).toHaveText('script tried: - missed:moved missed:moved missed:moved question.answered');
-    await expectOneAnswer(page, 'ok', 'Wait for the batch');
+    // One answer, drawn with its quiet line; the three plain presses keep their own rows.
+    const answer = page.locator('[data-message-article]', { has: page.locator('[data-pressed-in-page]') });
+    await expect(answer).toHaveCount(1);
+    await expect(answer.locator('[data-pressed-in-page]')).toHaveText('Sent from the page: ok');
+    await expect(answer).toContainText('Wait for the batch');
+    await expect(page.getByText('ok · answered nothing: the page moved the focus to it')).toHaveCount(3);
     read = await threadOf(page, world.sent.thread_id as string);
     expect(read.thread.messages.flatMap((m) => (m.questions ?? []).map((q) => [q.state, q.answer?.selected]))).toEqual([['sent', ['Wait for the batch']]]);
   } finally {
