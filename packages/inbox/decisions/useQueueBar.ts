@@ -17,9 +17,9 @@ export function useQueueBar(body: RefObject<HTMLElement | null>, queue: ListQueu
   if (missing.size) {
     for (const section of sections) {
       if (!inboxGroupWaitsOnPerson(section.id) || !open(section.id)) continue;
-      for (const row of section.threads) {
-        missing.delete(row.thread_id);
-        keys.push(row.thread_id);
+      for (const [index, row] of section.threads.entries()) {
+        if (missing.delete(row.thread_id)) keys.push(section.id + ':' + index);
+        if (!missing.size) break;
       }
       if (!missing.size) break;
     }
@@ -28,16 +28,21 @@ export function useQueueBar(body: RefObject<HTMLElement | null>, queue: ListQueu
   useLayoutEffect(() => {
     const list = body.current;
     if (!list || !key || !queue) return;
+    const groups = new Set(key.split('\n').map(place => place.split(':')[0]));
     const needed = new Set(queue.items.map(item => item.thread.id));
     const measure = () => {
       const bar = list.parentElement?.querySelector<HTMLElement>('[data-decide-head]');
       const bottom = list.getBoundingClientRect().bottom - list.scrollTop + (bar?.offsetHeight ?? 0);
       const left = new Set(needed);
-      for (const row of list.querySelectorAll<HTMLElement>('[data-section-id] [data-thread-id]')) {
-        if (!left.has(row.dataset.threadId!)) continue;
-        if (row.getBoundingClientRect().bottom > bottom) break;
-        left.delete(row.dataset.threadId!);
-        if (!left.size) break;
+      for (const id of groups) {
+        const band = list.querySelector<HTMLElement>(`[data-section-id="${id}"]`);
+        if (!band) continue;
+        for (const row of band.querySelectorAll<HTMLElement>('[data-thread-id]')) {
+          if (!left.has(row.dataset.threadId!)) continue;
+          if (row.getBoundingClientRect().bottom > bottom) break;
+          left.delete(row.dataset.threadId!);
+          if (!left.size) break;
+        }
       }
       setClipped(left.size > 0);
     };
