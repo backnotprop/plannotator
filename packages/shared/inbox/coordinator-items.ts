@@ -9,8 +9,9 @@
  * Kept as a log of changes, one JSON value a line, read back in order by `applyItemLine`: a burst of a thousand items
  * is one append, never a rewrite. Text is cleaned and cut on the way in, never trusted on the way out.
  */
+import { inboxPrefsOf, noInboxPrefs, type CoordinatorInboxPrefs } from "./coordinator-inbox-prefs";
 
-export const COORDINATOR_ITEM_KINDS = ["blocked", "question", "failed", "stopped", "finished", "report", "silent", "stale", "checks", "passing", "merged", "opened", "answered", "person", "machine", "message"] as const;
+export const COORDINATOR_ITEM_KINDS = ["blocked", "question", "failed", "stopped", "finished", "report", "silent", "stale", "checks", "passing", "merged", "opened", "answered", "person", "machine", "message", "back", "reminder"] as const;
 export type CoordinatorItemKind = (typeof COORDINATOR_ITEM_KINDS)[number];
 export const COORDINATOR_ITEM_STATES = ["new", "seen", "handled"] as const;
 export type CoordinatorItemState = (typeof COORDINATOR_ITEM_STATES)[number];
@@ -51,7 +52,9 @@ export type CoordinatorItemLine =
   /** The last number given, kept when the file is written anew without the items that had it. */
   | { op: "last"; n: number }
   /** The last number there was when the coordinator last read its inbox or was sent a note. */
-  | { op: "known"; n: number };
+  | { op: "known"; n: number }
+  /** What the coordinator chose for its inbox, whole; the last line wins. */
+  | { op: "prefs"; prefs: CoordinatorInboxPrefs };
 
 export interface CoordinatorItems {
   /** By number, oldest first. */
@@ -61,6 +64,7 @@ export interface CoordinatorItems {
   carried: Set<string>;
   last: number;
   known: number;
+  prefs: CoordinatorInboxPrefs;
 }
 
 export interface CoordinatorItemFilter {
@@ -76,7 +80,7 @@ export interface CoordinatorItemFilter {
   to?: number;
 }
 
-export const noItems = (): CoordinatorItems => ({ items: new Map(), ids: new Map(), carried: new Set(), last: 0, known: 0 });
+export const noItems = (): CoordinatorItems => ({ items: new Map(), ids: new Map(), carried: new Set(), last: 0, known: 0, prefs: noInboxPrefs() });
 
 // Control characters, zero-width and direction marks, line separators: an item is always one line.
 const UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
@@ -167,6 +171,10 @@ export function applyItemLine(box: CoordinatorItems, value: unknown): boolean {
     box.known = Math.max(box.known, line.n);
     return true;
   }
+  if (line.op === "prefs") {
+    box.prefs = inboxPrefsOf(line.prefs);
+    return true;
+  }
   if (line.op !== "state" || (line.state !== "seen" && line.state !== "handled") || !Array.isArray(line.ns) || !Number.isFinite(line.at)) return false;
   for (const n of line.ns) {
     const item = box.items.get(n);
@@ -199,5 +207,5 @@ export function findItems(box: CoordinatorItems, filter: CoordinatorItemFilter):
 /** The file written anew: every item but those handled longer ago than `COORDINATOR_ITEM_KEEP_MS`, and the last number given. */
 export function keptItemLines(box: CoordinatorItems, now: number): CoordinatorItemLine[] {
   const kept = [...box.items.values()].filter((i) => i.state !== "handled" || now - (i.handled_at ?? i.at) < COORDINATOR_ITEM_KEEP_MS);
-  return [{ op: "last", n: box.last }, { op: "known", n: box.known }, ...kept.map((item) => ({ op: "add" as const, item }))];
+  return [{ op: "last", n: box.last }, { op: "known", n: box.known }, { op: "prefs", prefs: box.prefs }, ...kept.map((item) => ({ op: "add" as const, item }))];
 }

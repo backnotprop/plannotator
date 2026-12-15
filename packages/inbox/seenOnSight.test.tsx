@@ -531,13 +531,13 @@ describe.skipIf(!hasDom)('seen on sight in the thread pane', () => {
   });
 
   test('following a coordinator arrival at the end brings its text above the floating message field', async () => {
-    // Give the editor its own bounds inside the floating foot. Its bottom extends past the scroller.
-    const field = rect(758, 60);
+    // The one-line phone box ends 18px below the scroller. The foot adds 8px below it.
+    const box = rect(764, 54);
     const measure = HTMLElement.prototype.getBoundingClientRect;
     stub(HTMLElement.prototype, 'getBoundingClientRect', {
       value(this: HTMLElement) {
-        if (this.matches('.ib-pfoot')) return rect(748, 80);
-        if (this.matches('.ib-rbox')) return field;
+        if (this.matches('.ib-pfoot')) return rect(box.top, box.height + 8);
+        if (this.matches('.ib-rbox')) return box;
         return measure.call(this);
       },
     });
@@ -556,8 +556,9 @@ describe.skipIf(!hasDom)('seen on sight in the thread pane', () => {
     height += 108;
     rerender({ ...props, thread: thread(A2) });
     await wait(0);
-    expect(el.querySelector('.ib-rbox')).toBeTruthy();
-    expect(748 + 90 - (top - 400)).toBeLessThanOrEqual(field.top);
+    const editor = el.querySelector('.ib-pfoot .ib-rbox:not([hidden])');
+    expect(editor?.querySelector('textarea')).toBeTruthy();
+    expect(748 + 90 - (top - 400)).toBeLessThanOrEqual(editor!.getBoundingClientRect().top - 12);
   });
 
   test('at the end of the thread an arrival scrolls just far enough to show its first lines; scrolled up, nothing moves', async () => {

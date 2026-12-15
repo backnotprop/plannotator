@@ -26,7 +26,7 @@ function setup() {
   const root = mkdtempSync(join(tmpdir(), "plannotator-coordinator-inbox-"));
   roots.push(root);
   const items = createCoordinatorItems(root);
-  const inbox = createCoordinatorInbox({ items, computerOf: (id) => (id === "msg_2" ? "Mac mini" : null), now: () => NOW });
+  const inbox = createCoordinatorInbox({ items, computerOf: (id) => (id === "msg_2" ? "Mac mini" : null), session: () => "claude-code:ses_coord", now: () => NOW });
   /** Runs a command as the coordinator types it. */
   const run = (command: string) => {
     const argv = [...command.replace(/^plannotator inbox coordinator /, "").matchAll(/'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2]!);
@@ -156,6 +156,48 @@ describe("handled", () => {
     items.add(c.id, [item(1, { kind: "blocked", key: "msg_m/q1" }), item(2)]);
     expect([threadOfItem(items, c, "i1"), threadOfItem(items, c, "msg_9"), questionOfItem(items, c, "i1")]).toEqual(["msg_1", "msg_9", "msg_m/q1"]);
     expect(() => questionOfItem(items, c, "i2")).toThrow("is not a question");
+  });
+});
+
+describe("what it chose", () => {
+  test("a snoozed thread leaves the list and is in no 'handled --all'; what it was not shown keeps it there; unsnooze brings it back", () => {
+    const { items, run } = setup();
+    items.add(c.id, [item(1), item(2, { thread: "msg_2" })]);
+    run("inbox");
+    expect(run("inbox snooze msg_1 --in 3h").text).toContain("Snoozed 1 thread until something new happens there, or ");
+    const { text } = run("inbox");
+    expect(text).not.toContain('"Work 1"');
+    expect(text).toContain("Not in this list: 1 snoozed (--state snoozed).");
+    expect(run("inbox --state snoozed").text).toContain('"Work 1"');
+    run("inbox handled --all");
+    expect(items.find(c.id, { state: "open" }).map((i) => i.thread)).toEqual(["msg_1"]);
+    run("inbox unsnooze --all");
+    expect(run("inbox").text).toContain('"Work 1"');
+    items.add(c.id, [item(1, { kind: "report", key: "late", said: "It broke the login." })]);
+    expect(run("inbox snooze msg_1").text).toContain("1 thread has something newer than you were shown and stays");
+    expect(run("inbox").text).toContain("It broke the login.");
+  });
+
+  test("a brief's own commands list exactly its part, from a shell that has another session", () => {
+    const { items, run } = setup();
+    items.add(c.id, [item(1), item(2, { project: "the api" }), item(3, { kind: "failed" })]);
+    const { text } = run("inbox brief --kind finished --project 'the api'");
+    const list = text.split("\n").find((line) => line.startsWith("  plannotator inbox coordinator inbox"))!.trim();
+    expect(list).toContain("--session claude-code:ses_coord");
+    expect((run(list.replace(/ --session \S+/, "")).json.threads as { thread: string }[]).map((t) => t.thread)).toEqual(["msg_2"]);
+    expect(() => run("inbox brief --kind stale")).toThrow("nothing in your inbox matches");
+  });
+
+  test("silence, every and their way back; a wrong kind, a word too short or a lone command change nothing", () => {
+    const { items, run } = setup();
+    run("inbox silence --kind merged,opened --project web");
+    run("inbox unsilence --kind opened");
+    run("inbox every 15m");
+    expect(items.prefs(c.id)).toMatchObject({ every: 15 * 60_000, kinds: ["merged"], projects: ["web"] });
+    expect(run("inbox settings").text).toContain("Batches: at most every 15m, as you set.");
+    for (const wrong of ["inbox silence --kind mergd", "inbox every 5s", "inbox every", "inbox silence", "inbox snooze", "inbox snooze msg_404"]) expect(() => run(wrong)).toThrow();
+    run("inbox every auto");
+    expect(items.prefs(c.id)).toMatchObject({ every: null, kinds: ["merged"] });
   });
 });
 
