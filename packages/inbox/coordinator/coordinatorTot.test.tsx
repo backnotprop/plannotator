@@ -12,7 +12,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAgent, InboxMessageWire } from '@plannotator/core/inbox-types';
-import { automaticTot, COORDINATOR_TOTS, type CoordinatorTot } from '../../shared/inbox/coordinator-tot';
+import { type CoordinatorTot } from '../../shared/inbox/coordinator-tot';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { expectFocusOn } from '../../../tests/helpers/focus';
 
@@ -53,6 +53,7 @@ afterEach(() => {
   globalThis.fetch = realFetch;
   (window as unknown as { matchMedia: unknown }).matchMedia = realMatchMedia;
   (globalThis as unknown as { matchMedia: unknown }).matchMedia = realMatchMedia;
+  localStorage.removeItem(faces.AGENT_FACES_PAINT_KEY);
   store.resetCoordinatorsForTest();
 });
 
@@ -98,7 +99,7 @@ test.skipIf(!hasDom)("the automatic Tot chosen over a face picked for its agent 
   expect(radios().filter((r) => r.getAttribute('aria-checked') === 'true')).toEqual([]);
   expect(radios().filter((r) => r.tabIndex === 0)).toHaveLength(1);
 
-  const automatic = automaticTot(CHAT);
+  const automatic = 'claude-code';
   await act(async () => radios().find((r) => r.dataset.tot === automatic)!.click());
   await settle();
   expect(asked.map((a) => a.tot)).toEqual([automatic]);
@@ -106,14 +107,14 @@ test.skipIf(!hasDom)("the automatic Tot chosen over a face picked for its agent 
   expect(host.querySelector('[data-agent-face]')).toBeNull();
 });
 
-test.skipIf(!hasDom)("a pick shows on the coordinator's messages in other threads, a linked computer's too; without one its agent's face stays", async () => {
+test.skipIf(!hasDom)("the agent Tot on messages in other threads gives way to a linked computer's pick", async () => {
   const { HeadMark } = await import('../parts/MessageHead');
   const message = { id: 'msg_w', thread_id: 'msg_w', author: { kind: 'user' }, body: 'Start on the changelog.', created_at: at, coordinator_note: { coordinator: ID, name: 'Release desk', host: 'claude-code', kind: 'start' } } as unknown as InboxMessageWire;
   store.setCoordinatorsForTest(true, [record()]);
   const host = await render(<HeadMark message={message} />);
   await settle();
-  expect(host.querySelector('[data-co-tot]')).toBeNull();
-  expect(host.querySelector('.ib-mk.ib-big')).not.toBeNull();
+  await until(() => host.querySelector('[data-co-tot]'));
+  expect(src(host.querySelector('.ib-mk.ib-big[data-co-tot="claude-code"]'))).toBe(TOT_ART['claude-code']);
 
   await act(async () => store.setCoordinatorsForTest(true, [record({ tot: 'artist', machine: 'ibx_01JZSTVD10000000000000000S' })]));
   await until(() => host.querySelector('[data-co-tot]'));
@@ -178,18 +179,23 @@ test.skipIf(!hasDom)('Change Tot pressed with a key in a narrow window: the keys
   await act(async () => item().focus());
   await key(item(), 'Enter');
   await until(() => radios().includes(document.activeElement as HTMLButtonElement));
-  expectFocusOn(radios()[0]!);
+  const choice = (key: string) => radios().find((el) => el.dataset.tot === key)!;
+  expectFocusOn(choice('classic-totman'));
+  await key(document.activeElement!, 'ArrowUp');
+  expectFocusOn(choice('claude-app'));
+  await key(document.activeElement!, 'ArrowDown');
+  expectFocusOn(choice('classic-totman'));
   await key(document.activeElement!, 'ArrowRight');
-  expectFocusOn(radios()[1]!);
+  expectFocusOn(choice('release-captain'));
   await act(async () => (document.activeElement as HTMLButtonElement).click());
   await settle();
-  expect(asked.map((a) => a.tot)).toEqual([COORDINATOR_TOTS[1]]);
+  expect(asked.map((a) => a.tot)).toEqual(['release-captain']);
 
   // A finger's tap on the same item.
   await act(async () => void item().dispatchEvent(new PointerEvent('click', { bubbles: true, cancelable: true, detail: 1, pointerType: 'touch' })));
   await until(() => radios().length);
   await settle();
-  expect(radios()).toHaveLength(12);
+  expect(radios()).toHaveLength(35);
   expect(radios().includes(document.activeElement as HTMLButtonElement)).toBe(false);
 });
 
@@ -247,7 +253,7 @@ test.skipIf(!hasDom)("leaving a chat while its picker is open does not consume t
   const host = await render(<CoordinatorTitle coordinator={record()} thread={thread} />);
   await act(async () => totPick.openTotPicker(CHAT, 'head', null, false));
   await until(() => radios().length);
-  expect(radios()).toHaveLength(12);
+  expect(radios()).toHaveLength(35);
   let opened = false;
   await act(async () => root!.render(
     <QueryClientProvider client={client}>
@@ -337,7 +343,7 @@ test.skipIf(!hasDom)('a tap on the header closes the picker a hold on it opened;
   await act(() => new Promise((resolve) => setTimeout(resolve, HOLD_MS + 50)));
   await until(() => radios().length);
   for (const type of ['pointerup', 'click']) await touch(type);
-  expect(radios()).toHaveLength(12);
+  expect(radios()).toHaveLength(35);
   for (const type of ['pointerdown', 'pointerup', 'click']) await touch(type);
   expect(radios()).toHaveLength(0);
 });

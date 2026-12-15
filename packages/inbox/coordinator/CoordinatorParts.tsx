@@ -200,7 +200,7 @@ function NavEntry({ coordinator, chatRow, current, wrap }: { chatRow?: InboxList
         if (hold.swallowClick() || closeTotPickerOn(coordinator.thread_id)) e.preventDefault();
         else wrap(go)();
       }}>
-      <CoordinatorFace chat={coordinator.thread_id} host={null} name={label} size={20} place="nav" />
+      <CoordinatorFace chat={coordinator.thread_id} host={chatRow?.addressee?.host ?? null} name={label} size={20} place="nav" />
       <span className="ib-co-navname" dir="auto">
         {label}
       </span>
