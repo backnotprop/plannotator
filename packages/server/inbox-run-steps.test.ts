@@ -26,6 +26,15 @@ describe("a launch's steps", () => {
     expect(steps.read("L")!.heard_at).toBe(c.now());
   });
 
+  test("every change is heard later than the last, within one millisecond too: of two snapshots the newer is known", () => {
+    const steps = createRunSteps({ now: clock().now, frameMs: 0 });
+    steps.turnStart("L");
+    steps.begin("L", { key: "t", label: "Ran bun test" });
+    const before = steps.read("L")!;
+    steps.finish("L", "t", { failed: true });
+    expect(steps.read("L")!.heard_at).toBeGreaterThan(before.heard_at);
+  });
+
   test("a step ends when the next begins; the count keeps climbing past what is kept", () => {
     const c = clock();
     const steps = createRunSteps({ now: c.now, frameMs: 0 });

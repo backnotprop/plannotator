@@ -5,6 +5,7 @@ import { capQuestionPrompt, emptyQuestionAnswer, indexQuestionBlocks, type Quest
 import { inboxAskingMessage, type InboxAnnotationRecord, type InboxQuestionState } from '@plannotator/core/inbox-types';
 import { InboxApiError, type OutboxView } from '../api';
 import { annotationOf } from '../attachments';
+import { shownFeed } from '../coordinator/floatingFoot';
 import { agentName, clockTime, dateTime, dayWords } from '../format';
 import { PILL_BAND_PX, atEnd } from '../seenOnSight';
 import type { AskingSession } from '../components/ReplyRoute';
@@ -113,7 +114,7 @@ export function newBelow(body: HTMLElement, passed: Set<string>, mark: boolean, 
   // read (most scrolls); else only those articles, never the whole thread.
   const lookUp = watch ? watchedArticles(body, passed, watch) : null;
   if (lookUp && lookUp.arrivals.length === 0 && lookUp.atOpen.length === 0) return [];
-  const bottom = body.getBoundingClientRect().bottom - PILL_BAND_PX;
+  const bottom = shownFeed(body).bottom - PILL_BAND_PX;
   const end = mark && body.scrollHeight > 0 && atEnd(body);
   const below = (selector: string, watched?: HTMLElement[]) =>
     (watched ?? [...body.querySelectorAll<HTMLElement>(selector)]).filter((a) => {
