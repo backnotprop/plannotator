@@ -272,13 +272,11 @@
 
 /* The coordinator portrait occupies the row icon’s place. */
 .ib-co-navname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ib-co-nav .ib-co-navn { margin-left: auto; }
 .ib-co-nav > .ib-co-face { margin: 0 -2px; }
 /* Its own session not running while something needs it: the warning icon before its count ("Not running" its Tip). */
 .ib-co-navdown { margin-left: auto; display: inline-flex; align-items: center; flex: none; }
 /* Above `.ib-nav .ib-ic` and `.ib-nav.ib-on .ib-ic` (inbox.css): the warning colour in the plain and the selected row. */
 .ib-co-nav .ib-co-navdown > svg.ib-ic { color: var(--warning); }
-.ib-co-nav .ib-co-navdown + .ib-co-navn { margin-left: 0; }
 /* The restart action stays visible at the top of the chat. */
 .ib-co-down { margin: 2px 0 14px; color: var(--foreground); }
 /* A row's menu takes the count's place on hover. On touch it has its own space. */
@@ -288,8 +286,7 @@
 .ib-co-navrow[data-menu] > .ib-co-nav:not(.ib-on) { background: var(--ib-side-menu); }
 .ib-co-navrow[data-menu] .ib-co-more { color: var(--foreground); }
 @media (hover: hover) and (min-width: 768px) {
-  .ib-co-navrow:is(:hover, :has(:focus-visible), [data-menu]) .ib-co-navn { opacity: 0; }
-  .ib-co-navrow:is(:hover, :has(:focus-visible), [data-menu]) > .ib-co-nav:not(:has(.ib-co-navn)) { padding-right: 32px; }
+  .ib-co-navrow:is(:hover, :has(:focus-visible), [data-menu]) > .ib-co-nav { padding-right: 32px; }
 }
 @media (hover: none) {
   .pn-inbox .ib-co-navrow .ib-co-more { opacity: 1; }
