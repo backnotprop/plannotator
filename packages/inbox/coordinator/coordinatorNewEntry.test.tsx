@@ -169,6 +169,7 @@ async function compose(request: ComposeRequest, options: { drafts?: boolean; api
           }),
           startThread: async (input) => {
             starts.push(input.to);
+            welcomeInputs.push(input.coordinator?.welcome);
             return { thread_id: 'thr_1', launch: { id: 'lch_1', state: 'starting' } } as unknown as { thread_id: string };
           },
           drafts: options.drafts ?? false,
@@ -180,8 +181,10 @@ async function compose(request: ComposeRequest, options: { drafts?: boolean; api
   await until(() => inDialog('[data-compose-to]:not([data-loading])') !== null, 'To');
 }
 
+const welcomeInputs: unknown[] = [];
+
 function typeWords() {
-  const area = inDialog<HTMLTextAreaElement>('textarea')!;
+  const area = inDialog<HTMLTextAreaElement>('[data-compose-text] textarea')!;
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, 'Look after the harbor release.');
     area.dispatchEvent(new Event('input', { bubbles: true }));
@@ -198,15 +201,13 @@ test.skipIf(!hasDom)('switch off: no New coordinator anywhere in the sidebar', a
   expect(side.textContent).not.toContain('New coordinator');
 });
 
-test.skipIf(!hasDom)('switch on, no coordinator: New coordinator under Inbox opens New message set up to start one', async () => {
+test.skipIf(!hasDom)('switch on, no coordinator: New coordinator in its section opens New message set up to start one', async () => {
   setCoordinatorsForTest(true, []);
   const side = await sidebar();
   const entry = side.querySelector<HTMLButtonElement>('[data-coordinator-new]');
   expect(entry?.textContent).toBe('New coordinator');
-  // In a coordinator's own place: right under Inbox, and no group.
-  const navs = [...side.querySelectorAll('.ib-nav')];
-  expect(navs.indexOf(entry!)).toBe(navs.indexOf(side.querySelector('[data-inbox-nav]')!) + 1);
-  expect(side.querySelector('[data-coordinator-group]')).toBeNull();
+  expect(entry?.closest('[data-coordinator-group]')).not.toBeNull();
+  expect(side.querySelectorAll('[data-coordinator-new]')).toHaveLength(1);
   const asked: ComposerPrefill[] = [];
   const listen = (event: Event) => void asked.push((event as CustomEvent<ComposerPrefill>).detail);
   window.addEventListener(OPEN_COMPOSER_EVENT, listen);
@@ -229,30 +230,24 @@ function opensNewCoordinator(plus: HTMLButtonElement) {
   expect(asked).toEqual([NEW_COORDINATOR_PREFILL]);
 }
 
-test.skipIf(!hasDom)('switch on with one coordinator: its entry, with a "+" to start another; two: the group heading carries it', async () => {
+test.skipIf(!hasDom)('one or more coordinators: the same heading starts another even when folded', async () => {
   setCoordinatorsForTest(true, [coordinator(1)]);
-  let side = await sidebar();
+  const side = await sidebar();
   await until(() => side.querySelector('[data-coordinator-nav]') !== null, 'its entry');
-  // No heading with one, and no "New coordinator" row: the "+" on its entry is the way to a second.
-  expect(side.querySelector('[data-coordinator-group]')).toBeNull();
-  expect(side.textContent).not.toContain('New coordinator');
-  const onEntry = side.querySelector<HTMLButtonElement>('[data-coordinator-new="entry"]');
-  expect(onEntry?.getAttribute('aria-label')).toBe('New coordinator');
-  expect(onEntry?.hasAttribute('title')).toBe(false);
-  opensNewCoordinator(onEntry!);
-  act(() => root?.unmount());
-  host?.remove();
-  setCoordinatorsForTest(true, [coordinator(1), coordinator(2)]);
-  side = await sidebar();
-  await until(() => side.querySelector('[data-coordinator-group]') !== null, 'the group');
-  const plus = side.querySelector<HTMLButtonElement>('[data-coordinator-group] [data-coordinator-new="group"]');
-  expect(plus?.getAttribute('aria-label')).toBe('New coordinator');
-  opensNewCoordinator(plus!);
-  expect(side.querySelectorAll('[data-coordinator-nav]').length).toBe(2);
-  expect(side.querySelector('[data-coordinator-new="entry"]')).toBeNull();
-  // The heading stays the quiet one it was: never a section's sticky heading row (`.ib-secrow`, inbox.css), which
-  // sticks it to the scroll's top and, in the phone's sheet, draws it as the sheet's 44 px headings.
-  expect(side.querySelector('[data-coordinator-group] h3')?.closest('.ib-secrow')).toBeNull();
+  const heading = side.querySelector<HTMLButtonElement>('[data-sidebar-section="coordinators"]')!;
+  const plus = side.querySelector<HTMLButtonElement>('[data-coordinator-new="group"]')!;
+  expect(plus.getAttribute('aria-label')).toBe('New coordinator');
+  opensNewCoordinator(plus);
+  act(() => heading.click());
+  expect(heading.getAttribute('aria-expanded')).toBe('false');
+  expect(side.querySelector('[data-coordinator-nav]')).toBeNull();
+  opensNewCoordinator(plus);
+  act(() => setCoordinatorsForTest(true, [coordinator(1), coordinator(2)]));
+  act(() => heading.click());
+  await until(() => side.querySelectorAll('[data-coordinator-nav]').length === 2, 'both entries');
+  expect(heading.getAttribute('aria-expanded')).toBe('true');
+  expect(side.querySelectorAll('[data-coordinator-new]')).toHaveLength(1);
+  expect(side.querySelector('[data-coordinator-new]')).toBe(plus);
 });
 
 test.skipIf(!hasDom)('the composer in coordinator mode: the Coordinator chip pressed in the Board chip\'s place, To a new session', async () => {
@@ -273,10 +268,47 @@ test.skipIf(!hasDom)("Send: the thread starts, is made a coordinator through the
   act(() => inDialog('[data-compose-send]')!.click());
   await until(() => makes.length === 1, 'the make');
   expect(starts).toEqual([{ launch: { agent: 'claude-code', project_id: PROJECT.id } }]);
+  expect(welcomeInputs.at(-1)).toEqual({});
   expect(makes[0]).toMatchObject({ thread_id: 'thr_1' });
   await until(() => readRoute().thread === 'thr_1', 'its chat open');
   await until(() => document.querySelector('[data-probe-live]')?.getAttribute('data-probe-live') === 'thr_1', 'the coordinator in the store');
   expect(toasts).toEqual([]);
+});
+
+test.skipIf(!hasDom)('the project menu ticks several and stays open; the Send carries the others and the make says which it looks after', async () => {
+  setCoordinatorsForTest(true, []);
+  const ledger = { ...PROJECT, id: 'prj_ledger', name: 'ledger', root: '/Users/me/code/ledger' };
+  routes = (url) => {
+    if (url.pathname === '/api/inbox/sessions') return json({ serverSession: 's', home: '/Users/me', projects: [], launch: { agents: [{ agent: 'claude-code', name: 'Claude Code' }], projects: [PROJECT, ledger] } });
+    return null;
+  };
+  let sentTo: unknown = null;
+  const answer = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (new URL(String(input), 'http://127.0.0.1:4000').pathname === '/api/inbox/messages') {
+      sentTo = (JSON.parse(String(init!.body)) as { to: unknown }).to;
+      return json({ thread_id: 'thr_1', launch: { id: 'lch_1', state: 'starting' } });
+    }
+    return answer(input, init);
+  }) as typeof fetch;
+  await compose(composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'), { api: true });
+  await until(() => inDialog('[data-compose-folder]') !== null, 'where it starts');
+  act(() => inDialog('[data-compose-folder]')!.click());
+  const row = (id: string) => inDialog(`[data-compose-folder-option="${id}"]`)!;
+  const all = () => inDialog('[data-compose-folder-all]')!;
+  expect(all().getAttribute('aria-selected')).toBe('true');
+  expect(row(PROJECT.id).textContent).toContain('Sits here');
+  expect(row('prj_ledger').getAttribute('aria-selected')).toBe('false');
+  act(() => row('prj_ledger').click());
+  expect(row('prj_ledger').getAttribute('aria-selected')).toBe('true');
+  expect(inDialog('[data-compose-folder]')!.textContent).toBe(`${PROJECT.name}, ledger`);
+  act(() => all().click());
+  expect(all().getAttribute('aria-selected')).toBe('false');
+  typeWords();
+  act(() => inDialog('[data-compose-send]')!.click());
+  await until(() => makes.length === 1, 'the make');
+  expect(sentTo).toEqual({ launch: { agent: 'claude-code', project_id: PROJECT.id, also: [{ project_id: 'prj_ledger' }] } });
+  expect(makes[0]).toMatchObject({ thread_id: 'thr_1', looks_after: 'ticked' });
 });
 
 test.skipIf(!hasDom)('a session already running in To: the thread goes to it and is made a coordinator, its chat opens', async () => {
@@ -439,7 +471,7 @@ test.skipIf(!hasDom)('the same draft with the switch off: a plain draft that sen
   expect(inDialog('[data-compose-coordinator]')).toBeNull();
   expect(inDialog('h2')?.textContent).toBe('Draft');
   // A change saved while the switch is off keeps the chip for when it is on again.
-  const area = inDialog<HTMLTextAreaElement>('textarea')!;
+  const area = inDialog<HTMLTextAreaElement>('[data-compose-text] textarea')!;
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, 'Look after the harbor release today.');
     area.dispatchEvent(new Event('input', { bubbles: true }));
@@ -461,15 +493,33 @@ test.skipIf(!hasDom)('the chip turned off: a plain New message (its title, the B
   await compose(composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'), { drafts: true });
   await until(() => inDialog('input[data-compose-start-name]') !== null, 'a new session in To');
   expect(inDialog('[data-compose-board]')).toBeNull();
+  // Ship it is a plain thread's: never offered beside a pressed Coordinator, so it can't ride a coordinator's Send.
+  expect(inDialog('[data-compose-ship-it]')).toBeNull();
   act(() => inDialog<HTMLButtonElement>('[data-compose-coordinator]')!.click());
   expect(inDialog('h2')?.textContent).toBe('New message');
   expect(inDialog('[data-compose-board]')).not.toBeNull();
+  expect(inDialog('[data-compose-ship-it]')).not.toBeNull();
   // Still there, unpressed: the person can press it again.
   expect(inDialog('[data-compose-coordinator]')?.getAttribute('aria-pressed')).toBe('false');
   typeWords();
   act(() => void document.querySelector('dialog[data-compose]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
   await until(() => [...kept.values()].includes('Look after the harbor release.'), 'the words kept');
   expect([...keptAs.values()].at(-1)?.coordinator).toBeUndefined();
+});
+
+test.skipIf(!hasDom)('Ship it ticked, then Coordinator pressed: the kept draft carries no hidden Ship it', async () => {
+  setCoordinatorsForTest(true, []);
+  await compose(composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'), { drafts: true });
+  await until(() => inDialog('input[data-compose-start-name]') !== null, 'a new session in To');
+  act(() => inDialog<HTMLButtonElement>('[data-compose-coordinator]')!.click());
+  act(() => inDialog<HTMLButtonElement>('[data-compose-ship-it]')!.click());
+  act(() => inDialog<HTMLButtonElement>('[data-compose-coordinator]')!.click());
+  expect(inDialog('[data-compose-ship-it]')).toBeNull();
+  typeWords();
+  act(() => void document.querySelector('dialog[data-compose]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+  await until(() => [...kept.values()].includes('Look after the harbor release.'), 'the words kept');
+  expect([...keptAs.values()].at(-1)?.coordinator).toBeDefined();
+  expect([...keptAs.values()].at(-1)?.ship_it).toBeUndefined();
 });
 
 /** The open thread already named "launch notes" in harbor. */
@@ -574,4 +624,26 @@ test.skipIf(!hasDom)('the chip turned off: an ordinary New message, nothing made
   await until(() => starts.length === 1, 'the send');
   await act(() => new Promise((r) => setTimeout(r, 30)));
   expect(makes).toEqual([]);
+});
+
+test.skipIf(!hasDom)('welcome: Begin keeps choices without a launch, then Send carries them with the first goal', async () => {
+  setCoordinatorsForTest(true, []);
+  await compose(composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'), { drafts: true });
+  await until(() => !!inDialog('.ib-wc-instructions textarea'), 'welcome');
+  const area = inDialog<HTMLTextAreaElement>('.ib-wc-instructions textarea')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, 'Use German in chat.');
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  act(() => inDialog('.ib-wc-begin')!.click());
+  await until(() => !![...keptAs.values()].at(-1)?.coordinator_welcome, 'setup kept before a goal');
+  expect([...keptAs.values()].at(-1)?.coordinator_welcome).toEqual({ instructions: 'Use German in chat.', folded: true });
+  expect(starts).toHaveLength(0);
+  expect(makes).toHaveLength(0);
+  act(() => inDialog('.ib-co-fold')!.click());
+  expect(inDialog<HTMLTextAreaElement>('.ib-wc-instructions textarea')!.value).toBe('Use German in chat.');
+  typeWords();
+  act(() => inDialog('[data-compose-send]')!.click());
+  await until(() => starts.length === 1, 'first send');
+  expect(welcomeInputs.at(-1)).toEqual({ instructions: 'Use German in chat.' });
 });

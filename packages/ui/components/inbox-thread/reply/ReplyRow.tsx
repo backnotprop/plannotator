@@ -29,6 +29,7 @@ export function ReplyRow({
   summary,
   pill,
   discard,
+  aside = null,
   hint = null,
   fold,
   onFold,
@@ -54,6 +55,8 @@ export function ReplyRow({
   pill: ReactNode;
   /** A computer: the bin. */
   discard: ReactNode;
+  /** The host's own, after the middle cell: before the bin, on a phone before the mic. Absent: nothing. */
+  aside?: ReactNode;
   /**
    * A short quiet line for a moment ("No skills are installed"), in the middle cell: over the chips on a computer (they
    * step aside, as for voice), after the paperclip and Skills on a phone.
@@ -130,6 +133,7 @@ export function ReplyRow({
           </div>
           {status}
         </div>
+        {aside}
         {mic}
         {send}
       </div>
@@ -162,6 +166,7 @@ export function ReplyRow({
         )}
         {status}
       </div>
+      {aside}
       {discard}
     </div>
   );

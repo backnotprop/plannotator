@@ -115,16 +115,12 @@ describe("would_wonder", () => {
     const asked = (hoursAgo: number) => [message("msg_led", 1, AGENT, "Start.", 45, { person_seen_seq: 2 }), message("msg_q", 2, AGENT, "One question.", hoursAgo, { questions: [question("msg_q", "q-1")] })];
     const old = held(asked(30), { steps: steps(5) } as Partial<CoordinatorThreadIn>);
     expect(personOf(old, chat(), NOW).would_wonder).toEqual(["Asked 1 d ago. The work moved on: 2 steps done. Does the question still matter?"]);
-    expect(personOf(old, chat(), NOW).questions).toEqual([{ id: "msg_q/q-1", prompt: "Round half up or half even?", state: "open", asked: at(30), age: "1 d", flagged: false }]);
+    expect(personOf(old, chat(), NOW).questions).toEqual([{ id: "msg_q/q-1", prompt: "Round half up or half even?", state: "open", asked: at(30), age: "1 d" }]);
     expect(personOf(held(asked(5), { steps: steps(2) } as Partial<CoordinatorThreadIn>), chat(), NOW).would_wonder).toEqual([]);
     expect(personOf(held(asked(30)), chat(), NOW).would_wonder).toEqual([]);
-    // The coordinator flagged it and the person has not answered the flag: the question is already put to them.
-    const flag = (decision: "kept" | "dismissed" | null) => ({ question_id: "msg_q/q-1", why: "The fix landed.", at: at(4), decision, decided_at: decision ? at(3) : null });
-    const flagged = (decision: "kept" | "dismissed" | null) => held(asked(30), { steps: steps(5), entry: entry("started", { flagged: [flag(decision)] }) } as Partial<CoordinatorThreadIn>);
-    expect(personOf(flagged(null), chat(), NOW)).toMatchObject({ would_wonder: [], questions: [{ id: "msg_q/q-1", flagged: true }] });
-    expect(personOf(flagged("kept"), chat(), NOW).would_wonder).toHaveLength(1);
-    // "Dismiss the question" records the decision but leaves the question open: the line must not come back.
-    expect(personOf(flagged("dismissed"), chat(), NOW).would_wonder).toEqual([]);
+    // The coordinator passed it up: the question is already put to them.
+    const passed = held(asked(30), { steps: steps(5), entry: entry("started", { passed_up: [{ id: "msg_q/q-1", kind: "question", prompt: "Round half up or half even?", at: at(4) }] }) } as Partial<CoordinatorThreadIn>);
+    expect(personOf(passed, chat(), NOW)).toMatchObject({ would_wonder: [], questions: [{ id: "msg_q/q-1" }] });
   });
 
   test("an answer with nothing after it for 2 hours: fires; acted on, or answered an hour ago: quiet", () => {
@@ -163,4 +159,15 @@ test("the chat: last here is the later of the newest message they had seen and t
   expect(chatPersonOf(c)).toEqual({ last_here: at(19), last_wrote: at(20) });
   // Never looked past their own message: their message is the last time known.
   expect(chatPersonOf(chat([message("msg_chat", 1, PERSON, "Where are we?", 20), message("msg_c1", 2, COORD, "Here.", 19)]))).toEqual({ last_here: at(20), last_wrote: at(20) });
+});
+
+test("list and show distinguish a merged phase from a finished thread", () => {
+  const states = (done: number, more: Partial<InboxListRow> = {}) => {
+    const t = held([], {}, { pulls: merged(1), steps_progress: { done, total: 8, doing: null, at: at(0) }, ...more });
+    return [listLineOf(t, NOW).state, showOf(t, NOW).state];
+  };
+  expect(states(4, { questions: { ...rowOf("msg_led").questions, open: 3, actions: 3 }, steps_waiting: true })).toEqual(["needs_person", "needs_person"]);
+  expect(states(6)).toEqual(["working", "working"]);
+  expect(states(4, { steps_waiting: true })).toEqual(["needs_person", "needs_person"]);
+  expect(states(8)).toEqual(["merged", "merged"]);
 });

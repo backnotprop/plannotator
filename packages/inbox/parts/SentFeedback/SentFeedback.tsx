@@ -5,7 +5,8 @@
  * message for the text stored for the agent, word for word; "Show as drawn" swaps back. The rows come from
  * thread/sentFeedbackRows.ts; MessageBody decides when they are drawn. Display only.
  */
-import { useLayoutEffect, useRef, useState, type FocusEvent } from 'react';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
+import { createContext, useLayoutEffect, useRef, useState, type FocusEvent } from 'react';
 import { ImageThumbnail } from '@plannotator/ui/components/ImageThumbnail';
 import { plural } from '../../format';
 import { Icon } from '../../icons';
@@ -16,6 +17,9 @@ import './sentFeedback.css';
 
 /** A group longer than this folds; folded, it shows `FOLD_SHOWN` rows. */
 export const FOLD_OVER = 6;
+
+/** A coordinator chat folds routine delivery into message details. Null keeps ordinary replies unchanged. */
+export const ReceiptDetails = createContext<string | null>(null);
 export const FOLD_SHOWN = 5;
 
 function Row({ row, onOpen, onFile }: { row: SentRow; onOpen?: (jump: SentRowJump) => void; onFile?: boolean }) {
@@ -105,9 +109,9 @@ function Group({ group, onOpen }: { group: SentGroup; onOpen?: (jump: SentRowJum
         ))}
       </ul>
       {rest > 0 && (
-        <button type="button" className="ib-sf-more" data-sent-more="" onClick={unfold}>
-          <Icon name="chevD" size={13} />
+        <button type="button" className="ib-sf-more" data-fold-row="" data-sent-more="" onClick={unfold}>
           Show {plural(rest, `more ${group.noun}`, `more ${group.noun}s`)}
+          <FoldChev />
         </button>
       )}
     </div>

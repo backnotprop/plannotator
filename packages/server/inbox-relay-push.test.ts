@@ -127,8 +127,19 @@ async function world(options: { topic?: boolean; now?: () => Date } = {}) {
     await Bun.sleep(150);
     return pushes.length;
   };
-  return { store, devices, project, pushes, nextPush, collapseOf, opened, keys, topicFrame, settled, rowsRead: () => rowsRead };
+  return { client, store, devices, project, pushes, nextPush, collapseOf, opened, keys, topicFrame, settled, rowsRead: () => rowsRead };
 }
+
+test("pushes() says what the phone gets: a question pushes; a plain follow-up and a snoozed thread's question do not", async () => {
+  const w = await world();
+  const asked = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: QUESTION("Retry a 409?") }).message;
+  expect(w.client.pushes(asked.id)).toBe(true);
+  const note = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: "A plain note.", reply_to: asked.id }).message;
+  expect(w.client.pushes(note.id)).toBe(false);
+  w.store.setSnooze(asked.thread_id, new Date(Date.now() + 3_600_000).toISOString());
+  const snoozed = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: QUESTION("And a 429?"), reply_to: asked.id }).message;
+  expect(w.client.pushes(snoozed.id)).toBe(false);
+});
 
 const PERM_AUTHOR = { kind: "agent" as const, host: "claude-code", session: "perm:ses_a", name: null };
 const PERMISSION = [
@@ -402,4 +413,27 @@ test("a question asked after the archive line is pushed answerable; the archive-
   expect(w.store.questionsOf(later.id)[0]!.state).toBe("picked");
   expect(w.store.questionsOf(first.id)[0]!.state).toBe("closed");
   expect(w.store.message(first.id)!.resolved_at).not.toBeNull();
+});
+
+/** Its agent could settle it, so its alert waits (shared/inbox/do-it.ts). */
+const COULD = [":::question", "Archive the old customers?", "", "- [ ] Keep", "- [ ] Archive", "", "Recommended: Archive", ":::"].join("\n");
+
+test("a question whose alert waits pushes nothing until it is let go, then once", async () => {
+  const w = await world();
+  const asked = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: COULD, alert_hold_ms: 60_000 }).message;
+  expect(await w.settled()).toBe(0);
+  w.store.releaseAlert(asked.id);
+  expect((await w.nextPush(0)).summary.question?.prompt).toBe("Archive the old customers?");
+  expect(await w.settled()).toBe(1);
+});
+
+test("one taken back while its alert waited leaves the phone alone: no push to replace one it never got", async () => {
+  const w = await world();
+  const root = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: QUESTION("Retry a 409?") }).message;
+  await w.nextPush(0);
+  const asked = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: COULD, reply_to: root.id, alert_hold_ms: 60_000 }).message;
+  const key = `${asked.id}/${w.store.questionsOf(asked.id)[0]!.key}`;
+  w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: "I archived them.", reply_to: root.id, supersedes: [key] });
+  w.store.releaseAlert(asked.id);
+  expect(await w.settled()).toBe(1);
 });

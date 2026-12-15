@@ -53,8 +53,7 @@ export const wakeableTargets = (model: ComposeSessionsModel | null) => composeTa
 const lastPart = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
 export function folderWords(folder: InboxScheduledFolder | null, model: ComposeSessionsModel | null): string {
-  if (!folder) return W.pickFolder;
-  if ('scratch' in folder) return W.inScratch;
+  if (!folder || 'scratch' in folder) return W.inScratch;
   if ('path' in folder) return W.inFolder(lastPart(folder.path));
   const project = model?.launch?.projects.find((p) => p.id === folder.project_id);
   return W.inFolder(project?.name ?? folder.project_id);
@@ -98,7 +97,7 @@ export function RunsAsValue({ pick, set, popup, labelledBy, state, watch = false
   const value =
     pick?.kind === 'session' ? (
       <>
-        <HostMark host={pick.host} />
+        <HostMark host={pick.host} agent={pick.session} />
         <span className="sp-pv-t">
           {hostLabel(pick.host, chosenSession?.runtime)} {chosenSession && <span className="sp-dim">{sessionSaid(chosenSession)}</span>}
         </span>
@@ -139,7 +138,7 @@ export function RunsAsValue({ pick, set, popup, labelledBy, state, watch = false
                   <Menu.GroupLabel className="ib-pm-glabel">{W.runningNow}</Menu.GroupLabel>
                   {running.map((t) => (
                     <Menu.Item key={t.session} className="ib-pmi sp-mi" label={hostLabel(t.host, t.runtime)} onClick={() => set({ kind: 'session', host: t.host, session: t.session })} data-super-runs-session={t.session}>
-                      <HostMark host={t.host} />
+                      <HostMark host={t.host} agent={t.session} />
                       <span className="ib-pmi-l">
                         {hostLabel(t.host, t.runtime)} <span className="sp-dim">{sessionSaid(t)}</span>
                       </span>

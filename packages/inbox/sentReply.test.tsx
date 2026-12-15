@@ -27,7 +27,7 @@ const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./A
 
 const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 
-type World = { project: string; sentReply: { thread: string; a: string; b: string; reply: string; simple: string; simpleReply: string } };
+type World = { project: string; sentReply: { thread: string; a: string; b: string; reply: string; simple: string; simpleReply: string; pictured: string; picturedReply: string } };
 
 let child: ReturnType<typeof Bun.spawn> | null = null;
 let port = 0;
@@ -52,7 +52,7 @@ function loopback(path: string, method = 'GET', body?: string): Promise<{ status
   });
 }
 
-const TESTS = 3;
+const TESTS = 4;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -194,6 +194,25 @@ test.skipIf(!hasDom)('a row shows its question: the folded message that asked op
   await act(async () => row.click());
   await until(() => !article().hasAttribute('data-folded'), 'the asking message opening');
   await until(() => el.querySelector(`[data-message-id="${ids.a}"] fieldset[data-question-key]`) !== null, 'its card');
+}, 20_000);
+
+test.skipIf(!hasDom)('an answer with pasted pictures draws like any answer: the short list, the pictures once as the attachments, no path', async () => {
+  const { el, body } = await openThread(ids.pictured, ids.picturedReply);
+  expect(text(body).startsWith('Answers to ')).toBe(true);
+  expect(text(body)).not.toContain('Answers to your questions');
+  expect(text(body)).not.toContain('Attached images');
+  expect(text(body)).not.toContain('/uploads/');
+  expect(body.querySelector('img')).toBeNull();
+  expect(rows(body).map((r) => r.anchor)).toEqual(['Q1 Which search index should the docs use?']);
+  expect(rows(body)[0]!.answer).toContain('Pagefind');
+  expect(text(body.querySelector('[data-sent-as-sent]'))).toBe('What Claude Code got');
+  const article = el.querySelector<HTMLElement>(`[data-message-article="${ids.picturedReply}"]`)!;
+  await until(() => article.querySelector('.ib-attachments') !== null, 'the attachments');
+  expect(article.querySelectorAll('.ib-attachments')).toHaveLength(1);
+  expect(text(article.querySelector('.ib-attach-h'))).toBe('2 attachments');
+  // The agent still gets each picture's path under its answer.
+  const thread = JSON.parse((await loopback(`/api/inbox/threads/${ids.pictured}`)).text).thread as { messages: { id: string; body: string }[] };
+  expect(thread.messages.find((m) => m.id === ids.picturedReply)!.body).toMatch(/\*\*Attached images:\*\*\n- \[shot-a\] `[^`]+shot-a\.png`\n- \[shot-b\] `/);
 }, 20_000);
 
 test.skipIf(!hasDom)('answers alone: no words, one message, one group', async () => {

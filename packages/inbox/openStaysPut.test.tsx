@@ -57,6 +57,8 @@ let savedMatchMedia: typeof window.matchMedia;
 /** The window's event stream, which the test fires by hand (the stream itself is not needed). */
 let pokeStream: (() => void) | null = null;
 let posted: string[] = [];
+/** The same, once the Inbox answered them. */
+let answered: string[] = [];
 /** The JSON bodies the window posted, with their paths. */
 let postedBodies: { path: string; body: Record<string, unknown> }[] = [];
 /** While set, the window's looks (`POST …/seen`) wait for it before they reach the Inbox. */
@@ -143,6 +145,7 @@ beforeEach(() => {
   media = { phone: false, reduce: false };
   savedFetch = globalThis.fetch;
   posted = [];
+  answered = [];
   postedBodies = [];
   seenGate = null;
   listAsked = 0;
@@ -156,6 +159,7 @@ beforeEach(() => {
     const listRead = (init?.method ?? 'GET') === 'GET' && String(input).split('?')[0] === '/api/inbox/threads';
     const asked = listRead ? ++listAsked : 0;
     const answer = await loopback(String(input), init?.method ?? 'GET', init?.body ? String(init.body) : undefined);
+    if ((init?.method ?? 'GET') === 'POST') answered.push(String(input));
     // This test's own list (a read answered after its test ended never marks the next test's).
     const taken = listTaken;
     if (listRead) setTimeout(() => taken.push(asked), 0);
@@ -806,13 +810,17 @@ test.skipIf(!hasDom)('a look slower than the wait: Mark unread tries once more w
   const el = await renderApp(`#project=${world.project}`);
   const first = world.news[0]!;
   // The look reaches the Inbox only after Mark unread has given up waiting for it.
-  seenGate = new Promise<void>((done) => setTimeout(done, MARK_READ_LOOK_WAIT_MS + 1_000));
+  let land: () => void = () => {};
+  seenGate = new Promise<void>((done) => (land = done));
   await openRow(el, first, null);
   await until(() => posted.some((path) => path.endsWith(`/threads/${first}/seen`)), 'the look sent');
   await until(() => hoverLabel(el, first) === 'Mark unread', 'Mark unread on the open row');
   act(() => hoverUnread(el, first)!.click());
   // The first try finds nothing to make unread; the second, after the look, writes.
-  await until(() => posted.filter((path) => path === `/api/inbox/threads/${first}/mark-unread`).length === 2, 'the second Mark unread');
+  const tries = (paths: string[]) => paths.filter((path) => path === `/api/inbox/threads/${first}/mark-unread`).length;
+  await until(() => tries(answered) === 1, 'the first Mark unread answered');
+  land();
+  await until(() => tries(posted) === 2, 'the second Mark unread');
   await until(() => !window.location.hash.includes('thread='), 'the thread to close');
   await until(() => toastEl()?.textContent?.includes('Marked unread') === true, 'the toast');
   expect(await serverSection(first)).toBe('new');

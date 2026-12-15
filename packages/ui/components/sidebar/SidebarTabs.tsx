@@ -8,7 +8,6 @@
 import React from "react";
 import type { SidebarTab } from "../../hooks/useSidebar";
 import { MessagesIcon } from "../icons/MessagesIcon";
-import { ReviewAgentsIcon } from "../ReviewAgentsIcon";
 
 interface SidebarTabsProps {
   activeTab: SidebarTab;
@@ -17,14 +16,9 @@ interface SidebarTabsProps {
   showVersionsTab?: boolean;
   showFilesTab?: boolean;
   showMessagesTab?: boolean;
-  showAgentTerminalTab?: boolean;
-  isAgentTerminalOpen?: boolean;
-  isAgentTerminalRunning?: boolean;
-  onToggleAgentTerminal?: () => void;
   hasFileAnnotations?: boolean;
   hasMessageAnnotations?: boolean;
   className?: string;
-  style?: React.CSSProperties;
 }
 
 export const SidebarTabs: React.FC<SidebarTabsProps> = ({
@@ -34,39 +28,15 @@ export const SidebarTabs: React.FC<SidebarTabsProps> = ({
   showVersionsTab,
   showFilesTab,
   showMessagesTab,
-  showAgentTerminalTab,
-  isAgentTerminalOpen,
-  isAgentTerminalRunning,
-  onToggleAgentTerminal,
   hasFileAnnotations,
   hasMessageAnnotations,
   className,
-  style,
 }) => {
   return (
     <div
       data-sidebar-tabs="true"
       className={`flex flex-col gap-1 pt-3 pl-0.5 flex-shrink-0 ${className ?? ""}`}
-      style={style}
     >
-      {showAgentTerminalTab && onToggleAgentTerminal && (
-        <button
-          onClick={onToggleAgentTerminal}
-          className={`sidebar-tab-flag group relative flex items-center justify-center w-7 h-9 rounded-r-md border border-l-0 border-border/50 bg-card/80 backdrop-blur-sm transition-colors ${
-            isAgentTerminalOpen || isAgentTerminalRunning
-              ? "text-primary"
-              : "text-muted-foreground hover:text-foreground hover:bg-card"
-          }`}
-          title={isAgentTerminalRunning ? "Agent running" : "Agent"}
-          aria-pressed={isAgentTerminalOpen}
-        >
-          <ReviewAgentsIcon className="w-3.5 h-3.5" />
-          {isAgentTerminalRunning && (
-            <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-primary" />
-          )}
-        </button>
-      )}
-
       {/* TOC tab */}
       <button
         onClick={() => onToggleTab("toc")}

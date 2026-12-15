@@ -140,7 +140,7 @@ test.skipIf(!hasDom)('on: each agent its mark and words, a terminal prompt sayin
   expect(marksOf(el)).toEqual(['Working', 'Working', null, 'Waiting on you', 'Waiting for your permission in the agent', 'Waiting for your answer in the agent', null]);
   const perm = markOf(el, 4);
   // The same jelly mark Rex draws for a blocked pane, its words as its text alternative only.
-  expect([perm.dataset.rxState, perm.dataset.rxWhere, perm.getAttribute('title'), perm.hasAttribute('data-rx-wait')]).toEqual(['permission', 'terminal', 'Waiting for your permission in the agent', true]);
+  expect([perm.dataset.rxState, perm.dataset.rxWhere, perm.getAttribute('aria-label'), perm.hasAttribute('data-rx-wait')]).toEqual(['permission', 'terminal', 'Waiting for your permission in the agent', true]);
   // Waiting on the person in the Inbox: Rex's question jelly (the "?"), never the bare waiting disc; its own words.
   const here = markOf(el, 3);
   expect([here.dataset.rxState, here.getAttribute('aria-label')]).toEqual(['question', 'Waiting on you']);

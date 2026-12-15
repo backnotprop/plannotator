@@ -578,7 +578,9 @@ const parseBlocks = (markdown: string, options: ParseMarkdownOptions | undefined
       blocks.push({
         id: `block-${currentId++}`,
         type: 'heading',
-        content: trimmed.replace(/^#+\s*/, ''),
+        // An optional closing run of `#` after a space is not part of the
+        // text (CommonMark ATX), so `## Title ##` reads `Title` as on GitHub.
+        content: trimmed.replace(/^#+\s*/, '').replace(/(?:^|[ \t]+)#+$/, ''),
         level,
         order: currentId,
         startLine: currentLineNum
@@ -586,8 +588,10 @@ const parseBlocks = (markdown: string, options: ParseMarkdownOptions | undefined
       continue;
     }
 
-    // Horizontal Rule
-    if (trimmed === '---' || trimmed === '***') {
+    // Horizontal rule (CommonMark thematic break): three or more of the same
+    // `-`, `*` or `_`, with spaces or tabs between them allowed, so `___`,
+    // `* * *` and `- - -` draw a rule as they do on GitHub.
+    if (/^([-*_])(?:[ \t]*\1){2,}$/.test(trimmed)) {
       flush();
       blocks.push({
         id: `block-${currentId++}`,
@@ -599,8 +603,10 @@ const parseBlocks = (markdown: string, options: ParseMarkdownOptions | undefined
       continue;
     }
 
-    // List Items (Simple detection)
-    const listMatch = trimmed.match(/^(\*|-|(\d+)\.)\s/);
+    // List Items (Simple detection). CommonMark bullets are `-`, `*` and `+`,
+    // and an ordered marker ends in `.` or `)`, so `+ item` and `1) step`
+    // draw as a list, as they do on GitHub.
+    const listMatch = trimmed.match(/^([-*+]|(\d+)[.)])\s/);
     if (listMatch) {
       flush(); // Treat each list item as a separate block for easier annotation
       // Calculate indentation level from leading whitespace

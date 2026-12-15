@@ -5,7 +5,7 @@
  * becomes (`ThreadPane`'s `reviewView.pullLine`), so the thread is the PR's page. It wraps on a narrow pane; the links
  * keep the line's end.
  */
-import type { InboxPull } from '@plannotator/core/inbox-types';
+import { inboxPullSizeKnown, type InboxPull } from '@plannotator/core/inbox-types';
 import { formatCount } from '@plannotator/core/inbox-format';
 import { Icon } from '../icons';
 import { checksWords } from './model';
@@ -21,7 +21,7 @@ export function PullContextLine({
   forge = null,
   error = null,
 }: {
-  pr: Pick<InboxPull, 'title' | 'head' | 'additions' | 'deletions' | 'checks'>;
+  pr: Pick<InboxPull, 'title' | 'head' | 'additions' | 'deletions' | 'checks' | 'platform' | 'files'>;
   onGuide: (() => void) | null;
   onDiff: () => void;
   /** A guided review asked for and not in yet: said in place of the Guided review link. */
@@ -45,10 +45,14 @@ export function PullContextLine({
       </span>
       {dot}
       <code className="ib-lp-head ib-pctx-head">{pr.head}</code>
-      {dot}
-      <span className="ib-pctx-size">
-        <span className="ib-add">+{formatCount(pr.additions)}</span> <span className="ib-del">−{formatCount(pr.deletions)}</span>
-      </span>
+      {inboxPullSizeKnown(pr) && (
+        <>
+          {dot}
+          <span className="ib-pctx-size">
+            <span className="ib-add">+{formatCount(pr.additions)}</span> <span className="ib-del">−{formatCount(pr.deletions)}</span>
+          </span>
+        </>
+      )}
       {checks && (
         <>
           {dot}

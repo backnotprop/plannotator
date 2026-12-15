@@ -75,8 +75,6 @@ export interface ReplyAim {
   setListOpen: (open: boolean) => void;
 }
 
-const anyText = (text: ReplyText) => () => text.get() !== '';
-
 export function useReplyAim(input: {
   threadId: string;
   /** The recipient control shows (several agents, or an ended one's reply another can take). */
@@ -102,7 +100,7 @@ export function useReplyAim(input: {
   const setAim = (next: { ids: readonly string[]; by: AimBy } | null) => setKept(next && { thread: threadId, ...next });
   const [listOpen, setListOpen] = useState(false);
   // Any character counts, a space too: the person started writing.
-  const read = anyText(input.text);
+  const read = () => active && input.text.get() !== '';
   const typed = useSyncExternalStore(input.text.subscribe, read, read);
   const holds = active && (typed || input.carries);
   /** The followed session the control showed at the last commit, in this thread: what a first character fixes. */

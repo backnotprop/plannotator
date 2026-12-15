@@ -317,7 +317,7 @@ describe("a reply to a T3 thread whose Claude runs the Claude Code mod: one owne
   test("only a T3 thread the mod wakes, with no grant, gets the while-running line: every other sender's line is unchanged", async () => {
     const ARRIVES = "The person's reply arrives in this session by itself, as a new message once the session is idle: end your turn, or go on with other work.";
     const LOOK = "If it has not arrived when you next work, call read_thread with this thread_id.";
-    const LATER = "The person's reply won't arrive in this session by itself: go on with your work and call read_thread with this thread_id later.";
+    const LATER = "The person's reply won't arrive in this session by itself. If the person is in this chat, tell them in your reply now: that you put this in their Plannotator Inbox, this link, what you are waiting for, and to tell you here when they have answered. When they next write here, call read_thread with this thread_id before you answer. With no one in the chat, go on with your work and call read_thread with this thread_id later.";
     for (const grant of [false, true]) {
       const w = await world({ grant });
       // `wakes`: the sender's own connection says it wakes the session, as the Claude Code mod and the plugins do.

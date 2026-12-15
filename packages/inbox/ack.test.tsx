@@ -179,11 +179,11 @@ const press = (key: string) =>
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
   });
 
-test.skipIf(!hasDom)('the foot is Reply and Looks good side by side; there is no New message button', async () => {
+test.skipIf(!hasDom)('the foot is Reply, Looks good and Ship it side by side; there is no New message button', async () => {
   const thread = world.news[0]!;
   const el = await renderApp(`#thread=${thread}`);
   await until(() => ackButton(el) !== null, 'the Looks good button');
-  expect(footButtons(el)).toEqual(['Reply', '👍Looks good']);
+  expect(footButtons(el)).toEqual(['Reply', '👍Looks good', 'Ship it']);
   expect(el.querySelector('[data-new-message]')).toBeNull();
   expect(ackButton(el)!.getAttribute('aria-pressed')).toBe('false');
   // No native title, and no tooltip with a mouse: resting on it opens its reaction tray (approval "inbox-reaction-tray").
@@ -251,7 +251,7 @@ test.skipIf(!hasDom)('after the person replies, Looks good is gone: the reply is
   await until(() => el.querySelector('textarea:not([data-question-other])') === null, 'the Send');
   await settle();
   expect(ackButton(el)).toBeNull();
-  expect(footButtons(el)).toEqual(['Reply']);
+  expect(footButtons(el)).toEqual(['Reply', 'Ship it']);
   expect((await serverRow(thread)).section).toBe('sent');
 }, 30_000);
 

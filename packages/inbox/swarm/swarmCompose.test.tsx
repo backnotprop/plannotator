@@ -95,11 +95,11 @@ const click = (el: Element | null) => {
   act(() => el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
 };
 
-async function open(options: { phone?: boolean; onClose?: () => void; session?: string | null } = {}) {
+async function open(options: { phone?: boolean; onClose?: () => void; session?: string | null; coordinator?: boolean } = {}) {
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);
-  const request = options.session === null ? {} : { session: options.session ?? 'ses_claude' };
+  const request = { ...(options.session === null ? {} : { session: options.session ?? 'ses_claude' }), ...(options.coordinator ? { coordinator: true } : {}) };
   act(() => {
     root = createRoot(host!);
     root.render(<ComposeDialog request={request} phone={options.phone ?? false} current={null} lastSent={null} home="/home/charlie" onSent={() => {}} onJoined={() => {}} onSaved={() => {}} onDeleted={() => {}} onClose={options.onClose ?? (() => {})} />);
@@ -470,6 +470,46 @@ test.skipIf(!hasDom)('an agent picked on another computer than the thread\'s is 
     { host: 'codex', session: 'ses_codex', machine: 'ibx_self' },
     { host: 'pi', session: 'ses_far' },
   ]);
+});
+
+test.skipIf(!hasDom)('Swarm on, Coordinator ticked: no Add an agent, no badge, no tags; unticked, they and the agents added before come back', async () => {
+  adoptSwarmOn(true);
+  await open({ coordinator: true });
+  const coordinator = () => inDialog('[data-compose-coordinator]');
+  expect(coordinator()?.getAttribute('aria-pressed')).toBe('true');
+  expect(inDialog('[data-compose-add-agent]')).toBeNull();
+  expect(inDialog('[data-swarm-badge]')).toBeNull();
+  // Unticked: Swarm is New message's again; an agent added.
+  click(coordinator());
+  click(inDialog('[data-compose-add-agent]'));
+  click(document.querySelector('[data-compose-session="ses_codex"]'));
+  expect(inDialog('[data-swarm-to-count]')?.textContent).toBe('2 agents');
+  // Ticked again: To is its first alone, nothing of Swarm's drawn.
+  click(coordinator());
+  expect(inDialog('[data-compose-add-agent]')).toBeNull();
+  expect(inDialog('[data-swarm-badge]')).toBeNull();
+  expect(inDialog('[data-compose-to-several]')).toBeNull();
+  expect(inDialog('[data-compose-to]')?.getAttribute('data-compose-to')).toBe('ses_claude');
+  // Unticked: the agent added before is back.
+  click(coordinator());
+  expect(inDialog('[data-swarm-to-count]')?.textContent).toBe('2 agents');
+  expect(inDialog('[data-swarm-badge]')).not.toBeNull();
+  // Ticked, Send goes to To alone.
+  click(coordinator());
+  type(words(), 'Run the refunds work.');
+  click(inDialog('[data-compose-send]'));
+  await until(() => starts().length === 1, 'the send');
+  expect(starts()[0]!.body.to).toMatchObject({ session: 'ses_claude' });
+  expect('tags' in starts()[0]!.body).toBe(false);
+});
+
+test.skipIf(!hasDom)("a phone, Swarm on, Coordinator ticked: To's list has no badge and no + on its rows", async () => {
+  adoptSwarmOn(true);
+  await open({ phone: true, coordinator: true });
+  click(inDialog('[data-compose-to]'));
+  await until(() => document.querySelector('[data-compose-to-sheet] [data-compose-session="ses_codex"]') !== null, 'the To list');
+  expect(document.querySelector('[data-compose-to-sheet] [data-swarm-badge]')).toBeNull();
+  expect(document.querySelector('[data-compose-to-sheet] [data-compose-add-agent]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('Swarm off: New message has no Add an agent and no badge, and Send carries no tags', async () => {

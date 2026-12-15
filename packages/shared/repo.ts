@@ -17,7 +17,9 @@ export interface RepoInfo {
  * - SSH with port: ssh://git@github.com:22/org/repo.git
  * - GitLab subgroups: git@gitlab.com:group/subgroup/project.git
  */
-export function parseRemoteUrl(url: string): string | null {
+export function parseRemoteUrl(remote: string): string | null {
+	// A trailing `/` (`https://host/org/repo/`, `…/repo.git/`) is not part of the name.
+	const url = remote?.trim().replace(/\/+$/, "");
 	if (!url) return null;
 
 	// SSH with port: ssh://git@host:22/path.git — strip scheme+host+port

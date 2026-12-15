@@ -262,8 +262,8 @@ export async function createAIRuntime(options: CreateAIRuntimeOptions = {}): Pro
   };
 
   // Off in remote mode, in-process or pulled: anyone who can reach the session
-  // URL could otherwise type into the agent session (same reasoning as the
-  // agent terminal). A remote session only SSH turned on keeps the bridge, and
+  // URL could otherwise type into the agent session. A session made remote
+  // by SSH detection keeps the bridge, and
   // answers it only for its own tunnel (`sshTunnelGate` below), so the rest of
   // the network gets exactly what remote mode gives.
   const sshOnly = isSshDetectedRemote();

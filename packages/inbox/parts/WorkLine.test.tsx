@@ -1,0 +1,94 @@
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, test } from 'bun:test';
+import type { InboxRun, InboxStepsWire, InboxStepStatus } from '@plannotator/core/inbox-types';
+
+const dom = typeof document !== 'undefined';
+
+test.skipIf(!dom)('one control groups actions only under a unique active goal from this session', async () => {
+  const { WorkLine } = await import('./WorkLine');
+  const { runSteps } = await import('../data/runSteps');
+  const host = document.createElement('div');
+  host.className = 'pn-inbox';
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const run = { state: 'working', agent: 'pi', launch_id: 'launch', since: new Date().toISOString() } as InboxRun;
+  const longGoal = 'Verify all account folders after adding, moving and removing files on the phone';
+  const list = (states: InboxStepStatus[]): InboxStepsWire => ({
+    id: 'checklist', project_id: 'project', thread_id: 'thread', presence: 'working',
+    updated_at: run.since!, agent: {kind: 'agent', session: 'one', name: null, host: 'pi'},
+    steps: states.map((status, i) => ({step: ['Check the changes', longGoal][i]!, note:null, status, at:run.since!})),
+  });
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = (async () => Response.json({steps:null})) as unknown as typeof fetch;
+  const render = (states: InboxStepStatus[], session = 'one') => act(() =>
+    root.render(<WorkLine run={run} machine={null} session={session} phone={false} lists={states.length ? [list(states)] : []} onWaiting={() => null} />));
+  try {
+    const now = Date.now();
+    render([]);
+    expect(host.textContent).toContain('Working');
+    act(() => runSteps.take({ launch_id:run.launch_id, turn_at:now, heard_at:now, count:1, steps:[{label:'Ran bun test', n:1, at:now}] }));
+    expect(host.querySelector('.ib-work-current')?.textContent).toBe('Running the tests');
+    expect(host.textContent).not.toMatch(/\d+ actions?\b/);
+    expect(host.querySelector('button')?.getAttribute('aria-description')).not.toContain('1 action');
+    render(['todo','todo']);
+    expect(host.textContent).toContain('Next');
+    render(['done','doing']);
+    expect(host.querySelectorAll('button')).toHaveLength(1);
+    expect(host.querySelector('.ib-work-title')?.textContent).toBe(longGoal);
+    expect(host.textContent).not.toMatch(/\d+ actions?\b/);
+    expect(host.querySelector('.ib-work-meta')?.textContent).toMatch(/^\d+ s$/);
+    const button = host.querySelector('button')!;
+    button.getBoundingClientRect = () => new DOMRect(50, 50, 120, 24);
+    await act(async () => { button.click(); });
+    expect(host.querySelector('[data-step-status=doing] .ib-st-t')?.textContent).toBe(longGoal);
+    expect(host.querySelector('.ib-work-current')?.textContent).toBe('Running the tests');
+    expect(host.querySelector('.ib-work-under')?.textContent).toContain('Ran bun test');
+    render(['doing','doing']);
+    expect(host.textContent).toContain('2 in progress');
+    expect(host.querySelector('.ib-work-under')).toBeNull();
+    expect(host.querySelector('.ib-work-history')?.textContent).toContain('Ran bun test');
+    render(['done','doing'], 'another');
+    expect(host.querySelector('.ib-work-under')).toBeNull();
+    expect(host.querySelector('.ib-work-history')).not.toBeNull();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    globalThis.fetch = oldFetch;
+    runSteps.clear();
+  }
+});
+
+test.skipIf(!dom)('a burst holds the readable phrase, then skips straight to the latest action', async () => {
+  const { WorkLine } = await import('./WorkLine');
+  const { runSteps } = await import('../data/runSteps');
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const start = Date.now();
+  const run = { state: 'working', agent: 'pi', launch_id: 'burst', since: new Date(start).toISOString() } as InboxRun;
+  const publish = (label: string, n: number) => act(() => {
+    runSteps.take({ launch_id: run.launch_id, turn_at: start, heard_at: start + n, count: n, steps: [{ label, n, at: start + n }] });
+  });
+  const phrase = () => host.querySelector('.ib-work-current')?.textContent;
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = (async () => Response.json({steps:null})) as unknown as typeof fetch;
+  try {
+    act(() => root.render(<WorkLine run={run} machine={null} phone={true} lists={[]} onWaiting={() => null} />));
+    publish('Read inbox.css', 1);
+    publish('Ran bun test', 2);
+    publish('Edited Tip.tsx', 3);
+    publish('Ran bun run build', 4);
+    expect(phrase()).toBe('Reading inbox.css');
+    expect(host.querySelector('.ib-work-meta')?.textContent).toMatch(/^\d+ (s|min)$/);
+    expect(host.querySelector('[aria-live]')).toBeNull();
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 1210)); });
+    expect(phrase()).toBe('Building the project');
+    expect(host.querySelector('.ib-work-previous')?.textContent).toBe('Reading inbox.css');
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    globalThis.fetch = oldFetch;
+    runSteps.clear();
+  }
+});

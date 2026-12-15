@@ -193,7 +193,7 @@ describe("groups and rows", () => {
     expect(message.question?.key).toBeTruthy();
     expect(marked(message.snippet.text, message.snippet.marks)).toEqual(["rate", "lim"]);
     // The agent's host rides along (additive), so the window draws that agent's mark.
-    expect(message.author).toEqual({ kind: "agent", name: "Claude Code", host: "claude-code" });
+    expect(message.author).toEqual({ kind: "agent", name: "Claude Code", host: "claude-code", session: CLAUDE.session });
     const file = answer.groups!.files![0] as InboxSearchFileRow;
     expect(file).toMatchObject({ type: "file", name: "relay-rate-limits.md", folder: "implementation", kind: "md", thread_id: root.id });
     expect(marked(file.name, file.name_marks)).toEqual(["rate", "lim"]);
@@ -209,8 +209,8 @@ describe("groups and rows", () => {
     const index = await built(store);
     const rows = search(index, "warmup").groups!.messages! as InboxSearchMessageRow[];
     expect(Object.fromEntries(rows.map((r) => [r.id, r.author]))).toEqual({
-      [fromPi.id]: { kind: "agent", name: "Pi", host: "pi" },
-      [unknown.id]: { kind: "agent", name: "Helper", host: null },
+      [fromPi.id]: { kind: "agent", name: "Pi", host: "pi", session: PI.session },
+      [unknown.id]: { kind: "agent", name: "Helper", host: null, session: "ses_c" },
     });
   });
 

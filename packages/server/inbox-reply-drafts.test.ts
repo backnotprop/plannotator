@@ -321,7 +321,11 @@ describe("reply drafts", () => {
     const deadline = Date.now() + 3000;
     while (!text.includes("event: drafts") && Date.now() < deadline) text += decoder.decode((await reader.read()).value);
     controller.abort();
-    expect(text).toContain(`event: drafts\ndata: {"thread_id":"${thread_id}"}`);
+    const frame = JSON.parse(text.split("event: drafts\ndata: ")[1]!.split("\n")[0]!);
+    expect(frame.thread_id).toBe(thread_id);
+    expect(frame.row.reply_preview).toBe("words");
+    expect(frame.row.unsent.reply_at).toBe(server.store.replyDraft(thread_id)!.updated_at);
+    expect(frame.row.acted_at).toBeTruthy();
   });
 });
 
@@ -484,6 +488,32 @@ describe("reply drafts keep long pastes", () => {
     expect(server.store.replyDraft(thread_id)).toEqual(theirs);
   });
 
+  test("a file the sending window itself added to the draft after its Send stays alone when that Send lands late", async () => {
+    const { server, send } = await setup();
+    const { thread_id, message_id } = await send("The nightly import failed.", "ses_late");
+    const late = `/api/inbox/messages/${message_id}/reply`;
+    const sent = await upload(server, "pasted-text-sent.txt", LOG);
+    const added = await upload(server, "pasted-text-added.txt", `${LOG}added\n`);
+    const more = await upload(server, "pasted-text-more.txt", `${LOG}more\n`);
+    const mine = (await draftOf(await save(server, thread_id, { body: "Yes", base: null, files: [pasted(sent.upload_id, 3)] })))!;
+    const add = (base: string, file: { upload_id: string }, fields: object) =>
+      save(server, thread_id, { body: "Yes", base, files_add: [pasted(file.upload_id, 3)], files_remove: [], files_place: [], ...fields });
+    // Two files, each joined by a save that names the version the Send carries.
+    const one = (await draftOf(await add(mine.updated_at, added, { sent_as: mine.updated_at })))!;
+    await draftOf(await add(one.updated_at, more, { sent_as: mine.updated_at }));
+    expect((await post(server, late, { idempotency_key: "late-1", words: "Yes", uploads: [sent.upload_id], clear_draft: mine.updated_at })).status).toBe(200);
+    const left = server.store.replyDraft(thread_id)!;
+    expect([left.body, left.files?.map((f) => f.upload_id)]).toEqual(["", [added.upload_id, more.upload_id]]);
+    // Another window changed the draft in between: it is that window's, and stays whole.
+    const again = (await draftOf(await save(server, thread_id, { body: "Go", base: left.updated_at })))!;
+    const theirs = await upload(server, "pasted-text-theirs.txt", `${LOG}theirs\n`);
+    const changed = (await draftOf(await save(server, thread_id, { body: "Go", base: again.updated_at, files_add: [pasted(theirs.upload_id, 2)], files_remove: [], files_place: [] })))!;
+    const last = await upload(server, "pasted-text-last.txt", `${LOG}last\n`);
+    const whole = (await draftOf(await save(server, thread_id, { body: "Go", base: changed.updated_at, files_add: [pasted(last.upload_id, 2)], files_remove: [], files_place: [], sent_as: again.updated_at })))!;
+    expect((await post(server, late, { idempotency_key: "late-2", words: "Go", clear_draft: again.updated_at })).status).toBe(200);
+    expect(server.store.replyDraft(thread_id)).toEqual(whole);
+  });
+
   test("a Send carrying some of a draft's pastes drops them from every reply draft (a new updated_at, a draft left empty goes) and says so in `event: drafts`", async () => {
     const { server, send } = await setup();
     const { thread_id, message_id } = await send("The nightly import failed.", "ses_x");
@@ -512,11 +542,11 @@ describe("reply drafts keep long pastes", () => {
     expect(server.store.replyDraft(elsewhere)).toBeNull();
     // Both threads' windows hear it.
     const deadline = Date.now() + 3000;
-    const heard = () => text.includes(`event: drafts\ndata: {"thread_id":"${thread_id}"}`) && text.includes(`event: drafts\ndata: {"thread_id":"${elsewhere}"}`);
+    const heard = () => text.includes(`event: drafts\ndata: {"thread_id":"${thread_id}","row":`) && text.includes(`event: drafts\ndata: {"thread_id":"${elsewhere}","row":`);
     while (!heard() && Date.now() < deadline) text += decoder.decode((await reader.read()).value);
     controller.abort();
-    expect(text).toContain(`event: drafts\ndata: {"thread_id":"${elsewhere}"}`);
-    expect(text).toContain(`event: drafts\ndata: {"thread_id":"${thread_id}"}`);
+    expect(text).toContain(`event: drafts\ndata: {"thread_id":"${elsewhere}","row":`);
+    expect(text).toContain(`event: drafts\ndata: {"thread_id":"${thread_id}","row":`);
     // What the windows read back names no gone upload.
     const read = (await (await fetch(url(server, `/api/inbox/threads/${thread_id}/draft`))).json()) as { draft: InboxReplyDraft };
     expect(read.draft).toEqual(left);
@@ -778,7 +808,7 @@ describe("reply drafts keep every attached file", () => {
     expect(pending(server, other.upload_id)).toBe(true);
     expect((await rowOf(server, thread_id)).unsent?.reply_at).toBe(left.updated_at);
     const deadline = Date.now() + 3000;
-    const heard = `event: drafts\ndata: {"thread_id":"${thread_id}"}`;
+    const heard = `event: drafts\ndata: {"thread_id":"${thread_id}","row":`;
     while (!text.includes(heard) && Date.now() < deadline) text += decoder.decode((await reader.read()).value);
     controller.abort();
     expect(text).toContain(heard);

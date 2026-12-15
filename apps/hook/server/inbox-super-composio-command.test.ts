@@ -32,9 +32,11 @@ describe("plannotator inbox composio", () => {
     const h = harness();
     expect(await h.run([RUN, "list", "--search", "incidents"])).toBe(0);
     expect(await h.run([RUN, "run", "PAGERDUTY_LIST_INCIDENTS", '{"statuses":["triggered"]}'])).toBe(0);
+    expect(await h.run([RUN, "list", "--app=linear", "--search", "open issues"])).toBe(0);
     expect(h.sent).toEqual([
       { path: "/api/inbox/super/watch/composio", body: { run: RUN, action: "list", search: "incidents" } },
       { path: "/api/inbox/super/watch/composio", body: { run: RUN, action: "run", tool: "PAGERDUTY_LIST_INCIDENTS", arguments: { statuses: ["triggered"] } } },
+      { path: "/api/inbox/super/watch/composio", body: { run: RUN, action: "list", app: "linear", search: "open issues" } },
     ]);
     expect(h.out[0]).toBe("PAGERDUTY_LIST_INCIDENTS: List incidents.\n");
   });

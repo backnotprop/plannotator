@@ -20,7 +20,8 @@ const REGISTRY = JSON.stringify({ v: 1, pid: 1, port: 4100, token: 't'.repeat(40
 const reply = (id: string, body: string): InboxReplyCommand =>
   ({ type: 'reply', id, thread_id: 'msg_thread1', reply_to: 'msg_ask1', subject: 'Runner', body, url: 'http://127.0.0.1:4100/#thread=msg_thread1' }) as InboxReplyCommand
 const FIRST = reply('msg_first', 'Use the ARM runner.')
-const SECOND = reply('msg_second', 'And pin the image.')
+// In another thread: one thread's waiting messages go in as one turn (inbox-together.test.ts).
+const SECOND = { ...reply('msg_second', 'And pin the image.'), thread_id: 'msg_thread2' }
 // A reply with an upload and open questions, as the Inbox words it for the agent (`inboxBodyForAgent`).
 const WITH_FILE = reply(
   'msg_file',

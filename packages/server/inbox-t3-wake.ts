@@ -67,6 +67,7 @@ import type { T3Credentials } from "@plannotator/t3-code/auth";
 import type { T3Rpc } from "@plannotator/t3-code/t3-client";
 import { codexQueueMessage } from "./inbox-codex-wake";
 import { createT3Claims, INBOX_T3_READ_BACK_AFTER_MS, type T3Local, type T3Route, type T3Try, tryThroughT3 } from "./inbox-t3-local";
+import { ghostTagUnsettled } from "./inbox-wake-claims";
 
 /** The T3 client loads only once a grant exists: every other CLI start skips the MCP client. */
 let t3Modules: Promise<[typeof import("@plannotator/t3-code/auth"), typeof import("@plannotator/t3-code/delivery"), typeof import("@plannotator/t3-code/t3-client")]> | null = null;
@@ -743,8 +744,11 @@ export function createInboxT3Wake(options: {
     recordWaits();
     for (const key of [...retryAt.keys()]) if (!sendable.has(key)) retryAt.delete(key);
     for (const key of [...refused.keys()]) if (!pendingKeys.has(key)) refused.delete(key);
-    // A claim whose item no longer waits (delivered, read, deleted) is done with.
-    for (const key of claims.keys()) if (!pendingKeys.has(key)) claims.drop(itemOfKey(key), sessionOfKey(key));
+    // A claim whose item no longer waits (delivered, read, deleted) is done with; one transiently hidden is kept.
+    for (const key of claims.keys()) {
+      if (pendingKeys.has(key) || ghostTagUnsettled(store, itemOfKey(key), sessionOfKey(key))) continue;
+      claims.drop(itemOfKey(key), sessionOfKey(key));
+    }
     for (const key of [...checking]) if (!pendingKeys.has(key)) checking.delete(key);
     scheduleRetry();
     watchGrants(noGrant || [...refused.values()].some((under) => under !== null) ? mark : null);
