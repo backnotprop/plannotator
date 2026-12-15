@@ -985,6 +985,11 @@ function sendingEndsAt(rows: readonly InboxListRow[]): number {
   return until;
 }
 
+/** What the live sessions answered while rows were worked out: each call, how to ask it again, and its answer. */
+type PresenceCalls = Map<string, { ask: () => unknown; answer: string }>;
+
+const newestRowFirst = (a: InboxListRow, b: InboxListRow) => b.last_at.localeCompare(a.last_at) || b.thread_id.localeCompare(a.thread_id);
+
 export class InboxStore {
   readonly dir: string;
   /** The live sessions, for the rows' delivery; null (tests, tools): not known, every session counts as there. */
@@ -1188,9 +1193,9 @@ export class InboxStore {
   /** How many times the store was read again from disk (a deletion): a reader's derived view is stale once it changes. */
   private reloads = 0;
   /**
-   * Counts every change to what the list rows read (`listRow`): each line applied, a question or annotation put
+   * Counts every change to what the list rows read (`listRow`): a line affecting multiple rows, a question or annotation put
    * back, a reply draft saved or dropped, a re-read, the live sessions handed in. `listRows()` keeps its last
-   * answer while this stays the same (`rowsMemo`).
+   * answer while this stays the same, refreshing threads marked dirty by new agent messages (`rowsMemo`).
    */
   private changes = 0;
   /**
@@ -1198,7 +1203,7 @@ export class InboxStore {
    * (`InboxDeliveryPresence`, keyed by the call): it is given again while nothing in the store changed and every
    * one of those calls still answers the same, so it is exactly what building it again would give.
    */
-  private rowsMemo: { changes: number; presence: InboxDeliveryPresence | null; calls: Map<string, { ask: () => unknown; answer: string }>; rows: InboxListRow[]; until: number } | null = null;
+  private rowsMemo: { dirty: Set<string>; changes: number; presence: InboxDeliveryPresence | null; handedVersion: number | null; calls: PresenceCalls; rows: InboxListRow[]; at: number; until: number } | null = null;
   /**
    * Each agent session's latest message id (by its first line's seq), kept as each message is first applied, in
    * the order the sessions first wrote: `latestAgentMessages` and `lastThreadsBySession` read it instead of every
@@ -1324,7 +1329,13 @@ export class InboxStore {
         else if (id !== attachment.diagram_id) attachment.diagram_id = id;
       }
     }
-    this.changes += 1;
+    // Checklists decorate rows in the server after listRows(). The base rows do
+    // not read them. Keep checking live delivery and sending expiry as usual.
+    // A new agent message affects its own thread. Keep broad invalidation for
+    // edits, project changes and other records. A later full rebuild wins.
+    if (line.kind === "message" && line.record.author.kind === "agent" && !this.messageSeq.has(line.record.id)) {
+      this.rowsMemo?.dirty.add(line.record.thread_id);
+    } else if (line.kind !== "steps") this.changes += 1;
     if (line.seq > this.seq) this.seq = line.seq;
     const id = `${line.kind}:${line.id}`;
     const previous = this.latest.get(id);
@@ -3001,14 +3012,17 @@ export class InboxStore {
 
   /**
    * The live sessions as `listRows()` builds its memo: each answer is noted with the call that gave it, so the
-   * memo can ask again and know the rows would come out the same (`rowsMemo`).
+   * memo can ask again and know the rows would come out the same (`rowsMemo`). `seen`: what this read was already
+   * answered, by call. One read sees one answer: a session that ends between the memo's check and a row worked out
+   * again (or between two rows) would leave a row that does not match the answer noted beside it.
    */
-  private recordingPresence(presence: InboxDeliveryPresence, calls: Map<string, { ask: () => unknown; answer: string }>): InboxDeliveryPresence {
+  private recordingPresence(presence: InboxDeliveryPresence, calls: PresenceCalls, seen: Map<string, unknown>): InboxDeliveryPresence {
     const noted = <A extends unknown[], R>(name: string, fn: ((...args: A) => R) | undefined): ((...args: A) => R) | undefined => {
       if (!fn) return undefined;
       return (...args: A): R => {
-        const answer = fn(...args);
         const key = `${name}\0${args.join("\0")}`;
+        if (!seen.has(key)) seen.set(key, fn(...args));
+        const answer = seen.get(key) as R;
         if (!calls.has(key)) calls.set(key, { ask: () => fn(...args), answer: JSON.stringify(answer) ?? "undefined" });
         return answer;
       };
@@ -3229,32 +3243,59 @@ export class InboxStore {
   private listRowsRead(filter: { projectId?: string | null; session?: string | null }): InboxListRow[] {
     if (filter.projectId || filter.session) return this.buildRows(filter);
     // Every thread: the last answer while nothing it read changed (`rowsMemo`). A copy of the list, the same rows.
-    const memo = this.rowsMemo;
-    if (memo && memo.changes === this.changes && memo.presence === this.deliveryPresence && this.now().getTime() < memo.until) {
+    let memo = this.rowsMemo;
+    // Without live sessions, rowDelivery reads handoffs directly and recordingPresence cannot track them.
+    const presence = this.deliveryPresence;
+    const handedVersion = presence ? null : this.handover.handedVersion();
+    const seen = new Map<string, unknown>();
+    const now = this.now().getTime();
+    // A clock correction during a read can put a queued row back inside its sending minute.
+    // Rebuild once without caching, even if the clock keeps moving backwards.
+    const afterRollback = () => {
+      this.rowsMemo = null;
+      return this.buildRows(filter);
+    };
+    // Before `at`: the clock was set back, and a tick that turned `queued` may be `sending` again.
+    if (memo && memo.changes === this.changes && memo.presence === presence && memo.handedVersion === handedVersion && now >= memo.at && now < memo.until) {
       let same = true;
-      for (const { ask, answer } of memo.calls.values()) {
-        if ((JSON.stringify(ask()) ?? "undefined") !== answer) {
+      for (const [key, { ask, answer }] of memo.calls) {
+        const said = ask();
+        seen.set(key, said);
+        if ((JSON.stringify(said) ?? "undefined") !== answer) {
           same = false;
           break;
         }
       }
-      if (same) return memo.rows.slice();
-    }
-    const presence = this.deliveryPresence;
-    const calls = new Map<string, { ask: () => unknown; answer: string }>();
+      if (!same) memo = null;
+      else if (!memo.dirty.size) return this.now().getTime() < now ? afterRollback() : memo.rows.slice();
+    } else memo = null;
+    // Keep checking every presence dependency of the retained rows, and
+    // record dependencies introduced by the new messages as well.
+    const calls: PresenceCalls = memo?.calls ?? new Map();
+    const build = () => {
+      if (!memo) return this.buildRows(filter);
+      const rows = memo.rows.filter(row => !memo.dirty.has(row.thread_id));
+      for (const id of memo.dirty) {
+        const row = this.listRow(id);
+        if (row) rows.push(row);
+      }
+      return rows.sort(newestRowFirst);
+    };
     const changes = this.changes;
     let rows: InboxListRow[];
     if (presence) {
-      this.deliveryPresence = this.recordingPresence(presence, calls);
+      this.deliveryPresence = this.recordingPresence(presence, calls, seen);
       try {
-        rows = this.buildRows(filter);
+        rows = build();
       } finally {
         this.deliveryPresence = presence;
       }
     } else {
-      rows = this.buildRows(filter);
+      rows = build();
     }
-    this.rowsMemo = { changes, presence, calls, rows, until: sendingEndsAt(rows) };
+    const at = this.now().getTime();
+    if (at < now) return afterRollback();
+    this.rowsMemo = { dirty: new Set(), changes, presence, handedVersion, calls, rows, at, until: sendingEndsAt(rows) };
     return rows.slice();
   }
 
@@ -3286,7 +3327,7 @@ export class InboxStore {
       const row = this.listRow(threadId);
       if (row) out.push(row);
     }
-    return out.sort((a, b) => b.last_at.localeCompare(a.last_at) || b.thread_id.localeCompare(a.thread_id));
+    return out.sort(newestRowFirst);
   }
 
   /**
