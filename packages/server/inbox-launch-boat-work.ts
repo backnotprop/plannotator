@@ -77,8 +77,9 @@ interface Side {
   tree: string;
 }
 interface Pending {
-  /** The number of the agent's kept versions. */
+  /** The number of the agent's kept versions, and the tree of this one. */
   n: number;
+  tree: string;
   files: string[];
   /** Its commits could not go on the branch: what they changed is in the folder, not committed. */
   unlanded: boolean;
@@ -935,7 +936,7 @@ function landingOf(options: { folders?: string; say?: BoatSay; log?: (line: stri
       ours.left = after;
       await hold(ours, place, { here: after.head, "here-tree": newTree });
       const pending: Pending | null = keep
-        ? { n, files: [...new Set([...(st.pending?.files ?? []), ...conflicts])].sort(), unlanded: unlanded || !!st.pending?.unlanded, ...(strange || st.pending?.strange ? { strange: true } : {}) }
+        ? { n, tree: M.tree, files: [...new Set([...(st.pending?.files ?? []), ...conflicts])].sort(), unlanded: unlanded || !!st.pending?.unlanded, ...(strange || st.pending?.strange ? { strange: true } : {}) }
         : st.pending;
       save(place, {
         ...st,
@@ -1048,7 +1049,9 @@ function landingOf(options: { folders?: string; say?: BoatSay; log?: (line: stri
 
   /** What can't ever go in, and has no machine left to give it again: out of the way of what comes next, and said. */
   const setAside = (place: BoatPlace, error: unknown): void => {
-    const to = join(place.dir, `came-aside-${Date.now()}`);
+    // Not in the launch's own folder, which goes with it.
+    const to = join(dirname(load(place)!.dir), "kept", `${place.launchId}-came-${Date.now()}`);
+    mkdirSync(dirname(to), { recursive: true });
     renameSync(cameDir(place), to);
     options.say?.(place, `aside-${Date.now()}`, `What the agent did on boat can't go into ${place.here}: ${reason(error)}. Its machine is gone, so it can't be asked for again; what came is kept in \`${to}\`.`);
   };
@@ -1191,7 +1194,7 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
     }
     const known = st ? [st.there.head, st.there.wip].filter(isSha) : [];
     // What a lost machine's agent still has to merge, for the new one.
-    const also = !st && (found?.pending ?? found?.note) ? found!.there.tree : null;
+    const also = st ? null : ((found?.pending ?? found?.note)?.tree ?? null);
     const { wip, commits, pack: bytes, who, remotes } = await ours.parcelFor([now.head, now.tree, also, ...known].join(" "), () => pack(ours, now, known, also));
     const machine = options.machine(place.machine);
     let packed: { inline: Uint8Array } | { path: string } = { inline: bytes };
@@ -1203,7 +1206,7 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
     // On a new machine the agent hasn't what it was told to merge: that goes there again.
     const pending = st ? st.pending : (found?.pending ?? found?.note ?? null);
     const n = pending?.n ?? 0;
-    const kept = pending ? { dir: keptDir(place, n), tree: found!.there.tree, paths: [...(await entriesAt(ours, found!.there.tree, pending.files)).keys()] } : null;
+    const kept = pending ? { dir: keptDir(place, n), tree: pending.tree, paths: [...(await entriesAt(ours, pending.tree, pending.files)).keys()] } : null;
     const stayed = sayStayed(place, found?.stayed ?? [], await ours.stayed().catch(() => []), "here");
     const next: WorkState = {
       v: 1,

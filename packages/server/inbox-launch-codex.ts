@@ -858,6 +858,8 @@ export function createCodexLaunchHost(
     })();
   };
 
+  /** `takeUp` once more, for those that could not be reached (boat was not linked). */
+  let again = () => {};
   /** The turns an earlier Inbox left running on boat, taken up where they began: each goes on as if nothing had happened. */
   const takeUp = (roots: readonly InboxMessage[]) => {
     for (const { launch } of roots) {
@@ -1272,6 +1274,7 @@ export function createCodexLaunchHost(
      * Open in Terminal: `codex resume` on the thread. With the Inbox's app-server running, it ends first (its turn
      * interrupted) and the command waits for it; a restart under way is cancelled.
      */
+    takeUpAgain: () => again(),
     terminal(launch: InboxLaunchRecord): string {
       const thread = launch.session_ref;
       if (!thread) return `cd ${shellQuote(launch.folder)} && codex`;
@@ -1306,6 +1309,7 @@ export function createCodexLaunchHost(
         },
       });
       takeUp(context.roots());
+      again = () => takeUp(context.roots());
       return permissions;
     },
 

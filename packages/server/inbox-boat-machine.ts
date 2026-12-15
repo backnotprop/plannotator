@@ -33,7 +33,7 @@ export class BoatError extends Error {
 
 /** The line to boat failed: no answer came, or not all of it. The same again may well go through. */
 export class BoatLineError extends Error {}
-const onLine = (asked: Promise<Response>): Promise<Response> => asked.catch((error) => Promise.reject(error instanceof BoatLineError ? error : new BoatLineError(error instanceof Error ? error.message : String(error), { cause: error })));
+const onLine = <T>(asked: Promise<T>): Promise<T> => asked.catch((error) => Promise.reject(error instanceof BoatLineError ? error : new BoatLineError(error instanceof Error ? error.message : String(error), { cause: error })));
 
 /** A script ran on the machine and failed there: no dropped line, so the same again fails again. */
 export class BoatScriptError extends Error {}
@@ -44,7 +44,14 @@ export async function boatCall(f: BoatFetch, key: string, method: string, path: 
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", "User-Agent": "plannotator-inbox", ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   }));
-  const json = await res.json().catch(() => null);
+  const text = await onLine(res.text());
+  let json: any = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    // A yes that can't be read was cut on its way; a no has its status.
+    if (res.ok) throw new BoatLineError("boat: its answer came only in part.");
+  }
   if (!res.ok) {
     const after = Number(res.headers.get("retry-after"));
     throw new BoatError(`boat: ${json?.message ?? json?.error?.message ?? `HTTP ${res.status}`}`, res.status, json?.code ?? json?.error?.code ?? null, after > 0 ? after * 1000 : null);
@@ -102,6 +109,7 @@ export function boatMachine(id: string, key: string, f: BoatFetch = fetch): Boat
     },
     async run(script, timeoutSeconds = 300) {
       const done = await call(f, key, "POST", `/sandboxes/${id}/commands`, { command: "bash -s", stdin: script, timeoutSeconds });
+      if (!done) throw new BoatLineError("boat: its answer came only in part.");
       if (done.exitCode !== 0 || done.timedOut) {
         const last = String(done.stderr ?? "").trim().split("\n").pop() || (done.timedOut ? "it took too long" : `exit ${done.exitCode}`);
         throw new BoatScriptError(`boat: ${last}`);
