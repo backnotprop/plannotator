@@ -405,6 +405,8 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // draft on the window's own Inbox (inbox-comment-drafts.ts) and reaches this one only as the mark's note. Phones
   // have no decision mode.
   { method: "GET", route: /^decisions$/, window: () => "/api/inbox/decisions", machineOnly: true },
+  // What agents here settled without asking (mark `decided`, inbox-decided.ts), read only.
+  { method: "GET", route: /^decided$/, window: () => "/api/inbox/decided", machineOnly: true },
   // This Inbox's coordinators in a linked machine's window (mark `coordinators`, inbox-coordinators-far.ts): the live
   // ones, and that window's presses on one (a write only with its window's mark). The plain 404 while the switch is off
   // here. Phones have no coordinators.
