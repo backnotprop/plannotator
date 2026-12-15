@@ -124,10 +124,10 @@ async function press(path: string, body: Record<string, unknown>): Promise<Recor
   return (await res.json()) as Record<string, any>;
 }
 
-/** Studio's own list row for a thread, as its read gives it. */
-async function rowOf(thread: string): Promise<Record<string, any> | null> {
-  const list = await read<{ sections: Record<string, Record<string, any>[]> }>(studio, '/api/inbox/messages');
-  for (const rows of Object.values(list.sections ?? {})) for (const row of rows ?? []) if (row.thread_id === thread) return row;
+/** A machine's list row for a thread, as its window's read gives it (a linked machine's rows too). */
+async function rowOf(thread: string, m: Machine = studio): Promise<Record<string, any> | null> {
+  const list = await read<{ sections: { threads: Record<string, any>[] }[] }>(m, '/api/inbox/threads?archived=exclude&snoozed=exclude&machines=1');
+  for (const section of list.sections ?? []) for (const row of section.threads ?? []) if (row.thread_id === thread) return row;
   return null;
 }
 
@@ -168,6 +168,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
     .toBe(true);
   folder = scratchProject(join(studio.root, 'src'), 'harbor');
   chat = await say(CHAT_SESSION, 'Release week', 'The e2e run for 4.2 is going; I will tell you here when it is green.');
+  await expect.poll(async () => (await rowOf(chat))?.project?.id ?? null, { timeout: 15_000 }).not.toBeNull();
   const project = (await rowOf(chat))!.project.id as string;
   coordinator = (await press('/api/inbox/coordinators', { thread_id: chat, name: 'Release week' })).coordinator.id;
   // The Codex thread: its turn starts the e2e run in a background terminal and ends while the run goes on.
@@ -220,6 +221,7 @@ test("its turn over with the e2e run still going: the row, the coordinator's Thr
 
   // The checks: Studio's read, both windows' words.
   expect((await rowOf(worker))?.waiting_on).toMatchObject({ what: 'bun run test:e2e --shard 2', more: 0 });
+  await expect.poll(async () => (await rowOf(worker, laptop))?.waiting_on?.what ?? null, { timeout: 20_000 }).toBe('bun run test:e2e --shard 2');
   await studioPage.goto(`${studio.url}#thread=${chat}`);
   await expect(panelRow(studioPage).locator('[data-co-waiting]')).toHaveText(WAITING, { timeout: 20_000 });
   await studioPage.goto(studio.url);
@@ -232,6 +234,7 @@ test("its turn over with the e2e run still going: the row, the coordinator's Thr
   await expect(folded(studioPage).locator('[data-co-waiting]')).toHaveCount(0, { timeout: 20_000 });
   await expect(folded(laptopPage).locator('[data-co-waiting]')).toHaveCount(0, { timeout: 20_000 });
   expect((await rowOf(worker))?.waiting_on).toBeUndefined();
+  await expect.poll(async () => (await rowOf(worker, laptop))?.waiting_on ?? null, { timeout: 20_000 }).toBeNull();
   await shot(laptopPage, '05-laptop-run-done');
   await phone.close();
   expect(errors).toEqual([]);
