@@ -484,6 +484,32 @@ describe("reply drafts keep long pastes", () => {
     expect(server.store.replyDraft(thread_id)).toEqual(theirs);
   });
 
+  test("a file the sending window itself added to the draft after its Send stays alone when that Send lands late", async () => {
+    const { server, send } = await setup();
+    const { thread_id, message_id } = await send("The nightly import failed.", "ses_late");
+    const late = `/api/inbox/messages/${message_id}/reply`;
+    const sent = await upload(server, "pasted-text-sent.txt", LOG);
+    const added = await upload(server, "pasted-text-added.txt", `${LOG}added\n`);
+    const more = await upload(server, "pasted-text-more.txt", `${LOG}more\n`);
+    const mine = (await draftOf(await save(server, thread_id, { body: "Yes", base: null, files: [pasted(sent.upload_id, 3)] })))!;
+    const add = (base: string, file: { upload_id: string }, fields: object) =>
+      save(server, thread_id, { body: "Yes", base, files_add: [pasted(file.upload_id, 3)], files_remove: [], files_place: [], ...fields });
+    // Two files, each joined by a save that names the version the Send carries.
+    const one = (await draftOf(await add(mine.updated_at, added, { sent_as: mine.updated_at })))!;
+    await draftOf(await add(one.updated_at, more, { sent_as: mine.updated_at }));
+    expect((await post(server, late, { idempotency_key: "late-1", words: "Yes", uploads: [sent.upload_id], clear_draft: mine.updated_at })).status).toBe(200);
+    const left = server.store.replyDraft(thread_id)!;
+    expect([left.body, left.files?.map((f) => f.upload_id)]).toEqual(["", [added.upload_id, more.upload_id]]);
+    // Another window changed the draft in between: it is that window's, and stays whole.
+    const again = (await draftOf(await save(server, thread_id, { body: "Go", base: left.updated_at })))!;
+    const theirs = await upload(server, "pasted-text-theirs.txt", `${LOG}theirs\n`);
+    const changed = (await draftOf(await save(server, thread_id, { body: "Go", base: again.updated_at, files_add: [pasted(theirs.upload_id, 2)], files_remove: [], files_place: [] })))!;
+    const last = await upload(server, "pasted-text-last.txt", `${LOG}last\n`);
+    const whole = (await draftOf(await save(server, thread_id, { body: "Go", base: changed.updated_at, files_add: [pasted(last.upload_id, 2)], files_remove: [], files_place: [], sent_as: again.updated_at })))!;
+    expect((await post(server, late, { idempotency_key: "late-2", words: "Go", clear_draft: again.updated_at })).status).toBe(200);
+    expect(server.store.replyDraft(thread_id)).toEqual(whole);
+  });
+
   test("a Send carrying some of a draft's pastes drops them from every reply draft (a new updated_at, a draft left empty goes) and says so in `event: drafts`", async () => {
     const { server, send } = await setup();
     const { thread_id, message_id } = await send("The nightly import failed.", "ses_x");

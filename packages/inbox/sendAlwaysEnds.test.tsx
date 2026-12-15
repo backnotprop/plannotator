@@ -1193,9 +1193,9 @@ test.skipIf(!hasDom)('back in the thread while its Send is out, and the phone wr
 /** Past the pause a draft's save waits (500 ms). */
 const pastSavePause = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 700))));
 
-/** A file picked in the box, uploaded at once as `upl_late`; the answer is the files each draft save added, in order. */
-function attachFile(el: HTMLElement): { added: string[][]; restore: () => void } {
-  const file = { upload_id: 'upl_late', name: 'late.txt', mime: 'text/plain', size: 1, sha256: 'a', created_at: '2026-11-27T10:21:00.000Z' };
+/** A file picked in the box, uploaded at once as `id` (one that went is never a draft's again: a case after one takes its own); the answer is the files each draft save added, in order. */
+function attachFile(el: HTMLElement, id = 'upl_late'): { added: string[][]; restore: () => void } {
+  const file = { upload_id: id, name: 'late.txt', mime: 'text/plain', size: 1, sha256: 'a', created_at: '2026-11-27T10:21:00.000Z' };
   const savedXhr = globalThis.XMLHttpRequest;
   globalThis.XMLHttpRequest = class {
     status = 201;
@@ -1263,9 +1263,9 @@ test.skipIf(!hasDom)('a file added while the Send is out, then another thread op
 });
 
 /** The box open with its words and a file the draft holds, and Send pressed: its reply is held until `release` (`landed`: only its answer). */
-async function sendWithFile(landed = false): Promise<{ added: string[][]; release: () => void; restore: () => void }> {
+async function sendWithFile(landed = false, id?: string): Promise<{ added: string[][]; release: () => void; restore: () => void }> {
   const el = await open();
-  const { added, restore } = attachFile(el);
+  const { added, restore } = attachFile(el, id);
   await until(() => added.flat().length === 1, LIMIT * 6);
   await settle(4);
   const release = holdReplies(landed);
@@ -1302,3 +1302,53 @@ test.skipIf(!hasDom)('a Send with a file is refused after the person left: the d
     restore();
   }
 });
+
+test.skipIf(!hasDom)('a Send with a file is refused after the person left and discarded the draft on the phone: the file does not come back', async () => {
+  replyModes = ['refuse-4xx'];
+  const { added, release, restore } = await sendWithFile(false, 'upl_gone');
+  try {
+    leave();
+    draftNow = null;
+    release();
+    await until(() => replyPosts.length === 1, LIMIT * 6);
+    await pastSavePause();
+    expect([draftNow, added.flat()]).toEqual([null, ['upl_gone']]);
+  } finally {
+    restore();
+  }
+});
+
+for (const left of [true, false]) {
+  test.skipIf(!hasDom)(`no answer to a Send, and a file added ${left ? 'before the person left' : 'once the words are back in the box'}: its save names the draft that Send carries`, async () => {
+    replyMode = 'hang';
+    const saves: { body: string; sent_as?: string; files_add?: unknown[] }[] = [];
+    let clears: string | undefined;
+    const inner = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST' && String(input).endsWith('/draft')) saves.push(JSON.parse(String(init.body)));
+      if (String(input).endsWith('/reply')) clears = (JSON.parse(String(init!.body)) as { clear_draft?: string }).clear_draft;
+      return inner(input, init);
+    }) as typeof fetch;
+    const el = await open();
+    await pressSend(el);
+    await settle(2);
+    if (!left) await until(() => state(el).line === MAY_HAVE_GONE, LIMIT * 6);
+    const { restore } = attachFile(el, 'upl_after');
+    try {
+      await settle(4);
+      if (left) leave();
+      await until(() => saves.some((s) => s.files_add?.length), LIMIT * 12);
+      const save = saves.find((s) => s.files_add?.length)!;
+      expect(clears).toBeTruthy();
+      expect([save.body, save.sent_as]).toEqual([WORDS, clears]);
+      if (left) return;
+      // Other words are not what that Send carries.
+      saves.length = 0;
+      type(el, 'Something else.');
+      await until(() => saves.length > 0, LIMIT * 6);
+      expect(saves.map((s) => s.sent_as)).toEqual([undefined]);
+    } finally {
+      restore();
+    }
+  });
+}

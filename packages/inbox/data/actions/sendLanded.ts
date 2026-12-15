@@ -13,6 +13,8 @@ export interface UnconfirmedSend {
   comments: string[];
   picks: string[];
   at: number;
+  /** The draft its words were saved as (`clear_draft`): a save of the same words names it (`sentDraftOf`). */
+  draft?: string;
   /**
    * Given up with no answer (`InboxWriteTimeout`): the request may still be on its way (a slow Inbox, a phone's
    * connection sending it again after a network change), so the read back's "not there" is not the end. The window
@@ -28,9 +30,10 @@ export function unconfirmedSend(
   key: string,
   words: string,
   uploads: string[],
-  requests: readonly { messageId: string; input: { annotation_ids?: string[]; questions?: readonly { key: string }[] } }[],
+  requests: readonly { messageId: string; input: { annotation_ids?: string[]; questions?: readonly { key: string }[]; clear_draft?: string } }[],
   late?: UnconfirmedSend['late'],
 ): UnconfirmedSend {
+  const draft = requests.find((r) => r.input.clear_draft)?.input.clear_draft;
   return {
     key,
     words,
@@ -38,6 +41,7 @@ export function unconfirmedSend(
     comments: requests.flatMap((r) => r.input.annotation_ids ?? []),
     picks: requests.flatMap((r) => (r.input.questions ?? []).map((q) => `${r.messageId}/${q.key}`)),
     at: Date.now(),
+    ...(draft ? { draft } : {}),
     ...(late ? { late } : {}),
   };
 }
@@ -63,6 +67,14 @@ class Unconfirmed extends Map<string, UnconfirmedSend> {
   }
 }
 export const unconfirmed: Map<string, UnconfirmedSend> = new Unconfirmed();
+/**
+ * The draft a Send not confirmed carries, while `words` are still that Send's: a save of them (a file added beside) says
+ * so (`sent_as`), so the Send landing later takes its words out of the draft and leaves the file.
+ */
+export function sentDraftOf(threadId: string, words: string): string | undefined {
+  const send = unconfirmed.get(threadId);
+  return send && send.words === words.trim() ? send.draft : undefined;
+}
 export const UNCONFIRMED_MS = 10 * 60_000;
 /** A Send given up is looked for after a reload for this long: past it, Send again is an ordinary Send. */
 export const LATE_KEPT_MS = 24 * 60 * 60_000;
