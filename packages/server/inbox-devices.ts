@@ -540,6 +540,8 @@ const DOOR_OWN_ROUTES = [
   { method: "POST", route: "far-wake", grant: "machine", needs: "machines" },
   { method: "POST", route: "agent-reply", grant: "machine", needs: "machines" },
   { method: "POST", route: "far-delivered", grant: "machine", needs: "machines" },
+  // A coordinator there closes an agent here that finished its thread (inbox-agent-close.ts, whose checks run here).
+  { method: "POST", route: "agent-close", grant: "machine", needs: "machines" },
   // Swarm (inbox-swarm-route.ts): a linked computer's agent's `plannotator inbox swarm` for a thread here.
   { method: "POST", route: "swarm", grant: "machine", needs: "machines" },
   { method: "POST", route: "link-back", grant: "machine", needs: "machines" },
@@ -827,6 +829,8 @@ export interface InboxDevicesContext {
     wake: (machine: string, body: Record<string, unknown>) => unknown;
     reply: (machine: string, body: Record<string, unknown>) => Promise<unknown>;
     delivered: (machine: string, body: Record<string, unknown>) => unknown;
+    /** End a finished agent of this computer for a coordinator there (inbox-agent-close.ts): its refusals are answers. */
+    close?: (machine: string, body: Record<string, unknown>) => Promise<unknown>;
     /** Swarm: that computer's agent's swarm command for a thread here (inbox-swarm-route.ts `farSwarmAnswer`). */
     swarm?: (machine: string, body: Record<string, unknown>) => unknown;
   };
@@ -1570,6 +1574,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
     "POST far-wake": async (req, _url, device) => (context.farTags ? await farTagWrite(device, () => context.readBody(req), context.farTags.wake) : routeNotFound(device)),
     "POST agent-reply": async (req, _url, device) => (context.farTags ? await farTagWrite(device, () => context.readBody(req), context.farTags.reply) : routeNotFound(device)),
     "POST far-delivered": async (req, _url, device) => (context.farTags ? await farTagWrite(device, () => context.readBody(req), context.farTags.delivered) : routeNotFound(device)),
+    "POST agent-close": async (req, _url, device) => (context.farTags?.close ? await farTagWrite(device, () => context.readBody(req), context.farTags.close) : routeNotFound(device)),
     "POST swarm": async (req, _url, device) => (context.farTags?.swarm ? await farTagWrite(device, () => context.readBody(req), context.farTags.swarm) : routeNotFound(device)),
     // Loopback is taken only when this request and its device's pairing both came from this computer (inbox-same-computer.ts).
     "POST link-back": async (req, _url, device, here) => context.machines?.()?.linkBack(device.id, await context.readBody(req), here && pairedHere.has(device.id)) ?? routeNotFound(device),

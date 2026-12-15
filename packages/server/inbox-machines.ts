@@ -25,7 +25,8 @@
  *    (`link-back`, `unlink`).
  */
 
-import { INBOX_LINKED_MARKS, inboxPullUrlOfKey, inboxRowArchived, isInboxId, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxMachineAccountsRead, type InboxSentFrom, type InboxTagColours } from "@plannotator/core/inbox-types";
+import type { InboxAgentClosed } from "./inbox-agent-close";
+import { INBOX_LINKED_MARKS, inboxRunsInChecked, inboxPullUrlOfKey, inboxRowArchived, isInboxId, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxMachineAccountsRead, type InboxSentFrom, type InboxTagColours } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { inboxSnoozeRefusal, inboxSnoozeRunning } from "@plannotator/core/inbox-snooze";
@@ -76,7 +77,7 @@ import { createLinkThrough, LINK_THROUGH_ASK_ROUTE, LINK_THROUGH_INTRODUCE_ROUTE
 import type { LinkThroughView } from "@plannotator/core/inbox-link-through";
 
 /** A far tag's door routes (inbox-far-tags.ts): this Inbox sends them itself; the forward never does. */
-const FAR_TAG_OWN_ROUTES = new Set([FAR_TAGGABLE_ROUTE, FAR_WAKE_ROUTE, FAR_AGENT_REPLY_ROUTE, FAR_DELIVERED_ROUTE, "swarm"]);
+const FAR_TAG_OWN_ROUTES = new Set([FAR_TAGGABLE_ROUTE, FAR_WAKE_ROUTE, FAR_AGENT_REPLY_ROUTE, FAR_DELIVERED_ROUTE, "agent-close", "swarm"]);
 
 /** The most rows a linked machine's door gives in one archived page (its `INBOX_ARCHIVED_PAGE_MAX`). */
 const FAR_ARCHIVED_LIMIT_MAX = 200;
@@ -85,6 +86,8 @@ const FAR_ARCHIVED_LIMIT_MAX = 200;
 export const MACHINE_WRITE_WAIT_MS = 4_000;
 /** How long the merged Board waits for a linked machine's Board it has not read yet. */
 const MERGED_CARDS_WAIT_MS = 2_000;
+/** How long a linked computer may take to close an agent (T3 Code is asked twice there); under the command's own 30 s. */
+const CLOSE_AGENT_WAIT_MS = 25_000;
 /** How long Unlink waits for the other machine to hear it before it unlinks here anyway (the other side learns at its next contact). */
 const UNLINK_TELL_MS = 5_000;
 /**
@@ -1560,6 +1563,41 @@ export function createInboxMachines(context: InboxMachinesContext) {
   };
 
   /**
+   * A coordinator here closes an agent on a linked computer (inbox-coordinator-close.ts): asked of that computer now or
+   * not at all. Its own Inbox makes every check and answers what it did, or why not, in its own words.
+   */
+  const closeAgent = async (machine: string, session: string): Promise<InboxAgentClosed> => {
+    const name = links.get(machine)?.name ?? "the linked computer";
+    const peer = peers.get(machine);
+    if (!peer || peer.state === "revoked") throw new InboxError("machine_offline", `${name} is not linked to this computer any more. Nothing was closed.`);
+    const older = () => new InboxError("machine_needs_update", `Plannotator on ${name} is too old to close an agent from here. Nothing was closed; tell the person to update it.`);
+    if (peer.state === "needs_update") throw older();
+    const away = () => new InboxError("machine_offline", `${name} cannot be reached now. Nothing is known to have closed: try again once it is back.`);
+    if (peer.state !== "online") {
+      peer.poke();
+      throw away();
+    }
+    let status: number;
+    let body: Record<string, unknown> | null = null;
+    try {
+      const response = await peer.request("agent-close", "", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session }), timeoutMs: CLOSE_AGENT_WAIT_MS, signal: AbortSignal.timeout(CLOSE_AGENT_WAIT_MS) });
+      status = response.status;
+      const raw = await readCapped(response, 64 * 1024);
+      body = raw === null ? null : (JSON.parse(raw) as Record<string, unknown> | null);
+    } catch {
+      throw away();
+    }
+    const code = typeof body?.code === "string" ? body.code : null;
+    if (status === 404 && (code === null || code === "device_route_not_found")) throw older();
+    if (status !== 200 || typeof body?.closed !== "boolean") {
+      const said = typeof body?.error === "string" ? body.error.replace(/\p{Cc}/gu, " ").slice(0, 400) : `${name} did not say why. Nothing was closed.`;
+      throw new InboxError(code !== null && /^[a-z_]{1,40}$/.test(code) ? code : "close_failed", `On ${name}: ${said}`);
+    }
+    const left = body.left === "nothing" || body.left === "shell" || body.left === "t3_thread" ? body.left : null;
+    return { closed: body.closed, ...(body.already === true ? { already: true as const } : {}), runs_in: inboxRunsInChecked(body.runs_in) ?? null, left, ...(body.restarts === true ? { restarts: true } : {}) };
+  };
+
+  /**
    * Add and Remove on a linked machine's Accounts row (inbox-claude-accounts.ts there): the same four steps as this
    * computer's, through that machine's door. Not linked, asleep or a version apart answers as the read does; a door
    * without the route is an older Plannotator, or one whose `experimental.accounts` is off (`needs_update`). Only the
@@ -2013,6 +2051,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     control,
     accountsOf,
     claudeAccountOf,
+    closeAgent,
     linkBack,
     unlinkedBy,
     /** This Inbox's links as its list names them to a linked computer (`link_through`, mark `link-through`). */

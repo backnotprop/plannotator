@@ -392,7 +392,7 @@ import { createIconSetFetcher, iconSetsPointer, INBOX_ICON_SETS_DIR } from "./in
 import { createInboxAgentFacesFile } from "@plannotator/shared/inbox/agent-faces";
 import type { InboxAgentFacesWire } from "@plannotator/core/inbox-types";
 import { createInboxArtifactPins } from "./inbox-artifact-pins";
-import { inboxCapabilitySwitchesOf, isInboxNote } from "@plannotator/core/inbox-types";
+import { inboxCapabilitySwitchesOf, isInboxNote, isInboxRecipientSessionId } from "@plannotator/core/inbox-types";
 import { artifactPinsWire } from "./inbox-artifacts-merged";
 import { createInboxSnoozes } from "./inbox-snooze";
 import { inboxRowAsOf, inboxRowSnoozed, inboxSplitSnoozed } from "@plannotator/core/inbox-snooze";
@@ -471,7 +471,8 @@ import { coordinatorSettings, createInboxCoordinators } from "./inbox-coordinato
 import { coordinatorOpens } from "@plannotator/shared/inbox/coordinator-fields";
 import { coordinatorFolders } from "./inbox-coordinator-folders";
 import { coordinatorSetupLines } from "@plannotator/shared/inbox/coordinator-setup-words";
-import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
+import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
+import { questionsOf, stateOf, waiting } from "@plannotator/shared/inbox/coordinator-view";
 import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
 import { createCoordinatorMadeNotes, type CoordinatorMadeNotes } from "./inbox-coordinator-made";
 import { createCoordinatorSwitch, type CoordinatorSwitch } from "./inbox-coordinator-switch";
@@ -479,6 +480,10 @@ import { coordinatorThreadIn, createCoordinatorAgentRoute } from "./inbox-coordi
 import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
 import { coordinatorNoteName, createCoordinatorRun } from "./inbox-coordinator-run";
 import { agentFailed, agentStopped } from "./inbox-coordinator-stop";
+import { coordinatorThreadFinished, type CoordinatorThreadWork } from "./inbox-coordinator-close";
+import { createInboxAgentClose, type InboxAgentCloseDeps } from "./inbox-agent-close";
+import { createInboxHerdr, inboxHerdrSocket } from "./inbox-herdr";
+import { runsInReader, type InboxRunsInReader } from "./inbox-runs-in";
 import { createCoordinatorWatch, type CoordinatorWatch } from "./inbox-coordinator-watch";
 import { createCoordinatorRemind } from "./inbox-coordinator-remind";
 import { createCoordinatorAnswer } from "./inbox-coordinator-answer";
@@ -933,6 +938,8 @@ export interface InboxServerOptions {
   orcaWake?: { now?: () => number; log?: (line: string) => void; sendTimeoutMs?: number };
   cloudWake?: { now?: () => number; gapMs?: number; timeoutMs?: number; retryMs?: number; log?: (line: string) => void };
   /** The Antigravity wake (inbox-antigravity-wake.ts): tests shorten its time limits and log. */
+  /** Tests: the processes, terminals and apps a coordinator's `close` acts on, in place of this computer's. */
+  agentClose?: Partial<InboxAgentCloseDeps>;
   antigravityWake?: { now?: () => number; log?: (line: string) => void; sendTimeoutMs?: number; lookupTimeoutMs?: number; waitCheckMs?: number; appClients?: readonly string[] };
 }
 
@@ -1807,6 +1814,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   let heldStoppedSoon: () => void = () => {};
   /** The coordinators' watch (inbox-coordinator-watch.ts), made below: told when a run line moved; the recap a coordinator's chat adds. */
   let coordinatorWatch: CoordinatorWatch | null = null;
+  // What each agent here runs in (inbox-runs-in.ts), bound once the launch engine and the wakes exist.
+  let runsInNow: () => InboxRunsInReader = () => () => null;
   /** The made note held while a new coordinator's agent starts (inbox-coordinator-made.ts), made below. */
   let coordinatorMadeNotes: CoordinatorMadeNotes | null = null;
   /** The person giving a coordinator's chat to another agent (inbox-coordinator-switch.ts). */
@@ -5888,6 +5897,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A session that is an agent with a face (its conversation's earlier id, its launch): its threads show that face too.
     firstSeen: agentFirstSeen,
     onSent: noteSend,
+    // A pane a session names by its block alone (Rex 0.1): which Rex session holds it, as Rex last said.
+    rexSessionOf: (block) => rex.heldBy(block),
     onOrcaChat: (session, chat) => {
       orcaWake.noteChat(session, chat);
       // A chat the Inbox started in Orca: its launch's message becomes this session's (inbox-launch.ts `orcaChat`).
@@ -6928,12 +6939,70 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const run = launch.threadRun(c.thread_id)?.run?.state;
     return !!agent?.live && agent.state !== "ended" && run !== "stopped" && run !== "missing" && run !== "failed";
   };
+  // What each agent here runs in (inbox-runs-in.ts): a reader per read of the list, so the launches are gone over once.
+  runsInNow = () =>
+    runsInReader({
+      launched: () => launch.launchedSessions(),
+      said: (session) => live.saidPlaceOf(session),
+      orcaChat: (session) => orcaWake.chatOf(session),
+      cloud: (session) => cloudAgents.agent(session) !== null || cloudMoves.movedOf(session)?.state === "there",
+    });
+  /** A thread as its coordinator's `close` weighs it, from one read of the list. */
+  const threadWork = (entry: InboxCoordinatorThread, list: ReturnType<typeof coordinatorReads.list>): CoordinatorThreadWork => {
+    const one = coordinatorThreadIn(coordinatorReads, entry, list, [entry.thread_id]);
+    const steps = one.row?.steps_progress;
+    return { state: stateOf(one, Date.now()), stepsLeft: steps ? Math.max(0, steps.total - steps.done) : 0, asks: questionsOf(one).some(waiting) };
+  };
+  /** A thread here its agent still has unfinished work in, for `close`; those of `finished` left out. */
+  const otherWork = (session: string, finished: readonly string[]): { id: string; name: string } | null => {
+    const list = coordinatorReads.list();
+    const held = new Map<string, InboxCoordinatorThread>();
+    for (const c of coordinators.list()) if (!c.ended_at) for (const m of c.managed) if (!m.released_at) held.set(m.thread_id, m);
+    for (const row of list.rows) {
+      if (finished.includes(row.thread_id) || inboxRowArchived(row) || store.threadOwner(row.thread_id)?.session !== session) continue;
+      const entry = held.get(row.thread_id);
+      const steps = row.steps_progress;
+      // A coordinator's own word first; else what is left to see of it: steps not done, a PR still open.
+      const left = entry ? !coordinatorThreadFinished(entry, threadWork(entry, list)) : (!!steps && steps.done < steps.total) || (row.pulls?.items ?? (row.pulls ? [row.pulls.headline] : [])).some((pull) => pull.state === "open" || pull.state === "draft");
+      if (left) return { id: row.thread_id, name: row.thread_name ?? row.subject ?? row.thread_id };
+    }
+    return null;
+  };
+  // End a finished agent here (inbox-agent-close.ts): a coordinator's `close`, this computer's or a linked one's.
+  const agentClose = createInboxAgentClose({
+    agent: (session) => coordinatorReads.list().agents.find((a) => a.session === session || a.continues?.includes(session)) ?? null,
+    runsIn: (session, host) => runsInNow()(session, host),
+    launched: (session) => launch.launchedSessions().get(session) ?? null,
+    busy: (session) => live.deliveryConnectionOf(session)?.busy ?? launch.busyOf(session),
+    stop: (session) => launch.stopSession(session),
+    said: (session) => live.saidPlaceOf(session),
+    pending: (session) => store.pendingReplies(session).length > 0 || farWakes.pendingFor(session).length > 0,
+    otherWork,
+    rex,
+    herdr: createInboxHerdr({ defaultSocket: process.env.PLANNOTATOR_TEST_SANDBOX || process.env.NODE_ENV === "test" ? null : inboxHerdrSocket(homedir()) }),
+    t3: launch.t3Thread,
+    hostPids: (host, session, listing) => launch.hostPids(host, session, listing),
+    claudeDir: process.env.PLANNOTATOR_TEST_SANDBOX ? null : process.env.CLAUDE_CONFIG_DIR || join(options.openInHome ?? homedir(), ".claude"),
+    ...options.agentClose,
+  });
+  /** The linked computer a thread's agent runs on, for an agent that is not this computer's own. */
+  const farAgentOf = (threadId: string, session: string): { id: string; name: string } | null => {
+    if (live.isSessionLive(session)) return null;
+    const machine = store.farSessions(threadId).get(session)?.machine;
+    return machine && machine !== machines.selfId ? { id: machine, name: machines.nameOf(machine) ?? "a linked computer" } : null;
+  };
   // `plannotator inbox coordinator <verb>` (inbox-coordinator-agent.ts): the coordinator chat's agent; this computer's own.
   const coordinatorAgentRoute = createCoordinatorAgentRoute({
     acted: (id) => coordinatorWatch?.acted(id),
     on: coordinatorOn,
     coordinators,
     ...coordinatorReads,
+    place: (threadId, owner) => {
+      const far = farAgentOf(threadId, owner.session);
+      if (!far) return { runs_in: runsInNow()(owner.session, owner.host), machine: null };
+      const agent = machines.agents().find((group) => group.machine === far.id)?.agents.find((a) => a.session === owner.session || a.continues?.includes(owner.session)) ?? null;
+      return { runs_in: agent?.runs_in ?? null, machine: far.name, agent };
+    },
     formerAgents: (threadId) => store.coordinatorFormerAgents(threadId),
     arrived: (session) => coordinatorSwitch?.arrived(session),
     threadOfMessage: (messageId) => store.message(messageId)?.thread_id ?? null,
@@ -6978,6 +7047,17 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       chatLaunch: (chatId) => launch.launchOfThread(chatId),
       // stop, restart (inbox-coordinator-stop.ts): the run line's own Stop and Try again.
       launches: { run: (threadId) => launch.threadRun(threadId), root: (threadId) => launch.rootRun(threadId), stop: (threadId) => launch.stopThread(threadId), retry: (threadId) => launch.retryThread(threadId) },
+      runsIn: () => runsInNow(),
+      // close (inbox-coordinator-close.ts): a finished thread's agent ends where it runs, here or on a linked computer.
+      closing: {
+        work: (entry) => threadWork(entry, coordinatorReads.list()),
+        drafted: (threadId) => store.replyDraft(threadId) !== null,
+        machineOf: farAgentOf,
+        otherWork,
+        pending: (session) => store.pendingReplies(session).length > 0,
+        here: (session, finished) => agentClose.close(session, { finished }),
+        far: (machine, session) => machines.closeAgent(machine, session),
+      },
       now: () => Date.now(),
     }),
   });
@@ -8103,7 +8183,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const phone = door !== undefined && !fromMachine;
         const listed = faces ? rows.agents.map((group) => ({ ...group, faces: faces.faces, faces_rev: faces.rev, face_tiles: true as const })) : rows.agents;
         // Where this computer's agents live and what their panes say, as Rex says now, in every window; Show in Rex by where the window is.
-        const agents = withMoves(withRexPlaces(listed, phone ? null : thisComputersWindow(req, via) ? "here" : "away"));
+        const placed = withMoves(withRexPlaces(listed, phone ? null : thisComputersWindow(req, via) ? "here" : "away"));
+        // What each runs in, for a coordinator on the linked machine that asks (`InboxAgent.runs_in`): no window draws it.
+        const runsIn = fromMachine ? runsInNow() : null;
+        const agents = runsIn ? placed.map((group) => ({ ...group, agents: group.agents.map((agent) => {
+          const runs = agent.live ? runsIn(agent.session, agent.host) : null;
+          return runs ? { ...agent, runs_in: runs } : agent;
+        }) })) : placed;
         // And the "Show archived" switch, which every linked machine keeps the same (inbox-show-archived.ts), the
         // artifacts pinned here (mark `artifact-pins`): that machine's windows show them on this Inbox's threads, and the
         // saved reaction emoji (inbox-reactions-shared.ts), the capability switches with their flips (inbox-capability-set.ts),
@@ -11010,6 +11096,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         wake: (machine, body) => farWakes.receive(machine, body, (threadId) => threadPageUrl(threadId)),
         reply: (machine, body) => farTags.agentReply(machine, body),
         delivered: (machine, body) => farTags.delivered(machine, body),
+        // A coordinator there closes an agent here: every check is this Inbox's own, of its own threads.
+        close: async (_machine, body) => {
+          if (!isInboxRecipientSessionId(body.session)) throw new InboxError("validation_error", "session: a session id.", { field: "session" });
+          return agentClose.close(body.session);
+        },
         swarm: (machine, body) => farSwarmAnswer(swarmCtx, machine, body),
       },
       machineUpdate: {

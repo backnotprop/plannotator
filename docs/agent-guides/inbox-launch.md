@@ -112,6 +112,26 @@ After Stop or a respawn, the session's earlier polls would keep it "live"; it co
 
 **Delete and Try again during a start.** Try again is refused while a start or respawn runs. Delete during a start marks the launch deleted; when `--bg` answers, the session it made is stopped and removed and the thread is left as it is. A session `--bg` started but the supervisor never listed is stopped and removed before the start is marked failed.
 
+### What an agent runs in
+
+For a coordinator, the Inbox says what each agent runs in (`InboxRunsIn`, `packages/core/inbox-types.ts`; `packages/server/inbox-runs-in.ts`): Rex, Herdr, T3 Code, Orca, Conductor, a terminal by its name, the background, or the cloud; null when nothing says. From what the Inbox already holds, and nothing is asked of any app: the launch that started it (`launchedSessions`), the T3 host, the Orca chat it said, else the `place` its connection reads from its environment and sends in its polls (`INBOX_PLACE_POLL_FIELD`: `rex`, `herdr`, `conductor`, `terminal`; "Where an agent lives" in `inbox-notifications-and-agents.md`). One reader per read of the list, so the launches are gone over once however many agents there are. An agent's row carries it as `runs_in` only in a linked computer's list read; no window draws it.
+
+### Closing a finished agent
+
+`packages/server/inbox-agent-close.ts`, for a coordinator's `close` (`inbox-coordinator.md`) here or on a linked computer (`POST agent-close`, `inbox-machines.md`). It ends the agent's session and what it ran in; the thread and the transcript stay.
+
+| Runs in | What closes |
+|---|---|
+| The background, or a Rex tab the Inbox opened | The launch's own Stop (`stopSession`, as the coordinator's stop), which closes that tab. A reply starts the same session again. |
+| A Rex or Herdr pane the person opened | The agent's process (SIGTERM); the pane and its shell stay. When the pane's own program is the agent, nothing else is in it: its app closes it (Rex `block.close`, Herdr `pane.close`). |
+| Another terminal | The agent's process; the terminal stays. |
+| T3 Code | Its thread is settled (`t3_thread_organize`), never archived: T3 refuses a message to an archived thread. T3 ends the idle process itself after about 2 minutes. |
+| Orca, Conductor, the cloud | Nothing: `close_not_offered`. Orca's command line closes terminals, not chats; Conductor's archives cloud sessions only. |
+
+Refused, with nothing changed: a turn runs (`agent_working`), it waits on the person here or at a prompt (`agent_waits_on_person`), words to it are not taken yet (`message_waiting`), it owns another thread with work left (`agent_has_other_work`: one a coordinator holds and has not finished, or one with steps not done or a PR open), its pane is the one in front or a key was pressed in its terminal in the last 10 minutes (`person_is_there`; the terminal device's last read, which `w` shows as idle time), nothing says whether a turn runs (`turn_unknown`: Codex in a plain terminal), or its process cannot be told for sure (`close_unsure`). The agent's state is read again right before it ends. The process is found by the session on its command line, its host's own check (Pi's claims), or Claude Code's `~/.claude/sessions/<pid>.json`, and each must still be that agent's program in `ps`.
+
+Herdr (`packages/server/inbox-herdr.ts`) is asked over its socket (`HERDR_SOCKET_PATH`, else `~/.config/herdr/herdr.sock`), only one this user owns: `pane.get`, `pane.process_info`, `pane.close`. Its panes' contents are never read and nothing is typed into them, as with Rex.
+
 ### The rolling lines
 
 Under "<Agent> is working" (the owner, 2026-12-14, "for every agent the Inbox runs"): the step the agent just finished, faded; the step it is on, with its own clock; and that step's detail under it, faded (its thinking's last whole sentence, a command's last line of output, the lines an edit changed). A new step rolls them up (.34 s; under reduced motion they only fade). The line adds " · N steps", before the silence words of a turn the Inbox calls `silent` (" · no output for N min", above). Pressing the lines opens every step the Inbox holds (the last 40, how many came before, each with how long it took, "now" on the current one). Once the turn is over, the agent's last message keeps "<Agent> worked for N min · N steps", which opens the same list.
