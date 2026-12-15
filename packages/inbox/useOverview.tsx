@@ -97,6 +97,9 @@ export function OverviewProvider({ children }: { children: ReactNode }) {
   return <OverviewContext.Provider value={value}>{children}</OverviewContext.Provider>;
 }
 
+/** Null where nothing reads usage: Settings is drawn on its own too. */
+export const useOverviewIfAny = (): Overview | null => useContext(OverviewContext);
+
 export function useOverview(): Overview {
   const overview = useContext(OverviewContext);
   if (!overview) throw new Error('useOverview needs an OverviewProvider');

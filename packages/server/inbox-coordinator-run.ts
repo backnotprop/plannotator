@@ -410,9 +410,10 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     const threadId = ask.thread!;
     ownLive(c, threadId);
     const at = new Date(deps.now());
-    if (verb === "release") deps.coordinators.release(c.id, threadId, at);
-    else deps.coordinators.done(c.id, threadId, at);
-    deps.coordinators.log(c.id, { kind: verb === "release" ? "released" : "done", thread_id: threadId, text: deps.root(threadId)?.thread_name ?? threadId }, at);
+    if (verb === "release") {
+      deps.coordinators.release(c.id, threadId, at);
+      deps.coordinators.log(c.id, { kind: "released", thread_id: threadId, text: deps.root(threadId)?.thread_name ?? threadId }, at);
+    } else deps.coordinators.done(c.id, threadId, at, deps.root(threadId)?.thread_name ?? threadId);
     const json = { thread: threadId, state: verb === "release" ? "released" : "done", started_open: coordinatorStartsOf(deps.coordinators.get(c.id) ?? c).open };
     return { text: verb === "release" ? `Released ${threadId}. It and its agent go on unchanged.` : `Marked ${threadId} done. It is off your open list; archiving stays the person's.`, json };
   };
