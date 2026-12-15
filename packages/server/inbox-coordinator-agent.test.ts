@@ -409,6 +409,15 @@ describe("coordinator asks", () => {
     expect(createInboxCoordinators(dir).get(id)!.asks).toEqual([{ key: "mac", name: "Test on a Mac", message_id: "msg_chat", state: "complete" }]);
   });
 
+  test("an ask still worked on without a description says so when it is logged or changed; one with it, or done, does not", async () => {
+    const { call } = setup();
+    const text = async (body: Record<string, unknown>) => (await call(body))!.json.text as string;
+    expect(await text({ ...create })).toContain("ask mac --details -");
+    expect(await text({ verb: "ask", key: "mac", state: "in-progress" })).toContain("no description yet");
+    expect(await text({ verb: "ask", key: "mac", details: "Wants: a clean install." })).not.toContain("no description yet");
+    expect(await text({ ...create, key: "done", state: "complete" })).not.toContain("no description yet");
+  });
+
   test("details: kept whole with the ask, replaced, left alone, cleared; the list only marks them, and asks <key> reads one in full", async () => {
     const { call, coordinators, dir, id, state } = setup();
     let updates = 0;

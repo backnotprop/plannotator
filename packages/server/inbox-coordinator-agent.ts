@@ -408,7 +408,9 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       const notHeld = ask.threads?.find((thread) => !held.has(thread));
       if (notHeld) throw new InboxError("thread_not_managed", `${notHeld} is not on your list of threads. Your threads: plannotator inbox coordinator list.`);
       const item = deps.coordinators.setAsk(c.id, { key: ask.key!, state, message_id: messageId, name, ...(ask.threads ? { threads: ask.threads } : {}) }, ask.details);
-      return { text: row(item), json: item };
+      // The person reads an ask's description by pointing at it, so one still worked on without it is asked for here.
+      const missing = ask.details === undefined && item.state !== "complete" && !item.details_at;
+      return { text: missing ? `${row(item)}\nThis ask has no description yet. Write what the person wants, what is decided and what is left: plannotator inbox coordinator ask ${item.key} --details -` : row(item), json: item };
     }
     if (ask.verb === "list") {
       const read = coordinatorThreadReader(deps, deps.list(), ids);
