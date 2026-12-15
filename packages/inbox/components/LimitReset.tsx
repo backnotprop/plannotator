@@ -37,7 +37,7 @@ interface InThread {
 }
 
 export function LimitReset({ account, machine, computer, thread = null }: { account: InboxCodexAccount | null; machine: string | null; computer: string | null; thread?: InThread | null }) {
-  const [using, setUsing] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<InboxLimitReset | null>(null);
   const signedIn = account?.state === 'signed_in' ? account : null;
   const resets = signedIn?.resets ?? null;
@@ -45,33 +45,33 @@ export function LimitReset({ account, machine, computer, thread = null }: { acco
   const worthIt = inboxResetWorthIt(signedIn?.limits ?? null, Date.now());
   const use = async () => {
     if (!resets) return;
-    setUsing(true);
+    setBusy(true);
     thread?.onUsing(true);
     setSaid(null);
     const answer = await inboxApi.useCodexReset(resets.available, machine).catch((): InboxLimitReset => ({ outcome: 'not_sure', account: null }));
     if (answer.account) setCodexAccount(machine, answer.account);
     setSaid(answer);
     if (answer.outcome === 'reset' || answer.outcome === 'already_used') await thread?.tryAgain?.();
-    setUsing(false);
+    setBusy(false);
     thread?.onUsing(false);
   };
   const by = resets?.use_by ? monthDay(new Date(resets.use_by)) : null;
   return (
-    <div className="ib-reset" data-limit-reset={using ? 'using' : (said?.outcome ?? 'ready')}>
+    <div className="ib-reset" data-limit-reset={busy ? 'using' : (said?.outcome ?? 'ready')}>
       <span className="ib-reset-say" role="status">
         {said && <span data-limit-reset-said="">{resetWords(said, computer)}</span>}
         {resets && !(said && (said.outcome === 'reset' || said.outcome === 'already_used')) && (
           <span data-limit-resets="">
             {thread ? `You have ${count(resets.available)}` : `${count(resets.available)} left`}
             {by && `, use ${resets.available > 1 ? 'the first ' : ''}by ${by}`}
-            {!worthIt && !using && '. Almost nothing is used, so one would be wasted now.'}
+            {!worthIt && !busy && '. Almost nothing is used, so one would be wasted now.'}
           </span>
         )}
       </span>
       <span className="ib-reset-acts">
         {resets && worthIt && (
-          <button type="button" className="ib-btn ib-sm" disabled={using || thread?.locked} onClick={() => void use()} data-limit-reset-use="">
-            {using ? 'Resetting…' : `${thread?.tryAgain ? 'Reset and try again' : 'Reset now'}, 1 of ${resets.available}`}
+          <button type="button" className="ib-btn ib-sm" disabled={busy || thread?.locked} onClick={() => void use()} data-limit-reset-use="">
+            {busy ? 'Resetting…' : `${thread?.tryAgain ? 'Reset and try again' : 'Reset now'}, 1 of ${resets.available}`}
           </button>
         )}
         {thread?.beside}

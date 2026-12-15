@@ -341,22 +341,22 @@ export function createInboxCodexAccount(options: {
   };
 
   let reading: Promise<InboxCodexAccount> | null = null;
-  let using: Promise<InboxLimitReset> | null = null;
+  let resetting: Promise<InboxLimitReset> | null = null;
   return {
     useReset(seen) {
       // A second press while one runs is the same press.
-      using ??= useOnce(seen).finally(() => {
-        using = null;
+      resetting ??= useOnce(seen).finally(() => {
+        resetting = null;
       });
       let timer: ReturnType<typeof setTimeout> | undefined;
       const late = new Promise<InboxLimitReset>((done) => {
         timer = setTimeout(() => done({ outcome: "not_sure", account: null }), options.resetWaitMs ?? RESET_WAIT_MS);
       });
-      return Promise.race([using, late]).finally(() => clearTimeout(timer));
+      return Promise.race([resetting, late]).finally(() => clearTimeout(timer));
     },
     read() {
       // No second Codex beside a reset under way; what it reads after is kept.
-      if (using) return kept ? Promise.resolve(kept.account) : using.then((used) => used.account ?? { state: "unknown" });
+      if (resetting) return kept ? Promise.resolve(kept.account) : resetting.then((used) => used.account ?? { state: "unknown" });
       if (kept && (finishing || (now() - kept.at < CODEX_ACCOUNT_TTL_MS && now() >= kept.at))) return Promise.resolve(kept.account);
       reading ??= readOnce()
         .then((account) => {
