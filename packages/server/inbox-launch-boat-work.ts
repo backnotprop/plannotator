@@ -605,6 +605,14 @@ const realOf = (folder: string) => {
     return folder;
   }
 };
+/** What a thread says of files that did not go along for their name. */
+export function stayedWords(files: readonly string[], where: "here" | "there"): string {
+  const names = `${files.slice(0, 10).map((f) => `\`${f}\``).join(", ")}${files.length > 10 ? ` and ${files.length - 10} more` : ""}`;
+  const one = files.length === 1;
+  return where === "here"
+    ? `${one ? "This file" : "These files"} stayed on this computer, because ${one ? "it" : "they"} may hold secrets: ${names}. The agent works without ${one ? "it" : "them"}.`
+    : `${one ? "This file" : "These files"} of the agent's stayed on its boat machine, because ${one ? "it" : "they"} may hold secrets: ${names}. ${one ? "It goes" : "They go"} when the machine does.`;
+}
 /** The folders at work, by the path of our repository for each. */
 const folders = new Map<string, Promise<Folder>>();
 const dirOf = (root: string, here: string, mode: Mode) => join(root, `${createHash("sha256").update(`${mode}\0${realOf(here)}`).digest("hex").slice(0, 24)}.git`);
@@ -628,8 +636,12 @@ export interface LocalChanges {
   /** Commits not pushed and what is not committed, as one patch on top of what is pushed; null: nothing. Files that hold secrets (`SECRETS`) are never in it. */
   patch: Uint8Array | null;
   files: number;
+  /** The files that stayed here for their name. */
+  stayed: string[];
+  /** This computer doesn't know what `origin` has, so what is only here can't be told. */
+  unknown?: true;
 }
-/** Null: not a repository with anything on `origin`, as far as this computer last heard. */
+/** Null: not a repository with a commit. */
 export async function changesNotOnOrigin(here: string, root: string): Promise<LocalChanges | null> {
   if ((await repoOf(here)).mode !== "git") return null;
   const ours = await folderAt(root, here, "git");
@@ -638,11 +650,11 @@ export async function changesNotOnOrigin(here: string, root: string): Promise<Lo
   const unpushed = (await ours.person(["rev-list", "--first-parent", now.head, "--not", "--remotes=origin"])).split("\n").filter(isSha);
   const oldest = unpushed.at(-1);
   const base = oldest ? (await ours.person(["rev-parse", "-q", "--verify", `${oldest}^1^{commit}`], { ok: [1, 128] })) || null : now.head;
-  if (!base) return null;
+  if (!base) return { branch: null, patch: null, files: 0, stayed: [], unknown: true };
   const branch = now.branch && (await ours.person(["rev-parse", "-q", "--verify", `refs/remotes/origin/${now.branch}^{commit}`], { ok: [1] })) ? now.branch : null;
   const files = (await diff(ours, await ours.treeOf(base), now.tree)).size;
   const patch = files ? (await spawnGit(["--git-dir", ours.dir, "diff", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", `${base}^{tree}`, now.tree])).out : null;
-  return { branch, patch, files };
+  return { branch, patch, files, stayed: await ours.stayed().catch(() => []) };
 }
 
 export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoatWork {
@@ -677,14 +689,10 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
   const sayStayed = (place: BoatPlace, told: string[], now: string[], where: "here" | "there"): string[] => {
     const fresh = now.filter((file) => !told.includes(`${where}:${file}`));
     if (fresh.length === 0) return told;
-    const names = `${fresh.slice(0, 10).map((f) => `\`${f}\``).join(", ")}${fresh.length > 10 ? ` and ${fresh.length - 10} more` : ""}`;
-    const one = fresh.length === 1;
     options.say?.(
       place.launchId,
       `stayed-${where}-${createHash("sha256").update(fresh.join("\0")).digest("hex").slice(0, 12)}`,
-      where === "here"
-        ? `${one ? "This file" : "These files"} stayed on this computer, because ${one ? "it" : "they"} may hold secrets: ${names}. The agent on boat works without ${one ? "it" : "them"}.`
-        : `${one ? "This file" : "These files"} of the agent's stayed on its boat machine, because ${one ? "it" : "they"} may hold secrets: ${names}. ${one ? "It goes" : "They go"} when the machine does.`,
+      stayedWords(fresh, where),
     );
     return [...told, ...fresh.map((file) => `${where}:${file}`)];
   };

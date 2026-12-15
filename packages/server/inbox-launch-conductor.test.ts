@@ -403,7 +403,7 @@ test("what is only on this computer goes along: commits not pushed and uncommitt
   expect(existsSync(join(copy, ".env"))).toBe(false);
   expect(Buffer.from(file!.bytes!).toString("latin1")).not.toContain("KEY=1");
   // Nothing of it shows in the person's thread or repository.
-  expect(threadOf(b, first.id).map((m) => m.body)).toEqual(["Go on with my work.", "Done: Go on with my work."]);
+  expect(threadOf(b, first.id).map((m) => m.body)).toEqual(["Go on with my work.", expect.stringContaining("`.env`"), "Done: Go on with my work."]);
   expect(sh(b.folder, "git status --porcelain")).toBe("?? .env\n?? b.txt\n?? pic.bin");
 });
 
@@ -452,3 +452,151 @@ test("its thread deleted: the workspace the Inbox made for it is archived, also 
   expect(a.state).toBe("archived");
   expect(c.state).not.toBe("archived");
 });
+
+const states = (b: Box) => [...b.fake.workspaces.values()].map((w) => w.state);
+const bodies = (b: Box, id: string) => threadOf(b, id).map((m) => `${m.by}: ${m.body}`);
+
+test("two turns passed while the Inbox was off: each reply is in the thread, after the words it answers", async () => {
+  const b = await inbox();
+  const first = await start(b, "Start.");
+  await until("its reply", () => (b.look(), threadOf(b, first.id).some((m) => m.body === "Done: Start.")));
+  const session = b.store.message(first.id)!.launch!.session_ref!;
+  await Bun.sleep(100);
+  await b.launch.stop();
+  b.fake.type(session, "One from my phone.");
+  await until("the first turn there", () => b.fake.sessions.get(session)!.messages.some((m) => JSON.stringify(m.content).includes("Done: One from my phone.")));
+  b.fake.type(session, "Two from my phone.");
+  await until("the second turn there", () => b.fake.sessions.get(session)!.messages.some((m) => JSON.stringify(m.content).includes("Done: Two from my phone.")));
+  const again = await inbox({ fake: b.fake, root: b.root });
+  await until("the second reply here", () => (again.look(), threadOf(again, first.id).some((m) => m.body === "Done: Two from my phone.")));
+  await Bun.sleep(600);
+  expect(bodies(again, first.id)).toEqual(["person: Start.", "agent: Done: Start.", "person: One from my phone.", "agent: Done: One from my phone.", "person: Two from my phone.", "agent: Done: Two from my phone."]);
+}, 30_000);
+
+test("an answer in the person's own words, a note on a pick and a free-text answer reach the agent", async () => {
+  const b = await inbox();
+  b.fake.setTurn((text) => (text.startsWith("Ask") ? { reply: "Some questions.\n\n:::question\nWhich colour?\n\n- [ ] Red\n- [ ] Blue\n:::\n\n:::question\nWhich size?\n\n- [ ] Small\n- [ ] Large\n:::\n\n:::question-text\nWhat should it be called?\n:::", ms: 20 } : { reply: "ok", ms: 20 }));
+  const first = await start(b, "Ask me.");
+  const session = () => b.store.message(first.id)!.launch!.session_ref!;
+  const card = await until("the card", () => (b.look(), b.store.threadMessageIds(first.id).find((id) => b.store.questionsOf(id).length > 0)));
+  const [c, s, n] = b.store.questionsOf(card) as any[];
+  const saved = b.store.savePicks(card, [
+    { key: c.key, revision: c.revision, answer: { v: 1, key: c.key, kind: "single", prompt: c.prompt, selected: [], other: "Dark green" } },
+    { key: s.key, revision: s.revision, answer: { v: 1, key: s.key, kind: "single", prompt: s.prompt, selected: ["Large"], note: "but only on desktop" } },
+    ...(n ? [{ key: n.key, revision: n.revision, answer: { v: 1, key: n.key, kind: "text", prompt: n.prompt, selected: [], text: "Harbour" } }] : []),
+  ] as any, { unsentOnly: true, confirmFull: false });
+  b.store.sendReply(card, { idempotency_key: "own", questions: saved.filter((q: any) => q.answer).map((q: any) => ({ key: q.key, revision: q.revision })) });
+  await until("a second message there", () => (b.look(), b.fake.userTexts(session()).length > 1));
+  const got = b.fake.userTexts(session())[1]!;
+  for (const words of ["Dark green", "but only on desktop", "Harbour"]) expect(got).toContain(words);
+}, 30_000);
+
+test("a start's answer lost and no lookup either: after Try again the first workspace is not left running", async () => {
+  const b = await inbox();
+  b.fake.lose("POST", /^\/v0\/workspaces$/);
+  b.fake.fail("GET", /^\/v0\/workspaces$/, 400);
+  const first = await start(b, "Please look at the README.");
+  await until("failed", async () => (await b.launch.runOf(first.id))?.state === "failed");
+  await route(b, first.launch!.id, "retry");
+  await until("the reply", () => (b.look(), threadOf(b, first.id).some((m) => m.body.startsWith("Done:"))));
+  await b.launch.stop();
+  const again = await inbox({ fake: b.fake, root: b.root });
+  again.look();
+  await Bun.sleep(1_500);
+  expect(states(b).filter((x) => x !== "archived")).toHaveLength(1);
+}, 30_000);
+
+test("its agent deleted while Conductor can't archive: the workspace is archived later, also by the next Inbox", async () => {
+  const b = await inbox();
+  const first = await start(b, "Please look at the README.");
+  await until("its reply", () => (b.look(), threadOf(b, first.id).some((m) => m.body.startsWith("Done:"))));
+  b.fake.fail("POST", /\/archive$/, 400);
+  expect((await route(b, first.launch!.id, "delete"))!.status).toBe(200);
+  await b.launch.threadsGone();
+  await b.launch.stop();
+  const again = await inbox({ fake: b.fake, root: b.root });
+  await again.launch.threadsGone();
+  await Bun.sleep(800);
+  expect(states(b)).toEqual(["archived"]);
+}, 30_000);
+
+test("its thread deleted while its workspace is being made: nothing is left running, and nothing was sent to it", async () => {
+  const real = fakeConductor();
+  let go = () => {};
+  const held = new Promise<void>((r) => (go = r));
+  const fake = { ...real, fetch: async (url: string, init: RequestInit = {}) => (init.method === "POST" && url.endsWith("/v0/workspaces") && (await held), real.fetch(url, init)) } as Fake;
+  const b = await inbox({ fake });
+  const first = await start(b, "Deleted early.");
+  await Bun.sleep(300);
+  b.store.deleteThread(first.id);
+  await b.launch.threadsGone();
+  go();
+  await Bun.sleep(1_500);
+  expect(states(b)).toEqual(["archived"]);
+  expect([...real.sessions.keys()].flatMap((s) => real.userTexts(s))).toEqual([]);
+}, 30_000);
+
+test("its thread deleted while another account is linked: the workspace is remembered, and archived once its own is back", async () => {
+  const real = fakeConductor();
+  let other = false;
+  const json = (body: unknown, status = 200) => Response.json(body, { status });
+  const fake = {
+    ...real,
+    // The other account knows none of this one's workspaces.
+    fetch: async (url: string, init: RequestInit = {}) => {
+      if (!other) return real.fetch(url, init);
+      const { pathname } = new URL(url);
+      return pathname === "/me" ? json({ userId: "usr_other" }) : pathname === "/v0/workspaces" ? json({ data: [], offset: 0, hasMore: false }) : json({ code: "not_found", userMessage: "Not found." }, 404);
+    },
+  } as Fake;
+  const b = await inbox({ fake });
+  const first = await start(b, "Please look at the README.");
+  await until("its reply", () => (b.look(), threadOf(b, first.id).some((m) => m.body.startsWith("Done:"))));
+  other = true;
+  b.store.deleteThread(first.id);
+  await b.launch.threadsGone();
+  await b.launch.threadsGone();
+  expect(states(b)).not.toEqual(["archived"]);
+  other = false;
+  await b.launch.threadsGone();
+  expect(states(b)).toEqual(["archived"]);
+}, 30_000);
+
+test("secrets in the folder's changes stay here, staged ones too, and the thread names them", async () => {
+  const b = await inbox();
+  sh(b.folder, "echo one > a.txt && git add -A && git commit -qm pushed && git update-ref refs/remotes/origin/main HEAD && echo two > a.txt && echo 'export K=made-up-1' > .envrc && echo 'K=made-up-2' > .dev.vars && echo 'K=made-up-3' > .env && echo 'k = \"made-up-4\"' > terraform.tfvars && git add -f .env");
+  const first = await start(b, "Go on.");
+  await until("its reply", () => (b.look(), threadOf(b, first.id).some((m) => m.body.startsWith("Done:"))));
+  const patch = Buffer.from([...b.fake.files.values()][0]!.bytes!).toString();
+  expect(patch).not.toContain("made-up-");
+  expect(patch).toContain("two");
+  const note = threadOf(b, first.id).find((m) => m.body.includes("stayed on this computer"))!.body;
+  for (const name of [".env", ".envrc", ".dev.vars", "terraform.tfvars"]) expect(note).toContain(`\`${name}\``);
+}, 30_000);
+
+test("local changes that can't be worked out: the thread says they did not go along", async () => {
+  const b = await inbox();
+  // A folder whose `origin` was never fetched here: commits and edits, and nothing known of what GitHub has.
+  sh(b.folder, "echo one > a.txt && git add -A && git commit -qm mine && echo two > a.txt");
+  const first = await start(b, "Go on with my work.");
+  await until("its reply", () => (b.look(), threadOf(b, first.id).some((m) => m.body.startsWith("Done:"))));
+  await Bun.sleep(300);
+  expect(b.fake.files.size).toBe(0);
+  expect(threadOf(b, first.id).map((m) => m.body)).toContainEqual(expect.stringContaining("did not go along"));
+}, 30_000);
+
+test("a file Conductor refuses holds back nothing: the words go, and the thread and the agent are told", async () => {
+  const b = await inbox();
+  const first = await start(b, "Start.");
+  await until("its reply", () => (b.look(), threadOf(b, first.id).some((m) => m.body === "Done: Start.")));
+  const session = b.store.message(first.id)!.launch!.session_ref!;
+  b.fake.fail("POST", /\/attachments$/, 400, 1_000);
+  const up = await receiveInboxUpload(b.store.dir, "clip.xyz", new Blob(["made-up"]).stream(), { at: new Date().toISOString() });
+  b.store.sendReply(first.id, { idempotency_key: "r1", words: "See this file.", attachments: await inboxUploadAttachments(b.store.dir, [up.upload_id], new Date().toISOString()) });
+  b.look();
+  await Bun.sleep(500);
+  b.store.sendReply(first.id, { idempotency_key: "r2", words: "And stop the deploy." });
+  await until("both are in", () => (b.look(), b.fake.userTexts(session).some((x) => x.includes("And stop the deploy."))));
+  expect(b.fake.userTexts(session)[1]).toContain("clip.xyz, which could not be passed on");
+  expect(threadOf(b, first.id).map((m) => m.body)).toContainEqual(expect.stringContaining("clip.xyz could not be passed on"));
+}, 40_000);

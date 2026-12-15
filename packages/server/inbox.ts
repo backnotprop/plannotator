@@ -6751,7 +6751,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // thread went while no account was linked: deleted now.
   const settleBoat = () => void launchBoat.settleLeft().then(() => launch.threadsGone());
   const cloudAccounts = createCloudAccounts({
-    onLinked: (provider) => provider === "boat" && settleBoat(),
+    onLinked: (provider) => (provider === "boat" ? settleBoat() : void launch.threadsGone()),
     on: cloudAgentsOn,
     dataDir,
     vault: composioVault,

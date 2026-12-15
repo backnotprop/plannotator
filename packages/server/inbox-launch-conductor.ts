@@ -42,9 +42,10 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node
 import { dirname, join } from "node:path";
 import { INBOX_CONDUCTOR_AGENTS, INBOX_CONDUCTOR_HOST, INBOX_CONDUCTOR_NAME, inboxConductorModelOf, isInboxConductorAgent, type InboxConductorAgent, type InboxLaunchRecord, type InboxMessage } from "@plannotator/core/inbox-types";
 import { writeAgentFileAtomic } from "./agent-files";
+import { conductorLeft, type ConductorLeft } from "./inbox-conductor-left";
 import { ConductorNoAnswer, ConductorRefused, conductorMessageId, type ConductorApi, type ConductorMessage, type ConductorSessionStatus, type ConductorWorkspace } from "./inbox-conductor-api";
 import { readConductorEntry } from "./inbox-conductor-transcript";
-import type { LocalChanges } from "./inbox-launch-boat-work";
+import { stayedWords, type LocalChanges } from "./inbox-launch-boat-work";
 import { launchTurnErrorNote, writeLaunchNote, type LaunchHost, type LaunchHostContext, type LaunchHostDelivery, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError, type LaunchTurnText } from "./inbox-launch-host";
 
 const FILE = "conductor.json";
@@ -83,10 +84,14 @@ const EFFORTS: Record<InboxConductorAgent, string[]> = {
 
 /** What a launch keeps of its workspace, in `<launch>/conductor.json`. */
 interface Kept {
-  phase: "creating" | "made" | "started" | "lost" | "failed";
+  phase: "creating" | "made" | "started" | "failed";
   /** The unique name the workspace was asked for, and when: how a lost answer's workspace is found. */
   name: string;
   at: string;
+  /** Which start of the launch this is (Try again makes another): each has a name of its own. */
+  n?: number;
+  /** The account it was made on. */
+  account?: string;
   workspace?: string;
   session?: string;
   link?: string;
@@ -102,6 +107,8 @@ interface Kept {
   lastActivityAt?: string | null;
   /** A message's turn was not seen to end: its reply is still to come, also for the next Inbox. */
   waiting?: true;
+  /** Messages sent into a running turn (Send now): what the agent said before one is no reply yet. */
+  steered?: string[];
   /** The words of each message sent whose copy in the transcript hasn't been seen: a copy under another id is ours too. */
   pending?: string[];
 }
@@ -144,6 +151,8 @@ export interface ConductorHostOptions {
   quickMs?: number;
   slowMs?: number;
   aloneMs?: number;
+  /** Tests: how long a workspace that could not be archived waits. */
+  leftAgainMs?: readonly number[];
   /** Tests: how many agents one check reads. */
   readsAtOnce?: number;
   now?: () => number;
@@ -166,8 +175,7 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
   let threads: LaunchPermissionContext | null = null;
   const tracks = new Map<string, Track>(); // by session
   const starting = new Set<string>(); // launch ids
-  let me: Promise<string | null> | null = null;
-  const myId = () => (me ??= api.me().then((who) => who.userId ?? null, () => ((me = null), null)));
+  const left = conductorLeft({ file: join(dirname(dirname(ctx.launchDir("x"))), "conductor-left.json"), api, linked: options.linked, now, log: ctx.log, ...(options.leftAgainMs ? { againMs: options.leftAgainMs } : {}) });
 
   // ── What a launch keeps ──
   const fileOf = (launchId: string) => join(ctx.launchDir(launchId), FILE);
@@ -321,6 +329,14 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
       const pending = waiting.indexOf(normal(entry.text));
       const ours = byId || pending >= 0;
       if (pending >= 0) waiting.splice(pending, 1);
+      // A turn that ended between two checks: its reply, before what the person said next. Not for a message that went
+      // into the running turn: the agent was not done.
+      const steered = (t.kept.steered ?? []).indexOf(message.id);
+      if (steered >= 0) t.kept.steered!.splice(steered, 1);
+      else if (t.lastText && !t.dropping) {
+        postReply(t, t.lastText);
+        t.lastText = null;
+      }
       if (ours) t.ourSeen = true;
       else {
         postPerson(t, message, entry.text);
@@ -492,47 +508,34 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
     }
   };
 
-  /** The workspace a start whose answer was lost made, by its unique name, our account and its time; null: none. */
-  const findMade = async (kept: Kept): Promise<ConductorWorkspace | null> => {
-    const since = new Date(Date.parse(kept.at) - 5 * 60_000).toISOString();
-    const [found, mine] = await Promise.all([api.workspaces({ name: kept.name, since, includeArchived: true }), myId()]);
-    return found.find((w) => w.name === kept.name && Date.parse(w.createdAt) >= Date.parse(kept.at) - 5 * 60_000 && (!mine || !w.creatorId || w.creatorId === mine)) ?? null;
+  /** No thread stands for what this start made any more: it is archived, now or as soon as it can be (inbox-conductor-left.ts). */
+  const asLeft = (kept: Kept): ConductorLeft => ({ name: kept.name, at: kept.at, ...(kept.workspace ? { workspace: kept.workspace } : {}), ...(kept.account ? { account: kept.account } : {}) });
+  const letGo = async (launchId: string, kept: Kept, why: string): Promise<void> => {
+    write(launchId, { ...kept, phase: "failed" });
+    const done = await left.letGo([asLeft(kept)]);
+    ctx.startLog(launchId, `Conductor: the workspace this start made ${done ? "is archived" : "is archived as soon as Conductor can"} (${why}).`);
   };
-
-  /** Archive a workspace this Inbox made (Conductor's stop); a failure is logged, and the next Inbox start tries again. */
-  const archiveMade = async (launchId: string, kept: Kept, workspace: string, why: string) => {
-    try {
-      await api.archive(workspace);
-      write(launchId, { ...kept, phase: "failed", workspace });
-      ctx.startLog(launchId, `Conductor: archived the workspace this start made (${why}).`);
-    } catch (error) {
-      write(launchId, { ...kept, phase: "made", workspace });
-      ctx.startLog(launchId, `Conductor: the workspace this start made was not archived yet (${error instanceof Error ? error.message : String(error)}); the Inbox tries again when it starts.`);
-    }
+  /** Its thread, or its agent, was deleted meanwhile. */
+  const deleted = (launchId: string) => {
+    const root = threads?.rootOf(launchId);
+    return !!threads && (!root?.launch || !!root.launch.deleted_at);
   };
 
   /** At start: each start an earlier Inbox left half done. What it made is archived; nothing else is touched. */
   const sweepLeft = async () => {
-    const dir = dirname(ctx.launchDir("x"));
     let ids: string[] = [];
     try {
-      ids = readdirSync(dir);
+      ids = readdirSync(dirname(ctx.launchDir("x")));
     } catch {
       return;
     }
     for (const id of ids) {
       const kept = read(id);
       if (!kept || kept.phase === "started" || kept.phase === "failed" || starting.has(id)) continue;
-      const root = threads?.rootOf(id);
-      if (root?.launch?.session_ref && kept.phase === "made") continue;
-      try {
-        const workspace = kept.workspace ?? (await findMade(kept))?.id ?? null;
-        if (workspace) await archiveMade(id, kept, workspace, "the Inbox stopped during its start");
-        else write(id, { ...kept, phase: "failed" });
-      } catch (error) {
-        ctx.log(`Inbox launch ${id}: a Conductor start left half done could not be looked up yet: ${error instanceof Error ? error.message : String(error)}`);
-      }
+      if (threads?.rootOf(id)?.launch?.session_ref && kept.phase === "made") continue;
+      await letGo(id, kept, "the Inbox stopped during its start");
     }
+    await left.settleAll();
   };
 
   const fail = (text: string) => ({ ok: false as const, code: "failed" as const, text });
@@ -563,11 +566,18 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
         missed.push(file.name);
         continue;
       }
-      const { id } = await api.attach(session, { attachmentId: conductorMessageId(`${launchId}:${item!.id}:file:${at}`), filename: file.name, contentType: Bun.file(file.path).type || "application/octet-stream", bytes: readFileSync(file.path) });
-      ids.push({ id });
+      try {
+        const { id } = await api.attach(session, { attachmentId: conductorMessageId(`${launchId}:${item!.id}:file:${at}`), filename: file.name, contentType: Bun.file(file.path).type || "application/octet-stream", bytes: readFileSync(file.path) });
+        ids.push({ id });
+      } catch (error) {
+        // Refused for what it is: asked again it is refused again, and all that comes after would wait for it.
+        if (!(error instanceof ConductorRefused) || ![400, 413, 415, 422].includes(error.status)) throw error;
+        missed.push(file.name);
+      }
     }
     return { ids, missed };
   };
+  const missedWords = (missed: readonly string[]) => `${missed.join(", ")} could not be passed on to the agent in Conductor. It was told so.`;
   const withMissed = (text: string, missed: readonly string[]) => (missed.length ? `${text}\n\n(They also sent ${missed.join(", ")}, which could not be passed on to you. Say so if you need it.)` : text);
   const say = (launchId: string, session: string, kept: Kept, body: string, key: string) => {
     const root = threads?.rootOf(launchId);
@@ -598,15 +608,18 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
     async start(launch, input) {
       starting.add(launch.id);
       try {
+        const before = read(launch.id);
+        const n = (before?.n ?? 0) + 1;
         const picked = inboxConductorModelOf(launch.model);
-        const name = `${(input.name || "inbox").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "inbox"}-${launch.id.replace(/[^A-Za-z0-9]/g, "").slice(-6).toLowerCase()}`;
-        const kept: Kept = { phase: "creating", name, at: new Date(now()).toISOString(), ...(picked ? { agent: INBOX_CONDUCTOR_AGENTS[picked.agent] } : {}) };
+        const name = `${(input.name || "inbox").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "inbox"}-${launch.id.replace(/[^A-Za-z0-9]/g, "").slice(-6).toLowerCase()}${n > 1 ? `-${n}` : ""}`;
+        const kept: Kept = { phase: "creating", name, n, at: new Date(now()).toISOString(), ...(picked ? { agent: INBOX_CONDUCTOR_AGENTS[picked.agent] } : {}) };
         const remote = await remoteOf(launch.folder);
         const key = remote ? conductorRemoteKey(remote) : null;
         if (!key) return fail(`Conductor works on a GitHub repository, and ${ctx.displayFolder(launch.folder)} has no remote named origin.`);
-        const projects = await api.projects().catch(() => []);
+        const [projects, account] = await Promise.all([api.projects().catch(() => []), api.me().then((who) => who.userId, () => undefined)]);
+        if (account) kept.account = account;
         const project = projects.find((p) => conductorRemoteKey(p.gitRemote) === key);
-        const local = await options.changes?.(launch.folder).catch((error: unknown) => (ctx.startLog(launch.id, `Conductor: the changes here could not be read: ${error instanceof Error ? error.message : String(error)}`), null));
+        const local = await options.changes?.(launch.folder).catch((error: unknown) => (ctx.startLog(launch.id, `Conductor: the changes here could not be read: ${error instanceof Error ? error.message : String(error)}`), { branch: null, patch: null, files: 0, stayed: [], unknown: true as const }));
         const body: Record<string, unknown> = {
           ...(local?.branch ? { branch: local.branch } : {}),
           ...(project ? { projectId: project.id } : { repositoryUrl: `https://${key}` }),
@@ -625,27 +638,31 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
             return fail(error instanceof Error ? error.message : String(error));
           }
           // No answer: it may have made one. Found by its name, it is this start's; else what comes later is archived.
-          const found = await findMade(kept).catch(() => null);
+          const found = await left.find(kept, account ?? null).catch(() => null);
           if (!found) {
-            write(launch.id, { ...kept, phase: "lost" });
+            void letGo(launch.id, kept, "Conductor did not answer the start");
             return fail("Conductor did not answer the start. Try again; a workspace it made meanwhile is archived.");
           }
           // Its session: the workspace's first one.
           const sessions = (await api.sessionsOf(found.id).catch(() => []))[0]?.id ?? null;
           if (!sessions) {
-            await archiveMade(launch.id, kept, found.id, "its session could not be read");
+            await letGo(launch.id, { ...kept, workspace: found.id }, "its session could not be read");
             return fail("Conductor made the workspace but its session could not be read. Try again.");
           }
           made = { workspaceId: found.id, sessionId: sessions, deepLink: found.deepLink };
         }
         const at: Kept = { ...kept, phase: "made", workspace: made.workspaceId, session: made.sessionId, link: made.deepLink };
         write(launch.id, at);
+        const gone = async () => (await letGo(launch.id, at, "its thread was deleted while it started"), fail("It was deleted while it started."));
+        if (deleted(launch.id)) return await gone();
         const root = threads?.rootOf(launch.id);
         const id = conductorMessageId(`${launch.id}:first:1`);
         let text: string;
         let wentNot = false;
+        let missed: string[] = [];
         try {
           const files = await attachFiles(launch.id, made.sessionId, root ?? null);
+          missed = files.missed;
           let patch: { id: string; path: string } | null = null;
           if (local?.patch) {
             patch = local.patch.byteLength > FILE_MAX ? null : await api.attach(made.sessionId, { attachmentId: conductorMessageId(`${launch.id}:changes`), filename: PATCH_NAME, contentType: "text/x-diff", bytes: local.patch }).catch(() => null);
@@ -653,9 +670,10 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
           }
           const ids = [...files.ids, ...(patch ? [{ id: patch.id }] : [])];
           text = conductorFirstWords(withMissed(root?.body ?? input.firstTurn ?? "", files.missed), patch && { path: patch.path, files: local!.files });
+          if (deleted(launch.id)) return await gone();
           await api.send(made.sessionId, { messageId: id, message: text, ...(ids.length ? { attachments: ids } : {}) });
         } catch (error) {
-          await archiveMade(launch.id, at, made.workspaceId, "its first message did not go in");
+          await letGo(launch.id, at, "its first message did not go in");
           return fail(`Conductor did not take the first message: ${error instanceof Error ? error.message : String(error)}`);
         }
         const started: Kept = { ...at, phase: "started", cursor: null, ours: [id], pending: [normal(text)], sent: root ? { [root.id]: { id, n: 1, ok: true } } : {} };
@@ -666,7 +684,12 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
           t.awaiting = true;
           save(t);
         }
+        const note = (key: string, words: string) => say(launch.id, made.sessionId, started, words, `conductor-${key}-${launch.id}`);
+        if (missed.length) note("files", missedWords(missed));
+        if (local?.unknown) note("unknown", "This computer doesn't know what GitHub has of this folder, so changes you have only here did not go along. Conductor works from what is on GitHub: push them, then tell it to pull.");
+        if (local?.stayed.length) note("stayed", stayedWords(local.stayed, "here"));
         if (wentNot) say(launch.id, made.sessionId, started, `Your changes here that aren't on GitHub yet could not be sent to Conductor (${local!.files} ${local!.files === 1 ? "file" : "files"}). It works without them. Push them, then tell it to pull.`, `conductor-changes-${launch.id}`);
+        if (deleted(launch.id)) return await gone();
         return { ok: true as const, session: made.sessionId, ref: made.sessionId };
       } finally {
         starting.delete(launch.id);
@@ -735,13 +758,16 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
       // Its words first, then its id: both written before it is sent (`idFor` saves).
       if (!(t.kept.sent ?? {})[given.item ?? ""] || (t.kept.sent ?? {})[given.item ?? ""]!.ok) t.kept.pending = [...(t.kept.pending ?? []), normal(given.text)].slice(-50);
       const id = idFor(t, given.item);
+      if (how?.now && t.busy && !t.kept.steered?.includes(id)) t.kept.steered = [...(t.kept.steered ?? []), id].slice(-50);
       t.awaiting = true;
       t.ourSeen = false;
       t.idleReads = 0;
       t.error = null;
       t.lastItem = given.item;
+      let missed: string[] = [];
       try {
         const files = await attachFiles(t.launchId, t.session, given.item ? (threads?.store.message(given.item) ?? null) : null);
+        missed = files.missed;
         const words = withMissed(given.text, files.missed);
         if (words !== given.text) t.kept.pending = [...(t.kept.pending ?? []).filter((p) => p !== normal(given.text)), normal(words)].slice(-50);
         await api.send(t.session, { messageId: id, message: words, ...(files.ids.length ? { attachments: files.ids } : {}) });
@@ -751,6 +777,7 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
         // Kept unconfirmed: the next try of this item sends the same id, and Conductor takes it once.
         return { failed: error instanceof Error ? error.message : String(error) };
       }
+      if (missed.length) say(t.launchId, t.session, t.kept, missedWords(missed), `conductor-files-${given.item}`);
       const sent = t.kept.sent![given.item ?? Object.keys(t.kept.sent!).at(-1)!];
       if (sent) sent.ok = true;
       save(t);
@@ -784,15 +811,10 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
     /** Delete: the workspace this Inbox made is archived (Conductor's stop; it can be restored there). */
     async remove(ref: string): Promise<LaunchHostResult> {
       const t = tracks.get(ref);
-      const kept = t?.kept ?? null;
-      if (!t || !kept?.workspace) return { exitCode: 0, text: "no Conductor workspace" };
+      if (!t?.kept.workspace) return { exitCode: 0, text: "no Conductor workspace" };
       tracks.delete(ref);
-      try {
-        await api.archive(kept.workspace);
-        return { exitCode: 0, text: `Conductor: archived ${kept.workspace}` };
-      } catch (error) {
-        return { exitCode: 1, text: `Conductor: not archived: ${error instanceof Error ? error.message : String(error)}` };
-      }
+      await letGo(t.launchId, t.kept, "its agent was deleted");
+      return { exitCode: 0, text: `Conductor: ${t.kept.workspace} is archived, or will be` };
     },
     /** Threads deleted with their agents: the workspaces this Inbox made for them are archived, so none runs on unseen. */
     async threadsGone(kept: ReadonlySet<string>): Promise<string[]> {
@@ -803,17 +825,15 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
         return [];
       }
       const done: string[] = [];
+      const going: ConductorLeft[] = [];
       for (const launchId of ids) {
-        const left = kept.has(launchId) || starting.has(launchId) ? null : read(launchId);
-        if (!left?.workspace || left.phase === "failed") continue;
-        try {
-          await api.archive(left.workspace);
-          done.push(launchId);
-        } catch (error) {
-          if (error instanceof ConductorRefused && error.status === 404) done.push(launchId);
-          else ctx.log(`Inbox launch ${launchId}: its Conductor workspace was not archived yet: ${error instanceof Error ? error.message : String(error)}`);
-        }
+        const its = kept.has(launchId) || starting.has(launchId) ? null : read(launchId);
+        if (!its) continue;
+        if (its.phase !== "failed") going.push(asLeft(its));
+        done.push(launchId);
       }
+      if (going.length) await left.letGo(going);
+      else await left.settleAll();
       return done;
     },
     purge: async () => ({ exitCode: 0, text: "", skipped: "Conductor keeps its workspaces in its cloud, not in a folder here" }),
@@ -848,6 +868,7 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
 
     close() {
       closed = true;
+      left.close();
       if (timer) clearTimeout(timer);
       for (const t of tracks.values()) wake(t);
     },
