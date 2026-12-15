@@ -1,0 +1,51 @@
+/**
+ * Loads, with no DOM, every module the DOM-listed test files import statically, and prints which files fail.
+ * scripts/dom-test-allowlist.test.ts runs it as its own `bun test ./scripts/dom-free-load.ts` (the plain lane's
+ * preloads, no DOM_TESTS, nothing else loaded yet). The plain lane loads every DOM-listed file too; a static import
+ * that reaches code needing `window` at load (packages/inbox/spaces/spacesSidebar.test.tsx importing ../reviewOnly,
+ * 2026-12-14) killed the whole full run with "ReferenceError: window is not defined". Such imports go behind the
+ * file's `hasDom` gate (`hasDom ? await import(...) : {}`).
+ *
+ * DOM_FREE_LOAD_FILES (comma-separated repo paths) replaces the DOM list, for proving the check on one file.
+ */
+import { test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { dirname, relative, resolve } from 'node:path';
+import { DOM_FREE_LOAD_MARK, type DomFreeLoad, domListFiles } from './dom-gating';
+
+const repoRoot = resolve(import.meta.dir, '..');
+const TEST_FILE = /\.test\.[cm]?[jt]sx?$/;
+
+test('every static import of a DOM-listed test file loads without a DOM', async () => {
+  const files = (process.env.DOM_FREE_LOAD_FILES?.split(',') ?? domListFiles()).map((file) => resolve(repoRoot, file));
+  const transpiler = new Bun.Transpiler({ loader: 'tsx' });
+  // Bun's own scan, so type-only imports (which Bun drops at runtime) are left out exactly as the runtime does.
+  const importers = new Map<string, { file: string; specifier: string }[]>();
+  const scanned = new Set(files);
+  for (const file of files) {
+    for (const { kind, path: specifier } of transpiler.scanImports(readFileSync(file, 'utf8'))) {
+      if (kind !== 'import-statement') continue;
+      const target = Bun.resolveSync(specifier, dirname(file));
+      // A test file imported for its tests would register them inside this one: scan its imports instead.
+      if (TEST_FILE.test(target)) {
+        if (!scanned.has(target)) {
+          scanned.add(target);
+          files.push(target);
+        }
+        continue;
+      }
+      importers.set(target, [...(importers.get(target) ?? []), { file: relative(repoRoot, file), specifier }]);
+    }
+  }
+  const failures: string[] = [];
+  for (const [target, users] of importers) {
+    try {
+      await import(target);
+    } catch (error) {
+      const message = String(error instanceof Error ? error.message : error).split('\n')[0];
+      for (const { file, specifier } of users) failures.push(`${file}: ${specifier} -> ${message}`);
+    }
+  }
+  const result: DomFreeLoad = { modules: importers.size, hadDom: typeof document !== 'undefined', failures: failures.sort() };
+  console.log(DOM_FREE_LOAD_MARK + JSON.stringify(result));
+}, 120_000);
