@@ -26,6 +26,23 @@ const stripMeetsFirstLine = (article: Locator) =>
     return { meets, strip: [strip.top, strip.bottom, strip.left, strip.right].map(Math.round), line: [line.top, line.bottom, line.left, line.right].map(Math.round) };
   });
 
+/** FEED_SHOTS: the grouped message and what is just above it, in light and dark (hovered first where hover is). */
+async function shootGrouped(page: Page, article: Locator, name: string, hover: boolean) {
+  if (!shots) return;
+  mkdirSync(shots, { recursive: true });
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+    await article.scrollIntoViewIfNeeded();
+    if (hover) await article.locator('.ib-body').first().hover();
+    await page.waitForTimeout(300);
+    const box = (await article.boundingBox())!;
+    const pane = (await article.locator('xpath=ancestor::section[contains(@class,"ib-pane")]').boundingBox())!;
+    const top = Math.max(pane.y, box.y - 70);
+    await page.screenshot({ path: join(shots, `${name}-${scheme}.png`), clip: { x: pane.x, y: top, width: pane.width, height: Math.min(box.y + box.height, top + 230) - top } });
+  }
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
+}
+
 async function feedShape(pane: Locator) {
   return pane.evaluate((section) => {
     const body = section.querySelector<HTMLElement>('.ib-pbody')!;
@@ -207,8 +224,8 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await grouped.locator('.ib-body').first().hover();
   await expect(grouped.locator(':scope > .ib-fline')).toHaveCSS('opacity', '1');
   const covered = await stripMeetsFirstLine(grouped);
-  if (shots) await grouped.screenshot({ path: join(shots, 'grouped-hover.png') });
-  expect(covered.meets, `the time row covers the first line: ${JSON.stringify(covered)}`).toBe(false);
+  await shootGrouped(page, grouped, 'grouped-desktop', true);
+  expect.soft(covered.meets, `the time row covers the first line: ${JSON.stringify(covered)}`).toBe(false);
   expect(shape.runsInMessages, 'the run line is never inside a message').toBe(0);
   expect(shape.footWorking, '"Claude Code is working" at the foot').toBe(true);
   expect(shape.footAfterEveryMessage && shape.footIsLast, 'the work line is the feed\'s last thing').toBe(true);
@@ -296,8 +313,8 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await shoot(phone, 'phone');
   const phoneGrouped = phonePane.locator('article[data-author="agent"] + article[data-author="agent"]').filter({ hasText: 'Two of the three are ready' });
   const phoneCovered = await stripMeetsFirstLine(phoneGrouped);
-  if (shots) await phoneGrouped.screenshot({ path: join(shots, 'grouped-phone.png') });
-  expect(phoneCovered.meets, `on a phone the time row covers the first line: ${JSON.stringify(phoneCovered)}`).toBe(false);
+  await shootGrouped(phone, phoneGrouped, 'grouped-phone', false);
+  expect.soft(phoneCovered.meets, `on a phone the time row covers the first line: ${JSON.stringify(phoneCovered)}`).toBe(false);
   await tall(phone, 'phone-whole', { width: 393, height: 3400 });
 
   // Its turn ends: the foot empties and the face is back in the header.
