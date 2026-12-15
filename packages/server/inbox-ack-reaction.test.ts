@@ -48,11 +48,11 @@ function reacted(reaction: InboxReaction | null) {
 }
 
 test("a named reaction: the wake and read_thread say the emoji and its name", () => {
-  const { id, note, wake, readLine, oneLine, reaction } = reacted({ emoji: "🎉", label: "Ship it" });
-  expect(reaction).toEqual({ emoji: "🎉", label: "Ship it" });
+  const { id, note, wake, readLine, oneLine, reaction } = reacted({ emoji: "🎉", label: "Well done" });
+  expect(reaction).toEqual({ emoji: "🎉", label: "Well done" });
   expect(oneLine).toBe("🎉");
-  expect(wake).toEqual([`Plannotator Inbox: a message (${note.id})`, `The person reacted 🎉 Ship it to your message (${id}).`, "", `[thread ${id}]`]);
-  expect(readLine).toBe("🎉 Ship it (2026-11-07 14:40Z): the person's reaction.");
+  expect(wake).toEqual([`Plannotator Inbox: a message (${note.id})`, `The person reacted 🎉 Well done to your message (${id}).`, "", `[thread ${id}]`]);
+  expect(readLine).toBe("🎉 Well done (2026-11-07 14:40Z): the person's reaction.");
 });
 
 test("a reaction with no name (an unnamed saved emoji, or one from the … picker): the emoji alone", () => {
