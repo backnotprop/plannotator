@@ -3388,8 +3388,8 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 
 /* The file can be a small tab in a very wide window. Keep these rules on
    the viewer, including the shell drawn while attachments are loading. */
-.ib-view:is([data-attachment-pane], [data-file-pending], .ib-refview) { container: inbox-file / inline-size; }
-@container inbox-file (width < 780px) {
+.ib-view:is([data-attachment-pane], [data-file-pending], .ib-refview) { container: ib-file / inline-size; }
+@container ib-file (width < 780px) {
   .ib-vhead { gap: 6px; padding-inline: 12px 8px; }
   .ib-vhead .ib-from { min-width: 0; }
   .ib-vhead .ib-fn { flex-shrink: 0; max-width: 35%; }
@@ -3399,7 +3399,7 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   .ib-filepeek > * { max-width: 100%; }
   .ib-codehint-t { white-space: normal; }
 }
-@container inbox-file (width < 520px) {
+@container ib-file (width < 520px) {
   .ib-vhead { gap: 4px; }
   .ib-vhead .ib-fn { flex-shrink: 1; max-width: none; }
   .ib-vhead .ib-fn + .ib-from { display: none; }
