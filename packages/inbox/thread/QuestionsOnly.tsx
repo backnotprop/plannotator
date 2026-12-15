@@ -285,8 +285,7 @@ export function QuestionsOnlyView(props: QuestionsOnlyViewProps) {
         <div className="ib-mfold ib-qo-fold" data-qo-done-fold="">
           <button type="button" className="ib-mfold-b" data-fold-row="" aria-expanded={doneOpen} onClick={() => setDoneOpen(!doneOpen)}>
             <span>
-              {doneOpen ? 'Hide' : 'Show'} {formatCount(doneCount)} answered or closed
-              <FoldChev open={doneOpen} />
+              {doneOpen ? 'Hide' : 'Show'} {formatCount(doneCount)} answered or closed <FoldChev open={doneOpen} />
             </span>
           </button>
         </div>
