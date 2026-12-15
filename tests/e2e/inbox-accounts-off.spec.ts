@@ -174,7 +174,7 @@ test('turned on in Settings, the figure comes at once; turned off, it goes at on
   const several = page.locator('[data-settings-accounts-switch]').getByRole('switch', { name: 'Several accounts' });
   await several.click();
   // Settings keeps the sidebar, and its copy that slides in, out of sight but there.
-  await expect(figure(page).first()).toHaveText('95%');
+  await expect(figure(page).first()).toHaveText('95% used');
   await page.locator('[data-settings-accounts-switch]').scrollIntoViewIfNeeded();
   await shot(page, 'switch-on');
   await several.click();
