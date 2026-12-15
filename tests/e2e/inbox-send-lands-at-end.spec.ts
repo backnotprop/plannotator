@@ -428,13 +428,14 @@ for (const { what, of, at } of CASES) {
       m.fake.configure({ hold: true });
       await page.goto(`${studio.url}#thread=${thread}`);
       const send = await write(pane, words, phone);
+      if (at === 'chat') await expect(pane.locator('[data-work-strip]')).toHaveCount(0);
       await page.route(/\/messages\/[^/]+\/reply$/, async route => {
         await page.waitForTimeout(900);
         await route.continue();
       });
       await page.waitForTimeout(600);
       const watch = await pane.evaluateHandle((section, words) => {
-        const changes: { n: number; count: number; same: boolean; clear: boolean; open: boolean; receipt: boolean; y: number; width: number; height: number; background: string; opacity: string; gap: number; pending: boolean; parts: string }[] = [];
+        const changes: { n: number; count: number; same: boolean; clear: boolean; open: boolean; strip: boolean; receipt: boolean; y: number; width: number; height: number; background: string; opacity: string; gap: number; pending: boolean; parts: string }[] = [];
         let firstBody: Element | null = null;
         let first: Element | undefined;
         let frame = 0;
@@ -456,7 +457,7 @@ for (const { what, of, at } of CASES) {
             const room = () => parseFloat(getComputedStyle(body).paddingBottom) || 0;
             const before = room();
             const state = {
-              n, count: rows.length, same: row === first && bubble === firstBody, clear: !field || field.value === '', open: !!field, receipt: !!row?.querySelector('.ib-undl'),
+              n, count: rows.length, same: row === first && bubble === firstBody, clear: !field || field.value === '', open: !!field, strip: !!foot.querySelector('[data-work-strip]'), receipt: !!row?.querySelector('.ib-undl'),
               background: bubble ? getComputedStyle(bubble).backgroundColor : '', opacity: row ? getComputedStyle(row).opacity : '',
               pending: !!row?.hasAttribute('data-sending'),
             };
@@ -484,7 +485,8 @@ for (const { what, of, at } of CASES) {
       await send.press();
       await expect(pane.locator('article[data-sending]')).toBeVisible();
       await expect(pane.locator('.ib-pfoot[data-sending-reply] [data-reply-button]')).toBeVisible();
-      await expect(pane.locator('[data-work-strip]').last()).toBeVisible({ timeout: 30_000 });
+      if (at === 'chat') await expect(pane.locator('[data-work-sending]')).toHaveText('Sending…');
+      await expect(pane.locator('[data-work-strip]:not([data-work-sending])').last()).toBeVisible({ timeout: 30_000 });
       // A working line can be there before this Send: the reply itself has to land before the last frames are watched.
       await expect(pane.locator('article[data-sending]')).toHaveCount(0, { timeout: 30_000 });
       await page.waitForTimeout(900);
@@ -500,6 +502,7 @@ for (const { what, of, at } of CASES) {
       let was = '';
       for (const frame of changes) {
         expect(frame).toMatchObject({ count: 1, same: true, clear: true, open: false, opacity: '1', width, height, background });
+        if (at === 'chat') expect(frame.strip, 'Sending and Working share the foot from the first frame').toBe(true);
         // "Undelivered …" with its buttons is news the reply brings: it makes its own room over the end while it shows.
         if (frame.receipt) continue;
         if (settled === undefined) {
@@ -557,7 +560,9 @@ test('a refused attachment returns to the field, then a retry and consecutive se
     const sent = pane.locator('article[data-author="person"]').filter({ hasText: words });
     await expect(pending).toHaveCount(0);
     await expect(sent).toContainText('agenda.md');
-    await expect(pane.locator('[data-work-strip]')).toBeVisible();
+    const working = pane.locator('[data-work-strip]:not([data-work-sending])');
+    await expect(working).toBeVisible();
+    const strip = await working.elementHandle();
     expect(await size(sent)).toEqual(before);
     for (const text of ['Check the date.', 'Check the date.', 'Then send a summary.']) {
       await expect(pending).toHaveCount(0);
@@ -565,6 +570,7 @@ test('a refused attachment returns to the field, then a retry and consecutive se
       await field.press('Control+Enter');
       await expect(pending.filter({ hasText: text })).toBeVisible();
       await expect(field).toHaveCount(0);
+      expect(await strip.evaluate(el => el.isConnected && !el.hasAttribute('data-work-sending'))).toBe(true);
     }
     await expect(pending).toHaveCount(0);
     await expect(pane.locator('article[data-author="person"]').filter({ hasText: 'Check the date.' })).toHaveCount(2);

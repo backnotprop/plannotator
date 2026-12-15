@@ -226,6 +226,7 @@ import { INBOX_SHORTCUT_EXTRAS } from '../shortcuts/extras';
 import { useShortcutScope } from '../panes/scope';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import { StepsButton, type StepsButtonProps } from '../steps/StepsButton';
+import { useChatSendLine } from '../coordinator/useChatSendLine';
 import { WorkLine } from '../parts/WorkLine';
 import '../parts/workFoot.css';
 import { stepsButtonSig, stepsWaitTarget } from '../steps/model';
@@ -4385,6 +4386,8 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   // The questions view draws a held reply from this list, as it always did; the thread draws it as its own bubble.
   const visibleOutbox = outbox.filter(entry => (questionsOnly.on || !sendsDrawn.some(d => d.key === entry.key)) && !thread.messages.some(m => m.idempotency_key === entry.key));
   const feed = questionsOnly.on || !sendsDrawn.length ? thread.messages : [...thread.messages, ...sendsDrawn.map(d => d.message)];
+  const chatSend = useChatSendLine(coordinatorChat && listHome && launchResumes && (!shownRun || shownRun.state === 'starting') && !questionsOnly.on,
+    sendsDrawn.at(-1), last.idempotency_key ?? '', delivered);
   const sendStrip = <SendStrip outbox={visibleOutbox} machine={machine} onDismiss={onDismissOutbox} sends={questionsOnly.on ? sendsDrawn : []} announced={announced} />;
   const permCard = (message: InboxMessageWire) => <PermissionCard message={message} time={whenTime(message.created_at)} run={isOthersPrompt(message, otherPrompts) ? null : (runLine ?? null)} phone={phone} newest={message.id === newestId} arrived={arrivedAfterOpen(message.id)} followUp={permFollowUp(message)} terminal={launchMenu && !isOthersPrompt(message, otherPrompts) ? { open: openTerminal, copyAttach: launchMenu.copyAttach } : null} fullUsed={permFullUsed(message)} machine={machine} onChanged={onChanged} />;
 
@@ -4469,7 +4472,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   };
   // A chat shares one action between the closed row and the editor. A file
   // takes the slot even during upload. The normal Send path waits for it.
-  const chatReady = waiting || draftKept || sendCarries || (box.open && replyFiles.files.length > 0) || skipping || !!planThread.sendWord;
+  const chatReady = waiting || draftKept || sendCarries || (boxAway.shown && replyFiles.files.length > 0) || skipping || !!planThread.sendWord;
   const chatStop = footWork && !!launchMenu?.stop && !chatReady && !voice.busy && !sending && !passedSending;
   const chatAction = coordinatorChat && (
     <ChatAction
@@ -4478,7 +4481,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
       sendRef={sendRef}
       sendAria={sendAria}
       sendWord={planThread.sendWord}
-      describedBy={box.open ? undefined : footStatusIds}
+      describedBy={boxAway.shown ? undefined : footStatusIds}
       sending={sending}
       disabled={voice.busy || voice.others.busy || passedSending}
       onSend={() => void pressSend()}
@@ -5054,7 +5057,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
                     ))}
                   </ul>
                 )}
-                {preview && <SendStatus held={held} machine={machine} listed={!!preview.listed} />}
+                {preview && !(message === feed.at(-1) && (chatSend || (coordinatorChat && footWork && !held))) && <SendStatus held={held} machine={machine} listed={!!preview.listed} />}
                 {message === feed.at(-1) && runInMessage && !runInCard && runLineEl}{message === feed.at(-1) && !shownRun && launched && message.author.kind === 'agent' && <RunLineAfter coordinatorChat={coordinatorChat} launchId={launched.id} agent={launched.agent} machine={machine?.id ?? null} reply={message.id} />}
                 {message === last && !shownRun && (delivered || inboxTagsOnly(last, askedBy(last))) && tagLines.length > 0 && (
                   // Lines (approval "inbox-tag-agents"): the owner first (none when only its tags get it), then each tagged session.
@@ -5198,9 +5201,9 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
             </button>
           </div>
         )}
-        {footWork && (
-          <div className="ib-work-strip" data-work-strip="">
-            <WorkLine {...stepsProps} run={shownRun} machine={machine?.id ?? null} session={replySession ?? root.to?.session ?? null} />
+        {(footWork || chatSend) && (
+          <div className="ib-work-strip" data-work-strip="" data-work-sending={chatSend ? '' : undefined}>
+            <WorkLine {...stepsProps} pending={chatSend} run={footWork ? shownRun : null} machine={machine?.id ?? null} session={replySession ?? root.to?.session ?? null} />
             {!coordinatorChat && <RunStopSlot slot={setStopSlot} />}
           </div>
         )}
@@ -5311,7 +5314,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
               <PlanWaitingChip messages={thread.messages} closed={resolved && !cameBack} onJump={(messageId) => jumpTo({ kind: 'message', messageId })} />
               {/* The session ended (the note above says so): what the person can do about it; one line on a phone too (thread/phoneFootFit.ts). */}
               {endedActions}
-              {!footWork && stepLists.length > 0 && <StepsButton {...stepsProps} />}
+              {!footWork && !chatSend && stepLists.length > 0 && <StepsButton {...stepsProps} />}
               {/* The in-thread New message button is off (approval "inbox-acknowledge", 2026-10-15): Reply and compose cover it.
                   Its route, door row and code stay; turn SHOW_NEW_MESSAGE_BUTTON on to bring it back. */}
               {SHOW_NEW_MESSAGE_BUTTON && !archived && <NewMessageButton live={live} mode={newMessage} onClick={() => void pressNewMessage()} />}

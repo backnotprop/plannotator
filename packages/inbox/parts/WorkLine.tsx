@@ -17,6 +17,7 @@ export type WorkLineProps = StepsButtonProps & {
   machine: string | null;
   session?: string | null;
   fallback?: string;
+  pending?: string | null;
 };
 
 function useRunVisible(active: boolean) {
@@ -102,7 +103,7 @@ function Goal({ list, edge, more }: { list: InboxStepsWire; edge: EdgeLine; more
   );
 }
 
-export function WorkLine({ run, machine, session, fallback = 'Working', ...props }: WorkLineProps) {
+export function WorkLine({ run, machine, session, pending, fallback = 'Working', ...props }: WorkLineProps) {
   const active = !!run && run.state === 'working';
   const { ref, visible } = useRunVisible(active);
   const frame = useRunSteps(active && visible ? run.launch_id : null, machine);
@@ -118,13 +119,13 @@ export function WorkLine({ run, machine, session, fallback = 'Working', ...props
     return () => clearTimeout(timer);
   }, [active, visible, age, since]);
 
-  if (!active) return <StepsButton {...props} />;
+  if (!active && !pending) return <StepsButton {...props} />;
   const first = stepsButtonList(props.lists, props.answeredSince);
   const current = turn?.steps.at(-1);
-  const phrase = current ? runAction(current) : fallback;
+  const phrase = pending ?? (current ? runAction(current) : fallback);
   const count = turn ? `${turn.count} ${turn.count === 1 ? 'action' : 'actions'}` : '';
   const elapsed = since == null ? '' : age < 60_000 ? `${Math.max(1, Math.floor(age / 1000))} s` : `${Math.floor(age / 60_000)} min`;
-  const silence = inboxRunSilenceWords(run, now);
+  const silence = active ? inboxRunSilenceWords(run, now) : null;
   const edge = first && stepsEdgeLine(first, { now: new Date(now), answeredSince: props.answeredSince });
   const progress = edge?.live && edge.tail;
   const description = [phrase, elapsed, count, silence].filter(Boolean).join('. ');
@@ -133,7 +134,7 @@ export function WorkLine({ run, machine, session, fallback = 'Working', ...props
       {first && edge && <Goal list={first} edge={edge} more={props.lists.length - 1} />}
       <span className="ib-work-activity">
         {!first && <span className="ib-work-dot" />}
-        <RollingAction key={turn?.turn_at ?? 0} phrase={phrase} />
+        <RollingAction key={pending ?? turn?.turn_at ?? 0} phrase={phrase} />
         <span className="ib-work-meta">{[!progress && elapsed, count].filter(Boolean).join(' · ')}</span>
       </span>
       {silence && <span data-run-silent="">{silence}</span>}
