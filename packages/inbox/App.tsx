@@ -27,6 +27,7 @@ import { useArchivedTotal } from './data/archivedTotal';
 import { pruneThreads, readThread, staleMachineThreads, staleThreads } from './data/queries/thread';
 import { listCursorOf, putList, readListTaking, useListModel, type ListCursor } from './data/queries/list';
 import { changeDrafts, heldReplyDrafts, readDrafts, useDrafts } from './data/queries/drafts';
+import { applyDraftList, takeDraftRow } from './data/apply/draft';
 import { applyListRecord } from './data/apply/list';
 import { createRecordPause } from './data/apply/recordPause';
 import { createLookPoster } from './data/actions/seen';
@@ -50,7 +51,7 @@ import { configStore } from '@plannotator/ui/config';
 import { selectionToolbarShowing } from './selectionToolbar';
 import { storage } from '@plannotator/ui/utils/storage';
 import { setSidebarSectionOpen } from './sidebarSections';
-import { inboxPullIsOpen, inboxPullStacks, type InboxDecision, type InboxHealth, type InboxListRow, type InboxListSection, type InboxQuestion, type InboxAgentRow, type InboxAgentsModel, type InboxPull, type InboxPullStack, type InboxTourChange, type InboxComposeLaunch, type InboxReaction, type InboxRestartAgents } from '@plannotator/core/inbox-types';
+import { inboxPullIsOpen, inboxPullStacks, type InboxDecision, type InboxHealth, type InboxListRow, type InboxReplyDraftRow, type InboxListSection, type InboxQuestion, type InboxAgentRow, type InboxAgentsModel, type InboxPull, type InboxPullStack, type InboxTourChange, type InboxComposeLaunch, type InboxReaction, type InboxRestartAgents } from '@plannotator/core/inbox-types';
 import { DecisionMode } from './decisions/DecisionMode';
 import { DecisionPill } from './decisions/entry';
 import {
@@ -88,7 +89,7 @@ import { readListView, useListView, type ListSort } from './listView';
 import { useShowLight } from './showLight';
 import { useHeldRead } from './app/useHeldRead';
 import { ListFilterEmpty, RecentViewEmpty, clearedFrom } from './components/ListFilter';
-import { addOwnThreads, drawnSection, foldedBand, listGroups, putReadRowBack, putRowBack, refreshHeldRows, replaceHeldRow, goneRows, hasRows, settleOwn, settlesOnBack, settleThread, showBroughtIn, snoozeChangedRows, shownAfter, waitingCount, type OpenThread, priorityChangedRows } from './held';
+import { addOwnThreads, drawnSection, foldedBand, listGroups, putReadRowBack, putRowBack, refreshHeldDraft, refreshHeldRows, replaceHeldRow, goneRows, hasRows, settleOwn, settlesOnBack, settleThread, showBroughtIn, snoozeChangedRows, shownAfter, waitingCount, type OpenThread, priorityChangedRows } from './held';
 import { deliveriesReadList } from './rowDelivery';
 import { inboxAgentsWatched, setInboxAgentsRead, inboxAgentsNow } from './agentsList';
 import {
@@ -897,22 +898,14 @@ function Inbox() {
   const listTidyRead = useRef<(() => void) | null>(null);
   /** A thread on screen was not here, and the list names the machine that holds it: its pane opens it there. */
   const retryMissingThread = () => shownReads.shown().forEach(paneReads.retryMissing);
-  /**
-   * Read the list; `adopt` puts it on screen (an action, Show, or nothing on
-   * screen yet), sliding the rows to their places when `slide` says so.
-   */
-  /**
-   * A record the list took in place (data/apply/list.ts: an archive, a rename): held at once, and the rows on screen
-   * follow it as a list read's would (an archived row leaves with the settle's slide). The list read after the
-   * record still comes, and brings the rest.
-   */
   const takeRecordList = useCallback(
-    (event: InboxEvent) => {
+    (event: InboxEvent | InboxReplyDraftRow) => {
       const held = latestRef.current;
-      const next = held ? applyListRecord(held, event) : null;
-      if (!next) return;
+      const next = held ? ('kind' in event ? applyListRecord(held, event) : applyDraftList(held, event)) : null;
+      if (!next || held === next) return;
       latestRef.current = next;
       putList(queryClient, next);
+      if (!('kind' in event)) return setShown((current) => refreshHeldDraft(current, next, event, heldOpen()));
       const groups = listGroups(next);
       const gone = goneRows(shownRef.current, groups, routeRef.current.thread);
       if (gone.size > 0) armSlide();
@@ -923,7 +916,7 @@ function Inbox() {
   const refreshList = useCallback(async (adopt: boolean, slide = false, refresh?: { light?: boolean; keepOpen?: boolean }) => {
     try {
       const machinesMark = machineViewsGate.mark();
-      const { next, held, taken } = await readListTaking(() => latestRef.current, () => listCursor.current, { firstDone: firstList.current!.done, adopt, settings: routeRef.current.page === 'settings' });
+      const { next, held, taken } = await readListTaking(queryClient, () => latestRef.current, () => listCursor.current, { firstDone: firstList.current!.done, adopt, settings: routeRef.current.page === 'settings' });
       const failedBefore = listReadFailure.current !== null;
       listReadFailure.current = null;
       // A read that lands after a newer one (a slow answer on a bad network, a catch-up's): the newer list stays.
@@ -1378,10 +1371,14 @@ function Inbox() {
   useEffect(() => {
     let unsubscribe = () => {};
     let draftsTimer: ReturnType<typeof setTimeout> | null = null;
-    /**
-     * One list read for the events of a short pause that only move rows (pins, deliveries, a draft saved), however
-     * many came (#2593). A record's read, which starts after them, covers it: it is dropped then.
-     */
+    // Drafts have no sequence to replay after a gap. Refresh each open editor too.
+    let connected = false;
+    const draftsAfterGap = () => {
+      void refreshDrafts();
+      shownReads.shown().forEach((id) => draftSignals.emit(id));
+      emitFloaterEvent('reconnect', null);
+    };
+    // Pins, deliveries and legacy draft frames share a trailing read. A record's later read covers it.
     let eventListTimer: ReturnType<typeof setTimeout> | null = null;
     const listAfterEvents = (delay: number, failed = 0) => {
       if (eventListTimer) clearTimeout(eventListTimer);
@@ -1596,14 +1593,15 @@ function Inbox() {
           // A floating draft's window reads its thread again (a new message, a hand-off).
           emitFloaterEvent('record', null);
         },
-        // A reply draft was saved or discarded (here or in another window): the rows' `unsent` and the Drafts row.
-        // Its own timer: sharing the record timer let a draft save cancel a record's pending reads (the open thread's).
-        // A compose draft (null) changes only Drafts. A new thread arrives with its own record.
-        onDrafts: (threadId) => {
-          // The pane showing the thread: its copy of the draft follows at once (the foot's Send carries those words).
-          if (threadId !== null) draftSignals.emit(threadId);
-          // A floating draft's window follows, and a draft set aside floats once its save landed.
-          emitFloaterEvent('draft', threadId);
+        onDrafts: (threadId, row, reread) => {
+          const revision = reread ? undefined : row?.unsent?.reply_at ?? undefined;
+          if (threadId !== null) draftSignals.emit(threadId, revision);
+          emitFloaterEvent('draft', threadId, revision);
+          if (row) {
+            takeDraftRow(queryClient, row);
+            return takeRecordList(row);
+          }
+          // Compose drafts and old servers without a row still need a reconciliation.
           if (draftsTimer) clearTimeout(draftsTimer);
           draftsTimer = setTimeout(() => void refreshDrafts(), 80);
           if (threadId !== null) listAfterEvents(80);
@@ -1696,7 +1694,8 @@ function Inbox() {
           staleThreads(queryClient);
           // A restarted Inbox, provably the same one: writes go on without a reload; then unsaved reply drafts save again.
           void (hello ? adoptAfterRestart(hello) : Promise.resolve()).finally(inboxReconnected);
-          // `event: deliveries` carries no record, so the cursor never replays one sent before this connect.
+          if (connected) draftsAfterGap();
+          connected = true;
           listAfterEvents(80);
           reportWindow();
           emitAskChange(null);
@@ -1713,7 +1712,7 @@ function Inbox() {
           void refreshList(false).then((next) => next && flushNotifications(next));
           void refreshDecisions();
           void shownReads.all();
-          void refreshDrafts();
+          draftsAfterGap();
           // A steps line meanwhile (a record, so replayed too, but read once here like the thread).
           stepsBus.emit('*');
           threadPullsBus.emit('*');

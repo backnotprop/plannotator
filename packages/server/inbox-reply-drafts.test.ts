@@ -321,7 +321,11 @@ describe("reply drafts", () => {
     const deadline = Date.now() + 3000;
     while (!text.includes("event: drafts") && Date.now() < deadline) text += decoder.decode((await reader.read()).value);
     controller.abort();
-    expect(text).toContain(`event: drafts\ndata: {"thread_id":"${thread_id}"}`);
+    const frame = JSON.parse(text.split("event: drafts\ndata: ")[1]!.split("\n")[0]!);
+    expect(frame.thread_id).toBe(thread_id);
+    expect(frame.row.reply_preview).toBe("words");
+    expect(frame.row.unsent.reply_at).toBe(server.store.replyDraft(thread_id)!.updated_at);
+    expect(frame.row.acted_at).toBeTruthy();
   });
 });
 
@@ -538,11 +542,11 @@ describe("reply drafts keep long pastes", () => {
     expect(server.store.replyDraft(elsewhere)).toBeNull();
     // Both threads' windows hear it.
     const deadline = Date.now() + 3000;
-    const heard = () => text.includes(`event: drafts\ndata: {"thread_id":"${thread_id}"}`) && text.includes(`event: drafts\ndata: {"thread_id":"${elsewhere}"}`);
+    const heard = () => text.includes(`event: drafts\ndata: {"thread_id":"${thread_id}","row":`) && text.includes(`event: drafts\ndata: {"thread_id":"${elsewhere}","row":`);
     while (!heard() && Date.now() < deadline) text += decoder.decode((await reader.read()).value);
     controller.abort();
-    expect(text).toContain(`event: drafts\ndata: {"thread_id":"${elsewhere}"}`);
-    expect(text).toContain(`event: drafts\ndata: {"thread_id":"${thread_id}"}`);
+    expect(text).toContain(`event: drafts\ndata: {"thread_id":"${elsewhere}","row":`);
+    expect(text).toContain(`event: drafts\ndata: {"thread_id":"${thread_id}","row":`);
     // What the windows read back names no gone upload.
     const read = (await (await fetch(url(server, `/api/inbox/threads/${thread_id}/draft`))).json()) as { draft: InboxReplyDraft };
     expect(read.draft).toEqual(left);
@@ -804,7 +808,7 @@ describe("reply drafts keep every attached file", () => {
     expect(pending(server, other.upload_id)).toBe(true);
     expect((await rowOf(server, thread_id)).unsent?.reply_at).toBe(left.updated_at);
     const deadline = Date.now() + 3000;
-    const heard = `event: drafts\ndata: {"thread_id":"${thread_id}"}`;
+    const heard = `event: drafts\ndata: {"thread_id":"${thread_id}","row":`;
     while (!text.includes(heard) && Date.now() < deadline) text += decoder.decode((await reader.read()).value);
     controller.abort();
     expect(text).toContain(heard);

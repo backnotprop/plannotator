@@ -137,8 +137,8 @@ export function useReplyComposer(host: ReplyComposerHost | ReplyComposerWiredHos
   const [mentions] = useState(() => wiring?.mentions ?? made!.mentions);
   const [page] = useState(() => wiring?.page ?? made!.page);
   const replyText = useReplyTextStore();
-  const hasWords = useReplyHasWords(replyText);
   const draft = page.useReplyDraft(threadId, wiring ? wiring.draft : seams!.store ? { store: seams!.store } : {});
+  const hasWords = useReplyHasWords(replyText, draft.failed); // Only a failed save has a line that depends on the words.
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const [open, setOpen] = useState(true);

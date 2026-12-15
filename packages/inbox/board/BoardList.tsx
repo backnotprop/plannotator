@@ -6,6 +6,7 @@ import { useBoardLayout } from './boardColumns';
 import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { formatCount } from '../format';
 import { Icon } from '../icons';
+import { RowTip } from '../components/RowTip';
 import { ProjectTipText, Tip, isTextCut } from '../components/Tip';
 import { CardMeta, CardStateLine, cardFacts, type CardCommon } from './BoardCard';
 import { boardLanes } from './model';
@@ -137,11 +138,11 @@ function ListRow({
       <PriorityMark card={card} slot />
       <StatusMark column={card.column} tone={lane?.color} />
       <button type="button" className="ib-bc-main" aria-label={label} aria-current={openId === card.id || undefined} aria-keyshortcuts={menuKeys} data-card-open="" {...pick?.main} onClick={pick ? undefined : () => onOpen(card)}>
-        <Tip content={card.title} when={titleCut}>
+        <RowTip lazy content={card.title} when={titleCut}>
           <span className="ib-bc-t" dir="auto">
             {card.title}
           </span>
-        </Tip>
+        </RowTip>
       </button>
       {hasLine && (
         <span className="ib-brow-state" inert={pick ? true : undefined}>
@@ -150,11 +151,11 @@ function ListRow({
       )}
       <span className="ib-brow-sp" />
       {project && (
-        <Tip content={project.root ? <ProjectTipText name={project.name} root={project.root} /> : project.name}>
+        <RowTip lazy content={project.root ? <ProjectTipText name={project.name} root={project.root} /> : project.name}>
           <bdi className="ib-brow-proj" data-row-project="">
             {project.name}
           </bdi>
-        </Tip>
+        </RowTip>
       )}
       <CardMeta card={card} mark={mark} now={common.now} priority={false} />
     </li>

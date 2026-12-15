@@ -565,6 +565,16 @@ test('Discard while a file still uploads: the upload stops and no draft comes ba
   }
 });
 
+test('a floating reply ignores other threads and catches up on changes missed offline', async () => {
+  if (!hasDom) return;
+  await openFloating('thr_a', 'Before the trip');
+  fake.drafts.set('thr_a', draft('thr_a', 'Changed on the phone', '2026-11-07T10:01:00.000Z'));
+  await act(async () => mods.emitFloaterEvent('draft', 'thr_b'));
+  expect(field('thr_a')!.value).toBe('Before the trip');
+  act(() => mods.emitFloaterEvent('reconnect', null));
+  await until(() => field('thr_a')?.value === 'Changed on the phone', 'the missing draft after reconnect');
+});
+
 test('emptying the words to rewrite them keeps the window open; Escape does not minimize it; minimized empty, it stops floating', async () => {
   if (!hasDom) return;
   await openFloating('thr_a', 'Key the retry on invoice_id alone');
