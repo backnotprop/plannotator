@@ -1,9 +1,10 @@
 /**
  * Where a row's agent runs when that is not this computer (a coordinator's Threads panel): boat or Conductor by its
- * badge on the agent's icon (ui's PlaceBadge, as the sidebar's Agents list draws it). Nothing is drawn as words: a
+ * badge on the agent's icon (ui's PlaceBadge, as the sidebar's Agents list draws it). Only the open row spells it out. A
  * linked computer's name, "Cloud", the app the agent runs in (Claude Code, Oh My Pi) and what keeps it (Rex, Herdr) are
  * in the tooltip and the row's screen reader name. A launch on boat keeps its thread's computer name there.
  */
+import { inboxRunsInWords } from '@plannotator/core/inbox-types';
 import { AgentPlaceBadge, placeLabel, placeOf } from './placeMark';
 import type { GridAgentCloud } from '../../shared/inbox/grid';
 import { HostMark } from '../icons';
@@ -34,6 +35,15 @@ export function agentAppWords(agent: AgentPlaceIn['agent']): string | null {
 export function agentPlaceWords(at: AgentPlaceIn): string | null {
   const service = serviceOf(at);
   return service && !at.agent?.boatLaunch ? placeLabel(service) : nameOf(at);
+}
+
+/** The open row can spell out both the app and the computer. Never infer a background launch from a missing place. */
+export function agentRunWords({ agent, machine }: AgentPlaceIn): string | null {
+  if (agent?.cloud) return agent.cloud === 'cloud' ? 'In the cloud' : placeLabel(agent.cloud);
+  const app = agent?.runsIn;
+  if (!app) return machine ? `On ${machine}` : null;
+  const computer = machine ?? (app === inboxRunsInWords({ in: 'background' }) ? 'this computer' : null);
+  return computer ? `In ${app} on ${computer}` : `In ${app}`;
 }
 
 /** The place for a screen reader alone: a row draws no word for it (the person, 2026-12-14: icons, nothing else). */

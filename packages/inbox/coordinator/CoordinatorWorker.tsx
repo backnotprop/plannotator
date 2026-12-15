@@ -73,7 +73,7 @@ export function WorkerHistory({ line, open, visible, decide }: { line: Coordinat
     return { id, q, canDecide };
   });
   const first = cards.find((card) => card.canDecide) ?? cards[0];
-  const thread = <OpenThread key="open" onOpen={() => open({ id: line.id })} />;
+  const thread = <OpenThread key="open" line={line} onOpen={() => open({ id: line.id })} />;
   // The two reads land separately. Keep each prompt and the one thread action keyed across both.
   const history: ReactNode[] = [];
   if (!first) history.push(<div key="thread" className="ib-co-actions">{thread}</div>);
