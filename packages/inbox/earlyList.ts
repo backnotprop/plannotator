@@ -1,3 +1,4 @@
+// No imports here: apps/inbox/vite.config.ts loads this file in Node (build/inbox-first-list.ts), which cannot resolve the window's modules.
 /**
  * Shared by the window and the packed document's first read. Empty since requests a whole list.
  * same=1 allows a delta to omit unchanged fields, apart=1 separates agents beyond the first 40.
