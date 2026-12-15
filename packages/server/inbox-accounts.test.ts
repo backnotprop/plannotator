@@ -15,7 +15,7 @@ import { createInboxAccounts, createInboxAccountsFor, INBOX_ACCOUNTS_TIMEOUT_MS,
 import { createAgentEnvironmentFor, liveAgentRunCount } from "./inbox-agents";
 import { readClaudeAccountFolders } from "./inbox-claude-usage";
 import { PEER_LINK_TIMINGS } from "./inbox-peer-link";
-import { fakeCswapCalls, fakeCswapEvents, fakeCswapFinished, fakeCswapSwitched, fakeCswapTicks, writeFakeCswap, type FakeCswapAnswer, type FakeCswapSwitch } from "../../tests/helpers/fake-cswap";
+import { fakeCswapCalls, fakeCswapEvents, fakeCswapFinished, fakeCswapSwitched, fakeCswapTicks, removeFakeCswap, writeFakeCswap, type FakeCswapAnswer, type FakeCswapSwitch } from "../../tests/helpers/fake-cswap";
 import { waitFor } from "../../tests/helpers/inbox-world";
 
 const FIXTURES = resolve(import.meta.dir, "../../tests/fixtures/cswap");
@@ -428,6 +428,21 @@ describe.skipIf(process.platform === "win32")("one read at a time", () => {
     await Bun.sleep(1_050);
     expect(await w.read("?fresh=1")).not.toEqual(first);
     expect(fakeCswapCalls(w.bin)).toHaveLength(2);
+  });
+
+  test("`last` says what was read and runs nothing: the accounts over a later failed run, as the page keeps them; none once cswap is gone", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-accounts-last-")));
+    roots.push(root);
+    writeFakeCswap(root, { stdout: LIST });
+    const accounts = createInboxAccounts({ environment: createAgentEnvironmentFor({ platform: process.platform, homeDir: root, env: { HOME: root, PATH: root } }), cacheMs: 0 });
+    expect(accounts.last()).toBeNull();
+    const good = await accounts.read();
+    writeFakeCswap(root, { stdout: "", exit: 1 });
+    expect(await accounts.read()).toEqual({ state: "failed", reason: "run_failed" });
+    expect(accounts.last()?.read).toEqual(good);
+    expect(fakeCswapCalls(root)).toHaveLength(2);
+    removeFakeCswap(root);
+    expect(accounts.last()).toBeNull();
   });
 
   test("a good answer stops serving when its time is up", async () => {

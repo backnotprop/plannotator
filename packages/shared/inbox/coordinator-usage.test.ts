@@ -14,7 +14,7 @@ const win = (pct: number, resets: number) => ({ pct, resetsAt: inMinutes(resets)
 const account = (over: Partial<InboxAccount>): InboxAccount => ({ number: 1, alias: "Main", email: null, organizationName: null, isOrganization: false, active: true, usageStatus: "ok", usageError: null, usageRetryAt: null, usage: null, usageAgeSeconds: 240, ...over });
 const none: CoordinatorUsageReads = { claude: null, codex: null, opencode: null };
 const claude = (...accounts: InboxAccount[]): CoordinatorUsageReads => ({ ...none, claude: { at: NOW, read: { state: "accounts", accounts } } });
-const read = (reads: CoordinatorUsageReads) => coordinatorUsage(reads, NOW);
+const read = (reads: CoordinatorUsageReads) => coordinatorUsage(reads, null, NOW);
 const text = (reads: CoordinatorUsageReads) => coordinatorUsageText(read(reads), NOW);
 
 describe("coordinator usage", () => {
@@ -27,8 +27,7 @@ describe("coordinator usage", () => {
     expect(text(reads).split("\n")).toEqual([
       "Claude Code · Main (max) · 5 hours 90% used, resets in 1 h (2026-12-14T13:10Z) · week 62% used, resets in 3 d (2026-12-17T12:00Z) · Opus week 30% used, resets in 10 h (2026-12-14T22:00Z) · read 4 min ago",
       "Codex · Main (ChatGPT Pro) · 5 hours 7% used, resets in 3 h (2026-12-14T15:20Z) · week 11% used · read 4 min ago",
-      // Refused now is full, whatever its figure says.
-      "OpenCode · Main (Go) · 5 hours 100% used, resets in 30 min (2026-12-14T12:30Z) · week not reported · month 5% used · read 1 min ago",
+      "OpenCode · Main (Go) · 5 hours 40% used, at its limit now, resets in 30 min (2026-12-14T12:30Z) · week not reported · month 5% used · read 1 min ago",
     ]);
     expect(read(reads).accounts[0]).toMatchObject({ agent: "claude-code", five_hour: { used_percent: 90, resets_at: inMinutes(70), reset_since_read: false }, read_at: inMinutes(-4), old: false, in_use: true });
   });
@@ -41,8 +40,8 @@ describe("coordinator usage", () => {
   });
 
   test("not read is said, never a figure", () => {
-    expect(read(none)).toEqual({ accounts: [], not_read: ["claude-code", "codex", "opencode"] });
-    expect(text(none)).toBe("Not read: Claude Code, Codex, OpenCode.");
+    expect(read(none)).toEqual({ computer: null, accounts: [], not_read: ["claude-code", "codex", "opencode"] });
+    expect(text(none)).toBe("Plan usage not read: Claude Code, Codex, OpenCode.");
     // The reader's own tool missing: nothing is known of Claude Code.
     expect(read({ ...none, claude: { at: NOW, read: { state: "not_installed" } } }).not_read).toContain("claude-code");
     const failed = read({ ...none, claude: { at: NOW, read: { state: "failed", reason: "timed_out" } }, codex: { at: NOW, read: { state: "unknown" } } });
@@ -50,11 +49,23 @@ describe("coordinator usage", () => {
     expect(read({ ...none, codex: { at: NOW, read: { state: "signed_in", kind: "api_key", plan: null, limits: null } } }).accounts[0]!.no_figures).toBe("API key, no plan limits");
   });
 
+  test("this computer first; what could not be read is said, never 0", () => {
+    const line = (computer: Parameters<typeof coordinatorUsage>[1]) => coordinatorUsageText(coordinatorUsage(none, computer, NOW), NOW).split("\n")[0];
+    expect(line({ memory_free_percent: 8, memory_pressure: "critical", processor: { load: 31.2, cores: 18 }, agents: { open: 16, working: 9 } })).toBe("This computer · memory 8% free, pressure critical · processor load 31.2 on 18 cores · 16 agents open, 9 working");
+    expect(line({ memory_free_percent: null, memory_pressure: null, processor: null, agents: { open: 1, working: 1 } })).toBe("This computer · memory not read · 1 agent open, 1 working");
+  });
+
+  test("an expired login's kept figures are not shown as room; a login that can't be read is not 'not read yet'", () => {
+    const usage = { fiveHour: win(2, 60), sevenDay: win(3, 600), scoped: [] };
+    const rows = read(claude(account({ usageStatus: "relogin_required", usage }), account({ number: 2, alias: "Work", usageStatus: "keychain_unavailable" }))).accounts;
+    expect(rows.map((a) => [a.five_hour, a.no_figures])).toEqual([[null, "not signed in"], [null, "could not be read"]]);
+  });
+
   test("several accounts: the one new agents use is marked; one added since the read is not read yet; no address", () => {
     const reads = claude(
       account({ usage: { fiveHour: win(90, 60), sevenDay: null, scoped: [] } }),
       account({ number: 2, alias: "Work", active: false, usageStatus: null, usageAgeSeconds: null }),
-      account({ number: 3, alias: null, email: "someone@example.test", active: false, usage: { fiveHour: win(1, 60), sevenDay: null, scoped: [] } }),
+      account({ number: 3, alias: null, email: "someone@example.test", organizationName: "someone@example.test's Organization", active: false, usage: { fiveHour: win(1, 60), sevenDay: null, scoped: [] } }),
     );
     const lines = text(reads).split("\n");
     expect(lines[0]).toStartWith("Claude Code · Main [new agents use this one] · 5 hours 90% used");

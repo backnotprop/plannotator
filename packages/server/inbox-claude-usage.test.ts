@@ -271,14 +271,23 @@ describe("GET /api/inbox/accounts", () => {
       expect(res.status).toBe(200);
       return (await res.json()) as { text: string; json: { accounts: { agent: string; account: string; five_hour: { used_percent: number } | null }[]; not_read: string[] } };
     };
-    const runs = () => (existsSync(join(bin, "runs")) ? readFileSync(join(bin, "runs"), "utf8").length : 0);
-    expect((await usage()).json).toEqual({ accounts: [], not_read: ["claude-code", "codex", "opencode"] });
-    expect(runs()).toBe(0);
+    // A run that `usage` started would write its mark a moment after the answer: wait for it before counting.
+    const runs = async () => {
+      await Bun.sleep(500);
+      return existsSync(join(bin, "runs")) ? readFileSync(join(bin, "runs"), "utf8").length : 0;
+    };
+    const before = await usage();
+    expect(before.json).toMatchObject({ accounts: [], not_read: ["claude-code", "codex", "opencode"], computer: { agents: { working: expect.any(Number) } } });
+    expect(before.text).toStartWith("This computer · memory ");
+    expect(await runs()).toBe(0);
     await fetch(`${base}/api/inbox/accounts?fresh=1`);
-    expect(runs()).toBe(1);
+    expect(await runs()).toBe(1);
     const after = await usage();
     expect(after.json.accounts).toMatchObject([{ agent: "claude-code", account: "Main", five_hour: { used_percent: 90 } }]);
     expect(after.text).toContain("Claude Code · Main (max) · 5 hours 90% used");
-    expect(runs()).toBe(1);
+    expect(await runs()).toBe(1);
+    // With `experimental.accounts` off, the read behind it is another: it still answers.
+    process.env.PLANNOTATOR_EXPERIMENTAL = "coordinator";
+    expect((await usage()).json.not_read).toContain("claude-code");
   });
 });

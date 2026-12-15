@@ -265,6 +265,8 @@ export function createInboxAccounts({ environment, timeoutMs = INBOX_ACCOUNTS_TI
   let running: Promise<InboxAccountsRead> | null = null;
   let startedAt = Number.NEGATIVE_INFINITY;
   let last: { at: number; answer: InboxAccountsRead } | null = null;
+  /** The newest answer with accounts: the page keeps it over a later failed run, and so does `last()`. */
+  let lastList: typeof last = null;
   /** The switch going now, until its `cswap` has really exited. It never rejects. */
   let switching: Promise<InboxAccountSwitch> | null = null;
   /** Moves on at each switch's end: a run that began before it never becomes the kept answer. */
@@ -282,6 +284,7 @@ export function createInboxAccounts({ environment, timeoutMs = INBOX_ACCOUNTS_TI
       const run: Promise<InboxAccountsRead> = listRun(cswap)
         .then(({ answer }) => {
           if (born === generation) last = { at: Date.now(), answer };
+          if (born === generation && answer.state === "accounts") lastList = last;
           return answer;
         })
         .finally(() => {
@@ -324,7 +327,10 @@ export function createInboxAccounts({ environment, timeoutMs = INBOX_ACCOUNTS_TI
     /** Whether `cswap` is on this PATH. Looks only: runs nothing. */
     installed: (): boolean => environment.which("cswap") !== null,
     /** The kept answer and when it came; starts nothing. */
-    last: (): { at: number; read: InboxAccountsRead } | null => last && { at: last.at, read: last.answer },
+    last: (): { at: number; read: InboxAccountsRead } | null => {
+      const kept = environment.which("cswap") ? (lastList ?? last) : null;
+      return kept && { at: kept.at, read: kept.answer };
+    },
     read({ fresh = false }: { fresh?: boolean } = {}): Promise<InboxAccountsRead> {
       const cswap = environment.which("cswap");
       if (!cswap) {
@@ -349,6 +355,7 @@ export function createInboxAccounts({ environment, timeoutMs = INBOX_ACCOUNTS_TI
       const forget = () => {
         generation += 1;
         last = null;
+        lastList = null;
         running = null;
         startedAt = Number.NEGATIVE_INFINITY;
         switching = null;

@@ -362,6 +362,7 @@ import { createInboxAgentStatusSetting } from "./inbox-agent-status-setting";
 import { createInboxUsage } from "./inbox-usage";
 import { createInboxCodexAccount } from "./inbox-codex-account";
 import { createInboxOpenCodeUsage } from "./inbox-opencode-usage";
+import { readComputerLoad } from "./inbox-computer-load";
 import type { LaunchHost, LaunchHostContext } from "./inbox-launch-host";
 import { createLoginEnv, launchPlainEnv } from "./inbox-launch-env";
 import { createInboxRunSetup } from "./inbox-run-setup";
@@ -6941,6 +6942,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     offered: (agent) => launch.offers(agent),
     // What the Accounts page's readers last heard: `last` never starts a read.
     usage: () => ({ claude: accountsOn() ? claudeUsage.last() : accounts.last(), codex: codexAccount.last(), opencode: openCodeUsage.last() }),
+    computerLoad: readComputerLoad,
     // `open <path>`: what the window's file view would show.
     fileHere: async (path) => {
       const file = await checkInboxReadableFile([path], inboxViewRefusal(inboxDataDirs(store.dir, options.openInHome ?? homedir())));

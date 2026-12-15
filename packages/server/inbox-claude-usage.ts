@@ -211,8 +211,9 @@ export function createClaudeUsage({ environment, dataDir, timeoutMs = INBOX_ACCO
   };
 
   return {
-    /** The kept readings as of now (each row says its age); starts nothing. Null when no folder was read yet. */
+    /** The kept readings as of now (each row says its age); starts nothing. Null: no folder read yet, or `claude` is gone. */
     last(): { at: number; read: InboxAccountsRead } | null {
+      if (!environment.which("claude")) return null;
       const rows = [{ key: MAIN_KEY, name: "Main", added: false }, ...readClaudeAccountFolders(dataDir).map((folder) => ({ key: folder.id, name: folder.name, added: true }))];
       if (!rows.some((row) => reads.get(row.key)?.last)) return null;
       const accounts = rows.map((row, index) => {

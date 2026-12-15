@@ -15,8 +15,8 @@
  *
  * Verbs: `list` (`state`), `show` (`thread`, `any`), `person` (`thread`), `agent` (`thread`), `status` (`thread`,
  * `line`), `summary` (`text` or `clear`), `point` (`thread`), `open` (`thread` or `path`), `pass`
- * (`pass`: "start" or "done"; done only while one runs, `409 pass_not_running`), `usage` (the Accounts page's last
- * readings; it starts no read, coordinator-usage.ts), the run verbs
+ * (`pass`: "start" or "done"; done only while one runs, `409 pass_not_running`), `usage` (this computer's load, and
+ * the Accounts page's last readings, of which it starts none; coordinator-usage.ts), the run verbs
  * (inbox-coordinator-run.ts), and `pass-up` (`item`, `why`), `take-back` (`item`), `answer` (`question`, `pick` or
  * `words`, `why`) and `plan` (`message`, `outcome`, `comments`) (inbox-coordinator-answer.ts). Each answers `{ text, … }`: `text` is the plain lines the command prints; the rest is its
  * `--json` value under `json`.
@@ -35,7 +35,7 @@ import { coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordin
 import { COORDINATOR_RUN_VERBS, isCoordinatorRunVerb, type CoordinatorRunAsk } from "./inbox-coordinator-run";
 import { COORDINATOR_REMIND_VERBS, isCoordinatorRemindVerb, type CoordinatorRemindAsk } from "./inbox-coordinator-remind";
 import { COORDINATOR_ANSWER_VERBS, isCoordinatorAnswerVerb, type CoordinatorAnswerAsk } from "./inbox-coordinator-answer";
-import { coordinatorUsage, coordinatorUsageText, type CoordinatorUsageReads } from "@plannotator/shared/inbox/coordinator-usage";
+import { coordinatorUsage, coordinatorUsageText, type ComputerLoad, type CoordinatorUsageReads } from "@plannotator/shared/inbox/coordinator-usage";
 import { passedUpLine, passedUpNow, type PassedUpNow } from "@plannotator/shared/inbox/coordinator-pass-up";
 
 export const INBOX_COORDINATOR_AGENT_ROUTE = "/api/inbox/coordinator";
@@ -84,6 +84,8 @@ export interface CoordinatorAgentDeps {
   answers?: (ask: CoordinatorAnswerAsk, c: InboxCoordinator) => Promise<{ text: string; json: Record<string, unknown> }>;
   /** The usage readers' kept answers (the Accounts page's reads). It must start no read. Absent: none was read. */
   usage?: () => CoordinatorUsageReads;
+  /** This computer's load now (inbox-computer-load.ts). Absent: not read. */
+  computerLoad?: () => Promise<ComputerLoad>;
   /** A live coordinator's session ran a command now, one that only reads too (the watch's `acted`). */
   acted?: (coordinatorId: string) => void;
   now?: () => number;
@@ -281,10 +283,6 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       if (!entry) throw new InboxError("thread_not_managed", `${threadId} is not on your list of threads. Your threads: plannotator inbox coordinator list.`);
       return entry;
     };
-    if (ask.verb === "usage") {
-      const usage = coordinatorUsage(deps.usage?.() ?? { claude: null, codex: null, opencode: null }, t);
-      return { text: coordinatorUsageText(usage, t), json: usage };
-    }
     if (ask.verb === "asks" || ask.verb === "ask") {
       const row = (item: InboxCoordinatorAsk) => [item.key, item.state, item.message_id, item.name].join("  ");
       if (ask.verb === "asks") {
@@ -413,6 +411,16 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     return { text: `Pointed the person at ${ask.thread}.`, json: { thread: ask.thread, pointed: true, at: pointed?.pointed?.at ?? null } };
   };
 
+  const usageNow = async () => {
+    const load = (await deps.computerLoad?.().catch(() => null)) ?? null;
+    // A cloud agent's session runs elsewhere.
+    const here = load ? deps.list().agents.filter((a) => a.live && a.state !== "ended" && !a.session.startsWith("cloud.")) : [];
+    const computer = load && { ...load, agents: { open: here.length, working: here.filter((a) => a.state === "working").length } };
+    const t = now();
+    const usage = coordinatorUsage(deps.usage?.() ?? { claude: null, codex: null, opencode: null }, computer, t);
+    return { text: coordinatorUsageText(usage, t), json: usage };
+  };
+
   /** `open`: a thread it looks after, a message with attachments in its chat or one of those threads, or a file here. */
   const open = async (ask: Ask, c: InboxCoordinator): Promise<{ text: string; json: unknown }> => {
     let what: InboxCoordinatorOpenedWhat;
@@ -468,7 +476,9 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
             ? await deps.answers!({ ...ask, verb: ask.verb }, c)
             : ask.verb === "open"
               ? await open(ask, c)
-              : answer(ask, c);
+              : ask.verb === "usage"
+                ? await usageNow()
+                : answer(ask, c);
       return Response.json(result);
     } catch (error) {
       if (!(error instanceof InboxError)) throw error;

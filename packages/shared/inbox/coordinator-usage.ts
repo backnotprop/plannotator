@@ -1,9 +1,9 @@
 /**
- * `plannotator inbox coordinator usage` (docs/agent-guides/inbox-coordinator.md): each account's plan usage as the
- * Inbox last read it for the Accounts page. Pure: it is given the readers' kept answers and starts no read. An
+ * `plannotator inbox coordinator usage` (docs/agent-guides/inbox-coordinator.md): this computer's load now, and each
+ * account's plan usage as the Inbox last read it for the Accounts page. Pure: it is given the readers' kept answers and starts no read. An
  * account's address is never passed on, only its name here.
  */
-import type { InboxAccountsRead, InboxCodexAccount, InboxOpenCodeUsage } from "@plannotator/core/inbox-types";
+import type { InboxAccount, InboxAccountsRead, InboxCodexAccount, InboxOpenCodeUsage } from "@plannotator/core/inbox-types";
 import { ageWords } from "./coordinator-view";
 
 /** A reading older than this is marked old, as the Accounts page says how old one is (accountsOverview.ts). */
@@ -28,6 +28,8 @@ export interface CoordinatorUsageLimit {
   used_percent: number | null;
   resets_at: string | null;
   reset_since_read: boolean;
+  /** The plan refuses requests on it now, whatever its figure says (OpenCode Go). */
+  refused?: true;
 }
 
 export interface CoordinatorUsageAccount {
@@ -47,7 +49,18 @@ export interface CoordinatorUsageAccount {
   no_figures: string | null;
 }
 
+/** This computer now (inbox-computer-load.ts). Null: could not be read. */
+export interface ComputerLoad {
+  memory_free_percent: number | null;
+  /** The system's own word for it, where it has one (a Mac). */
+  memory_pressure: "normal" | "high" | "critical" | null;
+  /** The last minute's load, against the cores there are. */
+  processor: { load: number; cores: number } | null;
+}
+
 export interface CoordinatorUsage {
+  /** Null: not read. `agents`: open in this Inbox on this computer, and those with a turn running. */
+  computer: (ComputerLoad & { agents: { open: number; working: number } }) | null;
   accounts: CoordinatorUsageAccount[];
   /** Agent kinds with no reading at all. */
   not_read: CoordinatorUsageAgent[];
@@ -64,7 +77,19 @@ function limit(pct: number, resetsAt: string | null, now: number): CoordinatorUs
   return { used_percent: past ? null : Math.max(0, Math.min(100, Math.round(pct))), resets_at: known ? iso(at) : null, reset_since_read: past };
 }
 
-export function coordinatorUsage(reads: CoordinatorUsageReads, now: number): CoordinatorUsage {
+/** A personal Claude organization is named after its address ("a@b.c's Organization"): such a name is not shown. */
+const accountName = (a: InboxAccount) => [a.alias, a.organizationName].find((name) => name && !name.includes("@")) ?? `Account ${a.number}`;
+
+/** Why a Claude account has no figures to trust, or null when it has: an expired login's kept figures are not room. */
+function noClaudeFigures(a: InboxAccount): string | null {
+  if (a.usageStatus === "api_key") return "API key, no plan limits";
+  if (a.usageStatus === "no_credentials" || a.usageStatus === "relogin_required") return "not signed in";
+  if (a.usage) return null;
+  if (a.usageStatus === "ok") return "no limits reported";
+  return a.usageStatus === null && a.usageError === null ? "not read yet" : "could not be read";
+}
+
+export function coordinatorUsage(reads: CoordinatorUsageReads, computer: CoordinatorUsage["computer"], now: number): CoordinatorUsage {
   const accounts: CoordinatorUsageAccount[] = [];
   const not_read: CoordinatorUsageAgent[] = [];
   const base = (agent: CoordinatorUsageAgent, account: string, at: number | null) => ({
@@ -87,14 +112,11 @@ export function coordinatorUsage(reads: CoordinatorUsageReads, now: number): Coo
   else {
     for (const a of claude.read.accounts) {
       const at = a.usageAgeSeconds === null ? (a.usage ? claude.at : null) : claude.at - a.usageAgeSeconds * 1000;
-      const row = { ...base("claude-code", a.alias ?? a.organizationName ?? `Account ${a.number}`, at), plan: a.plan ?? null, in_use: a.active };
-      if (a.usage) {
+      const row = { ...base("claude-code", accountName(a), at), plan: a.plan ?? null, in_use: a.active, no_figures: noClaudeFigures(a) };
+      if (a.usage && row.no_figures === null) {
         row.five_hour = a.usage.fiveHour && limit(a.usage.fiveHour.pct, a.usage.fiveHour.resetsAt, now);
         row.week = a.usage.sevenDay && limit(a.usage.sevenDay.pct, a.usage.sevenDay.resetsAt, now);
         row.other = a.usage.scoped.map((w) => ({ name: `${w.name} week`, ...limit(w.pct, w.resetsAt, now) }));
-      } else {
-        row.no_figures =
-          a.usageStatus === "api_key" ? "API key, no plan limits" : a.usageStatus === "no_credentials" || a.usageStatus === "relogin_required" ? "not signed in" : a.usageStatus === "ok" ? "no limits reported" : a.usageError === null ? "not read yet" : "could not be read";
       }
       accounts.push(row);
     }
@@ -131,8 +153,8 @@ export function coordinatorUsage(reads: CoordinatorUsageReads, now: number): Coo
     else {
       row.plan = "Go";
       for (const l of opencode.read.limits) {
-        // Refused now is full, whatever the figure says.
-        const read = limit(l.limited ? 100 : l.used_percent, l.resets_at, now);
+        const at = limit(l.used_percent, l.resets_at, now);
+        const read: CoordinatorUsageLimit = l.limited && !at.reset_since_read ? { ...at, refused: true } : at;
         if (l.window === "5h") row.five_hour = read;
         else if (l.window === "week") row.week = read;
         else row.other.push({ name: "month", ...read });
@@ -140,15 +162,20 @@ export function coordinatorUsage(reads: CoordinatorUsageReads, now: number): Coo
     }
     accounts.push(row);
   }
-  return { accounts, not_read };
+  return { computer, accounts, not_read };
 }
 
-/** The lines the command prints: one per account, then the kinds not read. */
+function computerText({ memory_free_percent: free, memory_pressure: pressure, processor, agents }: NonNullable<CoordinatorUsage["computer"]>): string {
+  const memory = free === null && pressure === null ? "memory not read" : [free !== null && `memory ${free}% free`, pressure && `${free === null ? "memory " : ""}pressure ${pressure}`].filter(Boolean).join(", ");
+  return ["This computer", memory, processor && `processor load ${processor.load} on ${processor.cores} cores`, `${agents.open} agent${agents.open === 1 ? "" : "s"} open, ${agents.working} working`].filter(Boolean).join(" · ");
+}
+
+/** The lines the command prints: this computer, one per account, then the kinds not read. */
 export function coordinatorUsageText(usage: CoordinatorUsage, now: number): string {
   const words = (name: string, l: CoordinatorUsageLimit | null) => {
     if (!l) return `${name} not reported`;
     if (l.used_percent === null) return `${name} reset since this reading`;
-    return `${name} ${l.used_percent}% used${l.resets_at ? `, resets in ${ageWords(Date.parse(l.resets_at) - now)} (${l.resets_at.slice(0, 16)}Z)` : ""}`;
+    return `${name} ${l.used_percent}% used${l.refused ? ", at its limit now" : ""}${l.resets_at ? `, resets in ${ageWords(Date.parse(l.resets_at) - now)} (${l.resets_at.slice(0, 16)}Z)` : ""}`;
   };
   const lines = usage.accounts.map((a) => {
     const several = usage.accounts.filter((b) => b.agent === a.agent).length > 1;
@@ -157,6 +184,7 @@ export function coordinatorUsageText(usage: CoordinatorUsage, now: number): stri
     const read = a.read_at ? `read ${ageWords(now - Date.parse(a.read_at))} ago${a.old ? " (old: it may have changed)" : ""}` : null;
     return [head, ...figures, read].filter(Boolean).join(" · ");
   });
-  if (usage.not_read.length > 0) lines.push(`Not read: ${usage.not_read.map((agent) => NAMES[agent]).join(", ")}.`);
+  if (usage.computer) lines.unshift(computerText(usage.computer));
+  if (usage.not_read.length > 0) lines.push(`Plan usage not read: ${usage.not_read.map((agent) => NAMES[agent]).join(", ")}.`);
   return lines.join("\n") || "No usage to show.";
 }
