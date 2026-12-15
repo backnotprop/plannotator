@@ -329,9 +329,13 @@ test('allow once: the question in the launch thread, the waiting line and the fo
   // The card: its own frame, the runtime and its status in the header, the action, the exact request, the answers.
   await expect(card(page)).toBeVisible({ timeout: 30_000 });
   const c = card(page);
-  await expect(c.locator('.pc-title')).toHaveText('Run a command');
+  await expect(c.locator('.pc-title')).toHaveText('Build the Inbox bundle');
+  await expect(c.locator('[data-perm-detail]')).toHaveCount(0);
+  await c.locator('[data-perm-command]').click();
   await expect(c.locator('[data-perm-detail]')).toHaveText('bun run --cwd apps/inbox build');
-  await expect(c.locator('.pc-why')).toHaveText('Build the Inbox bundle. Runs in ~/plannotator/plannotator');
+  await expect(c.locator('.pc-script .pc-path')).toHaveText('~/plannotator/plannotator');
+  await c.locator('[data-perm-command]').click();
+  await expect(c.locator('[data-perm-detail]')).toHaveCount(0);
   await expect(c.locator('.pc-row button')).toHaveText(['Approve', SESSION_CHOICE, 'Deny', 'Deny with a reason']);
   await expect(c.locator('.pc-modes').first()).toContainText('Or allow this and switch the session to');
   // The header is the run line while the session waits (no second line under the card), and the foot and the row.
@@ -379,7 +383,9 @@ test('allow once: the question in the launch thread, the waiting line and the fo
   // Answered, the card is one framed line in its place; the reply that carried the answer is not shown.
   await expect(card(page)).toHaveCount(0);
   await expect(record(page, 'once')).toContainText('Approved by you');
-  await expect(record(page, 'once')).toContainText('bun run --cwd apps/inbox build');
+  await expect(record(page, 'once')).toContainText('Build the Inbox bundle');
+  await record(page, 'once').locator('.pc-rec-line').click();
+  await expect(record(page, 'once').locator('[data-perm-detail]')).toHaveText('bun run --cwd apps/inbox build');
   await expect(p.locator('article.ib-message[data-author="person"]')).toHaveCount(1);
   await shot(page, 'permission-answered');
   // At rest there is no line, and ⋯ still has Copy attach command.
@@ -634,7 +640,7 @@ test('the approved card: Write by Allow once (Enter), Bash by its session rule, 
   const decision = (i: number) => waitFor(`prompt ${i + 1} decided`, () => fake.permissions()[before + i]).then((r) => r.output?.hookSpecificOutput?.decision);
 
   // 1. Bash: its session rule.
-  await expect(card(page).locator('.pc-title')).toHaveText('Run a command', { timeout: 30_000 });
+  await expect(card(page).locator('.pc-title')).toHaveText('Build the Inbox bundle', { timeout: 30_000 });
   await answer(page, { choice: 'session' });
   expect(await decision(0)).toEqual({
     behavior: 'allow',
@@ -735,7 +741,7 @@ test('Full permissions, with the person\'s bypass consent: the launch record dec
     // Bypass mode's safety check still asks (the plugin's hook keeps Claude from waiving it): it comes to the card.
     // Claude takes no allow for it from a hook: Deny, Deny with a reason, or Approve in Terminal; no mode switch.
     const c = card(page);
-    await expect(c.locator('[data-perm-detail]')).toHaveText('rm -rf apps/inbox/dist', { timeout: 30_000 });
+    await expect(c.locator('.pc-title')).toHaveText('rm -rf apps/inbox/dist', { timeout: 30_000 });
     await expect(c.locator('.pc-head .pc-sub')).toHaveText('is waiting on a safety check');
     await expect(c.locator('.pc-row button')).toHaveText(['Open Terminal', 'Deny', 'Deny with a reason']);
     await expect(c.locator('[data-perm-mode], [data-perm="once"]')).toHaveCount(0);
@@ -763,7 +769,7 @@ test('Full permissions, with the person\'s bypass consent: the launch record dec
     expect(lines).not.toContain('waiting_terminal');
     fake.configure({ holdPrompts: false });
     // Approve in Terminal: the hook says nothing, so Claude's own dialog comes up, and Terminal opens attached to it.
-    await expect(card(page).locator('[data-perm-detail]')).toHaveText('rm -rf packages/inbox/build', { timeout: 30_000 });
+    await expect(card(page).locator('.pc-title')).toHaveText('rm -rf packages/inbox/build', { timeout: 30_000 });
     await armed(page);
     const hooked = fake.hooks().length;
     const opened = fake.osascript().length;
@@ -824,7 +830,7 @@ test('Full permissions, with the person\'s bypass consent: the launch record dec
   expect(first).toMatchObject({ mode: 'bypassPermissions', modeIgnored: false });
   await expect(record(page, 'full')).toContainText('Full permissions approved by you');
   // Now in bypass mode (its hook input says so), this auto launch's safety check gets the bypass card too.
-  await expect(card(page).locator('[data-perm-detail]')).toHaveText('rm -rf apps/inbox/dist', { timeout: 30_000 });
+  await expect(card(page).locator('.pc-title')).toHaveText('rm -rf apps/inbox/dist', { timeout: 30_000 });
   await expect(card(page).locator('.pc-row button')).toHaveText(['Open Terminal', 'Deny', 'Deny with a reason']);
   await expect(card(page).locator('[data-perm-mode]')).toHaveCount(0);
   await armed(page);
@@ -843,7 +849,7 @@ test('an ask rule, not in bypass mode: Allow once is stated as the click and the
   fake.configure({ prompts: [ASK_TOUCH, ASK_TOUCH_2] });
   const { threadId } = await launch(page, 'Touch two files.');
   const c = card(page);
-  await expect(c.locator('[data-perm-detail]')).toHaveText('touch allowed.txt', { timeout: 30_000 });
+  await expect(c.locator('.pc-title')).toHaveText('touch allowed.txt', { timeout: 30_000 });
   // The ordinary card: the allows, and Approve in Terminal as a quiet link under them.
   await expect(c.locator('.pc-row button')).toHaveText(['Approve', 'Deny', 'Deny with a reason']);
   await expect(c.locator('button.pc-link[data-perm="terminal"]')).toHaveText('Open Terminal');
@@ -865,7 +871,7 @@ test('an ask rule, not in bypass mode: Allow once is stated as the click and the
   expect(await waitFor('the first ask', () => settledOf('touch allowed.txt'))).toMatchObject({ outcome: 'local', ignoredAllow: true });
   fake.configure({ localAnswer: null });
   // The next one: Approve in Terminal. No decision, Terminal opens, and the person approves it in Claude's dialog.
-  await expect(card(page).locator('[data-perm-detail]')).toHaveText('touch second.txt', { timeout: 30_000 });
+  await expect(card(page).locator('.pc-title')).toHaveText('touch second.txt', { timeout: 30_000 });
   await armed(page);
   const hooked2 = fake.hooks().length;
   const opened = fake.osascript().length;
@@ -928,11 +934,11 @@ test('a second Enter never answers the prompt that arrives right after: the card
   const second: FakePermissionPrompt = { tool_name: 'Bash', tool_input: { command: 'rm -rf apps/inbox/dist' } };
   fake.configure({ prompts: [first, second] });
   await launch(page, 'Build the Inbox, then clean its dist folder.');
-  await expect(card(page).locator('[data-perm-detail]')).toHaveText('bun run --cwd apps/inbox build', { timeout: 30_000 });
+  await expect(card(page).locator('.pc-title')).toHaveText('bun run --cwd apps/inbox build', { timeout: 30_000 });
   // A card already there when the thread opens never takes focus, though opening a thread focuses nothing
   // (the page body has it): open the thread again with the prompt waiting.
   await page.reload();
-  await expect(card(page).locator('[data-perm-detail]')).toHaveText('bun run --cwd apps/inbox build', { timeout: 30_000 });
+  await expect(card(page).locator('.pc-title')).toHaveText('bun run --cwd apps/inbox build', { timeout: 30_000 });
   await page.waitForTimeout(300);
   await expect(card(page).locator('[data-perm="once"]')).not.toBeFocused();
   // Before anything is answered: note, on the page's own clock, when the second prompt's Allow once takes focus and
@@ -941,7 +947,7 @@ test('a second Enter never answers the prompt that arrives right after: the card
     const seen = { focusAt: 0, enters: [] as number[] };
     (window as unknown as { __secondPrompt: typeof seen }).__secondPrompt = seen;
     const second = (target: EventTarget | null) =>
-      target instanceof HTMLElement && target.matches('[data-perm="once"]') && target.closest('section.pc-card')?.querySelector('[data-perm-detail]')?.textContent === detail;
+      target instanceof HTMLElement && target.matches('[data-perm="once"]') && target.closest('section.pc-card')?.querySelector('.pc-title')?.textContent === detail;
     document.addEventListener('focusin', (event) => {
       if (second(event.target)) seen.focusAt = Date.now();
     }, true);
@@ -972,12 +978,12 @@ test('a second Enter never answers the prompt that arrives right after: the card
   // Both presses reached the card before it armed (ARM_MS, 600 ms after the focus): what the rest of this test stands on.
   const pressedMs = Math.max(...pressed.enters) - pressed.focusAt;
   expect(pressedMs).toBeLessThan(600);
-  await expect(card(page).locator('[data-perm-detail]')).toHaveText('rm -rf apps/inbox/dist');
+  await expect(card(page).locator('.pc-title')).toHaveText('rm -rf apps/inbox/dist');
   const arrivedMs = shownAt - decidedAt;
   await page.waitForTimeout(1_200);
   // Still waiting: nothing decided, no record.
   expect(fake.permissions().length).toBe(before + 1);
-  await expect(card(page).locator('[data-perm-detail]')).toHaveText('rm -rf apps/inbox/dist');
+  await expect(card(page).locator('.pc-title')).toHaveText('rm -rf apps/inbox/dist');
   await expect(record(page, 'once')).toHaveCount(1);
   test.info().annotations.push({ type: 'timing', description: `second prompt on screen ${arrivedMs} ms after the first answer; Enter pressed ${pressedMs} ms after it took focus` });
   console.log(`TIMING second prompt on screen ${arrivedMs} ms after the first answer; Enter pressed ${pressedMs} ms after it took focus`);
@@ -1099,7 +1105,7 @@ test('auto mode refused (a CLI without it), for a person whose own default mode 
   fake.configure({ refuseAuto: true, prompts: [BUILD] });
   try {
     await launch(page, 'Build the Inbox, whatever the mode.');
-    await expect(card(page).locator('[data-perm-detail]')).toHaveText('bun run --cwd apps/inbox build', { timeout: 30_000 });
+    await expect(card(page).locator('.pc-title')).toHaveText('Build the Inbox bundle', { timeout: 30_000 });
     const tried = fake.starts().slice(starts);
     expect(tried.map((s) => s.argv.slice(5))).toEqual([['--allow-dangerously-skip-permissions', '--permission-mode', 'auto'], ['--allow-dangerously-skip-permissions']]);
     // An auto launch's settings pin default mode: the person's bypass default never applies to the fallback.
@@ -1124,7 +1130,7 @@ test('a person whose Claude settings set a default mode: no permission mode on a
     const start = await waitFor('the start', () => fake.starts()[starts]);
     expect(start.argv.slice(3)).toEqual(['--settings', start.settingsPath!, '--allow-dangerously-skip-permissions']);
     expect(start.settings?.env?.CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS).toBeUndefined();
-    await expect(card(page).locator('[data-perm-detail]')).toHaveText('bun run --cwd apps/inbox build', { timeout: 30_000 });
+    await expect(card(page).locator('.pc-title')).toHaveText('Build the Inbox bundle', { timeout: 30_000 });
     await answer(page, { choice: 'Allow once' });
     expect(await waitFor('the prompt decided', () => fake.permissions()[before])).toMatchObject({ outcome: 'ran', mode: 'acceptEdits' });
     await page.goto(`${world.url}#settings/agents`);
