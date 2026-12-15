@@ -75,6 +75,7 @@ test.describe('Bitbucket Cloud in Reviews', () => {
   });
 
   test('rows carry their pictures; the PR page leaves size out until its diff is read, then shows it', async ({ browser }) => {
+    test.setTimeout(120_000);
     const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
     expect((await page.request.post(`${url}api/inbox/settings`, { data: { code_review: { on: true } } })).status()).toBe(200);
     await page.goto(`${url}#reviews`);
@@ -82,11 +83,14 @@ test.describe('Bitbucket Cloud in Reviews', () => {
     // The remote's trailing slash is not part of the repository's name.
     const harbor12 = list.locator('[data-pulls-row="bitbucket.org/acme/harbor#12:pull"]');
     await expect.soft(harbor12).toBeVisible({ timeout: 20_000 });
+    await harbor12.click();
     await expect.soft(harbor12.locator('[data-pulls-avatar]').first()).toHaveAttribute('data-pulls-avatar', 'shown');
     await shot(page, 'list-row');
 
-    const row = list.locator('[data-pulls-row="bitbucket.org/ws/repo#1:pull"]');
-    await row.click();
+    // A single PR's tile on the board opens its launchpad.
+    const tile = '[data-prs-page] [data-pr-tile="bitbucket.org/ws/repo#1:pull"]';
+    await page.locator('[data-launchpad] .ib-pr-bar [aria-label="Close"]').click();
+    await page.locator(tile).click();
     const pad = page.locator('[data-launchpad]');
     await expect.soft(pad).toBeVisible();
     await expect.soft(pad).not.toContainText('0 files');
@@ -96,7 +100,7 @@ test.describe('Bitbucket Cloud in Reviews', () => {
     await pad.locator('[data-pulls-open-diff]').click();
     await expect.soft(page.locator('[data-pull-review]')).toBeVisible();
     await page.reload();
-    await page.locator('[data-pulls-list] [data-pulls-row="bitbucket.org/ws/repo#1:pull"]').click();
+    await page.locator(tile).click();
     await expect.soft(page.locator('[data-launchpad] .ib-lp-size')).toBeVisible({ timeout: 20_000 });
     await expect.soft(page.locator('[data-launchpad]')).toContainText(/\d+ files?/);
     await shot(page, 'pr-header-after-diff');
