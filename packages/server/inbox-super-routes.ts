@@ -8,8 +8,9 @@ import type { InboxComposioToolkit, InboxSuperComposioStatus, InboxSuperVerdict 
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { INBOX_WINDOW_ONLY_BODY, isWindowRequest } from "./inbox-cross-site";
-import type { InboxSuperThreads } from "./inbox-super";
+import type { InboxSuperRow, InboxSuperThreads } from "./inbox-super";
 import type { FarSupers } from "./inbox-super-machines";
+import { createOnce } from "./inbox-scheduled-once";
 import { superGitHubSignIn, type SignInTerminal } from "./inbox-super-signin";
 
 type Json = (body: unknown, status?: number) => Response;
@@ -43,6 +44,9 @@ function composioHttpStatus(errorCode: string): number {
  */
 const doorComposio = ({ connected, state, retry_at, error }: InboxSuperComposioStatus) => ({ connected, state, retry_at, error });
 const doorToolkits = <T extends { toolkits?: InboxComposioToolkit[] }>(answer: T): T => ({ ...answer, ...(answer.toolkits ? { toolkits: answer.toolkits.map(({ account_label: _label, ...app }) => app) } : {}) });
+
+/** Creates under way, by key, per Inbox's super threads (`createOnce`, as routines' create). */
+const creating = new WeakMap<InboxSuperThreads, Map<string, Promise<unknown>>>();
 
 export async function superThreadsRoute(
   req: Request,
@@ -181,7 +185,10 @@ export async function superThreadsRoute(
   // The new-thread dialog's "Try it": filters not saved yet, against GitHub's last day. Writes nothing.
   if (parts.join("/") === "try") return json(await superThreads.tryTriggers(body));
   if (parts.length === 0) {
-    const row = await superThreads.create(body);
+    // Once per key: a lost answer and a second press with the dialog's key answer the one super thread it made.
+    if (!creating.has(superThreads)) creating.set(superThreads, new Map());
+    const once = createOnce<InboxSuperRow, InboxSuperRow>(creating.get(superThreads)!);
+    const row = await once(body.idempotency_key, (key) => superThreads.create(body, key), (key) => superThreads.withCreateKey(key), (made) => made);
     return json({ super: row }, 201);
   }
 

@@ -1060,7 +1060,7 @@ export function createInboxSuperThreads(deps: {
     return ready.ok ? { state: "ok" } : { state: "cant_start", code: ready.code };
   };
 
-  const rowOf = (record: InboxScheduledThread, readerState?: InboxSuperReaderState): InboxSuperRow => {
+  const rowOf = ({ create_key: _key, ...record }: InboxScheduledThread, readerState?: InboxSuperReaderState): InboxSuperRow => {
     const reader = readerOfRecord(record);
     const rs = readerState ?? readerStateSync(record);
     return {
@@ -2265,7 +2265,14 @@ export function createInboxSuperThreads(deps: {
       return rowOf(rec, await readerStateAsync(rec));
     },
 
-    async create(input: InboxSuperCreateInput): Promise<InboxSuperRow> {
+    /** The super thread a create with this key made (the window's key, kept on the record), unless it is gone. */
+    withCreateKey(key: string): InboxSuperRow | null {
+      const record = store.scheduledThreads().find((r) => hasTriggers(r) && !r.deleted_at && r.create_key === key);
+      return record ? rowOf(record) : null;
+    },
+
+    /** `createKey`: the window's key, kept on the record so a second press after a lost answer makes none (inbox-super-routes.ts). */
+    async create(input: InboxSuperCreateInput, createKey?: string): Promise<InboxSuperRow> {
       if (typeof input.name !== "string" || !input.name.trim()) {
         throw new InboxError("validation_error", "name: required.", { field: "name" });
       }
@@ -2363,6 +2370,7 @@ export function createInboxSuperThreads(deps: {
         ...(icon ? { icon } : {}),
         ...(goal ? { goal } : {}),
         ...(apps ? { apps } : {}),
+        ...(createKey ? { create_key: createKey } : {}),
         created_at: at,
         updated_at: at,
       };

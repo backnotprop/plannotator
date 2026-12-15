@@ -85,6 +85,8 @@ export function NewSuperThread() {
   const mode: SuperDraft['reach'] = curate ? draft.reach : 'every';
   const [portal, setPortal] = useState<HTMLElement | null>(null);
   const [busy, setBusy] = useState(false);
+  // One key for this dialog's create: a lost answer and a second press make one super thread (the server keeps it).
+  const [createKey] = useState(() => crypto.randomUUID());
   const [error, setError] = useState<string | null>(null);
   // The Composio apps (composioApps.ts), connected first, read once with the dialog; none when Composio is not set up.
   const [apps, setApps] = useState<InboxComposioToolkit[]>([]);
@@ -158,7 +160,7 @@ export function NewSuperThread() {
     if (sent !== draft) setDraft(sent);
     setBusy(true);
     try {
-      await createSuperThread(superInputOfDraft(sent), machine);
+      await createSuperThread(superInputOfDraft(sent), machine, createKey);
       closeSuperDialog();
     } catch (e) {
       setError(superErrorWords(e));

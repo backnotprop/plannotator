@@ -191,9 +191,12 @@ const write = async <T>(url: string, body: Record<string, unknown>, held?: () =>
 };
 const asItStands = (id: string) => () => ({ super: snap.records?.find((record) => record.id === id) ?? ({ id } as SuperRecord) });
 
-/** `machine`: the linked computer it is made on (null: this one), at the press or not at all. */
-export const createSuperThread = (input: SuperInput, machine: string | null = null) =>
-  write<{ super: SuperRecord }>(inboxUrl('/super', undefined, machine), { ...input }).then((answer) => (rememberMachine([answer.super.id], machine), answer));
+/**
+ * `machine`: the linked computer it is made on (null: this one), at the press or not at all. `key`: the dialog's, the
+ * same on each press, so a press after a lost answer gets the one super thread the first made.
+ */
+export const createSuperThread = (input: SuperInput, machine: string | null = null, key?: string) =>
+  write<{ super: SuperRecord }>(inboxUrl('/super', undefined, machine), { ...input, ...(key ? { idempotency_key: key } : {}) }).then((answer) => (rememberMachine([answer.super.id], machine), answer));
 export const saveSuperThread = (id: string, input: Partial<SuperInput>) => write<{ super: SuperRecord }>(superIdUrl(id), { ...input }, asItStands(id));
 export const turnSuperThread = (id: string, on: boolean) => write<{ super: SuperRecord }>(superIdUrl(id, `/${on ? 'on' : 'off'}`), {}, asItStands(id));
 export const deleteSuperThread = (id: string) => write<{ deleted: true }>(superIdUrl(id, '/delete'), {}, () => ({ deleted: true }));
