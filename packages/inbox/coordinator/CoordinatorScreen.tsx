@@ -222,8 +222,9 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   // focuses the request, and records a return position without changing the route or worker tabs.
   const landingAsk = !pane.props.artifacts && !pane.props.covered && !pane.props.parked ? askMessage : null;
   const jumpToAsk = (messageId: string) => {
+    setWideTabs(false);
     if (pane.props.artifacts) pane.props.onArtifacts?.(false);
-    if (chat && showSide) back();
+    if (chat && showSide) back(false);
     setWorkerFocus(false);
     setShowSide(false);
     setAskMessage(messageId);
@@ -252,8 +253,9 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
       return !!item;
     },
   };
-  const back = () => {
-    const focusChat = () => requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(`[data-thread-id="${CSS.escape(thread.thread_id)}"] [data-co-phone-toggle]`)?.focus());
+  const back = (focusToggle = true) => {
+    // A goal's Chat link hands focus to the message landing, even after history.back().
+    const focusChat = () => focusToggle && requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(`[data-thread-id="${CSS.escape(thread.thread_id)}"] [data-co-phone-toggle]`)?.focus());
     if (chat && readRoute().thread === chat) {
       const base = withoutFile(readRoute());
       if (backTo(hashOf(base), window.history, undefined, focusChat)) return;
@@ -323,7 +325,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
       </CoordinatorRecap>
       <CoordinatorBoundary retry={CoordinatorSidePart.retry}>
         <CoordinatorSidePart.Part key={coordinator.id} {...props} host={host} target={target} show={show} compact={narrow} visible={!narrow || showSide} obscured={pane.props.parked || pane.props.covered}
-          showWorkers={showWorkers} chatFile={chatFile} wide={wide} onWide={() => setWideTabs(!wide)} onJumpToAsk={jumpToAsk} onCompact={setCompact} onBack={back} workerFocus={workerFocus && scope.active} onWorkerFocus={setWorkerFocus} openOutside={open} />
+          showWorkers={showWorkers} chatFile={chatFile} wide={wide} onWide={() => setWideTabs(!wide)} onJumpToAsk={jumpToAsk} onCompact={setCompact} onBack={() => back()} workerFocus={workerFocus && scope.active} onWorkerFocus={setWorkerFocus} openOutside={open} />
       </CoordinatorBoundary>
     </StatusOnTop.Provider>
     </PassedUpAnswersProvider>

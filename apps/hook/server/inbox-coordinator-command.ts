@@ -68,6 +68,8 @@ export interface CoordinatorCall {
   threads?: string[];
   remove?: boolean;
   details?: string;
+  result?: string;
+  show?: string;
   words?: string;
   message?: string;
   outcome?: "start" | "send_back";
@@ -101,7 +103,7 @@ export const COORDINATOR_ANSWER_USAGE = {
 /** A thread's or an event's id: `tell` reads these as its threads, and the first other word starts its text. */
 const TARGET = /^(msg_[A-Za-z0-9_]+|i[1-9]\d*)$/;
 const QUESTION_TARGET = /^(msg_[A-Za-z0-9_]+(\/[A-Za-z0-9_-]+)?|i[1-9]\d*)$/;
-const VALUE_FLAGS = ["--until", "--kind", "--text", "--after", "--except", "--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments", "--details", "--to"];
+const VALUE_FLAGS = ["--until", "--kind", "--text", "--after", "--except", "--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments", "--details", "--result", "--show", "--to"];
 const BOOL_FLAGS = ["--long", "--json", "--any", "--clear", "--all", "--no-thread", "--remove"];
 /** As inbox-coordinator-choices.ts on the Inbox's side. */
 const INBOX_OPS = ["every", "silence", "unsilence", "snooze", "unsnooze", "settings", "brief"] as const;
@@ -113,7 +115,7 @@ const TAKES: Record<Verb, string[]> = {
   show: ["--any"],
   person: ["--after"],
   agent: [],
-  ask: ["--from", "--name", "--state", "--thread", "--no-thread", "--remove", "--details"],
+  ask: ["--from", "--name", "--state", "--thread", "--no-thread", "--remove", "--details", "--result", "--show"],
   asks: ["--state", "--after"],
   status: [],
   summary: ["--clear"],
@@ -212,6 +214,8 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
     case "ask": {
       const [key] = rest;
       const from = value("--from"), name = value("--name"), state = value("--state"), details = value("--details");
+      const result = value("--result"), show = value("--show");
+      if ((result !== undefined || show !== undefined) && (state !== "complete" || !result?.trim())) return { ok: false, error: ASK_USAGE };
       const unlink = flags.has("--no-thread");
       if (flags.has("--remove")) {
         if (rest.length !== 1 || from !== undefined || name !== undefined || state !== undefined || details !== undefined || unlink || threads.length > 0) return { ok: false, error: ASK_USAGE };
@@ -221,7 +225,7 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       const stateOk = state === undefined ? unlink || threads.length > 0 || details !== undefined : isAskState(state);
       if (rest.length !== 1 || !stateOk || (unlink && threads.length > 0) || (name !== undefined && !name.trim()) || (from !== undefined && !from.trim())) return { ok: false, error: ASK_USAGE };
       if (!isAskKey(key)) return { ok: false, error: ASK_KEY_ERROR };
-      const call = { key, ...(state ? { state } : {}), ...(from ? { from } : {}), ...(name ? { name } : {}), ...(unlink || threads.length ? { threads } : {}) };
+      const call = { key, ...(result ? { result } : {}), ...(show !== undefined ? { show } : {}), ...(state ? { state } : {}), ...(from ? { from } : {}), ...(name ? { name } : {}), ...(unlink || threads.length ? { threads } : {}) };
       return details?.trim() === "-" ? done(call, "details") : done(details === undefined ? call : { ...call, details });
     }
     case "list": {

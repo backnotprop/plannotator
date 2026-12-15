@@ -204,12 +204,14 @@ interface ListProps {
   subagents?: PanelSubagents;
   selectedPlace?: MachinePlace;
   onOpen: (thread: string) => void;
-  onJumpToAsk?: (message: string) => void;
+  onJumpToAsk?: (message: string, key: string) => void;
+  /** A worker’s question or file lives in the conversation, outside the goal tabs. */
+  onJumpToMessage?: (message: string) => void;
   jumpToAsks?: React.Ref<() => void>;
   history?: PeekProps['history'];
 }
 
-export function CoordinatorList({ showWorkers, jumpToAsks, selectedPlace, coordinator, lines, subagents, onOpen, onJumpToAsk, history }: ListProps) {
+export function CoordinatorList({ showWorkers, jumpToAsks, selectedPlace, coordinator, lines, subagents, onOpen, onJumpToAsk, onJumpToMessage, history }: ListProps) {
   const root = useRef<HTMLElement>(null);
   usePointed(coordinator, root);
   // One peek open at a time: opening another closes the first.
@@ -283,7 +285,7 @@ export function CoordinatorList({ showWorkers, jumpToAsks, selectedPlace, coordi
           <WorkerGroup key={group} group={group} lines={inGroup} point={coordinator.pointed} revealDone={!!search || (highlight && !!subs?.some(s => s.place.group === 'done'))}>
             <VisibleRows items={inGroup} idOf={idOf} kindOf={kindOf} keep={[peek, coordinator.pointed?.thread_id]} listed={links.threadsListed}>
               {(line, place) => 'sub' in line
-                ? <SubagentRow sign line={line} held={peek === line.id ? subagents!.held : null} place={place} onPeek={onPeekSubagent} onJump={onJumpToAsk ?? NO_JUMP} />
+                ? <SubagentRow sign line={line} held={peek === line.id ? subagents!.held : null} place={place} onPeek={onPeekSubagent} onJump={onJumpToMessage ?? NO_JUMP} />
                 : <Row line={line} parts={names.get(line.id)} history={history} onOpen={onOpen} peekOpen={peek === line.id} onPeek={onPeek} asks={asksOn.get(line.id) ?? NO_NAMES} links={links} place={place} />}
             </VisibleRows>
           </WorkerGroup>

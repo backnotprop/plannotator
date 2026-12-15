@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { InboxAccount, InboxAgent } from '@plannotator/core/inbox-types';
-import { overviewGroups, overviewNearLimit, piRuns, runningAgents, STALE_AFTER_MS, type OverviewInput, type OverviewMeter } from './accountsOverview';
+import { claudeAccountToUse, overviewGroups, overviewNearLimit, piRuns, runningAgents, STALE_AFTER_MS, type OverviewInput, type OverviewMeter } from './accountsOverview';
 
 const NOW = Date.parse('2026-12-14T17:00:00Z');
 const inHours = (h: number) => new Date(NOW + h * 3_600_000).toISOString();
@@ -91,6 +91,30 @@ describe('the Accounts overview', () => {
     // With no Go row, the agents count on the first budget.
     expect(rowsOf({ opencode: signedIn(false, [budget]) })[0]!.agents).toBe(2);
     expect(overviewNearLimit(overviewGroups(input({ opencode: signedIn(false, [{ ...budget, spent: 48 }]) })))).toEqual({ tool: 'opencode', pct: 96 });
+  });
+
+  test('the Claude account to sign in to for a reset: named when several are listed or the agent is on a linked computer, never an added one', () => {
+    const row = (key: string, over: object = {}) => ({ key, name: 'Main', removable: null, ...over });
+    const added = row('claude-code:self:2', { name: 'Work', removable: { id: 'work', machine: null } });
+    const of = (rows: object[], machine: string | null, computer: string | null) => claudeAccountToUse([{ tool: 'claude-code', rows }] as never, machine, computer);
+    expect(of([row('claude-code:self:1')], null, null)).toBeNull();
+    expect(of([added, row('claude-code:self:1')], null, null)).toBe('Main on this computer');
+    expect(of([row('claude-code:self:1'), row('claude-code:m1:1')], 'm1', 'Mini')).toBe('Main on Mini');
+    expect(of([], null, null)).toBeNull();
+    expect(of([], 'm1', 'Mini')).toBe('the account Claude Code uses on Mini');
+  });
+
+  test("a linked machine's Codex has a row of its own, which offers that machine's resets; signed out there, it has none", () => {
+    const codex = (used_percent: number) => ({ read: { state: 'signed_in' as const, kind: 'chatgpt' as const, plan: 'ChatGPT Plus', limits: [{ window_mins: 300, used_percent, resets_at: inHours(1) }], resets: { available: 2, use_by: null } }, at: NOW });
+    const linked = [
+      { id: 'm1', name: 'Mini', codex: codex(96), antigravity: null, opencode: null },
+      { id: 'm2', name: 'Loft', codex: { read: { state: 'signed_out' as const }, at: NOW }, antigravity: null, opencode: null },
+    ];
+    const [group] = overviewGroups(input({ codex: codex(12), linked }));
+    expect(group!.rows.map((row) => [row.key, row.note, row.cells[0] && 'pct' in row.cells[0] && row.cells[0].pct, row.codex?.machine?.id ?? null])).toEqual([
+      ['codex:self:main', null, 12, null],
+      ['codex:m1:main', 'on Mini', 96, 'm1'],
+    ]);
   });
 
   test("Pi: whose limit its sessions use up, with no figure, so a plan shown above is not counted twice; a linked machine's too", () => {

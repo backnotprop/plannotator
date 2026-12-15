@@ -118,6 +118,7 @@ import { whenStill } from '../whenStill';
 import { unsavedComposer, unsavedComposers } from './unsavedComposers';
 import { openPaneUnsaved, registerOpenFilePane } from '../fileCommentsUnsaved';
 import { linkedValue, pageStartAt, splitLinked, usePageClear, usePageStart, type LinkedPage, type PageStart } from './htmlPageFrame';
+import { fileVersions } from './FileVersions';
 import { versionLineWords } from './versionLineWords';
 import { useUnanchoredSet } from '../unanchoredSet';
 export { unsavedComposer, unsavedComposers };
@@ -2126,13 +2127,11 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const words = kind === 'plannotator-diagram' ? null : versionLineWords({
     unavailable: currentUnavailable ? attachment.unavailable!.message : null,
     version: effectiveVersion,
-    changed: shown.changed_since_sent,
     onOpen,
     fromPerson: props.fromPerson === true,
     agent: props.agent,
     sentAt,
     firstOpened,
-    editedAt: shown.current ? whenTime(shown.current.mtime) : null,
   });
   const line: React.ReactNode = words && (
     <span className="ib-changed-b">
@@ -2144,18 +2143,13 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       )}
     </span>
   );
-  /**
-   * The changed line, compact, for full view (which drops the line): the same
-   * facts and actions as a persistent chip at the file's top left, so a file
-   * that opens in full view still says it changed, or which version is shown.
-   */
+  const versionAction = kind === 'plannotator-diagram' || currentUnavailable ? null
+    : fileVersions(shown, effectiveVersion, props.fromPerson ? 'you' : props.agent, props.records, props.earlierRecords, chooseVersion);
   let versionChip: { text: string; action: { label: string; to: 'current' | 'sent' } | null; full: string } | null = null;
   if (words) {
     const text = currentUnavailable
       ? attachment.unavailable!.code === 'attachment_missing' ? 'The file is gone; showing the sent copy' : 'The file is not that kind any more; showing the sent copy'
-      : effectiveVersion === 'sent'
-        ? onOpen ? 'Showing the copy from when you first opened it' : 'Showing the sent version'
-        : onOpen ? 'Changed since you first opened it' : 'Changed since sent';
+      : onOpen ? 'Showing the copy from when you first opened it' : 'Showing the sent version';
     versionChip = { text, action: words.link, full: words.sentence };
   }
 
@@ -2175,11 +2169,6 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const elsewhere = props.records.filter((r) => recordKey(r.path, r.version) !== currentKey).length;
   /** This file has earlier comments and no current ones: nothing may read as if they are gone ("Comments 0", "No annotations yet"). */
   const onlyEarlier = earlierCount > 0 && annotations.length === 0;
-  /** Full screen's ⋯ offers the other version, as the changed chip does. */
-  const versionAction = versionChip?.action ? { label: versionChip.action.label, onSelect: () => chooseVersion(versionChip!.action!.to) } : null;
-  /** The file changed since it was sent, or is gone: the tucked handle carries an amber dot. */
-  const changedSinceSent = currentUnavailable || (view?.attachment ?? attachment).changed_since_sent;
-
   /**
    * Full screen's changed note floats at the file's top left, where a code file's top row starts (Copy file, the hint):
    * the row grows under the note, measured, so the note never covers it. Null: nothing to clear.
@@ -2273,7 +2262,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               : null
           }
           handleCount={annotations.length + earlierCount}
-          changed={changedSinceSent}
+          changed={!!versionChip}
           position={
             multi
               ? {
@@ -2354,7 +2343,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
         >
           {isHtml && !props.readOnly && !linkedTop && <HtmlSurfaceControls armed={armed} onToggleArmed={() => setArmed((v) => !v)} />}
           <FileActions attachment={attachment} version={effectiveVersion} surface={props.openIn} folded={folded}
-            pin={props.pin} open={moreOpen} onOpenChange={setMoreOpen} />
+            pin={props.pin} versionAction={versionAction} open={moreOpen} onOpenChange={setMoreOpen} />
           {hasPanel && commentsButton}
         </ViewHead>
       )}
