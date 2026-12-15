@@ -19,14 +19,20 @@ export function lookViews(store: InboxStore, message: InboxMessage): InboxLookVi
   const files = message.attachments ?? [];
   if (inline.length + files.length === 0) return [];
   // A question's pictures (its choices, its Before and After) are the question's: it is asked, not shown.
-  const asked = JSON.stringify(store.questionsOf(message.id));
+  const asked = new Set<string>();
+  JSON.stringify(store.questionsOf(message.id), (key, value) => {
+    if (typeof value !== "string") return value;
+    if (key === "src") asked.add(value);
+    for (const [, , ref] of value.matchAll(IMAGE)) asked.add(ref!);
+    return value;
+  });
   const alt = new Map<string, string>();
   for (const [, words, ref] of message.body.matchAll(IMAGE)) if (words!.trim() && !alt.has(ref!)) alt.set(ref!, words!.trim());
   const seen = new Set<string>();
   const out: InboxLookView[] = [];
   for (const file of [...inline, ...files] as (InboxAttachment & { ref?: string })[]) {
     const ref = file.ref ?? null;
-    if ((file.kind !== "image" && file.kind !== "video" && file.kind !== "html") || (ref !== null && asked.includes(JSON.stringify(ref).slice(1, -1))) || seen.has(file.sent_sha256)) continue;
+    if ((file.kind !== "image" && file.kind !== "video" && file.kind !== "html") || (ref !== null && asked.has(ref)) || seen.has(file.sent_sha256)) continue;
     seen.add(file.sent_sha256);
     const label = (ref !== null && alt.get(ref)) || file.name;
     out.push({ attachment_id: file.id, sent_sha256: file.sent_sha256, kind: file.kind, label, side: inboxLookSide(label, file.name), width: file.width ?? null, height: file.height ?? null });
@@ -34,12 +40,13 @@ export function lookViews(store: InboxStore, message: InboxMessage): InboxLookVi
   return out;
 }
 
-/** What they wrote, else their comments on the pictures; "" when they only sent a file; null when the reply carries neither (answers, action items). */
+/** What they wrote, else their comments on the pictures; "" when they only sent a file; null when the reply carries neither (an answer with its files, action items). */
 function personWords(store: InboxStore, message: InboxMessage, marked: () => ReadonlySet<string>): string | null {
   const words = (message.own_words ?? replyWords(withoutInboxActionsSection(message.body))).trim();
   if (words) return words;
   if (marked().has(message.id)) return store.sentCommentWords(message.thread_id, message.id).join("\n");
-  return message.attachments?.length ? "" : null;
+  const answers = () => store.threadMessageIds(message.thread_id).some((id) => store.questionsOf(id).some((q) => q.sent_reply_id === message.id));
+  return message.attachments?.length && !answers() ? "" : null;
 }
 
 interface Read {
@@ -122,4 +129,31 @@ export function ownLooks(store: InboxStore, threadIds: Iterable<string>, undoMs:
     }
   }
   return out;
+}
+
+/**
+ * What becomes of a Looks good with something to merge, once its Undo window passed. `tell`: its agent merges. `keep`:
+ * it stays good and nothing is said, since the person sent another thing in this thread back and one merge takes both.
+ * `drop`: a newer version came, or they wrote after it, on this or to the thread; their words are what counts.
+ */
+export function lookShipFate(store: InboxStore, message: InboxMessage): "tell" | "keep" | "drop" {
+  const looks = threadLooks(store, message.thread_id);
+  if (looks.find((l) => l.newest.id === message.id)?.state !== "good") return "drop";
+  const shown = new Set(looks.flatMap((l) => [l.newest.id, ...l.earlier.map((e) => e.message.id)]));
+  const marked = () => store.repliesWithComments(message.thread_id);
+  const wrote = store.threadMessageIds(message.thread_id).some((id) => {
+    const m = store.message(id)!;
+    return m.author.kind === "person" && m.created_at > message.looked!.at && !m.taken_back_at && !m.coordinator_note && !isLookShipNote(m) && isInboxPersonSend(m) && !shown.has(m.reply_to ?? "") && !!personWords(store, m, marked);
+  });
+  return wrote ? "drop" : looks.some((l) => l.state === "sent_back") ? "keep" : "tell";
+}
+
+/** The word to merge that its agent has and has not answered yet: said once, however many of the thread's looks are good. */
+export function lookShipStanding(store: InboxStore, threadId: string): string | null {
+  for (const id of [...store.threadMessageIds(threadId)].reverse()) {
+    const m = store.message(id)!;
+    if (m.author.kind === "agent") return null;
+    if (isLookShipNote(m) && !m.taken_back_at) return m.id;
+  }
+  return null;
 }

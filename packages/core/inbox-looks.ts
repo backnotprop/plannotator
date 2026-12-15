@@ -176,7 +176,7 @@ export function inboxLookUnmarked(views: readonly InboxLookView[]): boolean {
 
 /**
  * A thread's items, from its messages in order. A marked message starts an item or is its next version (same name; a
- * `redone` under a name not seen yet is the next version of what the person last sent back, else of the last shown). One
+ * `redone` under a name not seen yet is the next version of what the person last sent back, else of the only one). One
  * nobody marked counts when it shows a before and an after, or `merged` says the thread's work is done and it is the
  * last with pictures; a marked one after it takes its place, so a draft never stands beside the real thing.
  */
@@ -185,21 +185,29 @@ export function inboxLooksOf(threadId: string, messages: readonly InboxLookMessa
   const lastMarked = shows.reduce((last, m, i) => (m.mark ? i : last), -1);
   const lastShown = merged && lastMarked < 0 ? shows.at(-1) : undefined;
   const groups = new Map<string, InboxLookMessage[]>();
-  // The person's newest words on each message.
+  // The person's newest words on each message. Read in order, so a redo is matched with what was said before it only.
   const said = new Map<string, InboxLookMessage>();
-  for (const m of messages) if (m.by === "person" && m.answers && m.words !== null) said.set(m.answers, m);
-  shows.forEach((m, i) => {
-    if (!m.mark && (i < lastMarked || (m !== lastShown && !inboxLookUnmarked(m.views)))) return;
-    let key = `${threadId}/${m.mark?.name?.toLowerCase() ?? ""}`;
+  // A redo's own name, once it joined an item under another one.
+  const names = new Map<string, string>();
+  for (const m of messages) {
+    if (m.by === "person") {
+      if (m.answers && m.words !== null) said.set(m.answers, m);
+      continue;
+    }
+    const i = shows.indexOf(m);
+    if (i < 0 || (!m.mark && (i < lastMarked || (m !== lastShown && !inboxLookUnmarked(m.views))))) continue;
+    const named = `${threadId}/${m.mark?.name?.toLowerCase() ?? ""}`;
+    let key = names.get(named) ?? named;
     if (m.mark?.word === "redone" && !groups.has(key)) {
-      const back = [...groups].filter(([, versions]) => said.has(versions.at(-1)!.id));
-      const last = (back.length ? back : [...groups]).sort((a, b) => a[1].at(-1)!.at.localeCompare(b[1].at(-1)!.at)).at(-1);
-      if (last) key = last[0];
+      const backAt = (versions: InboxLookMessage[]) => said.get(versions.at(-1)!.id)?.at ?? "";
+      const back = [...groups].filter(([, versions]) => backAt(versions)).sort((a, b) => backAt(a[1]).localeCompare(backAt(b[1]))).at(-1);
+      const joins = back ?? (groups.size === 1 ? [...groups][0] : undefined);
+      if (joins) names.set(named, (key = joins[0]));
     }
     const group = groups.get(key);
     if (group) group.push(m);
     else groups.set(key, [m]);
-  });
+  }
   return [...groups].map(([key, versions]) => {
     const newest = versions.at(-1)!;
     const before = versions.at(-2);
