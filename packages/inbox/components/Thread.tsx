@@ -1,3 +1,4 @@
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { perfInteraction, perfKeystroke, perfSendClear, perfSendPress } from '../perfMarks';
 import { useThreadArmed } from '../threadArmed';
 import { postDecisions, threadHasQuestionCards } from '../decisionExport';
@@ -57,6 +58,7 @@ import { HostMark, Icon } from '../icons';
 import { createCountStore, NewPill } from '../parts/NewPill';
 import { HoldingChips, SnippetText } from '../parts/FoldLine';
 import { useOpenNewLast, waitTogether, waitingWith } from '../waitingTogether';
+import { useFollowEnd } from '../followEnd';
 import { atEnd, followBy, lookThrough, measureFirstLines, unseenArrivals, useSeenOnSight } from '../seenOnSight';
 import { GuideCard } from './GuideCard';
 import { ReviewCard } from './ReviewCard';
@@ -589,7 +591,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
   const bodyRef = useRef<HTMLDivElement>(null);
   // The bottom bar's line shows only while thread text scrolls under it (approval "inbox-reaction-tray", B1; footLine.ts).
   const textUnder = useTextUnderFoot(bodyRef, thread.thread_id);
-  const footRef = useFloatingFoot(coordinatorChat); // the coordinator chat's box floats over its feed
+  const footRef = useFloatingFoot(coordinatorChat, () => followEnd.settle()); // the coordinator chat's box floats over its feed
   const sendRef = replyComposer.handle.sendRef;
   const guardRef = useRef<HTMLDivElement>(null);
 
@@ -716,13 +718,8 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
     const seen = Math.max(0, Math.ceil(body.getBoundingClientRect().bottom - pad - room.getBoundingClientRect().top));
     if (seen < height) room.style.height = `${seen}px`;
   }, []);
-  /** Stops holding the place put back after a file (threadPlace.ts `holdPlace`); everything that scrolls the thread calls it first. */
-  const holdRef = useRef<(() => void) | null>(null);
-  const stopHold = () => {
-    holdRef.current?.();
-    holdRef.current = null;
-  };
-  useEffect(() => () => holdRef.current?.(), []);
+  // After a Send (`toEnd`) the thread stays at its end until the person scrolls up. `stopHold` ends that, and the place held after a file (`holdRef`, threadPlace.ts `holdPlace`); everything that scrolls the thread calls it first.
+  const { followEnd, holdRef, stopHold, toEnd } = useFollowEnd(bodyRef, roomRef, thread.thread_id, phone);
   const [announced, setAnnounced] = useState('');
   const announce = (text: string) => {
     setAnnounced('');
@@ -1853,9 +1850,8 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
     // Room a fold step borrowed keeps only its part still in view under the arrival, so following it ends on the thread, not in blank.
     shrinkRoom();
     const body = bodyRef.current;
-    if (!body || !atEndRef.current) return;
     const article = articleOf(first.id);
-    if (!article) return;
+    if (!body || !article || followEnd.arrived(article) || !atEndRef.current) return;
     const by = followBy(measureFirstLines(article), shownFeed(body));
     if (by > 0) {
       stopHold();
@@ -1927,6 +1923,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
     anchorRef.current = null;
     const body = bodyRef.current;
     if (anchor && body) {
+      followEnd.pressed();
       const article = anchor.id ? articleOf(anchor.id) : null;
       if (article) {
         body.scrollTop += article.getBoundingClientRect().top - anchor.top;
@@ -3019,8 +3016,8 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
     if (drawnWords !== '') {
       setWordsAway(box.open ? sendThread : null);
       announce(`Sending your reply to ${replyToNames}.`);
-      requestAnimationFrame(() => bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight }));
     }
+    if (!empty || drawnWords !== '') toEnd(); // a Send of picks or files alone too; its landing moves nothing
     const sendEnds = replySendStarts(thread.thread_id);
     setError(null);
     /** Replies of this Send that went (or were already there, a retry's replays). */
@@ -3288,7 +3285,6 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
       await reloadFiles();
       requestAnimationFrame(() => {
         if (!here()) return;
-        bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight });
         if (!focusSent.current) return;
         focusSent.current = false;
         const active = document.activeElement;
@@ -3623,6 +3619,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
         : null;
     const to = chosen ? { host: chosen.host, session: chosen.session } : undefined;
     setReasking(true);
+    toEnd();
     setError(null);
     let went = 0;
     let total = 0;
@@ -3664,7 +3661,6 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
       setRoute(CLOSED_ROUTE);
       setRouteFor('reply');
       await onChanged();
-      requestAnimationFrame(() => bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight }));
     } catch (cause) {
       if (to && cause instanceof InboxApiError && cause.code === 'session_not_live') {
         setRoute((current) => routeRace(current, to.session, { went, total }));
@@ -3706,6 +3702,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
     const target = guideRequestTarget(threadRef.current);
     if (!target) return;
     requestingGuide.current = true;
+    toEnd();
     setError(null);
     // A retry of the same request keeps its key; a request to another message (another thread, or the agent wrote
     // again) is a new one, never a key the Inbox has seen on another reply (`idempotency_key_reused`).
@@ -3715,7 +3712,6 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
       guideKey.current = null;
       announce(`Asked ${hostName(target.to.host)} for a guided review.`);
       await onChanged();
-      requestAnimationFrame(() => bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight }));
     } catch (cause) {
       setError(`The guided review request was not sent. ${cause instanceof InboxApiError ? cause.message : 'Try again.'}`);
     } finally {
@@ -5005,8 +5001,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
                     <b>Waiting on this answer</b>
                     <span className="ib-badge ib-b-hold">Holds up {waitingHoldsUp.length}</span>
                     <span className="ib-sp" />
-                    <button type="button" className="ib-mut" onClick={() => setHoldsOpen((v) => !v)} aria-expanded={holdsOpen}>
-                      {holdsOpen ? 'Hide' : 'Show'} <Icon name={holdsOpen ? 'chevR' : 'chevD'} size={14} />
+                    <button type="button" className="ib-mut" onClick={() => setHoldsOpen((v) => !v)} aria-expanded={holdsOpen} data-fold-row="">{holdsOpen ? 'Hide' : 'Show'} <FoldChev open={holdsOpen} />
                     </button>
                   </div>
                 )}
@@ -5189,10 +5184,10 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
             thread={thread}
             target={newMessage.target}
             onCancel={() => setNewMessage(null)}
+            onSending={toEnd}
             onSent={async () => {
               setNewMessage(null);
               await onChanged();
-              requestAnimationFrame(() => bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight }));
             }}
           />
         ) : box.open ? (
