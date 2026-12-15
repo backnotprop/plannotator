@@ -10,6 +10,11 @@
  *  4. The Send that carries it clears it on MacBook.
  *  5. MacBook asleep: the words typed are held here (nothing waiting, no notice) and land on MacBook when it is back.
  *
+ *  6. Two windows with conflicting edits retain both through a reload. A phone can hand off a partial word and
+ *     continue on desktop in both directions. A browser offline retries when the connection returns.
+ *  7. With PLANNOTATOR_E2E_OLDER_BINARY pointing to a release before linked reply drafts, words kept here
+ *     survive a reload and land there once the peer upgrades.
+ *
  * PNGs land in .local/proof/reply-drafts-machines/ (or PLANNOTATOR_E2E_PROOF_DIR). Build the binary first (see
  * inbox.spec.ts).
  */
@@ -29,6 +34,7 @@ const CLOSED = 'http://127.0.0.1:9';
 const WORDS = 'Retry it once, then page me if the second try fails.';
 
 interface Machine {
+  binary: string;
   name: string;
   dataDir: string;
   root: string;
@@ -44,7 +50,7 @@ let page: Page;
 const errors: string[] = [];
 const agents: SimAgent[] = [];
 
-function machine(name: string): Machine {
+function machine(name: string, executable = binary): Machine {
   const root = inboxScratch(`plannotator-reply-drafts-machines-${name.toLowerCase()}-`);
   const bin = join(root, 'bin');
   mkdirSync(bin, { recursive: true });
@@ -53,6 +59,7 @@ function machine(name: string): Machine {
   const dataDir = join(root, 'data');
   return {
     name,
+    binary: executable,
     root,
     dataDir,
     id: '',
@@ -79,7 +86,7 @@ function machine(name: string): Machine {
 }
 
 const cli = (m: Machine, ...args: string[]) => {
-  const run = spawnSync(binary, ['inbox', ...args], { env: m.env, cwd: m.root, encoding: 'utf8', timeout: 60_000 });
+  const run = spawnSync(m.binary, ['inbox', ...args], { env: m.env, cwd: m.root, encoding: 'utf8', timeout: 60_000 });
   return { status: run.status ?? -1, out: run.stdout ?? '', err: run.stderr ?? '' };
 };
 const base = (m: Machine) => `http://127.0.0.1:${(JSON.parse(readFileSync(join(m.dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number }).port}`;
@@ -101,7 +108,7 @@ function link(from: Machine, to: Machine): void {
 }
 
 async function asked(m: Machine, subject: string): Promise<string> {
-  const agent = await SimAgent.connect({ binary, env: m.env, name: 'Claude Code', host: 'claude-code', cwd: m.root });
+  const agent = await SimAgent.connect({ binary: m.binary, env: m.env, name: 'Claude Code', host: 'claude-code', cwd: m.root });
   agents.push(agent);
   const sent = await agent.send({ project_path: scratchProject(join(m.root, 'code'), 'billing-svc'), subject, body: `${subject} Tell me how to handle a failed refund webhook.` });
   return sent.thread_id as string;
@@ -336,5 +343,30 @@ test('a browser that goes offline keeps unsaved words until it reconnects', asyn
   }
   await expect.poll(() => onDisk(studio, id), { timeout: 20_000 }).toBe(words);
   await page.reload();
+  await expect(box(page)).toHaveValue(words);
+});
+
+test('a peer without linked drafts gets the words only after it upgrades', async () => {
+  const older = process.env.PLANNOTATOR_E2E_OLDER_BINARY;
+  test.skip(!older, 'Set PLANNOTATOR_E2E_OLDER_BINARY to a release before linked reply drafts.');
+  test.setTimeout(120_000);
+  const mini = machine('Mini', resolve(older!));
+  await start(mini);
+  link(studio, mini);
+  const id = await asked(mini, 'Upgrade before sending.');
+  const words = 'Keep this across the update.';
+  await page.goto(studio.url);
+  await row(page, id).click();
+  await pane(page).locator('.ib-pfoot').getByRole('button', { name: 'Reply' }).click();
+  await box(page).fill(words);
+  page.on('dialog', (dialog) => dialog.accept());
+  await page.reload();
+  await expect(box(page)).toHaveValue(words);
+  expect(onDisk(studio, id)).toBeNull();
+  expect(onDisk(mini, id)).toBeNull();
+  await stopScratchInbox(mini.dataDir);
+  mini.binary = binary;
+  await start(mini);
+  await expect.poll(() => onDisk(mini, id), { timeout: 60_000 }).toBe(words);
   await expect(box(page)).toHaveValue(words);
 });
