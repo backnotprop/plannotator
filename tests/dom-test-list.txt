@@ -111,6 +111,7 @@ packages/ui/components/HostTitle.dom.test.tsx
 packages/ui/components/RefHoverCard.dom.test.tsx
 packages/inbox/images.test.tsx
 packages/inbox/parts/MessageBody/cloudPictures.test.tsx
+packages/inbox/parts/WorkLine.test.tsx
 packages/inbox/cloudContextMedia.test.tsx
 packages/inbox/inlineImages.test.tsx
 packages/inbox/latePictures.test.tsx
@@ -151,6 +152,7 @@ packages/inbox/replyBoxTyping.test.tsx
 packages/inbox/paneFailureKeepsReply.test.tsx
 packages/inbox/replyFootPhone.test.tsx
 packages/inbox/sendAlwaysEnds.test.tsx
+packages/inbox/replyDuringSend.test.tsx
 packages/inbox/replyDraftNeverLost.test.tsx
 packages/inbox/replyBoxSharedLines.test.tsx
 packages/inbox/farReplyDrafts.test.tsx
@@ -396,6 +398,7 @@ packages/inbox/skillHighlightSent.test.ts
 packages/inbox/tagHighlightSent.test.tsx
 packages/inbox/threadFoot.test.tsx
 packages/inbox/footLine.test.tsx
+packages/inbox/lostWords.test.tsx
 packages/inbox/replyDrafts.test.tsx
 packages/inbox/replyDraftFiles.test.tsx
 packages/inbox/skipNote.test.tsx
@@ -1311,3 +1314,4 @@ packages/ui/components/html-viewer/HtmlViewer.markers.test.tsx
 packages/inbox/runLineSteps.test.tsx
 packages/inbox/subagents.test.tsx
 packages/ui/components/html-viewer/pageFilesGuard.test.ts
+packages/inbox/liveAgainWins.test.tsx

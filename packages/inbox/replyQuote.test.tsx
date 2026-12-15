@@ -132,7 +132,7 @@ async function type(el: HTMLElement, words: string) {
 }
 
 async function send(el: HTMLElement) {
-  act(() => button(el, 'Send').click());
+  act(() => el.querySelector<HTMLButtonElement>('.ib-rbox [data-reply-send]')!.click());
   await settle();
   await settle();
 }

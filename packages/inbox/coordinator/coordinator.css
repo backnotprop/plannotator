@@ -1,3 +1,4 @@
+@import "./chatBox.css";
 /*
  * The `coordinator` switch's screen (packages/inbox/coordinator/; docs/agent-guides/inbox-coordinator.md): the list of
  * its threads beside its chat, its pieces in the chat, its page, its sidebar entry. Existing tokens only, so light and
@@ -53,7 +54,7 @@
 /* Asks read as the worker rows above (the person, 2026-12-14): the heading as Working's (a fold button, as Done's), each
    row one line at a worker row's height, indent and size, cut with an ellipsis, its icon saying its state. */
 .ib-co-asks { margin-top: 10px; border-top: 1px solid var(--ib-hair); padding-top: 3px; }
-.ib-co-asks .ib-co-gh { padding: 0; }
+.ib-co-asks .ib-co-gh { padding: 0; display: flex; align-items: center; }
 .ib-co-asks .ib-co-fold { display: block; min-height: 0; padding: 8px 8px 4px; color: inherit; text-align: start; }
 .ib-co-asks .ib-co-fold:hover { background: none; }
 .ib-co-askrow {
@@ -82,8 +83,20 @@
   flex: none; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center;
   font-size: var(--ib-fs-11-5, 11.5px); font-variant-numeric: tabular-nums; color: var(--muted-foreground); background: var(--co-step, var(--muted));
 }
-/* On the workers' agent column: their steps column and its gap stay empty after it. */
-.ib-co-askrow > .ib-co-agent { margin-inline-end: 42px; }
+/* Align with the workers' agent column. The last activity fits in their steps column. */
+.ib-co-askrow > .ib-co-agent:last-child { margin-inline-end: 42px; }
+.ib-co-askrow [data-co-moved] {
+  flex: none; min-width: 34px; white-space: nowrap; color: var(--muted-foreground); text-align: end;
+  font-size: var(--ib-fs-12, 12px); font-variant-numeric: tabular-nums;
+}
+.ib-co-ask-stuck { flex: none; margin-inline-start: auto; font-size: var(--ib-fs-12, 12px); color: var(--co-amber); }
+.ib-co-ask-stuck + .ib-co-agent { margin-inline-start: 0; }
+.pn-inbox .ib-co-asks [data-co-stuck-asks], .pn-inbox .ib-co-tabs [data-co-jump-asks] { flex: none; white-space: nowrap; padding: 0 8px; }
+.pn-inbox .ib-co-asks .ib-co-btn[data-co-stuck-asks] { color: var(--co-amber); }
+.pn-inbox .ib-co-asks [data-co-stuck-asks][aria-pressed="true"] { background: var(--ib-sel); color: var(--foreground); }
+@media (max-width: 767px), (pointer: coarse) {
+  .pn-inbox .ib-co-asks [data-co-stuck-asks], .pn-inbox .ib-co-tabs [data-co-jump-asks] { height: 44px; }
+}
 :is(.ib-co-row, .ib-co-askrow)[data-co-linked] { background: color-mix(in oklch, var(--primary) 9%, transparent); }
 .ib-co-row:is(:hover, [data-co-hover]) .ib-co-askn { color: var(--primary-foreground); background: var(--primary); }
 .ib-co-side[data-co-thread-links] .ib-co-askrow:not([data-co-linked]),
@@ -187,6 +200,25 @@
 .pn-inbox .ib-co-greet { margin: 0; font-size: var(--ib-fs-14, 14px); line-height: 22px; color: var(--muted-foreground); }
 .ib-co-greet b { color: var(--foreground); font-weight: 550; }
 .ib-co-pres-lines { margin-top: 7px; }
+
+.ib-co-recap-threads { margin-top: 14px; padding-top: 6px; border-top: 1px solid var(--border); }
+.ib-co-recap-threads [data-co-recap-new] { margin-block: 6px; color: var(--muted-foreground); }
+.ib-co-recap-threads summary { display: flex; align-items: center; gap: 4px; list-style: none; padding: 7px 4px; line-height: 20px; border-radius: 6px; font-weight: 550; cursor: pointer; }
+.ib-co-recap-threads summary::-webkit-details-marker { display: none; }
+.ib-co-recap-threads summary .ib-co-n { margin-inline-start: auto; }
+.ib-co-recap-threads summary .ib-ic { color: var(--muted-foreground); }
+.ib-co-recap-threads b { color: var(--primary); font-weight: 550; }
+.ib-co-recap-threads .ib-co-scroll { max-height: min(32dvh, 280px); padding: 0; }
+.ib-co-recap-threads ul { margin: 0; padding: 0; list-style: none; }
+.pn-inbox [data-co-recap-thread] {
+  display: block; width: 100%; min-height: 44px; padding: 5px 8px; border: 0; border-radius: 6px; background: none;
+  color: inherit; font: inherit; line-height: 1.4; text-align: start; white-space: normal; overflow-wrap: anywhere; cursor: pointer;
+}
+.ib-co-recap-threads small { display: block; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); }
+.pn-inbox .ib-co-recap-threads :is(summary, button):is(:hover, :focus-visible) { background: var(--ib-sel); }
+@media (pointer: coarse), (max-width: 767px) {
+  .ib-co-recap-threads summary { padding-block: 12px; }
+}
 
 /* Persistent identity in the chat header. */
 .ib-co-head { order: -1; flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; padding: 0 8px; }
@@ -664,9 +696,11 @@
 .pn-inbox:has(.ib-dm-pill) [data-co-chat] { --co-pill: 46px; }
 /* "↓ N new" clears the box by 12 px. A sticky part stops at the feed's padding, which already ends 18 px above the foot. */
 .pn-inbox [data-co-chat] > .ib-pbody > .ib-npill-wrap { bottom: -6px; }
-.pn-inbox [data-co-chat] > .ib-pfoot, .pn-inbox [data-co-chat] > .ib-pfoot[data-under] { border-top: 0; background: transparent; box-shadow: none; pointer-events: none; }
+/* A chat can take over a scrolling thread during navigation. Drop its shadow immediately, without the thread's fade. */
+.pn-inbox [data-co-chat] > .ib-pfoot, .pn-inbox [data-co-chat] > .ib-pfoot[data-under] { border-top: 0; background: transparent; box-shadow: none; transition: none; pointer-events: none; }
 .pn-inbox [data-co-chat] > .ib-pfoot > * { pointer-events: auto; }
-.pn-inbox [data-co-chat] > .ib-pfoot > .ib-footrow { padding: 7px 8px; border: 1px solid var(--border); border-radius: 18px; background: var(--card); }
+/* Match the one-line editor (52 px, 54 px on touch) so accepting a
+   message does not shift the feed before its progress arrives. */
 .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox { margin-bottom: 0; border-radius: 18px; }
 .pn-inbox [data-co-chat] > .ib-pfoot > :is(.ib-archnote, .ib-acts:not(.ib-footrow), [data-foot-error], [data-foot-held], .ib-error) { padding: 8px 12px; border-radius: 14px; background: var(--card); }
 
@@ -770,6 +804,8 @@
   .pn-inbox [data-co-chat] .ib-message:is([data-co-reply], [data-author="person"]) > .ib-fline [data-full-when] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-co-receipt { display: none; }
+/* The pending line and its receipt share the bubble's gap from the first frame. */
+.pn-inbox [data-co-chat] .ib-message:not([data-send-tail]) .ib-send-status { margin: 0 6px; }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered { display: block; width: auto; margin: 0 6px; padding: 0; border: 0; background: none; box-shadow: none; text-align: right; line-height: 1.5; }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered :is(.ib-dl-main, .ib-dl-text, .ib-tipwrap) { display: inline; }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered .ib-dl-acts { display: inline-flex; gap: 10px; margin-left: 10px; white-space: nowrap; vertical-align: baseline; }
@@ -813,29 +849,23 @@
 
 .ib-co-runfoot { margin-top: 22px; }
 .ib-co-runfoot > .ib-run { margin-top: 0; min-height: 26px; }
-/* The header's ring says it works and Stop is in the reply box: with no words, steps or error the line takes no room.
+/* While working, progress lives above Reply. An empty run line takes no room.
    Right under a message the person sent it keeps its room (the rules for `data-send-tail` below): taking it away as the agent starts would move that message. */
 .ib-co-runfoot .ib-run-main:has(> .ib-run-text:empty), .ib-co-runfoot .ib-run-acts:empty { display: none; }
 .ib-pbody:not(:has([data-send-tail])) .ib-co-runfoot:has(.ib-run-text:empty):not(:has(.ib-run > :not(.ib-run-main, .ib-run-acts:empty))) { display: none; }
 
-/* Stop's one place (components/RunStop.tsx): the right end of the reply box. Its room is always kept, so nothing moves
-   when it comes or goes: at the closed row's end, and in the open box before the bin (a phone: before the mic and Send). */
-.pn-inbox [data-co-chat] > .ib-pfoot > .ib-footrow { position: relative; padding-right: 48px; }
-.ib-rstop { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; }
-.ib-footrow > .ib-rstop { position: absolute; right: 8px; bottom: 7px; height: 34px; }
-.pn-inbox .ib-rstop .ib-rstop-b { width: 32px; height: 32px; border-radius: 999px; background: color-mix(in oklch, var(--foreground) 9%, transparent); color: var(--foreground); }
-.pn-inbox .ib-rstop .ib-rstop-b:hover:not(:disabled) { background: color-mix(in oklch, var(--foreground) 16%, transparent); }
-.ib-rstop-b > svg { width: 14px; height: 14px; }
-.ib-rstop-b > svg > * { fill: currentColor; }
-@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
-  .pn-inbox [data-co-chat] > .ib-pfoot > .ib-footrow { padding-right: 56px; }
-  .ib-rstop, .pn-inbox .ib-rstop .ib-rstop-b { width: 44px; height: 44px; }
-  .ib-footrow > .ib-rstop { right: 6px; height: 44px; }
-  /* A phone's open row draws its buttons at 36 px with a 44 px target (phoneComposer.css): Stop is one of them. */
-  .ib-rrow[data-phone] > .ib-rstop { width: 36px; height: 36px; }
-  /* A 44 px target round the same 32 px disc. */
-  .pn-inbox .ib-rstop .ib-rstop-b, .pn-inbox .ib-rstop .ib-rstop-b:hover:not(:disabled) { background: radial-gradient(circle closest-side, color-mix(in oklch, var(--foreground) 11%, transparent) 72%, transparent 75%); }
+.pn-inbox [data-co-chat] > .ib-pfoot > .ib-work-strip {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 18px 18px 0 0;
+  padding: 9px 14px 7px;
 }
+.pn-inbox [data-co-chat] > .ib-pfoot > .ib-work-strip + .ib-rbox {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  margin-top: -1px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pn-inbox [data-co-chat] .ib-message > .ib-fline, .pn-inbox [data-co-chat] .ib-message > .ib-fline > .ib-fl-tm > * { transition: none; }
 }
@@ -907,3 +937,28 @@
   65% { transform: rotate(-3deg); }
 }
 @keyframes ib-peek { 0%,100% { transform: none; } 36% { transform: translateY(-5%) rotate(6deg); } 68% { transform: rotate(-3deg); } }
+
+/* Only a person's message in the chat. Delivery and recovery controls stay outside the disclosure. */
+.ib-co-person { min-width: 0; max-width: 100%; font-size: var(--ib-fs-15, 15px); line-height: 1.65; }
+.ib-co-full { display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
+.ib-co-full > * { min-width: 0; max-width: 100%; }
+.ib-co-person > summary {
+  display: block; list-style: none; padding: 10px 16px 7px; border-radius: 20px 4px 20px 20px;
+  background: var(--co-mine); cursor: pointer; overflow-wrap: anywhere;
+}
+.ib-co-person > summary::-webkit-details-marker { display: none; }
+.ib-co-person[open] > summary,
+.ib-co-person:not([data-long]) > .ib-co-less { display: none; }
+.ib-co-excerpt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.ib-co-excerpt::before { content: attr(data-words); }
+.ib-co-disclose, .ib-co-less { font: 500 var(--ib-fs-13, 13px)/24px var(--font-sans); }
+.ib-co-disclose { display: flex; flex-wrap: wrap; column-gap: 10px; color: color-mix(in srgb, var(--foreground) 76%, var(--co-mine)); }
+.ib-co-excerpt + .ib-co-disclose { margin-top: 4px; }
+.ib-co-disclose strong, .ib-co-less { font-weight: 600; color: color-mix(in srgb, var(--primary) 55%, var(--foreground)); }
+.ib-co-less { display: block; margin-left: auto; background: none; border: none; border-radius: 8px; padding: 2px 12px; cursor: pointer; }
+@media (hover: hover) and (pointer: fine) {
+  .ib-co-person > summary:hover strong, .ib-co-less:hover { text-decoration: underline; text-underline-offset: 3px; }
+}
+@media (pointer: coarse) {
+  .ib-co-less, .ib-co-person > summary { min-height: 44px; }
+}

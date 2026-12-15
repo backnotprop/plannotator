@@ -1,11 +1,11 @@
 /**
- * The rolling lines under "<agent> is working" (inbox-launch.md, "The rolling lines"), proved in a real browser against
+ * The action above Reply (inbox-launch.md, "The rolling lines"), proved in a real browser against
  * the compiled binary: a launched Pi (tests/helpers/fake-pi/) streams its own RPC events while it works (thinking, a
  * read, an edit, a command that fails, more thinking), and the Inbox shows them as Pi sends them. Nothing in the Inbox
  * is mocked: the steps go through the Pi launcher, the server's steps, the event stream and the window's store.
  *
- *  1. Working: the step before, the step now and its detail; the line counts the steps; pressing the lines opens every
- *     step in a popover on the lines (the lines close it), the failed command marked.
+ *  1. Working: one plain action and elapsed time. Pressing the line opens every
+ *     step in a popover on the line, the failed command marked.
  *  2. Finished: Pi answers; under its answer, "Pi worked for … · 6 steps", which opens the same list in place.
  *
  *  3. A longer turn on a short screen and desktop, in both themes. Both ends of the list are reachable and
@@ -20,7 +20,8 @@
  * Build the binary first (see inbox.spec.ts), then
  * `bunx playwright test -c tests/e2e/playwright.config.ts inbox-rolling-lines.spec.ts`.
  */
-import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from './inbox-test';
+import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { expectWorkStop } from './work-strip';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -68,14 +69,6 @@ async function page(browser: Browser, phone: boolean, height = 844): Promise<Pag
   const p = await context.newPage();
   return p;
 }
-
-const lines = (p: Page) => p.locator('[data-run-steps-reel] .ib-rsl-row');
-/** Pixels between the newest line's bottom (the step now, or its detail) and the reel's: 0 is where the eye lands. */
-const newestGap = (reel: Locator) =>
-  reel.evaluate((el) => {
-    const newest = el.querySelector('.ib-rsl-dt') ?? el.querySelector('.ib-rsl-row[data-s="1"]');
-    return newest ? Math.round(el.getBoundingClientRect().bottom - newest.getBoundingClientRect().bottom) : null;
-  });
 
 const shot = async (p: Page, name: string, scale: 'device' | 'css' = 'device') => {
   mkdirSync(shotsDir, { recursive: true });
@@ -148,42 +141,45 @@ async function startPi(desk: Page, prompt: string) {
   return threadId;
 }
 
-test('working and finished: Pi’s own steps under its run line, on a desktop and a phone', async ({ browser }) => {
+test('working and finished: Pi’s live action and history, on a desktop and a phone', async ({ browser }) => {
   fake.configure({ steps: STEPS, hold: true, answer: 'Ticks now merge by project id' });
   const desk = await page(browser, false);
   const threadId = await startPi(desk, 'Let me tick several projects at once in the project menu.');
-  const run = desk.locator('.ib-run[data-run="working"]');
-
-  // 1. Working: the lines follow Pi, a step at a time; the line counts them.
-  await expect(lines(desk).filter({ hasText: 'Read projectTicks.ts' })).toBeVisible({ timeout: 30_000 });
-  await expect(run.locator('[data-run-steps]')).toBeVisible();
-  // Pi waits inside its command (the gate): the step before faded, the command running with its own clock.
-  await expect(desk.locator('.ib-rsl-row[data-s="1"]')).toContainText('Ran bun test projects', { timeout: 15_000 });
-  await expect(desk.locator('.ib-rsl-row[data-s="0"]')).toContainText('Edited ProjectMenu.tsx');
-  await expect(desk.locator('.ib-rsl-row[data-s="0"] i')).toHaveText(/^\d+ s$/);
-  await expect(desk.locator('.ib-rsl-row[data-s="-1"]')).toContainText('Read projectTicks.ts');
-  await expect(run.locator('.ib-run-text')).toHaveText(/^Pi is working( · \d+ min)? · 4 steps$/);
-  // The newest line sits on the reel's bottom row, never in the middle with a blank row under it.
-  await expect.poll(() => newestGap(desk.locator('[data-run-steps-reel]'))).toBe(0);
+  const run = desk.locator('[data-work-strip]');
+  const latest = run.locator('.ib-work-current');
+  // The gate holds the fourth action. No command or detail leaks into the headline.
+  await expect(latest).toHaveText('Running the tests', { timeout: 30_000 });
+  await expect(run).not.toContainText('bun test');
+  await expect(run.locator('.ib-work-meta')).toHaveText(/^\d+ (s|min)$/);
+  await expectWorkStop(desk.locator('section.ib-pane:has([data-work-strip])'));
+  await expect(latest).toHaveCSS('opacity', '1');
+  await expect(latest).toBeInViewport({ ratio: 1 });
+  const stopAt = await run.locator('[data-run-stop]').boundingBox();
   await shot(desk, 'desktop-1-working');
   fake.configure({ steps: STEPS, hold: true, open: ['more'], answer: 'Ticks now merge by project id' });
-  // The thinking it ends on: its last whole sentence under it.
-  await expect(desk.locator('.ib-rsl-row[data-s="1"]')).toContainText('Thinking', { timeout: 15_000 });
-  await expect(desk.locator('.ib-rsl-row.ib-rsl-dt')).toHaveText('Two windows can tick at once, so the store has to merge them by id.');
-  await expect(run.locator('.ib-run-text')).toContainText(' · 6 steps');
-  await expect.poll(() => newestGap(desk.locator('[data-run-steps-reel]'))).toBe(0);
+  await expect(latest).toHaveText('Thinking', { timeout: 15_000 });
+  await expect(run.locator('.ib-work-meta')).toHaveText(/^\d+ (s|min)$/);
+  await expect(run).not.toContainText('Two windows');
+  await expect(latest).toHaveCSS('opacity', '1');
+  expect(await run.locator('[data-run-stop]').boundingBox()).toEqual(stopAt);
   await shot(desk, 'desktop-2-working-thinking');
 
   const phone = await page(browser, true);
+  await phone.emulateMedia({ reducedMotion: 'reduce' });
   await phone.goto(`${url}#thread=${threadId}`);
-  await expect(phone.locator('.ib-rsl-row[data-s="1"]')).toContainText('Thinking', { timeout: 15_000 });
-  await expect.poll(() => newestGap(phone.locator('[data-run-steps-reel]'))).toBe(0);
+  await expect(phone.locator('.ib-work-current')).toHaveText('Thinking', { timeout: 15_000 });
+  await expectWorkStop(phone.locator('section.ib-pane:has([data-work-strip])'), true);
+  await expect(phone.locator('.ib-work-current')).toHaveCSS('animation-name', 'none');
   await shot(phone, 'phone-1-working');
 
   // Every step: the failed command marked.
   await desk.locator('[data-run-steps-reel]').click();
   const list = desk.locator('[data-run-steps-list] li');
   await expect(list).toHaveCount(6);
+  await expect(list.nth(1)).toContainText('Read projectTicks.ts');
+  await expect(list.nth(2)).toContainText('Edited ProjectMenu.tsx');
+  await expect(list.nth(2).locator('i')).toHaveText(/^\d+ s$/);
+  await expect(list.nth(5)).toContainText('Two windows can tick at once, so the store has to merge them by id.');
   await expect(list.nth(3)).toHaveAttribute('data-failed', '');
   await expect(list.nth(3)).toContainText('Ran bun test projects');
   await expect(list.nth(5)).toContainText('now');
@@ -199,7 +195,7 @@ test('working and finished: Pi’s own steps under its run line, on a desktop an
   for (const p of [desk, phone]) {
     const sum = p.locator('[data-run-steps-done] button');
     await expect(sum).toHaveText(/^Pi worked for \d+ (s|min) · 6 steps$/, { timeout: 20_000 });
-    await expect(p.locator('[data-run-steps-reel]')).toHaveCount(0);
+    await expect(p.locator('[data-work-strip]')).toHaveCount(0);
   }
   await desk.locator('[data-run-steps-done] button').click();
   await expect(desk.locator('[data-run-steps-pop] [data-run-steps-list] li')).toHaveCount(6);

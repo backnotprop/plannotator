@@ -163,7 +163,7 @@ async function world(workers: number, options: { readMs?: (index: number) => num
     },
     count: () => document.querySelector('[data-questions-only-switch]')?.getAttribute('aria-label') ?? null,
     /** The foot's Send, there only while something waits for it. */
-    send: () => [...document.querySelectorAll<HTMLButtonElement>('.ib-pfoot [data-foot-buttons] button')].find((b) => b.textContent?.trim() === 'Send')!,
+    send: () => document.querySelector<HTMLButtonElement>('.ib-pfoot [data-chat-action="send"] [data-reply-send]')!,
     state: (i: number, n = 0) => store.questionsOf(asked[i]!.id)[n]!,
   };
 }
@@ -172,11 +172,14 @@ test.skipIf(!hasDom)("the chat's Send delivers the picks on passed-up questions,
   const w = await world(2);
   await w.open();
   await w.pick(0, 0);
+  expect(w.send()?.textContent).toBe('Send answer');
   await w.pick(1, 1);
   const own = document.querySelector<HTMLInputElement>(`article[data-message-article="${w.chat.id}"] fieldset input[data-question-control]`)!;
   await act(async () => own.click());
   await until(() => w.store.questionsOf(w.chat.id)[0]!.state === 'picked' && w.state(0).state === 'picked' && w.state(1).state === 'picked');
   expect(w.send()?.disabled).toBe(false);
+  await until(() => w.send()?.textContent === 'Send 3 answers');
+  expect(w.send().getAttribute('aria-label')).toBe(w.send().textContent);
   await act(async () => w.send().click());
   await until(() => w.store.questionsOf(w.chat.id)[0]!.state === 'sent' && w.state(0).state === 'sent' && w.state(1).state === 'sent');
 
@@ -214,6 +217,7 @@ test.skipIf(!hasDom)('an answer that did not go is said at the Send, stays picke
   await w.pick(0, 0);
   await w.pick(1, 0);
   await until(() => w.state(0).state === 'picked' && w.state(1).state === 'picked');
+  expect(w.send()?.textContent).toBe('Send 2 answers');
   w.refuse.add(w.asked[1]!.id);
   await until(() => w.send()?.disabled === false);
   await act(async () => w.send().click());
@@ -221,6 +225,7 @@ test.skipIf(!hasDom)('an answer that did not go is said at the Send, stays picke
   expect(w.state(0).state).toBe('sent');
   expect(w.state(1).state).toBe('picked');
   expect(document.querySelector('.ib-pfoot [role="alert"], .ib-error')?.textContent).toContain('1 answer wasn’t sent');
+  expect(w.send()?.getAttribute('aria-label')).toBe('Send answer');
   w.refuse.clear();
   await until(() => w.send()?.disabled === false);
   await act(async () => w.send().click());
@@ -271,6 +276,21 @@ test.skipIf(!hasDom)('a question the coordinator did not bring up is not counted
   expect(card()!.textContent).toContain('Allow once');
 });
 
+test.skipIf(!hasDom)('a confirmed answer removes the card Send even while the worker thread is still loading', async () => {
+  let slow = false;
+  const w = await world(1, { chatAsks: false, readMs: () => slow ? 5000 : 0 });
+  await w.open();
+  await w.pick(0, 0);
+  await until(() => w.state(0).state === 'picked');
+  await settle(60);
+  slow = true;
+  const { key, revision } = w.state(0);
+  w.store.sendReply(w.asked[0]!.id, { idempotency_key: 'elsewhere', words: '', questions: [{ key, revision }] });
+  await until(() => !w.send());
+  expect(w.card(0)).toBeNull();
+  expect(document.querySelector('[data-co-passed-up-fold] b')?.textContent).toBe('Yes');
+});
+
 test.skipIf(!hasDom)("a pick sent from another device folds the card here, though this window's copy went stale and the Send left the revision as it was", async () => {
   const w = await world(1, { chatAsks: false });
   await w.open();
@@ -299,7 +319,7 @@ test.skipIf(!hasDom)('Skip closes a passed-up question at once, as on any card: 
   expect(w.count()).toBe('Only questions, 1 open');
   expect(w.card(0)).toBeNull();
   expect((document.activeElement as HTMLElement).dataset.coPassedUpFold).toBeTruthy();
-  expect(w.send()).toBeUndefined();
+  expect(w.send()).toBeNull();
   expect(w.replies).toEqual([]);
 
   const undo = document.querySelector<HTMLButtonElement>('[data-co-passed-up-undo]')!;
@@ -383,7 +403,7 @@ test.skipIf(!hasDom)('a Send while the linked machine is away waits behind the p
   // Sent, waiting for that machine: no error, nothing left for the Send, and the card says so.
   expect(document.querySelector('.ib-pfoot [role="alert"], .ib-error')).toBeNull();
   await frame('ob_2', `messages/${w.asked[0]!.id}/reply`, 'queued');
-  expect(w.send()).toBeUndefined();
+  expect(w.send()).toBeNull();
   expect(foot()).toContain('Sending to');
   w.held.on = false;
   apply(0);

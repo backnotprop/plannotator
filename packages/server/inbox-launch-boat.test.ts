@@ -180,30 +180,69 @@ test("a whole conversation reads the same on boat as here", async () => {
   }
 }, 40_000);
 
-test("its machine falls asleep: still an idle agent, and a reply goes on in the same conversation", async () => {
-  const t = await setup(true);
-  await t.said("Please APPROVE this.");
-  const [machine] = [...t.boat.machines.keys()] as [string];
-  // While it waits for the person's answer its turn runs, so the machine is kept up.
-  await until("kept up", () => t.boat.machines.get(machine)!.ttlSeconds === 7200);
-  const card = await until("the card", () => (t.look(), t.store.threadMessageIds(t.first.id).find((id) => t.store.questionsOf(id).length > 0)));
-  const q = t.store.questionsOf(card)[0]!;
-  const saved = t.store.savePicks(card, [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: "single", prompt: q.prompt, selected: [INBOX_PERMISSION_ALLOW_ONCE] } }], { unsentOnly: true, confirmFull: false });
-  t.store.sendReply(card, { idempotency_key: "approve", questions: [{ key: q.key, revision: saved[0]!.revision }] });
+for (const kept of [true, false]) {
+  test(`its machine falls asleep: still an idle agent, and a reply goes on in the same conversation (${kept ? "kept" : "lost"} in its sleep)`, async () => {
+    const t = await setup(true);
+    await t.said("Please APPROVE this.");
+    const [machine] = [...t.boat.machines.keys()] as [string];
+    // While it waits for the person's answer its turn runs, so the machine is kept up.
+    await until("kept up", () => t.boat.machines.get(machine)!.ttlSeconds === 7200);
+    const card = await until("the card", () => (t.look(), t.store.threadMessageIds(t.first.id).find((id) => t.store.questionsOf(id).length > 0)));
+    const q = t.store.questionsOf(card)[0]!;
+    const saved = t.store.savePicks(card, [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: "single", prompt: q.prompt, selected: [INBOX_PERMISSION_ALLOW_ONCE] } }], { unsentOnly: true, confirmFull: false });
+    t.store.sendReply(card, { idempotency_key: "approve", questions: [{ key: q.key, revision: saved[0]!.revision }] });
+    await t.idle();
+    await until("left to sleep", () => t.boat.machines.get(machine)!.ttlSeconds === 600);
+
+    const before = t.thread();
+    if (kept) t.boat.sleep(machine);
+    else t.boat.sleepLost(machine);
+    await Bun.sleep(150);
+    expect(await t.run()).toBeNull();
+    expect(t.launch.agents()[0]?.boat).toEqual({ machine });
+    expect(t.thread()).toEqual(before);
+
+    await t.reply("Are you there?");
+    expect([...t.boat.machines.keys()]).toEqual([machine]);
+    expect(t.fake.rpc("thread/resume").map((c) => c.params.threadId)).toEqual(kept ? [] : [t.store.message(t.first.id)!.launch!.session_ref]);
+    expect(t.fake.rpc("thread/start")).toHaveLength(1);
+    expect(t.fake.turnTexts().filter((text) => text.includes("Are you there?"))).toHaveLength(1);
+  }, 20_000);
+}
+
+/** Codex on boat has answered its first turn and is idle. */
+const idleCodex = async () => {
+  const t = await setup(true, {}, "Say hello.");
+  await t.said("Say hello.");
   await t.idle();
-  await until("left to sleep", () => t.boat.machines.get(machine)!.ttlSeconds === 600);
+  return { t, machine: [...t.boat.machines.keys()][0]! };
+};
+const deliveryOf = (t: Awaited<ReturnType<typeof setup>>, words: string) => t.store.threadMessageIds(t.first.id).map((id) => t.store.message(id)!).find((m) => m.body === words)!.delivery ?? null;
 
-  const before = t.thread();
-  t.boat.sleep(machine);
-  await Bun.sleep(150);
-  expect(await t.run()).toBeNull();
-  expect(t.launch.agents()[0]?.boat).toEqual({ machine });
-  expect(t.thread()).toEqual(before);
+test("a reply to Codex as its machine falls asleep is delivered only once Codex has it, and once", async () => {
+  const { t, machine } = await idleCodex();
+  t.boat.sleep(machine, 600);
+  t.store.sendReply(t.first.id, { idempotency_key: "late", words: "Are you there?" });
+  for (let i = 0; i < 6; i++) t.look(), await Bun.sleep(50);
+  expect(deliveryOf(t, "Are you there?")).toBeNull();
+  await t.said("Are you there?");
+  await t.idle();
+  expect(deliveryOf(t, "Are you there?")).not.toBeNull();
+  expect(t.fake.turnTexts().filter((text) => text.includes("Are you there?"))).toHaveLength(1);
+  expect(t.fake.starts()).toHaveLength(1);
+}, 20_000);
 
-  await t.reply("Are you there?");
-  expect([...t.boat.machines.keys()]).toEqual([machine]);
-  expect(t.fake.rpc("thread/resume").map((c) => c.params.threadId)).toEqual([t.store.message(t.first.id)!.launch!.session_ref]);
-  expect(t.fake.rpc("thread/start")).toHaveLength(1);
+test("a reply to Codex while the line to boat is down goes in when it is back, once", async () => {
+  const { t } = await idleCodex();
+  t.boat.line(false);
+  t.store.sendReply(t.first.id, { idempotency_key: "late", words: "Are you there?" });
+  for (let i = 0; i < 8; i++) t.look(), await Bun.sleep(50);
+  expect(deliveryOf(t, "Are you there?")).toBeNull();
+  t.boat.line(true);
+  await t.said("Are you there?");
+  await t.idle();
+  expect(deliveryOf(t, "Are you there?")).not.toBeNull();
+  expect(t.fake.turnTexts().filter((text) => text.includes("Are you there?"))).toHaveLength(1);
 }, 20_000);
 
 test("Open in Terminal is refused for an agent on boat, and its session there goes on", async () => {

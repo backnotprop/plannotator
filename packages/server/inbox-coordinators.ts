@@ -120,7 +120,7 @@ export interface InboxCoordinatorStore {
   /** When the watch first saw each of these threads' current stop, finish or failure (`told.ended`), its `told` left as it is. Nothing for a thread never told. */
   setEnded(id: string, ended: readonly { thread_id: string; ended: { key: string; at: string } }[]): void;
   /** When the watch woke it (`wake_at`), when its last digest went (`digest_at`), its last wake of an ended session (`woke`, null: none), from when agents' words are reports to tell (`reports_from`). Nothing for an ended coordinator. */
-  setWatched(id: string, watched: { wake_at?: string; digest_at?: string; reports_from?: string; asks_to?: string; woke?: CoordinatorWoke | null; streak?: CoordinatorWakeStreak | null }): void;
+  setWatched(id: string, watched: { wake_at?: string; digest_at?: string; reports_from?: string; asks_to?: string; pace?: { full: number; early: number }; woke?: CoordinatorWoke | null; streak?: CoordinatorWakeStreak | null }): void;
   /** Its chat went to another agent (inbox-coordinator-switch.ts): the note that moved it and a line of activity; what was the former agent's (its wakes of an ended session, a pass under way) goes. */
   setSwitched(id: string, switched: { message_id: string; text: string }, now?: Date): void;
   /** The folders its ticked projects open by. Nothing for an ended coordinator. */
@@ -152,6 +152,7 @@ function reminderOf(value: unknown): InboxCoordinatorReminder | null {
   if (r.kind === "at" ? !isText(r.at) : !isText(r.thread_id)) return null;
   if (r.kind === "event" && !COORDINATOR_EVENTS.includes(r.on as CoordinatorEvent)) return null;
   if (r.kind === "quiet" && !(typeof r.quiet_ms === "number" && r.quiet_ms > 0)) return null;
+  if (r.threads !== undefined && !(Array.isArray(r.threads) && r.threads.every(isText))) return null;
   return { ...r, id: r.id, kind: r.kind, note: cleanLine(r.note, COORDINATOR_CAPS.activity_text), created_at: r.created_at } as InboxCoordinatorReminder;
 }
 
@@ -169,6 +170,11 @@ function wokeOf(value: unknown): CoordinatorWoke | null {
   return { at: w.at, threads: w.threads.filter(isText).slice(0, 999), reminders };
 }
 
+/** The pace of its batches (`watched.pace`); null when it is not one. */
+const paceOf = (v: unknown): { full: number; early: number } | null => {
+  const { full, early } = (v ?? {}) as { full?: unknown; early?: unknown };
+  return Number.isSafeInteger(full) && Number.isSafeInteger(early) ? { full: Math.max(0, full as number), early: Math.max(0, early as number) } : null;
+};
 /** Its wakes in a row that ended again (`watched.streak`); null when it is not one. */
 function streakOf(value: unknown): CoordinatorWakeStreak | null {
   const s = value as Partial<CoordinatorWakeStreak> | null;
@@ -285,7 +291,7 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
   const { ended_at, asks: rawAsks, summary: rawSummary, cleared: rawCleared, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, opened: rawOpened, pass: rawPass, reminders: rawReminders, watched: rawWatched, folders: rawFolders, tot: rawTot, ...rest } = c;
   const woke = rawWatched && typeof rawWatched === "object" ? wokeOf(rawWatched.woke) : null;
   const streak = rawWatched && typeof rawWatched === "object" ? streakOf(rawWatched.streak) : null;
-  const watched = rawWatched && typeof rawWatched === "object" ? { ...(isText(rawWatched.wake_at) ? { wake_at: rawWatched.wake_at } : {}), ...(isText(rawWatched.digest_at) ? { digest_at: rawWatched.digest_at } : {}), ...(isText(rawWatched.reports_from) ? { reports_from: rawWatched.reports_from } : {}), ...(isText(rawWatched.asks_to) ? { asks_to: rawWatched.asks_to } : {}), ...(woke ? { woke } : {}), ...(streak ? { streak } : {}) } : {};
+  const watched = rawWatched && typeof rawWatched === "object" ? { ...(isText(rawWatched.wake_at) ? { wake_at: rawWatched.wake_at } : {}), ...(isText(rawWatched.digest_at) ? { digest_at: rawWatched.digest_at } : {}), ...(isText(rawWatched.reports_from) ? { reports_from: rawWatched.reports_from } : {}), ...(isText(rawWatched.asks_to) ? { asks_to: rawWatched.asks_to } : {}), ...(paceOf(rawWatched.pace) ? { pace: paceOf(rawWatched.pace)! } : {}), ...(woke ? { woke } : {}), ...(streak ? { streak } : {}) } : {};
   const reminders =Array.isArray(rawReminders) ? rawReminders.map(reminderOf).filter((r): r is InboxCoordinatorReminder => r !== null) : [];
   const pass = passOf(rawPass);
   const asks = coordinatorAsksOf(rawAsks);

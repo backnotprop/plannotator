@@ -3,6 +3,7 @@ import { RegionBoundary } from '@plannotator/ui/components/RegionBoundary';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import type { ThreadSlotHost } from '../thread/slotHost';
+import { tabDetails } from '../similarNames';
 import { titleOf } from '../components/rowParts';
 import { Arrows12, ArrowsContract12, Pierre } from '@plannotator/ui/components/space/pierre';
 import { SpaceFileIcon, SpaceTabs, spaceTabPanelProps, type SpaceTab } from '@plannotator/ui/components/space';
@@ -16,6 +17,7 @@ import type { ChatFileTabs, WorkerTarget } from './CoordinatorScreen';
 import { fileKindOf, type CoordinatorFileTab } from './coordinatorFiles';
 import { paneGutters } from '../stack';
 import { COORDINATOR_SPLIT } from './coordinatorRoom';
+import { GoalsDone } from './CoordinatorAsks';
 import { CoordinatorDockEdge } from './CoordinatorDockEdge';
 import { CoordinatorPick } from './CoordinatorPick';
 import { dockTabs, tabCapacity, type TabCapacity } from './dockTabs';
@@ -55,6 +57,7 @@ interface DockProps extends TabsProps {
 export function CoordinatorTabs({ coordinator, lines, host, target, show, compact, visible, obscured, phone,
   onCompact, onBack, onJumpToAsk, workerFocus, onWorkerFocus, openOutside, chatFile, wide = false, onWide }: DockProps) {
   const dock = useRef<HTMLDivElement>(null);
+  const jumpToAsks = useRef<(() => void) | null>(null);
   const [capacity, setCapacity] = useState<TabCapacity>(1);
   const [tight, setTight] = useState(phone);
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
@@ -165,9 +168,17 @@ export function CoordinatorTabs({ coordinator, lines, host, target, show, compac
     }),
     ...(chatTab ? [fileTab(`${FILE}chat`, chatTab)] : []),
   ];
+  const details = typeof capacity === 'number' && capacity > strip.length - 1 ? undefined : tabDetails(tabs.flatMap((key) => {
+    const line = lines.byId.get(key);
+    return line ? [{ id: key, name: titleOf(line.row), project: line.row.project?.name }] : [];
+  }));
   const active = chatOpen ? `${FILE}chat` : id && fileOf ? `${FILE}${id}` : (id ?? THREADS);
   const openTab = (key: string) => {
-    if (key === THREADS) return show(null);
+    if (key === THREADS) {
+      // Return from the Asks section in one press. Returning from a worker tab keeps the list's place.
+      if (active === THREADS) dock.current?.querySelector('.ib-co-scroll')?.scrollTo?.({ top: 0 });
+      return show(null);
+    }
     if (key === `${FILE}chat`) return chatFile?.show();
     if (key.startsWith(FILE)) {
       const owner = key.slice(FILE.length);
@@ -191,8 +202,13 @@ export function CoordinatorTabs({ coordinator, lines, host, target, show, compac
           onWide?.();
           requestAnimationFrame(() => dock.current?.querySelector<HTMLButtonElement>('[data-co-wide-toggle]')?.focus());
         }}>‹ Chat</button>}
-        <SpaceTabs tabs={dockTabs(strip, active, capacity)} active={active} idPrefix={prefix} onOpen={openTab} onClose={closeTab}
+        <SpaceTabs tabs={dockTabs(strip, active, capacity, details)} active={active} idPrefix={prefix} onOpen={openTab} onClose={closeTab}
           trailing={<>
+            {active === THREADS && !selectedPlace && onJumpToAsk && !!coordinator.asks?.length && (
+              <button type="button" className="ib-co-btn ib-co-quiet" data-co-jump-asks="" onClick={() => jumpToAsks.current?.()}>
+                Goals <GoalsDone asks={coordinator.asks} />
+              </button>
+            )}
             {strip.length > 2 && (
               <CoordinatorPick label={`${strip.length - 1} open tabs`} summary={strip.length - 1} value={active}
                 options={strip.map(tab => ({ value: tab.key, label: tab.label, mark: tab.icon }))}
@@ -212,7 +228,7 @@ export function CoordinatorTabs({ coordinator, lines, host, target, show, compac
       </nav>
       <div className="ib-co-panel" hidden={!!id || chatOpen} {...spaceTabPanelProps(prefix, THREADS)}>
         <PanelSteps.Provider value={panelSteps}>
-          <CoordinatorList selectedPlace={selectedPlace} coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk} onOpen={(key) => show({ id: key })}
+          <CoordinatorList jumpToAsks={jumpToAsks} selectedPlace={selectedPlace} coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk} onOpen={(key) => show({ id: key })}
             history={(line) => <WorkerHistory line={line} open={show} decide={host?.decideQuestion} visible={viewing && !id} />} />
         </PanelSteps.Provider>
       </div>

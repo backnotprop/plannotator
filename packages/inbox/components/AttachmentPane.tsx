@@ -245,6 +245,7 @@ export interface AttachmentPaneProps {
    * ends say "Last option" / "First option". Absent: the thread's files.
    */
   optionSet?: OptionSet | null;
+  optionPick?: { picked: boolean; pick: () => void };
   /**
    * The file's place in `steps` when the host knows it: a picture two choices
    * share is in an option set twice, and only the host knows which choice was
@@ -414,13 +415,11 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const named = props.stepAt ?? null;
   const index = named !== null && steps[named] && stepIndexOf([steps[named]!], attachment.id) === 0 ? named : stepIndexOf(steps, attachment.id);
   const multi = steps.length > 1 && index >= 0;
-  /** A question's picture choices (optionSets.ts): what the pane steps through; the sheet still lists `allSteps`. */
   const optionSet = multi && props.optionSet ? props.optionSet : null;
   const optionSetRef = useRef(optionSet);
   optionSetRef.current = optionSet;
   const allSteps = props.allSteps ?? steps;
   const allIndex = stepIndexOf(allSteps, attachment.id);
-  /** The thread's files outside the set being stepped through (the pill's sheet lists them). */
   const outsideSet = Math.max(0, allSteps.length - steps.length);
   const phone = props.phone === true;
   const [menuOpen, setMenuOpen] = useState(false);
@@ -2943,7 +2942,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
           <AttachmentStepper
             steps={steps}
             index={index}
-            peek={optionSet ? { steps: allSteps, index: allIndex, onGo: (target) => goTo(target, 'menu', allSteps) } : undefined}
+            choices={optionSet?.choices} optionPick={props.optionPick}
+            peek={allSteps !== steps ? { steps: allSteps, index: allIndex, onGo: (target) => goTo(target, 'menu', allSteps) } : undefined}
             menuOpen={menuOpen}
             onMenuOpenChange={setMenuOpen}
             onStep={step}

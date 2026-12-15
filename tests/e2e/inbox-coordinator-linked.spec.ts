@@ -3,18 +3,18 @@
  * computer; its coordinators show on every linked computer"), in a real browser against two compiled Inboxes on
  * loopback, linked both ways through the real CLI pairing. Studio is the window's computer; Laptop is the linked one,
  * where an agent's chat is made a coordinator holding two other agents' threads. The `coordinator` switch is on on
- * both. Agents speak through each Inbox's own MCP route. Nothing else is faked.
+ * both. Agents speak through each Inbox's own MCP route. Only microphone readiness is stubbed.
  *
  *  1. Before: Laptop's chat and its workers are ordinary rows in Studio's plain list.
  *  2. Made a coordinator on Laptop: Studio's window shows its sidebar entry, its workers leave the list, and its chat
  *     stays an ordinary row there: nothing above the list, no count or badge, the place its latest message gives it.
  *     The coordinator writes: its row goes to the top, unread, on a desktop and a phone, as any thread's.
- *  3. From Studio's window, in Laptop's chat: its foot is a thread's (Reply, the threads' reply box), and a reply sent
+ *  3. From Studio's window, in Laptop's chat: the chat box puts the mic and Send on the right, and a reply sent
  *     there lands in Laptop's thread; Change Tot in its sidebar entry's "…" picks its Tot, kept on Laptop's record;
  *     Rename coordinator… in its chat's "…" names it on Laptop, shown in Studio's sidebar, header and reply box at once.
  *  4. Ended on Laptop: the workers are rows again by themselves (the change reaches it with no reload).
  *
- *  5. From a phone on Laptop, pick a Tot for Studio's coordinator. A change back on Studio reaches the phone live.
+ *  5. Laptop’s phone follows Tot changes in both directions and sends a reply to Studio.
  *
  *  6. Both directions at once, desktop and phone: only agents with personal work remain in the sidebar. Check
  *     alignment, folds, waiting count, an open agent filter, New message, releasing and stopping.
@@ -23,7 +23,7 @@
  * .local/test-results/coordinator-linked/. Made-up projects and people only. Build the binary first (see inbox.spec.ts).
  */
 
-import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -69,6 +69,7 @@ function machine(name: string): Machine {
   // Never a real tailscale: one that only fails.
   writeFileSync(join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n');
   chmodSync(join(bin, 'tailscale'), 0o755);
+  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxVoice: { on: true } }));
   markTourDecided(dataDir);
   return {
     name,
@@ -171,6 +172,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   folder = scratchProject(join(laptop.root, 'src'), 'harbor');
   context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
   page = await context.newPage();
+  await readyVoice(page);
   page.on('pageerror', (error) => errors.push(error.message));
 });
 
@@ -332,27 +334,62 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   await linked.close();
 });
 
-test("3. From Studio's window, Laptop's chat replies through the threads' box, and its Tot is picked on Laptop's record", async () => {
+// The field mounts at navigation, so provide voice status before entering the chat.
+const readyVoice = (on: Page) => on.route('**/voice/status*', (route) => route.fulfill({ json: { state: 'ready', plan: null } }));
+
+/** Use the other computer's coordinator from the window, then check what the owner received. */
+async function sendFromLinkedChat(pane: Locator, owner: Machine, threadId: string, words: string, phone: boolean) {
+  const press = (button: Locator) => (phone ? button.tap() : button.click());
+  const box = pane.locator('.ib-rbox');
+  const field = box.getByRole('textbox');
+  const mic = box.locator('[data-voice-mic]');
+  const send = box.getByRole('button', { name: 'Send', exact: true });
+  await expect(field).not.toBeFocused();
+  await press(field);
+  await expect(field).toBeFocused();
+  await expect(mic).toBeVisible();
+  // The short message stays on the same row as Add and the mic, even when Send becomes primary.
+  // The phone's hidden sidebar can keep paused Tot animations. Only the field needs to be still.
+  await expect.poll(() => box.evaluate(el => el.getAnimations({ subtree: true }).some(
+    a => a.playState === 'running' && a.effect?.getTiming().iterations !== Infinity,
+  ))).toBe(false);
+  const empty = (await box.boundingBox())!;
+  const before = (await mic.boundingBox())!;
+  await field.fill('Y');
+  await expect(send).toBeEnabled();
+  const add = (await box.locator('[data-reply-plus]').boundingBox())!;
+  const input = (await field.boundingBox())!;
+  const dictate = (await mic.boundingBox())!;
+  const arrow = (await send.boundingBox())!;
+  expect((await box.boundingBox())!.height).toBeCloseTo(empty.height, 0);
+  expect(dictate.x).toBeCloseTo(before.x, 0);
+  expect(add.x).toBeLessThan(input.x);
+  expect(input.y + input.height / 2).toBeGreaterThan(add.y);
+  expect(input.y + input.height / 2).toBeLessThan(add.y + add.height);
+  expect(dictate.x).toBeGreaterThan(empty.x + empty.width / 2);
+  expect(arrow.x).toBeGreaterThanOrEqual(dictate.x + dictate.width);
+  expect(arrow.x + arrow.width).toBeLessThanOrEqual(empty.x + empty.width);
+  await field.fill(words);
+  await expect(pane.locator('.ib-pfoot').getByRole('button', { name: /Discard/ })).toHaveCount(0);
+  await press(send);
+  await expect(field).toBeVisible();
+  await expect(field).toHaveValue('');
+  await expect.poll(async () => (await box.boundingBox())?.height).toBe(empty.height);
+  await expect.poll(async () => {
+    const { thread } = await read<{ thread: { messages: { author: { kind: string }; body: string }[] } }>(owner, `/api/inbox/threads/${threadId}`);
+    const last = thread.messages.at(-1)!;
+    return [last.author.kind, last.body];
+  }, { timeout: 20_000 }).toEqual(['person', words]);
+}
+
+test("3. From Studio's window, Laptop's chat sends from the right, and its Tot is picked on Laptop's record", async () => {
   await page.locator(`[data-coordinator-nav="${coordinator}"]`).click();
   const chatPane = page.locator(`section.ib-pane[data-thread-id="${chat}"]:not(.ib-co-page)`);
   await expect(chatPane.locator('[data-co-head]')).toBeVisible({ timeout: 20_000 });
   const remoteReply = chatPane.locator('article[data-author="agent"]').first();
   await expect(remoteReply).toHaveAccessibleName(/Release week/);
   await expect(remoteReply.locator('.ib-fl-nm, .ib-mk')).toHaveCount(0);
-  // The threads' foot, not a box of its own.
-  await expect(chatPane.locator('.ib-co-input')).toHaveCount(0);
-  await chatPane.locator('.ib-pfoot [data-reply-button]').click();
-  const box = chatPane.locator('.ib-rbox');
-  await expect(box.getByRole('textbox')).toBeFocused();
-  await box.getByRole('textbox').fill('Ship the changelog once Bob Tully signs off.');
-  await box.getByRole('button', { name: /^Send/ }).first().click();
-  await expect
-    .poll(async () => {
-      const { thread } = await read<{ thread: { messages: { author: { kind: string }; body: string }[] } }>(laptop, `/api/inbox/threads/${chat}`);
-      const last = thread.messages.at(-1)!;
-      return [last.author.kind, last.body];
-    }, { timeout: 20_000 })
-    .toEqual(['person', 'Ship the changelog once Bob Tully signs off.']);
+  await sendFromLinkedChat(chatPane, laptop, chat, 'Ship the changelog once Bob Tully signs off.', false);
   // Its Tot, from Studio's window, kept on Laptop's record.
   const more = page.locator(`[data-coordinator-more="${coordinator}"]`);
   await page.locator(`[data-coordinator-nav="${coordinator}"]`).hover();
@@ -388,9 +425,13 @@ test("3. From Studio's window, Laptop's chat replies through the threads' box, a
       return ((await res.json()) as { coordinators: { id: string; name: string | null }[] }).coordinators.find((c) => c.id === coordinator)?.name;
     }, { timeout: 20_000 })
     .toBe('Harbor desk');
-  if (await chatPane.locator('.ib-pfoot [data-reply-button]').isVisible()) await chatPane.locator('.ib-pfoot [data-reply-button]').click();
-  await expect(chatPane.locator('.ib-rbox').getByRole('textbox')).toHaveAttribute('placeholder', 'Message Harbor desk');
-  await page.keyboard.press('Escape');
+  const message = chatPane.locator('.ib-rbox').getByRole('textbox');
+  await expect(message).toHaveAttribute('placeholder', 'Message Harbor desk');
+  await expect(message).not.toBeFocused();
+  await message.click();
+  await message.press('Escape');
+  await expect(message).not.toBeFocused();
+  await expect(message).toBeVisible();
   await shot('03-laptop-chat-from-studio-reply-and-tot');
   await backToCoordinator(page);
   await backToCoordinator(page, workers[0]);
@@ -418,13 +459,14 @@ test("4. Ended on Laptop: the workers are rows again by themselves", async () =>
   expect(errors).toEqual([]);
 });
 
-test('5. On a phone the remote author stays accessible and Tot changes reach both windows in reverse', async ({ browser }) => {
+test('5. On a phone the remote author stays accessible while Tot changes and replies reach both windows', async ({ browser }) => {
   const project = scratchProject(join(studio.root, 'src'), 'docs');
   const thread = await say('ses-studio-docs', 'Docs', 'The index is ready.', undefined, studio, project);
   const made = await pressOn('/api/inbox/coordinators', { thread_id: thread, name: 'Docs desk' }, studio);
-  const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const phone = await browser.newPage({ viewport: { width: 360, height: 844 }, isMobile: true, hasTouch: true });
   try {
     await page.goto(studio.url);
+    await readyVoice(phone);
     await phone.goto(`${laptop.url}#thread=${thread}`);
     const pane = phone.locator(`[data-co-chat][data-thread-id="${thread}"]`);
     await expect(pane.locator('[data-co-head]')).toHaveText('Docs desk');
@@ -444,6 +486,7 @@ test('5. On a phone the remote author stays accessible and Tot changes reach bot
     await expect(owner).toHaveAttribute('data-co-tot', 'kiro', { timeout: 20_000 });
     await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/tot`, { tot: 'night-owl' }, studio);
     await expect(head).toHaveAttribute('data-co-tot', 'night-owl', { timeout: 20_000 });
+    await sendFromLinkedChat(pane, studio, thread, 'Yes, please publish the index.', true);
     await say('ses-studio-docs', '', ':::question\nPublish the index?\n\n- [ ] Yes\n- [ ] No\n:::', thread, studio, project);
     for (const face of [head, owner]) await expect(face.locator('[data-mood]')).toHaveAttribute('data-mood', 'ask', { timeout: 20_000 });
   } finally {
@@ -778,3 +821,40 @@ for (const phone of [false, true]) {
     }
   });
 }
+
+test('a linked coordinator shows the comments on a message together and opens the original from the reply arrow', async ({ browser }) => {
+  const project = scratchProject(join(laptop.root, 'src'), 'berth-notes');
+  const write = (body: string, to?: string) => say('ses-berth', 'Berth notes', body, to, laptop, project);
+  const parts = ['Tide table', 'Crew list', 'Pilot schedule', 'Dock map', 'Arrival time', 'Vessel name'];
+  const thread = await write(parts.join('\n\n'));
+  const made = await pressOn('/api/inbox/coordinators', { thread_id: thread, name: 'Berth notes' });
+  const view = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+  try {
+    const ids = parts.map((_, i) => `berth-note-${i}`);
+    for (const [i, originalText] of parts.entries()) {
+      await pressOn(`/api/inbox/messages/${thread}/annotations`, { annotation: {
+        id: ids[i], type: 'COMMENT', blockId: 'block-' + i, startOffset: 0, endOffset: originalText.length, originalText,
+        text: i === 0 ? 'Which edition did you use?' : 'Check this with the port office.', createdA: Date.now(),
+      } });
+    }
+    const { reply } = await pressOn(`/api/inbox/messages/${thread}/reply`, {
+      words: '', feedback: '# Feedback on your messages\n\nNotes for the port office.', annotation_ids: ids, idempotency_key: 'berth-feedback',
+    });
+    await write('I have the list.', thread);
+    await write('I used the December edition.', reply.id);
+    await view.goto(`${studio.url}#thread=${thread}`);
+    const pane = view.locator(`[data-co-chat][data-thread-id="${thread}"]`);
+    const row = pane.locator(`[data-message-article="${reply.id}"]`);
+    const summary = row.locator('.ib-co-person > summary');
+    await expect(summary).toBeVisible();
+    await expect(summary).toContainText('6 comments');
+    await expect(summary).toHaveAccessibleName(/Which edition/);
+    await expect(row.locator('[data-sent-row]').first()).toBeHidden();
+    await pane.locator(`[data-sent-quote="${reply.id}"]`).tap();
+    await expect(row.locator('[data-sent-row]').first()).toBeVisible();
+    await expect(row.locator('[data-sent-row]').first()).toContainText('Tide table');
+  } finally {
+    await view.close();
+    await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {});
+  }
+});
