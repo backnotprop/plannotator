@@ -50,7 +50,6 @@ function sizeParts(attachment: InboxAttachmentState): { words: string; size: str
   if (kind === 'image' && attachment.width && attachment.height) return { words: `${attachment.width} × ${attachment.height}`, size: `, ${size}` };
   // A drawing (`inboxViewKind`) is named as a diagram is.
   const drawing = inboxViewKind(attachment.kind, attachment.name) === 'excalidraw';
-  if (inboxViewKind(attachment.kind, attachment.name) === 'spreadsheet') return { words: 'Spreadsheet', size: `, ${size}` };
   return { words: inboxAttachmentKindLabel(drawing ? 'plannotator-diagram' : attachment.kind, attachment.name, attachment.media_type), size: `, ${size}` };
 }
 

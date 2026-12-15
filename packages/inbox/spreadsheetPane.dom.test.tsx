@@ -188,6 +188,9 @@ test.skipIf(!hasDom)('a file the reader refuses, or a window with no reader, sho
   card = host!.querySelector('[data-download-card]')!;
   expect(card.getAttribute('data-sheet-refusal')).toBe('encrypted');
   expect(card.textContent).toContain('It is password-protected; download it to open it.');
+  // Named as its tile names it, not by its extension.
+  expect(card.textContent).toContain('Spreadsheet, ');
+  expect(card.textContent).not.toContain('XLSX file');
   await close();
 
   // No reader registered (a host that does not carry one): a download, nothing fetched.
@@ -209,6 +212,11 @@ test.skipIf(!hasDom)('in a narrow pane the grid starts at its left edge and the 
   const css = readFileSync(join(import.meta.dir, 'inbox.css'), 'utf8');
   expect(css).toContain('.ib-docscroll.ib-sheetview { overflow: hidden; align-items: stretch; }');
   expect(css).toContain('.ib-sheetview > [data-sheet-viewer] { flex: 1 1 0; min-height: 0; min-width: 0; }');
+  // A desktop toast rises above the sheet tabs. Written as the file's desktop query: the CSS build turns a
+  // `not (a or b)` query into `not all`, which matches nothing.
+  expect(css).toContain(
+    '@media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {\n  body:has([data-sheet-view] [data-sheet-viewer]) .ib-toast { bottom: 64px; }',
+  );
   view.style.width = '360px';
   const viewer = view.querySelector<HTMLElement>('[data-sheet-viewer]')!;
   const grid = viewer.querySelector<HTMLElement>('.overflow-auto')!;

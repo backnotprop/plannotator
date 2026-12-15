@@ -9,7 +9,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { InboxAnnotationRecord, InboxAttachmentState } from '@plannotator/core/inbox-types';
-import { isInboxAnnotatableAttachment } from '@plannotator/core/inbox-types';
+import { inboxAttachmentKindLabel, isInboxAnnotatableAttachment } from '@plannotator/core/inbox-types';
 import type { SheetAnchor } from '@plannotator/core/sheet-anchor';
 import { recordInboxAttachments } from '../shared/inbox/attachments';
 import { InboxStore } from '../shared/inbox/store';
@@ -41,6 +41,9 @@ test('an .xlsx or .xlsm file is shown as a spreadsheet; any other plain file, or
   expect(inboxViewKind('pdf', 'revenue.xlsx')).toBe('pdf');
   expect(isInboxAnnotatableAttachment('file', 'revenue.xlsx')).toBe(true);
   expect(isInboxAnnotatableAttachment('file', 'fixtures.zip')).toBe(false);
+  // One name everywhere (tile, Download card, Artifacts): a spreadsheet, never "XLSX file".
+  expect(inboxAttachmentKindLabel('file', 'Budget 2027.XLSM')).toBe('Spreadsheet');
+  expect(inboxAttachmentKindLabel('file', 'fixtures.zip')).toBe('ZIP file');
   expect(attachmentBlocks('spreadsheet', '', 'revenue.xlsx')).toEqual([]);
   expect(commentsEmptyHint('spreadsheet', 'revenue.xlsx', false)).toBe('Select cells to comment');
   expect(fileSwipeMode('spreadsheet', false)).toBe('none');

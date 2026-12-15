@@ -445,7 +445,7 @@ const MEDIA_LABELS: Record<string, string> = {
   "audio/webm": "WebM",
 };
 
-/** The kind as a tile names it: "Markdown", "HTML", "PNG image", "PDF", "ZIP file". An unknown kind reads as a file. */
+/** The kind as a tile names it: "Markdown", "HTML", "PNG image", "PDF", "Spreadsheet", "ZIP file". An unknown kind reads as a file. */
 export function inboxAttachmentKindLabel(kind: InboxAttachmentKind | string, name: string, mediaType?: string): string {
   const ext = /\.([A-Za-z0-9]+)$/.exec(name)?.[1];
   switch (readInboxAttachmentKind(kind)) {
@@ -479,6 +479,8 @@ export function inboxAttachmentKindLabel(kind: InboxAttachmentKind | string, nam
     case "pdf":
       return "PDF";
     default:
+      // An `.xlsx` or `.xlsm` file is a spreadsheet wherever it is named: its tile, the Download card, Artifacts.
+      if (isInboxSpreadsheetAttachment(kind, name)) return "Spreadsheet";
       return ext ? `${ext.toUpperCase()} file` : "File";
   }
 }
