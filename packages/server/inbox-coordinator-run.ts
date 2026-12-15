@@ -27,7 +27,7 @@ import { isInboxCloudHost, isInboxCloudSession } from "@plannotator/core/inbox-c
 import { INBOX_HOST_NAMES, inboxRunsInWords, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, type InboxComposeProject, type InboxLaunchRecord, type InboxMessage, type InboxStartInPlace } from "@plannotator/core/inbox-types";
 import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { addRefusal, isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
-import { cleanLine, cleanLines, coordinatorStartAgents, coordinatorStartsWithNow } from "@plannotator/shared/inbox/coordinator-fields";
+import { cleanLine, cleanLines, coordinatorLinked, coordinatorStartAgents, coordinatorStartsWithNow, linkedProjectName } from "@plannotator/shared/inbox/coordinator-fields";
 import { ghostQuoted } from "@plannotator/shared/inbox/ghost-thread";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
@@ -93,10 +93,15 @@ export interface CoordinatorRunDeps {
   /**
    * A linked computer's coordinator starts here (inbox-coordinator-linked.ts), only in folders the person already
    * trusts: where no trust list of the agent's own says so (it keeps none, or it runs on boat), only in a project this
-   * Inbox has. `mayTell`: words for this agent start nothing the person has switched off. Absent: a coordinator of this
-   * computer.
+   * Inbox has. Absent: a coordinator of this computer.
    */
-  fromLinked?: { keepsTrust: (agent: string) => boolean; mayTell: (threadId: string, session: string) => boolean };
+  fromLinked?: { keepsTrust: (agent: string) => boolean };
+  /** Whether the person lets this Inbox start agents now ("Starting agents"): off, a restart is refused. Absent: yes. */
+  launchOn?: () => boolean;
+  /** Whether words for this agent may go: off, not to a stopped one this Inbox launched, which they would start again. Absent: yes. */
+  mayWake?: (threadId: string, session: string) => boolean;
+  /** The linked computer's coordinator that started this thread here and looks after it still, or may while it is away (`away`). Absent: none. */
+  linkedHolder?: (root: InboxMessage) => Promise<{ name: string | null; computer: string; away: boolean } | null>;
   /** Whether New message offers the agent now (its host's `offered()`): a COORDINATOR_WHEN_OFFERED kind is started only then. Absent: never. */
   offered?: (agent: string) => boolean;
   /** Whether `place` can run the agent (inbox-launch-start-in.ts `startInTakes` of its host). Absent: never, so a start goes where the setting says. */
@@ -190,7 +195,13 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     if (looks === "all") return null;
     const projects = deps.projects();
     if (projects.some((p) => looks.includes(p.id) && inside(p))) return null;
-    return looks.map((id) => projects.find((p) => p.id === id)?.name ?? id).join(", ");
+    return looksNames(c);
+  };
+  /** Every project it looks after, by name: this computer's, then the linked ones'. */
+  const looksNames = (c: InboxCoordinator): string => {
+    const settings = coordinatorSettings(c);
+    const here = settings.looks_after === "all" ? [] : settings.looks_after.map((id) => deps.projects().find((p) => p.id === id)?.name ?? id);
+    return [...here, ...coordinatorLinked(settings).map(linkedProjectName)].join(", ");
   };
   const looksAfterError = (names: string, what: string) => new InboxError("not_looked_after", `The person asked you to look after ${names} only; ${what} is not in it.`);
   /**
@@ -256,7 +267,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     const outside = (s: { session: string; host: string }, project: { id: string | null; name: string }): InboxError | null => {
       if (pairedCloud(s)) return null;
       if (looks === "all" || (project.id !== null && looks.includes(project.id))) return null;
-      return looksAfterError(looks.map((id) => deps.projects().find((p) => p.id === id)?.name ?? id).join(", "), project.name);
+      return looksAfterError(looksNames(c), project.name);
     };
     return { all, whose, outside };
   };
@@ -352,13 +363,13 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
   /** A start on a linked computer: its own Inbox checks and starts it there; this one holds the thread. */
   const startLinked = async (ask: CoordinatorRunAsk, c: InboxCoordinator, session: string, agent: string) => {
     const machine = machineNamed(ask.computer!);
-    const looks = coordinatorSettings(c).looks_after;
-    // "Looks after" lists this computer's projects, so a list of them takes in none of another's.
-    if (looks !== "all") throw looksAfterError(outsideLooksAfter(c, () => false) ?? "", machine.name);
+    // With a list of projects, only that computer's ticked ones: it checks the start against them itself (`only`).
+    const only = coordinatorSettings(c).looks_after === "all" ? undefined : coordinatorLinked(coordinatorSettings(c)).filter((one) => one.machine === machine.id).map((one) => one.project);
+    if (only?.length === 0) throw looksAfterError(looksNames(c), machine.name);
     const t = deps.now();
     const from = deps.newestChatMessage(c.thread_id, session);
     const { verb, name, body, project, folder, model, effort } = ask;
-    const asked = deps.linked!.ask(machine.id, { op: "run", coordinator: who(c), verb, agent, name, body, project, folder, model, effort, in: ask.in, idempotency_key: `coordinator-${c.id}-${t}-${++sends}` });
+    const asked = deps.linked!.ask(machine.id, { op: "run", coordinator: who(c), verb, agent, name, body, project, folder, model, effort, in: ask.in, only, idempotency_key: `coordinator-${c.id}-${t}-${++sends}` });
     const answer = await asked.catch((error) => {
       // No answer: it may have started, and is then taken on as that computer says so.
       if (error instanceof InboxError && error.code === "machine_offline") deps.linked!.look(c.id, machine.id);
@@ -393,13 +404,15 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     return { text: `On ${name}: ${text}`, json: { ...json, computer: name } };
   };
 
-  /** The linked computers' projects, for a coordinator that looks after every project. */
-  const linkedProjects = async (): Promise<{ lines: string[]; computers: Record<string, unknown>[] }> => {
+  /** The linked computers' projects it looks after: all of them, or the ticked ones. */
+  const linkedProjects = async (c: InboxCoordinator): Promise<{ lines: string[]; computers: Record<string, unknown>[] }> => {
+    const all = coordinatorSettings(c).looks_after === "all";
+    const ticked = coordinatorLinked(coordinatorSettings(c));
     const said = await Promise.all(
-      (deps.linked?.machines() ?? []).map(async (m) => {
+      (deps.linked?.machines() ?? []).filter((m) => all || ticked.some((one) => one.machine === m.id)).map(async (m) => {
         try {
           const { projects: list, agents: kinds } = await deps.linked!.ask(m.id, { op: "projects" });
-          const there = (Array.isArray(list) ? list : []).filter((p): p is { id: string; name: string; folder: string } => !!p && [p.id, p.name, p.folder].every((v) => typeof v === "string"));
+          const there = (Array.isArray(list) ? list : []).filter((p): p is { id: string; name: string; folder: string } => !!p && [p.id, p.name, p.folder].every((v) => typeof v === "string")).filter((p) => all || ticked.some((one) => one.machine === m.id && one.project === p.id));
           const agents = (Array.isArray(kinds) ? kinds : []).filter((k): k is string => typeof k === "string");
           const head = agents.length ? `On ${m.name} (start there with --computer ${ghostQuoted(m.name)}; it takes ${agents.join(", ")}):` : `On ${m.name} (starting agents is off there):`;
           return { lines: [head, ...there.map((p) => `${p.name} · ${p.id} · ${p.folder}`)], computer: { name: m.name, id: m.id, agents, projects: there } };
@@ -509,7 +522,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     // A note starts a stopped agent again: never one the person stopped.
     const stopped = personStoppedRefusal(deps.launches?.run(threadId, agent.session) ?? null);
     if (stopped) throw stopped;
-    if (deps.fromLinked && !deps.fromLinked.mayTell(threadId, agent.session)) throw launchOff();
+    if (deps.mayWake && !deps.mayWake(threadId, agent.session)) throw launchOff();
     const name = deps.agents.nameOf(threadId, agent);
     const machine = deps.agents.machineOf(threadId, agent.session);
     const to = agent.host ? { host: agent.host, session: agent.session, ...(machine ? { machine } : {}) } : null;
@@ -521,7 +534,10 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     return { text: `Told ${name} in ${threadId}. It gets it as its next turn.`, json };
   };
 
-  const adopt = (ask: CoordinatorRunAsk, c: InboxCoordinator) => {
+  /** A thread has one coordinator at a time: the second is told whose it is. */
+  const heldError = (who: string, details: Record<string, unknown> = {}) => new InboxError("thread_held", `${who} looks after that thread. The person can ask it to release the thread.`, details);
+
+  const adopt = async (ask: CoordinatorRunAsk, c: InboxCoordinator) => {
     const threadId = ask.thread!;
     const root = deps.root(threadId);
     if (!root || root.thread_id !== root.id) throw new InboxError("thread_not_found", `${threadId} is not a thread on this computer. A coordinator looks after this computer's threads only.`);
@@ -532,8 +548,14 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     const refusal = addRefusal(deps.coordinators.list(), c.id, threadId);
     if (refusal) {
       const { code, message, ...details } = refusal;
-      throw new InboxError(code, code === "thread_held" ? "Another coordinator looks after that thread. The person can ask it to release the thread." : message, details);
+      if (code !== "thread_held") throw new InboxError(code, message, details);
+      const holder = deps.coordinators.get(details.coordinator_id!);
+      const name = holder && (holder.name ?? deps.root(holder.thread_id)?.thread_name);
+      throw heldError(name ? `The coordinator ${ghostQuoted(name)}` : "Another coordinator", details);
     }
+    const far = await deps.linkedHolder?.(root);
+    if (far?.away) throw new InboxError("thread_held", `A coordinator on ${far.computer} started that thread, and ${far.computer} is away now, so whether it still looks after it is not known. Try again once that computer is back.`);
+    if (far) throw heldError(`${far.name ? `The coordinator ${ghostQuoted(far.name)}` : "A coordinator"} on ${far.computer}`);
     const already = c.managed.some((m) => m.thread_id === threadId && isLiveEntry(m));
     const at = new Date(deps.now());
     deps.coordinators.add(c.id, { thread_id: threadId, how: "adopted", from_message_id: null }, at);
@@ -592,8 +614,8 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     if (ask.verb === "send") return send(ask, c, session);
     if (ask.verb === "projects") {
       const here = projects(c);
-      if (!deps.linked || here.json.looks_after !== "all") return here;
-      const { lines, computers } = await linkedProjects();
+      if (!deps.linked) return here;
+      const { lines, computers } = await linkedProjects(c);
       return lines.length ? { text: [here.text, ...lines].join("\n"), json: { ...here.json, computers } } : here;
     }
     if (ask.verb === "instructions") return instructions(c);
@@ -608,6 +630,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
       return close(c, ask.thread!);
     }
     if (ask.verb === "stop" || ask.verb === "restart") {
+      if (ask.verb === "restart" && deps.launchOn?.() === false) throw launchOff();
       if (!stops) throw new InboxError("validation_error", `verb: ${ask.verb} is not taken by this Inbox.`, { field: "verb" });
       if (ask.verb === "stop") return stops.stop(c, ask.thread!);
       const words = ask.text === undefined ? null : cleanLines(ask.text, COORDINATOR_RUN_LIMITS.body);

@@ -9,7 +9,7 @@
 import { useSyncExternalStore } from 'react';
 import { replaceEqualDeep } from '@tanstack/react-query';
 import type { InboxAgent, InboxListSection } from '@plannotator/core/inbox-types';
-import type { InboxCoordinator, InboxCoordinatorSettings, InboxCoordinatorsWire } from '../../shared/inbox/coordinator-types';
+import type { CoordinatorLinkedProject, InboxCoordinator, InboxCoordinatorSettings, InboxCoordinatorsWire } from '../../shared/inbox/coordinator-types';
 import { get, post } from '../api';
 import { InboxApiError } from '../apiError';
 import { inboxUrl, onLinkedMachines } from '../inboxUrl';
@@ -215,7 +215,7 @@ export type CoordinatorSwitchTo = { session: string } | { launch: { agent: strin
 
 /** The person's writes. Each throws the route's `InboxApiError` on a refusal. */
 export const coordinatorWrites = {
-  make: (threadId: string, scope?: 'all' | 'ticked') => write('/coordinators', { thread_id: threadId, ...(scope ? { looks_after: scope } : {}) }),
+  make: (threadId: string, scope?: 'all' | 'ticked', linked?: readonly CoordinatorLinkedProject[]) => write('/coordinators', { thread_id: threadId, ...(scope ? { looks_after: scope } : {}), ...(linked?.length ? { linked } : {}) }),
   end: (id: string) => write(`/coordinators/${id}/end`, {}),
   instructions: (id: string, text: string | null) => write(`/coordinators/${id}/instructions`, { instructions: text }),
   settings: (id: string, patch: Partial<InboxCoordinatorSettings>) => write(`/coordinators/${id}/settings`, { settings: patch }),

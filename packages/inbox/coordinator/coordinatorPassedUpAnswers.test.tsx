@@ -177,6 +177,8 @@ test.skipIf(!hasDom)("the chat's Send delivers the picks on passed-up questions,
   await act(async () => own.click());
   await until(() => w.store.questionsOf(w.chat.id)[0]!.state === 'picked' && w.state(0).state === 'picked' && w.state(1).state === 'picked');
   expect(w.send()?.disabled).toBe(false);
+  await until(() => w.send()?.textContent === 'Send 3 answers');
+  expect(w.send().getAttribute('aria-label')).toBe(w.send().textContent);
   await act(async () => w.send().click());
   await until(() => w.store.questionsOf(w.chat.id)[0]!.state === 'sent' && w.state(0).state === 'sent' && w.state(1).state === 'sent');
 
@@ -214,6 +216,7 @@ test.skipIf(!hasDom)('an answer that did not go is said at the Send, stays picke
   await w.pick(0, 0);
   await w.pick(1, 0);
   await until(() => w.state(0).state === 'picked' && w.state(1).state === 'picked');
+  expect(w.send()?.textContent).toBe('Send 2 answers');
   w.refuse.add(w.asked[1]!.id);
   await until(() => w.send()?.disabled === false);
   await act(async () => w.send().click());
@@ -221,6 +224,7 @@ test.skipIf(!hasDom)('an answer that did not go is said at the Send, stays picke
   expect(w.state(0).state).toBe('sent');
   expect(w.state(1).state).toBe('picked');
   expect(document.querySelector('.ib-pfoot [role="alert"], .ib-error')?.textContent).toContain('1 answer wasn’t sent');
+  expect(w.send()?.getAttribute('aria-label')).toBe('Send');
   w.refuse.clear();
   await until(() => w.send()?.disabled === false);
   await act(async () => w.send().click());

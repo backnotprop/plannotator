@@ -173,7 +173,7 @@ import { CloudMoveLive, ThreadMoveLine } from '../parts/ThreadMoveLine';
 import { followedSession, useReplyAim, wordsHeldAt, wordsSession } from '../thread/replyAim';
 import { isStartRow, replyStartsOf } from '../thread/replyStart';
 import { addAgentPeople, addedIds } from '../thread/replyAddAgent';
-import { useReplyLaunchBlock } from '../data/replyLaunch';
+import { useReplyLaunchBlock } from '../data/replyLaunch'; import { useGoneUntilLive } from '../thread/goneUntilLive';
 import { coverVoice, useThreadVoice } from '../thread/useThreadVoice';
 import { useLateVoice } from '../thread/useLateVoice';
 import type { FullScreenComposerValue } from './FullScreenComposer';
@@ -1182,7 +1182,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   /** Send already stopped once to show that the recipient has ended: pressed again, the reply waits for it. */
   const rcptAsked = useRef(false);
   /** Sessions a Send was refused for as not live any more (the race): ended in the list from then on. */
-  const [rcptGone, setRcptGone] = useState<ReadonlyMap<string, string | null>>(() => new Map());
+  const [rcptGone, setRcptGone] = useGoneUntilLive(live); // refused as gone, until a newer live read lists it again
   const rcptAgents = useMemo(
     (): RecipientRow[] => (pillActive ? replyRecipientList({ participants, also: swarmAlso.of(taggable), thread, askerEnded, asking, live, taggable, gone: rcptGone, rcptDefault, start: replyStart, givenNameOf: (session) => givenName(agentNames, session), removeOn: !machine || (machine.marks ?? []).includes('remove-agent'), groupOf: authors.groupOf, adds: thread.swarm || tagSeam ? [] : addAgentPeople(tagOpts) }) : []),
     [pillActive, participants, swarmAlso, thread, askerEnded, asking, live, taggable, rcptGone, rcptDefault, replyStart, agentNames, machine, authors.groupOf, tagSeam, tagOpts],
@@ -4463,7 +4463,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
       slot={setStopSlot}
       sendRef={sendRef}
       sendAria={sendAria}
-      sendWord={planThread.sendWord}
+      sendWord={planThread.sendWord} answers={boxAway.away ? 0 : draftAnswers.length}
       describedBy={boxAway.shown ? undefined : footStatusIds}
       sending={sending}
       disabled={voice.busy || voice.others.busy || passedSending}

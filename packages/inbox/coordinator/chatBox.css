@@ -60,6 +60,14 @@
 .pn-inbox .ib-chat-action :is(.ib-rstop-b, .ib-chat-main) { cursor: pointer; color: var(--primary-foreground); background: var(--primary); }
 .pn-inbox .ib-chat-action button:disabled { cursor: default; }
 .pn-inbox .ib-chat-action[data-chat-action="empty"] .ib-chat-main { background: var(--ib-fill); color: var(--muted-foreground); opacity: .62; }
+/* Only a multi-answer draft needs words beside the individual cards' Send buttons.
+   Give it its actual width in both rows so it never covers Edit draft or the mic. */
+.ib-chat-action[data-bulk-answers] { width: auto; flex: none; }
+.pn-inbox .ib-chat-action[data-bulk-answers] .ib-chat-main {
+  border-radius: 999px; padding-inline: 12px; white-space: nowrap; font-size: var(--ib-fs-14, 14px); font-weight: 550;
+}
+.pn-inbox [data-co-chat] > .ib-pfoot > .ib-footrow:has(> [data-bulk-answers]) { padding-right: 8px; }
+.ib-footrow > .ib-chat-action[data-bulk-answers] { position: static; order: 1; margin-inline-start: auto; }
 .ib-chat-main > svg { stroke-width: 2.25; }
 @media (hover: hover) {
   .pn-inbox .ib-chat-action button:is(.ib-rstop-b, .ib-chat-main):hover:not(:disabled) { background: color-mix(in oklch, var(--primary) 90%, var(--foreground)); }
