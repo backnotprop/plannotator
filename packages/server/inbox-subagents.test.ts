@@ -52,6 +52,22 @@ test("unfinished ones are paused while their session is away, and when it comes 
   expect(states()[0]).toBe("a1 working");
 });
 
+test("each end is told once with its report, again after a resume, and old news never", () => {
+  const { subagents } = world();
+  const ends: unknown[] = [];
+  subagents.onEnd(({ address, state, report, end }) => ends.push([address, state, report, end]));
+  // Already finished when first heard of (this Inbox restarted); one too quick for the list comes with its report.
+  subagents.take("s1", { agents: [agent("old", "done"), agent("a1"), agent("quick", "done")], reports: [{ id: "quick", text: "Two files." }] });
+  subagents.take("s1", { agents: [agent("a1")], reports: [{ id: "a1", text: "It leaks." }] });
+  expect(ends).toEqual([["s1.quick", "done", "Two files.", 1]]);
+  subagents.take("s1", { agents: [agent("a1", "done")] });
+  subagents.take("s1", { agents: [agent("a1", "done")] });
+  // Told to go on, then stopped with nothing to hand back: not the first run's report again.
+  subagents.take("s1", { agents: [agent("a1")] });
+  subagents.take("s1", { agents: [agent("a1", "stopped")] });
+  expect(ends.slice(1)).toEqual([["s1.a1", "done", "It leaks.", 1], ["s1.a1", "stopped", null, 2]]);
+});
+
 test("one cut off while it waited for its own subagent is paused, though its turn had ended to wait", () => {
   const { subagents, states } = world();
   // As a real session told it (2.1.347): the parent's turn ends when it starts to wait, then the session is killed.

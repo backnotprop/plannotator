@@ -43,6 +43,20 @@ export interface InboxSubagentsOptions {
   frameMs?: number;
 }
 
+/** One subagent's run ended: told once, and again when it was resumed and ends again. */
+export interface InboxSubagentEnd {
+  thread: string;
+  /** `<session>.<subagent id>`. */
+  address: string;
+  name: string;
+  state: "done" | "failed" | "stopped";
+  /** What it handed back; null when there is none. */
+  report: string | null;
+  at: number;
+  /** Which of its ends this is, from 1. */
+  end: number;
+}
+
 export type InboxSubagents = ReturnType<typeof createInboxSubagents>;
 
 export function createInboxSubagents(options: InboxSubagentsOptions) {
@@ -55,6 +69,9 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
   /** By address, for the ones whose steps are kept. */
   const reports = new Map<string, string>();
   const listeners = new Set<(threadId: string) => void>();
+  const endListeners = new Set<(end: InboxSubagentEnd) => void>();
+  /** By address: how often each ended. */
+  const ends = new Map<string, number>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   const toldAt = new Map<string, number>();
 
@@ -173,11 +190,14 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
   return {
     take(session: string, body: Record<string, unknown>): void {
       if (!options.on()) return;
+      const before = new Map([...(sessions.get(session)?.values() ?? [])].map((one) => [one.id, one.state]));
       const changed = Array.isArray(body.agents) ? takeList(session, body.agents) : false;
       const moved = Array.isArray(body.steps) ? takeSteps(session, body.steps) : new Set<string>();
       const held = sessions.get(session);
+      const reported = new Set<string>();
       for (const one of (Array.isArray(body.reports) ? body.reports.slice(0, INBOX_SUBAGENTS_MAX) : []) as Record<string, unknown>[]) {
         if (typeof one?.id !== "string" || typeof one.text !== "string" || !held?.has(one.id)) continue;
+        reported.add(one.id);
         reports.set(keyOf(session, one.id), one.text.slice(0, INBOX_SUBAGENT_REPORT_MAX));
         moved.add(one.id);
       }
@@ -186,6 +206,28 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
       const threads = new Set<string>();
       for (const one of held.values()) if (one.thread && (changed || moved.has(one.id))) threads.add(one.thread);
       for (const thread of threads) tell(thread);
+      for (const one of held.values()) {
+        const was = before.get(one.id);
+        const address = keyOf(session, one.id);
+        if (inboxSubagentUnfinished(one.state)) {
+          // Resumed: its last run's report is not this one's.
+          if (was && !inboxSubagentUnfinished(was) && !reported.has(one.id)) reports.delete(address);
+          continue;
+        }
+        // First heard of as ended (this Inbox restarted, the switch turned on): old news, unless its report comes with it.
+        if (was ? !inboxSubagentUnfinished(was) : !reported.has(one.id)) continue;
+        const end = (ends.get(address) ?? 0) + 1;
+        ends.set(address, end);
+        if (!one.thread) continue;
+        const told: InboxSubagentEnd = { thread: one.thread, address, name: one.name, state: one.state as InboxSubagentEnd["state"], report: reports.get(address) ?? null, at: one.ended_at ?? now(), end };
+        for (const listener of endListeners) listener(told);
+      }
+    },
+
+    /** Each end as it comes (the coordinator's inbox keeps them). In memory here: a listener saves what it wants to last. */
+    onEnd(listener: (end: InboxSubagentEnd) => void): () => void {
+      endListeners.add(listener);
+      return () => endListeners.delete(listener);
     },
 
     /**
@@ -245,6 +287,8 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
       for (const [session, held] of sessions) for (const id of held.keys()) forget(keyOf(session, id));
       sessions.clear();
       listeners.clear();
+      endListeners.clear();
+      ends.clear();
     },
   };
 }
