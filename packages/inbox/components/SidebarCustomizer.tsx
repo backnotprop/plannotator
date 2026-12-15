@@ -40,6 +40,7 @@ import { Icon } from '../icons';
 import { usePhone } from '../phone';
 import { SIDEBAR_ITEM_ICON } from '../sidebarItems';
 import { closeSidebarCustomizer, readSidebarLayout, useSidebarCustomizerOpen, useSidebarLayout, writeSidebarLayout } from '../sidebarLayout';
+import { useSidebarItemLabel } from '../coordinator/foldersLabel';
 import { setSidebarItemShown, sidebarItemLocked, sidebarItemOn, sidebarListedItems } from '../sidebarShow';
 
 function Grip() {
@@ -298,11 +299,12 @@ function AgentsRow({ layout, machines }: { layout: InboxSidebarLayout; machines:
 
 /** The logo (heads Top), the sections between the groups and the Settings row's buttons: they hide, they do not move. */
 function FixedRow({ item, layout, sub }: { item: InboxSidebarItem; layout: InboxSidebarLayout; sub?: boolean }) {
+  const labelOf = useSidebarItemLabel();
   return (
     <div className={`ib-sbc-row${sub ? ' ib-sbc-sub' : ' ib-sbc-fixed'}`} data-off={inboxSidebarShown(layout, item) ? undefined : ''} data-sbc-fixed={item}>
       <ItemIcon item={item} />
       <span className="ib-sbc-l" id={`ib-sbc-l-${item}`}>
-        {inboxSidebarSpec(item).label}
+        {labelOf(item)}
       </span>
       <ShowSwitch item={item} layout={layout} />
     </div>
