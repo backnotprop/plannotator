@@ -1715,6 +1715,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
     }
     const code = typeof answer?.code === "string" ? answer.code : null;
     if (status === 404 && (code === null || code === "device_route_not_found")) throw older();
+    // The build before `command` reads it as one of its own ops, all of which name a coordinator.
+    if (body.op === "command" && code === "validation_error" && (answer?.field === "coordinator" || answer?.field === "op")) throw older();
     if (status !== 200 || !answer) {
       const said = typeof answer?.error === "string" ? answer.error.replace(/\p{Cc}/gu, " ").slice(0, 600) : "it did not say why.";
       throw new InboxError(code !== null && /^[a-z_]{1,40}$/.test(code) ? code : "validation_error", `On ${name}: ${said}`);

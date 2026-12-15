@@ -57,6 +57,8 @@ interface Line {
   start: "pass" | "lose the answer" | "hold";
   /** Its passes as #5312's build gives them: not said to keep a start to the ticked projects. */
   older: boolean;
+  /** Reads of its coordinators answered as the build before `op: "command"` does. */
+  beforeCommand: boolean;
   /** Lets a held start through, as a computer that wakes takes what its line kept; answers its status there. */
   held: (() => Promise<number>) | null;
   stop: () => void;
@@ -87,10 +89,11 @@ function lineTo(target: () => string): Line {
         });
       }
       if (line.older && body && new TextDecoder().decode(body).includes('"op":"pass"')) return Response.json({ pass: ((await (await fetch(`${target()}${url.pathname}`, { method: "POST", headers, body })).json()) as Json).pass });
+      if (line.beforeCommand && body && new TextDecoder().decode(body).includes('"op":"command"')) return await fetch(`${target()}${url.pathname}`, { method: "POST", headers, body: JSON.stringify({ op: "nothing it knows" }) });
       return await send(req.signal).catch(() => new Response("", { status: 502 }));
     },
   });
-  const line: Line = { port: server.port!, start: "pass", older: false, held: null, stop: () => void server.stop(true) };
+  const line: Line = { port: server.port!, start: "pass", older: false, beforeCommand: false, held: null, stop: () => void server.stop(true) };
   return line;
 }
 
@@ -702,6 +705,10 @@ describe("a coordinator's agents on a linked computer", () => {
         expect(far.status).toBe(200);
         expect(far.json).toEqual(near.json);
       }
+      lines.get(there.id)!.beforeCommand = true;
+      expect((await read(here, { verb: "list", of: there.coordinator })).code).toBe("machine_needs_update");
+      expect(((await read(here, { verb: "coordinators" })).json.coordinators as Json[]).find((c) => c.id === there.coordinator)).toMatchObject({ computer: there.name, threads: null });
+      lines.get(there.id)!.beforeCommand = false;
       expect((await read(here, { verb: "tell", of: there.coordinator, thread, text: "No." })).code).toBe("of_reads_only");
       expect((await post(here, `/api/inbox/m/${there.id}/coordinator-linked`, { op: "command", ask: { verb: "tell", of: there.coordinator, thread, text: "No." } })).status).toBeGreaterThanOrEqual(400);
       expect((await command(there, { verb: "done", thread })).status).toBe(200);
