@@ -473,6 +473,7 @@ import { coordinatorFolders } from "./inbox-coordinator-folders";
 import { coordinatorSetupLines } from "@plannotator/shared/inbox/coordinator-setup-words";
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
+import { createCoordinatorBrought } from "./inbox-coordinator-brought";
 import { createCoordinatorMadeNotes, type CoordinatorMadeNotes } from "./inbox-coordinator-made";
 import { createCoordinatorSwitch, type CoordinatorSwitch } from "./inbox-coordinator-switch";
 import { coordinatorThreadIn, createCoordinatorAgentRoute } from "./inbox-coordinator-agent";
@@ -6839,9 +6840,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return folders;
     }
   };
+  const coordinatorBrought = createCoordinatorBrought({ on: coordinatorOn, store });
+  // An item came or was answered, wherever it was answered: every window, and each linked computer that asks, reads again.
+  const unsubscribeBrought = coordinatorBrought.subscribe(() => {
+    for (const listener of heldStoppedListeners) listener();
+  });
   const coordinatorRoutes = createInboxCoordinatorRoutes({
     on: coordinatorOn,
     coordinators,
+    brought: (c) => coordinatorBrought.withNow(c),
     root: (threadId) => store.message(threadId),
     owner: (threadId) => store.threadOwner(threadId),
     // Every agent its page offers ("Starts new threads with"), and any the Inbox can wake.
@@ -11216,6 +11223,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     shipWatch.close();
     unsubscribeCoordinatorWatch();
     unsubscribeCoordinatorSwitch();
+    unsubscribeBrought();
+    coordinatorBrought.stop();
     coordinatorWatch?.close();
     coordinatorMadeNotes?.close();
     coordinatorSwitch?.close();

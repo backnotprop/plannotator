@@ -1,6 +1,6 @@
 /** A coordinator augments the ordinary thread pane without remounting it. Its worker tabs
  * have their own focus and reading positions. The window route stays on the coordinator. */
-import { cloneElement, createContext, type ReactNode, useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
+import { cloneElement, createContext, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinatorOpened } from '../../shared/inbox/coordinator-types';
 import type { OpenFileRef } from '../components/ReferencedFilePane';
@@ -11,6 +11,8 @@ import { coordinatorOfChat, useCoordinators } from './coordinatorStore';
 import { useCoordinatorTags } from './coordinatorTags';
 import { CoordinatorBoundary, CoordinatorHeadPart, CoordinatorNoticePart, CoordinatorPassedUpPart, CoordinatorRunFacePart, CoordinatorSidePart } from './coordinatorLazy';
 import { passedUpOf, usePassedUpStates, type PassedUpItem } from './passedUpItems';
+import { PassedUpAnswersProvider, usePassedUpAnswers } from './passedUpAnswers';
+import { draftAnswerWords } from '../components/ReplyAnswers';
 import { StatusOnTop } from './statusOnTop';
 import { fileNameIn, type CoordinatorFile, type CoordinatorFileTab } from './coordinatorFiles';
 
@@ -75,7 +77,9 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   const [onTop, setOnTop] = useState<ReadonlySet<string> | null>(null);
   const [wideTabs, setWideTabs] = useState(false);
   const tagSeam = useCoordinatorTags(coordinator !== null);
-  const passed = usePassedUpStates(coordinator ? passedUpOf(coordinator) : NO_ITEMS);
+  const items = useMemo(() => (coordinator ? passedUpOf(coordinator) : NO_ITEMS), [coordinator]);
+  const passed = usePassedUpStates(items);
+  const answers = usePassedUpAnswers(items);
   const fileNow = pane.props.file ?? null;
   const refNow = fileNow ? null : (pane.props.namedFile ?? null);
   const fileKey = fileNow ? JSON.stringify(fileNow) : refNow ? `ref:${JSON.stringify(refNow)}` : '';
@@ -152,7 +156,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     setSeenFile('');
     setWideTabs(false);
   }
-  if (!coordinator) return <StatusOnTop.Provider value={null}><CoordinatorRecap><PaneScopeContext.Provider value={scope}>{pane}</PaneScopeContext.Provider></CoordinatorRecap>{null}</StatusOnTop.Provider>;
+  if (!coordinator) return <PassedUpAnswersProvider value={answers}><StatusOnTop.Provider value={null}><CoordinatorRecap><PaneScopeContext.Provider value={scope}>{pane}</PaneScopeContext.Provider></CoordinatorRecap>{null}</StatusOnTop.Provider></PassedUpAnswersProvider>;
   const narrow = phone || compact;
   const wide = !narrow && wideTabs;
   const covered = (narrow && showSide) || wide;
@@ -174,6 +178,19 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
         <CoordinatorPassedUpPart.Part coordinator={coordinator} items={inPart(part)} open={(id) => show({ id })} />
       </CoordinatorBoundary>
     ),
+    picks: answers.picks.map((p) => ({ id: p.item.id, messageId: p.messageId, key: p.key, number: p.number, prompt: p.item.prompt, answer: draftAnswerWords(p.answer), messageName: p.item.now?.thread_name ?? p.item.prompt })),
+    sending: answers.sending,
+    send: () => answers.send(),
+    // On screen: to its card. Folded away with the message it stands under: to that message, which unfolds.
+    jump: (id: string) => {
+      const item = items.find((i) => i.id === id);
+      const card = document.querySelector<HTMLElement>(`[data-co-passed-up="${CSS.escape(id)}"]`);
+      if (card) {
+        card.scrollIntoView({ block: 'center' });
+        card.querySelector<HTMLElement>('input, textarea, button')?.focus({ preventScroll: true });
+      } else if (item?.from) jumpToAsk(item.from);
+      return !!item;
+    },
   };
   const back = () => {
     closeChatFile('behind');
@@ -218,6 +235,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     </>
   );
   return (
+    <PassedUpAnswersProvider value={answers}>
     <StatusOnTop.Provider value={onTop}>
       <CoordinatorRecap owner={coordinator.id}>
         {/* The chat's viewer is in its pane: while its file is in front, the pane keeps its keys though it is covered. */}
@@ -237,6 +255,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
           chatFile={chatFile} wide={wide} onWide={() => setWideTabs(!wide)} onJumpToAsk={jumpToAsk} onCompact={setCompact} onBack={back} workerFocus={workerFocus && scope.active} onWorkerFocus={setWorkerFocus} openOutside={open} />
       </CoordinatorBoundary>
     </StatusOnTop.Provider>
+    </PassedUpAnswersProvider>
   );
 }
 

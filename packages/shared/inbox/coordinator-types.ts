@@ -4,6 +4,7 @@
  * the store's records, so nothing of it streams to a linked computer. Fields are only ever added.
  */
 
+import type { QuestionAnswer } from "@plannotator/core/question-block";
 import type { InboxRun } from "@plannotator/core/inbox-types";
 import type { CoordinatorNotRunning } from "./coordinator-wake";
 
@@ -75,6 +76,25 @@ export interface InboxCoordinatorPassedUp {
   prompt: string;
   from_message_id?: string | null;
   at: string;
+  /**
+   * Only in the Inbox's answer to a window (packages/server/inbox-coordinator-brought.ts), never stored: where the item
+   * stands now, read from the worker's own question or plan. Every count and card in the window reads this. Absent from
+   * an older linked computer.
+   */
+  now?: InboxCoordinatorBroughtNow;
+  /** Only in that answer too: a worker's permission prompt, put before the person by the Inbox, not by the coordinator. */
+  permission?: true;
+}
+
+export interface InboxCoordinatorBroughtNow {
+  state: "waiting" | "answered" | "replaced" | "closed" | "gone";
+  answered_by?: "person" | "coordinator";
+  /** The worker's thread's name. */
+  thread_name?: string;
+  /** The question record's revision: a window whose copy of the worker's thread holds another reads that thread again. */
+  revision?: number;
+  /** The person's saved pick, not sent yet, and the question's number in its message: the chat's Send delivers it. */
+  picked?: { answer: QuestionAnswer; number: number };
 }
 
 /** A summary line the person cleared: its cleaned text, and when. */
@@ -132,6 +152,8 @@ export interface InboxCoordinator {
   /** The person's name for it; null reads as the chat's thread name. */
   name: string | null;
   managed: InboxCoordinatorThread[];
+  /** Only in the Inbox's answer to a window: every `passed_up` item carries its `now`, and the permission prompts are there. Absent from an older linked computer. */
+  says_now?: true;
   /** Independent of worker lifetimes, in the order the coordinator logged them. */
   asks?: InboxCoordinatorAsk[];
   created_at: string;

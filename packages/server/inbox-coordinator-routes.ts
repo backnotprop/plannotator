@@ -60,6 +60,8 @@ export interface InboxCoordinatorRoutesOptions {
   notRunning?: (id: string) => CoordinatorNotRunning | null;
   /** The person's Restart of a coordinator's own session; throws an `InboxError` when it could not. Absent: refused. */
   restart?: (coordinator: InboxCoordinator) => Promise<void>;
+  /** Where each item it brought before the person stands now (inbox-coordinator-brought.ts). Absent: as stored. */
+  brought?: (coordinator: InboxCoordinator) => InboxCoordinator;
   /** Whether the request came through a device door (a phone, a linked computer). */
   fromDeviceDoor: (req: Request) => boolean;
   /** A linked computer's request through the door: `window`, its press in a window there. Null: a phone's. Absent: none. */
@@ -146,7 +148,7 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
     // Its chat's agent now (the thread's owner), so the window draws its face whether the Inbox launched it or not.
     const agent = c.ended_at ? null : (options.owner?.(c.thread_id) ?? null);
     const switching = c.ended_at ? null : (options.switching?.of(c) ?? null);
-    const seen = view(c);
+    const seen = options.brought?.(view(c)) ?? view(c);
     // Projects deleted since are no longer ticked: the window has no row for one.
     const settings = seen.settings ? { settings: { ...seen.settings, ...(Array.isArray(seen.settings.looks_after) ? { looks_after: seen.settings.looks_after.filter(options.projectExists) } : {}), ...(seen.settings.opens ? { opens: seen.settings.opens.filter(options.projectExists) } : {}) } } : {};
     return { ...seen, ...settings, ...(stopped.length > 0 ? { stopped_threads: stopped } : {}), ...(failed.length > 0 ? { failed_threads: failed } : {}), ...(notRunning ? { not_running: notRunning } : {}), ...(agent ? { chat_agent: { session: agent.session, host: agent.host } } : {}), ...(options.root(c.thread_id)?.project_id ? { sits_in: options.root(c.thread_id)!.project_id! } : {}), ...(switching ? { switching } : {}) };

@@ -85,6 +85,7 @@ export function coordinatorLinesOf(coordinator: InboxCoordinator, from: LinesFro
     const place = coordinatorPlaceOf(thread, now, {
       done: !!entry.done_at,
       current: row.run === 'starting' || (!!thread.agent && current.get(thread.agent.key)?.id === thread.id),
+      unasked: coordinator.says_now === true && !entry.passed_up?.some((p) => p.now?.state === 'waiting'),
       stopped: coordinator.stopped_threads?.includes(entry.thread_id) === true,
       failed: coordinator.failed_threads?.includes(entry.thread_id) === true,
     });
