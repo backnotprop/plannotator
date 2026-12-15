@@ -37,7 +37,7 @@ export const COORDINATOR_DEFAULT_SETTINGS: InboxCoordinatorSettings = Object.fre
   opens: [],
 }) as InboxCoordinatorSettings;
 
-export const COORDINATOR_ACTIVITY_KINDS: readonly InboxCoordinatorActivityKind[] = ["started", "adopted", "released", "done", "status", "flagged", "told", "woke", "summary", "note", "stopped", "restarted", "switched", "passed_up", "answered", "planned"];
+export const COORDINATOR_ACTIVITY_KINDS: readonly InboxCoordinatorActivityKind[] = ["started", "adopted", "released", "done", "status", "flagged", "told", "woke", "summary", "note", "stopped", "restarted", "closed", "switched", "passed_up", "answered", "planned"];
 
 const AGENT_RE = /^[a-z0-9][a-z0-9._-]*$/;
 // C0 and C1 controls but tab and line feed, line/paragraph separators, and the bidirectional embeddings, overrides and isolates.
