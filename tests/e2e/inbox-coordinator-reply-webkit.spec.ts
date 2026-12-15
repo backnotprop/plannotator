@@ -157,7 +157,7 @@ for (const phone of [true, false]) {
       const rest = (await box.boundingBox())!.height;
       await shot('1-rest');
       for (const option of ['Yes', 'Harbor']) await press(pane(page, chat).getByRole('radio', { name: option }));
-      await expect(box.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
+      await expect(box.getByRole('button', { name: 'Send 2 answers', exact: true })).toBeEnabled();
       let chooser = false;
       page.on('filechooser', () => (chooser = true));
       await press(field);

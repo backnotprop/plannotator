@@ -4473,6 +4473,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
       sendRef={sendRef}
       sendAria={sendAria}
       sendWord={planThread.sendWord}
+      answers={nextChat.field ? 0 : draftAnswers.length}
       sending={sending}
       disabled={nextChat.showingNext || voice.busy || voice.others.busy || passedSending}
       onSend={() => void pressSend()}

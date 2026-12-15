@@ -1,11 +1,12 @@
 import type { RefObject } from 'react';
+import { plural } from '../format';
 import { Icon } from '../icons';
 import { RunStopSlot, useActionPress } from './RunStop';
 
 type Action = 'stop' | 'finish' | 'send' | 'empty';
 
 /** Only Send is registered as the thread's keyboard shortcut target. */
-export function ChatAction({ action, slot, sendRef, sendAria, sending, disabled, onSend, onFinish, sendWord = 'Send' }: {
+export function ChatAction({ action, slot, sendRef, sendAria, sending, disabled, onSend, onFinish, sendWord, answers }: {
   action: Action;
   slot: (node: HTMLElement | null) => void;
   sendRef: RefObject<HTMLButtonElement | null>;
@@ -15,12 +16,15 @@ export function ChatAction({ action, slot, sendRef, sendAria, sending, disabled,
   onSend: () => void;
   onFinish: () => void;
   sendWord?: string;
+  answers: number;
 }) {
   const finish = action === 'finish';
-  const label = finish ? 'Stop dictating' : action === 'stop' ? 'Stop' : sendWord;
+  // The Send on a passed-up card answers just that card. The footer delivers the whole draft.
+  const bulk = action === 'send' && !sendWord && answers > 1;
+  const label = finish ? 'Stop dictating' : action === 'stop' ? 'Stop' : sendWord ?? (bulk ? `Send ${plural(answers, 'answer')}` : 'Send');
   const press = useActionPress(finish ? onFinish : onSend);
   return (
-    <span className="ib-chat-action" data-chat-action={action}>
+    <span className="ib-chat-action" data-chat-action={action} data-bulk-answers={bulk || undefined}>
       <span className="ib-sr" role="status" aria-atomic="true">{label}</span>
       {action === 'stop' ? <RunStopSlot slot={slot} /> : (
         <button
@@ -35,7 +39,7 @@ export function ChatAction({ action, slot, sendRef, sendAria, sending, disabled,
           disabled={!finish && (action === 'empty' || disabled || sending)}
           {...press}
         >
-          {sending ? <span className="ib-spin" aria-hidden="true" /> : <Icon name={finish ? 'check' : 'arrowUp'} size={20} />}
+          {sending ? <span className="ib-spin" aria-hidden="true" /> : bulk ? label : <Icon name={finish ? 'check' : 'arrowUp'} size={20} />}
         </button>
       )}
     </span>
