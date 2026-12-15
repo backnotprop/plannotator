@@ -904,3 +904,31 @@ test.skipIf(!hasDom)('welcome: cloud off makes no request, an unlinked account o
     setCloudAgentsSwitch(false);
   }
 });
+
+test.skipIf(!hasDom)('Review switches the sent picture without losing feedback, and words take precedence over shipping', async () => {
+  const { ReviewItem } = await import('./ReviewItem');
+  const { useState } = await import('react');
+  const pictures = ['Before', 'After'].map(label => ({
+    label, file: { id: label, kind: 'video', name: label } as import('@plannotator/core/inbox-types').InboxAttachmentState,
+  }));
+  let sent = '';
+  function Example() {
+    const [draft, set] = useState<import('./ReviewItem').ReviewDraft>({ words: '', marks: [] });
+    return <ReviewItem item={{ id: 'new', title: 'A wider card', status: 'Ready', words: 'Use the width', summary: '', pictures, start: 1, waiting: true, ships: true }}
+      draft={draft} change={patch => set(old => ({ ...old, ...patch }))} pending={false} thread={() => {}} send={() => { sent = draft.words; }} />;
+  }
+  await render(<Example />);
+  const send = host!.querySelector<HTMLButtonElement>('.ib-look-go')!;
+  const field = host!.querySelector('textarea')!;
+  expect(send.textContent).toBe('Ship it');
+  expect(host!.querySelector('video')!.src).toContain('/After/video?version=sent');
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Keep the margin');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  act(() => host!.querySelector<HTMLButtonElement>('.ib-goal-switch button')!.click());
+  expect(host!.querySelector('video')!.src).toContain('/Before/video?version=sent');
+  expect(send.textContent).toBe('Send back');
+  act(() => send.click());
+  expect(sent).toBe('Keep the margin');
+});

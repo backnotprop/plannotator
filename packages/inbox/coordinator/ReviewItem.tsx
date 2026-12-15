@@ -1,0 +1,110 @@
+import { useRef, useState } from 'react';
+import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
+import type { Annotation } from '@plannotator/ui/types';
+import { attachmentImageUrl, attachmentVideoUrl } from '../attachments';
+import { ImageAttachmentView } from '../components/ImageAttachmentView';
+import { FieldVoice } from '../components/FieldVoice';
+import { Icon } from '../icons';
+import { GoalMediaSwitch } from './GoalResult';
+import { LookText } from '../decisions/DecisionLook';
+
+export interface ReviewPicture {
+  label: string;
+  file: InboxAttachmentState;
+}
+
+export interface ReviewLook {
+  id: string;
+  title: string;
+  status: string;
+  words: string;
+  time?: string;
+  summary: string;
+  pictures: ReviewPicture[];
+  start: number;
+  waiting: boolean;
+  ships: boolean;
+}
+
+export interface ReviewDraft {
+  picture?: number;
+  words: string;
+  marks: { file: string; annotation: Annotation }[];
+}
+
+interface Props {
+  item: ReviewLook;
+  draft: ReviewDraft;
+  change: (patch: Partial<ReviewDraft>) => void;
+  thread: () => void;
+  later?: () => void;
+  send: () => void;
+  pending: boolean;
+  error?: string;
+}
+
+/** Only the selected state loads full size. A mark stays with its exact sent file. */
+export function ReviewItem({ item, draft, change, thread, later, send, pending, error }: Props) {
+  const [zoom, setZoom] = useState(false);
+  const [failure, setFailure] = useState('');
+  const [recording, setRecording] = useState(false);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const enlarge = useRef<HTMLButtonElement>(null);
+  const index = draft.picture ?? item.start;
+  const picture = item.pictures[index];
+  const file = picture?.file;
+  const marks = draft.marks.filter(m => m.file === file?.id).map(m => m.annotation);
+  const feedback = !!(draft.words.trim() || draft.marks.length);
+  const choose = (picture: number) => {
+    setFailure('');
+    change({ picture });
+  };
+  const close = () => {
+    setZoom(false);
+    requestAnimationFrame(() => enlarge.current?.focus({ preventScroll: true }));
+  };
+  return <article className="ib-look" aria-label={item.title} data-zoom={zoom || undefined}>
+    <div className="ib-look-body">
+      <div className="ib-look-context">
+        {!zoom && <div className="ib-look-copy">
+          <h2 dir="auto">{item.title}</h2>
+          <div className="ib-look-status" data-waiting={item.waiting || undefined}>{item.status}</div>
+          {item.words && <p className="ib-look-words" dir="auto"><strong>You{item.time && ', ' + item.time}</strong> {item.words}</p>}
+          {item.summary && item.summary !== item.title && <p dir="auto">{item.summary}</p>}
+          <button type="button" className="ib-co-btn" onClick={thread}>Open thread <Icon name="external" size={14} /></button>
+        </div>}
+        {item.pictures.length > 1 && <GoalMediaSwitch labels={item.pictures.map(p => p.label)} active={index} choose={choose} />}
+        {zoom && <button type="button" className="ib-iconbtn" aria-label="Close picture" autoFocus onClick={close}><Icon name="x" size={18} /></button>}
+      </div>
+      <div className="ib-look-media" key={file?.id}>
+        {!file || failure ? <p role="status">{failure || 'Picture unavailable'}</p>
+          : file.kind === 'html' ? <LookText file={file} />
+          : file.kind === 'video' ? <video controls playsInline preload="metadata" src={attachmentVideoUrl(file, 'sent')} />
+          : zoom ? <ImageAttachmentView attachment={file} version="sent" annotations={marks} selectedId={null} readOnly={pending}
+            onSave={async annotation => {
+              change({ marks: [...draft.marks.filter(m => m.annotation.id !== annotation.id), { file: file.id, annotation }] });
+              return true;
+            }}
+            onRemove={id => change({ marks: draft.marks.filter(m => m.annotation.id !== id) })}
+            onSwipe={item.pictures.length > 1 ? dir => choose((index + dir + item.pictures.length) % item.pictures.length) : undefined}
+            onError={setFailure} />
+          : <button type="button" ref={enlarge} aria-label={'Enlarge ' + picture.label} onClick={() => setZoom(true)}>
+            <img src={attachmentImageUrl(file, 'sent')} alt={picture.label} onError={() => setFailure('Picture unavailable')} />
+          </button>}
+      </div>
+    </div>
+    {error && <p className="ib-look-error" role="alert">{error}</p>}
+    <div className="ib-look-foot">
+      {later && <button type="button" className="ib-co-btn" disabled={pending || recording} onClick={later}>Later</button>}
+      <div className="ib-look-field">
+        <textarea rows={1} ref={field} data-field-voice-room="" dir="auto" aria-label="Feedback" placeholder="Not like this…"
+          readOnly={pending} value={draft.words} onChange={e => change({ words: e.target.value })} />
+        <FieldVoice textareaRef={field} onBusyChange={setRecording} />
+      </div>
+      {!!draft.marks.length && <span>{draft.marks.length} {draft.marks.length === 1 ? 'mark' : 'marks'}</span>}
+      <button type="button" className="ib-look-go" disabled={pending || recording} onClick={send}>
+        {pending ? 'Sending…' : feedback ? 'Send back' : item.ships ? 'Ship it' : 'Looks good'}
+      </button>
+    </div>
+  </article>;
+}
