@@ -319,8 +319,34 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       }
       else if (type === 'change') {
         var t = targetOf(e);
-        if (t && nodeTypeOf(t) === 1 && tagOf(t) === 'SELECT') startPress();
+        if (t && nodeTypeOf(t) === 1 && (tagOf(t) === 'SELECT' || fromPicker(t))) startPress();
       }
+    };
+    // A colour or date chosen in the browser's own picker: a trusted change of such an input with no press around it.
+    // A page's script makes a trusted change only through a checkbox's or radio's click(), so it would have to turn
+    // that input into one of these inside the same dispatch: that type change (or the input taken out and put back)
+    // is still in this watcher's records then, as no microtask runs inside a script's click(), and refuses it.
+    var PICKERS = objectOf(null);
+    PICKERS.color = true; PICKERS.date = true; PICKERS['datetime-local'] = true; PICKERS.time = true; PICKERS.month = true; PICKERS.week = true;
+    var contains = callOf(Node.prototype.contains);
+    var shapes = null;
+    try {
+      shapes = new MutationObserver(function() {});
+      shapes.observe(doc, { childList: true, subtree: true, attributes: true, attributeFilter: ['type'] });
+    } catch (ex) { shapes = null; }
+    var takeRecords = shapes ? callOf(MutationObserver.prototype.takeRecords) : null;
+    var fromPicker = function(t) {
+      if (!shapes || tagOf(t) !== 'INPUT' || PICKERS[lower(attr(t, 'type') || '')] !== true) return false;
+      var list = takeRecords(shapes);
+      for (var i = 0; i < list.length; i++) {
+        var m = list[i];
+        if (m.target === t) return false;
+        var moved = [m.addedNodes, m.removedNodes];
+        for (var k = 0; k < 2; k++) {
+          for (var j = 0; j < moved[k].length; j++) { var n = moved[k][j]; if (n === t || (nodeTypeOf(n) === 1 && contains(n, t))) return false; }
+        }
+      }
+      return true;
     };
     // A trusted change is not proof on its own (a page's click() on a checkbox makes one, and can switch the input's
     // type first), so a change counts only inside a press: a key's, a click's, or the person's own pointer release in

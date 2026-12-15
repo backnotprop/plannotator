@@ -1,5 +1,5 @@
 /**
- * The frame guard's files (core frame-guard.ts, files on) and its Tab focus clock, the shipped string run in a
+ * The frame guard's files (core frame-guard.ts, files on), its Tab focus clock and picker changes, the shipped string run in a
  * happy-dom window whose `parent` is a fake host (as actionGuard.test.ts). The browser spec
  * (tests/e2e/inbox-artifact-files.spec.ts) loads real pictures.
  *
@@ -7,7 +7,9 @@
  * name the host did not list is asked for at all; a listed picture is not drawn from the bytes the host hands over;
  * a name not listed is not given back to the page as it wrote it (so it never breaks as it should); the page's own
  * load and error handlers hear the guard's stand-in; a key the person pressed as their Tab brought focus in is lost
- * because the page kept the frame busy past the Tab window before the focus event was handled.
+ * because the page kept the frame busy past the Tab window before the focus event was handled; a colour or date the
+ * person chose in the browser's picker does not count as theirs, or a script's checkbox click() that the page turned
+ * into such an input inside the dispatch does.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -108,5 +110,29 @@ describe.if(hasDom)('the frame guard with files on', () => {
     // Held until the host's word, then sent.
     expect(results).toEqual([false]);
     expect(sent.filter((m) => m.type === 'plannotator-bridge-action').map((m) => m.action)).toEqual(['key']);
+  });
+
+  test("a colour chosen in the browser's picker counts as the person's; a script's checkbox click turned colour does not", async () => {
+    document.body.innerHTML = '<input id="c" type="color"><input id="k" type="checkbox">';
+    const results: boolean[] = [];
+    const sendOn = (id: string) => document.getElementById(id)!.addEventListener('change', () => results.push((window as unknown as { plannotator: { send: (a: string, v?: unknown) => boolean } }).plannotator.send('colour', id)));
+    sendOn('c');
+    sendOn('k');
+    const trusted = (el: EventTarget, type: string) => {
+      const event = new Event(type, { bubbles: true });
+      Object.defineProperty(event, 'isTrusted', { value: true });
+      el.dispatchEvent(event);
+    };
+    // The person pressed in the frame (opening the picker), then chose a colour.
+    trusted(document.getElementById('c')!, 'pointerdown');
+    await settle();
+    trusted(document.getElementById('c')!, 'change');
+    await settle();
+    // A script's checkbox click() makes a trusted change; the page turned the box into a colour input inside it.
+    const box = document.getElementById('k')!;
+    box.setAttribute('type', 'color');
+    trusted(box, 'change');
+    await settle();
+    expect(results).toEqual([true, false]);
   });
 });
