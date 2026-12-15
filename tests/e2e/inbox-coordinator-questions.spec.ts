@@ -9,6 +9,8 @@
  *     agent that asked; every count clears everywhere with no reload. Answered on Laptop, then from Studio.
  *  3. Answered in the agent's own thread, or by the coordinator: the same clears.
  *  4. An agent's permission prompt: counted and a card in the chat at once, answered there.
+ *  5. Skip closes a question everywhere and wakes no one; its Undo, from another device or right behind it, opens it again.
+ *  6. Laptop asleep: what Studio answers waits, says so, and lands once Laptop is back.
  *
  * The bug it guards (the person, 2026-12-14: "The state of questions is completely broken"): picks that lived only on
  * their cards, a Send that left them behind, and a count that read 3 of 10 after a reload.
@@ -21,7 +23,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { scratchProject } from '../../scripts/inbox-sim';
-import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
+import { inboxScratch, rememberInboxOf, removeInboxScratch, stopScratchInbox } from './inbox-scratch';
 import { installFakeClaude, type FakeClaude } from '../helpers/fake-claude';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
@@ -309,6 +311,89 @@ test("4. an agent's permission prompt is counted and a card in the chat at once,
   await expect.poll(() => laptop.fake.permissions().length, { timeout: 20_000 }).toBe(1);
   await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([2, 2, 2]);
   for (const page of pages) await expect(prompt(page)).toHaveCount(0, { timeout: 15_000 });
+  expect(errors).toEqual([]);
+  await w.close();
+});
+
+test('5. Skip and Undo, pressed on one device, show on every one; an Undo right behind its Skip over the link holds', async () => {
+  const r = await round(['The changelog']);
+  const [a] = r.asked as [Asked];
+  const w = await fresh();
+  const pages = [w.here, w.phone, w.far];
+  await Promise.all([open(w.here, laptop, r.chat), open(w.phone, laptop, r.chat), open(w.far, studio, r.chat)]);
+  await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([2, 2, 2]);
+  const skip = (page: Page) => card(page, a).getByRole('button', { name: 'Skip', exact: true });
+  const undo = (page: Page) => card(page, a).locator('[data-co-passed-up-undo]');
+
+  await skip(w.far).click();
+  await expect.poll(async () => (await questionOf(a)).state, { timeout: 10_000 }).toBe('sent');
+  await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([1, 1, 1]);
+  for (const page of pages) {
+    await expect(card(page, a)).toHaveAttribute('data-co-passed-up-state', 'folded', { timeout: 15_000 });
+    await expect(undo(page)).toBeVisible();
+  }
+  // It wakes no one: no reply in the agent's thread.
+  const { thread } = await read<{ thread: { messages: { author: { kind: string } }[] } }>(laptop, `/api/inbox/threads/${a.thread}`);
+  expect(thread.messages.filter((m) => m.author.kind === 'person')).toHaveLength(0);
+  await undo(w.phone).scrollIntoViewIfNeeded();
+  await shot(w.phone, '5-skipped-phone');
+  await shot(w.far, '5-skipped-studio');
+
+  await undo(w.phone).click();
+  await expect.poll(async () => (await questionOf(a)).state, { timeout: 10_000 }).toBe('open');
+  await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([2, 2, 2]);
+  for (const page of pages) await expect(card(page, a)).toHaveAttribute('data-co-passed-up-state', 'waiting', { timeout: 15_000 });
+
+  const before = (await questionOf(a)).revision;
+  await skip(w.far).click();
+  await undo(w.far).click();
+  // Both landed, in order: the Skip, then its Undo.
+  await expect.poll(async () => (await questionOf(a)).revision, { timeout: 15_000 }).toBeGreaterThanOrEqual(before + 2);
+  expect(await questionOf(a)).toMatchObject({ state: 'open', answer: null });
+  await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([2, 2, 2]);
+  expect(errors).toEqual([]);
+  await w.close();
+});
+
+test('6. Laptop asleep: a Send and a pick made on Studio wait and say so, land when it is back, and the pick then goes with the Send', async () => {
+  const r = await round(['The changelog', 'The signing fix']);
+  const [a, b] = r.asked as [Asked, Asked];
+  const w = await fresh();
+  await open(w.far, studio, r.chat);
+  await expect.poll(() => count(w.far, r.chat), { timeout: 20_000 }).toBe(3);
+  await expect(card(w.far, b)).toBeVisible({ timeout: 20_000 });
+  const line = (one: Asked) => card(w.far, one).locator('.ib-co-pu-to');
+
+  await stopScratchInbox(laptop.dataDir);
+  await expect.poll(async () => (await read<{ machines: { id: string; state: string }[] }>(studio, '/api/inbox/machines')).machines.find((m) => m.id === laptop.id)?.state, { timeout: 30_000 }).toBe('offline');
+  await choice(w.far, a, 'Yes, ship it').click();
+  await card(w.far, a).getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(line(a)).toContainText('when Laptop is back', { timeout: 15_000 });
+  await expect(card(w.far, a).getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
+  await choice(w.far, b, 'No, next week').click();
+  await expect(line(b)).toContainText('when Laptop is back', { timeout: 15_000 });
+  await expect(picked(w.far, a, 'Yes, ship it')).toBeChecked();
+  await expect(picked(w.far, b, 'No, next week')).toBeChecked();
+  await expect(pane(w.far, r.chat).locator('.ib-pfoot [role="alert"]')).toHaveCount(0);
+  await line(a).scrollIntoViewIfNeeded();
+  await shot(w.far, '6-laptop-asleep');
+
+  await start(laptop);
+  await expect.poll(async () => [(await questionOf(a)).state, (await questionOf(b)).state], { timeout: 45_000 }).toEqual(['sent', 'picked']);
+  await expect(card(w.far, a)).toHaveAttribute('data-co-passed-up-state', 'folded', { timeout: 20_000 });
+  await expect.poll(() => count(w.far, r.chat), { timeout: 20_000 }).toBe(1);
+  const send = pane(w.far, r.chat).locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).first();
+  await expect(send).toBeEnabled({ timeout: 10_000 });
+  await send.click();
+  await expect.poll(async () => (await questionOf(b)).state, { timeout: 15_000 }).toBe('sent');
+  for (const [one, words] of [[a, 'Yes, ship it'], [b, 'No, next week']] as const) {
+    expect((await questionOf(one)).answer?.selected).toEqual([words]);
+    const { thread } = await read<{ thread: { messages: { author: { kind: string } }[] } }>(laptop, `/api/inbox/threads/${one.thread}`);
+    expect(thread.messages.filter((m) => m.author.kind === 'person')).toHaveLength(1);
+  }
+  await Promise.all([open(w.here, laptop, r.chat), open(w.phone, laptop, r.chat)]);
+  await expect.poll(() => counts([w.here, w.phone, w.far], r.chat), { timeout: 20_000 }).toEqual([1, 1, 1]);
+  await shot(w.far, '6-laptop-back');
   expect(errors).toEqual([]);
   await w.close();
 });
