@@ -242,6 +242,24 @@ export function refreshHeldRows(shown: readonly InboxListSection[], latest: read
   return changed ? sections : (shown as InboxListSection[]);
 }
 
+/** A draft never adds or removes a thread. Refresh its held copy in place without
+ * regrouping the list or releasing another thread's activity behind Show. */
+export function refreshHeldDraft(shown: InboxListSection[] | null, latest: { sections: InboxListSection[]; snoozed?: InboxListRow[] }, draft: InboxListRow, open: OpenThread | null): InboxListSection[] | null {
+  if (!shown || !hasRows(shown)) return listGroups(latest);
+  const matches = (r: InboxListRow) => r.thread_id === draft.thread_id;
+  for (const section of shown) {
+    const index = section.threads.findIndex(matches);
+    if (index < 0) continue;
+    const row = section.threads[index]!;
+    const next = latest.sections.find((s) => s.id === draft.section)?.threads.find(matches) ?? latest.snoozed?.find(matches);
+    if (!next || next === row || (!isOpenRow(next, open) && hasNewAgentActivity(row, next))) return shown;
+    const threads = section.threads.slice();
+    threads[index] = next;
+    return shown.map((s) => s === section ? { ...s, threads } : s);
+  }
+  return shown;
+}
+
 /**
  * The rows on screen whose thread the read no longer lists: archived or deleted in another window, on the phone, or
  * by its agent. They leave every window's list at once, as a pin or a snooze from elsewhere moves its row (the

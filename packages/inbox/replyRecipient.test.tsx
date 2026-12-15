@@ -562,6 +562,7 @@ test.skipIf(!hasDom)('an agent from another folder: its head reads "in plannotat
 });
 
 test.skipIf(!hasDom)('Send to an agent that ended opens the list once; pressed again, the reply goes to it and waits', async () => {
+  askerGone = new Set(['ses_gone']);
   const el = await render(threadOf(agentMessage(M1, CLAUDE, 41), agentMessage(M2, GONE, 45)));
   await write(el, 'Are you there?');
   expect(pill(el)?.hasAttribute('data-ended')).toBe(true);
@@ -574,6 +575,7 @@ test.skipIf(!hasDom)('Send to an agent that ended opens the list once; pressed a
 });
 
 test.skipIf(!hasDom)('the only live agent is on an older Plannotator (it can\'t be tagged, but it takes a reply): Send to the ended agent still opens the list first', async () => {
+  askerGone = new Set(['ses_gone']);
   taggable = taggable.map((t) => (t.session === 'ses_claude' ? { ...t, taggable: false } : t));
   const el = await render(threadOf(agentMessage(M1, CLAUDE, 41), agentMessage(M2, GONE, 45)));
   await write(el, 'Are you there?');
@@ -1005,4 +1007,32 @@ test('chipDropsTo: the word goes for a short name that then fits whole, or for a
   // Dropped, then the field grows: back only with 2 px to spare.
   expect(chipDropsTo({ fixed: 49, to: 17.4, name: 41.6, max: 109 }, true)).toBe(true);
   expect(chipDropsTo({ fixed: 49, to: 17.4, name: 41.6, max: 110 }, true)).toBe(false);
+});
+
+test.skipIf(!hasDom)("a coordinator's chat: the box names the coordinator, the agent picked instead, and the coordinator again once picked back", async () => {
+  const { setCoordinatorsForTest, resetCoordinatorsForTest } = await import('./coordinator/coordinatorStore');
+  setCoordinatorsForTest(true, [{ id: 'coo_01KBZ0000000000000000000AB', thread_id: M1, name: 'Ops desk', managed: [], created_at: '2026-11-01T10:00:00.000Z', chat_agent: { session: 'ses_claude', host: 'claude-code' } }]);
+  try {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    act(() => {
+      root = createRoot(host!);
+      root.render(<div className="pn-inbox"><ThreadPane coordinatorChat thread={threadOf(agentMessage(M1, CLAUDE, 41), agentMessage(M2, PI, 45), agentMessage(M3, CLAUDE, 47))} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} /></div>);
+    });
+    await settle();
+    await settle();
+    const text = await write(host, '');
+    const said = () => [text.placeholder, text.getAttribute('aria-label')];
+    expect(said()).toEqual(['Message Ops desk', 'Reply to Ops desk']);
+    await openList(host);
+    await only(host, 'ses_pi');
+    expect(said()).toEqual(['Message Pi', 'Reply to Pi']);
+    await openList(host);
+    await only(host, 'ses_claude');
+    expect(said()).toEqual(['Message Ops desk', 'Reply to Ops desk']);
+  } finally {
+    act(() => root?.unmount());
+    root = null;
+    resetCoordinatorsForTest();
+  }
 });

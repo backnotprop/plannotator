@@ -37,7 +37,11 @@
  * full lanes. It always has the tree-wide lane (lightFixed, counted as one
  * lane); `all`, or a subset over LIGHT_MAX_LANES lanes, becomes `smoke`: that
  * lane, every test file the PR changes or adds, and its nearest other tests
- * (ownTests) in at most LIGHT_OWN_LANES more (lightPlan). When the picker
+ * (ownTests): all that import a changed file (LIGHT_DIRECT_LANES), the rest
+ * in at most LIGHT_OWN_LANES more (lightPlan). A change to the Inbox window's
+ * code (WINDOW_PATHS, or a packages/ui file the window imports) also runs the
+ * window tests (windowTests: the DOM tests that mount the App, the thread pane
+ * or a real Inbox) in DOM lanes of their own size. When the picker
  * cannot tell what changed, a light run runs every lane. CI_AFFECTED=off and a
  * PR's `ci:full` label run every lane (lightRun). A heavy run (CI_TIER=heavy: heavy.yml's call, a manual run) is
  * `all` without planning.
@@ -90,12 +94,11 @@ export const CORE_GUARDS = [
  * The guards that scan every test file (apps/marketing's included) for a live
  * endpoint. A website-only plan leaves the tree-scanning tests out, so the
  * Website job and the site lane run these with the site's own tests: a site
- * test that reaches the live daily ping, feedback URL or a Spaces host fails there.
+ * test that reaches the live daily ping or feedback URL fails there.
  */
 export const SITE_GUARDS = [
   'tests/daily-ping-live-guard.test.ts',
   'tests/feedback-live-url.test.ts',
-  'tests/spaces-host-pin.test.ts',
 ];
 
 /** Top-level entries the picker knows. A change under any other one runs everything. */
@@ -321,6 +324,10 @@ export const GATES: Record<string, Gate[]> = {
     },
     { key: 'install_cmd', title: 'install.cmd (Windows integration)', paths: ['scripts/install.cmd'] },
     { key: 'install_ps1', title: 'install.ps1 (Windows integration)', paths: ['scripts/install.ps1', 'scripts/check-data-dir-windows.ps1'] },
+    {
+      key: 'install_scenarios', title: 'Installer scenarios (Windows)',
+      paths: ['scripts/install.ps1', 'scripts/install.cmd', 'scripts/windows-install-scenarios.ps1', 'apps/skills/**', 'apps/opencode-plugin/commands/**'],
+    },
   ],
 };
 
@@ -351,7 +358,7 @@ export const JOB_MAP: Record<string, Record<string, string>> = {
   'windows.yml': {
     gate: 'always', 'uninstall-windows': 'gate:uninstall', 'qwen-installers-windows': 'gate:qwen', 'diagram-engine-windows': 'gate:diagram_engine',
     'claude-code-mod-windows': 'gate:claude_code_mod', 'pi-extension-ai-runtime-windows': 'gate:pi_runtime',
-    'install-cmd-windows': 'gate:install_cmd', 'install-ps1-windows': 'gate:install_ps1',
+    'install-cmd-windows': 'gate:install_cmd', 'install-ps1-windows': 'gate:install_ps1', 'install-scenarios-windows': 'gate:install_scenarios',
   },
   'release.yml': {
     'release-eligibility': 'tag', 'heavy-gate': 'tag', test: 'paths', build: 'paths', 'smoke-binaries': 'paths', 'pi-extension-ai-runtime-windows': 'paths',
@@ -364,9 +371,10 @@ export const JOB_MAP: Record<string, Record<string, string>> = {
   'relay.yml': { relay: 'no-pr' },
   'mobile-contract.yml': { contract: 'paths' },
   'e2e-slice.yml': { plan: 'no-pr', slice: 'no-pr' },
-  'inbox-e2e.yml': { build: 'no-pr', plan: 'no-pr', 'inbox-window-e2e': 'no-pr', blame: 'no-pr' },
+  'inbox-e2e.yml': { build: 'no-pr', plan: 'no-pr', 'inbox-window-e2e': 'no-pr' },
+  'e2e-blame.yml': { blame: 'no-pr' },
   'heavy.yml': {
-    head: 'no-pr', test: 'no-pr', 'inbox-e2e': 'no-pr', 'browser-smoke': 'no-pr', windows: 'no-pr', 'inbox-pi': 'no-pr',
+    head: 'no-pr', pick: 'no-pr', test: 'no-pr', 'inbox-e2e': 'no-pr', 'browser-smoke': 'no-pr', windows: 'no-pr', 'inbox-pi': 'no-pr',
     'inbox-claude-code': 'no-pr', relay: 'no-pr', 'inbox-login-session': 'no-pr', dast: 'no-pr', 'heavy-ci': 'no-pr',
   },
   'dast.yml': { 'passive-baseline': 'no-pr' },
@@ -1252,12 +1260,21 @@ export const LIGHT_MAX_LANES = 4;
  * A light run whose whole plan does not fit (mode `all`, or more lanes than
  * LIGHT_MAX_LANES) still runs the PR's own tests (ownTests) in at most this
  * many lanes on top of the tree-wide lane; the rest wait for the heavy run.
- * The tests that import a changed file (DIRECT_OWN) may open up to
- * LIGHT_DIRECT_LANES instead.
+ * The tests that import a changed file (DIRECT_OWN) never wait: see
+ * LIGHT_DIRECT_LANES.
  */
 export const LIGHT_OWN_LANES = 2;
-/** The lanes (unit and DOM together, beyond the tree-wide lane) the tests that import a changed file (DIRECT_OWN) may open on a light run. */
-export const LIGHT_DIRECT_LANES = 4;
+/**
+ * The tests that import a changed file (DIRECT_OWN) always run on a light run.
+ * They open a lane per UNIT_FILES_PER_LANE (DOM_FILES_PER_LANE) of them, so a
+ * lane stays near its time however many there are: up to this many unit
+ * lanes beyond the tree-wide lane (the runners are shared, about 40) and
+ * DOM_SHARDS DOM lanes. Past that they share those lanes instead of waiting;
+ * both caps are at least the full sweep's lane count, so a shared lane never
+ * holds more than a full lane of the heavy run. packages/server/inbox.ts alone
+ * (320 importers on 2026-12-14) needs 4.
+ */
+export const LIGHT_DIRECT_LANES = 8;
 /** test.yml jobs that run on the heavy run only, whatever their gate says. */
 export const HEAVY_ONLY_GATES = ['opencode', 'claude_code_mod'];
 
@@ -1362,69 +1379,67 @@ const uniq = (xs: string[]) => [...new Set(xs)];
  * planned. Otherwise the tree-wide lane (`fixed`, counted as one lane), and:
  *  - `subset`: the change's affected tests and its own tests, when all of it
  *    fits in LIGHT_MAX_LANES lanes (unit, heavy-* and DOM together);
- *  - else, mode `smoke`: the PR's own tests (`own`): those that import a
- *    changed file in up to LIGHT_DIRECT_LANES lanes (rotateDirect, turned by `seed`), the
- *    rest in what is left of LIGHT_OWN_LANES more lanes, DOM-list ones in a
- *    DOM lane; what does not fit is listed in `own.left`, for the heavy run.
+ *  - else, mode `smoke`: the PR's own tests (`own`): all of those that import
+ *    a changed file (LIGHT_DIRECT_LANES), the rest in what is left of
+ *    LIGHT_OWN_LANES more lanes, DOM-list ones in a DOM lane; what does not
+ *    fit is listed in `own.left`, for the heavy run.
  */
 /** test.yml's heavy-only jobs switched off, as on every light run. */
 export const heavyOnlyOff = (gates: Decision[]): Decision[] => gates.map((d) => (HEAVY_ONLY_GATES.includes(d.key) ? { ...d, run: false, why: 'the heavy run only' } : d));
 
 /**
  * The own tests that import a changed file: its `<name>.test.ts`, and its
- * direct importers in its folder and elsewhere. A light run gives them up to
- * LIGHT_DIRECT_LANES lanes, not LIGHT_OWN_LANES: on 2026-12-10 #4876 changed
+ * direct importers in its folder and elsewhere. A light run always runs all
+ * of them (LIGHT_DIRECT_LANES): on 2026-12-10 #4876 changed
  * packages/server/inbox.ts, which about 250 test files import, and the
  * two-lane cut, alphabetical, left packages/server/inbox-decisions.test.ts
- * (the one that broke) and every later name waiting for the heavy run, on
- * every change to that file.
+ * (the one that broke) and every later name waiting for the heavy run; on
+ * 2026-12-14 a fixed four-lane cut held exactly the 320 that imported it, so
+ * a PR adding a 321st importer turned Checks red.
  */
 export const DIRECT_OWN = new Set<Own['why']>(['same name', 'same folder', 'importer']);
 
-/** A stable 32-bit hash (FNV-1a) of a string. */
-const fnv = (s: string) => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0; return h; };
-
 /**
- * The direct importers in the order a light run fills its lanes, nearest
- * first: the `<name>.test.ts` files, then the importers in the changed file's
- * folder, then those in other folders; each of the last two groups turned by
- * an offset from `seed` (lightSeed). When they are more than
- * LIGHT_DIRECT_LANES hold, a different window waits for each seed. Nearest
- * first wins: when the same-folder group alone fills the lanes, the
- * other-folder group waits for the heavy run. No seed (a local --print): as ownTests lists them.
+ * The Inbox window and the code it talks to. A light run of a change to a
+ * source file here (not a test) also runs the window tests (windowTests): they
+ * mount the whole App, start an Inbox or render the thread pane, so they reach
+ * Thread.tsx, api.ts and data/actions/* only through App, or by a faked URL,
+ * never as direct importers. #5117 (Skip), #5242 (the first read's address)
+ * and #5174 passed their PR checks and broke these tests on main. The
+ * packages/ui files the window's code imports (WINDOW_ENTRY's import closure)
+ * count too; in 150 merges to 2026-12-15 they added 3 PRs to the 108 the
+ * paths below already caught.
  */
-export function rotateDirect(direct: Own[], seed?: string): Own[] {
-  const turn = (xs: Own[], tier: string) => {
-    if (!seed || xs.length < 2) return xs;
-    const k = fnv(`${seed}:${tier}`) % xs.length;
-    return [...xs.slice(k), ...xs.slice(0, k)];
-  };
-  return [
-    ...direct.filter((o) => o.why === 'same name'),
-    ...turn(direct.filter((o) => o.why === 'same folder'), 'same folder'),
-    ...turn(direct.filter((o) => o.why === 'importer'), 'importer'),
-  ];
+export const WINDOW_PATHS = ['packages/inbox/**', 'packages/server/inbox*.ts', 'packages/shared/inbox/**', 'packages/core/inbox-*.ts', 'packages/core/question-block.ts'];
+export const WINDOW_ENTRY = 'packages/inbox/App.tsx';
+/** A DOM-list test that imports one of these is a window test: the App, the thread pane, or the helper that starts an Inbox. */
+export const WINDOW_TEST_ROOTS = [WINDOW_ENTRY, 'packages/inbox/components/Thread.tsx', 'tests/helpers/inbox-dom-server.ts'];
+/**
+ * DOM files per lane on a light run with the window tests. Measured on three
+ * heavy runs to 2026-12-15: 200 window tests, 27 min on one runner (8 s a
+ * file); Bun's --shard deals files out by name, not time, so at 40 a lane
+ * (6 lanes) the slowest holds about 7.5 min of tests, plus 2 of setup. The
+ * lanes may pass DOM_SHARDS, up to LIGHT_DIRECT_LANES: a lane runs its share
+ * of the planned files (ci-test-lane.ts affectedRuns).
+ */
+export const WINDOW_FILES_PER_LANE = 40;
+
+export type WindowTests = { trigger: string; tests: string[] };
+
+/** The window tests a change needs on a light run, with the changed file that asks for them; null when it touches none of the window's code. */
+export function windowTests(g: Graph, changes: Change[], tests: string[]): WindowTests | null {
+  let ui: Set<string> | null = null;
+  const trigger = changes.map((c) => c.path).find((f) => {
+    if (!CODE_RE.test(f) || TEST_RE.test(f) || f.includes('/testing/')) return false;
+    if (WINDOW_PATHS.some((p) => match(p, f))) return true;
+    return f.startsWith('packages/ui/') && (ui ??= closureOf(g, [WINDOW_ENTRY])).has(f);
+  });
+  if (!trigger) return null;
+  const list = new Set(domList());
+  return { trigger, tests: tests.filter((t) => list.has(t) && WINDOW_TEST_ROOTS.some((r) => g.graph[t]?.imports.includes(r))) };
 }
 
-/**
- * The seed of rotateDirect. On a pull request its number, the same on every
- * push and "Update branch", so a red light run stays red until the change is
- * fixed; on a push to main the pushed commit, so main's runs cover different
- * windows. None when neither is known.
- */
-export function lightSeed(env = process.env): string | undefined {
-  if (env.GITHUB_EVENT_NAME === 'pull_request' && env.GITHUB_EVENT_PATH) {
-    try {
-      const n = (JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8')) as { pull_request?: { number?: unknown } }).pull_request?.number;
-      if (typeof n === 'number') return `pr-${n}`;
-    } catch {
-      // Unreadable event: the commit, as on a push.
-    }
-  }
-  return env.GITHUB_SHA || undefined;
-}
-
-export function lightPlan(plan: Plan, fixed: string[], own: Own[] = [], seed?: string): Plan {
+export function lightPlan(plan: Plan, fixed: string[], own: Own[] = [], window: WindowTests | null = null): Plan {
   const p = { ...plan, gates: heavyOnlyOff(plan.gates) };
   if (p.mode === 'docs' || p.mode === 'site') return p;
   const browser = browserNote(p.changed);
@@ -1438,10 +1453,23 @@ export function lightPlan(plan: Plan, fixed: string[], own: Own[] = [], seed?: s
   const unitLanes = (extra: number) => (fixed.length ? 1 : 0) + extra;
   const shape = (unitFiles: string[], extraUnit: number, heavy: string[], domFiles: string[], domLanes: number): Pick<Plan, 'unit' | 'dom'> => {
     const heavyLanes = Object.keys(HEAVY_LANES).filter((lane) => heavy.some((f) => heavyLane(f) === lane));
-    const n = Math.min(UNIT_SHARDS, unitLanes(extraUnit));
+    // Callers bound the lanes (LIGHT_MAX_LANES, LIGHT_OWN_LANES, LIGHT_DIRECT_LANES); a light plan may pass UNIT_SHARDS.
+    const n = unitLanes(extraUnit);
     return {
       unit: { lanes: [...heavyLanes, ...lanesOf('unit', n)], files: uniq([...fixed, ...unitFiles, ...heavy]), shards: n },
       dom: domLanes ? { lanes: lanesOf('dom', domLanes), files: uniq([...domFiles, ...fixedDom]), shards: domLanes } : { lanes: [], files: [], shards: 0 },
+    };
+  };
+  // The window tests (windowTests) join the DOM lanes, a lane per WINDOW_FILES_PER_LANE, outside LIGHT_MAX_LANES.
+  const withWindow = (q: Plan): Plan => {
+    if (!window?.tests.length) return q;
+    const files = uniq([...q.dom.files, ...window.tests, ...fixedDom]);
+    const n = Math.min(LIGHT_DIRECT_LANES, Math.max(q.dom.shards, Math.ceil(files.length / WINDOW_FILES_PER_LANE)));
+    return {
+      ...q,
+      notes: [...q.notes, `${window.trigger} is Inbox window code: its ${window.tests.length} window tests run in ${n} DOM lanes`],
+      dom: { lanes: lanesOf('dom', n), files, shards: n },
+      ...(q.own ? { own: { ...q.own, left: q.own.left.filter((o) => !files.includes(o.path)) } } : {}),
     };
   };
 
@@ -1456,18 +1484,15 @@ export function lightPlan(plan: Plan, fixed: string[], own: Own[] = [], seed?: s
     const domLanes = Math.min(DOM_SHARDS, Math.ceil(dom.length / DOM_FILES_PER_LANE));
     const heavyLanes = new Set(heavy.map((f) => heavyLane(f))).size;
     const lanes = unitLanes(extraUnit) + heavyLanes + domLanes;
-    if (lanes <= LIGHT_MAX_LANES) return { ...p, ...shape(unit, extraUnit, heavy, dom, domLanes) };
+    if (lanes <= LIGHT_MAX_LANES) return withWindow({ ...p, ...shape(unit, extraUnit, heavy, dom, domLanes) });
     p.reasons = [`the affected tests need ${lanes} lanes, over the light limit of ${LIGHT_MAX_LANES}`, ...p.reasons];
   }
 
-  // The PR's own tests: those that import a changed file in at most
-  // LIGHT_DIRECT_LANES lanes (rotateDirect's order), the rest in what is left of
-  // LIGHT_OWN_LANES. A test file the PR changes or adds always runs, outside
-  // both budgets: a unit one in
-  // the unit lanes the run has (the tree-wide lane), a DOM one in a DOM lane,
-  // a heavy-lane one in its lane.
+  // The PR's own tests: every one that imports a changed file, the rest in
+  // what is left of LIGHT_OWN_LANES. A test file the PR changes or adds always
+  // runs, outside both budgets: a unit one in the unit lanes the run has (the
+  // tree-wide lane), a DOM one in a DOM lane, a heavy-lane one in its lane.
   let budget = LIGHT_OWN_LANES;
-  let directBudget = LIGHT_DIRECT_LANES;
   let unitRoom = 0;
   let domRoom = 0;
   const heavyUsed = new Set<string>();
@@ -1493,32 +1518,41 @@ export function lightPlan(plan: Plan, fixed: string[], own: Own[] = [], seed?: s
     }
     ran.push(o);
   }
-  // A test that imports a changed file (DIRECT_OWN) may open up to
-  // LIGHT_DIRECT_LANES lanes, not only LIGHT_OWN_LANES; the rest (`reaches`)
-  // share what is left of LIGHT_OWN_LANES. Over that, rotateDirect decides
-  // which direct importers wait, a different window on each commit.
-  const direct = rotateDirect(own.filter((o) => DIRECT_OWN.has(o.why)), seed);
+  // Every test that imports a changed file (DIRECT_OWN) runs: when its kind's
+  // last lane is full it opens another (unit lanes up to LIGHT_DIRECT_LANES,
+  // DOM lanes up to DOM_SHARDS, its heavy lane), and past that it shares its
+  // kind's lanes. Each lane it opens takes one of LIGHT_OWN_LANES too; the
+  // rest (`reaches`) fill the room left and open what is left of
+  // LIGHT_OWN_LANES, or wait for the heavy run.
+  const direct = own.filter((o) => DIRECT_OWN.has(o.why));
   const rest = own.filter((o) => o.why !== 'changed' && !DIRECT_OWN.has(o.why));
   for (const o of [...direct, ...rest]) {
     if (guards.has(o.path) || fixedSet.has(o.path)) continue; // Checks or the tree-wide lane runs it anyway
     const free = DIRECT_OWN.has(o.why);
-    const open = () => {
-      if (free) { if (!directBudget) return false; directBudget--; budget = Math.max(0, budget - 1); return true; }
-      if (!budget) return false;
-      budget--;
-      return true;
+    // A lane for `o` when its kind has `lanes` full ones of at most `most`: a new one, a share of them, or none (it waits).
+    const open = (lanes: number, most: number): 'new' | 'share' | null => {
+      if (lanes < most && (free || budget > 0)) { budget = Math.max(0, budget - 1); return 'new'; }
+      return free && lanes ? 'share' : null;
     };
     const lane = heavyLane(o.path);
     if (lane) {
-      if (!heavyUsed.has(lane)) { if (!open()) { left.push(o); continue; } heavyUsed.add(lane); }
+      if (!heavyUsed.has(lane)) { if (!open(0, 1)) { left.push(o); continue; } heavyUsed.add(lane); }
       run.heavy.push(o.path);
     } else if (list.has(o.path)) {
-      if (!domRoom) { if (domLanes >= DOM_SHARDS || !open()) { left.push(o); continue; } domLanes++; domRoom = DOM_FILES_PER_LANE; }
-      domRoom--;
+      if (domRoom) domRoom--;
+      else {
+        const got = open(domLanes, DOM_SHARDS);
+        if (!got) { left.push(o); continue; }
+        if (got === 'new') { domLanes++; domRoom = DOM_FILES_PER_LANE - 1; }
+      }
       run.dom.push(o.path);
     } else {
-      if (!unitRoom) { if (unitLanes(extraUnit) >= UNIT_SHARDS || !open()) { left.push(o); continue; } extraUnit++; unitRoom = UNIT_FILES_PER_LANE; }
-      unitRoom--;
+      if (unitRoom) unitRoom--;
+      else {
+        const got = open(unitLanes(extraUnit), unitLanes(LIGHT_DIRECT_LANES));
+        if (!got) { left.push(o); continue; }
+        if (got === 'new') { extraUnit++; unitRoom = UNIT_FILES_PER_LANE - 1; }
+      }
       run.unit.push(o.path);
     }
     ran.push(o);
@@ -1526,7 +1560,7 @@ export function lightPlan(plan: Plan, fixed: string[], own: Own[] = [], seed?: s
   // The test files that reach the change: all of them when the plan said `all` (a manifest, a workflow...).
   const affected = p.mode === 'all' ? p.tests.length : p.tests.filter((t) => t.why === 'changed' || t.why === 'reached').length;
   const why = p.mode === 'all' ? p.reasons[0] ?? 'the plan says all' : p.reasons[0]!;
-  return {
+  return withWindow({
     ...p,
     mode: 'smoke',
     reasons: [why, ...p.reasons.filter((r) => r !== why)],
@@ -1538,7 +1572,7 @@ export function lightPlan(plan: Plan, fixed: string[], own: Own[] = [], seed?: s
     ],
     own: { run: ran, left },
     ...shape(run.unit, extraUnit, run.heavy, run.dom, domLanes),
-  };
+  });
 }
 
 /** The line a light run gets when none of the tests that reach its change ran. */
@@ -1715,8 +1749,7 @@ async function ciPlan() {
     try {
       g ??= buildGraph();
       const tests = testFiles(g);
-      // The PR (or main's pushed commit) turns which direct importers wait when they do not all fit (rotateDirect).
-      p = lightPlan(p, lightFixed(lightSmoke(), scannerTests(g, tests)), ownTests(g, changes, tests, p.tests), lightSeed());
+      p = lightPlan(p, lightFixed(lightSmoke(), scannerTests(g, tests)), ownTests(g, changes, tests, p.tests), windowTests(g, changes, tests));
     } catch (e) {
       const all = allPlan(`the light plan failed: ${(e as Error).message.split('\n')[0]}`);
       p = { ...all, gates: heavyOnlyOff(all.gates), notes: ['the tree-wide lane or the PR\'s own tests could not be worked out, so every lane of Test runs (more testing, not less)'] };
@@ -1788,7 +1821,7 @@ function localPrint(args: string[]) {
   // --light: what a light CI run (a PR, a push to main) runs of that plan.
   if (args.includes('--light')) {
     const tests = testFiles(g);
-    p = lightPlan(p, lightFixed(lightSmoke(), scannerTests(g, tests)), ownTests(g, changes, tests, p.tests), head ? git(["rev-parse", head]).trim() : undefined);
+    p = lightPlan(p, lightFixed(lightSmoke(), scannerTests(g, tests)), ownTests(g, changes, tests, p.tests), windowTests(g, changes, tests));
   }
   // Browser smoke and Windows run only in the heavy run: a light run never starts them, whatever their gates would say.
   const heavyOnly = (ds: Decision[]) => (args.includes('--light') ? ds.map((d) => ({ ...d, run: false, why: 'the heavy run only (heavy.yml)' })) : ds);

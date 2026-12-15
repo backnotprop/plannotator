@@ -139,7 +139,7 @@ export function RowsIntroWindow({ scene, moving }: { scene: RowsIntroScene; movi
           <span className="ib-rl-box">
             <Icon name="search" size={16} />
             Search
-            <ShortcutHint scope={inboxSearchShortcuts} action="openSearch" className="ib-kbd ib-rl-kbd" />
+            <ShortcutHint scope={inboxSearchShortcuts} action="openSearch" className="ib-kbd ib-rl-kbd" listing />
           </span>
           <span className="ib-rl-new">
             <Icon name="compose" size={16} />

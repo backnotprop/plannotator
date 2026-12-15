@@ -25,6 +25,7 @@ export function HoldingChips({ holdings }: { holdings: Holding[] }) {
       {holdings.map((h) => (
         <span key={h.kind} className={`ib-fl-chip${h.kind === 'open' || h.kind === 'todo' ? ' ib-fl-open' : h.kind === 'picks' ? ' ib-fl-pick' : ''}`} data-holding={h.kind}>
           {h.kind === 'answered' || h.kind === 'delivered' ? <Icon name="check" size={14} /> : null}
+          {h.kind === 'waiting' ? <Icon name="clock" size={14} /> : null}
           {h.kind === 'files' ? <Icon name="clip" size={14} /> : null}
           {h.kind === 'annotations' ? <Icon name="doc" size={14} /> : null}
           {h.kind === 'guide' ? <Icon name="book" size={14} /> : null}

@@ -147,6 +147,14 @@ describe('event: capabilities', () => {
       expect(INBOX_EVENT_FRAMES as readonly string[]).toContain('coordinators');
       dispatchInboxFrame({ name: 'coordinators', data: '{}', id: null }, {} as InboxEventHandlers);
       expect(reads).toBe(1);
+      // A change of the person's rules is asked for too, and reads them alone.
+      const { rulesEvents } = await import('./coordinator/coordinatorEvents');
+      let rules = 0;
+      const stopRules = rulesEvents.subscribe(() => rules++);
+      expect(INBOX_EVENT_FRAMES as readonly string[]).toContain('rules');
+      dispatchInboxFrame({ name: 'rules', data: '{}', id: null }, {} as InboxEventHandlers);
+      stopRules();
+      expect([rules, reads]).toEqual([1, 1]);
     } finally {
       stop();
     }

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { inboxRunInRex, inboxRunInT3, type InboxRun } from '@plannotator/core/inbox-types';
+import { inboxRunInRex, inboxRunInT3, type InboxLaunchAgent, type InboxRun } from '@plannotator/core/inbox-types';
 import { INBOX_ORCA_IN_TERMINAL, INBOX_ORCA_STARTED, INBOX_ORCA_TOO_OLD, inboxOrcaFallbackWords, inboxOrcaInTerminalWords, inboxOrcaNotPassedWords, inboxOrcaStartingWords } from '@plannotator/core/inbox-launch-choice';
 import { INBOX_REX_SERVER_AWAY, INBOX_REX_SHARED, INBOX_RUN_REX_NOT_CONNECTED, INBOX_RUN_T3_NOT_CONNECTED, INBOX_T3_NOT_HERE, INBOX_TURN_FAILED_WORDS, inboxT3RefusedWords } from '@plannotator/core/inbox-run-line';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
@@ -8,10 +8,13 @@ import { whenTime } from '../format';
 import { Icon } from '../icons';
 import { hostLabel } from '../compose/model';
 import { REX_WAITING_WORDS } from '../agents/model';
-import { Tip } from './Tip';
 import { OwnRunLine } from './OwnRunLine';
+import { RunStop } from './RunStop';
 import { useMinuteClock } from './Undelivered';
 import { useHeldWrite } from './heldWrite';
+import { useRunSteps } from '../data/runSteps';
+import { RunStepsDone } from '../parts/RunSteps';
+import { WorkLine } from '../parts/WorkLine';
 
 /** "4 min" since `since`; nothing under a minute (never "1 min" a few seconds in). */
 function minutesSince(since: string | null, now: number): string | null {
@@ -51,6 +54,13 @@ const STOP_TIP = 'Stops the session. Commands it started in the background keep 
  * network) and keeps the message, with Try again (and Copy clone command, or Change the URL); a cancelled one says
  * nothing was kept; a repo that brings hooks, MCP servers or settings waits for Trust and start.
  */
+/** `machine`: the linked machine the launch runs on (its steps are read there), null for this Inbox's own. `reply`: the reply it is under. */
+export function RunLineAfter({ launchId, agent, coordinatorChat, machine = null, reply = null }: { launchId: string; agent: InboxLaunchAgent; coordinatorChat?: boolean; machine?: string | null; reply?: string | null }) {
+  // A turn that is over: its steps are read once, nothing more is asked of a linked machine.
+  const steps = useRunSteps(launchId, machine, false, reply);
+  return steps && steps.ended_at !== undefined ? <RunStepsDone steps={steps} name={coordinatorChat ? null : hostLabel(agent)} /> : null;
+}
+
 export function RunLine(props: Parameters<typeof AgentRunLine>[0]) {
   // Started by the person's own start command (config.json `inboxStarts`): its own short line (OwnRunLine.tsx).
   return props.run.own ? <OwnRunLine run={props.run} own={props.run.own} machine={props.machine ?? null} onChanged={props.onChanged} /> : <AgentRunLine {...props} />;
@@ -62,16 +72,23 @@ function AgentRunLine({
   canReaddress = false,
   machine = null,
   machineName = null,
+  ofMessage = true,
   onChanged,
   onChangeUrl,
+  coordinatorChat,
+  footWork = false,
 }: {
+  footWork?: boolean;
   run: InboxRun;
   canOpen: boolean;
   canReaddress?: boolean;
   machine?: string | null;
   machineName?: string | null;
+  /** False: the start carries none of the person's words (a coordinator given to a new agent), so none are said to be kept. */
+  ofMessage?: boolean;
   onChanged: () => void;
   onChangeUrl?: (url: string) => void;
+  coordinatorChat?: boolean;
 }) {
   const [busy, setBusy] = useState<null | 'stop' | 'open' | 'retry' | 'trust'>(null);
   const [error, setError] = useState<string | null>(null);
@@ -87,11 +104,11 @@ function AgentRunLine({
   // The machine in a clone's words: its name, else this computer (a sentence's first word takes a capital).
   const where = machineName ?? 'this computer';
   const Where = machineName ?? 'This computer';
-  const ticking = run.state === 'working' || run.state === 'waiting_answer' || run.state === 'waiting_terminal';
+  const inFoot = footWork && run.state === 'working';
+  const ticking = run.state === 'waiting_answer' || run.state === 'waiting_terminal';
   const now = useMinuteClock(ticking);
   const name = hostLabel(run.agent);
   const minutes = ticking ? minutesSince(run.since, now) : null;
-
   const act = async (what: 'stop' | 'open' | 'retry' | 'trust') => {
     setBusy(what);
     setError(null);
@@ -136,11 +153,7 @@ function AgentRunLine({
   const inOrca = !!run.orca && !run.orca.unavailable && !run.orca.refused;
   const orcaAway = run.state === 'starting' || run.state === 'working' ? inboxOrcaFallbackWords(run.orca) : null;
   const stop = inT3 || inOrca ? null : (
-    <Tip content={STOP_TIP}>
-      <button type="button" className="ib-run-btn" disabled={locked} onClick={() => void act('stop')} data-run-stop="">
-        Stop
-      </button>
-    </Tip>
+    <RunStop tip={STOP_TIP} disabled={locked} onStop={() => void act('stop')} />
   );
   const openTerminal = (
     <button type="button" className="ib-btn ib-sm" disabled={locked} onClick={() => void act('open')} data-run-open="">
@@ -165,7 +178,7 @@ function AgentRunLine({
       {words}
     </button>
   );
-  const kept = 'Your message is kept.';
+  const kept = ofMessage ? 'Your message is kept.' : '';
   let bar: number | null = null;
   // Started in Rex (Settings → Agents' "Start new agents in"): its tab is the way in; Stop (when given) closes that tab.
   const inRex = inboxRunInRex(run);
@@ -192,7 +205,7 @@ function AgentRunLine({
         )
       ) : (
         <>
-          Starting {name} in <bdi>{run.project}</bdi>…
+          Starting {coordinatorChat ? 'in' : `${name} in`} <bdi>{run.project}</bdi>…
           {/* E11: the name was taken between the pick and the clone. */}
           {clone?.renamed_from && clone.folder_shown ? (
             <span className="ib-run-sub" data-run-clone-renamed="">
@@ -298,10 +311,9 @@ function AgentRunLine({
       );
       break;
     case 'working':
-      text = (
-        <>
-          {name} is working{minutes ? ` · ${minutes}` : ''}
-        </>
+      // When Reply is unavailable the same action stays on the run line.
+      text = inFoot ? null : (
+        <WorkLine run={run} machine={machine} fallback={`${name} is working`} phone={false} lists={[]} onWaiting={() => null} />
       );
       actions = stopHere;
       break;
@@ -419,7 +431,7 @@ function AgentRunLine({
             <b>{inboxOrcaNotPassedWords(name)}</b>
           ) : (
             <b>{name} didn't start.</b>
-          )} {run.cause ?? ''} Your message is kept.
+          )} {run.cause ?? ''} {kept}
           {/* Create a folder (E8): the folder the Send made is not taken away when the agent doesn't start. */}
           {run.made_folder ? (
             <span className="ib-run-sub" data-run-made-folder="">
@@ -472,9 +484,9 @@ function AgentRunLine({
   }
 
   return (
-    <div className="ib-run" data-run={run.state} data-run-again={run.again ? '' : undefined} tabIndex={-1}>
+    <div className="ib-run" data-work-in-foot={inFoot ? '' : undefined} data-run={run.state} data-run-again={run.again ? '' : undefined} tabIndex={-1}>
       <span className="ib-run-main">
-        {icon === 'spin' ? <span className="ib-run-spin" aria-hidden="true" /> : icon === 'warn' ? <Icon name="warn" size={14} /> : <span className="ib-run-stopmark" aria-hidden="true" />}
+        {icon === 'spin' ? (run.state !== 'working' && !coordinatorChat && <span className="ib-run-spin" aria-hidden="true" />) : icon === 'warn' ? <Icon name="warn" size={14} /> : <span className="ib-run-stopmark" aria-hidden="true" />}
         <span className="ib-run-text" role={run.state === 'failed' || run.state === 'waiting_terminal' || run.state === 'clone_failed' ? 'status' : undefined}>
           {text}
           {run.rex?.unavailable && (run.state === 'starting' || run.state === 'working') && (

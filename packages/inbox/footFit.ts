@@ -104,6 +104,32 @@ export function drawStepsFit(buttons: HTMLElement, narrow: boolean): void {
   buttons.toggleAttribute('data-steps-fit', narrow);
 }
 
+/**
+ * Marks the buttons `data-foot-close` while the step line's name is cut at the groups' full space: the space between
+ * groups then narrows (inbox.css), so the name and the open questions' words are not cut sooner than with hairlines.
+ * Run before the row's fit. Not without layout. Measured with the row at its widest (no fit drawn: the long open
+ * questions form, the step line whole), then the fit drawn before is put back: so the mark follows the width and the
+ * words alone, not the fit the row had last.
+ */
+export function markFootClose(buttons: HTMLElement): void {
+  buttons.removeAttribute('data-foot-close');
+  const name = buttons.querySelector<HTMLElement>(':scope > .ib-st-edge .ib-st-name');
+  if (!name || name.getBoundingClientRect().width <= 0) return;
+  const row = buttons.closest<HTMLElement>('[data-foot-row]');
+  const rowFit = row?.getAttribute('data-fit') ?? null;
+  const stepsFit = buttons.hasAttribute('data-steps-fit');
+  const oq = buttons.querySelector<HTMLElement>(':scope > [data-open-questions]');
+  const oqFit: FootFit | null = oq ? { form: (oq.getAttribute('data-label-form') ?? 'full') as OpenQuestionsLabelForm, tight: oq.hasAttribute('data-fit-tight') } : null;
+  row?.removeAttribute('data-fit');
+  drawStepsFit(buttons, false);
+  if (oq) drawOpenQuestionsForm(oq, { form: 'full', tight: false });
+  const cut = name.scrollWidth > name.clientWidth + 0.5;
+  if (rowFit !== null) row!.setAttribute('data-fit', rowFit);
+  drawStepsFit(buttons, stepsFit);
+  if (oq && oqFit) drawOpenQuestionsForm(oq, oqFit);
+  buttons.toggleAttribute('data-foot-close', cut);
+}
+
 /** All on one line: every box starts within a pixel of the first. */
 export function onOneLine(tops: readonly number[]): boolean {
   return tops.every((top) => Math.abs(top - tops[0]!) <= 1);
@@ -177,7 +203,7 @@ export function fitFootRow<T>(buttons: HTMLElement, candidates: readonly T[], ap
 //   0. keys   the buttons' keycaps (R): drawn for the eye only, so they go before any words
 //             (approval "inbox-keyboard-shortcuts"; the key stays in aria-keyshortcuts and the map)
 //   1. edit   "Edit draft" → "Edit"
-//   2. steps  the checklist button "◑ 10/12 ⌄" → "◑ 10/12": it is read only, so it gives way
+//   2. steps  the checklist's edge line drops "Step 3 of 6" and its chevron: it is read only, so it gives way
 //             before the open questions' words ("it should say both")
 //   3. oq     "2 open questions ⌄" → the icon, "2" and the chevron
 //   4. draft  the pick words after the Draft pill go; the comment count stays,
@@ -219,6 +245,20 @@ function rowMids(row: Element): number[] {
     .map((r) => r.top + r.height / 2);
 }
 
+/**
+ * Marks each group after the answers (an ended session's pair, the step line, the draft status) that the row wrapped
+ * onto a line of its own with `data-foot-wrapped`: there it starts at the line's start, not a group's space in (inbox.css). Not without layout.
+ */
+export function markFootWraps(row: HTMLElement): void {
+  if (row.getBoundingClientRect().width <= 0) return;
+  for (const group of row.querySelectorAll<HTMLElement>('[data-foot-buttons] > :is(.ib-footended, .ib-st-edge), [data-foot-row] > [data-foot-status]')) {
+    const shown = laidOutChildren(group.parentElement!).map((el) => ({ el, r: el.getBoundingClientRect() })).filter(({ r }) => r.width > 0);
+    const at = shown.findIndex(({ el }) => el === group);
+    const before = shown[at - 1]?.r;
+    group.toggleAttribute('data-foot-wrapped', at >= 0 && (!before || before.bottom <= shown[at]!.r.top || before.top >= shown[at]!.r.bottom));
+  }
+}
+
 /** Draws one form on the open questions button, from the counts it carries (`data-oq-n`, `data-oq-actions`, `data-oq-permission`, `data-oq-label`). */
 export function drawOpenQuestionsForm(button: HTMLElement, fit: FootFit): void {
   const words = button.querySelector<HTMLElement>('[data-oq-words]');
@@ -232,7 +272,8 @@ export function drawOpenQuestionsForm(button: HTMLElement, fit: FootFit): void {
   button.setAttribute('data-label-form', fit.form);
   button.toggleAttribute('data-fit-tight', fit.tight);
   const label = button.getAttribute('data-oq-label');
-  if ((fit.form === 'full' && !skipping && !answered) || !label) button.removeAttribute('aria-label');
+  const urgent = button.hasAttribute('data-oq-urgent');
+  if ((fit.form === 'full' && !skipping && !answered && !urgent) || !label) button.removeAttribute('aria-label');
   else button.setAttribute('aria-label', label);
 }
 

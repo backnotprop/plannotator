@@ -1,0 +1,399 @@
+/**
+ * The state of questions in a coordinator's chat, end to end (docs/agent-guides/inbox-coordinator.md, "Passed-up
+ * questions"), in a real browser against two compiled Inboxes linked both ways through the real CLI pairing. Laptop
+ * holds the coordinator and its agents' threads; Studio is the person's other computer; a phone-sized window is open on
+ * Laptop too. Agents speak through the Inbox's own routes. Nothing else is faked but the `claude` one thread launches.
+ *
+ *  1. Count: only what the coordinator brought up counts, the same on every device and after a reload.
+ *  2. Answer and clear: picks outlive a reload and show on the other devices; the chat's one Send delivers each to the
+ *     agent that asked; every count clears everywhere with no reload. Answered on Laptop, then from Studio.
+ *  3. Answered in the agent's own thread, or by the coordinator: the same clears.
+ *  4. An agent's permission prompt: counted and a card in the chat at once, answered there.
+ *  5. Skip closes a question everywhere and wakes no one; its Undo, from another device or right behind it, opens it again.
+ *  6. Laptop asleep: what Studio answers waits, says so, and lands once Laptop is back.
+ *
+ * The bug it guards (the person, 2026-12-14: "The state of questions is completely broken"): picks that lived only on
+ * their cards, a Send that left them behind, and a count that read 3 of 10 after a reload.
+ *
+ * Pictures: PLANNOTATOR_COORDINATOR_QUESTIONS_SHOTS or .local/test-results/coordinator-questions/. Made-up projects only.
+ * Build the binary first (see inbox.spec.ts).
+ */
+import { devices, expect, test, type Browser, type Page } from './inbox-test';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { scratchProject } from '../../scripts/inbox-sim';
+import { inboxScratch, rememberInboxOf, removeInboxScratch, stopScratchInbox } from './inbox-scratch';
+import { installFakeClaude, type FakeClaude } from '../helpers/fake-claude';
+import { NO_BROWSER } from '../helpers/no-browser';
+import { markTourDecided } from '../helpers/tour-decided';
+
+const repo = resolve(__dirname, '../..');
+const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
+const shots = resolve(process.env.PLANNOTATOR_COORDINATOR_QUESTIONS_SHOTS ?? join(repo, '.local/test-results/coordinator-questions'));
+const CLOSED = 'http://127.0.0.1:9';
+
+interface Machine {
+  name: string;
+  root: string;
+  dataDir: string;
+  env: Record<string, string>;
+  fake: FakeClaude;
+  id: string;
+  url: string;
+}
+interface Asked {
+  thread: string;
+  message: string;
+  key: string;
+  prompt: string;
+}
+
+let studio: Machine;
+let laptop: Machine;
+let folder = '';
+let fresh: () => Promise<{ here: Page; phone: Page; far: Page; close: () => Promise<void> }>;
+const errors: string[] = [];
+
+function machine(name: string): Machine {
+  const root = inboxScratch(`plannotator-coordinator-questions-${name.toLowerCase()}-`);
+  const bin = join(root, 'bin');
+  const dataDir = join(root, 'data');
+  // Where a sandboxed Inbox looks for its agents' own files.
+  const home = join(dataDir, 'agents-home');
+  for (const dir of [bin, join(home, '.claude')]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n');
+  chmodSync(join(bin, 'tailscale'), 0o755);
+  writeFileSync(join(home, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'plannotator@plannotator': true } }));
+  const fake = installFakeClaude({ bin, state: join(root, 'fake-claude') });
+  markTourDecided(dataDir);
+  const config = join(dataDir, 'config.json');
+  writeFileSync(config, JSON.stringify({ ...(existsSync(config) ? JSON.parse(readFileSync(config, 'utf8')) : {}), inboxLaunch: { enabled: true } }));
+  return {
+    name, root, dataDir, fake, id: '', url: '',
+    env: {
+      PATH: `${bin}:/usr/bin:/bin`, HOME: root, SHELL: fake.shell, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_TEST_SANDBOX: root, PLANNOTATOR_TEST_LAUNCH_PATH: `${bin}:/usr/bin:/bin`,
+      PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_EXPERIMENTAL: 'coordinator', PLANNOTATOR_MACHINE_NAME: name,
+      PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_INBOX_PHONES: '0', PLANNOTATOR_INBOX_NOTES: '0', PLANNOTATOR_UPDATE_CHECK: '0', NO_ANON_PING: '1',
+      PLANNOTATOR_RELAY_URL: CLOSED, PLANNOTATOR_UPDATE_API_URL: `${CLOSED}/releases/latest`, PLANNOTATOR_INSTALL_SCRIPT_URL: `${CLOSED}/install.sh`,
+      PLANNOTATOR_RELEASE_DOWNLOAD_URL: `${CLOSED}/download`, PLANNOTATOR_FEEDBACK_URL: `${CLOSED}/feedback`,
+    },
+  };
+}
+
+const cli = (m: Machine, ...args: string[]) => {
+  const run = spawnSync(binary, ['inbox', ...args], { env: m.env, cwd: m.root, encoding: 'utf8', timeout: 60_000 });
+  return { status: run.status ?? -1, out: run.stdout ?? '', err: run.stderr ?? '' };
+};
+const base = (m: Machine) => `http://127.0.0.1:${(JSON.parse(readFileSync(join(m.dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number }).port}`;
+const read = async <T,>(m: Machine, path: string): Promise<T> => (await (await fetch(`${base(m)}${path}`)).json()) as T;
+const post = async (url: string, body: unknown, headers: Record<string, string> = {}) => {
+  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...headers }, body: JSON.stringify(body) });
+  const text = await res.text();
+  expect(res.ok, `${url}: ${text}`).toBe(true);
+  return text;
+};
+
+async function start(m: Machine): Promise<void> {
+  const run = cli(m, '--background');
+  rememberInboxOf(m.dataDir);
+  expect(run.status, run.err).toBe(0);
+  m.url = run.out.trim();
+  await expect.poll(async () => (m.id = (await read<{ inbox_id: string }>(m, '/api/inbox/health').catch(() => ({ inbox_id: '' }))).inbox_id), { timeout: 15_000 }).not.toBe('');
+  await post(`${base(m)}/api/inbox/settings`, { notifications: { dismissed: true } });
+}
+
+/** An agent on Laptop writes (its `send_message`). */
+async function say(session: string, subject: string | null, body: string, reply_to?: string): Promise<{ thread_id: string; message_id: string; questions?: { key: string }[] }> {
+  const text = await post(`${base(laptop)}/mcp`, {
+    jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'send_message', arguments: { project_path: folder, agent_host: 'claude-code', agent_session: session, body, ...(subject ? { subject } : {}), ...(reply_to ? { reply_to } : {}) } },
+  });
+  return (JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as { result: { structuredContent: never } }).result.structuredContent;
+}
+const question = (prompt: string, ...labels: string[]) => [':::question', prompt, '', ...labels.map((l) => `- [ ] ${l}`), ':::'].join('\n');
+
+async function press(path: string, body: Record<string, unknown>): Promise<Record<string, any>> {
+  const { serverSession } = await read<{ serverSession: string }>(laptop, '/api/inbox/health');
+  return JSON.parse(await post(`${base(laptop)}${path}`, { serverSession, ...body }, { Origin: base(laptop) }));
+}
+
+type Q = { key: string; state: string; revision: number; kind: string; prompt: string; picked_by?: { id: string } | null; answer: { selected: string[] } | null };
+async function questionOf(a: Asked): Promise<Q> {
+  const { thread } = await read<{ thread: { messages: { id: string; questions?: Q[] }[] } }>(laptop, `/api/inbox/threads/${a.thread}`);
+  return thread.messages.find((m) => m.id === a.message)!.questions!.find((q) => q.key === a.key)!;
+}
+
+let rounds = 0;
+/** A coordinator's chat that asks one question itself and brought up one from each of `jobs`, all under a message that is folded away when `later`. */
+async function round(jobs: string[], later = 0) {
+  const n = ++rounds;
+  const session = `ses-lead-${n}`;
+  const name = `Release week ${n}`;
+  const chat = await say(session, name, question('Which day should the release go out?', 'Tuesday', 'Thursday'));
+  const coordinator = (await press('/api/inbox/coordinators', { thread_id: chat.thread_id, name })).coordinator.id as string;
+  const verb = (body: Record<string, unknown>) => post(`${base(laptop)}/api/inbox/coordinator`, { by: { host: 'claude-code', session }, ...body });
+  const brought = await say(session, null, 'These came from the team. They are yours to decide.', chat.thread_id);
+  const asked: Asked[] = [];
+  for (const [i, job] of jobs.entries()) {
+    const prompt = `Should ${job} ship this week?`;
+    const m = await say(`ses-${n}-${i}`, `${job} ${n}`, question(prompt, 'Yes, ship it', 'No, next week'));
+    await verb({ verb: 'adopt', thread: m.thread_id });
+    await verb({ verb: 'pass-up', item: `${m.message_id}/${m.questions![0]!.key}`, why: 'It changes what customers see.' });
+    asked.push({ thread: m.thread_id, message: m.message_id, key: m.questions![0]!.key, prompt });
+  }
+  for (let i = 0; i < later; i++) await say(session, null, `Update ${i + 1}: the build is green and the notes are in review.`, chat.thread_id);
+  return { chat: chat.thread_id, own: { thread: chat.thread_id, message: chat.message_id, key: chat.questions![0]!.key, prompt: '' } as Asked, under: brought.message_id, session, name, coordinator, asked, verb };
+}
+
+const pane = (page: Page, chat: string) => page.locator(`section.ib-pane[data-thread-id="${chat}"]`);
+const open = async (page: Page, m: Machine, chat: string) => {
+  await page.goto('about:blank');
+  await page.goto(`${m.url.split('#')[0]}#thread=${chat}`);
+  await expect(pane(page, chat)).toBeVisible({ timeout: 30_000 });
+};
+/** The header's "Only questions" button, whose number is the person's count. Gone: 0. */
+/** Read in one go: the switch goes away at 0, and a second look at it would wait for it to come back. */
+const count = async (page: Page, chat: string): Promise<number> =>
+  Number(/(\d+) open/.exec((await pane(page, chat).locator('[data-questions-only-switch]').evaluateAll((all) => all[0]?.getAttribute('aria-label'))) ?? '')?.[1] ?? 0);
+const counts = (pages: Page[], chat: string) => Promise.all(pages.map((page) => count(page, chat)));
+const card = (page: Page, a: Asked) => page.locator(`[data-co-passed-up="${a.message}/${a.key}"]`).first();
+const choice = (page: Page, a: Asked, label: string) => card(page, a).locator('label[data-question-option]', { hasText: label });
+const picked = (page: Page, a: Asked, label: string) => choice(page, a, label).locator('input[data-question-control]');
+
+async function shot(page: Page, name: string): Promise<void> {
+  mkdirSync(shots, { recursive: true });
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: join(shots, `${name}-${scheme}.png`) });
+  }
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
+}
+
+test.beforeAll(async ({ browser }: { browser: Browser }) => {
+  expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
+  studio = machine('Studio');
+  laptop = machine('Laptop');
+  await start(studio);
+  await start(laptop);
+  const offered = cli(laptop, 'link', '--offer');
+  expect(offered.status, offered.err).toBe(0);
+  const linked = cli(studio, 'link', offered.out.trim(), '--address', base(laptop), '--back', base(studio));
+  expect(linked.status, linked.err).toBe(0);
+  await expect
+    .poll(async () => (await read<{ machines: { id: string; marks?: string[] }[] }>(studio, '/api/inbox/machines')).machines.find((m) => m.id === laptop.id)?.marks?.includes('coordinators') ?? false, { timeout: 30_000 })
+    .toBe(true);
+  folder = scratchProject(join(laptop.dataDir, 'agents-home', 'src'), 'harbor');
+  // The person trusted this folder for Claude Code once.
+  writeFileSync(join(laptop.dataDir, 'agents-home', '.claude.json'), JSON.stringify({ projects: { [realpathSync(folder)]: { hasTrustDialogAccepted: true } } }));
+  fresh = async () => {
+    const wide = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
+    const small = await browser.newContext({ ...devices['iPhone 13'], defaultBrowserType: undefined, colorScheme: 'light' } as never);
+    const [here, far, phone] = [await wide.newPage(), await wide.newPage(), await small.newPage()];
+    for (const page of [here, far, phone]) page.on('pageerror', (error) => errors.push(error.message));
+    return { here, far, phone, close: async () => void (await Promise.all([wide.close(), small.close()])) };
+  };
+});
+
+test.afterAll(async () => {
+  laptop?.fake.stopAll();
+  studio?.fake.stopAll();
+  await removeInboxScratch();
+});
+
+test('1. only what the coordinator brought up counts, the same on each device and after a reload', async () => {
+  const r = await round(['The changelog', 'The signing fix', 'The docs search', 'The status page', 'The export button'], 14);
+  // An agent it looks after asks something the coordinator has not brought up.
+  const quiet = await say(`ses-quiet-${rounds}`, 'Cache size', question('How big should the cache be?', '1 GB', '4 GB'));
+  await r.verb({ verb: 'adopt', thread: quiet.thread_id });
+  const w = await fresh();
+  const pages = [w.here, w.phone, w.far];
+  await Promise.all([open(w.here, laptop, r.chat), open(w.phone, laptop, r.chat), open(w.far, studio, r.chat)]);
+  await w.here.waitForTimeout(3000);
+  await shot(w.here, '1-count-desktop');
+  await shot(w.phone, '1-count-phone');
+  await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([6, 6, 6]);
+  await Promise.all(pages.map((page) => page.reload()));
+  await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([6, 6, 6]);
+  await w.here.waitForTimeout(2000);
+  expect(await counts(pages, r.chat)).toEqual([6, 6, 6]);
+  expect(errors).toEqual([]);
+  await w.close();
+});
+
+for (const from of ['laptop', 'studio', 'phone'] as const) {
+  test(`2. answered in the coordinator's chat on ${from}: picks outlive a reload, one Send reaches each agent, every count clears everywhere`, async () => {
+    const r = await round(['The changelog', 'The signing fix']);
+    const [a, b] = r.asked as [Asked, Asked];
+    const w = await fresh();
+    const pages = [w.here, w.phone, w.far];
+    await Promise.all([open(w.here, laptop, r.chat), open(w.phone, laptop, r.chat), open(w.far, studio, r.chat)]);
+    const page = from === 'laptop' ? w.here : from === 'studio' ? w.far : w.phone;
+    const others = pages.filter((p) => p !== page);
+    await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([3, 3, 3]);
+
+    await choice(page, a, 'Yes, ship it').click();
+    await choice(page, b, 'No, next week').click();
+    await page.locator(`article[data-message-article="${r.own.message}"] label[data-question-option]`, { hasText: 'Thursday' }).first().click();
+    await expect.poll(async () => (await questionOf(r.own)).state, { timeout: 10_000 }).toBe('picked');
+    // Picked: in the draft beside the Send, and out of the count on every device, as any question is.
+    await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([0, 0, 0]);
+    await shot(page, `2-${from}-picked`);
+    await page.reload();
+    await expect(card(page, a)).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(1500);
+    await shot(page, `2-${from}-after-reload`);
+    await expect.soft(picked(page, a, 'Yes, ship it')).toBeChecked();
+    await expect.soft(picked(page, b, 'No, next week')).toBeChecked();
+    for (const other of others) await expect.soft(picked(other, a, 'Yes, ship it')).toBeChecked();
+
+    const send = pane(page, r.chat).locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).first();
+    await expect(send).toBeEnabled({ timeout: 10_000 });
+    await send.click();
+    await expect.poll(async () => (await questionOf(r.own)).state, { timeout: 15_000 }).toBe('sent');
+    await page.waitForTimeout(1500);
+    await shot(page, `2-${from}-after-send`);
+    await expect.poll(async () => [(await questionOf(a)).state, (await questionOf(b)).state], { timeout: 15_000 }).toEqual(['sent', 'sent']);
+    expect((await questionOf(a)).answer?.selected).toEqual(['Yes, ship it']);
+    expect((await questionOf(b)).answer?.selected).toEqual(['No, next week']);
+    // The agent that asked reads it as the person's reply, once.
+    const { thread } = await read<{ thread: { messages: { author: { kind: string }; body: string }[] } }>(laptop, `/api/inbox/threads/${a.thread}`);
+    const replies = thread.messages.filter((m) => m.author.kind === 'person');
+    expect(replies).toHaveLength(1);
+    expect(replies[0]!.body).toContain('Yes, ship it');
+    await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([0, 0, 0]);
+    for (const p of pages) await expect(card(p, a)).toHaveAttribute('data-co-passed-up-state', 'folded', { timeout: 15_000 });
+    await shot(w.far, `2-${from}-cleared-on-studio`);
+    // The coordinator's own list says the same.
+    expect(await r.verb({ verb: 'person', thread: a.thread })).toContain('answered');
+    expect(errors).toEqual([]);
+    await w.close();
+  });
+}
+
+test("3. answered in the agent's own thread, or by the coordinator: the card and every count clear everywhere", async () => {
+  const r = await round(['The changelog', 'The signing fix']);
+  const [a, b] = r.asked as [Asked, Asked];
+  const w = await fresh();
+  const pages = [w.here, w.phone, w.far];
+  await Promise.all([open(w.here, laptop, r.chat), open(w.phone, laptop, r.chat), open(w.far, studio, r.chat)]);
+  await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([3, 3, 3]);
+  const q = await questionOf(a);
+  await press(`/api/inbox/messages/${a.message}/reply`, { idempotency_key: 'own-thread', words: '', questions: [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: 'single', prompt: q.prompt, selected: ['Yes, ship it'] } }] });
+  await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([2, 2, 2]);
+  await r.verb({ verb: 'answer', question: `${b.message}/${b.key}`, pick: ['No, next week'] });
+  await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([1, 1, 1]);
+  for (const p of pages) for (const one of [a, b]) await expect(card(p, one)).toHaveAttribute('data-co-passed-up-state', 'folded', { timeout: 15_000 });
+  expect(errors).toEqual([]);
+  await w.close();
+});
+
+test("4. an agent's permission prompt is counted and a card in the chat at once, and is answered there", async () => {
+  const r = await round(['The changelog']);
+  const w = await fresh();
+  const pages = [w.here, w.phone, w.far];
+  await Promise.all([open(w.here, laptop, r.chat), open(w.phone, laptop, r.chat), open(w.far, studio, r.chat)]);
+  await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([2, 2, 2]);
+  laptop.fake.configure({ prompts: [{ tool_name: 'Bash', tool_input: { command: 'bun run build', description: 'Build the release' } }] });
+  await r.verb({ verb: 'start', agent: 'claude-code', folder, name: 'Release build', body: 'Build the release.' });
+  await expect.poll(() => counts(pages, r.chat), { timeout: 60_000 }).toEqual([3, 3, 3]);
+  const prompt = (page: Page) => pane(page, r.chat).locator('[data-co-passed-up] section.pc-card').first();
+  for (const page of pages) await expect(prompt(page)).toBeVisible({ timeout: 20_000 });
+  await prompt(w.here).scrollIntoViewIfNeeded();
+  await shot(w.here, '4-permission-desktop');
+  await prompt(w.phone).scrollIntoViewIfNeeded();
+  await shot(w.phone, '4-permission-phone');
+  await expect(prompt(w.far)).toHaveAttribute('data-perm-armed', '', { timeout: 10_000 });
+  await prompt(w.far).locator('[data-perm="once"]').click();
+  await expect.poll(() => laptop.fake.permissions().length, { timeout: 20_000 }).toBe(1);
+  await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([2, 2, 2]);
+  for (const page of pages) await expect(prompt(page)).toHaveCount(0, { timeout: 15_000 });
+  expect(errors).toEqual([]);
+  await w.close();
+});
+
+test('5. Skip and Undo, pressed on one device, show on every one; an Undo right behind its Skip over the link holds', async () => {
+  const r = await round(['The changelog']);
+  const [a] = r.asked as [Asked];
+  const w = await fresh();
+  const pages = [w.here, w.phone, w.far];
+  await Promise.all([open(w.here, laptop, r.chat), open(w.phone, laptop, r.chat), open(w.far, studio, r.chat)]);
+  await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([2, 2, 2]);
+  const skip = (page: Page) => card(page, a).getByRole('button', { name: 'Skip', exact: true });
+  const undo = (page: Page) => card(page, a).locator('[data-co-passed-up-undo]');
+
+  await skip(w.far).click();
+  await expect.poll(async () => (await questionOf(a)).state, { timeout: 10_000 }).toBe('sent');
+  await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([1, 1, 1]);
+  for (const page of pages) {
+    await expect(card(page, a)).toHaveAttribute('data-co-passed-up-state', 'folded', { timeout: 15_000 });
+    await expect(undo(page)).toBeVisible();
+  }
+  // It wakes no one: no reply in the agent's thread.
+  const { thread } = await read<{ thread: { messages: { author: { kind: string } }[] } }>(laptop, `/api/inbox/threads/${a.thread}`);
+  expect(thread.messages.filter((m) => m.author.kind === 'person')).toHaveLength(0);
+  await undo(w.phone).scrollIntoViewIfNeeded();
+  await shot(w.phone, '5-skipped-phone');
+  await shot(w.far, '5-skipped-studio');
+
+  await undo(w.phone).click();
+  await expect.poll(async () => (await questionOf(a)).state, { timeout: 10_000 }).toBe('open');
+  await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([2, 2, 2]);
+  for (const page of pages) await expect(card(page, a)).toHaveAttribute('data-co-passed-up-state', 'waiting', { timeout: 15_000 });
+
+  const before = (await questionOf(a)).revision;
+  await skip(w.far).click();
+  await undo(w.far).click();
+  // Both landed, in order: the Skip, then its Undo.
+  await expect.poll(async () => (await questionOf(a)).revision, { timeout: 15_000 }).toBeGreaterThanOrEqual(before + 2);
+  expect(await questionOf(a)).toMatchObject({ state: 'open', answer: null });
+  await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([2, 2, 2]);
+  expect(errors).toEqual([]);
+  await w.close();
+});
+
+test('6. Laptop asleep: a Send and a pick made on Studio wait and say so, land when it is back, and the pick then goes with the Send', async () => {
+  const r = await round(['The changelog', 'The signing fix']);
+  const [a, b] = r.asked as [Asked, Asked];
+  const w = await fresh();
+  await open(w.far, studio, r.chat);
+  await expect.poll(() => count(w.far, r.chat), { timeout: 20_000 }).toBe(3);
+  await expect(card(w.far, b)).toBeVisible({ timeout: 20_000 });
+  const line = (one: Asked) => card(w.far, one).locator('.ib-co-pu-to');
+
+  await stopScratchInbox(laptop.dataDir);
+  await expect.poll(async () => (await read<{ machines: { id: string; state: string }[] }>(studio, '/api/inbox/machines')).machines.find((m) => m.id === laptop.id)?.state, { timeout: 30_000 }).toBe('offline');
+  await choice(w.far, a, 'Yes, ship it').click();
+  await card(w.far, a).getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(line(a)).toContainText('when Laptop is back', { timeout: 15_000 });
+  await expect(card(w.far, a).getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
+  await choice(w.far, b, 'No, next week').click();
+  await expect(line(b)).toContainText('when Laptop is back', { timeout: 15_000 });
+  await expect(picked(w.far, a, 'Yes, ship it')).toBeChecked();
+  await expect(picked(w.far, b, 'No, next week')).toBeChecked();
+  await expect(pane(w.far, r.chat).locator('.ib-pfoot [role="alert"]')).toHaveCount(0);
+  // Both are answered as far as Studio goes: only the chat's own question still counts there.
+  await expect.poll(() => count(w.far, r.chat), { timeout: 10_000 }).toBe(1);
+  await line(a).scrollIntoViewIfNeeded();
+  await shot(w.far, '6-laptop-asleep');
+
+  await start(laptop);
+  await expect.poll(async () => [(await questionOf(a)).state, (await questionOf(b)).state], { timeout: 45_000 }).toEqual(['sent', 'picked']);
+  await expect(card(w.far, a)).toHaveAttribute('data-co-passed-up-state', 'folded', { timeout: 20_000 });
+  await expect.poll(() => count(w.far, r.chat), { timeout: 20_000 }).toBe(1);
+  const send = pane(w.far, r.chat).locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).first();
+  await expect(send).toBeEnabled({ timeout: 10_000 });
+  await send.click();
+  await expect.poll(async () => (await questionOf(b)).state, { timeout: 15_000 }).toBe('sent');
+  for (const [one, words] of [[a, 'Yes, ship it'], [b, 'No, next week']] as const) {
+    expect((await questionOf(one)).answer?.selected).toEqual([words]);
+    const { thread } = await read<{ thread: { messages: { author: { kind: string } }[] } }>(laptop, `/api/inbox/threads/${one.thread}`);
+    expect(thread.messages.filter((m) => m.author.kind === 'person')).toHaveLength(1);
+  }
+  await Promise.all([open(w.here, laptop, r.chat), open(w.phone, laptop, r.chat)]);
+  await expect.poll(() => counts([w.here, w.phone, w.far], r.chat), { timeout: 20_000 }).toEqual([1, 1, 1]);
+  await shot(w.far, '6-laptop-back');
+  expect(errors).toEqual([]);
+  await w.close();
+});

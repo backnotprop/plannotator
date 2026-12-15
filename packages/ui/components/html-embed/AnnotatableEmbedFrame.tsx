@@ -30,6 +30,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildEmbedDocument, EMBED_SANDBOX, embedFragment, embedThemeMessage, readEmbedMessage, type EmbedTheme } from '@plannotator/core/html-embed';
+import type { ArtifactActionHandler } from '../html-viewer/artifactPort';
 import type { Annotation } from '../../types';
 import { HtmlViewer, type HtmlViewerFrame } from '../html-viewer/HtmlViewer';
 import type { ViewerHandle } from '../Viewer';
@@ -52,6 +53,7 @@ export function AnnotatableEmbedFrame({
   onSelect,
   onUnanchored,
   allowImages,
+  onArtifactAction,
 }: {
   /** The fence's HTML, as written. */
   html: string;
@@ -74,6 +76,8 @@ export function AnnotatableEmbedFrame({
   /** The comments given that found no element in the page (the complete set, after each restore). */
   onUnanchored: (ids: readonly string[]) => void;
   allowImages: boolean;
+  /** The block host's (`HtmlEmbedHost.onArtifactAction`): the same page acts the same with the pen off. */
+  onArtifactAction?: ArtifactActionHandler;
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<ViewerHandle>(null);
@@ -153,6 +157,7 @@ export function AnnotatableEmbedFrame({
         onUnanchoredChange={onUnanchored}
         allowCommentImages={allowImages}
         maxWidth={null}
+        onArtifactAction={onArtifactAction}
       />
     </div>
   );

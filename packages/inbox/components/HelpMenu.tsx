@@ -176,7 +176,7 @@ function HelpMenuPopup({ version, whatsNew, dot, mapKeys, onWhatsNew, onShortcut
           <Menu.Item className="ib-pmi" label="Keyboard shortcuts" aria-keyshortcuts={mapKeys} onClick={onShortcuts} data-help-item="shortcuts">
             <Icon name="keyboard" />
             <span className="ib-pmi-l">Keyboard shortcuts</span>
-            <ShortcutHint scope={inboxAppShortcuts} action="openMap" className="ib-kbd ib-pmi-kbd" />
+            <ShortcutHint scope={inboxAppShortcuts} action="openMap" className="ib-kbd ib-pmi-kbd" listing />
           </Menu.Item>
         )}
         {onTour && (

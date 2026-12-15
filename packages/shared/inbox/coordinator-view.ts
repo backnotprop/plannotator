@@ -8,8 +8,8 @@
  * `release` is null; the Inbox keeps how far a look reached (a seq), not when it happened, so "seen" is the time of
  * the newest message the person had seen.
  */
-import type { InboxAgent, InboxListRow, InboxMessageWire, InboxQuestion, InboxSteps, InboxThread, InboxThreadPullsSummaryItem } from "@plannotator/core/inbox-types";
-import { isInboxNote } from "@plannotator/core/inbox-types";
+import type { InboxAgent, InboxRunsIn, InboxListRow, InboxMessageWire, InboxQuestion, InboxSteps, InboxThread, InboxThreadPullsSummaryItem } from "@plannotator/core/inbox-types";
+import { inboxRunsInWords, isInboxCoordinatorPick, isInboxCoordinatorReply, isInboxNote } from "@plannotator/core/inbox-types";
 import { lookBoundary } from "@plannotator/core/inbox-folding";
 import type { InboxCoordinatorActivity, InboxCoordinatorThread } from "./coordinator-types";
 import { COORDINATOR_CAPS } from "./coordinator-fields";
@@ -46,6 +46,8 @@ export interface CoordinatorThreadIn {
   steps: InboxSteps | null;
   /** Its agent was stopped (the launch engine's run line on this computer) and has not started again. */
   stopped?: boolean;
+  /** Its agent failed (the run line: its start, its clone, its last turn, or its CLI is gone). */
+  failed?: boolean;
 }
 
 /** "45 min", "3 h", "2 d". */
@@ -112,12 +114,13 @@ function gridInOf(t: CoordinatorThreadIn, row: InboxListRow): GridThreadIn {
 export function stateOf(t: CoordinatorThreadIn, now: number): CoordinatorStateName {
   if (t.entry.done_at) return "done";
   if (!t.row) return "unknown";
-  return STATE_OF[coordinatorPlaceOf(gridInOf(t, t.row), now, { release: null, stopped: t.stopped === true }).group];
+  return STATE_OF[coordinatorPlaceOf(gridInOf(t, t.row), now, { release: null, stopped: t.stopped === true, failed: t.failed === true }).group];
 }
 
-/** What its agent is doing: working, idle, blocked (and on what), stopped, or ended. */
-export function doingOf(t: CoordinatorThreadIn): { doing: "working" | "idle" | "blocked" | "stopped" | "ended" | null; blocked_on: string | null } {
+/** What its agent is doing: working, idle, blocked (and on what), stopped, failed, or ended. */
+export function doingOf(t: CoordinatorThreadIn): { doing: "working" | "idle" | "blocked" | "stopped" | "failed" | "ended" | null; blocked_on: string | null } {
   if (t.stopped) return { doing: "stopped", blocked_on: null };
+  if (t.failed) return { doing: "failed", blocked_on: null };
   const agent = t.agent;
   const mark = agent?.status_mark;
   if (mark?.state === "blocked" && mark.where === "terminal") return { doing: "blocked", blocked_on: mark.kind === "question" ? "question in its terminal" : "permission prompt in its terminal" };
@@ -144,10 +147,12 @@ export const activePulls = (t: Pick<CoordinatorThreadIn, "row">): PullIn[] => {
 /** When the Inbox saw it merged (its read). */
 const mergedAt = (p: PullIn) => (p.state === "merged" ? p.read_at : null);
 
-function lastActivity(t: CoordinatorThreadIn): { at: string; by: "agent" | "person"; words: string } | null {
+function lastActivity(t: CoordinatorThreadIn): { at: string; by: "agent" | "person" | "coordinator"; words: string } | null {
   const last = [...(t.thread?.messages ?? [])].reverse().find(words);
   if (!last) return null;
-  return { at: last.created_at, by: last.author.kind === "person" ? "person" : "agent", words: firstLine(last.body ?? "") };
+  // The coordinator's answer or plan reply is stored as the person's, but they did not write it.
+  const by = isInboxCoordinatorReply(last) ? "coordinator" : last.author.kind === "person" ? "person" : "agent";
+  return { at: last.created_at, by, words: firstLine(last.body ?? "") };
 }
 
 /** One line per thread (`list`). */
@@ -160,6 +165,7 @@ export function listLineOf(t: CoordinatorThreadIn, now: number) {
     id: t.entry.thread_id,
     name: threadName(t),
     state: stateOf(t, now),
+    ...(t.entry.quiet_at ? { quiet: true } : {}),
     how: t.entry.how,
     agent: t.agent?.host ?? t.owner?.host ?? null,
     project: t.row?.project.name ?? t.thread?.project.name ?? null,
@@ -195,17 +201,24 @@ const answerWords = (q: InboxQuestion): string | null => {
   return [...(a.selected ?? []), a.other, a.text].filter((w): w is string => !!w && !!w.trim()).join(", ") || null;
 };
 
+/** What a thread's agent runs in (`InboxRunsIn`; null: not known, or not running) and the linked computer it runs on (null: this one). */
+export interface CoordinatorAgentPlace {
+  runs_in: InboxRunsIn | null;
+  machine: string | null;
+}
+const placeWords = (place?: CoordinatorAgentPlace) => ({ runs_in: place?.runs_in ? inboxRunsInWords(place.runs_in) : null, machine: place?.machine ?? null });
+
 /** One thread's whole state (`show`). */
-export function showOf(t: CoordinatorThreadIn, now: number) {
+export function showOf(t: CoordinatorThreadIn, now: number, place?: CoordinatorAgentPlace) {
   const { doing, blocked_on } = doingOf(t);
-  const flags = t.entry.flagged ?? [];
   const list = t.steps?.steps ?? [];
   return {
     id: t.entry.thread_id,
     name: threadName(t),
     state: stateOf(t, now),
+    ...(t.entry.quiet_at ? { quiet: true } : {}),
     how: t.entry.how,
-    agent: { host: t.agent?.host ?? t.owner?.host ?? null, session: t.agent ? (t.agent.live ? "live" : "ended") : null, doing, blocked_on, last_seen: t.agent?.last_seen_at ?? null },
+    agent: { host: t.agent?.host ?? t.owner?.host ?? null, session: t.agent ? (t.agent.live ? "live" : "ended") : null, ...placeWords(place), doing, blocked_on, last_seen: t.agent?.last_seen_at ?? null },
     runs: { project: t.row?.project.name ?? t.thread?.project.name ?? null },
     steps: list.length ? { done: list.filter((s) => s.status === "done").length, total: list.length, doing: list.find((s) => s.status === "doing")?.step ?? null, list: list.map((s) => ({ text: s.step, state: s.status })) } : null,
     prs: activePulls(t).map((p) => ({ ref: p.label, state: p.state, checks: p.checks, checks_at: p.checks_at ?? null, review: p.review, merged_at: mergedAt(p), release: null })),
@@ -213,18 +226,17 @@ export function showOf(t: CoordinatorThreadIn, now: number) {
       .filter(waiting)
       .map((q) => {
         const asked = messageOf(t, q.message_id)?.created_at ?? null;
-        const flag = flags.find((f) => f.question_id === questionId(q));
-        return { id: questionId(q), prompt: q.prompt, state: q.state, asked, age: since(asked, now), flagged: !!flag && flag.decision !== "dismissed", since_asked: sinceAsked(t, asked ? Date.parse(asked) : now) };
+        return { id: questionId(q), prompt: q.prompt, state: q.state, asked, age: since(asked, now), since_asked: sinceAsked(t, asked ? Date.parse(asked) : now) };
       }),
     last_activity: lastActivity(t),
     line: t.entry.status_line ? { text: t.entry.status_line.text, set: t.entry.status_line.at } : null,
   };
 }
 
-/** Which agent runs it and what its session is doing (`agent`). */
-export function agentOf(t: CoordinatorThreadIn) {
+/** Which agent runs it, what it runs in and what its session is doing (`agent`). */
+export function agentOf(t: CoordinatorThreadIn, place?: CoordinatorAgentPlace) {
   const { doing, blocked_on } = doingOf(t);
-  return { thread: t.entry.thread_id, host: t.agent?.host ?? t.owner?.host ?? null, session: t.agent ? (t.agent.live ? "live" : "ended") : null, doing, blocked_on, last_seen: t.agent?.last_seen_at ?? null, how: t.entry.how };
+  return { thread: t.entry.thread_id, host: t.agent?.host ?? t.owner?.host ?? null, session: t.agent ? (t.agent.live ? "live" : "ended") : null, ...placeWords(place), doing, blocked_on, last_seen: t.agent?.last_seen_at ?? null, how: t.entry.how };
 }
 
 /** The newest message the person had seen (the window's "New since you looked" boundary), and when it was written. */
@@ -239,6 +251,8 @@ function seenUpTo(thread: InboxThread | null): { seq: number; at: string | null 
 export interface CoordinatorChatIn {
   thread: InboxThread | null;
   session: string;
+  /** The sessions that ran it before, after a switch: what they told the person was told. */
+  former?: readonly string[];
   summary: { text: string; at: string } | null;
   activity: readonly InboxCoordinatorActivity[];
 }
@@ -266,7 +280,7 @@ function lastTold(t: CoordinatorThreadIn, chat: CoordinatorChatIn): { told: Told
   const labels = activePulls(t).map((p) => new RegExp(`(?:^|[^\\w#!])${p.label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\w)`));
   const mentions = (text: string) => text.includes(t.entry.thread_id) || (name.length >= 4 && text.toLowerCase().includes(name)) || labels.some((re) => re.test(text));
   const names = (m: InboxMessageWire) => m.id === t.entry.from_message_id || mentions(m.body ?? "");
-  const said = [...(chat.thread?.messages ?? [])].reverse().find((m) => m.author.kind === "agent" && m.author.session === chat.session && words(m) && names(m));
+  const said = [...(chat.thread?.messages ?? [])].reverse().find((m) => m.author.kind === "agent" && (m.author.session === chat.session || chat.former?.includes(m.author.session ?? "")) && words(m) && names(m));
   const boundary = seenUpTo(t.thread).seq;
   const read = [...agentMessages(t)].reverse().find((m) => typeof m.seq === "number" && m.seq <= boundary);
   const summaryLine = chat.summary?.text.split("\n").find(mentions);
@@ -287,8 +301,8 @@ function lastTold(t: CoordinatorThreadIn, chat: CoordinatorChatIn): { told: Told
  * - Merged, and nothing of the thread ever told to them (`lastTold` finds nothing and has no gap): "Merged #N <age> ago.
  *   They were never told." The Inbox keeps when it saw the merge, not when it happened, so anything told before that
  *   may have come after the merge: when anything was told, or the record has a gap, the line is not made.
- * - A question waiting on them more than a day with work done since, and no flag of the coordinator's on it unless they
- *   answered that flag "It still matters": "Asked <age> ago. The work moved on: …".
+ * - A question waiting on them more than a day with work done since, not passed up to them: "Asked <age> ago. The work
+ *   moved on: …".
  * - An answer with no agent message, step or PR change after it for 2 hours: "They answered "…" <age> ago. Nothing since."
  * - A question replaced while their pick on it was not sent: "Their pick on "…" was never sent."
  * - A thread the coordinator started that needs them and that they never opened: "They have never opened this thread."
@@ -296,7 +310,7 @@ function lastTold(t: CoordinatorThreadIn, chat: CoordinatorChatIn): { told: Told
 export function personOf(t: CoordinatorThreadIn, chat: CoordinatorChatIn, now: number) {
   const seen = seenUpTo(t.thread);
   const { told, gap } = lastTold(t, chat);
-  const flags = t.entry.flagged ?? [];
+  const passedUp = new Set((t.entry.passed_up ?? []).map((p) => p.id));
   const wonder: string[] = [];
   const state = stateOf(t, now);
   for (const p of activePulls(t)) {
@@ -306,15 +320,12 @@ export function personOf(t: CoordinatorThreadIn, chat: CoordinatorChatIn, now: n
   const questions = questionsOf(t).flatMap((q) => {
     const asked = messageOf(t, q.message_id)?.created_at ?? null;
     const askedAt = asked ? Date.parse(asked) : now;
-    const flag = flags.find((f) => f.question_id === questionId(q));
-    const base = { id: questionId(q), prompt: q.prompt, state: q.state, asked, age: since(asked, now), flagged: !!flag && flag.decision !== "dismissed" };
+    const base = { id: questionId(q), prompt: q.prompt, state: q.state, asked, age: since(asked, now) };
     if (waiting(q)) {
       const moved = sinceAsked(t, askedAt);
       const parts = [moved.steps_done ? `${moved.steps_done} step${moved.steps_done === 1 ? "" : "s"} done` : null, ...moved.prs, moved.messages ? `${moved.messages} message${moved.messages === 1 ? "" : "s"} from its agent` : null].filter((x): x is string => !!x);
-      // A flag already puts the question to them; once they dismiss it the question stays open but is settled. Only
-      // "It still matters" (`kept`) brings the line back.
-      const flagSettles = !!flag && flag.decision !== "kept";
-      if (!flagSettles && now - askedAt > WONDER_QUESTION_AGE_MS && parts.length) wonder.push(`Asked ${since(asked, now)} ago. The work moved on: ${parts.join(", ")}. Does the question still matter?`);
+      // Passed up, it is already put to them in the coordinator's chat.
+      if (!passedUp.has(questionId(q)) && now - askedAt > WONDER_QUESTION_AGE_MS && parts.length) wonder.push(`Asked ${since(asked, now)} ago. The work moved on: ${parts.join(", ")}. Does the question still matter?`);
       return [base];
     }
     if (q.state === "sent" || q.state === "answered_in_reply") {
@@ -322,8 +333,10 @@ export function personOf(t: CoordinatorThreadIn, chat: CoordinatorChatIn, now: n
       const from = at ? Date.parse(at) : Number.NaN;
       const acted = Number.isFinite(from) && (agentMessages(t).some((m) => after(m.created_at, from)) || (t.steps?.steps ?? []).some((s) => after(s.at, from)) || activePulls(t).some((p) => after(mergedAt(p), from) || after(p.checks_at, from)));
       const answer = answerWords(q);
-      if (Number.isFinite(from) && !acted && now - from >= WONDER_ANSWER_QUIET_MS) wonder.push(`They answered "${answer ?? "it"}" ${since(at, now)} ago. Nothing since.`);
-      return [{ ...base, answered: at, answer, acted_on: Number.isFinite(from) ? acted : null }];
+      // The coordinator's own answer (`answer`, picked by it): never "They answered".
+      const byCoordinator = q.state === "sent" && isInboxCoordinatorPick(q.picked_by);
+      if (!byCoordinator && Number.isFinite(from) && !acted && now - from >= WONDER_ANSWER_QUIET_MS) wonder.push(`They answered "${answer ?? "it"}" ${since(at, now)} ago. Nothing since.`);
+      return [{ ...base, answered: at, answer, acted_on: Number.isFinite(from) ? acted : null, answered_by: byCoordinator ? ("coordinator" as const) : ("person" as const) }];
     }
     if (q.state === "superseded" && q.answer && q.revision > q.sent_revision) {
       wonder.push(`Their pick on "${firstLine(q.prompt, 120)}" was never sent.`);

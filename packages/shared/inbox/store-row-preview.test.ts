@@ -98,6 +98,15 @@ describe("what the line says", () => {
     expect(row(root.thread_id).latest_preview).toBe("You answered: Wait for the fix");
   });
 
+  test("several answers on one line: a full stop that ends one gives way to the semicolon after it", () => {
+    const { store, send, row } = open();
+    const asked = send(`${ASK}\n\n${ASK.replace(/Ship today[^\n]*/, "Who tells support?")}`, { thread: "release" });
+    const [first, second] = store.questionsOf(asked.id);
+    const noted = { ...pick(first!, "x"), answer: { ...pick(first!, "x").answer, selected: [], note: "Ask Bob first." } };
+    store.sendReply(asked.id, { questions: [noted, pick(second!, "Wait for the fix")] as never, idempotency_key: "k-1" });
+    expect(row(asked.thread_id).latest_preview).toBe("You answered: Note: Ask Bob first; Wait for the fix");
+  });
+
   test("a skipped question says so", () => {
     const { store, send, row } = open();
     const asked = send(ASK, { thread: "release" });

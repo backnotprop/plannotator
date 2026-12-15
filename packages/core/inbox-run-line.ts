@@ -26,7 +26,20 @@
  *   seen live a minute after start → failed ("not connected"); else stopped.
  */
 
+import { inboxAge } from "./inbox-delivery-line";
 import type { InboxLaunchRecord, InboxRun } from "./inbox-types";
+
+/**
+ * The working line's "no output for 47 min", only while the server says the turn is `silent`: counted from the
+ * server's `silent_since` by the window's own clock. Null otherwise, and when that clock gives an age the server's
+ * flag can't have (under `INBOX_RUN_SILENT_AFTER_MS`, a clock behind the server's), so N never disagrees with it.
+ */
+export function inboxRunSilenceWords(run: Pick<InboxRun, "state" | "silent" | "silent_since">, now: number): string | null {
+  if (run.state !== "working" || !run.silent || !run.silent_since) return null;
+  if (!(now - Date.parse(run.silent_since) >= INBOX_RUN_SILENT_AFTER_MS)) return null;
+  const age = inboxAge(run.silent_since, now);
+  return age ? `no output for ${age.long}` : null;
+}
 
 /**
  * A launched session's turn that ended in an error (approval "inbox-failed-turn-note"): after the agent's name, on its
@@ -99,6 +112,9 @@ export const INBOX_RUN_IN_T3_STOP = "This agent runs in T3 Code. Stop it in its 
 /** Try again on an agent T3 Code runs that never connected: nothing here starts it again (an older window's press). */
 export const INBOX_RUN_IN_T3_AGAIN = "This agent runs in T3 Code. Look at its thread there.";
 
+/** A working turn whose agent wrote nothing for this long, since its last output or the turn's start, is `silent`. */
+export const INBOX_RUN_SILENT_AFTER_MS = 10 * 60_000;
+
 /** A start that has not connected within this long is not "starting" any more. */
 export const INBOX_RUN_START_GRACE_MS = 60_000;
 
@@ -115,8 +131,8 @@ export interface InboxRunEvidence {
   again: boolean;
   /** The CLI is gone from the login PATH (false), there (true), or not checked (null). */
   cliAvailable: boolean | null;
-  /** The mod's poll: null when not live. */
-  live: { busy: boolean | null; busySince: number | null } | null;
+  /** The mod's poll: null when not live. `lastOutputAt` absent: the host can't tell. `callOpen`: a tool call, command or sub-agent runs. */
+  live: { busy: boolean | null; busySince: number | null; lastOutputAt?: number | null; callOpen?: boolean } | null;
   /** A message to the agent waits for its turn to begin (not taken, or taken but not yet busy nor answered): the first one, or the reply that respawned it. */
   turnWaiting: boolean;
   /** The session took a message at least once (it connected). */
@@ -185,10 +201,10 @@ export function inboxLaunchedSession(root: { to?: { session: string } | null; la
 export function inboxLaunchedWakeOf(message: {
   to?: { session: string } | null;
   launch?: Pick<InboxLaunchRecord, "agent" | "session" | "session_ref" | "scratch" | "made_folder" | "clone" | "deleted_at"> | null;
-}): { agent: Exclude<InboxLaunchRecord["agent"], "oh-my-pi" | "antigravity" | "muse">; project: boolean } | null {
+}): { agent: Exclude<InboxLaunchRecord["agent"], "oh-my-pi" | "antigravity" | "muse" | "conductor">; project: boolean } | null {
   const launch = message.launch;
-  // Antigravity's and Muse Code's wake text carries no bridge fields (inbox-vibe-wake.ts), so they get none: the wire is unchanged.
-  if (!launch || launch.deleted_at || !message.to || launch.agent === "antigravity" || launch.agent === "muse") return null;
+  // Antigravity's, Muse Code's and Conductor's wake text carries no bridge fields (inbox-vibe-wake.ts), so they get none: the wire is unchanged.
+  if (!launch || launch.deleted_at || !message.to || launch.agent === "antigravity" || launch.agent === "muse" || launch.agent === "conductor") return null;
   if (inboxLaunchedSession(message) !== message.to.session) return null;
   // Oh My Pi runs Plannotator's Pi extension: its session is told what a Pi session is, word for word.
   return { agent: launch.agent === "oh-my-pi" ? "pi" : launch.agent, project: !launch.scratch && !launch.made_folder && !launch.clone };
@@ -250,7 +266,18 @@ export function inboxRunOf(e: InboxRunEvidence): InboxRun | null {
   const starting = () => line("starting", { since: iso(e.startedAt), again: e.again });
   const inGrace = e.now - e.startedAt < INBOX_RUN_START_GRACE_MS;
   if (e.live) {
-    if (e.live.busy === true) return line("working", { since: iso(e.live.busySince) });
+    if (e.live.busy === true) {
+      // Silent only when known: the host tells its output, nothing is open (a tool call may run, or wait on the person,
+      // for as long as it takes), and nothing came for 10 min. When it can't tell, the line says nothing.
+      const output = e.live.lastOutputAt;
+      const quietFrom = output !== undefined && !e.live.callOpen && e.live.busySince !== null ? Math.max(e.live.busySince, output ?? 0) : null;
+      const silent = quietFrom !== null && e.now - quietFrom >= INBOX_RUN_SILENT_AFTER_MS;
+      return line("working", {
+        since: iso(e.live.busySince),
+        ...(output !== undefined ? { last_output_at: iso(output) } : {}),
+        ...(silent ? { silent: true as const, silent_since: iso(quietFrom)! } : {}),
+      });
+    }
     // Its last turn ended in an error (its note is in the thread): it couldn't answer, with Try again unless that turn
     // was for nothing Try again may send again (`turnErrorNoRetry`).
     if (e.turnErrorAt != null && !e.turnWaiting) return line("failed", { turn_error: true, since: iso(e.turnErrorAt), ...(e.turnErrorNoRetry ? { no_retry: true as const } : {}) });

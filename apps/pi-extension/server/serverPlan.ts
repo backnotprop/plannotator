@@ -19,6 +19,8 @@ import {
 	type ArchivedPlan,
 	generateSlug,
 	resolveHistorySlug,
+	rememberDeniedPlanPort,
+	takeDeniedPlanPort,
 	getPlanVersion,
 	getPlanVersionPath,
 	getVersionCount,
@@ -353,6 +355,7 @@ export async function startPlanReviewServer(options: {
 	// Editor annotations (in-memory, VS Code integration — skip in archive mode)
 	const editorAnnotations = options.mode !== "archive" ? createEditorAnnotationHandler() : null;
 	const externalAnnotations = options.mode !== "archive" ? createExternalAnnotationHandler("plan") : null;
+	const reusePort = options.mode !== "archive" && !isRemoteSession() && !process.env.PLANNOTATOR_PORT;
 	// Set once bound: "Ask this session" answers only a loopback Host with this port.
 	let boundPort: number | undefined;
 	const aiRuntime = options.mode !== "archive" && resolveAIEnabled()
@@ -379,7 +382,7 @@ export async function startPlanReviewServer(options: {
 	};
 
 	// Lazy cache for in-session archive tab
-	let cachedArchivePlans: ArchivedPlan[] | null = null;
+	let cachedArchive: { customPath?: string; plans: ArchivedPlan[] } | null = null;
 
 	const app = openPackedApp(options.htmlContent, { page: (html) => customThemesPage(html) });
 	const requestHostGuard = createRequestHostGuard();
@@ -406,9 +409,10 @@ export async function startPlanReviewServer(options: {
 			json(res, { error: "Archive is read-only" }, 403);
 		} else if (url.pathname === "/api/archive/plans" && req.method === "GET") {
 			const customPath = url.searchParams.get("customPath") || undefined;
-			if (!cachedArchivePlans)
-				cachedArchivePlans = listArchivedPlans(customPath);
-			json(res, { plans: cachedArchivePlans });
+			if (!cachedArchive || cachedArchive.customPath !== customPath) {
+				cachedArchive = { customPath, plans: listArchivedPlans(customPath) };
+			}
+			json(res, { plans: cachedArchive.plans });
 		} else if (url.pathname === "/api/archive/plan" && req.method === "GET") {
 			const filename = url.searchParams.get("filename");
 			const customPath = url.searchParams.get("customPath") || undefined;
@@ -841,6 +845,7 @@ export async function startPlanReviewServer(options: {
 			archivePlanDecision("denied", feedback);
 			deleteDraft(draftKey, draftGeneration);
 			planDocumentDrafts?.settle(url.searchParams.get("client"));
+			if (reusePort && boundPort) rememberDeniedPlanPort(project, historySlug, boundPort);
 			publishDecision({ approved: false, feedback, savedPath, ...(answersOnly ? { answersOnly: true } : {}) });
 			json(res, { ok: true, savedPath });
 		} else if (url.pathname.startsWith("/api/")) {
@@ -851,7 +856,7 @@ export async function startPlanReviewServer(options: {
 	});
 
 	requestHostGuard.attach(server);
-	const { port, portSource } = await listenOnPort(server);
+	const { port, portSource } = await listenOnPort(server, reusePort ? takeDeniedPlanPort(project, historySlug) : undefined);
 	boundPort = port;
 	// Remote sessions serve the app page compressed (#1617); start gzip (what
 	// browsers ask for over plain http) now so the first load does not wait.

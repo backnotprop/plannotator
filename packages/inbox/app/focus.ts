@@ -1,5 +1,7 @@
 /** Closing a screen back to the one under it, and where focus goes when a screen opens. */
 
+import { isCoordinatorChat } from '../coordinator/coordinatorStore';
+import { phoneTabs, showPhoneTabs } from '../coordinator/paneHistory';
 import type { ConnectContext } from '../harnesses';
 import { modalOpen } from '../shortcuts/guards';
 import { rowSwipeInHand } from '../rowSwipe';
@@ -21,6 +23,13 @@ import { closeToWall } from './wallReturn';
  * a new entry, so the browser's Back reopens what was just closed.
  */
 export function closeTo(route: Route): void {
+  const from = readRoute();
+  if (from.thread && from.thread === route.thread && (from.file || from.ref) && isCoordinatorChat(from.thread)) {
+    // Closing the file tab leaves Threads (or the selected worker) in front.
+    // On a phone it takes the file's entry, so Forward cannot reopen it.
+    if (isPhone() && !phoneTabs(from.thread)) showPhoneTabs(from.thread, null, true);
+    return writeRoute(route, { replace: true, fullMark: null });
+  }
   if (!backOnClose(route, isPhone(), window.history)) writeRoute(route);
 }
 

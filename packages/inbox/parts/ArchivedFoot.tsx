@@ -9,7 +9,7 @@ import type { ReactNode } from 'react';
  */
 export function ArchivedFoot({ movedTo, shipIt, asker, onUnarchive, end }: { movedTo: InboxMovedTo | null | undefined; shipIt?: InboxShipIt | null; asker: string; onUnarchive: () => void; end?: ReactNode }) {
   return (
-    <div className="ib-acts">
+    <div className="ib-acts" data-foot-archived="">
       {/* An agent moved this thread's questions to another thread and archived it (resolve_message's moved_to). */}
       {movedTo ? (
         <span className="ib-st" data-moved-to={movedTo.thread_id}>

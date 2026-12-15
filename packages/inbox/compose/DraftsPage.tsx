@@ -104,7 +104,7 @@ export function DraftsPage({
           {list.length > 0 && <h2 className="ib-drafts-h">Messages</h2>}
         </>
       )}
-      {drafts && list.length === 0 && replies.length === 0 && <p className="ib-drafts-empty">No drafts. Closing a message you did not send asks whether to keep it here.</p>}
+      {drafts && list.length === 0 && replies.length === 0 && <p className="ib-drafts-empty">No drafts. Unsent messages and replies are saved here automatically.</p>}
       <div className="ib-drafts-list" role="list">
         {list.map((draft) => {
           const written = subjectPreview(draft.body);
