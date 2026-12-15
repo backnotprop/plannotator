@@ -47,8 +47,8 @@ import { PrototypeWindow, openingOption, type PrototypeOption } from './Prototyp
 import { prototypeNames, questionPrototypePages } from '../prototypes';
 import { artifactKey, artifactOfFile, latestDiagramFor, newestViewableFile, openArtifactKey, threadArtifacts, threadLinkAttachments } from '../artifacts';
 import { ArtifactsView, HtmlArtifactOpen } from './ArtifactsView';
-import { ArtifactSizes, ArtifactSizeContext, useArtifactSize } from './ArtifactSize';
-import { ArtifactsBar, ThreadLinksView, ThreadViewSwitch } from './ThreadLinksView';
+import { useArtifactSize } from './ArtifactSize';
+import { ArtifactsBar, ThreadArtifactBody, ThreadArtifactControls } from './ThreadLinksView';
 import { threadLinks } from '../threadLinks';
 import { useDefaultRefHost } from '../defaultRefHost';
 import { fileViewFor, openingView, parseFileView, readFileViewChoice, writeFileViewChoice, type FileView } from '../fileView';
@@ -4425,10 +4425,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   // are known: before that "Links" would stand alone and then turn into the toggle.
   const artifactSize = useArtifactSize();
   const viewSwitch = files !== null && (
-    <>
-      <ThreadViewSwitch links={linkList.count} artifacts={artifactList.length} linksOn={linksOn} onLinks={(on) => onLinks?.(on)} />
-      {!linksOn && artifactList.length > 0 && <ArtifactSizes {...artifactSize} />}
-    </>
+    <ThreadArtifactControls sizes={artifactSize} links={linkList.count} artifacts={artifactList.length} linksOn={linksOn} onLinks={(on) => onLinks?.(on)} />
   );
 
   // The copy menus (CopyMenus.tsx): the header's ⋯ and each open message's.
@@ -5173,33 +5170,26 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
       {/* An html block opened big from the Artifacts grid or wall (HtmlArtifactOpen.tsx), with the message's own comments. */}
       <HtmlArtifactOpen threadId={thread.thread_id} messages={thread.messages} commentsOf={(m) => ((m.author.kind === 'agent' || !isInboxNote(m)) && liveMessage(m) ? (messageComments.get(m.id) ?? NO_ANNOTATIONS) : null)} acts={acts} />
       {artifactsOn && !phone && <ArtifactsBar onBack={() => onArtifacts?.(false)}>{viewSwitch}</ArtifactsBar>}
-      {linksOn && (
-        <div className="ib-pbody ib-artbody">
-          <ThreadLinksView ref={linksHeadingRef} links={linkList} />
-        </div>
-      )}
       {artifactsOn && (
-        <ArtifactSizeContext.Provider value={artifactSize.size}>
-          <div className="ib-pbody ib-artbody" data-size={artifactSize.size} hidden={linksOn}>
-            <ArtifactsView
-              ref={artifactsHeadingRef}
-              focusTile={focusArtifact}
-              threadId={thread.thread_id}
-              artifacts={files === null ? null : artifactList}
-              annotationCounts={countsByPath}
-              openId={file && !shownFull ? file.id : null}
-              // Focus comes back to the tile the file opened from.
-              onOpen={(artifact) => openFromMessage(artifact.attachment, null, () => (artifactOpened.current = artifactKey(artifact)))}
-              onOpenGuide={(artifact) => {
-                artifactOpened.current = artifactKey(artifact);
-                onOpenGuide(artifact.messageId);
-              }}
-              onOpenAs={phone || fileStacked ? undefined : (artifact, view) => openFromMessage(artifact.attachment, view, () => (artifactOpened.current = artifactKey(artifact)))}
-              openIn={openIn}
-              phone={phone}
-            />
-          </div>
-        </ArtifactSizeContext.Provider>
+        <ThreadArtifactBody links={linksOn ? linkList : null} heading={linksHeadingRef} size={artifactSize.size}>
+          <ArtifactsView
+            ref={artifactsHeadingRef}
+            focusTile={focusArtifact}
+            threadId={thread.thread_id}
+            artifacts={files === null ? null : artifactList}
+            annotationCounts={countsByPath}
+            openId={file && !shownFull ? file.id : null}
+            // Focus comes back to the tile the file opened from.
+            onOpen={(artifact) => openFromMessage(artifact.attachment, null, () => (artifactOpened.current = artifactKey(artifact)))}
+            onOpenGuide={(artifact) => {
+              artifactOpened.current = artifactKey(artifact);
+              onOpenGuide(artifact.messageId);
+            }}
+            onOpenAs={phone || fileStacked ? undefined : (artifact, view) => openFromMessage(artifact.attachment, view, () => (artifactOpened.current = artifactKey(artifact)))}
+            openIn={openIn}
+            phone={phone}
+          />
+        </ThreadArtifactBody>
       )}
       <div className="ib-pfoot" data-sending-reply={sending ? '' : undefined} ref={footRef} hidden={artifactsOn} data-under={textUnder ? '' : undefined}>
         {footNote}
