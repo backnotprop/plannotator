@@ -9,7 +9,9 @@
  *  2. Made a coordinator on Laptop: Studio's window shows its sidebar entry, its workers leave the list, and its chat
  *     stays an ordinary row there: nothing above the list, no count or badge, the place its latest message gives it.
  *     The coordinator writes: its row goes to the top, unread, on a desktop and a phone, as any thread's.
- *  3. Ended on Laptop: the workers are rows again by themselves (the change reaches it with no reload).
+ *  3. From Studio's window, in Laptop's chat: its foot is a thread's (Reply, the threads' reply box), and a reply sent
+ *     there lands in Laptop's thread.
+ *  4. Ended on Laptop: the workers are rows again by themselves (the change reaches it with no reload).
  *
  * Pictures: whole-window shots at 1440×900, light and dark, in PLANNOTATOR_COORDINATOR_LINKED_SHOTS or
  * .local/test-results/coordinator-linked/. Made-up projects and people only. Build the binary first (see inbox.spec.ts).
@@ -258,10 +260,31 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   await linked.close();
 });
 
-test("3. Ended on Laptop: the workers are rows again by themselves", async () => {
+test("3. From Studio's window, Laptop's chat replies through the threads' box", async () => {
+  await page.locator(`[data-coordinator-nav="${coordinator}"]`).click();
+  const chatPane = page.locator(`section.ib-pane[data-thread-id="${chat}"]:not(.ib-co-page)`);
+  await expect(chatPane.locator('[data-co-head]')).toBeVisible({ timeout: 20_000 });
+  // The threads' foot, not a box of its own.
+  await expect(chatPane.locator('.ib-co-input')).toHaveCount(0);
+  await chatPane.locator('.ib-pfoot [data-reply-button]').click();
+  const box = chatPane.locator('.ib-rbox');
+  await expect(box.getByRole('textbox')).toBeFocused();
+  await box.getByRole('textbox').fill('Ship the changelog once Bob Tully signs off.');
+  await box.getByRole('button', { name: /^Send/ }).first().click();
+  await expect
+    .poll(async () => {
+      const { thread } = await read<{ thread: { messages: { author: { kind: string }; body: string }[] } }>(laptop, `/api/inbox/threads/${chat}`);
+      const last = thread.messages.at(-1)!;
+      return [last.author.kind, last.body];
+    }, { timeout: 20_000 })
+    .toEqual(['person', 'Ship the changelog once Bob Tully signs off.']);
+  await shot('03-laptop-chat-from-studio-reply');
+});
+
+test("4. Ended on Laptop: the workers are rows again by themselves", async () => {
   await pressOnLaptop(`/api/inbox/coordinators/${coordinator}/end`, {});
   await expect(page.locator('[data-coordinator-nav]')).toHaveCount(0);
   for (const thread of [chat, ...workers, other]) await expect(row(thread)).toBeVisible({ timeout: 20_000 });
-  await shot('03-ended-on-laptop-rows-back-in-studio');
+  await shot('04-ended-on-laptop-rows-back-in-studio');
   expect(errors).toEqual([]);
 });

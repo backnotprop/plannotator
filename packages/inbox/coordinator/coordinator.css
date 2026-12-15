@@ -415,19 +415,7 @@
   .ib-co-head .ib-co-head-name { font-size: var(--ib-fs-14-5, 14.5px); }
 }
 
-/* The compact entry uses the same draft, upload and send paths as the expanded editor. */
-.ib-co-input { display: flex; align-items: center; gap: 6px; padding: 6px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); }
-.ib-co-input:focus-within { border-color: var(--ring); }
-.ib-co-write { min-width: 0; flex: 1; display: flex; align-items: center; gap: 8px; padding: 0 8px; min-height: 36px; text-align: left; font: inherit; font-size: var(--ib-fs-14, 14px); color: var(--muted-foreground); background: none; border: none; cursor: text; }
-.ib-co-write > span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ib-co-picks { font-size: var(--ib-fs-12-5, 12.5px); color: var(--foreground); }
-.ib-co-attach { display: grid; place-items: center; position: relative; color: var(--muted-foreground); width: 34px; height: 34px; border-radius: 8px; }
-.ib-co-attach input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.ib-co-attach:hover { background: var(--muted); color: var(--foreground); }
-.ib-co-attach:focus-within { outline: 2px solid var(--ring); }
-.pn-inbox .ib-co-input .ib-btn { display: inline-flex; justify-content: center; align-items: center; padding: 0; width: 34px; height: 34px; border-radius: 9px; }
 .ib-co-receipt { color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); line-height: 1.6; margin-top: 5px; }
-[data-co-chat] .ib-pfoot .ib-rscroll :is(.ib-rtext, .ib-rmirror) { min-height: 44px; padding-block: 10px 6px; }
 .ib-co-receipt summary { cursor: pointer; width: fit-content; }
 .ib-co-receipt[open] > span { display: block; }
 
@@ -612,10 +600,30 @@
 .pn-inbox [data-co-chat] { --co-feed: 760px; --co-bubble: color-mix(in oklch, var(--foreground) 7%, var(--card)); }
 .pn-inbox.dark [data-co-chat], .dark .pn-inbox [data-co-chat] { --co-bubble: color-mix(in oklch, var(--foreground) 11%, var(--card)); }
 .pn-inbox [data-co-chat] > :is(.ib-pbody, .ib-pfoot) { padding-inline: max(20px, calc((100% - var(--co-feed)) / 2)); }
-.pn-inbox [data-co-chat] > .ib-pfoot { border-top: 0; background: transparent; }
 .pn-inbox [data-co-chat] .ib-pbody > .ib-tmeta { justify-content: center; text-align: center; }
+/* Its reply box floats over the messages (the owner, 2026-12-14: "like Grokbot here, instead of the shadow and the line
+   above"; this chat only). The feed runs under the foot by the foot's height (`--co-foot`, measured by floatingFoot.ts), with
+   as much room at its end, so the last message scrolls clear of the box. The foot draws no band, line or shadow, and a
+   press between its parts reaches the message under it; Reply's row and the open box are each a rounded box of their own. */
+/* It stops a corner's radius above the box's bottom edge, so no word shows in the box's rounded bottom corners. */
+.pn-inbox [data-co-chat] > .ib-pbody { margin-bottom: min(0px, calc(18px - var(--co-foot, 0px))); scroll-padding-bottom: var(--co-foot, 0px); }
+/* Room for the box whatever else sets the thread's padding: a short screen's keyboard takes it all, and decision mode's
+   pill asks for 64 px over the foot (inbox.css), kept here on top of the box. */
+:root .pn-inbox section.ib-pane[data-co-chat] > .ib-pbody { padding-bottom: calc(var(--co-foot, 18px) + var(--co-pill, 0px)); }
+.pn-inbox:has(.ib-dm-pill) [data-co-chat] { --co-pill: 46px; }
+/* "↓ N new" clears the box by 12 px. A sticky part stops at the feed's padding, which already ends 18 px above the foot. */
+.pn-inbox [data-co-chat] > .ib-pbody > .ib-npill-wrap { bottom: -6px; }
+.pn-inbox [data-co-chat] > .ib-pfoot, .pn-inbox [data-co-chat] > .ib-pfoot[data-under] { border-top: 0; background: transparent; box-shadow: none; pointer-events: none; }
+.pn-inbox [data-co-chat] > .ib-pfoot > * { pointer-events: auto; }
+.pn-inbox [data-co-chat] > .ib-pfoot > .ib-footrow { padding: 7px 8px; border: 1px solid var(--border); border-radius: 18px; background: var(--card); }
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox { margin-bottom: 0; border-radius: 18px; }
+.pn-inbox [data-co-chat] > .ib-pfoot > :is(.ib-archnote, .ib-acts:not(.ib-footrow), [data-foot-error], [data-foot-held], .ib-error) { padding: 8px 12px; border-radius: 14px; background: var(--card); }
 
-.pn-inbox [data-co-chat] .ib-message + .ib-message { border-top: 0; padding-top: 0; margin-top: 8px; }
+/* No line over any message, whatever it follows. A reply on its way ("Sending…") follows the working block, not a
+   message, so `+` alone left it the thread's line until it landed (the owner, 2026-12-14: "a flash of a weird line
+   border above the message"). */
+.pn-inbox [data-co-chat] .ib-pbody .ib-message { border-top: 0; }
+.pn-inbox [data-co-chat] .ib-message + .ib-message { padding-top: 0; margin-top: 8px; }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] + .ib-message[data-author="agent"],
 .pn-inbox [data-co-chat] .ib-message[data-author="agent"] + .ib-message[data-author="person"] { margin-top: 18px; }
 
