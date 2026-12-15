@@ -128,7 +128,9 @@ import { drawMessageHead, HeadMark } from '../parts/MessageHead';
 import { drawActionItems, drawMessageBody, type MessageBodyData } from '../parts/MessageBodyView';
 import { QuestionsOnlySwitch, QuestionsOnlyView, useQuestionsOnly } from '../thread/QuestionsOnly';
 import { speakerWords } from '../thread/speaker';
-import { Subagents } from '../parts/Subagents';
+import { handoffs, Subagents } from '../parts/Subagents';
+import { isWorking } from '../parts/sharedActivity';
+import { useThreadSubagents } from '../data/subagents';
 import { AuthorNamesProvider, useThreadAuthors } from '../thread/authorNames';
 import { LaunchDeleteConfirm } from '../parts/LaunchDeleteConfirm';
 import type { MessageActs } from '../parts/messageActs';
@@ -271,7 +273,7 @@ export { AckPill, MessageBody, routeSendAnnotations, sendTargetsOf, type SendTar
 type SendOptions = { despiteReplaced?: boolean; routed?: boolean; stayFull?: boolean; endedChecked?: ReadonlySet<string> };
 
 
-export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorker = false, onPaneFocus, inReviews = false, reviewView = null, onInReviews, notice, headLine = null, footNote = null, thread: threadRead, threadSteps = null, codeReview = false, pullReview, machine = null, onMachineUpdate, onNewMessageWith, outbox = NO_OUTBOX, outboxAll, onDismissOutbox, sent, onQuestions, onSentRead, onPickSaves, onChanged, onTakenBack, draftChanged = 0, filesChanged = 0, draftSignal = null, filesSignal = null, onClose, file, onOpenFile, onOpenGuide, lookSeq, seenThrough = null, onSeen, covered = false, parked = false, onScreenChange, row, drawn = null, onMarkRead, onMarkUnread, onAck, onAction, onArchive, pinned = false, onPin, priority, onSnooze, onUnsnooze, snoozeBlocked, replyRequest, onReplyOpened, onSide, onSideWords, replyWords = null, onReplyWordsTaken, backLabel = 'Inbox', fileBackLabel, cardChip, phone = false, stacked = false, fileStacked = false, namedFile = null, onOpenNamedFile, remote = false, onBackToList, onToast, linkOf, onInboxLink, fullFromSide = false, fullExitFile = null, landing = null, onLanded, artifacts: artifactsRoute = false, onArtifacts, links: linksRoute = false, onLinks, decide = null, threadAlone = false, paired = false, fullSidebar = true, onFull, run: runLine, attachCommand = null, onRunChanged, openedWith = null, snoozeBack = null, agentContext = null, agentFilter = null, onAgentFilter, replyPart = null, onReplyPartTaken, onReplyPartOutcome, onOpenCanvas = null, sketchHeader = null, sketchHeaderKey = '', speakerNames = null, tagSeam = null, onMessageAgent = null, questionsExtra = null }: ThreadPaneProps) {
+export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, coordinatorWorker = false, onPaneFocus, inReviews = false, reviewView = null, onInReviews, notice, headLine = null, footNote = null, thread: threadRead, threadSteps = null, codeReview = false, pullReview, machine = null, onMachineUpdate, onNewMessageWith, outbox = NO_OUTBOX, outboxAll, onDismissOutbox, sent, onQuestions, onSentRead, onPickSaves, onChanged, onTakenBack, draftChanged = 0, filesChanged = 0, draftSignal = null, filesSignal = null, onClose, file, onOpenFile, onOpenGuide, lookSeq, seenThrough = null, onSeen, covered = false, parked = false, onScreenChange, row, drawn = null, onMarkRead, onMarkUnread, onAck, onAction, onArchive, pinned = false, onPin, priority, onSnooze, onUnsnooze, snoozeBlocked, replyRequest, onReplyOpened, onSide, onSideWords, replyWords = null, onReplyWordsTaken, backLabel = 'Inbox', fileBackLabel, cardChip, phone = false, stacked = false, fileStacked = false, namedFile = null, onOpenNamedFile, remote = false, onBackToList, onToast, linkOf, onInboxLink, fullFromSide = false, fullExitFile = null, landing = null, onLanded, artifacts: artifactsRoute = false, onArtifacts, links: linksRoute = false, onLinks, decide = null, threadAlone = false, paired = false, fullSidebar = true, onFull, run: runLine, attachCommand = null, onRunChanged, openedWith = null, snoozeBack = null, agentContext = null, agentFilter = null, onAgentFilter, replyPart = null, onReplyPartTaken, onReplyPartOutcome, onOpenCanvas = null, sketchHeader = null, sketchHeaderKey = '', speakerNames = null, tagSeam = null, onMessageAgent = null, questionsExtra = null }: ThreadPaneProps) {
   /**
    * The questions this pane's own saves brought back (by `<message id>/<key>`), and how many saves landed. The thread
    * drawn is the one read, its questions never older than these: a read that left before the last keys were saved
@@ -3512,6 +3514,14 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   // When an active turn and the checklist share the foot, the run still owns Stop and its notices.
   const listHome = !resolved && !(guard && staleQuestions.length > 0) && newMessage?.kind !== 'compose' && (box.open || !(route.open && asking));
   const footWork = listHome && shownRun?.state === 'working' && !shownRun.own;
+  // Only membership and state changes reach the feed. The rolling line subscribes
+  // to the actions itself so a step does not redraw the conversation.
+  const workers = useThreadSubagents(parked || covered ? null : thread.thread_id, machine?.id ?? null,
+    { rows: false, open: null, every: true })?.subagents;
+  const workerMarkers = useMemo(() => workers?.length ? handoffs(feed, workers) : null, [feed, workers]);
+  const running = workers?.filter(isWorking);
+  const workerFoot = listHome && !!workers?.length && !questionsOnly.on;
+  const workerActive = workerFoot && !!running?.length;
   const runInMessage = !!shownRun && !coordinatorChat && !footWork;
   const [stopSlot, setStopSlot] = useState<HTMLElement | null>(null);
   // Replacing a receipt can briefly clamp WebKit's scrollTop during commit without a net resize.
@@ -4094,7 +4104,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   const sendAria = useShortcutAria({ scope: inboxThreadShortcuts, action: 'send' });
   const openItemsKeyShown = useShortcutHintShown({ scope: inboxThreadShortcuts, action: 'openItems' });
   const typeKey = useInboxTypeKey();
-  const footSig = [footWork, showAskerNote, anyOtherLive, footStatusShown, draftKept, picksCount, records.length, unanswered.length, keepOpen, skipIds.size, openQShown, openQ.questions.length, openActions.length, phone, replyKeyShown, openItemsKeyShown, stepsButtonSig(stepLists, stepsAnswered)].join('|');
+  const footSig = [footWork, workerFoot, workerActive, showAskerNote, anyOtherLive, footStatusShown, draftKept, picksCount, records.length, unanswered.length, keepOpen, skipIds.size, openQShown, openQ.questions.length, openActions.length, phone, replyKeyShown, openItemsKeyShown, stepsButtonSig(stepLists, stepsAnswered)].join('|');
   const rowFittedFor = useRef('');
   const fitRowRef = useRef<(force?: boolean) => void>(() => {});
   fitRowRef.current = (force = false) => {
@@ -4511,7 +4521,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
       <PlanWaitingChip messages={thread.messages} closed={resolved && !cameBack} onJump={(messageId) => jumpTo({ kind: 'message', messageId })} />
       {/* The session ended (the note above says so): what the person can do about it; one line on a phone too (thread/phoneFootFit.ts). */}
       {endedActions}
-      {!footWork && !chatSend && stepLists.length > 0 && <StepsButton {...stepsProps} />}
+      {!footWork && !chatSend && !workerActive && stepLists.length > 0 && <StepsButton {...stepsProps} />}
     </>
   );
   /** What the open box shows and does (components/reply/ReplyBox.tsx), read by its controller as the box is drawn. */
@@ -4713,6 +4723,18 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
         )}
       </div>
   );
+  const workerProps = {
+    threadId: thread.thread_id, machine: machine?.id ?? null,
+    onJump: (messageId: string) => jumpTo({ kind: 'message', messageId }),
+  };
+  const markersAt = (i: number) => {
+    const gap = workerMarkers?.get(i);
+    if (!gap || questionsOnly.on) return null;
+    return Array.from(gap, ([session, all]) =>
+      <div className="ib-sub-marker" key={`sub-${session}-${Math.min(...all.map(one => one.started_at))}`}>
+        <Subagents {...workerProps} all={all} marker />
+      </div>);
+  };
   return (
     <CommentPictures thread={thread.thread_id} records={records}>
     <ReuseContext.Provider value={reuseApi}><HeldScopeContext.Provider value={footHeld.scope}><AuthorNamesProvider value={authors.sharedName} menu={authors.acts}><OwnStartMark name={runLine?.own?.name} session={startedTo?.session}>
@@ -4846,6 +4868,8 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
           // With more than 20 new, the older new ones start behind a fold (planFolds): the line sits above that fold.
           const backHere = snoozeBackPlace.current?.above === message.id;
           if (run < 0 && hiddenNow.has(message.id)) return before;
+          const markers = markersAt(index);
+          if (markers) before.push(...markers);
           if (isNew && index > 0 && thread.messages.findIndex((m) => fresh.has(m.id)) === index) {
             before.push(
               <div className="ib-newdiv" key="new-divider" data-new-divider="" data-snooze-back-line={backHere ? '' : undefined} role="separator" aria-label={backHere ? `${snoozeBackWords}: ${plural(fresh.size, 'new message')}` : `New since you looked: ${plural(fresh.size, 'message')}`}>
@@ -5173,10 +5197,8 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
             </article>,
           );
           return before;
-        })}
+        }).concat(markersAt(feed.length) ?? [])}
         {threadMoves.end.map((move) => moveLine(move))}<CloudMoveLive threadId={thread.thread_id} />
-        {/* A coordinator's are in its Threads panel (coordinator/CoordinatorList.tsx). */}
-        {!coordinatorChat && <Subagents threadId={thread.thread_id} machine={machine?.id ?? null} place="thread" />}
         {(coordinatorChat || footWork) && shownRun && !runInCard && <RunStopPlace value={coordinatorChat && footWork && !chatStop ? false : stopSlot}><div className="ib-co-runfoot" data-co-run-foot={coordinatorChat ? '' : undefined}><RunLine coordinatorChat={coordinatorChat} footWork={footWork} run={shownRun} canOpen={!!openTerminal} canReaddress={waitingCanMove && anotherCanTake} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => onRunChanged?.()} onChangeUrl={changeCloneUrl} /></div></RunStopPlace>}
         {reviewView && <ReviewViewNote view={reviewView} />}
         {/* Held replies, "Sending…", the live regions (thread/SendStrip.tsx, the foot's held status): at the questions view's end while it is on. */}
@@ -5236,10 +5258,13 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
             </button>
           </div>
         )}
-        {(footWork || chatSend) && (
+        {(footWork || chatSend || workerFoot) && (
           <div className="ib-work-strip" data-work-strip="" data-work-sending={chatSend ? '' : undefined}>
-            <WorkLine {...stepsProps} pending={chatSend} run={footWork ? shownRun : null} machine={machine?.id ?? null} session={replySession ?? root.to?.session ?? null} />
-            {!coordinatorChat && <RunStopSlot slot={setStopSlot} />}
+            {(footWork || chatSend || workerActive) && <WorkLine {...stepsProps} pending={chatSend} run={footWork ? shownRun : null}
+              workers={workerActive ? { thread: thread.thread_id, since: Math.min(...running!.map(one => one.started_at)) } : undefined}
+              machine={machine?.id ?? null} session={replySession ?? root.to?.session ?? null} />}
+            {workerFoot && <Subagents {...workerProps} all={workers} onPanel={showSubagents} />}
+            {!coordinatorChat && footWork && <RunStopSlot slot={setStopSlot} />}
           </div>
         )}
         {nextChat.choice}

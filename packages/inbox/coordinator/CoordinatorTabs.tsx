@@ -11,6 +11,7 @@ import { PanelSteps, usePanelSteps } from './coordinatorStepChanges';
 import { MachineGraph } from './MachineGraph';
 import { machinePlaces } from './machinePlaces';
 import { CoordinatorList } from './CoordinatorList';
+import { usePanelSubagents } from './panelSubagents';
 import { CoordinatorWorker, WorkerHistory } from './CoordinatorWorker';
 import { heldEntries, type CoordinatorLines } from './useCoordinatorLines';
 import type { ChatFileTabs, WorkerTarget } from './CoordinatorScreen';
@@ -27,6 +28,7 @@ const THREADS = 'threads';
 const FILE = 'file:';
 
 export interface TabsProps {
+  showWorkers?: number;
   host?: ThreadSlotHost;
   target: WorkerTarget | null;
   show: (next: WorkerTarget | null) => void;
@@ -53,7 +55,7 @@ interface DockProps extends TabsProps {
 
 /** The list stays mounted under worker tabs, including its open disclosure and scroll position.
  * The width that matters is what's left beside the sidebar, even when the dock itself is hidden. */
-export function CoordinatorTabs({ coordinator, lines, host, target, show, compact, visible, obscured, phone,
+export function CoordinatorTabs({ showWorkers, coordinator, lines, host, target, show, compact, visible, obscured, phone,
   onCompact, onBack, onJumpToAsk, workerFocus, onWorkerFocus, openOutside, chatFile, wide = false, onWide }: DockProps) {
   const dock = useRef<HTMLDivElement>(null);
   const jumpToAsks = useRef<(() => void) | null>(null);
@@ -132,10 +134,14 @@ export function CoordinatorTabs({ coordinator, lines, host, target, show, compac
   const chatTab = chatFile?.tab ?? null;
 
   const panelSteps = usePanelSteps(lines.byId, viewing && !id && !chatOpen, host?.stepsBus.subscribe);
+  const ownSubagents = usePanelSubagents(coordinator, viewing && !id && !chatOpen);
   const places = useMemo(() => machinePlaces(lines.lines), [lines.lines]);
   const [filter, setFilter] = useState<string | null>(null);
+  useLayoutEffect(() => { if (showWorkers) setFilter(null); }, [showWorkers]);
   const selectedPlace = places.length > 1 ? places.find((p) => p.key === filter) : undefined;
   if (filter && !selectedPlace) setFilter(null);
+  // They run where the coordinator does.
+  const subagents = !selectedPlace || selectedPlace.key === (coordinator.machine ? `machine:${coordinator.machine}` : 'local') ? ownSubagents : undefined;
   // The coordinator points at a thread the choice hides: all threads again, so its row is there to scroll to.
   const pointed = coordinator.pointed;
   const [pointSeen, setPointSeen] = useState(pointed?.at ?? null);
@@ -158,7 +164,7 @@ export function CoordinatorTabs({ coordinator, lines, host, target, show, compac
     </span>;
   };
   const strip: SpaceTab[] = [
-    { key: THREADS, label: 'Threads', name: (className) => <span className={className}>Threads <span className="ib-co-n">{selectedPlace?.threads.size ?? lines.lines.length}</span></span> },
+    { key: THREADS, label: 'Threads', name: (className) => <span className={className}>Threads <span className="ib-co-n">{(selectedPlace?.threads.size ?? lines.lines.length) + (subagents ? subagents.lines.length + subagents.more : 0)}</span></span> },
     ...tabs.flatMap((key) => {
       const line = lines.byId.get(key);
       const file = workerFiles.get(key);
@@ -227,7 +233,7 @@ export function CoordinatorTabs({ coordinator, lines, host, target, show, compac
       </nav>
       <div className="ib-co-panel" hidden={!!id || chatOpen} {...spaceTabPanelProps(prefix, THREADS)}>
         <PanelSteps.Provider value={panelSteps}>
-          <CoordinatorList jumpToAsks={jumpToAsks} selectedPlace={selectedPlace} coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk} onOpen={(key) => show({ id: key })}
+          <CoordinatorList showWorkers={showWorkers} jumpToAsks={jumpToAsks} selectedPlace={selectedPlace} coordinator={coordinator} lines={lines} subagents={subagents} onJumpToAsk={onJumpToAsk} onOpen={(key) => show({ id: key })}
             history={(line) => <WorkerHistory line={line} open={show} decide={host?.decideQuestion} visible={viewing && !id} />} />
         </PanelSteps.Provider>
       </div>

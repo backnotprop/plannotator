@@ -1,5 +1,5 @@
 import { Popover } from '@base-ui/react/popover';
-import { useLayoutEffect, useRef, useState, useId } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, useId } from 'react';
 import type { InboxRun, InboxStepsWire } from '@plannotator/core/inbox-types';
 import type { InboxRunSteps } from '@plannotator/core/inbox-run-steps';
 import { inboxRunSilenceWords } from '@plannotator/core/inbox-run-line';
@@ -9,6 +9,8 @@ import { stepsButtonList, stepsCount } from '../steps/model';
 import { stepsEdgeLine, type EdgeLine } from '../steps/edgeLine';
 import { inboxNow, useRunSteps } from '../data/runSteps';
 import { StepList, StepsPopover } from './RunSteps';
+import { activities, newestAction, type Activity } from './sharedActivity';
+import { useThreadSubagents } from '../data/subagents';
 import { runAction } from './runAction';
 import './workLine.css';
 
@@ -17,6 +19,7 @@ export type WorkLineProps = StepsButtonProps & {
   machine: string | null;
   session?: string | null;
   fallback?: string;
+  workers?: { thread: string; since: number | null };
   pending?: string | null;
 };
 
@@ -44,25 +47,29 @@ function useRunVisible(active: boolean) {
 
 // At most one pending change. A newer phrase replaces it without moving
 // the deadline. Nothing ticks while the words stay the same.
-function RollingAction({ phrase }: { phrase: string }) {
-  const [pair, setPair] = useState({ text: phrase, from: '', index: 0 });
+function RollingAction({ phrase, actor, shared, shown }: { phrase: string; actor?: Activity; shared: boolean; shown: Map<string, number> }) {
+  const [pair, setPair] = useState({ text: phrase, actor, from: '', previous: actor, index: 0 });
   const changed = useRef(performance.now());
   useLayoutEffect(() => {
-    if (pair.text === phrase) return;
+    if (pair.actor) shown.set(pair.actor.key, changed.current);
+    if (pair.text === phrase && pair.actor?.key === actor?.key && pair.actor?.name === actor?.name) return;
     const advance = () => {
       changed.current = performance.now();
-      setPair({ text: phrase, from: pair.text, index: pair.index + 1 });
+      setPair({ text: phrase, actor, from: pair.text, previous: pair.actor, index: pair.index + 1 });
     };
-    const remaining = changed.current + 1150 - performance.now();
+    const remaining = changed.current + (shared ? 2300 : 1150) - performance.now();
     if (remaining <= 0) return advance();
     const timer = setTimeout(advance, remaining);
     return () => clearTimeout(timer);
-  }, [phrase, pair]);
+  }, [phrase, pair, actor, shared, shown]);
+
+  const line = (who: Activity | undefined, text: string) => who
+    ? <><bdi className="ib-work-who">{who.name}</bdi><span> · {text}</span></> : text;
 
   return (
     <span className="ib-work-window" key={pair.index}>
-      {pair.from && <span className="ib-work-previous" aria-hidden="true">{pair.from}</span>}
-      <span className="ib-work-current" data-change={pair.from ? '' : undefined}>{pair.text}</span>
+      {pair.from && <span className="ib-work-previous" aria-hidden="true">{line(pair.previous, pair.from)}</span>}
+      <span className="ib-work-current" data-change={pair.from ? '' : undefined}>{line(pair.actor, pair.text)}</span>
     </span>
   );
 }
@@ -103,37 +110,45 @@ function Goal({ list, edge, more }: { list: InboxStepsWire; edge: EdgeLine; more
   );
 }
 
-export function WorkLine({ run, machine, session, pending, fallback = 'Working', ...props }: WorkLineProps) {
+export function WorkLine({ run, machine, session, pending, workers, fallback = 'Working', ...props }: WorkLineProps) {
   const active = !!run && run.state === 'working';
-  const { ref, visible } = useRunVisible(active);
+  const shared = workers?.since != null;
+  const { ref, visible } = useRunVisible(active || shared);
+  const subs = useThreadSubagents(shared && visible ? workers.thread : null, machine, { rows: 'live', open: null, every: false });
+  const previous = useRef(new Map<string, Activity>());
+  const shown = useRef(new Map<string, number>());
+  const live = useMemo(() => activities(subs?.subagents ?? [], previous.current, Date.now() - (subs?.ahead ?? 0)), [subs?.subagents]);
+  useLayoutEffect(() => { previous.current = live; }, [live]);
   const frame = useRunSteps(active && visible ? run.launch_id : null, machine);
   const turn = frame && frame.ended_at === undefined && frame.steps.length ? frame : null;
-  const since = turn?.turn_at ?? (run?.since ? Date.parse(run.since) : null);
-  const now = inboxNow(machine);
+  const since = turn?.turn_at ?? (run?.since ? Date.parse(run.since) : workers?.since ?? null);
+  const now = !active && subs ? Date.now() - subs.ahead : inboxNow(machine);
   const age = since == null || !Number.isFinite(since) ? 0 : Math.max(0, now - since);
   const [, tick] = useState(0);
   useLayoutEffect(() => {
-    if (!active || !visible || since == null || !Number.isFinite(since)) return;
+    if ((!active && !shared) || !visible || since == null || !Number.isFinite(since)) return;
     const unit = age < 60_000 ? 1000 : 60_000;
     const timer = setTimeout(() => tick(n => n + 1), unit - age % unit);
     return () => clearTimeout(timer);
-  }, [active, visible, age, since]);
+  }, [active, shared, visible, age, since]);
 
-  if (!active && !pending) return <StepsButton {...props} />;
-  const first = stepsButtonList(props.lists, props.answeredSince);
   const current = turn?.steps.at(-1);
-  const phrase = pending ?? (current ? runAction(current) : fallback);
+  const actor = useMemo(() => pending ? undefined : newestAction(live, current, shown.current), [pending, live, current?.at]);
+  if (!active && !pending && !shared) return <StepsButton {...props} />;
+  const first = stepsButtonList(props.lists, props.answeredSince);
+
+  const phrase = pending ?? actor?.words ?? (current ? runAction(current) : fallback);
   const elapsed = since == null ? '' : age < 60_000 ? `${Math.max(1, Math.floor(age / 1000))} s` : `${Math.floor(age / 60_000)} min`;
   const silence = active ? inboxRunSilenceWords(run, now) : null;
   const edge = first && stepsEdgeLine(first, { now: new Date(now), answeredSince: props.answeredSince });
   const stepTime = edge?.live && edge.tail;
-  const description = [phrase, stepTime || elapsed, silence].filter(Boolean).join('. ');
+  const description = [actor?.name, phrase, stepTime || elapsed, silence].filter(Boolean).join('. ');
   const content = (
     <span className="ib-work-pair" data-silent={silence ? '' : undefined} data-goal={first ? '' : undefined}>
       {first && edge && <Goal list={first} edge={edge} more={props.lists.length - 1} />}
       <span className="ib-work-activity">
         {!first && <span className="ib-work-dot" />}
-        <RollingAction key={pending ?? turn?.turn_at ?? 0} phrase={phrase} />
+        <RollingAction key={visible ? pending ?? turn?.turn_at ?? 0 : 'hidden'} phrase={phrase} actor={actor} shared={shared} shown={shown.current} />
         {!stepTime && elapsed && <span className="ib-work-meta">{elapsed}</span>}
       </span>
       {silence && <span data-run-silent="">{silence}</span>}
