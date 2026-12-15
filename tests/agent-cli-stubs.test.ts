@@ -153,6 +153,7 @@ const OWN_FAKES = new Set([
   "inbox-rolling-lines.spec.ts",
   "inbox-linked-live-steps.spec.ts",
   "inbox-coordinator-feed.spec.ts",
+  "inbox-coordinator-bubbles.spec.ts",
   "inbox-coordinator-rename.spec.ts",
   "inbox-send-lands-at-end.spec.ts",
   "inbox-waiting-on.spec.ts",

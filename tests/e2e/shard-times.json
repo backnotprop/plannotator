@@ -79,6 +79,7 @@
   "inbox-contents.spec.ts": 41,
   "inbox-context-note-width.spec.ts": 1,
   "inbox-coordinator-feed.spec.ts": 75,
+  "inbox-coordinator-bubbles.spec.ts": 30,
   "inbox-coordinator-page-phone-webkit.spec.ts": 20,
   "inbox-coordinator-reply-webkit.spec.ts": 45,
   "inbox-coordinator-tot-webkit.spec.ts": 10,
