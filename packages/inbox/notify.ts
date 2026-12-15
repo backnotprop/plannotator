@@ -27,8 +27,7 @@
 import { setThisWindowId, windowStamp } from './thisWindow';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { InboxAuthor, InboxListRow, InboxMessage, InboxNotifyReach, InboxSectionId } from '@plannotator/core/inbox-types';
-import { inboxPermissionCommandLine, isInboxPermissionSession } from '@plannotator/core/inbox-permission';
-import { inboxQuestionWaitsForList, parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
+import { inboxQuestionWaitsForList } from '@plannotator/core/inbox-questions';
 import { INBOX_TURN_FAILED_WORDS } from '@plannotator/core/inbox-run-line';
 import { inboxApi, type InboxEvent, type ListModel, type NotificationSettings } from './api';
 import { formatCount, plural } from './format';
@@ -45,7 +44,7 @@ export const NOTIFICATION_TAG = 'plannotator-inbox';
 export const DECISION_NOTIFICATION_TAG = 'plannotator-inbox-decisions';
 
 interface NoticeQueue {
-  items: readonly { id: string; thread: { id: string }; command_preview?: string }[];
+  items: readonly { id: string; thread: { id: string } }[];
   count: number;
   open: () => void;
 }
@@ -153,7 +152,6 @@ export interface NotifyItem {
   author: InboxAuthor;
   /** A new question in it. */
   asks: boolean;
-  command?: string | null;
   /** The thread itself is new. */
   fresh: boolean;
   /** A launched session's turn in it ended in an error (its note, `InboxMessage.turn_error`). */
@@ -451,7 +449,7 @@ export function useInboxNotifications(options: {
   tabsRef.current = { onScreen: options.threadOnScreen, otherInFront: options.otherTabInFront };
   const onFailedTurnRef = useRef(options.onFailedTurn);
   onFailedTurnRef.current = options.onFailedTurn;
-  const messages = useRef(new Map<string, { threadId: string; author: InboxAuthor; command?: string | null }>());
+  const messages = useRef(new Map<string, { threadId: string; author: InboxAuthor }>());
   const counted = useRef(new Set<string>());
   /** Every thread a list read showed this page: a later line of one of those roots is never a new thread. */
   const known = useRef(new Set<string>());
@@ -507,7 +505,7 @@ export function useInboxNotifications(options: {
       try {
         const options: InboxNotificationOptions = {
           tag: DECISION_NOTIFICATION_TAG,
-          body: current.items[0]?.command_preview ?? 'Open the decision queue in Plannotator Inbox.',
+          body: 'Open the decision queue in Plannotator Inbox.',
           silent: !alert || !!rang,
           renotify: alert,
         };
@@ -647,9 +645,7 @@ export function useInboxNotifications(options: {
     if (!event) return;
     if (event.kind === 'message' && event.message.author.kind === 'agent') {
       const message = event.message;
-      const command = !queue.current && isInboxPermissionSession(event.message.author.session)
-        ? inboxPermissionCommandLine(message.body, parseInboxQuestionBlocks(message.body)[0]?.prompt ?? '') : null;
-      messages.current.set(message.id, { threadId: message.thread_id, author: message.author, command });
+      messages.current.set(message.id, { threadId: message.thread_id, author: message.author });
       // Any new agent message, by its first line (a look, an archive or a catch-up's later line is not news), for the
       // sound. An agent's routine change line and the Inbox's own launch notes (a dialog answered Cancel, a session
       // file gone) are notes of what happened, not words to the person: never news. A failed turn's note is (it notifies).
@@ -709,7 +705,7 @@ export function useInboxNotifications(options: {
       text = threadNotificationText({
         project: row?.project.name ?? 'Plannotator Inbox',
         agent: authorName(item.author),
-        subject: (!item.failed ? item.command : null) ?? row?.subject ?? '(no subject)',
+        subject: row?.subject ?? '(no subject)',
         section: row?.section ?? null,
         asks: burst.current.get(item.threadId)?.asks ?? item.asks,
         failed: item.failed === true,
@@ -804,7 +800,6 @@ export function useInboxNotifications(options: {
         threads.set(message.threadId, {
           threadId: message.threadId,
           author: message.author,
-          command: message.command,
           asks: true,
           fresh: before?.fresh ?? false,
           ...(before?.failed ? { failed: true } : {}),
