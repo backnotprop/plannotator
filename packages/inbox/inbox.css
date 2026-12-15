@@ -13451,7 +13451,9 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-wall[data-size='standard'] .ib-wall-cap-th { display: none; }
 .pn-inbox .ib-apin-wall { top: 7px; left: 7px; width: 26px; height: 26px; }
 .ib-wall-cell:is(:hover, :focus-within) .ib-apin-wall, .pn-inbox .ib-apin-wall.ib-apin-on { opacity: 1; }
-.ib-wall-more { display: flex; justify-content: center; padding: 20px 0; }
+/* Reserve the button's row when the last page arrives. Otherwise the browser
+   clamps scrollTop before the grid can measure the additional rows. */
+.ib-wall-more { display: flex; align-items: center; justify-content: center; height: 60px; }
 .pn-inbox .ib-wall-linkbtn { color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); text-decoration: underline; text-underline-offset: 3px; }
 .pn-inbox .ib-wall-linkbtn:hover { color: var(--foreground); }
 /* Show more and Loading… in one cell, the other hidden: the button keeps the wider one's width. */
