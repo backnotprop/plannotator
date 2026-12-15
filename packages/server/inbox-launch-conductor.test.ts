@@ -204,3 +204,170 @@ test("a whole conversation reads the same in Conductor as here, word for word; o
   const session = there.store.message(b.first.id)!.to!.session;
   expect(there.fake.userTexts(session)).toEqual(["Please look at the README.", "And the CHANGELOG.", "SLOW one", "Go on.", "Try this."]);
 }, 60_000);
+
+/** A started agent, its first turn answered. */
+async function started(b: Box, body = "Please look at the README.") {
+  const first = await start(b, body);
+  const run = () => b.launch.runOf(first.id);
+  await until("the first reply", () => (b.look(), threadOf(b, first.id).some((m) => m.body === `Done: ${body}`)));
+  await until("idle", async () => (b.look(), (await run()) === null));
+  const session = b.store.message(first.id)!.to!.session;
+  let n = 0;
+  const reply = (words: string) => {
+    b.store.sendReply(first.id, { idempotency_key: `r-${++n}-${words}`, words });
+    b.launch.sweep(true);
+  };
+  const answered = (text: string) => until(`the reply to "${text}"`, () => (b.look(), threadOf(b, first.id).some((m) => m.body === `Done: ${text}`)), 15_000);
+  return { first, run, session, reply, answered, workspace: [...b.fake.workspaces.values()].find((w) => w.sessions.includes(session))! };
+}
+
+test("a message the person types in Conductor shows in the thread as theirs, is never sent back, and the answer follows it", async () => {
+  const b = await inbox();
+  const t = await started(b);
+  b.fake.type(t.session, "Also fix the typo in the title.");
+  await t.answered("Also fix the typo in the title.");
+  const thread = threadOf(b, t.first.id);
+  expect(thread.map((m) => [m.by, m.body])).toEqual([
+    ["person", "Please look at the README."],
+    ["agent", "Done: Please look at the README."],
+    ["person", "Also fix the typo in the title."],
+    ["agent", "Done: Also fix the typo in the title."],
+  ]);
+  // Delivered already (Conductor has it): no wake hands it back.
+  const typed = b.store.threadMessageIds(t.first.id).map((id) => b.store.message(id)!).find((m) => m.body === "Also fix the typo in the title.")!;
+  expect(typed.delivery?.session).toBe(t.session);
+  await Bun.sleep(200);
+  b.look();
+  await Bun.sleep(100);
+  expect(b.fake.userTexts(t.session)).toEqual(["Please look at the README.", "Also fix the typo in the title."]);
+  // And the person's next reply from the Inbox goes on as usual.
+  t.reply("Thanks.");
+  await t.answered("Thanks.");
+}, 30_000);
+
+test("an answer lost on the way back: the message goes again under Conductor's own message id and is taken once", async () => {
+  const b = await inbox();
+  const t = await started(b);
+  // Every try of this send loses its answer, after Conductor took it: the wake tries again later, with the same id.
+  b.fake.lose("POST", /\/messages$/, 5);
+  t.reply("Once only, please.");
+  // Conductor had it from the first try: the agent answers while the Inbox still waits to try again.
+  await t.answered("Once only, please.");
+  const mine = () => b.store.threadMessageIds(t.first.id).map((id) => b.store.message(id)!).find((m) => m.body === "Once only, please.")!;
+  // The wake's next try (same id) gets Conductor's answer for that message, and the delivery is recorded.
+  await until("delivered", () => (b.look(), !!mine().delivery), 20_000);
+  expect(b.fake.userTexts(t.session).filter((x) => x === "Once only, please.")).toHaveLength(1);
+  expect(threadOf(b, t.first.id).filter((m) => m.body === "Once only, please.")).toHaveLength(1);
+  const ids = b.fake.calls.filter((c) => c.method === "POST" && c.path.endsWith("/messages") && c.body.message === "Once only, please.").map((c) => c.body.messageId);
+  expect(ids.length).toBeGreaterThan(5);
+  expect(new Set(ids).size).toBe(1);
+}, 40_000);
+
+test("the start's answer lost: the workspace it made is found by its name and used, never a second one", async () => {
+  const b = await inbox();
+  b.fake.lose("POST", /^\/v0\/workspaces$/);
+  const t = await started(b);
+  expect(b.fake.workspaces.size).toBe(1);
+  expect(t.workspace.state).toBe("ready");
+  expect(b.fake.calls.filter((c) => c.method === "POST" && c.path === "/v0/workspaces")).toHaveLength(1);
+}, 30_000);
+
+test("a start that fails after Conductor made the workspace archives it, and Try again starts a new one", async () => {
+  const b = await inbox();
+  b.fake.fail("POST", /\/messages$/, 400);
+  const first = await start(b, "Please look at the README.");
+  const run = () => b.launch.runOf(first.id);
+  await until("failed", async () => (await run())?.state === "failed");
+  expect([...b.fake.workspaces.values()].map((w) => w.state)).toEqual(["archived"]);
+  await route(b, first.launch!.id, "retry");
+  await until("the reply", () => (b.look(), threadOf(b, first.id).some((m) => m.body === "Done: Please look at the README.")));
+  expect([...b.fake.workspaces.values()].map((w) => w.state)).toEqual(["archived", "ready"]);
+}, 30_000);
+
+test("a workspace an Inbox killed mid-start made is archived at the next start; one it did not make is never touched", async () => {
+  const b = await inbox();
+  // Another workspace of the person's, made in Conductor itself: never the Inbox's to touch.
+  const theirs = await (await b.fake.fetch(`${b.fake.origin}/v0/workspaces`, { method: "POST", headers: { authorization: `Bearer ${FAKE_CONDUCTOR_KEY}` }, body: JSON.stringify({ projectId: "prj_1", name: "their-own" }) })).json();
+  // The killed start: its name written, the workspace made, the answer never read.
+  const dir = join(b.dataDir, "inbox", "launch", "lch_killed");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "conductor.json"), JSON.stringify({ phase: "creating", name: "tidy-killed", at: new Date().toISOString() }));
+  await b.fake.fetch(`${b.fake.origin}/v0/workspaces`, { method: "POST", headers: { authorization: `Bearer ${FAKE_CONDUCTOR_KEY}` }, body: JSON.stringify({ projectId: "prj_1", name: "tidy-killed" }) });
+  await b.launch.stop();
+  const again = await inbox({ fake: b.fake, root: b.root });
+  void again;
+  await until("archived", () => [...b.fake.workspaces.values()].find((w) => w.name === "tidy-killed")?.state === "archived");
+  expect(b.fake.workspaces.get(theirs.workspaceId)!.state).not.toBe("archived");
+  expect(JSON.parse(readFileSync(join(dir, "conductor.json"), "utf8")).phase).toBe("failed");
+  expect(b.fake.calls.some((c) => c.path.includes(theirs.workspaceId))).toBe(false);
+}, 30_000);
+
+test("the Inbox restarted mid-turn: the turn's reply comes once, and the conversation goes on", async () => {
+  const b = await inbox();
+  const t = await started(b);
+  b.fake.setTurn((text) => ({ reply: `Done: ${text}`, ms: text.includes("Long") ? 600 : 30 }));
+  t.reply("Long work.");
+  await until("its turn began", () => b.fake.sessions.get(t.session)!.status === "working");
+  // The Inbox goes down mid-turn (its timers and wake with it) and a new one starts on the same data.
+  await b.launch.stop();
+  const again = await inbox({ fake: b.fake, root: b.root });
+  const look = () => again.look();
+  await until("the reply after the restart", () => (look(), threadOf(again, t.first.id).some((m) => m.body === "Done: Long work.")), 15_000);
+  await Bun.sleep(300);
+  look();
+  expect(threadOf(again, t.first.id).filter((m) => m.body === "Done: Long work.")).toHaveLength(1);
+  again.store.sendReply(t.first.id, { idempotency_key: "after-restart", words: "And then?" });
+  again.launch.sweep(true);
+  await until("answered after the restart", () => (look(), threadOf(again, t.first.id).some((m) => m.body === "Done: And then?")), 15_000);
+  expect(b.fake.userTexts(t.session)).toEqual(["Please look at the README.", "Long work.", "And then?"]);
+}, 40_000);
+
+test("a reply after the workspace slept goes in and is answered, whether Conductor wakes it or holds the message", async () => {
+  for (const wakeOnMessage of [true, false]) {
+    const fake = fakeConductor({ wakeOnMessage });
+    const b = await inbox({ fake });
+    const t = await started(b);
+    fake.sleep(t.workspace.id);
+    await Bun.sleep(100);
+    b.look();
+    // Asleep is still an idle agent here.
+    expect(await t.run()).toBeNull();
+    t.reply("Are you there?");
+    if (!wakeOnMessage) {
+      // Conductor holds it while the workspace sleeps: sent, its turn not begun, the line says it works on it.
+      await until("sent", () => fake.calls.some((c) => c.method === "POST" && c.body.message === "Are you there?"));
+      expect((await t.run())?.state).toBe("working");
+      fake.wake(t.workspace.id);
+    }
+    await t.answered("Are you there?");
+    expect(fake.workspaces.size).toBe(1);
+  }
+}, 40_000);
+
+test("Stop cancels in Conductor, its words after the Stop are no reply, and Try again after a failed turn sends it again as a new message", async () => {
+  const b = await inbox();
+  const t = await started(b);
+  b.fake.setTurn((text) => (text.includes("SLOW") ? { slow: true, first: "Looking…" } : text.includes("Break") ? { fail: "The model is overloaded.", ms: 20 } : { reply: `Done: ${text}`, ms: 30 }));
+  t.reply("SLOW one");
+  await until("its turn began", () => b.fake.sessions.get(t.session)!.status === "working");
+  await route(b, t.first.launch!.id, "stop");
+  await until("stopped", async () => (await t.run())?.state === "stopped");
+  expect(b.fake.calls.some((c) => c.path.endsWith("/cancel"))).toBe(true);
+  expect(threadOf(b, t.first.id).some((m) => m.body === "Looking…")).toBe(false);
+  t.reply("Break it.");
+  await until("failed", async () => (b.look(), (await t.run())?.state === "failed"));
+  expect(threadOf(b, t.first.id).at(-1)!.body).toBe("Codex's turn ended with an error: The model is overloaded.");
+  b.fake.setTurn((text) => ({ reply: `Done: ${text}`, ms: 30 }));
+  await route(b, t.first.launch!.id, "retry");
+  await t.answered("Break it.");
+  const sent = b.fake.calls.filter((c) => c.method === "POST" && c.body.message === "Break it.").map((c) => c.body.messageId);
+  expect(new Set(sent).size).toBe(2);
+}, 30_000);
+
+test("Conductor's transcript may give the Inbox's messages ids of its own: still never the person's second message", async () => {
+  const b = await inbox({ fake: fakeConductor({ ownIds: false }) });
+  const t = await started(b);
+  t.reply("One more thing.");
+  await t.answered("One more thing.");
+  expect(threadOf(b, t.first.id).map((m) => m.body)).toEqual(["Please look at the README.", "Done: Please look at the README.", "One more thing.", "Done: One more thing."]);
+}, 30_000);

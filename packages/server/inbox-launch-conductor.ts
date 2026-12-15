@@ -475,6 +475,8 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
     const n = (had?.n ?? 0) + 1;
     const id = conductorMessageId(`${t.launchId}:${key}:${n}`);
     sent[key] = { id, n, ok: false };
+    // Ours from now on, answered or not: the transcript's copy of it is never the person's second message.
+    t.kept.ours = [...(t.kept.ours ?? []), id].slice(-300);
     // Written before it is sent: an Inbox killed now sends this id again.
     save(t);
     return id;
@@ -636,14 +638,13 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
       try {
         await api.send(t.session, { messageId: id, message: given.text });
       } catch (error) {
-        t.pendingTexts.splice(t.pendingTexts.indexOf(normal(given.text)), 1);
+        // It may be in (no answer): its copy in the transcript is still known as ours, by its id and its words.
         t.awaiting = t.busy;
         // Kept unconfirmed: the next try of this item sends the same id, and Conductor takes it once.
         return { failed: error instanceof Error ? error.message : String(error) };
       }
       const sent = t.kept.sent![given.item ?? Object.keys(t.kept.sent!).at(-1)!];
       if (sent) sent.ok = true;
-      t.kept.ours = [...(t.kept.ours ?? []), id].slice(-300);
       save(t);
       kick();
       return "delivered";
