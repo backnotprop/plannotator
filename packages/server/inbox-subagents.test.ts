@@ -124,6 +124,48 @@ test("Stop is said to its session until it is seen stopped; one nothing runs is 
   expect([subagents.ordersFor("s1"), states()]).toEqual([[], ["a1 stopped", "a2 stopped"]]);
 });
 
+test("Stop takes along all it had started itself, also one heard of after the press; told to go on, it starts its own again", () => {
+  const { w, subagents, states } = world();
+  subagents.polled("s1", true);
+  const tree = (state: string) => [agent("a1", state), agent("kid", state, { parent: "a1" }), agent("grandkid", state, { parent: "kid" })];
+  subagents.take("s1", { agents: [...tree("working"), agent("ended", "done", { parent: "a1" }), agent("other")] });
+  expect(subagents.stop("msg_A", "s1.a1")).toBe(true);
+  expect(subagents.ordersFor("s1").map(({ n: _n, ...one }) => one)).toEqual([{ id: "a1", op: "stop", with: 2 }, { id: "kid", op: "stop", along: true }, { id: "grandkid", op: "stop", along: true }]);
+  subagents.take("s1", { agents: [...tree("stopped"), agent("late", "working", { parent: "kid" }), agent("other")] });
+  expect(subagents.ordersFor("s1")).toMatchObject([{ id: "late", op: "stop", along: true }]);
+  // The person tells it to go on: what it starts now is its work.
+  subagents.take("s1", { agents: [agent("a1"), agent("late", "stopped", { parent: "kid" }), agent("next", "working", { parent: "a1" }), agent("other")] });
+  expect(subagents.ordersFor("s1")).toEqual([]);
+  // Nothing runs them: stopped here, none picked up later.
+  w.live = false;
+  expect(subagents.stop("msg_A", "s1.a1")).toBe(true);
+  w.live = true;
+  subagents.take("s1", { agents: [agent("other")] });
+  expect([subagents.ordersFor("s1"), states().filter((one) => /^(a1|next) /.test(one)).sort()]).toEqual([[], ["a1 stopped", "next stopped"]]);
+});
+
+test("every one cut off gets its turn, though the Inbox or the session is started anew in between", () => {
+  const file = join(mkdtempSync(join(tmpdir(), "inbox-subagents-")), "inbox", "subagents.json");
+  const ids = Array.from({ length: 8 }, (_, n) => `b${n}`);
+  const one = world({ file });
+  one.subagents.polled("s1", true);
+  one.subagents.take("s1", { agents: ids.map((id) => agent(id)) });
+  one.subagents.take("s1", { agents: [] });
+  expect(one.subagents.ordersFor("s1").length).toBe(5);
+  one.subagents.take("s1", { agents: [agent("b0"), agent("b1")] });
+  one.subagents.close();
+  const { w, subagents } = world({ file });
+  subagents.polled("s1", true);
+  subagents.back("s1");
+  const told = () => subagents.ordersFor("s1").map((order) => order.id);
+  expect(told()).toEqual(["b2", "b3", "b4", "b5", "b6"]);
+  // The session dies while they are told, and comes back a while later.
+  w.now += 10 * 60_000;
+  subagents.back("s1");
+  subagents.take("s1", { agents: ["b0", "b1", "b2", "b3", "b4", "b5", "b6"].map((id) => agent(id)) });
+  expect(told()).toEqual(["b7"]);
+});
+
 test("a restart of the Inbox forgets none, and one cut off by it and its session together is still picked up", () => {
   const file = join(mkdtempSync(join(tmpdir(), "inbox-subagents-")), "inbox", "subagents.json");
   const one = world({ file });

@@ -72,7 +72,7 @@ export interface SubagentFeedOptions {
   now(): Promise<number>
   list(): Promise<readonly EngineSubagent[]>
   tell?(id: string, text: string): Promise<void>
-  stop?(id: string): Promise<void>
+  stop?(order: InboxSubagentOrder): Promise<void>
   /** True once the Inbox took it. */
   send(body: { agents?: InboxBridgeSubagent[]; steps?: InboxBridgeSubagentSteps[]; reports?: InboxBridgeSubagentReport[]; refused?: number[] }): Promise<boolean>
 }
@@ -138,14 +138,21 @@ export class SubagentFeed {
     }
   }
 
-  /** One a tick: a hundred picked up after a restart never start in the same second. A Stop never waits behind them. */
+  /**
+   * One a tick: a hundred picked up after a restart never start in the same second. Every Stop goes first, and at once:
+   * the one whose Stop was pressed, then what it had started, so it cannot start that anew.
+   */
   private async carryOut(): Promise<void> {
-    const at = Math.max(0, this.orders.findIndex((one) => one.op === 'stop'))
-    const [one] = this.orders.splice(at, 1)
-    if (!one) return
+    const stops = this.orders.filter((one) => one.op === 'stop')
+    const now = stops.length > 0 ? stops : this.orders.slice(0, 1)
+    this.orders = this.orders.filter((one) => !now.includes(one))
     const { tell, stop } = this.options
-    const done = one.op === 'stop' ? stop?.(one.id) : tell?.(one.id, one.text ?? '')
-    await (done ?? Promise.reject(new Error('not here'))).catch(() => this.refused.push(one.n))
+    const carry = (one: InboxSubagentOrder) => {
+      const done = one.op === 'stop' ? stop?.(one) : tell?.(one.id, one.text ?? '')
+      return (done ?? Promise.reject(new Error('not here'))).catch(() => this.refused.push(one.n))
+    }
+    await Promise.all(now.filter((one) => !one.along).map(carry))
+    await Promise.all(now.filter((one) => one.along).map(carry))
     this.stale = true
   }
 

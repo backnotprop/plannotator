@@ -2500,6 +2500,10 @@ export interface InboxSubagentOrder {
   op: 'stop' | 'resume'
   /** What to write to one that is picked up. */
   text?: string
+  /** Stopped with the one that started it, not by its own Stop: the session is told of that one only. */
+  along?: true
+  /** How many are stopped along with this one. */
+  with?: number
 }
 
 export function parseInboxSubagentOrders(text: string): InboxSubagentOrder[] {
@@ -2527,10 +2531,10 @@ export function inboxSubagentResumeText(own: readonly { id: string; name: string
 }
 
 /** What the session that started a subagent is told, with no turn of its own, when the person stopped it or wrote to it. */
-export function inboxSubagentByPersonText(one: { id: string; name: string }, did: { stopped: true } | { wrote: string }): string {
+export function inboxSubagentByPersonText(one: { id: string; name: string }, did: { stopped: true; along?: number } | { wrote: string }): string {
   const who = `your subagent "${wakeQuote(one.name) || 'Subagent'}" (agent ${one.id})`
   return 'stopped' in did
-    ? `Plannotator Inbox: the person pressed Stop on ${who}. Don't start its work again unless they ask.`
+    ? `Plannotator Inbox: the person pressed Stop on ${who}.${did.along ? ` What it had started itself is stopped too (${did.along}).` : ''} Don't start its work again unless they ask.`
     : `Plannotator Inbox: the person wrote to ${who}, and it has the message: "${wakeQuote(did.wrote)}". It goes on with that itself; nothing for you to do.`
 }
 

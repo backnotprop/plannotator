@@ -1773,11 +1773,13 @@ export class InboxLink {
       now: () => this.host.now(),
       list: async () => (await this.host.listSubagents?.()) ?? [],
       tell: (id, text) => this.tellSubagent(id, text),
-      stop: async (id) => {
+      stop: async ({ id, along, with: others }) => {
         if (!this.host.stopSubagent) throw new Error('not here')
         // Before it stops: Claude Code wakes the session for that, and the session must not start it again.
-        const name = (await this.subagents.who(id))?.name ?? 'Subagent'
-        await this.host.appendUserRow?.(inboxSubagentByPersonText({ id, name }, { stopped: true })).catch(() => undefined)
+        if (!along) {
+          const name = (await this.subagents.who(id))?.name ?? 'Subagent'
+          await this.host.appendUserRow?.(inboxSubagentByPersonText({ id, name }, { stopped: true, along: others })).catch(() => undefined)
+        }
         await this.host.stopSubagent(id)
       },
       send: async (body) => (await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: INBOX_BRIDGE_SUBAGENTS_EVENT, ...body }))?.status === 200,

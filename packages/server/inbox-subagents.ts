@@ -44,6 +44,10 @@ interface Held {
   thread: string | null;
   started_at: number;
   ended_at?: number;
+  /** The person stopped it, or the one that started it: what it starts after that is stopped too, until it is told to go on. */
+  halted?: true;
+  /** Cut off with its session and still to be picked up: kept, so another restart in between loses none. */
+  resume?: true;
 }
 
 export interface InboxSubagentsOptions {
@@ -147,9 +151,9 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
     reports.delete(key);
   };
 
-  const order = (session: string, id: string, op: InboxSubagentOrder["op"], text?: string) => {
+  const order = (session: string, id: string, op: InboxSubagentOrder["op"], more: Pick<InboxSubagentOrder, "text" | "along" | "with"> = {}) => {
     const list = (orders.get(session) ?? []).filter((one) => one.id !== id);
-    list.push({ n: ++orderCount, id, op, ...(text ? { text } : {}) });
+    list.push({ n: ++orderCount, id, op, ...more });
     orders.set(session, list);
   };
   const askOrders = (session: string) => {
@@ -159,20 +163,44 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
   const settleOrders = (session: string, refused: ReadonlySet<number>) => {
     const held = sessions.get(session);
     const left = (orders.get(session) ?? []).filter((one) => {
-      const state = held?.get(one.id)?.state;
-      if (!state || refused.has(one.n) || (one.since !== undefined && now() - one.since > ORDER_MS)) return false;
+      const of = held?.get(one.id);
+      const state = of?.state;
+      if (!of || !state) return false;
+      if (refused.has(one.n) || (one.since !== undefined && now() - one.since > ORDER_MS)) {
+        delete of.resume;
+        if (inboxSubagentUnfinished(state)) delete of.halted;
+        return false;
+      }
       return one.op === "stop" ? inboxSubagentUnfinished(state) : state === "paused";
     });
     if (left.length) orders.set(session, left);
     else orders.delete(session);
   };
-  /** The ones cut off with their session, now that it is back. One whose starter was cut off too is the starter's to pick up. */
-  const pickUp = (session: string, cut: readonly Held[]) => {
-    const ids = new Set(cut.map((one) => one.id));
-    for (const one of cut) {
-      if (one.parent && ids.has(one.parent)) continue;
-      order(session, one.id, "resume", inboxSubagentResumeText(cut.filter((other) => other.parent === one.id)));
+  /** The ones to pick up now that their session is back, each told of the ones it had started that were cut off with it. */
+  const pickUp = (session: string) => {
+    const all = [...(sessions.get(session)?.values() ?? [])];
+    const recent = doers.has(session) && now() - (heardAt.get(session) ?? now()) <= INBOX_SUBAGENT_RESUME_WITHIN_MS;
+    for (const one of all) {
+      if (!one.resume || orders.get(session)?.some((told) => told.id === one.id)) continue;
+      if (recent && one.state === "paused") order(session, one.id, "resume", { text: inboxSubagentResumeText(all.filter((other) => other.parent === one.id && other.state === "paused")) });
+      else delete one.resume;
     }
+  };
+  /** What one had started itself, however deep. */
+  const startedBy = (session: string, id: string): Held[] => {
+    const all = [...(sessions.get(session)?.values() ?? [])];
+    const found = new Set([id]);
+    const out: Held[] = [];
+    for (let more = true; more; ) {
+      more = false;
+      for (const one of all) {
+        if (found.has(one.id) || !one.parent || !found.has(one.parent)) continue;
+        found.add(one.id);
+        out.push(one);
+        more = true;
+      }
+    }
+    return out;
   };
 
   const tell = (thread: string) => {
@@ -204,6 +232,7 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
     sessions.set(session, held);
     let changed = false;
     const listed = new Set<string>();
+    const fresh: Held[] = [];
     for (const one of raw.slice(0, INBOX_SUBAGENTS_MAX) as Record<string, unknown>[]) {
       if (!one || typeof one.id !== "string" || !AGENT_ID.test(one.id) || !TOLD_STATES.includes(String(one.state))) continue;
       listed.add(one.id);
@@ -220,11 +249,19 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
         started_at: before?.started_at ?? now(),
         // A finished one told to go on works again: its end is no longer its end.
         ...(inboxSubagentUnfinished(state) ? {} : { ended_at: before?.ended_at ?? now() }),
+        ...(before?.halted && (inboxSubagentUnfinished(before.state) || !inboxSubagentUnfinished(state)) ? { halted: true } : {}),
       };
       if (before && JSON.stringify(before) === JSON.stringify(next)) continue;
       held.set(one.id, next);
+      if (!before) fresh.push(next);
       if (!inboxSubagentUnfinished(state)) steps.turnEnd(keyOf(session, one.id));
       changed = true;
+    }
+    // Started by one the person stopped, and heard of only after the press: stopped with it.
+    for (const one of fresh) {
+      if (!one.parent || !held.get(one.parent)?.halted || !inboxSubagentUnfinished(one.state) || !doers.has(session)) continue;
+      one.halted = true;
+      order(session, one.id, "stop", { along: true });
     }
     // Gone from Claude Code's list without a word of its end: done when its turn ended here, else paused. Never "done"
     // by guess: a session that came back after a restart lists none of the ones it was cut off from. One that waited
@@ -240,7 +277,10 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
       else cut.push(one);
       changed = true;
     }
-    if (cut.length > 0 && doers.has(session) && now() - (heardAt.get(session) ?? now()) <= INBOX_SUBAGENT_RESUME_WITHIN_MS) pickUp(session, cut);
+    // One whose starter was cut off too is the starter's to pick up; one being stopped is nobody's.
+    const cutIds = new Set(cut.map((one) => one.id));
+    for (const one of cut) if (!one.halted && !(one.parent && cutIds.has(one.parent))) one.resume = true;
+    if (cut.length > 0) pickUp(session);
     const ended = [...held.values()].filter((one) => !inboxSubagentUnfinished(one.state)).sort((a, b) => (b.ended_at ?? 0) - (a.ended_at ?? 0));
     for (const one of ended.slice(INBOX_SUBAGENTS_ENDED_KEPT)) forget(keyOf(session, one.id));
     return changed;
@@ -296,6 +336,14 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
       else doers.delete(session);
     },
 
+    /** This session, or this Inbox, was started anew: the ones still to be picked up are told again. */
+    back(session: string): void {
+      if (!options.on()) return;
+      const left = (orders.get(session) ?? []).filter((one) => one.op === "stop");
+      orders.set(session, left);
+      pickUp(session);
+    },
+
     /** Whether a reply for one of this session's goes straight to it. */
     direct: (session: string): boolean => doers.has(session),
 
@@ -331,22 +379,28 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
       return null;
     },
 
-    /** The person pressed Stop. False: not one of this thread's that is still to finish, or its session cannot. */
+    /** The person pressed Stop: it and all it had started itself. False: not one of this thread's that is still to finish, or its session cannot. */
     stop(thread: string, key: string): boolean {
       const who = this.who(thread, key);
       const one = who && sessions.get(who.session)?.get(who.id);
       if (!who || !one || !inboxSubagentUnfinished(one.state)) return false;
-      // Nothing runs it: only never picked up again.
-      if (one.state === "paused" || !options.isLive(who.session)) {
-        one.state = "stopped";
-        one.ended_at = now();
-        settleOrders(who.session, new Set());
-        saveSoon();
-        tell(thread);
-        return true;
+      const live = options.isLive(who.session);
+      if (live && one.state !== "paused" && !doers.has(who.session)) return false;
+      const along = startedBy(who.session, who.id).filter((other) => inboxSubagentUnfinished(other.state));
+      for (const each of [one, ...along]) {
+        each.halted = true;
+        delete each.resume;
+        if (live && each.state !== "paused") {
+          order(who.session, each.id, "stop", each !== one ? { along: true } : along.length > 0 ? { with: along.length } : {});
+          continue;
+        }
+        // Nothing runs it: only never picked up again.
+        each.state = "stopped";
+        each.ended_at = now();
+        if (each.thread) tell(each.thread);
       }
-      if (!doers.has(who.session)) return false;
-      order(who.session, who.id, "stop");
+      settleOrders(who.session, new Set());
+      saveSoon();
       askOrders(who.session);
       return true;
     },
