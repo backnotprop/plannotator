@@ -92,6 +92,7 @@ function accountList(rows: unknown[]): InboxAccount[] | null {
  */
 export function parsePeerAccounts(value: unknown): InboxMachineAccountsRead {
   if (!isRecord(value)) return { state: "unreachable" };
+  if (value.state === "off") return { state: "off" };
   // Only an older Plannotator, which still reads through claude-swap, answers "not installed" without naming Claude
   // Code, or a whole read that failed: what that machine needs is an update, not Claude Code.
   if (value.state === "not_installed") return value.tool === "claude" ? { state: "not_installed", tool: "claude" } : { state: "needs_update" };

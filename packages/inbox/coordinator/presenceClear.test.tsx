@@ -184,8 +184,8 @@ test.skipIf(!hasDom)('"Clear": every line goes; the block is the face, the name 
   expect(sent[0]!.lines).toEqual(SUMMARY);
   expect(host.querySelector('.ib-co-pres-lines')).toBeNull();
   expect(greeting(host)).toBe('Nothing needs you.');
-  expect(host.querySelector('.ib-co-pres-name')?.textContent).toBe('Release week');
-  expect(host.querySelector('.ib-co-face')).not.toBeNull();
+  expect(host.querySelector('[data-co-presence]')?.getAttribute('aria-label')).toBe('Release week');
+  expect(host.querySelector('.ib-co-face')).toBeNull();
   // Focus stays in the block, not dropped to the page.
   expectFocusOn(host.querySelector('[data-co-presence]'), 'the presence block');
 });

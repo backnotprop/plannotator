@@ -3555,7 +3555,7 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 /* An open head's name as its agent's menu (parts/AuthorNameMenu.tsx): the name as it was, a quiet fill on hover and
    while its menu is open. On one line with the rest of the head; what gives way first is the model after it. */
 .pn-inbox .ib-fl-nm[data-author-named] { display: flex; align-items: baseline; min-width: 0; }
-.pn-inbox .ib-who-btn { min-width: 0; max-width: 100%; margin: 0 -4px; padding: 0 4px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; line-height: inherit; text-align: start; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; pointer-events: auto; }
+.pn-inbox .ib-who-btn { min-width: 0; max-width: calc(100% + 8px); margin: 0 -4px; padding: 0 4px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; line-height: inherit; text-align: start; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; pointer-events: auto; }
 .pn-inbox .ib-who-btn:is(:hover, [data-popup-open]) { background: var(--muted); }
 .pn-inbox .ib-who-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 /* The name does not fold the message: the row's fold fill stays off while the pointer is on it or its menu is open. */
@@ -9056,7 +9056,7 @@ dialog.ib-dlg.ib-thc[open] { animation: ib-thc-in 240ms cubic-bezier(0.23, 1, 0.
 .ar-rule-x { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin-top: 1px; border-radius: 7px; color: var(--muted-foreground); }
 .ar-rule-x:hover { color: var(--foreground); background: color-mix(in oklch, var(--foreground) 7%, transparent); }
 .ar-rule-x:disabled { opacity: 0.5; }
-@media (max-width: 767px) { .ar-rule-x { width: 44px; height: 44px; margin: -6px -4px -6px 0; } }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) { .ar-rule-x { width: 44px; height: 44px; margin: -6px -4px -6px 0; } }
 .ar-who { display: inline-flex; align-items: center; gap: 7px; font-size: var(--ib-fs-13, 13px); font-weight: 550; }
 .pm-rem-body { border-top: 1px solid var(--ib-sep-s, var(--ib-hair)); }
 dialog.ib-dlg.ar-ed { width: 500px; }

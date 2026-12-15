@@ -152,7 +152,7 @@ export function coordinatorUsage(reads: CoordinatorUsageReads, computer: Coordin
 
   const { claude, codex, opencode } = reads;
   // `not_installed` here is the reader's own tool missing, not Claude Code: nothing was read.
-  if (!claude || claude.read.state === "not_installed") not_read.push("claude-code");
+  if (!claude || claude.read.state === "not_installed" || claude.read.state === "off") not_read.push("claude-code");
   else if (claude.read.state === "failed") accounts.push({ ...base("claude-code", "Main", claude.at), no_figures: "could not be read" });
   else {
     for (const a of claude.read.accounts) {

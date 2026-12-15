@@ -660,8 +660,9 @@ function AccountRow({
 }
 
 /** The page's Refresh, beside its title: it reads every machine again. */
-export function AccountsRefresh() {
-  const { reading, read } = useAccounts();
+export function AccountsRefresh({ claude }: { claude: boolean }) {
+  const { reading, read, machines } = useAccounts();
+  if (!claude && !machines.some((machine) => machine.read?.state === 'accounts')) return null;
   return (
     <button type="button" className="ib-btn ib-ghost ib-sm ib-acct-refresh" disabled={reading} onClick={() => void read({ fresh: true })} data-accounts-refresh="">
       {reading ? <span className="ib-spin" aria-hidden="true" /> : <Icon name="refresh" size={13} />}
@@ -675,9 +676,10 @@ export function AccountsRefresh() {
  * block per machine, this one first, and in each one list per tool. A read
  * runs Claude Code once per account, which asks Anthropic, so it takes seconds.
  * This page reads when it opens and on Refresh, through the window's one read
- * (useAccounts).
+ * (useAccounts). While Several accounts is off here (`claude` false), nothing is read here, so this computer has no
+ * block, and a linked machine has one only for the accounts it lists.
  */
-export function AccountsSection({ machine }: { /** This machine's name, when this Inbox knows it. */ machine?: string }) {
+export function AccountsSection({ machine, claude }: { claude: boolean; /** This machine's name, when this Inbox knows it. */ machine?: string }) {
   const { view, refreshFailed, reading, machines: linked, read } = useAccounts();
   const phone = usePhone();
   const [confirming, setConfirming] = useState<Confirming | null>(null);
@@ -685,27 +687,40 @@ export function AccountsSection({ machine }: { /** This machine's name, when thi
     void read();
   }, [read]);
 
-  const machines: PageMachine[] = [{ key: SELF, name: machine ?? THIS_MACHINE, read: view }, ...linked.map(({ id, name, read: answer }) => ({ key: id, name, read: answer }))];
+  const machines: PageMachine[] = [
+    ...(claude && view?.state !== 'off' ? [{ key: SELF, name: machine ?? THIS_MACHINE, read: view }] : []),
+    ...linked.filter(({ read: answer }) => (claude ? answer?.state !== 'off' : answer?.state === 'accounts')).map(({ id, name, read: answer }) => ({ key: id, name, read: answer })),
+  ];
+  // Up while this computer's first read is out, so a list that lands under it moves nothing.
+  const listed = machines.some(({ key, read: answer }) => (answer === null ? key === SELF : answer.state === 'accounts' && answer.accounts.length > 0));
   return (
-    <div className="ib-accts" data-settings-accounts={view?.state ?? 'reading'}>
-      {machines.map((each, index) => (
-        <section className="ib-acct-m" key={each.key} aria-labelledby={`ib-acct-m-${index}`} data-accounts-machine={each.name} data-machine-key={each.key}>
-          <h2 className="ib-acct-mh" id={`ib-acct-m-${index}`}>
-            <Icon name="system" size={15} />
-            {each.name}
-          </h2>
-          <ToolList
-            tool={CLAUDE_CODE}
-            machine={each}
-            machines={machines}
-            self={each.key === SELF ? { reading, refreshFailed } : null}
-            phone={phone}
-            confirming={confirming}
-            onConfirm={setConfirming}
-          />
-        </section>
-      ))}
-    </div>
+    <>
+      {listed && (
+        <p className="ib-accts-usage" data-settings-usage-link="">
+          Each account’s usage is on the <a href="#accounts">Usage page</a>
+          {claude ? ', where you can also add accounts' : ''}.
+        </p>
+      )}
+      <div className="ib-accts" data-settings-accounts={view?.state ?? 'reading'}>
+        {machines.map((each, index) => (
+          <section className="ib-acct-m" key={each.key} aria-labelledby={`ib-acct-m-${index}`} data-accounts-machine={each.name} data-machine-key={each.key}>
+            <h2 className="ib-acct-mh" id={`ib-acct-m-${index}`}>
+              <Icon name="system" size={15} />
+              {each.name}
+            </h2>
+            <ToolList
+              tool={CLAUDE_CODE}
+              machine={each}
+              machines={machines}
+              self={each.key === SELF ? { reading, refreshFailed } : null}
+              phone={phone}
+              confirming={confirming}
+              onConfirm={setConfirming}
+            />
+          </section>
+        ))}
+      </div>
+    </>
   );
 }
 

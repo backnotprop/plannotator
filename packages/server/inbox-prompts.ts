@@ -33,6 +33,7 @@ import {
   DEFAULT_REVIEW_APPROVED_WITH_NOTES_PROMPT,
   DEFAULT_REVIEW_DENIED_SUFFIX,
 } from "@plannotator/shared/prompts";
+import { inboxRuleLine } from "@plannotator/shared/inbox/dont-ask";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { GUIDE_EXTRA_INSTRUCTIONS_MAX_CHARS } from "@plannotator/shared/guide";
 import { readGuideInstructions, writeGuideInstructions } from "@plannotator/shared/guide-instructions-store";
@@ -147,7 +148,7 @@ export function parseInboxPromptsChange(input: unknown): InboxPromptsChange {
   };
   const top = record(input);
   if (!top || Object.keys(top).length === 0 || Object.keys(top).some((key) => key !== "inbox" && key !== "guide" && key !== "writing_style")) {
-    fail("prompts: { inbox?: { reminder?, rules?, remove_rule?, runtimes? }, guide?, writing_style? }, at least one.", "prompts");
+    fail("prompts: { inbox?: { reminder?, rules?, remove_rule?, replace_rule?, runtimes? }, guide?, writing_style? }, at least one.", "prompts");
   }
   const text = (value: unknown, field: string, max = INBOX_REMINDER_MAX_CHARS): string | null => {
     if (value === null) return null;
@@ -163,8 +164,8 @@ export function parseInboxPromptsChange(input: unknown): InboxPromptsChange {
   if ("writing_style" in top!) change.writing_style = parseWritingStyle(top!.writing_style);
   if (!("inbox" in top!)) return change;
   const inbox = record(top!.inbox);
-  if (!inbox || Object.keys(inbox).length === 0 || Object.keys(inbox).some((key) => key !== "reminder" && key !== "rules" && key !== "runtimes" && key !== "remove_rule")) {
-    fail("prompts.inbox: { reminder?, rules?, remove_rule?, runtimes? }, at least one.", "prompts.inbox");
+  if (!inbox || Object.keys(inbox).length === 0 || Object.keys(inbox).some((key) => key !== "reminder" && key !== "rules" && key !== "runtimes" && key !== "remove_rule" && key !== "replace_rule")) {
+    fail("prompts.inbox: { reminder?, rules?, remove_rule?, replace_rule?, runtimes? }, at least one.", "prompts.inbox");
   }
   change.inbox = {};
   if ("reminder" in inbox!) change.inbox.reminder = text(inbox!.reminder, "prompts.inbox.reminder");
@@ -173,6 +174,12 @@ export function parseInboxPromptsChange(input: unknown): InboxPromptsChange {
   if ("remove_rule" in inbox!) {
     if (typeof inbox!.remove_rule !== "string" || inbox!.remove_rule.trim() === "") fail("prompts.inbox.remove_rule: the rule, as written.", "prompts.inbox.remove_rule");
     change.inbox.remove_rule = inbox!.remove_rule as string;
+  }
+  if ("replace_rule" in inbox!) {
+    const rule = record(inbox!.replace_rule);
+    const line = typeof rule?.to === "string" ? inboxRuleLine(rule.to) : "";
+    if (typeof rule?.from !== "string" || rule.from.trim() === "" || line === "") fail("prompts.inbox.replace_rule: { from: the rule, as written, to: its new words }.", "prompts.inbox.replace_rule");
+    change.inbox.replace_rule = { from: rule!.from as string, to: line };
   }
   if ("runtimes" in inbox!) {
     const runtimes = record(inbox!.runtimes);
