@@ -27,8 +27,8 @@ export function htmlBlockPlace(blocks: readonly Block[], block: Block): number {
 }
 
 export async function postArtifactAction(messageId: string, action: ArtifactAction, block: number): Promise<ArtifactActionResult> {
-  const { v, id, action: name, value, label, gesture, answers } = action;
-  const body = { idempotency_key: id, v, id, action: name, ...(value === undefined ? {} : { value }), label, gesture, ...(answers ? { answers } : {}), ...(block > 0 ? { block } : {}) };
+  const { v, id, action: name, value, label, gesture, answers, unanswered } = action;
+  const body = { idempotency_key: id, v, id, action: name, ...(value === undefined ? {} : { value }), label, gesture, ...(answers ? { answers } : {}), ...(unanswered ? { unanswered } : {}), ...(block > 0 ? { block } : {}) };
   try {
     const result = await apiPost<{ message?: { page_actions?: { actions?: { id: string; answered?: ArtifactAnswered }[] } } }>(messageUrl(messageId, '/action'), body);
     // What the press answered, for the page (`plannotator-ack`'s `answered`), as the Inbox stamped it.

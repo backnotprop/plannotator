@@ -2,16 +2,17 @@
  * A press that also answers what is open in its page's thread (inbox-artifact-answers.ts), over a real store in a temp
  * folder through the action route, no Inbox started. What regresses: an answer written anywhere but the person's own
  * Send (the card stays open, the agent is not handed it, Take back does not bring it back); a target taken from
- * outside the page's own thread; a closed target answered again; one press answering twice; a press that answers
- * folded into a burst (or a later click folded into it); a stamp the page wrote kept; a refused answer losing the press.
+ * outside the page's own thread, from another agent session, or written after the page; words that match two open
+ * questions answering one; a closed target answered again; one press answering twice; a press that answers folded
+ * into a burst (or a later click folded into it); a stamp the page wrote kept; a refused answer losing the press; a
+ * file approved or a note written from a page; the row saying the page's words, or "answered" after a Take back.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { artifactActionsShownLines } from "@plannotator/core/artifact-action";
 import { INBOX_PERMISSION_SESSION_PREFIX } from "@plannotator/core/inbox-permission";
-import { recordInboxAttachments } from "@plannotator/shared/inbox/attachments";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createInboxArtifactActions } from "./inbox-artifact-actions";
 
@@ -28,7 +29,7 @@ const ASK = ":::question\nWhich batch should harbor ship with?\n- [ ] Wait for t
 const MULTI = ":::question-multi\nWhich checks should run again?\n- [ ] e2e-webkit\n- [ ] e2e-firefox\n- [ ] lint\n:::";
 const PAGE = "Here are the options.\n\n```html\n<button data-pn-action=\"pick\">Wait</button>\n```";
 
-type Entry = { id: string; answers?: unknown; answered?: { message?: string; type?: string; missed?: string } };
+type Entry = { id: string; answers?: unknown; answered?: { message?: string; type?: string; missed?: string; asked?: string; chosen?: string[]; text?: string; taken_back_at?: string } };
 type Row = { message: { id: string; thread_id: string; page_actions: { actions: Entry[]; settled_at?: string } }; replayed: boolean };
 
 function world() {
@@ -57,7 +58,7 @@ describe("a press that answers", () => {
     const page = w.send(`${ASK}\n\n${PAGE}`);
     const q = w.question(page.id);
     const r = await w.row(page.id, act({ question: q.key, pick: "Wait for the batch" }));
-    expect(stamp(r)).toEqual({ message: expect.stringMatching(/^msg_/), type: "question.answered" });
+    expect(stamp(r)).toEqual({ message: expect.stringMatching(/^msg_/), type: "question.answered", asked: "Which batch should harbor ship with?", chosen: ["Wait for the batch"] });
     expect(r.message.page_actions.settled_at).toBeString();
     const reply = w.store.message(stamp(r)!.message!)!;
     expect(reply.author.kind).toBe("person");
@@ -66,9 +67,13 @@ describe("a press that answers", () => {
     expect(w.question(page.id).answer?.selected).toEqual(["Wait for the batch"]);
     // No wait for a quiet burst: the press and the answer go to the agent together.
     expect(w.store.pendingReplies("ses_a").map((m) => m.id)).toEqual([r.message.id, reply.id]);
-    expect(artifactActionsShownLines(r.message.page_actions.actions as never)[0]).toBe("Wait for the batch · answered: Wait for the batch");
+    expect(artifactActionsShownLines(r.message.page_actions.actions as never)[0]).toBe("Wait for the batch · answered “Which batch should harbor ship with?”: Wait for the batch");
     w.store.takeBack(reply.id);
     expect(w.question(page.id).state).not.toBe("sent");
+    // The row follows the answer: taken back, it no longer says it answered.
+    const after = w.store.message(r.message.id)!.page_actions!.actions;
+    expect(after[0]!.answered).toMatchObject({ taken_back_at: expect.any(String) });
+    expect(artifactActionsShownLines(after as never)[0]).toBe("Wait for the batch · answer to “Which batch should harbor ship with?” taken back");
   });
 
   test("names the question by its words too; a pick-any question takes several picks; a pick-one refuses two", async () => {
@@ -106,20 +111,32 @@ describe("a press that answers", () => {
     expect(answering.message.page_actions.actions).toHaveLength(1);
   });
 
-  test("an action item takes the card's Done; a file the agent asked to approve takes its Approve", async () => {
+  test("an action item takes the card's Done, or Can't do it with its note shown whole on the row; a text answer is shown whole", async () => {
     const w = world();
-    const items = w.send(`:::action\nRotate the harbor deploy key.\n:::\n\n${PAGE}`);
-    const marked = await w.row(items.id, act({ item: w.question(items.id, "action").key, result: "done" }));
-    expect(stamp(marked)).toMatchObject({ type: "item.marked" });
-    expect(w.question(items.id, "action").state).toBe("sent");
-    mkdirSync(join(w.root, "harbor"), { recursive: true });
-    writeFileSync(join(w.root, "harbor", "spec.md"), "# harbor spec\n");
-    const [file] = await recordInboxAttachments(w.store.dir, ["spec.md"], { base: join(w.root, "harbor"), at: new Date().toISOString() });
-    const gated = w.send(`The spec.\n\n${PAGE}`, "Spec", "ses_a", { attachments: [{ ...file!, needs_approval: true }] });
-    const approved = await w.row(gated.id, act({ approve: "spec.md" }));
-    expect(stamp(approved)).toMatchObject({ type: "file.approved" });
-    expect(w.store.message(stamp(approved)!.message!)!.attachment_verdict).toMatchObject({ verdict: "approved" });
-    expect(stamp(await w.row(gated.id, act({ approve: "spec.md" })))).toEqual({ missed: "already_approved" });
+    const items = w.send(`:::action\nRotate the harbor deploy key.\n:::\n\n:::action\nRename the fern-api bucket.\n:::\n\n${PAGE}`);
+    const [rotate, rename] = w.store.questionsOf(items.id);
+    const marked = await w.row(items.id, act({ item: rotate!.key, result: "done" }));
+    expect(stamp(marked)).toMatchObject({ type: "item.marked", asked: rotate!.prompt, result: "done" });
+    expect(w.store.questionsOf(items.id)[0]!.state).toBe("sent");
+    const note = "The bucket is shared with quill-docs; ".repeat(12).trim();
+    const cant = await w.row(items.id, act({ item: rename!.key, result: "cant", note }));
+    expect(stamp(cant)).toMatchObject({ type: "item.marked", result: "cant", note });
+    expect(artifactActionsShownLines(cant.message.page_actions.actions as never, true)[0]).toContain(note);
+    const text = w.send(`:::question-text\nWhat should the harbor post say?\n:::\n\n${PAGE}`, "Post");
+    const words = "Charlie Dunn and Bob Tully shipped harbor. ".repeat(40).trim();
+    const typed = await w.row(text.id, act({ question: "What should the harbor post say?", pick: words }));
+    expect(stamp(typed)).toMatchObject({ type: "question.answered", text: words });
+    expect(w.question(text.id).answer?.text).toBe(words);
+    expect(artifactActionsShownLines(typed.message.page_actions.actions as never, true)[0]).toContain(words);
+  });
+
+  test("the guard's word that the control changed under the press: the press lands, answers nothing, and says why", async () => {
+    const w = world();
+    const page = w.send(`${ASK}\n\n${PAGE}`);
+    const r = await w.row(page.id, act(undefined, { unanswered: "changed" }));
+    expect(stamp(r)).toEqual({ missed: "changed" });
+    expect(w.question(page.id).state).toBe("open");
+    expect(artifactActionsShownLines(r.message.page_actions.actions as never)[0]).toBe("Wait for the batch · answered nothing: the button changed while it was pressed");
   });
 });
 
@@ -133,7 +150,6 @@ describe("a hostile page", () => {
       [{ question: w.question(page.id, "action").key, pick: "Ship now" }, "unknown_question"],
       [{ item: w.question(other.id).key, result: "done" }, "unknown_item"],
       [{ question: "__proto__", pick: "constructor" }, "unknown_question"],
-      [{ approve: "__proto__" }, "unknown_file"],
     ];
     for (const [answers, missed] of cases) expect(stamp(await w.row(page.id, act(answers)))).toEqual({ missed: missed as never });
     expect(w.question(other.id).state).toBe("open");
@@ -145,8 +161,39 @@ describe("a hostile page", () => {
     const prompt = w.send(ASK, "Prompt", `${INBOX_PERMISSION_SESSION_PREFIX}ses_a`, { permission: true });
     const pageInPrompt = w.send(PAGE, null as never, "ses_a", { reply_to: prompt.id });
     expect(pageInPrompt.thread_id).toBe(prompt.thread_id);
-    expect(stamp(await w.row(pageInPrompt.id, act({ question: w.question(prompt.id).key, pick: "Ship now" })))).toEqual({ missed: "not_allowed" });
+    expect(stamp(await w.row(pageInPrompt.id, act({ question: w.question(prompt.id).key, pick: "Ship now" })))).toEqual({ missed: "unknown_question" });
     expect(w.question(prompt.id).state).toBe("open");
+  });
+
+  test("another agent session's question in the same thread answers nothing and stays open", async () => {
+    const w = world();
+    const theirs = w.send(ASK, "Release", "ses_b");
+    const page = w.send(PAGE, "Release", "ses_a");
+    expect(page.thread_id).toBe(theirs.thread_id);
+    for (const question of [w.question(theirs.id).key, "Which batch should harbor ship with?"]) {
+      expect(stamp(await w.row(page.id, act({ question, pick: "Ship now" })))).toEqual({ missed: "unknown_question" });
+    }
+    expect(w.question(theirs.id).state).toBe("open");
+  });
+
+  test("a question written after the page was sent answers nothing, even with the same words", async () => {
+    const w = world();
+    const page = w.send(PAGE, "Release");
+    const later = w.send(ASK, "Release");
+    expect(stamp(await w.row(page.id, act({ question: "Which batch should harbor ship with?", pick: "Ship now" })))).toEqual({ missed: "unknown_question" });
+    expect(stamp(await w.row(page.id, act({ question: w.question(later.id).key, pick: "Ship now" })))).toEqual({ missed: "unknown_question" });
+    expect(w.question(later.id).state).toBe("open");
+  });
+
+  test("words that match two open questions answer neither, and the row says so", async () => {
+    const w = world();
+    const first = w.send(ASK, "Release");
+    const second = w.send(ASK, "Release");
+    const page = w.send(PAGE, "Release");
+    const r = await w.row(page.id, act({ question: "Which batch should harbor ship with?", pick: "Ship now" }));
+    expect(stamp(r)).toEqual({ missed: "ambiguous" });
+    expect([w.question(first.id).state, w.question(second.id).state]).toEqual(["open", "open"]);
+    expect(artifactActionsShownLines(r.message.page_actions.actions as never)[0]).toBe("Wait for the batch · answered nothing: those words match more than one open question");
   });
 
   test("a stamp the page wrote is dropped; two answers in one press, or keys of another shape, are refused whole", async () => {
@@ -160,6 +207,10 @@ describe("a hostile page", () => {
     const before = w.store.thread(page.thread_id)!.messages.length;
     for (const answers of [
       { question: w.question(page.id).key, pick: "Ship now", approve: "spec.md" },
+      // A file's approval is its card's alone, and a page writes no note but a Can't do it's.
+      { approve: "spec.md" },
+      { question: w.question(page.id).key, pick: "Ship now", note: "Charlie Dunn said yes" },
+      { item: "Rotate the harbor deploy key.", result: "done", note: "done by Bob Tully" },
       { question: w.question(page.id).key, pick: "Ship now", answered: forged },
       JSON.parse('{"__proto__":{"question":"x"},"approve":"spec.md"}'),
       [],

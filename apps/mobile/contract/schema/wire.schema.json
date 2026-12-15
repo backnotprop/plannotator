@@ -162,15 +162,13 @@
       "type": "string",
       "enum": [
         "already_answered",
-        "already_approved",
         "already_marked",
+        "ambiguous",
+        "changed",
         "empty_answer",
-        "file_changed",
         "not_allowed",
-        "not_approvable",
         "one_choice_only",
         "unknown_choice",
-        "unknown_file",
         "unknown_item",
         "unknown_question"
       ],
@@ -6718,26 +6716,11 @@
                                 }
                               }
                             ]
-                          },
-                          "note": {
-                            "type": "string"
                           }
                         },
                         "required": [
                           "question",
                           "pick"
-                        ],
-                        "additionalProperties": true
-                      },
-                      {
-                        "type": "object",
-                        "properties": {
-                          "approve": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "approve"
                         ],
                         "additionalProperties": true
                       },
@@ -6750,14 +6733,10 @@
                           "result": {
                             "type": "string",
                             "enum": [
-                              "cant",
                               "done",
                               "skip"
                             ],
                             "x-open": true
-                          },
-                          "note": {
-                            "type": "string"
                           }
                         },
                         "required": [
@@ -6765,8 +6744,36 @@
                           "result"
                         ],
                         "additionalProperties": true
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "item": {
+                            "type": "string"
+                          },
+                          "result": {
+                            "type": "string",
+                            "const": "cant"
+                          },
+                          "note": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "item",
+                          "result",
+                          "note"
+                        ],
+                        "additionalProperties": true
                       }
                     ]
+                  },
+                  "unanswered": {
+                    "type": "string",
+                    "enum": [
+                      "changed"
+                    ],
+                    "x-open": true
                   },
                   "at": {
                     "type": "string"
@@ -6784,17 +6791,66 @@
                           },
                           "type": {
                             "type": "string",
-                            "enum": [
-                              "file.approved",
-                              "item.marked",
-                              "question.answered"
-                            ],
-                            "x-open": true
+                            "const": "question.answered"
+                          },
+                          "asked": {
+                            "type": "string"
+                          },
+                          "chosen": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "text": {
+                            "type": "string"
+                          },
+                          "taken_back_at": {
+                            "type": "string"
                           }
                         },
                         "required": [
                           "message",
-                          "type"
+                          "type",
+                          "asked",
+                          "chosen"
+                        ],
+                        "additionalProperties": true
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "message": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string",
+                            "const": "item.marked"
+                          },
+                          "asked": {
+                            "type": "string"
+                          },
+                          "result": {
+                            "type": "string",
+                            "enum": [
+                              "cant",
+                              "done",
+                              "skip"
+                            ],
+                            "x-open": true
+                          },
+                          "note": {
+                            "type": "string"
+                          },
+                          "taken_back_at": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "message",
+                          "type",
+                          "asked",
+                          "result"
                         ],
                         "additionalProperties": true
                       },

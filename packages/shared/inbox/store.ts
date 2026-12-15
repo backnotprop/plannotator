@@ -4944,6 +4944,20 @@ export class InboxStore {
     return this.messages.get(rowId)!;
   }
 
+  /**
+   * The person took back an answer a page's press wrote (`replyId`): the press's row stops saying it answered
+   * (`answered.taken_back_at`), so the row follows the answer, here and on every window that reads this thread.
+   */
+  private pageAnswerTakenBack(threadId: string, replyId: string, at: string): void {
+    for (const id of this.threadMembers.get(threadId) ?? []) {
+      const row = this.messages.get(id);
+      const page = row?.page_actions;
+      if (!row || !page || !page.actions.some((a) => a.answered && "message" in a.answered && a.answered.message === replyId && !a.answered.taken_back_at)) continue;
+      const actions = page.actions.map((a) => (a.answered && "message" in a.answered && a.answered.message === replyId ? { ...a, answered: { ...a.answered, taken_back_at: at } } : a));
+      this.appendMessage({ ...row, page_actions: { ...page, actions } }, at);
+    }
+  }
+
   /** How long until the next open burst of page actions is quiet for `afterMs` (null: none open). */
   pageActionsDueIn(afterMs: number): number | null {
     const now = this.now().getTime();
@@ -9174,6 +9188,8 @@ export class InboxStore {
     // a start between the two writes reads them unsent too (repairUnsentAnswers).
     const carried = [...this.questions.values()].filter((record) => record.sent_reply_id === message.id);
     this.appendMessage(taken, at);
+    // A page's press that wrote this answer: its row says it was taken back.
+    if (message.author.kind === "person") this.pageAnswerTakenBack(message.thread_id, message.id, at);
     // Once the reply's line landed it is taken back: a record whose line failed reads now as the next start reads
     // it (repairUnsentAnswers), so the take-back goes on and its words come back to the box.
     try {

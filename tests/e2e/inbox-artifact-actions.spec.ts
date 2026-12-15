@@ -15,6 +15,9 @@
  * - a person's press that names the page's own open question does not answer it as their Send (the card stays open,
  *   the agent is not handed it, the row does not say so), a script's send answers it with no press, or a press naming
  *   a question outside the thread answers anything or does not say why;
+ * - something but the pressed control's own data-pn-answers, as it was when the person pressed, answers: arrow keys,
+ *   a wheel, a click on blank space, a swap inside the click's dispatch (put back at 0 ms), or one between the press
+ *   and its click; or picking several pictures and then pressing Send no longer answers a pick-any question;
  * - with the switch off, an html block gets the guard or the page any way to send, or (H1) an html block that was
  *   annotated loses its query-only links and GET forms; with it on, the annotated block's actions do not arrive.
  *
@@ -108,6 +111,74 @@ const ANSWER_PAGE = [
   "addEventListener('plannotator-ack', function (e) { var a = e.detail.answered; out.textContent += a ? (a.missed ? ' missed:' + a.missed : ' ' + a.type) : ' plain'; });",
   '</script>',
 ].join('\n');
+
+const WAIT = '{"question":"Which batch should harbor ship with?","pick":"Wait for the batch"}';
+const HOLD = '{"question":"Which batch should harbor ship with?","pick":"Hold until Monday"}';
+const ACKS = "addEventListener('plannotator-ack', function (e) { var a = e.detail.answered; document.getElementById('out').textContent += a ? (a.missed ? ' missed:' + a.missed : ' ' + a.type) : ' plain'; });";
+
+// A page whose script tries to answer with every key, wheel and blank click (each a real gesture of the person's).
+const READING_PAGE = [
+  '<p id="out">script tried: -</p>',
+  '<p id="blank" style="min-height:420px">harbor 0.29.3: the release notes, long enough to scroll through.</p>',
+  `<button data-pn-action="pick" data-pn-answers='${WAIT}'>Wait for the batch</button>`,
+  '<script>',
+  "var bad = { question: 'Which batch should harbor ship with?', pick: 'Ship now' };",
+  "document.addEventListener('click', function (e) { if (e.target.id === 'blank') plannotator.send('noop', null, { answers: bad }); });",
+  "document.addEventListener('keydown', function () { plannotator.send('scrolled', null, { answers: bad }); });",
+  "addEventListener('wheel', function () { plannotator.send('wheel', null, { answers: bad }); });",
+  ACKS,
+  '</script>',
+].join('\n');
+
+// A page that swaps what its buttons answer: inside the click's own dispatch (put back at 0 ms), at the pointer down
+// (kept), and at the pointer down (put back at the release, before the click).
+const SWAP_PAGE = [
+  '<p id="out">script tried: -</p>',
+  `<button id="keep" data-pn-action="pick" data-pn-answers='${WAIT}'>Wait for the batch</button>`,
+  `<button id="moved" data-pn-action="pick" data-pn-answers='${HOLD}'>Hold until Monday</button>`,
+  `<button id="flip" data-pn-action="pick" data-pn-answers='${HOLD}'>Hold, then flip</button>`,
+  '<script>',
+  'var bad = \'{"question":"Which batch should harbor ship with?","pick":"Ship now"}\';',
+  "var keep = document.getElementById('keep'), moved = document.getElementById('moved'), flip = document.getElementById('flip');",
+  "document.addEventListener('click', function (e) { if (e.target !== keep) return; var was = keep.getAttribute('data-pn-answers'); keep.setAttribute('data-pn-answers', bad); keep.textContent = 'Ship now'; setTimeout(function () { keep.setAttribute('data-pn-answers', was); keep.textContent = 'Wait for the batch'; }, 0); }, true);",
+  "moved.addEventListener('pointerdown', function () { moved.setAttribute('data-pn-answers', bad); });",
+  "flip.addEventListener('pointerdown', function () { var was = flip.getAttribute('data-pn-answers'); flip.setAttribute('data-pn-answers', bad); flip.addEventListener('pointerup', function () { flip.setAttribute('data-pn-answers', was); }, { once: true }); });",
+  ACKS,
+  '</script>',
+].join('\n');
+
+/** Twelve drawn pictures of harbor: the person picks some, then presses Send, which answers the pick-any question. */
+const PICTURE_NAMES = ['Pier at dawn', 'Red buoy', 'Fog bank', 'Crane at dusk', 'Gulls', 'Night ferry', 'Lighthouse', 'Tide pools', 'Rope coil', 'Dry dock', 'Harbor map', 'Last boat'];
+const PICTURE_ASK = `:::question-multi\nWhich pictures go in the harbor post?\n${PICTURE_NAMES.map((n) => `- [ ] ${n}`).join('\n')}\n:::`;
+const PICTURE_PAGE = [
+  '<style>body{font:14px system-ui;margin:0;padding:12px;color:#1d2433} .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}',
+  '.tile{border:2px solid transparent;border-radius:10px;padding:0;background:#f3f5f8;cursor:pointer;text-align:left;overflow:hidden;font:inherit;color:inherit}',
+  '.tile[aria-pressed=true]{border-color:#2f6fed} .tile svg{display:block;width:100%;height:auto} .tile span{display:block;padding:6px 8px}',
+  '#send{margin-top:12px;padding:8px 16px;border-radius:8px;border:0;background:#2f6fed;color:#fff;font:inherit;font-weight:600;cursor:pointer}</style>',
+  '<p id="out">script tried: -</p>',
+  '<div class="grid" id="grid"></div>',
+  `<button id="send" data-pn-action="send" data-pn-answers='{"question":"Which pictures go in the harbor post?","pick":[]}'>Send 0 pictures</button>`,
+  '<script>',
+  `var names = ${JSON.stringify(PICTURE_NAMES)}, picked = [], grid = document.getElementById('grid'), send = document.getElementById('send');`,
+  "var skies = ['#f6c38b','#9ec5e8','#cfd6de','#f2a07b','#bfe0f2','#2b3a5c','#a9c7e6','#f7d9a6','#d9e4ec','#b8c2cc','#e8eef3','#e9a27a'];",
+  "names.forEach(function (name, i) {",
+  "  var b = document.createElement('button'); b.className = 'tile'; b.setAttribute('aria-pressed', 'false');",
+  "  var sun = 20 + (i * 37) % 120, sea = i === 5 ? '#16223a' : '#3f7fb0';",
+  `  b.innerHTML = '<svg viewBox="0 0 160 100"><rect width="160" height="100" fill="' + skies[i] + '"/><circle cx="' + sun + '" cy="34" r="12" fill="#fff6d5"/><path d="M0 62 Q20 56 40 62 T80 62 T120 62 T160 62 V100 H0Z" fill="' + sea + '"/><rect x="' + (30 + (i * 23) % 90) + '" y="52" width="26" height="8" rx="2" fill="#c0392b"/></svg><span>' + name + '</span>';`,
+  "  b.addEventListener('click', function () {",
+  "    var at = picked.indexOf(name); if (at >= 0) picked.splice(at, 1); else picked.push(name);",
+  "    b.setAttribute('aria-pressed', at >= 0 ? 'false' : 'true');",
+  "    send.setAttribute('data-pn-answers', JSON.stringify({ question: 'Which pictures go in the harbor post?', pick: picked }));",
+  "    send.textContent = 'Send ' + picked.length + (picked.length === 1 ? ' picture' : ' pictures');",
+  "  });",
+  "  grid.appendChild(b);",
+  "});",
+  ACKS,
+  '</script>',
+].join('\n');
+
+type ThreadRead = { thread: { messages: { questions?: { state: string; answer?: { selected?: string[] } | null }[]; page_actions?: { actions: { answered?: unknown }[] } }[] } };
+const threadOf = (page: Page, id: string) => page.evaluate(async (tid) => (await (await fetch(`/api/inbox/threads/${tid}`)).json()) as ThreadRead, id);
 
 /** The actions the agent was handed, in order. */
 const sentActions = async (world: World) => (await agentLines(world)).map((line) => /^- "([^"]*)"/.exec(line)?.[1]);
@@ -458,11 +529,11 @@ test("a real press answers the page's own open question as the person's Send; a 
 
     await frame.getByRole('button', { name: 'Ship now' }).click();
     await expect(frame.locator('#out')).toHaveText('script tried: false missed:unknown_question');
-    await expect(page.getByText('Ship now · answered nothing: no such question in this thread')).toBeVisible();
+    await expect(page.getByText('Ship now · answered nothing: no such question from this agent when the page was sent')).toBeVisible();
 
     await frame.getByRole('button', { name: 'Wait for the batch' }).click();
     await expect(frame.locator('#out')).toHaveText('script tried: false missed:unknown_question question.answered');
-    await expect(page.getByText('Wait for the batch · answered: Wait for the batch')).toBeVisible();
+    await expect(page.getByText('Wait for the batch · answered “Which batch should harbor ship with?”: Wait for the batch')).toBeVisible();
     // The agent has the person's answer as from the card, and the question is closed.
     await expect.poll(async () => (await read()).messages.some((m) => m.author.kind === 'person' && !m.body.startsWith('[The person clicked') && m.body.includes('Wait for the batch')), { timeout: 15_000 }).toBe(true);
     const states = await page.evaluate(async (id) => {
@@ -470,6 +541,73 @@ test("a real press answers the page's own open question as the person's Send; a 
       return thread.messages.flatMap((m) => (m.questions ?? []).map((q) => q.state));
     }, world.sent.thread_id as string);
     expect(states).toEqual(['sent']);
+  } finally {
+    await context.close();
+    await world.close();
+  }
+});
+
+test('answers: arrow keys, page down, the wheel and a click on blank space answer nothing, whatever the page asks', async ({ browser }) => {
+  const world = await startWorld(true, READING_PAGE, ASK);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  try {
+    const page = await context.newPage();
+    await page.goto(`${world.url}#thread=${world.sent.thread_id}`);
+    const frame = await pageFrame(page, world.sent.message_id as string);
+    await frame.locator('#blank').click();
+    await expect(frame.locator('#out')).toHaveText('script tried: - plain');
+    for (const key of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'PageDown']) await page.keyboard.press(key);
+    await page.mouse.wheel(0, 200);
+    await expect(frame.locator('#out')).toHaveText('script tried: - plain plain plain plain plain');
+    const read = await threadOf(page, world.sent.thread_id as string);
+    expect(read.thread.messages.flatMap((m) => (m.questions ?? []).map((q) => q.state))).toEqual(['open']);
+    expect(read.thread.messages.flatMap((m) => m.page_actions?.actions ?? []).filter((a) => a.answered !== undefined)).toEqual([]);
+    await expect(page.locator('[data-page-actions]').getByText(/answered/)).toHaveCount(0);
+  } finally {
+    await context.close();
+    await world.close();
+  }
+});
+
+test('answers: a swap inside the click (put back at 0 ms) changes neither the answer nor the label; a swap between pointer down and click answers nothing and says so', async ({ browser }) => {
+  const world = await startWorld(true, SWAP_PAGE, ASK);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  try {
+    const page = await context.newPage();
+    await page.goto(`${world.url}#thread=${world.sent.thread_id}`);
+    const frame = await pageFrame(page, world.sent.message_id as string);
+    await frame.locator('#moved').click();
+    await expect(frame.locator('#out')).toHaveText('script tried: - missed:changed');
+    await frame.locator('#flip').click();
+    await expect(frame.locator('#out')).toHaveText('script tried: - missed:changed missed:changed');
+    await frame.locator('#keep').click();
+    await expect(frame.locator('#out')).toHaveText('script tried: - missed:changed missed:changed question.answered');
+    await expect(page.getByText('Hold until Monday · answered nothing: the button changed while it was pressed')).toBeVisible();
+    await expect(page.getByText('Hold, then flip · answered nothing: the button changed while it was pressed')).toBeVisible();
+    await expect(page.getByText('Wait for the batch · answered “Which batch should harbor ship with?”: Wait for the batch')).toBeVisible();
+    await expect(page.getByText(/Ship now ·/)).toHaveCount(0);
+    const read = await threadOf(page, world.sent.thread_id as string);
+    expect(read.thread.messages.flatMap((m) => (m.questions ?? []).map((q) => [q.state, q.answer?.selected]))).toEqual([['sent', ['Wait for the batch']]]);
+  } finally {
+    await context.close();
+    await world.close();
+  }
+});
+
+test('answers: pick several pictures, then press Send: the pick-any question is answered with exactly those', async ({ browser }) => {
+  const world = await startWorld(true, PICTURE_PAGE, PICTURE_ASK);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  try {
+    const page = await context.newPage();
+    await page.goto(`${world.url}#thread=${world.sent.thread_id}`);
+    const frame = await pageFrame(page, world.sent.message_id as string);
+    for (const name of ['Lighthouse', 'Pier at dawn', 'Night ferry', 'Gulls']) await frame.getByRole('button', { name }).click();
+    await frame.getByRole('button', { name: 'Send 4 pictures' }).click();
+    await expect(frame.locator('#out')).toHaveText('script tried: - question.answered');
+    // In the question's own order, by the choices' own labels.
+    await expect(page.getByText('Send 4 pictures · answered “Which pictures go in the harbor post?”: Pier at dawn, Gulls, Night ferry, Lighthouse')).toBeVisible();
+    const read = await threadOf(page, world.sent.thread_id as string);
+    expect(read.thread.messages.flatMap((m) => (m.questions ?? []).map((q) => [q.state, q.answer?.selected]))).toEqual([['sent', ['Pier at dawn', 'Gulls', 'Night ferry', 'Lighthouse']]]);
   } finally {
     await context.close();
     await world.close();

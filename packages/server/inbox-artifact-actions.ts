@@ -30,9 +30,11 @@ const ACTION_ROUTE = /^\/api\/inbox\/messages\/([A-Za-z0-9_]+)\/action$/;
  * The one place a later slice widens what a page's press may map onto; the page's envelope never changes for it.
  */
 export function applyArtifactAction(store: InboxStore, messageId: string, action: ArtifactAction, block?: number, sentFrom?: unknown): { row: InboxMessage; replayed: boolean } {
-  // A press that answers is a row of its own (never folded into a burst); a retry replays its first stamp.
-  const recorded = store.recordPageAction(messageId, action, block, { alone: !!action.answers });
-  if (!action.answers || recorded.replayed) return recorded;
+  // A press that answers (or whose control changed under it, which then answers nothing and says why) is a row of its
+  // own, never folded into a burst; a retry replays its first stamp.
+  const answering = !!action.answers || action.unanswered === "changed";
+  const recorded = store.recordPageAction(messageId, action, block, { alone: answering });
+  if (!answering || recorded.replayed) return recorded;
   let answered: ArtifactAnswered;
   try {
     answered = answerForPress(store, store.message(messageId)!, action, sentFrom);
@@ -87,7 +89,7 @@ export function createInboxArtifactActions(deps: {
     if (checkServerSession(body, deps.serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
     if (!deps.personsPress(req, body)) return json({ error: "A page's action is the person's press in a window.", code: "window_only" }, 403);
     const action = readArtifactAction(body);
-    if (!action) throw new InboxError("validation_error", "An action: { v: 1, id: act_<32 hex>, action, value?, label, gesture, answers? }.", { field: "action" });
+    if (!action) throw new InboxError("validation_error", "An action: { v: 1, id: act_<32 hex>, action, value?, label, gesture, answers?, unanswered? }.", { field: "action" });
     // The html block of the message pressed in (the window knows it; the page does not say): kept with the action.
     const block = typeof body.block === "number" && Number.isInteger(body.block) && body.block > 0 ? body.block : undefined;
     const { row, replayed } = applyArtifactAction(store, match[1]!, action, block, action.answers ? sentFrom?.(body) : undefined);

@@ -5,7 +5,9 @@
  * The page acts by marking a control `data-pn-action="name"` (with an optional `data-pn-value`, JSON or text), a
  * `<form data-pn-action="name">` (its fields are the value), or by calling `plannotator.send(name, value)` inside its
  * own event handler. The frame guard (frame-guard.ts) sends the envelope below on the keyed port of the load the host
- * started, and only during a person's own click, key press, form submit or select change, once per gesture.
+ * started, and only during a person's own click, key press, form submit or select change, once per gesture. Only a
+ * click or submit on a real control may also answer something (`data-pn-answers` on that control, read by the guard
+ * when the person pressed down on it).
  *
  * What an accepted action does is the host's: the envelope says what the person pressed, never what it means.
  */
@@ -36,37 +38,43 @@ export interface ArtifactAction {
   gesture: ArtifactActionGesture;
   /**
    * What the press also answers in its page's own thread (the owner's "a click may also answer what's open in that
-   * thread"): exactly one of a question (`pick`: a choice's label, or several on a pick-any question), a file the agent
-   * asked to approve, or an action item. The host writes the person's own answer, as its card would.
+   * thread"): a question (`pick`: a choice's label, several on a pick-any question, a text question's words) or an
+   * action item (`note`: only a `cant` takes one). Only from `data-pn-answers` on the control the person pressed, as
+   * the guard read it when they pressed down; never from `plannotator.send`. The host writes the person's own answer.
    */
   answers?: ArtifactAnswers;
+  /**
+   * The guard's word that the pressed control carried `data-pn-answers` but it, or the control's label, changed while
+   * it was pressed (`changed`): the press is sent without answers and its row says why.
+   */
+  unanswered?: "changed";
 }
 
-export type ArtifactAnswers =
-  | { question: string; pick: string | string[]; note?: string }
-  | { approve: string }
-  | { item: string; result: "done" | "cant" | "skip"; note?: string };
+export type ArtifactAnswers = { question: string; pick: string | string[] } | { item: string; result: "done" | "skip" } | { item: string; result: "cant"; note: string };
 
 /** Hosted Spaces' reasons a press answered nothing, and the Inbox's two for action items. */
 export type ArtifactAnswerMiss =
   | "not_allowed"
   | "unknown_question"
+  | "ambiguous"
   | "already_answered"
   | "one_choice_only"
   | "unknown_choice"
   | "empty_answer"
-  | "unknown_file"
-  | "not_approvable"
-  | "file_changed"
-  | "already_approved"
   | "unknown_item"
-  | "already_marked";
+  | "already_marked"
+  | "changed";
 
 /**
  * What the host stamped on a press that named `answers` (never the page's: a page-sent one is dropped): the person's
- * answer it wrote (the reply's message id), or why it answered nothing.
+ * answer it wrote, resolved from the store (`asked`: the question's or action item's own words; `chosen`: the choice
+ * labels as written; `text`: a text question's words; `result` and `note`: an action item's mark; `taken_back_at`:
+ * the person took that answer back), or why it answered nothing.
  */
-export type ArtifactAnswered = { message: string; type: "question.answered" | "file.approved" | "item.marked" } | { missed: ArtifactAnswerMiss };
+export type ArtifactAnswered =
+  | { message: string; type: "question.answered"; asked: string; chosen: string[]; text?: string; taken_back_at?: string }
+  | { message: string; type: "item.marked"; asked: string; result: "done" | "cant" | "skip"; note?: string; taken_back_at?: string }
+  | { missed: ArtifactAnswerMiss };
 
 const GESTURES: ReadonlySet<string> = new Set(["click", "key", "submit", "change"]);
 
@@ -83,13 +91,18 @@ export function readArtifactAction(data: unknown): ArtifactAction | null {
   if (m.value !== undefined && !isJson(m.value)) return null;
   const answers = m.answers === undefined ? undefined : readArtifactAnswers(m.answers);
   if (answers === null) return null;
-  return { v: 1, id: m.id, action, ...(m.value === undefined ? {} : { value: m.value as ArtifactJson }), label: m.label, gesture: m.gesture as ArtifactActionGesture, ...(answers ? { answers } : {}) };
+  // The guard's word that the pressed control changed under the press: never with answers.
+  const unanswered = m.unanswered === "changed" && !answers ? { unanswered: "changed" as const } : {};
+  return { v: 1, id: m.id, action, ...(m.value === undefined ? {} : { value: m.value as ArtifactJson }), label: m.label, gesture: m.gesture as ArtifactActionGesture, ...(answers ? { answers } : {}), ...unanswered };
 }
 
-const ANSWER_KEYS: Record<string, readonly string[]> = { question: ["question", "pick", "note"], approve: ["approve"], item: ["item", "result", "note"] };
+const ANSWER_KEYS: Record<string, readonly string[]> = { question: ["question", "pick"], item: ["item", "result", "note"] };
 const ITEM_RESULTS: ReadonlySet<string> = new Set(["done", "cant", "skip"]);
 
-/** A press's `answers` as a host takes it: exactly one of its three shapes, nothing else in it; null for anything else. */
+/**
+ * A press's `answers` as a host takes it: a question and its pick, or an action item and its mark (a note only with
+ * `cant`, which needs one); nothing else in it; null for anything else (a file's approval is its card's alone).
+ */
 export function readArtifactAnswers(raw: unknown): ArtifactAnswers | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw) || Object.getPrototypeOf(raw) !== Object.prototype) return null;
   const keys = Object.keys(raw);
@@ -97,22 +110,20 @@ export function readArtifactAnswers(raw: unknown): ArtifactAnswers | null {
   if (kinds.length !== 1 || keys.some((key) => !ANSWER_KEYS[kinds[0]!]!.includes(key))) return null;
   const a = raw as Record<string, unknown>;
   const text = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
-  const note = a.note === undefined ? {} : typeof a.note === "string" ? { note: a.note } : null;
-  if (note === null) return null;
   if (kinds[0] === "question") {
     const pick = a.pick;
     if (!text(a.question)) return null;
     if (!(typeof pick === "string" || (Array.isArray(pick) && pick.every((p) => typeof p === "string")))) return null;
-    return { question: a.question.trim(), pick: Array.isArray(pick) ? [...pick] : pick, ...note };
+    return { question: a.question.trim(), pick: Array.isArray(pick) ? [...pick] : pick };
   }
-  if (kinds[0] === "approve") return text(a.approve) ? { approve: a.approve.trim() } : null;
   if (!text(a.item) || typeof a.result !== "string" || !ITEM_RESULTS.has(a.result)) return null;
-  return { item: a.item.trim(), result: a.result as "done" | "cant" | "skip", ...note };
+  if (a.result === "cant") return typeof a.note === "string" ? { item: a.item.trim(), result: "cant", note: a.note } : null;
+  return a.note === undefined ? { item: a.item.trim(), result: a.result as "done" | "skip" } : null;
 }
 
 /** The same action id with the same envelope (a retry), as hosts compare them: key order never matters. */
 export function sameArtifactAction(a: ArtifactAction, b: ArtifactAction): boolean {
-  return a.id === b.id && a.action === b.action && a.label === b.label && a.gesture === b.gesture && canonical(a.value) === canonical(b.value) && canonical(a.answers) === canonical(b.answers);
+  return a.id === b.id && a.action === b.action && a.label === b.label && a.gesture === b.gesture && canonical(a.value) === canonical(b.value) && canonical(a.answers) === canonical(b.answers) && a.unanswered === b.unanswered;
 }
 
 function canonical(value: unknown): string {
@@ -162,33 +173,33 @@ export function artifactActionsShownLines(actions: readonly (ArtifactAction & { 
 /** Why a press answered nothing, as the person reads it after "answered nothing:". */
 const MISSED_TEXT: Record<ArtifactAnswerMiss, string> = {
   not_allowed: "that is answered on its card",
-  unknown_question: "no such question in this thread",
+  unknown_question: "no such question from this agent when the page was sent",
+  ambiguous: "those words match more than one open question",
   already_answered: "it was already answered",
   one_choice_only: "it takes one choice",
   unknown_choice: "no such choice",
   empty_answer: "nothing was picked",
-  unknown_file: "no such file waits in this thread",
-  not_approvable: "that file was not sent for approval",
-  file_changed: "the file changed since it was sent",
-  already_approved: "it was already decided",
-  unknown_item: "no such action item in this thread",
+  unknown_item: "no such action item from this agent when the page was sent",
   already_marked: "it was already marked",
+  changed: "the button changed while it was pressed",
 };
 
 const RESULT_TEXT = { done: "done", cant: "can't do it", skip: "skipped" } as const;
 
 /**
- * What a press that named `answers` did, as its row says it (Hosted Spaces' wording): "answered: Wait for the batch",
- * "answered nothing: it was already answered"; empty for a press that answers nothing by design (no `answers`) or
- * whose host has not stamped it yet.
+ * What a press that answered did, as its row says it, from the Inbox's stamp only (never the page's words):
+ * 'answered “Which batch should harbor ship with?”: Wait for the batch', 'marked “Rotate the key”: can't do it: …',
+ * "answered nothing: it was already answered", and once the person took the answer back, 'answer taken back'. Empty
+ * for a press that answers nothing by design or whose host has not stamped it yet.
  */
-export function artifactAnsweredText(a: { answers?: ArtifactAnswers; answered?: ArtifactAnswered }): string {
-  const { answers, answered } = a;
-  if (!answers || !answered || typeof answered !== "object") return "";
+export function artifactAnsweredText(a: { answered?: ArtifactAnswered }): string {
+  const { answered } = a;
+  if (!answered || typeof answered !== "object") return "";
   if ("missed" in answered) return `answered nothing: ${MISSED_TEXT[answered.missed] ?? answered.missed}`;
-  if ("question" in answers) return `answered: ${(Array.isArray(answers.pick) ? answers.pick : [answers.pick]).join(", ")}`;
-  if ("approve" in answers) return `answered: approved ${answers.approve}`;
-  return `answered: ${RESULT_TEXT[answers.result]}`;
+  const asked = `“${oneLine(answered.asked ?? "")}”`;
+  if (answered.taken_back_at) return `answer to ${asked} taken back`;
+  if (answered.type === "item.marked") return `marked ${asked}: ${RESULT_TEXT[answered.result]}${answered.note ? `: ${answered.note}` : ""}`;
+  return `answered ${asked}: ${answered.text !== undefined ? answered.text : (answered.chosen ?? []).join(", ")}`;
 }
 
 /** Whether the row's lines fold anything (it then opens to read everything). */

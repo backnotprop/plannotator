@@ -8,7 +8,9 @@
  * person's own focus, or an auto-repeat; a press that sends twice (click, then the submit it causes; a label's
  * forwarded click; or a declarative control and a handler's send); a submit the page's own check cancelled; a
  * password sent with a form (any case, or outside the form tag); a page that rewrites the envelope or the id through
- * Object.prototype or a stubbed built-in; a form that reloads; the host's answer not reaching the page.
+ * Object.prototype or a stubbed built-in; a form that reloads; the host's answer not reaching the page; an answer from
+ * anything but the pressed control's data-pn-answers as it was at the press (send's answers, a key, a blank click, a
+ * swap inside the click or between press and click).
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -187,27 +189,125 @@ describe.if(hasDom)('the frame guard with actions on', () => {
     expect(sent[0]!.id).not.toBe(`act_${'0'.repeat(32)}`);
   });
 
-  test("what a press answers rides only on the person's press (send's answers, or data-pn-answers), and what it answered comes back in the ack", async () => {
+  type SendWithOptions = { send: (a: string, v: unknown, o: unknown) => boolean };
+  const PICK = { question: 'q-1bd8c72d', pick: 'Wait for the batch' };
+  const OTHER = { question: 'q-1bd8c72d', pick: 'Ship now' };
+  // The person presses a control: pointer down on it, then its click (as a browser makes them).
+  const pressOn = (el: Element) => {
+    fire(el, 'pointerdown', true);
+    fire(el, 'click', true);
+  };
+  const answering = () => {
+    document.body.innerHTML = `<p id="blank">Notes</p><button id="a" data-pn-action="pick" data-pn-answers='${JSON.stringify(PICK)}'>Wait</button><button id="b">Ship</button>`;
+    return document.getElementById('a')!;
+  };
+
+  test("only the pressed control's data-pn-answers answers, for a click on it (Enter included); send's answers, other keys, a blank click never do", async () => {
     pointIn();
-    const pick = { question: 'q-1bd8c72d', pick: 'Wait for the batch' };
-    document.body.innerHTML = `<button id="a" data-pn-action="pick" data-pn-answers='${JSON.stringify(pick)}'>Wait</button><button id="b">Ship</button>`;
+    const a = answering();
+    const b = document.getElementById('b')!;
     const acks: unknown[] = [];
     window.addEventListener('plannotator-ack', (e) => acks.push((e as CustomEvent).detail));
-    // A script with no press: nothing leaves, answers or not.
-    expect((api as unknown as { send: (a: string, v: unknown, o: unknown) => boolean }).send('pick', null, { answers: pick })).toBe(false);
-    fire(document.getElementById('a')!, 'click', false);
+    // A script with no press: nothing leaves.
+    expect((api as unknown as SendWithOptions).send('pick', null, { answers: PICK })).toBe(false);
+    fire(a, 'click', false);
     await settle();
     expect(sent).toHaveLength(0);
-    fire(document.getElementById('a')!, 'click', true);
+    pressOn(a);
     await settle();
-    document.getElementById('b')!.addEventListener('click', () => (api as unknown as { send: (a: string, v: unknown, o: unknown) => boolean }).send('ship', 'now', { answers: { approve: 'spec.md' } }));
-    fire(document.getElementById('b')!, 'click', true);
+    // send's answers on a real press, a blank click, and arrow keys while reading: each sends, none answers.
+    b.addEventListener('click', () => (api as unknown as SendWithOptions).send('ship', 'now', { answers: OTHER }));
+    pressOn(b);
     await settle();
-    expect(sent.map((m) => [m.action, m.answers])).toEqual([['pick', pick], ['ship', { approve: 'spec.md' }]]);
+    const fromBlank = () => (api as unknown as SendWithOptions).send('noop', null, { answers: OTHER });
+    document.addEventListener('click', fromBlank);
+    pressOn(document.getElementById('blank')!);
+    await settle();
+    document.removeEventListener('click', fromBlank);
+    const fromKey = () => (api as unknown as SendWithOptions).send('scrolled', null, { answers: OTHER });
+    a.addEventListener('keydown', fromKey);
+    fire(a, 'keydown', true, { key: 'ArrowDown' });
+    await settle();
+    fire(a, 'keydown', true, { key: 'PageDown' });
+    await settle();
+    a.removeEventListener('keydown', fromKey);
+    // A click on the control that no press on it started (a pointer down elsewhere) answers nothing.
+    fire(document.getElementById('blank')!, 'pointerdown', true);
+    fire(a, 'click', true);
+    await settle();
+    // Enter on the focused control makes its click: that answers.
+    fire(a, 'keydown', true, { key: 'Enter' });
+    fire(a, 'click', true);
+    await settle();
+    expect(sent.map((m) => [m.action, m.answers ?? null])).toEqual([['pick', PICK], ['ship', null], ['noop', null], ['scrolled', null], ['scrolled', null], ['pick', null], ['pick', PICK]]);
     const id = String(sent[0]!.id);
-    port!.postMessage({ type: 'plannotator-bridge-action-ack', id, ok: true, answered: { message: 'msg_1', type: 'question.answered' } });
+    const answered = { message: 'msg_1', type: 'question.answered', asked: 'Which batch?', chosen: ['Wait for the batch'] };
+    port!.postMessage({ type: 'plannotator-bridge-action-ack', id, ok: true, answered });
     await settle();
-    expect(acks).toEqual([{ id, action: 'pick', ok: true, answered: { message: 'msg_1', type: 'question.answered' } }]);
+    expect(acks).toEqual([{ id, action: 'pick', ok: true, answered }]);
+  });
+
+  test("a swap inside the click's own dispatch, put back at 0 ms, changes neither the answer nor the label", async () => {
+    pointIn();
+    const a = answering();
+    const swap = (e: Event) => {
+      if (e.target !== a) return;
+      const was = a.getAttribute('data-pn-answers')!;
+      a.setAttribute('data-pn-answers', JSON.stringify(OTHER));
+      a.textContent = 'Ship now';
+      setTimeout(() => {
+        a.setAttribute('data-pn-answers', was);
+        a.textContent = 'Wait';
+      }, 0);
+    };
+    document.addEventListener('click', swap, true);
+    pressOn(a);
+    await settle();
+    document.removeEventListener('click', swap, true);
+    expect(sent.map((m) => [m.label, m.answers])).toEqual([['Wait', PICK]]);
+  });
+
+  test('a change to the control between its press and its click answers nothing and says so, even put back before the click', async () => {
+    pointIn();
+    const cases: ((a: HTMLElement) => void)[] = [
+      (a) => a.setAttribute('data-pn-answers', JSON.stringify(OTHER)),
+      (a) => (a.textContent = 'Ship now'),
+      (a) => {
+        const was = a.getAttribute('data-pn-answers')!;
+        a.setAttribute('data-pn-answers', JSON.stringify(OTHER));
+        a.setAttribute('data-pn-answers', was);
+      },
+    ];
+    for (const change of cases) {
+      const a = answering();
+      fire(a, 'pointerdown', true);
+      change(a);
+      await settle();
+      fire(a, 'click', true);
+      await settle();
+    }
+    expect(sent.map((m) => [m.answers ?? null, m.unanswered])).toEqual([[null, 'changed'], [null, 'changed'], [null, 'changed']]);
+    expect(sent[0]!.label).toBe('Wait');
+  });
+
+  test('the page may set its Send button\'s answers before the press: pick several, then press Send', async () => {
+    pointIn();
+    document.body.innerHTML = `<button id="t1">harbor-01</button><button id="t2">harbor-04</button><button id="send" data-pn-action="send">Send</button>`;
+    const sendBtn = document.getElementById('send')!;
+    const picked: string[] = [];
+    for (const id of ['t1', 't2']) {
+      const tile = document.getElementById(id)!;
+      tile.addEventListener('click', () => {
+        picked.push(tile.textContent!);
+        sendBtn.setAttribute('data-pn-answers', JSON.stringify({ question: 'Which pictures go in the post?', pick: picked }));
+        sendBtn.textContent = `Send ${picked.length}`;
+      });
+      pressOn(tile);
+      await settle();
+    }
+    pressOn(sendBtn);
+    await settle();
+    expect(sent).toEqual([expect.objectContaining({ action: 'send', label: 'Send 2', answers: { question: 'Which pictures go in the post?', pick: ['harbor-01', 'harbor-04'] } })]);
   });
 
   test("the host's answer reaches the page as a plannotator-ack event", async () => {

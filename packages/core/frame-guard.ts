@@ -25,8 +25,13 @@
  *   guard always cancels (nothing reloads or navigates). Password fields are never sent.
  *   `window.plannotator.send(name, value)` sends from the page's own handler and answers whether it left; the host's
  *   answer (did it land) comes as a `plannotator-ack` event on the window, `detail` `{ id, action, ok, reason,
- *   answered? }`. `send(name, value, { answers })`, or `data-pn-answers` on the control or its form, says what the
- *   press also answers in the page's thread (artifact-action.ts `answers`); it rides only on a press like any send.
+ *   answered? }`. `data-pn-answers` on the control pressed says what the press also answers in the page's thread
+ *   (artifact-action.ts `answers`): only for the person's click (Enter or Space on it included) or the submit it
+ *   makes, on a real control (a button, link, input, summary, label, a button-like role, or a `data-pn-action`). The
+ *   guard reads the control, its `data-pn-answers` and its label when the press starts (pointer down, or the key
+ *   down), in its first window listener, before any page script of that press, and sends from that record: if either
+ *   changed before the click, the press goes without answers (`unanswered: "changed"`). `plannotator.send` never
+ *   answers anything, and no other key, scroll or click does.
  * - The envelope has no prototype, and every built-in the guard calls later is captured here, before page script.
  *
  * Files (`files` true, with actions): an `<img src="name">` draws that picture of the page's own message, near the
@@ -340,6 +345,95 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
     listen(window, 'keydown', watch, true);
     listen(window, 'submit', watch, true);
     listen(window, 'change', watch, true);
+    // What a press may answer. The control pressed (CONTROLS: the nearest at or above the press), its data-pn-answers
+    // and its label, read when the press starts (a main-button pointer down, or Enter or Space down on the focused
+    // control) in the guard's first window listener, before any page script of that press. A watcher sees the
+    // attribute and the label's text change under the press, even one put back before the click. The click (Enter's
+    // and Space's included) on that same control takes the record, again before the page's own listeners of it: a
+    // change since the press start answers nothing and says so; anything else answers nothing at all.
+    var CONTROLS = 'button, a, input, select, textarea, label, summary, [role=button], [role=link], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio], [role=option], [role=tab], [role=checkbox], [role=radio], [role=switch], [data-pn-action]';
+    var keyOf = getterOf(KeyboardEvent.prototype, 'key');
+    var contains = callOf(Node.prototype.contains);
+    var pressedAt = null;
+    var clicked = null;
+    var submitted = null;
+    // One watcher on the whole document, made now (its options are read once, before page script can touch them):
+    // a change of data-pn-answers, or of any text or node inside the control pressed, marks that press changed.
+    var Watcher = typeof MutationObserver === 'function' ? MutationObserver : null;
+    var recordTargetOf = Watcher ? getterOf(MutationRecord.prototype, 'target') : null;
+    var seen = function(list) {
+      var r = pressedAt;
+      if (!r || r.changed || !list) return;
+      var n = 0;
+      try { n = list.length; } catch (ex) { r.changed = true; return; }
+      for (var i = 0; i < n; i++) {
+        var node = null;
+        try { node = recordTargetOf(list[i]); } catch (ex) { r.changed = true; return; }
+        if (node && (node === r.control || contains(r.control, node))) { r.changed = true; return; }
+      }
+    };
+    var watcher = null;
+    var watchTake = null;
+    if (Watcher) {
+      try {
+        var watchOpts = objectOf(null);
+        watchOpts.attributes = true; watchOpts.attributeFilter = ['data-pn-answers']; watchOpts.characterData = true; watchOpts.childList = true; watchOpts.subtree = true;
+        watcher = new Watcher(seen);
+        callOf(Watcher.prototype.observe)(watcher, doc, watchOpts);
+        watchTake = callOf(Watcher.prototype.takeRecords);
+      } catch (ex) { watcher = null; }
+    }
+    var pressStart = function(e) {
+      pressedAt = null;
+      var control = controlOf(e);
+      if (!control) return;
+      // What a person pressed is read and kept now, and what changed before this is not this press's.
+      if (watcher) { try { watchTake(watcher); } catch (ex) {} }
+      var r = objectOf(null);
+      r.control = control;
+      r.raw = attr(control, 'data-pn-answers');
+      r.label = labelOf(control);
+      // No watcher (an old engine): a change cannot be seen, so the press answers nothing.
+      r.changed = !watcher;
+      pressedAt = r;
+    };
+    listen(window, 'pointerdown', function(e) {
+      if (!e.isTrusted) return;
+      if (buttonOf(e) === 0) pressStart(e);
+      else pressedAt = null;
+    }, true);
+    listen(window, 'keydown', function(e) {
+      if (!e.isTrusted || repeatOf(e)) return;
+      var k = keyOf(e);
+      if (k === 'Enter' || k === ' ' || k === 'Spacebar') pressStart(e);
+      else pressedAt = null;
+    }, true);
+    listen(window, 'click', function(e) {
+      if (!e.isTrusted) return;
+      var r = pressedAt;
+      pressedAt = null;
+      if (r && watcher) { try { pressedAt = r; seen(watchTake(watcher)); } catch (ex) { r.changed = true; } pressedAt = null; }
+      var control = controlOf(e);
+      var c = objectOf(null);
+      c.e = e; c.control = control; c.press = press; c.unanswered = false;
+      c.label = labelOf(control);
+      if (r && control && r.control === control) {
+        c.label = r.label;
+        if (r.raw !== null) {
+          if (r.changed || attr(control, 'data-pn-answers') !== r.raw || labelOf(control) !== r.label) c.unanswered = true;
+          else { try { c.answers = parse(r.raw); } catch (ex) { c.answers = r.raw; } }
+        }
+      }
+      clicked = c;
+    }, true);
+    listen(window, 'submit', function(e) {
+      if (!e.isTrusted) return;
+      var form = targetOf(e);
+      var s2 = objectOf(null);
+      s2.e = e; s2.control = null; s2.press = press; s2.unanswered = false;
+      s2.label = labelOf(submitterOf(e) || form);
+      submitted = s2;
+    }, true);
     var spend = function() {
       var e = happening;
       if (!e || phaseOf(e) === 0 || !press || press.spent) return null;
@@ -375,7 +469,7 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
     var controlOf = function(e) {
       var t = targetOf(e);
       if (t && nodeTypeOf(t) !== 1) t = parentOf(t);
-      return t ? closest(t, 'button, a, input, select, textarea, label, summary, [role=button], [data-pn-action]') : null;
+      return t ? closest(t, CONTROLS) : null;
     };
     var newId = function() {
       var b = new Bytes(16);
@@ -384,25 +478,26 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       for (var i = 0; i < 16; i++) s += (b[i] < 16 ? '0' : '') + hex(b[i], 16);
       return s;
     };
-    // answers: what the press also answers in the page's thread (artifact-action.ts answers); the host checks it.
-    var send = function(action, value, control, kind, answers) {
+    // took: the record of the press this send rides on (tookFor), whose label and answers it carries.
+    var send = function(action, value, control, kind, took) {
       if (typeof action !== 'string') return false;
       action = trim(action);
       if (action === '') return false;
       var json;
-      var said;
       if (value !== undefined) { try { json = parse(stringify(value)); } catch (ex) { return false; } }
-      if (answers !== undefined && answers !== null) { try { said = parse(stringify(answers)); } catch (ex) { return false; } }
       var p = press;
       var e = spend();
       if (!e) return false;
       // No prototype: a setter the page put on Object.prototype never sees or rewrites the envelope.
       var msg = objectOf(null);
       msg.type = ACTION; msg.v = 1; msg.id = newId(); msg.action = action;
-      msg.label = labelOf(control || controlOf(e));
+      // The label read before the page's own listeners of this click (or at its press), else the control's now.
+      var t = took || (clicked && clicked.e === e ? clicked : null);
+      msg.label = t ? t.label : labelOf(control || controlOf(e));
       msg.gesture = kind || KINDS[typeOf(e)] || 'click';
       if (json !== undefined) msg.value = json;
-      if (said !== undefined) msg.answers = said;
+      if (took && took.answers !== undefined) msg.answers = took.answers;
+      else if (took && took.unanswered) msg.unanswered = 'changed';
       // Held for the host's word of a Tab: it has not left yet (false); its ack says whether it landed.
       if (p.held && !mine) {
         sent[msg.id] = action;
@@ -412,13 +507,6 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       try { portPost(port, msg); } catch (ex) { return false; }
       sent[msg.id] = action;
       return true;
-    };
-    // data-pn-answers on the control pressed (or its form): JSON, else sent as it is written (the host refuses it).
-    var answersOf = function(a, b) {
-      var raw = a ? attr(a, 'data-pn-answers') : null;
-      if (raw === null && b) raw = attr(b, 'data-pn-answers');
-      if (raw === null) return undefined;
-      try { return parse(raw); } catch (ex) { return raw; }
     };
     var fieldsOf = function(form, submitter) {
       // Password fields are never sent: any case of type, and inputs outside the form tag that name it (form="id").
@@ -449,7 +537,9 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       preventDefault(e);
       if (!e.isTrusted || cancelled) return;
       var submitter = submitterOf(e) || null;
-      send(attr(form, 'data-pn-action'), fieldsOf(form, submitter), submitter || form, 'submit', answersOf(submitter, form));
+      // The click that made this submit, on its submitter: its record; else the label read when the submit began.
+      var took = submitter && clicked && clicked.control === submitter && clicked.press === press ? clicked : submitted && submitted.e === e ? submitted : null;
+      send(attr(form, 'data-pn-action'), fieldsOf(form, submitter), submitter || form, 'submit', took);
     });
     listen(window, 'click', function(e) {
       if (!e.isTrusted || preventedOf(e)) return;
@@ -460,15 +550,12 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       var raw = attr(el, 'data-pn-value');
       var value;
       if (raw !== null) { try { value = parse(raw); } catch (ex) { value = raw; } }
-      send(attr(el, 'data-pn-action'), value, el, 'click', answersOf(el));
+      send(attr(el, 'data-pn-action'), value, el, 'click', clicked && clicked.e === e ? clicked : null);
     });
     try {
       Object.defineProperty(window, 'plannotator', {
-        value: Object.freeze({ send: function(action, value, options) {
-          var answers;
-          if (options && typeof options === 'object') { try { answers = options.answers; } catch (ex) { return false; } }
-          return send(action, value, null, null, answers);
-        } }),
+        // Never answers anything: only the pressed control's data-pn-answers does.
+        value: Object.freeze({ send: function(action, value) { return send(action, value, null, null, null); } }),
         enumerable: false,
         writable: false,
         configurable: false
