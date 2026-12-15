@@ -38,7 +38,8 @@ export function threadSpeaker(message: InboxMessageWire, sessionName: string | n
   const named = agent && sessionName && sessionName !== kind ? sessionName : null;
   // A label that only repeats the name (a cloud agent's session is labelled with its own name) is not drawn twice.
   // The person's assistant passing their words on (`coordinator_note.kind` `assistant`): its name, then "for you".
-  const label = agent && !named && sessionLabel && sessionLabel !== kind ? sessionLabel : message.coordinator_note?.kind === 'assistant' ? 'for you' : null;
+  // A subagent's message: its own name after its session's, always (inbox-subagents.md).
+  const label = message.author.kind === 'agent' && message.author.subagent ? message.author.subagent.name : agent && !named && sessionLabel && sessionLabel !== kind ? sessionLabel : message.coordinator_note?.kind === 'assistant' ? 'for you' : null;
   const name = named ?? (agent ? more.counted : null) ?? kind ?? message.coordinator_note?.name ?? 'You';
   return { kind, named, label, name, shown: label ? authorWithLabel(name, label).shown : name, model: agent ? (more.model ?? null) : null };
 }
@@ -49,7 +50,7 @@ export function threadSpeaker(message: InboxMessageWire, sessionName: string | n
  */
 export function speakerWords(s: ThreadSpeaker): { quiet: string | null; tip: string; said: string } {
   const quiet = s.label ?? s.model;
-  if (s.named) return { quiet, tip: [s.named, s.kind, s.model].filter(Boolean).join(' · '), said: [s.named, s.kind, s.model].filter(Boolean).join(', ') };
+  if (s.named) return { quiet, tip: [s.named, s.kind, s.label, s.model].filter(Boolean).join(' · '), said: [s.named, s.kind, s.label, s.model].filter(Boolean).join(', ') };
   const words = quiet ? authorWithLabel(s.name, quiet) : null;
   return { quiet, tip: words?.shown ?? s.name, said: words?.spoken ?? s.name };
 }

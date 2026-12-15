@@ -448,3 +448,17 @@ test.skipIf(!hasDom)('Start a thread on a phone, on a draft and on your own PR; 
   await settle();
   expect(!!$(startThreadButton)).toBe(false);
 });
+
+test.skipIf(!hasDom)("a Bitbucket PR's header leaves its size out until a diff read fills it in, never +0 −0 · 0 files", async () => {
+  const unknown = { ...single, platform: 'bitbucket' as const, additions: 0, deletions: 0, files: 0 };
+  mount(single.key, { ...answer(), pulls: [unknown, low, high] });
+  await settle();
+  expect(!!$('[data-launchpad]')).toBe(true);
+  expect($('[data-launchpad]')!.textContent).not.toContain('0 files');
+  expect(!!$('[data-launchpad] .ib-lp-size')).toBe(false);
+  act(() => root!.unmount());
+  host!.remove();
+  mount(single.key, { ...answer(), pulls: [{ ...unknown, additions: 40, deletions: 3, files: 15 }, low, high] });
+  await settle();
+  expect($('[data-launchpad]')!.textContent).toContain('15 files');
+});

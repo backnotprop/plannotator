@@ -1,13 +1,14 @@
 /**
  * The window's side of the sidebar's items (the registry is core `INBOX_SIDEBAR_ITEMS`): each item's icon in the
  * menu and the Customize panel, and which items this Inbox draws now. An item it does not draw (Board with the
- * Board off, Usage without `cswap`, Search, New message and Connect agent on a phone) is left out of the menu and
+ * Board off, Search, New message and Connect agent on a phone) is left out of the menu and
  * the panel, and keeps its place in the layout for when it comes back. A capability's row (Reviews with Code review
  * off) is the exception: listed with its switch off (sidebarShow.ts `sidebarListedItems`).
  * Agents and Tags have no icon here: the panel draws the sections' own marks (the goggles, the tag's `#`).
  */
 import { INBOX_SIDEBAR_ITEMS, type InboxSidebarItem } from '@plannotator/core/inbox-sidebar';
 import type { IconName } from './icons';
+import { superOnNow } from './super/superOn';
 
 export const SIDEBAR_ITEM_ICON: Record<Exclude<InboxSidebarItem, 'agents' | 'tags'>, IconName> = {
   logo: 'photo',
@@ -28,6 +29,9 @@ export const SIDEBAR_ITEM_ICON: Record<Exclude<InboxSidebarItem, 'agents' | 'tag
   help: 'question',
   theme: 'moon',
 };
+
+/** An item's icon in Customize sidebar: the Routines slot is Super threads' while they are on (Sidebar.tsx; its name: useSidebarItemLabel). */
+export const sidebarItemIcon = (item: Exclude<InboxSidebarItem, 'agents' | 'tags'>): IconName => (item === 'scheduled' && superOnNow() ? 'superThreads' : SIDEBAR_ITEM_ICON[item]);
 
 export interface SidebarFeatures {
   board: boolean;

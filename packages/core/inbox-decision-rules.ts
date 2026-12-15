@@ -80,6 +80,8 @@ export function decisionRowOf(question: InboxQuestionRecord, byId: ReadonlyMap<s
   if (question.kind === "action") return null;
   // The person's coordinator answered it for them: not a decision of the person's (Decision data and the export).
   if (isInboxCoordinatorPick(question.picked_by)) return null;
+  // Asked in place of a worker's question, which carries the same answer: one decision, not two.
+  if (question.stand_in) return null;
   const message = byId.get(question.message_id);
   if (!message || message.author.kind !== "agent") return null;
   const asked = ms(message.created_at);

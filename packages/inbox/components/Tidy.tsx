@@ -241,6 +241,7 @@ export function TidyMenu({
   view,
   starredAbove,
   onSelect,
+  selectTag,
   markAllRead,
   showArchived,
   tagColours,
@@ -268,6 +269,7 @@ export function TidyMenu({
   starredAbove?: { on: boolean; onChange: (on: boolean) => void };
   /** "Select threads", after Tidy: the list starts picking rows (rowPicks.ts). Absent (the Board, the tour): no item. */
   onSelect?: () => void;
+  selectTag?: { count: number; start: () => void };
   /**
    * "Mark all as read", after Select threads (markAllRead.ts): every row the list shows that takes Mark read, as the
    * project menu's item. Greyed while none does. Absent (the Board, the tour): no item.
@@ -362,6 +364,12 @@ export function TidyMenu({
                   <Menu.Item className="ib-pmi" label="Select threads" data-select-threads="" onClick={onSelect}>
                     <Icon name="todoOpen" size={15} />
                     Select threads
+                  </Menu.Item>
+                )}
+                {selectTag && (
+                  <Menu.Item className="ib-pmi" label="Select all tagged threads" data-select-tag="" onClick={selectTag.start}>
+                    <Icon name="todo" size={15} />
+                    Select all {formatCount(selectTag.count)} tagged threads
                   </Menu.Item>
                 )}
                 {markAllRead && (

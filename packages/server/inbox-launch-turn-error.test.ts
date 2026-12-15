@@ -8,13 +8,16 @@
  * old error never comes back after it. Claude Code's transcript reader: the last turn's error entry, every error
  * kind alike, a line cut short or a tool's result never mistaken for the turn's end, a capped, read-only read.
  */
-import { afterEach, describe, expect, test } from "bun:test";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
+import { codexResetReading } from "./inbox-limit-waits";
+import { claudeLimitClock } from "./inbox-limit-clock";
 import { createInboxLaunch } from "./inbox-launch";
 import { CLAUDE_FOLDER_REAL_KEEP_MS, CLAUDE_TRANSCRIPT_TAIL_BYTES, claudeCallOpenOf, claudeFolderReals, claudeTranscriptOutput, claudeTranscriptPath, claudeTranscriptTurnError, claudeTurnErrorOf } from "./inbox-launch-claude";
 import { launchTurnErrorNote, type LaunchTurnError } from "./inbox-launch-host";
@@ -38,7 +41,7 @@ async function until(check: () => boolean) {
   expect(check()).toBe(true);
 }
 
-function world() {
+function world(agent = FAKE) {
   const root = mkdtempSync(join(tmpdir(), "plannotator-turn-error-"));
   restore.push(() => rmSync(root, { recursive: true, force: true }));
   const dataDir = join(root, "data");
@@ -54,7 +57,7 @@ function world() {
   /** What the fake session's last turn ended in, by session; and every session the engine asked about. */
   const errors = new Map<string, LaunchTurnError | null>();
   const asked: string[] = [];
-  const fake = fakeLaunchHost();
+  const fake = fakeLaunchHost({ agent });
   fake.host.turnError = (_launch, session) => (asked.push(session), errors.get(session) ?? null);
   const engine = () => {
     const made = createInboxLaunch({
@@ -87,14 +90,14 @@ function world() {
     );
   /** A New message that started the fake agent, which took it and is idle. */
   const started = async (body = "Tidy the readme.") => {
-    const target = launch.target({ launch: { agent: FAKE, project_id: project.id } })!;
+    const target = launch.target({ launch: { agent, project_id: project.id } })!;
     const prepared = await launch.prepare(target, { name: "Tidy", body, resolveProject: async () => project });
-    const root = store.startPersonThread({ project_id: project.id, body, to: prepared.to, idempotency_key: `send-${body}`, thread_name: "Tidy", launch: prepared.launch }).message;
+    const root = store.startPersonThread({ project_id: project.id, body, to: prepared.to, idempotency_key: `send-${body}`, thread_name: agent === FAKE ? "Tidy" : body, launch: prepared.launch }).message;
     launch.begin(root);
     await until(() => !!store.message(root.id)!.launch!.session_ref);
     const session = store.message(root.id)!.to!.session;
     fake.poll(session, true, clock.now);
-    store.recordDelivery(root.id, { host: FAKE, session });
+    store.recordDelivery(root.id, { host: agent, session });
     fake.poll(session, false, clock.now);
     return { root: store.message(root.id)!, session, launchId: prepared.launch.id };
   };
@@ -105,6 +108,192 @@ function world() {
       .filter((m) => m.author.kind === "agent");
   return { store, clock, project, fake, errors, asked, started, notes, post, launch: () => launch, restart: () => (launch.stop(), (launch = engine())) };
 }
+
+describe("a turn waiting for plan capacity", () => {
+  for (const agent of ["codex", "claude-code"] as const) {
+    test(agent + ": two full windows, a restart, a deliberate stop, then only one delivery per remaining session", async () => {
+      const w = world(agent);
+      const own = [await w.started("One"), await w.started("Two"), await w.started("Stop me")];
+      for (const { root, session } of own) w.errors.set(session, { key: session, limit: true, text: "You've hit your session limit", item: root.id, at: w.clock.now });
+      const later = new Date(w.clock.now + 600000).toISOString();
+      const sweep = () => w.launch().sweep(false);
+      const room = () => w.launch().observeLimits(agent, { at: w.clock.now, windows: [{ used: 5, window: "five_hour", end: null }, { used: 88, window: "week", end: later }] });
+      const pending = () => own.map(t => w.store.pendingReplies(t.session).map(m => m.body));
+      sweep();
+      w.launch().observeLimits(agent, { at: w.clock.now, windows: [{ used: 100, window: "five_hour", end: new Date(w.clock.now + 10000).toISOString() }, { used: 100, window: "week", end: later }] });
+      sweep();
+      for (const { root } of own) expect(await w.launch().runOf(root.id)).toMatchObject({ state: "waiting_limit", limit_wait: { resets_at: later } });
+      w.restart();
+      sweep();
+      expect(pending()).toEqual([[],[],[]]);
+      await w.post(own[2]!.launchId, "stop");
+      w.clock.now += 2000;
+      room();
+      sweep();
+      room();
+      sweep();
+      expect(pending()).toEqual([["One"], [], []]);
+      w.clock.now += 2000;
+      sweep();
+      expect(pending()).toEqual([["One"], ["Two"], []]);
+      for (const { root, session } of own.slice(0, 2)) w.store.recordDelivery(root.id, { host: agent, session });
+      sweep();
+      w.restart();
+      room();
+      sweep();
+      const waves = own.map(t => w.store.message(t.root.id)?.launch?.limit_resumed?.wave);
+      expect(waves[0]).toBeTruthy();
+      expect(waves).toEqual([waves[0],waves[0],undefined]);
+      expect(pending()).toEqual([[],[],[]]);
+      expect(w.launch().limitCount(agent)).toBe(0);
+    });
+  }
+
+  test("an immediate second refusal stays waiting without a false recovery or a failure note", async () => {
+    const w = world("claude-code");
+    const { root, session } = await w.started();
+    const sweep = () => w.launch().sweep(false);
+    const refused = (key: string) => {
+      w.errors.set(session, { key, limit: true, text: "You've hit your session limit", item: root.id, at: w.clock.now });
+      sweep();
+    };
+    refused("first");
+    w.clock.now += 2000;
+    w.launch().observeLimits("claude-code", { at: w.clock.now, windows: [{ used: 0, window: "five_hour", end: null }] });
+    sweep();
+    expect(w.store.pendingReplies(session).map(m => m.id)).toEqual([root.id]);
+    w.store.recordDelivery(root.id, { host: "claude-code", session });
+    w.clock.now += 100;
+    refused("second");
+    expect(await w.launch().runOf(root.id)).toMatchObject({ state: "waiting_limit" });
+    expect(w.store.message(root.id)?.launch?.limit_resumed).toBeUndefined();
+    expect(w.notes(root)).toHaveLength(0);
+    w.restart();
+    w.clock.now += 10000;
+    sweep();
+    expect(w.store.pendingReplies(session)).toHaveLength(0);
+    expect(w.launch().limitCount("claude-code")).toBe(1);
+  });
+
+  test("thirteen agents, a simultaneous reset and clock tick, then a second tick in every second", async () => {
+    const w = world("codex");
+    const jobs = [];
+    for (let i = 0; i < 13; i++) jobs.push(await w.started("Review file " + i));
+    for (const { root, session } of jobs) {
+      w.errors.set(session, { key: session, limit: true, text: "Usage limit reached", item: root.id, at: w.clock.now });
+    }
+    const sweep = () => w.launch().sweep(false);
+    const end = new Date(w.clock.now + 60_000).toISOString();
+    sweep();
+    w.launch().observeLimits("codex", { at: w.clock.now, windows: [{ used: 100, end, window: "five_hour" }] });
+    sweep();
+    expect(w.launch().limitCount("codex")).toBe(13);
+    w.clock.now += 60_000;
+    const times = new Set<number>();
+    const sent: string[] = [];
+    for (let i = 0; i < 60; i++) {
+      if (i === 11) w.restart();
+      w.launch().observeLimits("codex", { reset: true, at: w.clock.now, windows: [{ used: 0, window: "five_hour", end: null }] });
+      sweep();
+      sweep();
+      for (const { root, session } of jobs) {
+        for (const item of w.store.pendingReplies(session)) {
+          expect(item.id).toBe(root.id);
+          times.add(Math.floor(w.clock.now / 1000));
+          sent.push(item.id);
+          w.store.recordDelivery(item.id, { host: "codex", session });
+        }
+      }
+      sweep();
+      w.clock.now += 500;
+    }
+    expect(times.size).toBe(13);
+    expect(sent.sort()).toEqual(jobs.map(t => t.root.id).sort());
+    const resumed = jobs.map(t => w.store.message(t.root.id)?.launch?.limit_resumed);
+    expect(new Set(resumed.map(t => t?.wave)).size).toBe(1);
+    expect(resumed.every(t => t?.by === "reset")).toBe(true);
+  });
+
+  test("a coordinator tell is delivered again, never an older person message or a watch notice", async () => {
+    const w = world("codex");
+    const { root, session } = await w.started();
+    const follow = w.store.tellAsCoordinator(root.id, {
+      body: "Check the changelog.", to: { host: "codex", session },
+      coordinator_note: { coordinator: "crd_1", name: "Release week", host: "claude-code", kind: "tell" }
+    })!;
+    w.store.recordDelivery(follow.id, { host: "codex", session });
+    w.errors.set(session, { key: "limit", limit: true, text: "Limit", item: follow.id, at: w.clock.now });
+    w.launch().sweep(false);
+    expect(w.launch().limitCount("codex")).toBe(1);
+    w.clock.now += 2000;
+    w.launch().observeLimits("codex", { at: w.clock.now, windows: [{ used: 20, end: null, window: "week" }] });
+    w.launch().sweep(false);
+    expect(w.store.pendingReplies(session).map(r => r.id)).toEqual([follow.id]);
+    w.store.recordDelivery(follow.id, { host: "codex", session });
+    w.launch().sweep(false);
+    const watch = w.store.tellAsCoordinator(root.id, {
+      body: "One check passed.", to: { host: "codex", session },
+      coordinator_note: { coordinator: "crd_1", name: "Release week", host: "claude-code", kind: "watch" }
+    })!;
+    w.store.recordDelivery(watch.id, { host: "codex", session });
+    w.errors.set(session, { key: "internal", limit: true, text: "Limit", item: watch.id, at: w.clock.now });
+    w.launch().sweep(false);
+    expect(w.launch().limitCount("codex")).toBe(0);
+    expect(w.store.pendingReplies(session)).toEqual([]);
+  });
+
+  test("the saved return time wakes a Claude delivery without an open window or a new reading", async () => {
+    const w = world("claude-code");
+    const { root, session } = await w.started();
+    w.errors.set(session, { key: "first", limit: true, text: "You've hit your session limit", item: root.id, at: w.clock.now });
+    w.launch().sweep(false);
+    const end = new Date(w.clock.now + 60000).toISOString();
+    w.launch().observeLimits("claude-code", { at: w.clock.now, windows: [{ used: 100, end, window: "five_hour" }] });
+    w.launch().sweep(false);
+    w.restart();
+    w.clock.now += 59999;
+    w.launch().sweep(false);
+    expect(w.store.pendingReplies(session)).toHaveLength(0);
+    w.clock.now++;
+    w.launch().sweep(false);
+    expect(w.store.pendingReplies(session).map(r => r.id)).toEqual([root.id]);
+    w.store.recordDelivery(root.id, { host: "claude-code", session });
+    w.launch().sweep(false);
+    expect(w.store.message(root.id)?.launch?.limit_resumed?.by).toBe("time");
+  });
+
+  test("a missing window time, stale reading or different Claude login never releases a waiting agent", async () => {
+    const w = world("claude-code");
+    const { root, session } = await w.started();
+    w.errors.set(session, { key: "first", limit: true, text: "You've hit your Opus limit", item: root.id, at: w.clock.now });
+    w.launch().sweep(false);
+    const read = (login: string, used: number, age = 0) => {
+      w.launch().observeLimits("claude-code", { at: w.clock.now - age, login, windows: [{ used, end: null, model: "opus", window: "week" }] });
+      w.launch().sweep(false);
+    };
+    read("own", 0, 60000);
+    expect(w.store.pendingReplies(session)).toHaveLength(0);
+    read("own", 100);
+    w.clock.now += 600000;
+    read("other", 0);
+    expect(w.store.pendingReplies(session)).toHaveLength(0);
+    read("own", 3);
+    expect(w.store.pendingReplies(session).map(r => r.id)).toEqual([root.id]);
+  });
+
+  test("Claude ties a plan refusal after a tool call to its own Inbox prompt, never quoted text or an earlier prompt", () => {
+    const id = "msg_01M9XFS17Q26XYTC6Z28WN9HZ6";
+    const text = "Plannotator Inbox: Task (" + id + ")\nWork";
+    const prompt = (content: unknown) => JSON.stringify({ type: "user", message: { content } });
+    const end = JSON.stringify({ type: "assistant", uuid: "fail", isApiErrorMessage: true, message: {content: "You've hit your weekly limit"} });
+    const result = prompt([{ type: "tool_result", content: "done" }]);
+    expect(claudeTurnErrorOf([prompt(text), result, end].join("\n"))?.item).toBe(id);
+    expect(claudeTurnErrorOf([prompt(text), prompt("Quoted:\n" + text), end].join("\n"))?.item).toBeUndefined();
+    expect(claudeTurnErrorOf([result, end].join("\n"))?.item).toBeUndefined();
+    expect(claudeTurnErrorOf([result, end].join("\n"), true)?.promptOutsideTail).toBe(true);
+    expect(claudeTurnErrorOf([prompt("A terminal prompt"), result, end].join("\n"), true)?.promptOutsideTail).toBeUndefined();
+  });
+});
 
 const CREDIT = "Credit balance too low · Add funds: https://platform.claude.com/settings/billing";
 
@@ -438,6 +627,10 @@ describe("Claude Code's transcript", () => {
 
   test("a turn that ended well, or a prompt after the error, is no error; a tool's result goes on with the turn", () => {
     expect(claudeTurnErrorOf([prompt("hi"), failed("rate_limit", "x"), prompt("again"), good].join("\n"))).toBeNull();
+    // A limit of the person's plan, which a banked reset helps; not a server slowdown or a spend limit, all `rate_limit`.
+    const limited = (words: string) => claudeTurnErrorOf([prompt("hi"), failed("rate_limit", words)].join("\n"))?.limit === true;
+    expect(["You've hit your session limit · resets 7:27pm", "You've hit your weekly limit · resets Dec 19", "You've hit your Opus limit", "You've reached your Fable limit for this week."].map(limited)).toEqual([true, true, true, true]);
+    expect(["Server is temporarily limiting requests (not your usage limit)", "Request rejected (429)", "You've hit your monthly spend limit · /usage-credits to raise it", "You've hit your org's monthly usage limit", "You've hit your fast limit"].map(limited)).toEqual([false, false, false, false, false]);
     expect(claudeTurnErrorOf([failed("rate_limit", "x"), prompt("again")].join("\n"))).toBeNull();
     const toolResult = entry({ type: "user", uuid: "u-2", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t", content: "ok" }] } });
     expect(claudeTurnErrorOf([prompt("hi"), failed("server_error", "API Error: 500"), toolResult].join("\n"))?.text).toBe("API Error: 500");
@@ -472,6 +665,32 @@ describe("Claude Code's transcript", () => {
     expect(claudeTurnErrorOf(`${good.slice(10)}\n`)).toBeNull();
   });
 
+  test("a growing 250 MiB conversation costs the same reads as a small one", () => {
+    const dir = mkdtempSync(join(tmpdir(), "plannotator-transcript-cost-"));
+    restore.push(() => rmSync(dir, { recursive: true, force: true }));
+    const measure = (size: number) => {
+      const path = join(dir, size + ".jsonl");
+      writeFileSync(path, "");
+      truncateSync(path, size); // sparse history, with the same live turn at its end
+      appendFileSync(path, `\n${prompt("plan it")}\n${good}\n`);
+      const read = spyOn(fs, "readSync");
+      try {
+        expect(claudeTranscriptOutput(path)?.callOpen).toBeFalse();
+        expect(claudeTranscriptTurnError(path)).toBeNull();
+        appendFileSync(path, `${failed("billing_error", CREDIT, "new")}\n`);
+        expect(claudeTranscriptTurnError(path)?.key).toBe("new");
+        expect(claudeTranscriptOutput(path)?.callOpen).toBeFalse();
+        return read.mock.calls.reduce((bytes, args) => bytes + Number(args[3]), 0);
+      } finally {
+        read.mockRestore();
+      }
+    };
+    const small = measure(80 * 1024);
+    expect(small).toBeGreaterThan(0);
+    expect(small).toBeLessThanOrEqual(128 * 1024); // at most 64 KiB per change, shared across readers
+    expect(measure(250 * 1024 * 1024)).toBeLessThanOrEqual(small);
+  });
+
   test("the file: missing is nothing; only its end is read; a write after it is seen", () => {
     const dir = mkdtempSync(join(tmpdir(), "plannotator-transcript-"));
     restore.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -485,5 +704,338 @@ describe("Claude Code's transcript", () => {
     expect(claudeTranscriptTurnError(path)).toBeNull();
     appendFileSync(path, `${prompt("hi")}\n${failed("billing_error", CREDIT, "a-new")}\n`);
     expect(claudeTranscriptTurnError(path)).toMatchObject({ key: "a-new", text: CREDIT });
+  });
+});
+
+describe("when an automatic retry must stand down", () => {
+  const lim = (w: ReturnType<typeof world>, session: string, key: string, item: string, text = "You've hit your session limit") => w.errors.set(session, { key, limit: true, text, item, at: w.clock.now });
+  const room = (w: ReturnType<typeof world>, agent: "codex" | "claude-code", used = 5) => w.launch().observeLimits(agent, { at: w.clock.now, windows: [{ used, window: "five_hour", end: null }] });
+
+  for (const agent of ["codex", "claude-code"] as const)
+    test(agent + ": the session went on by itself (the person typed in its terminal, or Claude Code continued), and finished well", async () => {
+      const w = world(agent);
+      const { root, session } = await w.started("Do the work");
+      lim(w, session, "k1", root.id);
+      w.launch().sweep(false);
+      expect(w.launch().limitCount(agent)).toBe(1);
+      w.clock.now += 60_000;
+      w.errors.delete(session);
+      w.fake.poll(session, true, w.clock.now);
+      w.launch().sweep(false);
+      w.clock.now += 60_000;
+      w.fake.poll(session, false, w.clock.now);
+      w.launch().sweep(false);
+      w.clock.now += 5_000;
+      room(w, agent);
+      w.launch().sweep(false);
+      expect(w.store.pendingReplies(session).map((m) => m.body)).toEqual([]);
+    });
+
+  test("a refused retry without a return time is not repeated on each new reading", async () => {
+    const w = world("codex");
+    const { root, session } = await w.started("Do the work");
+    lim(w, session, "k0", root.id);
+    let sent = 0;
+    for (let i = 0; i < 1800; i++) {
+      w.clock.now += 2_000;
+      if (i % 60 === 0) room(w, "codex", 40);
+      w.launch().sweep(false);
+      if (w.store.pendingReplies(session).length) {
+        sent++;
+        w.store.recordDelivery(root.id, { host: "codex", session });
+        w.launch().sweep(false);
+        lim(w, session, "k" + sent, root.id);
+      }
+    }
+    expect(sent).toBe(1);
+  });
+
+  test("Stop pressed after it was put in line and before the agent took it", async () => {
+    const w = world("codex");
+    const { root, session, launchId } = await w.started("Do the work");
+    lim(w, session, "k1", root.id);
+    w.launch().sweep(false);
+    w.clock.now += 2_000;
+    room(w, "codex");
+    w.launch().sweep(false);
+    expect(w.store.pendingReplies(session)).toHaveLength(1);
+    await w.post(launchId, "stop");
+    const before = w.fake.calls.length;
+    for (let i = 0; i < 20; i++) { w.clock.now += 5_000; w.launch().sweep(true); await Bun.sleep(5); }
+    expect(w.fake.calls).toHaveLength(before);
+    expect((await w.launch().runOf(root.id))?.state).toBe("stopped");
+  });
+
+  test("an unsupported model window with no return time cannot wait beyond a week", async () => {
+    const w = world("claude-code");
+    const { root, session } = await w.started("Do the work");
+    lim(w, session, "k1", root.id, "You've reached your Fable limit for this week.");
+    w.launch().sweep(false);
+    for (let i = 0; i < 14; i++) { w.clock.now += 12 * 3600_000; room(w, "claude-code", 3); w.launch().sweep(false); }
+    expect(w.store.pendingReplies(session)).toHaveLength(0);
+    expect((await w.launch().runOf(root.id))?.state).not.toBe("waiting_limit");
+  });
+});
+
+test("the person closed the agent in its own terminal while it waited", async () => {
+  for (const agent of ["codex", "claude-code"] as const) {
+    const w = world(agent);
+    const { root, session } = await w.started("Do the work");
+    w.errors.set(session, { key: "k1", limit: true, text: "You've hit your session limit", item: root.id, at: w.clock.now });
+    w.launch().sweep(false);
+    w.fake.ended(session);
+    const before = w.fake.calls.length;
+    w.launch().sweep(false);
+    for (let i = 0; i < 12; i++) {
+      w.clock.now += 5_000;
+      w.launch().sweep(false);
+    }
+    const state1 = (await w.launch().runOf(root.id))?.state;
+    w.launch().observeLimits(agent, { at: w.clock.now, windows: [{ used: 5, window: "five_hour", end: null }] });
+    for (let i = 0; i < 10; i++) { w.clock.now += 2_000; w.launch().sweep(true); await Bun.sleep(5); }
+    expect(state1).toBe("stopped");
+    expect((await w.launch().runOf(root.id))?.state).toBe("stopped");
+    expect(w.store.pendingReplies(session)).toHaveLength(0);
+    expect(w.fake.calls).toHaveLength(before);
+  }
+});
+test("the person can retry manually while it waits and no return time is known", async () => {
+  const w = world("claude-code");
+  const { root, session } = await w.started("Do the work");
+  w.errors.set(session, { key: "k1", limit: true, text: "You've reached your Fable limit for this week.", item: root.id, at: w.clock.now });
+  w.launch().sweep(false);
+  for (let i = 0; i < 2; i++) expect((await w.post(root.launch!.id, "retry"))?.status).toBe(200);
+  expect(w.store.pendingReplies(session).map(m => m.id)).toEqual([root.id]);
+});
+
+test("a new person message replaces a wait, even with a simultaneous reset", async () => {
+  const w = world("codex");
+  const { root, session } = await w.started();
+  w.errors.set(session, { key: "first", limit: true, text: "Plan limit", item: root.id, at: w.clock.now });
+  w.launch().sweep(false);
+  w.clock.now += 2000;
+  const reply = w.store.sendReply(root.id, { words: "Start something else", idempotency_key: "next" }).reply;
+  w.launch().observeLimits("codex", { at: w.clock.now, reset: true, windows: [{ used: 0, window: "week", end: null }] });
+  w.launch().sweep(false);
+  expect(w.launch().limitCount("codex")).toBe(0);
+  expect(w.store.pendingReplies(session).map(m => m.id)).toEqual([reply.id]);
+});
+
+test("a second refusal after a known return falls back to Try again, even across a restart", async () => {
+  const w = world("codex");
+  const { root, session } = await w.started();
+  const sweep = () => w.launch().sweep(false);
+  const refused = (key: string) => {
+    w.errors.set(session, { key, limit: true, text: "Plan limit", item: root.id, at: w.clock.now });
+    sweep();
+  };
+  refused("one");
+  const reading = (used: number, end: string | null) => {
+    w.launch().observeLimits("codex", { at: w.clock.now, windows: [{ used, window: "five_hour", end }] });
+    sweep();
+  };
+  w.clock.now += 2000;
+  reading(0, null);
+  w.store.recordDelivery(root.id, { host: "codex", session });
+  sweep();
+  w.clock.now += 2000;
+  refused("two");
+  const back = w.clock.now + 60000;
+  reading(100, new Date(back).toISOString());
+  w.clock.now += 5000;
+  reading(3, null);
+  expect(w.store.pendingReplies(session)).toHaveLength(0);
+  w.restart();
+  w.clock.now = back;
+  sweep();
+  expect(w.store.pendingReplies(session).map(m => m.id)).toEqual([root.id]);
+  w.store.recordDelivery(root.id, { host: "codex", session });
+  w.clock.now += 500;
+  refused("three");
+  expect(await w.launch().runOf(root.id)).toMatchObject({ state: "failed", turn_error: true });
+  w.restart();
+  w.clock.now += 5000;
+  reading(0, null);
+  expect(w.store.pendingReplies(session)).toHaveLength(0);
+  expect((await w.launch().runOf(root.id))?.state).toBe("failed");
+});
+
+test("interactive Claude in Rex keeps its own wait and the Inbox never replays the prompt", async () => {
+  const w = world("claude-code");
+  const { root, session } = await w.started();
+  w.store.settleLaunch(root.id, { error: null, rex: { block: "block:x", session: "session:x", line: "Rex" } });
+  w.errors.set(session, { key: "limit", limit: true, text: "You've hit your session limit · resets 3:01pm (UTC)", item: root.id, at: w.clock.now });
+  w.launch().sweep(false);
+  expect((await w.launch().runOf(root.id))?.limit_wait?.resets_at).toBe("2026-11-11T15:01:00.000Z");
+  w.clock.now += 120000;
+  w.launch().sweep(false);
+  expect(w.store.pendingReplies(session)).toHaveLength(0);
+  w.fake.poll(session, true, w.clock.now);
+  w.launch().sweep(false);
+  expect(w.launch().limitCount("claude-code")).toBe(0);
+});
+
+test("Claude's time belongs to the provider's calendar, including midnight and a clock change", () => {
+  const now = Date.parse("2026-10-31T15:00:00Z");
+  expect(claudeLimitClock("resets Nov 1, 3pm (America/New_York)", now)).toBe("2026-11-01T20:00:00.000Z");
+  expect(claudeLimitClock("resets 12am (UTC)", now)).toBe("2026-11-01T00:00:00.000Z");
+  expect(claudeLimitClock("resets Dec 19", now)).toBeNull();
+  expect(claudeLimitClock("resets 12am (Unknown/City)", now)).toBeNull();
+});
+
+test("a model clock still wakes Claude when the plan only reports the general window", async () => {
+  const w = world("claude-code");
+  const { root, session } = await w.started();
+  w.errors.set(session, { key: "unsupported", limit: true, text: "You've hit your Fable limit · resets 3:01pm (UTC)", item: root.id, at: w.clock.now });
+  w.launch().sweep(false);
+  for (const elapsed of [59000, 1000]) {
+    w.clock.now += elapsed;
+    w.launch().observeLimits("claude-code", { at: w.clock.now, windows: [{ window: "five_hour", used: 8, end: null }] });
+    w.launch().sweep(false);
+    expect(w.store.pendingReplies(session).map(m => m.id)).toEqual(elapsed === 59000 ? [] : [root.id]);
+  }
+});
+
+describe("a plan wait across sleep, resets and long turns", () => {
+  const start = async (agent: "codex" | "claude-code") => {
+    const w = world(agent);
+    const { root, session, launchId } = await w.started("Do the work");
+    const sweep = () => w.launch().sweep(false);
+    const refuse = (key: string) => { w.errors.set(session, { key, limit: true, text: agent === "codex" ? "Plan limit" : "You've hit your session limit", item: root.id, at: w.clock.now }); sweep(); };
+    const read = (used: number, end: string | null, reset = false) => { w.launch().observeLimits(agent, { at: w.clock.now, ...(reset ? { reset } : {}), windows: [{ used, window: "five_hour", end }] }); sweep(); };
+    const pending = () => w.store.pendingReplies(session).length;
+    return { w, root, session, launchId, sweep, refuse, read, pending };
+  };
+
+  for (const agent of ["codex", "claude-code"] as const)
+    test(agent + ": the computer slept while it waited; the same session is heard again after it wakes", async () => {
+      const t = await start(agent);
+      t.refuse("k1");
+      const back = t.w.clock.now + 3 * 3600_000;
+      t.read(100, new Date(back).toISOString());
+      t.w.fake.ended(t.session);
+      t.w.clock.now = back + 60_000;
+      t.sweep();
+      expect(t.pending()).toBe(0);
+      t.w.fake.poll(t.session, false, t.w.clock.now);
+      t.sweep();
+      t.w.clock.now += 5_000;
+      t.read(2, null);
+      t.sweep();
+      expect(t.pending()).toBe(1);
+    });
+
+  for (const delay of [3000, 3600000]) test("a confirmed reset overrides the retry delay after " + delay + " ms", async () => {
+    const t = await start("codex");
+    t.refuse("k1");
+    t.w.clock.now += 2_000;
+    t.read(0, null);
+    t.w.store.recordDelivery(t.root.id, { host: "codex", session: t.session });
+    t.sweep();
+    t.w.clock.now += delay;
+    t.refuse("k2");
+    t.w.clock.now += 2_000;
+    t.read(100, new Date(t.w.clock.now + 3 * 3600_000).toISOString());
+    expect(t.w.launch().limitCount("codex")).toBe(1);
+    t.w.clock.now += 2_000;
+    t.read(0, null, true);
+    t.w.clock.now += 2_000;
+    t.sweep();
+    expect(t.pending()).toBe(1);
+  });
+
+  for (const outcome of ["reset", "already_used"] as const) test(outcome + ": a confirmed press releases a refused retry when the usage read fails", async () => {
+    const t = await start("codex");
+    t.refuse("initial");
+    t.w.clock.now += 2000;
+    t.read(0, null);
+    t.w.store.recordDelivery(t.root.id, { host: "codex", session: t.session });
+    t.sweep();
+    t.w.clock.now += 3000;
+    t.refuse("retry");
+    t.read(100, new Date(t.w.clock.now + 3600000).toISOString());
+    t.w.clock.now += 2000;
+    const receipt = (outcome: "reset" | "already_used" | "not_sure") => {
+      t.w.launch().observeLimits("codex", codexResetReading({ outcome, account: null }, t.w.clock.now));
+      t.sweep();
+    };
+    receipt("not_sure");
+    expect(t.pending()).toBe(0);
+    receipt(outcome);
+    expect(t.w.store.pendingReplies(t.session).map(m => m.id)).toEqual([t.root.id]);
+    t.w.store.recordDelivery(t.root.id, { host: "codex", session: t.session });
+    t.sweep();
+    receipt(outcome);
+    expect(t.pending()).toBe(0);
+    expect(t.w.store.message(t.root.id)?.launch?.limit_resumed?.by).toBe("reset");
+  });
+
+  test("a long job that worked for hours each time, across three limits", async () => {
+    const t = await start("codex");
+    for (let i = 0; i < 3; i++) {
+      t.refuse("w" + i);
+      const back = t.w.clock.now + 3600_000;
+      t.w.clock.now += 1_000;
+      t.read(100, new Date(back).toISOString());
+      t.w.clock.now = back + 1_000;
+      t.sweep();
+      expect(t.pending()).toBe(1);
+      t.w.store.recordDelivery(t.root.id, { host: "codex", session: t.session });
+      t.w.errors.delete(t.session);
+      t.w.fake.poll(t.session, true, t.w.clock.now);
+      t.sweep();
+      t.w.clock.now += 4 * 3600_000;
+      t.w.fake.poll(t.session, false, t.w.clock.now);
+    }
+  });
+});
+
+test("weekly Claude in Rex accepts an explicit retry only after its return time", async () => {
+  const w = world("claude-code");
+  const { root, session, launchId } = await w.started();
+  w.store.settleLaunch(root.id, { error: null, rex: { block: "block:x", session: "session:x", line: "Rex" } });
+  w.errors.set(session, { key: "limit", limit: true, text: "You've hit your weekly limit · resets Nov 14, 3pm (UTC)", item: root.id, at: w.clock.now });
+  w.launch().sweep(false);
+  await w.post(launchId, "retry");
+  expect(w.store.pendingReplies(session)).toHaveLength(0);
+  w.clock.now += 3 * 86400000;
+  w.launch().sweep(false);
+  expect(w.store.pendingReplies(session)).toHaveLength(0);
+  await w.post(launchId, "retry");
+  await w.post(launchId, "retry");
+  expect(w.store.pendingReplies(session).map(m => m.id)).toEqual([root.id]);
+});
+
+describe("REVIEW4", () => {
+  for (const agent of ["codex", "claude-code"] as const) for (const silent of [20, 200])
+    test(`${agent} J: it went on by itself and finished while not heard from for ${silent} s`, async () => {
+      const w = world(agent);
+      const { root, session } = await w.started("Do the work");
+      w.errors.set(session, { key: "k1", limit: true, text: "You've hit your session limit", item: root.id, at: w.clock.now });
+      const sweep = () => w.launch().sweep(false);
+      sweep();
+      w.fake.ended(session);
+      if (silent < 60) for (let i = 0; i < silent; i++) { w.clock.now += 1_000; sweep(); }
+      else { w.clock.now += silent * 1_000; sweep(); }
+      w.errors.delete(session);
+      w.fake.poll(session, false, w.clock.now);
+      sweep();
+      w.clock.now += 5_000;
+      w.launch().observeLimits(agent, { at: w.clock.now, windows: [{ used: 5, window: "five_hour", end: null }] });
+      sweep();
+      expect(w.store.pendingReplies(session).map((m) => m.body)).toEqual([]);
+    });
+
+  test("K: gone for good while the computer is awake, and the Stop during a silent spell", async () => {
+    const w = world("claude-code");
+    const { root, session, launchId } = await w.started("Do the work");
+    w.errors.set(session, { key: "k1", limit: true, text: "You've hit your session limit", item: root.id, at: w.clock.now });
+    w.launch().sweep(false);
+    w.fake.ended(session);
+    for (let i = 0; i < 10; i++) { w.clock.now += 1_000; w.launch().sweep(false); }
+    await w.post(launchId, "stop");
+    w.fake.poll(session, false, w.clock.now);
+    for (let i = 0; i < 10; i++) { w.clock.now += 1_000; w.launch().observeLimits("claude-code", { at: w.clock.now, windows: [{ used: 5, window: "five_hour", end: null }] }); w.launch().sweep(false); }
+    expect(w.store.pendingReplies(session)).toEqual([]);
   });
 });

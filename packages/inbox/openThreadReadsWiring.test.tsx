@@ -116,12 +116,13 @@ beforeEach(() => {
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
+    const pathname = path.split('?')[0]!;
     const method = init?.method ?? 'GET';
-    if (method === 'GET') reads.push(path.split('?')[0]!);
+    if (method === 'GET') reads.push(pathname);
     const answer = await loopback(path, method, init?.body ? String(init.body) : undefined);
     let text = answer.text;
     // The thread's repo is known (as for a project with a git origin): another thread's record needs no thread read.
-    if (method === 'GET' && answer.status === 200 && /^\/api\/inbox\/threads\/msg_[A-Z0-9]+$/.test(path)) {
+    if (method === 'GET' && answer.status === 200 && /^\/api\/inbox\/threads\/msg_[A-Z0-9]+$/.test(pathname)) {
       const body = JSON.parse(text) as { thread: { project: { repo?: unknown } } };
       body.thread.project.repo = { display: 'acme/web', host: 'github.com' };
       text = JSON.stringify(body);

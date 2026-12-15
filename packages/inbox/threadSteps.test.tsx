@@ -697,6 +697,8 @@ test.skipIf(!hasDom)('an ended list beside a live one starts folded, its head op
   expect(steps('ses_b')).toBe(0);
   expect(fold().getAttribute('aria-expanded')).toBe('false');
   expect(fold().querySelector('[data-steps-as-of]')).not.toBeNull();
+  // Its chevron right after the words, before the space that fills the line.
+  expect(fold().querySelector('.ib-fold-chev')!.previousElementSibling!.matches('[data-steps-as-of]')).toBe(true);
 
   await act(async () => fold().click());
   expect(fold().getAttribute('aria-expanded')).toBe('true');

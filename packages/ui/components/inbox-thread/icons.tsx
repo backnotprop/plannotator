@@ -19,6 +19,7 @@ const PATHS = {
   // above it, an event landing in the Inbox. The tray is `inbox`'s own lip, walls and floor, so the two read as a family.
   superThreads:
     'M14.1 1.6 9.2 5.75h5.6L9.9 9.9M2.25 10.5V18a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V10.5M2.25 13.5h3.86a2.25 2.25 0 0 1 2.012 1.244l.256.512a2.25 2.25 0 0 0 2.013 1.244h3.218a2.25 2.25 0 0 0 2.013-1.244l.256-.512a2.25 2.25 0 0 1 2.013-1.244h3.859',
+  gauge: 'M4 18a10 10 0 1 1 16 0 M12 14l5-6 M4 18h16',
   settings:
     'M10.5 6h9.75M10.5 6a1.5 1.5 0 1 1-3 0m3 0a1.5 1.5 0 1 0-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-9.75 0h9.75',
   // Light and dark (Heroicons outline): sun, moon, and computer-desktop for "Match system".
@@ -292,6 +293,10 @@ export function TabGlyph({ harness }: { harness: string }) {
   );
 }
 
+/** Conductor's own mark (conductor.build), for an agent the Inbox started in Conductor's cloud and for its account. */
+export const CONDUCTOR_MARK_DATA_URI =
+  'data:image/png;base64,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';
+
 /** A host's own mark (a brand mark ui carries, or the glyph drawn here for it), or null when it has none. */
 function ownMark(host: string | null | undefined): React.ReactNode | null {
   switch (host) {
@@ -327,6 +332,9 @@ function ownMark(host: string | null | undefined): React.ReactNode | null {
       return <CursorIcon />;
     case 't3':
       return <T3Icon />;
+    case 'conductor':
+      // An agent in Conductor's cloud: Conductor's mark, in its own colours in every theme.
+      return <img src={CONDUCTOR_MARK_DATA_URI} alt="" aria-hidden="true" draggable={false} data-mark="conductor" />;
     case 'antigravity':
       // Its own colours in every theme, an image like Codex's (the artwork's mask and filters keep their ids to itself).
       return <img src={ANTIGRAVITY_MARK_DATA_URI} alt="" aria-hidden="true" draggable={false} />;

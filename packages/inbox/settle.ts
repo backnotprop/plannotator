@@ -129,7 +129,8 @@ export function prefersReducedMotion(): boolean {
 
 /** The list's scroll box (the full list, or the column beside a thread). */
 export function listBody(root: ParentNode | null): HTMLElement | null {
-  return root?.querySelector<HTMLElement>('.ib-listcol .ib-lbody') ?? null;
+  const body = root?.querySelector<HTMLElement>('.ib-listcol .ib-lbody');
+  return body && !body.closest('[data-list-away]') ? body : null;
 }
 
 /** The elements that move: each row (with its hover action), a phone's row, each section's band, and the Agents view's agent rows. */

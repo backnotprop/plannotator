@@ -32,6 +32,7 @@ import { inboxTogether, type InboxReplyCommand } from "@plannotator/shared/inbox
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { codexWakeTogetherText } from "./inbox-codex-wake";
 import type { LaunchDelivery, LaunchTurnText } from "./inbox-launch-host";
+import { ghostTagUnsettled } from "./inbox-wake-claims";
 
 const CLAIM_DIR = "vibe-deliver";
 const RETRY_FIRST_MS = 30_000;
@@ -78,6 +79,11 @@ export function createInboxVibeWake(options: {
    * log lines and its own claim folder under `inbox/`. Absent: Vibe's.
    */
   agent?: { host: string; name: string; claimDir: string };
+  /**
+   * The agent says what it has, and its host records that after a restart too (Claude Code on boat): an item an earlier
+   * run had claimed and did not record was not taken, and goes again.
+   */
+  confirms?: boolean;
   now?: () => number;
   log?: (line: string) => void;
 }): InboxVibeWake {
@@ -109,6 +115,7 @@ export function createInboxVibeWake(options: {
     uncertain.delete(key);
     rmSync(claimDir(itemId, session), { recursive: true, force: true });
   };
+  if (options.confirms) for (const name of [...claimed]) dropClaim(name.slice(0, name.indexOf(".")), name.slice(name.indexOf(".") + 1));
 
   /** Whether the item goes to `session`: addressed to it (its owner), or a waking tag of it. */
   const wakesItem = (item: InboxMessage, session: string): boolean => {
@@ -159,7 +166,7 @@ export function createInboxVibeWake(options: {
   };
 
   /** Claim these for one turn, oldest first, as far as none was taken back; their words, and their delivery ids in `went`. */
-  const take = (group: readonly InboxReplyCommand[], items: ReadonlyMap<InboxReplyCommand, InboxMessage>, session: string, went: string[]): { text: string; item: string } | null => {
+  const take = (group: readonly InboxReplyCommand[], items: ReadonlyMap<InboxReplyCommand, InboxMessage>, session: string, went: string[]): { text: string; item: string; items: string[] } | null => {
     const taken: InboxReplyCommand[] = [];
     for (const command of group) {
       const item = items.get(command)!;
@@ -167,7 +174,7 @@ export function createInboxVibeWake(options: {
       went.push(store.deliveryIdOf(item, session));
       taken.push(command);
     }
-    return taken.length > 0 ? { text: codexWakeTogetherText(taken), item: went.at(-1)! } : null;
+    return taken.length > 0 ? { text: codexWakeTogetherText(taken), item: went.at(-1)!, items: [...went] } : null;
   };
 
   /** These went in as one turn, or into the one that ran (`intoTurn`). */
@@ -307,10 +314,11 @@ export function createInboxVibeWake(options: {
         if (!claimed.has(key)) work.add(session);
       }
     }
-    // A claim whose item no longer waits (delivered, read, deleted) is done with.
+    // A claim whose item no longer waits (delivered, read, deleted) is done with; one transiently hidden is kept.
     for (const key of [...claimed]) {
       if (pendingKeys.has(key)) continue;
       const dot = key.indexOf(".");
+      if (ghostTagUnsettled(store, key.slice(0, dot), key.slice(dot + 1))) continue;
       dropClaim(key.slice(0, dot), key.slice(dot + 1));
     }
     for (const key of [...retryAt.keys()]) if (!pendingKeys.has(key)) retryAt.delete(key);

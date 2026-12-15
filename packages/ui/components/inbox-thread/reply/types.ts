@@ -296,7 +296,7 @@ export interface FieldVoiceParts {
 
 /** The voice entry's parts: the row's microphone and status line, and the field's. */
 export interface ReplyVoiceParts extends FieldVoiceParts {
-  MicButton(props: { voice: FieldVoiceHandle; phone: boolean }): ReactNode;
+  MicButton(props: { voice: FieldVoiceHandle; phone: boolean; separateFinish?: boolean }): ReactNode;
   StatusLine(props: { voice: FieldVoiceHandle; phone: boolean }): ReactNode;
 }
 
@@ -494,7 +494,7 @@ export interface ReplyBoxParts<Scope extends ReplyMentionsScope = ReplyMentionsS
   field?: FieldParts<Scope>;
   FileTiles?(props: { files: readonly ComposeFile[]; onRemove: (key: string) => void; onPutBack?: (key: string) => void }): ReactNode;
   /** The row's +: Attach a file, and Canvas when `onCanvas` is given. */
-  PlusMenu?(props: { phone: boolean; iconSize: number; onFiles: (files: FileList) => void; onCanvas: (() => void) | null }): ReactNode;
+  PlusMenu?(props: { phone: boolean; iconSize: number; onFiles: (files: FileList) => void; onCanvas: (() => void) | null; onSkills?: () => void }): ReactNode;
   Answers?(props: { answers: readonly DraftAnswer[]; onJump: (target: JumpTarget) => void }): ReactNode;
   Actions?(props: { actions: readonly ActionRow[]; onJump?: (target: JumpTarget) => void }): ReactNode;
   QuoteLine?(props: { message: InboxMessageWire; words?: string; phone: boolean; onRemove: () => void }): ReactNode;
@@ -675,6 +675,8 @@ export interface ReplyBoxText {
  * plus `parts`, `words` and `textSize`. `Scope` ties `mentions` to `parts.field` (`ReplyDraftScope` of the engine).
  */
 export interface ReplyBoxProps<Scope extends ReplyMentionsScope = ReplyMentionsScope> {
+  /** Compact, expanding chat layout. An ordinary thread keeps its reply row. */
+  variant?: { kind: 'chat'; action: ReactNode; tools: ReactNode };
   phone: boolean;
   /** The thread the reply answers: its mentions (a dragged row, a pasted link) are taken by its field. */
   threadId: string;
@@ -757,6 +759,13 @@ export interface ReplyBoxProps<Scope extends ReplyMentionsScope = ReplyMentionsS
   onSendWhileUploading: () => void;
   onDiscardDraft: () => void;
   errorLine: ReactNode;
+  /** The host's own in the row, after the middle cell (ReplyRow.tsx `aside`). Absent: nothing. */
+  aside?: ReactNode;
+  /**
+   * Off the screen while its Send is on its way: the box stays in the page, hidden, so its field keeps what only it
+   * knows (the agents its `@` tags name, undo, the caret) for a Send that does not go.
+   */
+  away?: boolean;
   // New in ui.
   /** What the box draws from the host. Absent: none of them (ui's own marks). */
   parts?: ReplyBoxParts<Scope>;

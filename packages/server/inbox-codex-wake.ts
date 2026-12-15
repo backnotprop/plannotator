@@ -80,6 +80,7 @@ import { ASSISTANT_RELAY_FENCE_END_ROOM, closeAssistantRelayFence, hasAssistantR
 import { agentHomeAllowed, codexHome, type AgentEnvironment } from "./inbox-agents";
 import type { LaunchDelivery } from "./inbox-launch-host";
 import { createT3Claims, INBOX_T3_READ_BACK_AFTER_MS, type T3Local, type T3Route, tryThroughT3 } from "./inbox-t3-local";
+import { ghostTagUnsettled } from "./inbox-wake-claims";
 
 /** The ChatGPT desktop app's own Codex CLI (macOS), used when no `codex` is on PATH. */
 export const INBOX_CODEX_DESKTOP_CLI = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
@@ -794,6 +795,8 @@ export function createInboxCodexWake(options: {
 
   let sweeping: Promise<void> | null = null;
   let again = false;
+  /** The launched sessions being handed their items now; true: one more look when that is done. */
+  const chains = new Map<string, boolean>();
   const sweepOnce = async (): Promise<void> => {
     const sessions = knownSessions();
     if (sessions.size === 0 && claimed.size === 0) return;
@@ -816,15 +819,21 @@ export function createInboxCodexWake(options: {
         work.push({ item, session });
       }
     }
-    // A claim whose item no longer waits (delivered, read, deleted) is done with; one in flight is kept.
+    // A claim whose item no longer waits (delivered, read, deleted) is done with; one in flight or transiently hidden is kept.
     for (const key of [...claimed]) {
       if (pendingKeys.has(key) || inFlight.has(key)) continue;
       const dot = key.indexOf(".");
-      dropClaim(key.slice(0, dot), key.slice(dot + 1));
+      const itemId = key.slice(0, dot);
+      const session = key.slice(dot + 1);
+      if (ghostTagUnsettled(store, itemId, session)) continue;
+      dropClaim(itemId, session);
     }
     for (const key of [...retryAt.keys()]) if (!pendingKeys.has(key)) retryAt.delete(key);
     for (const key of [...t3Saved]) if (!pendingKeys.has(key)) t3Saved.delete(key);
-    for (const key of t3Claims.keys()) if (!pendingKeys.has(key)) t3Claims.drop(itemOfKey(key), sessionOfKey(key));
+    for (const key of t3Claims.keys()) {
+      if (pendingKeys.has(key) || ghostTagUnsettled(store, itemOfKey(key), sessionOfKey(key))) continue;
+      t3Claims.drop(itemOfKey(key), sessionOfKey(key));
+    }
     // A thread T3 Code runs goes into its T3 thread: T3 runs a turn it did not start out of sight.
     const t3Owned = new Set<string>();
     for (const session of new Set([...work.map((one) => one.session), ...queued.keys()])) {
@@ -846,9 +855,33 @@ export function createInboxCodexWake(options: {
       const found = await cli();
       const sendable = found ? work : options.deliver ? work.filter((one) => options.launched?.(one.session) === true) : [];
       if (sendable.length > 0) {
+        // A launched session's host may take long over a turn (its code goes to boat first, or its machine wakes): each has
+        // a chain of its own, in order, and no session waits for another's. The rest go through one CLI, one by one.
+        const own = new Map<string, InboxMessage[]>();
+        for (const { item, session } of sendable) {
+          if (options.deliver && options.launched?.(session) === true) own.set(session, [...(own.get(session) ?? []), item]);
+        }
+        for (const [session, items] of own) {
+          if (chains.has(session)) {
+            chains.set(session, true);
+            continue;
+          }
+          chains.set(session, false);
+          void (async () => {
+            for (const item of items) if (!stopping.signal.aborted) await queueOne(found?.path ?? null, item, session);
+          })()
+            .catch((error: unknown) => log(`the Codex wake could not hand ${session} its turn: ${error instanceof Error ? error.message : String(error)}`))
+            .finally(() => {
+              // Something came for it meanwhile: looked at now that its turn to be handed it has come.
+              const more = chains.get(session);
+              chains.delete(session);
+              scheduleRetry();
+              if (more) void sweep();
+            });
+        }
         for (const { item, session } of sendable) {
           if (stopping.signal.aborted) return;
-          await queueOne(found?.path ?? null, item, session);
+          if (!own.has(session)) await queueOne(found?.path ?? null, item, session);
         }
       }
     }
@@ -924,6 +957,8 @@ export function createInboxCodexWake(options: {
     knownCli: () => cliAnswer?.cli ?? null,
     wakes: async (host, session, meta) => {
       if (host !== INBOX_CODEX_HOST || !isCodexThreadId(session)) return false;
+      // One this Inbox launched is handed its items by its host, on this computer or on boat: no Codex CLI here is needed.
+      if (options.deliver && options.launched?.(session) === true) return true;
       // A thread T3 Code runs wakes through its T3 thread, never `codex queue`.
       const throughT3 = async () => options.t3?.installed() === true && (await options.t3.threadOfCodexThread(session)) !== null;
       if (codexCallWakes(meta, session)) return (await ownedByT3(session)) ? throughT3() : (await cli()) !== null;

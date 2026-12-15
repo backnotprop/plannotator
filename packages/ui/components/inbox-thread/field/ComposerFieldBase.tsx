@@ -65,6 +65,8 @@ export interface CaretMenuOptions {
 /** `Scope`: the mentions scope `mentionScope` is and `parts.useThreadMentions` takes (`FieldParts`). */
 export interface ComposerFieldProps<Scope extends ReplyMentionsScope = ReplyMentionsScope> {
   value: string;
+  /** The words are out of the field while they are sent, and may come back: their tags wait with them. */
+  wordsAway?: boolean;
   onChange: (value: string) => void;
   /** The host's keys (Mod+Enter sends, Escape closes); called only for keys the picker did not take. */
   onKeyDown?: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void;
@@ -139,6 +141,7 @@ export const ThreadSkillFilter = createContext<(entry: SkillCatalogEntry) => boo
 
 export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentionsScope>({
   value,
+  wordsAway = false,
   onChange,
   onKeyDown,
   textareaRef,
@@ -244,7 +247,7 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
         : undefined,
     [options, tagsPart, people, onTagsChange, tagsNone],
   );
-  const mention = useMentionAutocomplete({ text: value, setText, textareaRef: innerRef, source, quietOnDelete: true });
+  const mention = useMentionAutocomplete({ text: value, setText, textareaRef: innerRef, source, quietOnDelete: true, wordsAway });
   // `#` names an initiative (approval "board-hashtags"): the skill list's menu, the skill list's keys.
   const initiativeTags = useInitiativeTags();
   const hash = useHashtagPicker({ text: value, setText, fieldRef: innerRef, tags: initiativeTags, bareEscapeDismisses: escapeClosesMenu });
@@ -272,7 +275,7 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
   const notesId = `ib-tagnotes-${useId().replace(/:/g, '')}`;
   const tagged = useMemo(() => (options ? mention.mentions.flatMap((p) => options.filter((o) => o.id === p.id)) : []), [options, mention.mentions]);
   const owner = options?.find((o) => o.owner) ?? null;
-  const showNotes = tagged.some((t) => !t.owner);
+  const showNotes = !wordsAway && tagged.some((t) => !t.owner);
   const skillActive = skills.menu?.activeIndex;
   const tagMenu = mention.menu;
   const listboxId = tagMenu ? tagListboxId : hashMenu ? hashListboxId : threadMenu ? threadListboxId : skillListboxId;

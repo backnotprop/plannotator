@@ -20,7 +20,7 @@ export const SIDE_COMMANDS: readonly { name: string; description: string }[] = [
   { name: 'btw', description: 'Same as /side' },
 ];
 
-/** A Send of `/side …` where this thread has no Side at all (the phone layout, a linked computer's thread, Ask off). */
+/** A Send of `/side …` where this thread has no Side at all (the phone layout, an older linked computer's thread, Ask off). */
 export const NO_SIDE_HERE = "The side chat isn't available here";
 const SKILL_LIST_WAIT_MS = 3_000;
 

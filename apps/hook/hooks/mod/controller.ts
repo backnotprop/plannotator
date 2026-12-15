@@ -14,7 +14,7 @@ import { isEarlyRunRefusal } from './early-run'
 import { PromptDropped, type Host, type HttpResult } from './host'
 import { inboxAgentProjectEnvValue, InboxLink, inboxSessionProjectEnvValue, sessionProjectFolder, type InboxAgentIdentity, type InboxLaunchReminder, type InboxOwnerAnswer } from './inbox'
 import { isAbsolutePath } from './paths'
-import { inboxCommandBriefing, type InboxPlace, type InboxToolInfo } from './inbox-contract'
+import { inboxCommandBriefing, type InboxSessionPlace, type InboxToolInfo } from './inbox-contract'
 import {
   aliveArgv,
   hostPidArgv,
@@ -339,6 +339,7 @@ export interface SessionInfo {
   model?: () => Promise<string | null>
   effort?: () => string | null
   contextPercent?: () => Promise<number | null>
+  planLimits?: () => Promise<{ window: 'five_hour' | 'week'; used_percent: number; resets_at: string | null }[]>
   /** The session's first start, given the link's (`InboxLinkOptions.firstStart`). */
   firstStart?: (startedAt: number) => Promise<number>
   /** The session ids this conversation continues, read for each Inbox poll (`InboxLinkOptions.continues`). */
@@ -346,7 +347,7 @@ export interface SessionInfo {
   /** Which of those Claude Code itself handed over to it, read after them for each poll (`InboxLinkOptions.handedOver`). */
   handedOver?: () => readonly string[]
   /** Where the session lives (a Rex pane), read for each Inbox poll (`InboxLinkOptions.place`). */
-  place?: () => Promise<InboxPlace | null>
+  place?: () => Promise<InboxSessionPlace | null>
   /** The Orca chat the session is, read for each Inbox poll (`InboxLinkOptions.orcaChat`). */
   orcaChat?: () => Promise<string | null>
   /** The Inbox reminder a launched session's first wake carries (`InboxLinkOptions.launchReminder`). */
@@ -472,6 +473,7 @@ export class PlannotatorMod {
       ...(session.model ? { model: session.model } : {}),
       ...(session.effort ? { effort: session.effort } : {}),
       ...(session.contextPercent ? { contextPercent: session.contextPercent } : {}),
+      ...(session.planLimits ? { planLimits: session.planLimits } : {}),
       ...(session.firstStart ? { firstStart: session.firstStart } : {}),
       ...(session.continues ? { continues: session.continues } : {}),
       ...(session.handedOver ? { handedOver: session.handedOver } : {}),

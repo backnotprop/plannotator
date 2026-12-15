@@ -178,6 +178,20 @@ async function open(p: Page, threadId: string, url = studio.url): Promise<void> 
 
 const preview = (p: Page, name: string) => p.locator(`[data-gallery-image][data-attachment-name="${name}"]`).first();
 const tile = (p: Page, name: string) => p.locator(`.ib-attachments:not(.ib-hatts-tiles) .ib-att-t[data-attachment-name="${name}"]`).first();
+async function viewerReuse(p: Page) {
+  await p.locator('[data-attachment-pane] [data-full-view-more]').click();
+  return p.locator('[data-full-view-menu] [data-tile-reuse]');
+}
+
+async function expectAdded(p: Page) {
+  await expect(p.locator('[data-full-view-menu]')).toHaveCount(0);
+  const item = await viewerReuse(p);
+  await expect(item).toHaveAttribute('data-reuse-state', 'added');
+  await item.press('Escape');
+  await expect(item).toBeHidden();
+  await expect(p.locator('[data-attachment-pane]')).toHaveAttribute('data-full-view', '');
+}
+
 const button = (p: Page, surface: string, name: string) => p.locator(`[data-reuse-surface="${surface}"][data-reuse][aria-label*="${name}"]`).first();
 /** A file tile's ⋯ at a message's foot: always shown; its menu leads with Add to your reply (TileMenu). */
 const tileMore = (p: Page, name: string) => p.locator('.ib-attachments:not(.ib-hatts-tiles)').getByRole('button', { name: `More: ${name}`, exact: true }).first();
@@ -311,7 +325,8 @@ test("a tile's ⋯ rests on it; the button shows on hover and moves nothing, on 
   expect(spot.y).toBeGreaterThanOrEqual(picture.y);
   // Each opens what it did: the frame and the tile still open the file.
   await preview(page, REF_A).click();
-  await expect(page.locator('[data-reuse-surface="pane"]').first()).toBeVisible();
+  await expect(await viewerReuse(page)).toBeVisible();
+  await page.keyboard.press('Escape');
 });
 
 test('one click adds, the place and the focus stay, the check shows everywhere; a second click or the × undoes it', async () => {
@@ -461,15 +476,15 @@ test('deleting the original touches nothing of the new message', async () => {
   expect(held.upload.sha256).toBe(sha(bytes));
 });
 
-test('full screen: the toolbar has the button, and the card shows the file under Reply', async () => {
+test('full screen: More offers Add to reply, and the card shows the file under Reply', async () => {
   const { thread_id } = await threadWithFiles();
   await open(page, thread_id);
   await preview(page, REF_A).click();
   await page.locator('[data-full-screen-toggle]').first().click();
-  const bar = page.locator('[data-reuse-surface="bar"]').first();
+  const bar = await viewerReuse(page);
   await expect(bar).toBeVisible();
   await bar.click();
-  await expect(bar).toHaveAttribute('data-reuse-state', 'added');
+  await expectAdded(page);
   await expect(page.locator('[data-fcomp-mode-on="reply"]')).toBeVisible();
   await expect(page.locator(`[data-fcomp-mode-on="reply"] [data-compose-file-name="${REF_A}"]`)).toBeVisible();
 });
@@ -493,12 +508,15 @@ test("a phone: no button rests on a picture; every file tile's ⋯ rests at 44 p
     }
     await preview(phone, REF_A).scrollIntoViewIfNeeded();
     await preview(phone, REF_A).tap();
-    const bar = phone.locator('[data-reuse-surface="bar"]').first();
+    const bar = await viewerReuse(phone);
     await expect(bar).toBeVisible();
-    const box = (await bar.boundingBox())!;
-    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+    // More scales in from 95%. Measure the settled touch target.
+    await expect.poll(async () => {
+      const box = await bar.boundingBox();
+      return box ? Math.min(box.width, box.height) : 0;
+    }).toBeGreaterThanOrEqual(44);
     await bar.tap();
-    await expect(bar).toHaveAttribute('data-reuse-state', 'added');
+    await expectAdded(phone);
     await expect(phone.locator(`[data-fcomp-mode-on="reply"] [data-compose-file-name="${REF_A}"]`)).toBeVisible();
     await phone.locator('[data-full-view-exit]').first().tap();
     await expect(replyTiles(phone)).toHaveCount(1);
@@ -508,7 +526,7 @@ test("a phone: no button rests on a picture; every file tile's ⋯ rests at 44 p
   }
 });
 
-test("a phone's HTML page opens clear: the pill keeps its room; the button comes with the card", async ({ browser, browserName }) => {
+test("a phone's HTML page opens clear: the pill keeps its room; More is available with the card", async ({ browser, browserName }) => {
   test.skip(browserName === 'firefox', 'Firefox has no mobile emulation');
   const page_ = 'page.html';
   const { thread_id } = await threadWithFiles({ attachments: [art(page_, '<!doctype html><title>Page</title><h1>A page</h1>')] });
@@ -519,13 +537,13 @@ test("a phone's HTML page opens clear: the pill keeps its room; the button comes
     await phone.getByRole('button', { name: `Open ${page_}` }).tap();
     const pill = phone.locator('[data-fcomp-pill]');
     await expect(pill).toBeVisible();
-    const bar = phone.locator('[data-reuse-surface="bar"]').first();
     // Not drawn, not merely hidden: every button in the bar stays a 44 px target (inbox-phone-stepping.spec.ts).
     await expect(phone.locator('[data-reuse-surface="bar"]')).toHaveCount(0);
     const pillBox = (await pill.boundingBox())!;
     const toolbar = (await phone.locator('[data-full-view-bar]').boundingBox())!;
     expect(pillBox.x + pillBox.width).toBeLessThanOrEqual(toolbar.x);
     await pill.tap();
+    const bar = await viewerReuse(phone);
     await expect(bar).toBeVisible();
     await bar.tap();
     await expect(phone.locator(`[data-fcomp-mode-on="reply"] [data-compose-file-name="${page_}"]`)).toBeVisible();
@@ -552,9 +570,9 @@ test("a phone's tiles: Open sits clear of the ⋯ inside the tile, a size is who
     }
     await preview(phone, REF_A).scrollIntoViewIfNeeded();
     await preview(phone, REF_A).tap();
-    const bar = phone.locator('[data-reuse-surface="bar"]').first();
+    const bar = await viewerReuse(phone);
     await bar.tap();
-    await expect(bar).toHaveAttribute('data-reuse-state', 'added');
+    await expectAdded(phone);
     await phone.locator('[data-full-view-exit]').first().tap();
     const item = await tileReuse(phone, REF_A, true);
     await expect(item).toHaveAttribute('data-reuse-state', 'added');
@@ -658,7 +676,7 @@ for (const [width, height] of [[320, 700], [1366, 900]] as const) {
   });
 }
 
-test("a phone reaches a file that downloads through the viewer's steps: the button is on its card's toolbar", async ({ browser, browserName }) => {
+test("a phone reaches a file that downloads through the viewer's steps: Add to reply is in More", async ({ browser, browserName }) => {
   test.skip(browserName === 'firefox', 'Firefox has no mobile emulation');
   const { thread_id } = await threadWithFiles();
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
@@ -669,10 +687,11 @@ test("a phone reaches a file that downloads through the viewer's steps: the butt
     await phone.locator('[data-full-view-position].ib-fvpill').tap();
     await phone.getByRole('gridcell', { name: new RegExp(SHEET.replace('.', '\\.')) }).first().tap();
     await expect(phone.locator('[data-download-card]')).toBeVisible();
-    const bar = phone.locator(`[data-reuse-surface="bar"][aria-label="Add ${SHEET} to your reply"]`).first();
+    await expect(phone.locator('[data-attachment-pane]')).toHaveAttribute('aria-label', new RegExp(SHEET));
+    const bar = await viewerReuse(phone);
     await expect(bar).toBeVisible();
     await bar.tap();
-    await expect(phone.locator('[data-reuse-surface="bar"]').first()).toHaveAttribute('data-reuse-state', 'added');
+    await expectAdded(phone);
     await phone.locator('[data-full-view-exit]').first().tap();
     await expect(phone.locator(`[data-reply-files] [data-compose-file="done"][data-compose-file-name="${SHEET}"]`)).toBeVisible();
   } finally {
@@ -793,10 +812,11 @@ test('the viewer adds the version on screen: the version it sent stays the versi
   await tile(page, 'versions.png').click();
   const pane = page.locator('[data-attachment-pane]').first();
   await expect(pane).toHaveAttribute('data-version', 'current');
-  await pane.getByRole('button', { name: 'View sent version' }).click();
+  await pane.locator('[data-versions], [data-full-view-more]').click();
+  await page.locator('[data-full-view-version]').click();
   await expect(pane).toHaveAttribute('data-version', 'sent');
   const before = blobsOf(studio);
-  await pane.locator('[data-reuse-surface="pane"], [data-reuse-surface="bar"]').first().click();
+  await (await viewerReuse(page)).click();
   await expect(page.locator('[data-reply-files] [data-compose-file="done"]').first()).toBeAttached();
   expect(blobsOf(studio)).toEqual(before);
   await page.locator('[data-full-view-close]').first().click();

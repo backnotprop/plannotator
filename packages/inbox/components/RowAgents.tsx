@@ -1,4 +1,5 @@
-import { cloneElement, memo, useRef, type ReactElement, type Ref } from 'react';
+import { placesSaid, type AgentPlaces, ListPlaces, useAgentPlaces } from '../agents/placeMark';
+import { cloneElement, memo, useContext, useRef, type ReactElement, type Ref } from 'react';
 import type { InboxListRow, InboxParticipant } from '@plannotator/core/inbox-types';
 import { inboxMarkHost } from '@plannotator/core/agents';
 import { HostMark } from '../icons';
@@ -168,7 +169,7 @@ type RowAgentsProps = {
   /** Its row's badge card shows on keyboard focus (RowBadge.tsx), so the tiles' tooltip does not. */
   card?: boolean;
 };
-type ListedProps = RowAgentsProps & { labels: SessionLabels; said: string };
+type ListedProps = RowAgentsProps & { labels: SessionLabels; said: string; places: AgentPlaces | null };
 
 /**
  * In a list's rows the labels and status marks are the list's, read once for every row (RowSlot.tsx `RowSlotNames`,
@@ -177,17 +178,18 @@ type ListedProps = RowAgentsProps & { labels: SessionLabels; said: string };
  */
 export function RowAgents(props: RowAgentsProps) {
   const labels = useListSessionLabels();
+  const places = useContext(ListPlaces);
   const said = rowMarksSaid(useListRexMarks(), props);
-  return labels ? <ListedRowAgents {...props} labels={labels} said={said} /> : <OwnRowAgents {...props} />;
+  return labels ? <ListedRowAgents {...props} labels={labels} said={said} places={places} /> : <OwnRowAgents {...props} />;
 }
 
-const ListedRowAgents = memo(function ListedRowAgents({ labels, said, ...props }: ListedProps) {
-  return drawRowAgents(props, labels, said);
+const ListedRowAgents = memo(function ListedRowAgents({ labels, said, places, ...props }: ListedProps) {
+  return drawRowAgents(props, labels, said, places);
 });
 
 /** Tiles drawn outside a list (a thread's header, a post's ending): they read the labels and marks themselves. */
 function OwnRowAgents(props: RowAgentsProps) {
-  return drawRowAgents(props, useSessionLabels(), rowMarksSaid(useRowRexMarks(), props));
+  return drawRowAgents(props, useSessionLabels(), rowMarksSaid(useRowRexMarks(), props), useAgentPlaces());
 }
 
 /**
@@ -212,13 +214,13 @@ function MarkedRowTip({ content, children }: { content: string; children: ReactE
   );
 }
 
-function drawRowAgents(props: RowAgentsProps, labels: SessionLabels, said: string) {
+function drawRowAgents(props: RowAgentsProps, labels: SessionLabels, said: string, places: AgentPlaces | null) {
   const { participants, agent, script, lastAgent } = props;
   const groups = rowAgentGroups(participants, agent, labels, !!script, lastAgent);
   const { shown, more } = shownAgentGroups(groups);
   const words = rowAgentWords(groups, marksOf(said));
   const marks = (
-    <span className="ib-ags" role="img" aria-label={words} data-row-agents={groups.reduce((n, g) => n + g.sessions, 0)}>
+    <span className="ib-ags" role="img" aria-label={words + placesSaid(places, shown)} data-row-agents={groups.reduce((n, g) => n + g.sessions, 0)}>
       <span className="ib-atiles" aria-hidden="true">
         {shown.map((g) => (
           <span className="ib-atile" key={g.name} data-agent-host={g.host ?? ''}>
@@ -256,25 +258,26 @@ export function rowAgentTiles(groups: readonly RowAgentGroup[]): { shown: readon
  */
 export function RowAgentTiles(props: RowAgentsProps) {
   const labels = useListSessionLabels();
+  const places = useContext(ListPlaces);
   const said = rowMarksSaid(useListRexMarks(), props);
-  return labels ? <ListedRowAgentTiles {...props} labels={labels} said={said} /> : <OwnRowAgentTiles {...props} />;
+  return labels ? <ListedRowAgentTiles {...props} labels={labels} said={said} places={places} /> : <OwnRowAgentTiles {...props} />;
 }
 
-const ListedRowAgentTiles = memo(function ListedRowAgentTiles({ labels, said, ...props }: ListedProps) {
-  return drawRowAgentTiles(props, labels, said);
+const ListedRowAgentTiles = memo(function ListedRowAgentTiles({ labels, said, places, ...props }: ListedProps) {
+  return drawRowAgentTiles(props, labels, said, places);
 });
 
 function OwnRowAgentTiles(props: RowAgentsProps) {
-  return drawRowAgentTiles(props, useSessionLabels(), rowMarksSaid(useRowRexMarks(), props));
+  return drawRowAgentTiles(props, useSessionLabels(), rowMarksSaid(useRowRexMarks(), props), useAgentPlaces());
 }
 
-function drawRowAgentTiles(props: RowAgentsProps, labels: SessionLabels, said: string) {
+function drawRowAgentTiles(props: RowAgentsProps, labels: SessionLabels, said: string, places: AgentPlaces | null) {
   const { participants, agent, script, lastAgent } = props;
   const groups = rowAgentGroups(participants, agent, labels, !!script, lastAgent);
   const words = rowAgentWords(groups, marksOf(said));
   const { shown, more } = rowAgentTiles(groups);
   const tiles = (
-    <span className="ib-atiles" role="img" aria-label={words} data-row-agents={groups.reduce((n, g) => n + g.sessions, 0)}>
+    <span className="ib-atiles" role="img" aria-label={words + placesSaid(places, shown)} data-row-agents={groups.reduce((n, g) => n + g.sessions, 0)}>
       {shown.map((g) => (
         <span className="ib-atile" key={g.name} aria-hidden="true" data-agent-host={g.host ?? ''}>
           <HostMark host={g.mark ?? g.host} agent={g.session} script={g.script} tip={false} />

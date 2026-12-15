@@ -46,6 +46,7 @@ import {
   readInboxAttachmentText,
 } from "@plannotator/shared/inbox/attachments";
 import { INBOX_MESSAGE_IMAGE_CSP, readInboxMessageImageAsync, readInboxPictureAsync } from "@plannotator/shared/inbox/message-images";
+import { inboxVideoStill } from "./inbox-video-still";
 import { inboxImageScales, inboxImageWidth, scaledEtag, scaleInboxImage } from "./inbox-image-scale";
 import { keepInboxImageCopy, readStoredInboxImageCopy } from "./inbox-image-copies";
 import { contentDisposition, inboxImageResponse } from "./inbox-message-images";
@@ -525,6 +526,22 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       const { attachment } = attachmentOf(bytesRoute[1]!);
       const route = bytesRoute[2] as "image" | "download";
       const kind = readInboxAttachmentKind(attachment.kind);
+      // A poster request uses the image route so an older host cannot send the film instead.
+      if (route === "image" && kind === "video" && url.searchParams.get("poster") === "1") {
+        const opened = await openInboxAttachmentVersion(store.dir, attachment, versionOf(url), { hash: "none" });
+        if (!opened.ok) throw new InboxError(opened.code, opened.message);
+        try {
+          if (!sniffInboxVideo(opened.head)) return new Response(null, { status: 204 });
+          const tag = `"poster-${attachment.id}-${opened.etag.replace(/"/g, "")}"`;
+          const headers = { ...BYTE_GUARD_HEADERS, ETag: tag, "Content-Type": "image/jpeg", "Cache-Control": "private, no-cache" };
+          if (req.headers.get("if-none-match") === tag) return new Response(null, { status: 304, headers });
+          if (req.method === "HEAD") return new Response(null, { headers });
+          const still = await inboxVideoStill(opened.handle, tag, req.signal);
+          return still ? new Response(still, { headers }) : new Response(null, { status: 204 });
+        } finally {
+          await opened.handle.close().catch(() => {});
+        }
+      }
       if (route === "image" && kind !== "image") throw new InboxError("attachment_not_image", `${attachment.name} is not an image; download it instead.`);
       // An image a message shows: refused by its size before the image route hashes it whole.
       if ("ref" in attachment && versionOf(url) === "current") {
@@ -743,6 +760,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       if (body instanceof Response) return body;
       // A write that failed partway still answers what went (`error` says why the rest stayed), so the window shows the truth.
       const done = deleteOldArchived(store, body.days, body.thread_ids, Date.now());
+      if (done.deleted > 0) context.onThreadsGone?.();
       return json({ ok: done.error === undefined, ...done, store: store.diskUsage() });
     }
 

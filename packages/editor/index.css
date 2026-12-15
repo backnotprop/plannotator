@@ -1,7 +1,6 @@
 @import "@fontsource-variable/inter";
 @import "@fontsource-variable/geist-mono";
 @import "tailwindcss";
-@import "@plannotator/webtui/styles.css";
 
 @plugin "tailwindcss-animate";
 
@@ -18,33 +17,6 @@
 
 @import "../ui/theme.css";
 @import "../ui/code-block.css";
-
-/* Keep xterm's scrollback layer aligned with the host app terminal palette. */
-[data-annotate-agent-terminal="true"] .webtui-shell {
-  background-color: var(--webtui-background) !important;
-  border: 0 !important;
-  border-radius: 0 !important;
-}
-
-[data-annotate-agent-terminal="true"] .webtui-terminal,
-[data-annotate-agent-terminal="true"] .xterm,
-[data-annotate-agent-terminal="true"] .xterm-screen {
-  background-color: var(--webtui-background) !important;
-}
-
-[data-annotate-agent-terminal="true"] .webtui-shell .xterm-viewport {
-  background-color: var(--webtui-background) !important;
-  scrollbar-width: none;
-}
-
-[data-annotate-agent-terminal="true"] .webtui-shell .xterm-viewport::-webkit-scrollbar {
-  display: none;
-}
-
-[data-annotate-agent-terminal="true"] .webtui-shell .xterm-scrollbar {
-  display: none !important;
-  width: 0 !important;
-}
 
 /* The code-file hover preview is not a <pre><code>, so the code-block rule misses
    it. Its tokens carry their own theme colours; this supplies the default text

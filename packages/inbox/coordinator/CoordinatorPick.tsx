@@ -15,7 +15,7 @@ export interface PickOption<T extends string> {
   mark?: ReactNode;
 }
 
-export function CoordinatorPick<T extends string>({ label, value, options, onChange, id }: { label: string; value: T; options: PickOption<T>[]; onChange: (next: T) => void; id?: string }) {
+export function CoordinatorPick<T extends string>({ label, value, options, onChange, id, summary }: { label: string; value: T; options: PickOption<T>[]; onChange: (next: T) => void; id?: string; summary?: ReactNode }) {
   const phone = usePhone();
   const ref = useRef<HTMLButtonElement>(null);
   const [root, setRoot] = useState<HTMLElement | null>(null);
@@ -27,14 +27,13 @@ export function CoordinatorPick<T extends string>({ label, value, options, onCha
   return (
     <Menu.Root modal={false}>
       <Menu.Trigger ref={ref} id={id} className="ib-co-pick" aria-label={`${label}: ${chosen?.label ?? value}`} data-co-pick={value}>
-        {chosen?.mark}
-        <span className="ib-co-pickl">{chosen?.label ?? value}</span>
+        {summary ?? <>{chosen?.mark}<span className="ib-co-pickl">{chosen?.label ?? value}</span></>}
         <Icon name="chevD" size={13} />
       </Menu.Trigger>
       <Menu.Portal container={root ?? undefined}>
         {phone && <Menu.Backdrop className="ib-pm-scrim" />}
         <Menu.Positioner className="ib-pm-pos" side="bottom" align="end" sideOffset={4} data-phone={phone ? '' : undefined}>
-          <Menu.Popup className="ib-pm" aria-label={label}>
+          <Menu.Popup className="ib-pm" aria-label={label} data-summary={summary != null ? '' : undefined}>
             {/* The popup is named already (aria-label): the title is for the eye only. */}
             {phone && (
               <div className="ib-pm-title" aria-hidden="true">
@@ -45,7 +44,8 @@ export function CoordinatorPick<T extends string>({ label, value, options, onCha
               {options.map((opt) => (
                 <Menu.RadioItem key={opt.value} value={opt.value} closeOnClick className="ib-pmi" label={opt.label} data-co-option={opt.value}>
                   {opt.value === value ? <Icon name="check" size={13} /> : <span className="ib-pmi-slot" aria-hidden="true" />}
-                  <span className="ib-co-pickl">{opt.label}</span>
+                  {summary != null && opt.mark}
+                  <span className="ib-co-pickl" dir="auto">{opt.label}</span>
                 </Menu.RadioItem>
               ))}
             </Menu.RadioGroup>

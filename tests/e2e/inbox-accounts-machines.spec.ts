@@ -3,11 +3,11 @@
  * "accounts-page", read-only), in a real browser against real Inboxes linked
  * through the real CLI pairing on loopback, each its own scratch HOME and
  * PLANNOTATOR_DATA_DIR. PLANNOTATOR_TEST_SANDBOX lets a loopback address stand
- * in for the tailnet and empties the agent PATH, so PLANNOTATOR_TEST_CSWAP_DIR
- * names each Inbox's own fake `cswap`'s folder (tests/helpers/fake-cswap.ts), or
- * an empty one. No real claude-swap can be reached: that one goes to the Keychain.
+ * in for the tailnet and empties the agent PATH, so PLANNOTATOR_TEST_CLAUDE_DIR
+ * names each Inbox's own fake `claude`'s folder (tests/helpers/fake-claude-usage.ts),
+ * or an empty one. No real Claude Code or login can be reached.
  *
- * Studio's window shows Mini (at 92%), Build VM (no `cswap`) and Laptop (which
+ * Studio's window shows Mini (at 92%), Build VM (no `claude`) and Laptop (which
  * this spec puts to sleep). With PLANNOTATOR_E2E_OLDER_BINARY naming a build
  * from before the door had `accounts`, Older runs it and its door really does
  * refuse. Without one (CI), Older runs this build, the window gets the answer
@@ -15,7 +15,7 @@
  * packages/server/inbox-accounts.test.ts.
  *
  * What only a browser can show: one block per machine on a real page, the
- * "on <machine>" note and the "Most room" hover from real far answers, nothing above a
+ * "Most room" hover from real far answers, nothing above a
  * slow machine moving when it answers, and a linked machine's accounts on the
  * Accounts page, inside a phone's window too. The rules are
  * packages/inbox/accountsSection.test.tsx; the refusals are
@@ -26,10 +26,10 @@
 
 import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { INBOX_ACCOUNT_SWITCHING } from '../../packages/core/inbox-types';
-import { writeFakeCswap } from '../helpers/fake-cswap';
+import { writeAccountFolders, writeFakeClaude, type FakeClaudeAnswer } from '../helpers/fake-claude-usage';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
 import { inboxScratch, rememberInboxOf, removeInboxScratch, stopScratchInbox } from './inbox-scratch';
@@ -40,31 +40,26 @@ const older = process.env.PLANNOTATOR_E2E_OLDER_BINARY;
 const proofDir = join(resolve(process.env.PLANNOTATOR_E2E_PROOF_DIR ?? join(repo, '.local/proof')), 'inbox-accounts-step3');
 const CLOSED = 'http://127.0.0.1:9';
 
-const limit = (pct: number, clock = '3:40 PM') => ({ pct, resetsAt: '2099-11-05T12:00:00+00:00', countdown: '1h 02m', clock });
-const list = (...accounts: Record<string, unknown>[]) => JSON.stringify({ schemaVersion: 1, accounts: accounts.map((account, i) => ({ number: i + 1, usageStatus: 'ok', active: false, ...account })) });
+const limit = (pct: number) => ({ pct, resetsAt: '2099-11-05T12:00:00+00:00' });
+const reading = (fiveHour: number, sevenDay: number, opus?: number): FakeClaudeAnswer => ({ signedIn: { fiveHour: limit(fiveHour), sevenDay: limit(sevenDay), opus: opus === undefined ? null : limit(opus) } });
 
-const WORK = { alias: 'work', email: 'mira@northwind.io', organizationName: 'Northwind', isOrganization: true };
-const PERSONAL = { alias: 'personal', email: 'mira@hollowfield.dev' };
-const TEAM = { alias: 'team', email: 'mira@team.example', organizationName: 'Team', isOrganization: true };
-/** Another login that reads like Studio's `work`: its answer gives that row an organization. */
-const NAMESAKE = { alias: 'work', email: 'mira@acme.example', organizationName: 'Acme', isOrganization: true };
-const SIDE = { alias: 'side', email: 'mira@side.example' };
+/** A machine's accounts: Main, the one in use, then the ones Add left there, numbered 2 on. */
+interface Accounts {
+  main: FakeClaudeAnswer;
+  added?: { id: string; name: string; answer: FakeClaudeAnswer }[];
+}
 
-const STUDIO = list(
-  { ...WORK, active: true, usageAgeSeconds: 40, usage: { fiveHour: limit(41), sevenDay: limit(67, 'Nov 5 12:00'), scoped: [{ ...limit(33), name: 'Fable' }] } },
-  { ...PERSONAL, usageAgeSeconds: 40, usage: { fiveHour: limit(12), sevenDay: limit(58, 'Nov 5 12:00') } },
-);
-const MINI = list(
-  { ...PERSONAL, active: true, usageAgeSeconds: 20, usage: { fiveHour: limit(92), sevenDay: limit(58, 'Nov 5 12:00') } },
-  { ...NAMESAKE, usageAgeSeconds: 20, usage: { fiveHour: limit(18), sevenDay: limit(31, 'Nov 5 12:00') } },
-  { ...TEAM, usageAgeSeconds: 20, usage: { fiveHour: limit(12), sevenDay: limit(22, 'Nov 5 12:00') } },
-);
-const LAPTOP = list(
-  { ...WORK, alias: null, active: true, usageAgeSeconds: 90, usage: { fiveHour: limit(30), sevenDay: limit(50, 'Nov 5 12:00') } },
-  { ...SIDE, usageAgeSeconds: 90, usage: { fiveHour: limit(5), sevenDay: limit(9, 'Nov 5 12:00') } },
-);
+const STUDIO: Accounts = { main: reading(41, 67, 33), added: [{ id: 'personal', name: 'personal', answer: reading(12, 58) }] };
+const MINI: Accounts = {
+  main: reading(92, 58),
+  added: [
+    { id: 'work', name: 'work', answer: reading(18, 31) },
+    { id: 'team', name: 'team', answer: reading(12, 22) },
+  ],
+};
+const LAPTOP: Accounts = { main: reading(30, 50), added: [{ id: 'side', name: 'side', answer: reading(5, 9) }] };
 /** Calm, so that when Older runs this build its figures raise nothing. */
-const OLDER = list({ ...PERSONAL, active: true, usageAgeSeconds: 200, usage: { fiveHour: limit(10), sevenDay: limit(20, 'Nov 5 12:00') } });
+const OLDER: Accounts = { main: reading(10, 20) };
 
 interface Machine {
   name: string;
@@ -83,20 +78,26 @@ let buildVm: Machine;
 let laptop: Machine;
 let oldOne: Machine;
 
-function machine(name: string, cswap: string | null, from = binary): Machine {
+function machine(name: string, accounts: Accounts | null, from = binary): Machine {
   const root = inboxScratch(`plannotator-inbox-accounts-machines-${name.toLowerCase().replaceAll(' ', '-')}-`);
   const bin = join(root, 'bin');
   mkdirSync(bin, { recursive: true });
-  if (cswap) writeFakeCswap(bin, { stdout: cswap });
   const dataDir = join(root, 'data');
   mkdirSync(dataDir, { recursive: true });
+  if (accounts) {
+    const added = accounts.added ?? [];
+    writeAccountFolders(dataDir, added.map(({ id, name }) => ({ id, name })));
+    writeFakeClaude(bin, { main: accounts.main, ...Object.fromEntries(added.map(({ id, answer }) => [id, answer])) });
+  }
   markTourDecided(dataDir);
   const env = {
     PATH: bin,
     HOME: root,
     PLANNOTATOR_DATA_DIR: dataDir,
     PLANNOTATOR_TEST_SANDBOX: root,
-    PLANNOTATOR_TEST_CSWAP_DIR: bin,
+    PLANNOTATOR_TEST_CLAUDE_DIR: bin,
+    // Claude's usage is read only with the switch on (off: inbox-accounts-off.spec.ts).
+    PLANNOTATOR_EXPERIMENTAL: 'accounts',
     PLANNOTATOR_BROWSER: NO_BROWSER,
     PLANNOTATOR_MACHINE_NAME: name,
     PLANNOTATOR_INBOX_CONNECT: '0',
@@ -117,6 +118,12 @@ function machine(name: string, cswap: string | null, from = binary): Machine {
 function cli(m: Machine, ...args: string[]) {
   const run = spawnSync(m.binary, ['inbox', ...args], { env: m.env, cwd: m.root, encoding: 'utf8', timeout: 60_000 });
   return { status: run.status ?? -1, out: run.stdout ?? '', err: run.stderr ?? '' };
+}
+
+/** What Claude Code keeps beside a login: whose it is (stand-ins). Main's is in the sandbox's agent home. */
+function signedInAs(dir: string, account: string) {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: `acct-${account}`, organizationUuid: 'org', emailAddress: `${account}@fake.test` } }));
 }
 
 const base = (m: Machine) => `http://127.0.0.1:${(JSON.parse(readFileSync(join(m.dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number }).port}`;
@@ -146,6 +153,10 @@ test.beforeAll(async () => {
   laptop = machine('Laptop', LAPTOP);
   oldOne = machine('Older', OLDER, older ?? binary);
   for (const other of [mini, buildVm, laptop, oldOne]) await link(studio, other);
+  // Studio's "personal" is the login Mini's Main is signed in to, and Laptop's Main is another one.
+  signedInAs(join(studio.dataDir, 'accounts', 'claude', 'personal'), 'shared');
+  signedInAs(join(mini.dataDir, 'agents-home'), 'shared');
+  signedInAs(join(laptop.dataDir, 'agents-home'), 'laptop-only');
 });
 
 test.afterAll(async () => {
@@ -158,13 +169,12 @@ const inUseOf = (page: Page, name: string) => rowOf(page, name).locator('[data-i
 /** What a machine's block says when it has no list. */
 const quietOf = (page: Page, name: string) => rowOf(page, name).locator('[data-machine-state]');
 const namesOf = (page: Page, name: string) => rowOf(page, name).locator('.ib-acct-name');
-const notesOf = (page: Page, machine: string, account: string) => rowOf(page, machine).locator('.ib-acct-r').filter({ has: page.locator('.ib-acct-name', { hasText: new RegExp(`^${account}$`) }) }).locator('[data-account-notes]');
 const accountsRow = (page: Page) => page.locator('[data-accounts-nav]');
 const accountsFigure = (page: Page) => page.locator('[data-accounts-figure]');
 /** Every machine's own list, in its own order: in use first, then the most room. */
 async function expectEveryRow(page: Page) {
-  await expect(namesOf(page, 'Studio')).toHaveText(['work', 'personal']);
-  await expect(namesOf(page, 'Mini')).toHaveText(['personal', 'team', 'work']);
+  await expect(namesOf(page, 'Studio')).toHaveText(['Main', 'personal']);
+  await expect(namesOf(page, 'Mini')).toHaveText(['Main', 'team', 'work']);
   await expect(namesOf(page, 'Laptop')).toHaveCount(2);
 }
 /** Where each of a machine's rows sits now. */
@@ -198,21 +208,20 @@ const phone = async (browser: Browser) => {
   return { context, page };
 };
 
-test('Settings: one block per machine, this one first, each with its own list, and the notes that tie them', async ({ browser }) => {
+test('Settings: one block per machine, this one first, each with its own list', async ({ browser }) => {
   test.setTimeout(120_000);
   const { context, page, errors } = await desktop(browser);
   await page.goto(`${studio.url}#settings/accounts`);
-  await expect(inUseOf(page, 'Studio')).toHaveText('work');
-  await expect(inUseOf(page, 'Mini')).toHaveText('personal');
+  await expect(inUseOf(page, 'Studio')).toHaveText('Main');
+  await expect(inUseOf(page, 'Mini')).toHaveText('Main');
   await expectEveryRow(page);
   const blocks = await page.locator('[data-accounts-machine]').evaluateAll((els) => els.map((el) => el.getAttribute('data-accounts-machine')));
   expect(blocks[0]).toBe('Studio');
   expect([...blocks].sort()).toEqual(['Build VM', 'Laptop', 'Mini', 'Older', 'Studio']);
-  // Build VM has no claude-swap: its own block says so, with the command.
-  await expect(rowOf(page, 'Build VM').locator('[data-accounts-missing]')).toContainText("claude-swap isn't installed on Build VM.");
-  // A login another machine is using says which; Mini at 92% points at the most room on Mini.
-  await expect(notesOf(page, 'Studio', 'personal')).toContainText('on Mini');
-  await expect(notesOf(page, 'Studio', 'work')).toHaveText('on Laptop');
+  // Build VM has no Claude Code: its own block says so.
+  await expect(rowOf(page, 'Build VM').locator('[data-accounts-missing]')).toContainText('Build VM');
+  await expect(rowOf(page, 'Build VM').locator('[data-accounts-missing]')).not.toContainText('claude-swap');
+  // Mini at 92% points at the most room on Mini.
   // "Most room" is in the hover only: the row's face (name and notes, which a row without notes leaves out) never says it.
   await expect(rowOf(page, 'Mini').locator('.ib-acct-r').filter({ has: page.locator('.ib-acct-name', { hasText: /^team$/ }) }).locator('.ib-acct-n')).not.toContainText(/most room/i);
   await expect(rowOf(page, 'Mini').locator('.ib-acct-r').filter({ has: page.locator('.ib-acct-name', { hasText: /^team$/ }) })).toHaveAttribute('title', /Most room/);
@@ -229,14 +238,30 @@ test('Settings: one block per machine, this one first, each with its own list, a
   await context.close();
 });
 
+test('a login in use on a linked machine says so on both machines, and no address or account id crosses', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const noteOf = (page: Page, machineName: string, account: RegExp) => rowOf(page, machineName).locator('.ib-acct-r').filter({ has: page.locator('.ib-acct-name', { hasText: account }) }).locator('.ib-acct-on');
+  const { context, page } = await desktop(browser);
+  await page.goto(`${studio.url}#settings/accounts`);
+  await expectEveryRow(page);
+  await expect(noteOf(page, 'Studio', /^personal$/)).toHaveText('on Mini');
+  await expect(page.locator('.ib-acct-on')).toHaveCount(1);
+  await shot(page, 'desktop-shared-login');
+  await page.goto('about:blank');
+  await page.goto(`${mini.url}#settings/accounts`);
+  await expect(noteOf(page, 'Studio', /^personal$/)).toHaveText('on Mini');
+  await context.close();
+  expect(await (await fetch(`${base(studio)}/api/inbox/accounts/${mini.id}`)).text()).not.toMatch(/acct-|fake\.test/);
+});
+
 test('the Accounts page shows Mini\'s accounts beside this machine\'s, Mini at 92% in amber, and the sidebar row says 92%', async ({ browser }) => {
   test.setTimeout(120_000);
   const { context, page, errors } = await desktop(browser);
   await page.goto(studio.url);
-  await expect(accountsFigure(page)).toHaveText('92%');
+  await expect(accountsFigure(page)).toHaveText('92% used');
   await accountsRow(page).click();
   await expect(page).toHaveURL(/#accounts$/);
-  const onMini = page.locator('[data-accounts-page] [data-ov-row]').filter({ hasText: 'on Mini' });
+  const onMini = page.locator('[data-accounts-page] [data-ov-row]').filter({ hasText: 'Mini' });
   await expect(onMini.first()).toBeVisible();
   await expect(onMini.locator('[data-high]')).toHaveCount(1);
   await shot(page, 'desktop-accounts-page');
@@ -256,14 +281,14 @@ test('a slow machine holds up nothing, and moves nothing above it when it answer
     await route.continue();
   });
   await page.goto(`${studio.url}#settings/accounts`);
-  await expect(inUseOf(page, 'Studio')).toHaveText('work');
+  await expect(inUseOf(page, 'Studio')).toHaveText('Main');
   await expect(namesOf(page, 'Laptop')).toHaveCount(2);
   await expect(page.locator('[data-accounts-refresh]')).toBeEnabled();
   await expect(rowOf(page, 'Mini').locator('[data-accounts-wait]')).toHaveText('Reading accounts…');
   const rows = await rowTops(page, 'Studio');
   await shot(page, 'desktop-slow-machine');
   letGo();
-  await expect(inUseOf(page, 'Mini')).toHaveText('personal');
+  await expect(inUseOf(page, 'Mini')).toHaveText('Main');
   // The blocks above it stay put; its own block grows where it is.
   expect(await rowTops(page, 'Studio')).toEqual(rows);
   await context.close();
@@ -273,7 +298,7 @@ test('phone 390: the same machines in Settings and on the Accounts page, inside 
   test.setTimeout(120_000);
   const { context, page } = await phone(browser);
   await page.goto(`${studio.url}#settings/accounts`);
-  await expect(inUseOf(page, 'Mini')).toHaveText('personal');
+  await expect(inUseOf(page, 'Mini')).toHaveText('Main');
   await expectEveryRow(page);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   // A phone row is a tap target, with no hover word.
@@ -282,7 +307,7 @@ test('phone 390: the same machines in Settings and on the Accounts page, inside 
 
   await page.goto('about:blank');
   await page.goto(`${studio.url}#accounts`);
-  await expect(page.locator('[data-accounts-page] [data-ov-row]').filter({ hasText: 'on Mini' }).first()).toBeVisible();
+  await expect(page.locator('[data-accounts-page] [data-ov-row]').filter({ hasText: 'Mini' }).first()).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await shot(page, 'phone-390-accounts-page');
   await context.close();
@@ -301,7 +326,7 @@ test('an older Plannotator on the far side stays quiet: its row asks for an upda
   await answerAsOlder(page);
   await page.goto(`${studio.url}#settings/accounts`);
   await expect(quietOf(page, 'Older')).toHaveText('Update Plannotator');
-  await expect(inUseOf(page, 'Mini')).toHaveText('personal');
+  await expect(inUseOf(page, 'Mini')).toHaveText('Main');
   await expect(page.locator('[role="alert"]')).toHaveCount(0);
   await shot(page, 'desktop-older-far-side');
   expect(errors).toEqual([]);
@@ -327,10 +352,8 @@ test('a machine that goes to sleep reads as asleep, at once, with no error, and 
   const { context, page, errors } = await desktop(browser);
   await page.goto(`${studio.url}#settings/accounts`);
   await expect(quietOf(page, 'Laptop')).toHaveText('Asleep');
-  await expect(inUseOf(page, 'Studio')).toHaveText('work');
-  await expect(namesOf(page, 'Studio')).toHaveText(['work', 'personal']);
-  // Asleep is not a list: nothing on Studio says "on Laptop" any more.
-  await expect(notesOf(page, 'Studio', 'work')).toHaveCount(0);
+  await expect(inUseOf(page, 'Studio')).toHaveText('Main');
+  await expect(namesOf(page, 'Studio')).toHaveText(['Main', 'personal']);
   await expect(page.locator('[role="alert"]')).toHaveCount(0);
   await shot(page, 'desktop-machine-offline');
   expect(errors).toEqual([]);

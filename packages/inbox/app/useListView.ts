@@ -4,9 +4,10 @@
  * project names and counts, the list's title, and the held "N new" line. Reads only; App holds the state.
  */
 
+import { beforeDrafts } from '../data/apply/draft';
 import { useCallback, useMemo } from 'react';
 import { flushSync } from 'react-dom';
-import { useCoordinatorListIds, useCoordinators, withoutCoordinators } from '../coordinator/coordinatorStore';
+import { useCoordinatorListIds, withoutCoordinators } from '../coordinator/coordinatorStore';
 import { useListLook } from '../listLook';
 import type { InboxListRow, InboxListSection, InboxThread } from '@plannotator/core/inbox-types';
 import { patchedRow, withCombining, withPinPatches } from '../rowActions';
@@ -17,7 +18,7 @@ import { useAgentListFilter } from '../agentsList';
 import { filterAgentRows } from '../agents/model';
 import { filterTagRows } from '../threadTags';
 import { withLiveTagPicks } from '../listFilterTags';
-import { routineHold, useRoutineThreads } from '../listFilterRoutines';
+import { routineHold, routineIdsOf, useRoutineThreads } from '../listFilterRoutines';
 import { useSuperOn } from '../super/superOn';
 import { useSuperThreads } from '../super/superStore';
 import { broughtSections, curatedShown } from '../super/quietList';
@@ -107,7 +108,7 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   const filterMachine = route.page === 'inbox' && route.machine ? (machines.all.find((m) => m.id === route.machine) ?? null) : null;
   /** Every row the window has (every section, the snoozed too): where an agent's threads are found. */
   const windowRows = useMemo(() => (latest ? [...latest.sections.flatMap((section) => section.threads), ...(latest.snoozed ?? [])] : []), [latest]);
-  const threadAgentContext = useMemo(() => ({ rows: windowRows, machines }), [windowRows, machines]);
+  const threadAgentContext = useMemo(() => ({ rows: windowRows, machines, source: latest && beforeDrafts(latest) }), [windowRows, machines, latest]);
   // The Agents section's filter (`#agent=<id>`): one agent's threads, named by its row's name.
   const filterAgent = useAgentListFilter(route.page === 'inbox' ? (route.agent ?? null) : null, machines, windowRows);
   const { tagsOfRow, filterTagsOfRow, filterTag, shownTagId, threadTagsHost, sidebarTags, listColours } = useThreadTagsHost({ ...tags, routeTag: route.page === 'inbox' ? (route.tag ?? null) : null, machines, windowRows, openRow: threadRow, latestSections, tagColours: latest?.tag_colours ?? null, projects, usedMark: latest?.tags_used === true });
@@ -140,8 +141,8 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   // Super threads (super/superOn.ts): a saved Super thread pick steps aside until the settings read the switch on.
   const superOn = useSuperOn();
   const listFilterApplied = useMemo(
-    () => withLiveTagPicks(appliedFilter(listFilterPicks, listFilterScoped, filterTag !== null, routines.state !== 'off', superOn), listTags),
-    [listFilterPicks, listFilterScoped, filterTag, listTags, routines.state, superOn],
+    () => withLiveTagPicks(appliedFilter(listFilterPicks, listFilterScoped, filterTag !== null, routines.state !== 'off', superOn, routineIdsOf(routines)), listTags),
+    [listFilterPicks, listFilterScoped, filterTag, listTags, routines, superOn],
   );
   const routineTest = routines.state === 'ready' ? routines.test : undefined;
   /** A saved Routine pick while the routines are not read: the list waits, drawing no row and no empty words. */
@@ -213,12 +214,7 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
           elsewhere: lines?.elsewhere ?? null,
         }
       : null;
-  const { live } = useCoordinators();
-  // Project, agent, tag and filtered views keep their own lists. Only the plain Inbox rolls up workers.
-  const inboxCoordinators = !scoped && !recentView && !sentView && !pickCount(listFilterApplied)
-    ? live.filter((c) => c.managed.some((entry) => !entry.released_at))
-    : [];
-  return { listHeading: { title: listTitle, coordinators: inboxCoordinators }, recentEmpty, listSortShown, latestSections, mainSections, latestGroups, latestRows, pinsOn, pinRows, pinnedIds, listedOpenRow, openThreadRow, listShown, snoozeOn, projectsReadable, projectCounts, latestProjectActivity, filterProject, filterMachine, windowRows, threadAgentContext, filterAgent, projectNames, sidebarMachineCounts, filterList, listFilterPicks, setListFilter, listFilterScoped, filterShown, listFilterRows, listSections, listFilterEmpty, listHeld, listTitle, notice, tagsOfRow, filterTag, threadTagsHost, sidebarTags, listColours };
+  return { recentEmpty, listSortShown, latestSections, mainSections, latestGroups, latestRows, pinsOn, pinRows, pinnedIds, listedOpenRow, openThreadRow, listShown, snoozeOn, projectsReadable, projectCounts, latestProjectActivity, filterProject, filterMachine, windowRows, threadAgentContext, filterAgent, projectNames, sidebarMachineCounts, filterList, listFilterPicks, setListFilter, listFilterScoped, filterShown, listFilterRows, listSections, listFilterEmpty, listHeld, listTitle, notice, tagsOfRow, filterTag, threadTagsHost, sidebarTags, listColours };
 }
 
 /** No row outside the folded Snoozed and Done bands. */

@@ -64,3 +64,40 @@ test.each(["2026-07-28", "2025-06-18"])("%s handshakes, lists tools and reads th
   expect(replies[2]!.result?.isError).toBeFalsy();
   expect(replies[2]!.result?.structuredContent?.threads).toEqual([]);
 });
+
+// Claude Code 2.1.347 asks for updates when the server says it has some, and holds its first message until that is
+// answered, up to about 27 seconds. Asked anyway, as an Inbox still running from before this fix makes it: told no.
+test.each([false, true])("an agent that waits for its updates before it starts is ready at once (asks although there are none: %p)", async (asksAnyway) => {
+  const dataDir = mkdtempSync(join(tmpdir(), "inbox-shim-updates-"));
+  roots.push(dataDir);
+  markInboxTurnedOn(dataDir);
+  const server = await startInboxServer({ dataDir });
+  servers.push(server);
+  const _meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}, "io.modelcontextprotocol/clientInfo": { name: "claude-code", version: "test" } };
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const waiting = new Map<number, (reply: any) => void>();
+  const ask = (id: number, method: string, params: object = {}) =>
+    new Promise<any>((resolve) => {
+      waiting.set(id, resolve);
+      controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ jsonrpc: "2.0", id, method, params: { ...params, _meta } })}\n`));
+    });
+  const bridge = runInboxMcpShim({
+    dataDir,
+    cwd: dataDir,
+    ensureRunning: async () => server.registry,
+    input: new ReadableStream<Uint8Array>({ start: (value) => void (controller = value) }),
+    write: (line) => {
+      const reply = JSON.parse(line);
+      waiting.get(reply.id)?.(reply);
+    },
+  });
+  const began = Date.now();
+  const offers = (await ask(1, "server/discover")).result.capabilities;
+  const tools = ask(2, "tools/list");
+  if (asksAnyway || offers.tools?.listChanged) await Promise.race([ask(3, "subscriptions/listen", { notifications: { toolsListChanged: true } }), Bun.sleep(27_000)]);
+  expect((await tools).result.tools.length).toBeGreaterThan(5);
+  expect(Date.now() - began).toBeLessThan(5_000);
+  expect(offers.tools?.listChanged ?? false).toBe(false);
+  controller.close();
+  await bridge;
+}, 40_000);

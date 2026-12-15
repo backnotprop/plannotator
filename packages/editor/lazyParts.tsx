@@ -3,7 +3,7 @@
  * each loaded as its own chunk on first use
  * (`lazyPart` in @plannotator/ui). A shared plan opened from a link used to
  * download all of them before its first word: the Markdown editor
- * (CodeMirror), the Agent TUI (xterm), the code file popout, the HTML viewer,
+ * (CodeMirror), the code file popout, the HTML viewer,
  * the plan diff, the goal setup surface, the Settings and Export dialogs and
  * the Ask AI panel were most of a 1.4 MB compressed entry script. Only the
  * portal's build uses this module: its `plannotator-lazy-parts` plugin
@@ -57,10 +57,6 @@ export function lazyMarkdownEditor(load: () => Promise<Pick<MarkdownEditorModule
 }
 export const MarkdownEditor = lazyMarkdownEditor(() => import('@plannotator/ui/components/MarkdownEditor'));
 
-export const AnnotateAgentTerminalPanel = lazyPart(
-  lazy(async () => ({ default: (await import('./components/AnnotateAgentTerminalPanel')).AnnotateAgentTerminalPanel })),
-  inlineNotice,
-);
 export const HtmlViewer = lazyPart(
   lazy(async () => ({ default: (await import('@plannotator/ui/components/html-viewer/HtmlViewer')).HtmlViewer })),
   inlineNotice,
@@ -119,7 +115,6 @@ export type EditorPartsFit = StandsIn<
   Misfits<
     typeof import('./lazyParts'),
     typeof import('@plannotator/ui/components/MarkdownEditor') &
-      typeof import('./components/AnnotateAgentTerminalPanel') &
       typeof import('@plannotator/ui/components/html-viewer') &
       typeof import('@plannotator/ui/components/goal-setup/GoalSetupSurface') &
       typeof import('@plannotator/ui/components/plan-diff/PlanDiffViewer') &
@@ -128,7 +123,6 @@ export type EditorPartsFit = StandsIn<
       typeof import('@plannotator/ui/components/Settings') &
       typeof import('@plannotator/ui/components/ExportModal'),
     | 'MarkdownEditor'
-    | 'AnnotateAgentTerminalPanel'
     | 'HtmlViewer'
     | 'GoalSetupSurface'
     | 'PlanDiffViewer'
