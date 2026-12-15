@@ -122,6 +122,46 @@ export interface InboxPushInput {
 }
 
 /**
+ * The OS can show a title while locked. Scan before shortening and stop at a credential
+ * marker instead of guessing where its (possibly quoted) value ends.
+ */
+function maskPermissionTitle(text: string): string {
+  const line = text.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/?#]*@/gi, "$1");
+  const markers = [
+    // Queries and fragments, including unkeyed values on signed URLs.
+    /:\/\/|\b(?:curl|wget|http|https|gh\s+api)\b/i.test(line) ? /[?#]/ : /[?#](?=[^\s]*=)/,
+    /\b(?:bearer|basic)\s+/i,
+    /--[\w-]*(?:auth|cookie|header|key|pass|secret|token|credential|signature|user)/i,
+    /\bcurl\b/i.test(line) ? /(?:^|\s)-[a-zA-Z]*[ubH]/ : /(?:^|\s)-H/,
+    // Token shapes, including the GitHub and GitLab prefixes used by cf-ready's log filter.
+    /\b(?:gh[pousr]_|github_pat_|glpat-|gldt-|glrt-|glptt-|xox[baprs]-|(?:sk|pk|rk)[-_]|npm_|hf_|AIza|AKIA|ASIA|ya29\.|eyJ[\w-]+\.)[\w-]+/i,
+    /[a-z0-9_+-]{40,}/i,
+  ];
+  let end = line.length;
+  for (const pattern of markers) {
+    const at = line.search(pattern);
+    if (at >= 0) end = Math.min(end, at);
+  }
+  // Environment assignments, headers and JSON fields. A name alone (printenv API_KEY) is fine.
+  for (const field of line.matchAll(/(?:^|[^\w.-])([\w.-]+)["']?\s*[:=]/g)) {
+    if (/auth|cookie|key|pass|secret|token|credential|signature/i.test(field[1]!)) {
+      end = Math.min(end, field.index!);
+      break;
+    }
+  }
+  if (end === line.length) return line;
+  const prefix = line.slice(0, end).trimEnd();
+  return prefix ? `${prefix} [hidden]` : "[hidden]";
+}
+
+/** Keep the actual filename near the start of a narrow notification title. */
+function permissionPath(path: string, max: number): string {
+  const last = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  if (path.length > max && last >= 0) return cutText(`…${maskPermissionTitle(path.slice(last))}`, max);
+  return cutText(maskPermissionTitle(path), max);
+}
+
+/**
  * The native phone displays subject as its title. There is no question context on a tap-to-open
  * permission notification. Name the actual target here, never just the agent's description.
  */
@@ -130,20 +170,21 @@ function permissionSubject(body: string | undefined, prompt: string): string {
   const action = prompt.replace(/^.*? wants to /, "");
   const target = request.detail?.text;
   if (action === "run a command" && request.detail?.on === "block" && target) {
-    const folder = request.folder ? cutText(request.folder, 44) : "folder unknown";
-    const { summary } = inboxCommandPreview(target);
+    const folder = request.folder ? permissionPath(request.folder, 44) : "folder unknown";
+    const { summary } = inboxCommandPreview(target, maskPermissionTitle);
     const flags = [request.unsandboxed && "Outside sandbox", request.leftover && "Extra options"].filter(Boolean);
     return [summary, folder, ...flags].join(" · ");
   }
   if (request.detail?.on === "line" && target) {
     const verb = action.split(" ")[0]!;
-    if (["read", "edit", "create", "overwrite", "write", "open"].includes(verb)) {
-      return cutText(`${verb[0]!.toUpperCase()}${verb.slice(1)} ${target}`, 100);
+    if (verb === "open") return cutText(`Open ${maskPermissionTitle(target.split(/[?#]/, 1)[0]!)}`, 100);
+    if (["read", "edit", "create", "overwrite", "write"].includes(verb)) {
+      return `${verb[0]!.toUpperCase()}${verb.slice(1)} ${permissionPath(target, 99 - verb.length)}`;
     }
-    if (action === "search the web") return cutText(`Search the web for ${target}`, 100);
+    if (action === "search the web") return cutText(`Search the web for ${maskPermissionTitle(target)}`, 100);
   }
   // Tool inputs can contain private messages or credentials. Keep them in the thread.
-  if (action.startsWith("use ")) return cutText(`Review ${action.slice(4)}`, 100);
+  if (action.startsWith("use ")) return cutText(`Review ${maskPermissionTitle(action.slice(4))}`, 100);
   return "Review permission request";
 }
 

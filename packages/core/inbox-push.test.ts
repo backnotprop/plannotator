@@ -127,6 +127,42 @@ describe("what a lock screen may offer", () => {
     expect(tool).not.toContain("private message");
   });
 
+  test.each([
+    "curl -H 'Authorization: Bearer made-up-token' https://x.example",
+    'curl --header="X-Api-Key: made-up-token" https://x.example',
+    'curl -u "user:made-up-token" https://x.example',
+    "curl https://user:made-up-token@x.example/",
+    "curl 'https://x.example/path?token=made-up-token'",
+    "curl https://x.example/path?made-up-token",
+    "curl https://x.example/path#made-up-token",
+    "curl x.example/path?made-up-token",
+    "env AWS_SECRET_ACCESS_KEY='made-up-token' build",
+    "APP_TOKEN=made-up-token build",
+    "tool --api-key made-up-token",
+    "tool --client-secret='made-up-token'",
+    "tool --password made-up-token",
+    'node -e \'const opts={"authorization":"made-up-token"}\'',
+    "echo ghp_made-up-token",
+    "echo sk-proj-made-up-token",
+    "echo " + "x ".repeat(24) + "ghp_made-up-token",
+  ])("the phone hides credentials before trimming %s", (command) => {
+    const subject = permission("Bash", { command: `# heading\n${command}\nnext` });
+    expect(subject).not.toContain("made");
+    expect(subject).not.toContain("ghp_");
+    expect(subject).toContain("+2 lines");
+  });
+
+  test("the phone drops URL secrets, preserves filenames, and leaves safe commands unaltered", () => {
+    const url = permission("WebFetch", { url: "https://ada:pass@x.example/page?q=secret#key" });
+    expect(url).toContain("https://x.example/page");
+    expect(url).not.toMatch(/pass|secret|key/);
+    expect(permission("Write", { file_path: `/Users/ada/${"deep/".repeat(30)}.zshrc`, content: "x" })).toEndWith("/.zshrc");
+    expect(permission("Edit", { file_path: `C:\\${"dir\\".repeat(40)}settings.json` })).toEndWith("\\settings.json");
+    const filename = "long.".repeat(30) + "end";
+    expect(permission("Read", { file_path: filename })).toEndWith("…");
+    expect(permission("Bash", { command: "# hidden ghp_credential\nprintenv ANTHROPIC_API_KEY" })).toStartWith("printenv ANTHROPIC_API_KEY · +1 line");
+  });
+
   test("a missing or unrecognized permission body never exposes choices, even when the labels look ordinary", () => {
     for (const permissionBody of [undefined, "", "unknown body"]) {
       const push = inboxPushPlaintext(input({ permission: true, permissionBody, questions: [single()] }))!;
