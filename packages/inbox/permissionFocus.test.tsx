@@ -299,3 +299,56 @@ test.skipIf(!hasDom)("an agent that runs in Rex: the card has Stop exactly when 
   await render(thread, idsOf(thread), { ...RUN, rex: { line: 'Rex · app / Claude Code', stops: true } });
   expect(!!host!.querySelector(`[data-message-id="${CARD_1}"] [data-run-stop]`)).toBe(true);
 });
+
+test.skipIf(!hasDom)('a protected Rex prompt releases only its hook, then shows the tab of the asking session', async () => {
+  const message = card(CARD_1, 'bun run build', 1);
+  const q = message.questions![0]!;
+  q.choices = ['Deny', 'Approve in Terminal'].map((label) => ({ ...q.choices[0]!, label }));
+  const thread = threadOf(message);
+  await render(thread, idsOf(thread), { ...RUN, rex: { line: 'Rex · app / Claude Code' } });
+  expect(once(CARD_1)).toBeNull();
+  const handoff = host!.querySelector<HTMLButtonElement>('[data-perm="terminal"]')!;
+  expect(handoff.textContent).toContain('Rex');
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, ARM_MS + 50)); });
+  await act(async () => handoff.click());
+  await settle();
+  expect(posts.map((p) => p.path)).toEqual([`/api/inbox/messages/${CARD_1}/picks`, `/api/inbox/messages/${CARD_1}/reply`, '/api/inbox/rex/show']);
+  expect(posts[0]!.body.questions).toMatchObject([{ answer: { selected: ['Approve in Terminal'] } }]);
+  expect(posts[2]!.body.session).toBe('ses_a');
+});
+
+test.skipIf(!hasDom)('reading a folded command reveals the folder and exact script without answering', async () => {
+  const script = 'echo ok\n' + 'echo preparing\n'.repeat(70) + 'git push origin preview\nrm -r ../old';
+  const message = card(CARD_1, script, 1);
+  const thread = threadOf(message);
+  await render(thread, idsOf(thread));
+  const toggle = host!.querySelector<HTMLButtonElement>('[data-perm-command]')!;
+  expect(toggle.textContent).toContain('echo ok');
+  expect(toggle.textContent).toMatch(/push/i);
+  expect(toggle.textContent).toMatch(/delete/i);
+  expect(toggle.textContent).toMatch(/outside/i);
+  expect(host!.textContent).not.toContain('echo preparing');
+  act(() => toggle.click());
+  expect(host!.querySelector('[data-perm-detail]')!.textContent).toBe(script);
+  expect(host!.querySelector('.pc-script .pc-path')!.textContent).toBe('/work/ledger');
+  act(() => toggle.click());
+  expect(host!.querySelector('[data-perm-detail]')).toBeNull();
+  expect(posts).toEqual([]);
+});
+
+test.skipIf(!hasDom)('the approval record gives the picker and the time of the pick, then opens the command directly', async () => {
+  const message = card(CARD_1, 'echo one\necho two', 1);
+  const q = message.questions![0]!;
+  const picked = '2026-11-02T13:45:00.000Z';
+  Object.assign(q, { state: 'sent', picked_at: picked, picked_by: { id: 'person', name: 'Sam' }, answer: { selected: ['Allow once'] } });
+  const thread = threadOf(message);
+  await render(thread, idsOf(thread));
+  const { whenTime } = await import('./format');
+  const line = host!.querySelector<HTMLButtonElement>('.pc-rec-line')!;
+  expect(line.textContent).toContain('Sam');
+  expect(line.textContent).toContain(whenTime(picked));
+  expect(host!.textContent).not.toContain('echo two');
+  act(() => line.click());
+  expect(host!.querySelector('[data-perm-detail]')!.textContent).toBe('echo one\necho two');
+  expect(posts).toEqual([]);
+});

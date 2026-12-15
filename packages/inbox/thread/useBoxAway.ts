@@ -78,7 +78,19 @@ export function useBoxAway({ persistent, threadId, open, mine, earlier, textRef,
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the box opens, closes, goes or comes back, never on a thread change alone
   }, [open, away, persistent]);
+  // A button that disappears or disables itself on click drops focus to the page.
+  // Keep the keyboard up through the press. When a pick had focus, give it to
+  // the editor inside this same gesture, never on a late network response.
+  const keepCaret = (event: MouseEvent<HTMLElement>) => {
+    if (!shown || event.button !== 0 || !(event.target instanceof Element)) return;
+    const button = event.target.closest('button');
+    if (!button || button.disabled || button.closest('.ib-pane') !== sectionRef.current) return;
+    if (!button.hasAttribute('data-take-back') && !((persistent || back) && button.matches('.ib-pfoot [data-reply-send]'))) return;
+    if (event.type === 'mousedown') event.preventDefault();
+    else textRef.current?.focus({ preventScroll: true });
+  };
   return {
+    caretEvents: { onMouseDownCapture: keepCaret, onClickCapture: keepCaret },
     away,
     shown,
     /**

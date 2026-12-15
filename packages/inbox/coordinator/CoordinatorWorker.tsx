@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { inboxPermissionCommandLine, isInboxPermissionSession } from '@plannotator/core/inbox-permission';
 import { inboxQuestionWaitsOnPerson } from '@plannotator/core/inbox-questions';
 import type { InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
 import { CircleCheck16, Pierre } from '@plannotator/ui/components/space/pierre';
@@ -66,25 +67,25 @@ export function WorkerHistory({ line, open, visible, decide }: { line: Coordinat
   const watch = visible && line.place.group === 'needs_you' ? decide?.watch : undefined;
   useEffect(() => watch?.(line.id), [watch, line.id]);
   // Only what still waits on the person (the person's pick, 2026-12-14): no answered, replaced or closed questions.
-  const questions = held?.thread.messages.flatMap((m) => m.questions ?? []).filter((q) => q.kind !== 'action' && pending(q)) ?? [];
-  const cards = questions.map((q) => {
+  const cards = held?.thread.messages.flatMap((m) => (m.questions ?? []).filter((q) => q.kind !== 'action' && pending(q)).map((q) => {
     const id = q.message_id + '/' + q.key;
     const canDecide = watch && decide?.available(line.id, id) && decide.open;
-    return { id, q, canDecide };
-  });
+    const command = m.author.kind === 'agent' && isInboxPermissionSession(m.author.session) ? inboxPermissionCommandLine(m.body, q.prompt) : null;
+    return { id, q, canDecide, prompt: command ?? q.prompt };
+  })) ?? [];
   const first = cards.find((card) => card.canDecide) ?? cards[0];
   const thread = <OpenThread key="open" line={line} onOpen={() => open({ id: line.id })} />;
   // The two reads land separately. Keep each prompt and the one thread action keyed across both.
   const history: ReactNode[] = [];
   if (!first) history.push(<div key="thread" className="ib-co-actions">{thread}</div>);
   for (const card of cards) {
-    const { id, q, canDecide } = card;
+    const { id, q, canDecide, prompt } = card;
     const paired = card === first;
     const showAction = canDecide || (paired && watch);
     history.push(
-      <button key={id} type="button" className="ib-co-question" data-repeats-reason={q.prompt === line.place.why || undefined}
+      <button key={id} type="button" className="ib-co-question" data-repeats-reason={prompt === line.place.why || undefined}
         onClick={() => open({ id: line.id, messageId: q.message_id, questionKey: q.key })}>
-        <span dir="auto">{q.prompt}</span>
+        <span dir="auto">{prompt}</span>
         {(!showAction || q.state === 'picked') && <span data-pending="" dir="auto">{answerOf(q)}</span>}
       </button>
     );

@@ -1283,6 +1283,11 @@ export interface InboxMessage {
    */
   skill_reaction?: InboxSkillReaction;
   /**
+   * On a person's reply written to one subagent of the session it goes to (experimental switch `subagents`,
+   * inbox-subagents.md): the session's connection hands it to that subagent alone.
+   */
+  for_subagent?: { id: string; name: string };
+  /**
    * "Sent from the page" (experimental `views`, #4904): the person's actions in the page of the agent message this
    * row answers (`reply_to`), in order, each the page's envelope (core artifact-action.ts) with when it came and the
    * html block pressed in (`block`: its place among the message's html blocks, from 1, when the window said). A burst
@@ -2569,6 +2574,8 @@ export interface InboxDontAsk {
  * read-only projection over the store (no record of its own).
  */
 export interface InboxDecision {
+  /** One line for command approvals in the queue and its notices. Older Inboxes' excerpts may contain raw code. */
+  command_preview?: string;
   /** `<message id>/<key>`. */
   id: string;
   /** The question as `GET /api/inbox/threads/:id` serves it (its `revision` is what a pick sends). */
@@ -2602,6 +2609,12 @@ export interface InboxDecision {
   session: { key: string; host: string | null; session: string | null; name: string | null; wakes: boolean };
   /** The linked machine the thread lives on (`?machines=1`, inbox-decisions-merged.ts); absent for this Inbox's own. */
   machine?: string;
+}
+
+// The collapsed queue and its notices need no thread contents. An older linked computer's excerpt
+// may contain the actual script, so never substitute it for the display line.
+export function decisionQueueItem({ id, thread, command_preview }: InboxDecision) {
+  return { id, thread: { id: thread.id }, ...(command_preview ? { command_preview } : {}) };
 }
 
 export interface InboxDecisionsModel {

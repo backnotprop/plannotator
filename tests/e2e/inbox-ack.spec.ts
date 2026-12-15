@@ -121,12 +121,12 @@ test.afterAll(async () => {
   }
 });
 
-test('the foot is Reply and Looks good side by side; no New message button; a question shows Reply and its open-questions button, no Looks good', async () => {
+test('the foot is Reply and Looks good side by side, Ship it at its end; no New message button; a question shows Reply and its open-questions button, no Looks good', async () => {
   const { page, threads } = world;
   await page.goto(`${world.url}#thread=${threads.merged}`);
   const ack = page.locator('section.ib-pane [data-ack]');
   await expect(ack).toBeVisible();
-  expect(await footButtons(page)).toEqual(['Reply', '👍Looksgood']);
+  expect(await footButtons(page)).toEqual(['Reply', '👍Looksgood', 'Shipit']);
   await expect(page.locator('[data-new-message]')).toHaveCount(0);
   // The two halves of one capsule (the owner's pick "D · Ghost capsule"): they touch, both the foot's height. The 👍
   // shows no words; its name stays "Looks good" and its tip says it to the keyboard.
