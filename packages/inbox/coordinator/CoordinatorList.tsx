@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { InboxCoordinator, InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
 import { agentAppWords, AgentPlaceName, agentPlaceWords, PlacedHostMark } from '../agents/AgentPlace';
+import type { MachinePlace } from './machinePlaces';
 import { Icon } from '../icons';
 import { shortTime } from '../format';
 import { rowTimeIso } from '../rowDelivery';
@@ -9,6 +10,7 @@ import { useAskLinks, useLinkRow, type AskLinks } from './askLinks';
 import { CoordinatorAsks } from './CoordinatorAsks';
 import { CoordinatorMark, GROUP_WORDS } from './CoordinatorMark';
 import { coordinatorFocus, linkHandlers, POINT_FRESH_MS, POINT_SHOWN_MS, useCoordinatorMarks } from './coordinatorFocus';
+import { useRowSteps } from './coordinatorStepChanges';
 import { heldEntries, type CoordinatorLine, type CoordinatorLines } from './useCoordinatorLines';
 import { CoordinatorPeek, OpenThread } from './CoordinatorPeek';
 import { inboxWaitingWords } from '@plannotator/core/inbox-waiting';
@@ -45,6 +47,7 @@ function Row({ line, onOpen, history, peekOpen, onPeek, asks, links }: { line: C
   const reason = second !== status ? second : null;
   const agent = line.thread.agent;
   const count = line.place.steps ? `${line.place.steps.done}/${line.place.steps.total}` : '';
+  const progress = useRowSteps(line.id, count, peekOpen);
   const peekId = `ib-co-peek-${useId()}`;
   const main = useRef<HTMLButtonElement>(null);
   const link = useLinkRow(links, 'thread', line.id, main);
@@ -97,7 +100,7 @@ function Row({ line, onOpen, history, peekOpen, onPeek, asks, links }: { line: C
           <AgentPlaceName agent={agent} machine={line.machine} />
           {/* Two fixed columns at the row's end, so every agent mark and every count sits on one edge. */}
           <span className="ib-co-agent"><PlacedHostMark agent={agent} machine={line.machine} /></span>
-          <span className="ib-co-steps">{count}</span>
+          <span className="ib-co-steps">{progress.count}</span>
         </span>
         {!peekOpen && reason && (
           <span className="ib-co-l2" dir="auto">
@@ -114,7 +117,7 @@ function Row({ line, onOpen, history, peekOpen, onPeek, asks, links }: { line: C
         <CoordinatorPeek
           id={peekId}
           threadId={line.id}
-          count={count}
+          progress={progress}
         >
           {!history && <OpenThread onOpen={() => onOpen(line.id)} />}
           {reason && <div className="ib-co-reason" dir="auto">{reason}</div>}
@@ -178,11 +181,24 @@ export function WorkerGroup({ group, lines, children, point }: PanelGroup & {
   );
 }
 
-export function CoordinatorList({ coordinator, lines, onOpen, onJumpToAsk, history }: { coordinator: InboxCoordinator; lines: CoordinatorLines; onOpen: (thread: string) => void; onJumpToAsk?: (message: string) => void; history?: PeekProps['history'] }) {
+interface ListProps {
+  coordinator: InboxCoordinator;
+  lines: CoordinatorLines;
+  selectedPlace?: MachinePlace;
+  onOpen: (thread: string) => void;
+  onJumpToAsk?: (message: string) => void;
+  history?: PeekProps['history'];
+}
+
+export function CoordinatorList({ selectedPlace, coordinator, lines, onOpen, onJumpToAsk, history }: ListProps) {
   const root = useRef<HTMLElement>(null);
   usePointed(coordinator, root);
   // One peek open at a time: opening another closes the first.
   const [peek, setPeek] = useState<string | null>(null);
+  const groups = useMemo(() => selectedPlace ? lines.groups.flatMap(({ group, lines }) => {
+    const matches = lines.filter((line) => selectedPlace.threads.has(line.id));
+    return matches.length ? [{ group, lines: matches }] : [];
+  }) : lines.groups, [lines.groups, selectedPlace]);
   const asks = coordinator.asks ?? NO_ASKS;
   const asksOn = useMemo(() => {
     const names = new Map<string, string[]>();
@@ -207,14 +223,14 @@ export function CoordinatorList({ coordinator, lines, onOpen, onJumpToAsk, histo
             Threads this coordinator starts or takes on show here.
           </p>
         )}
-        {lines.groups.map(({ group, lines: inGroup }) => (
+        {groups.map(({ group, lines: inGroup }) => (
           <WorkerGroup key={group} group={group} lines={inGroup} point={coordinator.pointed}>
             {inGroup.map((line) => (
               <Row key={line.id} line={line} history={history} onOpen={onOpen} peekOpen={peek === line.id} onPeek={setPeek} asks={asksOn.get(line.id) ?? NO_NAMES} links={links} />
             ))}
           </WorkerGroup>
         ))}
-        {onJumpToAsk && asks.length > 0 && <CoordinatorAsks asks={asks} threads={lines.byId} links={links} onJump={onJumpToAsk} />}
+        {!selectedPlace && onJumpToAsk && asks.length > 0 && <CoordinatorAsks asks={asks} threads={lines.byId} links={links} onJump={onJumpToAsk} />}
       </div>
     </aside>
   );

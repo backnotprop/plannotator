@@ -91,6 +91,7 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
   onSendWhileUploading,
   onDiscardDraft,
   errorLine,
+  aside,
   parts = NO_PARTS,
   words,
   textSize,
@@ -235,6 +236,7 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
           // The comments list the full-screen card draws is not open in the box.
           summary={Summary ? <Summary skip={replySkip} dropped={dropped} comments={comments ? { ...comments, list: comments.list?.card ? null : comments.list } : null} /> : null}
           pill={phone ? recipientPill : null}
+          aside={aside}
           hint={skills?.noneHint ? w.noSkills : null}
           discard={
             // While the live-session choice is open it stands in for Send and the bin, as it did for Send's
