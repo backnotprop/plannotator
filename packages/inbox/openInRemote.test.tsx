@@ -350,3 +350,15 @@ test.skipIf(!hasDom)('the first press on a Mini card opens its linked file menu 
   expect(download()?.getAttribute('href')).toContain(`/m/${OTHER}/attachments/${farShot.id}/download`);
   expect(tile() === before).toBe(true);
 });
+
+test.skipIf(!hasDom)('an older linked Inbox only gets supported thumbnail widths and no still requests', async () => {
+  const { artifactImageUrl, servesArtifactPreviews } = await import('./images');
+  const url = `/api/inbox/m/${OTHER}/attachments/${farShot.id}/image?version=sent`;
+  setSelfMachine(SELF, macBook([], 'online'));
+  expect(artifactImageUrl(url, 1280, 'standard', farShot.id)).toBe(url + '&w=800');
+  expect(artifactImageUrl(url, 1280, 'mini', farShot.id)).toBe(url + '&w=128');
+  expect(servesArtifactPreviews(farShot.id)).toBe(false);
+  setSelfMachine(SELF, macBook(['artifact-previews'], 'online'));
+  expect(artifactImageUrl(url, 1280, 'standard', farShot.id)).toBe(url + '&w=320');
+  expect(servesArtifactPreviews(farShot.id)).toBe(true);
+});
