@@ -3,7 +3,8 @@
  * events; the idea is Vercel board's inbox, the owner 2026-12-15). Worked out on each read, kept nowhere. Pure.
  *
  * A row is led by what the coordinator should know of the thread now: a question that still waits (one its agent cannot
- * go on without first, one already passed up last), then a failure or a stop nobody dealt with, then the newest event.
+ * go on without first, one already passed up last), then a failure or a stop nobody dealt with, then the newest event,
+ * the end of one of its subagents only when there is nothing else.
  * Any event's id stands for its thread, so an id from an older note or page still works.
  */
 import type { CoordinatorItem, CoordinatorItemFilter, CoordinatorItemKind } from "./coordinator-items";
@@ -41,7 +42,7 @@ export function itemRows(items: Iterable<CoordinatorItem>, filter: CoordinatorIt
     if (mine) mine.push(item);
     else threads.set(item.thread, [item]);
   }
-  const weight = (i: CoordinatorItem) => (asks(i) ? (passedUp(i) ? 2 : i.kind === "blocked" ? 4 : 3) : i.kind === "failed" || i.kind === "stopped" ? 1 : 0);
+  const weight = (i: CoordinatorItem) => (asks(i) ? (passedUp(i) ? 2 : i.kind === "blocked" ? 4 : 3) : i.kind === "failed" || i.kind === "stopped" ? 1 : i.kind === "subagent" ? -1 : 0);
   const words = filter.text?.trim().toLowerCase();
   const project = filter.project?.trim().toLowerCase();
   const rows: CoordinatorItemRow[] = [];
