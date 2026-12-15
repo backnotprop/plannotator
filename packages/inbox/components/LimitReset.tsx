@@ -7,6 +7,8 @@ import { inboxResetWorthIt } from '@plannotator/core/inbox-types';
 import { monthDay } from '@plannotator/core/inbox-format';
 import { pressCodexReset } from '../data/limitResets';
 import { setCodexAccount, useUsageReads } from '../usageReads';
+import { useOverviewIfAny } from '../useOverview';
+import { claudeAccountToUse } from '../accountsOverview';
 
 const count = (n: number) => `${n} ${n === 1 ? 'reset' : 'resets'}`;
 
@@ -85,4 +87,32 @@ export function ThreadLimitReset({ machine, computer, ...thread }: { machine: st
   const { codex, linked } = useUsageReads();
   const account = machine ? linked.find(({ id }) => id === machine)?.codex?.read : codex?.read;
   return <LimitReset account={account ?? null} machine={machine} computer={computer} thread={thread} />;
+}
+
+/** Where Anthropic has the person use a Claude reset (support.claude.com, "What is a limit reset?"); Claude Code links to it too. */
+const CLAUDE_USAGE_SETTINGS = 'https://claude.ai/settings/usage';
+
+/**
+ * Claude's: a link, as Claude Code gives neither the count nor a way to use one without its terminal (2.1.347).
+ * `account`: which one to be signed in to there, when that is not plain.
+ */
+export function ClaudeResetLink({ account = null, beside = null }: { account?: string | null; beside?: ReactNode }) {
+  return (
+    <div className="ib-reset" data-claude-reset="">
+      <span className="ib-reset-say">
+        If you have a limit reset, use it on claude.ai.{account && ` Sign in there to ${account}.`}
+      </span>
+      <span className="ib-reset-acts">
+        <a className="ib-btn ib-sm" href={CLAUDE_USAGE_SETTINGS} target="_blank" rel="noopener noreferrer">
+          Open Claude’s usage settings
+        </a>
+        {beside}
+      </span>
+    </div>
+  );
+}
+
+/** In a thread whose Claude Code stopped on its plan's limit. */
+export function ThreadClaudeReset({ machine, computer, beside }: { machine: string | null; computer: string | null; beside: ReactNode }) {
+  return <ClaudeResetLink account={claudeAccountToUse(useOverviewIfAny()?.groups ?? [], machine, computer)} beside={beside} />;
 }

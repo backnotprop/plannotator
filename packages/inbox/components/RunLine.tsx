@@ -5,7 +5,7 @@ import { INBOX_REX_SERVER_AWAY, INBOX_REX_SHARED, INBOX_RUN_REX_NOT_CONNECTED, I
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { InboxApiError, inboxApi } from '../api';
 import { whenTime } from '../format';
-import { ThreadLimitReset } from './LimitReset';
+import { ThreadClaudeReset, ThreadLimitReset } from './LimitReset';
 import { Icon } from '../icons';
 import { hostLabel } from '../compose/model';
 import { REX_WAITING_WORDS } from '../agents/model';
@@ -530,6 +530,8 @@ function AgentRunLine({
       </span>
       {run.turn_error && run.usage_limit === 'codex' ? (
         <ThreadLimitReset machine={machine} computer={machineName} tryAgain={run.no_retry ? null : () => act('retry')} beside={actions} locked={locked} onUsing={setResetting} />
+      ) : run.turn_error && run.usage_limit === 'claude-code' ? (
+        <ThreadClaudeReset machine={machine} computer={machineName} beside={actions} />
       ) : (
         actions && <span className="ib-run-acts">{actions}</span>
       )}

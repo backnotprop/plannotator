@@ -8137,6 +8137,7 @@
         "usage_limit": {
           "type": "string",
           "enum": [
+            "claude-code",
             "codex"
           ],
           "x-open": true
