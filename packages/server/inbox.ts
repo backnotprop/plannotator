@@ -2518,7 +2518,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    */
   // `grid`: the read asked for Grid's fields (`grid=1`, sent only while Grid is on there); without it, the list as before Grid.
   // `clock`: a linked machine's read, which carries `now` Grid on or off (that machine's `clock_ms`).
-  // `agentsRead`: the list's 40 (`listed`); with a coordinator's own past it apart (`held`, this Inbox's own window); or
+  // `agentsRead`: the list's 40 (`listed`); with a coordinator's own past it apart (`held`, this Inbox's own window and a linked machine's read); or
   // all of them (`every`: what decides a coordinator's wake), never a window's read.
   const listModel = (projectFilter: string | null, archived: "include" | "exclude", merged = false, snoozedMode: "include" | "exclude" = "include", hidePulls = false, grid = false, clock = false, agentsRead: "listed" | "held" | "every" = "listed", coordinatorRows = false) => {
     // One pass over the store feeds both the folders' counts and the sections.
@@ -2714,7 +2714,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
        * merged view, this Inbox's first and then each linked machine whose list carried one, each with its `machine`.
        * Labels are stripped for a reader who is not this computer's owner (the route).
        */
-      agents: merged ? inboxMergedAgents(machines.selfId, ownAgents, machines.agents()) : [ownAgents],
+      // A linked machine's agents past its cap only for what reads this one's too (never a phone).
+      agents: merged ? inboxMergedAgents(machines.selfId, ownAgents, agentsRead === "held" ? machines.agents() : machines.agents().map(({ past_cap: _, ...group }) => group)) : [ownAgents],
     };
   };
 
@@ -7041,7 +7042,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     place: async (threadId, owner) => {
       const far = farAgentOf(threadId, owner.session);
       if (!far) return { runs_in: runsInNow()(owner.session, owner.host), machine: null };
-      const listed = machines.agents().find((group) => group.machine === far.id)?.agents.find((a) => a.session === owner.session || a.continues?.includes(owner.session));
+      const group = machines.agents().find((one) => one.machine === far.id);
+      const listed = [...(group?.agents ?? []), ...(group?.past_cap ?? [])].find((a) => a.session === owner.session || a.continues?.includes(owner.session));
       // Past that computer's list (it lists its newest only): asked for this one.
       const look = listed ? null : await machines.lookAtAgent(far.id, [owner.session]);
       const agent = listed ?? (typeof look === "object" ? (look?.agent ?? null) : null);
@@ -8219,7 +8221,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const machineRead = fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM;
         const coordinatorWindow = coordinatorOn() && !fromDeviceDoor.get(req);
         const coordinatorRows = coordinatorWindow && gridRead && merged && archivedMode === "exclude" && req.headers.get("sec-fetch-site") === "same-origin";
-        const rows = perfPhase("rows", () => listModel(projectFilter, archivedMode, merged, snoozedMode, !machineRead, gridRead, machineRead, coordinatorWindow ? "held" : "listed", coordinatorRows));
+        const rows = perfPhase("rows", () => listModel(projectFilter, archivedMode, merged, snoozedMode, !machineRead, gridRead, machineRead, coordinatorWindow || (machineRead && coordinatorOn()) ? "held" : "listed", coordinatorRows));
         const liveNow = new Set(live.allLive().map((s) => s.session));
         const { labels, titles } = inboxListSessionNames(sessionLabelStore, live, liveNow, merged ? machines.sessionNames() : null);
         // A linked machine's read carries this Inbox's agent faces and given names in its group: they live here

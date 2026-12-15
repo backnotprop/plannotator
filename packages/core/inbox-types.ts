@@ -4803,12 +4803,13 @@ export interface InboxAgentsGroup {
    */
   status_marks?: true;
   /**
-   * The agents past the cap that a coordinator works with: its chat's and its threads'. Only in the list this
-   * Inbox's own windows read while the `coordinator` switch is on (never a phone's or a linked computer's), for what
-   * draws a coordinator (agentsList.ts `withPastCap`); never among the sidebar's 40. Absent when none. Additive.
-   */
   /** This machine offers Move to boat: its boat account is linked (and `INBOX_CLOUD_MOVE_OFFERED`). Additive. */
   boat?: true;
+  /**
+   * The agents past the cap that a coordinator works with: its chat's and its threads'. Only while the `coordinator`
+   * switch is on, in the list this Inbox's own windows and a linked computer read (never a phone's), for what draws a
+   * coordinator (agentsList.ts `withPastCap`); never among the sidebar's 40. Absent when none. Additive.
+   */
   past_cap?: InboxAgent[];
 }
 

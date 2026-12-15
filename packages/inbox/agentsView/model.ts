@@ -125,6 +125,8 @@ export interface AgentsInputs {
   labels?: Readonly<Record<string, string>>;
   /** Kept faces' chains by each of their ids (agentFaces.ts `agentFaceChains`). */
   chains?: ReadonlyMap<string, { id: string; sessions: readonly string[] }>;
+  /** Look up an agent that works from another computer than its thread's (`rowAgentMachine`) among that computer's agents. */
+  ownComputer?: boolean;
 }
 
 /** The session a row belongs to: sent to, else written by, else its first participant; null: no agent. */
@@ -135,13 +137,19 @@ export function rowAgentSession(row: InboxListRow): { session: string; host: str
   return first ? { session: first.session, host: first.host, name: first.name ?? null } : null;
 }
 
+/** The computer a row's agent works from when its messages name one (tagged into this thread from there); null: its thread's. */
+export function rowAgentMachine(row: InboxListRow): string | null {
+  if (row.addressee?.session) return row.addressee.machine ?? null;
+  return (row.author.kind === 'agent' && row.author.machine) || null;
+}
+
 /** The thread's other agents (its participants not of `agent`), for the row's small icons. */
 export function otherAgents(row: InboxListRow, sessions: readonly string[]): InboxParticipant[] {
   return (row.participants ?? []).filter((p) => !sessions.includes(p.session));
 }
 
 /** Finds a row's agent: the listed ones by launch and session, else one rebuilt from the session. */
-export function agentFinder({ groups, machines, labels = {}, chains }: AgentsInputs): (row: InboxListRow) => ViewAgent | null {
+export function agentFinder({ groups, machines, labels = {}, chains, ownComputer = false }: AgentsInputs): (row: InboxListRow) => ViewAgent | null {
   const self = machines.self;
   const machineOf = (row: InboxListRow) => (machines.all.length === 0 ? null : (row.machine ?? self ?? null));
   const known = new Map<string | null, boolean>();
@@ -185,7 +193,8 @@ export function agentFinder({ groups, machines, labels = {}, chains }: AgentsInp
     if (launched) return launched;
     const who = rowAgentSession(row);
     if (!who) return null;
-    const listed = bySession.get(at(machine, who.session));
+    const from = ownComputer ? rowAgentMachine(row) : null;
+    const listed = (from && bySession.get(at(from, who.session))) || bySession.get(at(machine, who.session));
     if (listed) return listed;
     const chain = chains?.get(who.session);
     const id = chain?.id ?? who.session;
