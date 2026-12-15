@@ -120,9 +120,13 @@ export function claudeAuthState(result: AgentRunResult): "signed_in" | "signed_o
   return "unknown";
 }
 
-/** The short id and name `claude --bg` printed, or null. */
+/**
+ * The short id and name `claude --bg` printed, or null. With `FORCE_COLOR` in the login env (copied into
+ * the start) Claude Code colors the id and the idle note even into a pipe, so color codes go first (#4991).
+ */
 export function parseBackgrounded(stdout: string): { short: string; name: string } | null {
-  const match = /backgrounded · ([0-9a-f]{8}) · ([^\n]*?)(?: \(idle[^\n]*\))?\s*$/m.exec(stdout);
+  const plain = stdout.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "");
+  const match = /backgrounded · ([0-9a-f]{8}) · ([^\n]*?)(?: \(idle[^\n]*\))?\s*$/m.exec(plain);
   return match ? { short: match[1]!, name: match[2]!.trim() } : null;
 }
 
