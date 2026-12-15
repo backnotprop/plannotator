@@ -219,7 +219,7 @@ import { OpenQuestionsButton } from './OpenQuestions';
 import { fitWholeFootRowForms, footRowOpenQuestionsForm, footRowTokens, laidOutChildren, markFootClose, markFootWraps, pillHitsButtons, type OpenQuestionsLabelForm } from '../footFit';
 import { useTextUnderFoot } from '../footLine';
 import { usePhoneFootFit } from '../thread/phoneFootFit';
-import { clearPhoneHead, fitPhoneHead } from '../headFit';
+import { useThreadHeadFit } from '../thread/useThreadHeadFit';
 import { useInboxTypeKey } from '../inboxFont';
 import { openCounts, openQuestionsShown, reaskItemLabel,skipToggledAnswer, threadOpenActions, threadOpenQuestions, type OpenQuestion } from '../openQuestions';
 import { newUuid } from '../uuid';
@@ -323,8 +323,8 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   // While the agent rests there is no line: the attach command still comes with the thread (a phone has no Open in Terminal).
   const attach = runLine?.attach_command ?? attachCommand;
   // Terminal is on the Inbox's computer: never from a phone or the tailnet, and only with a session or a refused folder.
-  // Not for another machine's thread either (remote launch): its Terminal is on that machine; Copy attach command is the way in.
-  const openTerminal = launched && !phone && remote !== true && !machine && !inboxLaunchInRex(launched) && (launched.session_ref || runLine?.untrusted) ? () => void launchAct(() => inboxApi.launchOpen(launched.id)) : null;
+  // Not for another machine's thread either (remote launch): its Terminal is on that machine; Copy attach command is the way in. Nor on boat: no terminal here reaches that session.
+  const openTerminal = launched && !phone && remote !== true && !machine && !inboxLaunchInRex(launched) && !launched.boat && (launched.session_ref || runLine?.untrusted) ? () => void launchAct(() => inboxApi.launchOpen(launched.id)) : null;
   const launchMenu: ThreadMoreLaunch | null =
     launched && runLine !== undefined && !launched.deleted_at
       ? {
@@ -1450,7 +1450,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   const artifactsButtonRef = useRef<HTMLButtonElement>(null);
   const artifactsHeadingRef = useRef<HTMLHeadingElement>(null);
   const linksHeadingRef = useRef<HTMLHeadingElement>(null);
-  const artifactsBodyRef = useRef<HTMLDivElement>(null);
+  const focusArtifact = useRef<((key: string) => void) | null>(null);
   /** The tile last opened from the grid: focus comes back to it when its file or guide closes. */
   const artifactOpened = useRef<string | null>(null);
   const openFile = (attachment: Pick<InboxAttachmentState, 'id' | 'kind' | 'ref'>, version: 'current' | 'sent' = 'current', focus: string | null = null, view: FileView | null = null, set: string | null = null) => {
@@ -1844,7 +1844,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
     const frame = requestAnimationFrame(() => {
       const active = document.activeElement;
       if (active && active !== document.body && active.isConnected) return;
-      artifactsBodyRef.current?.querySelector<HTMLElement>(`[data-artifact-tile="${CSS.escape(key)}"]`)?.focus();
+      focusArtifact.current?.(key);
     });
     return () => cancelAnimationFrame(frame);
   }, [gridCovered, artifactsOn]);
@@ -4325,34 +4325,10 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   const postOn = (ref: string) => void postDecisions(thread.thread_id, ref, onToast);
   const snoozeProps = snoozeBlocked && !resolved ? { snoozed: false, onPick: () => {}, onUnsnooze: () => {}, blocked: snoozeBlocked } : onSnooze && onUnsnooze && !resolved ? { snoozed: !!row?.snoozed, onPick: onSnooze, onUnsnooze } : undefined;
 
-  // A phone's header gives way one step at a time so it stays on one line with room for the subject (headFit.ts):
-  // tighter padding, the Artifacts count, then the way back's label; the subject shows only with room to read.
   const worker = useContext(WorkerHeader);
   const foldInMenu = worker && (phone || worker.tight);
-
-  const headRef = useRef<HTMLDivElement>(null);
   const headSig = [phone, artifactsOn, artifactsButton, artifactList.length, linkList.count, linksOn, one, !!sketchHeader, sketchHeaderKey, markReadOffered, markUnreadOffered, readAt !== null, backLabel, typeKey, sidePane.sig, questionsOnly.sig(openCounts(openQ.questions, openActions).total + (planWaiting ? 1 : 0) + (questionsExtra?.open ?? 0))].join('|');
-  const headFittedFor = useRef('');
-  const fitHeadRef = useRef<(force?: boolean) => void>(() => {});
-  fitHeadRef.current = (force = false) => {
-    const head = headRef.current;
-    if (!head || worker) return;
-    const key = `${head.getBoundingClientRect().width}|${headSig}`;
-    if (!force && key === headFittedFor.current) return;
-    headFittedFor.current = key;
-    if (phone) fitPhoneHead(head);
-    else clearPhoneHead(head);
-  };
-  useLayoutEffect(() => fitHeadRef.current());
-  useEffect(() => {
-    const head = headRef.current;
-    if (!head || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => fitHeadRef.current());
-    observer.observe(head);
-    // Words measured in a fallback font fit differently once the real one loads.
-    void document.fonts?.ready.then(() => fitHeadRef.current(true));
-    return () => observer.disconnect();
-  }, []);
+  const headRef = useThreadHeadFit(headSig, phone, !!worker);
 
   /** What a message's body draws from (parts/MessageBodyView.tsx); `only`: one question's card (the questions view). */
   const bodyData = (message: InboxMessageWire, name: string, only?: string): MessageBodyData => {
@@ -5186,9 +5162,10 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
         </div>
       )}
       {artifactsOn && (
-        <div className="ib-pbody ib-artbody" ref={artifactsBodyRef} hidden={linksOn}>
+        <div className="ib-pbody ib-artbody" hidden={linksOn}>
           <ArtifactsView
             ref={artifactsHeadingRef}
+            focusTile={focusArtifact}
             threadId={thread.thread_id}
             artifacts={files === null ? null : artifactList}
             annotationCounts={countsByPath}

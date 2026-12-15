@@ -183,6 +183,8 @@ export interface PeerLinkOptions {
   onCanvas?: (event: "canvas" | "canvas-job", data: Record<string, unknown>) => void;
   /** A launched agent's steps there, for a launch this Inbox asked it to watch (inbox-machine-run-steps.ts). */
   onRunSteps?: (data: Record<string, unknown>) => void;
+  /** A side chat of one of its threads changed (`ask`): the windows here read it again. */
+  onAsk?: (threadId: string) => void;
   /** Its Board was read again (`cards`): the windows read the merged Board. */
   onCards?: () => void;
   /**
@@ -339,9 +341,26 @@ export class PeerLink {
   private setState(state: PeerLinkState, reason: string | null = null) {
     if (this.state === state && this.reason === reason) return;
     if (this.state !== state) this.since = Date.now();
+    const left = this.state === "online" && state !== "online";
     this.state = state;
     this.reason = reason;
     this.options.onChange();
+    if (left) this.leftOnline();
+  }
+
+  /** Requests to end when this link leaves `online` (a side chat's answer: inbox-machine-ask.ts); each is told once. */
+  private awayWatch = new Set<() => void>();
+
+  /** `listener` when this link next leaves `online` (or stops); the returned call forgets it. */
+  whenAway(listener: () => void): () => void {
+    this.awayWatch.add(listener);
+    return () => void this.awayWatch.delete(listener);
+  }
+
+  private leftOnline(): void {
+    const told = [...this.awayWatch];
+    this.awayWatch.clear();
+    for (const listener of told) listener();
   }
 
   start(): void {
@@ -352,6 +371,7 @@ export class PeerLink {
 
   stop(): void {
     this.running = false;
+    this.leftOnline();
     if (this.stepTimer) clearTimeout(this.stepTimer);
     this.stepTimer = null;
     this.stream?.abort();
@@ -501,7 +521,7 @@ export class PeerLink {
       const canvasOn = this.options.canvasOn?.() === true;
       // `run-steps`: its launched agents' steps, only those this Inbox names (`launch/steps-watch`; none until it does).
       // An older Inbox ignores the ask.
-      const asks = [...PEER_REREAD_EVENTS.filter((event) => event !== "grid-seen" || gridOn), "deliveries", "drafts", "run-steps", ...(canvasOn ? ["canvas"] : [])].map((event) => `${event}=1`).join("&");
+      const asks = [...PEER_REREAD_EVENTS.filter((event) => event !== "grid-seen" || gridOn), "deliveries", "drafts", "run-steps", "ask", ...(canvasOn ? ["canvas"] : [])].map((event) => `${event}=1`).join("&");
       response = await this.options.transport.events(headers, this.cursor === null ? `?${asks}` : `?cursor=${this.cursor}&${asks}`, abort.signal);
     } catch (error) {
       if (this.stream === abort) this.stream = null;
@@ -598,6 +618,10 @@ export class PeerLink {
           } else if (parsed.event === "run-steps") {
             const data = JSON.parse(parsed.data) as Json;
             if (data && typeof data === "object" && !Array.isArray(data)) this.options.onRunSteps?.(data);
+          } else if (parsed.event === "ask") {
+            // A side chat of one of its threads changed (mark `side-chat`, inbox-machine-ask.ts).
+            const data = JSON.parse(parsed.data) as Json;
+            if (data && typeof data === "object" && !Array.isArray(data) && typeof data.thread_id === "string") this.options.onAsk?.(data.thread_id);
           }
         }
       }

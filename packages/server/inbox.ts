@@ -85,6 +85,7 @@ import {
   INBOX_ANTIGRAVITY_HOST,
   INBOX_ANTIGRAVITY_NAME,
   INBOX_MUSE_HOST,
+  INBOX_CONDUCTOR_HOST,
   INBOX_MUSE_NAME,
   INBOX_ANTIGRAVITY_LINK_COMMAND,
   antigravityConversationOfCall,
@@ -321,6 +322,8 @@ import { inboxAgentsEndedSince, inboxAgentsGroup, inboxFolderProject, inboxMerge
 import { createInboxFirstSeen } from "./inbox-first-seen";
 import { codexQueueMessage, createInboxCodexWake, type InboxCodexWake } from "./inbox-codex-wake";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
+import { createConductorApi } from "./inbox-conductor-api";
+import { createInboxConductorWake } from "./inbox-conductor-wake";
 import { antigravityLaunchOn } from "./inbox-launch-antigravity";
 import { createT3Local, INBOX_T3_PROBE_MS, type T3Route } from "./inbox-t3-local";
 import { t3SettingsStatus } from "./inbox-t3-settings";
@@ -354,6 +357,11 @@ import { createInboxLiveReview } from "./inbox-live-review";
 import { powerUpRoute } from "./inbox-power-up";
 import { INBOX_CROSS_SITE_BODY, INBOX_MACHINE_PULL_WINDOW_ONLY_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 import { createInboxLaunch, type InboxLaunchTarget } from "./inbox-launch";
+import { linkedLaunchBoat } from "./inbox-launch-boat-linked";
+import { boatFiles } from "./inbox-launch-boat-files";
+import { createLaunchBoatTools } from "./inbox-launch-boat-tools";
+import { boatSay } from "./inbox-launch-boat-say";
+import { changesNotOnOrigin, createBoatLanding, launchBoatWork } from "./inbox-launch-boat-work";
 import { createRunSteps, type RunSteps } from "./inbox-run-steps";
 import { createStepWatches, stepWatchLaunches } from "./inbox-machine-run-steps";
 import { createInboxRex, type InboxRex, type InboxRexReach, type InboxRexStatus } from "./inbox-rex";
@@ -763,8 +771,14 @@ export interface InboxServerOptions {
   superComposioFetch?: ComposioFetch;
   /** Tests: how Settings → Cloud agents reaches boat and Conductor (inbox-cloud-accounts.ts). */
   cloudAccountsFetch?: (url: string, init: RequestInit) => Promise<Response>;
+  /** Tests: where agents on boat read their output (the fake boat's stream server), and a machine's home there. */
+  boatOrigin?: string;
+  boatHome?: (machine: string) => string;
   /** Tests: the `cloud-agents` experimental switch, without a config.json. */
-  cloudAgents?: boolean;
+  cloudAgents?: boolean | (() => boolean);
+  /** Tests: where Conductor's API is (the fake's origin), and how often its one check runs while an agent works (ms). */
+  conductorOrigin?: string;
+  conductorCheckMs?: number;
   superComposioApiBase?: string;
   superComposioVault?: InboxSecretVault;
   /** Tests: this computer's sign-in (plannotator-account.ts), with its own vault and sign-in service. */
@@ -2271,7 +2285,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       (await antigravityWake.wakes(host, session, meta)) ||
       vibeWake.wakes(host, session) ||
       antigravityStartedWake.wakes(host, session) ||
-      museStartedWake.wakes(host, session),
+      museStartedWake.wakes(host, session) ||
+      claudeBoatWake.wakes(host, session) ||
+      conductorWake.wakes(host, session),
     // An agy CLI conversation not handed over yet is told how, by the same rule as the person's line (`linkCommandOf`).
     antigravityLinkNeeded: (conversation, meta) => antigravityWake.linkNeeded(conversation, meta),
     bridgePolls: (host, session) => pollingWakeHost(host) && live.pollsNow(host, session),
@@ -4060,7 +4076,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * either (every one goes through `cloudAccounts.fetch` below), their routes answer as unknown ones do, and no window
    * or agent is told of them. A key linked while it was on stays where it is kept.
    */
-  const cloudAgentsOn = () => options.cloudAgents ?? resolveExperimental(loadConfig(), "cloud-agents");
+  const cloudAgentsOn = () => (typeof options.cloudAgents === "function" ? options.cloudAgents() : options.cloudAgents) ?? resolveExperimental(loadConfig(), "cloud-agents");
   /** Super Thread readers and the Inbox assistant's agent are woken through one queue (`superThreads.curateWakes`). */
   const readerWakesOn = () => superThreadsOn() || assistantOn();
   /** The message is in a live coordinator's chat, with the switch on (its replies keep no tags). Off: nothing is read. */
@@ -5225,9 +5241,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // A compose draft has no thread: `{ compose: true }` (additive; a window that predates it skips the frame).
         const onDraft = (data: string) => send(`event: drafts\ndata: ${data}\n\n`);
         if (windowId || url.searchParams.get("drafts") === "1") draftListeners.add(onDraft);
-        // An Ask AI conversation changed: the window reads it again. Only the owner's own window hears of it.
+        // An Ask AI conversation changed: the window reads it again. Only the owner's own window hears of it, and a linked
+        // machine that asks (`ask=1`, mark `side-chat`): its windows show this Inbox's threads' chats (inbox-machine-ask.ts).
         const onAsk = (threadId: string) => send(`event: ask\ndata: ${JSON.stringify({ thread_id: threadId })}\n\n`);
-        if (windowId && ask.allowed(req, via)) askListeners.add(onAsk);
+        if ((windowId && ask.allowed(req, via)) || (url.searchParams.get("ask") === "1" && fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM)) askListeners.add(onAsk);
         // The sidebar's pins changed (any window's, a linked machine's, or a deletion): the list reads `pins` again.
         // Windows, and a linked machine that asks (`pins=1`: a star writes no record, inbox-peer-link.ts).
         const onPins = () => send(`event: pins\ndata: {}\n\n`);
@@ -5878,7 +5895,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * and `steps` while code review only. Anything else, or a body that does not read, goes on to the MCP server
    * unchanged.
    */
-  const refusedToolCall = (body: unknown): Response | null => {
+  const refusedToolCall = (body: unknown): object | null => {
     if (!body || typeof body !== "object" || Array.isArray(body)) return null;
     const call = body as { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: { name?: unknown } };
     if (call.method !== "tools/call" || call.id === undefined) return null;
@@ -5892,7 +5909,20 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             : call.params?.name === "routine" && !scheduledCap.on()
               ? INBOX_SCHEDULED_OFF_TEXT
               : null;
-    return text ? json({ jsonrpc: "2.0", id: call.id, result: { content: [{ type: "text", text }], isError: true } }) : null;
+    return text ? { jsonrpc: "2.0", id: call.id, result: { content: [{ type: "text", text }], isError: true } } : null;
+  };
+  /**
+   * A call on its way to the MCP server, from `/mcp` or from an agent on boat (inbox-launch-boat-tools.ts). Naming an
+   * agent_session is presence: that session is not "ended" while it talks to the Inbox, connection or not. Oh My Pi's
+   * sessions write as "Oh My Pi" (inbox-runtime-name.ts); a call carrying steps while they are off goes without them.
+   */
+  const admitMcpCall = (body: unknown): { refused: object } | { body: unknown; changed: boolean } => {
+    void noteMcpPresence(body);
+    const refused = refusedToolCall(body);
+    if (refused) return { refused };
+    const stripped = withoutOffSteps(body, agentStepsOn());
+    const named = withRuntimeAgentName(stripped ?? body, live.runtimeOfSession);
+    return { body: named ?? stripped ?? body, changed: !!(stripped || named) };
   };
 
   /** The agent sessions a `/mcp` POST's tool calls name (a batch included), as MCP presence. */
@@ -6004,13 +6034,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A Codex thread has no connection that polls: it is there until Codex says its thread is gone.
     // A Qwen Code session too, until its registry record goes (inbox-qwen-wake.ts).
     // A Claude Code session in an Orca chat that Orca put to sleep: there while Orca has the chat (inbox-orca-chat-wake.ts).
-    wakeOnlyStatus: (session) => codexWake.status(session) ?? qwenWake.status(session) ?? t3Wake.status(session) ?? antigravityWake.status(session) ?? vibeWake.status(session) ?? antigravityStartedWake.status(session) ?? museStartedWake.status(session) ?? cloudWake.status(session) ?? orcaWake.status(session),
+    wakeOnlyStatus: (session) => codexWake.status(session) ?? qwenWake.status(session) ?? t3Wake.status(session) ?? antigravityWake.status(session) ?? vibeWake.status(session) ?? antigravityStartedWake.status(session) ?? museStartedWake.status(session) ?? claudeBoatWake.status(session) ?? cloudWake.status(session) ?? orcaWake.status(session),
     // An agy CLI conversation stays listed while its hand-over stands and its agy runs, however long since its last call.
     wakeOnlyHeld: (session) => antigravityHandovers.holds(session),
-    turnWaitsOf: (session) => vibeWake.waits(session) ?? antigravityStartedWake.waits(session) ?? museStartedWake.waits(session),
+    turnWaitsOf: (session) => vibeWake.waits(session) ?? antigravityStartedWake.waits(session) ?? museStartedWake.waits(session) ?? claudeBoatWake.waits(session),
     pollsItself: (session) => cloudPollsItself(session),
     sessionOff: offHold,
-    uncertainItemsOf: (session) => [...codexWake.uncertainItems(session), ...qwenWake.uncertainItems(session), ...t3Wake.uncertainItems(session), ...antigravityWake.uncertainItems(session), ...vibeWake.uncertainItems(session), ...antigravityStartedWake.uncertainItems(session), ...museStartedWake.uncertainItems(session)],
+    uncertainItemsOf: (session) => [...codexWake.uncertainItems(session), ...qwenWake.uncertainItems(session), ...t3Wake.uncertainItems(session), ...antigravityWake.uncertainItems(session), ...vibeWake.uncertainItems(session), ...antigravityStartedWake.uncertainItems(session), ...museStartedWake.uncertainItems(session), ...claudeBoatWake.uncertainItems(session)],
     linkCommandOf: (session) => (antigravityWake.linkNeeded(session) ? INBOX_ANTIGRAVITY_LINK_COMMAND : null),
     // A session that is an agent with a face (its conversation's earlier id, its launch): its threads show that face too.
     firstSeen: agentFirstSeen,
@@ -6135,6 +6165,23 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     launched: launchedMuse,
     skip: (item) => withdrawnTidy(item),
     agent: { host: INBOX_MUSE_HOST, name: INBOX_MUSE_NAME, claimDir: "muse-deliver" },
+  });
+
+  // The same wake for a Claude Code that runs on boat (inbox-launch-claude-boat.ts): its plugin can't poll this Inbox
+  // from there, so its items go in as turns over the `claude -p` its host runs. Every other Claude Code polls, as before.
+  const launchedClaudeOnBoat = (): Set<string> =>
+    new Set(
+      [...store.launchedRoots(), ...store.scheduledRunLaunches()]
+        .filter((m) => m.launch?.agent === "claude-code" && m.launch.boat === true && !m.launch.deleted_at && m.to?.host === "claude-code")
+        .map((m) => m.to!.session),
+    );
+  const claudeBoatWake = createInboxVibeWake({
+    store: farHosts.store,
+    commandOf: wakeCommandOf,
+    deliver: (session, text, item) => (launchReady ? launch.deliver("claude-code", session, text, item) : Promise.resolve("hold" as const)),
+    launched: launchedClaudeOnBoat,
+    skip: (item) => withdrawnTidy(item),
+    agent: { host: "claude-code", name: "Claude Code", claimDir: "claude-boat-deliver" },
   });
 
   // The Qwen Code wake: the person's items for a running Qwen session go in over Qwen's cross-session
@@ -6355,7 +6402,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     onePass: (read) => launch.onePass(read),
     hostOf: live.hostOf,
     // A Codex reply whose `codex queue` ran out of time may not have gone: its row says it is saved, not queued.
-    uncertain: (session, itemId) => codexWake.uncertain(session, itemId) || qwenWake.uncertain(session, itemId) || t3Wake.uncertain(session, itemId) || antigravityWake.uncertain(session, itemId) || vibeWake.uncertain(session, itemId) || antigravityStartedWake.uncertain(session, itemId) || museStartedWake.uncertain(session, itemId),
+    uncertain: (session, itemId) => codexWake.uncertain(session, itemId) || qwenWake.uncertain(session, itemId) || t3Wake.uncertain(session, itemId) || antigravityWake.uncertain(session, itemId) || vibeWake.uncertain(session, itemId) || antigravityStartedWake.uncertain(session, itemId) || museStartedWake.uncertain(session, itemId) || claudeBoatWake.uncertain(session, itemId),
     // Claimed by its session's connection and never to be delivered there (a wake killed mid-delivery).
     stuck: live.stuck,
     autoSendAfterMs: live.autoSendAfterMs,
@@ -6385,6 +6432,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // What the list shows from Rex (inbox-rex.ts, made below): a place line or the app moving says `agents` too.
   let rexVersion: () => number = () => 0;
   let rexWatch: () => void = () => {};
+  // Ask AI's (made below): a linked computer's window hears when one of the far chats it reads can be asked or not.
+  let askRecheck: () => void = () => {};
   // Moves to boat and back (inbox-cloud-move.ts): each change of one is news to the Agents list.
   let cloudMovesVersion = 0;
   const deliveryWatch = setInterval(() => syncSection("timer:delivery", () => {
@@ -6409,6 +6458,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     lastDeliverySignature = signature;
     lastPresenceSignature = presence;
     lastLabelVersion = live.labelVersion();
+    if (moved || agents) askRecheck();
     for (const listener of deliveryListeners) listener(labels, moved, sessions, agents);
   }), INBOX_DELIVERY_WATCH_MS);
   (deliveryWatch as { unref?: () => void }).unref?.();
@@ -6554,7 +6604,35 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   // Ship's watch, made below: a launch that moved binds a new session's ship, or says Stuck when it failed.
   let shipLaunchMoved: (() => void) | null = null;
+  // Agents on boat (inbox-launch-boat-linked.ts): made when a launch first needs it, again when the linked key changes.
+  const cloudReady = Promise.withResolvers<void>();
+  const sayOnBoat = boatSay(store, (line) => process.stderr.write(`${line}\n`));
+  // Puts what came from a machine into the person's folder: one for all, with nothing of boat.
+  const boatLanding = createBoatLanding({ folders: join(store.dir, "boat-folders"), say: sayOnBoat, log: (line) => process.stderr.write(`${line}\n`) });
+  const launchBoat = linkedLaunchBoat({
+    dataDir,
+    // A turn an earlier Inbox left running is taken up as the launches are made, before the accounts are.
+    keyOf: () => cloudReady.promise.then(() => cloudAccounts.keyOf("boat")),
+    fetch: (url, init) => cloudAccounts.fetch(url, init),
+    ...(options.boatOrigin ? { origin: options.boatOrigin } : {}),
+    ...(options.boatHome ? { home: options.boatHome } : {}),
+    work: (calls) => launchBoatWork(calls, { folders: join(store.dir, "boat-folders"), log: (line) => process.stderr.write(`${line}\n`), say: sayOnBoat, landing: boatLanding }),
+    landing: boatLanding,
+    say: sayOnBoat,
+    on: cloudAgentsOn,
+    files: (calls, home) => boatFiles({ key: calls.key, fetch: calls.fetch, dir: store.dir, home }),
+    tools: (calls, home, files) => createLaunchBoatTools({ calls, mcp: mcpContext, home, files, admit: admitMcpCall, log: (line) => process.stderr.write(`${line}\n`) }),
+    log: (line) => process.stderr.write(`${line}\n`),
+  });
+  // Agents in Conductor's cloud (inbox-launch-conductor.ts), with the key Settings → Cloud agents links (made below).
+  let conductorAccount: { key: () => Promise<string | null>; linked: () => boolean; fetch: (url: string, init: RequestInit) => Promise<Response> } | null = null;
+  const conductorApi = createConductorApi({
+    key: async () => (conductorAccount ? await conductorAccount.key() : null),
+    fetch: (url, init) => (conductorAccount ? conductorAccount.fetch(url, init) : Promise.reject(new Error("not ready"))),
+    ...(options.conductorOrigin ? { origin: options.conductorOrigin } : {}),
+  });
   const launch = createInboxLaunch({
+    conductor: { api: conductorApi, linked: () => conductorAccount?.linked() === true, changes: (folder) => changesNotOnOrigin(folder, join(store.dir, "boat-folders")), ...(options.conductorCheckMs ? { quickMs: options.conductorCheckMs, slowMs: options.conductorCheckMs * 5, aloneMs: options.conductorCheckMs * 3 } : {}) },
     runSteps,
     rex,
     rexStatus: (session) => rexStatusOf(session),
@@ -6586,7 +6664,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     readBody: (req) => readBody(req),
     json,
     lookAgain: () => {
-      for (const wake of [codexWake, vibeWake, qwenWake, antigravityWake, antigravityStartedWake, museStartedWake, t3Wake]) void wake.sweep();
+      for (const wake of [codexWake, vibeWake, qwenWake, antigravityWake, antigravityStartedWake, museStartedWake, claudeBoatWake, t3Wake]) void wake.sweep();
     },
     onChange: () => {
       // A run line moved: a delivery move to every window, no label change; the Agents section shows the launch's state.
@@ -6601,12 +6679,17 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     onStart: (threadId) => {
       coordinatorWatch?.agentStarted(threadId);
       setTimeout(() => {
-        for (const wake of [vibeWake, antigravityStartedWake, museStartedWake]) void wake.sweep();
+        for (const wake of [vibeWake, antigravityStartedWake, museStartedWake, claudeBoatWake]) void wake.sweep();
       }, 0);
     },
     log: (line) => process.stderr.write(`${line}\n`),
     // The permission hook runs this Plannotator.
     selfCommand,
+    // Agents on boat: the one LaunchBoat, on the account Settings → Cloud agents links (made when first needed).
+    boat: launchBoat.boat,
+    boatLinked: () => cloudAccounts.isLinked("boat"),
+    boatOn: cloudAgentsOn,
+    boatSeating: launchBoat.seating,
     hosts: options.launchHosts,
     // An Orca start that settles on a chat whose Claude Code session already polled (and may sleep now) links it at once.
     orcaSessionsOf: (chat) => orcaWake.sessionsOf(chat),
@@ -6620,6 +6703,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   void vibeWake.sweep();
   void antigravityStartedWake.sweep();
   void museStartedWake.sweep();
+  void claudeBoatWake.sweep();
   // gh and glab are also looked up in the login shell's PATH folders, once launch has read them (never a new read).
   setLoginPathFolders(() => launch.loginPath());
   // Claude Code's floor: a Claude Code session that polled since the start counts it new enough, and the `claude` asked
@@ -6678,7 +6762,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           which: (cmd) => Bun.which(cmd, { PATH: childPath() }) ?? null,
         }));
   // Settings → Cloud agents: the person's boat and Conductor keys, in the same vault (inbox-cloud-accounts.ts).
+  // A machine an earlier run of this Inbox still owed boat (a create with no answer, a delete not taken), and one whose
+  // thread went while no account was linked: deleted now.
+  const settleBoat = () => void launchBoat.settleLeft().then(() => launch.boatIsLinked());
   const cloudAccounts = createCloudAccounts({
+    onLinked: (provider) => (provider === "boat" ? settleBoat() : void launch.threadsGone()),
     on: cloudAgentsOn,
     dataDir,
     vault: composioVault,
@@ -6692,6 +6780,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             throw new Error("boat and Conductor are not reached from the test sandbox without cloudAccountsFetch.");
           }
         : undefined),
+  });
+  settleBoat();
+  cloudReady.resolve();
+  conductorAccount = { key: () => cloudAccounts.keyOf("conductor"), linked: () => cloudAccounts.isLinked("conductor"), fetch: cloudAccounts.fetch };
+  // The person's items for a Conductor agent this Inbox started go into its Conductor session (inbox-conductor-wake.ts).
+  const conductorWake = createInboxConductorWake({
+    store,
+    deliver: (session, text, item) => (launchReady ? launch.deliver(INBOX_CONDUCTOR_HOST, session, text, item) : Promise.resolve("hold" as const)),
+    launched: () => new Set([...store.launchedRoots(), ...store.scheduledRunLaunches()].filter((m) => m.launch?.agent === INBOX_CONDUCTOR_HOST && !m.launch.deleted_at && m.to?.host === INBOX_CONDUCTOR_HOST).map((m) => m.to!.session)),
   });
   // Move an agent to the person's boat account and back (inbox-cloud-move.ts), with the key Settings → Cloud agents keeps.
   const cloudMoves = createCloudMoves({
@@ -7228,6 +7325,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       trusts: (agent, folder) => launch.trustsFolder(agent, folder),
       offered: (agent) => launch.offers(agent),
       startsIn: (place, agent) => launch.startsIn(place, agent),
+      boatLinked: () => launch.boatLinked(),
       home: homedir(),
       start: (body, note) => compose.startForCoordinator(body, note),
       // agents, send: New message's To list, and a retried send's own thread.
@@ -7611,8 +7709,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     askerOf: (session, host) => live.askerOf(session, host),
     ended: (session) => store.hasWakingMessage(session) && !live.askerLive(session),
     connected: (session) => live.connectionOf(session) !== null,
+    // A linked machine's window, through the door (mark `side-chat`): the person's own window there.
+    linkedWindow: (req) => ((door) => door?.platform === MACHINE_PLATFORM && door.window)(fromDeviceDoor.get(req)),
     ...(options.askTimes ? { times: options.askTimes } : {}),
   });
+  askRecheck = () => ask.recheck();
   // Pins: threads pinned to the window's sidebar (packages/server/inbox-pins.ts). A deletion's prune tells the windows too.
   const pins = createInboxPins({ store, serverSession, readBody: (req) => readBody(req), json });
   // The person's Add to Priority and Remove from Priority (packages/server/inbox-priority.ts).
@@ -8198,23 +8299,17 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }
       if (req.method === "POST") {
         const body = (await req.clone().json().catch(() => undefined)) as unknown;
-        // A tool call naming an agent_session is presence: that session is
-        // not "ended" while it talks to the Inbox, connection or not.
-        void noteMcpPresence(body);
-        const refused = refusedToolCall(body);
-        if (refused) return refused;
-        // Oh My Pi's sessions write as "Oh My Pi" (inbox-runtime-name.ts); a call carrying steps while they are off goes without them.
-        const stripped = withoutOffSteps(body, agentStepsOn());
-        const named = withRuntimeAgentName(stripped ?? body, live.runtimeOfSession);
+        const admitted = admitMcpCall(body);
+        if ("refused" in admitted) return json(admitted.refused);
         // The client: an initialize's own, else the one `plannotator inbox mcp` names on its later calls (the room its
         // instructions had, for the rules-changed paragraph: inbox-rules-told.ts).
         const initialize = inboxMcpInitializeClient(body);
         const client = initialize !== undefined ? initialize : inboxMcpClientOfHeader(req.headers.get(INBOX_MCP_CLIENT_HEADER));
         const handler = client !== undefined ? mcpForInitialize(client) : mcp;
-        if (stripped || named) {
+        if (admitted.changed) {
           const headers = new Headers(req.headers);
           headers.delete("content-length");
-          return handler.fetch(new Request(req.url, { method: "POST", headers, body: JSON.stringify(named ?? stripped) }));
+          return handler.fetch(new Request(req.url, { method: "POST", headers, body: JSON.stringify(admitted.body) }));
         }
         return handler.fetch(req);
       }
@@ -11213,7 +11308,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     streamIdleMs: options.streamIdleMs,
     scheduleImageCapture: imageCapture.schedule,
     // A deleted thread or project ends its own start, as archiving does.
-    onThreadsGone: () => ownStarts.threadsGone(),
+    onThreadsGone: () => {
+      ownStarts.threadsGone();
+      void launch.threadsGone();
+    },
   });
   const started = startOnLoopback(loopbackFetch, previous?.port ?? null);
   server = started.server;
@@ -11531,6 +11629,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     scheduled.stop();
     superThreads?.stop();
     launch.stop();
+    launchBoat.close();
     rex.close();
     unsubscribeLaunchTip();
     unsubscribeOwnStarts();
@@ -11549,6 +11648,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     vibeWake.stop();
     antigravityStartedWake.stop();
     museStartedWake.stop();
+    claudeBoatWake.stop();
+    conductorWake.stop();
     orcaWake.stop();
     cloudWake.stop();
     voice.stop();
