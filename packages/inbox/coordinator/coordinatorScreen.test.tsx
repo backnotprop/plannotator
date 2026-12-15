@@ -105,13 +105,13 @@ test.skipIf(!hasDom)('Asks follows worker groups and keeps completed links and s
   const panel = document.querySelector('[aria-label="Asks"]')!;
   expect(panel.previousElementSibling?.hasAttribute('data-co-group-of')).toBe(true);
   const rows = () => [...panel.querySelectorAll<HTMLButtonElement>('button[data-co-ask]')];
-  // Newest message first, even when its request is already complete; one message's requests keep log order.
-  expect(rows().map((r) => r.dataset.coAsk)).toEqual(['verify', 'test', 'hold']);
+  // Unfinished on top, done under it, though its message is newer; one message's requests keep log order.
+  expect(rows().map((r) => r.dataset.coAsk)).toEqual(['test', 'hold', 'verify']);
   // Each reads as a worker row (the person, 2026-12-14): its name on one line, the full name on hover, and no state word
   // on screen (the icon says it; a screen reader still hears it).
-  expect(rows().map((r) => r.querySelector('.ib-co-askrow-name')!.textContent)).toEqual(['Verify', 'Test', 'Hold']);
-  expect(rows().map((r) => [...r.children].filter((c) => !c.classList.contains('ib-sr')).map((c) => c.textContent).join(''))).toEqual(['Verify', 'Test', 'Hold']);
-  expect(rows().map((r) => r.querySelector('.ib-sr')!.textContent)).toEqual([', Complete', ', In progress', ', Open']);
+  expect(rows().map((r) => r.querySelector('.ib-co-askrow-name')!.textContent)).toEqual(['Test', 'Hold', 'Verify']);
+  expect(rows().map((r) => [...r.children].filter((c) => !c.classList.contains('ib-sr')).map((c) => c.textContent).join(''))).toEqual(['Test', 'Hold', 'Verify']);
+  expect(rows().map((r) => r.querySelector('.ib-sr')!.textContent)).toEqual([', In progress', ', Open', ', Complete']);
   expect(panel.querySelector('.ib-co-ask-status, [data-co-ask] .ib-ic')).toBeNull();
   // Its heading is Working's: a fold button with no chevron before it, open at first, folding on a press.
   const fold = panel.querySelector<HTMLButtonElement>('.ib-co-gh > .ib-co-fold')!;
@@ -123,10 +123,12 @@ test.skipIf(!hasDom)('Asks follows worker groups and keeps completed links and s
   await act(async () => fold.click());
   expect(rows()).toHaveLength(3);
   for (const row of rows()) await act(async () => row.click());
-  expect(jumped).toEqual(['msg_01KC00000000000000000000A2', 'msg_01KBZ0000000000000000000A1', 'msg_01KBZ0000000000000000000A1']);
+  expect(jumped).toEqual(['msg_01KBZ0000000000000000000A1', 'msg_01KBZ0000000000000000000A1', 'msg_01KC00000000000000000000A2']);
   await rerender(show(asks.map((a) => a.key === 'test' ? { ...a, state: 'complete' } : a)));
-  // A state change moves nothing.
-  expect(rows().map((r) => r.dataset.coAsk)).toEqual(['verify', 'test', 'hold']);
+  // One that finishes moves down to its place among the done ones, newest first there too; one that starts stays put.
+  expect(rows().map((r) => r.dataset.coAsk)).toEqual(['hold', 'verify', 'test']);
+  await rerender(show(asks.map((a) => a.key === 'hold' ? { ...a, state: 'in-progress' } : a)));
+  expect(rows().map((r) => r.dataset.coAsk)).toEqual(['test', 'hold', 'verify']);
 });
 
 test.skipIf(!hasDom)('asks and threads link both ways: a worker counts the asks on it, and either side lights the other', async () => {

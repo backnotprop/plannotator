@@ -60,15 +60,19 @@ const AskRow = memo(function AskRow({ coordinator, ask, threads, links, selected
 const keyOf = (ask: InboxCoordinatorAsk) => ask.key;
 
 /**
- * Newest first, by when the person asked (the person, 2026-12-14: "top-down, new to old"), whatever the state, so a row
- * keeps its place when its state changes. These are links to chat, never task toggles. Each reads as a worker row
+ * What is unfinished on top (open and in progress alike), what is done under it, each newest first by when the person
+ * asked (the person, 2026-12-15: "the primary sort is, is it done yet or is it still open? Open at the top"), so an ask
+ * that finishes moves down to its place among the done ones. These are links to chat, never task toggles. Each reads as a worker row
  * above it: one line cut with an ellipsis, its icon and no state word; the heading as Working's, folding on a press as Done does, but open at first: these are the person's own requests.
  */
 export function CoordinatorAsks({ coordinator, asks, threads, links, onJump }: Props) {
   const [selected, select] = useState<InboxCoordinatorAsk | null>(null);
   const [open, setOpen] = useState(true);
   // A message id is `msg_<ulid>`: its order is the order the messages were written. Requests of one message keep log order.
-  const newest = useMemo(() => [...asks].sort((a, b) => (a.message_id < b.message_id ? 1 : a.message_id > b.message_id ? -1 : 0)), [asks]);
+  const listed = useMemo(() => {
+    const done = (ask: InboxCoordinatorAsk) => Number(ask.state === 'complete');
+    return [...asks].sort((a, b) => done(a) - done(b) || (a.message_id < b.message_id ? 1 : a.message_id > b.message_id ? -1 : 0));
+  }, [asks]);
   // The same function for every row and draw, so a change of one ask draws that row alone.
   const jump = useRef(onJump);
   useEffect(() => { jump.current = onJump; }, [onJump]);
@@ -91,7 +95,7 @@ export function CoordinatorAsks({ coordinator, asks, threads, links, onJump }: P
       <TooltipProvider delayDuration={TIP_DELAY_MS} skipDelayDuration={TOOLTIP_SKIP_DELAY_MS}>
         {open && (
           <ul>
-            <VisibleRows items={newest} idOf={keyOf} listed={links.asksListed}>
+            <VisibleRows items={listed} idOf={keyOf} listed={links.asksListed}>
               {(ask, place) => <AskRow coordinator={coordinator} ask={ask} threads={threads} links={links} selected={selected?.key === ask.key} onPress={press} place={place} />}
             </VisibleRows>
           </ul>
