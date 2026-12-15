@@ -50,6 +50,8 @@ export interface InboxCoordinatorRoutesOptions {
   root: (threadId: string) => (CoordinatorChatRoot & { thread_name?: string | null; project_id?: string }) | null;
   /** The session that owns a thread now (`store.threadOwner`): a chat's agent, launched by the Inbox or not. Absent: none. */
   owner?: (threadId: string) => { host: string | null; session: string } | null;
+  /** Every session known to have been its chat's agent, the one now first (`chat_sessions`). Absent: none said. */
+  sessions?: (threadId: string) => string[];
   /** Whether `starts_with` names an agent the Inbox knows (its hosts). */
   knownAgent: (host: string) => boolean;
   /** Whether a `looks_after` project id is one of this Inbox's projects. */
@@ -149,11 +151,12 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
     const notRunning = c.ended_at ? null : (options.notRunning?.(c.id) ?? null);
     // Its chat's agent now (the thread's owner), so the window draws its face whether the Inbox launched it or not.
     const agent = c.ended_at ? null : (options.owner?.(c.thread_id) ?? null);
+    const earlier = c.ended_at ? [] : (options.sessions?.(c.thread_id) ?? []);
     const switching = c.ended_at ? null : (options.switching?.of(c) ?? null);
     const seen = options.brought?.(view(c)) ?? view(c);
     // Projects deleted since are no longer ticked: the window has no row for one.
     const settings = seen.settings ? { settings: { ...seen.settings, ...(Array.isArray(seen.settings.looks_after) ? { looks_after: seen.settings.looks_after.filter(options.projectExists) } : {}), ...(seen.settings.opens ? { opens: seen.settings.opens.filter(options.projectExists) } : {}) } } : {};
-    return { ...seen, ...settings, ...(stopped.length > 0 ? { stopped_threads: stopped } : {}), ...(failed.length > 0 ? { failed_threads: failed } : {}), ...(notRunning ? { not_running: notRunning } : {}), ...(agent ? { chat_agent: { session: agent.session, host: agent.host } } : {}), ...(options.root(c.thread_id)?.project_id ? { sits_in: options.root(c.thread_id)!.project_id! } : {}), ...(switching ? { switching } : {}) };
+    return { ...seen, ...settings, ...(stopped.length > 0 ? { stopped_threads: stopped } : {}), ...(failed.length > 0 ? { failed_threads: failed } : {}), ...(notRunning ? { not_running: notRunning } : {}), ...(agent ? { chat_agent: { session: agent.session, host: agent.host } } : {}), ...(earlier.length > 0 ? { chat_sessions: earlier } : {}), ...(options.root(c.thread_id)?.project_id ? { sits_in: options.root(c.thread_id)!.project_id! } : {}), ...(switching ? { switching } : {}) };
   };
 
   const turns = new Map<string, Promise<void>>();
