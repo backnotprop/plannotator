@@ -222,7 +222,12 @@ beforeEach(() => {
       return Response.json({ ok: true, deleted: true });
     }
     // The box opens holding a saved draft; a save is taken as it is.
-    if (path.includes('/draft') && post) draftNow = JSON.parse(String(init!.body)).body;
+    if (path.includes('/draft') && post) {
+      const save = JSON.parse(String(init!.body)) as { body: string; base?: string | null };
+      // As the Inbox does: a save over a draft that is gone (sent or discarded elsewhere) is refused.
+      if (save.base && draftNow === null) return Response.json({ error: 'The draft changed.', code: 'draft_conflict' }, { status: 409 });
+      draftNow = save.body;
+    }
     if (path.includes('/draft')) return Response.json({ serverSession: 's', draft: draft(draftNow) });
     if (path.includes('/attachments')) return Response.json({ serverSession: 's', attachments: [], annotations: [] });
     if (path.includes('/sessions')) return Response.json({ serverSession: 's', home: '/home/me', project: PROJECT, sessions: [] });
