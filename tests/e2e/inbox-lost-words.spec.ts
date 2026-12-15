@@ -63,13 +63,13 @@ const project = (m: Machine) => scratchProject(join(m.root, 'code'), 'billing-sv
 async function asked(m: Machine, subject: string): Promise<string> {
   return (await m.agent.send({ project_path: project(m), subject, body: `${subject} What should change?` })).thread_id as string;
 }
-/** The thread in Studio's window, its reply box open. */
-async function visit(p: Page, id: string): Promise<void> {
+/** The thread in Studio's window, its reply box open: by Reply, or by itself when it holds a draft (`drafted`). */
+async function visit(p: Page, id: string, drafted = false): Promise<void> {
   await expect.poll(async () => JSON.stringify(await read(studio, '/api/inbox/threads?machines=1')).includes(id), { timeout: 15_000 }).toBe(true);
   await p.goto(`${studio.url}#thread=${id}`);
   await expect(pane(p).locator('.ib-pfoot')).toBeVisible();
   await expect(pane(p)).toContainText('What should change?');
-  if (!(await box(p).isVisible())) await pane(p).locator('.ib-pfoot').getByRole('button', { name: 'Reply' }).click();
+  if (!drafted) await pane(p).locator('.ib-pfoot [data-reply-button]').click();
   await expect(box(p)).toBeVisible();
 }
 
@@ -104,7 +104,7 @@ for (const where of ['this computer', 'the linked computer'] as const) {
       await visit(page, id);
       await box(page).fill('Words of the first window.');
       await expect.poll(() => onDisk(owner(), id), { timeout: 15_000 }).toBe('Words of the first window.');
-      await visit(other, id);
+      await visit(other, id, true);
       await page.route('**/messages/*/reply', async (route) => {
         await gate;
         await route.fulfill({ status: 400, json: { error: 'Not accepted.', code: 'validation_error' } });
@@ -166,7 +166,7 @@ for (const where of ['this computer', 'the linked computer'] as const) {
     await page.waitForEvent('crash');
     const next = await context.newPage();
     try {
-      await visit(next, id);
+      await visit(next, id, true);
       await expect.poll(async () => (await box(next).inputValue()) === long, { timeout: 30_000 }).toBe(true);
       await expect(next.locator('[data-draft-too-long]')).toBeVisible();
     } finally {
