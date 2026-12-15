@@ -240,8 +240,10 @@ export function createInboxWindows(options: { graceMs?: number; now?: () => numb
       changed();
     },
     said(id, at) {
-      const record = windows.get(id);
-      if (record) record.said = Math.max(record.said, at);
+      const record = recordOf(id, "local");
+      record.said = Math.max(record.said, at);
+      // Said before its stream opened: kept for the grace, as a report is.
+      if (record.streams === 0 && !record.drop) scheduleDrop(id, record);
     },
     isOpen(id) {
       const record = windows.get(id);
