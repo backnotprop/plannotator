@@ -313,7 +313,7 @@ import { createInboxSessionsOff, inboxOffHold } from "./inbox-sessions-off";
 import { createInboxLiveSessions, takesOver, thereInThread } from "./inbox-sessions";
 import { inboxUndeliverableNotes } from "./inbox-undeliverable";
 import { parseInboxContinues } from "./inbox-continuations";
-import { INBOX_CONTINUES_POLL_FIELD, INBOX_RULES_CHANGED_POLL_FIELD, INBOX_TOGETHER_EVENT_FIELD, INBOX_TOGETHER_MAX, INBOX_UNDELIVERABLE_POLL_FIELD } from "@plannotator/shared/inbox/connection";
+import { INBOX_CONTINUES_POLL_FIELD, INBOX_MCP_CLIENT_HEADER, INBOX_RULES_CHANGED_POLL_FIELD, INBOX_TOGETHER_EVENT_FIELD, INBOX_TOGETHER_MAX, INBOX_UNDELIVERABLE_POLL_FIELD, inboxMcpClientOfHeader } from "@plannotator/shared/inbox/connection";
 import { inboxWritingStyleOf } from "@plannotator/shared/inbox/writing-style";
 import { withRuntimeAgentName } from "./inbox-runtime-name";
 import { inboxAgentsEndedSince, inboxAgentsGroup, inboxFolderProject, inboxMergedAgents, inboxStartOfDay, type InboxAgentWait } from "./inbox-agents-list";
@@ -533,8 +533,8 @@ import { agentSearchDoorAnswer, agentThreadsDoorAnswer } from "./inbox-far-find"
 import { farRemoteOf } from "./inbox-machine-agent-find";
 import { archivedAskOf, farRowTags, mergeArchived } from "./inbox-archived-merged";
 import { createShowArchived, type InboxShowArchived } from "./inbox-show-archived";
-import { createRulesShared, type SharedRules } from "./inbox-rules-shared";
-import { createRulesTold } from "./inbox-rules-told";
+import { createRulesShared, type RulesStampFile, type SharedRules } from "./inbox-rules-shared";
+import { createRulesTold, jsonFile } from "./inbox-rules-told";
 import type { InboxPromptsChange } from "@plannotator/core/inbox-types";
 import { capabilitySetKeysIn, createCapabilitySet } from "./inbox-capability-set";
 import { createReviewOnly, reviewOnlyShares } from "./inbox-review-only";
@@ -4894,8 +4894,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // OpenCode 1 cannot bring a reply back as a turn: its default is the no-wake line.
   const promptWakes = () => ({ "claude-code": true, pi: true, opencode: inboxPluginStatus("opencode", agentEnvironment)?.generation !== "1" });
   // The person's rules, one list on every linked machine, merged three ways (inbox-rules-shared.ts).
-  const rulesShared = createRulesShared({ loadConfig, saveConfig, savePrompts: saveInboxPromptsChange, refreshNotes: () => agentNotes.refresh(), readable: () => loadConfigOrNull() !== null });
-  const saveRulesChange = (change: InboxPromptsChange) => rulesShared.save(change);
+  const rulesShared = createRulesShared({
+    loadConfig,
+    saveConfig,
+    savePrompts: saveInboxPromptsChange,
+    refreshNotes: () => agentNotes.refresh(),
+    readable: () => loadConfigOrNull() !== null,
+    stamps: jsonFile<RulesStampFile>(join(dataDir, "inbox", "rules-stamp.json"), () => ({})),
+  });
+  const saveRulesChange = (change: InboxPromptsChange, saver?: { session: string; host: string | null }) => rulesShared.save(change, saver ?? null);
   // Running sessions hear a change of the rules once, on their next wake or Inbox tool result, across restarts (inbox-rules-told.ts).
   const rulesTold = createRulesTold(loadConfig, {
     file: join(dataDir, "inbox", "rules-told.json"),
@@ -8136,13 +8143,17 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // Oh My Pi's sessions write as "Oh My Pi" (inbox-runtime-name.ts); a call carrying steps while they are off goes without them.
         const stripped = withoutOffSteps(body, agentStepsOn());
         const named = withRuntimeAgentName(stripped ?? body, live.runtimeOfSession);
+        // The client: an initialize's own, else the one `plannotator inbox mcp` names on its later calls (the room its
+        // instructions had, for the rules-changed paragraph: inbox-rules-told.ts).
+        const initialize = inboxMcpInitializeClient(body);
+        const client = initialize !== undefined ? initialize : inboxMcpClientOfHeader(req.headers.get(INBOX_MCP_CLIENT_HEADER));
+        const handler = client !== undefined ? mcpForInitialize(client) : mcp;
         if (stripped || named) {
           const headers = new Headers(req.headers);
           headers.delete("content-length");
-          return mcp.fetch(new Request(req.url, { method: "POST", headers, body: JSON.stringify(named ?? stripped) }));
+          return handler.fetch(new Request(req.url, { method: "POST", headers, body: JSON.stringify(named ?? stripped) }));
         }
-        const client = inboxMcpInitializeClient(body);
-        if (client !== undefined) return mcpForInitialize(client).fetch(req);
+        return handler.fetch(req);
       }
       return mcp.fetch(req);
     }

@@ -245,6 +245,41 @@ describe("three-way merge", () => {
     expect(rulesOfConfig(a.config).runtimes.pi).toBe("Pi only.");
   });
 
+  test("config.json restored on A, then a rule saved on A before A reads B: the rules added since the copy still come back", () => {
+    const a = machine("Be brief.");
+    const b = machine();
+    settle({ a, b });
+    const copy = structuredClone(a.config);
+    a.type("Be brief.\nMerge when green.");
+    settle({ a, b });
+    for (const key of Object.keys(a.config)) delete (a.config as Record<string, unknown>)[key];
+    Object.assign(a.config, structuredClone(copy));
+    // The save stamps past every list B saw from A: the restore is still known by the stamp kept outside config.json.
+    a.type("Be brief.\nShip on Fridays.");
+    a.shared.adopt("b", b.list("a"));
+    expect(ruleUnits(a.rules()).sort()).toEqual(["Be brief.", "Merge when green.", "Ship on Fridays."]);
+    settle({ a, b });
+    expect(b.rules()).toBe(a.rules());
+  });
+
+  test("config.json restored on A: a read of B that changes nothing still tells B to read A again", () => {
+    const a = machine("Be brief.");
+    const b = machine();
+    settle({ a, b });
+    const copy = structuredClone(a.config);
+    a.type("Be brief.\nMerge when green.");
+    a.type("Be brief.");
+    settle({ a, b });
+    for (const key of Object.keys(a.config)) delete (a.config as Record<string, unknown>)[key];
+    Object.assign(a.config, structuredClone(copy));
+    const stamp = ((a.config as Record<string, unknown>).inboxRulesStamp as number | undefined) ?? 0;
+    let told = 0;
+    a.shared.subscribe(() => told++);
+    expect(a.shared.adopt("b", b.list("a"))).toBe(false);
+    expect(told).toBe(1);
+    expect((a.config as Record<string, unknown>).inboxRulesStamp as number).toBeGreaterThan(stamp);
+  });
+
   test("emptying an agent kind's own slot both machines had empties it on the other", () => {
     const a = machine("Be brief.", { pi: "Pi only." });
     const b = machine("Be brief.", { pi: "Pi only." });
@@ -253,5 +288,57 @@ describe("three-way merge", () => {
     settle({ a, b });
     expect(rulesOfConfig(b.config).runtimes.pi).toBeNull();
     expect(rulesOfConfig(a.config).runtimes.pi).toBeNull();
+  });
+});
+
+describe("who saved each rule", () => {
+  const ADA = { session: "ses-ada", host: "codex" };
+  const BOB = { session: "ses-bob", host: "claude-code" };
+  const who = (m: ReturnType<typeof machine>) => (m.list().saved_by ?? []).map(({ text, session, host }) => ({ text, session, host }));
+
+  test("goes with the rule to the linked machine, moves with a replace, and leaves with the rule everywhere", () => {
+    const a = machine("Be brief.");
+    const b = machine();
+    settle({ a, b });
+    a.shared.save({ inbox: { rules: "Be brief.\nShip on Fridays." } }, ADA);
+    // A rule the person types has none.
+    b.type("Be brief.\nShip on Fridays.\nMerge when green.");
+    settle({ a, b });
+    expect(who(b)).toEqual([{ text: "Ship on Fridays.", ...ADA }]);
+    b.shared.save({ inbox: { rules: "Be brief.\nShip on Mondays.\nMerge when green." } }, BOB);
+    settle({ a, b });
+    expect(who(a)).toEqual([{ text: "Ship on Mondays.", ...BOB }]);
+    // Removed on A while B still holds the record: no read brings it (or the rule) back.
+    a.shared.save({ inbox: { remove_rule: "Ship on Mondays." } });
+    b.shared.adopt("a", a.list("b"));
+    settle({ a, b });
+    expect(ruleUnits(b.rules())).toEqual(["Be brief.", "Merge when green."]);
+    expect(who(a)).toEqual([]);
+    expect(who(b)).toEqual([]);
+    // Typed again by the person: still none.
+    a.type("Be brief.\nMerge when green.\nShip on Mondays.");
+    settle({ a, b });
+    expect(who(b)).toEqual([]);
+  });
+
+  test("an older linked machine that sends none keeps its rules and loses none of this side's records; one rule, the older record", () => {
+    const a = machine("Be brief.");
+    const b = machine();
+    settle({ a, b });
+    b.shared.save({ inbox: { rules: "Be brief.\nShip on Fridays." } }, BOB);
+    a.shared.save({ inbox: { rules: "Be brief.\nShip on Fridays." } }, ADA);
+    settle({ a, b });
+    expect(who(a)).toEqual([{ text: "Ship on Fridays.", ...BOB }]);
+    expect(who(b)).toEqual(who(a));
+    const older = (m: ReturnType<typeof machine>): SharedRules => {
+      const list = m.list("b");
+      delete list.saved_by;
+      return list;
+    };
+    const old = machine("Be brief.\nShip on Fridays.\nTyped there.");
+    old.shared.adopt("b", b.list("old"));
+    b.shared.adopt("old", older(old));
+    expect(ruleUnits(b.rules()).sort()).toEqual(["Be brief.", "Ship on Fridays.", "Typed there."]);
+    expect(who(b)).toEqual([{ text: "Ship on Fridays.", ...BOB }]);
   });
 });

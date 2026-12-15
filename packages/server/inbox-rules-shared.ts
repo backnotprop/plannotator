@@ -18,8 +18,12 @@
  * and reads none: it keeps its own list until it updates. A list older than one already merged from that machine
  * (its `stamp`) is not merged again. A change here, which writes no record, says `event: rules` to a linked machine
  * that asks, so it reads this list again at once.
+ *
+ * Who saved a rule through an agent's `add_rule` (`saved_by`, config.json `inboxRulesSavedBy`) travels beside the
+ * rules, keyed by the rule's text: on every save and merge it keeps only the rules that are still there (the older of
+ * two for one rule), so it never brings a rule back or takes one out. An older Inbox sends none: its rules have none.
  */
-import { INBOX_PROMPT_HOSTS, type InboxPromptHost, type InboxPromptsChange } from "@plannotator/core/inbox-types";
+import { INBOX_PROMPT_HOSTS, type InboxPromptHost, type InboxPromptsChange, type InboxRuleSavedBy } from "@plannotator/core/inbox-types";
 
 export interface RuleSlots {
   shared: string | null;
@@ -40,6 +44,8 @@ export interface SharedRules {
    * since never comes back from the other. Absent: none yet, or an earlier build.
    */
   base?: RuleSlots & { stamp?: number };
+  /** Who saved which of these rules through `add_rule`. Absent from an earlier build: none. */
+  saved_by?: InboxRuleSavedBy[];
 }
 
 const record = (value: unknown): Record<string, unknown> | null => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null);
@@ -61,9 +67,11 @@ export function readSharedRules(value: unknown): SharedRules | null {
   if (!rules || (rules.shared != null && typeof rules.shared !== "string")) return null;
   const stamp = record(value)?.stamp;
   const base = record(record(value)?.base);
+  const savedBy = record(value)?.saved_by;
   return {
     rules: slotsOf(rules.shared, record(rules.runtimes), (slot) => slot),
     ...(Number.isSafeInteger(stamp) ? { stamp: stamp as number } : {}),
+    ...(savedBy !== undefined ? { saved_by: savedByOf(savedBy) } : {}),
     ...(base && (base.shared == null || typeof base.shared === "string")
       ? { base: { ...slotsOf(base.shared, record(base.runtimes), (slot) => slot), ...(Number.isSafeInteger(base.stamp) ? { stamp: base.stamp as number } : {}) } }
       : {}),
@@ -91,6 +99,27 @@ function spaced(value: string | null): { unit: string; gap: number }[] {
     }
   }
   return out;
+}
+
+/** Saved-by records as written (config.json, a linked machine's list); anything unreadable is left out. */
+export function savedByOf(value: unknown): InboxRuleSavedBy[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    const one = record(item);
+    if (!one || typeof one.text !== "string" || typeof one.session !== "string" || typeof one.at !== "string") return [];
+    return [{ text: one.text, session: one.session, host: typeof one.host === "string" ? one.host : null, at: one.at }];
+  });
+}
+
+/** The records of the rules `rules` holds (in any slot), one per rule (the older), oldest first. */
+export function savedByKept(records: readonly InboxRuleSavedBy[], rules: RuleSlots): InboxRuleSavedBy[] {
+  const held = new Set([rules.shared, ...INBOX_PROMPT_HOSTS.map((host) => rules.runtimes[host])].flatMap(ruleUnits));
+  const one = new Map<string, InboxRuleSavedBy>();
+  for (const saved of records) {
+    const was = one.get(saved.text);
+    if (held.has(saved.text) && (!was || saved.at < was.at)) one.set(saved.text, saved);
+  }
+  return [...one.values()].sort((a, b) => (a.at === b.at ? (a.text < b.text ? -1 : 1) : a.at < b.at ? -1 : 1));
 }
 
 /** The rules as one text, each with the blank lines above it in the first of `sources` that holds it. */
@@ -203,16 +232,36 @@ export function withRuleRemoved(change: InboxPromptsChange, now: RuleSlots): Inb
   return { ...change, inbox };
 }
 
+/**
+ * Kept outside config.json (`inbox/rules-stamp.json`), so a config.json restored from an older copy is still seen
+ * after a save here: `highest`, the highest stamp this Inbox ever wrote; `lost`, the stamps of lists of this Inbox
+ * a restore lost (after `from`, up to `to`).
+ */
+export interface RulesStampFile {
+  highest?: number;
+  lost?: { from: number; to: number };
+}
+
 export interface RulesSharedHost {
-  loadConfig: () => { inboxRulesBases?: unknown; inboxRulesStamp?: unknown };
-  saveConfig: (patch: { inboxRulesBases?: Record<string, Base>; inboxRulesPrevious?: { rules: RuleSlots; at: string }; inboxRulesStamp?: number }) => unknown;
+  loadConfig: () => { inboxRulesBases?: unknown; inboxRulesStamp?: unknown; inboxRulesSavedBy?: unknown };
+  saveConfig: (patch: { inboxRulesBases?: Record<string, Base>; inboxRulesPrevious?: { rules: RuleSlots; at: string }; inboxRulesStamp?: number; inboxRulesSavedBy?: InboxRuleSavedBy[] }) => unknown;
   savePrompts: (change: InboxPromptsChange) => void;
   /** Rewrites every agent note Plannotator wrote, as Settings' Save does. */
   refreshNotes: () => Promise<unknown>;
   now?: () => number;
   /** Whether config.json reads now: one that does not would read as no rules at all, and is neither sent nor merged into. */
   readable?: () => boolean;
+  /** The stamp file (RulesStampFile); none: memory only (tests). */
+  stamps?: { load: () => RulesStampFile; save: (value: RulesStampFile) => void };
 }
+
+/** Who saves a change through `add_rule`: each rule it adds is recorded as theirs. */
+export interface RuleSaver {
+  session: string;
+  host: string | null;
+}
+
+const unitsIn = (rules: RuleSlots) => new Set([rules.shared, ...INBOX_PROMPT_HOSTS.map((host) => rules.runtimes[host])].flatMap(ruleUnits));
 
 export function createRulesShared(host: RulesSharedHost) {
   const stampNow = (): number => {
@@ -220,6 +269,31 @@ export function createRulesShared(host: RulesSharedHost) {
     return Number.isSafeInteger(held) ? (held as number) : 0;
   };
   const readable = () => host.readable?.() ?? true;
+  const clock = () => (host.now ?? Date.now)();
+  let memory: RulesStampFile = {};
+  const stamps = host.stamps ?? { load: () => memory, save: (value: RulesStampFile) => void (memory = value) };
+  /**
+   * The stamps of lists this Inbox sent that config.json no longer knows (it was restored from an older copy, or
+   * deleted: its stamp is below the highest ever written), or null.
+   */
+  const restoreSeen = (): { from: number; to: number } | null => {
+    const now = stampNow();
+    const file = stamps.load();
+    const highest = Number.isSafeInteger(file.highest) ? (file.highest as number) : null;
+    const lost = file.lost && Number.isSafeInteger(file.lost.from) && Number.isSafeInteger(file.lost.to) ? file.lost : null;
+    if (highest === null) stamps.save({ highest: now });
+    else if (now < highest && !(lost && lost.from <= now && lost.to === highest)) {
+      const range = { from: Math.min(lost?.from ?? now, now), to: highest };
+      stamps.save({ highest, lost: range });
+      return range;
+    }
+    return lost;
+  };
+  const savedBy = () => savedByOf(host.loadConfig().inboxRulesSavedBy);
+  /** Writes the records when they changed. */
+  const keepSavedBy = (records: InboxRuleSavedBy[]) => {
+    if (JSON.stringify(records) !== JSON.stringify(savedBy())) host.saveConfig({ inboxRulesSavedBy: records });
+  };
   /**
    * This Inbox's list; for a linked machine (`peer`, its link id), with what the two last agreed on. Null while
    * config.json does not read: an empty list from it would take every rule out on the linked machines.
@@ -228,10 +302,19 @@ export function createRulesShared(host: RulesSharedHost) {
     if (!readable()) return null;
     const agreed = peer ? bases()[peer] : undefined;
     const base = agreed ? { ...slotsOnly(agreed), ...(agreed.stamp !== undefined ? { stamp: agreed.stamp } : {}) } : null;
-    return { rules: rulesOfConfig(host.loadConfig()), stamp: stampNow(), ...(base ? { base } : {}) };
+    const rules = rulesOfConfig(host.loadConfig());
+    return { rules, stamp: stampNow(), ...(base ? { base } : {}), saved_by: savedByKept(savedBy(), rules) };
   };
-  /** The rules changed here: the stamp moves past every earlier one (and the clock, so a config restored from before still moves on). */
-  const stamped = () => host.saveConfig({ inboxRulesStamp: Math.max(stampNow() + 1, (host.now ?? Date.now)()) });
+  /**
+   * The rules changed here: the stamp moves past every earlier one, the highest ever written included (and the clock,
+   * so a config restored from before still moves on).
+   */
+  const stamped = () => {
+    const file = stamps.load();
+    const next = Math.max(stampNow() + 1, clock(), (Number.isSafeInteger(file.highest) ? (file.highest as number) : 0) + 1);
+    host.saveConfig({ inboxRulesStamp: next });
+    stamps.save({ ...file, highest: next });
+  };
   const listeners = new Set<() => void>();
   const changed = () => {
     stamped();
@@ -253,22 +336,32 @@ export function createRulesShared(host: RulesSharedHost) {
       return () => listeners.delete(listener);
     },
     /** Any change of the prompts here (Settings, an agent's `add_rule`, an Undo): linked machines merge it in. */
-    save(change: InboxPromptsChange): void {
+    save(change: InboxPromptsChange, saver: RuleSaver | null = null): void {
+      restoreSeen();
       const before = rulesOfConfig(host.loadConfig());
       host.savePrompts(withRuleRemoved(change, before));
+      const after = rulesOfConfig(host.loadConfig());
       // Only a change of the rules moves the stamp and tells linked machines: not a reminder, guide or writing-style
       // save, nor the remove of a rule already gone.
-      if (!same(before, rulesOfConfig(host.loadConfig()))) changed();
+      if (same(before, after)) return;
+      const had = unitsIn(before);
+      const at = new Date(clock()).toISOString();
+      const added = saver ? [...unitsIn(after)].filter((unit) => !had.has(unit)).map((text) => ({ text, session: saver.session, host: saver.host, at })) : [];
+      keepSavedBy(savedByKept([...savedByKept(savedBy(), before), ...added], after));
+      changed();
     },
     /** A linked machine's rules, read in its list: merged three ways against what the two last agreed on. */
     adopt(peer: string, far: SharedRules): boolean {
+      const lostHere = restoreSeen();
       const own = state();
       if (!own) return false;
       const mine = own.rules;
       const all = bases();
-      // Their base was built from a list of this side newer than this config.json (restored from an older copy): what
-      // the restore lost is taken back, as after a deletion, not taken out on every machine.
-      const restored = far.base?.stamp !== undefined && far.base.stamp > (own.stamp ?? 0);
+      // Their base was built from a list of this side that this config.json no longer knows (restored from an older
+      // copy, or deleted; seen even after a save here, by the stamp file): what the restore lost is taken back, as
+      // after a deletion, not taken out on every machine.
+      const theirBase = far.base?.stamp;
+      const restored = theirBase !== undefined && (theirBase > (own.stamp ?? 0) || (lostHere !== null && theirBase > lostHere.from && theirBase <= lostHere.to));
       const held = restored ? undefined : all[peer];
       // Read late, older than a list of that machine already merged: nothing in it is news.
       if (far.stamp !== undefined && held?.stamp !== undefined && far.stamp < held.stamp) return false;
@@ -279,7 +372,8 @@ export function createRulesShared(host: RulesSharedHost) {
         host.savePrompts(sharedRulesChange(next.rules));
         changed();
         void host.refreshNotes().catch(() => {});
-      }
+      } else if (restored) changed(); // so the linked machine reads this list, and its base with this side, again
+      keepSavedBy(savedByKept([...(own.saved_by ?? []), ...(far.saved_by ?? [])], next.rules));
       const nextBase: Base = { ...next.base, ...(far.stamp !== undefined ? { stamp: far.stamp } : {}), own: stampNow() };
       if (!held || !same(held, nextBase)) host.saveConfig({ inboxRulesBases: { ...bases(), [peer]: nextBase } });
       return moved;
