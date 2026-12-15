@@ -23,7 +23,8 @@ one line per agent what it set up:
   only when Claude Code is found: the `claude` command, or a Claude config
   folder holding more than a `skills` folder.
 - The shared skills go to `~/.agents/skills` only when an agent that reads
-  them is found: Codex, Qwen Code, Pi, Oh My Pi, Gemini CLI, OpenCode or Vibe.
+  them is found: Codex, Qwen Code, Pi, Oh My Pi, Gemini CLI, OpenCode, Vibe,
+  DSH, Copilot CLI, Amp, Cline or Cursor.
 - OpenCode command stubs go to `~/.config/opencode/commands` only when OpenCode
   is found: the `opencode` or `opencode2` command, or OpenCode's own config,
   data or cache folder.

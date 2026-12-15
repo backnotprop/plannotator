@@ -1270,7 +1270,7 @@ if exist "!OPENCODE_CACHE_DIR!\" set "OPENCODE_AVAILABLE=1"
 call :DirHasOtherThan "!OPENCODE_CONFIG_DIR!" commands
 if "!DIR_HAS_OTHER!"=="1" set "OPENCODE_AVAILABLE=1"
 REM ~/.agents/skills is read by Codex, Qwen Code, Pi, Oh My Pi, Gemini CLI,
-REM OpenCode and Vibe. Claude Code does not read it. Written only when one of
+REM OpenCode, Vibe, DSH, Copilot CLI, Amp, Cline and Cursor. Claude Code does not read it. Written only when one of
 REM them is found, or when Plannotator's skills are already there.
 set "AGENTS_SKILLS_DIR=%USERPROFILE%\.agents\skills"
 set "PI_AVAILABLE=0"
@@ -1290,6 +1290,13 @@ if !ERRORLEVEL! equ 0 (
 if "!GEMINI_AVAILABLE!"=="1" set "AGENTS_READERS=!AGENTS_READERS!, Gemini CLI"
 if "!OPENCODE_AVAILABLE!"=="1" set "AGENTS_READERS=!AGENTS_READERS!, OpenCode"
 if "!VIBE_AVAILABLE!"=="1" set "AGENTS_READERS=!AGENTS_READERS!, Vibe"
+REM Agents the installer sets up nothing else for: found by their command alone.
+for %%R in ("dsh:DSH" "copilot:Copilot CLI" "amp:Amp" "cline:Cline" "cursor-agent:Cursor") do (
+    for /f "tokens=1,2 delims=:" %%A in (%%R) do (
+        where %%A >nul 2>&1
+        if !ERRORLEVEL! equ 0 set "AGENTS_READERS=!AGENTS_READERS!, %%B"
+    )
+)
 if defined AGENTS_READERS set "AGENTS_READERS=!AGENTS_READERS:~2!"
 set "INSTALL_CLAUDE_SKILLS=!CLAUDE_AVAILABLE!"
 call :HasPlannotatorSkills "!CLAUDE_SKILLS_DIR!"
