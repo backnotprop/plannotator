@@ -11,7 +11,7 @@ import { coordinatorFocus, linkHandlers, POINT_FRESH_MS, POINT_SHOWN_MS, useCoor
 import { heldEntries, type CoordinatorLine, type CoordinatorLines } from './useCoordinatorLines';
 import { CoordinatorPeek, OpenThread } from './CoordinatorPeek';
 
-/** The tooltip: project, the agent's app and terminal, where it runs, PR and time, the line's quiet facts. */
+/** The tooltip: project, the agent's app and what it runs in, its place, PR and time, the line's quiet facts. */
 export function lineTip(line: CoordinatorLine): string {
   return [line.row.snoozed && 'Snoozed in Inbox', line.row.project?.name, agentAppWords(line.thread.agent), agentPlaceWords({ agent: line.thread.agent, machine: line.machine }), line.place.pr, shortTime(rowTimeIso(line.row))].filter(Boolean).join(' · ');
 }

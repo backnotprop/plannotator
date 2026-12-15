@@ -4580,7 +4580,8 @@ export function inboxAgentPlaceChecked(value: unknown, options: { show: boolean 
 /**
  * What an agent's session runs in (packages/server/inbox-runs-in.ts): a terminal app or host that keeps it, the
  * Inbox's own background, or the cloud. `app`: a plain terminal's own name (`TERM_PROGRAM`). Read by a coordinator's
- * commands, and sent to a linked machine's Inbox for its own coordinators; the window draws nothing from it.
+ * commands, sent to a linked machine's Inbox, and to this computer's window while the `coordinator` switch is on: its
+ * Threads panel says it in a row's tooltip and screen reader name.
  */
 export interface InboxRunsIn {
   in: "rex" | "herdr" | "t3" | "orca" | "conductor" | "terminal" | "background" | "cloud";
@@ -4672,7 +4673,7 @@ export interface InboxAgent {
   context?: number;
   /** Where it lives (`InboxAgentPlace`): a Rex pane Rex confirmed for this read. Absent when none. Additive. */
   place?: InboxAgentPlace;
-  /** What it runs in now (`InboxRunsIn`): in a linked machine's list read only. Absent: not known, or not running. Additive. */
+  /** What it runs in now (`InboxRunsIn`): in a linked machine's list read, and this computer's window's while the `coordinator` switch is on. Absent: not known, or not running. Additive. */
   runs_in?: InboxRunsIn;
   /** Moved to the person's boat account, or on its way there or back (`InboxAgentMoved`). Absent: here. Additive. */
   moved?: InboxAgentMoved;

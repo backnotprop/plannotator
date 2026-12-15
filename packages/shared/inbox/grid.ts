@@ -146,8 +146,8 @@ export interface GridThreadIn {
   name: string;
   /** The computer whose thread it is (`ibx_…`) when another computer's; null for this one's. */
   machine: string | null;
-  /** `app`: the app it runs in when not its host's own (Oh My Pi); `terminal`: the terminal it is confirmed in ("Rex · Release / checks"). */
-  agent: { key: string; name: string; host: string | null; cloud?: GridAgentCloud; app?: string; terminal?: string } | null;
+  /** `app`: the app it runs in when not its host's own (Oh My Pi); `runsIn`: what it is known to run in ("Rex · Release / checks", "Herdr"). */
+  agent: { key: string; name: string; host: string | null; cloud?: GridAgentCloud; app?: string; runsIn?: string } | null;
   /** The agent's state now (null: not known), and whether this thread is the one it last worked in. */
   agentState: "working" | "idle" | "ended" | "waiting" | null;
   agentHere: boolean;

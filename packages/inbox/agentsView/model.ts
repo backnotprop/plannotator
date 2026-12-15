@@ -29,7 +29,7 @@
  * that ends changes only its state words until the list settles. A row or an agent that is new takes its place by
  * the rule. The open thread (`ListSort.keep`) keeps its place through a sort, and so does the agent it is under.
  */
-import { INBOX_PRIORITY_GROUP, inboxEverySection, inboxGroupWaitsOnPerson } from '@plannotator/core/inbox-types';
+import { INBOX_PRIORITY_GROUP, inboxEverySection, inboxGroupWaitsOnPerson, inboxRunsInWords } from '@plannotator/core/inbox-types';
 import type { InboxAgent, InboxAgentsGroup, InboxListGroupId, InboxListRow, InboxListSection, InboxParticipant } from '@plannotator/core/inbox-types';
 import { inboxMarkHost } from '@plannotator/core/agents';
 import { INBOX_SNOOZED_BAND } from '@plannotator/core/inbox-snooze';
@@ -80,8 +80,8 @@ export interface ViewAgent {
   cloud?: GridAgentCloud;
   /** The app it runs in when not its host's own (`inboxMarkHost`: Oh My Pi, whose sessions say host `pi`). */
   app?: string;
-  /** The terminal the list says it lives in, as its line there ("Rex · Release / checks"); never for one in the cloud. */
-  terminal?: string;
+  /** What the list says it runs in: its Rex pane's line ("Rex · Release / checks"), else `runs_in` in words ("Herdr"); never for one in the cloud. */
+  runsIn?: string;
 }
 
 export interface AgentRow {
@@ -167,7 +167,8 @@ export function agentFinder({ groups, machines, labels = {}, chains }: AgentsInp
       };
       const cloud = agentCloudOf(agent);
       if (cloud) view.cloud = cloud;
-      else if (agent.place?.line) view.terminal = agent.place.line;
+      else if (agent.place?.line) view.runsIn = agent.place.line;
+      else if (agent.runs_in && agent.runs_in.in !== 'cloud') view.runsIn = inboxRunsInWords(agent.runs_in);
       const app = inboxMarkHost(agent.host, agent.runtime);
       if (app && app !== agent.host) view.app = app;
       if (agent.launch) byLaunch.set(at(machine, agent.launch.thread_id), view);

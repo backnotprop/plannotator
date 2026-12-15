@@ -7,7 +7,7 @@
  *  - Laptop's own window says nothing of a thread that runs there; Studio's names Laptop's computer, quietly;
  *  - an agent moved to boat has boat's badge on its icon and no computer's name, in both windows;
  *  - a cloud agent reads "Cloud", never the computer it is paired to;
- *  - the app and the confirmed terminal (Rex) are in the row's tooltip and screen reader name, never drawn as words.
+ *  - the app and what it runs in (Rex, Herdr) are in the row's tooltip and screen reader name, never drawn as words.
  *
  * Move to boat is not offered yet and no cloud agent is paired here, so the window's list read is given one of each
  * (`inTheCloud`); the rest is the real list. PLACE_BEFORE=1 only takes the pictures (a build from before this). Pictures
@@ -135,7 +135,7 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => removeInboxScratch());
 
-/** The window's list read, with one agent moved to boat and one a cloud agent; `apps`: also one in a Rex pane and one in Oh My Pi. */
+/** The window's list read, with one agent moved to boat and one a cloud agent; `apps`: also one in a Rex pane and an Oh My Pi one in Herdr. */
 async function inTheCloud(context: BrowserContext, far: boolean, apps = false): Promise<void> {
   await context.route(/\/api\/inbox\/threads(\?|$)/, async (route) => {
     if (route.request().method() !== 'GET') return route.fallback();
@@ -153,7 +153,7 @@ async function inTheCloud(context: BrowserContext, far: boolean, apps = false): 
       agent(SESSION.cloud, { host: 'cloud-claude' });
       if (apps) {
         agent(SESSION.here, { place: { kind: 'rex', line: 'Rex · Release / checks' } });
-        agent(SESSION.asks, { host: 'pi', runtime: 'oh-my-pi' });
+        agent(SESSION.asks, { host: 'pi', runtime: 'oh-my-pi', runs_in: { in: 'herdr' } });
       }
     }
     return route.fulfill({ response, json: list });
@@ -240,7 +240,7 @@ for (const where of ['Laptop', 'Studio'] as const) {
 }
 
 for (const where of ['Laptop', 'Studio'] as const) {
-  test(`${where}'s window: a row's tooltip and screen reader name say the app and the terminal, and the row looks the same`, async ({ browser }: { browser: Browser }) => {
+  test(`${where}'s window: a row's tooltip and screen reader name say the app and what it runs in, and the row looks the same`, async ({ browser }: { browser: Browser }) => {
     test.skip(before, 'pictures only');
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: 'light', reducedMotion: 'reduce' });
     try {
@@ -251,7 +251,7 @@ for (const where of ['Laptop', 'Studio'] as const) {
       const named = (text: string) => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
       await expect(row(page, ids.here)).toHaveAccessibleName(named(`wiring the phone layout${on} Claude Code in Rex, Release, checks`), { timeout: 30_000 });
       await expect(row(page, ids.here)).toHaveAttribute('title', /Claude Code in Rex · Release \/ checks/);
-      await expect(row(page, ids.asks)).toHaveAccessibleName(named(`${on} Oh My Pi`.trim()));
+      await expect(row(page, ids.asks)).toHaveAccessibleName(named(`${on} Oh My Pi in Herdr`.trim()));
       await expect(row(page, ids.asks).locator('[data-mark="oh-my-pi"]')).toBeVisible();
       await expect(row(page, ids.boat)).toHaveAccessibleName(/Claude Code On boat/);
       await expect(row(page, ids.cloud)).toHaveAccessibleName(/in the Cloud Claude Code routine/);

@@ -431,16 +431,16 @@ test.skipIf(!hasDom)('each row says where its agent runs: nothing here, a linked
   expect(places).toEqual([['msg_page', null, null], ['msg_ledger', "on Romulus's Mac mini", null], ['msg_quiet', null, 'On boat'], ['msg_bare', 'in the Cloud', null]]);
 });
 
-// The app and terminal are never drawn as words (the person's picture of the row): the tooltip and the row's name have them.
-test.skipIf(!hasDom)("a row's tooltip and its screen reader name say the app and the confirmed terminal; Oh My Pi draws its own icon", async () => {
+// The app and what it runs in are never drawn as words (the person's picture of the row): the tooltip and the row's name have them.
+test.skipIf(!hasDom)("a row's tooltip and its screen reader name say the app and what it runs in; Oh My Pi draws its own icon", async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
-  const rex: CoordinatorLine = { ...LEDGER, machine: "Romulus's Mac mini", thread: { ...LEDGER.thread, agent: { ...LEDGER.thread.agent!, host: 'claude-code', terminal: 'Rex · Release / checks' } } };
-  const omp: CoordinatorLine = { ...QUIET, thread: { ...QUIET.thread, agent: { ...QUIET.thread.agent!, host: 'pi', app: 'oh-my-pi' } } };
+  const rex: CoordinatorLine = { ...LEDGER, machine: "Romulus's Mac mini", thread: { ...LEDGER.thread, agent: { ...LEDGER.thread.agent!, host: 'claude-code', runsIn: 'Rex · Release / checks' } } };
+  const omp: CoordinatorLine = { ...QUIET, thread: { ...QUIET.thread, agent: { ...QUIET.thread.agent!, host: 'pi', app: 'oh-my-pi', runsIn: 'Herdr' } } };
   await render(<CoordinatorList coordinator={coordinator()} lines={linesOf([rex, omp])} onOpen={() => {}} />);
   const agent = (id: string) => rowButton(id)!.querySelector('.ib-co-agent')!;
   expect(agent(rex.id).querySelector('.ib-sr')!.textContent).toBe('Claude Code in Rex, Release, checks');
   expect(rowButton(rex.id)!.title).toContain("Claude Code in Rex · Release / checks · Romulus's Mac mini");
-  expect(agent(omp.id).querySelector('.ib-sr')!.textContent).toBe('Oh My Pi');
+  expect(agent(omp.id).querySelector('.ib-sr')!.textContent).toBe('Oh My Pi in Herdr');
   expect(rowButton(omp.id)!.title).toContain('Oh My Pi');
   expect(agent(omp.id).querySelector('[data-mark="oh-my-pi"]')).not.toBeNull();
 });
