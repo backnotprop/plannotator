@@ -29,6 +29,7 @@ import type { InboxAgentRow, InboxAgentsModel } from '@plannotator/core/inbox-ty
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
+const { readSettingsAtLoad } = (hasDom ? await import('./settingsAtLoad') : {}) as typeof import('./settingsAtLoad');
 
 const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 
@@ -322,6 +323,8 @@ test.skipIf(!hasDom)('the ask above the list comes with the rows; the note dialo
   await firstMessage('Hello from Claude Code.');
   host = document.createElement('div');
   document.body.appendChild(host);
+  // As the page does (apps/inbox/index.tsx): the settings read goes out before the window's first list read.
+  readSettingsAtLoad();
   act(() => {
     root = createRoot(host!);
     root.render(<InboxApp />);
