@@ -309,9 +309,7 @@ const sendsOut = new Map<string, Set<Promise<void>>>();
 
 /** The uploads that went with a Send of this page: never put in a draft again (each file attached gets its own id). */
 const uploadsGone = new Set<string>();
-function uploadsWent(ids: readonly string[]): void {
-  for (const id of ids) uploadsGone.add(id);
-}
+const uploadsWent = (ids: readonly string[]) => ids.forEach((id) => uploadsGone.add(id));
 
 /** A Send of this thread starts: words and files landing in its draft wait for it. Returns what ends the wait. */
 function replySendStarts(threadId: string): () => void {
