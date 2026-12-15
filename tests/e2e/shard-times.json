@@ -238,7 +238,7 @@
   "inbox-remove-agent.spec.ts": 12,
   "inbox-replaced.spec.ts": 8,
   "inbox-reply-draft-files.spec.ts": 4,
-  "inbox-reply-drafts-machines.spec.ts": 11,
+  "inbox-reply-drafts-machines.spec.ts": 31,
   "inbox-reply-drafts.spec.ts": 13,
   "inbox-reply-feedback-size.spec.ts": 6,
   "inbox-reply-file-links.spec.ts": 6,

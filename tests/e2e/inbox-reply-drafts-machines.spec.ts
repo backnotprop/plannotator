@@ -10,10 +10,12 @@
  *  4. The Send that carries it clears it on MacBook.
  *  5. MacBook asleep: the words typed are held here (nothing waiting, no notice) and land on MacBook when it is back.
  *
- *  6. Two windows with conflicting edits retain both through a reload. A phone can hand off a partial word and
- *     continue on desktop in both directions. A browser offline retries when the connection returns.
- *  7. With PLANNOTATOR_E2E_OLDER_BINARY pointing to a release before linked reply drafts, words kept here
- *     survive a reload and land there once the peer upgrades.
+ *  6. Two windows with conflicting edits retain both through a reload.
+ *  7. A phone reloads mid-word and continues on desktop, in both directions.
+ *  8. A browser offline retries when the connection returns.
+ *  9. With PLANNOTATOR_E2E_OLDER_BINARY pointing to a release before linked reply drafts (e.g. 0.29.1),
+ *     words survive a reload and land there once the peer upgrades. Name the executable plannotator so
+ *     stopScratchInbox can verify it before switching to the new binary.
  *
  * PNGs land in .local/proof/reply-drafts-machines/ (or PLANNOTATOR_E2E_PROOF_DIR). Build the binary first (see
  * inbox.spec.ts).
