@@ -378,6 +378,35 @@
   border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); cursor: pointer;
 }
 .pn-inbox .ib-co-tabs .ib-co-wide:hover { background: var(--muted); color: var(--foreground); }
+
+.ib-co-tools-slot:empty { display: none; }
+.ib-co-tools-slot { flex: none; }
+.pn-inbox .ib-phead[data-worker-tools] {
+  position: static; flex: none; height: auto; min-height: 32px; padding: 0; gap: 2px;
+  border: 0; background: transparent;
+}
+.ib-co-location { display: inline-flex; align-items: center; color: var(--muted-foreground); }
+.ib-co-location .ib-co-agent { margin: 0; }
+
+/* The picker replaces sideways scrolling. Reserve the close target before fitting each name. */
+.ib-co-tabs .pn-space-tabs { overflow: clip; mask-image: none; }
+.ib-co-tabs .pn-space-tab:has(.pn-space-tab-open > [hidden]) { display: none; }
+.ib-co-tabs .pn-space-tabs .pn-space-tab:not(:first-child) { flex: 0 1 auto; min-width: 0; }
+.ib-co-tabs .pn-space-tab[data-active]:not(:first-child) { min-width: min(108px, 100%); }
+.ib-co-tabs .pn-space-tab-open:has(.ib-co-n) { padding: 0 6px; }
+.ib-co-tabs .pn-space-tab[data-icon]:not([data-mono]) .pn-space-tab-open { gap: 8px; }
+.ib-co-tabs .pn-space-tab-name:has(> span + span) { display: flex; }
+.ib-co-tabs .pn-space-tab-name > span:first-child:not(:last-child) { overflow: hidden; text-overflow: ellipsis; }
+.ib-co-tabs .pn-space-tab-name > span + span { flex: none; max-width: 100%; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.pn-inbox .ib-co-tabs .ib-co-pick { flex: none; justify-content: center; gap: 2px; margin: 0; height: 30px; font-variant-numeric: tabular-nums; }
+.ib-pm[data-summary] { max-height: min(65dvh, var(--available-height, 65dvh)); overflow-y: auto; overscroll-behavior: contain; }
+.ib-pm-pos:not([data-phone]) .ib-pm[data-summary] { width: min(360px, 100vw - 32px); }
+.pn-inbox .ib-pm[data-summary] .ib-pmi { height: auto; min-height: 34px; padding-block: 7px; white-space: normal; overflow-wrap: anywhere; }
+.ib-pm[data-summary] .ib-pmi > :not(.ib-co-pickl) { flex: none; }
+@container (max-width: 450px) {
+  .ib-co-tabs .pn-space-tab .ib-co-n { display: none; }
+}
+
 .ib-co-dock[data-co-wide] { flex: 1; width: auto; border-inline-start: 0; }
 
 /* Both owners render the viewer in a tab panel. Only an explicit desktop full screen leaves it. */
@@ -403,8 +432,15 @@
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .pn-inbox [data-co-chat] .ib-phead, .ib-co-tabs { height: calc(52px + env(safe-area-inset-top)); padding-top: env(safe-area-inset-top); }
   .ib-co-tabs > .ib-co-btn, .ib-co-tabs .pn-space-tab, .ib-co-tabs .pn-space-tab-open { height: 44px; }
-  /* With one worker, shorten its title before scrolling Threads out of view. More tabs still scroll. */
-  .ib-co-tabs .pn-space-tab:nth-child(2):last-child { flex-shrink: 1; min-width: 88px; }
+  .pn-inbox .ib-phead[data-worker-tools] .ib-iconbtn { min-width: 44px; min-height: 44px; margin: 0; }
+  .pn-inbox .ib-co-tabs .ib-co-pick { min-width: 44px; height: 44px; padding-inline: 3px; }
+  .pn-inbox .ib-pm[data-summary] .ib-pmi { min-height: 48px; }
+  .ib-co-tabs .pn-space-tab-open .ib-co-location { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  .ib-co-tabs .pn-space-tabs .pn-space-tab[data-active]:not(:first-child) { min-width: min(88px, 100%); }
+  .ib-co-tabs .pn-space-tab[data-icon] { padding: 0; }
+  .ib-co-tabs .pn-space-tab[data-icon] .pn-space-tab-open { padding-inline: 4px; }
+  .pn-inbox .ib-co-tabs > .ib-co-btn { padding-inline: 6px; }
+  .ib-co-tabs { padding-inline: 4px; gap: 2px; }
   .ib-co-tabs .pn-space-tab-open { min-width: 44px; }
   .ib-co-tabs .pn-space-tab-close { width: 44px; height: 44px; margin-left: 0; }
   .ib-co-tabs .pn-space-tab-close:focus-visible { outline-offset: -2px; }
