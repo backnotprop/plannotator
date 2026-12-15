@@ -179,7 +179,8 @@ test('both speakers use plain text aligned with cards, on a computer and a phone
 
   const settled = async (p: Page) => {
     await expect(p.locator('section.ib-pane[data-co-chat] [data-diagram-block] svg').first()).toBeAttached({ timeout: 30_000 });
-    await p.mouse.move(1, 1);
+    // The left edge opens the collapsed sidebar over the toggle. Park on the header instead.
+    await p.mouse.move(300, 12);
     await p.waitForTimeout(700);
   };
   const shoot = async (p: Page, name: string, size: { width: number; height: number }) => {
@@ -233,7 +234,7 @@ test('both speakers use plain text aligned with cards, on a computer and a phone
 
   // A wide chat keeps prose readable while illustrations and decisions can use the space.
   await page.setViewportSize({ width: 1900, height: 1100 });
-  await pane.locator('.ib-co-navtoggle').click();
+  await pane.locator('.ib-co-navtoggle').click({ timeout: 10_000 });
   await pane.getByRole('button', { name: 'Hide Threads' }).click();
   await expect(page.locator('.ib-co-dock')).toBeHidden();
   await settled(page);
@@ -249,7 +250,7 @@ test('both speakers use plain text aligned with cards, on a computer and a phone
   await settled(page);
   expect((await prose.boundingBox())!.width).toBe(paragraph.width);
   await shoot(page, 'wide-threads', { width: 1900, height: 1100 });
-  await pane.locator('.ib-co-navtoggle').click();
+  await pane.locator('.ib-co-navtoggle').click({ timeout: 10_000 });
 
   // A narrow window, then a phone.
   await page.setViewportSize({ width: 800, height: 900 });

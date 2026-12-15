@@ -394,11 +394,11 @@ test('the coordinator chat aligns messages in one column with progress at the fo
   expect(onPhone.footAfterEveryMessage && onPhone.aboveReply).toBe(true);
   expect(onPhone.person).toEqual(onPhone.agent);
   // On a phone only the actions wait for a tap.
-  const phoneMine = phonePane.locator('article[data-author="person"]').first();
+  const phoneMine = phonePane.locator('article[data-author="person"]').filter({ hasText: 'Wait for the signing fix, then ship.' });
   await expect(phoneMine.locator('.ib-fl-nm')).toBeVisible();
   await expect(phoneMine.locator('[data-full-when]')).toBeVisible();
   await expect(phoneMine.locator('[data-message-more]')).toBeHidden();
-  await phoneMine.locator('.ib-body').tap();
+  await phoneMine.getByText('Wait for the signing fix, then ship.', { exact: true }).tap({ timeout: 10_000 });
   await expect(phoneMine.locator('[data-message-more]')).toBeVisible();
   await phone.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await expect(phoneMine.locator('[data-message-more]')).toBeHidden();
