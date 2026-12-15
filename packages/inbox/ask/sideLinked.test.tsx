@@ -6,7 +6,8 @@
  * Failures to catch: the question asked of this Inbox (which has no such thread) instead of the thread's computer; the
  * words posted into the thread; an older computer (no mark) asked anything, or `/side` saying other than
  * "The side chat isn't available here"; a computer that is away taking the words silently, or saying other than its
- * own words; a cold link (the thread's computer not known yet) asking this Inbox's `/ask` for a far id.
+ * own words; a cold link (the thread's computer not known yet) asking this Inbox's `/ask` for a far id; Laptop's chat
+ * read over the network on every one of this Inbox's `deliveries` frames instead of on its own `ask` event.
  *
  * The real useInboxAsk, ThreadPane, composer field and machine routing (inboxUrl.ts), with fetch answering for the
  * Inbox and its forward; no Inbox server. DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
@@ -20,6 +21,7 @@ const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('../components/Thread') : {}) as typeof import('../components/Thread');
 const { useAskThread, useInboxAsk } = (hasDom ? await import('./useInboxAsk') : {}) as typeof import('./useInboxAsk');
 const { SideButtonContext } = (hasDom ? await import('./sideButton') : {}) as typeof import('./sideButton');
+const { emitAskChange } = (hasDom ? await import('./askEvents') : {}) as typeof import('./askEvents');
 const { NO_SIDE_HERE } = (hasDom ? await import('./sideCommand') : {}) as typeof import('./sideCommand');
 const { rememberMachine, resetMachineRoutes, setSelfMachine } = (hasDom ? await import('../inboxUrl') : {}) as typeof import('../inboxUrl');
 const { resetSkillCatalogCache, setSkillCatalogTransport, resetSkillCatalogTransport } = (hasDom ? await import('@plannotator/ui/utils/skillCatalog') : {}) as typeof import('@plannotator/ui/utils/skillCatalog');
@@ -199,4 +201,20 @@ test.skipIf(!hasDom)("a cold link: nothing is asked until the thread's computer 
   placeOnLaptop(['side-chat', 'run-steps']);
   await until(() => requests.some((r) => r.url === FAR_ASK), "the chat read on Laptop");
   expect(askRequests().every((r) => r.url.startsWith(FAR_ASK))).toBe(true);
+});
+
+test.skipIf(!hasDom)("Laptop's chat is read on its own change, not on each of this Inbox's deliveries frames", async () => {
+  placeOnLaptop(['side-chat']);
+  serve();
+  await show();
+  await until(() => requests.some((r) => r.url === FAR_ASK), "the chat read on Laptop");
+  const reads = () => requests.filter((r) => r.method === 'GET' && r.url === FAR_ASK).length;
+  const before = reads();
+  // A `deliveries` frame, a reconnect: anything here may have moved (null), nothing of Laptop's chat.
+  for (let i = 0; i < 3; i++) await act(async () => emitAskChange(null));
+  await settle();
+  expect(reads()).toBe(before);
+  // Laptop says its chat changed (its `ask` event, passed on here): read once more.
+  await act(async () => emitAskChange(ROOT));
+  await until(() => reads() === before + 1, 'the chat read again on its change');
 });

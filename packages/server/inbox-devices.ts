@@ -493,7 +493,7 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "GET", route: /^threads\/([^/]+)\/ask$/, window: (m) => `/api/inbox/threads/${m[1]}/ask`, machineOnly: true },
   { method: "POST", route: /^threads\/([^/]+)\/ask$/, window: (m) => `/api/inbox/threads/${m[1]}/ask`, machineOnly: true, live: true },
   { method: "POST", route: /^threads\/([^/]+)\/ask\/(seen|stop)$/, window: (m) => `/api/inbox/threads/${m[1]}/ask/${m[2]}`, machineOnly: true, live: true },
-  { method: "POST", route: /^ask\/ai\/(session|query|abort|permission)$/, window: (m) => `/api/ai/${m[1]}`, machineOnly: true, live: true },
+  { method: "POST", route: /^ask\/ai\/(session|query|abort)$/, window: (m) => `/api/ai/${m[1]}`, machineOnly: true, live: true },
   // The saved line's Resume (inbox-resume-saved.ts): starts an agent there, so a linked machine's window only, as Try again.
   { method: "POST", route: /^messages\/([^/]+)\/resume$/, window: (m) => `/api/inbox/messages/${m[1]}/resume`, machineOnly: true },
   // Show in Rex for one of this Inbox's agents, from a linked machine's window (inbox-rex-far.ts): the Rex apps

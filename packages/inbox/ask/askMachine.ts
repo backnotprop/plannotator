@@ -34,7 +34,8 @@ export function askTransport(machine: string | null): AITransport | null {
     session: (body, signal) => to('session', body, signal),
     query: (body, signal) => to('query', body, signal),
     abort: (body) => to('abort', body).catch(() => {}),
-    permission: (body) => void to('permission', body).catch(() => {}),
+    // Ask's bridge sessions ask no permission: nothing to send there.
+    permission: () => {},
   };
 }
 

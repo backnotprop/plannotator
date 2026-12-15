@@ -341,9 +341,26 @@ export class PeerLink {
   private setState(state: PeerLinkState, reason: string | null = null) {
     if (this.state === state && this.reason === reason) return;
     if (this.state !== state) this.since = Date.now();
+    const left = this.state === "online" && state !== "online";
     this.state = state;
     this.reason = reason;
     this.options.onChange();
+    if (left) this.leftOnline();
+  }
+
+  /** Requests to end when this link leaves `online` (a side chat's answer: inbox-machine-ask.ts); each is told once. */
+  private awayWatch = new Set<() => void>();
+
+  /** `listener` when this link next leaves `online` (or stops); the returned call forgets it. */
+  whenAway(listener: () => void): () => void {
+    this.awayWatch.add(listener);
+    return () => void this.awayWatch.delete(listener);
+  }
+
+  private leftOnline(): void {
+    const told = [...this.awayWatch];
+    this.awayWatch.clear();
+    for (const listener of told) listener();
   }
 
   start(): void {
@@ -354,6 +371,7 @@ export class PeerLink {
 
   stop(): void {
     this.running = false;
+    this.leftOnline();
     if (this.stepTimer) clearTimeout(this.stepTimer);
     this.stepTimer = null;
     this.stream?.abort();

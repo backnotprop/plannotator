@@ -435,7 +435,6 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST ask/ai/session": "now",
   "POST ask/ai/query": "now",
   "POST ask/ai/abort": "now",
-  "POST ask/ai/permission": "now",
   // Tag an agent on another computer (inbox-far-tags.ts), each sent by the Inbox itself, never the person and never
   // through the forward: a wake kept once per reply and session, an answer written under its idempotency key (its
   // files sent to `uploads` just before it, by the sender loop: inbox-outbox-files.ts), a delivery.

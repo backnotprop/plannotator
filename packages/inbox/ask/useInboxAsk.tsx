@@ -174,8 +174,11 @@ export function useInboxAsk({ on, codeReview, threadId, phone, openThread, reply
 
   useEffect(() => {
     reload();
+    // A linked computer's chat is read on its own `ask` event and when that computer's state moves, never on this
+    // Inbox's every-second `deliveries` (null): each would be a read over the network.
+    const far = machineOf(askFor) !== null;
     return onAskChange((changed) => {
-      if (changed === null || changed === askFor) reload();
+      if (changed === askFor || (changed === null && !far)) reload();
     });
   }, [askFor, reload, ownerState]);
 

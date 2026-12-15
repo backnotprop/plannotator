@@ -6,20 +6,21 @@
  *
  *   /api/inbox/m/<machine>/threads/:id/ask[/seen|/stop]   the thread's chat, a question, what was seen, Stop
  *   /api/inbox/m/<machine>/ask                            its chats, for the chat list
- *   /api/inbox/m/<machine>/ask/ai/<session|query|abort|permission>   Ask AI's session routes there; the answer streams
+ *   /api/inbox/m/<machine>/ask/ai/<session|query|abort>   Ask AI's session routes there; the answer streams
  *
  * Only this Inbox's own window asks (`Sec-Fetch-Site: same-origin`, the gate Ask has here), and that machine is told so
  * (`X-Plannotator-Window`): its door answers these routes for a linked machine's window alone (`machineOnly`, `live`).
  * Nothing is held: a question to a machine that is away is not asked (`machine_offline`), and nothing is recorded in its
  * door's command log. That machine's stream says `ask` when one of its chats changes (`ask=1`), and the windows here
- * read it again.
+ * read it again. A machine that goes away mid-answer (asleep) ends the request here at once: the answer goes on there
+ * and is saved with the thread, and the window reads it when that machine is back.
  */
 
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { MACHINE_WINDOW_HEADER } from "./inbox-outbox";
 
 /** The forwarded routes of a linked machine's side chat. */
-export const MACHINE_ASK_ROUTE = /^(?:ask|threads\/[^/]+\/ask(?:\/(?:seen|stop))?|ask\/ai\/(?:session|query|abort|permission))$/;
+export const MACHINE_ASK_ROUTE = /^(?:ask|threads\/[^/]+\/ask(?:\/(?:seen|stop))?|ask\/ai\/(?:session|query|abort))$/;
 
 /**
  * The answer's headers leave that machine with its first word, however long the agent takes to start: its query is not
@@ -31,6 +32,7 @@ const ANSWER_FIRST_WORD_MS = 0x7fffffff;
 export interface AskPeer {
   readonly state: string;
   poke(): void;
+  whenAway(listener: () => void): () => void;
   request(route: string, search: string, init: { method: "GET" | "POST"; headers: Record<string, string>; body?: string; signal?: AbortSignal; timeoutMs?: number }): Promise<Response>;
 }
 
@@ -61,10 +63,38 @@ export async function forwardAsk(o: {
     const { serverSession: _session, idempotency_key: _key, ...rest } = fields;
     body = JSON.stringify(rest);
   }
+  // That machine leaving `online` ends the request, its answer's stream too: never a wait until TCP gives up.
+  const away = new AbortController();
+  const forget = peer.whenAway(() => away.abort());
+  const headers: Record<string, string> = { [MACHINE_WINDOW_HEADER]: "1", ...(body !== undefined ? { "Content-Type": "application/json" } : {}) };
+  let far: Response;
   try {
-    const headers: Record<string, string> = { [MACHINE_WINDOW_HEADER]: "1", ...(body !== undefined ? { "Content-Type": "application/json" } : {}) };
-    return o.pass(await peer.request(o.route, o.url.search, { method: req.method, headers, ...(body !== undefined ? { body } : {}), signal: req.signal, ...(o.route === "ask/ai/query" ? { timeoutMs: ANSWER_FIRST_WORD_MS } : {}) }));
+    far = await peer.request(o.route, o.url.search, { method: req.method, headers, ...(body !== undefined ? { body } : {}), signal: AbortSignal.any([req.signal, away.signal]), ...(o.route === "ask/ai/query" ? { timeoutMs: ANSWER_FIRST_WORD_MS } : {}) });
   } catch {
+    forget();
     return o.offline();
   }
+  if (!far.body) {
+    forget();
+    return o.pass(far);
+  }
+  const reader = far.body.getReader();
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        if (!done) return controller.enqueue(value);
+        forget();
+        controller.close();
+      } catch (error) {
+        forget();
+        controller.error(error);
+      }
+    },
+    cancel(reason) {
+      forget();
+      return reader.cancel(reason);
+    },
+  });
+  return o.pass(new Response(stream, { status: far.status, statusText: far.statusText, headers: far.headers }));
 }

@@ -18,12 +18,15 @@
  *  - Side chat on the other's thread (mark `side-chat`): the question not reaching the session that owns it there, or
  *    reaching it twice; the answer not streaming back, or saved here instead of with the thread; this Inbox's own
  *    window not told of a change there; a bare call or a phone getting the chat; Stop not stopping it there; a machine
- *    that is away not answering at once, or a question to it saved anyway.
+ *    that is away not answering at once, or a question to it saved anyway; the door answering a machine's call that
+ *    is not its window's, or anyone at all with the window's header; a retried question asked twice; the link
+ *    dropping mid-answer leaving the window waiting, or losing the answer saved there.
  *
  * Starts Inboxes: CI runs it.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { connect, createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -222,6 +225,48 @@ function listenFor(url: string, event: string) {
   return { seen, stop: () => stop.abort() };
 }
 
+/** A TCP relay in front of an Inbox: Studio's link to Laptop goes through it, so the test can stop its bytes (a
+ * computer asleep, its Inbox still running) and let them go again. */
+function linkRelay(port: () => number) {
+  let held = false;
+  const pairs = new Set<[Socket, Socket]>();
+  const flow = ([a, b]: [Socket, Socket]) => {
+    a.pipe(b);
+    b.pipe(a);
+  };
+  const server: Server = createServer((client) => {
+    const pair: [Socket, Socket] = [client, connect(port(), "127.0.0.1")];
+    pairs.add(pair);
+    const end = () => {
+      pairs.delete(pair);
+      for (const socket of pair) socket.destroy();
+    };
+    for (const socket of pair) socket.on("error", end).on("close", end);
+    if (held) for (const socket of pair) socket.pause();
+    else flow(pair);
+  });
+  return {
+    listen: () => new Promise<string>((done) => server.listen(0, "127.0.0.1", () => done(`http://127.0.0.1:${(server.address() as { port: number }).port}`))),
+    hold() {
+      held = true;
+      for (const [a, b] of pairs) {
+        a.unpipe(b);
+        b.unpipe(a);
+        a.pause();
+        b.pause();
+      }
+    },
+    release() {
+      held = false;
+      for (const pair of pairs) flow(pair);
+    },
+    close: () => {
+      for (const pair of pairs) for (const socket of pair) socket.destroy();
+      server.close();
+    },
+  };
+}
+
 const viewedThere = (m: Machine) => [...(m.server.store.message(m.review.message)?.guide_viewed ?? [])].sort();
 const stateOf = async (here: Machine, there: Machine) => ((await getJson(here, "/api/inbox/machines")).machines as Json[]).find((x) => x.id === there.id)?.state ?? null;
 const heldFor = async (here: Machine, there: Machine) => ((await getJson(here, `/api/inbox/outbox?machine=${there.id}`)).waiting as Json[]).filter((e) => /\/guide\/viewed$/.test(e.route));
@@ -232,6 +277,7 @@ describe("a linked computer's reads of the other's threads, two real Inboxes lin
   let studio: Machine;
   let laptop: Machine;
   let phoneToken = "";
+  let relay: ReturnType<typeof linkRelay>;
 
   const scratch = (prefix: string) => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
@@ -268,8 +314,10 @@ describe("a linked computer's reads of the other's threads, two real Inboxes lin
       machines.push(m);
     }
     [studio, laptop] = machines as [Machine, Machine];
+    relay = linkRelay(() => laptop.server.port);
+    const relayed = await relay.listen();
     const offered = (await (await fetch(`${at(laptop)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
-    const linked = await fetch(`${at(studio)}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: at(laptop), back: at(studio) }) });
+    const linked = await fetch(`${at(studio)}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: relayed, back: at(studio) }) });
     expect(linked.status).toBe(201);
     const tokenOf = (m: Machine, there: Machine) => ((JSON.parse(readFileSync(join(m.data, "inbox", "machines.json"), "utf8")) as Json).links as Json[]).find((l) => l.id === there.id)!.token as string;
     for (const [here, there] of [
@@ -290,6 +338,7 @@ describe("a linked computer's reads of the other's threads, two real Inboxes lin
   }, 120_000);
 
   afterAll(() => {
+    relay?.close();
     studio?.server.stop();
     laptop?.server.stop();
     if (sandboxWas === undefined) delete process.env.PLANNOTATOR_TEST_SANDBOX;
@@ -463,6 +512,19 @@ describe("a linked computer's reads of the other's threads, two real Inboxes lin
         if (there === laptop) expect((await fetch(`${at(laptop)}/api/inbox/device/threads/${thread}/ask`, { headers: { Authorization: `Bearer ${phoneToken}` } })).status).toBe(404);
         // This Inbox keeps no chat of it, and never answers it as its own.
         expect((await windowGet(here, `/api/inbox/threads/${thread}/ask`)).status).toBe(404);
+        // The door answers a linked machine's window alone: that machine's own call (no window header) is refused on
+        // every side chat route, a phone finds none of them, and the header without the door's token is nothing.
+        const door = (route: string, token: string, extra: Record<string, string> = {}) =>
+          fetch(`${at(there)}/api/inbox/device/${route}`, route === "ask" || route === `threads/${thread}/ask` && !extra.post
+            ? { headers: { Authorization: `Bearer ${token}` } }
+            : { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ turn_id: "turn-side-bare-0001", question: "Bare?", seen_at: new Date().toISOString(), providerId: "x", sessionId: "x", prompt: "Bare?" }) });
+        const posts = [`threads/${thread}/ask`, `threads/${thread}/ask/seen`, `threads/${thread}/ask/stop`, "ask/ai/session", "ask/ai/query", "ask/ai/abort"];
+        for (const route of ["ask", `threads/${thread}/ask`]) expect([route, (await door(route, here.tokenThere)).status]).toEqual([route, 403]);
+        for (const route of posts) expect([route, (await door(route, here.tokenThere, { post: "1" })).status]).toEqual([route, 403]);
+        if (there === laptop) for (const route of posts) expect([route, (await door(route, phoneToken, { post: "1" })).status]).toEqual([route, 404]);
+        const headerOnly = await fetch(`${at(there)}/api/inbox/threads/${thread}/ask`, { method: "POST", headers: { "Content-Type": "application/json", "X-Plannotator-Window": "1" }, body: JSON.stringify({ turn_id: "turn-side-bare-0002", question: "Bare?" }) });
+        expect(headerOnly.status).toBe(403);
+        expect(agent.asks.length).toBe(0);
 
         const turn = `turn-side-${here.name.toLowerCase()}-0001`;
         const posted = (await (await windowPost(here, `${far}/threads/${thread}/ask`, { turn_id: turn, question: "Why five tries?" })).json()) as Json;
@@ -474,6 +536,11 @@ describe("a linked computer's reads of the other's threads, two real Inboxes lin
         await agent.answer(agent.asks[0]!.askId, ["Three ", "timed out."]);
         await answer.finished;
         expect(answer.deltas).toEqual(["Three ", "timed out."]);
+        expect(agent.asks.length).toBe(1);
+        // The same turn sent again through the forward (a retry) finds its turn: one turn, asked once.
+        const retried = await windowPost(here, `${far}/threads/${thread}/ask`, { turn_id: turn, question: "Why five tries?" });
+        expect(retried.status).toBeLessThan(300);
+        expect((((await retried.json()) as Json).conversation?.turns as Json[] | undefined)?.filter((t) => t.id === turn)).toHaveLength(1);
         expect(agent.asks.length).toBe(1);
         // Kept with the thread on its machine: its own window and this one read the same chat.
         await waitFor("the answer saved there", async () => ((await (await windowGet(there, `/api/inbox/threads/${thread}/ask`)).json()) as Json).conversation?.turns?.[0]?.answer === "Three timed out.");
@@ -493,6 +560,29 @@ describe("a linked computer's reads of the other's threads, two real Inboxes lin
         await stopping.finished;
         const stopped = ((await (await windowGet(there, `/api/inbox/threads/${thread}/ask`)).json()) as Json).conversation.turns as Json[];
         expect(stopped.find((t) => t.id === second)?.stopped).toBe(true);
+
+        // The link drops mid-answer (Laptop asleep to Studio, its Inbox still running): the wait here ends with the
+        // link, the answer goes on there and is saved with the thread, and Studio reads it once Laptop is back.
+        if (here === studio) {
+          const third = "turn-side-studio-0003";
+          await waitFor("the session there is free for the third question", async () => ((await (await windowGet(there, `/api/inbox/threads/${thread}/ask`)).json()) as Json).running == null);
+          const asked = (await (await windowPost(here, `${far}/threads/${thread}/ask`, { turn_id: third, question: "And seven?" })).json()) as Json;
+          expect(asked.provider_id).toBeString();
+          const waiting = await farQuery(here, far, asked.provider_id as string, "And seven?");
+          await waitFor("the third question reached the session", () => agent.asks.length === 3);
+          let ended = false;
+          void waiting.finished.then(() => (ended = true), () => (ended = true));
+          relay.hold();
+          await waitFor(`${there.name} away on ${here.name}`, async () => (await stateOf(here, there)) !== "online", 40_000);
+          await waitFor("the answer's wait here ended with the link", () => ended, 5_000);
+          await agent.answer(agent.asks[2]!.askId, ["Seven ", "is plenty."]);
+          await waitFor("the answer saved there", async () => (((await (await windowGet(there, `/api/inbox/threads/${thread}/ask`)).json()) as Json).conversation.turns as Json[]).find((t) => t.id === third)?.answer === "Seven is plenty.");
+          relay.release();
+          await waitFor(`${there.name} back on ${here.name}`, async () => (await stateOf(here, there)) === "online", 60_000);
+          const read = ((await (await windowGet(here, `${far}/threads/${thread}/ask`)).json()) as Json).conversation.turns as Json[];
+          expect(read.filter((t) => t.id === third).map((t) => t.answer)).toEqual(["Seven is plenty."]);
+          expect(agent.asks.length).toBe(3);
+        }
       } finally {
         agent.stop();
         frames.stop();
