@@ -40,7 +40,7 @@ const TOO_OLD: LaunchAvailability = { ok: false, missing: false, reason: "Fake A
  * The engine with the fake host, whose check answers `answer.now` after `answer.gate` (when set) and counts itself; a
  * check in named folders answers `answer.inFolder` when set (a project's own settings turning a plugin on).
  */
-function setup(options: { adopts?: boolean; listing?: () => Promise<string | null>; timeoutMs?: number } = {}) {
+function setup(options: { adopts?: boolean; listing?: () => Promise<string | null>; timeoutMs?: number; startIn?: "boat" | "t3" } = {}) {
   const root = mkdtempSync(join(tmpdir(), "plannotator-offer-read-"));
   restore.push(() => rmSync(root, { recursive: true, force: true }));
   const dataDir = join(root, "data");
@@ -49,7 +49,7 @@ function setup(options: { adopts?: boolean; listing?: () => Promise<string | nul
   for (const dir of [dataDir, home, folder]) mkdirSync(dir, { recursive: true });
   setEnv("PLANNOTATOR_DATA_DIR", dataDir);
   setEnv("PLANNOTATOR_TEST_SANDBOX", "1");
-  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true } }));
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true, startIn: options.startIn } }));
   const clock = { now: Date.parse("2026-12-08T15:00:00.000Z") };
   const store = InboxStore.open(dataDir, { now: () => new Date(clock.now) });
   const project = store.ensureProject({ name: "harbor", root: folder });
@@ -99,6 +99,38 @@ function gate() {
 
 /** Let background work land (a check that answers at once). */
 const settle = () => Bun.sleep(5);
+
+describe("welcome card workers", () => {
+  test("a cold or shared check never holds up the projects, and its answer includes why an installed agent cannot start", async () => {
+    const t = setup();
+    const slow = gate();
+    t.answer.gate = slow.shut;
+    t.answer.now = TOO_OLD;
+    const connected = new Map([["cursor", "Cursor"]]);
+    const first = t.launch.coordinatorWorkers(connected);
+    expect(first.workersPending).toBe(true);
+    expect(first.workers).toContainEqual({ agent: "cursor", name: "Cursor", notStartable: true });
+    expect(first.workers?.some((w) => w.agent === FAKE)).toBe(false);
+    slow.open();
+    await t.offered();
+    const next = t.launch.coordinatorWorkers(connected);
+    expect(next.workers?.find((w) => w.agent === FAKE)?.code).toBe("too_old");
+    expect(t.answer.checks).toBe(1);
+  });
+
+  test("turning boat off at welcome overrides a boat default but keeps the local runtime", () => {
+    expect(setup({ startIn: "boat" }).launch.localStartIn("codex")).toBe("inbox");
+    expect(setup({ startIn: "t3" }).launch.localStartIn("codex")).toBe("t3");
+  });
+
+  test("a missing binary is relevant only for a connected agent", async () => {
+    const t = setup();
+    t.answer.now = { ok: false, missing: true, reason: "not installed" };
+    await t.offered();
+    expect(t.launch.coordinatorWorkers(new Map()).workers?.some((w) => w.agent === FAKE)).toBe(false);
+    expect(t.launch.coordinatorWorkers(new Map([[FAKE, "Fake"]])).workers?.find((w) => w.agent === FAKE)?.code).toBe("missing");
+  });
+});
 
 describe("New message's first read", () => {
   test("waits for a slow first check and offers the agent; reads at the same time share it", async () => {

@@ -1,0 +1,48 @@
+import { useMemo } from 'react';
+import { RunStopSlot } from '../components/RunStop';
+import { useThreadSubagents } from '../data/subagents';
+import { handoffs, Subagents } from './Subagents';
+import { isWorking } from './sharedActivity';
+import { WorkLine, type WorkLineProps } from './WorkLine';
+
+interface ThreadWork {
+  threadId: string;
+  machine: string | null;
+  feed: readonly { created_at: string }[];
+  hidden: boolean;
+  inFoot: boolean;
+  onJump: (messageId: string) => void;
+  onPanel?: () => void;
+}
+
+/** The conversation follows membership and state. WorkLine follows the actions
+ * separately so that the next action never redraws the whole conversation. */
+export function useThreadWork({ threadId, machine, feed, hidden, inFoot, onJump, onPanel }: ThreadWork) {
+  const all = useThreadSubagents(hidden ? null : threadId, machine, { rows: false, open: null, every: true })?.subagents;
+  const gaps = useMemo(() => all?.length ? handoffs(feed, all) : null, [feed, all]);
+  const workers = inFoot && all?.length ? all : null;
+  const running = workers?.filter(isWorking);
+  const live = running?.length ? { thread: threadId, since: Math.min(...running.map(one => one.started_at)) } : undefined;
+
+  function markersAt(index: number) {
+    const gap = gaps?.get(index);
+    if (!gap) return null;
+    return Array.from(gap, ([session, batch]) =>
+      <div className="ib-sub-marker" key={`sub-${session}-${Math.min(...batch.map(one => one.started_at))}`}>
+        <Subagents threadId={threadId} machine={machine} onJump={onJump} all={batch} marker />
+      </div>);
+  }
+
+  function strip({ stop, ...line }: Omit<WorkLineProps, 'machine' | 'workers'> & { stop?: (el: HTMLElement | null) => void }) {
+    if (!line.run && !line.pending && !workers) return null;
+    return (
+      <div className="ib-work-strip" data-work-strip="" data-work-sending={line.pending ? '' : undefined}>
+        {(line.run || line.pending || live) && <WorkLine {...line} workers={live} machine={machine} />}
+        {workers && <Subagents threadId={threadId} machine={machine} onJump={onJump} all={workers} onPanel={onPanel} />}
+        {stop && line.run && <RunStopSlot slot={stop} />}
+      </div>
+    );
+  }
+
+  return { markersAt, strip, inFoot: !!workers, active: !!live };
+}

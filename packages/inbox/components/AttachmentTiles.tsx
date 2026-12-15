@@ -1,5 +1,8 @@
 import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { inboxHtmlBlocksOf } from '@plannotator/core/inbox-artifact-pins';
+import { pageDrawnIds } from '../data/actions/pageFiles';
+import { useViewsOn } from '../views/viewsOn';
 import { ShortcutHint, useShortcutAria } from '../shortcuts/hint';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import { inboxAttachmentKindLabel, inboxVideoMeta, isInboxAnnotatableKind, isInboxTimedKind, readInboxAttachmentKind, type InboxAttachmentState } from '@plannotator/core/inbox-types';
@@ -272,6 +275,7 @@ export function AttachmentTiles({
   newestId = null,
   newestKeycap = true,
   pinOf,
+  pageOf,
 }: {
   attachments: readonly InboxAttachmentState[];
   annotationCounts: ReadonlyMap<string, number>;
@@ -289,23 +293,49 @@ export function AttachmentTiles({
   /** Whether that tile draws the O keycap. Off while a file is open: from the file O does nothing, and the tile still names the key. */
   newestKeycap?: boolean;
   pinOf?: TilePinOf;
+  /**
+   * The message whose own html blocks may draw these pictures by name (experimental `views`). The pictures its
+   * blocks name in their text are drawn there, so at the foot they wait behind the attachments line, closed, and one
+   * press lays them out; the rest stay as they are. Read from the text, so nothing moves once the page loads; a name
+   * a page builds in script is not seen and its picture stays laid out.
+   */
+  pageOf?: { body?: string | null; author?: { kind: string } | null };
 }) {
+  const viewsOn = useViewsOn();
+  const body = pageOf?.body, author = pageOf?.author?.kind;
+  const drawn = useMemo(
+    () => (viewsOn && placement === 'foot' && pageOf ? pageDrawnIds(inboxHtmlBlocksOf({ body, author: author ? { kind: author } : null }), attachments) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the message's text and author are what is read
+    [viewsOn, placement, body, author, attachments],
+  );
+  const [drawnOpen, setDrawnOpen] = useState(false);
   const newestKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'openNewest' });
   const source = useInboxFileSource();
   useCodeFilesWarm(attachments);
   if (attachments.length === 0) return null;
   const header = placement === 'header';
   const coordinator = placement === 'coordinator';
-  const tiles = coordinator ? attachments.filter((a) => readInboxAttachmentKind(a.kind) !== 'image') : attachments;
-  const images = header ? [] : attachments.filter((a) => readInboxAttachmentKind(a.kind) === 'image');
+  const allTiles = coordinator ? attachments.filter((a) => readInboxAttachmentKind(a.kind) !== 'image') : attachments;
+  // Pictures the message's page draws: behind the line until it is opened.
+  const folds = drawn !== null && drawn.size > 0;
+  const shown = (a: InboxAttachmentState) => !folds || drawnOpen || !drawn.has(a.id);
+  const tiles = allTiles.filter(shown);
+  const images = header ? [] : attachments.filter((a) => readInboxAttachmentKind(a.kind) === 'image' && shown(a));
   return (
     <div className={header ? 'ib-attachments ib-hatts-tiles' : 'ib-attachments'}>
-      {!header && tiles.length > 0 && (
+      {!header && allTiles.length > 0 && (folds ? (
+        <button type="button" className="ib-attach-h ib-attach-fold" data-fold-row="" data-page-drawn-fold="" aria-expanded={drawnOpen}
+          aria-label={`${plural(attachments.length, 'attachment')}, ${drawn.size} shown in the page`} onClick={() => setDrawnOpen((was) => !was)}>
+          <Icon name="clip" size={13} />
+          {plural(attachments.length, 'attachment')}
+          <FoldChev open={drawnOpen} />
+        </button>
+      ) : (
         <div className="ib-attach-h">
           <Icon name="clip" size={13} />
           {plural(attachments.length, 'attachment')}
         </div>
-      )}
+      ))}
       <ImageGallery images={images} replacesTile={coordinator} annotationCounts={annotationCounts} onOpen={onOpen} openIn={openIn} onOpenAs={onOpenAs} pinOf={pinOf} />
       {tiles.length > 0 && <div className="ib-atts ib-tiles">
         {tiles.map((attachment) => {
