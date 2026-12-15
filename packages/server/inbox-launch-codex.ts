@@ -771,10 +771,10 @@ export function createCodexLaunchHost(
           const ran: CodexRan | null = p.ran ?? null;
           ctx.log(`Inbox launch ${p.launchId}: a Codex turn ended with an error (codex ${ran?.version ?? "of unknown version"} at ${ran?.path ?? "an unknown path"}): ${text.slice(0, 200)}`);
           const key = `${String(turn.id ?? "")}${p.proc.keep && turn.id ? "" : `-${++notes}`}`;
-          note(p.launchId, p.thread, codexTurnErrorNote(text, ran), `codex-error-${p.launchId}-${key}`, true);
-          // The run line's "couldn't answer" (`turnError`), until the next turn starts.
           const limit = turn.error?.codexErrorInfo === "usageLimitExceeded";
-          p.failed = { key, text, at: Date.now(), noted: true, item, ...(limit ? { limit } : {}) };
+          if (!limit) note(p.launchId, p.thread, codexTurnErrorNote(text, ran), `codex-error-${p.launchId}-${key}`, true);
+          // The run line's "couldn't answer" (`turnError`), until the next turn starts.
+          p.failed = { key, text, at: Date.now(), noted: !limit, item, ...(limit ? { limit } : {}) };
         }
         p.turnError = null;
         threads?.onChange();

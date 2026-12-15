@@ -7,10 +7,19 @@
 import { useId, useState } from 'react';
 import { Icon } from '../icons';
 import { saveComposioKey } from './composioApps';
+import { useSuperDialogMachine } from './dialogState';
+import { superComputerName } from './superWhere';
 import { superErrorWords } from './superInput';
 import { SUPER_WORDS as W } from './words';
 
-export function ComposioKeyRow({ problem, saved, removed }: { problem: string | null; saved: () => void; removed: () => void }) {
+export function ComposioKeyRow(props: { problem: string | null; saved: () => void; removed: () => void }) {
+  // A key never crosses computers: another computer's is added at that computer (superWhere.ts).
+  const machine = useSuperDialogMachine();
+  if (machine) return <p className="sp-note" data-super-key-far="">{W.composioKeyThere(superComputerName(machine))}</p>;
+  return <KeyRow {...props} />;
+}
+
+function KeyRow({ problem, saved, removed }: { problem: string | null; saved: () => void; removed: () => void }) {
   const [open, setOpen] = useState(false);
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);

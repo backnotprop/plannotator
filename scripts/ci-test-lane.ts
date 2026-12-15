@@ -39,7 +39,7 @@ export const repoRoot = resolve(import.meta.dir, '..');
  */
 export const HEAVY_LANES: Readonly<Record<string, readonly string[]>> = {
   'heavy-mod': ['apps/hook/hooks/mod/inbox.test.ts', 'packages/server/inbox-take-back-released.test.ts', 'packages/server/inbox-live-review-released.test.ts'],
-  'heavy-agents': ['apps/opencode-plugin/inbox-v2-wake.test.ts', 'apps/pi-extension/inbox.test.ts', 'scripts/install.test.ts'],
+  'heavy-agents': ['apps/opencode-plugin/inbox-v2-wake.test.ts', 'apps/pi-extension/inbox.test.ts', 'scripts/install.test.ts', 'packages/server/inbox-launch-boat-scale.test.ts'],
 };
 /**
  * Bun's --shard deals files out one by one, not by time, so the lanes differ

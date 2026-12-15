@@ -6,12 +6,13 @@
 import type { InboxComposioToolkit, InboxComposioTriggerType } from '@plannotator/core/inbox-types';
 import { get, post } from '../api';
 import { inboxUrl } from '../inboxUrl';
+import { superHereUrl } from './superWhere';
 
 const enc = encodeURIComponent;
 
 const readToolkits = async (limit: number, q: string, fresh: boolean) => {
   const query = new URLSearchParams({ limit: String(limit), ...(q.trim() ? { q: q.trim() } : {}), ...(fresh ? { fresh: '1' } : {}) });
-  const answer = await get<{ toolkits?: InboxComposioToolkit[]; error?: string | null; error_code?: string | null }>(inboxUrl(`/super/sources/composio/toolkits?${query}`));
+  const answer = await get<{ toolkits?: InboxComposioToolkit[]; error?: string | null; error_code?: string | null }>(superHereUrl('/sources/composio/toolkits', String(query)));
   return { apps: Array.isArray(answer.toolkits) ? answer.toolkits : [], code: answer.error_code ?? null, error: answer.error ?? null };
 };
 
@@ -31,11 +32,12 @@ export const readComposioStart = async (limit: number): Promise<{ apps: InboxCom
 export const saveComposioKey = (key: string | null) => post<unknown>(inboxUrl('/super/sources/composio/key'), { key });
 
 export const readComposioTriggers = async (slug: string): Promise<InboxComposioTriggerType[]> => {
-  const answer = await get<{ triggers?: InboxComposioTriggerType[] }>(inboxUrl(`/super/sources/composio/toolkits/${enc(slug)}/triggers`));
+  const answer = await get<{ triggers?: InboxComposioTriggerType[] }>(superHereUrl(`/sources/composio/toolkits/${enc(slug)}/triggers`));
   return Array.isArray(answer.triggers) ? answer.triggers : [];
 };
 
-export const composioLogoUrl = (slug: string): string => inboxUrl(`/super/sources/composio/toolkits/${enc(slug)}/logo`);
+/** From the computer the open dialog is about: another computer's apps are its own (none known here: the letter tile). */
+export const composioLogoUrl = (slug: string): string => superHereUrl(`/sources/composio/toolkits/${enc(slug)}/logo`);
 
 /** Composio's hosted sign-in for the app, opened in a new tab. */
-export const connectComposioApp = (slug: string) => post<{ url: string }>(inboxUrl(`/super/sources/composio/connect/${enc(slug)}`), {});
+export const connectComposioApp = (slug: string) => post<{ url: string }>(superHereUrl(`/sources/composio/connect/${enc(slug)}`), {});

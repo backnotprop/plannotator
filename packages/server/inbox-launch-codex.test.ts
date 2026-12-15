@@ -432,10 +432,32 @@ describe("Codex through the launch engine, against the fake codex", () => {
     for (const [usageLimit, marked] of [[true, "codex"], [false, undefined]] as const) {
       const t = setup({ state: { failTurn: "You've hit your usage limit.", usageLimit } });
       const root = await t.send("Do it.");
-      await until("the failed line", async () => (t.launch.sweep(true), (await t.launch.runOf(root.id))?.turn_error));
+      await until("the final turn state", async () => (t.launch.sweep(true), (await t.launch.runOf(root.id))?.state === (marked ? "waiting_limit" : "failed")));
       const run = await t.launch.runOf(root.id);
       expect([run?.usage_limit, run?.no_retry]).toEqual([marked, undefined]);
     }
+  });
+
+  test("a plan reset and capacity update together resume the original Codex delivery once without a listening window", async () => {
+    const t = setup({ state: { failTurn: "You've hit your usage limit.", usageLimit: true } });
+    const root = await t.send("Finish the download page.");
+    const step = async () => {
+      t.launch.sweep(false);
+      await t.wake.sweep();
+      return t.store.message(root.id)!.launch!;
+    };
+    await until("waiting for Codex", async () => (await step()).limit_pause?.phase === "waiting");
+    expect(t.fake.turnTexts()).toHaveLength(1);
+    t.fake.set({ failTurn: null, turnMs: 150 });
+    const available = { at: Date.now(), windows: [{ used: 0, end: null, window: "five_hour" as const }] };
+    t.launch.observeLimits("codex", available);
+    await step();
+    t.launch.observeLimits("codex", available);
+    await until("the second delivery", async () => (await step()).limit_resumed?.wave);
+    await until("Codex idle", async () => (await step(), (await t.launch.runOf(root.id)) === null));
+    expect(t.fake.turnTexts()).toHaveLength(2);
+    expect(t.fake.turnTexts().every(text => text.includes("Finish the download page."))).toBe(true);
+    expect(t.fake.rpc("account/rateLimitResetCredit/consume")).toHaveLength(0);
   });
 
   test("a model refusal's note names the Codex the Inbox ran: the version and path its check found; the Inbox log has them for any failed turn", async () => {

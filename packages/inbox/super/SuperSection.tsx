@@ -28,6 +28,7 @@ import { recordApp, superRowStats, todayStart, type SuperRowStats } from './rowL
 import { AppStack, stackMarks, stackSlots } from './AppStack';
 import { useSuperOn } from './superOn';
 import { useSuperThreads } from './superStore';
+import { farOf, superComputerOf } from './SuperComputers';
 import { openSuperDialog } from './dialogState';
 import { lastCheckSays } from './githubWords';
 import { SUPER_WORDS as W } from './words';
@@ -66,7 +67,9 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
   const open = useSyncExternalStore(subscribeFold, readOpen, () => false);
   // One pass over the rows per list change; today's midnight is read with them.
   const stats = useMemo(() => superRowStats(rows, todayStart()), [rows]);
-  const { records, counts, github } = useSuperThreads(open);
+  const { records, counts, github, computers } = useSuperThreads(open);
+  // A linked computer's super thread names its computer (SuperComputers.tsx).
+  const homes = useMemo(() => new Map(records?.map((r) => [r.id, superComputerOf(r.machine, computers)])), [records, computers]);
   const [filter, setFilter] = useListFilter();
   const shown = filter.supers ?? [];
   const list: SuperRowStats[] = useMemo(() => {
@@ -143,7 +146,10 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
             const current = shown.includes(pickOf(s));
             // A super thread's own: paused, and its last check failed (a small mark, what went wrong in its Tip and accessible name).
             const off = !s.routine && paused.has(s.id);
-            const failed = s.routine ? null : lastCheckSays(counts[s.id]?.last_error_code, github, s.toolkit ? (s.toolkit_name ?? s.toolkit) : null);
+            // A linked computer's own: its GitHub connection and its name (SuperComputers.tsx).
+            const where = farOf(s.id, records, computers);
+            const home = s.routine ? null : homes.get(s.id);
+            const failed = s.routine ? null : lastCheckSays(counts[s.id]?.last_error_code, where ? where.github : github, s.toolkit ? (s.toolkit_name ?? s.toolkit) : null, where?.name ?? null);
             return (
               <button
                 key={s.id}
@@ -154,6 +160,7 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
                 onClick={pick(() => toggle(pickOf(s)))}
                 data-super-row={s.id}
                 data-super-routine={s.routine ? '' : undefined}
+                data-away={home?.away ? '' : undefined}
                 data-menu={aimed === s.id ? '' : undefined}
               >
                 <span className="sp-side-mk" aria-hidden="true" style={{ '--sp-side-n': slots } as CSSProperties}>
@@ -165,7 +172,8 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
                 </span>
                 <span className="ib-name" dir="auto">
                   {s.name}
-                  {s.computer && <span className="st-dim-name"> · {s.computer}</span>}
+                  {(s.computer ?? home?.name) && <span className="st-dim-name"> · {s.computer ?? home?.name}</span>}
+                  {home?.away && <span className="ib-sr">, {W.away}</span>}
                 </span>
                 {failed && (
                   <Tip content={failed.words}>
