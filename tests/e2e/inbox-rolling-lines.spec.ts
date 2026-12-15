@@ -217,6 +217,8 @@ test('a long list fits above or below its line and closes when the line leaves t
   const files = [
     'ProjectMenu', 'ProjectRow', 'ProjectList', 'ProjectFilter', 'ProjectStore', 'ProjectPicker', 'ProjectSearch', 'ProjectName',
     'ProjectIcon', 'ProjectTag', 'ProjectNotes', 'ProjectLinks', 'ProjectView', 'ProjectSettings', 'ProjectHistory', 'ProjectArchive',
+    // Keep this longer than the full desktop popup, even when each action fits on one line.
+    'ProjectBadge', 'ProjectPath', 'ProjectTree', 'ProjectBoard', 'ProjectLabel', 'ProjectColor', 'ProjectOwner', 'ProjectActions',
   ];
   fake.configure({
     steps: files.flatMap((file) => [tool(file, 'read', { path: `src/${file}.tsx` }, 20), done(file, {}, 20)]),
