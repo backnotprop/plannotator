@@ -106,7 +106,7 @@ test.skipIf(!hasDom)('Asks follows worker groups and keeps completed links and s
   expect(rows().map((r) => r.dataset.coAsk)).toEqual(['test', 'hold', 'verify']);
   // Each reads as a worker row (the person, 2026-12-14): its name on one line, the full name on hover, and no state word
   // on screen (the icon says it; a screen reader still hears it).
-  expect(rows().map((r) => r.querySelector('.ib-co-ask-name')!.textContent)).toEqual(['Test', 'Hold', 'Verify']);
+  expect(rows().map((r) => r.querySelector('.ib-co-askrow-name')!.textContent)).toEqual(['Test', 'Hold', 'Verify']);
   expect(rows().map((r) => r.title)).toEqual(['Test', 'Hold', 'Verify']);
   expect(rows().map((r) => [...r.children].filter((c) => !c.classList.contains('ib-sr')).map((c) => c.textContent).join(''))).toEqual(['Test', 'Hold', 'Verify']);
   expect(rows().map((r) => r.querySelector('.ib-sr')!.textContent)).toEqual([', In progress', ', Open', ', Complete']);

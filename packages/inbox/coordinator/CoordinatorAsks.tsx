@@ -36,12 +36,12 @@ export function CoordinatorAsks({ asks, onJump }: Props) {
         </button>
       </h3>
       {open && ASK_STATES.flatMap((state) => asks.filter((ask) => ask.state === state).map((ask) => (
-        <button type="button" className="ib-co-ask" key={ask.key} data-co-ask={ask.key} data-state={state}
+        <button type="button" className="ib-co-askrow" key={ask.key} data-co-ask={ask.key} data-state={state}
           data-selected={selected?.key === ask.key || undefined}
           title={ask.name}
           onClick={() => { select(ask); onJump(ask.message_id); }}>
           <StepIcon status={icons[state]} />
-          <span className="ib-co-ask-name" dir="auto">{ask.name}</span>
+          <span className="ib-co-askrow-name" dir="auto">{ask.name}</span>
           <span className="ib-sr">{`, ${labels[state]}`}</span>
         </button>
       )))}

@@ -238,7 +238,7 @@ async function asksReadAsRows(page: Page): Promise<void> {
     await expect(ask).not.toContainText(/In progress|Complete/);
   }
   // The long one is cut on its line, not wrapped.
-  const name = page.locator('[data-co-ask="reply-box"] .ib-co-ask-name');
+  const name = page.locator('[data-co-ask="reply-box"] .ib-co-askrow-name');
   expect(await name.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
   const look = (sel: string) => page.locator(sel).first().evaluate((el) => { const st = getComputedStyle(el); return { size: st.fontSize, weight: st.fontWeight, color: st.color }; });
   expect(await look('.ib-co-asks .ib-co-fold')).toEqual(await look('[data-co-group-of] .ib-co-gh'));
