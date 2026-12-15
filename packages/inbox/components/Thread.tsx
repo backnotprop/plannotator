@@ -83,7 +83,7 @@ import { reportUnsentReply } from '../unsent';
 import { useReloadFlush } from '../thread/reloadFlush';
 import { clearLateVoiceMiss, LATE_VOICE_MISSED, useLateVoiceMiss } from '../lateVoice';
 import { replyBoxSetAside } from '../floaters/model';
-import { inboxReplyDraftPage, landInReplyDraft, replySendStarts, type ReplyBoxTook, type ReplyDraftFiles } from '../replyDraft';
+import { inboxReplyDraftPage, landInReplyDraft, replySendStarts, uploadsGone, uploadsWent, type ReplyBoxTook, type ReplyDraftFiles } from '../replyDraft';
 import { keepsReplyDraft, lostDraftFilesOf, replyDraftHost } from '../machineDrafts';
 import { createTypedSaves, isTypedChange } from '../typedAnswers';
 import { saveOverConflicts } from '../pickConflict';
@@ -2261,8 +2261,12 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
 
   // A file finished uploading, or a tile was removed (its ×): the draft keeps the tiles as they are now (the words
   // unchanged). A Send on its way, a closed box (Cancel kept the draft as it was) and a draft's own tiles save nothing.
+  const filesThread = useRef(thread.thread_id);
   useEffect(() => {
-    if (filesNow === filesSaved.current) return;
+    // Just come to another thread: the files are still the last one's (its box empties next), never this draft's.
+    const arrived = filesThread.current !== thread.thread_id;
+    filesThread.current = thread.thread_id;
+    if (arrived || filesNow === filesSaved.current) return;
     const current = boxRef.current;
     if (current.open && sending) return; // saved once the Send ends, if it is still in the box then
     filesSaved.current = filesNow;
@@ -2270,15 +2274,19 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
     replyDraft.save(current.text, replyFiles.draftFiles(current.text));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filesNow, sending]);
-  // Left with a Send still out: a file added since the press joins the thread's draft once that Send has ended.
-  const addedSince = useRef<readonly InboxUpload[]>([]);
+  // Left with a Send still out: a file added since the press joins the thread's draft once that Send has ended. The
+  // landing tells which went with it (`uploadsWent`) and which the draft holds already.
+  const filesInSend = useRef<readonly InboxUpload[]>([]);
   useEffect(() => {
-    const carried = new Set(sendsDrawn.flatMap((d) => (d.message.attachments ?? []).map((a) => a.id)));
-    addedSince.current = sending && keepsReplyDraft(thread.thread_id) ? replyFiles.uploaded.filter((upload) => !carried.has(upload.upload_id)) : [];
+    filesInSend.current = sending && keepsReplyDraft(thread.thread_id) ? replyFiles.uploaded : [];
   });
   useEffect(() => {
     const id = thread.thread_id;
-    return () => landLater(id, addedSince.current.map((upload) => Promise.resolve(upload)));
+    return () => {
+      // One after the other: each save names the draft the one before it left.
+      let before = Promise.resolve();
+      for (const upload of filesInSend.current) before = landInReplyDraft(id, before.then(() => upload));
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the thread left, or the pane gone
   }, [thread.thread_id]);
 
@@ -2916,6 +2924,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
    */
   const finishSent = (carriedUploads: readonly string[], carriedWords: boolean, sendThread: string = threadRef.current.thread_id) => {
     unconfirmed.delete(sendThread);
+    uploadsWent(carriedUploads);
     if (carriedWords) replyDraft.sent(sendThread);
     else replyDraft.release(sendThread);
     if (threadRef.current.thread_id !== sendThread) return;
@@ -2923,8 +2932,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
     sendContents.current = null;
     setRoute(CLOSED_ROUTE);
     setSkipArmed(null);
-    const carried = new Set(carriedUploads);
-    const sentFiles = new Set(replyFiles.current().filter((f) => f.upload && carried.has(f.upload.upload_id)).map((f) => f.key));
+    const sentFiles = new Set(replyFiles.current().filter((f) => f.upload && uploadsGone.has(f.upload.upload_id)).map((f) => f.key));
     const later = replyFiles.current().some((f) => !sentFiles.has(f.key));
     replyFiles.forget(sentFiles);
     if (!later) ownedFor.current = null;
@@ -3314,6 +3322,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
           sentRead = answer.thread_read ?? null;
           if (answer.held) { held = true; drawing.held(answer.held); } else if (written) drawing.written(written.id);
         }
+        uploadsWent(request.input.uploads ?? []);
         went += 1;
       }
       done = true;
@@ -3411,7 +3420,8 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
         } else {
           replyDraft.release(sendThread);
           const text = textRef.current && here() ? replyText.get() : '';
-          const files = here() ? replyFiles.draftFiles(text) : [];
+          // The pane gone, its box cannot be read: the draft still holds the words and the files.
+          const files = here() && sectionRef.current ? replyFiles.draftFiles(text) : [];
           if (text.trim() !== '' || files.length > 0) replyDraft.save(text, files);
         }
       }

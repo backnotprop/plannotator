@@ -1058,13 +1058,16 @@ test.skipIf(!hasDom)('a Send by ⌘/Ctrl+Enter that lands draws the keyboard rin
 });
 
 /** Reply POSTs wait until `release()`; each then goes on as `replyMode` says. */
-function holdReplies(): () => void {
+function holdReplies(landed = false): () => void {
   const inner = globalThis.fetch;
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (String(input).endsWith('/reply') && init?.method === 'POST') await held;
-    return inner(input, init);
+    const reply = String(input).endsWith('/reply') && init?.method === 'POST';
+    if (reply && !landed) await held;
+    const answer = await inner(input, init);
+    if (reply && landed) await held;
+    return answer;
   }) as typeof fetch;
   return release;
 }
@@ -1186,6 +1189,9 @@ test.skipIf(!hasDom)('back in the thread while its Send is out, and the phone wr
   expect([...el.querySelectorAll('.ib-pfoot button')].some((b) => b.textContent?.trim() === 'Draft')).toBe(true);
 });
 
+/** Past the pause a draft's save waits (500 ms). */
+const pastSavePause = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 700))));
+
 /** A file picked in the box, uploaded at once as `upl_late`; the answer is the files each draft save added, in order. */
 function attachFile(el: HTMLElement): { added: string[][]; restore: () => void } {
   const file = { upload_id: 'upl_late', name: 'late.txt', mime: 'text/plain', size: 1, sha256: 'a', created_at: '2026-11-27T10:21:00.000Z' };
@@ -1237,3 +1243,61 @@ for (const left of [true, false]) {
     }
   });
 }
+
+test.skipIf(!hasDom)('a file added while the Send is out, then another thread opened in the same pane: the file joins its own thread\'s draft, and the other draft is not touched', async () => {
+  const { el, release } = await backDuringSend();
+  const { added, restore } = attachFile(el);
+  try {
+    await settle(4);
+    withOther();
+    act(() => root!.render(otherPane()));
+    await pastSavePause();
+    release();
+    await until(() => added.flat().length > 0, LIMIT * 6);
+    await pastSavePause();
+    expect([added.flat(), otherDraftWrites, state(el).words]).toEqual([['upl_late'], [], OTHER_WORDS]);
+  } finally {
+    restore();
+  }
+});
+
+/** The box open with its words and a file the draft holds, and Send pressed: its reply is held until `release` (`landed`: only its answer). */
+async function sendWithFile(landed = false): Promise<{ added: string[][]; release: () => void; restore: () => void }> {
+  const el = await open();
+  const { added, restore } = attachFile(el);
+  await until(() => added.flat().length === 1, LIMIT * 6);
+  await settle(4);
+  const release = holdReplies(landed);
+  await pressSend(el);
+  await settle(2);
+  return { added, release, restore };
+}
+
+test.skipIf(!hasDom)('the reply is in the thread before its Send is answered, and the thread is left then: the file that went is no draft again', async () => {
+  const { added, release, restore } = await sendWithFile(true);
+  try {
+    // The live stream brings the reply first.
+    await until(() => stored.size === 1, LIMIT * 6);
+    await readAgain();
+    leave();
+    release();
+    await pastSavePause();
+    expect([added.flat(), draftNow]).toEqual([['upl_late'], null]);
+  } finally {
+    restore();
+  }
+});
+
+test.skipIf(!hasDom)('a Send with a file is refused after the person left: the draft keeps its words', async () => {
+  replyModes = ['refuse-4xx'];
+  const { added, release, restore } = await sendWithFile();
+  try {
+    leave();
+    release();
+    await until(() => replyPosts.length === 1, LIMIT * 6);
+    await pastSavePause();
+    expect([draftNow, added.flat()]).toEqual([WORDS, ['upl_late']]);
+  } finally {
+    restore();
+  }
+});
