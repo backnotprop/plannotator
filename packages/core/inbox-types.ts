@@ -4864,6 +4864,11 @@ export interface InboxAgentsGroup {
    * coordinator (agentsList.ts `withPastCap`); never among the sidebar's 40. Absent when none. Additive.
    */
   past_cap?: InboxAgent[];
+  /**
+   * The ids its agents on boat past the cap are known by (session, earlier sessions, `launch:<id>`): all that boat's
+   * badge on an icon needs, in every window and on a phone, without their records. Absent when none. Additive.
+   */
+  boats?: string[];
 }
 
 /** A press of Trust and start, on `POST /api/inbox/messages`'s `to.launch.trust`: what the person was offered. The press is the consent. */

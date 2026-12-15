@@ -54,6 +54,7 @@ export function setInboxAgents(next: unknown): void {
             ...(group.boat === true ? { boat: true as const } : {}),
             // A coordinator's agents the list leaves out (`useInboxAgents(true)`).
             ...(pastCap.length > 0 ? { past_cap: pastCap } : {}),
+            ...(Array.isArray(group.boats) && group.boats.length > 0 ? { boats: group.boats.filter((id) => typeof id === 'string') } : {}),
           };
         })
     : null;

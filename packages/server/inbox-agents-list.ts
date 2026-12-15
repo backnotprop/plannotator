@@ -306,10 +306,11 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
   const mark = (agent: InboxAgent) => withAgentStatusMark(agent, facts.get(agent.session) ?? null);
   const marked = kept.map(mark);
   const listed = new Set(kept);
-  const pastCap = all.length > cap ? all.filter((agent) => !listed.has(agent) && (agent.boat || keep?.(agent))).map(mark) : [];
+  const pastCap = all.length > cap ? all.filter((agent) => !listed.has(agent) && keep?.(agent)).map(mark) : [];
+  const boats = all.length > cap ? all.flatMap((agent) => (agent.boat && !listed.has(agent) ? [agent.session, ...(agent.continues ?? []).filter((old) => !bySession.has(old)), ...(agent.launch ? [`launch:${agent.launch.id}`] : [])] : [])) : [];
   // Ended on an earlier day: heard from last before today (only an ended session the evidence gave is dated).
   const earlier = new Set(evidence.today === undefined ? [] : evidence.sessions.filter((entry) => !entry.live && entry.lastSeen < evidence.today!).map((entry) => entry.session));
-  return { agents: marked, total: all.length, ended_today: all.filter((agent) => agent.state === "ended" && !earlier.has(agent.session)).length, ...(pastCap.length > 0 ? { past_cap: pastCap } : {}) };
+  return { agents: marked, total: all.length, ended_today: all.filter((agent) => agent.state === "ended" && !earlier.has(agent.session)).length, ...(pastCap.length > 0 ? { past_cap: pastCap } : {}), ...(boats.length > 0 ? { boats: [...new Set(boats)] } : {}) };
 }
 
 /** The merged view's agents: this Inbox's group first, named by its id, then each linked machine's (`machines.agents`). */
@@ -356,7 +357,7 @@ export function inboxPeerAgentsGroup(value: unknown, machine: string, cap = INBO
   const checked = (list: readonly InboxAgent[], most?: number) =>
     list.filter((agent): agent is InboxAgent => !!agent && typeof agent === "object" && typeof agent.id === "string" && typeof agent.session === "string" && STATES.has(agent.state)).slice(0, most).map((agent) => movedChecked(sessionFactsChecked(inboxAgentNamesChecked(agent, { show: true }))));
   const agents = checked(raw.agents!, cap);
-  // Its coordinators' and boat agents past that machine's cap: as many as it holds, apart from the listed ones.
+  // Its coordinators' agents past that machine's cap: as many as it holds, apart from the listed ones.
   const pastCap = Array.isArray(raw.past_cap) ? checked(raw.past_cap) : [];
   const count = (n: unknown, floor: number) => (typeof n === "number" && Number.isSafeInteger(n) && n >= floor ? n : floor);
   // Its agents' faces and given names live there (inbox-linked-marks): passed through as that machine sent them.
@@ -365,5 +366,6 @@ export function inboxPeerAgentsGroup(value: unknown, machine: string, cap = INBO
   const tiles = raw.faces !== undefined && raw.face_tiles === true ? { face_tiles: true as const } : {};
   // Its boat account, linked there: its agents move from there (mark `cloud-move`).
   const boat = raw.boat === true ? { boat: true as const } : {};
-  return { machine, agents, total: count(raw.total, agents.length), ended_today: count(raw.ended_today, 0), ...faces, ...tiles, ...boat, ...(pastCap.length > 0 ? { past_cap: pastCap } : {}) };
+  const boats = Array.isArray(raw.boats) ? raw.boats.filter((id) => typeof id === "string" && id !== "" && id.length <= 200) : [];
+  return { machine, agents, total: count(raw.total, agents.length), ended_today: count(raw.ended_today, 0), ...faces, ...tiles, ...boat, ...(pastCap.length > 0 ? { past_cap: pastCap } : {}), ...(boats.length > 0 ? { boats } : {}) };
 }

@@ -392,7 +392,7 @@ test.if(hasDom)('a linked launch past the cap has one place on its faces, includ
   const worker = agent({ id: 'lch_remote', session: 'ses_now', continues: ['ses_a'], boat: { machine: null } });
   const host = mount(<><Surfaces sidebar={worker} /><icons.HostMark host="claude-code" agent="lch_remote" /></>);
   expect(host.querySelector('.ib-place')).toBeNull();
-  act(() => setInboxAgents([{ machine: 'other', agents: [], past_cap: [worker] }]));
+  act(() => setInboxAgents([{ machine: 'other', agents: [], boats: ['ses_now', 'ses_a', 'launch:lch_remote'] }]));
   for (const surface of ['row', 'phone-row', 'header', 'author', 'recipient']) {
     expect(at(host, surface)!.querySelectorAll('[aria-label="On boat"]')).toHaveLength(1);
   }
