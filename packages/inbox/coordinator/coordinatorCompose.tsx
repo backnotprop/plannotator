@@ -79,8 +79,10 @@ export function useCoordinatorCompose(asked: boolean | undefined, keptOnDraft = 
       if (fromDraft && sent.coordinator) void makeSentCoordinator(sent.threadId, composerToast, sent.coordinatorScope, sent.coordinatorLinked);
     },
     /** The folder menu's ticks while the chip is pressed and To starts on this computer; `setStart`: the one it sits in moved. */
-    menu: (start: { project: LaunchProject; machine: string | null; create?: unknown; clone?: unknown }, projects: readonly LaunchProject[], setStart: (project: LaunchProject) => void) => {
+    menu: (start: { project: LaunchProject; machine: string | null; create?: unknown; clone?: unknown }, offered: readonly LaunchProject[], setStart: (project: LaunchProject) => void) => {
       if (!pressed || start.machine) return null;
+      // Compose's list has the linked computers' projects too: those are `far`'s, under their own computer.
+      const projects = localStartsOf({ projects: offered }, true)!.projects;
       const now: CoordinatorTicks = { start: start.project, also: beside(start.project) };
       const keep = (next: CoordinatorTicks) => {
         setAlso(next.also);
