@@ -385,13 +385,13 @@ async function sendFromLinkedChat(pane: Locator, owner: Machine, threadId: strin
   }, { timeout: 20_000 }).toEqual(['person', words]);
 }
 
-test("3. From Studio's window, Laptop's chat sends from the right, and its Tot is picked on Laptop's record", async () => {
+test("3. From Studio's window, Laptop's chat aligns both speakers, and its Tot is picked on Laptop's record", async () => {
   await page.locator(`[data-coordinator-nav="${coordinator}"]`).click();
   const chatPane = page.locator(`section.ib-pane[data-thread-id="${chat}"]:not(.ib-co-page)`);
   await expect(chatPane.locator('[data-co-head]')).toBeVisible({ timeout: 20_000 });
   const remoteReply = chatPane.locator('article[data-author="agent"]').first();
   await expect(remoteReply).toHaveAccessibleName(/Release week/);
-  await expect(remoteReply.locator('.ib-fl-nm, .ib-mk')).toHaveCount(0);
+  await expect(remoteReply.locator('.ib-co-byline bdi')).toHaveText('Release week');
   await sendFromLinkedChat(chatPane, laptop, chat, 'Ship the changelog once Bob Tully signs off.', false);
   // Its Tot, from Studio's window, kept on Laptop's record.
   const more = page.locator(`[data-coordinator-more="${coordinator}"]`);
@@ -475,7 +475,7 @@ test('5. On a phone the remote author stays accessible while Tot changes and rep
     await expect(pane.locator('[data-co-head]')).toHaveText('Docs desk');
     const reply = pane.locator('article.ib-message').filter({ hasText: 'The index is ready.' });
     await expect(reply).toHaveAccessibleName(/Docs desk/);
-    await expect(reply.locator('.ib-fl-nm, .ib-mk')).toHaveCount(0);
+    await expect(reply.locator('.ib-co-byline bdi')).toHaveText('Docs desk');
 
     // The phone on Laptop and the open window on Studio follow the same record, in both directions.
     const head = pane.locator('[data-co-head] .ib-co-face');
