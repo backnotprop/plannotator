@@ -69,6 +69,7 @@ import { ThreadMore, type CopyMenuHost, type ThreadMoreLaunch } from './CopyMenu
 import { RunLine, RunLineAfter } from './RunLine';
 import { RunStopPlace, RunStopSlot } from './RunStop';
 import { FootDescriptions } from './FootDescriptions';
+import { ReplyContext, replyContexts } from '../coordinator/ReplyContext';
 import { coordinatorChatSpeaker, speaksForCoordinator } from '../coordinator/coordinatorSpeaker';
 import { runLineSpeaks } from './runLineSpeaks';
 import { OwnStartMark } from '../parts/ownStartMark';
@@ -233,7 +234,7 @@ import { answersItself, replyKeysToRenew, routeReplyContents, routeSendAnnotatio
 import { carriedFile, FilePanePending, fileNamedIn } from '../thread/filePending';
 import { FOLD_STEP, isSuperseded, NO_ANNOTATIONS, NO_QUESTIONS, NO_IDS, NO_OUTBOX, NO_SENT_ANSWERS, askingSessionOf, commentTags, emptyAnswerFor, isOtherAgent, isScriptPost, moveMessageFocus, newBelow, otherSendSessions, reducedMotion, replyKeyOf, reviewOutcomesOf, SCRIPT_AUTHOR_NAME, spanWords, stillHidden, threadAskerName, topVisibleMessage, type FoldState } from '../thread/helpers';
 import { ThreadTickRail } from '../parts/ThreadTickRail';
-import { isPermissionPrompt, permissionAnswerReplies, withoutUndrawnNotes } from '../thread/drawnMessages';
+import { drawnMessages, isPermissionPrompt, permissionAnswerReplies, withoutUndrawnNotes } from '../thread/drawnMessages';
 import { isQuietNote, QuietNote } from '../parts/QuietNote'; import { formerAgents, isOthersPrompt, launchedAtOf } from '../thread/switchNotes';
 import { NO_SKILLS_HINT_MS, SHOW_NEW_MESSAGE_BUTTON, THREAD_GONE_TEXT, useCanvasReply } from '../thread/replyBox';
 import { useSideCommand } from '../ask/sideCommand';
@@ -3486,7 +3487,14 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
       (x) => x.id !== m.id && x.author.kind === 'agent' && x.author.session === session && (x.questions ?? []).some((q) => q.state === 'sent' && !!q.answer?.selected.includes(INBOX_PERMISSION_FULL)),
     );
   };
-  const askedBy = (message: InboxMessageWire) => (message.reply_to ? thread.messages.find((m) => m.id === message.reply_to) : undefined);
+  const messagesById = useMemo(() => new Map(thread.messages.map(m => [m.id, m])), [thread.messages]);
+  const askedBy = (message: InboxMessageWire) => message.reply_to ? messagesById.get(message.reply_to) : undefined;
+  const feed = useMemo(() => questionsOnly.on || !sendsDrawn.length ? thread.messages : [...thread.messages, ...sendsDrawn.map(d => d.message)], [questionsOnly.on, sendsDrawn, thread.messages]);
+  const contexts = useMemo(() => {
+    if (!coordinatorChat) return null;
+    const drawn = drawnMessages(feed, { launchOn: promptsOn, hidden: hiddenEarlier });
+    return replyContexts(feed.filter(m => !m.taken_back_at && drawn(m)), sentAnswersByReply);
+  }, [coordinatorChat, feed, promptsOn, hiddenEarlier, sentAnswersByReply]);
   // A reply the person sent to another session names the session that took it
   // ("Claude Code (another session)" when it is the asker's own host).
   const toName = (message: InboxMessageWire, to: { host: string; session: string }) => // two agents: as the "to" list names it
@@ -3915,7 +3923,9 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
     const article = bodyRef.current?.querySelector(`[data-message-article="${CSS.escape(message.id)}"] .ib-msg`) ?? null;
     const words = given ?? (pressed?.id === message.id ? pressed.words : null) ?? selectedWordsIn(article);
     const { quote: arrowQuote, aim: session } = arrowReply(thread.messages, message, words, !!quoteRef.current);
-    if (arrowQuote !== undefined) setQuote(arrowQuote);
+    // In a chat, the person's own intervening messages also put the agent's bubble in the past.
+    if (coordinatorChat && !words && message.author.kind === 'agent' && message.id !== newestId) setQuote({ of: message.id });
+    else if (arrowQuote !== undefined) setQuote(arrowQuote);
     if (words) window.getSelection()?.removeAllRanges();
     // The box open already: focus goes to it, the caret after its words (never left on the arrow, where keys are shortcuts).
     if (!pillActive || !session) return boxRef.current.open ? focusReplyEnd() : openBox();
@@ -4412,7 +4422,6 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
   };
   // The questions view draws a held reply from this list, as it always did; the thread draws it as its own bubble.
   const visibleOutbox = outbox.filter(entry => (questionsOnly.on || !sendsDrawn.some(d => d.key === entry.key)) && !thread.messages.some(m => m.idempotency_key === entry.key));
-  const feed = questionsOnly.on || !sendsDrawn.length ? thread.messages : [...thread.messages, ...sendsDrawn.map(d => d.message)];
   const sendStrip = <SendStrip outbox={visibleOutbox} machine={machine} onDismiss={onDismissOutbox} sends={questionsOnly.on ? sendsDrawn : []} announced={announced} />;
   const permCard = (message: InboxMessageWire) => <PermissionCard message={message} time={whenTime(message.created_at)} run={isOthersPrompt(message, otherPrompts) ? null : (runLine ?? null)} phone={phone} newest={message.id === newestId} arrived={arrivedAfterOpen(message.id)} followUp={permFollowUp(message)} terminal={launchMenu && !isOthersPrompt(message, otherPrompts) ? { open: openTerminal, copyAttach: launchMenu.copyAttach } : null} fullUsed={permFullUsed(message)} machine={machine} onChanged={onChanged} />;
 
@@ -4923,6 +4932,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
           const tagNames = sentTags.map((t) => authors.sessionName(t.session) ?? tagName(t,ownerOfSent && 'host' in ownerOfSent ? ownerOfSent.host : null, ownerOfSent && 'session' in ownerOfSent ? ownerOfSent.session : null)).join(', ');
           const revealed = revealedId === message.id;
           const earlier = earlierDelivered(message);
+          const originals = contexts?.get(message.id);
           const ownReply = coordinatorChat && speaksForCoordinator(message, speakerNames, formerSpeakers);
           const routine = coordinatorChat && message === last && delivered?.state === 'delivered'
             && !delivered.stuck && !delivered.ended && !takeBackLast && !shownRun && !savedCard && !tagLines.length;
@@ -5002,8 +5012,10 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
                 ) : (
                 <>
                 {reviewView?.asked && message.id === thread.messages[0]?.id && <p className="ib-rvasked" data-review-asked="">{reviewView.asked}</p>}
-                {message.author.kind === 'person' && message.quote && (
-                  <SentQuoteLine message={thread.messages.find((m) => m.id === message.quote!.of)} words={message.quote.words} phone={phone} onJump={() => jumpToQuote(message.quote!)} />
+                {originals ? (
+                  <ReplyContext originals={originals} name={m => speakerOf(m).name} jump={jumpToQuote} />
+                ) : !coordinatorChat && message.author.kind === 'person' && message.quote && (
+                  <SentQuoteLine message={messagesById.get(message.quote.of)} words={message.quote.words} phone={phone} onJump={() => jumpToQuote(message.quote!)} />
                 )}
                 {voice.others.wrap(<MessageView data={bodyData(previewPicks(message, sendsDrawn), name)} draw={drawMessageBody} />)}
                 </>

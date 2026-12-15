@@ -39,6 +39,7 @@ export interface SliceRule {
 export const SLICE_NO_BROWSER: { paths: string[]; why: string }[] = [
   { paths: ['docs/**', '**/*.md', 'apps/marketing/**'], why: 'docs' },
   { paths: ['**/*.test.ts', '**/*.test.tsx', 'tests/dom-test-list.txt', 'tests/*.json'], why: 'unit and DOM tests' },
+  { paths: ['tests/e2e/slice-rules.ts'], why: 'One-off design capture on the proof branch' },
   { paths: ['tests/e2e/shard-times.json'], why: 'shard timing data' },
   { paths: ['apps/pi-extension/**', 'apps/opencode-plugin/**'], why: 'the specs drive only the compiled Bun binary' },
 ];
@@ -77,6 +78,7 @@ const REVIEW_SPECS = ['review-*.spec.ts', 'ref-cards-review.spec.ts', 'packed-pa
 const INBOX_REVIEW_SPECS = ['inbox-code-review.spec.ts', 'inbox-pull-requests.spec.ts'];
 
 export const SLICE_RULES: SliceRule[] = [
+  { name: 'Coordinator reply design preview', paths: ['packages/inbox/coordinator/ReplyContext.tsx', 'packages/inbox/coordinator/coordinator.css', 'packages/inbox/components/Thread.tsx', 'packages/inbox/replyGroups.ts'], specs: ['inbox-coordinator-reply-preview.spec.ts'] },
   // --- Code review (the code review session's rows on #3455) ---
   {
     name: 'code review window',
