@@ -943,6 +943,13 @@ for (const phone of [false, true]) {
         await expect(comparison.first()).toBeHidden();
       }
       await expect.poll(() => comparison.last().evaluate(i => (i as HTMLImageElement).naturalWidth)).toBe(440);
+      await comparison.last().click();
+      const picture = view.locator('[data-image-lightbox]');
+      await expect(picture).toBeVisible();
+      await view.keyboard.press('Escape');
+      await expect(picture).toHaveCount(0);
+      await expect(goal).toBeVisible();
+      await expect(strip.locator('[data-key="goal:date"]')).toHaveAttribute('aria-selected', 'true');
       await expect(goal.getByRole('textbox', { name: 'Reply about this goal' })).toHaveCSS('resize', 'none');
       for (const label of ['Goal details', 'The work']) {
         const section = goal.locator('details').filter({ hasText: label });
