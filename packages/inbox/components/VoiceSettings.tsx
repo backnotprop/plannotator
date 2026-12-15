@@ -173,7 +173,7 @@ export function VoiceSettings() {
       on: change.on ?? voice.on,
       phones_only: change.phones_only ?? voice.phones_only,
       engine: change.engine ?? voice.engine,
-    });
+    }, true);
     try {
       adoptVoiceSettings((await inboxApi.saveVoice(change)).voice);
     } catch (cause) {

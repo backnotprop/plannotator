@@ -9,7 +9,7 @@
  */
 import type { InboxCoordinator, InboxCoordinatorActivityKind, InboxCoordinatorSettings } from "./coordinator-types";
 
-export { COORDINATOR_START_AGENTS, COORDINATOR_WHEN_OFFERED, coordinatorStartAgents, coordinatorStartsWithNow, isCoordinatorStartAgent } from "./coordinator-agents";
+export { COORDINATOR_HELP_AGENTS, COORDINATOR_START_AGENTS, COORDINATOR_WHEN_OFFERED, coordinatorStartAgents, coordinatorStartsWithNow, isCoordinatorStartAgent } from "./coordinator-agents";
 
 export const COORDINATOR_CAPS = {
   /** Characters in a held thread's status line. */
@@ -59,12 +59,8 @@ export function cleanLine(value: unknown, max: number): string | null {
   return line || null;
 }
 
-/**
- * A summary line without the list marker an agent may write before it (`- `, `* `, `• `, `1. `, `1) `): the window
- * draws each line with its own bullet, so the agent's would show twice. Only a marker followed by a space; the rest
- * is the line's own words ("-5 tests" stays).
- */
-export const withoutListMarker = (line: string): string => line.replace(/^\s*(?:[-*\u2022\u2023\u25E6\u2043]|\d{1,3}[.)])\s+/u, "");
+/** A clear follows the words if the agent changes list markers. A sign without a space ("-5 tests") stays. */
+export const withoutListMarker = (line: string): string => line.replace(/^\s*(?:[-+*\u2022\u2023\u25E6\u2043]|\d{1,3}[.)])\s+/u, "");
 
 /** Lines, cleaned: blank runs fold to one blank line, each line's end space goes, cut at `maxLines` and `max` characters; null when nothing is left. */
 export function cleanLines(value: unknown, max: number, maxLines = Number.POSITIVE_INFINITY): string | null {

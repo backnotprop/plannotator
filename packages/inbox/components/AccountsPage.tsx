@@ -1,5 +1,4 @@
 import { useEffect, useState, type CSSProperties } from 'react';
-import { IconBarChart } from '@pierre/icons';
 import { HostMark, Icon } from '../icons';
 import { useOverview } from '../useOverview';
 import { ageText, overviewNearLimit, resetText, type OverviewCell, type OverviewGroup, type OverviewRow } from '../accountsOverview';
@@ -177,7 +176,7 @@ export function AccountsRow({ on, onOpen }: { on: boolean; onOpen: () => void })
       data-accounts-nav=""
       onClick={onOpen}
     >
-      <IconBarChart size={16} className="ib-pic" aria-hidden />
+      <Icon name="gauge" />
       Usage
       {near && (
         <span className="ib-usage-fig" data-accounts-figure="">
