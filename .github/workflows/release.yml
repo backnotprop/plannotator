@@ -79,6 +79,12 @@ jobs:
   # waited for, up to an hour. Recovery: `gh workflow run heavy.yml --ref
   # vX.Y.Z` (the tag itself, so it works when main has moved on), wait for it
   # to pass, then "Re-run failed jobs" (scripts/ci-heavy.ts gate).
+  # A test-only fix (the owner, asked on 2026-12-14 "When a full run fails in
+  # one lane and the fix touches only test files, may I re-run just that lane
+  # and release?", answered "Yes"): when a full heavy run on an earlier commit
+  # failed in one lane only (one job) and every change since is a test file, a
+  # partial run on the tag (`-f lanes="<the failed job>"`) that re-runs that
+  # lane's suite green passes the gate too (scripts/release-gate-rerun.ts).
   heavy-gate:
     if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs['dry-run'] == 'false'))
     runs-on: ubuntu-24.04
@@ -91,6 +97,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # main's history: the test-only fix rule diffs the tag against the red run's commit.
+          fetch-depth: 0
+          filter: blob:none
 
       - name: Install Bun 1.4.4 (authenticated download)
         shell: bash

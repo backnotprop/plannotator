@@ -481,12 +481,20 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       const current = asks.find((item) => item.key === ask.key);
       if (current) {
         if (current.message_id !== ask.message_id) throw new InboxError("validation_error", "This key already points to another message. Use a different key.");
-        if (current.name === ask.name && current.state === ask.state) return { ...current };
+        const threads = ask.threads ?? current.threads ?? [];
+        if (current.name === ask.name && current.state === ask.state && threads.join() === (current.threads ?? []).join()) return { ...current };
         current.name = ask.name;
         current.state = ask.state;
-      } else asks.push({ ...ask });
+        if (threads.length) current.threads = [...threads];
+        else delete current.threads;
+        save();
+        return { ...current };
+      }
+      const { threads, ...rest } = ask;
+      const added = { ...rest, ...(threads?.length ? { threads: [...threads] } : {}) };
+      asks.push(added);
       save();
-      return { ...ask };
+      return { ...added };
     },
     setSummary(id, text, now = new Date()) {
       const c = live(id);

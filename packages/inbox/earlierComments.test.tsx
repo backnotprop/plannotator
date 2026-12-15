@@ -240,6 +240,9 @@ describe('nothing reads as gone', () => {
     expect(column().querySelector('[data-strip-chip]') === null).toBe(true);
     expect(text).toContain('Write the reply');
     expect(row().textContent).toBe('Earlier1');
+    // Its chevron comes after the words, never left of them.
+    expect(row().querySelectorAll('svg').length).toBe(1);
+    expect(row().lastElementChild?.matches('.ib-fold-chev')).toBe(true);
   });
 
   test.skipIf(!hasDom)('side by side the column is called Comments, with no empty message', async () => {

@@ -1,22 +1,23 @@
-import { useEffect, useId, useRef, useState } from 'react';
-import type { InboxCoordinator, InboxCoordinatorActivity, InboxCoordinatorCleared } from '../../shared/inbox/coordinator-types';
-import { HostMark, Icon } from '../icons';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import type { InboxCoordinator, InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
+import { agentAppWords, AgentPlaceName, agentPlaceWords, PlacedHostMark } from '../agents/AgentPlace';
+import { Icon } from '../icons';
 import { shortTime } from '../format';
 import { rowTimeIso } from '../rowDelivery';
 import { titleOf } from '../components/rowParts';
+import { useAskLinks, useLinkRow, type AskLinks } from './askLinks';
 import { CoordinatorAsks } from './CoordinatorAsks';
 import { CoordinatorMark, GROUP_WORDS } from './CoordinatorMark';
 import { coordinatorFocus, linkHandlers, POINT_FRESH_MS, POINT_SHOWN_MS, useCoordinatorMarks } from './coordinatorFocus';
 import { heldEntries, type CoordinatorLine, type CoordinatorLines } from './useCoordinatorLines';
-import { CoordinatorPeek, OpenThread, type CoordinatorFace } from './CoordinatorPeek';
-import { peekEvents } from './coordinatorPeekModel';
+import { CoordinatorPeek, OpenThread } from './CoordinatorPeek';
 
-const NO_ACTIVITY: readonly InboxCoordinatorActivity[] = [];
-const NO_CLEARED: readonly InboxCoordinatorCleared[] = [];
+const NO_ASKS: readonly InboxCoordinatorAsk[] = [];
+const NO_NAMES: readonly string[] = [];
 
-/** The tooltip: project, computer, PR and time, the line's quiet facts. */
+/** The tooltip: project, the agent's app and what it runs in, its place, PR and time, the line's quiet facts. */
 export function lineTip(line: CoordinatorLine): string {
-  return [line.row.snoozed && 'Snoozed in Inbox', line.row.project?.name, line.machine, line.place.pr, shortTime(rowTimeIso(line.row))].filter(Boolean).join(' · ');
+  return [line.row.snoozed && 'Snoozed in Inbox', line.row.project?.name, agentAppWords(line.thread.agent), agentPlaceWords({ agent: line.thread.agent, machine: line.machine }), line.place.pr, shortTime(rowTimeIso(line.row))].filter(Boolean).join(' · ');
 }
 
 interface PeekProps {
@@ -24,27 +25,23 @@ interface PeekProps {
   peekOpen: boolean;
   history?: (line: CoordinatorLine) => React.ReactNode;
   onPeek: (thread: string | null) => void;
-  activity: readonly InboxCoordinatorActivity[];
-  /** The summary lines the person cleared: an activity line with the same words is not shown again. */
-  cleared: readonly InboxCoordinatorCleared[];
-  face: CoordinatorFace | null;
 }
 
-function Row({ line, onOpen, history, peekOpen, onPeek, activity, cleared, face }: { line: CoordinatorLine; onOpen: (thread: string) => void } & PeekProps) {
+function Row({ line, onOpen, history, peekOpen, onPeek, asks, links }: { line: CoordinatorLine; onOpen: (thread: string) => void; asks: readonly string[]; links: AskLinks } & PeekProps) {
   const marks = useCoordinatorMarks(line.id);
   const status = line.entry.status_line?.text ?? null;
-  // A status explicitly framed as a suggestion stays informational. Only the question model drives Needs you.
-  const suggestion = history && status?.match(/^Proposed next step:\s+(.+)$/i)?.[1];
   const second = line.place.group === 'needs_you' || line.place.group === 'stuck' ? line.place.why : null;
   const reason = second !== status ? second : null;
   const agent = line.thread.agent;
   const count = line.place.steps ? `${line.place.steps.done}/${line.place.steps.total}` : '';
   const peekId = `ib-co-peek-${useId()}`;
   const main = useRef<HTMLButtonElement>(null);
+  const link = useLinkRow(links, 'thread', line.id, main);
   const title = titleOf(line.row);
   return (
     <li
       className="ib-co-li"
+      data-co-link={link}
       data-co-open={peekOpen ? '' : undefined}
       onKeyDown={(e) => {
         if (e.key !== 'Escape' || !peekOpen) return;
@@ -80,8 +77,13 @@ function Row({ line, onOpen, history, peekOpen, onPeek, activity, cleared, face 
             </span>
           )}
           {line.row.snoozed && <span className="ib-co-snoozed" aria-label="Snoozed in Inbox"><Icon name="clock" size={13} /></span>}
+          {asks.length > 0 && <>
+            <span className="ib-co-askn" title={`Asks: ${asks.join(', ')}`} aria-hidden="true">{asks.length}</span>
+            <span className="ib-sr">{`, Asks: ${asks.join(', ')}`}</span>
+          </>}
+          <AgentPlaceName agent={agent} machine={line.machine} />
           {/* Two fixed columns at the row's end, so every agent mark and every count sits on one edge. */}
-          <span className="ib-co-agent">{agent?.host && <HostMark host={agent.host} />}</span>
+          <span className="ib-co-agent"><PlacedHostMark agent={agent} machine={line.machine} /></span>
           <span className="ib-co-steps">{count}</span>
         </span>
         {!peekOpen && reason && (
@@ -95,12 +97,9 @@ function Row({ line, onOpen, history, peekOpen, onPeek, activity, cleared, face 
           id={peekId}
           threadId={line.id}
           count={count}
-          events={peekEvents(line.thread, line.entry, activity, [status, second], cleared)}
-          face={face}
         >
           {!history && <OpenThread onOpen={() => onOpen(line.id)} />}
           {reason && <div className="ib-co-reason" dir="auto">{reason}</div>}
-          {suggestion && <div className="ib-co-suggestion" dir="auto"><strong>Proposed next step</strong> {suggestion}</div>}
           {history?.(line)}
         </CoordinatorPeek>
       )}
@@ -133,10 +132,9 @@ export function usePointed(coordinator: InboxCoordinator | null, root: React.Ref
 type PanelGroup = CoordinatorLines['groups'][number];
 
 /** Keep long histories out of the DOM while folded. A fresh point opens just the group it is in. */
-export function WorkerGroup({ group, lines, children, point, compact }: PanelGroup & {
+export function WorkerGroup({ group, lines, children, point }: PanelGroup & {
   children: React.ReactNode;
   point?: InboxCoordinator['pointed'];
-  compact?: boolean;
 }) {
   const folds = group === 'done' || group === 'quiet';
   const [expanded, setExpanded] = useState(false);
@@ -151,23 +149,35 @@ export function WorkerGroup({ group, lines, children, point, compact }: PanelGro
     <section className="ib-co-group" aria-label={label} data-co-group-of={group} data-co-fold={folds || undefined}>
       {folds ? (
         <h3 className="ib-co-gh"><button type="button" className="ib-co-fold" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-          <Icon name={expanded ? 'chevD' : 'chevR'} size={13} />{title}
+          {/* In the Threads panel the heading reads as the others (the person, 2026-12-14): no chevron before it, a
+              small one after the count while pointed at or focused (coordinator.css `.ib-co-fold-ic`). */}
+          {title}
+          <span className="ib-co-fold-ic" aria-hidden="true"><Icon name={expanded ? 'chevD' : 'chevR'} size={12} /></span>
         </button></h3>
-      ) : !compact && <h3 className="ib-co-gh">{title}</h3>}
+      ) : <h3 className="ib-co-gh">{title}</h3>}
       {(!folds || expanded) && <ul>{children}</ul>}
     </section>
   );
 }
 
-export function CoordinatorList({ coordinator, lines, onOpen, onJumpToAsk, history, face = null }: { coordinator: InboxCoordinator; lines: CoordinatorLines; onOpen: (thread: string) => void; onJumpToAsk?: (message: string) => void; history?: PeekProps['history']; face?: CoordinatorFace | null }) {
+export function CoordinatorList({ coordinator, lines, onOpen, onJumpToAsk, history }: { coordinator: InboxCoordinator; lines: CoordinatorLines; onOpen: (thread: string) => void; onJumpToAsk?: (message: string) => void; history?: PeekProps['history'] }) {
   const root = useRef<HTMLElement>(null);
   usePointed(coordinator, root);
   // One peek open at a time: opening another closes the first.
   const [peek, setPeek] = useState<string | null>(null);
-  const activity = coordinator.activity ?? NO_ACTIVITY;
-  const cleared = coordinator.cleared ?? NO_CLEARED;
+  const asks = coordinator.asks ?? NO_ASKS;
+  const asksOn = useMemo(() => {
+    const names = new Map<string, string[]>();
+    for (const ask of asks) for (const thread of ask.threads ?? []) {
+      const on = names.get(thread);
+      if (on) on.push(ask.name);
+      else names.set(thread, [ask.name]);
+    }
+    return names;
+  }, [asks]);
+  const links = useAskLinks(root, asks);
   return (
-    <aside ref={root} className="ib-co-side" aria-label="Threads" data-coordinator-list="">
+    <aside ref={root} className="ib-co-side" aria-label="Threads" data-coordinator-list="" {...links.handlers}>
       <div className="ib-co-sidehead">
         <h2>Threads</h2>
         <span className="ib-co-n">{lines.lines.length}</span>
@@ -182,11 +192,11 @@ export function CoordinatorList({ coordinator, lines, onOpen, onJumpToAsk, histo
         {lines.groups.map(({ group, lines: inGroup }) => (
           <WorkerGroup key={group} group={group} lines={inGroup} point={coordinator.pointed}>
             {inGroup.map((line) => (
-              <Row key={line.id} line={line} history={history} onOpen={onOpen} peekOpen={peek === line.id} onPeek={setPeek} activity={activity} cleared={cleared} face={face} />
+              <Row key={line.id} line={line} history={history} onOpen={onOpen} peekOpen={peek === line.id} onPeek={setPeek} asks={asksOn.get(line.id) ?? NO_NAMES} links={links} />
             ))}
           </WorkerGroup>
         ))}
-        {onJumpToAsk && !!coordinator.asks?.length && <CoordinatorAsks asks={coordinator.asks} onJump={onJumpToAsk} />}
+        {onJumpToAsk && asks.length > 0 && <CoordinatorAsks asks={asks} threads={lines.byId} links={links} onJump={onJumpToAsk} />}
       </div>
     </aside>
   );

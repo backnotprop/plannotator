@@ -5,14 +5,14 @@
  * agent the chat was taken from is not one of the thread's agents any more. Pure.
  */
 import { inboxPermissionSession } from '@plannotator/core/inbox-permission';
-import { inboxActiveHandoff, inboxHandoffOwner, inboxSavedResume, type InboxMessageWire } from '@plannotator/core/inbox-types';
+import { inboxActiveHandoff, inboxHandoffOwner, inboxSavedResume, isInboxUnsettledSwitch, type InboxMessageWire } from '@plannotator/core/inbox-types';
 
 type NoteMessage = Pick<InboxMessageWire, 'coordinator_note' | 'handoff'>;
 
 export const isSwitchNote = (message: NoteMessage): boolean => message.coordinator_note?.kind === 'switch';
 
 /** A switch that moved nothing (yet): its agent still starting, or cancelled. */
-export const isUnsettledSwitch = (message: NoteMessage): boolean => isSwitchNote(message) && (!message.handoff || !!message.handoff.undone_at);
+export const isUnsettledSwitch = (message: NoteMessage): boolean => isInboxUnsettledSwitch(message);
 
 const none: ReadonlySet<string> = new Set();
 

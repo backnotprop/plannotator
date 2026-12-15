@@ -230,6 +230,13 @@ function trustOfTarget(value: Record<string, unknown>): { trust?: InboxLaunchTru
   return { trust: { folder, facts } };
 }
 
+/** Where the Inbox started a session (`launchedSessions`). */
+export interface InboxLaunchedSession {
+  in: "rex" | "t3" | "orca" | "background";
+  block: string | null;
+  ref: string | null;
+}
+
 /** How many `-N` names a scratch folder tries before it gives up. */
 const SCRATCH_TRIES = 999;
 
@@ -2248,7 +2255,7 @@ ${result.text}`);
   };
 
   /** Stop: the host's stop (or Cancel during a clone). The line it leaves. */
-  const stopLaunch = async (root: InboxMessage, host: LaunchHost, by: "person" | "coordinator" = "person"): Promise<InboxRun | null> => {
+  const stopLaunch = async (root: InboxMessage, host: LaunchHost, by: "person" | "coordinator" = "person", mustEnd = false): Promise<InboxRun | null> => {
     const launch = root.launch!;
     const state = stateOf(host);
     // T3 Code runs it: nothing to stop from here, and the line stays as it is.
@@ -2293,6 +2300,11 @@ ${result.text}`);
       stopping.delete(launch.id);
     }
     startLog(launch.id, `stop ${launch.session_ref}: exit ${result.exitCode}\n${result.text}`);
+    // A coordinator's `close` says what ended: a stop that failed leaves the launch as it runs.
+    if (mustEnd && result.exitCode !== 0) {
+      memo.heldReply = null;
+      throw new InboxError("close_failed", "Its agent could not be stopped. Nothing was closed.");
+    }
     // A coordinator's stop never relabels the person's: theirs stands while the session stays stopped.
     if (by === "person") memo.stoppedByCoordinator = false;
     else if (memo.stoppedAt === null) memo.stoppedByCoordinator = true;
@@ -3633,6 +3645,41 @@ ${result.text}`);
       if (!root.launch!.session_ref && !root.launch!.clone && starting.has(root.launch!.id)) throw new InboxError("still_starting", "It is still starting; try again in a moment.");
       return stopLaunch(root, host, "coordinator");
     },
+    /**
+     * Every session the Inbox started (its newest launch, not deleted) and where: one pass over the launches, no run
+     * read, for what each agent runs in (inbox-runs-in.ts) and for a coordinator's `close` (inbox-agent-close.ts).
+     * `block`: its own Rex pane, when the Inbox had Rex make one; `ref`: its host's own id for it (`claude attach <ref>`).
+     */
+    launchedSessions(): Map<string, InboxLaunchedSession> {
+      const out = new Map<string, InboxLaunchedSession>();
+      for (const root of roots()) {
+        const launch = root.launch!;
+        const session = inboxLaunchedSession(root);
+        if (launch.deleted_at || !session || !hostOf(launch)) continue;
+        out.set(session, { in: inboxLaunchInT3(launch) ? "t3" : inboxLaunchInOrca(launch) ? "orca" : inboxLaunchInRex(launch) ? "rex" : "background", block: ownPaneOf(launch)?.block ?? null, ref: launch.session_ref ?? null });
+      }
+      return out;
+    },
+    /** A finished session's Stop, as a coordinator's (`stopThread`): whichever launch runs it. The same session starts again on a reply. */
+    async stopSession(session: string): Promise<InboxRun | null> {
+      const root = roots().filter((m) => !m.launch!.deleted_at && inboxLaunchedSession(m) === session && hostOf(m.launch!)).at(-1);
+      const host = root ? hostOf(root.launch!) : null;
+      if (!root || !host || isAppOwned(root.launch!)) throw new InboxError("launch_not_found", "The Inbox did not start this agent, so it cannot stop it.");
+      return stopLaunch(root, host, "coordinator", true);
+    },
+    /** Whether a turn of a session the Inbox started runs, as its host says now; null when it says nothing. */
+    busyOf(session: string): boolean | null {
+      const root = roots().filter((m) => !m.launch!.deleted_at && inboxLaunchedSession(m) === session).at(-1);
+      return (root && hostOf(root.launch!)?.live(session)?.busy) ?? null;
+    },
+    /** The processes `agent`'s own host finds for a session (Pi's claims); none for a host that has no such check. */
+    /** The Claude folder the person's shell sets, as last read; null when it sets none. */
+    shellClaudeDir: (): string | null => shell?.kept?.CLAUDE_CONFIG_DIR ?? null,
+    async hostPids(agent: string, session: string, listing: string): Promise<number[]> {
+      return (await hostList.find((host) => host.agent === agent)?.sessionPids?.(session, listing)) ?? [];
+    },
+    /** T3 Code's word on a thread of its own: whether its turn is over (`turnEnded`), and settling it (`settle`). */
+    t3Thread: { ended: (thread: string) => t3.turnEnded(thread), settle: (thread: string) => t3.settle(thread) },
     /** The thread's launch as its run line follows it (`threadLaunch`), deleted or not; null when its agent was not launched here. */
     launchOfThread(threadId: string): InboxLaunchRecord | null {
       return threadLaunch(threadId)?.launch ?? null;

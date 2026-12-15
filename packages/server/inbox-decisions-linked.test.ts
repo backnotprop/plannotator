@@ -18,7 +18,7 @@
  *
  * What this catches: a linked computer's coordinator missing from the window read, either way, or not named by its
  * computer (its presses would go to the wrong Inbox), or echoed back to the computer it came from; a change there not
- * reaching this window's stream; a press not landing there, landing here, or taken from an agent's bare call; an
+ * reaching this window's stream; a worker's step count missing on the other computer while Grid is off; a press not landing there, landing here, or taken from an agent's bare call; an
  * agent's bare read of the other's coordinators through the forward; the other computer's switch turned off (its own
  * Settings save) still listing its coordinator here, or turned on again not bringing it back. The switch is
  * config.json's, one file for this process, so Studio's is decided by its `coordinator` option and Laptop's by its save.
@@ -400,7 +400,10 @@ describe("coordinators on a linked computer", () => {
     const id = ((await made.json()) as Json).coordinator.id as string;
     const agent = (body: Json) => fetch(`${at(server.port)}/api/inbox/coordinator`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ by: { host: "claude-code", session: `launch:${launch}` }, ...body }) });
     expect((await agent({ verb: "adopt", thread: worker.thread_id })).status).toBe(200);
-    return { id, chat: chat.thread_id, worker: worker.thread_id, agent };
+    /** The worker's checklist of three, `done` of them done. */
+    const steps = (done: number) =>
+      server.store.setThreadSteps({ thread_id: worker.thread_id, agent: { kind: "agent", host: "claude-code", session: `ses_worker_${name}`, name: "Claude Code" }, steps: ["Find the rounding", "Fix it", "Test it"].map((step, i) => ({ step, status: i < done ? "done" : "todo" })) });
+    return { id, chat: chat.thread_id, worker: worker.thread_id, agent, steps };
   };
 
   test("each window lists the other's coordinator with its computer, hears its changes, and its presses land there; off there, it is gone", async () => {
@@ -437,6 +440,20 @@ describe("coordinators on a linked computer", () => {
         [onLaptop.id, null, onLaptop.chat, [onLaptop.worker]],
         [onStudio.id, studioId, onStudio.chat, [onStudio.worker]],
       ]);
+
+      // Each worker's step count (the Threads panel's "1/3") reaches the other computer's window too, and follows a change
+      // there, with Grid off on both. (The switch turned on while the other is quiet: inbox-coordinator-steps-redial.test.ts.)
+      const count = async (server: InboxServer, thread: string) => {
+        const list = (await (await fetch(`${at(server.port)}/api/inbox/threads?archived=exclude&snoozed=exclude&machines=1&grid=1`, { headers: own(server.port) })).json()) as Json;
+        const row = (list.sections as Json[]).flatMap((section) => section.threads as Json[]).find((r) => r.thread_id === thread);
+        return row?.steps_progress ? `${row.steps_progress.done}/${row.steps_progress.total}` : null;
+      };
+      onLaptop.steps(1);
+      onStudio.steps(2);
+      await waitFor("Laptop's worker's steps on Studio", async () => (await count(studio, onLaptop.worker)) === "1/3", 15_000);
+      await waitFor("Studio's worker's steps on Laptop", async () => (await count(laptop, onStudio.worker)) === "2/3", 15_000);
+      onLaptop.steps(2);
+      await waitFor("a step done on Laptop, on Studio", async () => (await count(studio, onLaptop.worker)) === "2/3", 15_000);
 
       // A change on Laptop (its coordinator's summary) reaches Studio's window: its stream says so and the read has it.
       const heard = stream.names.filter((name) => name === "coordinators").length;
