@@ -312,13 +312,20 @@ test('phone to desktop in both directions, with a reload in the middle of a word
       await box(phone).fill(partial);
       await phone.reload();
       await expect(box(phone)).toHaveValue(partial);
-      await box(phone).fill(partial + 'se the fee.');
+      // Resume the word at its end. Replacing the whole field would miss a lost or duplicated prefix.
+      await box(phone).tap();
+      await box(phone).press('End');
+      await box(phone).pressSequentially('se the fee.');
+      expect(await box(phone).inputValue()).toBe('Please reimburse the fee.');
       await phone.goto(viewer.url);
       await expect.poll(() => onDisk(owner, id), { timeout: 15_000 }).toBe(partial + 'se the fee.');
       await phone.close();
       await visit(page, owner, id);
       await expect(box(page)).toHaveValue(partial + 'se the fee.');
-      await box(page).fill('Please reimburse the fee today.');
+      await box(page).press('End');
+      await box(page).press('Backspace');
+      await box(page).pressSequentially(' today.');
+      expect(await box(page).inputValue()).toBe('Please reimburse the fee today.');
       await expect.poll(() => onDisk(owner, id)).toBe('Please reimburse the fee today.');
       await visit(page, viewer, id);
       await expect(box(page)).toHaveValue('Please reimburse the fee today.');
