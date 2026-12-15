@@ -12,6 +12,8 @@
  *  4. Asks read as the worker rows, on their column grid: one line cut with an ellipsis, no state words, a heading like
  *     the others, newest first.
  *
+ *  5. The thread header's counts (open questions, Artifacts) stay inside their button at two and three digits, pressed or not.
+ *
  * On a phone the panel is full width (no edge), and the drop-down and Done are the same.
  *
  * THREADS_PANEL_BEFORE=1 only takes the pictures (for a build from before these changes). Pictures go to
@@ -278,13 +280,14 @@ async function asksReadAsRows(page: Page): Promise<void> {
   });
   for (const icon of grid.marks) expect(icon).toEqual(grid.mark);
   for (const at of grid.names) expect(at).toBe(grid.title);
-  expect(new Set(grid.heads).size).toBe(1);
+  // The marks start under their heading's words (the person's pick, "B · Threads move out").
+  expect(new Set([...grid.heads, grid.mark[0]]).size).toBe(1);
 }
 
 /** One tall picture of the whole panel (every group open but Done's rows shown too), light and dark, with guide lines on
  *  the worker marks' and titles' left edges and the headings' left edge. */
 async function guidedShot(page: Page, name: string): Promise<void> {
-  await page.setViewportSize({ width: 1440, height: 1500 });
+  await page.setViewportSize({ width: 1440, height: 900 });
   const fold = doneFold(page);
   if ((await fold.getAttribute('aria-expanded')) !== 'true') await fold.click();
   await page.evaluate(() => {
@@ -461,6 +464,87 @@ test('phone: the panel is full width with no edge; the drop-down and Done are th
     await page.locator('.ib-co-asks').scrollIntoViewIfNeeded();
     await shot(page, 'phone-asks');
     expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
+/** One header button and its count: the button's box, where the number ends in it, and where the next control starts. */
+const countBoxes = (page: Page, thread: string) =>
+  page.locator(`section.ib-pane[data-thread-id="${thread}"] .ib-phead`).first().evaluate((bar) => {
+    const buttons = [...bar.querySelectorAll<HTMLElement>('button')].filter((b) => b.getClientRects().length > 0);
+    return [...bar.querySelectorAll<HTMLElement>('.ib-artbtn')].filter((b) => b.getClientRects().length > 0).map((button) => {
+      const box = button.getBoundingClientRect();
+      const n = button.querySelector('.ib-artbtn-n')?.getBoundingClientRect() ?? null;
+      const next = buttons[buttons.indexOf(button) + 1]?.getBoundingClientRect().left ?? Infinity;
+      return { name: button.getAttribute('aria-label'), width: Math.round(box.width * 10) / 10, height: Math.round(box.height), room: n ? box.right - n.right : null, lead: n ? n.left - box.left : null, toNext: next - box.right };
+    });
+  });
+
+test('the header counts: two and three digits stay inside their button, pressed or not, light and dark', async ({ browser }: { browser: Browser }) => {
+  test.setTimeout(180_000);
+  // Ten open questions and 120 files, as a long coordinator chat has.
+  const files = join(folder, 'notes');
+  mkdirSync(files, { recursive: true });
+  const paths = Array.from({ length: 120 }, (_, i) => {
+    const path = join(files, `note-${i + 1}.md`);
+    writeFileSync(path, `# Note ${i + 1}\n`);
+    return path;
+  });
+  const asked = (from: number) => Array.from({ length: 5 }, (_, i) => question(`Ship part ${from + i}?`, 'Yes', 'Not yet')).join('\n\n');
+  const first = await say('ses-laptop-counts', { subject: 'Release notes for every part', body: asked(1) });
+  await say('ses-laptop-counts', { reply_to: first.message_id, body: asked(6) });
+  for (let i = 0; i < paths.length; i += 20) await say('ses-laptop-counts', { reply_to: first.message_id, body: `Notes ${i + 1} to ${i + 20}.`, attachments: paths.slice(i, i + 20) });
+
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 3, colorScheme: 'light', reducedMotion: 'reduce' });
+  try {
+    const page = await context.newPage();
+    await page.goto(`${laptop.url}#thread=${first.thread_id}`);
+    const pane = page.locator(`section.ib-pane[data-thread-id="${first.thread_id}"]`).first();
+    const questions = pane.locator('[data-questions-only-switch]');
+    const artifacts = pane.locator('[data-artifacts-button]');
+    await expect(questions.locator('.ib-artbtn-n')).toHaveText('10', { timeout: 30_000 });
+    await expect(artifacts.locator('.ib-artbtn-n')).toHaveText('120');
+    const picture = async (name: string) => {
+      for (const scheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+        await page.waitForTimeout(250);
+        await settled(page);
+        const bar = (await pane.locator('.ib-phead').first().boundingBox())!;
+        await page.screenshot({ path: join(shots, `${before ? 'before' : 'after'}-header-counts-${name}-${scheme}.png`), clip: { x: bar.x + bar.width - 330, y: bar.y, width: 330, height: bar.height } });
+      }
+    };
+    const inside = async () => {
+      if (before) return [];
+      const boxes = await countBoxes(page, first.thread_id);
+      for (const b of boxes) {
+        expect(b.height, `${b.name}`).toBe(30);
+        expect(b.toNext, `${b.name} keeps off the next button`).toBeGreaterThanOrEqual(0);
+        if (b.room === null) continue;
+        expect(b.room, `${b.name} holds its number`).toBeGreaterThanOrEqual(2);
+        expect(b.lead, `${b.name} holds its number`).toBeGreaterThanOrEqual(0);
+      }
+      return boxes.map((b) => [b.name, b.width]);
+    };
+    await page.mouse.move(1, 1);
+    const rest = await inside();
+    await picture('rest');
+    await artifacts.hover();
+    await inside();
+    await picture('hover-artifacts');
+    await questions.click();
+    await expect(questions).toHaveAttribute('aria-pressed', 'true');
+    await page.mouse.move(1, 1);
+    // Pressing moves nothing: every button is as wide as it was.
+    expect(await inside()).toEqual(rest);
+    await picture('questions-on');
+    await questions.click();
+    await artifacts.click();
+    await expect(artifacts).toHaveAttribute('aria-pressed', 'true');
+    await page.mouse.move(1, 1);
+    const open = await inside();
+    if (!before) expect(open.find(([name]) => String(name).startsWith('Artifacts'))).toEqual(rest.find(([name]) => String(name).startsWith('Artifacts')));
+    await picture('artifacts-on');
   } finally {
     await context.close();
   }

@@ -57,7 +57,7 @@
 .ib-co-asks .ib-co-fold { display: block; min-height: 0; padding: 8px 8px 4px; color: inherit; text-align: start; }
 .ib-co-asks .ib-co-fold:hover { background: none; }
 .ib-co-askrow {
-  display: flex; gap: 8px; align-items: center; width: 100%; min-height: 32px; padding: 0 8px 0 30px; text-align: left;
+  display: flex; gap: 8px; align-items: center; width: 100%; min-height: 32px; padding: 0 8px; text-align: left;
   font: inherit; border: 0; border-radius: 6px; color: var(--foreground); background: none; cursor: pointer;
 }
 .ib-co-askrow:is(:hover, :focus-visible, [data-selected]) { background: var(--co-step, var(--ib-sel)); }
@@ -372,7 +372,10 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 .pn-inbox .ib-co-worker[data-co-file] section.ib-pane { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
 .pn-inbox .ib-co-worker[data-co-file] .ib-view:not(.ib-full),
 .pn-inbox .ib-co-dock[data-compact] .ib-co-worker[data-co-file] .ib-view { position: absolute; inset: 0; z-index: 2; border-radius: 0; box-shadow: none; }
-.ib-co-panel .ib-co-row { padding-inline-start: 30px; }
+/* One column grid for the whole panel (the person, 2026-12-14: "Asks may have the best width, and it's the others that need
+   to conform"): every row's mark starts under its heading's words, as an ask's does (`.ib-co-askrow`), and a row's
+   drop-down keeps the same two columns. */
+.ib-co-panel .ib-co-peek { padding-inline-start: 10px; }
 .ib-co-panel .ib-co-l1 { width: 100%; }
 .ib-co-panel .ib-co-name { max-width: min(70%, calc(100% - 96px)); }
 .ib-co-panel .ib-co-steps { width: auto; min-width: 25px; }
