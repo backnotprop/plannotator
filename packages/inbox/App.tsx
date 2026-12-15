@@ -686,19 +686,15 @@ function Inbox() {
     settings: settings?.notifications ?? null,
     // Agent news rings the doorbell by its rules and the person's choice (sound.ts); notices it rang for are silent.
     onAgentNews: sound.arrived,
-    // Another Inbox tab in front raises what arrives; this one stays quiet.
     otherTabInFront: () => sound.otherTabInFront(),
     // A question in the thread the person has open and visible raises nothing (the tab in front is notify.ts's check).
     threadOnScreen: (threadId) => panesOnScreen.shows(threadId) && routeRef.current.thread === threadId,
     onSettings: (next) => setSettings((current) => (current ? { ...current, notifications: next } : current)),
-    // A click on a notification: the thread opens, and the list on screen catches up, even with a
-    // thread open. The one exception to "the list holds still while a thread is open" (settle.ts):
-    // the person was away, and the thread notified may not be on screen at all.
+    // A notification click adopts the current list even if a thread is already open (settle.ts).
     openThread: (threadId) => {
       writeRoute({ page: 'inbox', project: null, thread: threadId });
       void refreshList(true);
     },
-    // A click on a burst's notice: the list at rest, as it now is.
     openList: () => {
       writeRoute({ page: 'inbox', project: null, thread: null });
       void refreshList(true);
@@ -3489,6 +3485,10 @@ function Inbox() {
   }, [latest, tabCount]);
   const { openQueue, decisionModeOn, decideInThread, decideQuestion, sittingDecisions, sittingRead, closeDecide, decisionsTouched } = useDecideSitting({ settings, decisions, setDecisions, decide, setDecide, decideOpener, decisionWatch, refreshDecisions, refreshList, route });
   const { decisionQueue, cards: queueCards, refresh: refreshQueue, failed: queueFailed } = useDecisionQueue(decisionModeOn, !!decide?.globalQueue, latestRows, openQueue);
+  useEffect(() => {
+    const tourVisible = route.page === 'tour' && (route.step ?? 1) < TOUR_STEPS && tourPageInFront();
+    notifications.queueChanged(tourVisible ? undefined : decisionQueue);
+  }, [notifications.queueChanged, decisionQueue, route]);
   const snoozeBack = useSnoozeBack({ thread, route, listedOpenRow, looking, openThreadCovered, lookRef: paneReads.activeLook, trackLook, refreshList, snoozed: latest?.snoozed, refreshSnoozes, seen: inboxApi.seen });
   // The list's Archived group (approval "inbox-archived-group") and Settings → Archived's Unarchive.
   const archivedFilter = useCallback((rows: readonly InboxListRow[]) => filterShown([{ id: 'archived', label: 'Archived', threads: [...rows] }])[0]?.threads ?? rows, [filterShown]);
