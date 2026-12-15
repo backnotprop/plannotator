@@ -2440,6 +2440,24 @@
           "items": {
             "type": "string"
           }
+        },
+        "places": {
+          "type": "object",
+          "properties": {
+            "conductor-app": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "conductor": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": true
         }
       },
       "required": [
@@ -9938,6 +9956,24 @@
           "items": {
             "type": "string"
           }
+        },
+        "places": {
+          "type": "object",
+          "properties": {
+            "conductor-app": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "conductor": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": true
         },
         "tags": {
           "type": "array",
