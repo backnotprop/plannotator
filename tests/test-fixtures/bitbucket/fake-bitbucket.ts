@@ -118,6 +118,8 @@ export function startFakeBitbucket(options: FakeBitbucketOptions): FakeBitbucket
     async fetch(req) {
       const url = new URL(req.url);
       const path = url.pathname;
+      // People's pictures, as Atlassian's avatar hosts serve them: public, no token (the Inbox's avatar route sends none).
+      if (options.avatarsHere && req.method === "GET" && /^\/avatars\/[^/]+\.png$/.test(path)) return new Response(AVATAR_PNG, { headers: { "content-type": "image/png" } });
       const auth = authOf(req);
       let body: unknown;
       if (req.method === "POST") {
@@ -131,7 +133,6 @@ export function startFakeBitbucket(options: FakeBitbucketOptions): FakeBitbucket
       }
 
       const origin = url.origin;
-      if (options.avatarsHere && req.method === "GET" && /^\/avatars\/[^/]+\.png$/.test(path)) return new Response(AVATAR_PNG, { headers: { "content-type": "image/png" } });
       /** An acme fixture as Bitbucket answers it; with `avatarsHere`, its pictures on this server. */
       const acmeFixture = (name: string) => {
         const text = fixture(name);
