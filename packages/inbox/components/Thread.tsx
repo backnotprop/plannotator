@@ -5012,7 +5012,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
                     ))}
                   </ul>
                 )}
-                {message === last && runInMessage && !runInCard && runLineEl}{message === last && !shownRun && launched && !machine && message.author.kind === 'agent' && <RunLineAfter launchId={launched.id} agent={launched.agent} />}
+                {message === last && runInMessage && !runInCard && runLineEl}{message === last && !shownRun && launched && message.author.kind === 'agent' && <RunLineAfter launchId={launched.id} agent={launched.agent} machine={machine?.id ?? null} reply={message.id} />}
                 {message === last && !shownRun && (delivered || inboxTagsOnly(last, askedBy(last))) && tagLines.length > 0 && (
                   // Lines (approval "inbox-tag-agents"): the owner first (none when only its tags get it), then each tagged session.
                   <ul className="ib-tg-dl" data-tag-lines="" tabIndex={-1}>

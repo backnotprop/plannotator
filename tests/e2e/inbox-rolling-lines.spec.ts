@@ -8,6 +8,9 @@
  *     step in a popover on the lines (the lines close it), the failed command marked.
  *  2. Finished: Pi answers; under its answer, "Pi worked for … · 6 steps", which opens the same list in place.
  *
+ *  3. A longer turn on a short screen and desktop, in both themes. Both ends of the list are reachable and
+ *     scrolling the line out of the message pane dismisses the popup without bringing the line back.
+ *
  * A turn gone silent ("no output for N min") is the Inbox's rule after ten minutes of the server's own time, guarded in
  * packages/core/inbox-run-line.test.ts and runLineSteps.test.tsx, not here.
  *
@@ -59,8 +62,8 @@ const STEPS = [
   think('so the store has to merge them by id.'),
 ];
 
-async function page(browser: Browser, phone: boolean): Promise<Page> {
-  const context = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: 'light' } : { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, colorScheme: 'light' });
+async function page(browser: Browser, phone: boolean, height = 844): Promise<Page> {
+  const context = await browser.newContext(phone ? { viewport: { width: 390, height }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: 'light' } : { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, colorScheme: 'light' });
   contexts.push(context);
   const p = await context.newPage();
   return p;
@@ -74,10 +77,10 @@ const newestGap = (reel: Locator) =>
     return newest ? Math.round(el.getBoundingClientRect().bottom - newest.getBoundingClientRect().bottom) : null;
   });
 
-const shot = async (p: Page, name: string) => {
+const shot = async (p: Page, name: string, scale: 'device' | 'css' = 'device') => {
   mkdirSync(shotsDir, { recursive: true });
   await p.waitForTimeout(500);
-  await p.screenshot({ path: join(shotsDir, `${name}.png`) });
+  await p.screenshot({ scale, path: join(shotsDir, `${name}.png`) });
 };
 
 test.describe.configure({ mode: 'serial' });
@@ -131,19 +134,24 @@ test.afterAll(async () => {
   }
 });
 
-test('working and finished: Pi’s own steps under its run line, on a desktop and a phone', async ({ browser }) => {
-  fake.configure({ steps: STEPS, hold: true, answer: 'Ticks now merge by project id' });
-  const desk = await page(browser, false);
+async function startPi(desk: Page, prompt: string) {
   await desk.goto(url);
   await desk.locator('.ib-side [data-open-compose]').click();
   const d = desk.locator('dialog[data-compose]');
   await d.locator('[data-compose-to]').click();
   await d.locator('[data-compose-start="pi"]').click();
-  await d.getByRole('textbox', { name: 'Message' }).fill('Let me tick several projects at once in the project menu.');
+  await d.getByRole('textbox', { name: 'Message' }).fill(prompt);
   const answer = await nextPostAnswer<{ thread_id: string }>(desk, '/api/inbox/messages');
   await d.locator('[data-compose-send]').click();
   const { thread_id: threadId } = await answer();
   await desk.goto(`${url}#thread=${threadId}`);
+  return threadId;
+}
+
+test('working and finished: Pi’s own steps under its run line, on a desktop and a phone', async ({ browser }) => {
+  fake.configure({ steps: STEPS, hold: true, answer: 'Ticks now merge by project id' });
+  const desk = await page(browser, false);
+  const threadId = await startPi(desk, 'Let me tick several projects at once in the project menu.');
   const run = desk.locator('.ib-run[data-run="working"]');
 
   // 1. Working: the lines follow Pi, a step at a time; the line counts them.
@@ -205,4 +213,57 @@ test('working and finished: Pi’s own steps under its run line, on a desktop an
   await shot(phone, 'phone-2-finished');
   await phone.locator('[data-run-steps-done] button').click();
   await expect(phone.locator('[data-run-steps-pop]')).toHaveCount(0);
+});
+
+test('a long list fits above or below its line and closes when the line leaves the messages', async ({ browser }) => {
+  const files = [
+    'ProjectMenu', 'ProjectRow', 'ProjectList', 'ProjectFilter', 'ProjectStore', 'ProjectPicker', 'ProjectSearch', 'ProjectName',
+    'ProjectIcon', 'ProjectTag', 'ProjectNotes', 'ProjectLinks', 'ProjectView', 'ProjectSettings', 'ProjectHistory', 'ProjectArchive',
+  ];
+  fake.configure({
+    steps: files.flatMap((file) => [tool(file, 'read', { path: `src/${file}.tsx` }, 20), done(file, {}, 20)]),
+    answer: files.map((file) => `### ${file}\n\nChecked how \`${file}.tsx\` handles the selection when switching projects.`).join('\n\n'),
+  });
+  const desk = await page(browser, false);
+  const threadId = await startPi(desk, 'Check how project selection works across the app.');
+  const phone = await page(browser, true, 480);
+  await phone.goto(`${url}#thread=${threadId}`);
+  for (const p of [phone, desk]) {
+    const trigger = p.locator('[data-run-steps-done] button');
+    const pane = p.locator('.ib-pbody').filter({ has: trigger });
+    const popup = p.locator('[data-run-steps-pop]');
+    const list = popup.locator('ol');
+    await expect(trigger).toContainText(`${files.length} steps`);
+    // Leave room after the last message so we can scroll its summary to the middle of the viewport.
+    await p.addStyleTag({ content: '[data-run-steps-done] { padding-bottom: 50vh; }' });
+    for (const colorScheme of ['light', 'dark'] as const) {
+      const name = `${p === phone ? 'short' : 'desktop'}-${colorScheme}`;
+      await p.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+      await trigger.evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        el.closest('.ib-pbody')!.scrollTop += rect.top + rect.height / 2 - innerHeight / 2;
+      });
+      await trigger.click();
+      await expect(list.locator('li')).toHaveCount(files.length);
+      await shot(p, name + '-first', 'css');
+      await expect(popup).toBeInViewport({ ratio: 1 });
+      await expect(list.locator('li').first()).toBeInViewport({ ratio: 1 });
+      await list.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      expect(await list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+      // Chromium rounds scrollTop to device pixels, leaving a fractional pixel at the list edge.
+      await expect(list.locator('li').last()).toBeInViewport({ ratio: 0.99 });
+      await shot(p, name + '-last', 'css');
+      // Move the line just past the pane edge, still close enough for a stray popup to cover the message.
+      const scrolledTo = await pane.evaluate((el) => {
+        const line = el.querySelector('[data-run-steps-done] button')!;
+        el.scrollTop += line.getBoundingClientRect().top - el.getBoundingClientRect().bottom - 4;
+        return el.scrollTop;
+      });
+      await expect(trigger).not.toBeInViewport();
+      await shot(p, name + '-away', 'css');
+      await expect(popup).toHaveCount(0);
+      await expect(trigger).not.toBeFocused();
+      expect(await pane.evaluate((el) => el.scrollTop)).toBe(scrolledTo);
+    }
+  }
 });

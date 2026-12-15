@@ -62,8 +62,10 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number }
     t.changed.clear();
     for (const listener of listeners) listener(frame);
   };
+  // Every change is heard later than the last, even within a millisecond: of two snapshots, the one heard later is newer.
+  let heard = 0;
   const changed = (t: Turn, atOnce = false) => {
-    t.turn.heard_at = now();
+    t.turn.heard_at = heard = Math.max(heard + 1, now());
     if (atOnce) return send(t);
     if (t.timer) return;
     const wait = Math.max(0, t.sentAt + frameMs - now());
