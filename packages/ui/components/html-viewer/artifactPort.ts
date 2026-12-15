@@ -93,7 +93,12 @@ export function watchFocusIn(frame: HTMLIFrameElement, port: MessagePort): () =>
 export interface PageFiles {
   list: readonly { name: string; width?: number; height?: number }[];
   load(name: string, px: number): Promise<Blob | null>;
+  /** What one load fetches for that name at that width (the file and the copy): asks with the same key share it. */
+  keyOf?(name: string, px: number): string;
 }
+
+/** Loads at a time for one page: the window's own calls never wait behind its pictures. */
+export const PAGE_FILE_LOADS = 4;
 
 /**
  * The host's half of a page's files on the guard's port: the list once, at the port's taking (empty without files,
@@ -108,14 +113,53 @@ export function servePageFiles(port: MessagePort, files: PageFiles | undefined):
   } catch {
     // Closed with its frame.
   }
+  // One answer per file and width for the page's life (asked again, it is the same bytes: no second load), and at
+  // most PAGE_FILE_LOADS loads at a time, those on screen before the ones asked ahead.
+  const answers = new Map<string, Promise<Blob | null>>();
+  const waiting: { key: string; near: boolean; start: () => void }[] = [];
+  let running = 0;
+  const next = () => {
+    while (running < PAGE_FILE_LOADS && waiting.length > 0) {
+      const at = waiting.findIndex((job) => job.near);
+      const [job] = waiting.splice(at < 0 ? 0 : at, 1);
+      running++;
+      job!.start();
+    }
+  };
+  const answerFor = (name: string, px: number, near: boolean): Promise<Blob | null> => {
+    const key = files!.keyOf ? files!.keyOf(name, px) : `${name}\n${px}`;
+    const kept = answers.get(key);
+    if (kept) {
+      if (near) for (const job of waiting) if (job.key === key) job.near = true;
+      return kept;
+    }
+    const answer = new Promise<Blob | null>((resolve) => {
+      waiting.push({
+        key,
+        near,
+        start: () => {
+          files!.load(name, px).catch(() => null).then((blob) => {
+            running--;
+            // A load that failed may be asked again (the window was offline a moment).
+            if (!blob) answers.delete(key);
+            resolve(blob);
+            next();
+          });
+        },
+      });
+    });
+    answers.set(key, answer);
+    next();
+    return answer;
+  };
   return (data) => {
-    const ask = data as { type?: unknown; req?: unknown; name?: unknown; px?: unknown } | null;
+    const ask = data as { type?: unknown; req?: unknown; name?: unknown; px?: unknown; near?: unknown } | null;
     if (!ask || ask.type !== PAGE_FILE_MESSAGE) return false;
     if (typeof ask.req !== 'string') return true;
     const req = ask.req;
     const name = typeof ask.name === 'string' ? ask.name : '';
     const px = typeof ask.px === 'number' && Number.isFinite(ask.px) && ask.px > 0 ? ask.px : 0;
-    const load = files && names.has(name) ? files.load(name, px).catch(() => null) : Promise.resolve(null);
+    const load = files && names.has(name) ? answerFor(name, px, ask.near === true) : Promise.resolve(null);
     void load.then((blob) => {
       try {
         port.postMessage(blob ? { type: PAGE_FILE_MESSAGE, req, blob } : { type: PAGE_FILE_MESSAGE, req });

@@ -32,6 +32,10 @@ export function pageFilesOf(attachments: readonly Picture[] | undefined): PageFi
   if (byName.size === 0) return undefined;
   return {
     list: [...byName].map(([name, picture]) => ({ name, width: picture.width, height: picture.height })),
+    keyOf(name, px) {
+      const picture = byName.get(name);
+      return picture ? `${picture.id}:${pageFileCopyWidth(picture, px) ?? 'whole'}` : `?${name}`;
+    },
     async load(name, px) {
       const picture = byName.get(name);
       if (!picture) return null;

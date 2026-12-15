@@ -7,9 +7,8 @@
  * name the host did not list is asked for at all; a listed picture is not drawn from the bytes the host hands over;
  * a name not listed is not given back to the page as it wrote it (so it never breaks as it should); the page's own
  * load and error handlers hear the guard's stand-in; a key the person pressed as their Tab brought focus in is lost
- * because the page kept the frame busy past the Tab window before the focus event was handled; a colour or date the
- * person chose in the browser's picker does not count as theirs, or a script's checkbox click() that the page turned
- * into such an input inside the dispatch does.
+ * because the page kept the frame busy past the Tab window before the focus event was handled; a trusted change with
+ * no press around it (a colour input's, or a script's checkbox click() turned colour) counts as the person's.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -119,7 +118,7 @@ describe.if(hasDom)('the frame guard with files on', () => {
     expect(sent.filter((m) => m.type === 'plannotator-bridge-action').map((m) => m.action)).toEqual(['key']);
   });
 
-  test("a colour chosen in the browser's picker counts as the person's; a script's checkbox click turned colour does not", async () => {
+  test("a trusted change with no press around it never counts, a colour input's or a checkbox's turned colour", async () => {
     document.body.innerHTML = '<input id="c" type="color"><input id="k" type="checkbox">';
     const results: boolean[] = [];
     const sendOn = (id: string) => document.getElementById(id)!.addEventListener('change', () => results.push((window as unknown as { plannotator: { send: (a: string, v?: unknown) => boolean } }).plannotator.send('colour', id)));
@@ -130,7 +129,7 @@ describe.if(hasDom)('the frame guard with files on', () => {
       Object.defineProperty(event, 'isTrusted', { value: true });
       el.dispatchEvent(event);
     };
-    // The person pressed in the frame (opening the picker), then chose a colour.
+    // The person pressed in the frame once; later a colour input changes with no press active (a page sends from a button).
     trusted(document.getElementById('c')!, 'pointerdown');
     await settle();
     trusted(document.getElementById('c')!, 'change');
@@ -140,6 +139,6 @@ describe.if(hasDom)('the frame guard with files on', () => {
     box.setAttribute('type', 'color');
     trusted(box, 'change');
     await settle();
-    expect(results).toEqual([true, false]);
+    expect(results).toEqual([false, false]);
   });
 });
