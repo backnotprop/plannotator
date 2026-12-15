@@ -27,7 +27,7 @@ import { basename, isAbsolute } from "node:path";
 import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorOpenedWhat, InboxCoordinatorSettings, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { ASK_KEY_ERROR, ASK_USAGE, isAskKey, isAskState, isAskThreads } from "@plannotator/shared/inbox/coordinator-asks";
 import { isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
-import { cleanLine, cleanLines, COORDINATOR_CAPS, COORDINATOR_PASS_STALE_MS, coordinatorStartsWithNow, passOf, passRunning, withoutListMarker } from "@plannotator/shared/inbox/coordinator-fields";
+import { cleanLine, cleanLines, COORDINATOR_CAPS, COORDINATOR_PASS_STALE_MS, coordinatorStartsWithNow, passOf, passRunning } from "@plannotator/shared/inbox/coordinator-fields";
 import { agentOf, ageWords, chatPersonOf, COORDINATOR_STATES, listLineOf, personOf, questionId, showOf, threadName, type CoordinatorAgentPlace, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
@@ -486,8 +486,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       return { text: line ? `Status line set: ${line}` : "Status line cleared.", json: { thread: ask.thread, line, was } };
     }
     if (ask.verb === "summary") {
-      // Each line as plain words: a list marker the agent wrote goes (the window draws its own bullet).
-      const text = ask.clear ? null : cleanLines(typeof ask.text === "string" ? ask.text.split("\n").map(withoutListMarker).join("\n") : ask.text, COORDINATOR_CAPS.summary, COORDINATOR_CAPS.summary_lines);
+      const text = ask.clear ? null : cleanLines(ask.text, COORDINATOR_CAPS.summary, COORDINATOR_CAPS.summary_lines);
       const saved = deps.coordinators.setSummary(c.id, text);
       if (saved.summary) deps.coordinators.log(c.id, { kind: "summary", thread_id: null, text: `Summary: ${saved.summary.text.split("\n").length} lines` });
       const lines = saved.summary ? saved.summary.text.split("\n").length : 0;

@@ -106,7 +106,7 @@ function claudeRow(accounts: InboxAccount[], account: InboxAccount, answeredAt: 
   const usage = account.usage;
   if (!usage) return { ...base, readAt: null, stale: false, cells: [], problem: { text: 'No reading yet' } };
   const cell = (window: InboxUsageWindow | null): OverviewCell => (window ? meter(window.pct, window.resetsAt, now) : { none: 'Not reported' });
-  const extra = usage.scoped.map((window) => `${window.name} ${Math.round(window.pct)}%`).join(' · ') || null;
+  const extra = usage.scoped.map((window) => `${window.name} ${Math.round(window.pct)}% used`).join(' · ') || null;
   return { ...base, cells: [cell(usage.fiveHour), cell(usage.sevenDay)], extra, problem: null };
 }
 

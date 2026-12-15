@@ -30,8 +30,8 @@ export function clearedKey(value: unknown): string | null {
   return words ? words.normalize("NFC").replace(/\s+/g, " ").toLowerCase() : null;
 }
 
-/** The summary's lines, each without a list marker the agent wrote (one kept from before the summary verb took them off), blank ones skipped. */
-export const summaryLinesOf = (summary: { text: string } | null | undefined): string[] => (summary?.text ?? "").split("\n").map(withoutListMarker).filter((line) => line.trim());
+/** Keep the original Markdown for display. Only clear comparisons ignore list markers. */
+export const summaryLinesOf = (summary: { text: string } | null | undefined): string[] => (summary?.text ?? "").split("\n").filter((line) => line.trim());
 
 /** The summary's lines the person did not clear, in order. */
 export function summaryLinesShown(summary: { text: string } | null | undefined, cleared: readonly InboxCoordinatorCleared[] | null | undefined): string[] {

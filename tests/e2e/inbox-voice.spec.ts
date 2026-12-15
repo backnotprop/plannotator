@@ -9,6 +9,8 @@
  *  - Cancel, and Esc while running: nothing posted, the box stays open. Esc at rest still closes the box.
  *  - Failures: a 403 and a challenge page post once and stop; Retry is a press, and resends the same clip; a network
  *    failure keeps the clip; an expired login says so; not signed in dims the mic with a line and a link.
+ *  - Long dictation on a linked thread in both directions, with a fast stand-in for the worklet: only the window's
+ *    Inbox receives audio. Pause, continuous speech and a failed part lead to one ordered insertion on manual Retry.
  *  - Phones only uses the touch query: no mic on a narrow desktop window, a mic on a touch screen.
  *  - A hold ends where the pointer comes up, on the button or off it, with one transcription. Cancel stays on screen,
  *    and a touch the system takes away ends the take with nothing sent.
@@ -119,7 +121,12 @@ async function startWorld(options: { version?: string; config?: Record<string, u
   );
   const child: ChildProcessWithoutNullStreams = spawn('bun', [join(repo, 'tests/e2e/voice-inbox.ts'), root, JSON.stringify({ html, version: options.version, codex: options.codex })], {
     cwd: repo,
-    env: { PATH: process.env.PATH ?? '', TMPDIR: process.env.TMPDIR ?? '/tmp', HOME: join(root, 'home'), PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_INBOX_PHONES: '0' },
+    env: {
+      PATH: process.env.PATH ?? '', TMPDIR: process.env.TMPDIR ?? '/tmp', HOME: join(root, 'home'),
+      PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER,
+      PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_INBOX_PHONES: '0',
+      PLANNOTATOR_TEST_SANDBOX: root, PLANNOTATOR_TEST_SAME_COMPUTER: '1', PLANNOTATOR_MACHINE_NAME: `Voice ${worlds.length}`,
+    },
   });
   let stderr = '';
   child.stderr.on('data', (chunk) => (stderr += String(chunk)));
@@ -173,13 +180,19 @@ async function open(browser: Browser, w: World, options: { phone?: boolean; gran
   return { context, page: await context.newPage() };
 }
 
-async function turnOn(w: World, change: Record<string, unknown> = {}) {
+async function setupPost(w: World, route: string, body: Record<string, unknown>) {
   const settings = (await (await fetch(new URL('/api/inbox/settings', w.url))).json()) as { serverSession: string };
-  const answer = await fetch(new URL('/api/inbox/settings', w.url), {
+  const answer = await fetch(new URL(`/api/inbox/${route}`, w.url), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Origin: new URL(w.url).origin },
-    body: JSON.stringify({ serverSession: settings.serverSession, voice: { on: true, ...change } }),
+    body: JSON.stringify({ serverSession: settings.serverSession, ...body }),
   });
+  expect(answer.ok, route).toBe(true);
+  return answer;
+}
+
+async function turnOn(w: World, change: Record<string, unknown> = {}) {
+  const answer = await setupPost(w, 'settings', { voice: { on: true, ...change } });
   expect(answer.status).toBe(200);
 }
 
@@ -382,6 +395,174 @@ test('a tap: runs with no finger on it, Cancel is there, a second tap stops it',
   await page.waitForTimeout(1500);
   await mic(pane(page)).click();
   await expect(box).toHaveValue('Start: Second take.');
+  await context.close();
+});
+
+/** Same Float32Array / flush protocol as the worklet served by the pre-chunking Inbox. Deliver 2:08
+ * without waiting for it. The meter still uses Chromium's fake capture device. */
+function longTake() {
+  class FastTap extends GainNode {
+    readonly port: MessagePort;
+    constructor(context: AudioContext) {
+      super(context, { gain: 0 });
+      const { port1, port2 } = new MessageChannel();
+      this.port = port1;
+      port2.onmessage = () => port2.postMessage('flushed');
+      const tone = Float32Array.from({ length: context.sampleRate }, (_, i) => 0.25 * Math.sin((2 * Math.PI * 200 * i) / context.sampleRate));
+      const silence = new Float32Array(context.sampleRate);
+      // Two cuts in pauses (one longer than the old quiet stop), then a forced cut in uninterrupted speech.
+      for (const seconds of [31, -18, 16, -1, 62]) {
+        for (let i = 0; i < Math.abs(seconds); i++) port2.postMessage(seconds > 0 ? tone : silence);
+      }
+    }
+  }
+  Object.defineProperty(window, 'AudioWorkletNode', { configurable: true, value: FastTap });
+}
+
+test('long dictation in both directions on linked Inboxes: only unfinished parts go on Retry', async () => {
+  const codex = await startWorld();
+  const api = await startWorld({ config: { inboxVoice: { on: true, engine: 'api' } } });
+  await turnOn(codex);
+  await setupPost(api, 'voice/key', { key: 'sk-test-voice-fixture' });
+  const { code } = (await (await setupPost(api, 'machines/offer', {})).json()) as { code: string };
+  const paired = await setupPost(codex, 'machines/link', { code, address: `127.0.0.1:${new URL(api.url).port}` });
+  expect(await paired.json()).toMatchObject({ machine: { both_ways: true } });
+
+  for (const [here, there] of [[codex, api], [api, codex]] as const) {
+    const phone = here === api;
+    const { context, page } = await open(speech, here, { phone });
+    await page.addInitScript(longTake);
+    const remoteCalls = there.upstreamCalls().length;
+    const box = await openReply(page, here, there.threads[0]!);
+    await box.fill('Before.');
+    here.send({ upstream: [
+      { text: 'Yes.' }, { status: 503 }, { text: 'Yes. After the pause.' },
+      { text: 'Please keep the totals on this page' }, { text: 'the totals on this page and the next.' },
+    ] });
+    await mic(pane(page)).click();
+    await expect.poll(() => here.upstreamCalls().length).toBe(2);
+    // Advance only the recording's elapsed clock. Network deadlines and the fake upstream stay on real time.
+    await page.evaluate(() => {
+      const now = performance.now.bind(performance);
+      performance.now = () => now() + 128_000;
+    });
+    await expect(pane(page).locator('.ib-dttime')).toContainText(/^2:/);
+    await expect(pane(page).locator('.ib-vprogress')).toContainText('0:31');
+    await expect(mic(pane(page))).toHaveAttribute('aria-label', 'Stop dictating');
+    await expect(sendButton(page)).toBeDisabled();
+    await expect(box).toHaveValue('Before.');
+    await shot(page, phone ? 'long-dictation-phone' : 'long-dictation');
+    await mic(pane(page)).click();
+    const retry = note(pane(page), 'offline').locator('[data-voice-retry]');
+    await expect(retry).toBeVisible();
+    expect(here.upstreamCalls()).toHaveLength(2);
+    await retry.click();
+    await expect(box).toHaveValue('Before. Yes. Yes. After the pause. Please keep the totals on this page and the next.');
+    const calls = here.upstreamCalls();
+    expect(calls).toHaveLength(5);
+    expect(calls[1]!.bytes).toBe(calls[2]!.bytes);
+    expect(calls[1]!.bytes).not.toBe(calls[0]!.bytes);
+    for (const call of calls) {
+      expect(call).toMatchObject({ path: here === codex ? '/backend-api/transcribe' : '/v1/audio/transcriptions', rate: 24_000, riff: 'RIFF' });
+      expect(call.bytes).toBeLessThan(6 * 1024 * 1024);
+    }
+    // No missing audio, and just one 3 s overlap. Count the failed request only on its successful retry.
+    const samples = calls.filter((_, index) => index !== 1).reduce((sum, call) => sum + (call.bytes - 44) / 2, 0);
+    expect(samples).toBe((128 + 3) * 24_000);
+    expect(there.upstreamCalls()).toHaveLength(remoteCalls);
+    await context.close();
+  }
+});
+
+/** Read counts only. No audio, keys or transcript text in test output. */
+function pendingVoice(page: Page) {
+  return page.evaluate(() => new Promise<{ takes: number; audio: number; completed: number; tail: number }>((resolve, reject) => {
+    const open = indexedDB.open('plannotator-inbox-voice');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction(['takes', 'parts', 'tail']);
+      const takes = tx.objectStore('takes').count();
+      const parts = tx.objectStore('parts').getAll();
+      const tail = tx.objectStore('tail').count();
+      tx.oncomplete = () => {
+        db.close();
+        resolve({
+          takes: takes.result,
+          audio: parts.result.filter(p => p.clip).length,
+          completed: parts.result.filter(p => p.text).length,
+          tail: tail.result,
+        });
+      };
+    };
+  }));
+}
+
+test('unfinished dictation after a reload: the original thread waits for Retry and only posts missing audio', async () => {
+  const w = await startWorld();
+  await turnOn(w, { engine: 'api' });
+  await setupPost(w, 'voice/key', { key: 'sk-test-recovery' });
+  const { context, page } = await open(speech, w);
+  await page.addInitScript(longTake);
+  await openReply(page, w, w.threads[0]!);
+  w.send({ upstream: [
+    { text: 'One.' }, { status: 503 }, { text: 'Two.' }, { text: 'Three two one' }, { text: 'Three two one four.' },
+  ] });
+  await mic(pane(page)).click();
+  await expect.poll(() => w.upstreamCalls().length).toBe(2);
+  await expect.poll(() => pendingVoice(page)).toMatchObject({ takes: 1, audio: 2, completed: 1 });
+  await expect.poll(async () => (await pendingVoice(page)).tail).toBeGreaterThan(1);
+  await page.reload();
+  const box = await openReply(page, w, w.threads[0]!);
+  const retry = pane(page).locator('[data-voice-retry]');
+  await expect(retry).toBeVisible();
+  await shot(page, 'unfinished-dictation');
+  expect(w.upstreamCalls()).toHaveLength(2);
+  await retry.click();
+  await expect(box).toHaveValue('One. Two. Three two one four.');
+  expect(w.upstreamCalls()).toHaveLength(5);
+  await expect.poll(() => pendingVoice(page)).toEqual({ takes: 0, audio: 0, completed: 0, tail: 0 });
+  await context.close();
+});
+
+test('unfinished dictation is cleared by Cancel, Discard and turning voice off', async () => {
+  const w = await startWorld();
+  await turnOn(w);
+  const { context, page } = await open(speech, w);
+  await page.addInitScript(longTake);
+  await openReply(page, w, w.threads[0]!);
+  w.send({ upstream: [{ status: 503 }] });
+  for (const action of ['cancel', 'discard', 'off']) {
+    await mic(pane(page)).click();
+    await expect.poll(async () => (await pendingVoice(page)).audio).toBe(3);
+    if (action === 'cancel') await page.keyboard.press('Escape');
+    else {
+      await mic(pane(page)).click();
+      const discard = pane(page).locator('[data-voice-discard]');
+      await expect(discard).toBeVisible();
+      if (action === 'discard') await discard.click();
+      else {
+        await page.goto(w.url + '#settings/voice');
+        await page.locator('[data-settings-voice]').getByRole('switch', { name: 'Voice' }).click();
+      }
+    }
+    await expect.poll(() => pendingVoice(page)).toEqual({ takes: 0, audio: 0, completed: 0, tail: 0 });
+  }
+  await context.close();
+});
+
+test('unfinished dictation still works if this browser refuses storage', async () => {
+  const w = await startWorld();
+  await turnOn(w);
+  const { context, page } = await open(speech, w);
+  await page.addInitScript(() => {
+    IDBFactory.prototype.open = () => { throw new DOMException('Disabled', 'SecurityError'); };
+  });
+  const box = await openReply(page, w, w.threads[0]!);
+  await mic(pane(page)).click();
+  await expect(pane(page).locator('.ib-vnote')).toContainText('tab');
+  await mic(pane(page)).click();
+  await expect(box).toHaveValue('Rename the build step.');
   await context.close();
 });
 
@@ -728,7 +909,7 @@ test('the network: the clip is kept, Discard drops it; an expired login says wha
   await hold(page, 900);
   await page.mouse.up();
   const offline = note(pane(page), 'offline');
-  await expect(offline).toContainText('Your clip is kept until you close this box.');
+  await expect(offline.locator('[data-voice-retry]')).toBeVisible();
   await offline.locator('[data-voice-discard]').click();
   await expect(note(pane(page), 'offline')).toHaveCount(0);
 

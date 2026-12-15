@@ -464,18 +464,18 @@ function headingNamed(name: string): HTMLButtonElement {
 test.skipIf(!hasDom)('with the coordinator switch on, Folders and Projects are two names, and each heading folds its own section only', async () => {
   setCoordinatorsForTest(true, []);
   draw({ projects: PROJECTS as never });
-  const open = () => ['Folders', 'Projects'].map((name) => headingNamed(name).getAttribute('aria-expanded'));
+  const open = () => ['Folders', 'Coordinators'].map((name) => headingNamed(name).getAttribute('aria-expanded'));
   const bodyOf = (name: string) => document.getElementById(headingNamed(name).getAttribute('aria-controls')!)!;
   expect(open()).toEqual(['true', 'true']);
   expect(bodyOf('Folders').textContent).toContain('alpha');
-  expect(bodyOf('Projects').textContent).toContain('New project');
+  expect(bodyOf('Coordinators').textContent).toContain('New coordinator');
   await click(headingNamed('Folders'));
   expect(open()).toEqual(['false', 'true']);
   expect(bodyOf('Folders').textContent).not.toContain('alpha');
   await click(headingNamed('Folders'));
-  await click(headingNamed('Projects'));
+  await click(headingNamed('Coordinators'));
   expect(open()).toEqual(['true', 'false']);
-  expect(bodyOf('Projects').textContent).not.toContain('New project');
+  expect(bodyOf('Coordinators').textContent).not.toContain('New coordinator');
   // What hides the section calls it what its heading does.
   await act(async () => openSidebarCustomizer(null));
   expect(panel()!.querySelector('[data-sbc-fixed="projects"]')!.textContent).toBe('Folders');

@@ -106,7 +106,12 @@ export interface CoordinatorUsage {
   accounts: CoordinatorUsageAccount[];
   /** Agent kinds with no reading at all. */
   not_read: CoordinatorUsageAgent[];
+  /** The other kinds a coordinator starts: the Inbox has no reader of their plans, so none will ever show. */
+  no_reader: string[];
 }
+
+/** Said, so a kind missing from the lines is not taken for one with room. */
+const NO_READER = ["Pi", "Oh My Pi", "Mistral Vibe", "Antigravity"];
 
 const NAMES: Record<CoordinatorUsageAgent, string> = { "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode" };
 
@@ -207,7 +212,7 @@ export function coordinatorUsage(reads: CoordinatorUsageReads, computer: Coordin
     }
     accounts.push(row);
   }
-  return { computer, cloud, accounts, not_read };
+  return { computer, cloud, accounts, not_read, no_reader: [...NO_READER] };
 }
 
 function computerText({ memory_free_percent: free, memory_pressure: pressure, swap_used_gb: swap, processor, agents }: NonNullable<CoordinatorUsage["computer"]>): string {
@@ -233,5 +238,6 @@ export function coordinatorUsageText(usage: CoordinatorUsage, now: number): stri
   });
   lines.unshift(...(usage.computer ? [computerText(usage.computer)] : []), ...usage.cloud);
   if (usage.not_read.length > 0) lines.push(`Plan usage not read: ${usage.not_read.map((agent) => NAMES[agent]).join(", ")}.`);
-  return lines.join("\n") || "No usage to show.";
+  lines.push(`No plan figures for ${usage.no_reader.join(", ")}: the Inbox can't read them.`);
+  return lines.join("\n");
 }
