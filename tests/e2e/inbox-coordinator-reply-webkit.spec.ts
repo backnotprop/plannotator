@@ -37,9 +37,11 @@ test.beforeAll(async () => {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   const root = inboxScratch('inbox-coordinator-reply-');
   const [home, dataDir, bin] = [join(root, 'home'), join(root, 'data'), join(root, 'bin')];
-  for (const dir of [home, dataDir, bin]) mkdirSync(dir, { recursive: true });
+  // Under the test sandbox an Inbox starts agents from this home and PLANNOTATOR_TEST_LAUNCH_PATH alone.
+  const agentsHome = join(dataDir, 'agents-home');
+  for (const dir of [home, dataDir, bin, agentsHome]) mkdirSync(dir, { recursive: true });
   // An agent whose turn keeps running: two steps, then it holds.
-  pi = installFakePi({ bin, state: join(root, 'fake-pi'), home: realpathSync(home) });
+  pi = installFakePi({ bin, state: join(root, 'fake-pi'), home: agentsHome });
   pi.configure({
     steps: [
       { waitMs: 200, event: { type: 'tool_execution_start', toolCallId: 't1', toolName: 'read', args: { path: 'docs/CHANGELOG.md' } } },
@@ -56,6 +58,7 @@ test.beforeAll(async () => {
     SHELL: pi.shell,
     PLANNOTATOR_DATA_DIR: dataDir,
     PLANNOTATOR_TEST_SANDBOX: root,
+    PLANNOTATOR_TEST_LAUNCH_PATH: `${bin}:/usr/bin:/bin`,
     PLANNOTATOR_EXPERIMENTAL: 'coordinator',
     PLANNOTATOR_BROWSER: NO_BROWSER,
     NO_BROWSER,
@@ -255,6 +258,7 @@ for (const scheme of ['light', 'dark'] as const) {
     test.setTimeout(120_000);
     const context = await sendContext(browser);
     const page = await context.newPage();
+    page.setDefaultTimeout(30_000);
     try {
       await page.goto(url);
       await page.locator('[data-coordinator-new]').first().click();
