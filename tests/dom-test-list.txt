@@ -428,6 +428,7 @@ packages/inbox/ask/side.test.tsx
 packages/inbox/ask/sideOff.test.tsx
 packages/inbox/ask/sideDebug.test.tsx
 packages/inbox/ask/sideCommand.test.tsx
+packages/inbox/ask/sideLinked.test.tsx
 packages/inbox/ask/sideCorner.test.tsx
 packages/inbox/ask/sideCircleClose.test.tsx
 packages/inbox/pullToRefresh.test.tsx

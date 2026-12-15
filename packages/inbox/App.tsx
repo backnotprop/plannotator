@@ -13,7 +13,7 @@ import { pullReviewLinks, threadPullsBus } from './threadPulls/model';
 import { hiddenChangedElsewhere, useHiddenInList } from './pulls/useHiddenInList';
 import { markInboxPage } from './pageMarks';
 import { perfFirstList, perfListBack, perfRecordHeard, perfUntilNextFrame } from './perfMarks';
-import { isKnownLocal, machineOf, selfMachineId } from './inboxUrl';
+import { machineOf, selfMachineId } from './inboxUrl';
 import type { ActionMark } from './components/ActionChecklist';
 import { isMootNoteRefusal } from './actionSaves';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
@@ -294,7 +294,7 @@ import { placeFocusAfterTraverse } from './app/traverseFocus';
 import { askArrivalFocus, listStep, threadStep } from './threadStep';
 import { LIST_STOPS, listKeyTarget } from './listKeys';
 import { emitAskChange } from './ask/askEvents';
-import { useInboxAsk } from './ask/useInboxAsk';
+import { useAskThread, useInboxAsk } from './ask/useInboxAsk';
 import { SideButtonContext } from './ask/sideButton';
 import { useReplyFloaters } from './floaters/useReplyFloaters';
 import { emitFloaterEvent } from './floaters/model';
@@ -3993,12 +3993,12 @@ function Inbox() {
   // and comes back as it was.
   const tourOn = route.page === 'tour';
   // Ask AI, on in every Inbox but the tour's (off, this reads nothing and draws nothing), and
-  // only once the settings say which this page is. A linked machine's thread has no chat here. Beside it, the canvas's reply.
+  // only once the settings say which this page is. A linked computer's thread's chat is there (askMachine.ts). Beside it, the canvas's reply.
   const [askReply, setAskReply] = useState<{ threadId: string; words: string } | null>(null), [canvasReply, setCanvasReply] = useState<import('./canvas/replyPart').CanvasReplyFor | null>(null);
   const ask = useInboxAsk({
     on: inboxAskOn(settings, tourOn),
     codeReview: settings?.code_review?.on === true,
-    threadId: route.thread && isKnownLocal(route.thread) ? route.thread : null,
+    threadId: useAskThread(route.thread ?? null),
     phone,
     openThread: (threadId) => writeRoute({ page: 'inbox', project: null, thread: threadId }),
     replyInThread: (threadId, words) => setAskReply({ threadId, words }), debug: { project: thread && thread.thread_id === route.thread ? thread.project : null, version: settings?.version ?? null, showToast },

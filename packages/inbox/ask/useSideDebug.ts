@@ -8,6 +8,7 @@
 import { useCallback, useMemo, useReducer, useRef } from 'react';
 import type { InboxAskReason, InboxComposeLaunch } from '@plannotator/core/inbox-types';
 import { InboxApiError, inboxApi, type StartThreadInput } from '../api';
+import { machineOf } from '../inboxUrl';
 import type { InboxToastModel } from '../components/Toast';
 import { errorToast } from '../toastError';
 import { SIDE_DEBUG_LABEL, sideDebugHelps, sideDebugInput, sideDebugStartOf } from './sideDebug';
@@ -56,7 +57,8 @@ export function useSideDebug(o: {
     const threadId = latest.current.threadId;
     if (!threadId || blocks.has(threadId) || reading.has(threadId)) return;
     reading.add(threadId);
-    inboxApi.composeSessions(null, null, null).then(
+    // The thread's own computer: Debug starts the agent where the thread lives (a linked computer's, askMachine.ts).
+    inboxApi.composeSessions(null, null, machineOf(threadId)).then(
       (model) => {
         reading.delete(threadId);
         blocks.set(threadId, model.launch ?? null);
@@ -75,7 +77,7 @@ export function useSideDebug(o: {
     if (send.out) return;
     send.out = true;
     const facts = { threadId, subject, agentName: start.name, host, reason, words, version: from.version };
-    const post = (input: StartThreadInput) => inboxApi.startThread(input);
+    const post = (input: StartThreadInput) => inboxApi.startThread(input, machineOf(threadId));
     post(sideDebugInput(start, facts))
       // Another thread has the plain name (a same-subject thread's debug): this thread's own name, the same key.
       .catch((cause) => (codeOf(cause) === 'thread_name_taken' ? post(sideDebugInput(start, facts, true)) : Promise.reject(cause)))
