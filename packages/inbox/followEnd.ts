@@ -125,17 +125,16 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
   };
 
   const sizes = typeof ResizeObserver === 'function' ? new ResizeObserver(settle) : null;
-  const watch = () => {
-    sizes?.observe(body);
-    for (const child of body.children) sizes?.observe(child);
-  };
+  sizes?.observe(body);
+  for (const child of body.children) sizes?.observe(child);
   // A part that comes or goes is followed at once, before the frame it is in is painted.
   const parts = typeof MutationObserver === 'function' ? new MutationObserver((changes) => {
-    for (const change of changes) for (const node of change.removedNodes) if (node instanceof Element) sizes?.unobserve(node);
-    watch();
+    for (const change of changes) {
+      for (const node of change.removedNodes) if (node instanceof Element) sizes?.unobserve(node);
+      for (const node of change.addedNodes) if (node instanceof Element && node.parentNode === body) sizes?.observe(node);
+    }
     settle();
   }) : null;
-  watch();
   parts?.observe(body, { childList: true });
   body.addEventListener('scroll', onScroll, { passive: true });
   body.addEventListener('pointerdown', press, { capture: true, passive: true });
