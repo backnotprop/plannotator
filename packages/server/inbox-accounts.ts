@@ -323,6 +323,8 @@ export function createInboxAccounts({ environment, timeoutMs = INBOX_ACCOUNTS_TI
   return {
     /** Whether `cswap` is on this PATH. Looks only: runs nothing. */
     installed: (): boolean => environment.which("cswap") !== null,
+    /** The kept answer and when it came; starts nothing. */
+    last: (): { at: number; read: InboxAccountsRead } | null => last && { at: last.at, read: last.answer },
     read({ fresh = false }: { fresh?: boolean } = {}): Promise<InboxAccountsRead> {
       const cswap = environment.which("cswap");
       if (!cswap) {

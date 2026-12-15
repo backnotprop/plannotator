@@ -6939,6 +6939,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     threadOfMessage: (messageId) => store.message(messageId)?.thread_id ?? null,
     projects: () => store.listProjects(),
     offered: (agent) => launch.offers(agent),
+    // What the Accounts page's readers last heard: `last` never starts a read.
+    usage: () => ({ claude: accountsOn() ? claudeUsage.last() : accounts.last(), codex: codexAccount.last(), opencode: openCodeUsage.last() }),
     // `open <path>`: what the window's file view would show.
     fileHere: async (path) => {
       const file = await checkInboxReadableFile([path], inboxViewRefusal(inboxDataDirs(store.dir, options.openInHome ?? homedir())));

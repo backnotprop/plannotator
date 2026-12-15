@@ -15,7 +15,8 @@
  *
  * Verbs: `list` (`state`), `show` (`thread`, `any`), `person` (`thread`), `agent` (`thread`), `status` (`thread`,
  * `line`), `summary` (`text` or `clear`), `point` (`thread`), `open` (`thread` or `path`), `pass`
- * (`pass`: "start" or "done"; done only while one runs, `409 pass_not_running`), the run verbs
+ * (`pass`: "start" or "done"; done only while one runs, `409 pass_not_running`), `usage` (the Accounts page's last
+ * readings; it starts no read, coordinator-usage.ts), the run verbs
  * (inbox-coordinator-run.ts), and `pass-up` (`item`, `why`), `take-back` (`item`), `answer` (`question`, `pick` or
  * `words`, `why`) and `plan` (`message`, `outcome`, `comments`) (inbox-coordinator-answer.ts). Each answers `{ text, … }`: `text` is the plain lines the command prints; the rest is its
  * `--json` value under `json`.
@@ -34,11 +35,12 @@ import { coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordin
 import { COORDINATOR_RUN_VERBS, isCoordinatorRunVerb, type CoordinatorRunAsk } from "./inbox-coordinator-run";
 import { COORDINATOR_REMIND_VERBS, isCoordinatorRemindVerb, type CoordinatorRemindAsk } from "./inbox-coordinator-remind";
 import { COORDINATOR_ANSWER_VERBS, isCoordinatorAnswerVerb, type CoordinatorAnswerAsk } from "./inbox-coordinator-answer";
+import { coordinatorUsage, coordinatorUsageText, type CoordinatorUsageReads } from "@plannotator/shared/inbox/coordinator-usage";
 import { passedUpLine, passedUpNow, type PassedUpNow } from "@plannotator/shared/inbox/coordinator-pass-up";
 
 export const INBOX_COORDINATOR_AGENT_ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", ...COORDINATOR_RUN_VERBS, ...COORDINATOR_REMIND_VERBS, ...COORDINATOR_ANSWER_VERBS] as const;
+export const COORDINATOR_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", "usage", ...COORDINATOR_RUN_VERBS, ...COORDINATOR_REMIND_VERBS, ...COORDINATOR_ANSWER_VERBS] as const;
 export type CoordinatorVerb = (typeof COORDINATOR_VERBS)[number];
 
 
@@ -80,6 +82,8 @@ export interface CoordinatorAgentDeps {
   fileHere?: (path: string) => Promise<"ok" | "missing" | "refused">;
   /** Absent: `pass-up`, `take-back`, `answer` and `plan` are refused. */
   answers?: (ask: CoordinatorAnswerAsk, c: InboxCoordinator) => Promise<{ text: string; json: Record<string, unknown> }>;
+  /** The usage readers' kept answers (the Accounts page's reads). It must start no read. Absent: none was read. */
+  usage?: () => CoordinatorUsageReads;
   /** A live coordinator's session ran a command now, one that only reads too (the watch's `acted`). */
   acted?: (coordinatorId: string) => void;
   now?: () => number;
@@ -277,6 +281,10 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       if (!entry) throw new InboxError("thread_not_managed", `${threadId} is not on your list of threads. Your threads: plannotator inbox coordinator list.`);
       return entry;
     };
+    if (ask.verb === "usage") {
+      const usage = coordinatorUsage(deps.usage?.() ?? { claude: null, codex: null, opencode: null }, t);
+      return { text: coordinatorUsageText(usage, t), json: usage };
+    }
     if (ask.verb === "asks" || ask.verb === "ask") {
       const row = (item: InboxCoordinatorAsk) => [item.key, item.state, item.message_id, item.name].join("  ");
       if (ask.verb === "asks") {

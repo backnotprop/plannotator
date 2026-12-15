@@ -231,4 +231,54 @@ describe("GET /api/inbox/accounts", () => {
     expect(on.state).toBe("accounts");
     expect(on.accounts?.map((a) => [a.alias, a.usage?.fiveHour?.pct])).toEqual([["Main", 64]]);
   });
+
+  test("a coordinator's `usage` shows what the page's read last heard, and runs nothing itself", async () => {
+    const { startInboxServer } = await import("./inbox");
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "pn-acct-coordinator-")));
+    const [bin, home, dataDir, folder] = ["bin", "home", "data", "ledger"].map((name) => join(root, name)) as [string, string, string, string];
+    for (const dir of [bin, home, dataDir, folder]) mkdirSync(dir);
+    stops.push(() => rmSync(root, { recursive: true, force: true }));
+    writeFileSync(join(bin, "claude"), `#!/bin/sh\n/bin/cat > /dev/null\nprintf x >> '${bin}/runs'\n/bin/cat '${bin}/answer'\n`);
+    chmodSync(join(bin, "claude"), 0o755);
+    writeFileSync(join(bin, "answer"), signedIn(90, 20));
+    process.env.PLANNOTATOR_DATA_DIR = dataDir;
+    process.env.PLANNOTATOR_EXPERIMENTAL = "accounts,coordinator";
+    const server = await startInboxServer({
+      dataDir,
+      binaryPath: null,
+      version: "dev",
+      agentEnvironment: createAgentEnvironmentFor({ platform: process.platform, homeDir: home, env: { HOME: home, PATH: bin } }),
+      accounts: { cacheMs: 0 },
+    });
+    stops.unshift(() => server.stop());
+    const base = `http://127.0.0.1:${server.port}`;
+    const chat = server.store.startPersonThread({
+      project_id: server.store.ensureProject({ name: "ledger", root: folder }).id,
+      body: "Keep the release moving.",
+      to: { host: "claude-code", session: "launch:lch_usage" },
+      idempotency_key: "coordinator-usage-1",
+      launch: { id: "lch_usage", agent: "claude-code", session_ref: null, folder, scratch: false, started_at: new Date().toISOString() },
+    }).message;
+    const made = await fetch(`${base}/api/inbox/coordinators`, {
+      method: "POST",
+      headers: { Origin: base, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json" },
+      body: JSON.stringify({ thread_id: chat.thread_id, serverSession: server.serverSession }),
+    });
+    expect(made.status).toBe(200);
+    const session = server.store.threadOwner(chat.thread_id)!.session;
+    const usage = async () => {
+      const res = await fetch(`${base}/api/inbox/coordinator`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ verb: "usage", by: { host: "claude-code", session } }) });
+      expect(res.status).toBe(200);
+      return (await res.json()) as { text: string; json: { accounts: { agent: string; account: string; five_hour: { used_percent: number } | null }[]; not_read: string[] } };
+    };
+    const runs = () => (existsSync(join(bin, "runs")) ? readFileSync(join(bin, "runs"), "utf8").length : 0);
+    expect((await usage()).json).toEqual({ accounts: [], not_read: ["claude-code", "codex", "opencode"] });
+    expect(runs()).toBe(0);
+    await fetch(`${base}/api/inbox/accounts?fresh=1`);
+    expect(runs()).toBe(1);
+    const after = await usage();
+    expect(after.json.accounts).toMatchObject([{ agent: "claude-code", account: "Main", five_hour: { used_percent: 90 } }]);
+    expect(after.text).toContain("Claude Code · Main (max) · 5 hours 90% used");
+    expect(runs()).toBe(1);
+  });
 });

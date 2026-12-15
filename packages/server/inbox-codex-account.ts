@@ -86,6 +86,8 @@ export function codexAccountOf(result: unknown): InboxCodexAccount {
 
 export interface InboxCodexAccountReader {
   read(): Promise<InboxCodexAccount>;
+  /** The kept answer and when it came; starts nothing. */
+  last(): { at: number; read: InboxCodexAccount } | null;
   stop(): void;
 }
 
@@ -151,6 +153,7 @@ export function createInboxCodexAccount(options: {
         });
       return reading;
     },
+    last: () => kept && { at: kept.at, read: kept.account },
     stop() {
       for (const codex of running) codex.kill(true);
       running.clear();

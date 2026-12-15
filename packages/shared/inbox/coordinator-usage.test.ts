@@ -1,0 +1,65 @@
+/**
+ * `coordinator usage`'s answer from the readers' kept answers. What regresses if one fails: a figure from before a
+ * reset read as room or as a full account; "not read" read as 0%; an old reading not marked; the account a new agent
+ * runs on not told from the others; an address passed on.
+ */
+import { describe, expect, test } from "bun:test";
+import type { InboxAccount } from "@plannotator/core/inbox-types";
+import { coordinatorUsage, coordinatorUsageText, type CoordinatorUsageReads } from "./coordinator-usage";
+
+const NOW = Date.parse("2026-12-14T12:00:00Z");
+const MIN = 60_000;
+const inMinutes = (n: number) => new Date(NOW + n * MIN).toISOString();
+const win = (pct: number, resets: number) => ({ pct, resetsAt: inMinutes(resets), countdown: null, clock: null });
+const account = (over: Partial<InboxAccount>): InboxAccount => ({ number: 1, alias: "Main", email: null, organizationName: null, isOrganization: false, active: true, usageStatus: "ok", usageError: null, usageRetryAt: null, usage: null, usageAgeSeconds: 240, ...over });
+const none: CoordinatorUsageReads = { claude: null, codex: null, opencode: null };
+const claude = (...accounts: InboxAccount[]): CoordinatorUsageReads => ({ ...none, claude: { at: NOW, read: { state: "accounts", accounts } } });
+const read = (reads: CoordinatorUsageReads) => coordinatorUsage(reads, NOW);
+const text = (reads: CoordinatorUsageReads) => coordinatorUsageText(read(reads), NOW);
+
+describe("coordinator usage", () => {
+  test("each account's 5-hour and weekly figures, resets and age", () => {
+    const reads: CoordinatorUsageReads = {
+      claude: { at: NOW, read: { state: "accounts", accounts: [account({ plan: "max", usage: { fiveHour: win(90.4, 70), sevenDay: win(62, 3 * 24 * 60), scoped: [{ name: "Opus", ...win(30, 600) }] } })] } },
+      codex: { at: NOW - 4 * MIN, read: { state: "signed_in", kind: "chatgpt", plan: "ChatGPT Pro", limits: [{ used_percent: 7, window_mins: 300, resets_at: inMinutes(200) }, { used_percent: 11, window_mins: 10_080, resets_at: null }] } },
+      opencode: { at: NOW, read: { state: "signed_in", go: true, read_at: inMinutes(-1), limits: [{ window: "5h", used_percent: 40, limited: true, resets_at: inMinutes(30) }, { window: "month", used_percent: 5, limited: false, resets_at: null }] } },
+    };
+    expect(text(reads).split("\n")).toEqual([
+      "Claude Code · Main (max) · 5 hours 90% used, resets in 1 h (2026-12-14T13:10Z) · week 62% used, resets in 3 d (2026-12-17T12:00Z) · Opus week 30% used, resets in 10 h (2026-12-14T22:00Z) · read 4 min ago",
+      "Codex · Main (ChatGPT Pro) · 5 hours 7% used, resets in 3 h (2026-12-14T15:20Z) · week 11% used · read 4 min ago",
+      // Refused now is full, whatever its figure says.
+      "OpenCode · Main (Go) · 5 hours 100% used, resets in 30 min (2026-12-14T12:30Z) · week not reported · month 5% used · read 1 min ago",
+    ]);
+    expect(read(reads).accounts[0]).toMatchObject({ agent: "claude-code", five_hour: { used_percent: 90, resets_at: inMinutes(70), reset_since_read: false }, read_at: inMinutes(-4), old: false, in_use: true });
+  });
+
+  test("a limit that reset after the reading has no figure, and a reading over 15 minutes old says so", () => {
+    const reads = claude(account({ usageAgeSeconds: 3 * 3600, usage: { fiveHour: win(95, -5), sevenDay: win(20, 600), scoped: [] } }));
+    expect(read(reads).accounts[0]).toMatchObject({ five_hour: { used_percent: null, reset_since_read: true }, week: { used_percent: 20 }, old: true });
+    expect(text(reads)).toContain("5 hours reset since this reading");
+    expect(text(reads)).toContain("read 3 h ago (old");
+  });
+
+  test("not read is said, never a figure", () => {
+    expect(read(none)).toEqual({ accounts: [], not_read: ["claude-code", "codex", "opencode"] });
+    expect(text(none)).toBe("Not read: Claude Code, Codex, OpenCode.");
+    // The reader's own tool missing: nothing is known of Claude Code.
+    expect(read({ ...none, claude: { at: NOW, read: { state: "not_installed" } } }).not_read).toContain("claude-code");
+    const failed = read({ ...none, claude: { at: NOW, read: { state: "failed", reason: "timed_out" } }, codex: { at: NOW, read: { state: "unknown" } } });
+    expect(failed.accounts.map((a) => [a.agent, a.five_hour, a.no_figures])).toEqual([["claude-code", null, "could not be read"], ["codex", null, "could not be read"]]);
+    expect(read({ ...none, codex: { at: NOW, read: { state: "signed_in", kind: "api_key", plan: null, limits: null } } }).accounts[0]!.no_figures).toBe("API key, no plan limits");
+  });
+
+  test("several accounts: the one new agents use is marked; one added since the read is not read yet; no address", () => {
+    const reads = claude(
+      account({ usage: { fiveHour: win(90, 60), sevenDay: null, scoped: [] } }),
+      account({ number: 2, alias: "Work", active: false, usageStatus: null, usageAgeSeconds: null }),
+      account({ number: 3, alias: null, email: "someone@example.test", active: false, usage: { fiveHour: win(1, 60), sevenDay: null, scoped: [] } }),
+    );
+    const lines = text(reads).split("\n");
+    expect(lines[0]).toStartWith("Claude Code · Main [new agents use this one] · 5 hours 90% used");
+    expect(lines[1]).toBe("Claude Code · Work · not read yet");
+    expect(lines[2]).toStartWith("Claude Code · Account 3 · 5 hours 1% used");
+    expect(JSON.stringify(read(reads)) + lines.join()).not.toContain("example.test");
+  });
+});

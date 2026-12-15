@@ -186,6 +186,20 @@ export function createClaudeUsage({ environment, dataDir, timeoutMs = INBOX_ACCO
     return { at: () => state.last?.at ?? Date.now(), reading: state.running };
   };
 
+  const accountRow = (row: { key: string; name: string; added: boolean }, index: number, reading: Reading, at: number | null): InboxAccount => ({
+    number: index + 1,
+    alias: row.name,
+    ...(row.added ? { id: row.key } : {}),
+    email: null,
+    organizationName: null,
+    isOrganization: false,
+    // Main is what plain `claude` uses, so the agents started without an account run on it.
+    active: !row.added,
+    usageRetryAt: null,
+    usageAgeSeconds: at === null ? null : Math.max(0, Math.round((Date.now() - at) / 1000)),
+    ...reading,
+  });
+
   const late: Reading = { usageStatus: null, usageError: "timeout", usage: null, plan: null };
   /** Each caller waits its own limit; the run goes on and its answer is kept for the next read. */
   const waitAtMost = (work: Promise<Reading>): Promise<Reading> => {
@@ -197,6 +211,16 @@ export function createClaudeUsage({ environment, dataDir, timeoutMs = INBOX_ACCO
   };
 
   return {
+    /** The kept readings as of now (each row says its age); starts nothing. Null when no folder was read yet. */
+    last(): { at: number; read: InboxAccountsRead } | null {
+      const rows = [{ key: MAIN_KEY, name: "Main", added: false }, ...readClaudeAccountFolders(dataDir).map((folder) => ({ key: folder.id, name: folder.name, added: true }))];
+      if (!rows.some((row) => reads.get(row.key)?.last)) return null;
+      const accounts = rows.map((row, index) => {
+        const kept = reads.get(row.key)?.last;
+        return accountRow(row, index, kept?.reading ?? { usageStatus: null, usageError: null, usage: null, plan: null }, kept?.at ?? null);
+      });
+      return { at: Date.now(), read: { state: "accounts", accounts } };
+    },
     async read({ fresh = false }: { fresh?: boolean } = {}): Promise<InboxAccountsRead> {
       const claude = environment.which("claude");
       if (!claude) return { state: "not_installed" };
@@ -206,19 +230,7 @@ export function createClaudeUsage({ environment, dataDir, timeoutMs = INBOX_ACCO
         rows.map(async (row, index): Promise<InboxAccount> => {
           const one = readOne(claude, row.key, row.configDir, fresh);
           const reading = await waitAtMost(one.reading);
-          return {
-            number: index + 1,
-            alias: row.name,
-            ...(row.configDir ? { id: row.key } : {}),
-            email: null,
-            organizationName: null,
-            isOrganization: false,
-            // Main is what plain `claude` uses, so the agents started without an account run on it.
-            active: row.configDir === null,
-            usageRetryAt: null,
-            usageAgeSeconds: reading === late ? null : Math.max(0, Math.round((Date.now() - one.at()) / 1000)),
-            ...reading,
-          };
+          return accountRow({ key: row.key, name: row.name, added: row.configDir !== null }, index, reading, reading === late ? null : one.at());
         }),
       );
       return { state: "accounts", accounts };

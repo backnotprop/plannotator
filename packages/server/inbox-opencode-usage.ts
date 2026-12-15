@@ -71,6 +71,8 @@ export function openCodeUsageOf(stdout: string, readAt: Date): InboxOpenCodeUsag
 
 export interface InboxOpenCodeUsageReader {
   read(): Promise<InboxOpenCodeUsage>;
+  /** The kept answer and when it came; starts nothing. */
+  last(): { at: number; read: InboxOpenCodeUsage } | null;
 }
 
 /**
@@ -114,5 +116,6 @@ export function createInboxOpenCodeUsage(options: {
       });
       return Promise.race([running, waited]).finally(() => clearTimeout(timer));
     },
+    last: () => kept && { at: kept.at, read: kept.usage },
   };
 }
