@@ -13,11 +13,11 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_AGENTS_LISTED_MAX, type InboxAgentsGroup } from "@plannotator/core/inbox-types";
-import { INBOX_BRIDGE_POLL_PATH, INBOX_PLACE_POLL_FIELD } from "@plannotator/shared/inbox/connection";
+import { INBOX_BRIDGE_POLL_PATH, INBOX_PLACE_POLL_FIELD, INBOX_SESSION_LIVE_MS } from "@plannotator/shared/inbox/connection";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxAgentsEndedSince, inboxAgentsGroup, inboxMergedAgents, inboxPeerAgentsGroup, inboxStartOfDay, type InboxAgentsEvidence } from "./inbox-agents-list";
 import { createInboxFirstSeen, type InboxFirstSeen } from "./inbox-first-seen";
-import { createInboxLiveSessions } from "./inbox-sessions";
+import { createInboxLiveSessions, INBOX_WAKE_ONLY_LIVE_MS } from "./inbox-sessions";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -644,6 +644,42 @@ describe("linked machines", () => {
 });
 
 describe("what tells the windows (`event: deliveries`' `agents`)", () => {
+  test("an expiry and return between checks moves Agents once, but an open poll stays live", async () => {
+    const { live, clock } = liveSessions();
+    const finish = await live.pollStarted("ses-a", "claude-code", {});
+    const signature = () => live.agentsSignature(0);
+    const before = signature();
+    clock.t += INBOX_SESSION_LIVE_MS + 1;
+    const overlap = await live.pollStarted("ses-a", "claude-code", {});
+    overlap();
+    finish();
+    expect(signature()).toBe(before);
+    clock.t += INBOX_SESSION_LIVE_MS + 1;
+    const again = await live.pollStarted("ses-a", "claude-code", {});
+    again();
+    const polled = signature();
+    expect(polled).not.toBe(before);
+    clock.t += INBOX_SESSION_LIVE_MS + 1;
+    live.stateChanged("ses-a", "claude-code", {});
+    expect(signature()).not.toBe(polled);
+    const returned = signature();
+    live.stateChanged("ses-a", "claude-code", {});
+    expect(signature()).toBe(returned);
+  });
+
+  test("a wake-only session returning between checks also moves Agents", async () => {
+    const { live, clock } = liveSessions();
+    const seen = () => live.seenWakeOnly("ses-a", "codex", "/work/ledger");
+    await seen();
+    const before = live.agentsSignature(0);
+    clock.t += INBOX_WAKE_ONLY_LIVE_MS;
+    await seen();
+    expect(live.agentsSignature(0)).toBe(before);
+    clock.t += INBOX_WAKE_ONLY_LIVE_MS + 1;
+    await seen();
+    expect(live.agentsSignature(0)).not.toBe(before);
+  });
+
   test("entering and leaving Conductor refresh the badge without refreshing on every poll", async () => {
     const { live } = liveSessions();
     const signature = async (conductor: boolean) => {

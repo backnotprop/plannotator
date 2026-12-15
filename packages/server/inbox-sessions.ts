@@ -553,7 +553,7 @@ export function createInboxLiveSessions(options: {
    */
   let deliveryChanges = 0;
   /**
-   * The same for the Agents signature: how many times a session's busy flag or prompt kind changed. Without it, a
+   * The same for the Agents signature: returns after expiry and changes to a session's busy flag or prompt kind. A
    * prompt set and answered between two looks left the signature unchanged, and a window that read the list in
    * between kept "Waiting for your permission" with no event to read it again.
    */
@@ -736,6 +736,7 @@ export function createInboxLiveSessions(options: {
       context: null,
       tags: false,
     };
+    noteSeen(entry, at);
     entry.host = host;
     // A session the Inbox woke itself (a T3 thread its MCP sends named) that now polls is that connection from here.
     delete entry.wakeOnly;
@@ -782,7 +783,6 @@ export function createInboxLiveSessions(options: {
     entry.firstSeen = firstSeen.note(session, Math.min(first, at), at).first;
     entry.startedAt = started;
     entry.wakeStartedAt = finiteMs(body.started_at);
-    entry.lastSeen = at;
     entry.holding += 1;
     entry.polls = (entry.polls ?? 0) + 1;
     try {
@@ -806,7 +806,7 @@ export function createInboxLiveSessions(options: {
     if (!entry) return;
     const at = now();
     entry.host = host;
-    entry.lastSeen = at;
+    noteSeen(entry, at);
     applyState(entry, body, at);
     if (typeof body[INBOX_SEND_NOW_POLL_FIELD] === "boolean") setDeliveryFlags(entry, entry.busy, body[INBOX_SEND_NOW_POLL_FIELD] === true);
     if (typeof body[INBOX_HELD_POLL_FIELD] === "boolean") setHeld(entry, body[INBOX_HELD_POLL_FIELD] === true);
@@ -832,11 +832,18 @@ export function createInboxLiveSessions(options: {
     entry.tookAt = now();
   };
 
-  const isLive = (entry: SeenSession) =>
+  const inLiveWindow = (entry: SeenSession) =>
     entry.wakeOnly !== undefined
-      ? (entry.pinned === true || now() - entry.lastSeen <= INBOX_WAKE_ONLY_LIVE_MS || options.wakeOnlyHeld?.(entry.wakeOnly) === true) &&
-        options.wakeOnlyStatus?.(entry.wakeOnly) !== "dead"
+      ? entry.pinned === true || now() - entry.lastSeen <= INBOX_WAKE_ONLY_LIVE_MS || options.wakeOnlyHeld?.(entry.wakeOnly) === true
       : entry.holding > 0 || now() - entry.lastSeen <= INBOX_SESSION_LIVE_MS;
+  const isLive = (entry: SeenSession) =>
+    inLiveWindow(entry) && (entry.wakeOnly === undefined || options.wakeOnlyStatus?.(entry.wakeOnly) !== "dead");
+
+  const noteSeen = (entry: SeenSession, at: number) => {
+    // A peer can read "ended" between two timer checks that both see this session live.
+    if (!inLiveWindow(entry)) agentChanges += 1;
+    entry.lastSeen = at;
+  };
 
   /**
    * A conversation that goes on under a new session id (inbox-continuations.ts): a poll's `continues` names the
@@ -931,7 +938,7 @@ export function createInboxLiveSessions(options: {
       tags: true,
       wakeOnly: session,
     };
-    entry.lastSeen = at;
+    noteSeen(entry, at);
     if (resolved !== null) {
       entry.root = resolved.root;
       entry.worktree = resolved.worktree;
