@@ -7345,8 +7345,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const run = launch.threadRun(threadId, session)?.run?.state;
     return !!agent?.live && agent.state !== "ended" && run !== "stopped" && run !== "missing" && run !== "failed";
   };
-  /** With "Starting agents" off, a coordinator's words go only to an agent that runs here, or to one on a linked computer, where that computer decides. */
-  const mayWake = (threadId: string, session: string) => launch.enabled() || agentRunning(threadId, session) || farAgentOf(threadId, session) !== null;
+  /**
+   * With "Starting agents" off, a coordinator's words are refused only where they would start an agent: one this Inbox
+   * launched (the launch engine starts those again on a message) that is not running now. Any other just has them saved
+   * until it next reads the thread, and one on a linked computer is that computer's to decide.
+   */
+  const mayWake = (threadId: string, session: string) => launch.enabled() || !launch.launchedSessions().has(session) || agentRunning(threadId, session) || farAgentOf(threadId, session) !== null;
   const coordinatorRunDeps: Omit<CoordinatorRunDeps, "coordinators" | "start" | "linked"> = {
     launchOn: () => launch.enabled(),
     mayWake,

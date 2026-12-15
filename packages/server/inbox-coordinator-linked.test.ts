@@ -364,6 +364,27 @@ describe("a coordinator's agents on a linked computer", () => {
     }
   }, 120_000);
 
+  test("while starting agents is off, words for an agent the Inbox never launched, not connected now, are still saved for it", async () => {
+    const [m] = pairs()[0]!;
+    const { serverSession } = await getJson(m, "/api/inbox/health");
+    const launch = async (enabled: boolean) => expect((await post(m, "/api/inbox/launch/settings", { serverSession, enabled }, true)).status).toBe(200);
+    const session = "ses-unlaunched";
+    const { thread, project } = await agentThread(m, join(m.w.root, "unlaunched"), session);
+    await mcp(m, { body: ":::question\nShip it?\n\n- [ ] Yes\n- [ ] No\n:::", reply_to: thread, project_path: project.root, agent_session: session, agent_host: "claude-code" });
+    const messages = async () => (await getJson(m, `/api/inbox/threads/${thread}`)).thread.messages as Json[];
+    expect((await command(m, { verb: "adopt", thread })).status).toBe(200);
+    await launch(false);
+    const starts = m.fake.starts().length;
+    expect((await command(m, { verb: "tell", thread, text: "When you next look." })).json.to.session).toBe(session);
+    const asked = (await messages()).find((one) => one.questions?.length)!;
+    expect((await command(m, { verb: "answer", question: `${asked.id}/${asked.questions[0].key}`, pick: ["Yes"] })).status).toBe(200);
+    expect((await messages()).some((one) => one.body === "When you next look.")).toBe(true);
+    await Bun.sleep(1_000);
+    expect(m.fake.starts()).toHaveLength(starts);
+    await launch(true);
+    expect((await command(m, { verb: "release", thread })).status).toBe(200);
+  }, 60_000);
+
   test("only the coordinator that started a thread there reaches it, and an agent's bare call through the forward still starts nothing", async () => {
     for (const [here, there] of pairs()) {
       const links = JSON.parse(readFileSync(join(here.w.dataDir, "inbox", "machines.json"), "utf8")).links as Json[];

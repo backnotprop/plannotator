@@ -98,7 +98,7 @@ export interface CoordinatorRunDeps {
   fromLinked?: { keepsTrust: (agent: string) => boolean };
   /** Whether the person lets this Inbox start agents now ("Starting agents"): off, a restart is refused. Absent: yes. */
   launchOn?: () => boolean;
-  /** Whether words for this agent may go: off, only to one that runs, since they start a stopped one again. Absent: yes. */
+  /** Whether words for this agent may go: off, not to a stopped one this Inbox launched, which they would start again. Absent: yes. */
   mayWake?: (threadId: string, session: string) => boolean;
   /** Whether New message offers the agent now (its host's `offered()`): a COORDINATOR_WHEN_OFFERED kind is started only then. Absent: never. */
   offered?: (agent: string) => boolean;

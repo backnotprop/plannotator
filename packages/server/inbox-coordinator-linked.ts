@@ -22,8 +22,9 @@
  * command still on its way when it gives up or the person ends the coordinator (`op: "cancel"`).
  *
  * While starting agents is off here, no command starts one: no `start` or `restart`, and no words (`tell`, `answer`,
- * `plan`) for an agent that isn't running, which they would start again. One that is running gets them. The same holds for
- * a coordinator of this computer: the commands themselves check it (`launchOn`, `mayWake`).
+ * `plan`) for a stopped agent this Inbox launched, which they would start again. One that is running gets them, and for
+ * one it never launched they are saved as ever. The same holds for a coordinator of this computer: the commands
+ * themselves check it (`launchOn`, `mayWake`).
  *
  * A start whose answer was lost is not: the thread's root says who started it, so the coordinator's computer asks for
  * those it does not have (`read` with `started`) and takes them on.
