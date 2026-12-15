@@ -579,6 +579,19 @@ test.skipIf(!hasDom)('event: drafts, sent elsewhere while this box has edits: th
   expect(unloadAsks()).toBe(true);
 });
 
+test.skipIf(!hasDom)('a stream gap brings back the missing draft without replacing this window’s words', async () => {
+  const { el, saved } = await openWithSaved('Keep my wording.');
+  await act(async () => emit('hello', {}));
+  await requestsSettled();
+  await loopback(`/api/inbox/threads/${world.waiting}/draft`, 'POST', JSON.stringify({ body: 'Phone wording.', base: saved.updated_at }));
+  // No draft event was delivered. The reconnect is the only signal.
+  await act(async () => emit('hello', {}));
+  await until(() => el.querySelector('[data-draft-restore]') !== null, 'the missed edit offered');
+  expect(box(el)!.value).toBe('Keep my wording.');
+  act(() => (el.querySelector('[data-draft-restore]') as HTMLButtonElement).click());
+  await until(() => box(el)?.value === 'Phone wording.', 'the phone edit');
+});
+
 test.skipIf(!hasDom)('event: drafts, the other window typed: a box this person opened keeps its words, and Restore draft takes theirs', async () => {
   const { el, saved } = await openWithSaved('Mine.');
   await loopback(`/api/inbox/threads/${world.waiting}/draft`, 'POST', JSON.stringify({ body: 'Theirs.', base: saved.updated_at }));

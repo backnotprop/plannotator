@@ -1380,8 +1380,14 @@ function Inbox() {
   useEffect(() => {
     let unsubscribe = () => {};
     let draftsTimer: ReturnType<typeof setTimeout> | null = null;
-    // Pins, deliveries and legacy draft frames share a trailing read. A record's later read covers it.
+    // Drafts have no sequence to replay after a gap. Refresh each open editor too.
     let connected = false;
+    const draftsAfterGap = () => {
+      void refreshDrafts();
+      shownReads.shown().forEach((id) => draftSignals.emit(id));
+      emitFloaterEvent('reconnect', null);
+    };
+    // Pins, deliveries and legacy draft frames share a trailing read. A record's later read covers it.
     let eventListTimer: ReturnType<typeof setTimeout> | null = null;
     const listAfterEvents = (delay: number, failed = 0) => {
       if (eventListTimer) clearTimeout(eventListTimer);
@@ -1692,8 +1698,7 @@ function Inbox() {
           staleThreads(queryClient);
           // A restarted Inbox, provably the same one: writes go on without a reload; then unsaved reply drafts save again.
           void (hello ? adoptAfterRestart(hello) : Promise.resolve()).finally(inboxReconnected);
-          // Drafts have no sequence to replay after a gap.
-          if (connected) { void refreshDrafts(); shownReads.shown().forEach((id) => draftSignals.emit(id)); }
+          if (connected) draftsAfterGap();
           connected = true;
           listAfterEvents(80);
           reportWindow();
@@ -1711,7 +1716,7 @@ function Inbox() {
           void refreshList(false).then((next) => next && flushNotifications(next));
           void refreshDecisions();
           void shownReads.all();
-          void refreshDrafts();
+          draftsAfterGap();
           // A steps line meanwhile (a record, so replayed too, but read once here like the thread).
           stepsBus.emit('*');
           threadPullsBus.emit('*');
