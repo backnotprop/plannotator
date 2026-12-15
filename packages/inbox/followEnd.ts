@@ -12,7 +12,7 @@
  * A message taller than the view is never scrolled past its first line: the view stops with it at the top.
  */
 
-import { useCallback, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
 import { AT_END_PX } from './seenOnSight';
 import { landingTop } from './threadPlace';
 
@@ -172,31 +172,50 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
   };
 }
 
-/** The open thread's `followEnd`: a new one per thread, so a Send in one never moves another. */
-export function useFollowEnd(bodyRef: RefObject<HTMLElement | null>, threadId: string, phone: boolean): Omit<EndFollow, 'dispose'> {
-  const follow = useRef<EndFollow | null>(null);
+/**
+ * The open thread's `followEnd` (a new one per thread, so a Send in one never moves another), with the place held after
+ * a file (`holdRef`: the stop of threadPlace.ts `holdPlace`), since only one of the two may move the view.
+ * `stopHold`: the window scrolls the thread elsewhere, both end. `toEnd`: a Send, which also drops the room a fold step
+ * borrowed (`roomRef`), so the end is the thread's and not blank. All of them keep their identity.
+ */
+export function useFollowEnd(bodyRef: RefObject<HTMLElement | null>, roomRef: RefObject<HTMLElement | null>, threadId: string, phone: boolean) {
+  const own = useRef<EndFollow | null>(null);
+  const holdRef = useRef<(() => void) | null>(null);
   const phoneRef = useRef(phone);
   phoneRef.current = phone;
   useLayoutEffect(() => {
     const body = bodyRef.current;
     if (!body) return;
-    const own = followEnd(body, () => phoneRef.current);
-    follow.current = own;
+    const follow = followEnd(body, () => phoneRef.current);
+    own.current = follow;
     return () => {
-      own.dispose();
-      if (follow.current === own) follow.current = null;
+      follow.dispose();
+      if (own.current === follow) own.current = null;
     };
   }, [bodyRef, threadId]);
-  const arrived = useCallback((article: HTMLElement) => follow.current?.arrived(article) ?? false, []);
-  return useMemo(
-    () => ({
-      start: () => follow.current?.start(),
-      landed: () => follow.current?.landed(),
-      stop: () => follow.current?.stop(),
-      pressed: () => follow.current?.pressed(),
-      settle: () => follow.current?.settle(),
-      arrived,
-    }),
-    [arrived],
-  );
+  useEffect(() => () => holdRef.current?.(), []);
+  return useMemo(() => {
+    const endHold = () => {
+      holdRef.current?.();
+      holdRef.current = null;
+    };
+    return {
+      holdRef,
+      stopHold: () => {
+        endHold();
+        own.current?.stop();
+      },
+      toEnd: () => {
+        endHold();
+        if (roomRef.current) roomRef.current.style.height = '0px';
+        own.current?.start();
+      },
+      followEnd: {
+        landed: () => own.current?.landed(),
+        pressed: () => own.current?.pressed(),
+        settle: () => own.current?.settle(),
+        arrived: (article: HTMLElement) => own.current?.arrived(article) ?? false,
+      },
+    };
+  }, [roomRef]);
 }

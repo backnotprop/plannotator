@@ -90,6 +90,7 @@ import { canMarkUnread, canToggleRead } from '../markRead';
 import { NewMessageButton, NewMessageComposer, NewMessagePopover, hostName, useLiveSessions, type NewMessageMode } from './NewMessage';
 import { deliveryLine, handedItem, restartNote, uncertainItem, waitInputs, type DeliveryLine } from '../deliveryLine';
 import { ReplyDelivery } from '../parts/ReplyDelivery';
+import { useFloatingFoot } from '../coordinator/floatingFoot';
 import { DeliveryLineText } from './DeliveryLineText';
 import { T3WaitLine } from './T3WaitLine';
 import { TakeBackButton, UndeliveredText } from './Undelivered';
@@ -587,41 +588,9 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
   // it carries are the words in the box, and nothing typed meanwhile can be saved as a draft the Send then clears.
   const textRef = replyComposer.handle.textRef;
   const bodyRef = useRef<HTMLDivElement>(null);
-  // After a Send the thread stays at its end until the person scrolls up.
-  const followEnd = useFollowEnd(bodyRef, thread.thread_id, phone);
   // The bottom bar's line shows only while thread text scrolls under it (approval "inbox-reaction-tray", B1; footLine.ts).
   const textUnder = useTextUnderFoot(bodyRef, thread.thread_id);
-  // The coordinator chat's reply box floats over its messages (the owner, 2026-12-14: "it should just float above the
-  // messages ... instead of the shadow and the line above"): the feed runs under the foot by the foot's height
-  // (`--co-foot`, coordinator.css), so its last message still scrolls clear of the box.
-  const footRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const foot = footRef.current;
-    const pane = foot?.parentElement;
-    if (!coordinatorChat || !foot || !pane || typeof ResizeObserver === 'undefined') return;
-    // Up to the box's bottom edge: the room under it (the foot's own padding, the phone's home bar) shows no message.
-    const set = () => {
-      const top = foot.getBoundingClientRect().top;
-      const bottom = Math.max(top, ...[...foot.children].map((el) => el.getBoundingClientRect()).filter((r) => r.height > 1).map((r) => r.bottom));
-      pane.style.setProperty('--co-foot', `${Math.ceil(bottom - top)}px`);
-      followEnd.settle();
-    };
-    set();
-    const watch = new ResizeObserver(set);
-    watch.observe(foot);
-    for (const el of foot.children) watch.observe(el);
-    // A part that comes or goes (the box opening, an error line) is watched from then on.
-    const parts = new MutationObserver(() => {
-      for (const el of foot.children) watch.observe(el);
-      set();
-    });
-    parts.observe(foot, { childList: true });
-    return () => {
-      watch.disconnect();
-      parts.disconnect();
-      pane.style.removeProperty('--co-foot');
-    };
-  }, [coordinatorChat, followEnd]);
+  const footRef = useFloatingFoot(coordinatorChat, () => followEnd.settle()); // the coordinator chat's box floats over its feed
   const sendRef = replyComposer.handle.sendRef;
   const guardRef = useRef<HTMLDivElement>(null);
 
@@ -748,23 +717,8 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
     const seen = Math.max(0, Math.ceil(body.getBoundingClientRect().bottom - pad - room.getBoundingClientRect().top));
     if (seen < height) room.style.height = `${seen}px`;
   }, []);
-  /** Stops holding the place put back after a file (threadPlace.ts `holdPlace`); everything that scrolls the thread calls it first. */
-  const holdRef = useRef<(() => void) | null>(null);
-  const endHold = () => {
-    holdRef.current?.();
-    holdRef.current = null;
-  };
-  const stopHold = () => {
-    endHold();
-    followEnd.stop();
-  };
-  /** A Send: the thread goes to its end, with no borrowed room under it, and stays there (followEnd.ts). */
-  const toEnd = () => {
-    endHold();
-    if (roomRef.current) roomRef.current.style.height = '0px';
-    followEnd.start();
-  };
-  useEffect(() => () => holdRef.current?.(), []);
+  // After a Send (`toEnd`) the thread stays at its end until the person scrolls up. `stopHold` ends that, and the place held after a file (`holdRef`, threadPlace.ts `holdPlace`); everything that scrolls the thread calls it first.
+  const { followEnd, holdRef, stopHold, toEnd } = useFollowEnd(bodyRef, roomRef, thread.thread_id, phone);
   const [announced, setAnnounced] = useState('');
   const announce = (text: string) => {
     setAnnounced('');
