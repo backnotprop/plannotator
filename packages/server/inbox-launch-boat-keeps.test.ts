@@ -672,3 +672,30 @@ test("24 agents on one folder in a storm (machines boat lost, work that comes la
   await until("no machine is left of a deleted one", () => [...t.boat.machines.keys()].every((id) => kept.has(id)));
   expect(t.boat.machines.size).toBe(kept.size);
 }, 180_000);
+
+test("the Inbox wakes an idle agent's machine to bring its work: what still runs there is heard again", async () => {
+  const t = await world();
+  const seat = await t.launchBoat.open(t.launch);
+  const machine = t.launchBoat.machineOf("lnc_r")!;
+  // By itself, a while after it goes on: nobody asks it for anything.
+  const child = await seat.spawn(["bash", "-c", "echo hello; until [ -f go ]; do sleep 0.1; done; echo by itself; sleep 60"]);
+  let out = "";
+  void (async () => {
+    for await (const chunk of child.stdout) out += new TextDecoder().decode(chunk);
+  })();
+  await until("it runs", () => out.includes("hello"));
+  t.launchBoat.turn("lnc_r", true);
+  sh(t.there(), "printf 'new\\n' > new.txt && : > go-later");
+  t.boat.line(false);
+  t.launchBoat.turn("lnc_r", false);
+  t.boat.sleep(machine, 0);
+  await until("asleep", () => t.boat.machines.get(machine)!.state === "archived");
+  sh(t.there(), ": > go");
+  // boat's own end of the stream: it is not opened again while nobody can say whether the machine is up, nor asleep.
+  t.boat.reconnect();
+  await until("its stream rests", () => t.boat.openStreams() === 0);
+  expect(out).not.toContain("by itself");
+  t.boat.line(true);
+  await until("its work came", () => read(join(t.here, "new.txt")) === "new\n", 20_000);
+  await until("heard", () => out.includes("by itself"));
+}, 60_000);
