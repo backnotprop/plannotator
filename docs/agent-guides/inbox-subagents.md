@@ -45,6 +45,6 @@ The person, 2026-12-15: a Claude Code agent's subagents "can be opus, they can b
 
 **The coordinator's own (step 7).** A Claude Code coordinator starts a subagent with Claude Code's own Agent tool; no command of ours can, and none is needed: it shows in the coordinator's chat like any other. What it lacked was when to choose which, so its help says it under `start`, only while the switch is on (`OWN_SUBAGENT_WORDS`, `apps/hook/server/inbox-coordinator-help.ts`). Nothing there calls subagents small or short (the person: "We should treat them like full-blown agents").
 
-**Not yet.** The window for steps 3 to 5 (writing to one, Stop). A permission prompt inside a subagent is not seen. A `plannotator` command a subagent runs in a shell still signs as its session: Claude Code gives both the same environment.
+**Not yet.** The window for steps 3 to 5 (writing to one, Stop). The person's unsent words to one have no draft of their own: the saved reply draft is the thread's, so using it would put them in the session's box too. A permission prompt inside a subagent is not seen. A `plannotator` command a subagent runs in a shell still signs as its session: Claude Code gives both the same environment.
 
 Tests: `apps/hook/hooks/mod/inbox-subagents.test.ts`, `packages/server/inbox-subagents.test.ts`, `packages/server/inbox-subagents-linked.test.ts`, `packages/inbox/subagents.test.tsx`, `tests/e2e/inbox-subagents.spec.ts`.
