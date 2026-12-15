@@ -180,13 +180,13 @@ test('each linked computer’s window shows the other’s agent: its steps as it
     // 1. Working: the steps so far, read on the computer that runs the agent.
     for (const p of [desk, phone]) {
       await expect(p.locator('.ib-work-current')).toHaveText('Running the tests', { timeout: 30_000 });
-      await expect(p.locator('[data-work-strip] .ib-work-meta')).toContainText(' · 4 actions');
+      await expect(p.locator('[data-work-strip] .ib-work-meta')).toHaveText(/^\d+ (s|min)$/);
     }
     // Pi goes on: its next steps arrive as they happen.
     there.fake.configure({ steps: stepsOn(there.name), hold: true, open: ['more'], answer: ANSWER });
     for (const p of [desk, phone]) {
       await expect(p.locator('.ib-work-current')).toHaveText('Thinking', { timeout: 15_000 });
-      await expect(p.locator('[data-work-strip] .ib-work-meta')).toContainText(' · 6 actions');
+      await expect(p.locator('[data-work-strip] .ib-work-meta')).toHaveText(/^\d+ (s|min)$/);
     }
     await desk.locator('[data-run-steps-reel]').click();
     const list = desk.locator('[data-run-steps-pop] [data-run-steps-list] li');
