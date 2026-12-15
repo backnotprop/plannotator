@@ -196,7 +196,7 @@ const STATUS: Record<string, number> = {
   question_already_sent: 409,
 };
 
-const FIELDS = ["verb", "kind", "after", "items", "except", "handled", "op", "every", "kinds", "thread", "threads", "key", "from", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout", "path", "item", "pick", "words", "message", "outcome", "comments", "remove", "details"];
+const FIELDS = ["verb", "kind", "after", "until", "long", "items", "except", "handled", "op", "every", "kinds", "thread", "threads", "key", "from", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout", "path", "item", "pick", "words", "message", "outcome", "comments", "remove", "details"];
 const THREAD_RE = /^[A-Za-z0-9_]{1,80}$/;
 const QUESTION_RE = /^([A-Za-z0-9_]{1,80})\/([A-Za-z0-9_-]{1,80})$/;
 const ITEM_RE = /^[A-Za-z0-9_]{1,80}(\/[A-Za-z0-9_-]{1,80})?$/;
@@ -250,6 +250,8 @@ interface Ask {
   comments?: string;
   kind?: string;
   after?: string;
+  until?: string;
+  long?: boolean;
   items?: string[];
   except?: string[];
   handled?: boolean;
@@ -276,13 +278,13 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   const ask: Ask = { verb: body.verb as CoordinatorVerb, session };
   if (body.pass !== undefined && body.pass !== "start" && body.pass !== "done") throw bad("pass", '"start" or "done".');
   if (body.pass !== undefined) ask.pass = body.pass as "start" | "done";
-  for (const field of ["thread", "key", "from", "line", "text", "question", "why", "state", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "in", "at", "on", "quiet", "note", "reminder", "timeout", "path", "item", "words", "message", "comments", "details", "kind", "after", "op", "every"] as const) {
+  for (const field of ["thread", "key", "from", "line", "text", "question", "why", "state", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "in", "at", "on", "quiet", "note", "reminder", "timeout", "path", "item", "words", "message", "comments", "details", "kind", "after", "until", "op", "every"] as const) {
     const value = body[field];
     if (value === undefined || value === null) continue;
     if (typeof value !== "string") throw bad(field, "a string.");
     ask[field] = value;
   }
-  for (const field of ["clear", "any", "all", "remove", "handled"] as const) {
+  for (const field of ["clear", "any", "all", "remove", "handled", "long"] as const) {
     if (body[field] === undefined) continue;
     if (typeof body[field] !== "boolean") throw bad(field, "true or false.");
     ask[field] = body[field] as boolean;
@@ -311,7 +313,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
     ask[field] = ids as string[];
   }
   if (ask.after !== undefined && ask.verb !== "inbox" && !LONG_LISTS.has(ask.verb)) throw bad("after", `only ${[...LONG_LISTS].join(", ")} and inbox take it.`);
-  for (const field of ["kind", "kinds", "items", "except", "handled", "op", "every"] as const) if (ask[field] !== undefined && ask.verb !== "inbox") throw bad(field, "only coordinator inbox takes it.");
+  for (const field of ["kind", "kinds", "until", "long", "items", "except", "handled", "op", "every"] as const) if (ask[field] !== undefined && ask.verb !== "inbox") throw bad(field, "only coordinator inbox takes it.");
   if (ask.item !== undefined && !ITEM_RE.test(ask.item)) throw bad("item", "a message's id (msg_…), or a question's (<message id>/<key>).");
   if (ask.message !== undefined && !THREAD_RE.test(ask.message)) throw bad("message", "a message's id (msg_…).");
   if (ask.verb === "answer" && ask.question !== undefined && itemNumber(ask.question) === null && !QUESTION_RE.test(ask.question)) throw bad("question", "a question's id, <message id>/<key> (show lists them).");

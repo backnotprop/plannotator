@@ -83,7 +83,7 @@ What your threads do is kept here until you handle it: questions, failures, fini
   \`plannotator inbox coordinator inbox handled --kind finished --except i4107,i4120\`
 - \`message\` is what an agent you look after wrote straight to you, outside its thread. It is kept only here: open it by its id to read all of it, and answer with \`tell\`.
   \`plannotator inbox coordinator inbox --thread i4101\`
-- \`inbox brief\`: when a group is too big to read yourself, give it to a subagent: run \`inbox brief\` with the filters and paste what it prints. The subagent reads the threads and answers in a few lines: what needs you, what needs the person, what can be marked handled. You never see the detail. Do it from about 10 items of a kind; below that, read them yourself.
+- \`inbox brief\`: when a group is too big to read yourself, give it to a subagent: run \`inbox brief\` with the filters and paste what it prints. The subagent reads the threads and answers in a few lines: what needs you, what needs the person, what can be marked handled. You never see the detail. For many hundreds it prints one line per subagent: start them all at once, each with its line. Do it from about 10 items of a kind; below that, read them yourself.
   \`plannotator inbox coordinator inbox brief --kind finished\`
 - Much is handled without you saying so: a question once it is answered, a failure once its agent runs again, and what you saw of a thread once you \`tell\` its agent something or mark it \`done\`.
 

@@ -74,6 +74,8 @@ export interface CoordinatorCall {
   comments?: string;
   kind?: string;
   after?: string;
+  until?: string;
+  long?: boolean;
   items?: string[];
   except?: string[];
   handled?: boolean;
@@ -99,8 +101,8 @@ export const COORDINATOR_ANSWER_USAGE = {
 /** A thread's or an event's id: `tell` reads these as its threads, and the first other word starts its text. */
 const TARGET = /^(msg_[A-Za-z0-9_]+|i[1-9]\d*)$/;
 const QUESTION_TARGET = /^(msg_[A-Za-z0-9_]+(\/[A-Za-z0-9_-]+)?|i[1-9]\d*)$/;
-const VALUE_FLAGS = ["--kind", "--text", "--after", "--except", "--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments", "--details", "--to"];
-const BOOL_FLAGS = ["--json", "--any", "--clear", "--all", "--no-thread", "--remove"];
+const VALUE_FLAGS = ["--until", "--kind", "--text", "--after", "--except", "--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments", "--details", "--to"];
+const BOOL_FLAGS = ["--long", "--json", "--any", "--clear", "--all", "--no-thread", "--remove"];
 /** As inbox-coordinator-choices.ts on the Inbox's side. */
 const INBOX_OPS = ["every", "silence", "unsilence", "snooze", "unsnooze", "settings", "brief"] as const;
 type CoordinatorInboxOp = (typeof INBOX_OPS)[number];
@@ -120,7 +122,7 @@ const TAKES: Record<Verb, string[]> = {
   quiet: [],
   unquiet: [],
   pass: [],
-  inbox: ["--state", "--kind", "--project", "--thread", "--text", "--after", "--all", "--except", "--in", "--at"],
+  inbox: ["--state", "--kind", "--project", "--thread", "--text", "--after", "--until", "--long", "--all", "--except", "--in", "--at"],
   follow: [],
   unfollow: [],
   projects: [],
@@ -194,8 +196,8 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
     }
     if (op === "snooze") return words.length && !only("--in", "--at") && !(flags.has("--in") && flags.has("--at")) ? done({ op, threads: words, ...(value("--in") ? { in: value("--in") } : {}), ...(value("--at") ? { at: value("--at") } : {}) }) : usage("threads, then --in <dur> or --at <time> if it should also come back by itself");
     if (op === "unsnooze") return (words.length > 0) !== flags.has("--all") && !only("--all") ? done({ op, ...(words.length ? { threads: words } : { all: true }) }) : usage("threads, or --all");
-    const filter = Object.fromEntries((["state", "kind", "project", "text"] as const).flatMap((name) => (value(`--${name}`) !== undefined ? [[name, value(`--${name}`)]] : [])));
-    return words.length || only("--state", "--kind", "--project", "--text") ? usage("filters: --kind, --project, --text, --state") : done({ op, ...filter });
+    const filter = Object.fromEntries((["state", "kind", "project", "text", "after", "until"] as const).flatMap((name) => (value(`--${name}`) !== undefined ? [[name, value(`--${name}`)]] : [])));
+    return words.length || only("--state", "--kind", "--project", "--text", "--after", "--until") ? usage("filters: --kind, --project, --text, --state") : done({ op, ...filter });
   };
   switch (verb) {
     case "follow":
@@ -307,9 +309,11 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       const filter = Object.fromEntries((["state", "kind", "project", "thread", "text"] as const).flatMap((name) => (value(`--${name}`) !== undefined ? [[name, value(`--${name}`)]] : [])));
       const after = value("--after");
       if (sub !== undefined && !handled) return { ok: false, error: "coordinator inbox takes handled, snooze, unsnooze, silence, unsilence, every, settings or brief, or filters: --state, --kind, --project, --thread, --text, --after." };
+      const until = value("--until");
+      if (handled && (until !== undefined || flags.has("--long"))) return { ok: false, error: "--until and --long are for reading, not for coordinator inbox handled." };
       const except = value("--except")?.split(/[\s,]+/).filter(Boolean);
       if (except && (!handled || ids.length)) return { ok: false, error: "--except goes with coordinator inbox handled and filters or --all." };
-      if (!handled) return flags.has("--all") ? { ok: false, error: "--all goes with coordinator inbox handled." } : done({ ...filter, ...(after ? { after } : {}) });
+      if (!handled) return flags.has("--all") ? { ok: false, error: "--all goes with coordinator inbox handled." } : done({ ...filter, ...(after ? { after } : {}), ...(until ? { until } : {}), ...(flags.has("--long") ? { long: true } : {}) });
       if (after !== undefined || (ids.length ? 1 : 0) + (Object.keys(filter).length ? 1 : 0) + (flags.has("--all") ? 1 : 0) !== 1) return { ok: false, error: "coordinator inbox handled takes items' ids (i4101 i4105), or filters (--kind merged --project web), or --all." };
       const wrong = [...ids, ...(except ?? [])].find((id) => itemNumber(id) === null);
       if (wrong) return { ok: false, error: `${wrong} is not an item's id (i4101).` };
