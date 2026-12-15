@@ -213,6 +213,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   mkdirSync(join(harbor, 'shots'), { recursive: true });
   mkdirSync(join(harbor, 'proto'), { recursive: true });
   mkdirSync(join(harbor, 'notes'), { recursive: true });
+  writeFileSync(join(harbor, 'shots', 'preview.png'), png(1080, 760, [37, 99, 235]));
   writeFileSync(join(harbor, 'shots', 'layout-a.png'), png(640, 480, [37, 99, 235]));
   writeFileSync(join(harbor, 'shots', 'layout-b.png'), png(640, 480, [22, 163, 74]));
   writeFileSync(join(harbor, 'proto', 'layout-a.html'), PROTOTYPE('Compact list', ['Harbor tide tables', 'Berth bookings', 'Pilot schedule'].map((r) => `<div class="r">${r}</div>`).join('')));
@@ -276,6 +277,10 @@ async function walk(page: Page, run: Run, tag: 'desktop' | 'phone'): Promise<voi
   const tiles = card(page).locator('[data-question-tile]');
   await expect(tiles).toHaveCount(2);
   for (let i = 0; i < 2; i++) await expect.poll(() => tiles.nth(i).locator('[data-question-picture]').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  if (tag === 'desktop') {
+    const [a, b] = await tiles.evaluateAll(els => els.map(el => el.getBoundingClientRect().top));
+    expect(a).toBeCloseTo(b, 0);
+  }
   await shot(page, tag, '03-picture-choices');
 
   // 04 · A picture opened from inside the dialog: the viewer is above it, and a zoom answers nothing.
@@ -409,30 +414,33 @@ test('the phone walk (390×844, light): the same, on a phone', async () => {
   }
 });
 
-test('a named thread centers its question, keeps the choices in view and opens from the title', async () => {
+test('a named thread shows a large picture above the first choices and opens from the title', async () => {
   const { page, harbor, codex } = world;
   const thread = 'Harbor export preview';
   const asked = await codex.send({
     project_path: harbor, thread,
     body: ['The preview is ready.', '', ':::question', 'Which export should ship?', '',
-      '![Preview](shots/layout-a.png)', '', '- [ ] CSV', '- [ ] Parquet', '- [ ] JSON', ':::'].join('\n'),
+      'Check the column names in this preview.', '', '![Preview](shots/preview.png)', '', '- [ ] CSV', '- [ ] Parquet', '- [ ] JSON', ':::'].join('\n'),
   });
   await openDecide(page, asked.thread_id);
   const dialog = dialogOf(page);
   const picture = card(page).locator('img[data-image-src]');
   await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
-  // The introduction and question share the center of the pane when they fit.
-  const { pane, intro, question } = await card(page).evaluate(el => ({
-    pane: el.getBoundingClientRect().toJSON(),
-    intro: el.querySelector('.ib-dm-excerpt')!.getBoundingClientRect().toJSON(),
-    question: el.querySelector('[data-decision-question]')!.getBoundingClientRect().toJSON(),
-  }));
-  expect(question.left - pane.left).toBeCloseTo(pane.right - question.right, 0);
-  expect(intro.top - pane.top).toBeCloseTo(pane.bottom - question.bottom, 0);
+  const first = option(page, 'CSV');
   const last = option(page, 'JSON');
+  await expect(promptOf(page)).toBeInViewport({ ratio: 1 });
+  await expect(picture).toBeInViewport({ ratio: 1 });
+  await expect(option(page, 'Parquet')).toBeInViewport({ ratio: 1 });
+  const preview = (await picture.boundingBox())!;
+  expect(preview.width).toBeGreaterThan(800);
+  expect((await first.boundingBox())!.y).toBeGreaterThanOrEqual(preview.y + preview.height);
+
+  await page.setViewportSize({ width: 1024, height: 660 });
+  await last.scrollIntoViewIfNeeded();
   await expect(last).toBeInViewport({ ratio: 1 });
-  expect((await last.boundingBox())!.x).toBeGreaterThan((await picture.boundingBox())!.x + (await picture.boundingBox())!.width);
+  await expect(dialog.locator('[data-decision-send]')).toBeInViewport({ ratio: 1 });
   await page.setViewportSize({ width: 390, height: 844 });
+  await picture.scrollIntoViewIfNeeded();
   await expect(last).toBeInViewport({ ratio: 1 });
   await picture.click();
   await expect(page.locator('[data-image-lightbox]')).toBeVisible();
