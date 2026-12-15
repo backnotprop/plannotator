@@ -3,12 +3,15 @@
  * `plannotator inbox coordinators`, and the coordinator's own reading commands with `--of <name or id>`. Through the
  * commands' route (inbox-coordinator-agent.ts), so a coordinator reads itself and others read it in the same words.
  *
+ * - Another agent may also act on it (`actsOnCoordinator`): the command runs as the coordinator's own, under the person's
+ *   same rules, and the coordinator's activity names that agent. Never a shell that names no agent.
  * - Nothing a reader does shows on the coordinator: its events stay new, its session is not taken to be at work.
  * - A coordinator that lives on a linked computer is read there, by its own Inbox (`op: "command"` of the linked door,
  *   inbox-coordinator-linked.ts), so the answer is the one that computer gives.
  */
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { COORDINATOR_ID_RE, isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
+import { cleanLine } from "@plannotator/shared/inbox/coordinator-fields";
 import { goalOf, type CoordinatorGoalOut } from "@plannotator/shared/inbox/coordinator-asks";
 import { ageWords, COORDINATOR_STATES, stateOf, threadName, threadOf, type CoordinatorThreadIn, type CoordinatorThreadOut } from "@plannotator/shared/inbox/coordinator-view";
 import { ghostQuoted } from "@plannotator/shared/inbox/ghost-thread";
@@ -16,7 +19,19 @@ import { InboxError } from "@plannotator/shared/inbox/schema";
 
 /** The commands anyone here may run with `--of`. `inbox` only to read it (`readsInbox`). */
 const READS: ReadonlySet<string> = new Set(["coordinators", "list", "show", "person", "agent", "asks", "inbox", "projects", "instructions", "usage", "agents", "reminders"]);
-export const readsCoordinator = (ask: { verb: string; handled?: boolean; op?: string }): boolean => READS.has(ask.verb) && !ask.handled && (ask.op === undefined || ask.op === "settings");
+export const readsCoordinator = (ask: { verb: string; handled?: boolean; op?: string }): boolean => READS.has(ask.verb) && !ask.handled && (ask.op === undefined || ask.op === "settings" || ask.op === "threads");
+
+/** The commands another agent of the person's may run on it. The rest are how it speaks to the person, or waits. */
+const ACTS: ReadonlySet<string> = new Set(["start", "send", "tell", "adopt", "release", "done", "quiet", "unquiet", "stop", "restart", "close", "ask", "answer", "plan", "pass-up", "take-back", "remind", "forget", "follow", "unfollow", "inbox"]);
+export const actsOnCoordinator = (ask: { verb: string }): boolean => ACTS.has(ask.verb);
+
+/** What its activity says of a command that writes no line of its own. */
+export function actedWords(ask: { verb: string; thread?: string; threads?: string[]; key?: string; state?: string; remove?: boolean; op?: string; handled?: boolean }): string {
+  if (ask.verb === "ask") return ask.remove ? `Removed the goal ${ask.key}` : `Changed the goal ${ask.key}${ask.state ? `: ${ask.state}` : ""}`;
+  if (ask.verb === "inbox") return ask.handled ? "Marked events handled" : `Ran inbox ${ask.op}`;
+  const threads = ask.thread ? [ask.thread] : (ask.threads ?? []);
+  return `Ran ${ask.verb}${threads.length ? ` on ${threads.join(", ")}` : ""}`;
+}
 
 /** Goals still worked on, and lines of what it did last, that one coordinator in full shows. */
 const ACTIVITY_LINES = 10;
@@ -136,7 +151,7 @@ export interface CoordinatorInFull extends CoordinatorOverview {
   goals_left: CoordinatorGoalOut[];
   pass: InboxCoordinator["pass"];
   /** What it did last, newest first. */
-  activity: { at: string; kind: string; thread: string | null; text: string }[];
+  activity: { at: string; kind: string; thread: string | null; text: string; by: string | null }[];
   created_at: string;
 }
 
@@ -149,7 +164,7 @@ export function inFull(c: InboxCoordinator, overview: CoordinatorOverview, input
     settings: input.settings,
     goals_left: (c.asks ?? []).filter((ask) => ask.state !== "complete").map((ask) => goalOf(ask, (id) => names.get(id) ?? id)),
     pass: c.pass ?? null,
-    activity: [...(c.activity ?? [])].reverse().slice(0, ACTIVITY_LINES).map((a) => ({ at: a.at, kind: a.kind, thread: a.thread_id, text: a.text })),
+    activity: [...(c.activity ?? [])].reverse().slice(0, ACTIVITY_LINES).map((a) => ({ at: a.at, kind: a.kind, thread: a.thread_id, text: a.text, by: a.by ?? null })),
     created_at: c.created_at,
   };
 }
@@ -166,7 +181,7 @@ export function inFullText(one: CoordinatorInFull, settingsWords: string, now: n
     ...(one.instructions ? ["The person's instructions for it:", ...indent(one.instructions.text)] : ["No instructions from the person."]),
     ...(one.summary ? [`What it last told the person (${ago(one.summary.at)}):`, ...indent(one.summary.text)] : []),
     ...(left.length ? ["Goals not done yet:", ...left.map((g) => `  ${g.key} · ${g.state} · ${g.name}`)] : []),
-    ...(one.activity.length ? ["What it did last:", ...one.activity.map((a) => `  ${ago(a.at)} · ${a.kind} · ${a.text.split("\n")[0]!.slice(0, 160)}`)] : []),
+    ...(one.activity.length ? ["What it did last:", ...one.activity.map((a) => `  ${ago(a.at)} · ${a.kind} · ${cleanLine(a.text.split("\n")[0], 320) ?? ""}${a.by ? ` · by ${a.by}` : ""}`)] : []),
     `Its threads: ${of} list. Its goals: ${of} asks.${one.reminders ? ` Its ${one.reminders === 1 ? "reminder" : `${n(one.reminders)} reminders`}: ${of} reminders.` : ""}`,
   ].join("\n");
 }

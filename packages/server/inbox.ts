@@ -7490,7 +7490,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     machines: () => machines?.machinesView().flatMap((m) => (m.id === machines.selfId ? [] : [m.id])) ?? [],
     takeOn: (c, machine, { thread, name, agent }) => {
       coordinators.add(c.id, { thread_id: thread, how: "started", from_message_id: null, machine });
-      coordinators.log(c.id, { kind: "started", thread_id: thread, text: `${name} (${agent}, on ${machines.nameOf(machine) ?? "a linked computer"})` });
+      // Its own start, found now: never the agent's whose command had these read.
+      coordinators.asItself(() => coordinators.log(c.id, { kind: "started", thread_id: thread, text: `${name} (${agent}, on ${machines.nameOf(machine) ?? "a linked computer"})` }));
     },
     changed: () => {
       coordinatorWatch?.changed();
@@ -7727,7 +7728,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }),
     agents: () => (launch.enabled() ? coordinatorStartAgents((kind) => launch.offers(kind)) : []),
     workers: coordinatorWorkers,
-    command: (ask) => coordinatorAgentRoute.fromLinked(ask),
+    command: (ask, by) => coordinatorAgentRoute.fromLinked(ask, by),
     run: (held, host, from) =>
       createCoordinatorRun({
         ...coordinatorRunDeps,
@@ -7817,6 +7818,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
     formerAgents: (threadId) => store.coordinatorFormerAgents(threadId),
     arrived: (session) => coordinatorSwitch?.arrived(session),
+    continues: (session) => live.continuesOf(session),
     threadOfMessage: (messageId) => store.message(messageId)?.thread_id ?? null,
     projects: () => store.listProjects(),
     offered: (agent) => launch.offers(agent),
