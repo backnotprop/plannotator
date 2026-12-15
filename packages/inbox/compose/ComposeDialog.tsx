@@ -1716,7 +1716,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       </div>}
       {start && !start.project.exists && <FolderMissingNote root={start.project.root} home={startHome} project={start.project.name} agentName={start.name} unplugged={startUnplugged} scratch={!!launch?.scratch} onPick={() => setFolderMenu(true)} />}
       {held && start && <HeldStartNote held={held} name={start.name} />}
-      {model && !anyLive && !canStart && !endedNote && <NoAgentNote projectName={projectName} box={!!box} />}
+      {noAgent && <NoAgentNote projectName={projectName} box={!!box} />}
       {endedNote && !target && <EndedNote ended={endedNote} draft={!!draft} onPick={anyLive ? () => setPicker(true) : null} />}
       </>)}
       {co.on && (folded ? (
@@ -1725,7 +1725,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
         <div className="ib-cp-welcome">
           <CoordinatorBoundary retry={CoordinatorWelcomePart.retry}>
             <CoordinatorWelcomePart.Part
-              computers={co.computers} value={welcome} onChange={setWelcome} busy={!!busy}
+              computers={co.computers} noAgent={noAgent} value={welcome} onChange={setWelcome} busy={!!busy}
               tot={automaticTot(draftId.current, start?.agent ?? target?.host)}
               onOpenCloud={async () => {
                 if (keepsDrafts && !empty && (dirty || autosave.saved())) {

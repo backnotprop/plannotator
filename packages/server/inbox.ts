@@ -377,6 +377,7 @@ import { changesNotOnOrigin, createBoatLanding, launchBoatWork } from "./inbox-l
 import { createRunSteps, type RunSteps } from "./inbox-run-steps";
 import { createCoordinatorOutside } from "./inbox-coordinator-outside";
 import { createInboxSubagents } from "./inbox-subagents";
+import { createSubagentEnds } from "./inbox-subagent-ends";
 import { readSubagentWork } from "./inbox-subagent-work";
 import { createStepWatches, stepWatchLaunches } from "./inbox-machine-run-steps";
 import { createInboxRex, type InboxRex, type InboxRexReach, type InboxRexStatus } from "./inbox-rex";
@@ -6701,6 +6702,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   const stepsRoute = createInboxStepsRoute({ store, serverSession, live, stepsOn, json });
   const subagents = createInboxSubagents({ on: subagentsOn, threadOf: (session) => store.lastThreadOf(session), isLive: (session) => live.isSessionLive(session), work: (threadId) => readSubagentWork(store, threadId) });
+  // The ones that ended, for the coordinators, here and on linked computers (inbox-subagent-ends.ts).
+  const subagentEnds = createSubagentEnds();
+  subagents.onEnd((end) => {
+    subagentEnds.put(end);
+    if (coordinatorHolding(coordinators.list(), end.thread) || coordinators.list().some((c) => !c.ended_at && coordinatorItems.prefs(c.id).followed.some((f) => f.thread === end.thread))) coordinatorWatch?.changed();
+  });
   const unsubscribeSubagents = store.subscribe((line) => {
     const threadId = line.kind === "message" || line.kind === "steps" ? line.record.thread_id : line.kind === "question" ? store.message(line.record.message_id)?.thread_id : null;
     if (threadId) subagents.moved(threadId);
@@ -7692,6 +7699,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         start: (body, note) => compose.startForCoordinator(body, note, from),
         fromLinked: { keepsTrust: (agent) => launch.keepsTrust(agent) },
       }),
+    subagentEnds,
     readings: (threadIds) => {
       const list = coordinatorReads.list();
       const at = new Date().toISOString();
@@ -7832,6 +7840,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     run: (threadId) => linkedThreads.get(threadId)?.run ?? launch.threadRun(threadId)?.run ?? null,
     // The coordinator's own stop is kept on the root launch's record (the launch it started): never news to it.
     heardAt: (threadId, at) => linkedThreads.heardAt(threadId, at),
+    subagentEnds: (threadId) => linkedThreads.subagentEnds(threadId) ?? subagentEnds.of(threadId),
     ownStop: (threadId) => linkedThreads.get(threadId)?.own_stop ?? !!store.message(threadId)?.launch?.stopped_by_coordinator_at,
     takenOver: (threadId) => linkedThreads.get(threadId)?.taken_over ?? launch.rootRun(threadId)?.taken_over === true,
     owner: (threadId) => linkedThreads.get(threadId)?.owner ?? store.threadOwner(threadId),

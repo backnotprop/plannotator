@@ -76,7 +76,7 @@ What your threads do is kept here until you handle it: questions, failures, fini
 
 - \`inbox\`: one line a thread, however much happened in it: what it is at now, how much is new, and what its agent said. Counts first, then 20 threads, most pressing kind first, oldest first in each. The last line is the command that goes on from there. Narrow it with \`--kind\`, \`--project\`, \`--text <words>\` and \`--state new|seen|handled\`. \`--thread <id>\` opens one thread: every event in it.
   \`plannotator inbox coordinator inbox --kind question\`
-  Kinds: \`blocked\` (a question its agent can't go on without), \`question\`, \`failed\`, \`stopped\`, \`finished\`, \`report\`, \`silent\` (at work, nothing new for 30 minutes), \`stale\` (nothing new for 3 hours), \`checks\` (failing), \`passing\`, \`merged\`, \`opened\` (a PR), \`answered\` and \`person\` (the person's answers and words in a thread), \`limit\` (a plan's limit).
+  Kinds: \`blocked\` (a question its agent can't go on without), \`question\`, \`failed\`, \`stopped\`, \`finished\`, \`report\`, \`silent\` (at work, nothing new for 30 minutes), \`stale\` (nothing new for 3 hours), \`checks\` (failing), \`passing\`, \`merged\`, \`opened\` (a PR), \`answered\` and \`person\` (the person's answers and words in a thread), \`limit\` (a plan's limit), \`subagent\` (a subagent of one of your agents ended).
 - "Says" is the first sentence of the agent's last report, and "Before that" of the one before, when you have not seen it. When it tells you enough, do not read the thread.
 - The id at the start of a line (\`i4101\`) works wherever a thread's or a question's id does: \`show i4101\`, \`tell i4101 "…"\`, \`answer i4101 --pick "…"\`. It is yours only: to the person, name the thread, and link it with its own id (\`msg_…\`, in \`--json\`).
 - \`inbox handled\`: you are done with these threads for now. Give ids, or filters to take many at once; \`--except\` keeps the ones you still need. It covers what you were shown: anything newer stays, and the next event in a thread brings it back.
@@ -84,6 +84,7 @@ What your threads do is kept here until you handle it: questions, failures, fini
   \`plannotator inbox coordinator inbox handled --kind finished --except i4107,i4120\`
 - \`message\` is what an agent you look after wrote straight to you, outside its thread. It is kept only here: open it by its id to read all of it, and answer with \`tell\`.
   \`plannotator inbox coordinator inbox --thread i4101\`
+- \`subagent\`: what it handed back went to the agent that started it, which goes on with it. It never wakes you and needs nothing from you. A thread is listed under it only when nothing else is open there, so look for one by its name (\`--text\`), then open the thread to read what it handed back.
 - \`limit\` is about a plan your agents run on, not a thread: one line for all of them.
   - Near it (told at 80% and at 95%): nothing has stopped. Give new work to an agent whose plan has room (\`usage\`).
   - Reached: its agents stopped and wait. They go on by themselves when there is room. Do not \`restart\` or \`tell\` them to, and do not start their work again elsewhere unless it cannot wait until the time in the line. Only the person can use up a reset of the limit.

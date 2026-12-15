@@ -238,7 +238,7 @@ describe("a coordinator's agents on a linked computer", () => {
       mkdirSync(join(home, ".codex"), { recursive: true });
       writeFileSync(join(home, ".codex", "config.toml"), '[mcp_servers.plannotator-inbox]\ncommand = "plannotator"\nargs = ["inbox", "mcp"]\n');
       mkdirSync(join(home, ".claude"), { recursive: true });
-      writeFileSync(join(w.dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true }, experimental: { coordinator: true } }));
+      writeFileSync(join(w.dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true }, experimental: { coordinator: true, subagents: true } }));
       writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ enabledPlugins: { "plannotator@plannotator": true } }));
       cli(m, "--background");
       m.id = (await getJson(m, "/api/inbox/health")).inbox_id;
@@ -358,8 +358,9 @@ describe("a coordinator's agents on a linked computer", () => {
       const heard = command(here, { verb: "wait", thread, on: "asked", timeout: "1m" });
       // Open before the question: one already read when a wait begins is not news to it.
       await Bun.sleep(300);
+      // No recommendation: with one its agent could settle it alone, and its alert waits a minute first (do-it.ts).
       const asked = (words: string) =>
-        mcp(there, { body: `:::question\n${words}\n\n- [ ] Up\n- [ ] Even\n\nRecommended: Even\n:::`, reply_to: thread, project_path: there.project.root, agent_session: session, agent_host: "claude-code" });
+        mcp(there, { body: `:::question\n${words}\n\n- [ ] Up\n- [ ] Even\n:::`, reply_to: thread, project_path: there.project.root, agent_session: session, agent_host: "claude-code" });
       expect(await asked("Round up or to even?")).toContain("asking 1 question");
       expect((await heard).json).toMatchObject({ event: "asked", thread });
 
@@ -502,6 +503,28 @@ describe("a coordinator's agents on a linked computer", () => {
       expect((await command(here, { verb: "inbox", kind: "limit", state: "open" })).json.matched).toBe(1);
     }
   }, 120_000);
+
+  test("a subagent that ended in its thread there is in its inbox here, with what it handed back, once", async () => {
+    for (const [here, there] of pairs()) {
+      const { thread } = (await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "With help", body: "Go." })).json;
+      const session = (await waitFor("its agent", async () => ((await getJson(there, `/api/inbox/threads/${thread}`)).thread.messages as Json[]).find((m) => m.author.kind === "agent")?.author.session as string | undefined))!;
+      // As Plannotator's mod says it.
+      const say = (body: Json) =>
+        fetch(`${base(there)}/api/inbox/bridge/event`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${registry(there.w).token}` },
+          body: JSON.stringify({ session, host: "claude-code", type: "subagents", ...body }),
+        });
+      const events = async () => ((await command(here, { verb: "inbox", thread })).json.events as Json[]).filter((e) => e.kind === "subagent");
+      for (const id of ["a1", "a2"]) {
+        expect((await say({ agents: [{ id, name: `Read ${id}`, state: "working" }] })).status).toBe(200);
+        await say({ agents: [{ id, name: `Read ${id}`, state: "done" }], reports: [{ id, text: "Two files.\nNo lock." }] });
+        await waitFor(`${id}, heard of here`, async () => (await events()).some((e) => e.detail.includes(id)), 60_000);
+      }
+      expect((await events()).map((e) => [e.detail, e.words])).toEqual(["a1", "a2"].map((id) => [`its subagent "Read ${id}" finished`, "Two files.\nNo lock."]));
+      expect((await command(here, { verb: "inbox", thread })).text).toContain("  > No lock.");
+    }
+  }, 240_000);
 
   test("limited to certain projects, it starts agents in the ones ticked there, and nowhere else there", async () => {
     for (const [here, there] of pairs()) {

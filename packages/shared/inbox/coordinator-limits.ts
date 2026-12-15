@@ -39,9 +39,11 @@ interface Agent {
 
 /** Where a limit event is filed: one place for each account, in the place of a thread's id. */
 const placeOf = (agent: Agent) => `limit:${agent.limit.plan}:${agent.limit.login ?? agent.machine}`;
+/** Where it was filed while its login was not known. */
+const unnamedPlaceOf = (agent: Agent) => `limit:${agent.limit.plan}:${agent.machine}`;
 const msOf = (iso: string | null) => (iso ? Date.parse(iso) : Number.NaN);
-/** `state|window|model|mark or wave|end in ms`, with the number of agents last. */
-const keyOf = (limit: InboxPlanLimit, count: number) => [limit.state, limit.window ?? "", limit.model ?? "", limit.state === "near" ? limit.mark : limit.state === "went_on" ? limit.wave ?? limit.at : "", msOf(limit.back_at) || "", count].join("|");
+/** `state|window|model|mark or wave|end in ms`, with the number of agents last. A stop with no end known: its start in place of the mark, so the next one is not taken for it. */
+const keyOf = (limit: InboxPlanLimit, count: number) => [limit.state, limit.window ?? "", limit.model ?? "", limit.state === "near" ? limit.mark : limit.state === "went_on" ? limit.wave ?? limit.at : limit.back_at ? "" : limit.at, msOf(limit.back_at) || "", count].join("|");
 const partsOf = (item: Pick<CoordinatorItem, "key">) => {
   const [state, window, model, mark, end] = item.key.split("|");
   return { state, window, model, mark, end: Number(end) || null };
@@ -81,7 +83,9 @@ export function coordinatorLimitNews(threads: readonly CoordinatorThreadIn[], ke
   }
   for (const [place, group] of groups) {
     const agents = [...group.values()];
-    const mine = kept.filter((item) => item.thread === place);
+    // A stop's login, window and end are often known only once the usage was read: what was told before is this one's.
+    const unnamed = new Set(agents.map(unnamedPlaceOf).filter((one) => !groups.has(one)));
+    const mine = kept.filter((item) => item.thread === place || unnamed.has(item.thread));
     const of = (state: InboxPlanLimit["state"]) => agents.filter((a) => a.limit.state === state);
     const [waits, near, went] = [of("waiting"), of("near"), of("went_on")];
     const { machine, limit: any } = agents[0]!;
@@ -99,12 +103,20 @@ export function coordinatorLimitNews(threads: readonly CoordinatorThreadIn[], ke
       const end = msOf(limit.back_at);
       return was.state === limit.state && was.window === (limit.window ?? "") && was.model === (limit.model ?? "") && (Number.isFinite(end) && was.end !== null ? Math.abs(was.end - end) < SAME_END_MS : now - item.at < NO_END_MS);
     };
+    // Wherever it was filed: by then the login was known. Only a stop begun after it is measured by it.
+    const wentOn = Math.max(...kept.filter((item) => item.thread.startsWith(`limit:${any.plan}:`) && partsOf(item).state === "went_on").map((item) => item.at), Number.NEGATIVE_INFINITY);
+    const sameStop = (limit: InboxPlanLimit, at: number) => (item: CoordinatorItem) => {
+      const was = partsOf(item);
+      // They went on in between: stopped again.
+      if (was.state !== "waiting" || (item.at < wentOn && wentOn < at)) return false;
+      return sameWindow(limit)(item) || (was.window === "" && was.end === null && was.model === (limit.model ?? "") && now - item.at < NO_END_MS);
+    };
     const first = (some: readonly Agent[]) => Math.min(...some.map((a) => Date.parse(a.limit.at) || now));
     const agentsWords = (n: number, one: string, many: string) => `${n} of your agents ${n === 1 ? one : many}`;
     if (waits.length) {
       // The later end: before it, none goes on.
       const limit = waits.map((a) => a.limit).sort((a, b) => (msOf(b.back_at) || 0) - (msOf(a.back_at) || 0))[0]!;
-      tell(limit, waits.length, first(waits), `reached${back(limit, now)}. ${agentsWords(waits.length, "stopped and waits", "stopped and wait")} for it${near.length ? `; ${near.length} still ${near.length === 1 ? "runs" : "run"}` : ""}`, named, sameWindow(limit), () => true);
+      tell(limit, waits.length, first(waits), `reached${back(limit, now)}. ${agentsWords(waits.length, "stopped and waits", "stopped and wait")} for it${near.length ? `; ${near.length} still ${near.length === 1 ? "runs" : "run"}` : ""}`, named, sameStop(limit, first(waits)), () => true);
     }
     if (went.length) {
       const limit = went.map((a) => a.limit).sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0]!;
