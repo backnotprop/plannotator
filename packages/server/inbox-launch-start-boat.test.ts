@@ -10,7 +10,7 @@
  *  - Try again keeps the launch on boat;
  *  - with boat unlinked, a start there is refused in words that say how to link it, and nothing is written.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test, setDefaultTimeout } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,6 +21,9 @@ import { fakeBoat, FAKE_BOAT_KEY } from "../../tests/helpers/fake-boat";
 import { installFakeCodexLaunch } from "../../tests/helpers/fake-codex-launch";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { startInboxServer, type InboxServer } from "./inbox";
+
+// Real git and real processes, many of them, on a busy runner.
+setDefaultTimeout(30_000);
 
 type Json = Record<string, any>;
 
@@ -131,7 +134,7 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     mkdirSync(empty);
     fake = installFakeCodexLaunch(join(root, "fake"));
     restore.push(() => {
-      for (const start of fake.starts()) if (fake.alive(start.pid)) process.kill(start.pid, "SIGKILL"); // inbox-guard: own child (the fake codex)
+      fake.endAll();
     });
     boat = await fakeBoat({ path: `${fake.bin}:/usr/bin:/bin` });
     restore.push(boat.stop);

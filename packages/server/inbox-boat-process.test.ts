@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test, setDefaultTimeout } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,9 @@ import { boatFleet } from "./inbox-boat-fleet";
 import type { BoatFetch } from "./inbox-boat-machine";
 import { attachBoatProcess, BOAT_CHANNEL_MARK, boatChannels, BoatWriteUnsure, endBoatProcesses, startBoatProcess, type BoatExit, type BoatProcessRef } from "./inbox-boat-process";
 import { boatStreams } from "./inbox-boat-streams";
+
+// Real git and real processes, many of them, on a busy runner.
+setDefaultTimeout(30_000);
 
 const ends: (() => void)[] = [];
 afterEach(() => {

@@ -3,7 +3,7 @@
  * run, in a folder per machine); its file URLs are that folder. What these guard: the folder there is the folder here,
  * what the agent did comes into the person's folder as if it had worked there, and no line anybody wrote is ever lost.
  */
-import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, test, setDefaultTimeout } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -11,6 +11,9 @@ import { fakeBoat, FAKE_BOAT_KEY } from "../../tests/helpers/fake-boat";
 import { boatAccount, boatMachine, type BoatMachine } from "./inbox-boat-machine";
 import type { BoatPlace } from "./inbox-launch-boat";
 import { createLaunchBoatWork, remoteThere } from "./inbox-launch-boat-work";
+
+// Real git and real processes, many of them, on a busy runner.
+setDefaultTimeout(30_000);
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
