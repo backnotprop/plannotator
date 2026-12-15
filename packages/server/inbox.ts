@@ -85,6 +85,7 @@ import {
   INBOX_ANTIGRAVITY_HOST,
   INBOX_ANTIGRAVITY_NAME,
   INBOX_MUSE_HOST,
+  INBOX_CONDUCTOR_HOST,
   INBOX_MUSE_NAME,
   INBOX_ANTIGRAVITY_LINK_COMMAND,
   antigravityConversationOfCall,
@@ -321,6 +322,8 @@ import { inboxAgentsEndedSince, inboxAgentsGroup, inboxFolderProject, inboxMerge
 import { createInboxFirstSeen } from "./inbox-first-seen";
 import { codexQueueMessage, createInboxCodexWake, type InboxCodexWake } from "./inbox-codex-wake";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
+import { createConductorApi } from "./inbox-conductor-api";
+import { createInboxConductorWake } from "./inbox-conductor-wake";
 import { antigravityLaunchOn } from "./inbox-launch-antigravity";
 import { createT3Local, INBOX_T3_PROBE_MS, type T3Route } from "./inbox-t3-local";
 import { t3SettingsStatus } from "./inbox-t3-settings";
@@ -761,6 +764,9 @@ export interface InboxServerOptions {
   superComposioFetch?: ComposioFetch;
   /** Tests: how Settings → Cloud agents reaches boat and Conductor (inbox-cloud-accounts.ts). */
   cloudAccountsFetch?: (url: string, init: RequestInit) => Promise<Response>;
+  /** Tests: where Conductor's API is (the fake's origin), and how often its one check runs while an agent works (ms). */
+  conductorOrigin?: string;
+  conductorCheckMs?: number;
   superComposioApiBase?: string;
   superComposioVault?: InboxSecretVault;
   /** Tests: this computer's sign-in (plannotator-account.ts), with its own vault and sign-in service. */
@@ -2259,7 +2265,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       (await antigravityWake.wakes(host, session, meta)) ||
       vibeWake.wakes(host, session) ||
       antigravityStartedWake.wakes(host, session) ||
-      museStartedWake.wakes(host, session),
+      museStartedWake.wakes(host, session) ||
+      conductorWake.wakes(host, session),
     // An agy CLI conversation not handed over yet is told how, by the same rule as the person's line (`linkCommandOf`).
     antigravityLinkNeeded: (conversation, meta) => antigravityWake.linkNeeded(conversation, meta),
     bridgePolls: (host, session) => pollingWakeHost(host) && live.pollsNow(host, session),
@@ -6527,7 +6534,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   // Ship's watch, made below: a launch that moved binds a new session's ship, or says Stuck when it failed.
   let shipLaunchMoved: (() => void) | null = null;
+  // Agents in Conductor's cloud (inbox-launch-conductor.ts), with the key Settings → Cloud agents links (made below).
+  let conductorAccount: { key: () => Promise<string | null>; linked: () => boolean; fetch: (url: string, init: RequestInit) => Promise<Response> } | null = null;
+  const conductorApi = createConductorApi({
+    key: async () => (conductorAccount ? await conductorAccount.key() : null),
+    fetch: (url, init) => (conductorAccount ? conductorAccount.fetch(url, init) : Promise.reject(new Error("not ready"))),
+    ...(options.conductorOrigin ? { origin: options.conductorOrigin } : {}),
+  });
   const launch = createInboxLaunch({
+    conductor: { api: conductorApi, linked: () => conductorAccount?.linked() === true, ...(options.conductorCheckMs ? { quickMs: options.conductorCheckMs, slowMs: options.conductorCheckMs * 5, aloneMs: options.conductorCheckMs * 3 } : {}) },
     runSteps,
     rex,
     rexStatus: (session) => rexStatusOf(session),
@@ -6664,6 +6679,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             throw new Error("boat and Conductor are not reached from the test sandbox without cloudAccountsFetch.");
           }
         : undefined),
+  });
+  conductorAccount = { key: () => cloudAccounts.keyOf("conductor"), linked: () => cloudAccounts.isLinked("conductor"), fetch: cloudAccounts.fetch };
+  // The person's items for a Conductor agent this Inbox started go into its Conductor session (inbox-conductor-wake.ts).
+  const conductorWake = createInboxConductorWake({
+    store,
+    deliver: (session, text, item) => (launchReady ? launch.deliver(INBOX_CONDUCTOR_HOST, session, text, item) : Promise.resolve("hold" as const)),
+    launched: () => new Set([...store.launchedRoots(), ...store.scheduledRunLaunches()].filter((m) => m.launch?.agent === INBOX_CONDUCTOR_HOST && !m.launch.deleted_at && m.to?.host === INBOX_CONDUCTOR_HOST).map((m) => m.to!.session)),
   });
   // Move an agent to the person's boat account and back (inbox-cloud-move.ts), with the key Settings → Cloud agents keeps.
   const cloudMoves = createCloudMoves({
@@ -11478,6 +11500,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     vibeWake.stop();
     antigravityStartedWake.stop();
     museStartedWake.stop();
+    conductorWake.stop();
     orcaWake.stop();
     cloudWake.stop();
     voice.stop();

@@ -165,7 +165,7 @@ export function createCloudAccounts(options: {
     Promise.all(
       linked().linked.map(async ({ provider, account }) => {
         const name = `${provider === "boat" ? "boat" : "Conductor"}${account ? ` (${account})` : ""}`;
-        if (provider === "conductor") return `${name}: linked; ${NOT_ON}.`;
+        if (provider === "conductor") return `${name}: linked; the Inbox starts agents there (agent "conductor").`;
         try {
           const key = await vault.get(vaultAccount("boat"));
           if (!key) return `${name}: the key is no longer kept here; link boat again.`;

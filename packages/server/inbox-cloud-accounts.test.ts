@@ -110,7 +110,7 @@ test("the coordinator's read: what is linked, from the file alone; its room, fro
   expect(seen).toEqual([]);
   expect(await accounts.room()).toEqual([
     "boat (stand-in): 3 of 100 machines running, 103 starts left today; the Inbox can't start new agents there yet.",
-    "Conductor (Stand-in): linked; the Inbox can't start new agents there yet.",
+    "Conductor (Stand-in): linked; the Inbox starts agents there (agent \"conductor\").",
   ]);
 });
 
