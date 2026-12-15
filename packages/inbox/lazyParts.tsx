@@ -119,6 +119,12 @@ export function ReaderPart({ diff, images, children }: { diff: string; images?: 
 // The single-file viewer shares Pierre's renderer with the review reader.
 const CodeFilePart = lazyPart(() => import('@plannotator/ui/components/CodeFilePopout').then(({ CodeFileView }) => ({ default: CodeFileView })));
 
+/** Resolves once the code view can draw: a pane waits for it with the file, so it never opens blank. A script that cannot load resolves too, and the view then says so. */
+export const codeFileReady = (): Promise<void> => CodeFilePart.preload().then(
+  () => {},
+  () => {},
+);
+
 export function CodeFileView(props: CodeFileViewProps) {
   return (
     <PanePart onFailed={CodeFilePart.retry}>

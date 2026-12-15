@@ -63,7 +63,10 @@ export function SystemPane({ project, sheet, full, phone, pulls, onSheet, onFull
     setError(null);
     // A direct link starts both reads together. Keep the existing opening state until
     // both are ready so the first drawing never suspends or replaces the pane.
-    Promise.all([read.drawing(project), import('@plannotator/system/react')])
+    const renderer = import('@plannotator/system/react').catch(() => {
+      throw new Error('The drawing could not be read.');
+    });
+    Promise.all([read.drawing(project), renderer])
       .then(([answer, module]) => live && setDrawing({ project: answer.project, model: answer.model, View: module.SystemView }))
       .catch((cause: unknown) => live && setError(cause instanceof Error ? cause.message : 'The drawing could not be read.'));
     return () => {

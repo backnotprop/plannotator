@@ -32,6 +32,7 @@ import { viewerCopy } from './fittedImage';
 import { askPicture } from './pictureNow';
 export { viewerImageUrl } from './fittedImage';
 import { isPhone } from './phone';
+import { codeFileReady } from './lazyParts';
 import { attachmentDrawReady } from './threadDrawReady';
 
 export type StageVersion = 'current' | 'sent';
@@ -228,7 +229,9 @@ export function viewKey(view: AttachmentView, version: StageVersion): string {
 const sameFileVersion = (a: string, b: string) => a.slice(0, a.lastIndexOf(':')) === b.slice(0, b.lastIndexOf(':'));
 
 function drawReadyDefault(attachment: InboxAttachmentState, view: AttachmentView): Promise<void> {
-  return attachmentDrawReady(inboxViewKind(attachment.kind, attachment.name, view.text), attachment.name, view, view.text.length <= CODE_HIGHLIGHT_MAX_CHARS);
+  const kind = inboxViewKind(attachment.kind, attachment.name, view.text);
+  const ready = attachmentDrawReady(kind, attachment.name, view, view.text.length <= CODE_HIGHLIGHT_MAX_CHARS);
+  return kind === 'code' ? Promise.all([ready, codeFileReady()]).then(() => {}) : ready;
 }
 
 /** Stops a picture's load and lets its decoded copy go. */
