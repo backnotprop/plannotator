@@ -595,8 +595,8 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
    pill asks for 64 px over the foot (inbox.css), kept here on top of the box. */
 :root .pn-inbox section.ib-pane[data-co-chat] > .ib-pbody { padding-bottom: calc(var(--co-foot, 18px) + var(--co-pill, 0px)); }
 .pn-inbox:has(.ib-dm-pill) [data-co-chat] { --co-pill: 46px; }
-/* "↓ N new" clears the box as it clears a thread's foot, by 12 px. */
-.pn-inbox [data-co-chat] > .ib-pbody > .ib-npill-wrap { bottom: max(12px, calc(var(--co-foot, 0px) - 6px)); }
+/* "↓ N new" clears the box by 12 px. A sticky part stops at the feed's padding, which already ends 18 px above the foot. */
+.pn-inbox [data-co-chat] > .ib-pbody > .ib-npill-wrap { bottom: -6px; }
 .pn-inbox [data-co-chat] > .ib-pfoot, .pn-inbox [data-co-chat] > .ib-pfoot[data-under] { border-top: 0; background: transparent; box-shadow: none; pointer-events: none; }
 .pn-inbox [data-co-chat] > .ib-pfoot > * { pointer-events: auto; }
 .pn-inbox [data-co-chat] > .ib-pfoot > .ib-footrow { padding: 7px 8px; border: 1px solid var(--border); border-radius: 18px; background: var(--card); }

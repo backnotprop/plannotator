@@ -33,10 +33,12 @@ export function useFloatingFoot(on: boolean): RefObject<HTMLDivElement | null> {
     const set = () => {
       const end = body?.lastElementChild instanceof HTMLElement ? body.lastElementChild.offsetTop + body.lastElementChild.offsetHeight : 0;
       const short = body ? end + was.room - body.scrollTop - was.view : 0;
-      // Up to the box's bottom edge: the room under it (the foot's own padding, the phone's home bar) shows no message.
+      // Up to the box's bottom edge: what is under it (an error line, the foot's own padding, the phone's home bar)
+      // shows no message round it. With no box, up to the lowest part.
       // A foot scrolled inside itself (the keyboard up on a short screen) ends at its own edge, not its parts'.
       const box = foot.getBoundingClientRect();
-      const parts = [...foot.children].map((el) => el.getBoundingClientRect()).filter((r) => r.height > 1);
+      const boxes = [...foot.children].filter((el) => el.matches('.ib-rbox, .ib-footrow'));
+      const parts = (boxes.length ? boxes : [...foot.children]).map((el) => el.getBoundingClientRect()).filter((r) => r.height > 1);
       const bottom = Math.min(box.bottom, Math.max(box.top, ...parts.map((r) => r.bottom)));
       pane.style.setProperty('--co-foot', `${Math.ceil(bottom - box.top)}px`);
       if (!body) return;

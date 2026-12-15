@@ -402,7 +402,10 @@ for (const phone of [true, false]) {
       await expect(pill).toHaveCount(1, { timeout: 20_000 });
       const clear = async () => {
         const [a, b] = [(await pill.boundingBox())!, (await p.locator(':scope > .ib-pfoot > .ib-rbox, :scope > .ib-pfoot [data-reply-button]').first().boundingBox())!];
-        expect(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y).toBe(true);
+        if (a.x + a.width <= b.x || b.x + b.width <= a.x) return;
+        // Over it, and just over it: not adrift in the middle of the messages.
+        expect(b.y - (a.y + a.height)).toBeGreaterThanOrEqual(4);
+        expect(b.y - (a.y + a.height)).toBeLessThanOrEqual(40);
       };
       await clear();
       mkdirSync(shots, { recursive: true });
@@ -422,6 +425,9 @@ for (const phone of [true, false]) {
       await press(p.getByRole('radio', { name: 'Yes' }));
       const error = p.locator('.ib-pfoot').getByRole('alert');
       await expect(error.first()).toBeVisible({ timeout: 15_000 });
+      // The feed ends inside the box: no message shows between it and a line under it.
+      const [feed, box] = [(await p.locator(':scope > .ib-pbody').boundingBox())!, (await p.locator(':scope > .ib-pfoot > .ib-rbox, :scope > .ib-pfoot > .ib-footrow').last().boundingBox())!];
+      expect(feed.y + feed.height).toBeLessThanOrEqual(box.y + box.height);
       for (const scheme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme: scheme });
         await page.waitForTimeout(200);

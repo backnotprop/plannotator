@@ -15,6 +15,7 @@ const PAD = 10;
 let root: Root | null = null;
 let pane = 800;
 let box = 60;
+let under = 0;
 let content = 2000;
 let top = 0;
 let fire: () => void = () => {};
@@ -25,13 +26,13 @@ const stub = (on: object, key: string, value: PropertyDescriptor) => {
   restore.push(() => (was ? Object.defineProperty(on, key, was) : delete (on as Record<string, unknown>)[key]));
 };
 const co = () => parseFloat(document.querySelector<HTMLElement>('[data-co-chat]')?.style.getPropertyValue('--co-foot') || '18');
-const view = () => pane - (box + 2 * PAD) + Math.max(0, co() - 18);
+const view = () => pane - (box + under + 2 * PAD) + Math.max(0, co() - 18);
 const full = () => Math.max(view(), content + co());
 const is = (el: Element, name: string) => el.classList.contains(name);
 
 beforeEach(() => {
   if (!hasDom) return;
-  [pane, box, content, top] = [800, 60, 2000, 0];
+  [pane, box, under, content, top] = [800, 60, 0, 2000, 0];
   const seen = new Set<() => void>();
   fire = () => seen.forEach((run) => run());
   stub(globalThis, 'ResizeObserver', { writable: true, value: class { constructor(private run: () => void) { seen.add(run); } observe() {} unobserve() {} disconnect() { seen.delete(this.run); } } });
@@ -45,7 +46,7 @@ beforeEach(() => {
   stub(globalThis, 'getComputedStyle', { writable: true, value: (el: Element) => (is(el, 'ib-pbody') ? { paddingBottom: `${co()}px` } : real(el)) });
   stub(HTMLElement.prototype, 'getBoundingClientRect', {
     value(this: HTMLElement) {
-      const [y, h] = is(this, 'ib-pfoot') ? [pane - box - 2 * PAD, box + 2 * PAD] : is(this, 'ib-rbox') ? [pane - box - PAD, box] : [0, 0];
+      const [y, h] = is(this, 'ib-pfoot') ? [footTop(), box + under + 2 * PAD] : is(this, 'ib-rbox') ? [pane - under - box - PAD, box] : is(this, 'ib-error') ? [pane - under - PAD, under] : [0, 0];
       return { top: y, bottom: y + h, height: h, left: 0, right: 0, width: 0, x: 0, y, toJSON() {} };
     },
   });
@@ -63,7 +64,7 @@ function Pane() {
   return (
     <section data-co-chat="">
       <div className="ib-pbody"><article /></div>
-      <div className="ib-pfoot" ref={foot}><div className="ib-rbox" /></div>
+      <div className="ib-pfoot" ref={foot}><div className="ib-rbox" /><div className="ib-error" /></div>
     </section>
   );
 }
@@ -78,7 +79,7 @@ function open(): HTMLElement {
 }
 /** The last message's bottom edge and the foot's top, from the pane's top. */
 const lastBottom = (body: HTMLElement) => content - body.scrollTop;
-const footTop = () => pane - box - 2 * PAD;
+const footTop = () => pane - box - under - 2 * PAD;
 
 test.skipIf(!hasDom)('at the end, the last message stays above the box as a draft grows, the keyboard comes up and the box closes', () => {
   const body = open();
@@ -112,5 +113,15 @@ test.skipIf(!hasDom)('a chat that fitted whole keeps its last message in view wh
   const body = open();
   box = 260;
   fire();
+  expect(lastBottom(body)).toBeLessThanOrEqual(footTop());
+});
+
+test.skipIf(!hasDom)('an error line under the box: the feed still ends inside the box, so no message shows between the two', () => {
+  const body = open();
+  body.scrollTop = 1e6;
+  under = 40;
+  fire();
+  const boxBottom = pane - under - PAD;
+  expect(view()).toBeLessThanOrEqual(boxBottom);
   expect(lastBottom(body)).toBeLessThanOrEqual(footTop());
 });
