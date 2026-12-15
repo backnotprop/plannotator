@@ -353,7 +353,7 @@ export const INBOX_SESSION_THREADS_CHANNEL = "Their decisions stay in these thre
 
 /** When to use the Inbox. Fixed text: the agent tool's lead and the Inbox's server instructions carry it whole. */
 export const INBOX_USE_RULE =
-  "Use it for a decision that is truly theirs (taste, intent, money, risk, no way back: a :::question block), finished long work (short, pictures inline, files in `attachments`), or when they ask. If you can undo it, decide it yourself and say so in a line."
+  "Use it for a decision truly theirs (taste, intent, money, risk, no way back: a :::question block), finished long work (short, pictures inline, files attached), or when they ask. If you can undo it, decide it yourself and say so in a line."
 
 /**
  * Separate work, separate threads (the owner, 2026-10-29: an agent given new
@@ -424,7 +424,7 @@ export const INBOX_AGENT_RULES = `${INBOX_USE_RULE} ${INBOX_THREAD_RULE} ${INBOX
  * "nothing blocks" by shortening the help line, and from get_guide_brief's lead.
  */
 export const INBOX_TOOL_LEAD =
-  `The Plannotator Inbox on this machine: message the person, get their answer later; nothing blocks. ${INBOX_AGENT_RULES} Set \`action\` to a tool below.`
+  `The Plannotator Inbox on this machine: message the person, get their answer later; nothing blocks. ${INBOX_AGENT_RULES}`
 
 /**
  * For a person who uses the Inbox for code review only (config.json `inboxReviewOnly`): this one sentence takes the
@@ -439,7 +439,7 @@ export const INBOX_REVIEW_ONLY_AGENT_RULES = `${INBOX_REVIEW_ONLY_RULE} ${INBOX_
 
 /** What the agent tool says, before the per-action lines, for a code-review-only person. */
 export const INBOX_TOOL_LEAD_REVIEW_ONLY =
-  `The Plannotator Inbox on this machine: message the person, get their answer later; nothing blocks. ${INBOX_REVIEW_ONLY_AGENT_RULES} Set \`action\` to a tool below.`
+  `The Plannotator Inbox on this machine: message the person, get their answer later; nothing blocks. ${INBOX_REVIEW_ONLY_AGENT_RULES}`
 
 /**
  * `plannotator inbox --help`, directly under "## When to use it", while code review only (WORDS B3, review-only mocks
@@ -540,7 +540,7 @@ export const INBOX_TOOL_HELP_NOTE = "Every field and question syntax: `plannotat
  * Board exists, and `plannotator card --help`). With the Board on, the card
  * action's own line says it and this one is left out.
  */
-export const INBOX_TOOL_BOARD_OFF_NOTE = "The Board is off until the person turns it on; see `plannotator card --help`."
+export const INBOX_TOOL_BOARD_OFF_NOTE = "The Board (cards for work that outlasts a reply) is off until the person turns it on; see `plannotator card --help`."
 
 /**
  * Thread steps (approval "inbox-thread-steps", 2026-11-03): the owner's
