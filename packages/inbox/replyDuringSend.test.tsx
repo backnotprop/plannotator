@@ -608,11 +608,17 @@ for (const chat of [true, false]) {
     expect(requests.map(r => r.quote?.of)).toEqual([undefined, THREAD, undefined, undefined, undefined]);
     expect(requests.map(r => r.uploads)).toEqual([undefined, [`upl_second_${chat}`], undefined, undefined, undefined]);
     expect([...stored.values()].map(r => r.words)).toEqual([WORDS, 'Second', 'Fourth', 'Fifth']);
+    // The stream replaces successful previews. The refused row still sits between two and four.
+    act(() => inbox.root!.render(pane(false, chat)));
+    await settle(2);
+    const bodies = [...el.querySelectorAll('article[data-author="person"] .ib-body')].map(row => row.textContent);
+    expect(bodies.slice(-5)).toEqual([WORDS, ...lines]);
     const failure = el.querySelector('[data-send-failed]')!;
     expect(failure.closest('article')!.textContent).toContain('Third');
     expect(state(el).words).toBe('Unsent sixth');
     act(() => failure.querySelector('button')!.click());
     await until(() => stored.size === 5 && !sendingNow(el), LIMIT * 8);
+    act(() => inbox.root!.render(pane(false, chat)));
     expect(replyPosts[5]!.key).toBe(replyPosts[2]!.key);
     expect(el.querySelector('[data-send-failed]')).toBeNull();
     expect(state(el).words).toBe('Unsent sixth');
@@ -636,6 +642,7 @@ test.skipIf(!hasDom)('a newly picked answer rides only the reply pressed with it
     release();
   }
   await until(() => replyPosts.length === 3, LIMIT * 6);
+  act(() => inbox.root!.render(pane(false, true)));
   expect(replyPosts.map(p => [p.words, p.revisions])).toEqual([
     [WORDS, []], ['Start there.', [1]], ['Then check the logs.', []],
   ]);
@@ -658,8 +665,31 @@ test.skipIf(!hasDom)('two new drafts with identical words are two replies, even 
   }
   await until(() => stored.size === 2 && !sendingNow(el), LIMIT * 6);
   expect(replyPosts.map(p => p.words)).toEqual([WORDS, 'Again', 'Again']);
+  act(() => inbox.root!.render(pane(false, true)));
   expect(new Set(replyPosts.map(p => p.key)).size).toBe(3);
   expect(state(el).words).toBe(WORDS);
+});
+
+test.skipIf(!hasDom)('leaving a thread with three replies in flight and losing the second acknowledgement keeps all three once', async () => {
+  const release = holdReplies();
+  inbox.replyModes = ['ok', 'land-then-hang', 'ok'];
+  const el = await mount(false, true);
+  try {
+    await pressSend(el);
+    await settle(2);
+    for (const words of ['Second while away', 'Third while away']) {
+      type(el, words);
+      await pressSend(el);
+    }
+    leave();
+  } finally {
+    release();
+  }
+  await until(() => stored.size === 3, LIMIT * 8);
+  const back = await mount(false, true);
+  expect(replyPosts.map(p => p.words)).toEqual([WORDS, 'Second while away', 'Third while away']);
+  expect(back.querySelector('[data-send-failed], article[data-sending]')).toBeNull();
+  expect(state(back).words).toBe('');
 });
 
 test.skipIf(!hasDom)('Reply during a coordinator Send keeps the new quote even before the person begins typing', async () => {
