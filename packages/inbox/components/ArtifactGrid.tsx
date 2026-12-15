@@ -157,7 +157,7 @@ export function ArtifactGrid<T>({ items, label, kind, render, keyOf, ref, curren
             <li key={key} className={wall ? 'ib-wall-cell' : 'ib-art-cell'} data-wall-artifact={wall ? key : undefined}
               aria-posinset={index + 1} aria-setsize={count}
               onFocus={() => setFocused(index)} onBlur={() => setFocused(null)}
-              style={columns ? { position: 'absolute', insetInline: 0, gridColumn: index % columns + 1, top: Math.floor(index / columns) * stride } : undefined}>
+              style={columns ? { position: 'absolute', insetInline: 0, gridColumn: `${index % columns + 1} / ${index % columns + 2}`, top: Math.floor(index / columns) * stride } : undefined}>
               {render(item)}
             </li>
           );
@@ -172,7 +172,7 @@ export function ArtifactGrid<T>({ items, label, kind, render, keyOf, ref, curren
  * No media, listeners or controls. The same caption selectors collapse pinned details. */
 function MeasureCard({ wall }: { wall: boolean }) {
   return (
-    <li aria-hidden="true" style={{ position: 'absolute', visibility: 'hidden', insetInline: 0, gridColumn: 1, top: 0 }}>
+    <li aria-hidden="true" style={{ position: 'absolute', visibility: 'hidden', insetInline: 0, gridColumn: '1 / 2', top: 0 }}>
       {wall ? (
         <div className="ib-wall-tile"><span className="ib-wall-stage" /><span className="ib-wall-cap"><span className="ib-wall-cap-nm">M</span><span className="ib-wall-cap-sub">M</span></span></div>
       ) : (

@@ -432,6 +432,11 @@ test('a long grid keeps the last card reachable by key, link and Back without mo
   const first = page.locator('[data-artifacts-view] [aria-posinset="1"] [data-artifact-tile]');
   const last = page.locator('[data-artifacts-view] [aria-posinset="96"] [data-artifact-tile]');
   await expect(first).toBeInViewport();
+  // Absolute grid children need both edges on a track. An auto end can cover the rest of the row.
+  const [one, two, three, four] = await tiles().evaluateAll(cards => cards.slice(0, 4).map(card => card.getBoundingClientRect().toJSON()));
+  expect(one.right).toBeLessThan(two.left);
+  expect(two.right).toBeLessThan(three.left);
+  expect(one.bottom).toBeLessThan(four.top);
   await expect(last).toHaveCount(0);
   await first.focus();
   await page.keyboard.press('End');
