@@ -5334,7 +5334,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           windowId && !fromDeviceDoor.has(req)
             ? runSteps.subscribe(sendSteps)
             : stepsDevice
-              ? runSteps.subscribe((frame) => (stepWatches.wants(stepsDevice, frame.launch_id) ? sendSteps(frame) : undefined))
+              ? runSteps.subscribe(sendSteps, (launchId) => stepWatches.wants(stepsDevice, launchId))
               : () => {};
         // A thread's canvas changed, or the server asks a window to draw (inbox-canvas.ts). Windows, and a linked machine
         // that asks (`canvas=1`, mark `canvas`): its windows show this computer's threads' canvases and draw for its agents.
