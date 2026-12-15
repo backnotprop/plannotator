@@ -3,6 +3,7 @@ import { claudeLimitClock } from "./inbox-limit-clock";
 import { randomUUID } from "node:crypto";
 import { inboxLaunchInRex, isInboxNote, type InboxCodexAccount, type InboxLimitReset, type InboxAccount, type InboxLaunchRecord, type InboxLimitPause, type InboxMessage, type InboxPlanLimit } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { PlanReading } from "./inbox-plan-limits";
 import type { LaunchTurnError } from "./inbox-launch-host";
 
 type Host = InboxLimitPause["host"];
@@ -16,7 +17,7 @@ export interface LimitReading {
 
 /** Each stream update may describe just one window. The oldest included observation
  * bounds the evidence for release. A fresh weekly figure cannot clear an old five-hour refusal. */
-export function reportedRoom(read: readonly import("./inbox-plan-limits").PlanReading[], login?: string): LimitReading | null {
+export function reportedRoom(read: readonly PlanReading[], login?: string): LimitReading | null {
   if (!read.length) return null;
   return {
     login,
