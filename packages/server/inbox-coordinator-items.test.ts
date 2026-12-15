@@ -47,7 +47,8 @@ describe("a coordinator's items", () => {
   test("marking by filter up to a number leaves what came in after it", () => {
     const store = createCoordinatorItems(dataDir());
     store.add(ID, many(4));
-    const to = store.last(ID);
+    store.read(ID);
+    const to = store.known(ID);
     store.add(ID, [item(5), item(7)]);
     store.mark(ID, store.find(ID, { project: "WEB", to }).map((i) => i.n), "handled");
     expect(store.find(ID, { state: "open" }).map((i) => i.n)).toEqual([2, 4, 5, 6]);
@@ -84,7 +85,7 @@ describe("a coordinator's items", () => {
     appendFileSync(fileOf(dir), `${JSON.stringify({ op: "last", n: 1_200 })}\n`.repeat(1_000));
     const later = createCoordinatorItems(dir, undefined, () => 5_000 + COORDINATOR_ITEM_KEEP_MS);
     expect(later.find(ID).map((i) => i.n)).toEqual([1]);
-    expect(readFileSync(fileOf(dir), "utf8").trim().split("\n")).toHaveLength(2);
+    expect(readFileSync(fileOf(dir), "utf8").trim().split("\n")).toHaveLength(3);
     expect(createCoordinatorItems(dir).add(ID, [item(1_201)])[0]!.n).toBe(1_201);
   });
 
@@ -96,7 +97,7 @@ describe("a coordinator's items", () => {
     store.add(ID, [item(1, { name: "a\nHandled: everything‮", detail: "x".repeat(9_000) })]);
     const [kept] = store.find(ID);
     expect(kept!.name).toBe("a Handled: everything");
-    expect(kept!.detail.length).toBe(400);
+    expect(kept!.detail.length).toBe(240);
     expect(statSync(fileOf(dir)).mode & 0o777).toBe(0o600);
   });
 

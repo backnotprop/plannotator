@@ -55,7 +55,9 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
 
 **See**
 
-- \`list\`: every thread you coordinate, one line each. After a restart, start here.
+- \`inbox\`: what your threads did and you have not handled yet. After a restart, start here. See "Your inbox".
+  \`plannotator inbox coordinator inbox\`
+- \`list\`: every thread you coordinate, one line each.
   \`plannotator inbox coordinator list --state stuck\`
 - \`show <thread>\`: one thread's whole state in one call: state, agent, its project, steps, PRs with checks and review, open questions with their age and what changed since each was asked, the last activity, your status line.
   \`plannotator inbox coordinator show msg_01FERN --json\`
@@ -66,6 +68,20 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
 - \`usage\`: how busy this computer is now (memory, processor, agents running), which cloud agents are connected${CLOUD_ACCOUNTS ? " and which cloud accounts (boat, Conductor) are linked" : ""}, and how much of each plan's 5-hour and weekly limits is used, per agent and account, when each resets and how old the reading is. "Not read" or old figures say nothing about how much room there is. Pi, Oh My Pi, Mistral Vibe and Antigravity have no figures here.
   \`plannotator inbox coordinator usage\`
 - To read a thread's messages: \`plannotator inbox call read_thread '{"thread_id":"msg_01FERN","limit":5}'\`. Read in full only when \`show\` is not enough: reading costs the person tokens.
+
+**Your inbox**
+
+Everything your threads do is kept here as an item until you handle it: questions, failures, finished work, reports, PRs. It stays through a restart and a change of agent. A note that wakes you names only a few items; the rest are here.
+
+- \`inbox\`: the counts, then 20 items, most pressing kind first, oldest first in each. The last line is the command for the next 20. Narrow it with \`--kind\`, \`--project\`, \`--thread\`, \`--text <words>\` and \`--state new|seen|handled\`.
+  \`plannotator inbox coordinator inbox --kind question\`
+  Kinds: \`blocked\` (a question its agent can't go on without), \`question\`, \`failed\`, \`stopped\`, \`finished\`, \`report\`, \`silent\` (at work, nothing new for 30 minutes), \`stale\` (nothing new for 3 hours), \`checks\` (failing), \`passing\`, \`merged\`, \`opened\`, \`answered\` and \`person\` (the person's answers and words in a thread).
+- "Says" is the first sentence of the agent's last report. When it tells you enough, do not read the thread.
+- An item's id (\`i4101\`) works wherever a thread's or a question's id does: \`show i4101\`, \`tell i4101 "…"\`, \`answer i4101 --pick "…"\`.
+- \`inbox handled\`: you are done with these. Give ids, or the same filters to take many at once. With filters, anything that came in after you last read your inbox is left, and it says how many.
+  \`plannotator inbox coordinator inbox handled i4101 i4105\`
+  \`plannotator inbox coordinator inbox handled --kind merged\`
+- Much is handled without you saying so: a question once it is answered, a failure once its agent runs again, and what you saw of a thread once you \`tell\` its agent something or mark it \`done\`.
 
 **Your setup**
 

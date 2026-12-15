@@ -10,14 +10,14 @@
  * is one append, never a rewrite. Text is cleaned and cut on the way in, never trusted on the way out.
  */
 
-export const COORDINATOR_ITEM_KINDS = ["blocked", "question", "failed", "stopped", "finished", "report", "silent", "stale", "checks", "merged", "opened", "answered", "person", "machine", "message"] as const;
+export const COORDINATOR_ITEM_KINDS = ["blocked", "question", "failed", "stopped", "finished", "report", "silent", "stale", "checks", "passing", "merged", "opened", "answered", "person", "machine", "message"] as const;
 export type CoordinatorItemKind = (typeof COORDINATOR_ITEM_KINDS)[number];
 export const COORDINATOR_ITEM_STATES = ["new", "seen", "handled"] as const;
 export type CoordinatorItemState = (typeof COORDINATOR_ITEM_STATES)[number];
 
 /** Handled items are dropped from the file after this long. The others never are. */
 export const COORDINATOR_ITEM_KEEP_MS = 14 * 86_400_000;
-export const COORDINATOR_ITEM_CAPS = { name: 120, project: 80, agent: 80, detail: 400, key: 200 } as const;
+export const COORDINATOR_ITEM_CAPS = { name: 120, project: 80, agent: 80, detail: 240, said: 160, key: 200 } as const;
 
 export interface CoordinatorItem {
   /** Counts up from 1 in one coordinator's inbox. Written `i4101`: a bare number reads as a PR, and `#` starts a comment in a shell. */
@@ -31,7 +31,12 @@ export interface CoordinatorItem {
   name: string;
   project: string | null;
   agent: string | null;
+  /** A few words on what happened: the question, the cause, steps and PRs. */
   detail: string;
+  /** Its agent's own words: the first sentence of its last report. */
+  said?: string;
+  /** The message `said` is from. */
+  message?: string;
   state: CoordinatorItemState;
   /** When it was handled, in ms. */
   handled_at?: number;
@@ -44,13 +49,18 @@ export type CoordinatorItemLine =
   | { op: "add"; item: CoordinatorItem }
   | { op: "state"; state: "seen" | "handled"; ns: number[]; at: number }
   /** The last number given, kept when the file is written anew without the items that had it. */
-  | { op: "last"; n: number };
+  | { op: "last"; n: number }
+  /** The last number there was when the coordinator last read its inbox or was sent a note. */
+  | { op: "known"; n: number };
 
 export interface CoordinatorItems {
   /** By number, oldest first. */
   items: Map<number, CoordinatorItem>;
   ids: Map<string, number>;
+  /** `thread`, then the message whose words an item carries. */
+  carried: Set<string>;
   last: number;
+  known: number;
 }
 
 export interface CoordinatorItemFilter {
@@ -59,14 +69,14 @@ export interface CoordinatorItemFilter {
   kind?: CoordinatorItemKind;
   project?: string;
   thread?: string;
-  /** Words in its thread's name or its detail, upper and lower case the same. */
+  /** Words in its thread's name, its detail or its agent's words, upper and lower case the same. */
   text?: string;
   /** Only these numbers; `to`: none past it, so what came in since the coordinator last looked is left alone. */
   ns?: readonly number[];
   to?: number;
 }
 
-export const noItems = (): CoordinatorItems => ({ items: new Map(), ids: new Map(), last: 0 });
+export const noItems = (): CoordinatorItems => ({ items: new Map(), ids: new Map(), carried: new Set(), last: 0, known: 0 });
 
 // Control characters, zero-width and direction marks, line separators: an item is always one line.
 const UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
@@ -76,12 +86,14 @@ const clean = (text: string, max: number) => {
 };
 const idOf = (i: Pick<CoordinatorItem, "thread" | "kind" | "key">) => `${i.thread}\n${i.kind}\n${i.key}`;
 
+export const hasItem = (box: CoordinatorItems, thread: string, kind: CoordinatorItemKind, key: string) => box.ids.has(idOf({ thread, kind, key: clean(key, COORDINATOR_ITEM_CAPS.key) }));
+
 export const itemName = (n: number) => `i${n}`;
 /** "i4101" → 4101; null when it is not an item's name. */
 export const itemNumber = (text: string): number | null => (/^i[1-9]\d{0,14}$/.test(text) ? Number(text.slice(1)) : null);
 
 /** The lines that add what is not there yet, numbered on from the last. */
-export function addItemLines(box: CoordinatorItems, inputs: readonly CoordinatorItemInput[]): CoordinatorItemLine[] {
+export function addItemLines(box: CoordinatorItems, inputs: readonly CoordinatorItemInput[], state: (item: CoordinatorItemInput) => CoordinatorItemState = () => "new"): CoordinatorItemLine[] {
   const lines: CoordinatorItemLine[] = [];
   const added = new Set<string>();
   for (const input of inputs) {
@@ -101,7 +113,9 @@ export function addItemLines(box: CoordinatorItems, inputs: readonly Coordinator
         project: input.project === null ? null : clean(input.project, COORDINATOR_ITEM_CAPS.project),
         agent: input.agent === null ? null : clean(input.agent, COORDINATOR_ITEM_CAPS.agent),
         detail: clean(input.detail, COORDINATOR_ITEM_CAPS.detail),
-        state: "new",
+        ...(input.said ? { said: clean(input.said, COORDINATOR_ITEM_CAPS.said) } : {}),
+        ...(input.message ? { message: input.message } : {}),
+        state: state(input),
       },
     });
   }
@@ -124,6 +138,7 @@ const isItem = (v: unknown): v is CoordinatorItem => {
   return (
     !!i && typeof i === "object" && Number.isSafeInteger(i.n) && i.n > 0 && (COORDINATOR_ITEM_KINDS as readonly string[]).includes(i.kind) && Number.isFinite(i.at) &&
     [i.thread, i.key, i.name, i.detail].every((s) => typeof s === "string") && (i.project === null || typeof i.project === "string") && (i.agent === null || typeof i.agent === "string") &&
+    [i.said, i.message].every((s) => s === undefined || typeof s === "string") &&
     (COORDINATOR_ITEM_STATES as readonly string[]).includes(i.state)
   );
 };
@@ -138,12 +153,18 @@ export function applyItemLine(box: CoordinatorItems, value: unknown): boolean {
     if (box.items.has(line.item.n)) return true;
     box.items.set(line.item.n, { ...line.item });
     box.ids.set(idOf(line.item), line.item.n);
+    if (line.item.message) box.carried.add(`${line.item.thread}\n${line.item.message}`);
     box.last = Math.max(box.last, line.item.n);
     return true;
   }
   if (line.op === "last") {
     if (!Number.isSafeInteger(line.n)) return false;
     box.last = Math.max(box.last, line.n);
+    return true;
+  }
+  if (line.op === "known") {
+    if (!Number.isSafeInteger(line.n)) return false;
+    box.known = Math.max(box.known, line.n);
     return true;
   }
   if (line.op !== "state" || (line.state !== "seen" && line.state !== "handled") || !Array.isArray(line.ns) || !Number.isFinite(line.at)) return false;
@@ -169,7 +190,7 @@ export function findItems(box: CoordinatorItems, filter: CoordinatorItemFilter):
     if (filter.kind && item.kind !== filter.kind) continue;
     if (filter.thread && item.thread !== filter.thread) continue;
     if (project && item.project?.toLowerCase() !== project) continue;
-    if (words && !`${item.name}\n${item.detail}`.toLowerCase().includes(words)) continue;
+    if (words && !`${item.name}\n${item.detail}\n${item.said ?? ""}`.toLowerCase().includes(words)) continue;
     found.push(item);
   }
   return found;
@@ -178,5 +199,5 @@ export function findItems(box: CoordinatorItems, filter: CoordinatorItemFilter):
 /** The file written anew: every item but those handled longer ago than `COORDINATOR_ITEM_KEEP_MS`, and the last number given. */
 export function keptItemLines(box: CoordinatorItems, now: number): CoordinatorItemLine[] {
   const kept = [...box.items.values()].filter((i) => i.state !== "handled" || now - (i.handled_at ?? i.at) < COORDINATOR_ITEM_KEEP_MS);
-  return [{ op: "last", n: box.last }, ...kept.map((item) => ({ op: "add" as const, item }))];
+  return [{ op: "last", n: box.last }, { op: "known", n: box.known }, ...kept.map((item) => ({ op: "add" as const, item }))];
 }

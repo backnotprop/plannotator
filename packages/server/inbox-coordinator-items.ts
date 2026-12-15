@@ -2,7 +2,7 @@
  * Where a coordinator's own inbox is kept (docs/agent-guides/inbox-coordinator.md; the rules are
  * packages/shared/inbox/coordinator-items.ts): `inbox/coordinator-items/<coordinator id>.jsonl`, this computer only,
  * one change a line, appended, mode 0600. Kept by coordinator, not by session, so a restart, a compaction and a change
- * of agent leave it as it was. Read once, at its first use; no file until there is an item.
+ * of agent leave it as it was. Read once, at its first use; no file until the watch first looks.
  *
  * A line that cannot be read (a write cut short by a crash, a newer build's) is passed over and the rest is kept. When
  * a write fails the items stay in memory and go with the next one that works. The file is written anew, to a temp file
@@ -14,13 +14,16 @@ import {
   addItemLines,
   applyItemLine,
   findItems,
+  hasItem,
   keptItemLines,
   noItems,
   stateItemLine,
   type CoordinatorItem,
   type CoordinatorItemFilter,
   type CoordinatorItemInput,
+  type CoordinatorItemKind,
   type CoordinatorItemLine,
+  type CoordinatorItemState,
   type CoordinatorItems,
 } from "@plannotator/shared/inbox/coordinator-items";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
@@ -31,12 +34,21 @@ const REWRITE_FROM_LINES = 2_000;
 
 export interface CoordinatorItemStore {
   /** Keeps what is not there yet; answers the items that are new. */
-  add(coordinatorId: string, inputs: readonly CoordinatorItemInput[]): CoordinatorItem[];
+  add(coordinatorId: string, inputs: readonly CoordinatorItemInput[], state?: (item: CoordinatorItemInput) => CoordinatorItemState): CoordinatorItem[];
+  /** False until `begin`: the first look of a build that keeps items, whose threads an earlier one may have told of. */
+  begun(coordinatorId: string): boolean;
+  begin(coordinatorId: string): void;
   /** Moves items on to `state`; answers how many moved. */
   mark(coordinatorId: string, ns: Iterable<number>, state: "seen" | "handled", now?: number): number;
+  /** Such an item is kept already, handled or not. */
+  has(coordinatorId: string, thread: string, kind: CoordinatorItemKind, key: string): boolean;
+  /** An item of the thread carries this message's words. */
+  carries(coordinatorId: string, thread: string, messageId: string): boolean;
   find(coordinatorId: string, filter?: CoordinatorItemFilter): CoordinatorItem[];
-  /** The last number given: what came in after it is not yet known to whoever read up to here. */
-  last(coordinatorId: string): number;
+  /** It was sent a note or read its inbox now: what comes in later is not yet known to it. */
+  read(coordinatorId: string): void;
+  /** The last number there was then. */
+  known(coordinatorId: string): number;
 }
 
 interface Box {
@@ -45,6 +57,7 @@ interface Box {
   unsaved: string[];
   /** The file's last line has no end (a write cut short): the next append starts on a line of its own. */
   torn: boolean;
+  begun: boolean;
 }
 
 export function createCoordinatorItems(dataDir: string, log: (line: string) => void = () => {}, now: () => number = Date.now): CoordinatorItemStore {
@@ -66,9 +79,10 @@ export function createCoordinatorItems(dataDir: string, log: (line: string) => v
     const known = boxes.get(id);
     if (known) return known;
     const path = pathOf(id);
-    const made: Box = { box: noItems(), unsaved: [], torn: false };
+    const made: Box = { box: noItems(), unsaved: [], torn: false, begun: false };
     if (existsSync(path)) {
       // A file that cannot be read throws: an empty inbox in its place would give its numbers out again.
+      made.begun = true;
       const text = readFileSync(path, "utf8");
       const lines = text.split("\n").filter(Boolean);
       made.torn = text.length > 0 && !text.endsWith("\n");
@@ -101,6 +115,7 @@ export function createCoordinatorItems(dataDir: string, log: (line: string) => v
   const write = (id: string, of: Box, lines: readonly CoordinatorItemLine[]) => {
     if (lines.length === 0) return;
     for (const line of lines) applyItemLine(of.box, line);
+    of.begun = true;
     of.unsaved.push(...lines.map((line) => JSON.stringify(line)));
     const path = pathOf(id);
     try {
@@ -116,9 +131,9 @@ export function createCoordinatorItems(dataDir: string, log: (line: string) => v
   };
 
   return {
-    add(id, inputs) {
+    add(id, inputs, state) {
       const of = boxOf(id);
-      const lines = addItemLines(of.box, inputs);
+      const lines = addItemLines(of.box, inputs, state);
       write(id, of, lines);
       return lines.flatMap((line) => (line.op === "add" ? [{ ...line.item }] : []));
     },
@@ -129,7 +144,18 @@ export function createCoordinatorItems(dataDir: string, log: (line: string) => v
       write(id, of, [line]);
       return line.ns.length;
     },
+    has: (id, thread, kind, key) => hasItem(boxOf(id).box, thread, kind, key),
+    carries: (id, thread, messageId) => boxOf(id).box.carried.has(`${thread}\n${messageId}`),
     find: (id, filter = {}) => findItems(boxOf(id).box, filter).map((item) => ({ ...item })),
-    last: (id) => boxOf(id).box.last,
+    begun: (id) => boxOf(id).begun,
+    begin(id) {
+      const of = boxOf(id);
+      if (!of.begun) write(id, of, [{ op: "last", n: of.box.last }]);
+    },
+    read(id) {
+      const of = boxOf(id);
+      if (of.box.known < of.box.last) write(id, of, [{ op: "known", n: of.box.last }]);
+    },
+    known: (id) => boxOf(id).box.known,
   };
 }
