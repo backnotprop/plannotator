@@ -31,15 +31,19 @@ export class BoatError extends Error {
   }
 }
 
+/** The line to boat failed: no answer came, or not all of it. The same again may well go through. */
+export class BoatLineError extends Error {}
+const onLine = (asked: Promise<Response>): Promise<Response> => asked.catch((error) => Promise.reject(error instanceof BoatLineError ? error : new BoatLineError(error instanceof Error ? error.message : String(error), { cause: error })));
+
 /** A script ran on the machine and failed there: no dropped line, so the same again fails again. */
 export class BoatScriptError extends Error {}
 
 export async function boatCall(f: BoatFetch, key: string, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<any> {
-  const res = await f(`${API}${path}`, {
+  const res = await onLine(f(`${API}${path}`, {
     method,
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", "User-Agent": "plannotator-inbox", ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  }));
   const json = await res.json().catch(() => null);
   if (!res.ok) {
     const after = Number(res.headers.get("retry-after"));
@@ -83,14 +87,18 @@ export function boatMachine(id: string, key: string, f: BoatFetch = fetch): Boat
     id,
     async put(path, body) {
       const { url } = await call(f, key, "POST", `/sandboxes/${id}/files/upload-url`, { path });
-      const res = await f(url, { method: "PUT", body: body as BodyInit });
-      if (!res.ok) throw new Error(`boat: upload failed (HTTP ${res.status}).`);
+      const res = await onLine(f(url, { method: "PUT", body: body as BodyInit }));
+      if (!res.ok) throw new BoatLineError(`boat: upload failed (HTTP ${res.status}).`);
     },
     async get(path) {
       const { url } = await call(f, key, "POST", `/sandboxes/${id}/files/download-url`, { path });
-      const res = await f(url, { method: "GET" });
-      if (!res.ok) throw new Error(`boat: download failed (HTTP ${res.status}).`);
-      return new Uint8Array(await res.arrayBuffer());
+      const res = await onLine(f(url, { method: "GET" }));
+      if (!res.ok) throw new BoatLineError(`boat: download failed (HTTP ${res.status}).`);
+      try {
+        return new Uint8Array(await res.arrayBuffer());
+      } catch (error) {
+        throw new BoatLineError(String(error), { cause: error });
+      }
     },
     async run(script, timeoutSeconds = 300) {
       const done = await call(f, key, "POST", `/sandboxes/${id}/commands`, { command: "bash -s", stdin: script, timeoutSeconds });

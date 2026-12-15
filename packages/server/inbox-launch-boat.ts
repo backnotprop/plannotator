@@ -17,7 +17,7 @@ import { basename, join } from "node:path";
 import type { InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { writeAgentFileAtomic } from "./agent-files";
 import type { BoatFleet } from "./inbox-boat-fleet";
-import { boatCall, BoatError, boatMachine, BoatScriptError } from "./inbox-boat-machine";
+import { boatCall, BoatError, BoatLineError, boatMachine } from "./inbox-boat-machine";
 import { attachBoatProcess, boatChannels, endBoatProcesses, startBoatProcess, type BoatCalls, type BoatProcess, type BoatProcessEvents, type BoatProcessRef } from "./inbox-boat-process";
 import type { LaunchChild } from "./inbox-launch-host";
 import type { BoatFiles } from "./inbox-launch-boat-files";
@@ -159,13 +159,18 @@ export function createLaunchBoat(options: {
     return place;
   };
   const working = new Set<string>();
+  /**
+   * A dropped line, a busy boat, a machine asleep or gone: the same again may well go through, or says so. Whatever else
+   * it is (the machine can't give it, this computer can't take it, a fault nobody thought of) fails again.
+   */
+  const ofTheLine = (error: unknown) => error instanceof BoatLineError || (error instanceof BoatError && (error.status >= 500 || [404, 408, 409, 429].includes(error.status)));
   /** A dropped connection is no reason for the person's folder to wait for the next turn. */
   const bring = async (place: BoatPlace): Promise<void> => {
     for (const ms of [1_000, 5_000, 0]) {
       try {
         return await work?.bring(place);
       } catch (error) {
-        if (!ms || error instanceof BoatScriptError) throw error;
+        if (!ms || !ofTheLine(error)) throw error;
         await (calls.wait ?? Bun.sleep)(ms);
       }
     }
@@ -178,18 +183,22 @@ export function createLaunchBoat(options: {
   // for it. Whether it can go into the folder then is none of this: no machine is woken or kept up for that.
   const owedFile = (id: string) => join(options.launchDir(id), BOAT_OWED);
   const owes = (id: string) => existsSync(owedFile(id));
-  /** The tries that failed on the machine itself (`BoatScriptError`): those fail again, where a dropped line does not. */
+  /** The tries that failed for more than the line (`ofTheLine`): only a fault of the line may wake its machine without end. */
   const failed = (id: string) => Number(existsSync(owedFile(id)) ? readFileSync(owedFile(id), "utf8") : 0) || 0;
   /** Its machine can't give it: it is not woken for that any more. A turn of its, or the person, may change that. */
   const stuck = (id: string) => failed(id) >= STUCK;
   const why = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/^boat: /, "").slice(0, 200);
   const here = (id: string) => !working.has(id) && rmSync(owedFile(id), { force: true });
-  /** Its machine up, so its work can be read; `BoatGone` when boat has it no more. */
-  const wake = async (place: BoatPlace): Promise<void> => {
-    const state = await boatCall(calls.fetch, calls.key, "GET", `/sandboxes/${place.machine}`).then(
-      (read) => read.sandbox?.state as string,
+  const stateOf = (place: BoatPlace): Promise<string> =>
+    boatCall(calls.fetch, calls.key, "GET", `/sandboxes/${place.machine}`).then(
+      (read) => read.sandbox?.state ?? "",
       (error) => (error instanceof BoatError && error.status === 404 ? "gone" : Promise.reject(error)),
     );
+  /** Not known (boat doesn't answer): it may be. */
+  const isUp = (place: BoatPlace) => stateOf(place).then((state) => !["gone", "error", "cancelled", "archived", "archiving"].includes(state), () => true);
+  /** Its machine up, so its work can be read; `BoatGone` when boat has it no more. */
+  const wake = async (place: BoatPlace): Promise<void> => {
+    const state = await stateOf(place);
     if (state === "gone" || state === "error" || state === "cancelled") throw new BoatGone("its machine is gone");
     await fleet.up(place.machine, basename(place.here));
   };
@@ -199,7 +208,7 @@ export function createLaunchBoat(options: {
     const run = (wakes ? wake(place).then(() => bring(place)) : bring(place)).then(
       () => void here(id),
       (error) => {
-        if (error instanceof BoatScriptError && owes(id)) writeFileSync(owedFile(id), String(failed(id) + 1));
+        if (!(error instanceof BoatGone) && !ofTheLine(error) && owes(id)) writeFileSync(owedFile(id), String(failed(id) + 1));
         throw error;
       },
     );
@@ -246,7 +255,7 @@ export function createLaunchBoat(options: {
             if (told.delete(id)) options.say?.(place, `back-${Date.now()}`, "What the agent did on boat is on this computer now.");
           } catch (error) {
             if (error instanceof BoatGone) return lost(place);
-            if (error instanceof BoatScriptError) stuckWhy.set(id, why(error));
+            if (!ofTheLine(error)) stuckWhy.set(id, why(error));
             if (stuck(id) || told.has(id)) return;
             told.add(id);
             options.say?.(place, `late-${Date.now()}`, "What the agent did on boat could not be brought here yet. The Inbox keeps trying: until then it is on its boat machine.");
@@ -272,10 +281,10 @@ export function createLaunchBoat(options: {
       if (owes(place.launchId)) await bring(place).then(() => here(place.launchId));
       return (await work?.send(place)) ?? null;
     } catch (error) {
-      const machines = error instanceof BoatScriptError;
-      if (!(machines || error instanceof WorkKept) || !work?.sent?.(place)) throw error;
+      const fetched = error instanceof WorkKept;
+      if ((!fetched && ofTheLine(error)) || !work?.sent?.(place)) throw error;
       // Work that can't go into the folder has been said (`BoatLanding`).
-      if (machines) options.say?.(place, `apart-${why(error).slice(0, 60)}`, `What the agent did on boat can't be brought here: ${why(error)}. It stays on its machine.`);
+      if (!fetched) options.say?.(place, `apart-${why(error).slice(0, 60)}`, `What the agent did on boat can't be brought here: ${why(error)}. It stays on its machine.`);
       return `Your folder and the person's could not be brought together (${why(error)}). What you change stays on this machine until that is solved. Tell the person.`;
     }
   };
@@ -338,7 +347,7 @@ export function createLaunchBoat(options: {
     },
     catchUp(launchId) {
       const place = placeOf(launchId);
-      if (place && owes(launchId) && !stuck(launchId) && !working.has(launchId) && !late.has(launchId) && !leftIn(options.launchDir(launchId))) behind(place);
+      if (place && owes(launchId) && !stuck(launchId) && !working.has(launchId) && !late.has(launchId)) behind(place);
     },
     close() {
       closed = true;
@@ -363,7 +372,10 @@ export function createLaunchBoat(options: {
       tools?.ended(launchId);
       working.delete(launchId);
       if (place && !place.gone) {
-        // What it did stays, as with an agent here: its machine goes only once all of that is on this computer.
+        // What it did stays, as with an agent here: its machine goes only once all of that is on this computer. With
+        // nothing owed, a job it left running may have done more since: a machine that is up is asked for that as for a
+        // turn's work (one asleep is not woken), and so is one that has the only sure copy of what waits here.
+        if (!owes(launchId) && (work?.landing?.doubtful(place) || (await isUp(place)))) writeFileSync(owedFile(launchId), "");
         if (owes(launchId)) {
           const back = (bringing.get(launchId) ?? Promise.resolve()).then(() => (owes(launchId) ? round(place, !stuck(launchId)) : undefined));
           const tooLong = Bun.sleep(15_000).then(() => Promise.reject(new Error("what its agent did is not here yet")));
@@ -378,9 +390,6 @@ export function createLaunchBoat(options: {
             options.say?.(place, "lost-deleted", "boat no longer has this agent's machine, and what it did there since its work last came back is gone with it.", true);
             rmSync(owedFile(launchId), { force: true });
           }
-        } else {
-          // Nothing is owed: asked once, for what a job it left running did since; its machine isn't woken for that.
-          await Promise.race([(bringing.get(launchId) ?? Promise.resolve()).then(() => work?.bring(place)).catch(() => {}), Bun.sleep(15_000)]);
         }
         await fleet.remove(place.machine);
         writeAgentFileAtomic(fileOf(launchId), JSON.stringify({ ...place, gone: true } satisfies BoatPlace), 0o600);

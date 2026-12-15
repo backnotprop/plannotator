@@ -133,6 +133,8 @@ export function linkedLaunchBoat(options: {
     if (there.status === 404) throw new BoatNotLinked(BOAT_OTHER_ACCOUNT);
     return one;
   };
+  /** The turns an earlier Inbox left running that are being reached now. */
+  const attaching = new Set<string>();
   const ownOf = (launchId: string): Made | null => of.get(launchId) ?? (made.size === 1 ? [...made.values()][0]! : null);
 
   const launchBoat: LaunchBoat = {
@@ -159,10 +161,15 @@ export function linkedLaunchBoat(options: {
       return left && { state: left.state, child: lateChild(launchBoat.attach(launch)) };
     },
     async attach(launch) {
-      const one = await onAccount(launch.id);
-      if (!one) throw new Error(BOAT_NOT_LINKED_START);
-      of.set(launch.id, one);
-      return one.boat.attach(launch);
+      attaching.add(launch.id);
+      try {
+        const one = await onAccount(launch.id);
+        if (!one) throw new Error(BOAT_NOT_LINKED_START);
+        of.set(launch.id, one);
+        return await one.boat.attach(launch);
+      } finally {
+        attaching.delete(launch.id);
+      }
     },
     turn(launchId, working) {
       ownOf(launchId)?.boat.turn(launchId, working);
@@ -173,7 +180,8 @@ export function linkedLaunchBoat(options: {
     catchUp(launchId) {
       const place = kept(launchId) as BoatPlace | null;
       if (place) options.landing?.follow(place);
-      if (!existsSync(join(launchDir!(launchId), BOAT_OWED))) return;
+      // Its turn is being taken up: that brings its work. (One that can't be, with no account, is asked for once there is.)
+      if (attaching.has(launchId) || !existsSync(join(launchDir!(launchId), BOAT_OWED))) return;
       // Not linked, or another account: asked again when one is linked.
       void onAccount(launchId).then((one) => one && (of.set(launchId, one), one.boat.catchUp(launchId)), () => {});
     },
@@ -182,6 +190,8 @@ export function linkedLaunchBoat(options: {
       // Its machine is gone and its work is here: no account is asked for anything.
       const place = kept(launchId) as BoatPlace | null;
       if (place?.gone) return void (await options.landing?.finish(place));
+      // What waits here goes in whether or not its machine's account is linked.
+      if (place && options.landing?.waiting(place)) await options.landing.land(place).catch(() => {});
       const one = of.get(launchId) ?? (keptMachine(launchId) ? await onAccount(launchId) : null);
       seated.delete(launchId);
       if (!one && keptMachine(launchId)) throw new BoatNotLinked("no boat account is linked to delete it with");
