@@ -20,15 +20,14 @@
  */
 import type { InboxOpenCodeLimit, InboxOpenCodeUsage } from "@plannotator/core/inbox-types";
 import type { AgentRunResult } from "./inbox-agents";
+import { keptUsageReader, USAGE_HARD_LIMIT_MS, USAGE_TTL_MS, USAGE_WAIT_MS, type KeptUsageReader } from "./inbox-usage-reader";
 
 /** OpenCode's own usage route, asked of a private server; it answers for the folder it runs in. */
 export const OPENCODE_USAGE_ARGS = ["api", "--standalone", "GET", "/api/experimental/usage/limits"] as const;
 /** How long a person waits. OpenCode asks OpenCode Console behind this, for 15 s at most. */
-export const OPENCODE_USAGE_WAIT_MS = 20_000;
-/** Last resort for a run that is truly stuck; a slow login renewal ends long before this. */
-export const OPENCODE_USAGE_HARD_LIMIT_MS = 120_000;
-/** How long one answer serves every window, a failure's too. */
-export const OPENCODE_USAGE_TTL_MS = 30_000;
+export const OPENCODE_USAGE_WAIT_MS = USAGE_WAIT_MS;
+export const OPENCODE_USAGE_HARD_LIMIT_MS = USAGE_HARD_LIMIT_MS;
+export const OPENCODE_USAGE_TTL_MS = USAGE_TTL_MS;
 
 const WINDOWS = [
   ["rolling", "5h"],
@@ -69,61 +68,24 @@ export function openCodeUsageOf(stdout: string, readAt: Date): InboxOpenCodeUsag
   return { state: "signed_in", go: true, limits, read_at: readAt.toISOString() };
 }
 
-export interface InboxOpenCodeUsageReader {
-  read(): Promise<InboxOpenCodeUsage>;
-  /** The last answer that did not fail, else the kept one, and when it came; starts nothing. */
-  last(): { at: number; read: InboxOpenCodeUsage } | null;
-  /** When it last read, failed or not. */
-  readAt(): number | null;
-}
+export type InboxOpenCodeUsageReader = KeptUsageReader<InboxOpenCodeUsage>;
 
 /**
  * `run`: runs OpenCode's usage route (the launch host's `usageRun`, `OPENCODE_USAGE_ARGS`), never killed before the
  * hard limit it is given; null when OpenCode 2 is not found here.
  */
 export function createInboxOpenCodeUsage(options: {
-  run: (hardLimitMs: number) => Promise<AgentRunResult | null> | null;
+  run: (hardLimitMs: number) => Promise<AgentRunResult | "old" | null> | null;
   now?: () => number;
   waitMs?: number;
 }): InboxOpenCodeUsageReader {
   const now = options.now ?? Date.now;
-  const waitMs = options.waitMs ?? OPENCODE_USAGE_WAIT_MS;
-
   const readOnce = async (): Promise<InboxOpenCodeUsage> => {
     const result = await options.run(OPENCODE_USAGE_HARD_LIMIT_MS);
-    if (!result) return { state: "missing" };
+    if (!result || result === "old") return { state: "missing" };
     // OpenCode's `api` exits 1 on an error answer (measured, 2.3.2).
     if (result.exitCode !== 0 || result.timedOut) return { state: "unknown" };
     return openCodeUsageOf(result.stdout, new Date(now()));
   };
-
-  let kept: { at: number; usage: InboxOpenCodeUsage } | null = null;
-  let good: { at: number; usage: InboxOpenCodeUsage } | null = null;
-  /** The run under way: a later ask joins it, also after an earlier one stopped waiting. */
-  let running: Promise<InboxOpenCodeUsage> | null = null;
-  return {
-    read() {
-      if (kept && now() - kept.at < OPENCODE_USAGE_TTL_MS && now() >= kept.at) return Promise.resolve(kept.usage);
-      running ??= readOnce()
-        .catch((): InboxOpenCodeUsage => ({ state: "unknown" }))
-        .then((usage) => {
-          kept = { at: now(), usage };
-          if (usage.state !== "unknown") good = kept;
-          return usage;
-        })
-        .finally(() => {
-          running = null;
-        });
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const waited = new Promise<InboxOpenCodeUsage>((done) => {
-        timer = setTimeout(() => done({ state: "unknown" }), waitMs);
-      });
-      return Promise.race([running, waited]).finally(() => clearTimeout(timer));
-    },
-    last: () => {
-      const answer = good ?? kept;
-      return answer && { at: answer.at, read: answer.usage };
-    },
-    readAt: () => kept?.at ?? null,
-  };
+  return keptUsageReader({ readOnce, failed: { state: "unknown" }, isFailed: (usage) => usage.state === "unknown", now, waitMs: options.waitMs ?? OPENCODE_USAGE_WAIT_MS, ttlMs: OPENCODE_USAGE_TTL_MS });
 }

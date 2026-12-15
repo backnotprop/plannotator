@@ -1,17 +1,21 @@
-// The window's last Codex and OpenCode usage answers. Only the Accounts overview asks for them, on its timing
+// The window's last Codex, OpenCode and Antigravity usage answers, a linked machine's Antigravity too. Only the Accounts overview asks for them, on its timing
 // (useOverview.tsx); Settings → Agents and the Accounts page show what it last heard and never read for themselves.
 import { useSyncExternalStore } from 'react';
-import type { InboxCodexAccount, InboxOpenCodeUsage } from '@plannotator/core/inbox-types';
-import { inboxApi } from './api';
+import type { InboxAntigravityUsage, InboxCodexAccount, InboxMachineAntigravityUsage, InboxOpenCodeUsage } from '@plannotator/core/inbox-types';
+import { get, inboxApi } from './api';
 import { readOpenCodeUsage } from './codexAccount';
-import type { Timed } from './accountsOverview';
+import { inboxUrl } from './inboxUrl';
+import type { LinkedUsage, Timed } from './accountsOverview';
 
 export interface UsageReads {
   codex: Timed<InboxCodexAccount> | null;
   opencode: Timed<InboxOpenCodeUsage> | null;
+  antigravity: Timed<InboxAntigravityUsage> | null;
+  /** The linked machines' own, in the machines' order. */
+  linked: LinkedUsage[];
 }
 
-const NONE: UsageReads = { codex: null, opencode: null };
+const NONE: UsageReads = { codex: null, opencode: null, antigravity: null, linked: [] };
 let kept: UsageReads = NONE;
 const listeners = new Set<() => void>();
 
@@ -20,7 +24,9 @@ function keep(change: Partial<UsageReads>) {
   for (const listener of listeners) listener();
 }
 
-/** Both reads at once; a failed one keeps what was heard before. */
+const readAntigravity = (machine?: string) => get<{ usage: InboxMachineAntigravityUsage }>(inboxUrl(`/accounts${machine ? `/${encodeURIComponent(machine)}` : ''}/antigravity`));
+
+/** Every read at once; a failed one keeps what was heard before. */
 export function readUsage(): Promise<void> {
   const codex = inboxApi
     .codexAccount()
@@ -29,7 +35,24 @@ export function readUsage(): Promise<void> {
   const opencode = readOpenCodeUsage()
     .then((answer) => keep({ opencode: { read: answer.usage, at: Date.now() } }))
     .catch(() => {});
-  return Promise.all([codex, opencode]).then(() => {});
+  const antigravity = readAntigravity()
+    .then((answer) => answer.usage && keep({ antigravity: { read: answer.usage as InboxAntigravityUsage, at: Date.now() } }))
+    .catch(() => {});
+  return Promise.all([codex, opencode, antigravity]).then(() => {});
+}
+
+/** Each linked machine's, as it answers. One away keeps what it said last; one no longer linked, or too old to ask, has none. */
+export async function readLinkedUsage(machines: readonly { id: string; name: string }[]): Promise<void> {
+  const held = (id: string) => kept.linked.find((machine) => machine.id === id);
+  keep({ linked: machines.map(({ id, name }) => ({ id, name, antigravity: held(id)?.antigravity ?? null })) });
+  await Promise.all(
+    machines.map(async ({ id }) => {
+      const usage = await readAntigravity(id).then((answer) => answer.usage, () => null);
+      if (!usage || usage.state === 'offline' || usage.state === 'unreachable') return;
+      const antigravity = usage.state === 'needs_update' ? null : { read: usage, at: Date.now() };
+      keep({ linked: kept.linked.map((machine) => (machine.id === id ? { ...machine, antigravity } : machine)) });
+    }),
+  );
 }
 
 export function useUsageReads(): UsageReads {
