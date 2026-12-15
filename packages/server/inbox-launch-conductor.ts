@@ -353,6 +353,23 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
   let running: Promise<void> | null = null;
   let lastList: number | null = null;
   let closed = false;
+  /** When the last check that finished began: what a start of the Inbox lists from. One small file for all agents. */
+  const watermarkFile = join(dirname(dirname(ctx.launchDir("x"))), "conductor-check.json");
+  const readWatermark = (): number | null => {
+    try {
+      const at = (JSON.parse(readFileSync(watermarkFile, "utf8")) as { at?: unknown }).at;
+      return typeof at === "number" && Number.isFinite(at) ? at : null;
+    } catch {
+      return null;
+    }
+  };
+  const writeWatermark = (at: number) => {
+    try {
+      writeAgentFileAtomic(watermarkFile, JSON.stringify({ at }), 0o600);
+    } catch {
+      // Without it the next start of the Inbox reads every agent once: slower, never wrong.
+    }
+  };
 
   const due = (ts: Track[]) => ts.some((t) => !t.kept.stopped && (t.busy || t.awaiting || t.waiters.length > 0)) || starting.size > 0;
 
@@ -372,9 +389,14 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
         if (ts.length === 0) return;
         const startedAt = now();
         const toRead = new Set<Track>();
-        if (lastList === null) for (const t of ts) toRead.add(t); // a first check reads every agent once
-        else {
-          const listed = await api.workspaces({ since: new Date(lastList - OVERLAP_MS).toISOString(), includeArchived: true });
+        // After a start of the Inbox: from the last check an earlier Inbox finished (none: every agent is read once).
+        if (lastList === null) {
+          lastList = readWatermark();
+          for (const t of ts) if (lastList === null || t.awaiting) toRead.add(t);
+        }
+        const from = lastList;
+        if (from !== null) {
+          const listed = await api.workspaces({ since: new Date(from - OVERLAP_MS).toISOString(), includeArchived: true });
           const byId = new Map(listed.map((w) => [w.id, w]));
           for (const t of ts) {
             const w = byId.get(t.workspace);
@@ -394,8 +416,8 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
             }),
           ),
         );
-        if (lastList === null) for (const t of ts) if (t.state === null) t.state = (await api.workspace(t.workspace).catch(() => null))?.state ?? null;
         lastList = startedAt;
+        writeWatermark(startedAt);
       } catch (error) {
         ctx.log(`Conductor check: ${error instanceof Error ? error.message : String(error)}`);
       } finally {
