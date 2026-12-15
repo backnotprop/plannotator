@@ -21,7 +21,7 @@
  * fsmonitor. Of the person's config only their name, email and remotes go there, a remote without any login in it: the
  * agent fetches and pushes with the sign-in of its machine. No credentials or hooks.
  */
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, copyFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync, copyFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { writeAgentFileAtomic } from "./agent-files";
@@ -211,8 +211,12 @@ class Ours {
     const env = { GIT_INDEX_FILE: this.snapIndex };
     if (!existsSync(this.snapIndex)) {
       // The person's index carries what each file's stat was: copied, the first snapshot need not read every file.
-      if (this.repo.index && existsSync(this.repo.index)) copyFileSync(this.repo.index, this.snapIndex);
-      else await this.h(head ? ["read-tree", head] : ["read-tree", "--empty"], { env });
+      // With the index's own time too: git reads a file changed in the second its index was written, and a copy dated now hides it.
+      if (this.repo.index && existsSync(this.repo.index)) {
+        const { atime, mtime } = statSync(this.repo.index);
+        copyFileSync(this.repo.index, this.snapIndex);
+        utimesSync(this.snapIndex, atime, mtime);
+      } else await this.h(head ? ["read-tree", head] : ["read-tree", "--empty"], { env });
     }
     await this.h(["-c", `core.excludesFile=${await this.excludes()}`, "add", "-A"], { env });
     const tree = await this.h(["write-tree"], { env });
