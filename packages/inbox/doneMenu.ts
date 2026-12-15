@@ -13,7 +13,7 @@ export const DONE_LABELS: Record<DoneAction, string> = { done: 'Mark done', 'not
 export function doneMenuAction(row: InboxListRow | null | undefined): DoneAction | null {
   if (!row) return null;
   if (inboxRowInDone(row)) return 'not-done';
-  if (inboxRowArchived(row) || row.questions.open > 0 || inboxSectionWaitsOnPerson(row.section)) return null;
+  if (inboxRowArchived(row) || (row.questions?.open ?? 0) > 0 || inboxSectionWaitsOnPerson(row.section)) return null;
   if (row.priority != null || row.snoozed || row.steps_waiting === true || row.run != null) return null;
   return 'done';
 }
