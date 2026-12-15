@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import type { InboxEvent, ListModel } from '../../api';
-import { createListReader, listReadOrder } from '../../listRead';
-import { takeListRead } from '../queries/list';
+import { createListReader } from '../../listRead';
+import { listCursorOf, takeListRead } from '../queries/list';
 import { applyListRecord } from './list';
 
 const row = (id: string, over: Partial<InboxListRow> = {}) => ({ thread_id: id, thread_name: null, resolved_at: null, ...over }) as InboxListRow;
@@ -84,9 +84,9 @@ describe('applyListRecord', () => {
     expect(takeListRead(pinned, late, { session: 's1', cursor: 10 }, options)).toBe('older');
     // The list held was changed in place since (an archive's record): which read it came from is kept beside its cursor.
     const changed = { ...pinned };
-    expect(takeListRead(changed, late, { session: 's1', cursor: 10, read: listReadOrder(pinned) }, options)).toBe('older');
+    expect(takeListRead(changed, late, listCursorOf(pinned), options)).toBe('older');
     // In the order they started, the later one is taken; so is a late one that knows a newer record.
-    expect(takeListRead(late, pinned, { session: 's1', cursor: 10, read: listReadOrder(late) }, options)).toBe('new');
+    expect(takeListRead(late, pinned, listCursorOf(late), options)).toBe('new');
     late.cursor = 11;
     expect(takeListRead(pinned, late, { session: 's1', cursor: 10 }, options)).toBe('new');
   });
