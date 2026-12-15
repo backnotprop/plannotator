@@ -2,6 +2,7 @@ import { throughDraftChanges, applyDraftList } from '../apply/draft';
 import type { QueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { inboxApi, type ListModel } from '../../api';
+import { listReadOrder } from '../../listRead';
 import { sameListModel } from '../../listSame';
 import { inboxKeys } from '../keys';
 
@@ -20,11 +21,19 @@ export function putList(client: QueryClient, list: ListModel): void {
 export interface ListCursor {
   session: string;
   cursor: number;
+  /** Which of the window's reads it was (`listReadOrder`). */
+  read?: number;
 }
+
+/** The cursor a read that was taken leaves. */
+export const listCursorOf = (list: ListModel): ListCursor => ({ session: list.serverSession, cursor: list.cursor, read: listReadOrder(list) });
 
 export function takeListRead(held: ListModel | null, next: ListModel, cursor: ListCursor | null, options: { firstDone: boolean; adopt: boolean; settings: boolean; again?: boolean }): 'older' | 'again' | 'same' | 'new' {
   const newest = held && cursor?.session === held.serverSession ? Math.max(cursor.cursor, held.cursor) : held?.cursor;
-  if (held && next.serverSession === held.serverSession && next.cursor < newest!) return options.adopt && !options.again ? 'again' : 'older';
+  // A pin, a tag or a deletion moves no cursor: of two answers at one cursor, the read that started first is the older.
+  const newestRead = Math.max(listReadOrder(held), held && cursor?.session === held.serverSession ? (cursor.read ?? 0) : 0);
+  const late = next.cursor === newest && listReadOrder(next) > 0 && listReadOrder(next) < newestRead;
+  if (held && next.serverSession === held.serverSession && (next.cursor < newest! || late)) return options.adopt && !options.again ? 'again' : 'older';
   if (!options.adopt && held && options.firstDone && sameListModel(held, next, { cursor: options.settings })) return 'same';
   return 'new';
 }

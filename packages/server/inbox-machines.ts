@@ -1483,15 +1483,18 @@ export function createInboxMachines(context: InboxMachinesContext) {
 
   // ── An agent's snooze or rename of a linked machine's thread ──
 
+  const listedThreadOwners = (threadId: string) =>
+    [...peers.values()].flatMap((peer) => {
+      const row = peer.list?.rows.find((candidate) => candidate.thread_id === threadId);
+      return row ? [{ peer, row }] : [];
+    });
+
   /**
    * The one linked machine whose list holds the thread, for an agent's write there (`snooze_thread`, `rename_thread`).
    * Null: no linked machine lists it. Refused when a machine not heard from yet may hold it, or when two claim it.
    */
   const linkedThreadOwner = (threadId: string): { peer: PeerLink; row: InboxListRow; machine: string; name: string } | null => {
-    const owners = [...peers.values()].flatMap((peer) => {
-      const row = peer.list?.rows.find((candidate) => candidate.thread_id === threadId);
-      return row ? [{ peer, row }] : [];
-    });
+    const owners = listedThreadOwners(threadId);
     if (owners.length === 0) {
       if (peers.size === 0 || !isInboxId("msg", threadId)) return null;
       // Right after this Inbox starts, a machine that is away has sent no list, so the thread may be there.
@@ -1723,6 +1726,20 @@ export function createInboxMachines(context: InboxMachinesContext) {
     // Except a linked machine's HTML asset route: its attached page is an opaque origin, as `/api/html-assets/` here.
     if ((req.method === "GET" || req.method === "HEAD") && !isForwardedHtmlAssetPath(path) && !isSameOriginOrNoOrigin(req.headers.get("origin"), req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
       return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
+    }
+    // A fresh window knows only the thread id. Local ids fall through immediately to the ordinary read.
+    const cold = req.method === "GET" && /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)$/.exec(path);
+    if (cold) {
+      const id = cold[1]!;
+      if (context.holds("threads", id)) return null;
+      const owners = listedThreadOwners(id);
+      if (owners.length > 1) return json({ error: "Two linked machines both claim this thread, so it opens on neither.", code: "machine_conflict" }, 409);
+      const owner = owners[0]?.peer.id;
+      if (!owner) return null;
+      // The door sees the same read as for a known owner. Only this Inbox can set the header (after passAnswer).
+      const answer = await forward(req, new URL(path, url), owner, `threads/${id}`, via);
+      answer.headers.set("X-Plannotator-Thread-Owner", owner);
+      return answer;
     }
     const forwarded = FORWARD.exec(path);
     if (forwarded) return forward(req, url, forwarded[1]!, forwarded[2]!, via);

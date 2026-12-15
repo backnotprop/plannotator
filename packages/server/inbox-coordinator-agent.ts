@@ -169,7 +169,7 @@ const STATUS: Record<string, number> = {
   question_already_sent: 409,
 };
 
-const FIELDS = ["verb", "thread", "threads", "key", "from", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "model", "effort", "project", "folder", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout", "path", "item", "pick", "words", "message", "outcome", "comments", "remove"];
+const FIELDS = ["verb", "thread", "threads", "key", "from", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "model", "effort", "project", "folder", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout", "path", "item", "pick", "words", "message", "outcome", "comments", "remove", "details"];
 const THREAD_RE = /^[A-Za-z0-9_]{1,80}$/;
 const QUESTION_RE = /^([A-Za-z0-9_]{1,80})\/([A-Za-z0-9_-]{1,80})$/;
 const ITEM_RE = /^[A-Za-z0-9_]{1,80}(\/[A-Za-z0-9_-]{1,80})?$/;
@@ -214,6 +214,8 @@ interface Ask {
   threads?: string[];
   /** `ask --remove`: take the ask off the list (one that was never work). */
   remove?: boolean;
+  /** `ask --details`: what the person wants, what was decided, what is left; blank clears them. */
+  details?: string;
   words?: string;
   message?: string;
   outcome?: "start" | "send_back";
@@ -233,7 +235,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   const ask: Ask = { verb: body.verb as CoordinatorVerb, session };
   if (body.pass !== undefined && body.pass !== "start" && body.pass !== "done") throw bad("pass", '"start" or "done".');
   if (body.pass !== undefined) ask.pass = body.pass as "start" | "done";
-  for (const field of ["thread", "key", "from", "line", "text", "question", "why", "state", "agent", "model", "effort", "project", "folder", "name", "body", "to", "in", "at", "on", "quiet", "note", "reminder", "timeout", "path", "item", "words", "message", "comments"] as const) {
+  for (const field of ["thread", "key", "from", "line", "text", "question", "why", "state", "agent", "model", "effort", "project", "folder", "name", "body", "to", "in", "at", "on", "quiet", "note", "reminder", "timeout", "path", "item", "words", "message", "comments", "details"] as const) {
     const value = body[field];
     if (value === undefined || value === null) continue;
     if (typeof value !== "string") throw bad(field, "a string.");
@@ -266,8 +268,10 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   if (ask.verb === "ask") {
     if (!isAskKey(ask.key)) throw bad("key", ASK_KEY_ERROR);
     if (ask.state !== undefined && !isAskState(ask.state)) throw bad("state", ASK_USAGE);
-    if (ask.remove && (ask.from !== undefined || ask.name !== undefined || ask.state !== undefined || ask.threads !== undefined)) throw bad("remove", "takes the ask off the list; give it the key alone.");
+    if (ask.remove && (ask.from !== undefined || ask.name !== undefined || ask.state !== undefined || ask.threads !== undefined || ask.details !== undefined)) throw bad("remove", "takes the ask off the list; give it the key alone.");
   } else if (ask.state !== undefined && !(COORDINATOR_STATES as readonly string[]).includes(ask.state)) throw bad("state", `one of ${COORDINATOR_STATES.join(", ")}.`);
+  if (ask.verb === "asks" && ask.key !== undefined && !isAskKey(ask.key)) throw bad("key", ASK_KEY_ERROR);
+  if (ask.details !== undefined && ask.verb !== "ask") throw bad("details", "only coordinator ask takes it.");
   const needs: Partial<Record<CoordinatorVerb, (keyof Ask)[]>> = { show: ["thread"], agent: ["thread"], status: ["thread", "line"], point: ["thread"], quiet: ["thread"], unquiet: ["thread"], pass: ["pass"], start: ["name", "body"], send: ["to", "name", "body"], tell: ["thread", "text"], adopt: ["thread"], release: ["thread"], done: ["thread"], stop: ["thread"], close: ["thread"], restart: ["thread"], "pass-up": ["item"], "take-back": ["item"], answer: ["question"], plan: ["message", "outcome"] };
   if (ask.remove !== undefined && ask.verb !== "ask") throw bad("remove", "only coordinator ask takes it.");
   for (const field of needs[ask.verb] ?? []) if (ask[field] === undefined) throw bad(field, `coordinator ${ask.verb} needs it.`);
@@ -323,6 +327,19 @@ export function coordinatorThreadReader(
 
 const liveEntry = (c: InboxCoordinator, threadId: string): InboxCoordinatorThread | null => c.managed.find((m) => m.thread_id === threadId && isLiveEntry(m)) ?? null;
 
+/** `asks <key>`: one ask in full, as plain lines. */
+function askText(ask: { key: string; state: string; name: string; details: { text: string; at: string } | null; threads: { id: string; name: string }[]; message: { id: string; at: string | null; words: string | null } }, t: number): string {
+  const indent = (text: string) => text.split("\n").map((line) => (line ? `  ${line}` : ""));
+  const ago = (before: string, at: string | null) => (at && Number.isFinite(Date.parse(at)) ? `${before}${ageWords(t - Date.parse(at))} ago` : "");
+  return [
+    `${ask.key}  ${ask.state}  ${ask.name}`,
+    ...(ask.details ? [`Details${ago(", written ", ask.details.at)}:`, ...indent(ask.details.text)] : ["No details."]),
+    ...(ask.threads.length ? ["Threads:", ...ask.threads.map((one) => `  ${one.id}  ${one.name}`)] : ["No threads."]),
+    `The person's message (${ask.message.id}${ago(", ", ask.message.at)}):`,
+    ...(ask.message.words === null ? ["  It is not in this chat any more."] : indent(ask.message.words)),
+  ].join("\n");
+}
+
 export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
   const now = deps.now ?? Date.now;
 
@@ -337,14 +354,31 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       return entry;
     };
     if (ask.verb === "asks" || ask.verb === "ask") {
-      const row = (item: InboxCoordinatorAsk) => [item.key, item.state, item.message_id, item.name, item.threads?.join(" ")].filter(Boolean).join("  ");
+      const row = (item: InboxCoordinatorAsk) => [item.key, item.state, item.message_id, item.name, item.threads?.join(" "), item.details_at && "[details]"].filter(Boolean).join("  ");
+      const noAsk = () => new InboxError("ask_not_found", `No ask has the key ${ask.key}. Your asks: plannotator inbox coordinator asks.`);
+      if (ask.verb === "asks" && ask.key) {
+        const item = c.asks?.find((one) => one.key === ask.key);
+        if (!item) throw noAsk();
+        const list = deps.list();
+        const source = chat.thread?.messages.find((message) => message.id === item.message_id);
+        const { details_at: _at, message_id, threads, ...rest } = item;
+        const details = deps.coordinators.askDetails(c.id, [item.key]);
+        const json = {
+          ...rest,
+          // A key may be any word, `constructor` too.
+          details: Object.hasOwn(details, item.key) ? details[item.key]! : null,
+          threads: (threads ?? []).map((id) => ({ id, name: threadName({ row: list.rows.find((r) => r.thread_id === id) ?? null, thread: deps.thread(id), entry: { thread_id: id, how: "adopted", from_message_id: null, added_at: "" } }) })),
+          message: { id: message_id, at: source?.created_at ?? null, words: source?.body ?? null },
+        };
+        return { text: askText(json, t), json };
+      }
       if (ask.verb === "asks") {
         const asks = c.asks ?? [];
         return { text: asks.map(row).join("\n") || "No asks yet.", json: { asks } };
       }
       if (ask.remove) {
         const removed = deps.coordinators.removeAsk(c.id, ask.key!);
-        if (!removed) throw new InboxError("ask_not_found", `No ask has the key ${ask.key}. Your asks: plannotator inbox coordinator asks.`);
+        if (!removed) throw noAsk();
         return { text: `Removed ${removed.key}: ${removed.name}`, json: { removed } };
       }
       const existing = c.asks?.find((item) => item.key === ask.key);
@@ -363,7 +397,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       const held = new Set(ask.threads?.length ? c.managed.filter((m) => !m.released_at).map((m) => m.thread_id) : []);
       const notHeld = ask.threads?.find((thread) => !held.has(thread));
       if (notHeld) throw new InboxError("thread_not_managed", `${notHeld} is not on your list of threads. Your threads: plannotator inbox coordinator list.`);
-      const item = deps.coordinators.setAsk(c.id, { key: ask.key!, state, message_id: messageId, name, ...(ask.threads ? { threads: ask.threads } : {}) });
+      const item = deps.coordinators.setAsk(c.id, { key: ask.key!, state, message_id: messageId, name, ...(ask.threads ? { threads: ask.threads } : {}) }, ask.details);
       return { text: row(item), json: item };
     }
     if (ask.verb === "list") {

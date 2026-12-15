@@ -61,7 +61,11 @@ export function ReplyDraftStamp({ view, text, files, measure, onDiscard, disable
 }) {
   const state = useSyncExternalStore(view.subscribe, view.read, view.read);
   const words = useReplyHasWords(text);
-  const savedAt = state.conflict === null && !state.offer && (words || state.draft?.files?.length) ? (state.draft?.updated_at ?? null) : null;
+  const savedNow = state.conflict === null && !state.offer && (words || state.draft?.files?.length) ? (state.draft?.updated_at ?? null) : null;
+  // Keep the phone's line steady through Send, even when a late save lands.
+  const atPress = useRef(savedNow);
+  if (!disabled) atPress.current = savedNow;
+  const savedAt = disabled ? atPress.current : savedNow;
   const tooLong = state.conflict === null && state.tooLong;
   const failed = state.conflict === null && state.failed && (words || files);
   const shows = tooLong || failed || savedAt !== null;

@@ -8,10 +8,12 @@ const threadRow = (id: string) => `thread:${id}`;
 /**
  * Asks and threads, linked: the row under the pointer or focus lights the rows it links in the other list
  * (`data-co-linked`), and the panel says which list steps back. Drawn rows register by name, so a hover looks up only
- * its own links and no row redraws, however many there are. A link that is folded away dims nothing.
+ * its own links and no row redraws, however many there are. A link that is folded away dims nothing; one a long list
+ * has not drawn (`VisibleRows.tsx`) is there all the same: the rest steps back, and it lights as it is drawn.
  */
 function createAskLinks() {
   const rows = new Map<string, HTMLElement>();
+  const lists = new Set<(name: string) => boolean>();
   let links = new Map<string, string[]>();
   let panel: HTMLElement | null = null;
   let pointer: string | null = null;
@@ -27,8 +29,9 @@ function createAskLinks() {
     wanted = new Set(from ? links.get(from) : undefined);
     lit = [...wanted].flatMap((name) => rows.get(name) ?? []);
     for (const row of lit) row.setAttribute('data-co-linked', '');
-    panel?.toggleAttribute('data-co-ask-links', lit.length > 0 && !!from?.startsWith('ask:'));
-    panel?.toggleAttribute('data-co-thread-links', lit.length > 0 && !!from?.startsWith('thread:'));
+    const shown = lit.length > 0 || [...wanted].some((name) => [...lists].some((has) => has(name)));
+    panel?.toggleAttribute('data-co-ask-links', shown && !!from?.startsWith('ask:'));
+    panel?.toggleAttribute('data-co-thread-links', shown && !!from?.startsWith('thread:'));
   };
   const nameAt = (target: EventTarget | null) => (target instanceof Element && target.closest<HTMLElement>('[data-co-link]')?.dataset.coLink) || null;
   const point = (name: string | null) => {
@@ -38,7 +41,17 @@ function createAskLinks() {
     draw();
   };
 
+  const listed = (nameOf: (id: string) => string) => (has: (id: string) => boolean) => {
+    const prefix = nameOf('');
+    const holds = (name: string) => name.startsWith(prefix) && has(name.slice(prefix.length));
+    lists.add(holds);
+    return () => void lists.delete(holds);
+  };
+
   return {
+    /** An open list that leaves rows out says which it holds. */
+    asksListed: listed(askRow),
+    threadsListed: listed(threadRow),
     read(el: HTMLElement | null, asks: readonly InboxCoordinatorAsk[]) {
       panel = el;
       links = new Map();

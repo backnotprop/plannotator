@@ -435,11 +435,13 @@ for (const { what, of, at } of CASES) {
       });
       await page.waitForTimeout(600);
       const watch = await pane.evaluateHandle((section, words) => {
-        const changes: { count: number; same: boolean; clear: boolean; open: boolean; receipt: boolean; y: number; width: number; height: number; background: string; opacity: string; gap: number; pending: boolean; parts: string }[] = [];
+        const changes: { n: number; count: number; same: boolean; clear: boolean; open: boolean; receipt: boolean; y: number; width: number; height: number; background: string; opacity: string; gap: number; pending: boolean; parts: string }[] = [];
         let firstBody: Element | null = null;
         let first: Element | undefined;
         let frame = 0;
+        let n = 0;
         function sample() {
+          n += 1;
           const rows = [...section.querySelectorAll('article[data-author="person"]')].filter(a => a.textContent?.includes(words));
           const row = rows[0];
           const field = section.querySelector<HTMLTextAreaElement>('.ib-rbox textarea');
@@ -455,7 +457,7 @@ for (const { what, of, at } of CASES) {
             const room = () => parseFloat(getComputedStyle(body).paddingBottom) || 0;
             const before = room();
             const state = {
-              count: rows.length, same: row === first && bubble === firstBody, clear: !field || field.value === '', open: !!field, receipt: !!row?.querySelector('.ib-undl'),
+              n, count: rows.length, same: row === first && bubble === firstBody, clear: !field || field.value === '', open: !!field, receipt: !!row?.querySelector('.ib-undl'),
               background: bubble ? getComputedStyle(bubble).backgroundColor : '', opacity: row ? getComputedStyle(row).opacity : '',
               pending: !!row?.hasAttribute('data-sending'),
             };
@@ -477,7 +479,8 @@ for (const { what, of, at } of CASES) {
           frame = requestAnimationFrame(sample);
         }
         sample();
-        return () => { cancelAnimationFrame(frame); return changes; };
+        // Two frames' measurements can be handed over in either order: they are read in the order they were drawn.
+        return () => { cancelAnimationFrame(frame); return changes.sort((a, b) => a.n - b.n); };
       }, words);
       await send.press();
       await expect(pane.locator('article[data-sending]')).toBeVisible();

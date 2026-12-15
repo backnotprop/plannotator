@@ -84,8 +84,11 @@ test.skipIf(!hasDom)('two pages share nothing: a file landing and a Send on its 
   expect(b.drafts.get(THREAD)?.body).toBe('Said on two.');
   expect(a.saves).toEqual([]);
   finish({ upload_id: 'upl_01', name: 'export.csv', size: 2048, kind: 'file', sha256: 'a'.repeat(64), created_at: STAMP });
-  await landed;
+  await wait(30);
+  // The file waits for page one's Send too: the Send would clear it with the draft.
+  expect(a.saves).toEqual([]);
   ends();
+  await landed;
   expect(a.saves.map((s) => s.threadId)).toEqual([THREAD]);
   expect(one.replyDraftUnsaved()).toBe(false);
   expect(b.saves.length).toBe(1);

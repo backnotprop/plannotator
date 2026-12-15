@@ -1246,7 +1246,8 @@ test.skipIf(!hasDom)('picked, the start\'s POST never answers: Send ends with th
   const base = globalThis.fetch;
   let hang = true;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const path = String(input);
+    // A thread's first read may ask for its owner (`?machines=1`): matched by pathname.
+    const path = String(input).replace('?machines=1', '');
     // The read back by key: the thread as the Inbox holds it (the hung reply not in it).
     if (!init?.method && path.endsWith(`/threads/${M1}`)) return Response.json({ serverSession: 's', thread });
     if (path.endsWith('/reply') && hang) {

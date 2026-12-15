@@ -62,6 +62,7 @@ function setup(start: { on?: boolean } = {}) {
   const machines = new WeakMap<Request, { window: boolean }>();
   // Each linked computer's live coordinators, as the window's `machines=1` read gets them.
   const far: InboxCoordinator[][] = [];
+  const farDetails: Record<string, Record<string, { text: string; at: string }>> = {};
   const coordinators = createInboxCoordinators(dir);
   // The Inbox's notes to a chat's agent, as the store would write them (its owner: the session the launch started).
   const tells: { threadId: string; input: Parameters<CoordinatorMadeStore["tellAsCoordinator"]>[1] }[] = [];
@@ -88,6 +89,7 @@ function setup(start: { on?: boolean } = {}) {
     fromDeviceDoor: (req) => doors.has(req),
     machineDoor: (req) => machines.get(req) ?? null,
     far: async () => far,
+    farAskDetails: async (id) => farDetails[id] ?? {},
     holds: (threadId) => threadId in ROOTS,
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     json: (body, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } }),
@@ -130,7 +132,7 @@ function setup(start: { on?: boolean } = {}) {
     if (res) expect(res.headers.get("cache-control")).toBe("no-store");
     return res ? { status: res.status, json: (await res.json()) as Record<string, any> } : null;
   };
-  return { dir, state, coordinators, call, tells, saves, projects, far, file: join(dir, "inbox", INBOX_COORDINATORS_FILE) };
+  return { dir, state, coordinators, call, tells, saves, projects, far, farDetails, file: join(dir, "inbox", INBOX_COORDINATORS_FILE) };
 }
 
 const END = "/api/inbox/coordinators/coo_01KBZ0000000000000000000AB/end";
@@ -196,6 +198,42 @@ describe("a linked computer's window (mark `coordinators`)", () => {
     ]);
     expect((await call("/api/inbox/coordinators"))?.json.coordinators.map((c: InboxCoordinator) => c.id)).toEqual([own.id]);
     expect((await call("/api/inbox/coordinators?machines=1", { window: false, machine: { window: true } }))?.json.coordinators.map((c: InboxCoordinator) => c.id)).toEqual([own.id]);
+  });
+});
+
+describe("the asks' details a window reads", () => {
+  const asksOf = (id: string, keys: string) => `/api/inbox/coordinators/${id}/asks?keys=${keys}`;
+  test("the list marks them and never carries them, for hundreds of asks too; a read gives the asks it names", async () => {
+    const { call, coordinators } = setup();
+    const c = coordinators.make({ thread_id: "msg_chat", name: null });
+    const long = "Wants it whole. ".repeat(250);
+    for (let i = 0; i < 200; i++) coordinators.setAsk(c.id, { key: `a${i}`, state: "open", message_id: "msg_chat", name: `Ask ${i}` }, i === 2 ? undefined : `${i}: ${long}`);
+    const list = JSON.stringify((await call("/api/inbox/coordinators"))!.json);
+    expect(list).not.toContain("Wants it whole.");
+    expect(list.length).toBeLessThan(40_000);
+    const read = await call(asksOf(c.id, "a1,a2,a199,nope"));
+    expect(Object.keys(read!.json.details)).toEqual(["a1", "a199"]);
+    expect(read!.json.details.a1).toEqual({ text: `1: ${long}`.trim(), at: coordinators.get(c.id)!.asks![1]!.details_at });
+    // A window draws a tooltip: far past one, it is cut there (the coordinator's own read never is).
+    coordinators.setAsk(c.id, { key: "a1", state: "open", message_id: "msg_chat", name: "Ask 1" }, "x".repeat(100_000));
+    expect((await call(asksOf(c.id, "a1")))!.json.details.a1.text.length).toBe(20_001);
+    for (const keys of ["", "two%20words", Array.from({ length: 51 }, (_, i) => `a${i}`).join(",")]) expect((await call(asksOf(c.id, keys)))!.status).toBe(422);
+  });
+
+  test("the window's own read, or a linked computer's through the door; never an agent's call, a phone's, or while off", async () => {
+    const { call, coordinators, state, farDetails } = setup();
+    const c = coordinators.make({ thread_id: "msg_chat", name: null });
+    coordinators.setAsk(c.id, { key: "mac", state: "open", message_id: "msg_chat", name: "Clean Mac" }, "Wants: a clean Mac.");
+    expect((await call(asksOf(c.id, "mac"), { window: false }))!.json.code).toBe("window_only");
+    expect((await call(asksOf(c.id, "mac"), { window: false, door: true }))!.status).toBe(404);
+    expect((await call(asksOf(c.id, "mac"), { window: false, machine: { window: false } }))!.json.details.mac.text).toBe("Wants: a clean Mac.");
+    // One that lives on a linked computer: read there, for this window; that computer's door never asks a third.
+    const far = "coo_01KBZ000000000000000000FAR";
+    farDetails[far] = { docs: { text: "Wants: the docs.", at: "2026-12-14T09:00:00.000Z" } };
+    expect((await call(asksOf(far, "docs")))!.json.details).toEqual(farDetails[far]);
+    expect((await call(asksOf(far, "docs"), { window: false, machine: { window: true } }))!.status).toBe(404);
+    state.on = false;
+    expect((await call(asksOf(c.id, "mac")))!.status).toBe(404);
   });
 });
 

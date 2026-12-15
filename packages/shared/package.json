@@ -194,6 +194,7 @@
     "./inbox/grid-nudge-row": "./inbox/grid-nudge-row.ts",
     "./inbox/grid": "./inbox/grid.ts",
     "./inbox/coordinator": "./inbox/coordinator.ts",
+    "./inbox/coordinator-agent-scope": "./inbox/coordinator-agent-scope.ts",
     "./inbox/coordinator-types": "./inbox/coordinator-types.ts",
     "./inbox/coordinator-asks": "./inbox/coordinator-asks.ts",
     "./inbox/coordinator-fields": "./inbox/coordinator-fields.ts",
