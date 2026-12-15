@@ -1,0 +1,59 @@
+# Inbox benchmark
+
+From the repository root with the team's offload CLI, run
+
+```sh
+OFFLOAD_SESSION=my-session scripts/inbox-bench/compare.sh v0.29.32 origin/main
+```
+
+Use a public upstream base and a compatible candidate commit. Boat downloads
+the base and applies the binary Git diff for the candidate. One Linux machine
+uses the same local driver for both. It builds both production Inbox
+windows with their own lockfiles, then runs three pairs in sequence. Keep
+the machine's output.txt and host.json. Report the median of the three
+RESULT lines per revision and size with the hashes and browser version.
+Repeat small or inconsistent differences before attributing them to a patch.
+
+For one pass inside the Linux image with Bun, Node 24 and the pinned Playwright Chromium installed, run
+
+```sh
+bun install --frozen-lockfile
+bun run --cwd apps/inbox build
+bun scripts/inbox-bench/run.ts
+```
+
+Each desktop (1440 × 900) and phone-sized (390 × 844) run has a fresh scratch
+home, data store, Bun Inbox server and headless Chromium profile. Both use
+loopback at native CPU speed. This exercises the responsive window without
+simulating touch, a mobile CPU, a paired device or a mobile network.
+
+The coordinator holds 1,000 threads with 20 messages and two checklist steps
+each. There are also its chat and one ordinary thread from the last worker
+so there is always an Inbox row to open and return to. The coordinator and
+each worker poll the real bridge once. Only the session clock is fixed so
+they stay connected without 1,001 agents polling in the background. This
+measures a populated window. Concurrent agent throughput needs a separate test.
+
+- Timings in ms include driver dispatch through the frame after the requested
+  element is visible. This gives Chromium an opportunity to paint. It does
+  not measure physical display latency.
+  Inbox starts at navigation to the running server. Thread and coordinator
+  require a rendered message. Back uses browser history and requires the
+  original list row and the thread pane gone.
+- Typing uses Chromium text insertion, one character at a time in the reply
+  field, with a 60 ms pause between samples. P50 and P95 are nearest ranks
+  over 20 insertions. The draft is never sent.
+- `stepMs` starts at a worker's MCP steps POST and ends when the open
+  checklist shows the new active step. A second POST measures `panelStepMs`
+  until the first visible worker in the coordinator advances from 0/2 to 1/2.
+  A successful write without a visible update in 15 seconds records
+  `panelTimeout` and the counter text. Do not count that as a timing.
+  On phone the sidebar opens before timing coordinator navigation. The
+  message must be reachable through the closing drawer. Threads opens
+  before timing the panel update.
+- The minute idle leaves Threads visible. Busy ms is the renderer main
+  thread's TaskDuration delta. Memory is retained JS heap in MiB after two
+  forced collections before and after idle, plus DOM node count before idle.
+  Collections are outside the idle interval. This excludes native memory,
+  GPU and server processes. Raw CDP keeps Network disabled to avoid retaining
+  copies of every response.
