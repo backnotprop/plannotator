@@ -27,7 +27,7 @@ export interface FakeMachine {
   procs: Map<number, Proc>;
 }
 
-export async function fakeBoat(options: { answer?: (command: string) => string; startsAMinute?: number; clock?: () => number; path?: string } = {}) {
+export async function fakeBoat(options: { answer?: (command: string) => string; startsAMinute?: number; clock?: () => number; path?: string; /** What a command waits before it begins, after boat said it started. */ beginsAfterS?: number } = {}) {
   const root = mkdtempSync(join(tmpdir(), "fake-boat-"));
   const machines = new Map<string, FakeMachine>();
   const calls: { method: string; path: string; body: any }[] = [];
@@ -69,7 +69,7 @@ export async function fakeBoat(options: { answer?: (command: string) => string; 
       p.kill = () => end(p, { exitCode: null, signal: "SIGTERM", status: "exited" });
       return id;
     }
-    const child = Bun.spawn(["bash", "-c", command], { cwd: m.home, env: env(m, extra), stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true });
+    const child = Bun.spawn(["bash", "-c", `${options.beginsAfterS ? `sleep ${options.beginsAfterS}; ` : ""}${command}`], { cwd: m.home, env: env(m, extra), stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true });
     const read = async (type: "stdout" | "stderr") => {
       for await (const chunk of child[type]) add(type, Buffer.from(chunk));
     };

@@ -73,6 +73,14 @@ describe("a process on boat", () => {
     expect(b.h.out).toBe("got four\ngot five\n");
   });
 
+  test("what is written before it has begun waits for it", async () => {
+    const { fleet, calls } = await world({ beginsAfterS: 0.4 });
+    const { h, on } = heard();
+    const p = await startBoatProcess(calls, await fleet.up(null, "agent"), { argv: ECHO }, on);
+    await p.write("at once\n");
+    await until(() => h.out === "hello \ngot at once\n");
+  });
+
   test("a write whose answer was lost reaches it once", async () => {
     const { boat, fleet, calls } = await world();
     const { h, on } = heard();
