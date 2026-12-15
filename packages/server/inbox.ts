@@ -6910,11 +6910,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (heldStoppedTimer || heldStoppedListeners.size === 0 || !coordinatorOn()) return;
     heldStoppedTimer = setTimeout(() => {
       heldStoppedTimer = null;
-      const held = coordinators.list().flatMap((c) => (c.ended_at ? [] : c.managed.filter(isLiveEntry).map((m) => m.thread_id)));
+      const snapshot = coordinators.list();
+      const held = snapshot.flatMap((c) => (c.ended_at ? [] : c.managed.filter(isLiveEntry).map((m) => m.thread_id)));
       // And which coordinators say they are not running (the watch's `notRunning`, coordinator-wake.ts).
-      const notRunning = coordinators.list().flatMap((c) => (c.ended_at ? [] : [`${c.id}=${JSON.stringify(coordinatorWatch?.notRunning(c.id) ?? null)}`]));
+      const notRunning = snapshot.flatMap((c) => (c.ended_at ? [] : [`${c.id}=${JSON.stringify(coordinatorWatch?.notRunning(c.id) ?? null)}`]));
       // And the agent a coordinator is being given to, while it starts (inbox-coordinator-switch.ts `switching`).
-      const switching = coordinators.list().flatMap((c) => (c.ended_at ? [] : [JSON.stringify(coordinatorSwitch?.switching(c) ?? null)]));
+      const switching = snapshot.flatMap((c) => (c.ended_at ? [] : [JSON.stringify(coordinatorSwitch?.switching(c) ?? null)]));
       const key = `${held.filter((id) => agentStopped(launch.threadRun(id))).sort().join(",")}|${held.filter((id) => agentFailed(launch.threadRun(id))).sort().join(",")}|${notRunning.join(",")}|${switching.join(",")}`;
       if (key === heldStoppedKey) return;
       heldStoppedKey = key;
@@ -7816,10 +7817,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const accountsEnvironment =
     options.accounts?.environment ??
     (forSpec.claudeDir ? createAgentEnvironmentFor({ platform: process.platform, homeDir: agentEnvironment.homeDir, env: { HOME: agentEnvironment.homeDir, PATH: forSpec.claudeDir } }) : agentEnvironment);
-  const claudeUsage = createClaudeUsage({ dataDir, cacheMs: forSpec.cacheMs, ...options.accounts, environment: accountsEnvironment });
-  /** Add and Remove (inbox-claude-accounts.ts): only while `experimental.accounts` is on. */
+  /** Reading Claude's usage, and Add and Remove (inbox-claude-accounts.ts): only while `experimental.accounts` is on. */
   const accountsOn = () => resolveExperimental(loadConfig(), "accounts");
-  const claudeAccounts = createClaudeAccounts({ environment: accountsEnvironment, dataDir });
+  const claudeUsage = createClaudeUsage({ dataDir, cacheMs: forSpec.cacheMs, ...options.accounts, on: accountsOn, environment: accountsEnvironment });
+  const claudeAccounts = createClaudeAccounts({ environment: accountsEnvironment, dataDir, sweepAtStart: accountsOn() });
 
   /** "Open in" for attachments: launches an app on this computer, so local only (never the tailnet, never the device door). */
   const openInLauncher = options.openInLauncher ?? systemOpenInLauncher();
