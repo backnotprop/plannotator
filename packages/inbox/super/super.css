@@ -15,6 +15,8 @@
 .sp-side-mk { display: inline-flex; align-items: center; flex: none; box-sizing: border-box; width: calc(18px + (var(--sp-side-n, 1) - 1) * 12px); padding-left: 1.5px; }
 .ib-side-sec-tail .sp-new { color: var(--primary); font-weight: 600; white-space: nowrap; }
 .sp-list .ib-proj { gap: 8px; }
+/* A linked computer that does not answer: its super threads dimmed as the list dims its threads (inbox.css .ib-row[data-away]). */
+.sp-list .ib-proj[data-away] > * { opacity: 0.55; }
 /* In the Routines row's place (Sidebar.tsx): the header reads as the nav rows beside it (.ib-nav). */
 .pn-inbox .sp-sec > .ib-secrow { margin-top: 0; }
 .pn-inbox .sp-sec .ib-side-sec { height: 32px; font-size: var(--ib-fs-14, 14px); font-weight: 400; color: var(--foreground); }

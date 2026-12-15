@@ -16,6 +16,7 @@ import { isMac } from '../notifyStatus';
 import { usePhone } from '../phone';
 import { readGitHubStatus } from './superStore';
 import { useSuperTailnet } from './superOn';
+import { useSuperDialogMachine } from './dialogState';
 
 export const SIGN_IN_WATCH_MS = 2 * 60_000;
 export const SIGN_IN_EVERY_MS = 5_000;
@@ -24,7 +25,9 @@ export const SIGN_IN_EVERY_MS = 5_000;
 export function useSignInHere(): boolean {
   const phone = usePhone();
   const tailnet = useSuperTailnet();
-  return !phone && !tailnet && isMac();
+  // Another computer's GitHub signs in at that computer: its terminal would open there, not here.
+  const far = useSuperDialogMachine() !== null;
+  return !phone && !tailnet && !far && isMac();
 }
 
 /** Ask the Inbox to open Terminal running the sign-in. */
