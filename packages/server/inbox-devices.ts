@@ -1551,7 +1551,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
         } catch {
           parsed = result.answer ?? null;
         }
-        if (logs === "status" && seen.status < 400) {
+        if (logs === "status") {
           if (result.status < 400) parsed = {};
         } else if (logs === "rev") {
           const full = (parsed && typeof parsed === "object" ? parsed : {}) as { rev?: unknown; already?: unknown; kept_count?: unknown };
