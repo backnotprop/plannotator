@@ -1297,14 +1297,10 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
    * read again (it gives up, answering undefined, after three reads). Once a Send claimed (or sent) the words, or a Discard dropped
    * them, the box's words are not edits: never written back as a draft.
    *
-   * Unchanged since this window's base: nothing moves. Changed, and the box has
-   * no edits since its last save or read (or is closed): the window takes the
-   * server's draft, and `replaceBox` tells the thread to put its words in the
-   * box (or close it when the draft is gone). Changed while the box HAS edits:
-   * the base does not move, so this window's save (made now) is refused and the
-   * conflict shows; neither window's words are lost. Held words offered now: `offered`.
-   *
-   * Answers undefined when it was not read (the thread changed, the read failed).
+   * An unchanged base leaves the box alone. With no edits, take the new draft
+   * and tell the thread to replace or close the box. With edits, keep the old
+   * base so the save reports a conflict and both versions survive. Held words
+   * arrive as `offered`. A failed read or a change of thread returns undefined.
    */
   const reload = useCallback(async (boxWords: () => { text: string; files: ReplyDraftFiles } | null = () => null, revision?: string): Promise<{ draft: InboxReplyDraft | null; replaceBox: boolean; offered?: string } | undefined> => {
     const target = current.current;
