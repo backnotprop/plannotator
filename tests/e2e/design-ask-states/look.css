@@ -1,0 +1,4 @@
+.ib-co-unstarted { width: 13px; height: 13px; border-radius: 50%; border: 1.5px dashed color-mix(in oklch, var(--muted-foreground) 75%, transparent); }
+.ib-co-askrow > .ib-co-mark { flex: none; }
+.ib-co-stand { margin-inline-start: auto; flex: none; padding-inline-start: 8px; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); white-space: nowrap; }
+.ib-co-stand + .ib-co-agent { margin-left: 0; }
