@@ -3624,6 +3624,62 @@
           "type": "boolean",
           "const": true
         },
+        "coordinator_welcome": {
+          "type": "object",
+          "properties": {
+            "folded": {
+              "type": "boolean",
+              "const": true
+            },
+            "workers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "machine": {
+                    "type": "string"
+                  },
+                  "agent": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "machine",
+                  "agent"
+                ],
+                "additionalProperties": true
+              }
+            },
+            "cloud": {
+              "type": "object",
+              "properties": {
+                "providers": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "boat",
+                      "conductor"
+                    ],
+                    "x-open": true
+                  }
+                },
+                "rule": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "providers",
+                "rule"
+              ],
+              "additionalProperties": true
+            },
+            "instructions": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": true
+        },
         "start": {
           "$ref": "#/$defs/InboxDraftStart"
         },
@@ -4699,6 +4755,9 @@
     "InboxListRow": {
       "type": "object",
       "properties": {
+        "plan_limit": {
+          "$ref": "#/$defs/InboxPlanLimit"
+        },
         "project": {
           "type": "object",
           "properties": {
@@ -6620,6 +6679,110 @@
       ],
       "additionalProperties": true,
       "x-source": "packages/core/picture-it-page.ts"
+    },
+    "InboxPlanLimit": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "near",
+            "waiting",
+            "went_on"
+          ],
+          "x-open": true
+        },
+        "plan": {
+          "type": "string",
+          "enum": [
+            "claude",
+            "codex"
+          ],
+          "x-open": true
+        },
+        "login": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "window": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "five_hour",
+                "other",
+                "week"
+              ],
+              "x-open": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "used_percent": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mark": {
+          "type": "number",
+          "enum": [
+            80,
+            95
+          ]
+        },
+        "back_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "at": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string",
+          "enum": [
+            "reset",
+            "time",
+            "unknown"
+          ],
+          "x-open": true
+        },
+        "wave": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "plan",
+        "login",
+        "window",
+        "used_percent",
+        "back_at",
+        "at"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
     },
     "InboxProject": {
       "type": "object",

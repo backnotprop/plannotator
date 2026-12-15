@@ -7,8 +7,11 @@
  * curateApi.ts, else "Coming later."); "Start from one of your sources"; "Or try a ready-made one" (template cards: mark, name, one
  * line, the recipe). Only what the back end watches today is offered (GitHub and its ready-made ones); the next
  * sources join `SOURCES` and `SUPER_STARTERS` as theirs land. Last, "On this computer": a watch with no app, straight
- * to its schedule. With no Composio key (or one not working), "More apps" takes one (ComposioKeyRow.tsx) and the apps
- * appear; "Any app" ends with Remove Composio key. The foot: Cancel.
+ * to its schedule; then, where Routines are offered (not on Windows, unless a linked computer has them on), "Prompt on a
+ * schedule" (the routine editor's new one; with Routines off everywhere its press turns them on here first, as Settings'
+ * switch does). With no Composio
+ * key (or one not working), "More apps" takes one (ComposioKeyRow.tsx) and the apps appear; "Any app" ends with Remove
+ * Composio key. The foot: Cancel.
  *
  * Step 2, the setup (NewSuperRows.tsx): back, the mark (its icon menu), the name, the GitHub connection line
  * (SuperGitHubLine.tsx: Signed in, or Sign in), then the rows and Try it. The foot: Cancel, Start watching (held back
@@ -31,6 +34,9 @@ import { readComposioApps, readComposioStart, saveComposioKey } from './composio
 import { ComposioKeyRow } from './ComposioKeyRow';
 import { forgetMissingLogos } from './AppLogo';
 import { AppLine, connectionOf } from './AppParts';
+import { farRoutinesOn, useScheduled } from '../scheduled/store';
+import { openRoutine } from './RoutineSettingsItem';
+import { saveRoutinesOn } from '../routinesIntro';
 
 /** What the app list says of an app's logo: false when it has none (no request), unknown when the list does not name it. */
 const logoKnown = (apps: readonly InboxComposioToolkit[], slug: string): boolean | undefined => {
@@ -82,6 +88,21 @@ export function NewSuperThread() {
   // "Any app": the sources give way to a search over every app Composio has.
   const [anyApp, setAnyApp] = useState(false);
   const composio = apps.length > 0;
+  // A routine, offered where Routines are (here, or on a linked computer): the routine editor's new one. Off everywhere,
+  // the press turns them on here (the one switch: Settings' own save, its login item with it), then opens the editor.
+  const scheduled = useScheduled();
+  const routinesOn = scheduled.on === true || farRoutinesOn(scheduled);
+  const newRoutine = async () => {
+    if (!routinesOn) {
+      setBusy(true);
+      setError(null);
+      const saved = await saveRoutinesOn().catch(() => null);
+      setBusy(false);
+      if (!saved?.on) return setError(W.routinesNotOn);
+    }
+    closeSuperDialog();
+    openRoutine('new');
+  };
   // No apps from Composio (no key, or the saved one not working): "More apps" takes a key (ComposioKeyRow.tsx).
   const [needsKey, setNeedsKey] = useState(false);
   const [keyProblem, setKeyProblem] = useState<string | null>(null);
@@ -227,8 +248,24 @@ export function NewSuperThread() {
                     <span>{W.onComputerWhat}</span>
                   </span>
                 </button>
+                {(routinesOn || scheduled.offered) && (
+                  <button type="button" className="sp-src" disabled={busy} onClick={() => void newRoutine()} data-super-source="routine">
+                    <span className="sp-src-mk" aria-hidden="true">
+                      <Icon name="scheduled" size={20} />
+                    </span>
+                    <span className="sp-src-t">
+                      <b>{W.routine}</b>
+                      <span>{W.routineWhat}</span>
+                    </span>
+                  </button>
+                )}
                 {needsKey && <ComposioKeyRow problem={keyProblem} removed={keyRemoved} saved={() => void readApps().then(() => portal?.querySelector<HTMLElement>('[data-super-source="any"]')?.focus())} />}
               </div>
+              {error && (
+                <p className="sp-err" role="alert">
+                  {error}
+                </p>
+              )}
               <p className="sp-hd sp-hd2">{W.startersTitle}</p>
               <div className="sp-tpls">
                 {SUPER_STARTERS.map((s) => (

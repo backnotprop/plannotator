@@ -5,7 +5,7 @@ import {
 } from "@plannotator/core/html-anchor";
 import { SERVED_FRAME_GONE } from "@plannotator/core/html-embed";
 import type { ArtifactAction, ArtifactActionResult } from "@plannotator/core/artifact-action";
-import type { ArtifactActionHandler } from "./artifactPort";
+import type { ArtifactActionHandler, PageFiles } from "./artifactPort";
 import {
   forwardRef,
   useCallback,
@@ -288,6 +288,8 @@ export interface HtmlViewerProps {
    * Absent: the guard has no actions and the page is as before.
    */
   onArtifactAction?: ArtifactActionHandler;
+  /** With `onArtifactAction`: the pictures of the page's message, which it draws by name (artifactPort.ts). */
+  pageFiles?: PageFiles;
   /**
    * Opt-in: the page's own navigation works as in a tab, for a person's
    * click (never in Annotate, where a press pins and a link follows as
@@ -802,6 +804,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       onPageChange,
       onOpenLink,
       onArtifactAction,
+      pageFiles,
       initialFragment,
       annotations,
       onAddAnnotation,
@@ -989,6 +992,9 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
     // guard offers with this key, once.
     // A host that takes the page's actions: the guard sends them on the same port (absent: as before).
     const actionsOn = onArtifactAction !== undefined;
+    const filesOn = actionsOn && pageFiles !== undefined;
+    // The names go in the document, so the guard knows them before the page's first picture is parsed.
+    const fileNames = filesOn ? JSON.stringify(pageFiles.list) : "";
     const onArtifactActionRef = useRef(onArtifactAction);
     onArtifactActionRef.current = onArtifactAction;
     const takeArtifactAction = useCallback((action: ArtifactAction): Promise<ArtifactActionResult> | ArtifactActionResult | void => {
@@ -1017,12 +1023,12 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       // Inline path: history and storage are safe before the page's own head
       // scripts run, and the link guard runs before every script (the shim
       // too). The URL path gets both from the bridge asset.
-      const framed = bridgeUrl ? page : injectLinkGuard(injectSandboxShim(page), linkKey, { actions: actionsOn });
+      const framed = bridgeUrl ? page : injectLinkGuard(injectSandboxShim(page), linkKey, { actions: actionsOn, files: fileNames ? (JSON.parse(fileNames) as PageFiles["list"]) : false });
       // The opt-in policy already covers the server marker's connection restrictions.
       const html = resourcePolicy ? applySelfContainedPolicy(framed)
         : hasNoNetworkMarker(rawHtml) ? injectNoNetworkCsp(framed) : framed;
       return { html, linkKey };
-    }, [liveMode, rawHtml, hostTheme, diffActive, bridgeUrl, inlineMode, resourcePolicy, actionsOn]);
+    }, [liveMode, rawHtml, hostTheme, diffActive, bridgeUrl, inlineMode, resourcePolicy, actionsOn, fileNames]);
     const srcdoc = framedDocument?.html;
 
     useLayoutEffect(() => {
@@ -1298,6 +1304,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       onPageChange,
       onLinkClick: onOpenLink ? openLinkWithFrame : undefined,
       onArtifactAction: actionsOn ? takeArtifactAction : undefined,
+      pageFiles: filesOn ? pageFiles : undefined,
       onBridgePointer: handleBridgePointer,
       onUnanchoredChange: handleBridgeUnanchored,
       maxAdditionalTargets,

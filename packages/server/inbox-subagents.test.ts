@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_SUBAGENT_META_KEY, INBOX_SUBAGENTS_WANTED_FIELD } from "@plannotator/shared/inbox/connection";
+import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_SUBAGENT_META_KEY, INBOX_SUBAGENTS_WANTED_FIELD, inboxWakeReplyingLine } from "@plannotator/shared/inbox/connection";
 import { startInboxServer } from "./inbox";
 import { createInboxSubagents, INBOX_SUBAGENTS_ENDED_KEPT, type InboxSubagentsOptions } from "./inbox-subagents";
 
@@ -50,6 +50,28 @@ test("unfinished ones are paused while their session is away, and when it comes 
   // Told to go on after the restart: the same one works again.
   subagents.take("s1", { agents: [agent("a1")] });
   expect(states()[0]).toBe("a1 working");
+});
+
+test("each end is told once with its report, again after a resume, and old news never", () => {
+  const { subagents } = world();
+  const ends: unknown[] = [];
+  subagents.onEnd(({ address, state, report, end }) => ends.push([address, state, report, end]));
+  // Already finished when first heard of (this Inbox restarted); one too quick for the list comes with its report.
+  subagents.take("s1", { agents: [agent("old", "done"), agent("a1"), agent("quick", "done")], reports: [{ id: "quick", text: "Two files." }] });
+  subagents.take("s1", { agents: [agent("a1")], reports: [{ id: "a1", text: "It leaks." }] });
+  expect(ends).toEqual([["s1.quick", "done", "Two files.", 1]]);
+  subagents.take("s1", { agents: [agent("a1", "done")] });
+  subagents.take("s1", { agents: [agent("a1", "done")] });
+  // Told to go on, then stopped with nothing to hand back: not the first run's report again.
+  subagents.take("s1", { agents: [agent("a1")] });
+  subagents.take("s1", { agents: [agent("a1", "stopped")] });
+  expect(ends.slice(1)).toEqual([["s1.a1", "done", "It leaks.", 1], ["s1.a1", "stopped", null, 2]]);
+  // One that waits for its own ends its turn with words; gone on and then failed, those are not its report.
+  subagents.take("s1", { agents: [agent("w")] });
+  subagents.take("s1", { agents: [agent("w", "waiting")], reports: [{ id: "w", text: "Waiting for two." }] });
+  subagents.take("s1", { agents: [agent("w")], steps: [{ id: "w", events: [{ kind: "turn_start" }] }] });
+  subagents.take("s1", { agents: [agent("w", "failed")] });
+  expect(ends.at(-1)).toEqual(["s1.w", "failed", null, 1]);
 });
 
 test("one cut off while it waited for its own subagent is paused, though its turn had ended to wait", () => {
@@ -97,7 +119,8 @@ test("three hundred over three sessions: one signal a thread per frame, and only
   for (const session of sessions) subagents.take(session, { agents: many("done") });
   const finished = () => [subagents.read("msg_s1").subagents.length, subagents.read("msg_s1").more_finished];
   expect(finished()).toEqual([INBOX_SUBAGENTS_ENDED_KEPT, 100 - INBOX_SUBAGENTS_ENDED_KEPT]);
-  // Claude Code's list still names them all: none is counted twice.
+  // Every one can be read, and Claude Code's list, which still names them all, counts none twice.
+  expect(subagents.read("msg_s1", null, true).subagents.length).toBe(100);
   subagents.take("s1", { agents: many("done") });
   expect(finished()).toEqual([INBOX_SUBAGENTS_ENDED_KEPT, 100 - INBOX_SUBAGENTS_ENDED_KEPT]);
 });
@@ -134,7 +157,20 @@ async function inbox(on: boolean) {
   const threads = (await (await fetch(`${base}/api/inbox/threads`)).json()) as { sections: { threads: { thread_id: string }[] }[] };
   const id = threads.sections.flatMap((section) => section.threads)[0]!.thread_id;
   await bridge(INBOX_BRIDGE_EVENT_PATH, { type: "subagents", agents: [agent("a1")] });
-  return { server, base, id, asked, poll };
+  /** An Inbox tool called by `sess-1`, or by its subagent `who`. */
+  const call = async (name: string, args: Record<string, unknown>, who?: string) => {
+    const result = (await client.callTool({
+      name,
+      arguments: { agent_session: "sess-1", ...args, ...(name === "steps" ? { agent_host: "claude-code" } : {}), ...(name === "send_message" ? { agent_host: "claude-code", project_path: folder } : {}) },
+      ...(who ? { _meta: { [INBOX_SUBAGENT_META_KEY]: { id: who, name: `Job ${who}` } } } : {}),
+    })) as { isError?: boolean; content: { text: string }[]; structuredContent: Record<string, any> };
+    expect(result.isError, result.content[0]?.text).toBeFalsy();
+    return { text: result.content[0]!.text, ...result.structuredContent } as Record<string, any> & { text: string };
+  };
+  const get = async (path: string) => (await (await fetch(`${base}/api/inbox/threads/${id}/${path}`)).json()) as any;
+  const rows = async () => ((await (await fetch(`${base}/api/inbox/threads`)).json()) as { sections: { threads: { thread_id: string }[] }[] }).sections.flatMap((section) => section.threads);
+  const report = (who: string, text: string) => bridge(INBOX_BRIDGE_EVENT_PATH, { type: "subagents", reports: [{ id: who, text }] });
+  return { server, base, id, asked, poll, call, get, rows, bridge, report };
 }
 
 test("off: no session is asked, no name is kept, and the route is unknown", async () => {
@@ -157,4 +193,76 @@ test("on: the message says which subagent wrote it, the reply goes to its sessio
   expect(((await poll()).commands as { body: string }[]).map((command) => command.body)).toEqual(["Release it."]);
   const rows = ((await (await fetch(`${base}/api/inbox/threads`)).json()) as { sections: { threads: unknown[] }[] }).sections.flatMap((section) => section.threads);
   expect(rows.length).toBe(1);
+});
+
+test("a subagent keeps its own checklist, named by no thread; its session's is untouched, and is all the thread's list shows", async () => {
+  const { id, call, get, rows } = await inbox(true);
+  await call("steps", { thread_id: id, steps: [{ step: "Ship the fix", status: "doing" }] });
+  expect((await call("steps", { steps: [{ step: "Read the lock", status: "done" }, { step: "Release it", status: "doing" }] }, "a1")).thread_id).toBe(id);
+  expect((await get("steps")).steps.map((list: any) => list.steps.map((step: any) => step.step))).toEqual([["Ship the fix"]]);
+  const view = await get("subagents?open=sess-1.a1");
+  expect(view.subagents[0].checklist).toMatchObject({ done: 1, total: 2, doing: "Release it" });
+  expect(view.work.checklist.map((step: any) => step.step)).toEqual(["Read the lock", "Release it"]);
+  // A session with no thread yet: its subagent is told to go on, not refused, and nothing is written.
+  expect((await call("steps", { agent_session: "sess-none", steps: [{ step: "Read", status: "doing" }] }, "b1")).text).toContain("Go on without one");
+  expect((await rows()).length).toBe(1);
+  // Each reads its own as its own.
+  expect((await call("read_thread", { thread_id: id }, "a1")).text).toContain("Your steps (1 of 2 done; doing: Release it");
+  expect((await call("read_thread", { thread_id: id })).text).toContain("Your steps (0 of 1 done; doing: Ship the fix");
+});
+
+test("a subagent's question waits on its row until answered; its words never start a thread of their own", async () => {
+  const { server, base, id, call, get, rows } = await inbox(true);
+  const asked = await call("send_message", { body: ":::question\nRelease it on exit?\n\n- [ ] Yes\n- [ ] No\n:::", thread: "The lock", subject: "The lock" }, "a1");
+  expect([asked.thread_id, (await rows()).length]).toEqual([id, 1]);
+  expect(asked.text).toContain("goes to the agent that started you");
+  expect((await get("subagents")).subagents[0].asked).toBe(asked.message_id);
+  expect((await get("subagents?open=sess-1.a1")).work.sent.map((one: any) => one.open ?? 0)).toEqual([0, 1]);
+  const { thread } = (await (await fetch(`${base}/api/inbox/threads/${id}`)).json()) as any;
+  const question = thread.messages.find((m: any) => m.id === asked.message_id).questions[0];
+  const reply = await fetch(`${base}/api/inbox/messages/${asked.message_id}/reply`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: base },
+    body: JSON.stringify({ serverSession: server.serverSession, words: "", questions: [{ key: question.key, revision: question.revision, answer: { v: 1, key: question.key, kind: "single", prompt: question.prompt, selected: ["Yes"] } }], idempotency_key: "q1" }),
+  });
+  expect(reply.status, await reply.clone().text()).toBeLessThan(300);
+  expect((await get("subagents")).subagents[0].asked).toBeUndefined();
+});
+
+test("what a subagent handed back is on it once it ended, and only for the one asked for", async () => {
+  const { get, report, bridge } = await inbox(true);
+  await report("a1", "Released in two places.");
+  // Still at work (it ended a turn to wait): not its report yet.
+  expect((await get("subagents?open=sess-1.a1")).work?.report).toBeUndefined();
+  await bridge(INBOX_BRIDGE_EVENT_PATH, { type: "subagents", agents: [agent("a1", "done")] });
+  expect((await get("subagents?open=sess-1.a1")).work.report).toBe("Released in two places.");
+  expect((await get("subagents")).work).toBeNull();
+  // Another thread's reader gets none of it.
+  expect((await get("subagents?open=sess-2.a1")).work).toBeNull();
+});
+
+test("an answer to a subagent's question wakes its session with who asked, even as the thread's latest message", async () => {
+  const { server, base, call, poll } = await inbox(true);
+  const asked = await call("send_message", { body: "Which name does the release get?" }, "a1");
+  await fetch(`${base}/api/inbox/messages/${asked.message_id}/reply`, { method: "POST", headers: { "Content-Type": "application/json", Origin: base }, body: JSON.stringify({ serverSession: server.serverSession, words: "Fastnet.", idempotency_key: "r3" }) });
+  const [command] = (await poll()).commands as { context: { replying_to?: unknown } }[];
+  expect(command!.context.replying_to).toMatchObject({ id: asked.message_id, subagent: { id: "a1", name: "Job a1" } });
+  expect(inboxWakeReplyingLine(command!.context.replying_to, Date.now())).toContain('your subagent "Job a1" (agent a1)');
+});
+
+test("a session's first poll is answered at once, so the subagents it starts right away are seen; the next one waits", async () => {
+  const { bridge } = await inbox(true);
+  const first = async (started_at: number) => {
+    const answered = bridge(INBOX_BRIDGE_POLL_PATH, { waitMs: 400, project_path: "/tmp", started_at, session: "sess-new" }).then(() => "answered");
+    return Promise.race([answered, new Promise((resolve) => setTimeout(() => resolve("waits"), 200))]);
+  };
+  expect([await first(5), await first(5), await first(6)]).toEqual(["answered", "waits", "answered"]);
+});
+
+test("a subagent reading the thread takes nothing from its session: the person's reply still reaches it", async () => {
+  const { server, base, id, call, poll } = await inbox(true);
+  const { thread } = (await (await fetch(`${base}/api/inbox/threads/${id}`)).json()) as any;
+  await fetch(`${base}/api/inbox/messages/${thread.messages[0].id}/reply`, { method: "POST", headers: { "Content-Type": "application/json", Origin: base }, body: JSON.stringify({ serverSession: server.serverSession, words: "Release it.", idempotency_key: "r2" }) });
+  expect((await call("read_thread", { thread_id: id }, "a1")).text).toContain("Release it.");
+  expect(((await poll()).commands as { body: string }[]).map((command) => command.body)).toEqual(["Release it."]);
 });

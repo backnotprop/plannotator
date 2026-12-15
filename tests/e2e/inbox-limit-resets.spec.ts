@@ -130,7 +130,7 @@ test('a thread whose Codex stopped on its limit: one press uses a reset and send
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${studio.url}#thread=${thread}`);
   const run = page.locator('[data-run="failed"]');
-  await expect(run.locator('[data-limit-resets]')).toHaveText('You have 2 resets, use the first by Jan 4', { timeout: 40_000 });
+  await expect(run.locator('[data-limit-resets]')).toHaveText('First reset expires Jan 4', { timeout: 40_000 });
   await expect(run.locator('[data-limit-reset-use]')).toHaveText('Reset and try again, 1 of 2');
   await expect(run.locator('[data-run-retry]')).toHaveText('Try again');
   await shot(page, 'thread');
@@ -171,9 +171,9 @@ test("the Usage page: each computer's own resets; a press on the linked one's us
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${studio.url}#accounts`);
   const own = page.locator('[data-ov-row="codex:self:main"]');
-  const far = page.locator('[data-ov-tool="codex"] [data-ov-row]', { hasText: 'on Mini' });
+  const far = page.locator('[data-ov-tool="codex"] [data-ov-row]', { hasText: 'Mini' });
   // Just reset: nothing to win back, so no button to waste the other one.
-  await expect(own.locator('[data-limit-resets]')).toContainText('1 reset left, use by Jan 5. Almost nothing is used', { timeout: 20_000 });
+  await expect(own.locator('[data-limit-resets]')).toContainText('1 reset · Use by Jan 5 · Available at 10% used', { timeout: 20_000 });
   await expect(own.locator('[data-limit-reset-use]')).toHaveCount(0);
   await expect(far.locator('[data-limit-reset-use]')).toHaveText('Reset now, 1 of 2', { timeout: 30_000 });
   await expect(far).toContainText('100% used');
