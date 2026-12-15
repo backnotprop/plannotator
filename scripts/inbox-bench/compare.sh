@@ -12,14 +12,17 @@ printf '%s\n' "$before" "$after" > "$work/revisions"
 git diff --binary --no-ext-diff "$before" "$after" > "$work/changes.patch"
 workers=1000
 mode=full
+fixture=coordinator
 for option in "${@:3}"; do
   case "$option" in
     --navigation-only) mode=navigation ;;
+    --ordinary) fixture=ordinary ;;
     --workers=20) workers=20 ;;
-    *) echo "Usage: $0 [base] [candidate] [--navigation-only] [--workers=20]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [base] [candidate] [--navigation-only] [--workers=20 | --ordinary]" >&2; exit 2 ;;
   esac
 done
-printf '%s %s\n' "$workers" "$mode" > "$work/mode"
+if [ "$fixture" = ordinary ] && [ "$workers" != 1000 ]; then echo "Use --ordinary without --workers=20" >&2; exit 2; fi
+printf '%s %s %s\n' "$workers" "$mode" "$fixture" > "$work/mode"
 git -C "$work" add revisions changes.patch run.ts window.ts mode
 
 cat > "$work/boat.sh" <<'BOAT'
@@ -42,9 +45,10 @@ for rev in "$before" "$after"; do
     bun run --cwd apps/inbox build >/tmp/build.log
   )
 done
-read -r workers kind < mode
+read -r workers kind scenario < mode
 args=()
 if [ "$kind" = navigation ]; then args+=(--navigation-only); fi
+if [ "$scenario" = ordinary ]; then args+=(--ordinary); fi
 if [ "$workers" = 20 ]; then args+=(--workers=20); fi
 for round in 1 2 3; do
   set -- "$before" "$after"
@@ -57,4 +61,4 @@ done
 BOAT
 
 offload run --session "${OFFLOAD_SESSION:?set OFFLOAD_SESSION}" --team plannotator \
-  --dir "$work" --why "Measure both production Inbox revisions with $workers workers, desktop and phone" --script "$work/boat.sh"
+  --dir "$work" --why "Measure both production Inbox revisions with $workers threads ($fixture), desktop and phone" --script "$work/boat.sh"

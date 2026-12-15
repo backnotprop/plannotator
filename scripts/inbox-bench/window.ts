@@ -114,6 +114,26 @@ async function benchmark() {
     await shown(row, '!location.hash.includes("thread=") && !document.querySelector(' + JSON.stringify(pane) + ')');
   });
   await sleep(500);
+  if (chat) await coordinator();
+  else {
+    if (await page.evaluate("!!document.querySelector('[data-coordinator-nav]')")) throw Error("Unexpected coordinator");
+    metrics.ordinaryRows = await page.evaluate("document.querySelectorAll('.ib-lbody [data-thread-id]').length");
+  }
+  if (navigationOnly) return;
+  await sleep(1000);
+  const before = await page.heapAfterGc();
+  metrics.heapMiB = Math.round(before.jsHeapUsed / 1048576);
+  metrics.nodes = before.nodes;
+  console.log("INTERACTIONS", size, JSON.stringify(metrics));
+  const busy = await tasks();
+  const start = performance.now();
+  await sleep(60_000);
+  metrics.idleElapsedMs = Math.round(performance.now() - start);
+  metrics.idleBusyMs = Math.round(await tasks() - busy);
+  metrics.idleHeapMiB = Math.round((await page.heapAfterGc()).jsHeapUsed / 1048576);
+}
+
+async function coordinator() {
   if (phone) {
     await click('[data-sidebar="trigger"]');
     await shown(nav);
@@ -146,17 +166,6 @@ async function benchmark() {
     console.log("PANEL TIMEOUT", await page.evaluate(`document.querySelector(${JSON.stringify(target)})?.textContent`));
     metrics.panelTimeout = 1;
   }
-  await sleep(1000);
-  const before = await page.heapAfterGc();
-  metrics.heapMiB = Math.round(before.jsHeapUsed / 1048576);
-  metrics.nodes = before.nodes;
-  console.log("INTERACTIONS", size, JSON.stringify(metrics));
-  const busy = await tasks();
-  const start = performance.now();
-  await sleep(60_000);
-  metrics.idleElapsedMs = Math.round(performance.now() - start);
-  metrics.idleBusyMs = Math.round(await tasks() - busy);
-  metrics.idleHeapMiB = Math.round((await page.heapAfterGc()).jsHeapUsed / 1048576);
 }
 try {
   await benchmark();

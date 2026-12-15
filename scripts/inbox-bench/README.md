@@ -22,9 +22,13 @@ Keep the same release as the first revision on each machine. Compare the
 paired differences, including the range and direction across passes.
 When a change appears, repeat on its immediate parent and the merge.
 
-For a smaller coordinator, append `--workers=20`. This runs three pairs
-with alternating order. Both options also work with the single-pass
-driver below. The default remains 1,000 workers.
+The default is a coordinator with 1,000 workers. Append `--workers=20`
+for a smaller coordinator. Use `--ordinary` for the default Inbox with
+Projects off, 1,000 ordinary threads and one connected agent per thread.
+That case measures the same interaction through Back, then spends its
+idle minute on the Inbox list. The server checks the row count before
+the run and `ordinaryRows` counts mounted rows after Back. All flags
+also work with the single-pass driver below.
 
 For one pass inside the Linux image with Bun, Node 24 and the pinned Playwright Chromium installed, run
 
@@ -39,7 +43,7 @@ home, data store, Bun Inbox server and headless Chromium profile. Both use
 loopback at native CPU speed. This exercises the responsive window without
 simulating touch, a mobile CPU, a paired device or a mobile network.
 
-The coordinator holds 1,000 threads with 20 messages and two checklist steps
+By default the coordinator holds 1,000 threads with 20 messages and two checklist steps
 each. There are also its chat and one ordinary thread from the last worker
 so there is always an Inbox row to open and return to. The coordinator and
 each worker poll the real bridge once. Only the session clock is fixed so
@@ -69,7 +73,7 @@ measures a populated window. Concurrent agent throughput needs a separate test.
   On phone the sidebar opens before timing coordinator navigation. The
   message must be reachable through the closing drawer. Threads opens
   before timing the panel update.
-- The minute idle leaves Threads visible. Busy ms is the renderer main
+- The coordinator runs leave Threads visible during idle. Busy ms is the renderer main
   thread's TaskDuration delta. Memory is retained JS heap in MiB after two
   forced collections before and after idle, plus DOM node count before idle.
   Collections are outside the idle interval. This excludes native memory,
