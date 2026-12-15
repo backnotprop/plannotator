@@ -1,17 +1,20 @@
-/**
- * Decision mode's way in and its pill (approval "inbox-decision-mode"; on unless Settings → Capabilities turns it off).
- * Thread only (owner, 2026-10-27: "I thought decides were gonna be integrated
- * to the thread, not a whole global thing"): the one way in is "Decide these N"
- * in a thread's open-questions list, shown while any of that thread's decisions
- * wait (owner, 2026-12-14: "even if it was just one question").
- * No global entry: no sidebar row, no list-header button, and a Stopped
- * notification opens its thread.
- */
+/** Decision mode from the Inbox or a single thread, and its Resume pill. */
+import { Icon } from '../icons';
 import { useLayoutEffect, useState } from 'react';
 import { formatCount } from '../format';
 import { Tip } from '../components/Tip';
 import { markDecisionPill } from '../pageMarks';
 import { pollWhileShown } from '../data/shownPoll';
+
+export function QueueStart({ count, open }: { count: number; open: (opener: HTMLElement) => void }) {
+  return (
+    <button type="button" className="ib-queue-start" data-decide-head="" aria-haspopup="dialog"
+      onClick={event => open(event.currentTarget)}>
+      <span>{formatCount(count)} {count === 1 ? 'decision' : 'decisions'} waiting</span>
+      <span>Start <Icon name="chevR" size={15} /></span>
+    </button>
+  );
+}
 
 /** The way in shows from one decision (in the thread) up. */
 export function decideEntryShown(count: number): boolean {

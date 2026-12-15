@@ -10,6 +10,7 @@
  * it here (inbox-coordinator-linked.ts).
  */
 import type { InboxCoordinator, InboxCoordinatorAskDetails } from "@plannotator/shared/inbox/coordinator-types";
+import { isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { askDetailsText, isAskKey } from "@plannotator/shared/inbox/coordinator-asks";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { FAR_READ_MAX_BYTES, readCapped } from "./inbox-far-read-cap";
@@ -121,7 +122,7 @@ export function createFarCoordinators(peers: () => Iterable<CoordinatorsPeer>, c
   };
   return {
     /** Each computer that takes the mark, in link order: what it last gave, read again behind; only a first read waits, at most `waitMs`. */
-    async read(): Promise<InboxCoordinator[][]> {
+    async read(fresh = false): Promise<InboxCoordinator[][]> {
       const list = [...peers()].filter(asked);
       const known = new Set(list.map((peer) => peer.id));
       for (const id of kept.keys()) if (!known.has(id)) kept.delete(id);
@@ -129,7 +130,7 @@ export function createFarCoordinators(peers: () => Iterable<CoordinatorsPeer>, c
         list.map(async (peer) => {
           if (peer.state !== "online") return;
           const read = refresh(peer);
-          if (!kept.has(peer.id)) await Promise.race([read, new Promise((done) => setTimeout(done, waitMs))]);
+          if (fresh || !kept.has(peer.id)) await Promise.race([read, new Promise((done) => setTimeout(done, waitMs))]);
         }),
       );
       return list.map((peer) => kept.get(peer.id) ?? []);
@@ -142,6 +143,18 @@ export function createFarCoordinators(peers: () => Iterable<CoordinatorsPeer>, c
       const out = new Map<string, string>();
       for (const [machine, list] of kept) for (const c of list) for (const m of c.managed) if (!m.released_at) out.set(m.thread_id, m.machine ?? machine);
       return out;
+    },
+    /**
+     * That computer's live coordinator `id`, when it holds `threadId` live: asked now, or as it last said while it is away.
+     * Undefined: away, and it never said.
+     */
+    async holding(machine: string, id: string, threadId: string): Promise<InboxCoordinator | null | undefined> {
+      const peer = [...peers()].find((one) => one.id === machine);
+      if (!peer) return null;
+      await this.reread(peer);
+      const said = kept.get(machine);
+      if (!said) return undefined;
+      return said.find((c) => c.id === id && c.managed.some((m) => m.thread_id === threadId && isLiveEntry(m))) ?? null;
     },
     /**
      * Details of a linked computer's coordinator's asks, read there now: its list says only which asks have them

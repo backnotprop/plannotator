@@ -12,6 +12,7 @@ import { Icon } from '../icons';
 import { usePhone } from '../phone';
 import { errorToast } from '../toastError';
 import { coordinatorWrites } from './coordinatorStore';
+import { farTicks, toggleLinked, useCoordinatorComputers } from './coordinatorComputers';
 import { ticksLabel } from './coordinatorTicks';
 
 /** What is ticked: its own project's files are always open to it, so with every project that one reads ticked. */
@@ -19,20 +20,21 @@ function ticksOf(coordinator: InboxCoordinator) {
   const settings: InboxCoordinatorSettings = { ...COORDINATOR_DEFAULT_SETTINGS, ...coordinator.settings };
   const sits = coordinator.sits_in ?? null;
   const ids = settings.looks_after === 'all' ? [...new Set([...(sits ? [sits] : []), ...settings.opens])] : settings.looks_after;
-  return { all: settings.looks_after === 'all', sits, ids };
+  return { all: settings.looks_after === 'all', sits, ids, linked: settings.linked ?? [] };
 }
 
 export function CoordinatorProjects({ coordinator, names }: { coordinator: InboxCoordinator; names: ReadonlyMap<string, string> }) {
   const phone = usePhone();
-  const { all, sits, ids } = ticksOf(coordinator);
+  const { all, sits, ids, linked } = ticksOf(coordinator);
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   // A linked computer's coordinator: its projects and folders are that computer's.
   const machine = coordinator.machine ?? null;
   const { model } = useComposeSessions(open, undefined, null, machine);
   const projects = model?.launch?.projects ?? [];
+  const computers = useCoordinatorComputers(open, machine);
   const nameOf = (id: string) => projects.find((p) => p.id === id)?.name ?? names.get(id) ?? 'a project';
-  const said = all ? 'All projects' : ids.length > 0 ? ticksLabel(ids.map(nameOf)) : 'No projects';
+  const said = all ? 'All projects' : ids.length > 0 ? ticksLabel([...ids.map(nameOf), ...linked.map((p) => p.name)]) : 'No projects';
   const failed = (cause: unknown) => composerToast(errorToast(cause, 'That did not work; try again.'), 7000);
   // One press at a time, each on what the one before saved: two quick ones are both kept.
   const latest = useRef(coordinator);
@@ -78,6 +80,7 @@ export function CoordinatorProjects({ coordinator, names }: { coordinator: Inbox
             all,
             onAll: toggleAll,
             onToggle: (project) => toggle(project.id),
+            far: farTicks(computers, linked, (project, on) => press((now) => save({ linked: toggleLinked(now.linked, project, on, computers) }))),
           }}
         />
       )}

@@ -12,7 +12,7 @@
  */
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { InlineMarkdown, RefUserLinksContext } from '@plannotator/ui/components/InlineMarkdown';
-import type { InboxAttachment, InboxDecision, InboxInlineImage, InboxMessageWire, InboxProjectRepo } from '@plannotator/core/inbox-types';
+import type { InboxAttachment, InboxDecision, InboxInlineImage, InboxMessageWire, InboxProjectRepo, InboxQuestion } from '@plannotator/core/inbox-types';
 import { readInboxQuestionKind } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { agentName, formatCount, shortTime } from '../format';
@@ -111,6 +111,8 @@ export interface DecisionCardProps {
   sent?: boolean;
   /** Its group's reply is on its way: drawn read only until it lands (a pick would race the Send). */
   sending?: boolean;
+  /** In the Inbox queue the action stays visible until the person presses Send. */
+  staged?: InboxQuestion['action_result'];
 }
 
 export function DecisionCard(props: DecisionCardProps) {
@@ -335,6 +337,12 @@ export function DecisionCard(props: DecisionCardProps) {
                     Copy
                   </button>
                 </div>
+              )}
+              {props.staged && (
+                <p className="ib-dm-sentline" role="status">
+                  <b>Draft</b> {props.staged.outcome === 'cant' ? "Can't do it" : props.staged.outcome === 'skip' ? 'Skipped' : 'Done'}
+                  {props.staged.note && <span>{props.staged.note}</span>}
+                </p>
               )}
               <div className="ib-dm-actbtns">
                 <button type="button" className="ib-btn ib-pri" data-decision-done="" onClick={() => props.onAction({ outcome: 'done' })}>
