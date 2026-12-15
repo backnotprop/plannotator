@@ -700,7 +700,6 @@
 .pn-inbox [data-co-chat] > .ib-pfoot > * { pointer-events: auto; }
 /* Match the one-line editor (52 px, 54 px on touch) so accepting a
    message does not shift the feed before its progress arrives. */
-.pn-inbox [data-co-chat] > .ib-pfoot > .ib-footrow { position: relative; padding: 9px 50px 9px 8px; border: 1px solid var(--border); border-radius: 18px; background: var(--card); }
 .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox { margin-bottom: 0; border-radius: 18px; }
 .pn-inbox [data-co-chat] > .ib-pfoot > :is(.ib-archnote, .ib-acts:not(.ib-footrow), [data-foot-error], [data-foot-held], .ib-error) { padding: 8px 12px; border-radius: 14px; background: var(--card); }
 
@@ -860,13 +859,10 @@
   border-radius: 18px 18px 0 0;
   padding: 9px 14px 7px;
 }
-.pn-inbox [data-co-chat] > .ib-pfoot > .ib-work-strip ~ :is(.ib-rbox, .ib-acts.ib-footrow) {
+.pn-inbox [data-co-chat] > .ib-pfoot > .ib-work-strip + .ib-rbox {
   border-top-left-radius: 0;
   border-top-right-radius: 0;
   margin-top: -1px;
-}
-@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
-  .pn-inbox [data-co-chat] > .ib-pfoot > .ib-footrow { padding-block: 4px; padding-right: 56px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1464,3 +1464,62 @@ test.skipIf(!hasDom)('Reply pressed as the Send ends (the message has landed, th
   await settle(3);
   expect([boxShown(el), el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')?.readOnly]).toEqual([true, false]);
 });
+
+for (const refused of [false, true]) {
+  test.skipIf(!hasDom)(`a coordinator keeps words typed during a Send that ${refused ? 'is refused' : 'goes through'}`, async () => {
+    const release = holdReplies();
+    if (refused) replyMode = 'refuse-4xx';
+    const el = await mount(false, true);
+    const field = el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')!;
+    expect(state(el).words).toBe(WORDS);
+    expect(document.activeElement === field).toBe(false);
+    try {
+      await pressSend(el);
+      await settle(2);
+      expect([sendingNow(el), boxShown(el), field.readOnly, field.value]).toEqual([true, true, false, '']);
+      field.focus();
+      type(el, 'And check the dates.');
+      expect(field.value).toBe('And check the dates.');
+    } finally {
+      release();
+    }
+    await until(() => !sendingNow(el), LIMIT * 6);
+    await settle(3);
+    expect(state(el).words).toBe('And check the dates.');
+    expect(document.activeElement === field).toBe(true);
+    if (refused) {
+      expect(state(el).sendable).toBe(false);
+      const switchDraft = () => act(() => el.querySelector<HTMLButtonElement>('[data-chat-drafts] button')!.click());
+      switchDraft();
+      expect(state(el).words).toBe(WORDS);
+      switchDraft();
+      expect(state(el).words).toBe('And check the dates.');
+      switchDraft();
+      replyMode = 'ok';
+      await pressSend(el);
+      await until(() => !sendingNow(el), LIMIT * 6);
+    }
+    await until(() => draftNow === 'And check the dates.', LIMIT * 8);
+    expect(draftNow).toBe('And check the dates.');
+  });
+}
+
+test.skipIf(!hasDom)('a coordinator ignores the second click after a fast refusal, but accepts an immediate retry', async () => {
+  replyModes = ['refuse-4xx'];
+  const el = await mount(false, true);
+  const send = (detail: number) => act(async () => {
+    const button = el.querySelector<HTMLButtonElement>('.ib-rbox [data-reply-send]')!;
+    const press = { bubbles: true, cancelable: true, detail, clientX: 300, clientY: 20 };
+    button.dispatchEvent(new MouseEvent('pointerdown', press));
+    button.dispatchEvent(new MouseEvent('click', press));
+  });
+  await send(1);
+  await until(() => replyPosts.length === 1 && state(el).sendable, LIMIT * 6);
+  expect(state(el).words).toBe(WORDS);
+  await send(2);
+  expect(replyPosts).toHaveLength(1);
+  expect(state(el).sendable).toBe(true);
+  await send(1);
+  await until(() => stored.size === 1, LIMIT * 6);
+  expect(replyPosts).toHaveLength(2);
+});

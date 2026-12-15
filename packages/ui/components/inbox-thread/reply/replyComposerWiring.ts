@@ -31,7 +31,7 @@
  */
 import type { ReactNode } from 'react';
 import type { ReplyComposerHost, ReplyComposerSlotsOf } from './replyComposerHost';
-import type { ReplyBoxRecipients, ReplyBoxSkills, ReplyBoxVoice, ReplyDraftEngine, ReplyDraftScope, ReplyFilesEngine } from './types';
+import type { ReplyBoxText, ReplyBoxRecipients, ReplyBoxSkills, ReplyBoxVoice, ReplyDraftEngine, ReplyDraftScope, ReplyFilesEngine } from './types';
 
 /** The page a drafts engine makes. */
 export type ReplyDraftPageOf<Drafts extends ReplyDraftEngine> = ReturnType<Drafts['create']>['page'];
@@ -52,6 +52,8 @@ export interface ReplyComposerWiringView<Slots = ReplyComposerSlotsOf<ReplyDraft
   sending: boolean;
   /** The words are drawn in the thread as a sending bubble: the field shows none. */
   sendingWords: boolean;
+  /** A separate buffer for a message begun before the prior Send settles. */
+  nextText?: ReplyBoxText;
   slots: Slots;
   recipients?: ReplyBoxRecipients;
   voice?: Voice;
