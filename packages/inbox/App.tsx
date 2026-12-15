@@ -4464,8 +4464,8 @@ function Inbox() {
     };
   }, [settingsMissing, refreshSettings]);
 
-  // A file beside the thread takes the list's and the sidebar's room (record 2.2).
-  const fileOpen = route.page === 'inbox' && !!route.thread && (!!route.file || !!route.ref);
+  // A dock tab already has room. Leave the sidebar in place.
+  const fileOpen = route.page === 'inbox' && !!route.thread && (phone || !chatPage) && !!(route.file || route.ref);
   // A thread opened from a Board card (`#thread=…&card=crd_…`): it takes the list's place, led by
   // "‹ Board" and a chip naming the card; both go back to the opened card.
   const fromCard = route.page === 'inbox' && route.thread && route.card ? route.card : null;

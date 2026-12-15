@@ -139,6 +139,7 @@ test('the chat\'s picture opens as a tab beside Threads; another tab keeps it, i
     await page.goto(`${url}#thread=${chat}`);
     await expect(dock(page)).toBeVisible({ timeout: 30_000 });
     const chatWidth = (await chatPane(page).boundingBox())!.width;
+    const paneWidth = (await dock(page).boundingBox())!.width;
     await chatPane(page).locator('[data-attachment-name="landing.png"]').first().click();
     await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
     await expect(fileTab(page, 'chat')).toHaveText('landing.png');
@@ -157,7 +158,8 @@ test('the chat\'s picture opens as a tab beside Threads; another tab keeps it, i
     // The same edge and split as Threads, even when a file is in front.
     const beside = (await chatPane(page).boundingBox())!.width;
     expect(beside).toBe(chatWidth);
-    await expect(dock(page).getByRole('separator')).toBeVisible();
+    expect(dockBox.width).toBe(paneWidth);
+    await expect(dock(page).locator('[data-co-dockedge] .ib-handle-hit')).toBeVisible();
     await shots2(page, '1-chat-picture-tab');
 
     // Full screen (as in Spaces): the tabs over the chat; ‹ Chat brings the chat back as it was.
@@ -322,15 +324,19 @@ test('one edge resizes over an iframe and holds across files, Threads, a worker 
   const page = await context.newPage();
   const width = async () => Math.round((await dock(page).boundingBox())!.width);
   const edge = dock(page).getByRole('separator', { name: 'Threads width' });
+  // The accessible separator sits on the zero-width border. Its child is the drag target.
+  const handle = edge.locator('.ib-handle-hit');
   const file = viewer(page);
   const comments = file.locator('[data-annotations-sheet]');
   const panel = file.locator('.ib-apanel');
   const open = async (name: string, content: string) => {
     await chatPane(page).locator(`[data-attachment-name="${name}"]`).first().click();
     await expect(file.locator(content).first()).toBeVisible();
-    await expect(edge).toBeVisible();
+    await expect(handle).toBeVisible();
   };
   try {
+    // At 900 px the split fits with the left sidebar closed.
+    await context.addCookies([{ url, name: 'plannotator-inbox-sidebar-open', value: 'false' }]);
     await page.goto(`${url}#thread=${chat}`);
     await open('landing.html', 'iframe');
     const box = (await dock(page).boundingBox())!;
@@ -388,7 +394,7 @@ test('one edge resizes over an iframe and holds across files, Threads, a worker 
     expect(await width()).toBe(360);
     // Narrower than the ordinary thread split, still wide enough for the coordinator split.
     await page.setViewportSize({ width: 900, height: 800 });
-    await expect(edge).toBeVisible();
+    await expect(handle).toBeVisible();
     await expect(chatPane(page)).toBeVisible();
     await expect(file).not.toHaveClass(/ib-full/);
     expect(await inside(file, dock(page))).toBe(true);
