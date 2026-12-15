@@ -266,6 +266,7 @@ export function attachBoatProcess(calls: BoatCalls, from: BoatProcessRef, on: Bo
     resting = true;
   };
   const hear = () => {
+    asked++;
     if (!resting) return;
     resting = false;
     listen();
