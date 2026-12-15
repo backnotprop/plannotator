@@ -174,6 +174,12 @@ field; an older mod never sends it, and the session ends as before. Tests:
 `inbox-orca-chat.test.ts` (the poll, the rule), `register-vscode.test.ts`
 ("Orca's chat: every poll names the chat").
 
+**Another session's message to a coordinator.** While a poll answer carries `messages_wanted` (the session is a
+coordinator's chat), `prompt.submit` asks the Inbox before a prompt from another session (origin `peer` or
+`peer-send-message`) enters, and answers `{ drop }` once the Inbox kept it (`InboxLink.keepMessage`, 2 s). No answer, an
+older Inbox or any doubt: it goes in. See "Words from outside a thread" in `inbox-coordinator.md`. Tests:
+`inbox-messages.test.ts`, `packages/server/inbox-coordinator-outside.test.ts`.
+
 **The Orca doorbell (#3869).** The Inbox wakes a sleeping chat with an Orca
 message that only rings (`INBOX_ORCA_DOORBELL_BODY`, "Wake signal from the
 Plannotator Inbox. No reply needed."); Orca shows it as a turn inside its

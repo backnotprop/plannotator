@@ -7,9 +7,8 @@
 import { isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { heldSnoozes, type CoordinatorInboxPrefs } from "@plannotator/shared/inbox/coordinator-inbox-prefs";
-import { COORDINATOR_ITEM_KINDS, type CoordinatorItemFilter, type CoordinatorItemKind } from "@plannotator/shared/inbox/coordinator-items";
+import { COORDINATOR_ITEM_KINDS, itemName, type CoordinatorItem, type CoordinatorItemFilter, type CoordinatorItemKind } from "@plannotator/shared/inbox/coordinator-items";
 import { isItemKind, itemCounts, itemFilterFlags } from "@plannotator/shared/inbox/coordinator-item-words";
-import type { CoordinatorItemRow } from "@plannotator/shared/inbox/coordinator-item-rows";
 import { COORDINATOR_BATCH_FULL_GAP_MS, COORDINATOR_BATCH_GAP_MS } from "@plannotator/shared/inbox/coordinator-batch";
 import { coordinatorDuration, coordinatorDurationWords, coordinatorLocalTime, quoted } from "@plannotator/shared/inbox/coordinator-watch-words";
 import { InboxError } from "@plannotator/shared/inbox/schema";
@@ -23,6 +22,8 @@ export const isCoordinatorInboxOp = (value: unknown): value is CoordinatorInboxO
 export const COORDINATOR_EVERY_SOONEST_MS = 60_000;
 export const COORDINATOR_EVERY_LONGEST_MS = 2 * 60 * 60_000;
 const COORDINATOR_FOLLOW_MAX = 50;
+/** The most threads one subagent is given: what it still reads line by line. */
+const BRIEF_PART = 400;
 
 type Answer = { text: string; json: Record<string, unknown> };
 const bad = (field: string, words: string) => new InboxError("validation_error", `${field}: ${words}`, { field });
@@ -49,10 +50,12 @@ export interface CoordinatorChoiceAsk {
   in?: string;
   at?: string;
   all?: boolean;
+  after?: string;
+  until?: string;
 }
 
-/** `filter` and `rows`: what a `brief` is about. `upto`: the last event of a thread its coordinator knows of. */
-export function inboxChoice(items: CoordinatorItemStore, c: InboxCoordinator, ask: CoordinatorChoiceAsk, more: { filter: CoordinatorItemFilter; rows: () => CoordinatorItemRow[]; upto: (thread: string) => number; session: string | null; now: number }): Answer {
+/** `filter` and `leads`: what a `brief` is about, one event a thread, in the order it is read. `upto`: the last event of a thread its coordinator knows of. */
+export function inboxChoice(items: CoordinatorItemStore, c: InboxCoordinator, ask: CoordinatorChoiceAsk, more: { filter: CoordinatorItemFilter; leads: () => CoordinatorItem[]; upto: (thread: string) => number; session: string | null; now: number }): Answer {
   const prefs = items.prefs(c.id);
   const save = (next: Partial<CoordinatorInboxPrefs>) => items.setPrefs(c.id, { ...prefs, ...next });
   if (ask.op === "every") {
@@ -116,21 +119,34 @@ export function inboxChoice(items: CoordinatorItemStore, c: InboxCoordinator, as
     };
   }
   if (ask.op === "brief") {
-    const rows = more.rows();
-    if (rows.length === 0) throw bad("filter", `nothing in your inbox matches. See what is: ${COMMAND} inbox.`);
+    const leads = more.leads();
+    if (leads.length === 0) throw bad("filter", `nothing in your inbox matches. See what is: ${COMMAND} inbox.`);
     const session = more.session ? ` --session ${more.session}` : "";
     const run = (command: string) => `  ${COMMAND} ${command}${session}`;
+    const part = (after: string | undefined, until: string | undefined) => `${itemFilterFlags(more.filter)}${after ? ` --after ${after}` : ""}${until ? ` --until ${until}` : ""}`;
+    if (leads.length > BRIEF_PART) {
+      // Fixed by its first and last thread, so what comes in meanwhile moves no one's part.
+      const parts = Math.ceil(leads.length / BRIEF_PART);
+      const ends = Array.from({ length: parts }, (_, i) => itemName(leads[Math.ceil(((i + 1) * leads.length) / parts) - 1]!.n));
+      return {
+        text: [
+          `${threadsOf(leads.length)} are too many for one subagent: past a few hundred it stops reading and searches for words. Start ${parts} subagents at once. Give each one of these lines as its whole task:`,
+          ...ends.map((until, i) => `Run this and do what it prints: ${COMMAND} inbox brief${part(i === 0 ? ask.after : ends[i - 1], until)}${session}`),
+        ].join("\n"),
+        json: { threads: leads.length, parts },
+      };
+    }
     return {
       text: [
         "Read through part of a coordinator's inbox for it. It sees only your answer, so nothing you find is known unless you write it there.",
-        `Your part: ${threadsOf(rows.length)} (${itemCounts(rows.map((row) => row.lead))}), one line each. Start here, and go on with the command in the last line until there is none:`,
-        run(`inbox${itemFilterFlags(more.filter)}`),
-        "Read every line to its end: a thread can say \"All done\" and still name a problem in \"Says\" or \"Before that\". When a line is not enough, open that thread by the id the line starts with:",
+        `Your part: ${threadsOf(leads.length)} (${itemCounts(leads)}), one line each. Start here, and go on with the command in the last line until there is none:`,
+        run(`inbox${part(ask.after, ask.until)} --long`),
+        "Read all of them, every line to its end. Do not search by words instead: a problem can be told in any words, and a thread can say \"All done\" and still name a problem in \"Says\" or \"Before that\". When a line is not enough, open that thread by the id the line starts with:",
         run("show <id>"),
         "Only read. Answer no question, write to no agent, and mark nothing handled: the coordinator does that.",
-        "Answer in at most 12 lines, with ids: first what is dangerous or stands still, then what the coordinator must decide, then what only the person can. End with the ids it must keep, so it can mark the rest handled.",
+        "Answer in at most 12 lines, with ids: first what is dangerous or stands still, then what the coordinator must decide, then what only the person can. End with the ids it must keep, so it can mark the rest handled, and with how many threads you read of how many.",
       ].join("\n"),
-      json: { threads: rows.length },
+      json: { threads: leads.length },
     };
   }
   return { text: inboxSettingsText(prefs, heldSnoozes(prefs, items.find(c.id)).length), json: { ...prefs } };

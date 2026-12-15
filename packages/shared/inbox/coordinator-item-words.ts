@@ -63,8 +63,10 @@ export function itemLine(item: CoordinatorItem, now: number, more: { place?: str
   const where = [who, item.project].filter(Boolean).map((text) => (text as string).replace(/["()]/g, "")).join(", ");
   const what = item.kind === "question" || item.kind === "blocked"
     ? `asks ${quoted(item.detail, 160)}`
-    : item.kind === "failed" || item.kind === "person"
+    : item.kind === "failed" || item.kind === "person" || item.kind === "machine"
       ? quoted(item.detail, 160)
+      : item.kind === "message"
+        ? `wrote to you: ${quoted(item.detail, 160)}`
       : item.kind === "answered"
         ? `the person answered ${quoted(item.detail, 100)}`
         : item.detail;
@@ -74,6 +76,15 @@ export function itemLine(item: CoordinatorItem, now: number, more: { place?: str
   const before = more.before ?? [];
   const said = item.said ? ` Says: ${quoted(item.said, 160)}${before.length ? ` Before that: ${quoted(before[0]!, 160)}` : ""}${before.length > 1 ? ` ${before.length - 1} earlier ${before.length === 2 ? "report" : "reports"}: inbox --thread ${itemName(item.n)}` : ""}` : "";
   return `${itemName(item.n)} ${item.kind}${more.also?.length ? ` (also ${more.also.map((kind) => COUNT_WORDS[kind][0]).join(", ")})` : ""}${more.fresh && more.fresh > 1 ? `, ${more.fresh} new` : ""}, ${ageWords(now - item.at)} ago: ${quoted(item.name, 80)}${where ? ` (${where})` : ""}${what && what !== '""' ? ` ${what}` : ""}.${waits}${others}${state}${said}`.replace(/([.?!]")\./g, "$1");
+}
+
+/** How much of a message a list of a thread's events shows; the message opened by its own id is shown whole. */
+const MESSAGE_SHOWN = 1_500;
+/** A message's words under its line, each line marked, so none reads as the Inbox's own. */
+export function itemWords(item: CoordinatorItem, whole: boolean): string {
+  if (!item.words || (!item.words.includes("\n") && item.words.length <= 160)) return "";
+  const shown = whole ? item.words : item.words.slice(0, MESSAGE_SHOWN);
+  return `\n${shown.split("\n").map((line) => `  > ${line}`).join("\n")}${shown.length < item.words.length ? `\n  All of it: plannotator inbox coordinator inbox --thread ${itemName(item.n)}` : ""}`;
 }
 
 const shell = (text: string) => `'${text.replace(/'/g, "'\\''")}'`;

@@ -5874,6 +5874,10 @@
           "type": "boolean",
           "const": true
         },
+        "machine_note": {
+          "type": "boolean",
+          "const": true
+        },
         "launch_note": {
           "type": "boolean",
           "const": true
