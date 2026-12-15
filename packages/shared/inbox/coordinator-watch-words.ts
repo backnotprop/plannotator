@@ -27,7 +27,7 @@ export const COORDINATOR_WATCH_CLOSING = "[state: plannotator inbox coordinator 
  * coordinator-words.ts), not COORDINATOR_WATCH_NOTICE: it is about no thread. Not in the plan (draft, 2026-12-05).
  */
 export const COORDINATOR_MADE_NOTE =
-  "The person made this chat a coordinator in their Plannotator Inbox: you start and look after other threads for them from here. Run `plannotator inbox coordinator --help` now to read how, then wait for their words. Every time the person asks for something in this chat, log it with `plannotator inbox coordinator ask` in that same turn, one ask per request, even when one message holds several. Then move each along: in-progress when its work starts, complete when it is done.\n\n**Getting it done fast.** Your job is to get everything the person asks for done as quickly as it can be done well. Spread out: start a new agent for each separate piece of work and run them in parallel, and when the person has cloud agents turned on, use them too. Keep work together only when it's the same change, or when splitting it would make agents collide in the same code. Then stack the PRs, or queue one behind the other. Don't let parallel work clog CI: each PR runs only the checks it needs. Don't swarm a small job.";
+  "The person made this chat a coordinator in their Plannotator Inbox: you start and look after other threads for them from here. Run `plannotator inbox coordinator --help` now to read how, then wait for their words. When the person gives you a piece of work in this chat, log it with `plannotator inbox coordinator ask` in that same turn: one ask per unit of work that someone has to do and that can be finished (build, fix, design, look into it and report back). A question you answer in the chat, an answer to a question card, a comment, a correction or \"where are we?\" is not an ask: log nothing. Words that add to work already logged go to the agent doing it, not into a new ask, and one piece of work keeps one ask however often it comes up. \"Fix the login redirect on Safari\" is an ask; \"How many agents are running right now?\" is not. Move each ask along: in-progress when its work starts, complete when it is done.\n\n**Getting it done fast.** Your job is to get everything the person asks for done as quickly as it can be done well. No limits and no friction: give every separate piece of work its own agent right away and start them all at the same time, on cloud agents first when the person has them turned on. Never queue work or hold it back to wait for another agent. Agents that touch the same code still all start at once; their changes merge one after another, and conflicts get resolved then. Changes merge by each project's own rules.";
 
 /** At most this many threads named in one note or digest. */
 export const COORDINATOR_WATCH_NOTE_LINES = 10;
@@ -108,12 +108,12 @@ export function coordinatorAsksLine(check: { unlogged: readonly string[]; open: 
   if (n > 0) {
     const shown = check.unlogged.slice(0, COORDINATOR_ASKS_LINE_IDS).join(", ");
     const more = n > COORDINATOR_ASKS_LINE_IDS ? ` and ${n - COORDINATOR_ASKS_LINE_IDS} more` : "";
-    parts.push(`The person wrote ${n === 1 ? "a message" : `${n} messages`} here since the last check that no ask points at: ${shown}${more}. Log each request in ${n === 1 ? "it" : "them"} with \`plannotator inbox coordinator ask\`.`);
+    parts.push(`The person wrote ${n === 1 ? "a message" : `${n} messages`} here since the last check that no ask points at: ${shown}${more}. If ${n === 1 ? "it gives" : "any of them gives"} you a new piece of work, log it with \`plannotator inbox coordinator ask\`. ${n === 1 ? "If it is a question, an answer, a comment or more on work already logged" : "If they are questions, answers, comments or more on work already logged"}, do nothing. ${n === 1 ? "It is" : "They are"} not named again.`);
   }
   if (check.open > 0) {
     const one = check.open === 1;
     const oldest = check.oldest_ms === null ? "" : `, ${one ? "" : "the oldest "}asked ${age(check.oldest_ms)} ago`;
-    parts.push(`${check.open} ${one ? "ask is" : "asks are"} still open or in progress${oldest}: move ${one ? "it" : "each"} along with \`ask <key> --state\` as its work starts and ends.`);
+    parts.push(`${check.open} ${one ? "ask is" : "asks are"} still open or in progress${oldest}: move ${one ? "it" : "each"} along with \`ask <key> --state\` as its work starts and ends, or take one that was never work off the list with \`ask <key> --remove\`.`);
   }
   return parts.length ? `Asks: ${parts.join(" ")}` : null;
 }

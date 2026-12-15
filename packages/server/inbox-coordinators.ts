@@ -78,6 +78,8 @@ export interface InboxCoordinatorStore {
   setStatusLine(id: string, threadId: string, text: string | null, now?: Date): InboxCoordinatorThread | null;
   /** Record a request or update its state and short name, preserving its position and source. */
   setAsk(id: string, ask: InboxCoordinatorAsk): InboxCoordinatorAsk;
+  /** `ask <key> --remove`: takes the ask off its list; the one removed, or null when it has no ask by that key. */
+  removeAsk(id: string, key: string): InboxCoordinatorAsk | null;
   /** The summary; null clears it. Cut at its caps. */
   setSummary(id: string, text: string | null, now?: Date): InboxCoordinator;
   /** An item already passed up keeps its first words and time. Null: it does not hold the thread. */
@@ -103,7 +105,7 @@ export interface InboxCoordinatorStore {
   /** When the watch first saw each of these threads' current stop, finish or failure (`told.ended`), its `told` left as it is. Nothing for a thread never told. */
   setEnded(id: string, ended: readonly { thread_id: string; ended: { key: string; at: string } }[]): void;
   /** When the watch woke it (`wake_at`), when its last digest went (`digest_at`), its last wake of an ended session (`woke`, null: none), from when agents' words are reports to tell (`reports_from`). Nothing for an ended coordinator. */
-  setWatched(id: string, watched: { wake_at?: string; digest_at?: string; reports_from?: string; woke?: CoordinatorWoke | null; streak?: CoordinatorWakeStreak | null }): void;
+  setWatched(id: string, watched: { wake_at?: string; digest_at?: string; reports_from?: string; asks_to?: string; woke?: CoordinatorWoke | null; streak?: CoordinatorWakeStreak | null }): void;
   /** Its chat went to another agent (inbox-coordinator-switch.ts): the note that moved it and a line of activity; what was the former agent's (its wakes of an ended session, a pass under way) goes. */
   setSwitched(id: string, switched: { message_id: string; text: string }, now?: Date): void;
   /** The folders its ticked projects open by. Nothing for an ended coordinator. */
@@ -268,7 +270,7 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
   const { ended_at, asks: rawAsks, summary: rawSummary, cleared: rawCleared, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, opened: rawOpened, pass: rawPass, reminders: rawReminders, watched: rawWatched, folders: rawFolders, tot: rawTot, ...rest } = c;
   const woke = rawWatched && typeof rawWatched === "object" ? wokeOf(rawWatched.woke) : null;
   const streak = rawWatched && typeof rawWatched === "object" ? streakOf(rawWatched.streak) : null;
-  const watched = rawWatched && typeof rawWatched === "object" ? { ...(isText(rawWatched.wake_at) ? { wake_at: rawWatched.wake_at } : {}), ...(isText(rawWatched.digest_at) ? { digest_at: rawWatched.digest_at } : {}), ...(isText(rawWatched.reports_from) ? { reports_from: rawWatched.reports_from } : {}), ...(woke ? { woke } : {}), ...(streak ? { streak } : {}) } : {};
+  const watched = rawWatched && typeof rawWatched === "object" ? { ...(isText(rawWatched.wake_at) ? { wake_at: rawWatched.wake_at } : {}), ...(isText(rawWatched.digest_at) ? { digest_at: rawWatched.digest_at } : {}), ...(isText(rawWatched.reports_from) ? { reports_from: rawWatched.reports_from } : {}), ...(isText(rawWatched.asks_to) ? { asks_to: rawWatched.asks_to } : {}), ...(woke ? { woke } : {}), ...(streak ? { streak } : {}) } : {};
   const reminders =Array.isArray(rawReminders) ? rawReminders.map(reminderOf).filter((r): r is InboxCoordinatorReminder => r !== null) : [];
   const pass = passOf(rawPass);
   const asks = coordinatorAsksOf(rawAsks);
@@ -521,6 +523,15 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       asks.push(added);
       save();
       return { ...added };
+    },
+    removeAsk(id, key) {
+      const c = live(id);
+      const at = c.asks?.findIndex((item) => item.key === key) ?? -1;
+      if (at < 0) return null;
+      const [removed] = c.asks!.splice(at, 1);
+      if (!c.asks!.length) delete c.asks;
+      save();
+      return { ...removed! };
     },
     setSummary(id, text, now = new Date()) {
       const c = live(id);

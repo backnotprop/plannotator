@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { InboxAccount, InboxAgent } from "@plannotator/core/inbox-types";
-import { computerAgents, coordinatorUsage, coordinatorUsageText, type CoordinatorUsageReads } from "./coordinator-usage";
+import { cloudAgentsLine, computerAgents, coordinatorUsage, coordinatorUsageText, type CoordinatorUsageReads } from "./coordinator-usage";
 
 const NOW = Date.parse("2026-12-14T12:00:00Z");
 const MIN = 60_000;
@@ -72,6 +72,12 @@ describe("coordinator usage", () => {
         agent({ state: "ended", live: false }),
       ]),
     ).toEqual({ open: 6, working: 2, waiting: 1, not_known: 1 });
+  });
+
+  test("connected cloud agents are named as ones that can be given work; an ended one is not", () => {
+    const cloud = (state: string, live = true) => ({ session: "cloud.3f9a1c2b7d4e", state, live, waiting: 0 }) as unknown as InboxAgent;
+    expect(cloudAgentsLine([cloud("ended", false), { session: "ses_a", state: "idle", live: true } as unknown as InboxAgent])).toBeNull();
+    expect(cloudAgentsLine([cloud("idle"), cloud("working"), cloud("ended", false)])).toStartWith("2 cloud agents connected");
   });
 
   test("two accounts of one name are told apart", () => {

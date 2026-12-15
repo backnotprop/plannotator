@@ -12,7 +12,31 @@ Plannotator runs as a plugin for your coding agent. Install the CLI first, then 
 
 Install the `plannotator` command so your agent can use it. The installer
 requires `git` (it fetches the skills and command files from a sparse checkout
-of the release tag) and fails with a clear message if git is missing.
+of the release tag) and fails with a clear message if git is missing. On a
+machine with none of the supported agents it fetches nothing, so git is not
+needed there.
+
+The installer writes only what the agents on your machine need, and says in
+one line per agent what it set up:
+
+- Claude Code skills go to `~/.claude/skills` (or `$CLAUDE_CONFIG_DIR/skills`)
+  only when Claude Code is found: the `claude` command, or a Claude config
+  folder holding more than a `skills` folder.
+- The shared skills go to `~/.agents/skills` only when an agent that reads
+  them is found: Codex, Qwen Code, Pi, Oh My Pi, Gemini CLI, OpenCode, Vibe,
+  DSH, Copilot CLI, Amp, Cline or Cursor.
+- OpenCode command stubs go to `~/.config/opencode/commands` only when OpenCode
+  is found: the `opencode` or `opencode2` command, or OpenCode's own config,
+  data or cache folder.
+- A folder that holds nothing but a `skills` folder (what `npx skills add -g`
+  makes) does not count as the agent being installed.
+- The OpenCode plugin cache, Pi's `/tmp/jiti` cache and the Bun package cache
+  are cleared only when OpenCode or Pi is found.
+
+A folder that already holds Plannotator's skills or commands keeps being
+updated even if its agent is gone, and nothing of yours is removed. Install an
+agent later and the next Plannotator update (or running the install command
+again) sets it up.
 
 **macOS / Linux / WSL:**
 
@@ -74,7 +98,7 @@ For scripted or headless installs, `--with-call-flow` (PowerShell: `-WithCallFlo
 <details>
 <summary><strong>Binary-only install (nothing but the CLI)</strong></summary>
 
-Pass `--minimal` (aliased `--binary-only`) to install **only** the `plannotator` binary — no CallDiff runtime, no agent-terminal runtime, and none of the per-agent skills, hooks, slash commands, or config for Claude, Codex, OpenCode, Gemini, Kiro, Qwen Code, or ZCode. The only thing installed is the binary (the Windows PowerShell installer also adds the install directory to your user `PATH`), and because it skips the sparse checkout, **minimal mode does not require `git`**.
+Pass `--minimal` (aliased `--binary-only`) to install **only** the `plannotator` binary — no CallDiff runtime and none of the per-agent skills, hooks, slash commands, or config for Claude, Codex, OpenCode, Gemini, Kiro, Qwen Code, or ZCode. The only thing installed is the binary (the Windows PowerShell installer also adds the install directory to your user `PATH`), and because it skips the sparse checkout, **minimal mode does not require `git`**.
 
 ```bash
 curl -fsSL https://plannotator.ai/install.sh | bash -s -- --minimal
@@ -95,7 +119,7 @@ For `curl … | bash` pipelines you can set `PLANNOTATOR_MINIMAL=1` in the envir
 <details>
 <summary><strong>Skipping individual agent integrations</strong></summary>
 
-Want the full install but not every agent integration? Each one has its own opt-out. `--skip-codex` keeps the installer from writing `hooks.json` / `config.toml` under your Codex home even when Codex is detected; `--skip-gemini` and `--skip-kiro` do the same for `~/.gemini` and `~/.kiro`; `--skip-opencode` skips the OpenCode command stubs and cache clear; `--skip-qwen` skips the Qwen Code extension and skills; `--skip-zcode` skips the ZCode commands, hooks, MCP server and plugin source. Skipping never removes an integration a previous install already wired, and the installer reports the state honestly (for example `Codex: detected, skipped (--skip-codex)`, never a false "not detected").
+Want the full install but not every agent integration? Each one has its own opt-out. `--skip-codex` keeps the installer from writing `hooks.json` / `config.toml` under your Codex home even when Codex is detected; `--skip-gemini` and `--skip-kiro` do the same for `~/.gemini` and `~/.kiro`; `--skip-opencode` skips the OpenCode command stubs and cache clear even when OpenCode is detected; `--skip-qwen` skips the Qwen Code extension and skills; `--skip-zcode` skips the ZCode commands, hooks, MCP server and plugin source. Skipping never removes an integration a previous install already wired, and the installer reports the state honestly (for example `Codex: detected, skipped (--skip-codex)`, never a false "not detected").
 
 ```bash
 curl -fsSL https://plannotator.ai/install.sh | bash -s -- --skip-codex
@@ -134,7 +158,7 @@ Same precedence: flag over environment variable over config file. The installer 
 
 ## Updating
 
-To update, run the install command again. It installs the latest release over the old one, and a Plannotator session that is open while it runs keeps working. It also clears cached OpenCode plugin versions (OpenCode 1 and OpenCode 2), so OpenCode loads the latest `@plannotator/opencode` after a restart.
+To update, run the install command again. It installs the latest release over the old one, and a Plannotator session that is open while it runs keeps working. When OpenCode is found, it also clears cached OpenCode plugin versions (OpenCode 1 and OpenCode 2), so OpenCode loads the latest `@plannotator/opencode` after a restart. An agent you installed since the last run is set up by this run.
 
 The install script also updates the Claude Code plugin when it is already installed and the `claude` command is on your PATH: it runs `claude plugin marketplace update plannotator` and `claude plugin update plannotator@plannotator --scope user` for you, then tells you to restart Claude Code. It never installs the plugin, and a failure never fails the install (it prints the commands to run instead). A run pinned with `--version` leaves the plugin alone, because the plugin update always installs the newest plugin. Skip this with `--skip-claude-plugin` (PowerShell: `-SkipClaudePlugin`), `PLANNOTATOR_SKIP_CLAUDE_PLUGIN_UPDATE=1`, or `{ "skipInstall": { "claudePlugin": true } }` in `~/.plannotator/config.json`. It updates the Pi extension only when the `pi` command is on your PATH while it runs. Otherwise update them in the agent:
 
@@ -178,8 +202,8 @@ preserving local Plannotator data by default:
 plannotator uninstall
 ```
 
-This removes the conventional binary, the managed `sem` and agent-terminal
-runtimes, installer-provided skills and commands, managed hook/config entries,
+This removes the conventional binary, the managed `sem` runtime,
+installer-provided skills and commands, managed hook/config entries,
 recognizable global integrations, and detected host plugins. Shared settings
 are changed only when their Plannotator entries can be identified safely;
 custom files and separately installed optional skills are preserved.
@@ -264,7 +288,7 @@ Restart Claude Code after installing for hooks to take effect. To update the plu
 
 On Claude Code 2.1.287 or newer, the plugin also runs the [Plannotator mod](/docs/guides/claude-code/#the-plannotator-mod), which is on by default: Claude does not wait while you review, and your decision arrives later as a message. Set `PLANNOTATOR_CLAUDE_MOD=0` to turn it off.
 
-The plugin does not include the `plannotator` binary. To get the binary and the `/plannotator-*` slash commands you must run the [install script](#prerequisites). It installs the commands as Claude Code skills in `~/.claude/skills` (see [Slash commands](#slash-commands) below).
+The plugin does not include the `plannotator` binary. To get the binary and the `/plannotator-*` slash commands you must run the [install script](#prerequisites). It installs the commands as Claude Code skills in `~/.claude/skills` when it finds Claude Code (see [Slash commands](#slash-commands) below). Installed Claude Code after Plannotator? Run the install command again.
 
 ### Manual installation
 
@@ -299,7 +323,7 @@ claude --plugin-dir ./apps/hook
 
 ### Slash commands
 
-Plannotator's slash commands (`/plannotator-review`, `/plannotator-annotate`, `/plannotator-last`, `/plannotator-inbox`) are installed as Claude Code skills in `~/.claude/skills` by the install script — Claude Code skills are user-invocable by directory name, so the command names are unchanged. There is no separate `~/.claude/commands` step.
+Plannotator's slash commands (`/plannotator-review`, `/plannotator-annotate`, `/plannotator-last`, `/plannotator-inbox`) are installed as Claude Code skills in `~/.claude/skills` by the install script when it finds Claude Code — Claude Code skills are user-invocable by directory name, so the command names are unchanged. There is no separate `~/.claude/commands` step.
 
 Upgrading from an older version? The installer removes the legacy `~/.claude/commands/plannotator-*.md` files automatically, but the marketplace plugin's old namespaced `plannotator:*` command entries are managed by Claude Code. [Update the plugin](#updating) once so they disappear from the `/` menu.
 
@@ -446,7 +470,7 @@ Notes:
 - Codex hooks are currently experimental.
 - The current official Codex hooks docs say hooks are disabled on Windows, so this flow is currently macOS/Linux/WSL only.
 
-The installer also copies Plannotator's core skills (`plannotator-review`, `plannotator-annotate`, `plannotator-last`, `plannotator-inbox`) into `~/.agents/skills` — the official OpenAI agent skills path. Optional extra skills (compound planning, setup-goal, visual explainer) are not installed by default; add them with:
+When it finds Codex, the installer also copies Plannotator's core skills (`plannotator-review`, `plannotator-annotate`, `plannotator-last`, `plannotator-inbox`) into `~/.agents/skills` — the official OpenAI agent skills path. Optional extra skills (compound planning, setup-goal, visual explainer) are not installed by default; add them with:
 
 ```bash
 npx skills add backnotprop/plannotator/apps/skills/extra --global

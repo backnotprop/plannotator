@@ -10,9 +10,16 @@ import { lazyPart } from '../lazyParts';
 const parts = () => import('./CoordinatorParts');
 export const CoordinatorNoticePart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorNotice })));
 export const CoordinatorSidePart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorSide })));
-export const CoordinatorNavPart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorNavEntries })));
+// The sidebar and list already requested the module. Resolve the chat exports in the
+// same turn so its first render does not suspend each of the header and dock separately.
+async function entries() {
+  const mod = await parts();
+  await Promise.all([CoordinatorHeadPart.preload(), CoordinatorSidePart.preload(), CoordinatorNoticePart.preload()]);
+  return mod;
+}
+export const CoordinatorNavPart = lazyPart(() => entries().then((mod) => ({ default: mod.CoordinatorNavEntries })));
 export const CoordinatorHeadPart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorHead })));
-export const TotMarkPart = lazyPart(() => parts().then((mod) => ({ default: mod.TotMark })));
+export const TotMarkPart = lazyPart(() => entries().then((mod) => ({ default: mod.TotMark })));
 export const CoordinatorPassedUpPart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorPassedUp })));
 
 /** Its boundary: `instead` (nothing, unless given) while the chunk arrives or if it cannot. */

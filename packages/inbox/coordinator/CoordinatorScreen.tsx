@@ -4,6 +4,7 @@ import { cloneElement, createContext, type ReactNode, useCallback, useEffect, us
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinatorOpened } from '../../shared/inbox/coordinator-types';
 import type { OpenFileRef } from '../components/ReferencedFilePane';
+import { CHAT_PANE } from '../panes/coordinatorPane';
 import { PaneScopeContext, usePaneScope } from '../panes/scope';
 import type { ThreadSlotHost } from '../thread/slotHost';
 import type { ThreadPaneProps } from '../thread/paneProps';
@@ -19,6 +20,7 @@ export const RecapContext = createContext<{ open: boolean; setOpen: (open: boole
 
 export function CoordinatorRecap({ children, owner }: { children: ReactNode; owner?: string }) {
   const [shown, setShown] = useState<string | null>(null);
+  if (shown && shown !== owner) setShown(null);
   const value = owner ? { open: shown === owner, setOpen: (open: boolean) => setShown(open ? owner : null) } : null;
   return <RecapContext.Provider value={value}>{children}</RecapContext.Provider>;
 }
@@ -65,6 +67,7 @@ const NO_ITEMS: readonly PassedUpItem[] = [];
 function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: ReactElement<PaneProps> }) {
   const coordinator = coordinatorOfChat(useCoordinators(), thread.thread_id);
   const scope = usePaneScope();
+  const away = scope.paneId === CHAT_PANE && pane.props.parked;
   const [owner, setOwner] = useState(coordinator?.id);
   const [compact, setCompact] = useState(phone);
   const [showSide, setShowSide] = useState(false);
@@ -75,7 +78,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   const [onTop, setOnTop] = useState<ReadonlySet<string> | null>(null);
   const [wideTabs, setWideTabs] = useState(false);
   const tagSeam = useCoordinatorTags(coordinator !== null);
-  const passed = usePassedUpStates(coordinator ? passedUpOf(coordinator) : NO_ITEMS);
+  const passed = usePassedUpStates(coordinator && !away ? passedUpOf(coordinator) : NO_ITEMS);
   const fileNow = pane.props.file ?? null;
   const refNow = fileNow ? null : (pane.props.namedFile ?? null);
   const fileKey = fileNow ? JSON.stringify(fileNow) : refNow ? `ref:${JSON.stringify(refNow)}` : '';
@@ -139,20 +142,34 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
       revealLatest.current(opened);
     }
   }, [coordinator?.id, opened?.at, scope.active]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (owner !== coordinator?.id) {
+  // Leaving the workspace closes its worker tabs, even when the chat itself stays parked.
+  if (owner !== coordinator?.id || (away && (target || showSide || wideTabs || chatFileTab.state !== 'none'))) {
     setOwner(coordinator?.id);
     setShowSide(false);
     setTarget(null);
     setAskMessage(null);
-    setSpeakers(null);
-    setOnTop(null);
+    if (owner !== coordinator?.id) {
+      setSpeakers(null);
+      setOnTop(null);
+    }
     setWorkerFocus(false);
     setChatFileTab({ state: 'none' });
     setPhoneOpened(null);
     setSeenFile('');
     setWideTabs(false);
   }
-  if (!coordinator) return <StatusOnTop.Provider value={null}><CoordinatorRecap><PaneScopeContext.Provider value={scope}>{pane}</PaneScopeContext.Provider></CoordinatorRecap>{null}</StatusOnTop.Provider>;
+  // Keep the transcript at the same React position, without the header, notice
+  // (including its native Recap dialog), worker projections or dock off the page.
+  if (!coordinator || away) return (
+    <StatusOnTop.Provider value={null}>
+      <CoordinatorRecap>
+        <PaneScopeContext.Provider value={scope}>
+          {away ? cloneElement(pane, { coordinatorChat: true, tagSeam }) : pane}
+        </PaneScopeContext.Provider>
+      </CoordinatorRecap>
+      {null}
+    </StatusOnTop.Provider>
+  );
   const narrow = phone || compact;
   const wide = !narrow && wideTabs;
   const covered = (narrow && showSide) || wide;

@@ -78,7 +78,6 @@
     "./external-annotation": "./external-annotation.ts",
     "./agent-jobs": "./agent-jobs.ts",
     "./agent-switch": "./agent-switch.ts",
-    "./agent-terminal": "./agent-terminal.ts",
     "./config": "./config.ts",
     "./advertised-url": "./advertised-url.ts",
     "./data-dir": "./data-dir.ts",

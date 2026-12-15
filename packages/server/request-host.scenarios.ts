@@ -128,9 +128,9 @@ export function defineRequestHostScenarios(runtime: string, start: StartHostScen
           expect(config.status).toBe(403);
 
           // A WebSocket upgrade never succeeds: a 403, or (node:http with no
-          // upgrade listener attached, i.e. no agent terminal) a closed
+          // upgrade listener attached) a closed
           // socket. The guarded-listener case is request-host-guard.test.ts.
-          const upgrade = await rawRequest(`${loopbackBase(server)}/api/agent-terminal/pty/x`, {
+          const upgrade = await rawRequest(`${loopbackBase(server)}/api/plan`, {
             headers: { host: evil, connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" },
           }).then((res) => res.status, () => "closed");
           expect([403, "closed"]).toContain(upgrade);

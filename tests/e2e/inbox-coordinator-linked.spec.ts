@@ -27,6 +27,8 @@ import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scrat
 import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
 
+import { backToCoordinator } from './coordinator-back';
+
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
 const shots = resolve(process.env.PLANNOTATOR_COORDINATOR_LINKED_SHOTS ?? join(repo, '.local/test-results/coordinator-linked'));
@@ -106,21 +108,21 @@ async function start(m: Machine): Promise<void> {
   await expect.poll(async () => (m.id = (await read<{ inbox_id: string }>(m, '/api/inbox/health').catch(() => ({ inbox_id: '' }))).inbox_id), { timeout: 15_000 }).not.toBe('');
 }
 
-/** An agent writes a new thread (its `send_message`). */
-async function say(session: string, subject: string, body: string, replyTo?: string, owner = laptop): Promise<string> {
-  const res = await fetch(`${base(owner)}/mcp`, {
+/** An agent on Laptop writes a new thread (its `send_message`). */
+async function say(session: string, subject: string, body: string, replyTo?: string, machine = laptop, path = folder): Promise<string> {
+  const res = await fetch(`${base(machine)}/mcp`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: owner === laptop ? folder : scratchProject(join(owner.root, 'src'), 'docs'), agent_host: 'claude-code', agent_session: session, ...(replyTo ? { reply_to: replyTo } : { subject }), body } } }),
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: path, agent_host: 'claude-code', agent_session: session, ...(replyTo ? { reply_to: replyTo } : { subject }), body } } }),
   });
   const text = await res.text();
   return (JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as { result: { structuredContent: { thread_id: string } } }).result.structuredContent.thread_id;
 }
 
-/** A press in the owner's window (its Origin and page session). */
-async function press(owner: Machine, path: string, body: Record<string, unknown>): Promise<Record<string, any>> {
-  const { serverSession } = await read<{ serverSession: string }>(owner, '/api/inbox/health');
-  const res = await fetch(`${base(owner)}${path}`, { method: 'POST', headers: { Origin: base(owner), 'Content-Type': 'application/json' }, body: JSON.stringify({ serverSession, ...body }) });
+/** A press on the owning machine (its Origin and page session). */
+async function pressOn(path: string, body: Record<string, unknown>, machine = laptop): Promise<Record<string, any>> {
+  const { serverSession } = await read<{ serverSession: string }>(machine, '/api/inbox/health');
+  const res = await fetch(`${base(machine)}${path}`, { method: 'POST', headers: { Origin: base(machine), 'Content-Type': 'application/json' }, body: JSON.stringify({ serverSession, ...body }) });
   expect(res.status, await res.clone().text()).toBe(200);
   return (await res.json()) as Record<string, any>;
 }
@@ -188,7 +190,7 @@ test("1. Before: Laptop's chat and its workers are ordinary rows in Studio's lis
 });
 
 test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its chat stays an ordinary row, placed by its latest message", async () => {
-  coordinator = (await press(laptop, '/api/inbox/coordinators', { thread_id: chat, name: 'Release week' })).coordinator.id;
+  coordinator = (await pressOn('/api/inbox/coordinators', { thread_id: chat, name: 'Release week' })).coordinator.id;
   for (const thread of workers) {
     const res = await fetch(`${base(laptop)}/api/inbox/coordinator`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: { host: 'claude-code', session: CHAT_SESSION }, verb: 'adopt', thread }) });
     expect(res.status, await res.clone().text()).toBe(200);
@@ -244,7 +246,7 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   }
 
   // Laptop's asks link to their threads in Studio's window as in Laptop's own: the count, and either side lights the other.
-  await press(laptop, `/api/inbox/messages/${chat}/reply`, { idempotency_key: 'linked-ask', words: 'Finish the changelog first.' });
+  await pressOn(`/api/inbox/messages/${chat}/reply`, { idempotency_key: 'linked-ask', words: 'Finish the changelog first.' });
   const inChat = (await (await fetch(`${base(laptop)}/api/inbox/threads/${chat}`, { headers: { 'Sec-Fetch-Site': 'same-origin' } })).json()) as { thread: { messages: { id: string; author: { kind: string } }[] } };
   const from = inChat.thread.messages.find((m) => m.author.kind === 'person')!.id;
   const asked = await fetch(`${base(laptop)}/api/inbox/coordinator`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: { host: 'claude-code', session: CHAT_SESSION }, verb: 'ask', key: 'changelog', from, name: 'Finish the changelog first', state: 'in-progress', threads: [workers[0]] }) });
@@ -258,6 +260,29 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   await expect(list.locator(`[data-co-row="${workers[0]}"]`)).toHaveAttribute('data-co-linked', '');
   await expect(list.locator(`[data-co-row="${workers[1]}"]`)).toHaveCSS('opacity', '0.45');
   await linked.screenshot({ path: join(shots, '02b-laptop-asks-linked-in-studio.png') });
+  // A question that got logged as an ask comes off the list with `ask --remove`, run by Laptop's coordinator through the
+  // real CLI: Studio's window and Laptop's own drop that row by themselves (no reload); the real work stays.
+  await pressOn(`/api/inbox/messages/${chat}/reply`, { idempotency_key: 'linked-question', words: 'How many agents run on Laptop right now?' });
+  const later = (await (await fetch(`${base(laptop)}/api/inbox/threads/${chat}`, { headers: { 'Sec-Fetch-Site': 'same-origin' } })).json()) as { thread: { messages: { id: string; author: { kind: string } }[] } };
+  const question = later.thread.messages.filter((m) => m.author.kind === 'person').at(-1)!.id;
+  const logged = await fetch(`${base(laptop)}/api/inbox/coordinator`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: { host: 'claude-code', session: CHAT_SESSION }, verb: 'ask', key: 'count', from: question, name: 'How many agents run right now', state: 'complete' }) });
+  expect(logged.status, await logged.clone().text()).toBe(200);
+  const own = await context.newPage();
+  await own.goto(`${laptop.url}#thread=${chat}`);
+  const ownList = own.locator('[data-coordinator-list]').first();
+  for (const where of [list, ownList]) await expect(where.locator('[data-co-ask="count"]')).toBeVisible({ timeout: 30_000 });
+  await linked.mouse.move(1, 1);
+  await linked.screenshot({ path: join(shots, '02c-question-logged-as-ask-in-studio.png') });
+  const removed = cli(laptop, 'coordinator', 'ask', 'count', '--remove', '--session', CHAT_SESSION);
+  expect(removed.status, removed.err).toBe(0);
+  expect(removed.out).toContain('Removed count');
+  for (const where of [list, ownList]) {
+    await expect(where.locator('[data-co-ask="count"]')).toHaveCount(0, { timeout: 20_000 });
+    await expect(where.locator('[data-co-ask="changelog"]')).toBeVisible();
+  }
+  await linked.screenshot({ path: join(shots, '02d-question-removed-in-studio.png') });
+  await own.screenshot({ path: join(shots, '02e-question-removed-in-laptop.png') });
+  await own.close();
   await linked.close();
 });
 
@@ -318,6 +343,8 @@ test("3. From Studio's window, Laptop's chat replies through the threads' box, a
   await expect(chatPane.locator('.ib-rbox').getByRole('textbox')).toHaveAttribute('placeholder', 'Message Harbor desk');
   await page.keyboard.press('Escape');
   await shot('03-laptop-chat-from-studio-reply-and-tot');
+  await backToCoordinator(page);
+  await backToCoordinator(page, workers[0]);
   await page.reload();
   await expect(page.locator(`[data-coordinator-nav="${coordinator}"] .ib-co-face`)).toHaveAttribute('data-co-tot', 'night-owl', { timeout: 20_000 });
   // Its words in a worker's thread carry the Tot too.
@@ -330,7 +357,7 @@ test("3. From Studio's window, Laptop's chat replies through the threads' box, a
 });
 
 test("4. Ended on Laptop: the workers are rows again by themselves", async () => {
-  await press(laptop, `/api/inbox/coordinators/${coordinator}/end`, {});
+  await pressOn(`/api/inbox/coordinators/${coordinator}/end`, {});
   await expect(page.locator('[data-coordinator-nav]')).toHaveCount(0);
   for (const thread of [chat, ...workers, other]) await expect(row(thread)).toBeVisible({ timeout: 20_000 });
   await shot('04-ended-on-laptop-rows-back-in-studio');
@@ -338,8 +365,8 @@ test("4. Ended on Laptop: the workers are rows again by themselves", async () =>
 });
 
 test('5. The reverse direction on a phone keeps the remote author accessible and the header unique', async ({ browser }) => {
-  const thread = await say('ses-studio-docs', 'Docs', 'The index is ready.', undefined, studio);
-  await press(studio, '/api/inbox/coordinators', { thread_id: thread, name: 'Docs desk' });
+  const thread = await say('ses-studio-docs', 'Docs', 'The index is ready.', undefined, studio, scratchProject(join(studio.root, 'src'), 'docs'));
+  await pressOn('/api/inbox/coordinators', { thread_id: thread, name: 'Docs desk' }, studio);
   const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   try {
     await phone.goto(`${laptop.url}#thread=${thread}`);
@@ -350,5 +377,24 @@ test('5. The reverse direction on a phone keeps the remote author accessible and
     await expect(reply.locator('.ib-fl-nm, .ib-mk')).toHaveCount(0);
   } finally {
     await phone.close();
+  }
+});
+
+test('Back restores a Studio chat on Laptop too', async () => {
+  const reverse = await context.newPage();
+  try {
+    const project = scratchProject(join(studio.root, 'src'), 'island');
+    const id = await say('ses-studio-build', 'Build desk', 'The staging build passed.', undefined, studio, project);
+    const made = await pressOn('/api/inbox/coordinators', { thread_id: id, name: 'Build desk' }, studio);
+    await expect.poll(async () => {
+      const response = await fetch(`${base(laptop)}/api/inbox/coordinators?machines=1`, { headers: { 'Sec-Fetch-Site': 'same-origin' } });
+      return (await response.json()).coordinators.some((c: { machine?: string }) => c.machine === studio.id);
+    }, { timeout: 30_000 }).toBe(true);
+    await reverse.goto(laptop.url);
+    await reverse.locator(`[data-coordinator-nav="${made.coordinator.id}"]`).click({ timeout: 20_000 });
+    await backToCoordinator(reverse);
+    await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, studio);
+  } finally {
+    await reverse.close();
   }
 });
