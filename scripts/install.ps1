@@ -15,6 +15,9 @@ param(
     # the review UI offers a one-click install). Mirrors install.sh's
     # --with-call-flow.
     [switch]$WithCallFlow,
+    # Ignored for compatibility with older install scripts.
+    [Alias("SkipAgentTerminalInstall", "WithAgentTerminal", "WithoutAgentTerminal")]
+    [switch]$SkipAgentTerminal,
     [switch]$SkipCodex,
     [switch]$SkipGemini,
     [switch]$SkipKiro,
@@ -52,7 +55,7 @@ if ($Minimal -and $NoMinimal) {
 }
 
 # Binary-only mode. Installs just the plannotator binary and no persistent state
-# elsewhere - no CallDiff or agent-terminal runtime, skills, hooks, or per-agent
+# elsewhere - no CallDiff runtime, skills, hooks, or per-agent
 # config. Precedence: -Minimal / -NoMinimal switch > PLANNOTATOR_MINIMAL env var
 # > default (off). Mirrors install.sh's --minimal / --no-minimal.
 # Not named $minimal: PowerShell variable names ignore case, so that is the
@@ -295,23 +298,6 @@ function Write-InstallFlags {
         Move-Item -Force -LiteralPath $tmp -Destination $path -ErrorAction Stop
     } catch {
         Remove-Item -Force -LiteralPath $tmp -ErrorAction SilentlyContinue
-    }
-}
-
-function Install-AgentTerminalRuntime {
-    if ($env:PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL -match '^(1|true|yes)$') {
-        Write-Host "Skipping agent terminal runtime install (PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL is set)"
-        return
-    }
-
-    $plannotatorPath = Join-Path $installDir "plannotator.exe"
-    try {
-        & $plannotatorPath install-runtime agent-terminal
-        if ($LASTEXITCODE -ne 0) {
-            Write-Host "Skipping agent terminal runtime install (plannotator install-runtime failed)"
-        }
-    } catch {
-        Write-Host "Skipping agent terminal runtime install ($($_.Exception.Message))"
     }
 }
 
@@ -963,12 +949,21 @@ function Show-PathAdvice {
     Write-Host "To uninstall later: plannotator uninstall"
 }
 
+# Retire only the old downloaded runtime after the binary swap. Leave links alone.
+try {
+    $vendor = Get-Item -LiteralPath (Join-Path $configDir "vendor") -Force -ErrorAction Stop
+    $oldRuntime = Get-Item -LiteralPath (Join-Path $vendor.FullName "agent-terminal") -Force -ErrorAction Stop
+    if ($oldRuntime.PSIsContainer -and -not (($vendor.Attributes -bor $oldRuntime.Attributes) -band [IO.FileAttributes]::ReparsePoint)) {
+        [IO.Directory]::Delete($oldRuntime.FullName, $true)
+    }
+} catch { }
+
 # Binary-only mode stops here (see the $minimalResolved resolution near the top): the
 # binary is installed, so add it to PATH and exit before any sidecar download,
-# agent integration, skill checkout, config write, or cleanup runs. Only the
+# agent integration, skill checkout, or config write. Only the
 # binary, its PATH entry, and install-flags.json (Write-InstallFlags, so a
-# later auto-update stays binary-only) are added - none of the CallDiff, agent-terminal
-# runtime, or per-agent skills, hooks, or config.
+# later auto-update stays binary-only) are added - no CallDiff runtime
+# or per-agent skills, hooks, or config.
 if ($minimalResolved) {
     Write-InstallFlags
     Show-PathAdvice
@@ -978,7 +973,6 @@ if ($minimalResolved) {
     exit 0
 }
 
-Install-AgentTerminalRuntime
 Install-CallFlowRuntime
 
 Show-PathAdvice

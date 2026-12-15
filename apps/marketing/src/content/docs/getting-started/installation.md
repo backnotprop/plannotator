@@ -97,7 +97,7 @@ For scripted or headless installs, `--with-call-flow` (PowerShell: `-WithCallFlo
 <details>
 <summary><strong>Binary-only install (nothing but the CLI)</strong></summary>
 
-Pass `--minimal` (aliased `--binary-only`) to install **only** the `plannotator` binary — no CallDiff runtime, no agent-terminal runtime, and none of the per-agent skills, hooks, slash commands, or config for Claude, Codex, OpenCode, Gemini, Kiro, Qwen Code, or ZCode. The only thing installed is the binary (the Windows PowerShell installer also adds the install directory to your user `PATH`), and because it skips the sparse checkout, **minimal mode does not require `git`**.
+Pass `--minimal` (aliased `--binary-only`) to install **only** the `plannotator` binary — no CallDiff runtime and none of the per-agent skills, hooks, slash commands, or config for Claude, Codex, OpenCode, Gemini, Kiro, Qwen Code, or ZCode. The only thing installed is the binary (the Windows PowerShell installer also adds the install directory to your user `PATH`), and because it skips the sparse checkout, **minimal mode does not require `git`**.
 
 ```bash
 curl -fsSL https://plannotator.ai/install.sh | bash -s -- --minimal
@@ -201,8 +201,8 @@ preserving local Plannotator data by default:
 plannotator uninstall
 ```
 
-This removes the conventional binary, the managed `sem` and agent-terminal
-runtimes, installer-provided skills and commands, managed hook/config entries,
+This removes the conventional binary, the managed `sem` runtime,
+installer-provided skills and commands, managed hook/config entries,
 recognizable global integrations, and detected host plugins. Shared settings
 are changed only when their Plannotator entries can be identified safely;
 custom files and separately installed optional skills are preserved.

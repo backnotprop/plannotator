@@ -28,7 +28,6 @@ import { homedir } from "os";
 
 import type { DefaultDiffType, DiffLineBgIntensity, DiffOptions, DisplayOptions, JjDefaultDiffType, ReviewDefaults, ThemeConfig } from '@plannotator/core/config-types';
 import { isFaviconStyle, type FaviconStyle } from './favicon';
-import { isAnnotateAgentTerminalSide, type AnnotateAgentTerminalSide } from './agent-terminal';
 import { parseAgentSwitchConfig, agentSwitchConfigValue, type AgentSwitchConfigValue } from './agent-switch';
 import { isLocalhostSubdomain } from './loopback-host';
 import { INBOX_TOOL_NAME, inboxAgentWords, inboxNoteHoldsRules, inboxReminderCustomText, inboxReminderFor, inboxReminderRulesText } from './inbox/connection';
@@ -232,24 +231,6 @@ export interface PlannotatorConfig {
    * browser's own choice (its cookie) still wins there. packages/ui/utils/permissionMode.ts.
    */
   permissionMode?: PermissionMode;
-  /**
-   * Where the annotate-mode Agent TUI docks: "left" (the historic default),
-   * "right", or "hidden" to keep it out of the layout until the user opens it
-   * for a session. Written by the UI through POST /api/config, because every
-   * annotate session runs on its own random port — a cookie alone would make
-   * the choice per-session rather than per-user.
-   *
-   * Typed from @plannotator/core rather than restating the union, so this
-   * field and `isAgentTerminalSide` cannot disagree with the client-side
-   * placement logic about which sides exist.
-   */
-  agentTerminalSide?: AnnotateAgentTerminalSide;
-  /**
-   * Which agent the annotate-mode Agent TUI preselects (an agent id such as
-   * "claude"). Unset means the first available agent wins. Persisted here for
-   * the same random-port reason as agentTerminalSide.
-   */
-  agentTerminalDefaultAgent?: string;
   /**
    * OpenCode: which agent the session switches to after a plan is approved or
    * review feedback is sent: "disabled", an agent name, or
@@ -2090,8 +2071,6 @@ export function getServerConfig(
   quickLabels?: QuickLabelConfig[] | null;
   firstRunSeen?: FirstRunSeen;
   permissionMode?: PermissionMode;
-  agentTerminalSide?: PlannotatorConfig["agentTerminalSide"];
-  agentTerminalDefaultAgent?: string;
   agentSwitch?: AgentSwitchConfigValue;
   annotateView?: AnnotateView;
   autoUpdate: boolean;
@@ -2135,11 +2114,6 @@ export function getServerConfig(
     ...(cfg.quickLabels !== undefined && { quickLabels: cfg.quickLabels }),
     ...(firstRunSeen && { firstRunSeen }),
     ...(permissionMode && { permissionMode }),
-    ...(isAgentTerminalSide(cfg.agentTerminalSide) && { agentTerminalSide: cfg.agentTerminalSide }),
-    ...(typeof cfg.agentTerminalDefaultAgent === "string" &&
-      cfg.agentTerminalDefaultAgent !== "" && {
-        agentTerminalDefaultAgent: cfg.agentTerminalDefaultAgent,
-      }),
     ...agentSwitchAdvert(cfg.agentSwitch),
     // Only a known view is advertised; a typo leaves the page on today's default.
     ...(annotateView !== undefined && { annotateView }),
@@ -2230,25 +2204,6 @@ function agentToolAdvert(
     agentToolHost: host,
     agentToolEnabled: env ?? value,
   };
-}
-
-/**
- * Guard for the annotate Agent TUI placement. config.json is hand-editable, so
- * a bogus value must simply not be advertised — the client then keeps its own
- * resolved default instead of adopting a side that does not exist.
- *
- * The set of sides has exactly one definition, `AnnotateAgentTerminalSide` in
- * @plannotator/core: `PlannotatorConfig.agentTerminalSide` IS that type and
- * this predicate delegates to that module's guard, so neither the union nor
- * its membership test can drift on one side of the boundary. Direct import
- * rather than a duplicated literal check: the Pi vendor step rewrites the
- * relative specifier to the flat `./agent-terminal.ts` it already vendors
- * from core, so both runtimes end up on the same implementation.
- */
-export function isAgentTerminalSide(
-  value: unknown,
-): value is NonNullable<PlannotatorConfig["agentTerminalSide"]> {
-  return isAnnotateAgentTerminalSide(value);
 }
 
 /**

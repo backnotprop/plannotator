@@ -188,7 +188,6 @@ import { registerSession, unregisterSession, listSessions, listInProcessSessions
 import { enableAutoUpdateNotice, isManagedBinary, runUpdateHost, scheduleAutoUpdateCheck, updatePrepareInvocation } from "@plannotator/server/auto-update";
 import { openBrowser } from "@plannotator/server/browser";
 import { inlineHtmlLocalAssets } from "@plannotator/server/html-assets";
-import { installAgentTerminalRuntime } from "@plannotator/server/agent-terminal-runtime";
 import { installCallFlowRuntime } from "@plannotator/shared/call-flow";
 import {
   createDefaultUninstallEnvironment,
@@ -333,8 +332,8 @@ if (process.argv[2] === "t3-hook" && process.argv.length === 3 && !isAgentSdkEnt
 // Check for subcommand
 // "Ask this session" pull-bridge secret: take it out of process.env before
 // ANYTHING spawns (git/gh/sem before the server starts, the auto-update
-// wrapper, agent terminals when Ask AI is disabled, archive mode), so no child
-// inherits it. The config stays cached for createAIRuntime.
+// wrapper, archive mode), so no child inherits it.
+// The config stays cached for createAIRuntime.
 takeEnvPullSessionBridgeConfig();
 // Detached-host result side channel (the Claude Code mod): same treatment, so
 // nothing the server spawns inherits the path.
@@ -1240,14 +1239,13 @@ if (args[0] === "claude-run-companion") {
 }
 
 if (args[0] === "install-runtime") {
-  const runtime = args[1];
-  if (runtime !== "agent-terminal" && runtime !== "call-flow") {
-    console.error("Usage: plannotator install-runtime <agent-terminal|call-flow>");
+  // Older installer scripts still make this call after replacing the binary.
+  if (args[1] === "agent-terminal") process.exit(0);
+  if (args[1] !== "call-flow") {
+    console.error("Usage: plannotator install-runtime call-flow");
     process.exit(1);
   }
-  const result = runtime === "call-flow"
-    ? await installCallFlowRuntime()
-    : await installAgentTerminalRuntime();
+  const result = await installCallFlowRuntime();
   console.log(result.message);
   process.exit(result.ok ? 0 : 1);
 }
@@ -2265,8 +2263,7 @@ if (args[0] === "sessions") {
   // --tailscale is the same exposure in different clothes: the annotate
   // server stays loopback-bound but is published across the tailnet through
   // the serve proxy, so a live proxy would relay the user's authenticated
-  // dev app to every tailnet peer. Hard-off, matching how the annotate agent
-  // terminal treats tailnet publication; the server throw backstops this.
+  // dev app to every tailnet peer. The server also enforces this.
   if (liveAppResolved && cloudflareAccessFlag) {
     exitAnnotateStartupFailure("Live app annotation is unavailable with --cloudflare-access. Run the same command without --cloudflare-access, or use --static to annotate a converted snapshot of the page.");
   }
@@ -2319,7 +2316,6 @@ if (args[0] === "sessions") {
     rawHtml,
     renderHtml: !!rawHtml,
     convertHtml: renderMarkdownFlag,
-    agentCwd: projectRoot,
     project: annotateProject,
     htmlContent: planHtmlContent(),
     tailnetPublished: tailscaleFlag || cloudflareAccessFlag,

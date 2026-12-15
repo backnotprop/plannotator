@@ -126,6 +126,11 @@ if /i "%~1"=="--reconfigure" (
     shift
     goto parse_args
 )
+REM Ignored for compatibility with older install scripts.
+for %%F in (--skip-agent-terminal --skip-agent-terminal-install --with-agent-terminal --without-agent-terminal) do if /i "%~1"=="%%F" (
+    shift
+    goto parse_args
+)
 if /i "%~1"=="--minimal" (
     if "!MINIMAL_FLAG!"=="0" (
         echo --minimal and --no-minimal are mutually exclusive >&2
@@ -1072,6 +1077,11 @@ if "!ASIDE_DONE!"=="1" del /f /q "!INSTALL_PATH!.old" >nul 2>&1
 echo.
 echo plannotator !TAG! installed to !INSTALL_PATH!
 
+REM Retire only the old downloaded runtime after the binary swap. Leave links alone.
+if exist "!_CONFIG_DIR!\vendor\agent-terminal\" (
+    powershell -NoProfile -Command "try { $v = Get-Item -LiteralPath (Join-Path $env:_CONFIG_DIR 'vendor') -Force -ea Stop; $r = Get-Item -LiteralPath (Join-Path $v.FullName 'agent-terminal') -Force -ea Stop; if ($r.PSIsContainer -and -not (($v.Attributes -bor $r.Attributes) -band [IO.FileAttributes]::ReparsePoint)) { [IO.Directory]::Delete($r.FullName, $true) } } catch { }" >nul 2>&1
+)
+
 REM Binary-only mode stops here (see the MINIMAL resolution after :args_done):
 REM the binary is installed, so print PATH advice and exit before any sidecar
 REM download, agent integration, skill checkout, or config write runs. No
@@ -1086,7 +1096,6 @@ if "!MINIMAL!"=="1" (
     exit /b 0
 )
 
-call :InstallAgentTerminalRuntime
 call :InstallCallFlowRuntime
 
 call :PrintPathAdvice
@@ -2791,30 +2800,6 @@ echo   set PATH=%%PATH%%;!INSTALL_DIR!
 :PathAdviceTail
 echo.
 echo To uninstall later: plannotator uninstall
-goto :eof
-
-REM ======================================================================
-REM Optional annotate agent terminal runtime install. Non-fatal: Plannotator
-REM remains installed if Node/npm or npm install is unavailable.
-REM ======================================================================
-:InstallAgentTerminalRuntime
-if /i "!PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL!"=="1" (
-    echo Skipping agent terminal runtime install ^(PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL is set^)
-    goto :eof
-)
-if /i "!PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL!"=="true" (
-    echo Skipping agent terminal runtime install ^(PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL is set^)
-    goto :eof
-)
-if /i "!PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL!"=="yes" (
-    echo Skipping agent terminal runtime install ^(PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL is set^)
-    goto :eof
-)
-
-"!INSTALL_PATH!" install-runtime agent-terminal
-if !ERRORLEVEL! neq 0 (
-    echo Skipping agent terminal runtime install ^(plannotator install-runtime failed^)
-)
 goto :eof
 
 REM ======================================================================

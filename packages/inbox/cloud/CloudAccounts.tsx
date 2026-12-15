@@ -26,7 +26,7 @@ const save = (provider: InboxCloudProvider, key: string | null) => post<InboxClo
 const errorWords = (cause: unknown) => (cause instanceof Error ? cause.message.replace(/^key: /, '') : 'Not linked. Try again.');
 
 const dollars = (n: number) => `$${n.toFixed(2)}`;
-const nowWords = (now: NonNullable<InboxCloudAccount['now']>) => `${now.working} working · ${now.asleep} asleep · ${dollars(now.dollars_today)} today`;
+const nowWords = (now: NonNullable<InboxCloudAccount['now']>) => `${now.working} working · ${now.asleep} asleep${now.dollars_today === null ? '' : ` · ${dollars(now.dollars_today)} today`}`;
 
 export function CloudAccountsSection() {
   const [accounts, setAccounts] = useState<InboxCloudAccount[] | null>(null);
