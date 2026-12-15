@@ -37,7 +37,7 @@ const INBOX_MCP_INSTRUCTIONS_OWN_LINES = [
  */
 const INBOX_MCP_INSTRUCTIONS_REPEATED_LINES = [
   "- send_message's result says whether the reply arrives in this session by itself. When it does not, do what the result says.",
-  "- read_thread reads one thread (thread_id); without an id it lists yours (asked_by \"anyone\": all), and `unread` marks a thread the person wrote in. search finds older messages by words. resolve_message archives the thread, only when nothing in it is left for the person to read or answer.",
+  "- read_thread reads one thread (thread_id); without an id it lists yours (asked_by \"anyone\": all). search finds older messages by words. resolve_message archives the thread, only when nothing in it is left for the person to read or answer.",
   "- A guided review of a code change: get_guide_brief, write the guide, then submit_guide with the exact patch.",
 ];
 
