@@ -73,9 +73,8 @@ export const SUPER_WORDS = {
   composioKeyRemove: 'Remove Composio key',
   // Another computer's (superWhere.ts): its key stays there, so it is added there.
   composioKeyThere: (computer: string) => `More apps need a Composio key on ${computer}. Add it in the Inbox there.`,
-  // Linked computers (SuperComputers.tsx): an away one's super threads are as it last said.
-  awaySince: (computer: string, time: string) => `${computer} has been away since ${time}. Its super threads are as it last said.`,
-  away: (computer: string) => `${computer} is away. Its super threads are as it last said.`,
+  // A linked computer that does not answer (SuperComputers.tsx): its rows dimmed, and this for a screen reader.
+  away: 'away',
   // A Composio app (AppParts.tsx): its connection line, and Listen for from its own triggers.
   appConnected: (app: string) => `Connected to ${app}.`,
   appNotConnected: (app: string) => `Not connected to ${app}.`,
@@ -92,6 +91,8 @@ export const SUPER_WORDS = {
   onComputer: 'This computer',
   onComputerWhat: 'Logs, jobs, CI',
   onComputerName: 'This computer',
+  // The same, made on a linked computer ("Runs on studio"): that computer's own name.
+  onComputerThere: (computer: string) => computer,
   // A routine (opens the routine editor's new one).
   routine: 'Prompt on a schedule',
   routineWhat: 'Daily, weekly',
@@ -136,6 +137,7 @@ export const SUPER_WORDS = {
   ghViaEnv: 'Signed in to GitHub with the token in GITHUB_TOKEN.',
   ghSignedIn: 'Signed in to GitHub.',
   ghMissing: "GitHub's command-line tool isn't installed on this computer.",
+  ghMissingOn: (computer: string) => `GitHub's command-line tool isn't installed on ${computer}.`,
   ghSignedOut: 'Not signed in to GitHub.',
   ghRejected: 'GitHub turned down the sign-in.',
   ghRejectedEnv: 'GitHub turned down the token in GITHUB_TOKEN.',

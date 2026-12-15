@@ -143,18 +143,22 @@ test.skipIf(!hasDom)("the group lists the linked computer's super threads with i
   expect(calls.some((c) => c.method === 'GET' && c.path === '/api/inbox/super?machines=1')).toBe(true);
   const rows = [...document.querySelectorAll('[data-super-row]')];
   expect(rows.map((r) => r.textContent?.replace(/\d+ new$/, '').trim())).toEqual(['harbor PRs', 'fern-api PRs · studio']);
-  expect($('[data-super-away]')).toBeNull();
+  expect($(`[data-super-row="${FERN}"]`)?.hasAttribute('data-away')).toBe(false);
   await click($(`[data-super-row="${FERN}"]`));
   expect(parseListFilter(stored.get(LIST_FILTER_COOKIE) ?? null).supers).toEqual([FERN]);
   expect($(`[data-super-row="${FERN}"]`)?.getAttribute('aria-pressed')).toBe('true');
 });
 
-test.skipIf(!hasDom)('an away computer: its super threads as it last said, its name with "away", and a line saying since when', async () => {
+test.skipIf(!hasDom)('an away computer: its super threads as it last said, dimmed, its name, and "away" for a screen reader only', async () => {
   away = true;
   await draw(<SuperSection rows={ROWS} pick={(go) => go} phone={false} />);
-  expect($(`[data-super-row="${FERN}"]`)?.textContent).toContain('fern-api PRs · studio · away');
-  expect($(`[data-super-away="${STUDIO}"]`)?.textContent).toStartWith('studio has been away since ');
-  expect($(`[data-super-away="${STUDIO}"]`)?.textContent).toEndWith('Its super threads are as it last said.');
+  const row = $(`[data-super-row="${FERN}"]`)!;
+  expect(row.hasAttribute('data-away')).toBe(true);
+  expect(row.querySelector('.st-dim-name')?.textContent).toBe(' · studio');
+  expect(row.querySelector('.ib-sr')?.textContent).toBe(', away');
+  expect($(`[data-super-row="${HARBOR}"]`)?.hasAttribute('data-away')).toBe(false);
+  // No paragraph of its own: the list's line says since when.
+  expect(document.querySelector('.sp-list')?.textContent).not.toContain('has been away');
 });
 
 test.skipIf(!hasDom)("a pause, a delete and the settings' reads of another computer's super thread go to that computer; a held one does not fail", async () => {
@@ -173,6 +177,17 @@ test.skipIf(!hasDom)("a pause, a delete and the settings' reads of another compu
   expect(calls.some((c) => c.method === 'GET' && c.path.startsWith(`/api/inbox/m/${STUDIO}/super/${FERN}/quiet?`))).toBe(true);
 });
 
+test.skipIf(!hasDom)("a super thread's settings say where it runs while another computer is linked", async () => {
+  await draw(<SuperDialogHost />);
+  await act(async () => readSuperThreads());
+  await act(async () => openSuperDialog({ kind: 'edit', id: FERN, name: 'fern-api PRs' }));
+  await settle();
+  expect($('[data-super-runs-here]')?.textContent).toBe('Runs on studio while the Inbox is running');
+  await act(async () => openSuperDialog({ kind: 'edit', id: HARBOR, name: 'harbor PRs' }));
+  await settle();
+  expect($('[data-super-runs-here]')?.textContent).toBe('Runs on this computer while the Inbox is running');
+});
+
 test.skipIf(!hasDom)('New super thread made on studio: Runs on picks it, its sources are read there, it is made there, and its Composio key is not asked for here', async () => {
   await draw(<SuperDialogHost />);
   await act(async () => openSuperDialog({ kind: 'new' }));
@@ -188,6 +203,9 @@ test.skipIf(!hasDom)('New super thread made on studio: Runs on picks it, its sou
   expect(calls.some((c) => c.path.startsWith(`/api/inbox/m/${STUDIO}/super/sources/composio/toolkits`))).toBe(true);
   // Studio has no Composio key: it is added at studio, never saved here.
   expect($('[data-super-key-far]')?.textContent).toBe(W.composioKeyThere('studio'));
+  // The source that watches the computer itself names studio, never "This computer".
+  expect($('[data-super-source="local"] b')?.textContent).toBe('studio');
+  expect(document.querySelector('.sp-new')?.textContent).not.toContain('This computer');
   await click($('[data-super-starter="checks"]'));
   await click($('[data-super-save]'));
   expect(posts().map((c) => c.path)).toEqual([`/api/inbox/m/${STUDIO}/super`]);
