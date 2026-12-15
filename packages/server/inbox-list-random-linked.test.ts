@@ -384,6 +384,8 @@ for (let seed = FROM; seed < FROM + SEEDS; seed++) {
           on.door.state.lose = 1 + studio.int(3);
           say(`loses ${on.door.state.lose} list answers`);
         }
+        // First: its messages would bring whatever a change after it never told.
+        if (!(OTHER && on === studio)) await checkRace(on, windows[on === studio ? 0 : 1]!, `seed ${seed}, round ${i}`);
         // The windows read all at once, again and again, while the changes land.
         let writing = true;
         const reading = windows[on === studio ? 0 : 1]!.slice(0, 2).map(async (one) => {
@@ -395,7 +397,6 @@ for (let seed = FROM; seed < FROM + SEEDS; seed++) {
         }
         writing = false;
         await Promise.all(reading);
-        if (!(OTHER && on === studio)) await checkRace(on, windows[on === studio ? 0 : 1]!, `seed ${seed}, round ${i}`);
         // The last word is often the last of a burst of steps, or a message right behind one whose own answer is lost.
         const store = on.server.store;
         const id = store.threadIds()[0];
@@ -409,7 +410,13 @@ for (let seed = FROM; seed < FROM + SEEDS; seed++) {
             // That thread takes no steps from it.
           }
         }
-        if (studio.int(3) === 0) {
+        const last = studio.int(6);
+        if (last === 0 && store.threadIds().length > 3) {
+          // Nothing is out on the line, so nothing else brings it.
+          await settle(`seed ${seed}, round ${i}: ${did.join(", ")}`);
+          store.deleteThread(store.threadIds()[studio.int(store.threadIds().length)]!);
+          say("a thread deleted, and nothing after it");
+        } else if (last < 3) {
           await Bun.sleep(studio.int(60));
           if (studio.int(2)) {
             on.door.state.lose = 1;

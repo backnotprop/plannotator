@@ -89,23 +89,35 @@ function world(seed: number) {
       clocks.set(messageBy("person").id, { since: at, autoSince: int(2) ? at : null, sendingSince: int(2) ? at : null });
     }],
     "an item's delivery turns odd": [2, () => pick([oddItems.uncertain, oddItems.stuck]).add(messageBy("person").id)],
-    "a session goes or comes while the list is read": [6, () => {
-      const session = pick(SESSIONS);
+    "a session goes or comes while the list is read": [8, () => {
+      // Its thread has a new message, so the read first asks again what the kept rows stand on, then works that one out.
+      const id = thread();
+      const session = store.threadOwner(id)!.session;
       const had = live.get(session);
-      const flip = () => void (had ? live.delete(session) : live.set(session, { busy: false, send_now: true }));
-      midway = { looks: int(40), then: flip };
+      store.listRows();
+      store.sendMessage({ project_id: store.message(id)!.project_id, author: { kind: "agent", host: null, session: null, name: null }, body: "A script's line", reply_to: id });
+      const asked = memo()?.calls.size ?? 0;
+      midway = { looks: int(3) ? asked + int(8) : int(asked + 8), then: () => void (had ? live.delete(session) : live.set(session, { busy: false, send_now: true })) };
       store.listRows();
       const flipped = midway === null;
       midway = null;
-      // Back as it was by the next read: the answer noted before the flip holds again, the row worked out after it must not.
-      if (flipped && int(2)) void (had ? live.set(session, had) : live.delete(session));
+      // Back as it was by the next read: the answer noted before holds again, a row worked out in between does not.
+      if (flipped && int(4)) void (had ? live.set(session, had) : live.delete(session));
     }],
     "time passes while the list is read": [3, () => {
       midway = { looks: int(40), then: () => (clock.now += 61_000) };
       store.listRows();
       midway = null;
     }],
-    "the clock is set back": [2, () => (clock.now -= pick([5_000, 30_000, 90_000]))],
+    "the clock is set back": [4, () => {
+      // Where it can show: past the end of a sending minute, read, then before that end again.
+      store.listRows();
+      const ends = memo()?.until ?? Infinity;
+      if (!Number.isFinite(ends)) return (clock.now -= pick([5_000, 30_000, 90_000]));
+      clock.now = ends + 1_000;
+      store.listRows();
+      return (clock.now = ends - 1 - int(20_000));
+    }],
     "time passes": [8, () => (clock.now += pick([20_000, 61_000, 400_000, 4_000_000]))],
     "a chat becomes a coordinator's": [2, () => coordinators.make({ thread_id: thread(), name: null })],
     "a coordinator takes a thread": [5, () => coordinators.add(pick(coordinators.list()).id, { thread_id: thread(), how: "adopted", from_message_id: null })],
@@ -136,6 +148,7 @@ function world(seed: number) {
     }],
   };
 
+  const memo = () => (store as unknown as { rowsMemo: { calls: Map<string, unknown>; until: number } | null }).rowsMemo;
   const run = changeRunner(changes, next, taken);
   let n = 0;
   const step = async (): Promise<string> => {
