@@ -541,6 +541,8 @@ interface CodexProcess {
   ready: boolean;
   /** The turn running now, and since when (ms). */
   turn: { id: string; since: number } | null;
+  /** A turn has ended on it (`LaunchLive.turned`). */
+  turned?: true;
   /** When it last sent an `item/*` notification for its thread, or anything for a sub-agent's (ms): `LaunchLive.lastOutputAt`. */
   outputAt?: number;
   /** This turn's items that started and have not completed, words and reasoning aside: `LaunchLive.callOpen`. */
@@ -628,6 +630,7 @@ export function createCodexLaunchHost(
     const changed = !p.turn !== !turn;
     if (changed) ctx.boat?.turn(p.launchId, turn !== null);
     if (turn && !p.turn) p.turnLine = p.lines;
+    if (!turn && p.turn) p.turned = true;
     p.turn = turn;
     if (changed) keepTurn(p);
   };
@@ -1157,7 +1160,7 @@ export function createCodexLaunchHost(
       if (upgrading.has(session)) return { busy: true, busySince: null, polls: polls.get(session) ?? 0 };
       const p = running(session);
       if (!p || !p.ready) return null;
-      return { busy: p.turn !== null, busySince: p.turn?.since ?? null, polls: polls.get(session) ?? 0, lastOutputAt: p.outputAt ?? null, callOpen: p.openItems.size > 0 };
+      return { busy: p.turn !== null, busySince: p.turn?.since ?? null, polls: polls.get(session) ?? 0, lastOutputAt: p.outputAt ?? null, callOpen: p.openItems.size > 0, ...(p.turned ? { turned: true } : {}) };
     },
 
     /** The failure its last turn's `turn/completed` said (its note is already in the thread), on this Inbox's process. */

@@ -1075,7 +1075,7 @@ export function createInboxLaunch(options: {
     }
     if (state && memo.respawn) memo.respawn.connected = true;
     if (state) memo.seenLive = true;
-    if (state?.busy === true) memo.busySeen = true;
+    if (state?.busy === true || state?.turned) memo.busySeen = true;
     return state;
   };
 

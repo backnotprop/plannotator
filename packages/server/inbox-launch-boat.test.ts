@@ -33,7 +33,7 @@ async function until<T>(what: string, check: () => T | null | undefined | false 
 
 const CONFIG = '[mcp_servers.plannotator-inbox]\ncommand = "plannotator"\nargs = ["inbox", "mcp"]\n';
 
-async function setup(onBoat: boolean, parts: { work?: LaunchBoatWork; tools?: LaunchBoatTools } = {}) {
+async function setup(onBoat: boolean, parts: { work?: LaunchBoatWork; tools?: LaunchBoatTools } = {}, words = "Please APPROVE this.") {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "launch-boat-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const [home, dataDir, folder] = ["home", "data", "project"].map((name) => join(root, name)) as [string, string, string];
@@ -98,8 +98,8 @@ async function setup(onBoat: boolean, parts: { work?: LaunchBoatWork; tools?: La
   const look = () => (now.launch.sweep(true), void now.wake.sweep());
 
   const target = launch.target({ launch: { agent: "codex", project_id: project.id } })!;
-  const prepared = await launch.prepare(target, { name: "Tidy", body: "Please APPROVE this.", resolveProject: async () => project });
-  const first = store.startPersonThread({ project_id: project.id, body: "Please APPROVE this.", to: prepared.to, idempotency_key: "first", thread_name: "Tidy", launch: { ...prepared.launch, ...(onBoat ? { boat: true as const } : {}) } }).message;
+  const prepared = await launch.prepare(target, { name: "Tidy", body: words, resolveProject: async () => project });
+  const first = store.startPersonThread({ project_id: project.id, body: words, to: prepared.to, idempotency_key: "first", thread_name: "Tidy", launch: { ...prepared.launch, ...(onBoat ? { boat: true as const } : {}) } }).message;
   expect(launch.agents()[0]?.boat).toEqual(onBoat ? { machine: null } : undefined);
   launch.begin(first);
   const run = () => now.launch.runOf(first.id);
@@ -119,6 +119,7 @@ async function setup(onBoat: boolean, parts: { work?: LaunchBoatWork; tools?: La
     });
   return {
     store, fake, boat, launch, first, folder, dataDir, run, said, idle, reply, thread, look,
+    wakeOnly: () => void now.wake.sweep(),
     quit: () => now.close(),
     startAgain: () => void (now = inbox()),
     /** The store of the Inbox that runs now. */
@@ -210,6 +211,18 @@ test("Open in Terminal is refused for an agent on boat, and its session there go
   expect(res).toMatchObject({ code: "open_unavailable" });
   expect(t.fake.starts().every((start) => t.fake.alive(start.pid))).toBe(true);
 }, 20_000);
+
+// A list that is read once a second under load may never see a short turn at work: it was, all the same.
+for (const onBoat of [false, true]) {
+  test(`a turn that began and ended between two looks: the line reads idle, not starting (${onBoat ? "on boat" : "here"})`, async () => {
+    const t = await setup(onBoat, {}, "Say hello QUICK1.");
+    t.fake.set({ turnMs: 1 });
+    // Nobody looks meanwhile: only the wake runs.
+    await until("the turn", () => (t.wakeOnly(), t.fake.turnTexts().some((text) => text.includes("QUICK1"))));
+    await Bun.sleep(1_000);
+    expect(await t.run()).toBeNull();
+  }, 20_000);
+}
 
 test("deleting the agent deletes its machine", async () => {
   const t = await setup(true);
