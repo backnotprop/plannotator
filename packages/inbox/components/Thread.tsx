@@ -362,9 +362,6 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   const recipientName = (message: InboxMessageWire | null | undefined) => (isScriptPost(message) ? SCRIPT_AUTHOR_NAME : authors.sharedName(message ?? undefined) ?? (isOtherAgent(message, firstAgent) ? agentName(message!.author) : asker)); // two agents: as the "to" list names it (`authors`, set below; called after)
   const agentMessages = thread.messages.filter((m) => m.author.kind === 'agent');
   const lastAgent = agentMessages[agentMessages.length - 1] ?? root;
-  // The foot's 👍 Looks good (design record "inbox-acknowledge"): on the agent's latest message, while no question waits.
-  const { ackTarget, ackOffered } = footAck(thread.messages, onAck !== undefined, archived);
-  const ackOn = ackTarget?.ack != null;
 
   // Action items: Done / Can't do it into the reply draft, or taken back, through the window or, without it, straight to the server.
   const markAction = async (messageId: string, key: string, mark: ActionMark | null): Promise<boolean> => {
@@ -3495,6 +3492,9 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   // Replacing a receipt can briefly clamp WebKit's scrollTop during commit without a net resize.
   useLayoutEffect(() => followEnd.settle(), [followEnd, thread, shownRun, sending, sendsDrawn.length]);
   const replyWaiting = !!replySession && !last.delivery && !(lastTo === null && sent?.checked_at);
+  // The pending reply already answers the agent, even before it reaches thread.messages.
+  const { ackTarget, ackOffered } = footAck(feed, onAck !== undefined && !sending, archived);
+  const ackOn = ackTarget?.ack != null;
   // A 👍 the Inbox sent through to a waking session and that session has not taken yet (the person's reply
   // is not the last message then: the 👍 is offered only before it): its line reads the same connection.
   const ackSession = ackTarget?.author.kind === 'agent' && ackTarget.author.session ? ackTarget.author.session : null;
@@ -4461,7 +4461,7 @@ export function ThreadPane({ coordinatorChat = false, fileHost, coordinatorWorke
   // The same controls beside the field in chats and beside Reply in ordinary threads.
   const footTools = (
     <>
-      {ackOffered && !boxAway.away && !waiting && !planWaiting && !draftKept && (!coordinatorChat || (!chatReady && !quote && !voice.busy && !sending)) && (
+      {ackOffered && !boxAway.away && !waiting && !planWaiting && !draftKept && (!coordinatorChat || (!chatReady && !quote && !voice.busy)) && (
         <ReactionTray
           messageId={ackTarget!.id} agent={authors.nameOf(ackTarget!)} phone={phone}
           on={ackOn} current={ackTarget!.ack?.reaction ?? null}
