@@ -173,20 +173,44 @@ const measure = (pane: Locator, words: string) =>
     };
   }, words);
 
-type Frame = { at: number; top: number; gap: number };
+type Frame = { at: number; top: number; gap: number; after: number };
 
-/** Notes, after every painted frame from now on, where the view is and how far from the end. `stop` gives the frames. */
+/**
+ * Every frame from now on as it was drawn: where the view is and how far from the end. `stop` gives the frames.
+ * An IntersectionObserver's first answer holds the boxes as they are after the frame's own resize observers and right
+ * before its paint. Reading the layout in a task after the frame (`after`) also sees a change the next frame corrects
+ * before it is drawn, so that one is kept for a failure's words only.
+ */
 async function watchEnd(pane: Locator): Promise<() => Promise<Frame[]>> {
   await pane.evaluate((section) => {
     const body = section.querySelector<HTMLElement>('.ib-pbody')!;
     const seen = { on: true, frames: [] as Frame[] };
     (window as unknown as { __end: typeof seen }).__end = seen;
     const t0 = performance.now();
-    const painted = new MessageChannel();
-    painted.port1.onmessage = () => seen.frames.push({ at: Math.round(performance.now() - t0), top: Math.round(body.scrollTop), gap: Math.round(body.scrollHeight - body.scrollTop - body.clientHeight) });
-    const look = () => {
+    const room = () => parseFloat(getComputedStyle(body).paddingBottom) || 0;
+    const look = (now: number) => {
       if (!seen.on) return;
-      painted.port2.postMessage(0);
+      const [first, last] = [body.firstElementChild!, body.lastElementChild!];
+      const before = room();
+      // What turns the first part's place in the view into a scroll position.
+      const base = body.scrollTop + first.getBoundingClientRect().top - body.getBoundingClientRect().top;
+      const drawn = new IntersectionObserver((entries) => {
+        drawn.disconnect();
+        const view = entries.find((e) => e.target === body);
+        const end = entries.find((e) => e.target === last);
+        const start = entries.find((e) => e.target === first);
+        if (!view || !start || !end || !last.isConnected) return;
+        const past = end.boundingClientRect.bottom - view.boundingClientRect.bottom;
+        // The room under the last message can change within the frame (the floating foot): either side of it is the end.
+        const gaps = [past + before, past + room()];
+        seen.frames.push({
+          at: Math.round(now - t0),
+          top: Math.round(base + view.boundingClientRect.top - start.boundingClientRect.top),
+          gap: Math.round(gaps.sort((a, b) => Math.abs(a) - Math.abs(b))[0]!),
+          after: Math.round(body.scrollHeight - body.scrollTop - body.clientHeight),
+        });
+      });
+      for (const el of new Set([body, first, last])) drawn.observe(el);
       requestAnimationFrame(look);
     };
     requestAnimationFrame(look);
@@ -329,8 +353,6 @@ for (const phone of [false, true]) {
     const page = await context.newPage();
     page.setDefaultTimeout(30_000);
     const pane = page.locator(`section.ib-pane[data-thread-id="${thread}"]`);
-    const body = pane.locator('.ib-pbody').first();
-    const place = () => body.evaluate((b) => b.scrollTop);
     const pick = `Friday ${phone ? 'by phone' : 'by desk'}`;
     let release = () => {};
     const held = new Promise<void>((done) => (release = done));
@@ -358,17 +380,19 @@ for (const phone of [false, true]) {
       const preview = pane.locator('article[data-sending]').filter({ hasText: pick });
       await expect(preview).toBeVisible();
       const original = await preview.elementHandle();
-      const paragraph = pane.getByText('Why it matters 8', { exact: false }).last();
       await scrollUp(page, pane, 200, phone);
-      const reading = await place();
-      const line = await paragraph.evaluate(p => p.getBoundingClientRect().top);
+      // The line being read, not the scroll offset: the answered card above gets shorter, and the browser or the window
+      // then changes the offset to keep this line where it is.
+      const line = pane.getByText('Why it matters 6', { exact: false }).last();
+      await expect(line).toBeInViewport();
+      const lineAt = () => line.evaluate((p) => Math.round(p.getBoundingClientRect().top));
+      const reading = await lineAt();
       release();
       await expect.poll(async () => (await messages(studio, thread)).at(-1)!.author.kind).toBe('person');
       await expect(pane.locator('article[data-author="person"]').filter({ hasText: pick }).last()).toBeAttached();
       await page.waitForTimeout(1500);
       expect(await original.evaluate(row => row.isConnected && !row.hasAttribute('data-sending'))).toBe(true);
-      expect(Math.abs((await paragraph.evaluate(p => p.getBoundingClientRect().top)) - line)).toBeLessThanOrEqual(1);
-      expect(Math.abs((await place()) - reading), 'px moved as the Send landed').toBeLessThanOrEqual(1);
+      expect(Math.abs((await lineAt()) - reading), 'px the line being read moved as the Send landed').toBeLessThanOrEqual(1);
     } finally {
       release();
       fake.configure({ hold: false });
