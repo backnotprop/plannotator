@@ -3037,6 +3037,8 @@ export const EXPERIMENTAL_FEATURES = {
   assistant: "assistant",
   // Local spaces (docs/agent-guides/inbox-spaces.md): hidden, no Settings row; this computer's own.
   spaces: "spaces",
+  // A person's clicks in an agent's html block reach its thread and its agent (inbox-artifact-actions.ts, #4904): hidden, no Settings row.
+  views: "views",
   // One folder per account (docs/agent-guides/inbox-accounts.md): hidden, no Settings row yet; this computer's own.
   accounts: "accounts",
   // Agents in the cloud on the person's boat and Conductor accounts (docs/agent-guides/inbox-notifications-and-agents.md,

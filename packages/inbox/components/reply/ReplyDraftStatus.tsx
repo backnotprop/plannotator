@@ -56,7 +56,7 @@ export function ReplyDraftStamp({ view, text, files, measure, onDiscard, disable
   text: ReplyText;
   files: boolean;
   measure: () => void;
-  onDiscard: () => void;
+  onDiscard?: () => void;
   disabled: boolean;
 }) {
   const state = useSyncExternalStore(view.subscribe, view.read, view.read);
