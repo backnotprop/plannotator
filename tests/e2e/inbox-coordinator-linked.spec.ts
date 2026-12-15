@@ -14,7 +14,9 @@
  *     Rename coordinator… in its chat's "…" names it on Laptop, shown in Studio's sidebar, header and reply box at once.
  *  4. Ended on Laptop: the workers are rows again by themselves (the change reaches it with no reload).
  *
- *  5. Both directions at once, desktop and phone: only agents with personal work remain in the sidebar. Check
+ *  5. From a phone on Laptop, pick a Tot for Studio's coordinator. A change back on Studio reaches the phone live.
+ *
+ *  6. Both directions at once, desktop and phone: only agents with personal work remain in the sidebar. Check
  *     alignment, folds, waiting count, an open agent filter, New message, releasing and stopping.
  *
  * Pictures: whole-window shots at 1440×900, light and dark, in PLANNOTATOR_COORDINATOR_LINKED_SHOTS or
@@ -167,12 +169,6 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
     .poll(async () => (await read<{ machines: { id: string; marks?: string[] }[] }>(studio, '/api/inbox/machines')).machines.find((m) => m.id === laptop.id)?.marks?.includes('coordinators') ?? false, { timeout: 30_000 })
     .toBe(true);
   folder = scratchProject(join(laptop.root, 'src'), 'harbor');
-  chat = await say(CHAT_SESSION, 'Release week', 'Two threads are moving: the changelog and the signing fix. Alice Moreno reviews the changelog.');
-  workers = [
-    await say('ses-laptop-changelog', 'Harbor changelog', 'The changelog for 4.2 is drafted; three entries wait on Bob Tully.'),
-    await say('ses-laptop-signing', 'Signing fix', 'The signing fix is on a branch; the notarization step still fails on the CI runner.'),
-  ];
-  other = await say('ses-laptop-docs', 'Docs search', 'The docs search index is half the size now.');
   context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
   page = await context.newPage();
   page.on('pageerror', (error) => errors.push(error.message));
@@ -187,7 +183,21 @@ test.afterAll(async () => {
 });
 
 test("1. Before: Laptop's chat and its workers are ordinary rows in Studio's list", async () => {
+  // A genuinely empty list takes its first linked row without a reload or a press of Show.
   await page.goto(studio.url);
+  await expect(page.locator('[data-inbox-empty]:not([aria-busy])')).toBeVisible();
+  chat = await say(CHAT_SESSION, 'Release week', 'Two threads are moving: the changelog and the signing fix. Alice Moreno reviews the changelog.');
+  await expect(row(chat)).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('[data-inbox-notice]')).toHaveCount(0);
+
+  workers = [
+    await say('ses-laptop-changelog', 'Harbor changelog', 'The changelog for 4.2 is drafted; three entries wait on Bob Tully.'),
+    await say('ses-laptop-signing', 'Signing fix', 'The signing fix is on a branch; the notarization step still fails on the CI runner.'),
+  ];
+  other = await say('ses-laptop-docs', 'Docs search', 'The docs search index is half the size now.');
+  const notice = page.locator('[data-inbox-notice]');
+  await expect(notice).toContainText(/^3 new threads/, { timeout: 30_000 });
+  await notice.click();
   for (const thread of [chat, ...workers, other]) await expect(row(thread)).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('[data-co-inbox]')).toHaveCount(0);
   await shot('01-before-laptop-rows-in-studio');
@@ -216,18 +226,20 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   await expect(page.locator('.ib-lbody')).not.toContainText(/\d threads|needs? you/);
 
   // The person read both; then the coordinator writes: its row goes to the top, unread.
-  // Read, both fold into Quiet, the coordinator's as the other.
+  // Return in the same window. Reloading here races the reply against the first linked list read,
+  // which adopts everything. A settled list holds new agent activity behind Show.
   for (const [thread, left] of [[chat, [other]], [other, []]] as const) {
     await row(thread).click();
     await expect(page.locator(`section.ib-pane[data-thread-id="${thread}"]`).first()).toBeVisible();
-    await expect(async () => {
-      await page.goto('about:blank');
-      await page.goto(studio.url);
-      await expect(page.locator('.ib-lbody [data-section-id="quiet"] .ib-band')).toBeVisible();
-      expect(await drawn(page)).toEqual([...left]);
-    }).toPass({ timeout: 30_000 });
+    await page.goBack();
+    await expect(page.locator('.ib-lbody [data-section-id="quiet"] .ib-band')).toBeVisible();
+    await expect.poll(() => drawn(page), { timeout: 30_000 }).toEqual([...left]);
   }
   await say(CHAT_SESSION, '', 'The signing fix passed. Alice Moreno still has the changelog.', chat);
+  const notice = page.locator('[data-inbox-notice]');
+  await expect(notice).toContainText('Release week', { timeout: 20_000 });
+  expect(await drawn(page)).toEqual([]);
+  await notice.click();
   await expect.poll(() => drawn(page), { timeout: 20_000 }).toEqual([chat]);
   await expect(row(chat)).toHaveClass(/\bib-u\b/);
   await page.locator('.ib-lbody [data-section-id="quiet"] .ib-band').click();
@@ -265,7 +277,7 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   await expect(list.locator(`[data-co-row="${workers[1]}"]`)).toHaveCSS('opacity', '0.45');
   await linked.screenshot({ path: join(shots, '02b-laptop-asks-linked-in-studio.png') });
   // Its details, written by Laptop's coordinator through the real CLI: Studio's list says only that it has them, and on
-  // hover its window reads them from Laptop. Beside the row, and long ones scroll under the pointer.
+  // hover its window reads them from Laptop. Above or below the row, and long ones scroll under the pointer.
   const details = ['Wants: "finish the changelog first", before the announcement.', 'Decided: one line per merged pull request, no internal names.', ...Array.from({ length: 60 }, (_, i) => `Left ${i + 1}: check the entry for pull request ${i + 101}.`)].join('\n');
   const noted = cli(laptop, 'coordinator', 'ask', 'changelog', '--details', details, '--session', CHAT_SESSION);
   expect(noted.status, noted.err).toBe(0);
@@ -282,7 +294,10 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   await settled(linked);
   await linked.screenshot({ path: join(shots, '02f-ask-details-in-studio.png') });
   const [tipBox, rowBox] = [(await tip.boundingBox())!, (await row1.boundingBox())!];
-  expect(tipBox.x + tipBox.width).toBeLessThanOrEqual(rowBox.x);
+  // Over or under the row as any tooltip, never on it nor past the window's edge.
+  expect(tipBox.y + tipBox.height <= rowBox.y || tipBox.y >= rowBox.y + rowBox.height).toBe(true);
+  expect(tipBox.y).toBeGreaterThanOrEqual(0);
+  expect(tipBox.y + tipBox.height).toBeLessThanOrEqual(linked.viewportSize()!.height);
   expect(tipBox.height).toBeLessThanOrEqual(541);
   await linked.mouse.move(tipBox.x + tipBox.width / 2, tipBox.y + 40, { steps: 12 });
   await linked.mouse.wheel(0, 4000);
@@ -344,16 +359,17 @@ test("3. From Studio's window, Laptop's chat replies through the threads' box, a
   await more.click();
   await page.getByRole('menuitem', { name: 'Change Tot' }).click();
   const picker = page.locator(`[data-tot-picker="${coordinator}"]`);
-  await expect(picker.getByRole('radio')).toHaveCount(12);
-  await picker.locator('[data-tot="night-owl"]').click();
+  await expect(picker.getByRole('radio')).toHaveCount(35);
+  await expect(picker.getByRole('radio', { checked: true })).toHaveAttribute('data-tot', 'claude-code');
+  await picker.locator('[data-tot="codex"]').click();
   await expect(picker).toHaveCount(0);
-  await expect(page.locator(`[data-coordinator-nav="${coordinator}"] .ib-co-face`)).toHaveAttribute('data-co-tot', 'night-owl');
+  await expect(page.locator(`[data-coordinator-nav="${coordinator}"] .ib-co-face`)).toHaveAttribute('data-co-tot', 'codex');
   await expect
     .poll(async () => {
       const res = await fetch(`${base(laptop)}/api/inbox/coordinators`, { headers: { 'Sec-Fetch-Site': 'same-origin' } });
       return ((await res.json()) as { coordinators: { id: string; tot?: string }[] }).coordinators.find((c) => c.id === coordinator)?.tot;
     }, { timeout: 20_000 })
-    .toBe('night-owl');
+    .toBe('codex');
   // Renamed from Studio's window (its chat's "…"): the thread's rename goes to Laptop, and its new name shows here at once,
   // over the name it was made with; the reply box says it too.
   await chatPane.locator('[data-thread-more]').first().click();
@@ -379,14 +395,17 @@ test("3. From Studio's window, Laptop's chat replies through the threads' box, a
   await backToCoordinator(page);
   await backToCoordinator(page, workers[0]);
   await page.reload();
-  await expect(page.locator(`[data-coordinator-nav="${coordinator}"] .ib-co-face`)).toHaveAttribute('data-co-tot', 'night-owl', { timeout: 20_000 });
+  await expect(page.locator(`[data-coordinator-nav="${coordinator}"] .ib-co-face`)).toHaveAttribute('data-co-tot', 'codex', { timeout: 20_000 });
   // Its words in a worker's thread carry the Tot too.
   const told = await fetch(`${base(laptop)}/api/inbox/coordinator`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: { host: 'claude-code', session: CHAT_SESSION }, verb: 'tell', thread: workers[0], text: 'Ask Bob Tully about the three entries today.' }) });
   expect(told.status, await told.clone().text()).toBe(200);
   await page.goto(`${studio.url}#thread=${workers[0]}`);
   const words = page.locator(`section.ib-pane[data-thread-id="${workers[0]}"] .ib-message`).filter({ hasText: 'Ask Bob Tully about the three entries today.' });
-  await expect(words.locator('[data-co-tot="night-owl"] img')).toBeVisible({ timeout: 20_000 });
+  await expect(words.locator('[data-co-tot="codex"] img')).toBeVisible({ timeout: 20_000 });
+  await expect(words.locator('[data-mood]')).toHaveCount(0);
   await shot('03b-its-tot-on-its-words-in-a-thread');
+  await say(CHAT_SESSION, '', ':::question\nPublish the changelog?\n\n- [ ] Yes\n- [ ] No\n:::', chat);
+  await expect(page.locator(`[data-coordinator-nav="${coordinator}"] [data-mood]`)).toHaveAttribute('data-mood', 'ask', { timeout: 20_000 });
 });
 
 test("4. Ended on Laptop: the workers are rows again by themselves", async () => {
@@ -394,23 +413,43 @@ test("4. Ended on Laptop: the workers are rows again by themselves", async () =>
   await expect(page.locator('[data-coordinator-nav]')).toHaveCount(0);
   for (const thread of [chat, ...workers, other]) await expect(row(thread)).toBeVisible({ timeout: 20_000 });
   await shot('04-ended-on-laptop-rows-back-in-studio');
+  // Close the test question before the later sidebar test counts waiting agents.
+  await pressOn(`/api/inbox/threads/${chat}/read`, {});
   expect(errors).toEqual([]);
 });
 
-test('5. The reverse direction on a phone keeps the remote author accessible and the header unique', async ({ browser }) => {
-  const thread = await say('ses-studio-docs', 'Docs', 'The index is ready.', undefined, studio, scratchProject(join(studio.root, 'src'), 'docs'));
+test('5. On a phone the remote author stays accessible and Tot changes reach both windows in reverse', async ({ browser }) => {
+  const project = scratchProject(join(studio.root, 'src'), 'docs');
+  const thread = await say('ses-studio-docs', 'Docs', 'The index is ready.', undefined, studio, project);
   const made = await pressOn('/api/inbox/coordinators', { thread_id: thread, name: 'Docs desk' }, studio);
   const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   try {
+    await page.goto(studio.url);
     await phone.goto(`${laptop.url}#thread=${thread}`);
     const pane = phone.locator(`[data-co-chat][data-thread-id="${thread}"]`);
     await expect(pane.locator('[data-co-head]')).toHaveText('Docs desk');
     const reply = pane.locator('article.ib-message').filter({ hasText: 'The index is ready.' });
     await expect(reply).toHaveAccessibleName(/Docs desk/);
     await expect(reply.locator('.ib-fl-nm, .ib-mk')).toHaveCount(0);
+
+    // The phone on Laptop and the open window on Studio follow the same record, in both directions.
+    const head = pane.locator('[data-co-head] .ib-co-face');
+    const owner = page.locator(`[data-coordinator-nav="${made.coordinator.id}"] .ib-co-face`);
+    await expect(head).toHaveAttribute('data-co-tot', 'claude-code');
+    await expect(owner).toHaveAttribute('data-co-tot', 'claude-code');
+    await pane.locator('[data-thread-more]').tap();
+    await phone.getByRole('menuitem', { name: 'Change Tot' }).tap();
+    await phone.getByRole('radio', { name: 'Kiro' }).tap();
+    await expect(head).toHaveAttribute('data-co-tot', 'kiro');
+    await expect(owner).toHaveAttribute('data-co-tot', 'kiro', { timeout: 20_000 });
+    await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/tot`, { tot: 'night-owl' }, studio);
+    await expect(head).toHaveAttribute('data-co-tot', 'night-owl', { timeout: 20_000 });
+    await say('ses-studio-docs', '', ':::question\nPublish the index?\n\n- [ ] Yes\n- [ ] No\n:::', thread, studio, project);
+    for (const face of [head, owner]) await expect(face.locator('[data-mood]')).toHaveAttribute('data-mood', 'ask', { timeout: 20_000 });
   } finally {
     await phone.close();
-    // The tests after this one count the coordinators in the sidebar.
+    // The later sidebar test counts both coordinators and agents waiting on a question.
+    await pressOn(`/api/inbox/threads/${thread}/read`, {}, studio);
     await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, studio);
   }
 });
@@ -557,6 +596,77 @@ test('Sidebar agents on both computers and phone follow adoption, release and st
   }
 });
 
+test('thread mentions across two Inboxes open a worker tab only from its own chat', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const proof = join(process.env.PLANNOTATOR_E2E_PROOF_DIR ?? join(repo, '.local/proof'), 'thread-mentions');
+  mkdirSync(proof, { recursive: true });
+  for (const [owner, viewer] of [[laptop, studio], [studio, laptop]] as const) {
+    const project = scratchProject(join(owner.root, 'src'), 'fleet');
+    const send = (session: string, title: string, body: string, reply?: string) => say(session, title, body, reply, owner, project);
+    const lead = 'fleet-lead';
+    const task = await send('fleet-costs', 'Compute Ops', 'The estimate covers the next three months.');
+    await send('fleet-costs', '', Array.from({ length: 32 }, (_, i) => `Cluster ${i + 1} is included in the estimate.`).join('\n\n'), task);
+    const personal = await send('fleet-docs', 'Release notes', `The docs shipped. See ${task} for the cost breakdown.`);
+    const root = await send(lead, 'Release desk', `I checked [the estimate](#thread=${task}&msg=${task}). The [release notes](#thread=${personal}) are ready.`);
+    const made = await pressOn('/api/inbox/coordinators', { thread_id: root }, owner);
+    const adopt = await fetch(`${base(owner)}/api/inbox/coordinator`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: { host: 'claude-code', session: lead }, verb: 'adopt', thread: task }),
+    });
+    expect(adopt.status, await adopt.text()).toBe(200);
+    const phone = owner === studio;
+    const on = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }, isMobile: phone, hasTouch: phone, reducedMotion: 'reduce', deviceScaleFactor: 2 });
+    try {
+      const address = `${viewer.url}#thread=${root}`;
+      await on.goto(address);
+      const chat = on.locator(`[data-co-chat][data-thread-id="${root}"]`);
+      const worker = chat.locator(`[data-tref-chip="${task}"]`);
+      await expect(worker).toHaveAttribute('data-tref-state', /^(?!looking|unlisted).+$/, { timeout: 30_000 });
+      const capture = async (name: string, pane: typeof chat) => {
+        if (phone) return;
+        await on.mouse.move(1, 1);
+        for (const colorScheme of ['light', 'dark'] as const) {
+          await on.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+          await on.waitForTimeout(300);
+          await pane.locator('article.ib-message').first().screenshot({ path: join(proof, `${name}-${colorScheme}.png`), animations: 'disabled' });
+        }
+      };
+      await capture('chat', chat);
+      if (!phone) {
+        const [tab] = await Promise.all([on.context().waitForEvent('page'), worker.click({ modifiers: ['ControlOrMeta'] })]);
+        await expect(tab).toHaveURL(new RegExp(`#thread=${task}`));
+        await tab.close();
+        await expect(on.locator('.ib-co-worker:visible')).toHaveCount(0);
+      }
+      const before = await on.evaluate(() => history.length);
+      if (phone) await worker.tap();
+      else await worker.click();
+      const dock = on.locator('.ib-co-dock');
+      await expect(dock.locator(`[role="tab"][data-key="${task}"]`)).toHaveAttribute('aria-selected', 'true');
+      await expect(dock.locator(`[data-message-id="${task}"]`)).toBeInViewport();
+      if (phone) {
+        expect((await dock.boundingBox())!.width).toBeGreaterThan(350);
+        continue;
+      }
+      await expect(on).toHaveURL(address);
+      expect(await on.evaluate(() => history.length)).toBe(before);
+      await chat.locator(`[data-tref-chip="${personal}"]`).click();
+      const ordinary = on.locator(`section.ib-pane[data-thread-id="${personal}"]`);
+      const bare = ordinary.locator(`a[href="#thread=${task}"]`);
+      await expect(bare).toContainText('Compute Ops');
+      await capture('message', ordinary);
+      await on.goBack();
+      await expect(worker).toBeInViewport();
+      await chat.locator(`[data-tref-chip="${personal}"]`).click();
+      await bare.click();
+      await expect(on).toHaveURL(new RegExp(`#thread=${task}`));
+      await expect(on.locator(`section.ib-pane[data-thread-id="${task}"]:visible`)).toHaveCount(1);
+    } finally {
+      await on.close();
+      await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, owner);
+    }
+  }
+});
+
 test('forty waiting workers leave room for a running personal agent and only visible threads count as new', async () => {
   test.setTimeout(120_000);
   const stop = new AbortController();
@@ -616,3 +726,55 @@ test('forty waiting workers leave room for a running personal agent and only vis
     await pressOn(`/api/inbox/coordinators/${id}/end`, {});
   }
 });
+
+// One conversation in each direction. The thread's routing address on every plain Send
+// must not turn five messages in a row into five quotes of the same agent.
+for (const phone of [false, true]) {
+  test('coordinator reply previews on the other computer point to the right two of five messages ' + (phone ? 'on phone' : 'on desktop'), async ({ browser }) => {
+    const [owner, reader] = phone ? [studio, laptop] : [laptop, studio];
+    const session = 'ses-release-' + owner.name;
+    const project = scratchProject(join(owner.root, 'src'), 'harbor-release');
+    const write = (body: string, to?: string) => say(session, 'Release desk', body, to, owner, project);
+    const thread = await write('The release candidate is ready.');
+    const made = await pressOn('/api/inbox/coordinators', { thread_id: thread, name: 'Release desk' }, owner);
+    const view = await browser.newPage({
+      viewport: phone ? { width: 390, height: 844 } : { width: 1360, height: 850 },
+      isMobile: phone, hasTouch: phone, deviceScaleFactor: 2, reducedMotion: 'reduce',
+    });
+    try {
+      const words = ['Is the Mac build signed?', 'Move the demo to Friday.', 'Did the import fix make it in?', 'Leave the pricing page alone.', 'Send me the notes when ready.'];
+      for (const [i, text] of words.entries()) {
+        await pressOn(`/api/inbox/messages/${thread}/reply`, { words: text, idempotency_key: `release-${i}` }, owner);
+      }
+      const res = await fetch(`${base(owner)}/api/inbox/threads/${thread}`, { headers: { 'Sec-Fetch-Site': 'same-origin' } });
+      const originals = (await res.json()).thread.messages as { id: string; body: string }[];
+      const ids = words.map(text => originals.find(m => m.body.startsWith(text))!.id);
+      await write('Yes. Apple signed it this morning.', ids[0]);
+      await write('It’s in the build. I tested it with the sample file.', ids[2]);
+      await view.goto(`${reader.url}#thread=${thread}`);
+      const pane = view.locator(`[data-co-chat][data-thread-id="${thread}"]`);
+      const quotes = pane.locator('[data-sent-quote]');
+      await expect(pane.getByText('It’s in the build.', { exact: false }).first()).toBeVisible({ timeout: 30_000 });
+      await expect(quotes).toHaveText([words[0]!, words[2]!]);
+      await expect(quotes.first()).toHaveAccessibleName(/your message.*Mac build/);
+      expect(await pane.locator('.ib-pbody').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      if (phone) await quotes.last().tap();
+      else await quotes.last().press('Enter');
+      await expect(pane.locator(`[data-message-article="${ids[2]}"]`)).toBeFocused();
+      // Put the reply far enough below its original to need Back.
+      for (let i = 0; i < 32; i++) await write(`Check ${i + 1} passed.`, thread);
+      await write('The signed build is now live.', ids[0]);
+      const last = pane.locator('[data-message-article]').filter({ hasText: 'The signed build is now live.' });
+      const link = last.locator('[data-sent-quote]');
+      await link.scrollIntoViewIfNeeded({ timeout: 30_000 });
+      await link.click();
+      await expect(pane.locator(`[data-message-article="${ids[0]}"]`)).toBeFocused();
+      await pane.getByRole('button', { name: 'Back to where you were' }).click({ timeout: 8_000 });
+      await expect(link).toBeInViewport();
+      await expect(link).toBeFocused();
+    } finally {
+      await view.close();
+      await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, owner);
+    }
+  });
+}

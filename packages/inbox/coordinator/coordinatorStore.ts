@@ -161,6 +161,8 @@ export function useCoordinators(): CoordinatorsState {
   return useSyncExternalStore(subscribe, () => state, () => OFF);
 }
 
+export const isCoordinatorChat = (thread: string | null | undefined) => !!thread && state.byChat.has(thread);
+
 /** The coordinator, not ended, whose chat is this thread. */
 export const coordinatorOfChat = (list: CoordinatorsState, threadId: string | null | undefined): InboxCoordinator | null =>
   (threadId && list.byChat.get(threadId)) || null;

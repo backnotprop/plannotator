@@ -496,3 +496,27 @@ test.skipIf(!hasDom)('a Glass face keeps its rounded tile while it moves: every 
   // It still dips and hops (a uniform scale), so the guard is not passing on a face that never scales.
   expect(squashes).toBeGreaterThan(0);
 });
+
+test.skipIf(!hasDom)('every crew portrait shares the visibility gate without installing agent pointer tracking', async () => {
+  const { TotRig } = await import('../coordinator/TotRig');
+  const { COORDINATOR_TOTS } = await import('../../shared/inbox/coordinator-tot');
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  const show = (signal: 'idle' | 'working') => act(() => {
+    root!.render(<>{COORDINATOR_TOTS.map(tot => <TotRig key={tot} tot={tot} signal={signal} />)}</>);
+  });
+  show('idle');
+  expect([...host.children].filter(el => running(el).length)).toHaveLength(COORDINATOR_TOTS.length);
+  expect(loops(host)).toHaveLength(0);
+  await until(() => running(host!).length === 0, 'the crew to settle');
+  expect(motion.agentPointerActivity()).toEqual({ listening: false, frame: false });
+  motion.coverAgentMarks(host, true);
+  expect(running(host)).toEqual([]);
+  show('working');
+  expect(running(host)).toEqual([]);
+  motion.coverAgentMarks(host, false);
+  expect([...host.children].filter(el => loops(el).length)).toHaveLength(COORDINATOR_TOTS.length);
+  act(() => root!.render(null));
+  expect(made.filter(a => a.playState === 'running' || a.playState === 'paused')).toHaveLength(0);
+});

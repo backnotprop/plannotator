@@ -57,7 +57,7 @@ const COLLECTIONS: Record<string, { word: string; param: string }> = {
 
 /**
  * The GET routes that answer bytes (a picture, a file, a download), and those
- * that honour `Range`. Every other GET answers JSON, but `events`, a stream.
+ * that honour `Range`. Every other route answers JSON, but `events` and Ask AI's `query`, a stream.
  */
 const BYTES = new Set([
   'GET whats-new/image', 'GET projects/:id/picture', 'GET threads/:id/decisions', 'GET attachments/:id/image', 'GET attachments/:id/video',
@@ -66,7 +66,7 @@ const BYTES = new Set([
   'GET messages/:id/guide/review-image', 'GET messages/:id/guide/review-markdown-image',
 ]);
 const RANGE = new Set(['GET attachments/:id/video', 'GET attachments/:id/audio', 'GET attachments/:id/download', 'GET messages/:id/image', 'GET open-in/file/raw']);
-const STREAM = new Set(['GET events']);
+const STREAM = new Set(['GET events', 'POST ask/ai/query']);
 
 export type DoorEntry = {
   /** `GET threads/:id`: what `health.door.routes` lists for it. */
@@ -85,14 +85,15 @@ export type DoorEntry = {
   auth: 'token' | 'none';
   /**
    * `read`: a GET. `hold`: a write that may wait offline and be sent later (a second copy changes nothing).
-   * `now`: a write that is sent now or never. `bytes`: a file's bytes as the body.
+   * `now`: a write that is sent now or never. `bytes`: a file's bytes as the body. `live`: a linked computer's window's
+   * press answered as that window's route answers it, never recorded, so it carries no key (a side chat's).
    */
-  kind: 'read' | 'hold' | 'now' | 'bytes';
+  kind: 'read' | 'hold' | 'now' | 'bytes' | 'live';
   /** The outbox's kind for a write (DOOR_WRITES), null for a read and the door's own routes. */
   write: string | null;
   /** Where the idempotency key goes: the JSON body, the query (a raw body), or nowhere. */
   key: 'body' | 'query' | null;
-  /** What a GET answers. */
+  /** What it answers: Ask AI's query streams its answer, as `events` does. */
   answer: 'json' | 'bytes' | 'stream';
   /** The GET honours `Range` and `If-Range`. */
   range: boolean;
@@ -153,9 +154,9 @@ export function doorEntries(): DoorEntry[] {
       window,
       grant: row.grant,
       auth: row.name === 'POST pair' ? 'none' : 'token',
-      kind: row.method === 'GET' ? 'read' : row.raw ? 'bytes' : write === 'append' || write === 'set' ? 'hold' : 'now',
+      kind: row.method === 'GET' ? 'read' : row.raw ? 'bytes' : found?.entry.live ? 'live' : write === 'append' || write === 'set' ? 'hold' : 'now',
       write,
-      key: row.method === 'GET' || !write ? null : row.raw ? 'query' : 'body',
+      key: row.method === 'GET' || !write || found?.entry.live ? null : row.raw ? 'query' : 'body',
       answer: STREAM.has(row.name) ? 'stream' : BYTES.has(row.name) ? 'bytes' : 'json',
       range: RANGE.has(row.name),
       relay: row.relay,

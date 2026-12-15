@@ -156,7 +156,14 @@ export const inboxImageSrcResolver: ImageSrcResolver = (path, base) => {
  */
 export const MESSAGE_IMAGE_WIDTH = 1600;
 export const GALLERY_IMAGE_WIDTH = 800;
+/** One more than four times as wide as tall is drawn the message's whole width, on a sharp screen too. */
+export const WIDE_GALLERY_IMAGE_WIDTH = 1600;
 export const TILE_IMAGE_WIDTH = 128;
+
+/** A regular grid card is about 220 CSS pixels wide. Keep the gallery copy on high-density screens. */
+export function artifactImageUrl(url: string, width: number | undefined): string {
+  return drawnImageUrl(url, width, typeof window !== 'undefined' && window.devicePixelRatio > 1 ? GALLERY_IMAGE_WIDTH : 320);
+}
 
 /**
  * An Inbox image route's URL asking for the picture at most `width` wide. Any other URL (a tour's asset, a

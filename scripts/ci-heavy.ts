@@ -11,9 +11,10 @@
  * is named for a partial run, and it never counts as a green heavy run: not
  * here, not for the 3-hourly skip, not for release-test reuse.
  *
- * `summary`: passes when every suite the run called succeeded and no job in
+ * `summary`: passes when every suite the run called succeeded, no job in
  * the run skipped beyond EXPECTED_SKIPS (a suite whose jobs all skipped still
- * reports success to its caller). Otherwise it
+ * reports success to its caller) and the job's FLAKY_STEP passed (no browser
+ * test flaky twice in a row: scripts/e2e-flaky.ts). Otherwise it
  * fails, and its job summary names the first failing job (the suites in
  * heavy.yml's order, then the failed job inside it, `<suite> / <job>`) and, on
  * main, main's first-parent commits since the last green heavy run (at most
@@ -41,6 +42,12 @@ import { join } from 'node:path';
 
 /** heavy.yml's one check; a run counts as a heavy run only when it succeeded. */
 export const HEAVY_GATE = 'Heavy CI (all green)';
+/**
+ * The step of the heavy-ci job that fails when a browser test was flaky (failed, then passed on its retry) in this run
+ * and in the previous full heavy run on main (scripts/e2e-flaky.ts). It turns only the heavy-ci job red, so the
+ * release gate's test-only fix rule reads it by this name (scripts/release-gate-rerun.ts).
+ */
+export const FLAKY_STEP = 'No browser test flaky twice in a row';
 /** The events of heavy runs on main. */
 export const HEAVY_EVENTS = ['schedule', 'workflow_dispatch'];
 /** The most commits the red summary lists. */
@@ -60,7 +67,7 @@ export type Run = {
   repository?: { full_name: string };
   head_repository?: { full_name: string };
 };
-export type Job = { name: string; status: string; conclusion: string | null; started_at?: string | null };
+export type Job = { name: string; status: string; conclusion: string | null; started_at?: string | null; steps?: { name: string; conclusion: string | null }[] };
 export type Needs = Record<string, { result: string; outputs?: Record<string, string> }>;
 export type Git = (args: string[]) => { ok: boolean; out: string; err: string };
 
@@ -250,6 +257,13 @@ function write(lines: string[]): void {
 
 const heavyYaml = () => readFileSync(join(import.meta.dir, '..', '.github/workflows/heavy.yml'), 'utf8');
 
+/** The run's flaky step (FLAKY_STEP) failed: a test flaky twice in a row (its `verdict` output), or the step broke before it could judge. */
+const flakyRed = () => process.env.FLAKY_OUTCOME === 'failure';
+const flakyRedLine = () =>
+  process.env.FLAKY_VERDICT === 'twice'
+    ? `A browser test was flaky (passed only on its retry) in this run and in the previous full heavy run on main: see "Flaky: passed on the second try" above (${FLAKY_STEP}).`
+    : `The flaky tests could not be judged: the step ${FLAKY_STEP} failed before a verdict (see its log). Re-run this job.`;
+
 /** A partial run's verdict: did every suite it ran pass, with no job skipped beyond the expected ones? Never a full green run. */
 async function partialSummary(needs: Needs): Promise<number> {
   const { suitesOf } = await import('./release-gate-rerun');
@@ -275,6 +289,10 @@ async function partialSummary(needs: Needs): Promise<number> {
     write([`### Partial heavy run (${names}): not proven`, '', `This run's jobs could not be read (${(e as Error).message}). Re-run this job.`, '', note]);
     return 1;
   }
+  if (!failed.length && !skipped.length && flakyRed()) {
+    write([`### Partial heavy run (${names}): RED`, '', flakyRedLine(), '', note]);
+    return 1;
+  }
   if (!failed.length && !skipped.length) {
     write([`### Partial heavy run (${names}): green`, '', `Every job of ${names} passed on ${(process.env.GITHUB_SHA ?? '').slice(0, 9)}. No other suite ran.`, '', note]);
     return 0;
@@ -297,15 +315,19 @@ async function summary(): Promise<number> {
       write([`### Heavy run: not proven`, '', `Every suite reported success, but this run's jobs could not be read to check that none was skipped (${(e as Error).message}). Re-run this job.`]);
       return 1;
     }
-    if (!skipped.length) {
+    if (!skipped.length && !flakyRed()) {
       write([`### Heavy run: all green`, '', `Every suite passed on ${(process.env.GITHUB_SHA ?? '').slice(0, 9)}.`]);
       return 0;
+    }
+    if (!skipped.length) {
+      write(['### Heavy run: RED', '', flakyRedLine()]);
+      return 1;
     }
     write(['### Heavy run: RED', '', `Every suite reported success, but these jobs skipped, so their tests did not run: ${skipped.join(', ')}.`]);
     console.log(`::error title=Heavy run red::${skipped.length} job(s) skipped in a heavy run; see this job's summary.`);
     return 1;
   }
-  const lines = ['### Heavy run: RED', '', `Failed: ${failed.map((id) => `${id} (${resultOf(needs, id)})`).join(', ')}.`];
+  const lines = ['### Heavy run: RED', '', `Failed: ${failed.map((id) => `${id} (${resultOf(needs, id)})`).join(', ')}.`, ...(flakyRed() ? [flakyRedLine()] : [])];
   let jobs: Job[] = [];
   try {
     jobs = jobsFetcher()(selfId);

@@ -28,6 +28,7 @@ import { PullDetailsLine } from '../../pulls/PullDetailsLine';
 import { HostMark } from '../../icons';
 import type { MessageBodyProps } from './types';
 import { noop } from '../../thread/helpers';
+import { isPendingReply } from '../../thread/pendingReply';
 import { sentPartViewer } from './sentPartViewer';
 import { useBodyText } from './useBodyText';
 import { useBodyImages } from './useBodyImages';
@@ -175,7 +176,7 @@ export function MessageBody({
     <LocalLinkMatchContext.Provider value={refMatch}>
     <OpenInCodeSpans scope={{ thread: message.thread_id, message: message.id }} on={codeHovers}>
     <FileRefCodeSpans on={refsOn} hover={codeHovers} scope={{ thread: message.thread_id, message: message.id }} openRef={openFileRefRef}>
-    <div className="ib-body" data-message-id={message.id} data-text-comments={comments ? '' : undefined} data-sent-reply={replyParts ? '' : undefined} ref={bodyRef} onMouseUpCapture={comments?.onOpen ? readPress : undefined} onClickCapture={openHashtag} onClick={comments?.onOpen ? openHighlight : undefined}>
+    <div className="ib-body" data-message-id={isPendingReply(message) ? undefined : message.id} data-text-comments={comments ? '' : undefined} data-sent-reply={replyParts ? '' : undefined} ref={bodyRef} onMouseUpCapture={comments?.onOpen ? readPress : undefined} onClickCapture={openHashtag} onClick={comments?.onOpen ? openHighlight : undefined}>
       {refCard}
       {tagPeek.node}
       {/* "What <agent> got": the stored text in place of everything drawn; the link below stays the same button. */}

@@ -20,7 +20,8 @@
  *     suite on a commit between X and T may fail in L again, nothing else.
  *  4. B, the newest finished full run on X on main, failed in exactly L, its
  *     summary failing with it, no job cancelled or skipped unexpectedly, no
- *     suite missing.
+ *     suite missing, and its summary's FLAKY_STEP not failed (a browser test
+ *     flaky twice in a row: scripts/e2e-flaky.ts).
  *  5. X..T is not empty and holds test files only (`isTestOnlyPath`) that no
  *     code reaches by an import: see `importer` and `runtimeTestImports`.
  *  6. A finished heavy run on T, on main or dispatched on the tag, passed
@@ -38,7 +39,7 @@
  * exact head SHA, and job names and conclusions. A failed read refuses.
  * scripts/release-gate-rerun.test.ts checks it.
  */
-import { EXPECTED_SKIPS, HEAVY_GATE, isPartial, type Job, type Run } from './ci-heavy';
+import { EXPECTED_SKIPS, FLAKY_STEP, HEAVY_GATE, isPartial, type Job, type Run } from './ci-heavy';
 
 export const HEAVY_PATH = '.github/workflows/heavy.yml';
 const HEAVY_EVENTS = ['schedule', 'workflow_dispatch'];
@@ -190,6 +191,12 @@ function baseShape(run: Run, jobs: Job[], suites: Suite[]): { lane: string } | {
   if (summaryJob?.conclusion !== (failed.length ? 'failure' : 'success')) odd.push(`${HEAVY_GATE} (${summaryJob?.conclusion ?? summaryJob?.status ?? 'missing'})`);
   const missing = suites.filter((s) => !jobs.some((job) => suiteOfJob(job.name, [s])));
   if (missing.length) return { why: `heavy run ${run.id} on ${short(run.head_sha)} has no job of ${missing.map((s) => s.name).join(', ')}` };
+  // Red also for a browser test flaky twice in a row (or that step did not pass: not known): no lane re-run clears it.
+  // Runs from before the step have none, and no retries either.
+  const flaky = summaryJob?.steps?.find((step) => step.name === FLAKY_STEP);
+  if (flaky && flaky.conclusion !== 'success') {
+    return { why: `heavy run ${run.id} on ${short(run.head_sha)} has ${FLAKY_STEP} ${flaky.conclusion ?? 'unfinished'} (a browser test flaky twice in a row, or not known): run the full heavy run` };
+  }
   if (odd.length) return { why: `heavy run ${run.id} on ${short(run.head_sha)} is not red only in failed jobs: ${odd.join(', ')}` };
   if (!failed.length) return { why: `heavy run ${run.id} on ${short(run.head_sha)} has no failed job` };
   if (failed.length > 1) return { why: `heavy run ${run.id} on ${short(run.head_sha)} failed in more than one lane (${failed.join(', ')}): run the full heavy run` };

@@ -1,4 +1,4 @@
-/** The foldable section of coordinators above Agents, shown as "Projects". Only expanded rows load the coordinator chunk. */
+/** The foldable section of coordinators above Agents. Only expanded rows load the coordinator chunk. */
 import { useSyncExternalStore, type ReactNode } from 'react';
 import { readRoute } from '../app/route';
 import { Icon } from '../icons';

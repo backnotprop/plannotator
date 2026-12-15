@@ -124,6 +124,7 @@ packages/inbox/coordinator/coordinatorNavCurrent.test.tsx
 packages/inbox/coordinator/coordinatorNewEntry.test.tsx
 packages/inbox/coordinator/coordinatorNotRunning.test.tsx
 packages/inbox/coordinator/coordinatorOff.test.tsx
+packages/inbox/coordinator/coordinatorPaneHistory.test.tsx
 packages/inbox/coordinator/coordinatorPassedUp.test.tsx
 packages/inbox/coordinator/coordinatorPassedUpAnswers.test.tsx
 packages/inbox/coordinator/coordinatorPeek.test.tsx
@@ -227,6 +228,8 @@ packages/inbox/rowAgents.test.tsx
 packages/inbox/rowTip.test.tsx
 packages/inbox/softQuietRows.test.tsx
 packages/inbox/sidebarQuiet.test.tsx
+packages/inbox/sidebarColdLoad.test.tsx
+packages/inbox/noticeOfferPlace.test.tsx
 packages/inbox/spaces/spacesSidebar.test.tsx
 packages/inbox/spaces/spacesAddress.test.ts
 packages/inbox/spaces/spacesApi.test.ts
@@ -426,6 +429,7 @@ packages/inbox/ask/side.test.tsx
 packages/inbox/ask/sideOff.test.tsx
 packages/inbox/ask/sideDebug.test.tsx
 packages/inbox/ask/sideCommand.test.tsx
+packages/inbox/ask/sideLinked.test.tsx
 packages/inbox/ask/sideCorner.test.tsx
 packages/inbox/ask/sideCircleClose.test.tsx
 packages/inbox/pullToRefresh.test.tsx

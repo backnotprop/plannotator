@@ -22,6 +22,31 @@ import { loginEnvCredentials, redactSecrets } from "./inbox-secrets";
 import { openCodeConfigFiles } from "./inbox-restart";
 
 export { OPENCODE, OPENCODE_NAME };
+
+interface OpenCodeRule {
+  action: string;
+  resource: string;
+  effect: string;
+}
+/** In a session's metadata: the other folders the Inbox opened in it, so a later start takes out only its own rules. */
+const ALSO_FOLDERS_META = "plannotator.also_folders";
+
+/**
+ * A session's rules and metadata with a coordinator's other projects' folders open, as OpenCode's own ACP server writes
+ * its `additionalDirectories`: one allow rule a folder. Any other rule of the session comes after and wins. A folder with
+ * a wildcard in its name is left out, as OpenCode refuses one. Null when nothing changes.
+ */
+export function openCodeAlsoFolders(folders: readonly string[], session: { permissions?: unknown; metadata?: unknown } = {}): { permissions: OpenCodeRule[]; metadata: Record<string, unknown> } | null {
+  const rules = (of: readonly string[]): OpenCodeRule[] => of.map((folder) => ({ action: "external_directory", resource: join(folder, "*"), effect: "allow" }));
+  const metadata = session.metadata && typeof session.metadata === "object" ? (session.metadata as Record<string, unknown>) : {};
+  const kept = Array.isArray(session.permissions) ? (session.permissions as OpenCodeRule[]) : [];
+  const was = Array.isArray(metadata[ALSO_FOLDERS_META]) ? (metadata[ALSO_FOLDERS_META] as unknown[]).filter((one): one is string => typeof one === "string") : [];
+  const next = [...new Set(folders)].filter((folder) => !/[*?]/.test(folder));
+  if (JSON.stringify(was) === JSON.stringify(next)) return null;
+  const ours = rules(was);
+  const others = kept.filter((rule) => !ours.some((one) => one.action === rule.action && one.resource === rule.resource && one.effect === rule.effect));
+  return { permissions: [...rules(next), ...others], metadata: { ...metadata, [ALSO_FOLDERS_META]: next } };
+}
 export const OPENCODE_LAUNCH_MIN_VERSION = "2.0.19";
 export const OPENCODE_STOPPED_NOTE = "The Inbox restarted, which ended it. Your reply continues it.";
 export const OPENCODE_PLUGIN_UPDATE = "opencode2 plugin update @plannotator/opencode";
@@ -528,6 +553,20 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     const text = await response.text();
     if (!response.ok) throw new Error(`${method} ${route} answered ${response.status}: ${text.slice(0, 300)}`);
     return (text ? JSON.parse(text) : null) as T;
+  };
+
+  /** A start again opens the folders on record now. One that fails leaves the session as it was: OpenCode asks there. */
+  const refreshAlsoFolders = async (s: OpenCodeServer, launch: InboxLaunchRecord, session: string): Promise<void> => {
+    if (!launch.also_folders) return;
+    const route = `/api/session/${session}`;
+    try {
+      const info = await json<{ data?: { permissions?: unknown; metadata?: unknown } } | null>(s, "GET", route);
+      if (!info?.data) return;
+      const next = openCodeAlsoFolders(launch.also_folders, info.data);
+      if (next) await json(s, "PATCH", route, next);
+    } catch (error) {
+      ctx.startLog(launch.id, `the other projects' folders: ${error instanceof Error ? error.message : String(error)}`);
+    }
   };
 
   const note = (launchId: string, session: string, body: string, key: string) => {
@@ -1155,6 +1194,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       title: input.name.trim() || "Inbox",
       ...(model ? { model } : {}),
       ...(agent ? { agent } : {}),
+      ...openCodeAlsoFolders(launch.also_folders ?? []),
     })
       .then(async (response) => {
         const text = await response.text();
@@ -1508,6 +1548,8 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
           return nothing(`cancelled during the restart: ${s ? "ended as it came up" : "nothing started"}`);
         }
         if (!result.ok) return { exitCode: 1, text: result.output, failure: { code: "failed", text: result.text } };
+        const s = running(session);
+        if (s) await refreshAlsoFolders(s, launch, session);
         return nothing(`opencode serve, session ${session}: ready`);
       } finally {
         spawning.delete(session);

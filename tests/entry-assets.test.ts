@@ -595,6 +595,7 @@ describe('review entry assets', () => {
   const inboxWindow = 'apps/hook/dist/inbox.html';
   /** One marker per part that must wait for first use, and so must be in the pack but not up front. */
   const INBOX_LAZY_MARKERS: Record<string, string> = {
+    'Coordinator Tot picker': 'data-tot-picker',
     'Settings page': 'data-settings-notifications',
     'Board page': 'data-board-show-all',
     'Reviews page': 'data-reviews-off-settings',

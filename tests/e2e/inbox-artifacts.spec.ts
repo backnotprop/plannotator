@@ -419,3 +419,58 @@ test('a phone (iPhone 15, WebKit): a screen of its own, two columns, Back to the
     await own?.close();
   }
 });
+
+test('a long grid keeps the last card reachable by key, link and Back without mounting every file', async () => {
+  const { project, page, claude, url } = world;
+  const attachments = Array.from({ length: 96 }, (_, i) => {
+    const name = `docs/section-${i}.md`;
+    writeFileSync(join(project, name), `# Section ${i}\n\nA chapter of the checkout guide.`);
+    return name;
+  });
+  const sent = await claude.send({ project_path: project, subject: 'Checkout guide', body: 'The complete guide.', attachments });
+  await page.goto(`${url}#thread=${sent.thread_id}&artifacts`);
+  const first = page.locator('[data-artifacts-view] [aria-posinset="1"] [data-artifact-tile]');
+  const last = page.locator('[data-artifacts-view] [aria-posinset="96"] [data-artifact-tile]');
+  await expect(first).toBeInViewport();
+  // Absolute grid children need both edges on a track. An auto end can cover the rest of the row.
+  const [one, two, three, four] = await tiles().evaluateAll(cards => cards.slice(0, 4).map(card => card.getBoundingClientRect().toJSON()));
+  expect(one.right).toBeLessThan(two.left);
+  expect(two.right).toBeLessThan(three.left);
+  expect(one.bottom).toBeLessThan(four.top);
+  await expect(last).toHaveCount(0);
+  await first.focus();
+  await page.keyboard.press('End');
+  await expect(last).toBeFocused();
+  await expect(last).toBeInViewport();
+  await expect(last).toHaveAccessibleName(/section-95.md/);
+  await expect(first).toHaveCount(0);
+  expect(await tiles().count()).toBeLessThan(40);
+  const key = await last.getAttribute('data-artifact-tile');
+  await page.goto(`${url}#thread=${sent.thread_id}&artifacts&file=${key}&view=side`);
+  await page.reload();
+  await expect(last).toHaveAttribute('aria-current', 'true');
+  await expect(last).toBeInViewport();
+  await page.locator('[data-attachment-pane]').getByRole('button', { name: 'Close section-95.md' }).click();
+  await expect(last).toBeInViewport();
+  await last.focus();
+  await page.keyboard.press('Home');
+  await expect(first).toBeFocused();
+  await expect(first).toBeInViewport();
+
+  // The Wall has its own day groups, paging and Back route.
+  await page.goto(`${url}#artifacts`);
+  const wall = page.locator('[data-artifacts-wall]');
+  await expect(wall.locator('[data-wall-artifact]').first()).toBeVisible();
+  await wall.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await expect.poll(() => wall.locator('[data-wall-artifact]').last().getAttribute('aria-setsize')).toMatch(/^(9[6-9]|1\d\d)$/);
+  const tile = wall.locator('[data-wall-artifact] .ib-wall-tile').filter({ hasText: 'section-' }).last();
+  await expect(tile).toBeVisible();
+  const name = await tile.getAttribute('aria-label');
+  await tile.click();
+  await expect(page.locator('[data-attachment-pane]')).toBeVisible();
+  await page.goBack();
+  const restored = wall.getByRole('button', { name: name!, exact: true });
+  await expect(restored).toBeFocused();
+  await expect(restored).toBeInViewport();
+  expect(await wall.locator('[data-wall-artifact]').count()).toBeLessThan(70);
+});

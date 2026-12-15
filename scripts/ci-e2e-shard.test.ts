@@ -41,8 +41,9 @@ describe('Inbox window e2e shards', () => {
     // Neither fails: a spec merged without a time made main red when this was a test (December 2026).
     // Shard 1's notice lists the untimed specs, so one left at the median is still seen.
     const times = specTimes();
+    // The tree may hold an untimed one of its own: a new spec needs no time.
     const files = [...specFiles(), 'tests/e2e/brand-new.spec.ts'];
-    expect(untimedSpecs(files, times)).toEqual(['tests/e2e/brand-new.spec.ts']);
+    expect(untimedSpecs(files, times)).toEqual([...untimedSpecs(specFiles(), times), 'tests/e2e/brand-new.spec.ts']);
     expect(shards(files, { ...times, 'gone-away.spec.ts': 900 })).toEqual(shards(files, times));
   });
 
