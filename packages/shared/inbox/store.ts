@@ -1324,7 +1324,9 @@ export class InboxStore {
         else if (id !== attachment.diagram_id) attachment.diagram_id = id;
       }
     }
-    this.changes += 1;
+    // Checklists decorate rows in the server after listRows(). The base rows do
+    // not read them. Keep checking live delivery and sending expiry as usual.
+    if (line.kind !== "steps") this.changes += 1;
     if (line.seq > this.seq) this.seq = line.seq;
     const id = `${line.kind}:${line.id}`;
     const previous = this.latest.get(id);

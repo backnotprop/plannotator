@@ -77,6 +77,20 @@ describe("the list's memo", () => {
     }
   });
 
+  test("a checklist changes its own record without rebuilding the base rows", () => {
+    const dir = dataDir();
+    const store = InboxStore.open(dir);
+    const project = store.ensureProject({ name: "shop", root: join(dir, "shop") });
+    const author = agent("ses_a");
+    const { message } = store.sendMessage({ project_id: project.id, author, body: "Totals", thread: "one" });
+    const before = rows(store);
+    const builds = countRowBuilds();
+    store.setThreadSteps({ thread_id: message.id, agent: author, steps: [{ step: "Read it", status: "doing" }] });
+    expect(rows(store)).toBe(before);
+    expect(builds.count).toBe(0);
+    expect(store.threadSteps(message.id)).toHaveLength(1);
+  });
+
   test("reads with nothing changed between them share one build; the next write builds again", () => {
     const dir = dataDir();
     const store = InboxStore.open(dir);
