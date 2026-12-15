@@ -375,6 +375,8 @@ test('6. Laptop asleep: a Send and a pick made on Studio wait and say so, land w
   await expect(picked(w.far, a, 'Yes, ship it')).toBeChecked();
   await expect(picked(w.far, b, 'No, next week')).toBeChecked();
   await expect(pane(w.far, r.chat).locator('.ib-pfoot [role="alert"]')).toHaveCount(0);
+  // Both are answered as far as Studio goes: only the chat's own question still counts there.
+  await expect.poll(() => count(w.far, r.chat), { timeout: 10_000 }).toBe(1);
   await line(a).scrollIntoViewIfNeeded();
   await shot(w.far, '6-laptop-asleep');
 
