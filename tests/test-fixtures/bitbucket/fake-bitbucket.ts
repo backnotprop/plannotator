@@ -49,8 +49,10 @@ export interface FakeBitbucketOptions {
   /** Serve at most this many comments per page, with `next` links. */
   commentsPageLen?: number;
   /**
-   * Workspace `acme` (`acme/`): `/user` is Charlie Dunn, and `acme/harbor` and `acme/fern-api` list their open pull
-   * requests, with participants only when `fields=+values.participants` asks for them, as Bitbucket's list does.
+   * Workspace `acme` (`acme/`): `/user` is Charlie Dunn (nickname `charlie-d`), and `acme/harbor` and `acme/fern-api`
+   * list their open pull requests, with participants only when `fields=+values.participants` asks for them, as
+   * Bitbucket's list does; `/workspaces/acme/pullrequests/{user}` lists a person's own across the workspace (also
+   * `acme/lighthouse#21`). People carry Atlassian avatar addresses; Ada Novak has no nickname.
    */
   acme?: boolean;
 }
@@ -129,6 +131,16 @@ export function startFakeBitbucket(options: FakeBitbucketOptions): FakeBitbucket
         if (!page) return error("Repository acme/" + acmeList[1] + " not found", 404);
         const withParticipants = (url.searchParams.get("fields") ?? "").includes("+values.participants");
         return json(withParticipants ? page : { ...page, values: page.values.map(({ participants: _, ...pr }: { participants?: unknown }) => pr) });
+      }
+      // The person's open PRs anywhere in workspace `acme` (`/workspaces/{workspace}/pullrequests/{user}`, by UUID or
+      // account id), as Bitbucket's public endpoint answers: the listed repositories' and `_elsewhere`'s.
+      const authored = options.acme ? /^\/2\.0\/workspaces\/acme\/pullrequests\/([^/]+)$/.exec(path) : null;
+      if (req.method === "GET" && authored) {
+        const user = decodeURIComponent(authored[1]!);
+        const pages = JSON.parse(fixture("acme/pullrequests.json")) as Record<string, { values: { author?: { uuid?: string; account_id?: string }; participants?: unknown }[] }>;
+        const values = Object.values(pages).flatMap((page) => page.values).filter((pr) => pr.author?.uuid === user || pr.author?.account_id === user);
+        const withParticipants = (url.searchParams.get("fields") ?? "").includes("+values.participants");
+        return json({ pagelen: 50, size: values.length, page: 1, values: withParticipants ? values : values.map(({ participants: _, ...pr }) => pr) });
       }
       if (!path.startsWith(REPO_PREFIX)) return error("Resource not found", 404);
       const rest = path.slice(REPO_PREFIX.length);

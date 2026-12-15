@@ -391,6 +391,11 @@ export function accountName(a: BbAccount | undefined | null): string {
   return a?.nickname || a?.display_name || "";
 }
 
+/** Who an account is, as a login (the Inbox's lists and their pictures): its nickname, else its account id; never the display name. */
+export function bbLogin(a: BbAccount | undefined | null): string {
+  return a?.nickname || a?.account_id || "";
+}
+
 function isBbBot(a: BbAccount | undefined | null): boolean {
   return a?.type === "app_user";
 }
@@ -1013,6 +1018,18 @@ export async function fetchBbOpenPulls(runtime: PRRuntime, fullName: string): Pr
   const ctx = await context(runtime);
   if (!ctx.credentials) return null;
   const page = await bbJson<BbPage<BbPullRequest> & { size?: number }>(ctx, `${repoPath(fullName)}/pullrequests?state=OPEN&sort=-updated_on&pagelen=50&fields=%2Bvalues.participants`, "list pull requests");
+  const values = page.values ?? [];
+  return { values, size: typeof page.size === "number" ? page.size : values.length };
+}
+
+/**
+ * The open pull requests one person authored anywhere in a workspace (Bitbucket's public
+ * `/workspaces/{workspace}/pullrequests/{user}`), one page of 50, with who takes part. Null when no token is set.
+ */
+export async function fetchBbAuthoredPulls(runtime: PRRuntime, workspace: string, user: string): Promise<{ values: BbPullRequest[]; size: number } | null> {
+  const ctx = await context(runtime);
+  if (!ctx.credentials) return null;
+  const page = await bbJson<BbPage<BbPullRequest> & { size?: number }>(ctx, `/workspaces/${encodeURIComponent(workspace)}/pullrequests/${encodeURIComponent(user)}?state=OPEN&pagelen=50&fields=%2Bvalues.participants`, "list your pull requests");
   const values = page.values ?? [];
   return { values, size: typeof page.size === "number" ? page.size : values.length };
 }

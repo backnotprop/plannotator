@@ -9,13 +9,15 @@
  *   (a Keychain read may prompt) unless the list is refreshed, a 429 its Retry-After.
  * - What one read can say honestly: whose it is, who is asked to review and who approved or asked for changes, draft or
  *   open, its branches. Checks and size cost a read per PR: they are left out (`checks` null, size unknown), never
- *   guessed. Only open PRs: merged ones are not listed.
+ *   guessed; a PR's size is filled in once its diff has been read (`sized`). Only open PRs: merged ones are not listed.
+ * - The person's own open PRs anywhere in the projects' workspaces (one read per workspace), for the everywhere board.
+ * - People are named by nickname, else account id, and their pictures are the addresses Bitbucket gave.
  * - No token here: `list` answers null and the host is one the window says has no token.
  */
 
 import { forgeRefKey } from "@plannotator/core/forge-ref-card";
 import type { InboxPull, InboxPullDiffAnswer, InboxPullHost, InboxPullReview } from "@plannotator/core/inbox-types";
-import { bbAccountName as accountName, BITBUCKET_TOKEN_COMMAND_TTL_MS, BitbucketApiError, BitbucketTokenCommandError, fetchBbOpenPulls, fetchBbViewer, fetchPR, forgetBitbucketCommandTokens, type BbAccount, type BbPullRequest } from "@plannotator/shared/pr-provider";
+import { bbLogin as accountName, BITBUCKET_TOKEN_COMMAND_TTL_MS, BitbucketApiError, BitbucketTokenCommandError, fetchBbAuthoredPulls, fetchBbOpenPulls, fetchBbViewer, fetchPR, forgetBitbucketCommandTokens, type BbAccount, type BbPullRequest } from "@plannotator/shared/pr-provider";
 import type { PRRuntime } from "@plannotator/shared/pr-types";
 
 export const BITBUCKET_HOST = "bitbucket.org";
@@ -25,7 +27,14 @@ const REVIEWERS_NAMED = 3;
 
 export interface BitbucketPulls {
   /** The open PRs of these repositories (`workspace/repo`) and the host's entry; null when no token is set here. */
-  list(repos: readonly string[], ask: { refresh: boolean; freshMs: number; refreshMs: number }): Promise<{ host: InboxPullHost; pulls: InboxPull[] } | null>;
+  /**
+   * `pulls`: the projects' repositories' open PRs. `elsewhere`: the person's own open PRs in other repositories of the
+   * same workspaces (kept on the everywhere board only, as GitHub's own searches are). `avatars`: by login, the picture
+   * address Bitbucket gave for each person these name.
+   */
+  list(repos: readonly string[], ask: { refresh: boolean; freshMs: number; refreshMs: number }): Promise<{ host: InboxPullHost; pulls: InboxPull[]; elsewhere: InboxPull[]; avatars: Record<string, string> } | null>;
+  /** A diff read learned a PR's size: the lists show it from then on, until the PR changes. */
+  sized(pull: InboxPull, size: { additions: number; deletions: number; files: number }): void;
   /** One PR's own diff (Bitbucket's is the PR's three-dot diff); `partial` when it holds fewer files than the PR changes. Throws. */
   diff(pull: InboxPull): Promise<Omit<InboxPullDiffAnswer, "key" | "scope"> & { partial: boolean }>;
 }
@@ -34,6 +43,8 @@ interface Answer {
   at: number;
   repos: string;
   pulls: InboxPull[];
+  elsewhere: InboxPull[];
+  avatars: Record<string, string>;
   login: string | null;
   /** More open PRs than one page holds, summed over the repositories. */
   total: number;
@@ -80,6 +91,33 @@ export function bitbucketInboxPull(pr: BbPullRequest, repo: string, viewer: BbAc
   };
 }
 
+/** A unified patch's size: its files and the lines it adds and removes. */
+export function patchSize(patch: string): { additions: number; deletions: number; files: number } {
+  let additions = 0;
+  let deletions = 0;
+  let files = 0;
+  for (const line of patch.split("\n")) {
+    if (line.startsWith("diff --git ")) files++;
+    else if (line.startsWith("+++ ") || line.startsWith("--- ")) continue;
+    else if (line.startsWith("+")) additions++;
+    else if (line.startsWith("-")) deletions++;
+  }
+  return { additions, deletions, files };
+}
+
+/** Each person's picture address as Bitbucket gave it, by login (https only; the avatar route checks the host). */
+function avatarsOf(prs: readonly BbPullRequest[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const pr of prs) {
+    for (const who of [pr.author, ...(pr.participants ?? []).map((p) => p.user)]) {
+      const login = accountName(who);
+      const href = who?.links?.avatar?.href;
+      if (login && href && /^https:\/\//.test(href)) out[login] ??= href;
+    }
+  }
+  return out;
+}
+
 export function createBitbucketPulls(options: { runtime: PRRuntime; now?: () => number; log?: (line: string) => void }): BitbucketPulls {
   const now = options.now ?? Date.now;
   let answer: Answer | null = null;
@@ -88,6 +126,12 @@ export function createBitbucketPulls(options: { runtime: PRRuntime; now?: () => 
   let triedAt = -Infinity;
   /** No read before this: a refused token or a failed token command (a Keychain read may prompt), or a 429's Retry-After. */
   let holdUntil = -Infinity;
+  /** Sizes diff reads learned, by key, for the PR as it was then (`updated_at`). */
+  const sizes = new Map<string, { updated: string; additions: number; deletions: number; files: number }>();
+  const withSize = (pull: InboxPull): InboxPull => {
+    const size = sizes.get(pull.key);
+    return size && size.updated === pull.updated_at ? { ...pull, additions: size.additions, deletions: size.deletions, files: size.files } : pull;
+  };
 
   /** One read of every repository; false when no token is set. Failures keep the answer before. */
   const read = (repos: readonly string[], key: string): Promise<boolean> => {
@@ -101,12 +145,25 @@ export function createBitbucketPulls(options: { runtime: PRRuntime; now?: () => 
           error = undefined;
           return false;
         }
+        // The person's own open PRs anywhere in these workspaces (one read each), for the everywhere board.
+        const user = me.uuid ?? me.account_id;
+        const workspaces = [...new Set(repos.map((repo) => repo.split("/")[0]!.toLowerCase()))];
+        const authored = user ? await Promise.all(workspaces.map((workspace) => fetchBbAuthoredPulls(options.runtime, workspace, user).catch(() => null))) : [];
         let total = 0;
         const pulls = pages.flatMap(({ repo, page }) => {
           total += Math.max(page!.size, page!.values.length);
           return page!.values.map((pr) => bitbucketInboxPull(pr, repo, me));
         });
-        answer = { at: now(), repos: key, pulls, login: accountName(me) || null, total };
+        const listed = new Set(pulls.map((pull) => pull.key));
+        const theirs = authored.flatMap((page) => page?.values ?? []);
+        const elsewhere = theirs.flatMap((pr) => {
+          const repo = pr.destination?.repository?.full_name;
+          if (!repo || !/^[^/\s]+\/[^/\s]+$/.test(repo)) return [];
+          const pull = bitbucketInboxPull(pr, repo, me);
+          return listed.has(pull.key) ? [] : [pull];
+        });
+        const avatars = avatarsOf([...pages.flatMap(({ page }) => page!.values), ...theirs]);
+        answer = { at: now(), repos: key, pulls, elsewhere, avatars, login: accountName(me) || null, total };
         error = undefined;
         return true;
       } catch (cause) {
@@ -151,7 +208,10 @@ export function createBitbucketPulls(options: { runtime: PRRuntime; now?: () => 
         ...(pending ? { others_pending: true as const } : {}),
         ...(shown && shown.total > shown.pulls.length ? { capped: { shown: shown.pulls.length, total: shown.total } } : {}),
       };
-      return { host, pulls: shown?.pulls ?? [] };
+      return { host, pulls: (shown?.pulls ?? []).map(withSize), elsewhere: (shown?.elsewhere ?? []).map(withSize), avatars: shown?.avatars ?? {} };
+    },
+    sized(pull, size) {
+      sizes.set(pull.key, { updated: pull.updated_at, ...size });
     },
     async diff(pull) {
       const [workspace, repo] = pull.repo.split("/") as [string, string];

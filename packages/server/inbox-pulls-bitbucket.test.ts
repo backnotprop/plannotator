@@ -69,12 +69,12 @@ test("a bitbucket.org project's open pull requests are listed with whose move ea
   const out = await pulls.list(ACME);
 
   expect(out.unsigned).toEqual([]);
-  expect(out.hosts).toEqual([{ cli: "bitbucket", host: "bitbucket.org", login: "Charlie Dunn" }]);
+  expect(out.hosts).toEqual([{ cli: "bitbucket", host: "bitbucket.org", login: "charlie-d" }]);
   const byNumber = new Map(out.pulls.map((p) => [`${p.repo}#${p.number}`, p]));
   // Asked of the person, not yet answered.
-  expect(byNumber.get("acme/harbor#12")).toMatchObject({ key: "bitbucket.org/acme/harbor#12:pull", platform: "bitbucket", url: "https://bitbucket.org/acme/harbor/pull-requests/12", author: "Bob Tully", mine: false, requested: true, review: "review_required", reviewers: ["Charlie Dunn"], state: "open", head: "webhook-retry", base: "main" });
+  expect(byNumber.get("acme/harbor#12")).toMatchObject({ key: "bitbucket.org/acme/harbor#12:pull", platform: "bitbucket", url: "https://bitbucket.org/acme/harbor/pull-requests/12", author: "bob-t", mine: false, requested: true, review: "review_required", reviewers: ["charlie-d", "557058:00000000-0000-4000-8000-00000000a0a0"], state: "open", head: "webhook-retry", base: "main" });
   // Theirs, approved by a teammate.
-  expect(byNumber.get("acme/harbor#9")).toMatchObject({ mine: true, requested: false, review: "approved", approved_by: "Bob Tully", reviewers: [] });
+  expect(byNumber.get("acme/harbor#9")).toMatchObject({ mine: true, requested: false, review: "approved", approved_by: "bob-t", reviewers: [] });
   expect(byNumber.get("acme/harbor#7")).toMatchObject({ mine: false, requested: false, state: "draft", review: null });
   expect(byNumber.get("acme/fern-api#3")).toMatchObject({ mine: true, review: "changes_requested" });
   // What one read can't say is not claimed: no checks, no head from a 12-character hash.
@@ -90,10 +90,12 @@ test("a bitbucket.org project's open pull requests are listed with whose move ea
   expect(paths.filter((p) => p.includes("/pullrequests")).sort()).toEqual([
     "/2.0/repositories/acme/fern-api/pullrequests?state=OPEN&sort=-updated_on&pagelen=50&fields=%2Bvalues.participants",
     "/2.0/repositories/acme/harbor/pullrequests?state=OPEN&sort=-updated_on&pagelen=50&fields=%2Bvalues.participants",
+    // The person's own, across the workspace (one read per workspace).
+    "/2.0/workspaces/acme/pullrequests/%7B00000000-0000-4000-8000-00000000c0c0%7D?state=OPEN&pagelen=50&fields=%2Bvalues.participants",
   ]);
   // A list again within the list's clock asks nothing more.
   await pulls.list(ACME);
-  expect(api.requests).toHaveLength(3);
+  expect(api.requests).toHaveLength(4);
   expect(cliAsked.some((line) => line.includes("bitbucket.org"))).toBe(false);
 });
 
@@ -140,7 +142,7 @@ async function until(done: () => boolean | Promise<boolean>) {
   for (let i = 0; i < 200 && !(await done()); i++) await Bun.sleep(5);
   expect(await done()).toBe(true);
 }
-const listReads = (api: FakeBitbucket) => api.requests.filter((r) => r.path.includes("/pullrequests")).length;
+const listReads = (api: FakeBitbucket) => api.requests.filter((r) => r.path.startsWith("/2.0/repositories/")).length;
 
 test("a token command runs once for many list reads, and after a refused token not again for 5 minutes", async () => {
   const api = useFake(true);
@@ -188,7 +190,7 @@ test("after a refused token the list's clock waits, but a refresh asks again at 
   // Their refresh does.
   const out = await pulls.list(ACME, { refresh: true });
   expect(runs).toHaveLength(2);
-  expect(out.hosts).toEqual([{ cli: "bitbucket", host: "bitbucket.org", login: "Charlie Dunn" }]);
+  expect(out.hosts).toEqual([{ cli: "bitbucket", host: "bitbucket.org", login: "charlie-d" }]);
   expect(out.pulls.length).toBeGreaterThan(0);
 });
 
@@ -267,7 +269,7 @@ test("a GitHub and a Bitbucket project together: GitHub's own sign-in notice sta
   const pulls = createInboxPulls({ run: signedOut, bitbucketRuntime: paged });
   const out = await pulls.list([...ACME, { host: "github.com", repo: "acme-gh/site" }]);
   expect(out.unsigned).toEqual(["github.com"]);
-  expect(out.hosts).toEqual([{ cli: "bitbucket", host: "bitbucket.org", login: "Charlie Dunn", capped: { shown: 4, total: 121 } }]);
+  expect(out.hosts).toEqual([{ cli: "bitbucket", host: "bitbucket.org", login: "charlie-d", capped: { shown: 4, total: 121 } }]);
   expect(out.pulls.map((p) => p.platform)).toEqual(["bitbucket", "bitbucket", "bitbucket", "bitbucket"]);
   expect(cliAsked.some((line) => line.includes("bitbucket.org"))).toBe(false);
 });
@@ -281,4 +283,51 @@ test("a Bitbucket row opens on its own diff, read through the API", async () => 
   expect(diff.patch).toBe(readFileSync(join(import.meta.dir, "../../tests/test-fixtures/bitbucket/diff.txt"), "utf-8"));
   expect(diff.head_sha).toBe("c0a227ce2c516b48f1093561a903bf89f2b4282a");
   expect(diff.head).toBe("feature/smoke");
+});
+
+test("people are named by nickname, else account id, never the display name; the person's own PRs still match", async () => {
+  useFake(true);
+  const pulls = createInboxPulls({ run: signedOut, bitbucketRuntime: runtime });
+  const out = await pulls.list(ACME);
+  expect(out.hosts[0]!.login).toBe("charlie-d");
+  const twelve = out.pulls.find((p) => p.number === 12)!;
+  // Ada Novak has no nickname: her account id, not "Ada Novak".
+  expect(twelve.reviewers).toEqual(["charlie-d", "557058:00000000-0000-4000-8000-00000000a0a0"]);
+  expect(out.pulls.filter((p) => p.mine).map((p) => `${p.repo}#${p.number}`).sort()).toEqual(["acme/fern-api#3", "acme/harbor#9"]);
+});
+
+test("each person's picture is the Atlassian address Bitbucket gave, served through the avatar route's allow list by login", async () => {
+  useFake(true);
+  const pulls = createInboxPulls({ run: signedOut, bitbucketRuntime: runtime });
+  await pulls.list(ACME);
+  const urls = pulls.avatarUrls("bitbucket.org");
+  expect(urls["bob-t"]).toBe("https://avatar-management--avatars.us-west-2.prod.public.atl-paas.net/557058:00000000-0000-4000-8000-00000000b0b0/128");
+  expect(urls["557058:00000000-0000-4000-8000-00000000a0a0"]).toBe("https://avatar-management--avatars.us-west-2.prod.public.atl-paas.net/557058:00000000-0000-4000-8000-00000000a0a0/128");
+  expect(urls["Bob Tully"]).toBeUndefined();
+});
+
+test("a PR's size is unknown on the list and filled in once its diff has been read", async () => {
+  useFake(false);
+  const pulls = createInboxPulls({ run: signedOut, bitbucketRuntime: runtime });
+  const ws = [{ host: "bitbucket.org", repo: "ws/repo" }];
+  const twelve = (await pulls.list(ws)).pulls[0]!;
+  expect([twelve.files, twelve.additions, twelve.deletions]).toEqual([0, 0, 0]);
+  const diff = await pulls.diff(twelve.key, "layer");
+  const files = (diff.patch.match(/^diff --git /gm) ?? []).length;
+  expect(files).toBeGreaterThan(0);
+  const again = (await pulls.list(ws)).pulls[0]!;
+  expect(again.files).toBe(files);
+  expect(again.additions + again.deletions).toBeGreaterThan(0);
+});
+
+test("the person's own PRs elsewhere in the workspace are on the everywhere board only, as GitHub's own searches are", async () => {
+  useFake(true);
+  const pulls = createInboxPulls({ run: signedOut, bitbucketRuntime: runtime });
+  const scoped = await pulls.list(ACME);
+  expect(scoped.pulls.some((p) => p.repo === "acme/lighthouse")).toBe(false);
+  const everywhere = await pulls.list(ACME, { everywhere: true });
+  const lighthouse = everywhere.pulls.filter((p) => p.repo === "acme/lighthouse");
+  expect(lighthouse.map((p) => [p.key, p.mine])).toEqual([["bitbucket.org/acme/lighthouse#21:pull", true]]);
+  // Listed once: the project repositories' own PRs are not repeated from the workspace read.
+  expect(new Set(everywhere.pulls.map((p) => p.key)).size).toBe(everywhere.pulls.length);
 });
